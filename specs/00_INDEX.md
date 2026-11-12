@@ -4,7 +4,9 @@ This directory is the complete plan for building VectorTrading: what it is, how 
 the exact contracts between its parts, the rules for writing code, and the list of tasks.
 
 If two documents disagree, the order of authority is:
-[03 Data model and contracts](03_DATA_MODEL_AND_CONTRACTS.md) first, then the feature spec, then
+[03 Data model and contracts](03_DATA_MODEL_AND_CONTRACTS.md) first, then
+[25 Rust core and Python binding](25_RUST_CORE_AND_PYTHON_BINDING.md) for **where** something is
+implemented (the feature specs keep authority over **what** it does), then the feature spec, then
 everything else (README, code comments, the skill file).
 
 ---
@@ -14,7 +16,7 @@ everything else (README, code comments, the skill file).
 | You are | Read in this order |
 |---|---|
 | **Project manager** | [01](01_OVERVIEW_AND_SCOPE.md) -> [22 Roadmap](22_ROADMAP_AND_MILESTONES.md) -> [23 Task board](23_TASK_BOARD.md) -> [21 Team workflow](21_TEAM_WORKFLOW.md) -> [24 Decisions and open questions](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
-| **Developer (human or AI)** | [01](01_OVERVIEW_AND_SCOPE.md) -> [02](02_ARCHITECTURE.md) -> [03](03_DATA_MODEL_AND_CONTRACTS.md) -> [19 Coding rules](19_CODING_RULES.md) -> [20 Testing](20_TESTING_AND_QUALITY.md) -> the spec named on your task |
+| **Developer (human or AI)** | [01](01_OVERVIEW_AND_SCOPE.md) -> [02](02_ARCHITECTURE.md) -> [03](03_DATA_MODEL_AND_CONTRACTS.md) -> [25 Rust core and Python binding](25_RUST_CORE_AND_PYTHON_BINDING.md) -> [19 Coding rules](19_CODING_RULES.md) -> [20 Testing](20_TESTING_AND_QUALITY.md) -> the spec named on your task |
 | **Reviewer / lane lead** | [21](21_TEAM_WORKFLOW.md) sections 3 and 8 -> your lane's spec -> [20](20_TESTING_AND_QUALITY.md) section 3 |
 | **Strategy author** | [01](01_OVERVIEW_AND_SCOPE.md) -> [11 Alphas](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) -> [04 Series API](04_SERIES_AND_DATAFRAME_API.md) -> [05 Operators](05_TA_OPERATOR_CATALOG.md) -> [06 Causality](06_CAUSALITY_AND_PARITY.md) section 5 |
 
@@ -25,8 +27,9 @@ everything else (README, code comments, the skill file).
 | # | Document | What it defines | Status | Milestone |
 |---|---|---|---|---|
 | 01 | [Overview and scope](01_OVERVIEW_AND_SCOPE.md) | Purpose, users, principles, in and out of scope, glossary | Ready | - |
-| 02 | [Architecture](02_ARCHITECTURE.md) | Layers, import rule, repository layout, extension points, dependencies, performance targets | Ready | M0 |
-| 03 | [Data model and contracts](03_DATA_MODEL_AND_CONTRACTS.md) | Panel schema, alpha contract, positions frame, domain types, account protocol, public API names, errors, JSON conventions | Ready, frozen at end of M0 | M0 |
+| 02 | [Architecture](02_ARCHITECTURE.md) | Python layers and Rust module order, import rules, repository layout, data flow, extension points, dependencies, performance targets | Ready | M0 |
+| 03 | [Data model and contracts](03_DATA_MODEL_AND_CONTRACTS.md) | Panel schema, alpha contract, positions frame, domain types, account contract, public API names, errors, JSON conventions | Ready, frozen at end of M0 | M0 |
+| 25 | [Rust core and Python binding](25_RUST_CORE_AND_PYTHON_BINDING.md) | The language split (alphas in Python, simulation in Rust), crate layout, the `_core` API, frame exchange, errors, concurrency, determinism, build and test rules | Ready | M0 |
 
 ### Alpha authoring
 
@@ -67,11 +70,11 @@ everything else (README, code comments, the skill file).
 
 | # | Document | What it defines | Status |
 |---|---|---|---|
-| 19 | [Coding rules](19_CODING_RULES.md) | Tooling, style, architecture rules, numbers, time, errors, determinism, definition of done | Ready |
+| 19 | [Coding rules](19_CODING_RULES.md) | Tooling, style, architecture rules, numbers, time, errors, determinism, Rust rules, definition of done | Ready |
 | 20 | [Testing and quality](20_TESTING_AND_QUALITY.md) | Test layout, required tests per kind of code, system invariants, golden tests, coverage, CI | Ready |
 | 21 | [Team workflow](21_TEAM_WORKFLOW.md) | Lanes and file ownership, hot files, task lifecycle, contract change requests, pull request and review checklists, working with AI developers | Ready |
 | 22 | [Roadmap and milestones](22_ROADMAP_AND_MILESTONES.md) | Seven milestones with goals, exit criteria, demo scripts, effort, cut order | Ready |
-| 23 | [Task board](23_TASK_BOARD.md) | 158 tasks in 16 lanes with size, dependencies, owned files and a "done when" check; start order; critical path | Living |
+| 23 | [Task board](23_TASK_BOARD.md) | 166 tasks in 17 lanes with size, dependencies, owned files and a "done when" check; start order; critical path | Living |
 | 24 | [Decisions and open questions](24_DECISIONS_AND_OPEN_QUESTIONS.md) | Decision log, questions for the project manager, risks | Living |
 
 ## 3. Status meanings
@@ -100,6 +103,7 @@ Every feature spec has the same parts, so readers know where to look:
 | Lane | Area | Spec | Tasks |
 |---|---|---|---|
 | FND | Foundation, contracts, CI | 02, 03, 19 | 13 |
+| RS | Rust workspace, PyO3 binding, packaging | 25 | 8 |
 | SER | Series and DataFrame | 04 | 8 |
 | TA | Operators | 05 | 16 |
 | PRF | Profiles and calendar | 07 | 8 |
