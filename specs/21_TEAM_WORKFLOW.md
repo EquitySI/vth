@@ -30,25 +30,25 @@ merges stay clean.
 A file belongs to exactly one lane. Tests belong to the lane of the module they test. This table is
 mirrored in `.github/CODEOWNERS` (task `FND-01`).
 
-| Lane | Name | Owns (Python paths under `vector_trading/`, Rust paths under `crates/vt-core/src/`, unless noted) | Spec | Parallel capacity |
+| Lane | Name | Owns (paths relative to the repository root; `vt-x` means `crates/vt-x/src/`) | Spec | Parallel capacity |
 |---|---|---|---|---|
-| `FND` | Foundation | Python: `__init__.py`, `errors.py`, `version.py`, `core/types.py`, `core/schema.py`, `core/progress.py`, `pyproject.toml`, `.github/`, `Makefile`, `tests/conftest.py`, `tests/fixtures/`, `tests/test_architecture.py`. Rust (contract files): `error.rs`, `types.rs`, `schema.rs` | 02, 03, 19 | 1 to 2 |
-| `RS` | Rust workspace and binding | `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, `crates/vt-core/Cargo.toml`, `lib.rs`, `rng.rs`, `kernels/mod.rs`, everything under `crates/vt-py/`, `crates/vt-core/tests/architecture.rs`, `tests/unit/test_core_*.py` (binding and contract tests) | 25 | 2 |
-| `SER` | Series API | `core/series.py`, `core/rolling.py`, `core/dataframe.py`, `core/causality.py` | 04 | 2 |
-| `TA` | Operators | `ta/`; Rust `kernels/*.rs` except `mod.rs` | 05 | up to 6 (one per module file) |
-| `PRF` | Profiles | Rust: `profile.rs`, `calendar.rs`, `rules.rs`. Python: `core/profile.py`, `core/calendar.py`, `core/instruments.py`, `profiles/*.yaml`, `cli/cmd_profiles.py`, repository `profiles/` | 07 | 2 |
-| `ACC` | Simulated account | Rust: `account.rs`, `sim_account.rs`, `reconciler.rs` | 08 | 3 |
-| `RSK` | Risk | Rust: `risk/`, `weights.rs`. Python: `risk/config.py` | 09 | 2 |
-| `ENG` | Engine | Rust: `sim/`, `metrics.rs`. Python: `engine/` | 06, 10 | 3 |
-| `REG` | Registry and alphas | `core/registry.py`, `core/import_check.py`, `cli/cmd_alphas.py`, repository `alphas/` | 11 | 2 |
-| `OPT` | Optimize and store | Rust: `optimize/`. Python: `optimize/`, `store/`, repository `experiments/` | 12 | 3 |
-| `CLI` | Command line | `cli/main.py`, `cli/output.py`, `cli/common.py`, `cli/schemas/`, `cli/cmd_backtest.py`, `cli/cmd_check.py`, `cli/cmd_optimize.py`, `cli/cmd_runs.py`, `cli/cmd_misc.py` | 13 | 2 |
-| `DAT` | Data | Rust: `panel.rs`, `sample.rs`. Python: `data/`, `cli/cmd_data.py`, repository `data/` | 14 | 2 |
-| `LIV` | Paper trading and feeds | Rust: `paper/`. Python: `paper/`, `cli/cmd_signal.py`, `cli/cmd_paper.py` | 15 | 3 |
-| `WEB` | Web UI | repository `web/`, `cli/cmd_ui.py` | 16 | 4 |
-| `TUI` | Terminal UI | `tui/`, `cli/cmd_tui.py` | 17 | 1 |
+| `FND` | Foundation | `vt-core/{error,types,schema,progress}.rs`, `vector_trading/__init__.py` and its stubs' structure, `pyproject.toml`, `.github/`, `Makefile`, `tests/python/conftest.py`, the `vt-testkit` fixtures crate | 02, 03, 19 | 1 to 2 |
+| `RS` | Rust workspace and binding | `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, each crate's `Cargo.toml` and `lib.rs`, `vt-py/{lib,errors,cli}.rs`, `vt-core/rng.rs`, `crates/vt-app/tests/architecture.rs`, `vector_trading/_core.pyi` generation and stub tests | 25 | 2 |
+| `SER` | Series API | `vt-frame/{series,rolling,dataframe,causality}.rs`, `vt-py/{series,dataframe}.rs` | 04 | 2 |
+| `TA` | Operators | `vt-frame/ta/**`, `vt-frame/kernels/**`, `vt-py/ta.rs` | 05 | up to 6 (one per module file) |
+| `PRF` | Profiles | `vt-core/{profile,calendar,rules}.rs`, `vt-core/profiles/*.yaml`, `vt-io/{profile_loader,instruments}.rs`, `vt-cli/commands/profiles.rs`, repository `profiles/` | 07 | 2 |
+| `ACC` | Simulated account | `vt-core/{account,sim_account,reconciler}.rs` | 08 | 3 |
+| `RSK` | Risk | `vt-core/risk/**`, `vt-core/weights.rs` | 09 | 2 |
+| `ENG` | Engine | `vt-core/sim/**`, `vt-core/metrics.rs`, `vt-app/engine/**` | 06, 10 | 3 |
+| `REG` | Registry and alphas | `vt-app/{alpha,registry,import_check}.rs`, `vt-py/host.rs`, `vt-cli/commands/alphas.rs`, repository `alphas/` | 11 | 2 |
+| `OPT` | Optimize and store | `vt-core/optimize/**`, `vt-app/optimize/**`, `vt-io/store/**`, `vt-io/migrations/`, `vt-cli/commands/{optimize,runs}.rs`, repository `experiments/` | 12 | 3 |
+| `CLI` | Command line | `vt-cli/{lib,output,common,markdown,signals}.rs`, `crates/vt-cli/schemas/`, `vt-cli/commands/{backtest,check,misc}.rs` | 13 | 2 |
+| `DAT` | Data | `vt-core/{panel,sample}.rs`, `vt-io/{files,loader,fingerprint,catalog,config_files}.rs`, `vt-io/binance/{client,fetch}.rs`, `vt-cli/commands/data.rs`, repository `data/` | 14 | 2 |
+| `LIV` | Paper trading and feeds | `vt-core/paper/**`, `vt-app/{paper/**,signal.rs}`, `vt-io/{binance/stream,paper_state}.rs`, `vt-cli/commands/{signal,paper}.rs` | 15 | 3 |
+| `WEB` | Web UI | repository `web/`, `vt-cli/commands/ui.rs` | 16 | 4 |
+| `TUI` | Terminal UI | `vt-cli/tui/**`, `vt-cli/commands/tui.rs` | 17 | 1 |
 | `DOC` | Docs and setup | `README.md`, `setup.sh`, `skills/`, `docs/`, `CHANGELOG.md` | 18 | 1 |
-| `QA` | Quality | `tests/integration/`, `tests/perf/`, `tests/reference/`, `scripts/`, `crates/vt-core/benches/` | 20 | 1 to 2 |
+| `QA` | Quality | `crates/*/tests/invariants.rs`, `crates/*/benches/`, `tests/python/` (except host tests of REG), `tests/golden/` tooling, `scripts/` | 20 | 1 to 2 |
 
 "Parallel capacity" is how many developers can work in the lane at once without sharing a file.
 
@@ -59,15 +59,13 @@ stricter rules.
 
 | File | Rule |
 |---|---|
-| `vector_trading/__init__.py` | FND only. Exports are fixed at the M0 freeze. |
-| `Cargo.toml`, `Cargo.lock`, `crates/vt-py/src/lib.rs`, `crates/vt-core/src/lib.rs` | RS only. A lane that needs a crate or a new `_core` function says so in its pull request; the `_core` signature change goes through the same review as a contract change ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 6). |
-| `crates/vt-core/src/{error,types,schema}.rs` | FND only, same rules as `core/types.py`. |
-| `vector_trading/errors.py`, `core/types.py`, `core/schema.py` | FND only. Additions through a contract change request. |
-| `pyproject.toml` | FND only. A lane that needs a dependency asks FND in its pull request description. |
-| `cli/main.py` | CLI lead only. Command modules are discovered automatically, so it rarely changes. |
-| `ta/__init__.py` | TA lead only. Operators are collected automatically. |
-| `tests/conftest.py`, `tests/fixtures/` | FND and QA. A lane that needs a new shared fixture asks QA; lane-private fixtures go in the lane's own test directory `conftest.py`. |
-| `specs/03_*.md` | Changes only through a contract change request. |
+| `vector_trading/__init__.py`, `vt-core/src/{error,types,schema}.rs` | FND only. Exports and types are fixed at the M0 freeze. |
+| `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, each crate's `Cargo.toml` and `lib.rs`, `vt-py/src/lib.rs` | RS only. A lane that needs a crate, a feature or a new Python-visible name says so in its pull request. A change to the Python-visible API ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 6) gets the review of a contract change. |
+| `pyproject.toml` | FND and RS. |
+| `vt-cli/src/lib.rs` | CLI lead only. Command modules register themselves, so it rarely changes. |
+| `vt-frame/src/ta/mod.rs` | TA lead only. Operators register themselves. |
+| `tests/python/conftest.py`, `vt-testkit` | FND and QA. A lane that needs a new shared fixture asks QA; lane-private fixtures live in the lane's own test module. |
+| `specs/03_*.md` and `specs/25_*.md` section 6 | Changes only through a contract change request. |
 | `specs/23_TASK_BOARD.md` | Everyone ticks only their own task line, in the pull request that completes it. The PM is the only one who adds, removes or reorders tasks. |
 | `CHANGELOG.md` | Not edited by hand in feature pull requests; generated from commit messages at release. |
 
@@ -134,9 +132,9 @@ Use this when a task cannot be completed without changing something in
 5. The decision is recorded in [Spec 24](24_DECISIONS_AND_OPEN_QUESTIONS.md).
 6. The blocked task continues.
 
-The `_core` API of [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 6 is part of the contract:
-adding a function is an ordinary pull request reviewed by the RS lead; changing or removing one is a
-contract change request.
+The Python-visible API of [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 6 and the host traits of
+section 7 are part of the contract: adding a name is an ordinary pull request reviewed by the RS lead;
+changing or removing one is a contract change request.
 
 Before the M0 freeze, contract changes are ordinary pull requests by the FND lane.
 
@@ -192,8 +190,8 @@ needs, given explicitly.
 | The spec section | The file and section named on the card |
 | Standing rules | [Spec 19](19_CODING_RULES.md) and [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md). Put a pointer to them in the repository's agent instruction file so every session loads them. |
 | The boundary | "Change only these files: ... If you believe another file must change, stop and report." |
-| The check | "Finish only when `make check` passes (it builds the Rust core, then runs the Rust and Python checks). Paste the output." |
-| The toolchain | For Rust or binding tasks: "Run `maturin develop` after every change under `crates/`; `pytest` uses the installed build." |
+| The check | "Finish only when `make check` passes (it runs the Rust checks, builds the extension, then runs the Python checks). Paste the output." |
+| The toolchain | "`cargo test` needs no Python except for `vt-py`. Run `maturin develop` after changing `vt-py` or any crate it uses, before `pytest`." |
 
 ### 9.2 Brief template
 
@@ -261,8 +259,8 @@ Three tiers of AI developer are used. The tier follows the kind of work and the 
 
 | Tier | Gets | Examples |
 |---|---|---|
-| **Strong** | Almost all backend work that is hard, shared or on the critical path: size `L`; **all Rust work on the binding, the ledger, the account and the reconciler**; anything in a hot file; money, accounting and causality logic; network clients | `RS-02` to `RS-06`, `SER-01`, `ACC-02`, `ACC-04`, `ENG-03`, `ENG-11`, `RSK-05`, `OPT-08`, `LIV-06`, `LIV-12`, `DAT-08`, `TA-10` |
-| **Medium** | Medium-size backend work with a clear spec and one owned file, and all frontend work; small, well-specified Rust modules with worked examples (for example `RSK-02`, `OPT-05`, `OPT-06`) when a strong Rust reviewer is assigned | Operator modules (`TA-03` to `TA-09`), `PRF-01` to `PRF-03`, CLI command modules and helpers (`CLI-13`, `CLI-14`), `DAT-01`, `DAT-02`, the dataset tasks (`DAT-10` to `DAT-12`), every `WEB-*` task |
+| **Strong** | Almost all backend work that is hard, shared or on the critical path: size `L`; **the binding and alpha host, the `Series` engine, the ledger, the account and the reconciler**; anything in a hot file; money, accounting and causality logic; network clients | `RS-02` to `RS-06`, `SER-01`, `ACC-02`, `ACC-04`, `ENG-03`, `ENG-11`, `RSK-05`, `OPT-08`, `LIV-06`, `LIV-12`, `DAT-08`, `TA-10` |
+| **Medium** | Medium-size backend work with a clear spec and one owned file, and all frontend work; small, well-specified Rust modules with worked examples (for example `RSK-02`, `OPT-05`, `OPT-06`, operator modules) when a strong Rust reviewer is assigned | Operator modules (`TA-03` to `TA-09`), `PRF-01` to `PRF-03`, CLI command modules and helpers (`CLI-13`, `CLI-14`), `DAT-01`, `DAT-02`, the dataset tasks (`DAT-10` to `DAT-12`), every `WEB-*` task |
 | **Light** | Simple tasks: documentation, test cases, unit tests from worked examples, checklists, configuration files, mechanical removals | `DOC-*`, `QA-05`, `PRF-04`, `SER-08`, `REG-08`, `FND-11`, `FND-12`, `FND-01`, `ACC-05`, `OPT-04` |
 
 Rules of thumb:

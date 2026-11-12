@@ -26,16 +26,16 @@ M0 Foundation ──► M1 Research core ──► M2 Trust ──┬──► M
 
 | Milestone | Name | Outcome in one sentence | Tasks | Effort (dev-days) |
 |---|---|---|---|---|
-| M0 | Foundation | The skeleton, the Rust workspace and Python binding, contracts, CI and fixtures exist, so lanes can work in parallel. | 20 | 20.0 |
-| M1 | Research core | A user backtests an alpha on crypto data from the CLI (Rust ledger behind a Python alpha) and can trust the mechanics. Output is Markdown by default. | 65 | 84.5 |
+| M0 | Foundation | The Rust workspace, the Python alpha host and `pbt` launcher, the design spike, contracts, CI and fixtures exist, so lanes can work in parallel. | 20 | 20.0 |
+| M1 | Research core | A user backtests a Python alpha on crypto data from the Rust CLI and can trust the mechanics. Output is Markdown by default. | 66 | 86.0 |
 | M2 | Trust | Stops, breakers, the causality checker, the wider indicator set, and datasets: download Binance public data with progress and cancel, list, show, preview and refresh them. | 33 | 44.0 |
 | M3 | Research workflow | Parameter sweeps with out-of-sample reporting, run history, stable JSON, agent skill, installable wheels. | 16 | 21.5 |
 | M4 | Web UI | The research workflow and the datasets page (download, refresh, progress, cancel) in a browser. | 14 | 24.0 |
 | M5 | Paper trading | The same alpha runs bar by bar on Binance live bars (or a replay) against a simulated broker, with replay parity. | 12 | 22.0 |
 | M6 | Extras | Custom feed and broker extension, optional terminal UI, backlog items. | 6 | 13.0 |
-| | **Total** | | **166** | **229.0** |
+| | **Total** | | **167** | **230.5** |
 
-Version 1 (M0 to M3) is 170.0 dev-days by this measure. These figures include the Rust binding tasks but not the 20 to 30% premium expected for the first Rust modules ([Spec 23](23_TASK_BOARD.md) section 1.0); the PM re-estimates after M0.
+Version 1 (M0 to M3) is 171.5 dev-days by this measure. These figures include the Rust binding tasks but not the 20 to 30% premium expected for the first Rust modules ([Spec 23](23_TASK_BOARD.md) section 1.0); the PM re-estimates after M0.
 
 Effort is the sum of task sizes on the board (`S` = 0.5, `M` = 1.5, `L` = 4 days). It assumes the
 developer has read the spec and excludes review, rework and waiting. For planning, multiply by
@@ -52,17 +52,17 @@ criteria, and a demo script that must run on a clean checkout.
 | | |
 |---|---|
 | **Goal** | Make parallel work safe: structure, names, tools. |
-| **Delivers** | Repository layout; Rust workspace and the PyO3 module `vector_trading._core` (`maturin develop` works); frame exchange spike and decision record; error mapping and cancel plumbing; CI (Rust and Python); error tree; domain types in both languages; schema constants; architecture tests; frozen contracts (Spec 03 and the `_core` API) as typed stubs; shared fixtures and fakes; setup script; prototype audit |
+| **Delivers** | Repository layout; the six-crate Rust workspace and the PyO3 module `vector_trading._core` (`maturin develop` works, the `pbt` launcher runs); the spike and decision record (Series/alpha-host design, FFI cost, compile time, abi3); error mapping and Python-visible types; CI (Rust and Python); error tree; domain types; schema constants; architecture tests; frozen contracts (Spec 03 and the Python-visible API and host traits of Spec 25) as typed stubs; shared fixtures and fakes (`vt-testkit`); setup script; prototype audit |
 | **Lanes active** | FND, RS, DOC |
 | **People** | 2 to 3. Keep it small; the binding tasks are sequential and need one strong Rust developer. |
-| **Needs from PM** | Q-01, Q-02, Q-11, Q-12, Q-14, Q-15, Q-16, Q-17 |
+| **Needs from PM** | Q-01, Q-02, Q-11, Q-12, Q-14, Q-16, Q-17, Q-18 |
 
 Exit criteria:
 
 - [ ] `make check` passes locally and in CI on an (almost) empty implementation, including `cargo fmt`, `clippy`, `cargo test`, `cargo deny` and `maturin develop`.
-- [ ] `import vector_trading._core` works after `maturin develop`; a 1-million-row frame crosses the boundary without copying; two threads can call into Rust at once ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 15).
+- [ ] `maturin develop` builds the wheel and `pbt version` runs; a Python alpha is called from Rust threads and its `Series` calls release the GIL; the FFI cost per call is measured against the budget ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 14).
 - [ ] Every module of [Spec 02](02_ARCHITECTURE.md), section 2 exists with signatures.
-- [ ] The contract freeze review is held and [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) and the `_core` API of [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 6 are marked frozen.
+- [ ] The contract freeze review is held and [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) and the Python-visible API and host traits of [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) sections 6 and 7 are marked frozen.
 - [ ] Fakes exist for the account and the profile, so M1 lanes can start against them.
 - [ ] The prototype audit lists a verdict per existing module.
 
@@ -71,7 +71,7 @@ Demo:
 ```bash
 bash setup.sh --no-dev && bash setup.sh      # checks the Rust toolchain, runs maturin develop
 make check
-python -c "import vector_trading._core as c; print(c.version())"
+pbt version
 python -c "import vector_trading as vt; print(vt.__version__, sorted(vt.__all__)[:5])"
 ```
 
@@ -80,7 +80,7 @@ python -c "import vector_trading as vt; print(vt.__version__, sorted(vt.__all__)
 | | |
 |---|---|
 | **Goal** | The first backtest whose mechanics are right: per-symbol indicators, quantity steps and minimum order values, fees, next-bar fills, honest metrics. |
-| **Delivers** | `Series` / `DataFrame` and tier-1 operators (Python); registry, discovery, import check (Python); the Rust core: profiles and calendar, simulated account, reconciler, weight pipeline (mode, cap, gross), backtest loop, metrics, panel normalization and validation, sample generator; the Python backtest wrapper and result object; prefix pre-check; snapshot store for single runs; CLI `backtest`, `alphas`, `profiles`, `data`, `version`; loader, validator, sample generator; three playbook alphas; README |
+| **Delivers** | `Series` / `DataFrame` and tier-1 operators (Rust, with their Python classes); registry, discovery, import check and the alpha host; profiles and calendar, simulated account, reconciler, weight pipeline (mode, cap, gross), backtest loop, metrics, panel normalization and validation, sample generator, loader, store and result object; prefix pre-check; snapshot store for single runs; CLI `backtest`, `alphas`, `profiles`, `data`, `version`; loader, validator, sample generator; three playbook alphas; README |
 | **Lanes active** | SER, TA, PRF, ACC, RSK, ENG, REG, OPT (store), CLI, DAT, DOC, QA, RS |
 | **People** | Up to 10 in parallel after wave 1 (see the waves on the task board). The TA lane alone takes up to 6. |
 | **Needs from PM** | Q-03, Q-04, Q-05, Q-08; review of D-24 and D-25 |
@@ -234,7 +234,7 @@ Number of tasks per lane and milestone (from the task board).
 | Lane | M0 | M1 | M2 | M3 | M4 | M5 | M6 | Total |
 |---|---|---|---|---|---|---|---|---|
 | FND | 13 | | | | | | | 13 |
-| RS | 6 | 1 | | 1 | | | | 8 |
+| RS | 6 | 2 | | 1 | | | | 9 |
 | SER | | 7 | 1 | | | | | 8 |
 | TA | | 9 | 6 | | | | 1 | 16 |
 | PRF | | 8 | | | | | | 8 |
@@ -250,7 +250,7 @@ Number of tasks per lane and milestone (from the task board).
 | TUI | | | | | | | 3 | 3 |
 | DOC | 1 | 2 | | 3 | | | | 6 |
 | QA | | 2 | 2 | 1 | | | | 5 |
-| **Total** | **20** | **65** | **33** | **16** | **14** | **12** | **6** | **166** |
+| **Total** | **20** | **66** | **33** | **16** | **14** | **12** | **6** | **167** |
 
 `QA-04` (milestone acceptance) is listed once under M1 and is repeated at the end of every
 milestone.
@@ -299,7 +299,7 @@ assumptions block. They are what makes the numbers worth reading.
 
 | Before | Decide |
 |---|---|
-| M0 starts | Q-01 license, Q-02 metadata, Q-11 hosting, Q-12 tracker, Q-14 refactor or rewrite (after `FND-11`), Q-15 the Rust/Python boundary, Q-16 platforms and wheel form, Q-17 version policy |
+| M0 starts | Q-01 license, Q-02 metadata, Q-11 hosting, Q-12 tracker, Q-14 refactor or rewrite (after `FND-11`), Q-16 platforms, Q-17 version policy, Q-18 custom Python per-symbol functions |
 | M1 starts | Q-03 who verifies Binance facts, Q-05 alias |
 | M1 ends | Confirm D-24 (fill convention) and D-25 (sample symbols) |
 | M2 starts | Q-06 candlesticks, Q-07 indicator source (D-18), D-23 balanced mode |

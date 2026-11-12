@@ -17,81 +17,76 @@ curves.
 
 ## 2. Test layout
 
+Almost all tests are Rust ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 13). Python tests exist
+only for what is Python: the playbook alphas, the alpha host seam, the stubs and the `pbt` launcher.
+
 ```
+crates/<crate>/
+├── src/**/*.rs                    # unit tests next to the code (#[cfg(test)]), one block per module
+├── tests/                         # integration tests: architecture.rs, golden.rs, properties.rs,
+│                                  #   invariants.rs (vt-app), json_schemas.rs and cli_*.rs (vt-cli)
+├── fixtures/                      # panel builders, fake accounts, fake alphas (FnAlpha), fixed clock
+└── benches/                       # criterion benchmarks
+
 tests/
-├── conftest.py                    # global fixtures: registry reset, temp dirs, fixed clock
-├── fixtures/
-│   ├── panels.py                  # panel builders
-│   ├── fakes.py                   # FakeAccount, FakeBroker, FixedClock
-│   └── profiles.py                # small test profiles
-├── unit/
-│   ├── core/test_series.py ...    # mirrors the package tree, one test file per module
-│   ├── ta/test_ts_trend.py ...
-│   ├── engine/ ...
-│   └── ...
-├── integration/                   # several modules together, CLI end to end
-├── golden/                        # stored expected outputs with their explanation
+├── python/                        # pytest: playbook alphas, host and decorator rules, stubs,
+│   │                              #   console script end to end (subprocess), perf
+│   ├── conftest.py                # registry reset, temp dirs
+│   └── test_*.py                  # one file per concern
+├── golden/                        # stored expected outputs with their explanation, read by both suites
 │   ├── ta/                        # reference indicator values
 │   ├── backtest_basic/
 │   └── ...
-├── perf/                          # performance tests (nightly)
-├── reference/                     # optional Python oracle of the ledger (not shipped)
-└── test_architecture.py           # layering and import bans (Python side)
-
-crates/vt-core/
-├── src/**/*.rs                    # Rust unit tests next to the code (#[cfg(test)])
-├── tests/                         # Rust integration tests: architecture.rs, golden.rs, properties.rs
-└── benches/                       # criterion benchmarks
+├── fixtures/                      # small data files; tests/fixtures/alphas/leaky.py
+└── reference/                     # optional Python oracle of the ledger (not shipped)
 ```
 
-Rule: **one test file per source module**, same relative path. Two developers working on two
-modules never edit the same test file. In Rust the unit tests of a module live in that module's
-`#[cfg(test)]` block, so the same rule holds by construction.
+Rule: **one test block or file per source module**, same relative path. Two developers working on two
+modules never edit the same test file; in Rust the unit tests of a module live in that module's
+`#[cfg(test)]` block, so the rule holds by construction.
 
 **Shared golden files.** The expected values of the worked examples and golden scenarios
-(`tests/golden/`) are read by both `cargo test` and `pytest`, so the Rust core and the Python API are
-checked against the same numbers ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 12).
+(`tests/golden/`) are read by both `cargo test` and `pytest`, so the Rust engine and the Python API
+are checked against the same numbers.
 
-### 2.1 Markers
+### 2.1 Markers and profiles
 
-| Marker | Meaning | Runs in |
+| Marker (Python) / mechanism (Rust) | Meaning | Runs in |
 |---|---|---|
 | (none) | Fast unit test, under 0.2 s each | Every pull request |
-| `integration` | Uses files, the CLI or several layers | Every pull request |
+| `integration` / files under `crates/*/tests/` | Uses files, the CLI or several layers | Every pull request |
 | `golden` | Compares against stored output | Every pull request |
-| `slow` | Over 2 s | Nightly and before release |
-| `perf` | Checks a time budget | Nightly |
+| `slow` / `#[ignore]` run with `--ignored` | Over 2 s | Nightly and before release |
+| `perf` / `criterion` | Checks a time budget | Nightly |
 | `reference` | Needs TA-Lib installed (used to regenerate golden values) | Manual |
-| `network` | Calls the real Binance public API | Manual only, never in CI |
+| `network` / `#[ignore]` with the `network` feature | Calls the real Binance public API | Manual only, never in CI |
 
-Rust tests have no markers: `cargo test` runs everything fast; long property runs use the `PROPTEST_CASES`
-environment variable (default 256, nightly 5,000).
+Property tests use the `PROPTEST_CASES` environment variable (default 256, nightly 5,000).
 
 ## 3. What each kind of code must have
 
 | Code | Required tests |
 |---|---|
-| `Series` / `DataFrame` method | Value test on a hand-written panel; **two-symbol isolation** (result for A unchanged when B is present); null behaviour; type errors |
+| `Series` / `DataFrame` method | Value test on a hand-written panel; **two-symbol isolation** (result for A unchanged when B is present); null behaviour; type errors; the same method called from Python through the host |
 | `ta` operator | The six rules in [Spec 05](05_TA_OPERATOR_CATALOG.md), section 9: hand case, panel isolation, prefix property, nulls, reference comparison, memory class |
-| Loop kernel | Comparison with a slow reference implementation on random input; prefix property |
+| Loop kernel | Comparison with a slow reference implementation on random input (`proptest`); prefix property |
 | Profile field or rule | Valid case, invalid case with the exact problem text, YAML round trip |
 | Calendar function | Weekday, weekend, holiday, year boundary, 24x7 profile |
-| Rust module (any) | `cargo test` unit tests, `clippy` clean, a doc comment per public item; a binding test in Python for every function exposed through `_core` |
-| Simulated account | The shared behaviour suite (a Rust `account_suite` run against `SimAccount` and a fake) plus `SimAccount` cases; property tests in section 5 |
-| Reconciler | Worked examples E1 to E10 of [Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) as Rust tests and golden files; property tests; determinism |
+| Simulated account | The shared behaviour suite (run against `SimAccount` and a fake) plus `SimAccount` cases; property tests in section 5 |
+| Reconciler | Worked examples E1 to E10 of [Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) as tests and golden files; property tests; determinism |
 | Weight pipeline, stops, breakers | Worked examples W1 to W9 of [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md); property tests; symmetry test for stops |
-| Backtest engine (Rust ledger and Python wrapper) | Golden scenarios through `cargo test` and through `backtest()`; invariants in section 4; determinism; thread-count invariance |
+| Backtest engine | Golden scenarios through `cargo test` (Rust fake alphas) and through the Python `backtest()` (Python alphas); invariants in section 4; determinism; thread-count invariance |
 | Metric | Hand-computed value on a short equity series; the `None` cases |
-| Binding (`vt-py`) | Frame round trip and zero-copy check, dict validation errors, exception mapping, `CancelFlag`, progress cadence, GIL release with two threads, enum and default contract tests ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 9) |
-| Binance client and feed | Recorded REST pages and WebSocket messages in `tests/fixtures/binance/`; pagination, closed-bar filter, reconnect with backfill, rate-limit retry; a grep test that no order endpoint appears |
+| Alpha host (`vt-py`) | Decorator rules and errors, parameter coercion, Python exceptions mapped to `AlphaError`, GIL release with two threads, guard flags isolated per thread, `@register_ta` custom operator, banned methods raised from Python, stubs checked with `mypy.stubtest` |
+| Binance client and feed | Recorded REST pages and stream messages in `tests/fixtures/binance/`; pagination, closed-bar filter, reconnect with backfill, rate-limit retry; a grep test that no order endpoint appears |
 | Snapshot store | Round trip; pagination; atomic write under a simulated crash; migration from an empty file |
 | CLI command | Markdown output golden test (stable text, no colour codes, every table row has the same cell count); `--json` validated against the schema; each error path's exit code; for long commands, the progress events and the cancel path (exit code 4, no partial output) |
-| Alpha in the playbook | Runs on the sample; passes `check_alpha`; output type and alignment |
+| Alpha in the playbook | Runs on the sample through the Python host; passes `check_alpha`; output type and alignment |
 | Bug fix | A test that fails before the fix and passes after it |
 
 ## 4. System invariants
 
-These are tested in `tests/integration/test_invariants.py` over several alphas, profiles and random
+These are tested in `crates/vt-app/tests/invariants.rs` (Rust fake alphas) and `tests/python/test_invariants.py` (playbook alphas) over several alphas, profiles and random
 seeds. A change that breaks one is wrong, whatever else it improves.
 
 | # | Invariant |
@@ -109,8 +104,8 @@ seeds. A change that breaks one is wrong, whatever else it improves.
 
 ## 5. Property-based tests
 
-Written with `proptest` in Rust (for the core) and `hypothesis` in Python (for the wrappers and the
-API). Kept small (default 100 to 256 examples) so they stay fast; a nightly profile runs thousands.
+Written with `proptest`. Kept small (default 256 examples) so they stay fast; a nightly profile runs
+thousands.
 
 | Target | Property |
 |---|---|
@@ -123,13 +118,14 @@ API). Kept small (default 100 to 256 examples) so they stay fast; a nightly prof
 
 ## 6. Golden tests
 
-A golden test stores an expected output that a person has checked.
+A golden test stores an expected output that a person has checked. `cargo insta` snapshots are used for
+CLI Markdown and JSON output; they are golden files in the same sense.
 
 | Rule | Detail |
 |---|---|
 | Location | `tests/golden/<name>/` with input, expected output (CSV or JSON, readable in a diff) and a `README.md` explaining how the numbers were obtained |
 | Size | Small enough to verify by hand: a dozen bars, a few symbols |
-| Update | `pytest --update-golden` rewrites the files. The pull request must explain **why** the expected output changed. A reviewer from the ENG lane must approve. |
+| Update | `cargo test` with `UPDATE_GOLDEN=1` (and `pytest --update-golden`) rewrite the files. The pull request must explain **why** the expected output changed. A reviewer from the ENG lane must approve. |
 | Never | Regenerate a golden file just to make a failing test pass |
 
 Indicator reference values in `tests/golden/ta/` are produced by
@@ -138,6 +134,9 @@ golden directory. CI never needs TA-Lib.
 
 ## 7. Fixtures
 
+Rust fixtures live in the `vt-testkit` dev-only crate. Python tests use small helpers in
+`tests/python/` only where a Python test needs them.
+
 | Fixture | Content |
 |---|---|
 | `tiny_panel` | 2 symbols x 10 daily bars with round numbers, written out in the fixture file so tests can state expected values |
@@ -145,47 +144,45 @@ golden directory. CI never needs TA-Lib.
 | `trend_panel`, `flat_panel`, `gap_panel` | One symbol each with a known shape, for stops and fills |
 | `unbalanced_panel` | A late listing and a halt |
 | `test_profile`, `test_profile_short` | Minimal profiles with simple numbers (lot 0.01, min notional 5, fee 10 bps); the second allows shorts and leverage 2 |
-| `fake_account` | In-memory `Account` with scripted answers, for reconciler tests |
-| `fixed_clock` | `Clock` returning a set time |
-| `tests/fixtures/alphas/leaky.py` | An alpha that normalizes by a whole-sample statistic through a custom route, used to prove that the prefix test fails when it should |
-| `clean_registries` (autouse) | Clears alpha, operator and profile registrations made by a test |
+| `FakeAccount` | In-memory `Account` with scripted answers, for reconciler tests |
+| `FnAlpha` | A Rust closure used as an alpha (`AlphaProvider`), so backtest, check, optimize and the CLI are tested without Python |
+| `FixedClock` | A clock returning a set time |
+| `tests/fixtures/alphas/leaky.py` and a Rust `LeakyAlpha` | An alpha that normalizes by a whole-sample statistic, used to prove that the prefix test fails when it should |
+| `clean_registries` (autouse, Python) / registry reset helper (Rust) | Clears alpha, operator and profile registrations made by a test |
 | `store` | `SnapshotStore` on a temp file |
 
 Tests must not use real market data. Only the committed synthetic sample and fixtures.
 
 ## 8. Coverage
 
-| Package | Minimum line coverage |
+| Crate | Minimum line coverage (`cargo llvm-cov`) |
 |---|---|
-| `crates/vt-core` (Rust, `cargo llvm-cov`) | 90% |
-| `core`, `risk`, `engine` (Python) | 90% |
-| `ta`, `data`, `optimize`, `store` (Python) | 85% |
-| `cli` | 75% |
-| `paper` (from M5) | 80% |
-| Whole package | 85% |
+| `vt-core`, `vt-frame`, `vt-app` | 90% |
+| `vt-io` | 85% |
+| `vt-cli` | 75% |
+| Paper trading code (from M5) | 80% |
 
 **[CI]** The build fails below these numbers. Coverage is a floor, not a goal: a module at 100%
-without the invariants of section 4 is not well tested.
+without the invariants of section 4 is not well tested. Python files have no coverage gate; the
+playbook alphas must run.
 
 ## 9. CI pipeline
 
 | Job | Trigger | Steps |
 |---|---|---|
 | `rust` | Every push | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo deny check`, `cargo llvm-cov` gate |
-| `lint` | Every push | `ruff format --check`, `ruff check` |
-| `build` | Every push, Linux, macOS, Windows | `maturin build`, install the wheel in a clean virtual environment, import smoke test |
-| `types` | Every push | `mypy vector_trading` |
-| `test` | Every push, Python 3.11 and 3.12, minimum and latest Python Polars | `maturin develop`, then `pytest -m "not slow and not perf and not reference and not network"` with coverage |
-| `contracts` | Every push | Architecture tests (Python and Rust), public API test, enum and default contract tests, JSON schema tests |
-| `web` | When `web/` or `cli/schemas/` changes | `npm run check`, unit tests, type generation check |
-| `nightly` | Daily | `slow`, `perf`, `criterion` benchmarks with baseline comparison, the large proptest and hypothesis profiles, end-to-end flows |
+| `build` | Every push, Linux, macOS, Windows | `maturin build` (abi3), install the wheel in a clean virtual environment with no other packages, `pbt version`, `pbt backtest -a sample_momentum` |
+| `python` | Every push, Python 3.11 and 3.12 | `maturin develop`, `ruff format --check`, `ruff check`, `mypy`, `mypy.stubtest`, `pytest -m "not slow and not perf and not reference and not network"` |
+| `contracts` | Every push | Architecture tests (crate and module rules, forbidden `std` calls and crates), public API and stubs test, JSON schema tests, no order endpoint in the tree |
+| `web` | When `web/` or `vt-cli/schemas/` changes | `npm run check`, unit tests, type generation check |
+| `nightly` | Daily | `slow`, `perf`, `criterion` benchmarks with baseline comparison, the large proptest profile, end-to-end flows |
 | `docs` | When `README.md` or `skills/` changes | Runs every documented command |
 
 A pull request needs all push-triggered jobs green and one approving review from the owning lane.
 
 ## 10. Performance tests
 
-- Budgets are the tables in [Spec 02](02_ARCHITECTURE.md), section 7 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md), section 13. Rust budgets are `criterion` benchmarks.
+- Budgets are the tables in [Spec 02](02_ARCHITECTURE.md), section 7 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md), section 14, measured by `criterion` benchmarks and a few Python end-to-end timings.
 - Each test runs the operation three times and compares the best time with the budget times a
   machine factor read from an environment variable (default 1.0), so slower CI machines can be
   calibrated once.
@@ -208,12 +205,12 @@ deleted within two working days. It is never marked "retry".
 
 ## 13. Acceptance checklist
 
-- [ ] The directory layout of section 2 exists and CI runs the jobs of section 9.
+- [ ] The layout of section 2 exists and CI runs the jobs of section 9.
 - [ ] The fixtures of section 7 exist and are documented in `tests/fixtures/README.md`.
-- [ ] `tests/integration/test_invariants.py` covers I1 to I10.
+- [ ] The invariant suites cover I1 to I10.
 - [ ] Operators and playbook alphas are enumerated automatically for I4.
 - [ ] Coverage gates are enforced.
-- [ ] `pytest --update-golden` exists and is documented.
+- [ ] The golden update flag exists for Rust and Python and is documented.
 
 ## 14. Tasks
 
