@@ -10,8 +10,10 @@
 
 ## 1. What VectorTrading is
 
-VectorTrading is a Python package and command-line tool (`pbt`) for researching, simulating and
-paper trading bar-based strategies. It simulates; it never sends an order to an exchange.
+VectorTrading is a Python package with a Rust simulation core, and a command-line tool (`pbt`), for
+researching, simulating and paper trading bar-based strategies. Alphas are written in Python; the
+backtest and paper trading simulation runs in Rust. It simulates; it never sends an order to an
+exchange.
 
 A user writes one Python function, called an **alpha**. The alpha reads a table of price bars and
 returns a **target weight** for every symbol at every bar. Everything else is done by the platform:
@@ -76,8 +78,16 @@ Every capability is available from `pbt`. Output is Markdown by default (read by
 clients of the CLI. No business logic lives in a UI.
 
 ### P7. Small core, optional extras
-The research core depends on `polars`, `typer`, `rich` and `pyyaml` only. UI, Binance connectivity and
-the terminal UI are optional extras installed separately.
+The Python side depends on `polars`, `typer`, `rich` and `pyyaml` only; the Rust simulation core
+ships compiled inside the package. UI, Binance connectivity and the terminal UI are optional extras
+installed separately.
+
+### P9. Python to write ideas, Rust to run them
+Alphas are Python functions on a Polars-backed `Series` API, because that is where authors and AI
+agents are productive. Everything that simulates (the ledger, the account, the reconciler, risk,
+metrics, the paper trading step) is Rust, because that is where speed and correctness matter, and
+because one implementation of the step makes backtest and paper trading agree by construction
+([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)).
 
 ### P8. Honest numbers
 - Performance claims in the docs must be measurable by a test.
@@ -90,7 +100,8 @@ the terminal UI are optional extras installed separately.
 
 | Area | Included |
 |---|---|
-| Alpha authoring | `DataFrame` / `Series` wrapper with pandas-like methods, `ta` operator library (tier 1 and 2), `@register_alpha`, `@register_ta` |
+| Alpha authoring (Python) | `DataFrame` / `Series` wrapper with pandas-like methods, `ta` operator library (tier 1 and 2), `@register_alpha`, `@register_ta` |
+| Simulation core (Rust) | Ledger, simulated account, reconciler, weight pipeline, stops and breakers, metrics, market rules, grid helpers, exposed to Python as `vector_trading._core` |
 | Safety | Causality guard, prefix test, lookback measurement (`pbt check`) |
 | Markets | Binance spot (built-in profile) and custom YAML profiles |
 | Account | One simulated account: cash, signed positions, fees, optional leverage limit. No settlement, margin calls, tax or funding. |
@@ -129,7 +140,8 @@ the terminal UI are optional extras installed separately.
 |---|---|
 | **Bar** | One row of open, high, low, close, volume for one symbol and one time interval. |
 | **Panel** | A long table of bars for many symbols: one row per `(symbol, datetime)`. |
-| **Alpha** | A registered function `alpha(df, **params) -> Series` that returns target weights. |
+| **Alpha** | A registered Python function `alpha(df, **params) -> Series` that returns target weights. |
+| **Core** | The Rust crate `vt-core` and its PyO3 module `vector_trading._core`: the simulation and market rules. |
 | **Target weight** | Signed exposure of one symbol divided by account equity. `0.10` means 10% long, `-0.10` means 10% short. |
 | **Gross exposure** | Sum of absolute weights. |
 | **Net exposure** | Sum of signed weights. |
