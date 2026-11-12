@@ -11,9 +11,9 @@ Tags: **[spec]** / **[proposed]** ([legend](README.md#2-legend)). Numbers are il
 
 ## A1. `pbt version`
 
-Must run in **under 0.3 seconds**: no heavy imports. Read the versions with `importlib.metadata`
-(`version("vector-trading")`, `version("polars")`) and `platform.python_version()`; never `import polars`
-here. See [08 §6](08_implementation_guide.md#6-start-up-time) for the package-import caveat.
+Must run in **under 0.2 seconds**. The values are compile-time constants of the Rust build (package
+version, Polars crate version) plus the interpreter version passed by the launcher; it reads no files.
+See [08 §6](08_implementation_guide.md#6-start-up-time).
 
 Markdown:
 
@@ -74,7 +74,7 @@ Items are sorted by name. There is no filter flag; use `jq` (`select(.kind=="cs"
 
 ## A3. `pbt metrics list`
 
-Prints the metric registry (`METRICS` in the Rust core, `crates/vt-core/src/metrics.rs`, read through `_core.metrics_registry()`): the key, and a one-line description. The
+Prints the metric registry (`METRICS` in the Rust core, `crates/vt-core/src/metrics.rs`, exposed by the library): the key, and a one-line description. The
 keys are valid values for `pbt optimize --objective` and for `pbt runs show --order-by` (for the
 step columns). Larger is better for every objective (`max_drawdown` is negative, so larger means shallower).
 
@@ -129,7 +129,7 @@ Behaviour:
    fixes it** (for example `cd web && npm install && npm run build`) and exit 1 with `CONFIG_ERROR`.
 2. Start `npm run start` in `web/` with an **argument list** (never a shell string) and the environment
    `PBT_BIN` (path of this `pbt`), `VT_PROJECT_ROOT` (the working directory), `PORT`, `HOSTNAME`.
-   Only `cli/cmd_ui.py` (and the web bridge) may start processes.
+   Only `crates/vt-cli/src/commands/ui.rs` (and the web bridge) may start processes.
 3. Print `Web UI: http://127.0.0.1:3000` on **stderr**, forward `SIGINT`/`SIGTERM` to the child, and exit
    with the child's exit code.
 
@@ -331,5 +331,5 @@ pbt paper stop --flatten
 # Part D. Deferred
 
 `pbt tui` (the optional two-screen terminal monitor, [Spec 17](../../specs/17_TERMINAL_UI.md), M6) is not in
-the command tree of Spec 13. If implemented it prints a clear install hint when the `tui` extra is
+the command tree of Spec 13. If implemented it prints a clear hint when the `tui` feature is
 missing.

@@ -277,7 +277,7 @@ Example: `pbt data sample -o data/sample_crypto_panel.parquet --seed 7`.
 
 **Purpose.** Download **public** Binance klines and symbol filters into a Parquet panel with progress
 and cancel. Only public market-data endpoints are used: no API key, no account endpoint, nothing
-signed. Needs the extra: `pip install -e ".[binance]"` (a missing extra is `CONFIG_ERROR` with that
+signed. Built into the wheel (cargo feature `binance`; a build without it gives `CONFIG_ERROR` with that
 install hint **[proposed]**).
 
 ### 6.1 Flags
@@ -483,7 +483,7 @@ Examples: `pbt data refresh binance_1h`, `pbt data refresh binance_1h --append -
 | Situation | `error.code` | Exit |
 |---|---|---|
 | File missing, schema violation, empty panel, unknown dataset, dataset without a recipe, unknown exchange symbol, network failure after retries | `DATA_ERROR` | 1 |
-| Existing output without `--append`/`--overwrite`, bad flag combination, `--limit` over 1,000, missing `binance` extra | `CONFIG_ERROR` | 1 |
+| Existing output without `--append`/`--overwrite`, bad flag combination, `--limit` over 1,000, build without the `binance` feature | `CONFIG_ERROR` | 1 |
 | Bad profile for `--profile` | `PROFILE_INVALID` | 1 |
 | Cancelled | `CANCELLED` | 4 |
 

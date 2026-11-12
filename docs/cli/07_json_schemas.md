@@ -10,8 +10,8 @@ payload of `--ndjson`). Tags: **[spec]** is a field list from Spec 13 §5 (types
 
 | Rule | Detail |
 |---|---|
-| Where the schema files live | `vector_trading/cli/schemas/<name>.json`, JSON Schema draft 2020-12. File name = schema id without the `vt.` prefix: `vt.backtest.v1` is `backtest.v1.json`, `vt.runs.list.v1` is `runs.list.v1.json` **[proposed naming]**. |
-| What validates them | `tests/integration/test_json_schemas.py` (task CLI-09) runs each command with `--json` and validates stdout with `jsonschema` (in the `dev` extra). The web UI generates TypeScript types from these files. |
+| Where the schema files live | `crates/vt-cli/schemas/<name>.json`, JSON Schema draft 2020-12. File name = schema id without the `vt.` prefix: `vt.backtest.v1` is `backtest.v1.json`, `vt.runs.list.v1` is `runs.list.v1.json` **[proposed naming]**. |
+| What validates them | `crates/vt-cli/tests/json_schemas.rs` (task CLI-09) runs each command with `--json` in process and validates stdout with the `jsonschema` crate. The web UI generates TypeScript types from these files. |
 | Strictness | Every object lists `required` fields. Objects set `"additionalProperties": true` so that fields can be added within `v1`. |
 | Compatibility | Adding a field is allowed within `v1`. Removing or renaming a field, or changing its meaning, needs `v2` and a contract change request ([Spec 21](../../specs/21_TEAM_WORKFLOW.md) §6). |
 | Nullability | A field marked `?` is always present and may be `null`. Optional keys do not exist: a schema field is never missing. |
@@ -53,7 +53,7 @@ Failure:
 
 NDJSON `result` and `error` events carry the same fields plus `"event"` ([01 §8](01_conventions.md#8-ndjson-events)).
 
-Example schema file, `vector_trading/cli/schemas/version.v1.json` (use it as the pattern for all the others):
+Example schema file, `crates/vt-cli/schemas/version.v1.json` (use it as the pattern for all the others):
 
 ```json
 {

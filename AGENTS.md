@@ -1,6 +1,6 @@
 # VectorTrading Developer Guide
 
-VectorTrading is a bar-based quantitative strategy research and backtesting framework: alphas are written in Python (vectorized Series/DataFrame API, technical analysis operators), and the simulation core (simulated broker, risk pipeline, backtest ledger, metrics, paper trading step) is written in Rust with Polars and bound to Python through PyO3. It also has parameter optimization and a CLI (`pbt`).
+VectorTrading is a bar-based quantitative strategy research and backtesting framework written in Rust (Polars crate) and shipped as one Python wheel. Python is only the alpha code and custom Python functions: the `Series`/`DataFrame` API, technical analysis operators, the simulated broker, risk pipeline, backtest ledger, metrics, optimizer, data layer, store, paper trading and the CLI (`pbt`) are all Rust.
 
 specs and files must stand alone: never mention other repositories or products.
 
@@ -8,38 +8,38 @@ specs and files must stand alone: never mention other repositories or products.
 Before modifying code, read in this exact order:
 1. `specs/03_DATA_MODEL_AND_CONTRACTS.md` — Authoritative data models, types, schemas, and contracts.
 2. `specs/19_CODING_RULES.md` — Code style, architectural boundaries, and conventions.
-3. `specs/25_RUST_CORE_AND_PYTHON_BINDING.md` — Which code is Rust and which is Python, the `_core` API, determinism and build rules.
+3. `specs/25_RUST_CORE_AND_PYTHON_BINDING.md` — Everything is Rust except the user's alpha code; crate purity rules, the alpha host seam, determinism and build rules.
 4. `specs/20_TESTING_AND_QUALITY.md` — Test layout, system invariants, and quality gates.
 5. `specs/21_TEAM_WORKFLOW.md` — Team workflow, review checklist (§8), and task brief template (§9.2).
 6. The specific spec for your assigned task (see `specs/00_INDEX.md` and `specs/23_TASK_BOARD.md`).
 
 ## Setup and Commands
 - Needs a Rust toolchain (`rustup`, version pinned in `rust-toolchain.toml`) and `maturin`.
-- Set up venv: `python3 -m venv .venv && source .venv/bin/activate && pip install -e ".[dev]"` (builds the Rust core through maturin), or `setup.sh`. After changing anything under `crates/`, run `maturin develop` before `pytest`.
-- Run all CI checks: `make check` (Rust: `cargo fmt`, `clippy`, `cargo test`, `cargo deny`; Python: formatter, linter, type checker, tests).
-- Run Rust tests only: `cargo test` (all crates) or `cargo test -p vt-core`.
-- Run one test file: `pytest tests/test_<module>.py` (e.g. `pytest tests/test_dataframe_series.py`).
-- Run fast unit tests: `pytest -m "not integration and not slow"`.
+- Set up venv: `python3 -m venv .venv && source .venv/bin/activate && pip install -e ".[dev]"` (builds the Rust workspace through maturin and installs `pbt`), or `setup.sh`. After changing `vt-py` or a crate it uses, run `maturin develop` before `pytest`.
+- Run all CI checks: `make check` (Rust: `cargo fmt`, `clippy`, `cargo test`, `cargo deny`; then the extension build; Python: `ruff`, `mypy`/stubtest, `pytest`).
+- Run Rust tests: `cargo test` (all crates) or `cargo test -p vt-core`. They need no Python except `vt-py`.
+- Run the Python alpha tests: `pytest tests/python`.
 
 ## Ten Core Review Rules
 Review failures most commonly stem from violating these rules:
-1. **Layer import rule**: Import only from the same package or lower layers, in Python and in Rust (`specs/02_ARCHITECTURE.md` §1.1). Never import higher layers.
-2. **No pandas, no NumPy**: Use Polars (Python 1.x, Rust as pinned). Never import pandas or numpy in `vector_trading/` (`specs/19_CODING_RULES.md` §3).
+1. **Layer rule**: crate dependencies and module imports point only to lower layers (`specs/02_ARCHITECTURE.md` §1.1). `vt-core` and `vt-frame` are pure; only `vt-io` touches disk, network and SQLite; only `vt-py` uses PyO3.
+2. **No pandas, no NumPy**: tables are the Polars crate. Never import pandas or numpy in any Python file of the repository (`specs/19_CODING_RULES.md` §3).
 3. **Datetime = bar end in UTC**: Every datetime is timezone-aware UTC representing bar close (`specs/03_DATA_MODEL_AND_CONTRACTS.md` §2.1, `specs/19_CODING_RULES.md` §6).
 4. **Series align with parent panel**: Series methods maintain 1:1 row alignment with the parent panel index (`specs/04_SERIES_AND_DATAFRAME_API.md`).
 5. **No whole-column statistics in alphas**: Compute per-symbol over rolling windows or cross-sectionally per bar. Whole-column calculations leak future data (`specs/06_CAUSALITY_AND_PARITY.md` §5).
-6. **No `print`**: Use `logging.getLogger(__name__)` in library code; stdout belongs to result data (`specs/19_CODING_RULES.md` §9).
+6. **No printing in libraries**: use `tracing` in Rust crates (only `vt-cli`'s output module writes to stdout/stderr); stdout belongs to result data (`specs/19_CODING_RULES.md` §9).
 7. **Determinism**: Pure functions, no unseeded randomness or hidden clocks (`Clock` injection), deterministic symbol iterations (`specs/19_CODING_RULES.md` §8).
-8. **One test file per module**: Mirror source structure in `tests/` (`test_<module>.py`); do not share test files across tasks (`specs/20_TESTING_AND_QUALITY.md` §2).
+8. **One test block or file per module**: Rust unit tests sit in the module's `#[cfg(test)]` block; Python tests are one file per concern in `tests/python/`; do not share test files across tasks (`specs/20_TESTING_AND_QUALITY.md` §2).
 9. **Never edit files outside owned list**: Modify only files explicitly assigned to your task card plus matching tests (`specs/21_TEAM_WORKFLOW.md` §3, §9).
 10. **Never edit frozen contracts without CCR**: Do not alter `specs/03_DATA_MODEL_AND_CONTRACTS.md` schemas or public APIs without an approved Contract Change Request (`specs/21_TEAM_WORKFLOW.md` §6).
 - **CLI Output**: CLI output is Markdown by default and JSON only with `--json` (`specs/13_CLI.md` §2).
 
-## Language Split (`specs/25_RUST_CORE_AND_PYTHON_BINDING.md`)
-- **Python**: alphas, `Series`/`DataFrame`, `ta`, registry, `pbt check`, orchestration, SQLite store, files, network, feeds, CLI.
-- **Rust (`crates/vt-core`)**: market rules, panel normalize/validate, sample generator, weight pipeline, reconciler, simulated account, risk, ledger, metrics, grid/split/ranking, recursive indicator kernels, paper trading step. No I/O, no network, no clock, no PyO3 in `vt-core`; no `unsafe`, no panics, `libm` for transcendental functions, deterministic ordering.
-- **Never re-implement Rust logic in Python.** Rules and defaults live once in Rust; Python mirrors are checked by contract tests.
-- Python imports `vector_trading._core` lazily, inside the function that needs it.
+## Language Rule (`specs/25_RUST_CORE_AND_PYTHON_BINDING.md`)
+- **Everything is Rust.** `Series`, `DataFrame`, `ta`, the data layer, the Binance client, the store, the simulation, the optimizer, paper trading and the CLI.
+- **Python is only** the alpha files (`@register_alpha`), custom operators (`@register_ta`), later custom feeds/brokers, and the few files that launch and type them (`vector_trading/__init__.py`, stubs, `tests/python/`, `scripts/`).
+- The Python alpha is reached only through the `AlphaProvider` trait; write and test all logic against Rust fake alphas (`FnAlpha`), not Python.
+- No `unsafe` outside `vt-py`; no `unwrap`/`expect`/`panic!`; `libm` for transcendental functions; deterministic ordering; no I/O, clock or environment in `vt-core`/`vt-frame`.
+- Never re-implement a rule in Python. `pyo3-polars` is used only by the optional `interop` feature.
 
 ## Task Brief Template
 Every task brief follows `specs/21_TEAM_WORKFLOW.md` §9.2:

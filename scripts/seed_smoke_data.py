@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-MIGRATIONS_DIR = ROOT / "vector_trading" / "store" / "migrations"
+MIGRATIONS_DIR = ROOT / "crates" / "vt-io" / "migrations"
 SMOKE_PREFIX = "[smoke] "
 ENGINE_VERSION = "0.1.0"
 SEED = 7

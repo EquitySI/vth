@@ -7,7 +7,7 @@ Tags: **[spec]** / **[proposed]** as in [README](README.md#2-legend). All number
 
 ## 1. Shared run flags
 
-Used by `backtest`, `check` and `optimize` (`cli/common.py`, task CLI-02).
+Used by `backtest`, `check` and `optimize` (`crates/vt-cli/src/common.rs`, task CLI-02).
 
 | Flag | Short | Default | Meaning |
 |---|---|---|---|
@@ -46,7 +46,7 @@ Used by `backtest`, `check` and `optimize` (`cli/common.py`, task CLI-02).
 6. **Period.** `--start`/`--end` become `BacktestConfig.start`/`end` (semantics in
    [01 §11](01_conventions.md#11-common-input-rules)).
 
-Every one of these steps is a library call; `common.py` only wires them and returns a plain
+Every one of these steps is a library call; `common.rs` only wires them and returns a plain
 `RunInputs` object **[proposed name]**.
 
 ---

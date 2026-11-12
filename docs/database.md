@@ -11,7 +11,7 @@ Authority: [Spec 12](../specs/12_OPTIMIZATION_AND_SNAPSHOTS.md) §5. CLI command
 
 | File | Purpose |
 |---|---|
-| `vector_trading/store/migrations/0001_init.sql` | The schema: Spec 12 §5.3, unchanged. Future changes are new numbered files (`0002_...sql`); applied files are never edited. |
+| `crates/vt-io/migrations/0001_init.sql` | The schema: Spec 12 §5.3, unchanged. Future changes are new numbered files (`0002_...sql`); applied files are never edited. |
 | `scripts/seed_smoke_data.py` | Applies the migrations and inserts smoke data. Standard library only; uses Polars, if importable, to write real `parquet+zstd` artifacts. |
 | `alpha.sqlite3` | The database. Git-ignored (`*.sqlite3`), so it is recreated with the script, not committed. |
 
@@ -83,8 +83,8 @@ python scripts/seed_smoke_data.py --db other.sqlite3 --schema-only
 The script applies `NNNN_*.sql` files in order, records each in `schema_migrations`, sets WAL mode, and
 is idempotent. It refuses a file that has tables but no `schema_migrations` table (a prototype-format
 database, [Spec 12](../specs/12_OPTIMIZATION_AND_SNAPSHOTS.md) §5.5): move or delete such a file first.
-The store module will do the same on open (task OPT-01); packaging the `.sql` files as package data is
-part of that task.
+The store (crate `vt-io`) does the same on open (task OPT-01) and embeds the `.sql` files in the binary,
+so no package data is needed.
 
 ## 4. Smoke data
 

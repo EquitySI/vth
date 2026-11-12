@@ -34,7 +34,7 @@ pbt <command> [subcommand] [ARGUMENTS] [FLAGS]
 Rules:
 
 - Precedence: **flag > environment variable > default**. Environment variables are read only in
-  `vector_trading/cli/`; library functions always get explicit arguments.
+  `crates/vt-cli/`; library functions always get explicit arguments.
 - `--json` and `--ndjson` together is a `CONFIG_ERROR` **[proposed]**. `--ndjson` on a command that is
   not listed in section 8 is a `CONFIG_ERROR` **[proposed]**.
 - `VT_UNSAFE_IMPORTS=1` is equivalent to `--unsafe-imports` on the commands that load a strategy
@@ -53,7 +53,7 @@ Rules:
 
 Library code logs with `logging.getLogger(__name__)`; the CLI attaches handlers that write to
 **stderr**. There is no `print()` anywhere in `vector_trading/`; the CLI writes through the console
-objects of `cli/output.py`.
+writers of `crates/vt-cli/src/output.rs`.
 
 A script can therefore always do `pbt ... --json | jq`, and an agent can read the default output as
 it is.
@@ -126,7 +126,7 @@ Mapping rules:
 
 - Walk the exception's method resolution order and take the **most specific** class in the table
   (`ProfileValidationError` before `ConfigError`, `AlphaNotFoundError` before `AlphaError`).
-- The argument parser (Click/Typer) exits with code 2 on a usage error by default. That would
+- The argument parser (`clap`) exits with code 2 on a usage error by default. That would
   collide with `INTERNAL`, so usage errors are converted to `CONFIG_ERROR`, exit 1 **[proposed]**.
 - Every message says what was wrong **and** what to do about it ([Spec 03](../../specs/03_DATA_MODEL_AND_CONTRACTS.md) §9).
 
@@ -256,8 +256,8 @@ Data download (`ProgressEvent` fields of [Spec 03](../../specs/03_DATA_MODEL_AND
 
 - A bar is drawn on **stderr**: `[##########----------]  50.0%  BTCUSDT`. Not in a pipe, not with
   `--quiet`, not with `--json` unless stderr itself is a terminal (stdout is unaffected either way).
-  `rich` is used only for this bar.
-- `Ctrl-C` and `SIGTERM` set the command's `CancelToken` (`cli/signals.py`). The command stops at the
+  `indicatif` is used only for this bar.
+- `Ctrl-C` and `SIGTERM` set the command's `CancelToken` (`crates/vt-cli/src/signals.rs`). The command stops at the
   next safe point (**within 2 seconds**), deletes its temporary files, leaves existing outputs
   untouched, prints `Cancelled.` on stderr and exits with code **4**. A second `Ctrl-C` exits at once.
 - The web UI's cancel button sends `SIGTERM`, so it takes the same path.
@@ -267,7 +267,7 @@ Data download (`ProgressEvent` fields of [Spec 03](../../specs/03_DATA_MODEL_AND
 ## 10. Markdown output rules
 
 Applies to every command that returns data ([Spec 13](../../specs/13_CLI.md) §6). The renderers live
-in `cli/markdown.py` as **pure functions** (data in, string out) with golden tests.
+in `crates/vt-cli/src/markdown.rs` as **pure functions** (data in, string out) with golden tests.
 
 ### 10.1 Structure
 
@@ -284,7 +284,7 @@ in `cli/markdown.py` as **pure functions** (data in, string out) with golden tes
 
 ### 10.2 Number and value formats
 
-One place formats numbers: `cli/output.py` (the only place besides the reconciler where rounding
+One place formats numbers: `crates/vt-cli/src/output.rs` (the only place besides the reconciler where rounding
 happens; [Spec 19](../../specs/19_CODING_RULES.md) §5). The values below are **[spec]** where the rule
 is "two decimals, a sign for returns, thousands separators, ISO 8601 UTC", and **[proposed]** for the
 exact patterns.

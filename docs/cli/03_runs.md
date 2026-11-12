@@ -315,7 +315,7 @@ Example: `pbt runs delete 3fa2 --yes`.
 
 ## 6. Tests
 
-Typer `CliRunner` tests with a temporary database: list on an empty store; paging boundaries;
+In-process `vt_cli::run` tests with a temporary database: list on an empty store; paging boundaries;
 `--order-by` with an unknown column; an ambiguous prefix and an unknown id; `show` for each kind;
 `export` of every `--what` in `csv`, `json`, `parquet`; delete with and without `--yes`; a `--json`
 test per schema file; an error test per row of the error tables. Golden Markdown for list and show.

@@ -69,7 +69,9 @@ contract is frozen, through the process of [Spec 21](../../specs/21_TEAM_WORKFLO
 
 ### B4. Implementation hazards
 
-21. `vector_trading/__init__.py` re-exports the public API. If it is eager, `import vector_trading.cli.main`
+21. (Superseded by the Rust CLI, D-50.) The old concern was that a Python package re-exporting its API eagerly could not meet the `pbt version` budget. Now the launcher imports a package whose `__init__` is lazy and calls Rust; the budget is checked by a subprocess test.
+
+    _Original note:_ `vector_trading/__init__.py` re-exports the public API. If it is eager, `import vector_trading.cli.main`
     imports Polars and the engine first, and the `pbt version` budget of 0.3 s
     ([Spec 13](../../specs/13_CLI.md) §9) cannot be met. Re-exports should be lazy (PEP 562). The file belongs to the
     FND lane.
