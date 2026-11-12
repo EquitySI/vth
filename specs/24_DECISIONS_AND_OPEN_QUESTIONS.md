@@ -45,6 +45,9 @@ change it before the milestone noted).
 | D-25 | The committed sample data uses **fictional symbols** (`S01`..`S30`). | Nobody should mistake synthetic prices for real market history. | Default (review before M1 ends) | 14 |
 | D-26 | Paper trading is built in this repository (M5). A real broker adapter (M6) starts only after a design review. `pbt signal` exports the positions frame for anyone who executes elsewhere. | Paper trading reuses the engine at low cost; a real broker carries real risk. | Default (review before M5) | 15 |
 | D-27 | Version 1 downloads **no market data**. The user supplies files. | Each data source has its own terms and quirks; none is needed to deliver the core. | Decided | 14 |
+| D-28 | License is **MIT**. `pyproject.toml` and `README.md` must both say MIT, and a `LICENSE` file exists. Answers Q-01. | Keeps what `pyproject.toml` already declares; simplest for contributors. | Decided (2026-11-12) | 18 |
+| D-29 | Author and owner name in package metadata is **"VectorTrading contributors"**. No repository URL until the owner provides one. Answers Q-02. | A neutral name that needs no change when the team changes. | Decided (2026-11-12) | 18 |
+| D-30 | Work is delegated to AI agents through Orca: one worktree and branch per task, merged into `main` by the project manager after review. Agent roles: Claude Sonnet 5.5 (hard tasks), Antigravity Gemini 3.8 Flash (medium), Claude Haiku 5.5 (simple, docs, tests). | Matches Spec 21 (one worktree per agent) and the effort sizes of Spec 23. | Decided (2026-11-12) | 21 |
 
 ### How to add a decision
 
@@ -61,8 +64,8 @@ answer starts to matter.
 
 | ID | Question | Options | Recommendation | Needed by |
 |---|---|---|---|---|
-| Q-01 | **Which license?** `pyproject.toml` says MIT; the README says Apache 2.0. | MIT / Apache 2.0 / other | Pick one and make both files agree. Apache 2.0 if patent protection matters, MIT if simplicity matters. | M0 |
-| Q-02 | **Project metadata**: author or organization name in `pyproject.toml`, repository URL. | - | Fill in with the real owner. | M0 |
+| Q-01 | **Which license?** `pyproject.toml` says MIT; the README says Apache 2.0. | MIT / Apache 2.0 / other | Pick one and make both files agree. Apache 2.0 if patent protection matters, MIT if simplicity matters. | M0 (**Resolved by D-28**) |
+| Q-02 | **Project metadata**: author or organization name in `pyproject.toml`, repository URL. | - | Fill in with the real owner. | M0 (**Resolved by D-29**) |
 | Q-03 | **Who verifies the market facts** in the built-in profiles (task `PRF-08`)? | Named person | Someone who trades these markets, with links to the sources. | M1 |
 | Q-04 | **Default initial cash** is 1,000,000,000, which only makes sense in VND. | Keep / make it required when the profile currency is not VND / per-profile default | Add `default_initial_cash` to each profile YAML (CCR needed). | M1 |
 | Q-05 | **Is `simulate` kept** as an alias of `backtest`? | Keep / drop | Keep one alias; drop the prototype's `history` alias. | M1 |
