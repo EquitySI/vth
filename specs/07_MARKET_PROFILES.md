@@ -5,7 +5,7 @@
 | **Status** | Ready. Market facts in section 5 must be verified before release (task `PRF-08`). |
 | **Milestone** | M1 |
 | **Owner lane** | PRF |
-| **Code** | `vector_trading/core/profile.py`, `core/calendar.py`, `vector_trading/profiles/*.yaml`, `cli/cmd_profiles.py` |
+| **Code** | Rust: `crates/vt-core/src/profile.rs`, `calendar.rs`, `rules.rs`. Python: `vector_trading/core/profile.py` (YAML, `extends`, directories), `core/calendar.py` (wrapper), `vector_trading/profiles/*.yaml`, `cli/cmd_profiles.py` |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md) |
 | **Scope decision** | [D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md): simulation and paper trading only. No settlement, margin, tax or price-limit rules. |
 
@@ -39,7 +39,10 @@ Every backtest and paper session prints these assumptions ([Spec 10](10_BACKTEST
 
 ## 2. `MarketProfile` fields
 
-Frozen dataclass. Field names are the YAML keys.
+A struct in Rust (`profile.rs`, `serde`) and a frozen dataclass in Python. Field names are the YAML
+keys. **Python reads the YAML** (including `extends`, the user directory and the built-ins) and passes
+a plain dict to `_core.validate_profile`; **Rust owns every validation rule and its message**, so the
+text below exists once ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)).
 
 ### 2.1 Identity
 
@@ -110,7 +113,8 @@ The exception has a `.problems` list of `(field, message)` pairs, which the CLI 
 
 ## 4. Trading calendar (`core/calendar.py`)
 
-`TradingCalendar(profile)` provides the time arithmetic. All inputs and outputs are timezone-aware
+`TradingCalendar(profile)` (Rust `calendar.rs`, exposed as `_core.TradingCalendar`, wrapped by
+`core/calendar.py`) provides the time arithmetic. All inputs and outputs are timezone-aware
 UTC datetimes unless the name says `local`.
 
 | Method | Meaning |

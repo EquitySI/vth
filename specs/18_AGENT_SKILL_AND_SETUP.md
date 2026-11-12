@@ -34,9 +34,9 @@ bash setup.sh --link-skill DIR   # also link the skill into an agent's skills di
 
 | Step | Action | Notes |
 |---|---|---|
-| 1 | Check Python `>= 3.11` | Clear message with the found version otherwise |
+| 1 | Check Python `>= 3.11` and the Rust toolchain (`rustc`, `cargo`, `maturin`) | Clear message with the found version, and how to install Rust (`rustup`) and maturin, otherwise |
 | 2 | Create `.venv` if no virtual environment is active | Uses `uv venv` when `uv` is installed, else `python -m venv` |
-| 3 | Install the package in editable mode | `uv pip install -e ".[dev]"` or `pip install -e ".[dev]"`; extras per flags |
+| 3 | Build and install the package in editable mode | `maturin develop` (compiles the Rust core into `vector_trading._core`), or `uv pip install -e ".[dev]"` / `pip install -e ".[dev]"` (maturin is the build backend); extras per flags |
 | 4 | Create working directories | `data/`, `alphas/`, `profiles/`, `experiments/` |
 | 5 | Generate the sample panel if missing | `pbt data sample -o data/sample_crypto_panel.parquet --seed 7` |
 | 6 | Smoke test | `pbt version`, `pbt data validate` on the sample, `pbt backtest -a sample_momentum --no-save --json` must exit 0 |

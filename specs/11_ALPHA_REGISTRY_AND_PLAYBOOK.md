@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | Registry in M1. Playbook examples added as their operators land (M1 to M2). |
 | **Owner lane** | REG |
-| **Code** | `vector_trading/core/registry.py`, `alphas/*.py`, `cli/cmd_alphas.py` |
+| **Code** | `vector_trading/core/registry.py`, `core/import_check.py`, `alphas/*.py`, `cli/cmd_alphas.py` (all Python: an alpha is the one thing users write, and they write it in Python) |
 | **Depends on** | [03](03_DATA_MODEL_AND_CONTRACTS.md), [04](04_SERIES_AND_DATAFRAME_API.md), [05](05_TA_OPERATOR_CATALOG.md) |
 
 ---

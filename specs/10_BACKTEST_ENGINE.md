@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | Basic loop, fills, metrics in M1. Stops, breakers, comparison in M2. |
 | **Owner lane** | ENG |
-| **Code** | `vector_trading/engine/` |
+| **Code** | Rust: `crates/vt-core/src/sim/` (config, fills, step, ledger, result), `metrics.rs`. Python: `vector_trading/engine/` (`backtest.py`, `config.py`, `result.py`, `compare.py`, `combine.py`, `check.py`, `metrics.py`) |
 | **Depends on** | [03](03_DATA_MODEL_AND_CONTRACTS.md), [06](06_CAUSALITY_AND_PARITY.md), [07](07_MARKET_PROFILES.md), [08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md), [09](09_RISK_AND_WEIGHT_PIPELINE.md) |
 
 ---
@@ -17,14 +17,17 @@ simulated account have done?"
 
 Two phases:
 
-1. **Signal phase (vectorized).** The alpha is evaluated once on the whole panel. This produces a
-   raw weight for every `(symbol, datetime)`.
-2. **Ledger phase (sequential).** The engine walks through the bar times in order. On each bar it
-   executes the orders decided on the previous bar, checks stops, marks the account to market, and
-   decides the orders for the next bar.
+1. **Signal phase (vectorized, Python).** The alpha is evaluated once on the whole panel with
+   Polars. This produces a raw weight for every `(symbol, datetime)`.
+2. **Ledger phase (sequential, Rust).** The Rust core walks through the bar times in order. On each
+   bar it executes the orders decided on the previous bar, checks stops, marks the account to
+   market, and decides the orders for the next bar.
 
-The ledger phase is a Python loop on purpose. Buying power, stops and breakers depend on the past
-state of the account, so they cannot be computed in one vectorized pass.
+The ledger phase is a loop on purpose. Buying power, stops and breakers depend on the past state of
+the account, so they cannot be computed in one vectorized pass. It is written in Rust and does not
+call Polars per bar; the panel and the raw weights are extracted into flat arrays once, before the
+loop ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 5). Paper trading calls the same
+`Simulator::step` that this loop repeats.
 
 ## 2. Entry points
 
@@ -43,8 +46,9 @@ result = backtest(
 print(result.summary())
 ```
 
-`backtest()` is a thin function over `BacktestEngine(profile, config, risk, instruments).run(data, alpha, params)`.
-There is no other way to run a backtest.
+`backtest()` is a thin Python function over `BacktestEngine(profile, config, risk, instruments).run(data, alpha, params)`,
+which resolves the alpha, runs the pre-check, evaluates the alpha and calls `_core.run_backtest`
+(section 4.1). There is no other way to run a backtest.
 
 ## 3. `BacktestConfig`
 
@@ -63,16 +67,20 @@ There is no other way to run a backtest.
 | `check_samples` | int | `5` | Bars sampled by the pre-check |
 | `record_positions` | bool | `True` | Save the positions frame as an artifact |
 
-Validation errors raise `ConfigError` before any computation.
+`BacktestConfig` is a Rust struct with a Python dataclass mirror; validation and defaults come from
+`_core.validate_backtest_config` ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 9). Validation errors raise `ConfigError` before any computation.
 
 ## 4. The loop
 
 ### 4.1 Preparation
 
 ```
+Python:
 1. panel   = data restricted to datetime <= end
 2. check   = prefix pre-check on the alpha (unless check=False)        -> LookaheadBiasError on FAIL
 3. raw     = alpha(panel copy, **params)                                -> validated per Spec 03 section 3
+             then handed to the Rust core as a frame (datetime, symbol, raw_weight)
+Rust (_core.run_backtest):
 4. times   = sorted unique datetimes with start <= datetime <= end
 5. account = SimAccount(profile, initial_cash, max_leverage=min(profile.max_leverage, risk.max_gross_leverage), cash_buffer_pct)
    rules   = SymbolRules(profile, instruments)
@@ -93,7 +101,7 @@ Validation errors raise `ConfigError` before any computation.
 Symbols without a bar at `t` are valued at their last known raw close in step 6 and are skipped in
 steps 1, 2 and 3.
 
-### 4.3 Fill model (`engine/fills.py`)
+### 4.3 Fill model (`crates/vt-core/src/sim/fills.rs`)
 
 For one `OrderIntent` on bar `t`:
 
@@ -119,7 +127,7 @@ forward: the next bar's reconciliation starts from the real account state.
 Fill ids and order ids are sequential counters (`F000001`), not random, so that a run is
 reproducible byte for byte.
 
-## 5. Metrics (`engine/metrics.py`)
+## 5. Metrics (`crates/vt-core/src/metrics.rs`)
 
 Metrics use **daily** equity: the last equity value of each trading date in the profile time zone.
 `D` is `profile.trading_days_per_year`, `r` the daily simple returns, `rf_d = risk_free_rate / D`.
@@ -168,9 +176,11 @@ Rules:
 `diagnostics` keys: `checked` (bool), `check_bars`, `rule_counts` (per `RuleCode`), `rejection_counts`
 (per `RejectCode`), `bars`, `symbols`, `interval`, `fill_at`, `seconds_alpha`, `seconds_ledger`.
 
-Methods: `summary() -> str`, `to_dict() -> dict` (JSON-safe, used by `--json`),
-`to_parquet(directory)` (writes `equity.parquet`, `trades.parquet`, `positions.parquet`,
-`result.json`).
+`BacktestResult` is a Python class that wraps the `LedgerOutput` of the Rust core (the `equity`,
+`trades` and `positions` Polars frames, `metrics`, `diagnostics`, `events`) and adds the alpha name,
+parameters, data fingerprint and configs. Methods: `summary() -> str`, `to_dict() -> dict` (JSON-safe,
+used by `--json`), `to_parquet(directory)` (writes `equity.parquet`, `trades.parquet`,
+`positions.parquet`, `result.json`).
 
 ### 6.1 The summary always states its assumptions
 
@@ -199,8 +209,11 @@ is accepted.
 
 - Same data, alpha source, parameters, profile, config and risk give byte-identical `equity.parquet`
   and `trades.parquet`. A test runs a backtest twice and compares file hashes.
-- The engine uses no wall-clock time and no random numbers.
+- The engine uses no wall-clock time and no random numbers (the Rust core has no access to either).
 - Iteration over symbols is always in sorted order.
+- The result does not depend on the number of threads used by the caller.
+- All transcendental functions come from `libm`: ledger tables are byte-identical on every platform;
+  metrics computed with `ln`/`pow` (`cagr`) agree across platforms within `1e-12` relative.
 
 ## 9. Worked scenario (golden test `tests/golden/backtest_basic/`)
 
@@ -232,7 +245,9 @@ flip, average-cost PnL, leverage cap) and `backtest_stops/` (gap through a stop,
 - [ ] Running the same backtest twice gives identical output files.
 - [ ] The accounting identity holds on every bar: `equity == cash + positions_value` and `equity - initial_cash == realized + unrealized - fees`.
 - [ ] The summary contains the assumptions block.
-- [ ] Performance target in [Spec 02](02_ARCHITECTURE.md), section 7 is met.
+- [ ] Performance targets in [Spec 02](02_ARCHITECTURE.md), section 7 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md), section 13 are met.
+- [ ] The golden scenarios give identical results through `cargo test` and through the Python `backtest()`.
+- [ ] Output is identical for any number of caller threads.
 
 ## 11. Tasks
 

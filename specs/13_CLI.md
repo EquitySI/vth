@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | `backtest`, `alphas`, `profiles`, `data` in M1. `check` in M2. `optimize`, `runs` in M3. |
 | **Owner lane** | CLI |
-| **Code** | `vector_trading/cli/` |
+| **Code** | `vector_trading/cli/` (Python; calls the library, which calls the Rust core when needed) |
 | **Depends on** | Every library spec. The CLI adds no business logic. |
 
 ---
@@ -211,7 +211,7 @@ Shared run flags plus the `backtest` flags for cash, fills and risk, plus:
 | `--min-trades N` | | `10` | Eligibility threshold |
 | `--test-frac F` / `--test-start DATE` / `--no-split` | | `0.3` | Split |
 | `--max-combos N` | | `5000` | Safety limit |
-| `--jobs N` | `-j` | `1` | Worker processes |
+| `--jobs N` | `-j` | `1` | Worker threads |
 | `--top N` | | `10` | Rows shown in the table and included in JSON |
 | `--top-k-artifacts N` | | `5` | Steps whose curves are stored |
 
@@ -292,7 +292,7 @@ terminal, AI agents read it as it is, and `--json` gives the same content for pr
 | Command functions contain at most: parse, call one library function, render | Keeps logic testable without the CLI |
 | All rendering goes through `cli/output.py` (`emit(result, schema)`, `fail(error)`) and `cli/markdown.py` | One place for the envelope, the Markdown form and exit codes |
 | No `print()` anywhere; use the console objects from `output.py` | stdout must stay clean for JSON |
-| Heavy imports (`polars`, the engine) happen inside the command function | `pbt --help` and `pbt version` stay fast |
+| Heavy imports (`polars`, the engine, the native module `vector_trading._core`) happen inside the command function | `pbt --help` and `pbt version` stay fast; neither loads the Rust extension |
 | A command never prompts for input unless stdin is a terminal and `--yes` was not given | Scripts must not hang |
 
 ## 8. Testing

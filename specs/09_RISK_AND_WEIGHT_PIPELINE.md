@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | Weight pipeline (mode, caps, gross) in M1. Stops, breakers and comparison in M2. |
 | **Owner lane** | RSK |
-| **Code** | `vector_trading/risk/config.py`, `risk/stops.py`, `risk/breakers.py`, `vector_trading/portfolio/weights.py` |
+| **Code** | Rust: `crates/vt-core/src/risk/{config,state,stops,breakers}.rs`, `weights.rs`. Python: `vector_trading/risk/config.py` (the `RiskConfig` dataclass, validated by `_core.validate_risk_config`) |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [07 Profiles](07_MARKET_PROFILES.md) |
 | **Used by** | [10 Backtest](10_BACKTEST_ENGINE.md), [15 Paper trading](15_PAPER_TRADING.md) |
 
@@ -13,6 +13,10 @@
 
 ## 1. Overview
 
+> **Language.** The pipeline, stops, breakers and `RiskState` are Rust. `RiskConfig` is a Rust struct
+> with a Python dataclass mirror that calls `_core.validate_risk_config`; Rust is the source of truth
+> for defaults and rules ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 9). Python code blocks
+> below state the contract. Examples W1 to W9 are Rust unit tests and shared golden files.
 Risk has three parts. All three are used unchanged by the backtest and by the paper trading engine.
 
 | Part | Question it answers | When it runs |
@@ -79,7 +83,7 @@ trailing_stop_pct: 0.04
 max_portfolio_dd_pct: 0.12
 ```
 
-## 3. The weight pipeline (`portfolio/weights.py`)
+## 3. The weight pipeline (`crates/vt-core/src/weights.rs`)
 
 ### 3.1 Signature
 
@@ -129,7 +133,7 @@ it (`diagnostics.rule_counts`). A run where `GROSS_SCALE` fired on every bar is 
 selection-style alpha. A run where `MODE_CLIP` fired is a hint that the alpha and the profile do
 not fit.
 
-## 4. Stops (`risk/stops.py`)
+## 4. Stops (`crates/vt-core/src/risk/stops.rs`)
 
 ### 4.1 Reference prices
 
@@ -204,7 +208,7 @@ both are true:
 In words: the alpha must "let go" of the idea before it may enter again. Without this rule a stop
 would be undone on the next bar, because the alpha still asks for the same position.
 
-## 5. Circuit breakers (`risk/breakers.py`)
+## 5. Circuit breakers (`crates/vt-core/src/risk/breakers.rs`)
 
 Evaluated at each bar close, after marking to market.
 

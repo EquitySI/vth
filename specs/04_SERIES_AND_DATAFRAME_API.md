@@ -6,6 +6,7 @@
 | **Milestone** | M1 |
 | **Owner lane** | SER |
 | **Code** | `vector_trading/core/series.py`, `core/dataframe.py`, `core/causality.py` |
+| **Language** | Python on Polars. Alphas are the one thing users write, and they are written against this API ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)). |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md) |
 | **Used by** | [05 TA catalog](05_TA_OPERATOR_CATALOG.md), [06 Causality](06_CAUSALITY_AND_PARITY.md), [11 Alphas](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) |
 
@@ -207,7 +208,8 @@ The guard is a convenience. It is not the proof of causality. The proof is the p
   All methods and all `ta` functions go through it. This keeps the conversion of `NaN` / `inf` to
   `null` in one place.
 - `Series` and `DataFrame` use `__slots__`. They define `__array__` to raise `BannedMethodError`, so
-  NumPy functions cannot silently pull values out.
+  NumPy functions cannot silently pull values out. (NumPy is not a dependency at all, [D-08](24_DECISIONS_AND_OPEN_QUESTIONS.md).)
+- The engine passes the evaluated alpha to the Rust core as a Polars frame; strategies never see Rust.
 - Do not add a method that is not in this spec. Open a contract change request instead.
 
 ## 11. Acceptance checklist

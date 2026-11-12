@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | M1 (account and reconciler). Property tests in M2. |
 | **Owner lane** | ACC |
-| **Code** | `vector_trading/portfolio/account.py`, `sim_account.py`, `reconciler.py`; `core/instruments.py` (`SymbolRules`) |
+| **Code** | Rust: `crates/vt-core/src/account.rs`, `sim_account.rs`, `reconciler.rs`, `rules.rs` (`SymbolRules`). Python: only wrappers for tests and `pbt signal` (`_core.reconcile`), and the instruments file loader `core/instruments.py` |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [07 Profiles](07_MARKET_PROFILES.md) |
 | **Used by** | [10 Backtest](10_BACKTEST_ENGINE.md), [15 Paper trading](15_PAPER_TRADING.md) |
 | **Scope decision** | [D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md): one simple simulated account. No real-account features. |
@@ -14,6 +14,11 @@
 
 ## 1. Overview
 
+> **Language.** Everything in this spec is implemented in Rust (`vt-core`). Code shown in Python
+> notation below states the contract; the Rust signatures follow it with `f64`, `&str` and
+> `Result<_, VtError>`. Python reaches it only through `_core.reconcile`, `_core.Simulator` and the
+> ledger ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)). The worked examples E1 to E10 are Rust unit
+> tests and shared golden files.
 ```
 allowed target weights          SimAccount (state)
 (from the weight pipeline)      cash, positions
@@ -68,7 +73,7 @@ class SymbolRules:
 A missing or null instruments value falls back to the profile value. `min_qty` is never below
 `lot_size`.
 
-## 3. `SimAccount` (`portfolio/sim_account.py`)
+## 3. `SimAccount` (`crates/vt-core/src/sim_account.rs`)
 
 ```python
 SimAccount(profile: MarketProfile, initial_cash: float,
@@ -146,7 +151,7 @@ return realized - f
 **Accounting identity** (tested as invariant I1): `equity - initial_cash = realized_pnl + unrealized_pnl - fees_paid`
 at all times, where `unrealized_pnl = sum(qty * (price - avg_price))`.
 
-## 4. The reconciler (`portfolio/reconciler.py`)
+## 4. The reconciler (`crates/vt-core/src/reconciler.rs`)
 
 ### 4.1 Signature
 
@@ -227,7 +232,7 @@ These fields are part of `BacktestConfig` ([Spec 10](10_BACKTEST_ENGINE.md)).
 
 `round_toward_zero(x, step)` = `sign(x) * floor(abs(x) / step) * step`, computed with a small
 epsilon (`1e-9 * step`) so that `0.3000000001` does not become `0.2`. This function lives in
-`portfolio/reconciler.py` and is the only quantity-rounding function in the code base.
+`crates/vt-core/src/reconciler.rs` and is the only quantity-rounding function in the code base.
 
 ### 4.4 What the reconciler does not do
 

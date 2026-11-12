@@ -5,10 +5,15 @@
 | **Status** | Ready |
 | **Milestone** | Snapshot store for single backtests in M1. Optimization and train/test split in M3. |
 | **Owner lane** | OPT |
-| **Code** | `vector_trading/optimize/`, `vector_trading/store/`, `cli/cmd_optimize.py`, `cli/cmd_runs.py` |
+| **Code** | Rust: `crates/vt-core/src/optimize/` (grid, constraint, split, rank, overfit). Python: `vector_trading/optimize/` (orchestration, experiment files), `vector_trading/store/`, `cli/cmd_optimize.py`, `cli/cmd_runs.py` |
 | **Depends on** | [10 Backtest](10_BACKTEST_ENGINE.md), [11 Registry](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) |
 
 ---
+
+> **Language.** Grid parsing and expansion, the constraint evaluator, the train/test split, ranking
+> and the overfitting indicators are Rust (`optimize/`). The sweep is orchestrated in Python, because
+> each combination evaluates a Python alpha, and calls the Rust ledger. The store is Python
+> (`sqlite3`). See [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md).
 
 ## 1. Principles
 
@@ -40,11 +45,13 @@ defaults.
 
 A boolean expression over parameter names, for example `fast_span < slow_span and slow_span - fast_span >= 10`.
 
-It is evaluated by a small evaluator built on `ast` that accepts only: parameter names, numeric and
-string literals, `+ - * / // %`, comparisons, `and`, `or`, `not`, and parentheses. Function calls,
-attribute access and subscripts are rejected with `ConfigError`. Python's `eval` is not used.
+It is evaluated by a small hand-written parser and evaluator in Rust (`optimize/constraint.rs`) that
+accepts only: parameter names, numeric and string literals, `+ - * / // %`, comparisons, `and`, `or`,
+`not`, and parentheses. Function calls, attribute access and subscripts are rejected with
+`ConfigError`. No general expression engine, no Python `eval`.
 
-In Python a callable may be passed instead: `constraint=lambda p: p["fast_span"] < p["slow_span"]`.
+In the Python API a callable may be passed instead: `constraint=lambda p: p["fast_span"] < p["slow_span"]`
+(it is applied in Python after the Rust expansion).
 
 ### 2.3 Expansion (`optimize/grid.py`)
 
@@ -83,7 +90,7 @@ risk:
 
 Command-line flags override values from the file. Unknown keys are rejected.
 
-## 3. Train/test split (`optimize/split.py`)
+## 3. Train/test split (`crates/vt-core/src/optimize/split.rs`)
 
 | Option | Meaning |
 |---|---|
@@ -136,7 +143,7 @@ def optimize(
 | Ties | Broken by step index, so ranking is deterministic. |
 | Errors | An exception inside one combination is caught, stored in the step's `error` field, and the sweep continues. |
 | Pre-check | The prefix pre-check runs for the first combination and for the best-ranked one, not for all. |
-| Parallelism | `jobs > 1` uses a process pool. Results are identical to `jobs = 1` and ordered by step index. |
+| Parallelism | `jobs > 1` uses a pool of **threads**: each evaluates the alpha (Polars releases the GIL) and calls the Rust ledger (GIL released). No processes, so no re-import of strategy files. Results are identical to `jobs = 1` and ordered by step index ([D-44](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | Artifacts | Equity and trades are stored for the top `top_k_artifacts` steps (both periods). |
 | Progress | The callback receives `(done, total, step_summary)`. The CLI turns it into a progress bar or NDJSON events. |
 
