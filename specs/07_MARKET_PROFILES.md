@@ -5,7 +5,7 @@
 | **Status** | Ready. Market facts in section 5 must be verified before release (task `PRF-08`). |
 | **Milestone** | M1 |
 | **Owner lane** | PRF |
-| **Code** | Rust: `crates/vt-core/src/profile.rs`, `calendar.rs`, `rules.rs`. Python: `vector_trading/core/profile.py` (YAML, `extends`, directories), `core/calendar.py` (wrapper), `vector_trading/profiles/*.yaml`, `cli/cmd_profiles.py` |
+| **Code** | Rust only: `crates/vt-core/src/{profile,calendar,rules}.rs` (rules and validation), `crates/vt-io/src/profile_loader.rs` (YAML, `extends`, directories), `crates/vt-core/profiles/*.yaml` (built-ins, embedded), `crates/vt-cli/src/commands/profiles.rs` |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md) |
 | **Scope decision** | [D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md): simulation and paper trading only. No settlement, margin, tax or price-limit rules. |
 
@@ -39,10 +39,9 @@ Every backtest and paper session prints these assumptions ([Spec 10](10_BACKTEST
 
 ## 2. `MarketProfile` fields
 
-A struct in Rust (`profile.rs`, `serde`) and a frozen dataclass in Python. Field names are the YAML
-keys. **Python reads the YAML** (including `extends`, the user directory and the built-ins) and passes
-a plain dict to `_core.validate_profile`; **Rust owns every validation rule and its message**, so the
-text below exists once ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)).
+A Rust struct (`profile.rs`, `serde`). Field names are the YAML keys. `vt-io` reads the YAML
+(including `extends`, the user directory and the built-ins) and `vt-core` validates the merged map;
+every validation rule and its message exists once, in `profile.rs`.
 
 ### 2.1 Identity
 
@@ -113,8 +112,7 @@ The exception has a `.problems` list of `(field, message)` pairs, which the CLI 
 
 ## 4. Trading calendar (`core/calendar.py`)
 
-`TradingCalendar(profile)` (Rust `calendar.rs`, exposed as `_core.TradingCalendar`, wrapped by
-`core/calendar.py`) provides the time arithmetic. All inputs and outputs are timezone-aware
+`TradingCalendar(profile)` (Rust `calendar.rs`) provides the time arithmetic. All inputs and outputs are timezone-aware
 UTC datetimes unless the name says `local`.
 
 | Method | Meaning |

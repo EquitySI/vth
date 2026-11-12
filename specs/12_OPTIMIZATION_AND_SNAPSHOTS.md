@@ -5,15 +5,14 @@
 | **Status** | Ready |
 | **Milestone** | Snapshot store for single backtests in M1. Optimization and train/test split in M3. |
 | **Owner lane** | OPT |
-| **Code** | Rust: `crates/vt-core/src/optimize/` (grid, constraint, split, rank, overfit). Python: `vector_trading/optimize/` (orchestration, experiment files), `vector_trading/store/`, `cli/cmd_optimize.py`, `cli/cmd_runs.py` |
+| **Code** | Rust only: `crates/vt-core/src/optimize/` (grid, constraint, split, rank, overfit), `crates/vt-app/src/optimize/runner.rs`, `crates/vt-io/src/store/`, `crates/vt-cli/src/commands/{optimize,runs}.rs` |
 | **Depends on** | [10 Backtest](10_BACKTEST_ENGINE.md), [11 Registry](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) |
 
 ---
 
-> **Language.** Grid parsing and expansion, the constraint evaluator, the train/test split, ranking
-> and the overfitting indicators are Rust (`optimize/`). The sweep is orchestrated in Python, because
-> each combination evaluates a Python alpha, and calls the Rust ledger. The store is Python
-> (`sqlite3`). See [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md).
+> **Language.** All of it is Rust: grid, constraint, split, ranking, overfitting indicators, the
+> sweep runner (which calls the alpha through the host seam and runs the ledger) and the store
+> (bundled SQLite through `rusqlite`). See [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md).
 
 ## 1. Principles
 
@@ -51,7 +50,7 @@ accepts only: parameter names, numeric and string literals, `+ - * / // %`, comp
 `ConfigError`. No general expression engine, no Python `eval`.
 
 In the Python API a callable may be passed instead: `constraint=lambda p: p["fast_span"] < p["slow_span"]`
-(it is applied in Python after the Rust expansion).
+(a user Python function, applied after the Rust expansion).
 
 ### 2.3 Expansion (`optimize/grid.py`)
 
@@ -143,7 +142,7 @@ def optimize(
 | Ties | Broken by step index, so ranking is deterministic. |
 | Errors | An exception inside one combination is caught, stored in the step's `error` field, and the sweep continues. |
 | Pre-check | The prefix pre-check runs for the first combination and for the best-ranked one, not for all. |
-| Parallelism | `jobs > 1` uses a pool of **threads**: each evaluates the alpha (Polars releases the GIL) and calls the Rust ledger (GIL released). No processes, so no re-import of strategy files. Results are identical to `jobs = 1` and ordered by step index ([D-44](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| Parallelism | `jobs > 1` uses a pool of **threads**: each evaluates the alpha (the Python bytecode holds the GIL; every `Series` method releases it) and runs the ledger (no GIL). No processes, so no re-import of strategy files. Results are identical to `jobs = 1` and ordered by step index ([D-44](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Scaling is limited by the share of time spent in Python bytecode ([R-18](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | Artifacts | Equity and trades are stored for the top `top_k_artifacts` steps (both periods). |
 | Progress | The callback receives `(done, total, step_summary)`. The CLI turns it into a progress bar or NDJSON events. |
 
@@ -160,7 +159,7 @@ def optimize(
   A crashed run leaves nothing behind.
 - Rows are never updated. The only destructive operation is `delete_run`, called by an explicit
   user command.
-- The schema is created and upgraded by numbered SQL files in `store/migrations/`. On open, missing
+- The schema is created and upgraded by numbered SQL files in `crates/vt-io/migrations/`. On open, missing
   migrations are applied in order. A database with a newer schema than the code raises `StoreError`.
 
 ### 5.2 Identity and reproducibility
@@ -176,7 +175,7 @@ Reuse: before running, `pbt backtest` and `pbt optimize` look up `config_hash`. 
 same hash exists, the stored result is printed with a notice (`reused run 3fa2...`) and nothing is
 recomputed. `--rerun` forces a new run.
 
-### 5.3 Schema (`store/migrations/0001_init.sql`)
+### 5.3 Schema (`crates/vt-io/migrations/0001_init.sql`)
 
 ```sql
 CREATE TABLE schema_migrations (

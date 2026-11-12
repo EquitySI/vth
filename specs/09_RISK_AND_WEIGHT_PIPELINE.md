@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | Weight pipeline (mode, caps, gross) in M1. Stops, breakers and comparison in M2. |
 | **Owner lane** | RSK |
-| **Code** | Rust: `crates/vt-core/src/risk/{config,state,stops,breakers}.rs`, `weights.rs`. Python: `vector_trading/risk/config.py` (the `RiskConfig` dataclass, validated by `_core.validate_risk_config`) |
+| **Code** | Rust only: `crates/vt-core/src/risk/{config,state,stops,breakers}.rs`, `weights.rs` |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [07 Profiles](07_MARKET_PROFILES.md) |
 | **Used by** | [10 Backtest](10_BACKTEST_ENGINE.md), [15 Paper trading](15_PAPER_TRADING.md) |
 
@@ -13,10 +13,9 @@
 
 ## 1. Overview
 
-> **Language.** The pipeline, stops, breakers and `RiskState` are Rust. `RiskConfig` is a Rust struct
-> with a Python dataclass mirror that calls `_core.validate_risk_config`; Rust is the source of truth
-> for defaults and rules ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 9). Python code blocks
-> below state the contract. Examples W1 to W9 are Rust unit tests and shared golden files.
+> **Language.** The pipeline, stops, breakers, `RiskState` and `RiskConfig` are Rust
+> ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)). Python code blocks below state the contract.
+> Examples W1 to W9 are Rust unit tests and shared golden files.
 Risk has three parts. All three are used unchanged by the backtest and by the paper trading engine.
 
 | Part | Question it answers | When it runs |

@@ -5,18 +5,17 @@
 | **Status** | Ready |
 | **Milestone** | M1 for loader, validator, sample generator, fingerprint. M2 for the Binance fetcher. |
 | **Owner lane** | DAT |
-| **Code** | Rust: `crates/vt-core/src/panel.rs` (normalize, validate), `sample.rs`, `rng.rs`. Python: `vector_trading/data/` (file I/O, loader, fingerprint, catalog, Binance client), `cli/cmd_data.py` |
+| **Code** | Rust only: `crates/vt-core/src/{panel,sample,rng}.rs` (normalize, validate, sample), `crates/vt-io/src/{files,loader,fingerprint,catalog}.rs`, `crates/vt-io/src/binance/` (client, fetch), `crates/vt-cli/src/commands/data.rs` |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [07 Profiles](07_MARKET_PROFILES.md) |
-| **Install** | The fetcher needs `pip install -e ".[binance]"`. Everything else is in the core install. |
+| **Install** | Nothing extra: the fetcher is built into the wheel (cargo feature `binance`, on by default; a build without it makes `data fetch` fail with a `ConfigError` that says so). |
 
 ---
 
-> **Language.** Files, the network and the catalog are Python. The rules about what a panel is
+> **Language.** All of it is Rust. File and network access is in `vt-io` (Parquet and CSV through the
+> Polars crate, the Binance client through a blocking HTTPS client); the rules about what a panel is
 > (alias renaming, UTC bar-end conversion, type casts, sorting, interval inference, every validation
-> rule of section 4) and the synthetic sample generator are Rust, reached through
-> `_core.normalize_panel`, `_core.validate_panel` and `_core.generate_sample`
-> ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)). Python reads a Parquet or CSV file into a Polars
-> frame and hands it over; the Rust core never touches the disk.
+> rule of section 4) and the synthetic sample generator are in the pure `vt-core`
+> ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)). Python is not involved in loading data.
 
 ## 1. Scope
 
@@ -156,7 +155,7 @@ Purpose: tests, tutorials and first-run experience without any download.
 | Volume | Log-normal, correlated with absolute return; `quote_volume` and `trades` columns are also written |
 | Instruments | Per-symbol `lot_size`, `min_qty`, `min_notional`, `tick_size` of varied magnitudes, so rounding paths are exercised |
 | Missing bars | One symbol starts late (listing), one has a 12-bar gap (maintenance) |
-| Determinism | Fully determined by `--seed`. The committed sample uses seed 7. The generator is Rust with its own seeded PRNG (`rng.rs`, xoshiro256**) and `libm` for `exp`/`ln`, so the table is identical on every machine; the Parquet bytes also depend on the Polars writer version, so tests compare the table, and the committed file is regenerated only deliberately. |
+| Determinism | Fully determined by `--seed`. The committed sample uses seed 7. The generator uses its own seeded PRNG (`rng.rs`, xoshiro256**) and `libm` for `exp`/`ln`, so the table is identical on every machine; the Parquet bytes also depend on the Polars writer version, so tests compare the table, and the committed file is regenerated only deliberately. |
 
 `--interval 1d` writes daily bars (default 720 bars), `--interval 5m` writes five-minute bars.
 

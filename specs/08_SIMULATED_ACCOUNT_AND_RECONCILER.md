@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | M1 (account and reconciler). Property tests in M2. |
 | **Owner lane** | ACC |
-| **Code** | Rust: `crates/vt-core/src/account.rs`, `sim_account.rs`, `reconciler.rs`, `rules.rs` (`SymbolRules`). Python: only wrappers for tests and `pbt signal` (`_core.reconcile`), and the instruments file loader `core/instruments.py` |
+| **Code** | Rust only: `crates/vt-core/src/{account,sim_account,reconciler,rules}.rs`; the instruments file loader is `crates/vt-io/src/instruments.rs` |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [07 Profiles](07_MARKET_PROFILES.md) |
 | **Used by** | [10 Backtest](10_BACKTEST_ENGINE.md), [15 Paper trading](15_PAPER_TRADING.md) |
 | **Scope decision** | [D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md): one simple simulated account. No real-account features. |
@@ -16,9 +16,8 @@
 
 > **Language.** Everything in this spec is implemented in Rust (`vt-core`). Code shown in Python
 > notation below states the contract; the Rust signatures follow it with `f64`, `&str` and
-> `Result<_, VtError>`. Python reaches it only through `_core.reconcile`, `_core.Simulator` and the
-> ledger ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)). The worked examples E1 to E10 are Rust unit
-> tests and shared golden files.
+> `Result<_, VtError>`. Python never calls it directly ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)).
+> The worked examples E1 to E10 are Rust unit tests and shared golden files.
 ```
 allowed target weights          SimAccount (state)
 (from the weight pipeline)      cash, positions

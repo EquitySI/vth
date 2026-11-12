@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | `backtest`, `alphas`, `profiles`, `data` in M1. `check` in M2. `optimize`, `runs` in M3. |
 | **Owner lane** | CLI |
-| **Code** | `vector_trading/cli/` (Python; calls the library, which calls the Rust core when needed) |
+| **Code** | Rust: `crates/vt-cli/` (clap, rendering, signals, schemas). The `pbt` console script is a Python launcher that calls `vector_trading._core.cli_main` ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)) |
 | **Depends on** | Every library spec. The CLI adds no business logic. |
 
 ---
@@ -61,8 +61,11 @@ pbt
 └── paper               (M5) Paper trading: start, status, pause, resume, stop
 ```
 
-Each group lives in its own module `cli/cmd_<group>.py` that exposes a Typer `app`. `cli/main.py`
-discovers these modules and mounts them. Adding a command group does not touch `main.py`.
+Each group lives in its own module `crates/vt-cli/src/commands/<group>.rs` that registers itself
+(`inventory::submit!`) with the argument parser (`clap`). `lib.rs` builds the command tree from the
+registrations. Adding a command group does not touch a shared file. The entry point is
+`vt_cli::run(argv, stdout, stderr) -> exit_code`; the Python `pbt` launcher passes `sys.argv`
+to it through `vector_trading._core.cli_main`.
 
 ## 3. Conventions for every command
 
@@ -142,7 +145,7 @@ Data downloads use the `ProgressEvent` fields of [Spec 03](03_DATA_MODEL_AND_CON
 
 - In a terminal, a progress bar is drawn on **stderr**: `[##########----------]  50.0%  BTCUSDT`.
   Not in a pipe, and not with `--quiet`.
-- `Ctrl-C` and `SIGTERM` set the command's `CancelToken` (`cli/signals.py`). The command stops at
+- `Ctrl-C` and `SIGTERM` set the command's `CancelToken` (`crates/vt-cli/src/signals.rs`). The command stops at
   the next safe point (within 2 seconds), deletes its temporary files, leaves existing outputs
   untouched, prints `Cancelled.` on stderr and exits with code 4. A second `Ctrl-C` exits at once.
 - The web UI's cancel button sends `SIGTERM` ([Spec 16](16_WEB_UI.md), section 6), so it follows the
@@ -232,7 +235,7 @@ section 7, and [Spec 14](14_DATA_LOADING_AND_INGESTION.md) sections 6 and 8. `pb
 
 ## 5. JSON schemas
 
-Each schema is documented by a JSON Schema file in `vector_trading/cli/schemas/<name>.json` and
+Each schema is documented by a JSON Schema file in `crates/vt-cli/schemas/<name>.json` and
 checked by a test that validates real command output against it. The web UI generates its
 TypeScript types from these files. Field lists (summary):
 
@@ -282,23 +285,24 @@ terminal, AI agents read it as it is, and `--json` gives the same content for pr
   clearly marked `> **Warning:**` block after the table.
 - Errors go to stderr as `Error [CODE]: message` followed by `Fix: ...`, with the exit code of
   section 3.4. With `--json` the error envelope is printed on stdout instead.
-- The rendering helpers are in `cli/markdown.py` (pure functions, golden-tested); `rich` is used
-  only for the stderr progress bar.
+- The rendering helpers are in `crates/vt-cli/src/markdown.rs` (pure functions, golden-tested);
+  `indicatif` is used only for the stderr progress bar.
 
 ## 7. Implementation rules
 
 | Rule | Reason |
 |---|---|
 | Command functions contain at most: parse, call one library function, render | Keeps logic testable without the CLI |
-| All rendering goes through `cli/output.py` (`emit(result, schema)`, `fail(error)`) and `cli/markdown.py` | One place for the envelope, the Markdown form and exit codes |
-| No `print()` anywhere; use the console objects from `output.py` | stdout must stay clean for JSON |
-| Heavy imports (`polars`, the engine, the native module `vector_trading._core`) happen inside the command function | `pbt --help` and `pbt version` stay fast; neither loads the Rust extension |
+| All rendering goes through `output.rs` (`emit(result, schema)`, `fail(error)`) and `markdown.rs` | One place for the envelope, the Markdown form and exit codes |
+| No `println!` or `eprintln!` outside `output.rs`; library crates log through `tracing` to stderr | stdout must stay clean for JSON |
+| Nothing heavy runs before a command needs it: `pbt --help` and `pbt version` do not read data, discover alphas or import user code | They stay fast |
 | A command never prompts for input unless stdin is a terminal and `--yes` was not given | Scripts must not hang |
 
 ## 8. Testing
 
-- Every command has tests using Typer's `CliRunner`: one human-output smoke test and one `--json`
-  test validated against the schema file.
+- Every command has tests that call `vt_cli::run(argv, &mut stdout, &mut stderr)` in process, with
+  Rust fake alphas: one human-output golden test and one `--json` test validated against the schema
+  file. A few tests per release run the real `pbt` console script in a subprocess with a Python alpha.
 - Every error class has one test that checks exit code and `error.code`.
 - A test runs each `--json` command and asserts that stdout parses as a single JSON document and
   stderr contains no JSON.
@@ -312,7 +316,7 @@ terminal, AI agents read it as it is, and `--json` gives the same content for pr
 - [ ] `--ndjson` on `optimize` emits `start`, at least one `progress`, and a final `result`.
 - [ ] Nothing but the result is ever written to stdout.
 - [ ] The prototype's `serve` command and `history` alias are removed.
-- [ ] `cli/main.py` is under 60 lines and contains no command logic.
+- [ ] `crates/vt-cli/src/lib.rs` contains no command logic (commands register themselves), and every command module only parses, calls `vt-app` and renders.
 
 ## 10. Tasks
 
