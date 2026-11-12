@@ -1,0 +1,18 @@
+# ==============================================================================
+# VectorTrading Market Profile: Vietnam Equities - Ho Chi Minh Exchange (HSX)
+# ==============================================================================
+# Represents the core equities market in Vietnam (VNINDEX, VN30 stocks).
+
+market_id: "VN_STOCK_HSX"              # Market identifier
+allow_short: false                     # Short selling prohibited by SSC regulations
+position_mode: "long_only"             # Strictly long positions only
+settlement_days: 2.5                   # T+2.5 settlement delay (buy Monday, trade Wednesday 13:00)
+board_lot: 100                         # Standard board lot: 100 shares (HSX round lot)
+price_band_pct: 0.07                   # +/- 7.0% price ceiling / floor limit
+tax_on_sell_bps: 10.0                  # 10 bps (0.10%) personal income withholding tax on gross sale
+maker_fee_bps: 15.0                    # 15 bps broker commission for passive limit fills
+taker_fee_bps: 15.0                    # 15 bps broker commission for aggressive market fills
+initial_margin_pct: 1.0                # Cash account (100% margin); margin accounts capped at 50%
+trading_sessions:
+  - "09:00-11:30"                      # Morning: 09:00-09:15 ATO, 09:15-11:30 Continuous
+  - "13:00-14:45"                      # Afternoon: 13:00-14:30 Continuous, 14:30-14:45 ATC

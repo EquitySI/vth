@@ -1,0 +1,18 @@
+# ==============================================================================
+# VectorTrading Market Profile: US Equities & ETFs (NYSE / NASDAQ)
+# ==============================================================================
+# Single stocks and index ETFs (e.g. AAPL, NVDA, SPY, QQQ).
+# Standard T+1 settlement mandated by SEC rule change (effective May 28, 2024).
+
+market_id: "US_EQUITY"                 # Market identifier
+allow_short: true                      # Short selling permitted subject to borrow locates
+position_mode: "long_short"            # Standard two-way equity trading
+settlement_days: 1.0                   # T+1 standard US settlement (mandated by SEC May 2024)
+board_lot: 1                           # 1 share round lot (or fractional)
+price_band_pct: null                   # No fixed daily bands (LULD halts operate dynamically)
+tax_on_sell_bps: 0.0                   # No withholding sales tax (SEC Section 31 fee negligible)
+maker_fee_bps: 0.0                     # Zero-commission retail trading
+taker_fee_bps: 1.0                     # 1 bps routing / FINRA TAF fee
+initial_margin_pct: 0.50               # 50% margin requirement (Reg T 2x leverage; 15% for Portfolio Margin)
+trading_sessions:
+  - "09:30-16:00"                      # Regular US market trading hours (EST)

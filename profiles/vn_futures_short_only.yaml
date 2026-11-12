@@ -1,0 +1,19 @@
+# ==============================================================================
+# VectorTrading Market Profile: Vietnam Derivatives (Dedicated Short / Hedge)
+# ==============================================================================
+# Short-Only mode clips any positive target weight to 0.0, strictly taking
+# short positions to hedge a cash equities portfolio or profit from downtrends.
+
+market_id: "VN_FUTURES_SHORT_ONLY"     # Market identifier
+allow_short: true                      # Shorting enabled
+position_mode: "short_only"            # Strictly short positions only (w <= 0.0)
+settlement_days: 0.0                   # T+0 real-time intraday settlement
+board_lot: 1                           # 1 contract
+price_band_pct: 0.07                   # +/- 7.0% price ceiling / floor limit
+tax_on_sell_bps: 0.0                   # Tax settled per transaction / cash settlement
+maker_fee_bps: 5.0                     # 5 bps broker + HNX fee
+taker_fee_bps: 5.0                     # 5 bps aggressive market fee
+initial_margin_pct: 0.17               # 17% VSDC regulatory initial margin (~5.88x / 5.3x broker)
+trading_sessions:
+  - "08:45-11:30"                      # Morning session (opens at 08:45)
+  - "13:00-14:45"                      # Afternoon session

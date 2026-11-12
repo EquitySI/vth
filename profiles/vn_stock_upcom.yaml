@@ -1,0 +1,18 @@
+# ==============================================================================
+# VectorTrading Market Profile: Vietnam Equities - UPCOM Market
+# ==============================================================================
+# Represents unlisted public companies with wider daily volatility band.
+
+market_id: "VN_STOCK_UPCOM"            # Market identifier
+allow_short: false                     # Short selling prohibited
+position_mode: "long_only"             # Strictly long positions only
+settlement_days: 2.5                   # T+2.5 settlement delay
+board_lot: 100                         # Standard board lot: 100 shares
+price_band_pct: 0.15                   # +/- 15.0% price ceiling / floor limit from reference price
+tax_on_sell_bps: 10.0                  # 10 bps (0.10%) withholding tax on gross sale
+maker_fee_bps: 15.0                    # 15 bps broker commission
+taker_fee_bps: 15.0                    # 15 bps broker commission
+initial_margin_pct: 1.0                # Cash account (UPCOM generally non-marginable)
+trading_sessions:
+  - "09:00-11:30"                      # Morning: Continuous matching
+  - "13:00-15:00"                      # Afternoon: Continuous matching until 15:00 (no ATC)

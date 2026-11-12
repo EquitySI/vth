@@ -1,0 +1,125 @@
+# VectorTrading Specification Index
+
+This directory is the complete plan for building VectorTrading: what it is, how it is structured,
+the exact contracts between its parts, the rules for writing code, and the list of tasks.
+
+If two documents disagree, the order of authority is:
+[03 Data model and contracts](03_DATA_MODEL_AND_CONTRACTS.md) first, then the feature spec, then
+everything else (README, code comments, the skill file).
+
+---
+
+## 1. Start here
+
+| You are | Read in this order |
+|---|---|
+| **Project manager** | [01](01_OVERVIEW_AND_SCOPE.md) -> [22 Roadmap](22_ROADMAP_AND_MILESTONES.md) -> [23 Task board](23_TASK_BOARD.md) -> [21 Team workflow](21_TEAM_WORKFLOW.md) -> [24 Decisions and open questions](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
+| **Developer (human or AI)** | [01](01_OVERVIEW_AND_SCOPE.md) -> [02](02_ARCHITECTURE.md) -> [03](03_DATA_MODEL_AND_CONTRACTS.md) -> [19 Coding rules](19_CODING_RULES.md) -> [20 Testing](20_TESTING_AND_QUALITY.md) -> the spec named on your task |
+| **Reviewer / lane lead** | [21](21_TEAM_WORKFLOW.md) sections 3 and 8 -> your lane's spec -> [20](20_TESTING_AND_QUALITY.md) section 3 |
+| **Strategy author** | [01](01_OVERVIEW_AND_SCOPE.md) -> [11 Alphas](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) -> [04 Series API](04_SERIES_AND_DATAFRAME_API.md) -> [05 Operators](05_TA_OPERATOR_CATALOG.md) -> [06 Causality](06_CAUSALITY_AND_PARITY.md) section 5 |
+
+## 2. Documents
+
+### Product and structure
+
+| # | Document | What it defines | Status | Milestone |
+|---|---|---|---|---|
+| 01 | [Overview and scope](01_OVERVIEW_AND_SCOPE.md) | Purpose, users, principles, in and out of scope, glossary | Ready | - |
+| 02 | [Architecture](02_ARCHITECTURE.md) | Layers, import rule, repository layout, extension points, dependencies, performance targets | Ready | M0 |
+| 03 | [Data model and contracts](03_DATA_MODEL_AND_CONTRACTS.md) | Panel schema, alpha contract, positions frame, domain types, account protocol, public API names, errors, JSON conventions | Ready, frozen at end of M0 | M0 |
+
+### Alpha authoring
+
+| # | Document | What it defines | Status | Milestone |
+|---|---|---|---|---|
+| 04 | [Series and DataFrame API](04_SERIES_AND_DATAFRAME_API.md) | The pandas-like wrapper, per-symbol and per-datetime semantics, allowed and blocked methods, the guard | Ready | M1 |
+| 05 | [TA operator catalog](05_TA_OPERATOR_CATALOG.md) | Operators in three tiers, naming, metadata, definitions, test rules | Ready (tiers 1, 2) | M1, M2 |
+| 06 | [Causality and parity](06_CAUSALITY_AND_PARITY.md) | Prefix test, lookback measurement, backtest-live parity, `pbt check` | Ready | M1, M2 |
+| 11 | [Alpha registry and playbook](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) | `@register_alpha`, discovery, import check, seven example alphas | Ready | M1, M2 |
+
+### Markets, money and risk
+
+| # | Document | What it defines | Status | Milestone |
+|---|---|---|---|---|
+| 07 | [Market profiles](07_MARKET_PROFILES.md) | Profile fields, validation, trading calendar, settlement rule, built-in markets, facts to verify | Ready | M1 |
+| 08 | [Accounts and reconciler](08_ACCOUNTS_AND_RECONCILER.md) | Cash and margin accounts, weights to orders, worked examples | Ready | M1, M2 |
+| 09 | [Risk and weight pipeline](09_RISK_AND_WEIGHT_PIPELINE.md) | `RiskConfig`, pipeline steps, stops, re-entry rule, breakers, comparison variants | Ready | M1, M2 |
+
+### Engine, research and tools
+
+| # | Document | What it defines | Status | Milestone |
+|---|---|---|---|---|
+| 10 | [Backtest engine](10_BACKTEST_ENGINE.md) | Loop order, fill model, price band, metrics, result object, golden scenarios | Ready | M1, M2 |
+| 12 | [Optimization and snapshots](12_OPTIMIZATION_AND_SNAPSHOTS.md) | Grid syntax, train/test split, overfitting indicators, SQLite schema, store API | Ready | M1, M3 |
+| 13 | [CLI](13_CLI.md) | Command tree, flags, JSON envelope, exit codes, schemas, NDJSON events | Ready | M1 to M3 |
+| 14 | [Data loading and ingestion](14_DATA_LOADING_AND_INGESTION.md) | Loader, validation rules, fingerprint, sample generator | Ready (fetchers: Draft) | M1 |
+
+### Later milestones
+
+| # | Document | What it defines | Status | Milestone |
+|---|---|---|---|---|
+| 15 | [Paper and live trading](15_LIVE_AND_PAPER_TRADING.md) | Feed, buffer, broker protocol, mock broker, loop, order checks, state and control, go-live checklist | Draft | M5, M6 |
+| 16 | [Web UI](16_WEB_UI.md) | Next.js app that calls the CLI: bridge, jobs, pages, input rules | Draft | M4 |
+| 17 | [Terminal UI](17_TERMINAL_UI.md) | Optional two-screen monitor | Deferred | M6 |
+| 18 | [Agent skill and setup](18_AGENT_SKILL_AND_SETUP.md) | `setup.sh`, the agent skill, README requirements | Ready | M0, M3 |
+
+### How the team works
+
+| # | Document | What it defines | Status |
+|---|---|---|---|
+| 19 | [Coding rules](19_CODING_RULES.md) | Tooling, style, architecture rules, numbers, time, errors, determinism, definition of done | Ready |
+| 20 | [Testing and quality](20_TESTING_AND_QUALITY.md) | Test layout, required tests per kind of code, system invariants, golden tests, coverage, CI | Ready |
+| 21 | [Team workflow](21_TEAM_WORKFLOW.md) | Lanes and file ownership, hot files, task lifecycle, contract change requests, pull request and review checklists, working with AI developers | Ready |
+| 22 | [Roadmap and milestones](22_ROADMAP_AND_MILESTONES.md) | Seven milestones with goals, exit criteria, demo scripts, effort, cut order | Ready |
+| 23 | [Task board](23_TASK_BOARD.md) | 155 tasks in 16 lanes with size, dependencies, owned files and a "done when" check; start order; critical path | Living |
+| 24 | [Decisions and open questions](24_DECISIONS_AND_OPEN_QUESTIONS.md) | Decision log, questions for the project manager, risks | Living |
+
+## 3. Status meanings
+
+| Status | Meaning |
+|---|---|
+| **Ready** | Complete enough to implement. Tasks may start. |
+| **Draft** | The direction is set; details will change. Do not start tasks without the lane lead. |
+| **Deferred** | Not planned for now. Kept so the idea is not lost. |
+| **Living** | Updated continuously by its owner. |
+| **Frozen** | Changes only through a contract change request ([21](21_TEAM_WORKFLOW.md), section 6). |
+
+## 4. Structure of a feature spec
+
+Every feature spec has the same parts, so readers know where to look:
+
+1. A header table: status, milestone, owner lane, code location, dependencies.
+2. Purpose and model.
+3. Exact definitions: fields, signatures, algorithms, tables of rules.
+4. Worked examples that become unit tests.
+5. **Acceptance checklist**: testable statements. A milestone is accepted by walking through these.
+6. **Tasks**: the ids on the task board that implement the spec.
+
+## 5. Lanes at a glance
+
+| Lane | Area | Spec | Tasks |
+|---|---|---|---|
+| FND | Foundation, contracts, CI | 02, 03, 19 | 12 |
+| SER | Series and DataFrame | 04 | 8 |
+| TA | Operators | 05 | 16 |
+| PRF | Profiles and calendar | 07 | 8 |
+| ACC | Accounts and reconciler | 08 | 9 |
+| RSK | Risk and weight pipeline | 09 | 9 |
+| ENG | Backtest engine and checker | 06, 10 | 15 |
+| REG | Registry and alphas | 11 | 8 |
+| OPT | Optimization and store | 12 | 12 |
+| CLI | Command line | 13 | 12 |
+| DAT | Data | 14 | 8 |
+| LIV | Paper and live trading | 15 | 12 |
+| WEB | Web UI | 16 | 12 |
+| TUI | Terminal UI | 17 | 3 |
+| DOC | Docs and setup | 18 | 6 |
+| QA | Quality | 20 | 5 |
+
+## 6. Keeping the specs true
+
+- A pull request that changes behaviour updates the spec in the same pull request.
+- A question that a developer had to ask is answered **in the spec**, not only in chat.
+- Numbers in example outputs are illustrative and are labelled so.
+- Specs describe this repository only. They do not refer to other code bases or products, except
+  libraries this project depends on.

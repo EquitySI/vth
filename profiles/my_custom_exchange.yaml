@@ -1,0 +1,18 @@
+# ==============================================================================
+# VectorTrading Custom Market Profile Definition
+# ==============================================================================
+# All fields below are strictly validated against required types and bounds.
+
+market_id: "MY_CUSTOM_EXCHANGE"        # Unique alphanumeric identifier (letters, numbers, _, -)
+allow_short: false                     # Boolean: true if short selling is permitted, false otherwise
+position_mode: "long_only"             # Mode: long_only, short_only, long_short, or long_short_balanced
+settlement_days: 2.0                   # Float >= 0.0: delay before purchased shares can be sold (e.g. 0.0 for T+0, 2.0 for T+2)
+board_lot: 10                          # Integer >= 1: order rounding unit (e.g. 100 in Vietnam, 1 in US)
+price_band_pct: 0.10                   # Optional float in range [0.01, 1.0] (e.g. 0.10 for +/- 10% daily band), or null
+tax_on_sell_bps: 10.0                  # Float >= 0.0: withholding tax on gross sale value in basis points (10 bps = 0.1%)
+maker_fee_bps: 5.0                     # Float >= 0.0: broker/exchange fee for passive limit orders in basis points
+taker_fee_bps: 10.0                    # Float >= 0.0: broker/exchange fee for aggressive market orders in basis points
+initial_margin_pct: 1.0                # Float in range (0.0, 1.0]: 1.0 for cash equity (100%), 0.20 for 5x leverage
+trading_sessions:                      # Non-empty list of daily trading sessions in 'HH:MM-HH:MM' format
+  - "09:00-11:30"
+  - "13:00-15:00"

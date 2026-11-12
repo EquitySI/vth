@@ -1,0 +1,10 @@
+# experiments/vn30f_sweep.yaml
+alpha: vn30f_trend_atr
+profile: vn_futures_vn30
+objective: sharpe_ratio
+min_trades: 10
+grid:
+  fast_span: [8, 10, 12]
+  slow_span: [20, 30, 40]
+  atr_period: [10, 14, 20]
+constraint: "fast_span < slow_span"
