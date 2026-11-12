@@ -94,6 +94,7 @@ vector-trading/
     │   ├── rolling.py            # Rolling and Ewm objects
     │   ├── dataframe.py          # DataFrame
     │   ├── causality.py          # phase guard, target_context()
+    │   ├── progress.py           # ProgressEvent, CancelToken
     │   ├── registry.py           # register_alpha, get_alpha, discovery
     │   ├── import_check.py       # ast-based check of strategy files
     │   ├── profile.py            # MarketProfile, validation, loading
@@ -119,6 +120,7 @@ vector-trading/
     │   ├── validate.py           # validate and report
     │   ├── sample.py             # synthetic panel generator
     │   ├── fingerprint.py        # data fingerprint for reproducibility
+    │   ├── catalog.py            # dataset catalog and .meta.json sidecars
     │   └── sources/
     │       └── binance.py        # BinanceClient: public klines and symbol filters (M2)
     ├── portfolio/
@@ -154,6 +156,8 @@ vector-trading/
     │   ├── main.py               # builds the Typer app from the command modules
     │   ├── output.py             # JSON envelope, tables, exit codes
     │   ├── common.py             # shared run flags and their resolution
+    │   ├── markdown.py           # Markdown rendering helpers (tables, key-values)
+    │   ├── signals.py            # SIGINT/SIGTERM -> CancelToken
     │   ├── schemas/              # JSON Schema files, one per output schema
     │   ├── cmd_backtest.py
     │   ├── cmd_check.py

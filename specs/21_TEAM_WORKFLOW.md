@@ -254,7 +254,7 @@ Three tiers of AI developer are used. The tier follows the kind of work and the 
 | Tier | Gets | Examples |
 |---|---|---|
 | **Strong** | Almost all backend work that is hard, shared or on the critical path: size `L`; anything in a hot file or the engine loop; money, accounting and causality logic; network clients | `SER-01`, `ACC-02`, `ACC-04`, `ENG-03`, `ENG-11`, `RSK-05`, `OPT-08`, `LIV-06`, `LIV-12`, `DAT-08`, `TA-10` |
-| **Medium** | Medium-size backend work with a clear spec and one owned file, and all frontend work | Operator modules (`TA-03` to `TA-09`), `PRF-01` to `PRF-03`, CLI command modules, `DAT-01`, `DAT-02`, every `WEB-*` task |
+| **Medium** | Medium-size backend work with a clear spec and one owned file, and all frontend work | Operator modules (`TA-03` to `TA-09`), `PRF-01` to `PRF-03`, CLI command modules and helpers (`CLI-13`, `CLI-14`), `DAT-01`, `DAT-02`, the dataset tasks (`DAT-10` to `DAT-12`), every `WEB-*` task |
 | **Light** | Simple tasks: documentation, test cases, unit tests from worked examples, checklists, configuration files, mechanical removals | `DOC-*`, `QA-05`, `PRF-04`, `SER-08`, `REG-08`, `FND-11`, `FND-12`, `FND-01`, `ACC-05`, `OPT-04` |
 
 Rules of thumb:

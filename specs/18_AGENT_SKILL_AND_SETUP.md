@@ -75,7 +75,7 @@ Length target: under 250 lines. An agent reads it on every use, so it must be sh
 
 | Section | What it must say |
 |---|---|
-| Workflow | The five steps: inspect data, write the alpha, `pbt check`, `pbt backtest`, `pbt optimize`, then read results with `pbt runs show`. Always use `--json`. |
+| Workflow | The five steps: inspect data, write the alpha, `pbt check`, `pbt backtest`, `pbt optimize`, then read results with `pbt runs show`. Read the default Markdown output; add `--json` only when a program must parse it. Datasets: `pbt data list`, `pbt data show`, `pbt data fetch`, `pbt data refresh`. |
 | Alpha rules | One alpha per file named after the alpha; allowed imports; signature with typed defaults; return a Series from `df`; no whole-column statistics; no loops |
 | Semantics in three lines | Time-axis methods run per symbol; `ta.cs_*` runs per datetime; output is a raw weight and the platform scales it |
 | Patterns | Short code for: selection (`cs_top_n`), filter with `where`, entry/exit with `ts_latch`, long/short with `cs_demean` + `cs_scale`, reading a benchmark with `ta.ref` |
@@ -89,7 +89,7 @@ Length target: under 250 lines. An agent reads it on every use, so it must be sh
 
 - Tell the agent to use `--no-check` or `--unsafe-imports`.
 - Contain example performance numbers.
-- Repeat the operator catalog. It points to `pbt ta list --json` instead.
+- Repeat the operator catalog. It points to `pbt ta list` instead.
 
 ### 3.4 Keeping it true
 
@@ -104,12 +104,12 @@ fails.
 User: Test a mean-reversion idea on the sample stocks and find a reasonable window.
 
 Agent:
-  1. pbt data inspect data/sample_crypto_panel.parquet --json
+  1. pbt data inspect data/sample_crypto_panel.parquet
   2. writes alphas/bollinger_reversion.py
   3. pbt alphas lint alphas/bollinger_reversion.py
-  4. pbt check -a bollinger_reversion --json                  -> prefix PASS, lookback 64
-  5. pbt backtest -a bollinger_reversion --compare --json     -> reads metrics and assumptions
-  6. pbt optimize -a bollinger_reversion -g "window=[15,20,25,30]" -g "k=[1.5,2.0,2.5]" --json
+  4. pbt check -a bollinger_reversion                  -> prefix PASS, lookback 64
+  5. pbt backtest -a bollinger_reversion --compare     -> reads metrics and assumptions
+  6. pbt optimize -a bollinger_reversion -g "window=[15,20,25,30]" -g "k=[1.5,2.0,2.5]"
   7. reports: best training parameters, their test-period metrics, the rank correlation,
      and the overfitting warning if the CLI printed one
 ```

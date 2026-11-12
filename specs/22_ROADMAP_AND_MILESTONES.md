@@ -26,16 +26,16 @@ M0 Foundation ──► M1 Research core ──► M2 Trust ──┬──► M
 
 | Milestone | Name | Outcome in one sentence | Tasks | Effort (dev-days) |
 |---|---|---|---|---|
-| M0 | Foundation | The skeleton, contracts, CI and fixtures exist, so lanes can work in parallel. | 13 | 12.5 |
-| M1 | Research core | A user backtests an alpha on crypto data from the CLI and can trust the mechanics. | 63 | 83.5 |
-| M2 | Trust | Stops, breakers, the causality checker, the wider indicator set, and Binance public data download. | 29 | 39.0 |
+| M0 | Foundation | The skeleton, contracts, CI and fixtures exist, so lanes can work in parallel. | 14 | 13.0 |
+| M1 | Research core | A user backtests an alpha on crypto data from the CLI and can trust the mechanics. Output is Markdown by default. | 64 | 84.0 |
+| M2 | Trust | Stops, breakers, the causality checker, the wider indicator set, and datasets: download Binance public data with progress and cancel, list, show, preview and refresh them. | 33 | 44.0 |
 | M3 | Research workflow | Parameter sweeps with out-of-sample reporting, run history, stable JSON, agent skill. | 15 | 20.0 |
-| M4 | Web UI | The research workflow in a browser. | 12 | 21.0 |
+| M4 | Web UI | The research workflow and the datasets page (download, refresh, progress, cancel) in a browser. | 14 | 24.0 |
 | M5 | Paper trading | The same alpha runs bar by bar on Binance live bars (or a replay) against a simulated broker, with replay parity. | 12 | 22.0 |
 | M6 | Extras | Custom feed and broker extension, optional terminal UI, backlog items. | 6 | 13.0 |
-| | **Total** | | **150** | **211.0** |
+| | **Total** | | **158** | **220.0** |
 
-Version 1 (M0 to M3) is 155.0 dev-days by this measure.
+Version 1 (M0 to M3) is 161.0 dev-days by this measure.
 
 Effort is the sum of task sizes on the board (`S` = 0.5, `M` = 1.5, `L` = 4 days). It assumes the
 developer has read the spec and excludes review, rework and waiting. For planning, multiply by
@@ -108,7 +108,7 @@ pbt backtest -s tests/fixtures/alphas/leaky.py; echo "exit code $?"   # a delibe
 | | |
 |---|---|
 | **Goal** | Everything needed to believe a result, plus real Binance data to run it on. |
-| **Delivers** | Stops with the re-entry rule; circuit breakers; sector cap and balanced mode; `compare()`; lookback measurement and `pbt check`; positions frame; tier-2 operators and loop kernels; remaining playbook alphas; invariant suite; performance tests; remaining golden scenarios; `BinanceClient` and `pbt data fetch binance`; account property tests |
+| **Delivers** | Stops with the re-entry rule; circuit breakers; sector cap and balanced mode; `compare()`; lookback measurement and `pbt check`; positions frame; tier-2 operators and loop kernels; remaining playbook alphas; invariant suite; performance tests; remaining golden scenarios; `BinanceClient` and `pbt data fetch binance` with percent progress and cancel; dataset catalog with `pbt data list / show / preview / refresh`; signal handling; account property tests |
 | **Lanes active** | ACC, RSK, ENG, TA, REG, CLI, DAT, QA |
 | **People** | 5 to 7 |
 | **Needs from PM** | Q-06, Q-07; review of D-18 and D-23 |
@@ -129,7 +129,12 @@ pbt backtest -a cs_momentum --risk risk.yaml --compare           # raw, managed,
 pbt backtest -a liquidity_reversal -p binance_spot_longshort --position-mode long_short_balanced
 pbt ta list | head
 pbt data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h --from 2025-01-01 --to 2025-02-01 \
-    -o /tmp/b.parquet --instruments-out /tmp/bi.parquet          # needs network; run by hand
+    -o data/demo_1h.parquet --instruments-out data/demo_instruments.parquet   # needs network; shows percent on stderr; Ctrl-C cancels, exit code 4
+pbt data list                                                    # Markdown table of datasets
+pbt data show demo_1h
+pbt data preview demo_1h --limit 5
+pbt data refresh demo_1h                                         # downloads the snapshot again
+pbt data list --json | python -m json.tool | head
 ```
 
 ### M3. Research workflow
@@ -167,7 +172,7 @@ pbt optimize --config experiments/trend_atr_sweep.yaml --ndjson | head -5
 | | |
 |---|---|
 | **Goal** | The M3 workflow in a browser, with charts. |
-| **Delivers** | Next.js app: bridge, generated types, jobs with streaming, pages for backtest, optimize, runs, alphas, profiles; `pbt ui` |
+| **Delivers** | Next.js app: bridge, generated types, jobs with streaming, pages for backtest, optimize, runs, alphas, profiles and **datasets (list, preview, download, refresh, percent progress, cancel)**; `pbt ui` |
 | **Lanes active** | WEB |
 | **People** | 2 for the base (`WEB-01` to `WEB-07`), then up to 4 on pages |
 | **Depends on** | M3 schemas frozen. Independent of M5. |
@@ -177,8 +182,9 @@ Exit criteria:
 - [ ] Acceptance checklist of [Spec 16](16_WEB_UI.md) passes.
 - [ ] A run started in the browser is visible in the terminal and the reverse.
 
-Demo: `pbt ui --open`, run a backtest with comparison, run a 12-combination sweep, open the stored
-run, cancel a running job.
+Demo: `pbt ui --open`, open Datasets, download two symbols and watch the percent bar, cancel one
+download and see the dataset unchanged, refresh a dataset, preview its rows; then run a backtest with
+comparison, run a 12-combination sweep, open the stored run, cancel a running job.
 
 ### M5. Paper trading
 
@@ -225,7 +231,7 @@ Number of tasks per lane and milestone (from the task board).
 
 | Lane | M0 | M1 | M2 | M3 | M4 | M5 | M6 | Total |
 |---|---|---|---|---|---|---|---|---|
-| FND | 12 | | | | | | | 12 |
+| FND | 13 | | | | | | | 13 |
 | SER | | 7 | 1 | | | | | 8 |
 | TA | | 9 | 6 | | | | 1 | 16 |
 | PRF | | 8 | | | | | | 8 |
@@ -234,14 +240,14 @@ Number of tasks per lane and milestone (from the task board).
 | ENG | | 8 | 5 | | | | | 13 |
 | REG | | 6 | 2 | | | | | 8 |
 | OPT | | 4 | | 7 | | | 1 | 12 |
-| CLI | | 4 | 4 | 4 | | | | 12 |
-| DAT | | 5 | 3 | | | | | 8 |
+| CLI | | 5 | 5 | 4 | | | | 14 |
+| DAT | | 5 | 6 | | | | | 11 |
 | LIV | | | | | | 12 | 1 | 13 |
-| WEB | | | | | 12 | | | 12 |
+| WEB | | | | | 14 | | | 14 |
 | TUI | | | | | | | 3 | 3 |
 | DOC | 1 | 2 | | 3 | | | | 6 |
 | QA | | 2 | 2 | 1 | | | | 5 |
-| **Total** | **13** | **63** | **29** | **15** | **12** | **12** | **6** | **150** |
+| **Total** | **14** | **64** | **33** | **15** | **14** | **12** | **6** | **158** |
 
 `QA-04` (milestone acceptance) is listed once under M1 and is repeated at the end of every
 milestone.
@@ -252,9 +258,9 @@ These show how elapsed time changes with team size. They are illustrations, not 
 
 | Team | M0 | M1 | M2 | M3 | Version 1 total |
 |---|---|---|---|---|---|
-| 1 developer | ~4 weeks | ~25 weeks | ~12 weeks | ~6 weeks | ~47 weeks |
-| 3 developers | ~2 weeks | ~9 weeks | ~4 weeks | ~3 weeks | ~18 weeks |
-| 6 developers (people or AI agents with one human reviewer per two lanes) | ~2 weeks | ~5 weeks | ~2 weeks | ~2 weeks | ~11 weeks |
+| 1 developer | ~4 weeks | ~25 weeks | ~13 weeks | ~6 weeks | ~48 weeks |
+| 3 developers | ~2 weeks | ~9 weeks | ~5 weeks | ~3 weeks | ~19 weeks |
+| 6 developers (people or AI agents with one human reviewer per two lanes) | ~2 weeks | ~5 weeks | ~3 weeks | ~2 weeks | ~12 weeks |
 
 Basis: effort from section 1 times 1.5, five working days per week, and parallel work limited by
 the waves on the task board. M0 does not speed up much with more people because it is sequential.

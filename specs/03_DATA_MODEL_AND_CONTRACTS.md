@@ -210,6 +210,36 @@ class AccountSnapshot:
 Quantities are `float` everywhere so that fractional markets work. Rounding to the lot size happens
 in exactly one place: the reconciler.
 
+### 5.1 Progress and cancellation (`vector_trading/core/progress.py`)
+
+Long operations (a data download, later a sweep) report progress and can be cancelled. The types
+live in `core` so that `data`, `engine` and `optimize` can use them without importing the CLI.
+
+```python
+@dataclass(frozen=True)
+class ProgressEvent:
+    stage: str                 # "instruments", "download", "write", "validate"
+    done: float                # units completed in this stage (for example bars)
+    total: float | None        # units expected in this stage, None if unknown
+    percent: float             # overall completion, 0.0 to 100.0, one decimal, never decreasing
+    label: str | None          # what is being worked on, for example a symbol
+    message: str | None
+
+ProgressCallback = Callable[[ProgressEvent], None]
+
+class CancelToken:
+    def cancel(self) -> None: ...
+    @property
+    def cancelled(self) -> bool: ...
+    def check(self) -> None: ...                       # raises CancelledError if cancelled
+    def wait(self, seconds: float) -> bool: ...        # sleeps; returns True at once if cancelled
+```
+
+Rules: a function that can run longer than a few seconds takes optional `progress` and `cancel`
+arguments. It calls `cancel.check()` between units of work (never in the middle of a file write),
+uses `cancel.wait()` instead of `time.sleep()`, and leaves no partial output behind when cancelled.
+Only the CLI installs signal handlers ([Spec 13](13_CLI.md), section 3.6).
+
 ## 6. Account protocol (`vector_trading/portfolio/account.py`)
 
 The backtest engine, the reconciler and the paper trading engine only use this protocol. Version 1
@@ -299,6 +329,7 @@ VectorTradingError
 │   └── BannedMethodError       a blocked DataFrame / Series method was called
 ├── LookaheadBiasError          guard tripped, or the prefix test failed
 ├── StoreError                  database problems, unknown run id
+├── CancelledError              the user cancelled a long operation (Ctrl-C, SIGTERM, a UI cancel button)
 └── PaperError                  paper trading, feed and broker problems (M5)
 ```
 

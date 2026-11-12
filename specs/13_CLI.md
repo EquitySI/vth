@@ -47,7 +47,11 @@ pbt
 │   ├── inspect <file>  Schema, rows, symbols, date range, interval
 │   ├── validate <file> Full panel validation with a problem report
 │   ├── convert <file>  Normalize a CSV or Parquet file to the panel format
-│   ├── fetch binance   (M2) Download public Binance klines and symbol filters
+│   ├── fetch binance   (M2) Download public Binance klines and symbol filters, with progress
+│   ├── list            (M2) The datasets in data/ with their metadata
+│   ├── show <name>     (M2) One dataset: metadata, columns, how it was downloaded
+│   ├── preview <name>  (M2) First rows of a dataset
+│   ├── refresh <name>  (M2) Download the dataset's snapshot again
 │   └── sample          Generate the synthetic sample panel
 ├── ta list             Operator catalog with metadata
 ├── metrics list        Metric names and descriptions
@@ -66,22 +70,23 @@ discovers these modules and mounts them. Adding a command group does not touch `
 
 | Option | Env variable | Default | Meaning |
 |---|---|---|---|
-| `--json` | - | off | Print exactly one JSON document on stdout. No colours, no tables. |
+| `--json` | - | off | Print exactly one JSON document on stdout instead of Markdown. |
 | `--ndjson` | - | off | For long commands: print one JSON event per line on stdout, ending with a `result` or `error` event. |
 | `--database PATH` | `VT_DATABASE` | `./alpha.sqlite3` | Snapshot store |
 | `--alphas-dir PATH` | `VT_ALPHAS_DIR` | `./alphas` | Where alphas are discovered |
 | `--profiles-dir PATH` | `VT_PROFILES_DIR` | `./profiles` | Where user profiles are found |
 | `--quiet` | - | off | Suppress progress output on stderr |
-| `--no-color` | `NO_COLOR` | off | Plain text tables |
+| `--no-color` | `NO_COLOR` | off | No colours on stderr (stdout never has colours) |
 
 ### 3.2 Output rules
 
 | Stream | Content |
 |---|---|
-| stdout | The result: a table for humans, or JSON with `--json` / `--ndjson`. Nothing else. |
-| stderr | Progress bars, notices, warnings, log lines |
+| stdout | The result as **Markdown** (the default; people and AI agents read this), or JSON with `--json`, or JSON events with `--ndjson`. Nothing else, and never colour codes. |
+| stderr | Progress bar (only when stderr is a terminal), notices, warnings, errors, log lines |
 
-A script can therefore always do `pbt ... --json | jq`.
+A script can therefore always do `pbt ... --json | jq`, and an agent can read the default output
+as it is ([D-36](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 3.3 JSON envelope
 
@@ -107,20 +112,41 @@ Failure:
 | 1 | The user must change something | `ConfigError` -> `CONFIG_ERROR`; `ProfileValidationError` -> `PROFILE_INVALID`; `DataError` -> `DATA_ERROR`; `AlphaNotFoundError` -> `ALPHA_NOT_FOUND`; `DuplicateAlphaError` -> `ALPHA_DUPLICATE`; `AlphaImportError` -> `ALPHA_IMPORT`; `AlphaOutputError` -> `ALPHA_OUTPUT`; `BannedMethodError` -> `BANNED_METHOD`; `StoreError` -> `STORE_ERROR` |
 | 2 | Unexpected failure (bug) | any other exception -> `INTERNAL` (traceback on stderr, or in `details.traceback` with `--json --debug`) |
 | 3 | A check failed | `LookaheadBiasError` -> `LOOKAHEAD`; `pbt check` not ok -> `CHECK_FAILED` |
+| 4 | Cancelled by the user | `CancelledError` -> `CANCELLED` (Ctrl-C, SIGTERM, or a cancel from the web UI) |
 
 ### 3.5 NDJSON events
 
-Used by `backtest`, `check` and `optimize` so a UI can show progress.
+Used by `backtest`, `check`, `optimize` and `data fetch` / `data refresh` so a UI can show progress.
 
 ```json
 {"event": "start",    "command": "optimize", "total": 60}
-{"event": "progress", "done": 12, "total": 60, "best": {"params": {"fast_span": 8}, "sharpe_ratio": 1.1}}
+{"event": "progress", "done": 12, "total": 60, "percent": 20.0, "best": {"params": {"fast_span": 8}, "sharpe_ratio": 1.1}}
 {"event": "notice",   "message": "reused run 3fa2c81e0b7d4a66"}
 {"event": "result",   "ok": true, "schema": "vt.optimize.v1", "data": { }}
 ```
 
-The last line is always a `result` or an `error` event with the same payload as `--json` would
-print.
+Data downloads use the `ProgressEvent` fields of [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 5.1:
+
+```json
+{"event": "start",     "command": "data.fetch", "total": 8640}
+{"event": "progress",  "stage": "download", "label": "BTCUSDT", "done": 2400, "total": 4320, "percent": 26.4}
+{"event": "cancelled", "message": "cancelled by user", "partial_output": false}
+{"event": "error",     "ok": false, "schema": "vt.error.v1", "error": {"code": "CANCELLED", "message": "..."}}
+```
+
+`percent` is between 0 and 100 with one decimal, never decreases, and reaches `100.0` only in the
+`result` event. The last line is always a `result` or an `error` event with the same payload as
+`--json` would print (a cancelled run ends with a `cancelled` event followed by the `error` event).
+
+### 3.6 Progress and cancellation in the terminal
+
+- In a terminal, a progress bar is drawn on **stderr**: `[##########----------]  50.0%  BTCUSDT`.
+  Not in a pipe, and not with `--quiet`.
+- `Ctrl-C` and `SIGTERM` set the command's `CancelToken` (`cli/signals.py`). The command stops at
+  the next safe point (within 2 seconds), deletes its temporary files, leaves existing outputs
+  untouched, prints `Cancelled.` on stderr and exits with code 4. A second `Ctrl-C` exits at once.
+- The web UI's cancel button sends `SIGTERM` ([Spec 16](16_WEB_UI.md), section 6), so it follows the
+  same path.
 
 ## 4. Command reference
 
@@ -225,6 +251,9 @@ TypeScript types from these files. Field lists (summary):
 | `vt.profiles.validate.v1` | `valid`, `problems [{field, message}]` |
 | `vt.data.inspect.v1` | `path`, `rows`, `symbols`, `symbol_list` (first 50), `start`, `end`, `interval`, `columns [{name,dtype,nulls}]`, `fingerprint` |
 | `vt.data.validate.v1` | `valid`, `problems [{rule, symbol, datetime, message}]` (first 100), `problem_count` |
+| `vt.data.list.v1` | `items [{name, path, source, symbols, interval, start, end, rows, size_bytes, updated_at, refreshable}]` |
+| `vt.data.show.v1` | One list item plus `columns [{name, dtype}]`, `recipe {...}` or `null`, `fingerprint`, `symbol_list` |
+| `vt.data.preview.v1` | `name`, `columns [str]`, `rows [[...]]`, `limit`, `offset`, `total` |
 | `vt.data.fetch.v1` | `source`, `symbols`, `interval`, `start`, `end`, `rows`, `output`, `instruments_output`, `appended`, `problem_count` |
 | `vt.signal.v1` | `datetime`, `alpha`, `profile`, `targets [{symbol, raw_weight, target_weight, rule}]`, `intents [{symbol, delta_qty}]`, `rejections [..]` |
 | `vt.paper.status.v1` | `session`, `control_state`, `last_bar`, `equity`, `cash`, `positions [{symbol, qty, avg_price, market_value, unrealized_pnl}]`, `open_orders`, `breaker` |
@@ -235,22 +264,33 @@ TypeScript types from these files. Field lists (summary):
 Compatibility rule: adding a field is allowed within `v1`. Removing or renaming a field, or
 changing its meaning, needs `v2` and a contract change request.
 
-## 6. Human output
+## 6. Markdown output (the default)
 
-- Tables are rendered with `rich`. Width adapts to the terminal; in a pipe, plain text.
+Every command that returns data prints a Markdown document on stdout. People read it in a
+terminal, AI agents read it as it is, and `--json` gives the same content for programs.
+
+- Structure: one `##` heading per command result; GitHub-style tables for lists; a two-column
+  table (`| Field | Value |`) for one record; fenced code blocks for text such as the assumptions
+  block. No HTML, no colour codes, no box-drawing characters.
+- Tables have the same number of cells in every row; a `|` inside a cell is escaped; long lists are
+  paged and the page footer says how to get the next page (`--page 2`).
 - Numbers: percentages with two decimals and a sign for returns, ratios with two decimals, money
-  with thousands separators.
+  with thousands separators, datetimes as ISO 8601 UTC.
 - Every `backtest` summary ends with the assumptions block ([Spec 10](10_BACKTEST_ENGINE.md),
   section 6.1) and the run id.
 - Warnings (overfitting, unbounded lookback, rule counts that suggest a mismatch) are printed in a
-  clearly marked block after the table.
+  clearly marked `> **Warning:**` block after the table.
+- Errors go to stderr as `Error [CODE]: message` followed by `Fix: ...`, with the exit code of
+  section 3.4. With `--json` the error envelope is printed on stdout instead.
+- The rendering helpers are in `cli/markdown.py` (pure functions, golden-tested); `rich` is used
+  only for the stderr progress bar.
 
 ## 7. Implementation rules
 
 | Rule | Reason |
 |---|---|
 | Command functions contain at most: parse, call one library function, render | Keeps logic testable without the CLI |
-| All rendering goes through `cli/output.py` (`emit(result, schema)`, `fail(error)`) | One place for the envelope and exit codes |
+| All rendering goes through `cli/output.py` (`emit(result, schema)`, `fail(error)`) and `cli/markdown.py` | One place for the envelope, the Markdown form and exit codes |
 | No `print()` anywhere; use the console objects from `output.py` | stdout must stay clean for JSON |
 | Heavy imports (`polars`, the engine) happen inside the command function | `pbt --help` and `pbt version` stay fast |
 | A command never prompts for input unless stdin is a terminal and `--yes` was not given | Scripts must not hang |

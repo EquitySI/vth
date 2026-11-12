@@ -69,7 +69,7 @@ modules never edit the same test file.
 | Metric | Hand-computed value on a short equity series; the `None` cases |
 | Binance client and feed | Recorded REST pages and WebSocket messages in `tests/fixtures/binance/`; pagination, closed-bar filter, reconnect with backfill, rate-limit retry; a grep test that no order endpoint appears |
 | Snapshot store | Round trip; pagination; atomic write under a simulated crash; migration from an empty file |
-| CLI command | Human-output smoke test; `--json` validated against the schema; each error path's exit code |
+| CLI command | Markdown output golden test (stable text, no colour codes, every table row has the same cell count); `--json` validated against the schema; each error path's exit code; for long commands, the progress events and the cancel path (exit code 4, no partial output) |
 | Alpha in the playbook | Runs on the sample; passes `check_alpha`; output type and alignment |
 | Bug fix | A test that fails before the fix and passes after it |
 

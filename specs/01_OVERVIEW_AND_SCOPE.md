@@ -72,7 +72,7 @@ Every market is described by a **market profile** (a YAML file). Adding a market
 file, not editing the engine. See [Spec 07](07_MARKET_PROFILES.md).
 
 ### P6. The CLI is the product surface
-Every capability is available from `pbt` with a `--json` output. The web UI and AI agents are
+Every capability is available from `pbt`. Output is Markdown by default (read by people and AI agents) and JSON with `--json` (for programs and the web UI). The web UI and AI agents are
 clients of the CLI. No business logic lives in a UI.
 
 ### P7. Small core, optional extras
@@ -99,7 +99,7 @@ the terminal UI are optional extras installed separately.
 | Optimization | Grid search with constraints, train/test split, ranking |
 | Storage | SQLite snapshot store for runs, steps and artifacts |
 | CLI | `backtest`, `check`, `optimize`, `runs`, `alphas`, `profiles`, `data` with `--json` |
-| Data | Parquet loader, validator, synthetic sample generator, Binance public data fetcher (M2) |
+| Data | Parquet loader, validator, synthetic sample generator, Binance public data fetcher with progress and cancel, dataset catalog with refresh (M2) |
 | Agent support | A skill file that teaches an AI agent the workflow |
 
 ### 4.2 Planned after version 1

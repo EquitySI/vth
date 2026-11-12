@@ -58,7 +58,7 @@ Everything else waits for this lane. Keep it short and finish it first.
 | [ ] | FND-01 | Repository hygiene: `pyproject.toml` (Python 3.11+, Polars 1.0+, extras `dev`, `reference`, `binance` (httpx, websockets), `tui`, ruff and mypy config), `Makefile` with `make check`, pre-commit, `.gitignore`, CODEOWNERS from Spec 21 §3, pull request template | M0 | S | Q-01, Q-02 | `pyproject.toml`, `Makefile`, `.pre-commit-config.yaml`, `.github/` | `make check` runs format, lint, types, tests; `pip install -e .` installs only core dependencies |
 | [ ] | FND-02 | CI pipeline: jobs `lint`, `types`, `test` (3.11, 3.12), `contracts`, coverage gates, nightly job skeleton | M0 | M | FND-01 | `.github/workflows/` | Spec 20 §9 jobs exist and run on a pull request |
 | [ ] | FND-03 | Package skeleton: every package and module of Spec 02 §2 with a module docstring, `__all__`, signatures and `NotImplementedError` bodies | M0 | M | FND-01 | all `__init__.py`, empty module files | Spec 02 §8 item 1; `import vector_trading` works |
-| [ ] | FND-04 | Exception tree | M0 | S | FND-03 | `errors.py` | Spec 03 §9 tree exists; each class has a test; `ProfileValidationError.problems` works |
+| [ ] | FND-04 | Exception tree (including `CancelledError`) | M0 | S | FND-03 | `errors.py` | Spec 03 §9 tree exists; each class has a test; `ProfileValidationError.problems` works |
 | [ ] | FND-05 | Domain types: enums and dataclasses, `approx_equal`, constants (`BPS`) | M0 | M | FND-03 | `core/types.py` | Spec 03 §5 classes exist with validation tests |
 | [ ] | FND-06 | Panel schema constants and the `validate_panel` signature | M0 | S | FND-03 | `core/schema.py` | Column constants exist; a grep test forbids panel column literals elsewhere |
 | [ ] | FND-07 | Architecture tests: layer import rule, pandas and NumPy bans, network libraries only in the two Binance modules, no heavy imports at package import, no `print` | M0 | S | FND-03 | `tests/test_architecture.py` | Each rule fails on a deliberately bad sample module and passes on the tree |
@@ -67,6 +67,7 @@ Everything else waits for this lane. Keep it short and finish it first.
 | [ ] | FND-10 | Shared test fixtures and fakes: panel builders, `FakeAccount`, `FixedClock`, test profiles, `clean_registries`, a deliberately leaky alpha in `tests/fixtures/alphas/leaky.py` | M0 | M | FND-05, FND-09 | `tests/conftest.py`, `tests/fixtures/` | Spec 20 §7 fixtures exist with a README |
 | [ ] | FND-11 | Prototype audit: for each existing module, write "refactor" or "rewrite" and the gaps against its spec, as a comment on the matching tasks | M0 | S | - | `specs/acceptance/prototype_audit.md` | Every prototype module has a verdict; answers Q-14 |
 | [ ] | FND-12 | Agent instruction file at the repository root pointing to Specs 03, 19, 21 and the brief template | M0 | S | - | repository root instruction file | Spec 21 §12 item 3 |
+| [ ] | FND-13 | `ProgressEvent`, `ProgressCallback` and `CancelToken` (`check`, `wait`, thread-safe `cancel`) | M0 | S | FND-03, FND-04 | `core/progress.py`, `tests/unit/core/test_progress.py` | Spec 03 §5.1; `wait()` returns at once when cancelled; `check()` raises `CancelledError` |
 
 ## 3. Lane SER: Series and DataFrame
 
@@ -120,7 +121,7 @@ Spec: [07](07_MARKET_PROFILES.md).
 | [ ] | PRF-03 | Built-in `binance_spot` YAML, loading from package data, `get_profile`, `list_profiles`, user directory override, `extends` | M1 | M | PRF-01 | `profiles/binance_spot.yaml`, `core/profile.py` (loader part) | Spec 07 §5, §6 |
 | [ ] | PRF-04 | Calendar edge-case tests: weekday session profile, holiday, year boundary, 24x7 profile, intraday bar start | M1 | S | PRF-02 | `tests/unit/core/test_calendar_edges.py` | Spec 07 §8 calendar items |
 | [ ] | PRF-05 | Instruments table loader, `TradingRules` and `SymbolRules` with profile fallback | M1 | S | FND-06, PRF-01 | `core/instruments.py` | Spec 03 §2; Spec 08 §2 |
-| [ ] | PRF-06 | CLI group `profiles`: list, show, validate, init, calendar | M1 | M | PRF-03, CLI-01 | `cli/cmd_profiles.py` | Spec 07 §7; JSON validated against schemas |
+| [ ] | PRF-06 | CLI group `profiles`: list, show, validate, init, calendar | M1 | M | PRF-03, CLI-01, CLI-13 | `cli/cmd_profiles.py` | Spec 07 §7; JSON validated against schemas |
 | [ ] | PRF-07 | Remove prototype profile constants and the other-market and mandate-variant YAML files in the repository `profiles/` directory; keep one custom example (`binance_spot_longshort.yaml`) | M1 | S | PRF-03, RSK-01 | `core/profile.py`, repository `profiles/` | No `position_mode` or removed field in any profile; examples still run |
 | [ ] | PRF-08 | **Human task.** Verify every value of `binance_spot` against the venue's documentation and record source and date in the YAML | M1 | S | PRF-03, Q-03 | `profiles/binance_spot.yaml` | Spec 07 §5.3 table fully checked and signed in `specs/acceptance/` |
 
@@ -188,7 +189,7 @@ Spec: [11](11_ALPHA_REGISTRY_AND_PLAYBOOK.md).
 | [ ] | REG-01 | `register_alpha`, `AlphaSpec`, `ParamSpec`, `bind` with type coercion, `get_alpha`, `list_alphas`, error cases | M1 | M | FND-09 | `core/registry.py` | Spec 11 §2 |
 | [ ] | REG-02 | Discovery: `discover_alphas`, `load_strategy_file`, sibling discovery, source hash, broken-file handling | M1 | M | REG-01 | `core/registry.py` | Spec 11 §3 |
 | [ ] | REG-03 | Import check with `ast`; `--unsafe-imports` path | M1 | M | REG-02 | `core/import_check.py` | Spec 11 §4 |
-| [ ] | REG-04 | CLI group `alphas`: list, show, new (template), lint | M1 | M | REG-02, CLI-01 | `cli/cmd_alphas.py` | Spec 11 §6 |
+| [ ] | REG-04 | CLI group `alphas`: list, show, new (template), lint | M1 | M | REG-02, CLI-01, CLI-13 | `cli/cmd_alphas.py` | Spec 11 §6 |
 | [ ] | REG-05 | Playbook batch 1: `sample_momentum`, `trend_atr`, `cs_momentum`, each with a test | M1 | M | TA-03, TA-05, TA-08, TA-09 | `alphas/` (three files) | Each runs in a backtest and passes the prefix test |
 | [ ] | REG-06 | Playbook batch 2: `quantile_reversion`, `liquidity_reversal`, `relative_strength`, `iqr_breakout`, `blend_momentum_reversal` | M2 | M | REG-05, TA-06, ENG-10 | `alphas/` (five files) | Spec 11 §7 item 6 |
 | [ ] | REG-07 | Migrate or remove prototype alpha files so that file name equals alpha name | M1 | S | REG-02 | `alphas/` | One alpha per file, names match |
@@ -216,14 +217,14 @@ M1 so single backtests can be saved.
 
 ## 11. Lane CLI: Command Line
 
-Spec: [13](13_CLI.md). The command groups for profiles, alphas and data are owned by their feature
+Spec: [13](13_CLI.md). Every command task includes its Markdown output (the default) and its `--json` schema ([Spec 13](13_CLI.md), section 6). The command groups for profiles, alphas and data are owned by their feature
 lanes (`PRF-06`, `REG-04`, `DAT-07`); this lane provides the framework and the run commands.
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
-| [ ] | CLI-01 | CLI framework: discovery of `cmd_*.py` in `main.py`; `output.py` with the JSON envelope, `emit`, `fail`, exit codes, consoles; global options; `version` | M1 | M | FND-04 | `cli/main.py`, `cli/output.py`, `cli/cmd_misc.py` | Spec 13 §3.1 to §3.4, §7 |
+| [ ] | CLI-01 | CLI framework: discovery of `cmd_*.py` in `main.py`; `output.py` with Markdown-by-default `emit`, the JSON envelope, `fail`, exit codes (including 4), consoles; global options; `version` | M1 | M | FND-04 | `cli/main.py`, `cli/output.py`, `cli/cmd_misc.py` | Spec 13 §3.1 to §3.4, §7 |
 | [ ] | CLI-02 | Shared run-flag resolution: alpha or strategy, data, profile, `--set`, period | M1 | M | CLI-01, REG-02, PRF-03, DAT-01 | `cli/common.py` | Spec 13 §4.1 |
-| [ ] | CLI-03 | `backtest` command with human and JSON output, save and reuse | M1 | M | CLI-02, ENG-03, ENG-05, OPT-02 | `cli/cmd_backtest.py` | Spec 13 §4.2 without compare flags |
+| [ ] | CLI-03 | `backtest` command with human and JSON output, save and reuse | M1 | M | CLI-02, ENG-03, ENG-05, OPT-02, CLI-13 | `cli/cmd_backtest.py` | Spec 13 §4.2 without compare flags |
 | [ ] | CLI-04 | `check` command | M2 | S | CLI-02, ENG-10 | `cli/cmd_check.py` | Spec 06 §8 |
 | [ ] | CLI-05 | NDJSON event stream in `output.py`; progress for `backtest` and `optimize` | M3 | S | CLI-01 | `cli/output.py` | Spec 13 §3.5 |
 | [ ] | CLI-06 | `optimize` command | M3 | M | CLI-02, OPT-08, OPT-10 | `cli/cmd_optimize.py` | Spec 13 §4.4 |
@@ -233,10 +234,12 @@ lanes (`PRF-06`, `REG-04`, `DAT-07`); this lane provides the framework and the r
 | [ ] | CLI-10 | Remove the prototype `serve` command, the server package, the `history` alias and their dependencies and tests | M1 | S | CLI-01 | `server/` (delete), `tests/test_server.py` (delete), `pyproject.toml` via FND | Spec 13 §9 item 7 |
 | [ ] | CLI-11 | Error-path tests: one per error class, checking exit code and `error.code` | M2 | S | CLI-03 | `tests/integration/test_cli_errors.py` | Spec 13 §3.4 table covered |
 | [ ] | CLI-12 | `backtest --compare`, `--benchmark`, risk override flags, `--combine` | M2 | S | CLI-03, ENG-12, ENG-15 | `cli/cmd_backtest.py` | Spec 13 §4.2 complete |
+| [ ] | CLI-13 | Markdown rendering helpers: headings, tables (alignment, `|` escaping, equal cell counts), record tables, warning blocks, code blocks, number and datetime formatting | M1 | S | FND-04 | `cli/markdown.py`, `tests/unit/cli/test_markdown.py` | Spec 13 §6; golden tests; no colour codes in output |
+| [ ] | CLI-14 | Signal handling: SIGINT and SIGTERM set a `CancelToken`, second Ctrl-C exits at once, `cancelled` NDJSON event, exit code 4 and `CANCELLED` error code, stderr progress bar (terminal only) | M2 | S | CLI-01, FND-13 | `cli/signals.py`, `cli/output.py` (progress part), `tests/unit/cli/test_signals.py` | Spec 13 §3.4, §3.5, §3.6; a subprocess test sends SIGTERM and sees exit code 4 within 2 s |
 
 ## 12. Lane DAT: Data
 
-Spec: [14](14_DATA_LOADING_AND_INGESTION.md).
+Spec: [14](14_DATA_LOADING_AND_INGESTION.md). `DAT-07`, `DAT-09`, `DAT-12` and `DAT-11` all edit `cli/cmd_data.py`: run them in that order with one owner. The download, progress, cancel and dataset tasks (`DAT-08` to `DAT-12`, `CLI-14`, `WEB-13`, `WEB-14`) deliver the feature "download data from the CLI or the UI, with percent progress, cancel, and a dataset list".
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
@@ -245,9 +248,12 @@ Spec: [14](14_DATA_LOADING_AND_INGESTION.md).
 | [ ] | DAT-03 | Sample generator (hourly crypto-like panel and instruments table, also daily and 5-minute), deterministic; regenerate the committed sample | M1 | M | PRF-02 | `data/sample.py`, repository `data/sample_crypto_panel.parquet`, `data/sample_instruments.csv`, `.gitignore` | Spec 14 §7; byte-identical for the same seed |
 | [ ] | DAT-04 | File and directory fingerprint | M1 | S | - | `data/fingerprint.py` | Spec 14 §5 |
 | [ ] | DAT-05 | Validation warning rules that need the calendar | M2 | S | DAT-02, PRF-02 | `data/validate.py` | Spec 14 §4 warning rules |
-| [ ] | DAT-07 | CLI group `data`: inspect, validate, sample, convert | M1 | M | DAT-01, DAT-02, DAT-03, CLI-01 | `cli/cmd_data.py` | Spec 14 §6 (without `fetch`) |
+| [ ] | DAT-07 | CLI group `data`: inspect, validate, sample, convert | M1 | M | DAT-01, DAT-02, DAT-03, CLI-01, CLI-13 | `cli/cmd_data.py` | Spec 14 §6 (without `fetch` and the dataset commands) |
 | [ ] | DAT-08 | `BinanceClient`: exchange filters to instruments table, klines with pagination, closed bars only, rate-limit retry, recorded-response tests. **A person verifies endpoints and limits against current public docs.** | M2 | M | DAT-01, DAT-02, FND-04 | `data/sources/binance.py`, `tests/fixtures/binance/rest/` | Spec 14 §8 and its acceptance items |
 | [ ] | DAT-09 | `pbt data fetch binance` with `--append`, `--instruments-out`, atomic write and post-fetch validation | M2 | S | DAT-08, DAT-07 | `cli/cmd_data.py` | Spec 14 §6, §8; append equals full fetch |
+| [ ] | DAT-10 | Dataset catalog: `list_datasets`, `get_dataset`, `preview`, `write_sidecar`, `.meta.json` schema, name safety, sidecar written for `fetch`, `sample`, `convert` | M2 | M | DAT-01, DAT-03 | `data/catalog.py`, `tests/unit/data/test_catalog.py` | Spec 14 §8.3 and its acceptance items on listing, sidecars and names |
+| [ ] | DAT-12 | Progress and cancellation in `BinanceClient` and `pbt data fetch`: expected totals, percent weights, throttled events, token checks between pages and during waits, temp file and atomic rename, cleanup on cancel | M2 | M | DAT-08, DAT-09, FND-13, CLI-14 | `data/sources/binance.py`, `cli/cmd_data.py` (fetch part), `tests/unit/data/test_fetch_progress.py` | Spec 14 §8.1, §8.2 and their acceptance items; percent never decreases; cancel within 2 s |
+| [ ] | DAT-11 | CLI commands `data list`, `data show`, `data preview`, `data refresh` (full re-download and `--append`), Markdown and `--json`, progress and cancel for `refresh` | M2 | M | DAT-10, DAT-12 | `cli/cmd_data.py` (dataset part), `cli/schemas/` entries for `vt.data.list/show/preview.v1` | Spec 14 §6, §8.4; Spec 13 §5 |
 
 ## 13. Lane LIV: Paper Trading and Feeds
 
@@ -281,7 +287,7 @@ four page tasks run in parallel.
 | [ ] | WEB-02 | Bridge `pbt.ts` with `PbtError`; tests against a fake `pbt` script | M4 | M | WEB-01 | `web/src/lib/pbt.ts` | Spec 16 §5 |
 | [ ] | WEB-03 | Type generation from the JSON schemas and the CI check | M4 | S | WEB-01, CLI-09 | `web/src/lib/types.gen.ts`, script | Spec 16 §9 item 2 |
 | [ ] | WEB-04 | Argument builders and server-side input validation | M4 | M | WEB-02, WEB-03 | `web/src/lib/args.ts` | Spec 16 §5.1, every rule tested |
-| [ ] | WEB-05 | Job registry, jobs API, server-sent events, cancel | M4 | M | WEB-02 | `web/src/lib/jobs.ts`, `web/src/app/api/jobs/` | Spec 16 §6 |
+| [ ] | WEB-05 | Job registry (kinds `backtest`, `optimize`, `check`, `data_fetch`, `data_refresh`), jobs API, server-sent events with `percent`, cancel (SIGTERM then SIGKILL after 5 s) | M4 | M | WEB-02 | `web/src/lib/jobs.ts`, `web/src/app/api/jobs/` | Spec 16 §6 |
 | [ ] | WEB-06 | Query API routes: alphas, profiles, data, runs, export | M4 | S | WEB-04 | `web/src/app/api/` (query routes) | Routes return CLI data unchanged |
 | [ ] | WEB-07 | Shared components: equity and drawdown charts, tables, parameter and risk forms | M4 | L | WEB-03 | `web/src/components/` | Storybook-style examples or component tests for each |
 | [ ] | WEB-08 | Backtest page | M4 | M | WEB-05, WEB-06, WEB-07 | `web/src/app/backtest/` | Spec 16 §7.1 |
@@ -289,6 +295,8 @@ four page tasks run in parallel.
 | [ ] | WEB-10 | Runs list and run detail pages | M4 | M | WEB-06, WEB-07 | `web/src/app/runs/` | Spec 16 §7.3 |
 | [ ] | WEB-11 | Alphas and profiles pages with the YAML validator | M4 | M | WEB-06, WEB-07 | `web/src/app/alphas/`, `web/src/app/profiles/` | Spec 16 §7.4 |
 | [ ] | WEB-12 | `pbt ui` command and the three end-to-end tests | M4 | M | WEB-08, WEB-09, WEB-10 | `cli/cmd_ui.py`, `web/tests/` | Spec 16 §8; §9 item 8 |
+| [ ] | WEB-13 | Datasets pages: list table, details, paged row preview, API routes for list, show and preview | M4 | M | WEB-06, WEB-07, DAT-11 | `web/src/app/datasets/`, `web/src/app/api/datasets/`, `web/src/components/tables/` (dataset tables) | Spec 16 §7.5 list and details; shows the same rows as `pbt data preview` |
+| [ ] | WEB-14 | Download and refresh UI: download form with input validation, Refresh button, progress bar with percent and symbol, Cancel button, result and error messages | M4 | M | WEB-05, WEB-13, DAT-12, CLI-14 | `web/src/app/datasets/` (forms), `web/src/components/progress/`, `web/src/lib/args.ts` (data part) | Spec 16 §7.5, §9 download items; a cancelled download leaves the dataset unchanged |
 
 ## 15. Lane TUI: Terminal UI (optional)
 
@@ -337,14 +345,14 @@ This is the order that keeps people unblocked. Tasks on one line can run in para
 |---|---|
 | 1 | `FND-01`, `FND-11`, `FND-12` |
 | 2 | `FND-02`, `FND-03`, `DOC-01` |
-| 3 | `FND-04`, `FND-05`, `FND-06`, `FND-07`, `FND-08` |
+| 3 | `FND-04`, `FND-05`, `FND-06`, `FND-07`, `FND-08`, `FND-13` |
 | 4 | `FND-09` (freeze), then `FND-10` |
 
 ### Milestone M1 (research core)
 
 | Wave | Tasks |
 |---|---|
-| 1 | `SER-01`, `SER-06`, `PRF-01`, `ACC-01`, `ACC-03`, `PRF-05`, `RSK-04`, `REG-01`, `ENG-01`, `ENG-04`, `ENG-05`, `OPT-01`, `CLI-01`, `DAT-02`, `DAT-04`, `QA-05`, `DOC-06` |
+| 1 | `SER-01`, `SER-06`, `PRF-01`, `ACC-01`, `ACC-03`, `PRF-05`, `RSK-04`, `REG-01`, `ENG-01`, `ENG-04`, `ENG-05`, `OPT-01`, `CLI-01`, `DAT-02`, `DAT-04`, `QA-05`, `DOC-06`, `CLI-13` |
 | 2 | `SER-02`, `SER-04`, `SER-05`, `TA-01`, `PRF-02`, `PRF-03`, `ACC-04`, `RSK-01`, `REG-02`, `ENG-02`, `CLI-10` |
 | 3 | `SER-03`, `TA-02`, `PRF-04`, `PRF-06`, `PRF-08`, `ACC-02`, `RSK-02`, `REG-03`, `REG-04`, `REG-07`, `ENG-09`, `DAT-01`, `DAT-03`, `OPT-02` |
 | 4 | `SER-07`, `TA-03` to `TA-09`, `ACC-05`, `PRF-07`, `CLI-02`, `DAT-07`, `OPT-03`, `OPT-04` |
@@ -355,10 +363,11 @@ This is the order that keeps people unblocked. Tasks on one line can run in para
 
 | Wave | Tasks |
 |---|---|
-| 1 | `ACC-10`, `RSK-05`, `ENG-10`, `ENG-13`, `ENG-15`, `TA-10` to `TA-15`, `DAT-05`, `DAT-08`, `QA-02`, `QA-03`, `CLI-08`, `CLI-11`, `SER-08` |
+| 1 | `ACC-10`, `RSK-05`, `ENG-10`, `ENG-13`, `ENG-15`, `TA-10` to `TA-15`, `DAT-05`, `DAT-08`, `DAT-10`, `CLI-14`, `QA-02`, `QA-03`, `CLI-08`, `CLI-11`, `SER-08` |
 | 2 | `RSK-03`, `RSK-06`, `RSK-07`, `ENG-12`, `CLI-04`, `REG-06`, `DAT-09` |
-| 3 | `RSK-09`, `ENG-08`, `CLI-12`, `REG-08`, `ENG-14` (remaining scenarios) |
-| 4 | `QA-04` (M2 acceptance) |
+| 3 | `RSK-09`, `ENG-08`, `CLI-12`, `REG-08`, `ENG-14` (remaining scenarios), `DAT-12` |
+| 4 | `DAT-11` |
+| 5 | `QA-04` (M2 acceptance) |
 
 ### Milestone M3 (research workflow)
 
@@ -374,7 +383,7 @@ This is the order that keeps people unblocked. Tasks on one line can run in para
 
 | Milestone | Order |
 |---|---|
-| M4 | `WEB-01` -> `WEB-02`, `WEB-03` -> `WEB-04`, `WEB-05`, `WEB-07` -> `WEB-06` -> `WEB-08`, `WEB-09`, `WEB-10`, `WEB-11` in parallel -> `WEB-12` |
+| M4 | `WEB-01` -> `WEB-02`, `WEB-03` -> `WEB-04`, `WEB-05`, `WEB-07` -> `WEB-06` -> `WEB-08`, `WEB-09`, `WEB-10`, `WEB-11`, `WEB-13` in parallel -> `WEB-14` -> `WEB-12` |
 | M5 | `LIV-01`, `LIV-02`, `LIV-03`, `LIV-05`, `LIV-09` in parallel -> `LIV-04`, and `LIV-12` (after `LIV-02`, `DAT-08`) -> `LIV-06` -> `LIV-07`, `LIV-08` -> `LIV-10` -> `LIV-11` |
 | M6 | `LIV-13`, `TUI-01` to `TUI-03`, `TA-16`, `OPT-12`, each independent |
 

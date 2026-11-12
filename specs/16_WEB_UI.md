@@ -17,7 +17,7 @@ runs, inspect profiles and alphas, with charts.
 
 | In scope (M4) | Out of scope |
 |---|---|
-| Backtest page, optimize page, runs browser, run detail, alphas catalog, profiles catalog and validator | Paper trading screens (a read-only session monitor may follow in M6) |
+| Backtest page, optimize page, runs browser, run detail, alphas catalog, profiles catalog and validator, **datasets page with download, refresh, progress and cancel** | Paper trading screens (a read-only session monitor may follow in M6) |
 | Runs on the user's own machine, bound to `127.0.0.1` | Multi-user access, login, remote hosting |
 | Reads everything through `pbt --json` | Any direct database access or trading logic in TypeScript |
 
@@ -68,15 +68,20 @@ web/
 │   │   ├── runs/[id]/page.tsx
 │   │   ├── alphas/page.tsx
 │   │   ├── profiles/page.tsx
+│   │   ├── datasets/page.tsx            # list, download and refresh
+│   │   ├── datasets/[name]/page.tsx     # details and row preview
 │   │   └── api/
 │   │       ├── alphas/route.ts           # GET  -> pbt alphas list
 │   │       ├── profiles/route.ts         # GET  -> pbt profiles list
 │   │       ├── profiles/validate/route.ts# POST -> pbt profiles validate (temp file)
 │   │       ├── data/route.ts             # GET  -> list of panel files + pbt data inspect
+│   │       ├── datasets/route.ts         # GET  -> pbt data list --json
+│   │       ├── datasets/[name]/route.ts  # GET  -> pbt data show --json
+│   │       ├── datasets/[name]/preview/route.ts # GET -> pbt data preview --json
 │   │       ├── runs/route.ts             # GET  -> pbt runs list
 │   │       ├── runs/[id]/route.ts        # GET  -> pbt runs show
 │   │       ├── runs/[id]/export/route.ts # GET  -> pbt runs export
-│   │       ├── jobs/route.ts             # POST -> start backtest | optimize | check ; GET -> list jobs
+│   │       ├── jobs/route.ts             # POST -> start backtest | optimize | check | data_fetch | data_refresh ; GET -> list jobs
 │   │       ├── jobs/[id]/route.ts        # GET  -> job status ; DELETE -> cancel
 │   │       └── jobs/[id]/events/route.ts # GET  -> server-sent events
 │   ├── lib/
@@ -87,7 +92,8 @@ web/
 │   ├── components/
 │   │   ├── charts/                       # EquityChart, DrawdownChart, ParameterHeatmap
 │   │   ├── forms/                        # ParamForm, RiskForm, GridBuilder
-│   │   ├── tables/                       # RunsTable, StepsTable, TradesTable
+│   │   ├── tables/                       # RunsTable, StepsTable, TradesTable, DatasetsTable, PreviewTable
+│   │   ├── progress/                     # ProgressBar (percent, label, cancel button)
 │   │   └── ui/                           # buttons, inputs, dialogs
 │   └── styles/globals.css
 └── tests/
@@ -124,6 +130,8 @@ localhost.
 | Alpha | Must be a name returned by `pbt alphas list`. File paths are not accepted from the browser. |
 | Profile | Must be an id returned by `pbt profiles list` |
 | Data file | Must be one of the files found under `data/` by the server |
+| Dataset name | Must match `^[a-z0-9_]{1,64}$` and be returned by `pbt data list` (for `refresh` and `preview`), or be a new name for a download. Paths are never accepted from the browser. |
+| Download request | Symbols: 1 to 50 values, each `^[A-Z0-9]{2,20}$`; interval from the list in [Spec 15](15_PAPER_TRADING.md), section 5; dates ISO 8601 with `from < to`; the source is fixed to `binance` |
 | Parameter names | Must be parameters of the chosen alpha |
 | Parameter values, grid values | Validated against the declared type; passed as separate arguments |
 | Constraint | Passed as one argument; validated by the CLI's own evaluator |
@@ -133,11 +141,12 @@ localhost.
 ## 6. Jobs
 
 - A job is one running `pbt` process started by `POST /api/jobs` with
-  `{kind: "backtest" | "optimize" | "check", request: {...}}`.
+  `{kind: "backtest" | "optimize" | "check" | "data_fetch" | "data_refresh", request: {...}}`.
 - The registry is in memory in the Next.js server. At most 2 jobs run at once; more are queued.
 - `GET /api/jobs/:id/events` streams the NDJSON events as server-sent events and replays past events
   for a client that connects late.
-- When a job ends, its final `result` holds a `run_id`. The UI links to `/runs/<run_id>`. Results
+- **Progress and cancel.** `progress` events carry `percent` ([Spec 13](13_CLI.md), section 3.5); the UI shows them in a progress bar with the label (symbol). `DELETE /api/jobs/:id` sends `SIGTERM` to the `pbt` process, then `SIGKILL` after 5 s; the CLI stops within 2 s on its own, ends with a `cancelled` event and exit code 4, and the UI shows "Cancelled" and leaves the existing dataset unchanged.
+- When a job ends, its final `result` holds a `run_id` (or, for data jobs, the dataset name). The UI links to `/runs/<run_id>`. Results
   live in the snapshot store, not in the job registry, so restarting the web server loses nothing.
 
 ## 7. Pages
@@ -172,8 +181,24 @@ localhost.
 
 - Alphas: catalog with description, parameters, lookback, tags, source file; load errors shown at
   the top; "Backtest this" link.
-- Profiles: cards with the rules in plain words (for example "Bought shares can be sold from 13:00
-  two trading days later"); a validator panel where YAML is pasted and problems are listed by field.
+- Profiles: cards with the rules in plain words (for example "Orders below 5 USDT are dropped"); a validator panel where YAML is pasted and problems are listed by field.
+
+### 7.5 Datasets (`/datasets`, `/datasets/[name]`)
+
+The user's Parquet datasets, with the same data as `pbt data list`.
+
+- **List:** a table (name, source, symbols, interval, first and last bar, rows, size, updated). Each
+  row has a **Refresh** button when the dataset has a recipe ("download the snapshot again"), and a
+  link to the details. A **Download new data** button opens a form: symbols, interval, from and to
+  dates, dataset name. Submitting starts a `data_fetch` job.
+- **Progress:** while a job runs, the row (or a panel at the top for a new download) shows a progress
+  bar with the percent, the current symbol and a **Cancel** button. Only one data job per dataset
+  name runs at a time. On success the list refreshes; on cancel or error the message is shown and
+  the dataset is as it was.
+- **Details:** metadata, columns, the recipe, and a paged preview of the first rows (limit 100 per
+  page, optional symbol filter) from `pbt data preview --json`.
+- The page works with keyboard only; the progress bar is a `progressbar` element with
+  `aria-valuenow`.
 
 ## 8. Launch
 
@@ -193,10 +218,13 @@ to fix what is missing.
 - [ ] Input rules in section 5.1 are enforced on the server and tested (an unknown alpha name, a path as alpha, an unknown parameter are rejected with HTTP 400).
 - [ ] A backtest started in the browser appears in `pbt runs list` in the terminal, and the reverse.
 - [ ] Cancelling a job stops the Python process.
+- [ ] A download started from the Datasets page shows a percent progress bar, can be cancelled, and a cancelled download leaves the existing dataset unchanged.
+- [ ] Refresh re-downloads using the dataset's recipe and updates the row; a dataset without a recipe shows no Refresh button.
+- [ ] The dataset preview shows the same rows as `pbt data preview`.
 - [ ] The optimize page never shows training metrics without the test columns unless the split is off, in which case the label "in-sample only" is visible.
 - [ ] The three end-to-end tests pass: run a backtest; run a small sweep; open a stored run.
 - [ ] The server listens on `127.0.0.1` by default.
 
 ## 10. Tasks
 
-`WEB-01` to `WEB-12` on the [task board](23_TASK_BOARD.md).
+`WEB-01` to `WEB-14` on the [task board](23_TASK_BOARD.md).
