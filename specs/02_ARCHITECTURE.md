@@ -5,240 +5,178 @@
 | **Status** | Ready |
 | **Milestone** | M0 (structure is frozen at the end of M0) |
 | **Owner lane** | FND (Foundation), RS (Rust workspace) |
-| **Related** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [25 Rust core and Python binding](25_RUST_CORE_AND_PYTHON_BINDING.md), [19 Coding rules](19_CODING_RULES.md), [21 Team workflow](21_TEAM_WORKFLOW.md) |
+| **Related** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [25 Rust implementation and Python alpha host](25_RUST_CORE_AND_PYTHON_BINDING.md), [19 Coding rules](19_CODING_RULES.md), [21 Team workflow](21_TEAM_WORKFLOW.md) |
 
 ---
 
 ## 1. Shape of the system
 
-VectorTrading is one Python package, `vector_trading`, with a Rust simulation core compiled into it
-as the extension module `vector_trading._core` ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md),
-decisions D-39 to D-45). **Alphas, orchestration and I/O are Python. Simulation and market rules are
-Rust.** There is no server in the research path: a command starts, does its work in-process, writes
-results to SQLite and Parquet, and exits.
+VectorTrading is a Rust workspace shipped as one Python wheel. **Everything is Rust; Python is only
+the alpha code and the custom functions a user writes** ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md),
+decisions D-46 to D-51). There is no server in the research path: a command starts, does its work
+in-process, writes results to SQLite and Parquet, and exits.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ Clients                                                                      │
 │   pbt CLI (terminal, scripts, AI agents)      Web UI (M4, calls pbt --json)  │
 └──────────────────────────────┬───────────────────────────────────────────────┘
-                               │ in-process Python calls
+                               │ `pbt` = Python launcher -> vector_trading._core.cli_main(argv)
 ┌──────────────────────────────▼───────────────────────────────────────────────┐
-│ PYTHON  vector_trading                                                       │
-│ L6  cli/            command modules, JSON and Markdown rendering             │
-│     paper/ (M5)     feeds, bar buffer, paper loop, state database            │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ L5  optimize/       sweep orchestration, experiment files                    │
-│     store/          SnapshotStore (SQLite), config hash                      │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ L4  engine/         backtest wrapper, compare, combine, check (prefix test)  │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ L3  risk/           RiskConfig (validated by the Rust core)                  │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ L2  ta/             indicator library (Polars)                               │
-│     data/           files, loader, fingerprint, catalog, Binance client      │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ L1  core/           Series, DataFrame, causality, registry, profile loader   │
-├──────────────────────────────────────────────────────────────────────────────┤
-│ L0  errors.py, core/types.py     exceptions, enums, plain dataclasses        │
-└──────────────────────────────┬───────────────────────────────────────────────┘
-                               │ vector_trading._core   (PyO3 + pyo3-polars, zero-copy frames)
-┌──────────────────────────────▼───────────────────────────────────────────────┐
-│ RUST  crates/vt-core  (pure: no I/O, no network, no clock)                   │
-│ R4  paper/ (PaperCore, order checks)   optimize/ (grid, split, rank)         │
-│ R3  sim/ (Simulator::step, ledger, fills, result)   metrics                  │
-│ R2  weights   reconciler   sim_account   risk/ (stops, breakers, state)      │
-│ R1  profile   calendar   rules   panel (normalize, validate)   sample        │
-│ R0  error   types   schema   rng   kernels                                   │
+│ RUST WORKSPACE  crates/                                                      │
+│ vt-py    PyO3 module vector_trading._core: Series/DataFrame/ta classes,      │
+│          the alpha host (calls user Python), cli_main        (only PyO3)     │
+│ vt-cli   pbt commands, Markdown/JSON/NDJSON rendering, signals, schemas      │
+│ vt-app   registry, backtest, compare, combine, check, optimize runner,       │
+│          signal, paper engine; AlphaProvider trait          (no PyO3)        │
+│ vt-io    Parquet/CSV, YAML, fingerprint, datasets, Binance, SQLite store     │
+│ vt-frame Series, DataFrame, Rolling, Ewm, ta operators, kernels, guard (pure)│
+│ vt-core  types, errors, profile, calendar, rules, panel, sample, account,    │
+│          reconciler, weights, risk, simulation, metrics, grid (pure)         │
+└──────────────────────────────▲───────────────────────────────────────────────┘
+                               │ the alpha host seam (AlphaProvider, custom ta operators)
+┌──────────────────────────────┴───────────────────────────────────────────────┐
+│ PYTHON (user code only)   alphas/*.py   @register_alpha   @register_ta       │
+│                           custom feeds and brokers (M6)                      │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### 1.1 The import rules
 
-**Python.** A module may import only from its own package or from a **lower** layer.
+**Crates.** Dependencies point one way: `vt-core` and `vt-frame` <- `vt-io` <- `vt-app` <- `vt-cli`
+<- `vt-py`. `vt-core` and `vt-frame` are pure (no disk, network, database, process, environment,
+clock, PyO3); `vt-io` is the only crate with disk, network and SQLite access; `vt-app` and below
+never depend on PyO3; `vt-cli` is the only crate that reads environment variables and prints;
+`vt-py` is the only crate with PyO3 and the only one that may contain `unsafe` (reviewed).
 
-- `core` never imports `ta`, `engine`, `cli`, or anything above it.
-- `ta` never imports `engine`.
-- `engine` never imports `cli`, `optimize`, `store` or `paper`.
-- `optimize` may import `store` (same layer, declared exception).
-- `paper` may import `engine`, `risk`, `data`, `store`.
-- Network libraries (`httpx`, `websockets`) may be imported only in `data/sources/binance.py` and `paper/feeds/binance.py`.
-- `vector_trading._core` is imported only by modules of `core/`, `ta/`, `data/`, `engine/`, `risk/`, `optimize/`, `paper/` and `cli/cmd_misc.py`, and always lazily (inside the function that needs it).
-- Nothing imports `cli`.
+**Modules inside a crate.** A module may use only modules of its own or a lower layer:
 
-**Rust.** Within `vt-core` a module may use only modules of its own or a lower layer (R0 to R4
-above). `vt-core` never depends on `vt-py`, PyO3, or any network, database or async crate.
+```
+vt-core :  error, types, schema, rng, progress                      (layer 0)
+           profile, calendar, rules, panel, sample                  (layer 1)
+           sim_account, reconciler, weights, risk/                  (layer 2)
+           sim/, metrics                                            (layer 3)
+           optimize/, paper/                                        (layer 4)
+vt-frame:  series, rolling, dataframe, causality, kernels/          (layer 1)
+           ta/                                                      (layer 2)
+```
 
-Both rules are enforced by tests: `tests/test_architecture.py` (Python) and
-`crates/vt-core/tests/architecture.rs` plus `cargo deny` (Rust), task `FND-07` and `RS-01`.
+Nothing depends on `vt-cli` or `vt-py`. Enforced by `cargo deny`, by
+`crates/vt-app/tests/architecture.rs` (crate and module rules, forbidden `std` calls) and by the
+Python architecture test for the thin package (`FND-07`, `RS-01`).
 
 ### 1.2 Why layers matter for the team
 
-Each layer talks to the next one through a small, frozen contract ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md)
-and the `_core` API of [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 6). Once the contracts
-are frozen at the end of M0, each lane can build against fakes of the layer below and does not wait
-for it. The Rust and Python halves can be built in parallel because the `_core` signatures are the
-boundary.
+Each layer talks to the next through a small, frozen contract ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md)
+and the traits of [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7). Once the contracts are
+frozen at the end of M0, each lane can build against fakes of the layer below and does not wait for
+it. Because `vt-app` talks to alphas only through a trait, every lane can test its work with Rust fake
+alphas, without Python.
 
 ## 2. Repository layout
 
 ```
 vector-trading/
-├── pyproject.toml                # maturin build backend, Python dependencies
-├── Cargo.toml                    # Rust workspace
+├── pyproject.toml                # maturin backend, abi3, no runtime dependencies, console script pbt
+├── Cargo.toml                    # workspace
 ├── rust-toolchain.toml
 ├── deny.toml
-├── README.md
-├── setup.sh
-├── specs/                        # this directory
-├── docs/                         # CLI documentation and database notes
-├── alphas/                       # user and example alpha files (one alpha per file, Python)
+├── README.md   setup.sh   Makefile
+├── specs/  docs/  skills/  web/
+├── alphas/                       # user and example alpha files (Python, one alpha per file)
 ├── profiles/                     # user-defined market profile YAML files
 ├── experiments/                  # optimization config YAML files
 ├── data/                         # Parquet panels (only the sample is committed)
-├── skills/vector-trading/        # agent skill
-├── web/                          # Next.js app (M4)
+├── vector_trading/               # the thin Python package
+│   ├── __init__.py               # lazy re-exports from _core, main() for the pbt console script
+│   ├── __init__.pyi  _core.pyi   # type stubs of the public API (checked by mypy.stubtest)
+│   └── py.typed
 ├── crates/
-│   ├── vt-core/                  # Rust simulation core (layout in Spec 25 section 4)
-│   └── vt-py/                    # PyO3 module vector_trading._core
-├── tests/
-│   ├── unit/<package>/test_<module>.py
-│   ├── integration/
-│   ├── golden/                   # stored expected outputs, shared with cargo test
-│   ├── fixtures/                 # small data files and builders
-│   ├── reference/                # optional Python oracle of the ledger (not shipped)
-│   └── test_architecture.py
-└── vector_trading/               # the Python package
-    ├── __init__.py               # public API re-exports only, lazy (PEP 562), no logic
-    ├── errors.py                 # every exception class
-    ├── version.py
-    ├── _core.*                   # built extension module (not in git)
-    ├── core/
-    │   ├── types.py              # Python mirrors of the Rust enums and dataclasses
-    │   ├── schema.py             # panel schema constants (checked against _core)
-    │   ├── progress.py           # ProgressEvent, CancelToken (wraps _core.CancelFlag)
-    │   ├── series.py             # Series
-    │   ├── rolling.py            # Rolling and Ewm objects
-    │   ├── dataframe.py          # DataFrame
-    │   ├── causality.py          # phase guard, target_context()
-    │   ├── registry.py           # register_alpha, get_alpha, discovery
-    │   ├── import_check.py       # ast-based check of strategy files
-    │   ├── profile.py            # MarketProfile, YAML loading, extends, directories (rules in Rust)
-    │   ├── calendar.py           # thin wrapper of _core.TradingCalendar
-    │   └── instruments.py        # instruments table loader, SymbolRules wrapper
-    ├── profiles/                 # built-in profile YAML files (package data)
-    │   └── binance_spot.yaml
-    ├── ta/
-    │   ├── __init__.py           # collects operators from the modules below
-    │   ├── _registry.py          # @ta_op, @register_ta, operator metadata
-    │   ├── _kernels.py           # thin wrappers of _core.kernels (recursive indicators)
-    │   ├── ts_trend.py
-    │   ├── ts_momentum.py
-    │   ├── ts_volatility.py
-    │   ├── ts_volume.py
-    │   ├── ts_stats.py
-    │   ├── cs.py
-    │   ├── tf.py
-    │   ├── cdl.py
-    │   └── util.py               # ref, if_else, ts_latch
-    ├── data/
-    │   ├── loader.py             # load_data(): read files, then _core.normalize_panel
-    │   ├── validate.py           # wrapper of _core.validate_panel
-    │   ├── sample.py             # wrapper of _core.generate_sample, writes files
-    │   ├── fingerprint.py        # data fingerprint for reproducibility
-    │   ├── catalog.py            # dataset catalog and .meta.json sidecars
-    │   └── sources/
-    │       └── binance.py        # BinanceClient: public klines and symbol filters (M2)
-    ├── risk/
-    │   └── config.py             # RiskConfig dataclass (validation in the Rust core)
-    ├── engine/
-    │   ├── config.py             # BacktestConfig dataclass (validation in the Rust core)
-    │   ├── backtest.py           # BacktestEngine, backtest(): evaluates the alpha, calls _core.run_backtest
-    │   ├── metrics.py            # metrics_registry wrapper
-    │   ├── result.py             # BacktestResult
-    │   ├── compare.py            # raw vs managed vs benchmark
-    │   ├── combine.py            # combine_alphas
-    │   └── check.py              # prefix test, lookback measurement
-    ├── optimize/
-    │   ├── grid.py               # experiment files, wrappers of the Rust grid functions
-    │   └── runner.py             # sweep orchestration with threads
-    ├── store/
-    │   ├── snapshots.py          # SnapshotStore
-    │   ├── hashing.py            # canonical JSON and config_hash
-    │   └── migrations/           # 0001_init.sql, 0002_....sql
-    ├── cli/
-    │   ├── main.py               # builds the Typer app from the command modules
-    │   ├── output.py             # JSON envelope, tables, exit codes
-    │   ├── common.py             # shared run flags and their resolution
-    │   ├── markdown.py           # Markdown rendering helpers (tables, key-values)
-    │   ├── signals.py            # SIGINT/SIGTERM -> CancelToken
-    │   ├── schemas/              # JSON Schema files, one per output schema
-    │   ├── cmd_backtest.py
-    │   ├── cmd_check.py
-    │   ├── cmd_optimize.py
-    │   ├── cmd_runs.py
-    │   ├── cmd_alphas.py
-    │   ├── cmd_profiles.py
-    │   ├── cmd_data.py
-    │   ├── cmd_misc.py           # version, ta list, metrics list
-    │   ├── cmd_ui.py             # M4
-    │   ├── cmd_signal.py         # M5
-    │   ├── cmd_paper.py          # M5
-    │   └── cmd_tui.py            # M6
-    ├── paper/                    # M5 (Python half; the simulated broker is Rust)
-    │   ├── buffer.py
-    │   ├── feed.py               # BarFeed protocol, ReplayFeed
-    │   ├── feeds/
-    │   │   └── binance.py        # BinanceFeed (public market data)
-    │   ├── broker.py             # Broker protocol (for custom brokers) and the PaperBroker adapter over _core.PaperCore
-    │   ├── engine.py             # PaperEngine loop
-    │   ├── state.py              # SQLite state store
-    │   └── brokers/              # later: custom brokers, one module each
-    └── tui/                      # M6, optional
+│   ├── vt-core/
+│   │   ├── profiles/binance_spot.yaml          # built-in profile, embedded in the binary
+│   │   └── src/
+│   │       ├── lib.rs  error.rs  types.rs  schema.rs  rng.rs  progress.rs
+│   │       ├── profile.rs  calendar.rs  rules.rs  panel.rs  sample.rs
+│   │       ├── sim_account.rs  reconciler.rs  weights.rs  account.rs
+│   │       ├── risk/        config.rs  state.rs  stops.rs  breakers.rs
+│   │       ├── sim/         config.rs  fills.rs  step.rs  ledger.rs  result.rs
+│   │       ├── metrics.rs
+│   │       ├── optimize/    grid.rs  constraint.rs  split.rs  rank.rs  overfit.rs
+│   │       └── paper/       core.rs  checks.rs
+│   ├── vt-frame/src/
+│   │   ├── lib.rs  series.rs  rolling.rs  dataframe.rs  causality.rs
+│   │   ├── ta/              mod.rs  registry.rs  ts_trend.rs  ts_momentum.rs  ts_volatility.rs
+│   │   │                    ts_volume.rs  ts_stats.rs  cs.rs  tf.rs  cdl.rs  util.rs
+│   │   └── kernels/         mod.rs  kama.rs  supertrend.rs  psar.rs  heikin_ashi.rs
+│   ├── vt-io/
+│   │   ├── migrations/      0001_init.sql  0002_....sql
+│   │   └── src/
+│   │       ├── lib.rs  files.rs  loader.rs  profile_loader.rs  instruments.rs  config_files.rs
+│   │       ├── fingerprint.rs  catalog.rs  paper_state.rs
+│   │       ├── binance/     client.rs  fetch.rs  stream.rs
+│   │       └── store/       mod.rs  snapshots.rs  hashing.rs
+│   ├── vt-app/src/
+│   │   ├── lib.rs  alpha.rs  registry.rs  import_check.rs  signal.rs
+│   │   ├── engine/          backtest.rs  compare.rs  combine.rs  check.rs  result.rs
+│   │   ├── optimize/        runner.rs
+│   │   └── paper/           engine.rs  buffer.rs  feed.rs  broker.rs
+│   ├── vt-cli/
+│   │   ├── schemas/         one JSON Schema file per output schema
+│   │   └── src/
+│   │       ├── lib.rs  output.rs  markdown.rs  common.rs  signals.rs
+│   │       └── commands/    backtest.rs  check.rs  optimize.rs  runs.rs  alphas.rs  profiles.rs
+│   │                        data.rs  misc.rs  ui.rs  signal.rs  paper.rs  tui.rs
+│   └── vt-py/src/           lib.rs  series.rs  dataframe.rs  ta.rs  host.rs  errors.rs  cli.rs  api.rs
+└── tests/
+    ├── python/              playbook alphas, host and stub tests, console-script end to end
+    ├── golden/              expected outputs, read by cargo test and pytest
+    ├── fixtures/
+    └── reference/           optional Python oracle of the ledger (not shipped)
 ```
 
-There is no `portfolio/` Python package any more: the account, the reconciler and the weight
-pipeline exist only in Rust (`crates/vt-core/src/{sim_account,reconciler,weights}.rs`).
+Command groups are registered automatically (`inventory`), so adding `commands/<name>.rs` does not
+touch a shared file. The `vt-cli::commands` directory mirrors the command tree of
+[Spec 13](13_CLI.md).
 
 ### 2.1 Notes on the current prototype
 
-An early Python-only prototype exists in the repository. It differs from this layout. The task board
-contains explicit migration tasks; nobody should "fix" these in passing.
+An early Python-only prototype exists in the repository. It differs from this layout. The task
+board contains explicit migration tasks; nobody should "fix" these in passing.
 
 | Prototype | Target | Task |
 |---|---|---|
-| `core/reconciler.py` | Rust `reconciler.rs` | `ACC-05` |
-| `engine/risk.py` | Rust `risk/` module | `RSK-01` |
-| `engine/backtest.py` (Python ledger) | Rust `sim/` plus the Python wrapper | `ENG-03` |
-| `optimize/snapshots.py` | `store/snapshots.py` (Python) | `OPT-04` |
-| `ta/ts.py` (one file) | five `ts_*.py` files | `TA-01` |
-| `cli/main.py` (one file, 545 lines) | one module per command group | `CLI-01` |
+| `core/reconciler.py` | `vt-core/src/reconciler.rs` | `ACC-05` |
+| `engine/risk.py` | `vt-core/src/risk/` | `RSK-01` |
+| `engine/backtest.py` (Python ledger) | `vt-core/src/sim/` and `vt-app/src/engine/backtest.rs` | `ENG-03` |
+| `core/series.py`, `core/dataframe.py`, `ta/*.py` | `vt-frame` | `SER-01`, `TA-01` |
+| `optimize/snapshots.py` | `vt-io/src/store/` | `OPT-04` |
+| `cli/main.py` (Python, Typer) | `vt-cli` (Rust, clap) | `CLI-01` |
 | `server/app.py` (FastAPI) | removed from the core, see decision D-07 | `CLI-10` |
-| Profile constants in `core/profile.py` | YAML files in `vector_trading/profiles/` | `PRF-03` |
+| Profile constants in `core/profile.py` | YAML files in `vt-core/profiles/` | `PRF-03` |
 
 ## 3. Data flow of one backtest
 
 ```
- 1. cli/cmd_backtest.py      (Py)  parse flags, build BacktestConfig and RiskConfig
- 2. data/loader.py           (Py)  read Parquet; (Rust) normalize and validate -> DataFrame
- 3. core/registry.py         (Py)  find the alpha, bind parameters
- 4. engine/check.py          (Py)  prefix test on a sample of bars (skipped with --no-check)
- 5. alpha(df, **params)      (Py)  one vectorized Polars evaluation over the full panel -> raw weights
- 6. _core.run_backtest       (Rust) panel + raw weights + profile + config -> loop over bar times:
-        a. fills                 execute orders decided on the previous bar
-        b. stops                 intrabar stop checks
-        c. account               mark to market at the close, record equity
-        d. breakers              circuit breaker checks
-        e. weight pipeline       on this bar's raw weights
-        f. reconciler            target quantities -> order intents for the next bar
- 7. metrics                  (Rust) from the equity curve and the trade list
- 8. store/snapshots.py       (Py)  save the run record and artifacts (Parquet blobs from the result frames)
- 9. cli/output.py            (Py)  print Markdown, or one JSON document with --json
+ 1. vt-cli  commands/backtest.rs     parse flags, build BacktestConfig and RiskConfig
+ 2. vt-io   loader.rs                read Parquet; vt-core panel.rs normalize and validate -> DataFrame
+ 3. vt-app  registry.rs              find the alpha, bind parameters
+ 4. vt-app  engine/check.rs          prefix test on a sample of bars (skipped with --no-check)
+ 5. alpha(df, **params)   [Python]   the user's function: Series operations (Rust, GIL released) -> raw weights
+ 6. vt-core sim/ledger.rs            loop over bar times, each one Simulator::step:
+        a. fills.rs                      execute orders decided on the previous bar
+        b. risk/stops.rs                 intrabar stop checks
+        c. sim_account.rs                mark to market at the close, record equity
+        d. risk/breakers.rs              circuit breaker checks
+        e. weights.rs                    weight pipeline on this bar's raw weights
+        f. reconciler.rs                 target quantities -> order intents for the next bar
+ 7. vt-core metrics.rs               metrics from the equity curve and the trade list
+ 8. vt-io   store/snapshots.rs       save the run record and artifacts (Parquet blobs)
+ 9. vt-cli  output.rs                print Markdown, or one JSON document with --json
 ```
 
-Step 5 is vectorized Polars. Step 6 is a sequential Rust loop because buying power and stops depend
-on what happened on earlier bars. This is deliberate. Do not try to vectorize the ledger. Paper
-trading calls the same `Simulator::step` that step 6 loops over.
+Step 5 is the only Python. Step 6 is a sequential loop because buying power and stops depend on
+what happened on earlier bars. This is deliberate. Do not try to vectorize the ledger. Paper trading
+calls the same `Simulator::step`.
 
 ## 4. Extension points
 
@@ -248,57 +186,43 @@ New functionality is added through these points. Each one is designed so that a 
 | To add | Do this | Shared file touched |
 |---|---|---|
 | An alpha | New Python file in `alphas/` with `@register_alpha` | none |
-| A custom indicator in a strategy | `@register_ta` in the strategy file | none |
-| A built-in indicator | Function with `@ta_op` in the right `ta/*.py` module | none (`ta/__init__.py` collects automatically) |
-| A recursive indicator kernel | New file in `crates/vt-core/src/kernels/` plus a wrapper in `ta/_kernels.py` | `kernels/mod.rs` (RS lane) |
-| A market or venue rules | New YAML in `vector_trading/profiles/` or `./profiles/` | none |
-| A CLI command group | New `cli/cmd_<name>.py` exposing `app` | none (`cli/main.py` discovers `cmd_*.py`) |
-| A metric | New definition in `crates/vt-core/src/metrics.rs` registered in `METRICS` | `metrics.rs` (ENG lane only) |
-| A data feed (later) | New class implementing `BarFeed` in `paper/feeds/<name>.py` | none |
-| A custom broker (later) | New class implementing the Python `Broker` protocol in `paper/brokers/<name>.py`, or a Rust `Account` implementation behind a new `PaperCore` variant | none (Python) |
-| A database migration | New numbered file in `store/migrations/` | none |
+| A custom operator in a strategy | `@register_ta` in the strategy file (Python, composed from `Series` methods) | none |
+| A built-in indicator | Function in the right `vt-frame/src/ta/*.rs` registered with the `ta_op!` macro | none (operators are collected automatically) |
+| A recursive indicator kernel | New file in `vt-frame/src/kernels/` | `kernels/mod.rs` (TA lane) |
+| A market or venue rules | New YAML in `vt-core/profiles/` or `./profiles/` | none |
+| A CLI command group | New `vt-cli/src/commands/<name>.rs` registered with `inventory::submit!` | none |
+| A metric | New definition in `vt-core/src/metrics.rs` registered in `METRICS` | `metrics.rs` (ENG lane only) |
+| A data feed or custom broker (later) | A Rust type implementing `BarFeed` / `Broker` in `vt-app/src/paper/`, or a Python class registered through the alpha host | none |
+| A database migration | New numbered file in `vt-io/migrations/` | none |
 
 ## 5. Dependencies
 
-### 5.1 Runtime (core install)
+### 5.1 Runtime
 
-| Package | Minimum | Used for |
+None for Python. The wheel contains everything (the Rust crates and bundled SQLite). Optional extra:
+
+| Extra | Packages | Needed for |
 |---|---|---|
-| `python` | 3.11 | Language |
-| `polars` | 1.0 | All table computation in Python (alpha evaluation, files) |
-| `typer` | 0.12 | CLI |
-| `rich` | 13.0 | Progress bar on stderr |
-| `pyyaml` | 6.0 | Profiles and experiment files |
-
-The standard-library modules `sqlite3`, `zoneinfo`, `hashlib`, `contextvars`, `inspect`, `ast`,
-`threading` cover the rest. The compiled extension `vector_trading._core` ships inside the wheel.
+| `interop` | `polars` | `DataFrame.from_polars` / `to_polars` (built with the `interop` cargo feature) |
 
 ### 5.2 Build and development
 
 | Item | Version | Used for |
 |---|---|---|
-| Rust (stable, pinned in `rust-toolchain.toml`) | see `Cargo.toml` `rust-version` | Building `vt-core` and `vt-py` |
+| Rust (stable, pinned in `rust-toolchain.toml`) | see `Cargo.toml` `rust-version` | Everything |
 | `maturin` | 1.7 | Build backend and `maturin develop` |
-| `cargo-deny`, `cargo-llvm-cov` | latest | Dependency policy, Rust coverage |
+| `cargo-deny`, `cargo-llvm-cov` | latest | Dependency policy, coverage |
+| `pytest`, `ruff`, `mypy` | latest | The Python alpha tests and the stubs |
+| `pre-commit` | latest | Hooks |
 
-Rust crates are listed in [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 11.
+Rust crates are listed in [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 12. The web UI has its
+own `package.json` under `web/`.
 
-### 5.3 Optional extras
+### 5.3 Rules
 
-| Extra | Packages | Needed for |
-|---|---|---|
-| `dev` | `pytest`, `pytest-cov`, `hypothesis`, `jsonschema`, `ruff`, `mypy`, `pre-commit`, `maturin` | Development |
-| `reference` | `ta-lib` | Only to regenerate stored indicator reference values |
-| `binance` | `httpx`, `websockets` | Binance data fetcher (M2) and live paper feed (M5) |
-| `tui` | `textual` | Terminal UI (M6) |
-
-The web UI has its own `package.json` under `web/` and is not a Python dependency.
-
-### 5.4 Rules
-
-- `pandas` is not a dependency and must not be imported anywhere in `vector_trading/`.
-- `numpy` must not be imported anywhere in `vector_trading/` (recursive kernels are Rust, [D-08](24_DECISIONS_AND_OPEN_QUESTIONS.md)). It may appear in tests only through a library that requires it.
-- Adding a runtime dependency, Python or Rust, needs a decision record in [Spec 24](24_DECISIONS_AND_OPEN_QUESTIONS.md).
+- `pandas` and `numpy` are not dependencies, and the Python package imports neither.
+- Network crates only in `vt-io`'s Binance modules; no order or account endpoint anywhere.
+- Adding a runtime dependency, Rust or Python, needs a decision record in [Spec 24](24_DECISIONS_AND_OPEN_QUESTIONS.md).
 
 ## 6. Configuration and file locations
 
@@ -315,28 +239,27 @@ directory by the core package.
 
 ## 7. Performance targets
 
-These are the numbers that tests check. They replace any marketing-style claim. The Rust-specific
-budgets are in [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 13; they are estimates until the
-first measurement and are then replaced by the recorded baseline.
+These are the numbers that tests check. They replace any marketing-style claim. The full list is in
+[Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 14; the values are estimates until the first
+measurement and are then replaced by the recorded baseline.
 
 | Operation | Data size | Target on a 4-core laptop | Test |
 |---|---|---|---|
-| `import vector_trading` | - | under 0.5 s cold (does not load `_core`) | `tests/integration/test_perf.py` |
-| `pbt version` | - | under 0.3 s | same |
+| `pbt version` | - | under 0.2 s | `tests/python/test_perf.py` |
 | One backtest, end to end | the sample: 8 symbols x 4,320 hourly bars | under 1.0 s | same |
-| Ledger only (`_core.run_backtest`) | the sample | under 50 ms | `crates/vt-core/benches` |
-| Alpha evaluation only (tier-1 indicators) | the sample | under 100 ms | `tests/integration/test_perf.py` |
+| Ledger only | the sample | under 50 ms | `crates/vt-core/benches` |
+| Alpha evaluation only (about 30 operations) | the sample | under 100 ms | `crates/vt-app/benches` |
 | Grid sweep | 50 combinations, same panel, `--jobs 4` | under 10 s | same |
-| Paper recompute per bar (M5) | 8 symbols x lookback 500 | under 50 ms including the alpha | same |
-| `pbt runs list --json` | 1,000 stored runs | under 1.0 s including interpreter start | same |
+| Paper step (M5) | 8 symbols x lookback 500, including the alpha | under 50 ms | same |
+| `pbt runs list --json` | 1,000 stored runs | under 0.5 s | `crates/vt-cli/tests` |
 
-Performance tests are marked `@pytest.mark.perf` (Python) or are `criterion` benchmarks (Rust) and
-run nightly, not on every pull request.
+Python-side tests are marked `@pytest.mark.perf`; Rust budgets are `criterion` benchmarks. Both run
+nightly, not on every pull request.
 
 ## 8. Acceptance checklist
 
-- [ ] The directory layout in section 2 exists, with `__init__.py` files, module docstrings and the Rust workspace.
-- [ ] `tests/test_architecture.py` fails when a Python module imports from a higher layer; the Rust architecture test fails when `vt-core` uses a higher module or a forbidden crate.
-- [ ] `pip install -e .` (through maturin) installs only the core dependencies; `pip install -e ".[dev]"` adds the tools.
-- [ ] `import vector_trading` does not import `typer`, `rich`, `httpx`, `websockets`, `textual` or load `_core`.
+- [ ] The directory layout in section 2 exists, with crate roots, module docstrings (`//!`) and the thin Python package.
+- [ ] The architecture test fails when a crate or module depends on a higher one or on a forbidden crate, and when `vt-core` or `vt-frame` call `std::fs`, `std::env` or a clock.
+- [ ] `pip install` of the wheel installs no Python dependencies; `pip install -e ".[dev]"` builds the extension through maturin.
+- [ ] `pbt version` and `pbt --help` do not import user alpha code.
 - [ ] Every extension point in section 4 has one worked example in the repository.

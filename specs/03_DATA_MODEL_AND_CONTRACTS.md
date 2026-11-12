@@ -6,7 +6,7 @@
 | **Milestone** | M0. Frozen at the end of M0. |
 | **Owner lane** | FND (Foundation) |
 | **Change process** | Any change after M0 needs a contract change request ([Spec 21, section 6](21_TEAM_WORKFLOW.md)). |
-| **Languages** | Names and shapes here are language-neutral. Types, enums and rules are implemented once in Rust (`crates/vt-core`) and mirrored in Python ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md), decision D-43). Where this spec shows Python, the Rust type has the same name in `UpperCamelCase`/`snake_case` and the same fields. |
+| **Languages** | Everything is implemented in Rust ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md), D-46); Python is only the alpha code. Where this spec shows Python notation (dataclasses, `Protocol`), it states the contract; the Rust type has the same name and fields, and Python sees the same names through `vector_trading._core`. |
 
 If another spec, the README, a test or the code disagrees with this document, this document is
 right and the other one has a bug.
@@ -129,13 +129,12 @@ pipeline, saved as an artifact and usable by any external execution system.
 
 Invariant: `price_time <= datetime` on every row. A test asserts it.
 
-## 5. Domain types (`crates/vt-core/src/types.rs`, mirrored in `vector_trading/core/types.py`)
+## 5. Domain types (`crates/vt-core/src/types.rs`)
 
-All are plain Rust structs and enums (with `serde`), mirrored as frozen Python dataclasses and
-`StrEnum`s. They contain no logic beyond validation. The Python mirror exists for typing and for
-results returned to users; a contract test compares enum names and values with `_core`
-([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 9). Enum values are the upper-case member
-names shown below.
+All are plain Rust structs and enums (with `serde`). They contain no logic beyond validation. Those
+that users see (results, snapshots, enums) are exposed to Python read-only through `_core`, with the
+same names; the stubs ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 6) describe them. Enum
+values are the upper-case member names shown below.
 
 ```python
 class OrderSide(StrEnum):      BUY, SELL
@@ -239,8 +238,8 @@ class CancelToken:
     def wait(self, seconds: float) -> bool: ...        # sleeps; returns True at once if cancelled
 ```
 
-In Python `CancelToken` wraps the Rust `CancelFlag` (`_core.CancelFlag`), so that Rust code can read
-the flag without the GIL; `wait()` and `check()` are Python methods over it.
+`CancelToken` is an `Arc<AtomicBool>` in `vt-core/src/progress.rs`; it is exposed to Python (library
+use) as the same object, so Rust code reads the flag without the GIL.
 
 Rules: a function that can run longer than a few seconds takes optional `progress` and `cancel`
 arguments. It calls `cancel.check()` between units of work (never in the middle of a file write),
@@ -265,9 +264,8 @@ pub trait Account {
 }
 ```
 
-The Python equivalent for fakes in tests (`Protocol` with the same method names) lives in
-`tests/fixtures/fakes.py`; no production Python code depends on it. Details are in
-[Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md).
+Test fakes implement the same trait in Rust (`crates/vt-core/tests/`). Python never sees an
+account, only snapshots. Details are in [Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md).
 
 ## 7. Configuration objects
 
@@ -276,20 +274,18 @@ has a stable key order, because it is hashed.
 
 | Class | Module | Spec |
 |---|---|---|
-| `MarketProfile` | Python `core/profile.py`; rules in Rust `profile.rs` | [07](07_MARKET_PROFILES.md) |
-| `RiskConfig` | Python `risk/config.py`; rules in Rust `risk/config.rs` | [09](09_RISK_AND_WEIGHT_PIPELINE.md) |
-| `BacktestConfig` | Python `engine/config.py`; rules in Rust `sim/config.rs` | [10](10_BACKTEST_ENGINE.md) |
-| `OptimizeConfig` | Python `optimize/runner.py` | [12](12_OPTIMIZATION_AND_SNAPSHOTS.md) |
+| `MarketProfile` | `vt-core/src/profile.rs` | [07](07_MARKET_PROFILES.md) |
+| `RiskConfig` | `vt-core/src/risk/config.rs` | [09](09_RISK_AND_WEIGHT_PIPELINE.md) |
+| `BacktestConfig` | `vt-core/src/sim/config.rs` | [10](10_BACKTEST_ENGINE.md) |
+| `OptimizeConfig` | `vt-app/src/optimize/runner.rs` | [12](12_OPTIMIZATION_AND_SNAPSHOTS.md) |
 
-The Python classes are frozen dataclasses for typing and IDE help. Their validation and defaults come
-from the Rust core: `__post_init__` calls `_core.validate_*`, and a contract test compares the
-dataclass defaults with `_core.defaults()` ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 9).
+They are Rust structs with `serde`; defaults and validation exist once, in Rust. Python users get
+the same classes through `_core` (constructed from keyword arguments or `from_dict`).
 
 ## 8. Public Python API
 
-This is the complete list of names exported from `vector_trading/__init__.py` (lazily, so importing
-the package stays cheap). Nothing else is public, and `vector_trading._core` is private. One concept
-has one name.
+This is the complete list of names exported from `vector_trading/__init__.py` (lazily, from the Rust
+extension). Nothing else is public, and `vector_trading._core` is private. One concept has one name.
 
 | Name | Kind | Purpose |
 |---|---|---|
@@ -353,9 +349,9 @@ Rules:
 - Library code raises only these classes (or lets programming errors such as `TypeError` surface).
 - Every error message says what was wrong **and** what to do about it.
 - The CLI maps error classes to exit codes and JSON error codes ([Spec 13](13_CLI.md), section 3).
-- Errors raised in Rust are converted at the binding boundary to these classes
-  ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 8). A Rust bug surfaces as `InternalError`,
-  a subclass of `RuntimeError` outside this tree, which the CLI reports as `INTERNAL` (exit code 2).
+- The tree is `VtError` / `ErrorKind` in Rust; Python sees these classes, created in Rust
+  ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 9). A Rust bug surfaces as `InternalError`,
+  outside this tree, which the CLI reports as `INTERNAL` (exit code 2).
 
 ## 10. JSON conventions (CLI output and stored config)
 
@@ -375,10 +371,10 @@ Each CLI document has a `schema` field such as `"vt.backtest.v1"`. Field lists p
 
 ## 11. Acceptance checklist
 
-- [ ] `core/schema.py` (Python) and `schema.rs` (Rust) define the column names as constants and agree (contract test); no other module spells them as string literals.
+- [ ] `vt-core/src/schema.rs` defines the column names as constants; no other module spells them as string literals (grep test).
 - [ ] `validate_panel()` rejects each violation in sections 1.1 and 1.2 with a `DataError` naming the column and the first bad row.
 - [ ] `vector_trading/__init__.py` exports exactly the names in section 8 (`tests/unit/test_public_api.py` compares against a stored list).
-- [ ] Every class in section 5 exists in Rust and in Python with the fields shown, and the enum contract test passes.
+- [ ] Every class in section 5 exists in Rust with the fields shown and is described in the Python stubs.
 - [ ] `errors.py` contains the tree in section 9.
 - [ ] Every configuration object round-trips: `from_dict(x.to_dict()) == x`.
 - [ ] The positions frame invariant `price_time <= datetime` has a test.
