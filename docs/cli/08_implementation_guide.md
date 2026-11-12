@@ -12,6 +12,7 @@ described in the other documents.
 | Rule | Source |
 |---|---|
 | `cli/` is the top layer (L6). It may import from every lower layer; **nothing imports `cli`**. | [Spec 02](../../specs/02_ARCHITECTURE.md) §1.1 |
+| The CLI never imports `vector_trading._core` itself. It calls the Python library (`backtest()`, `check_alpha()`, `optimize()`, `SnapshotStore`, ...), which calls the Rust core ([Spec 25](../../specs/25_RUST_CORE_AND_PYTHON_BINDING.md)). `pbt version`, `pbt --help` and import of `cmd_*.py` modules never load the extension. | Fast start-up; one place per concern |
 | A command function does at most: **parse, call one library function, render**. If a command needs logic that the library lacks, add it to the library first (as a separate task or card). | [Spec 13](../../specs/13_CLI.md) §1, §7 |
 | All rendering goes through `cli/output.py` (`emit`, `fail`) and `cli/markdown.py`. | Spec 13 §7 |
 | No `print()` (ruff `T20` fails CI). stdout is written only through `output.py`. Library code logs with `logging.getLogger(__name__)`; the CLI attaches handlers to **stderr**. | Spec 19 §9 |
@@ -302,11 +303,12 @@ summary). Other helpers: `parse_set_args(list[str])`, `parse_combine(str)`, `bui
   engine.
 - **Caveat.** `pbt` is `vector_trading.cli.main:app`, so Python imports the parent package
   `vector_trading/__init__.py` first. If that file re-exports the public API eagerly (the prototype does,
-  pulling in `polars` and the engine), the budget is lost before any CLI code runs. Make the re-exports
-  lazy with a module-level `__getattr__` (PEP 562) mapping each public name to its module, so
-  `import vector_trading` stays light (it must not import `typer`, `rich`, `httpx`, `websockets` or
-  `textual` anyway, Spec 19 §3). `vector_trading/__init__.py` belongs to the FND lane: raise it as an
-  "unowned file requiring changes" in your report ([10_open_points.md](10_open_points.md)).
+  pulling in `polars` and the engine), the budget is lost before any CLI code runs. The re-exports must
+  be lazy (a module-level `__getattr__`, PEP 562) so `import vector_trading` stays light and never loads
+  the native module `vector_trading._core` ([Spec 25](../../specs/25_RUST_CORE_AND_PYTHON_BINDING.md)
+  section 11; it must not import `typer`, `rich`, `httpx`, `websockets` or `textual` either, Spec 19 §3).
+  `vector_trading/__init__.py` belongs to the FND lane: raise it as an "unowned file requiring changes"
+  in your report ([10_open_points.md](10_open_points.md)).
 - Measure with a test that spawns `pbt version` and asserts the wall time with a generous CI margin
   (for example 1 s), and report the local number in your evidence.
 

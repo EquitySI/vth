@@ -255,8 +255,8 @@ Properties ([Spec 14](../../specs/14_DATA_LOADING_AND_INGESTION.md) §7): fictio
 UTC bars stamped at their end; geometric Brownian motion with a common market factor; OHLC rules hold;
 log-normal volume plus `quote_volume` and `trades` columns; one symbol starts late and one has a
 12-bar gap; per-symbol `lot_size`, `min_qty`, `min_notional`, `tick_size` in the instruments table. The
-generator uses its own pseudo-random routine (or `random.Random(seed)`, never NumPy), so the same
-seed gives a **byte-identical** file on every machine. It passes `pbt data validate` with zero errors
+generator is part of the Rust core and uses its own seeded PRNG and `libm` (never NumPy), so the
+same seed gives an **identical table** on every machine (the Parquet bytes also depend on the writer version). It passes `pbt data validate` with zero errors
 and writes a sidecar with `source: sample`.
 
 Markdown: `## Sample data` record table (`Output`, `Instruments`, `Rows`, `Symbols`, `Interval`,

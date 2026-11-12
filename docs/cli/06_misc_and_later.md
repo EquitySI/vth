@@ -74,7 +74,7 @@ Items are sorted by name. There is no filter flag; use `jq` (`select(.kind=="cs"
 
 ## A3. `pbt metrics list`
 
-Prints the metric registry (`METRICS` in `engine/metrics.py`): the key, and a one-line description. The
+Prints the metric registry (`METRICS` in the Rust core, `crates/vt-core/src/metrics.rs`, read through `_core.metrics_registry()`): the key, and a one-line description. The
 keys are valid values for `pbt optimize --objective` and for `pbt runs show --order-by` (for the
 step columns). Larger is better for every objective (`max_drawdown` is negative, so larger means shallower).
 
