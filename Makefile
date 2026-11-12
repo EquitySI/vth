@@ -1,0 +1,48 @@
+.PHONY: install format lint types test check clean
+
+VENV_DIR ?= .venv
+VENV_BIN := $(if $(wildcard $(VENV_DIR)/bin),$(VENV_DIR)/bin/,)
+
+PYTHON := $(VENV_BIN)python3
+PIP := $(VENV_BIN)pip
+RUFF := $(VENV_BIN)ruff
+MYPY := $(VENV_BIN)mypy
+PYTEST := $(VENV_BIN)pytest
+
+install:
+	@echo "Running: $(PIP) install -e '.[dev]'"
+	@$(PIP) install -e '.[dev]'
+
+format:
+	@echo "Running: $(RUFF) format ."
+	@$(RUFF) format .
+
+lint:
+	@echo "Running: $(RUFF) check ."
+	@$(RUFF) check .
+
+types:
+	@echo "Running: $(MYPY) vector_trading"
+	@$(MYPY) vector_trading
+
+test:
+	@echo "Running: $(PYTEST)"
+	@$(PYTEST)
+
+check:
+	@status=0; \
+	echo "Running: $(RUFF) format --check ."; \
+	$(RUFF) format --check . || status=1; \
+	echo "Running: $(RUFF) check ."; \
+	$(RUFF) check . || status=1; \
+	echo "Running: $(MYPY) vector_trading"; \
+	$(MYPY) vector_trading || status=1; \
+	echo "Running: $(PYTEST)"; \
+	$(PYTEST) || status=1; \
+	exit $$status
+
+clean:
+	@echo "Running: cleaning build, cache, and test artifacts"
+	@rm -rf .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov dist build *.egg-info
+	@find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+	@find . -type f -name "*.py[cod]" -delete 2>/dev/null || true

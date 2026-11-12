@@ -1,0 +1,118 @@
+# Placeholder team handles; replace with actual GitHub teams or usernames when available.
+
+# FND: Foundation
+/vector_trading/__init__.py @vectortrading/fnd
+/vector_trading/errors.py @vectortrading/fnd
+/vector_trading/version.py @vectortrading/fnd
+/vector_trading/core/types.py @vectortrading/fnd
+/vector_trading/core/schema.py @vectortrading/fnd
+/pyproject.toml @vectortrading/fnd
+/.github/ @vectortrading/fnd
+/Makefile @vectortrading/fnd
+/tests/conftest.py @vectortrading/fnd
+/tests/fixtures/ @vectortrading/fnd
+/tests/test_architecture.py @vectortrading/fnd
+
+# SER: Series API
+/vector_trading/core/series.py @vectortrading/ser
+/vector_trading/core/rolling.py @vectortrading/ser
+/vector_trading/core/dataframe.py @vectortrading/ser
+/vector_trading/core/causality.py @vectortrading/ser
+/tests/unit/core/test_series.py @vectortrading/ser
+/tests/unit/core/test_rolling.py @vectortrading/ser
+/tests/unit/core/test_dataframe.py @vectortrading/ser
+/tests/unit/core/test_causality.py @vectortrading/ser
+
+# TA: Operators
+/vector_trading/ta/ @vectortrading/ta
+/tests/unit/ta/ @vectortrading/ta
+/tests/golden/ta/ @vectortrading/ta
+
+# PRF: Profiles
+/vector_trading/core/profile.py @vectortrading/prf
+/vector_trading/core/calendar.py @vectortrading/prf
+/vector_trading/core/instruments.py @vectortrading/prf
+/vector_trading/profiles/ @vectortrading/prf
+/vector_trading/cli/cmd_profiles.py @vectortrading/prf
+/profiles/ @vectortrading/prf
+/tests/unit/core/test_profile.py @vectortrading/prf
+/tests/unit/core/test_calendar.py @vectortrading/prf
+/tests/unit/core/test_instruments.py @vectortrading/prf
+
+# ACC: Accounts
+/vector_trading/portfolio/account.py @vectortrading/acc
+/vector_trading/portfolio/cash_account.py @vectortrading/acc
+/vector_trading/portfolio/margin_account.py @vectortrading/acc
+/vector_trading/portfolio/reconciler.py @vectortrading/acc
+/tests/unit/portfolio/ @vectortrading/acc
+
+# RSK: Risk
+/vector_trading/risk/ @vectortrading/rsk
+/vector_trading/portfolio/weights.py @vectortrading/rsk
+/tests/unit/risk/ @vectortrading/rsk
+
+# ENG: Engine
+/vector_trading/engine/ @vectortrading/eng
+/tests/unit/engine/ @vectortrading/eng
+/tests/golden/backtest_basic/ @vectortrading/eng
+
+# REG: Registry and alphas
+/vector_trading/core/registry.py @vectortrading/reg
+/vector_trading/core/import_check.py @vectortrading/reg
+/vector_trading/cli/cmd_alphas.py @vectortrading/reg
+/alphas/ @vectortrading/reg
+/tests/unit/core/test_registry.py @vectortrading/reg
+/tests/unit/core/test_import_check.py @vectortrading/reg
+
+# OPT: Optimize and store
+/vector_trading/optimize/ @vectortrading/opt
+/vector_trading/store/ @vectortrading/opt
+/experiments/ @vectortrading/opt
+/tests/unit/optimize/ @vectortrading/opt
+/tests/unit/store/ @vectortrading/opt
+
+# CLI: Command line
+/vector_trading/cli/main.py @vectortrading/cli
+/vector_trading/cli/output.py @vectortrading/cli
+/vector_trading/cli/common.py @vectortrading/cli
+/vector_trading/cli/schemas/ @vectortrading/cli
+/vector_trading/cli/cmd_backtest.py @vectortrading/cli
+/vector_trading/cli/cmd_check.py @vectortrading/cli
+/vector_trading/cli/cmd_optimize.py @vectortrading/cli
+/vector_trading/cli/cmd_runs.py @vectortrading/cli
+/vector_trading/cli/cmd_misc.py @vectortrading/cli
+/tests/unit/cli/ @vectortrading/cli
+
+# DAT: Data
+/vector_trading/data/ @vectortrading/dat
+/vector_trading/cli/cmd_data.py @vectortrading/dat
+/data/ @vectortrading/dat
+/tests/unit/data/ @vectortrading/dat
+
+# LIV: Live
+/vector_trading/live/ @vectortrading/liv
+/vector_trading/cli/cmd_signal.py @vectortrading/liv
+/vector_trading/cli/cmd_paper.py @vectortrading/liv
+/vector_trading/cli/cmd_live.py @vectortrading/liv
+/tests/unit/live/ @vectortrading/liv
+
+# WEB: Web UI
+/web/ @vectortrading/web
+/vector_trading/cli/cmd_ui.py @vectortrading/web
+
+# TUI: Terminal UI
+/vector_trading/tui/ @vectortrading/tui
+/vector_trading/cli/cmd_tui.py @vectortrading/tui
+/tests/unit/tui/ @vectortrading/tui
+
+# DOC: Docs and setup
+/README.md @vectortrading/doc
+/setup.sh @vectortrading/doc
+/skills/ @vectortrading/doc
+/docs/ @vectortrading/doc
+/CHANGELOG.md @vectortrading/doc
+
+# QA: Quality
+/tests/integration/ @vectortrading/qa
+/tests/perf/ @vectortrading/qa
+/scripts/ @vectortrading/qa
