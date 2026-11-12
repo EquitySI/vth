@@ -7,13 +7,13 @@
 | **Owner lane** | RSK |
 | **Code** | `vector_trading/risk/config.py`, `risk/stops.py`, `risk/breakers.py`, `vector_trading/portfolio/weights.py` |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [07 Profiles](07_MARKET_PROFILES.md) |
-| **Used by** | [10 Backtest](10_BACKTEST_ENGINE.md), [15 Live](15_LIVE_AND_PAPER_TRADING.md) |
+| **Used by** | [10 Backtest](10_BACKTEST_ENGINE.md), [15 Paper trading](15_PAPER_TRADING.md) |
 
 ---
 
 ## 1. Overview
 
-Risk has three parts. All three are used unchanged by the backtest and by the live engine.
+Risk has three parts. All three are used unchanged by the backtest and by the paper trading engine.
 
 | Part | Question it answers | When it runs |
 |---|---|---|
@@ -60,8 +60,8 @@ class RiskConfig:
 | Rule | Error |
 |---|---|
 | All percentages in `(0, 1]` when set; `max_gross_leverage > 0`; integers `>= 0` | `ConfigError` naming the field |
-| `position_mode` other than `LONG_ONLY` on a profile with `allow_short: false` | `ConfigError("profile vn_stock_hsx does not allow short positions")` |
-| `max_gross_leverage > 1 / initial_margin_pct` (margin) or `> 1.0` (cash) | `ConfigError` stating the ceiling of the profile |
+| `position_mode` other than `LONG_ONLY` on a profile with `allow_short: false` | `ConfigError("profile binance_spot does not allow short positions")` |
+| `max_gross_leverage > profile.max_leverage` | `ConfigError` stating the ceiling of the profile |
 | `max_sector_weight` set but no `sector` column in the instruments table | `ConfigError` |
 
 ### 2.2 Loading
@@ -119,7 +119,7 @@ The pipeline **never scales weights up**. An alpha that asks for 30% total expos
 | `1.0` for 5 symbols, `0` for the rest | 20% in each of the 5 (gross scaled from 5.0 to 1.0) |
 | `0.02` for 5 symbols | 2% in each, 90% cash (never scaled up) |
 | `+1` top decile, `-1` bottom decile, on a long-only profile | Long side only, equal weight |
-| `+1` / `-1` on VN30 futures with `max_gross_leverage: 1.0` | 100% notional long or short |
+| `+1` / `-1` on one symbol with `max_gross_leverage: 1.0` | 100% notional long or short |
 | Same with `max_gross_leverage: 3.0` | Still 100%: the alpha asked for 1.0. To use leverage the alpha returns `3.0` or the user wraps it. |
 
 ### 3.4 Diagnostics
@@ -137,13 +137,12 @@ Per open position the risk state keeps:
 
 | Value | Definition |
 |---|---|
-| `entry_price` | Average entry price of the current position (lot-weighted for cash accounts) |
+| `entry_price` | Average entry price of the current position (`SimAccount.avg_price`) |
 | `best_price` | Highest raw high since entry for a long, lowest raw low since entry for a short. Starts at the entry fill price. Updated at each bar close. |
 | `bars_held` | Bars since the position was opened |
 | `atr` | `ATR(atr_stop_period)` of the symbol at the previous bar close, computed by the engine on raw prices |
 
-They reset when the position goes flat or changes sign. They are rescaled on a corporate-action
-adjustment.
+They reset when the position goes flat or changes sign.
 
 ### 4.2 Stop levels for a long position (short positions mirror every inequality)
 
@@ -169,7 +168,7 @@ Levels used during bar *t* are computed from information available at the close 
 
 - If a bar touches both the stop and the target, **the stop wins**. Bar data cannot tell which came
   first, so the worse outcome is assumed.
-- Exit fills pay slippage, fee and tax like any market order.
+- Exit fills pay slippage and fee like any market order.
 - The whole position is closed.
 - `max_holding_bars`: when `bars_held >= max_holding_bars` at a bar close, the symbol's target is
   forced to zero for the next reconciliation (`TIME_STOP`). It exits at the next fill like a normal
@@ -182,17 +181,15 @@ Levels used during bar *t* are computed from information available at the close 
 | `INTRABAR` (default) | A resting stop order sits at the broker and triggers during the bar. | The table above. |
 | `NEXT_BAR` | The system only sees closed bars. The stop is detected after the bar closes. | The position is closed at the next fill (next open or next close), at that price. |
 
-`NEXT_BAR` is what the live engine in [Spec 15](15_LIVE_AND_PAPER_TRADING.md) does in version 1.
-A strategy meant for live use should be backtested with `NEXT_BAR`, which gives worse and more
+`NEXT_BAR` is what the paper trading engine in [Spec 15](15_PAPER_TRADING.md) does in version 1.
+A strategy meant for paper trading should be backtested with `NEXT_BAR`, which gives worse and more
 realistic stop fills. The backtest summary states which model was used.
 
 ### 4.4 Interaction with market rules
 
-| Situation | Behaviour |
-|---|---|
-| Part of the position is settlement-locked at the start of the bar | The sellable part exits now. The rest exits at the first later bar open where it is sellable. The symbol stays blocked meanwhile. Event `STOP_DEFERRED` is recorded. |
-| The whole bar trades at the limit-down price (`high <= floor`) | No exit this bar; retried next bar. Event `STOP_DEFERRED`. |
-| Stop level outside the day's price band | Exit price is clamped to the band. |
+The simulated account can always sell what it holds ([Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md)),
+and no price limits are modelled, so a triggered stop always exits at the price its execution model
+gives. A stop exit below the minimum notional is allowed (exits are exempt).
 
 ### 4.5 Re-entry rule
 
@@ -234,7 +231,7 @@ class RiskState:
     blocked: dict[str, BlockState]              # sign, bars_since_stop, released_seen
 ```
 
-It has `to_dict()` / `from_dict()` so the live engine can persist it across restarts.
+It has `to_dict()` / `from_dict()` so the paper trading engine can persist it across restarts.
 
 ## 7. Comparison: raw, risk-managed, benchmark
 
@@ -255,16 +252,16 @@ Benchmark choices (`--benchmark`):
 | `buy_hold:SYMBOL` (default for one symbol) | Weight `1.0` on one symbol of the panel |
 | `none` | Skip |
 
-The benchmark goes through the same engine, so it pays the same fees and obeys the same lot sizes.
+The benchmark goes through the same engine, so it pays the same fees and obeys the same quantity rules.
 
 `ComparisonResult` holds the three `BacktestResult` objects and a method `table()` that prints the
 metrics side by side. Numbers in any example table in the docs are illustrative; risk controls do
 not improve returns as a rule, and the docs must not suggest that they do.
 
-## 8. Order-level checks for live trading
+## 8. Order-level checks for paper trading
 
-Separate from the above and used only by the live engine ([Spec 15](15_LIVE_AND_PAPER_TRADING.md),
-section 6): maximum value per order, maximum orders per bar, kill switch, duplicate-order guard.
+Separate from the above and used only by the paper trading engine ([Spec 15](15_PAPER_TRADING.md),
+section 7): maximum value per order, maximum orders per bar, stop switch, duplicate-order guard.
 They are not part of `RiskConfig` because they make no sense in a backtest.
 
 ## 9. Worked examples (these become unit tests)

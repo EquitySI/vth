@@ -14,7 +14,7 @@ right and the other one has a bug.
 
 ## 1. The bar panel
 
-All market data, in research and live, has this shape. It is a long table: one row per
+All market data, in research and paper trading, has this shape. It is a long table: one row per
 `(symbol, datetime)`.
 
 ### 1.1 Columns
@@ -28,8 +28,8 @@ All market data, in research and live, has this shape. It is a long table: one r
 | `low` | `Float64` | yes | `<= min(open, close)` and `> 0` |
 | `close` | `Float64` | yes | `> 0` |
 | `volume` | `Float64` | yes | `>= 0` |
-| `adj_factor` | `Float64` | no | `> 0`. Missing column means `1.0` everywhere. See 1.4. |
-| any other numeric column | numeric | no | Passed through to the alpha, for example `funding_rate`, `open_interest`. |
+| `adj_factor` | `Float64` | no | Reserved. If present it must be `1.0` on every row (see 1.4). |
+| any other numeric column | numeric | no | Passed through to the alpha, for example `quote_volume`, `trades`. |
 
 ### 1.2 Invariants
 
@@ -45,8 +45,8 @@ All market data, in research and live, has this shape. It is a long table: one r
 
 - `datetime` is the instant the bar **ends**, in UTC.
 - A daily bar is stamped with the close of the last trading session of that day, converted from the
-  profile time zone to UTC. Example: a Vietnam daily bar for 2026-03-02 is stamped
-  `2026-03-02T07:45:00Z` (14:45 local).
+  profile time zone to UTC. Example: a `binance_spot` daily bar for 2026-03-02 (UTC, 24x7) is stamped
+  `2026-03-03T00:00:00Z`. A 1-hour bar that opens at 12:00 UTC is stamped `13:00:00Z`.
 - If the input file has date-only values, the loader converts them using the profile
   (`load_data(path, profile=...)`).
 - The **bar interval** is inferred from the most common gap between consecutive rows of a symbol and
@@ -55,23 +55,17 @@ All market data, in research and live, has this shape. It is a long table: one r
 - The **start time** of an intraday bar is `datetime - interval`. The start time of a daily bar is
   the open of the first session of that trading day.
 
-### 1.4 Price adjustment
+### 1.4 Prices and corporate actions
 
-Corporate actions (splits, stock dividends, cash dividends) make raw prices jump. Signals must not
-see those jumps. Orders must use real prices.
+There is one set of prices. `df['open']`, `df['high']`, `df['low']`, `df['close']` are the traded
+prices, and `df['raw_close']` (and `raw_open`, `raw_high`, `raw_low`) are accepted aliases for the
+same values, so code written for adjusted-price data keeps working.
 
-- `adj_factor[t]` is the number that makes `raw_price[t] * adj_factor[t]` continuous.
-  It is `1.0` on the latest bar and changes only on ex-dates.
-- Inside an alpha, `df['open']`, `df['high']`, `df['low']`, `df['close']` return **adjusted** prices.
-  `df['raw_close']` (and `raw_open`, `raw_high`, `raw_low`) return unadjusted prices.
-- The engine fills orders at **raw** prices.
-- On a bar where `adj_factor` changes from `f_prev` to `f_new`, each holding is multiplied by
-  `f_new / f_prev` before the open, rounded down to the lot size, and the rounded-off value is
-  credited as cash at the raw open. This treats cash dividends as reinvested. It is an
-  approximation and is stated in every backtest report when `adj_factor` is present.
-
-If the panel has no `adj_factor` column, adjusted and raw prices are the same and no holding
-adjustment happens.
+**Corporate actions (splits, dividends) are out of scope** ([D-33](24_DECISIONS_AND_OPEN_QUESTIONS.md)):
+the simulated account does not adjust positions for them. The `adj_factor` column is therefore
+reserved. `validate_panel` rejects a panel in which `adj_factor` is present and not `1.0` on every
+row, with the message "adj_factor other than 1.0 is not supported in this version; use already
+adjusted prices without the column." Crypto spot data needs none of this.
 
 ## 2. Instruments table (optional)
 
@@ -81,11 +75,13 @@ Per-symbol facts that are not prices. Needed only for features that use them.
 |---|---|---|---|
 | `symbol` | String | Key | - |
 | `sector` | String | Sector or group name | `max_sector_weight`, `ta.cs_neutralize` |
-| `lot_size` | Float64 | Overrides the profile lot size | reconciler |
-| `tick_size` | Float64 | Overrides the profile tick size | fill model |
-| `contract_multiplier` | Float64 | Overrides the profile multiplier | accounts |
+| `lot_size` | Float64 | Overrides the profile quantity step | reconciler, fill model |
+| `min_qty` | Float64 | Overrides the profile minimum quantity | reconciler, fill model |
+| `min_notional` | Float64 | Overrides the profile minimum order value | reconciler, fill model |
+| `tick_size` | Float64 | Overrides the profile price step | informational in v1 |
 
-Loaded from CSV or Parquet with `--instruments PATH`. If a feature needs a column that is missing,
+Loaded from CSV or Parquet with `--instruments PATH`. `pbt data fetch binance` writes one from the
+exchange's published symbol filters ([Spec 14](14_DATA_LOADING_AND_INGESTION.md), section 8). If a feature needs a column that is missing,
 the engine raises `ConfigError` before the run starts.
 
 ## 3. Alpha contract
@@ -96,7 +92,7 @@ def alpha(df: DataFrame, **params) -> Series: ...
 
 | Rule | Detail |
 |---|---|
-| Input | `df` is the whole panel given to the engine. In a backtest that is all history. In live mode it is the buffer. |
+| Input | `df` is the whole panel given to the engine. In a backtest that is all history. In paper trading it is the buffer. |
 | Output | A `Series` created from `df`, with the same rows in the same order. |
 | Meaning | The value at row `(symbol, t)` is the **raw target weight** the alpha wants for `symbol` after bar `t` closes, using only bars up to and including `t`. |
 | Type | Numeric or boolean. Boolean is read as `1.0` / `0.0`. |
@@ -109,10 +105,11 @@ def alpha(df: DataFrame, **params) -> Series: ...
 **Weight definition**
 
 ```
-weight = signed_quantity * price * price_scale * contract_multiplier / account_equity
+weight = signed_quantity * price / account_equity
 ```
 
-`0.25` is 25% of equity long. `-1.5` is 150% of equity short and needs a margin account.
+`0.25` is 25% of equity long. `-1.5` is 150% of equity short: it needs a profile with
+`allow_short: true` and `max_leverage >= 1.5`.
 
 ## 4. Positions frame (export contract)
 
@@ -140,16 +137,14 @@ All are plain dataclasses or string enums. They contain no logic beyond validati
 class OrderSide(StrEnum):      BUY, SELL
 class OrderType(StrEnum):      MARKET, LIMIT
 class OrderStatus(StrEnum):    NEW, SUBMITTED, PARTIALLY_FILLED, FILLED, CANCELLED, REJECTED
-class AccountModel(StrEnum):   CASH, MARGIN
 class PositionMode(StrEnum):   LONG_ONLY, SHORT_ONLY, LONG_SHORT, LONG_SHORT_BALANCED
 class FillAt(StrEnum):         NEXT_OPEN, NEXT_CLOSE
 class StopExecution(StrEnum):  INTRABAR, NEXT_BAR
 class ReasonCode(StrEnum):     # why an order exists or was changed
-    REBALANCE, STOP_LOSS, TAKE_PROFIT, TRAILING_STOP, TIME_STOP, BREAKER_FLATTEN,
-    MARGIN_LIQUIDATION, CORPORATE_ACTION
+    REBALANCE, STOP_LOSS, TAKE_PROFIT, TRAILING_STOP, TIME_STOP, BREAKER_FLATTEN
 class RejectCode(StrEnum):     # why a wanted trade was reduced or dropped
-    SETTLEMENT_LOCK, NO_SHORT, NO_CASH, MARGIN, PRICE_BAND, VOLUME_CAP, BELOW_TOLERANCE,
-    BELOW_MIN_QTY, NO_PRICE
+    NO_SHORT, NO_CASH, VOLUME_CAP, BELOW_TOLERANCE, BELOW_MIN_QTY, BELOW_MIN_NOTIONAL, NO_PRICE
+    # NO_CASH means "not enough buying power": cash, or the leverage limit
 class RuleCode(StrEnum):       # why the weight pipeline changed a weight
     NONE, STOPPED, HALTED, MODE_CLIP, ASSET_CAP, SECTOR_CAP, BALANCE, GROSS_SCALE
 
@@ -187,17 +182,8 @@ class Fill:
     qty: float
     price: float               # raw price after slippage
     fee: float
-    tax: float
     timestamp: datetime        # timezone-aware UTC
     reason: ReasonCode
-
-@dataclass(frozen=True)
-class Lot:                     # cash account only
-    symbol: str
-    qty: float
-    price: float
-    acquired_at: datetime
-    sellable_from: datetime
 
 @dataclass(frozen=True)
 class PositionView:
@@ -207,15 +193,15 @@ class PositionView:
     market_price: float
     market_value: float        # signed notional in account currency
     unrealized_pnl: float
-    sellable_qty: float        # equals abs(qty) when nothing is locked
 
 @dataclass(frozen=True)
 class AccountSnapshot:
     datetime: datetime
     equity: float
     cash: float
-    positions_value: float
-    margin_used: float
+    positions_value: float     # signed sum of market values
+    realized_pnl: float        # running total since the start
+    fees_paid: float           # running total since the start
     gross_exposure: float      # fraction of equity
     net_exposure: float
     positions: tuple[PositionView, ...]
@@ -226,25 +212,22 @@ in exactly one place: the reconciler.
 
 ## 6. Account protocol (`vector_trading/portfolio/account.py`)
 
-Both account models implement this. The backtest engine, the reconciler and the live engine only
-use this protocol.
+The backtest engine, the reconciler and the paper trading engine only use this protocol. Version 1
+ships one implementation, `SimAccount`; a different one can be added later without touching them.
 
 ```python
 class Account(Protocol):
     profile: MarketProfile
 
     def equity(self, prices: Mapping[str, float]) -> float: ...
-    def position_qty(self, symbol: str) -> float: ...
-    def sellable_qty(self, symbol: str, at: datetime) -> float: ...
-    def max_buy_qty(self, symbol: str, price: float, prices: Mapping[str, float]) -> float: ...
-    def max_short_qty(self, symbol: str, price: float, prices: Mapping[str, float]) -> float: ...
-    def apply_fill(self, fill: Fill) -> float: ...          # returns realized PnL of this fill
-    def apply_adjustment(self, symbol: str, ratio: float, raw_open: float) -> None: ...
-    def apply_cash_flow(self, amount: float, note: str) -> None: ...   # funding, deposits
+    def position_qty(self, symbol: str) -> float: ...                 # signed
+    def max_open_qty(self, symbol: str, side: OrderSide, price: float,
+                     prices: Mapping[str, float]) -> float: ...       # largest increase of |position|
+    def apply_fill(self, fill: Fill) -> float: ...                    # returns realized PnL of this fill, net of fee
     def snapshot(self, prices: Mapping[str, float], at: datetime) -> AccountSnapshot: ...
 ```
 
-Details are in [Spec 08](08_ACCOUNTS_AND_RECONCILER.md).
+Details are in [Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md).
 
 ## 7. Configuration objects
 
@@ -295,7 +278,7 @@ public. One concept has one name.
 | Bind parameters | `get_alpha("name").bind(lookback=25)` | passing overrides to `get_alpha` |
 | Load a panel | `load_data(path)` | `DataFrame.read_parquet` in user-facing docs |
 | Run a backtest | `backtest(...)` or `BacktestEngine(...).run(...)` | any other entry point |
-| Profile id | lowercase snake case: `"vn_stock_hsx"` | upper-case ids, Python constants such as `VN_STOCK_PROFILE` |
+| Profile id | lowercase snake case: `"binance_spot"` | upper-case ids, Python constants such as `BINANCE_SPOT_PROFILE` |
 | Lot size field | `lot_size` | `board_lot` |
 | Run storage class | `SnapshotStore` | `DatabaseBackend`, `SQLiteStorage` |
 | Database file | `alpha.sqlite3` in the working directory | files under the home directory |
@@ -316,7 +299,7 @@ VectorTradingError
 │   └── BannedMethodError       a blocked DataFrame / Series method was called
 ├── LookaheadBiasError          guard tripped, or the prefix test failed
 ├── StoreError                  database problems, unknown run id
-└── LiveError                   broker and feed problems (M5)
+└── PaperError                  paper trading, feed and broker problems (M5)
 ```
 
 Rules:

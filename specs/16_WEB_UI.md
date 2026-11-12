@@ -17,7 +17,7 @@ runs, inspect profiles and alphas, with charts.
 
 | In scope (M4) | Out of scope |
 |---|---|
-| Backtest page, optimize page, runs browser, run detail, alphas catalog, profiles catalog and validator | Live trading screens (a read-only live monitor may follow in M6) |
+| Backtest page, optimize page, runs browser, run detail, alphas catalog, profiles catalog and validator | Paper trading screens (a read-only session monitor may follow in M6) |
 | Runs on the user's own machine, bound to `127.0.0.1` | Multi-user access, login, remote hosting |
 | Reads everything through `pbt --json` | Any direct database access or trading logic in TypeScript |
 

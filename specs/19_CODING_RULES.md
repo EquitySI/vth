@@ -33,12 +33,12 @@ One command runs everything CI runs: `make check` (format check, lint, types, te
 | Every function and method has type hints for all parameters and the return value. **[CI]** | Types are the cheapest documentation and catch contract drift |
 | No `Any` in a public signature, except for JSON-like dictionaries (`dict[str, Any]`). | `Any` hides contract errors |
 | Names: `snake_case` functions and modules, `PascalCase` classes, `UPPER_CASE` constants, a leading `_` for private names. | Convention |
-| Units go in the name: `slippage_bps`, `stop_loss_pct`, `settlement_trading_days`, `timeout_seconds`. | Most money bugs are unit bugs |
+| Units go in the name: `slippage_bps`, `stop_loss_pct`, `min_notional`, `timeout_seconds`. | Most money bugs are unit bugs |
 | Percent-named fields hold fractions: `stop_loss_pct = 0.05` means 5%. `_bps` fields hold basis points: `15.0` means 0.15%. | One convention everywhere |
 | Every module starts with a one-paragraph docstring saying what it owns. | A new developer finds the right file |
 | Every module defines `__all__`. | Makes the public surface explicit |
 | Guidelines: functions under 60 lines, files under 400 lines. A file over 600 lines must be split in the same pull request. | Small files mean fewer merge conflicts |
-| No commented-out code. No `TODO` without a task id: `# TODO(ENG-07): handle rights issues`. | Dead code and anonymous TODOs rot |
+| No commented-out code. No `TODO` without a task id: `# TODO(ENG-12): add a second benchmark`. | Dead code and anonymous TODOs rot |
 
 ## 3. Architecture rules
 
@@ -47,8 +47,8 @@ One command runs everything CI runs: `make check` (format check, lint, types, te
 | Import only from the same package or a lower layer ([Spec 02](02_ARCHITECTURE.md), section 1.1). **[CI]** | Keeps lanes independent |
 | `vector_trading/__init__.py` contains re-exports only. **[CI]** | Importing the package must be cheap and free of side effects |
 | `import vector_trading` must not import `typer`, `rich`, `httpx`, `websockets`, `textual`. **[CI]** | Core stays light |
-| No `pandas` anywhere. `numpy` only in `ta/_kernels.py`. **[CI]** | Decision D-08 |
-| Disk and network access only in `data/`, `store/`, `cli/`, `live/`, plus `BacktestResult.to_parquet` and profile loading. | Everything else is pure computation and trivially testable |
+| No `pandas` anywhere. `numpy` only in `ta/_kernels.py`. `httpx` and `websockets` only in `data/sources/binance.py` and `paper/feeds/binance.py`. **[CI]** | Decisions D-08, D-34 |
+| Disk and network access only in `data/`, `store/`, `cli/`, `paper/`, plus `BacktestResult.to_parquet` and profile loading. | Everything else is pure computation and trivially testable |
 | Environment variables are read only in `cli/`. Library functions take explicit arguments. | No hidden inputs |
 | Public names, fields and JSON keys come from [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md). Changing one needs a contract change request. | Other lanes depend on them |
 
@@ -78,9 +78,9 @@ One command runs everything CI runs: `make check` (format check, lint, types, te
 
 | Rule | Reason |
 |---|---|
-| Every `datetime` inside the library is timezone-aware UTC. **[CI]** (`DTZ` lint rules) | Naive datetimes cause off-by-hours settlement bugs |
+| Every `datetime` inside the library is timezone-aware UTC. **[CI]** (`DTZ` lint rules) | Naive datetimes cause off-by-hours bar-time bugs |
 | Conversion to or from local time happens only in `core/calendar.py` and `data/loader.py`. | One place to get it right |
-| Library code never calls `datetime.now()`. The live engine receives a `Clock` object; tests pass a fake clock. | Determinism and testability |
+| Library code never calls `datetime.now()`. The paper trading engine receives a `Clock` object; tests pass a fake clock. | Determinism and testability |
 | Dates of trading days are `datetime.date` in the profile's time zone and are called `trading_date` in code. | Avoids confusion with UTC dates |
 
 ## 7. Errors
@@ -131,7 +131,7 @@ One command runs everything CI runs: `make check` (format check, lint, types, te
 | No `eval`, `exec`, `pickle`, `yaml.load` without `SafeLoader`. **[CI]** |
 | SQL uses parameters. Column names used in `ORDER BY` are checked against a fixed list. |
 | Processes are started only by `cli/cmd_ui.py` (Python side) and `web/src/lib/pbt.ts`, always with an argument list. |
-| Credentials come from environment variables, in `live/` only. |
+| The code uses no credentials in version 1. If a custom broker needs any, they come from environment variables, in `paper/brokers/` only. |
 | Files are written only where the user asked. |
 
 ## 12. Tests

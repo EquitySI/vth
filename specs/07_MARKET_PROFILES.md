@@ -7,18 +7,35 @@
 | **Owner lane** | PRF |
 | **Code** | `vector_trading/core/profile.py`, `core/calendar.py`, `vector_trading/profiles/*.yaml`, `cli/cmd_profiles.py` |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md) |
+| **Scope decision** | [D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md): simulation and paper trading only. No settlement, margin, tax or price-limit rules. |
 
 ---
 
 ## 1. Purpose
 
-A **market profile** describes the rules of one market: what can be traded, in what sizes, at what
-cost, and when a purchase becomes sellable. The engine reads these rules. It contains no
-market-specific `if` statements.
+A **market profile** describes the trading rules of one venue that the simulation needs: how small a
+trade can be, what it costs, whether short positions are allowed, and when bars exist. The engine
+reads these rules. It contains no venue-specific `if` statements.
 
-A profile describes **the market**, not the strategy. Whether a strategy is long-only or
+Version 1 ships one built-in profile, `binance_spot`, and supports **custom profiles** written as
+YAML files. Everything else a real venue can have (settlement locks, margin, funding, taxes, daily
+price limits, contract multipliers) is out of scope. See "What a profile does not describe" below.
+
+A profile describes **the venue**, not the strategy. Whether a strategy is long-only or
 market-neutral is a **position mode** in `RiskConfig` ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md)),
 not a profile field.
+
+### What a profile does not describe (and why that is fine)
+
+| Not modelled | Consequence for results |
+|---|---|
+| Settlement delay, share lots, margin calls, liquidation | The simulated account can always sell what it holds and is never liquidated. Leverage above 1 is a simple limit (section 2.3), with no interest and no liquidation. |
+| Funding rates, borrow cost | A simulated short position is free to hold. Results with shorts are optimistic and the report says so. |
+| Taxes | None are charged. |
+| Daily price limits, trading halts, auctions | Fills use bar prices only. |
+| Order book depth | Slippage is a flat number of basis points; a volume cap limits size. |
+
+Every backtest and paper session prints these assumptions ([Spec 10](10_BACKTEST_ENGINE.md), section 6.1).
 
 ## 2. `MarketProfile` fields
 
@@ -30,72 +47,51 @@ Frozen dataclass. Field names are the YAML keys.
 |---|---|---|---|---|
 | `market_id` | str | yes | `^[a-z0-9_]+$` | Canonical id, lowercase snake case. Lookup is case-insensitive. |
 | `description` | str | no | | One line for listings |
-| `currency` | str | yes | 3 to 5 upper-case letters | Account currency, for example `VND`, `USD`, `USDT` |
-| `account_model` | str | yes | `cash` or `margin` | Which account class the engine uses ([Spec 08](08_ACCOUNTS_AND_RECONCILER.md)) |
+| `currency` | str | yes | 3 to 5 upper-case letters | Account (quote) currency, for example `USDT`, `USD` |
 
 ### 2.2 Calendar
 
 | Field | Type | Required | Rule | Meaning |
 |---|---|---|---|---|
-| `timezone` | str | yes | IANA name | Time zone of sessions and settlement times |
+| `timezone` | str | yes | IANA name | Time zone of sessions. Binance uses `UTC`. |
 | `trading_sessions` | list[str] | yes | Non-empty, each `HH:MM-HH:MM`, increasing, non-overlapping. `00:00-24:00` means all day. | Local time |
-| `weekmask` | str | no, default `"1111100"` | 7 characters of `0`/`1`, Monday first | Trading weekdays |
+| `weekmask` | str | no, default `"1111111"` | 7 characters of `0`/`1`, Monday first | Trading weekdays |
 | `holidays` | list[date] | no, default `[]` | ISO dates | Non-trading days |
-| `trading_days_per_year` | int | yes | 1 to 366 | Used to annualize metrics |
+| `trading_days_per_year` | int | yes | 1 to 366 | Used to annualize metrics. 365 for a market that never closes. |
 
 ### 2.3 Trading rules
 
 | Field | Type | Required | Rule | Meaning |
 |---|---|---|---|---|
-| `allow_short` | bool | yes | | May a position be negative? |
+| `allow_short` | bool | yes | | May a position be negative? Simulated only (no borrow cost). |
+| `max_leverage` | float | no, default `1.0` | `>= 1` | Highest gross leverage (sum of absolute position values divided by equity) the simulated account may reach. `1.0` means no borrowing. |
 | `lot_size` | float | yes | `> 0` | Quantity step. Orders are multiples of it. |
-| `min_qty` | float | no, default = `lot_size` | `>= lot_size` | Smallest order |
-| `tick_size` | float or list | no | `> 0`, or a list of `[upper_price_bound, tick]` rows with a final `[null, tick]` | Price step. Used for limit prices in live mode. Not applied to backtest fills in v1. |
-| `price_scale` | float | no, default `1.0` | `> 0` | Multiply a quoted price by this to get currency units. Use `1000` when data is quoted in thousands. |
-| `contract_multiplier` | float | no, default `1.0` | `> 0` | Currency value of one price point for one contract |
-| `price_band_pct` | float or null | no | `0 < x <= 1` | Daily limit up/down around the previous close. `null` means no limit. |
+| `min_qty` | float | no, default = `lot_size` | `>= lot_size` | Smallest order quantity |
+| `min_notional` | float | no, default `0` | `>= 0` | Smallest order value in account currency. An order below it is dropped (`BELOW_MIN_NOTIONAL`). Exits are exempt. |
+| `tick_size` | float | no | `> 0` | Price step. Informational in version 1; limit orders are not simulated. |
 
-### 2.4 Settlement
+`lot_size`, `min_qty`, `min_notional` and `tick_size` are **defaults**. A per-symbol value in the
+instruments table ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 2) overrides them. This is how
+Binance's per-symbol filters are used (section 5.2).
 
-| Field | Type | Required | Rule | Meaning |
-|---|---|---|---|---|
-| `settlement_trading_days` | int | yes | `>= 0` | Trading days after the purchase date before the position can be sold |
-| `settlement_time` | str or null | no | `HH:MM` local | Time on that day from which it can be sold. `null` means the first session open. |
-
-Only cash accounts use settlement. For `account_model: margin` both must be `0` / `null`.
-
-`settlement_trading_days: 0` with `settlement_time: null` means "sellable immediately".
-
-### 2.5 Costs
+### 2.4 Costs
 
 | Field | Type | Required | Rule | Meaning |
 |---|---|---|---|---|
 | `taker_fee_bps` | float | yes | `>= 0` | Fee on traded value for market orders, in basis points |
-| `maker_fee_bps` | float | no, default = taker | `>= 0` | Fee for passive limit orders (live mode) |
-| `fee_per_contract` | float | no, default `0` | `>= 0` | Fixed fee per unit of quantity per side, in account currency |
-| `min_fee` | float | no, default `0` | `>= 0` | Minimum fee per order |
-| `tax_on_sell_bps` | float | no, default `0` | `>= 0` | Tax on the value of sells |
+| `maker_fee_bps` | float | no, default = taker | `>= 0` | Fee for passive limit orders. Reserved; version 1 simulates market orders only. |
 
-Fee of one fill: `max(min_fee, value * fee_bps / 10000 + qty * fee_per_contract)`.
-`value = qty * price * price_scale * contract_multiplier`.
+Fee of one fill: `value * taker_fee_bps / 10000`, where `value = qty * price`. The fee is paid in
+the account currency (the simulation does not model paying fees in a third asset).
 
-### 2.6 Margin (margin accounts)
-
-| Field | Type | Required | Rule | Meaning |
-|---|---|---|---|---|
-| `initial_margin_pct` | float | yes for margin | `0 < x <= 1` | Margin needed to open, as a fraction of notional. Maximum leverage is `1 / initial_margin_pct`. |
-| `maintenance_margin_pct` | float | no, default = `initial_margin_pct * 0.8` | `0 < x <= initial` | Below this the account is liquidated |
-
-For cash accounts `initial_margin_pct` is fixed at `1.0` and may be omitted.
-
-### 2.7 Cross-field rules
+### 2.5 Cross-field rules
 
 | Rule | Error text |
 |---|---|
-| `account_model: cash` requires `allow_short: false` | "A cash account cannot hold short positions. Use account_model: margin." |
-| `account_model: margin` requires `settlement_trading_days: 0` | "Settlement locks apply to cash accounts only." |
-| `maintenance_margin_pct <= initial_margin_pct` | |
+| `min_qty >= lot_size` | "min_qty must be at least lot_size." |
+| `max_leverage >= 1` | "max_leverage must be 1.0 or more." |
 | Unknown keys are rejected | "Unknown field 'board_lot'. Did you mean 'lot_size'?" (suggest the closest known key) |
+| Removed keys give a pointer | Keys such as `account_model`, `settlement_trading_days`, `price_band_pct`, `tax_on_sell_bps`, `initial_margin_pct`, `contract_multiplier`, `price_scale` fail with "Field 'x' is not supported in this version (see Spec 07, section 1)." |
 
 ## 3. Validation
 
@@ -103,10 +99,9 @@ For cash accounts `initial_margin_pct` is fixed at `1.0` and may be omitted.
 before raising one `ProfileValidationError`:
 
 ```text
-ProfileValidationError: profile 'my_exchange' is invalid (4 problems):
+ProfileValidationError: profile 'my_exchange' is invalid (3 problems):
   - lot_size: must be > 0, got 0
   - trading_sessions[1]: '9am-5pm' is not HH:MM-HH:MM
-  - allow_short: a cash account cannot hold short positions; use account_model: margin
   - board_lot: unknown field; did you mean 'lot_size'?
 ```
 
@@ -123,121 +118,84 @@ UTC datetimes unless the name says `local`.
 | `is_trading_day(date)` | Weekmask and holidays |
 | `trading_date(ts)` | The local trading date that `ts` belongs to |
 | `next_trading_day(date, n=1)` | Advance `n` trading days |
-| `session_open(date)`, `session_close(date)` | First open and last close of that date, as UTC |
+| `session_open(date)`, `session_close(date)` | First open and last close of that date, as UTC. For `00:00-24:00` the close is the next local midnight. |
 | `is_open(ts)` | Inside a session on a trading day |
 | `bar_start(bar_end, interval)` | Start time of a bar ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 1.3) |
-| `sellable_from(fill_ts)` | Settlement rule, see below |
+| `daily_bar_end(date)` | The `datetime` stamp of the daily bar of a trading date: the session close of that date |
 
-### 4.1 Settlement rule
+There is no settlement rule. Whatever the account holds can be sold at the next fill.
 
-```
-d0 = trading_date(fill_ts)
-dN = next_trading_day(d0, settlement_trading_days)
-sellable_from = local(dN, settlement_time or first session open)  ->  UTC
-```
+Worked examples for `binance_spot` (UTC, 24x7):
 
-Worked examples for `vn_stock_hsx` (`settlement_trading_days: 2`, `settlement_time: "13:00"`,
-local time shown):
-
-| Bought | Sellable from |
+| Question | Answer |
 |---|---|
-| Monday 09:15 | Wednesday 13:00 |
-| Monday 14:30 | Wednesday 13:00 |
-| Thursday 10:00 | Monday 13:00 |
-| Friday 10:00 | Tuesday 13:00 |
-| Friday before a Monday holiday | Wednesday 13:00 |
+| `daily_bar_end(2026-03-02)` | `2026-03-03T00:00:00Z` |
+| `bar_start(2026-03-02T13:00:00Z, "1h")` | `2026-03-02T12:00:00Z` |
+| `is_trading_day(2026-03-01)` (a Sunday) | `True` |
+| `next_trading_day(2026-12-31)` | `2027-01-01` |
 
-This rule is what traders in Vietnam call "T+2.5": the shares arrive around midday of the second
-trading day and can be sold in that afternoon session.
+For a custom profile with sessions such as `["09:00-11:30", "13:00-15:00"]` and a weekday mask,
+`daily_bar_end` is the close of the last session (15:00 local converted to UTC), and weekends are
+skipped by `next_trading_day`.
 
-### 4.2 Effect on daily-bar backtests
+## 5. Built-in profile
 
-With daily bars and `fill_at: next_open`, a buy fills at the morning open of day D and is sellable
-from D+2 at 13:00. The next daily open after that is D+3. So the shortest holding period is three
-trading days. With `fill_at: next_close` the buy fills at the close of D and can be sold at the
-close of D+2. The backtest report states which convention was used.
+Shipped as YAML in `vector_trading/profiles/`.
 
-## 5. Built-in profiles
-
-Shipped as YAML in `vector_trading/profiles/`. One file per market.
-
-| `market_id` | Model | Short | Lot | Settlement | Band | Fees | Margin | Sessions (local) |
-|---|---|---|---|---|---|---|---|---|
-| `vn_stock_hsx` | cash | no | 100 | 2 days, 13:00 | 7% | 15 bps, sell tax 10 bps | - | 09:00-11:30, 13:00-14:45 |
-| `vn_stock_hnx` | cash | no | 100 | 2 days, 13:00 | 10% | 15 bps, sell tax 10 bps | - | 09:00-11:30, 13:00-14:45 |
-| `vn_stock_upcom` | cash | no | 100 | 2 days, 13:00 | 15% | 15 bps, sell tax 10 bps | - | 09:00-11:30, 13:00-15:00 |
-| `vn_futures_vn30` | margin | yes | 1 | none | 7% | per contract, see file | 17% initial | 08:45-11:30, 13:00-14:45 |
-| `crypto_spot_binance` | cash | no | 0.00001 | none | none | 10 bps | - | 00:00-24:00, 7 days |
-| `crypto_perp_binance` | margin | yes | 0.001 | none | none | maker 2, taker 5 bps | 5% initial | 00:00-24:00, 7 days |
-| `us_equity` | margin | yes | 1 | none | none | 1 bps | 50% initial | 09:30-16:00 New York |
-
-Other values: `vn_futures_vn30` has `contract_multiplier: 100000` and `tick_size: 0.1`.
-`trading_days_per_year` is 250 for Vietnam, 252 for the US, 365 for crypto.
+| `market_id` | Short | Lot | Min notional | Fees | Sessions | Days per year |
+|---|---|---|---|---|---|---|
+| `binance_spot` | no | 0.00001 | 5 | taker 10 bps, maker 10 bps | `00:00-24:00` UTC, 7 days | 365 |
 
 ### 5.1 Example file
 
 ```yaml
-# vector_trading/profiles/vn_stock_hsx.yaml
-market_id: vn_stock_hsx
-description: Vietnam stocks listed on the Ho Chi Minh exchange
-currency: VND
-account_model: cash
+# vector_trading/profiles/binance_spot.yaml
+market_id: binance_spot
+description: Binance spot market, default fee tier, USDT quote
+currency: USDT
 
-timezone: Asia/Ho_Chi_Minh
-trading_sessions: ["09:00-11:30", "13:00-14:45"]
-weekmask: "1111100"
-holidays: []                 # filled by task PRF-08
-trading_days_per_year: 250
+timezone: UTC
+trading_sessions: ["00:00-24:00"]
+weekmask: "1111111"
+trading_days_per_year: 365
 
 allow_short: false
-lot_size: 100
-tick_size:                   # [upper price bound in VND, tick]
-  - [10000, 10]
-  - [50000, 50]
-  - [null, 100]
-price_scale: 1.0             # set to 1000 if your data is quoted in thousand VND
-price_band_pct: 0.07
+max_leverage: 1.0
+lot_size: 0.00001            # default; per-symbol values come from the instruments table
+min_notional: 5.0            # default; per-symbol values come from the instruments table
+tick_size: 0.01
 
-settlement_trading_days: 2
-settlement_time: "13:00"
-
-taker_fee_bps: 15.0
-maker_fee_bps: 15.0
-tax_on_sell_bps: 10.0
+taker_fee_bps: 10.0
+maker_fee_bps: 10.0
+# source: <url of the fee page>, checked <date>   <- filled by task PRF-08
 ```
 
-### 5.2 Design notes on specific markets
+### 5.2 Design notes
 
-- **US stocks** use `account_model: margin` with `settlement_trading_days: 0`. Settlement in the US
-  affects when cash can be withdrawn, not when shares can be sold, so a share lock would be wrong.
-  A long-only US strategy sets `position_mode: long_only` and `max_gross_leverage: 1.0` in
-  `RiskConfig`.
-- **Crypto spot** uses a cash account with a small `lot_size`. Per-symbol lot sizes come from the
-  instruments table when precision matters.
-- **Perpetual funding** is read from an optional `funding_rate` column in the panel
-  ([Spec 08](08_ACCOUNTS_AND_RECONCILER.md), section 4.4). Without the column, funding is zero and
-  the report says so.
-- **Forex and spot commodities** are not built in. They need a financing (swap) model that version 1
-  does not have. A user may define them as custom profiles and accept that financing is ignored.
+- **Per-symbol filters.** Binance publishes, for each symbol, a price step (tick), a quantity step,
+  a minimum quantity and a minimum order value. The data fetcher ([Spec 14](14_DATA_LOADING_AND_INGESTION.md),
+  section 8) writes them into the instruments table as `tick_size`, `lot_size`, `min_qty`,
+  `min_notional`. The profile values are only defaults for symbols not in that table.
+- **Shorting.** Spot has no shorting. To research a long-short idea in the simulator, use a custom
+  profile: `extends: binance_spot` and `allow_short: true`. The report states that short holding
+  is free.
+- **Perpetual futures** (funding, margin, liquidation) are not supported in version 1. A user may
+  approximate them with a custom profile and accept the assumptions in section 1.
+- **Other venues** (stocks, other exchanges) are out of scope for now. The profile mechanism is
+  generic, so a custom YAML works for any market whose rules fit section 2.
 
 ### 5.3 Facts to verify before release (task `PRF-08`)
 
-The numbers above are starting values. Before a release, a person checks each against the exchange
-or broker documentation and records the source and date in the YAML file as a comment.
+The numbers above are starting values. Before a release, a person checks each against the venue's
+documentation and records the source and date in the YAML file as a comment.
 
-| Item | Profile | What to confirm |
-|---|---|---|
-| Settlement rule | `vn_stock_*` | Sellable from the afternoon session of the second trading day |
-| Lot size, odd-lot handling | `vn_stock_*` | 100 shares on all three boards |
-| Tick size table | `vn_stock_hsx` | Bands and values; different rule for ETFs |
-| Price band | `vn_stock_*` | 7% / 10% / 15%; special cases on first trading day |
-| Fees and sell tax | `vn_stock_*` | Broker fee is broker-specific; sell tax rate |
-| Session times | `vn_stock_upcom`, `vn_futures_vn30` | Open and close, auction periods |
-| Initial margin rate | `vn_futures_vn30` | Clearing house rate plus the broker's own add-on |
-| Fee per contract and tax | `vn_futures_vn30` | Exchange fee, broker fee and tax are charged per contract |
-| Price band, tick, multiplier | `vn_futures_vn30` | 7%, 0.1 point, 100,000 VND per point |
-| Fee tiers | `crypto_*` | Default tier maker and taker |
-| Holidays | all | Current-year holiday lists |
+| Item | What to confirm |
+|---|---|
+| Default fee tier | Regular user spot maker and taker fee in basis points |
+| Quantity step and minimum order value | Typical values for the symbols in the sample set, and that the instruments table (not the profile) is what the simulation uses |
+| Tick size | Typical value for the symbols in the sample set |
+| Bar boundaries | Daily bars open at 00:00 UTC; the close time convention of a bar (the end of the bar is its open time plus the interval) |
+| Time zone | UTC |
 
 ## 6. Custom profiles
 
@@ -245,35 +203,42 @@ or broker documentation and records the source and date in the YAML file as a co
 - `get_profile(id)` looks in the user directory first, then in the built-ins. A user profile with
   the same `market_id` as a built-in **overrides** it, and the CLI prints a one-line notice.
 - `--profile` also accepts a file path.
-- `extends: vn_stock_hsx` at the top of a custom file copies every field from that profile, then
-  applies the fields in the file. This is how a user changes only the fee. `market_id` must still
-  be given and must be different.
+- `extends: binance_spot` at the top of a custom file copies every field from that profile, then
+  applies the fields in the file. This is how a user changes only the fee or turns on shorting.
+  `market_id` must still be given and must be different. Cycles are rejected.
+
+Example:
+
+```yaml
+# profiles/binance_spot_longshort.yaml
+extends: binance_spot
+market_id: binance_spot_longshort
+description: Research profile that allows free short positions (not realistic)
+allow_short: true
+max_leverage: 2.0
+```
 
 ## 7. CLI
 
 ```bash
 pbt profiles list [--json]
-pbt profiles show vn_futures_vn30 [--json]
+pbt profiles show binance_spot [--json]
 pbt profiles show profiles/my_exchange.yaml
 pbt profiles validate profiles/my_exchange.yaml [--json]
-pbt profiles init -o profiles/my_exchange.yaml [--extends vn_stock_hsx]
-pbt profiles calendar vn_stock_hsx --from 2026-01-01 --to 2026-01-31   # list trading days
-pbt profiles sellable vn_stock_hsx --bought "2026-03-06 10:00"         # prints sellable_from
+pbt profiles init -o profiles/my_exchange.yaml [--extends binance_spot]
+pbt profiles calendar binance_spot --from 2026-01-01 --to 2026-01-31   # list trading days
 ```
-
-`pbt profiles sellable` exists so a user can check the settlement rule against a real example.
 
 ## 8. Acceptance checklist
 
-- [ ] All seven built-in YAML files load and validate.
+- [ ] The built-in `binance_spot` YAML file loads and validates.
 - [ ] `validate_profile_dict` reports every problem at once, with field names.
-- [ ] An unknown key is rejected with a "did you mean" hint.
-- [ ] The five settlement examples in section 4.1 are unit tests and pass.
-- [ ] `TradingCalendar` handles a holiday inside the settlement period and a weekend.
-- [ ] A 24x7 profile (`weekmask: "1111111"`, `00:00-24:00`) works with every calendar method.
+- [ ] An unknown key is rejected with a "did you mean" hint, and a removed key (for example `account_model`) with the "not supported" pointer.
+- [ ] The worked examples in section 4 are unit tests and pass.
+- [ ] `TradingCalendar` works for a 24x7 profile and for a session-based weekday profile (holiday, weekend, year boundary).
 - [ ] A user profile overrides a built-in of the same id and the CLI says so.
 - [ ] `extends` works and cycles are rejected.
-- [ ] `MarketProfile` has no `position_mode` field.
+- [ ] `MarketProfile` has no `position_mode` field and none of the removed fields of section 2.5.
 - [ ] `MarketProfile.to_dict()` output is stable (same key order every time), so its hash is stable.
 
 ## 9. Tasks

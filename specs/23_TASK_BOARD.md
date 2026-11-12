@@ -55,13 +55,13 @@ Everything else waits for this lane. Keep it short and finish it first.
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
-| [ ] | FND-01 | Repository hygiene: `pyproject.toml` (Python 3.11+, Polars 1.0+, extras `dev`, `live`, `tui`, ruff and mypy config), `Makefile` with `make check`, pre-commit, `.gitignore`, CODEOWNERS from Spec 21 §3, pull request template | M0 | S | Q-01, Q-02 | `pyproject.toml`, `Makefile`, `.pre-commit-config.yaml`, `.github/` | `make check` runs format, lint, types, tests; `pip install -e .` installs only core dependencies |
+| [ ] | FND-01 | Repository hygiene: `pyproject.toml` (Python 3.11+, Polars 1.0+, extras `dev`, `reference`, `binance` (httpx, websockets), `tui`, ruff and mypy config), `Makefile` with `make check`, pre-commit, `.gitignore`, CODEOWNERS from Spec 21 §3, pull request template | M0 | S | Q-01, Q-02 | `pyproject.toml`, `Makefile`, `.pre-commit-config.yaml`, `.github/` | `make check` runs format, lint, types, tests; `pip install -e .` installs only core dependencies |
 | [ ] | FND-02 | CI pipeline: jobs `lint`, `types`, `test` (3.11, 3.12), `contracts`, coverage gates, nightly job skeleton | M0 | M | FND-01 | `.github/workflows/` | Spec 20 §9 jobs exist and run on a pull request |
 | [ ] | FND-03 | Package skeleton: every package and module of Spec 02 §2 with a module docstring, `__all__`, signatures and `NotImplementedError` bodies | M0 | M | FND-01 | all `__init__.py`, empty module files | Spec 02 §8 item 1; `import vector_trading` works |
 | [ ] | FND-04 | Exception tree | M0 | S | FND-03 | `errors.py` | Spec 03 §9 tree exists; each class has a test; `ProfileValidationError.problems` works |
 | [ ] | FND-05 | Domain types: enums and dataclasses, `approx_equal`, constants (`BPS`) | M0 | M | FND-03 | `core/types.py` | Spec 03 §5 classes exist with validation tests |
 | [ ] | FND-06 | Panel schema constants and the `validate_panel` signature | M0 | S | FND-03 | `core/schema.py` | Column constants exist; a grep test forbids panel column literals elsewhere |
-| [ ] | FND-07 | Architecture tests: layer import rule, pandas and NumPy bans, no heavy imports at package import, no `print` | M0 | S | FND-03 | `tests/test_architecture.py` | Each rule fails on a deliberately bad sample module and passes on the tree |
+| [ ] | FND-07 | Architecture tests: layer import rule, pandas and NumPy bans, network libraries only in the two Binance modules, no heavy imports at package import, no `print` | M0 | S | FND-03 | `tests/test_architecture.py` | Each rule fails on a deliberately bad sample module and passes on the tree |
 | [ ] | FND-08 | Public API exports and the stored-list test | M0 | S | FND-03 | `__init__.py`, `tests/unit/test_public_api.py` | Spec 03 §8 list equals `__all__` |
 | [ ] | FND-09 | Contract freeze: `Account` protocol, `MarketProfile`, `RiskConfig`, `BacktestConfig`, `BacktestResult`, `AlphaSpec`, `CheckReport` as typed definitions without logic, `to_dict` / `from_dict` signatures. Review meeting with all lane leads, then freeze. | M0 | M | FND-05 | definitions only, in the modules named by Spec 03 §7 | All lane leads approve; Spec 03 status line updated to "Frozen" with the date |
 | [ ] | FND-10 | Shared test fixtures and fakes: panel builders, `FakeAccount`, `FixedClock`, test profiles, `clean_registries`, a deliberately leaky alpha in `tests/fixtures/alphas/leaky.py` | M0 | M | FND-05, FND-09 | `tests/conftest.py`, `tests/fixtures/` | Spec 20 §7 fixtures exist with a README |
@@ -116,30 +116,27 @@ Spec: [07](07_MARKET_PROFILES.md).
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
 | [ ] | PRF-01 | `MarketProfile` with all fields, `validate_profile_dict` collecting every problem, unknown-key hint, stable `to_dict` | M1 | M | FND-09 | `core/profile.py` | Spec 07 §2, §3 |
-| [ ] | PRF-02 | `TradingCalendar`: trading days, sessions, bar start, `sellable_from` | M1 | M | PRF-01 | `core/calendar.py` | Spec 07 §4; the five settlement examples as tests |
-| [ ] | PRF-03 | Built-in YAML files (seven), loading from package data, `get_profile`, `list_profiles`, user directory override, `extends` | M1 | M | PRF-01 | `profiles/*.yaml`, `core/profile.py` (loader part) | Spec 07 §5, §6 |
-| [ ] | PRF-04 | Calendar edge-case tests: holiday inside settlement, year boundary, 24x7 profile, intraday bar start | M1 | S | PRF-02 | `tests/unit/core/test_calendar_edges.py` | Spec 07 §8 items 4 to 6 |
-| [ ] | PRF-05 | Instruments table loader and lookups with profile fallback | M2 | S | FND-06 | `core/instruments.py` | Spec 03 §2 |
-| [ ] | PRF-06 | CLI group `profiles`: list, show, validate, init, calendar, sellable | M1 | M | PRF-03, CLI-01 | `cli/cmd_profiles.py` | Spec 07 §7; JSON validated against schemas |
-| [ ] | PRF-07 | Remove prototype profile constants and the mandate-variant YAML files in the repository `profiles/` directory; keep one custom example | M1 | S | PRF-03, RSK-01 | `core/profile.py`, repository `profiles/` | No `position_mode` in any profile; examples still run |
-| [ ] | PRF-08 | **Human task.** Verify every value of every built-in profile against exchange or broker documentation; add holiday lists; note source and date in each YAML | M1 | M | PRF-03, Q-03 | `profiles/*.yaml` | Spec 07 §5.3 table fully checked and signed in `specs/acceptance/` |
+| [ ] | PRF-02 | `TradingCalendar`: trading days, sessions, bar start, daily bar end | M1 | S | PRF-01 | `core/calendar.py` | Spec 07 §4; the worked examples as tests |
+| [ ] | PRF-03 | Built-in `binance_spot` YAML, loading from package data, `get_profile`, `list_profiles`, user directory override, `extends` | M1 | M | PRF-01 | `profiles/binance_spot.yaml`, `core/profile.py` (loader part) | Spec 07 §5, §6 |
+| [ ] | PRF-04 | Calendar edge-case tests: weekday session profile, holiday, year boundary, 24x7 profile, intraday bar start | M1 | S | PRF-02 | `tests/unit/core/test_calendar_edges.py` | Spec 07 §8 calendar items |
+| [ ] | PRF-05 | Instruments table loader, `TradingRules` and `SymbolRules` with profile fallback | M1 | S | FND-06, PRF-01 | `core/instruments.py` | Spec 03 §2; Spec 08 §2 |
+| [ ] | PRF-06 | CLI group `profiles`: list, show, validate, init, calendar | M1 | M | PRF-03, CLI-01 | `cli/cmd_profiles.py` | Spec 07 §7; JSON validated against schemas |
+| [ ] | PRF-07 | Remove prototype profile constants and the other-market and mandate-variant YAML files in the repository `profiles/` directory; keep one custom example (`binance_spot_longshort.yaml`) | M1 | S | PRF-03, RSK-01 | `core/profile.py`, repository `profiles/` | No `position_mode` or removed field in any profile; examples still run |
+| [ ] | PRF-08 | **Human task.** Verify every value of `binance_spot` against the venue's documentation and record source and date in the YAML | M1 | S | PRF-03, Q-03 | `profiles/binance_spot.yaml` | Spec 07 §5.3 table fully checked and signed in `specs/acceptance/` |
 
-## 6. Lane ACC: Accounts and Reconciler
+## 6. Lane ACC: Simulated Account and Reconciler
 
-Spec: [08](08_ACCOUNTS_AND_RECONCILER.md). `ACC-02`, `ACC-04` and `ACC-06` are separate files and can
+Spec: [08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md). `ACC-02` and `ACC-04` are separate files and can
 run in parallel once `ACC-01` is done.
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
 | [ ] | ACC-01 | `Account` protocol, `AccountSnapshot` construction helper, shared behaviour test suite that any implementation must pass | M1 | M | FND-09 | `portfolio/account.py`, `tests/unit/portfolio/account_suite.py` | Suite runs against `FakeAccount` |
-| [ ] | ACC-02 | `CashAccount`: lots, FIFO, settlement lock, fees and tax, realized PnL | M1 | L | ACC-01, PRF-02 | `portfolio/cash_account.py` | Spec 08 §3; passes the shared suite |
+| [ ] | ACC-02 | `SimAccount`: cash, signed positions at average cost, fees, realized PnL, buying power (`max_open_qty`), snapshot | M1 | M | ACC-01, PRF-05 | `portfolio/sim_account.py` | Spec 08 §3; example E10; passes the shared suite |
 | [ ] | ACC-03 | `round_toward_zero` and `ReconcileConfig` | M1 | S | FND-05 | `portfolio/reconciler.py` (top part) | Spec 08 §5.3, §5.4 with property test |
-| [ ] | ACC-04 | Reconciler algorithm | M1 | L | ACC-01, ACC-03 | `portfolio/reconciler.py` | Spec 08 §5.2; examples E1 to E3, E6, E7 |
+| [ ] | ACC-04 | Reconciler algorithm with `SymbolRules` | M1 | M | ACC-01, ACC-03, PRF-05 | `portfolio/reconciler.py` | Spec 08 §4; examples E1 to E9 |
 | [ ] | ACC-05 | Remove the prototype reconciler module and its imports; port its useful tests | M1 | S | ACC-04 | `core/reconciler.py` (delete), tests | No import of the old path remains |
-| [ ] | ACC-06 | `MarginAccount`: average cost, margin limits, long and short | M2 | L | ACC-01 | `portfolio/margin_account.py` | Spec 08 §4.1 to §4.3; examples E4, E5, E8; passes the shared suite |
-| [ ] | ACC-07 | Funding cash flow and liquidation check | M2 | M | ACC-06 | `portfolio/margin_account.py` | Spec 08 §4.4, §4.5 |
-| [ ] | ACC-08 | Property tests for both accounts with the reconciler | M2 | M | ACC-02, ACC-04, ACC-06 | `tests/unit/portfolio/test_properties.py` | Spec 08 §7 items 3 to 5 |
-| [ ] | ACC-09 | `apply_adjustment` for both accounts | M2 | S | ACC-02, ACC-06 | `portfolio/cash_account.py`, `portfolio/margin_account.py` | Spec 08 §3.2 last row; Spec 03 §1.4 |
+| [ ] | ACC-10 | Property tests for `SimAccount` with the reconciler | M2 | M | ACC-02, ACC-04 | `tests/unit/portfolio/test_properties.py` | Spec 08 §6 property and mirror items |
 
 ## 7. Lane RSK: Risk and Weight Pipeline
 
@@ -154,7 +151,6 @@ Spec: [09](09_RISK_AND_WEIGHT_PIPELINE.md).
 | [ ] | RSK-05 | Stops: reference prices, levels, triggers, both execution models, time stop | M2 | L | RSK-04 | `risk/stops.py` | Spec 09 §4.1 to §4.3; examples W6, W7; symmetry test |
 | [ ] | RSK-06 | Re-entry block and pipeline step 1 | M2 | M | RSK-05, RSK-02 | `risk/stops.py`, `portfolio/weights.py` | Spec 09 §4.5; example W8 |
 | [ ] | RSK-07 | Circuit breakers and pipeline step 2 | M2 | M | RSK-04, RSK-02 | `risk/breakers.py`, `portfolio/weights.py` | Spec 09 §5; example W9 |
-| [ ] | RSK-08 | Stops with settlement lock and price band (deferred stops) | M2 | M | RSK-05, ENG-06, ACC-02 | `risk/stops.py` | Spec 09 §4.4 |
 | [ ] | RSK-09 | Property tests for the pipeline | M2 | S | RSK-03 | `tests/unit/portfolio/test_weights_properties.py` | Spec 09 §10 items 3 to 5 |
 
 `RSK-03`, `RSK-06` and `RSK-07` all touch `portfolio/weights.py`: schedule them in sequence or
@@ -168,22 +164,20 @@ and `ENG-09` are independent files and can start as soon as the contracts are fr
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
 | [ ] | ENG-01 | `BacktestConfig` with validation | M1 | S | FND-09 | `engine/config.py` | Spec 10 §3 |
-| [ ] | ENG-02 | Fill model: reference price, slippage, fees and tax, affordability, volume cap, missing bar | M1 | M | PRF-01, ACC-01 | `engine/fills.py` | Spec 10 §4.3 except the price band |
-| [ ] | ENG-03 | Backtest loop with the cash account: preparation, open and close fills, mark to market, decide; alpha output validation | M1 | L | ENG-01, ENG-02, ACC-04, RSK-02, REG-01, SER-05 | `engine/backtest.py` | Spec 10 §4.1, §4.2 steps 2, 5, 6, 8; §10 items 1 to 4 |
+| [ ] | ENG-02 | Fill model: reference price, slippage, fee, volume cap, size floors, affordability, missing bar | M1 | M | PRF-05, ACC-01 | `engine/fills.py` | Spec 10 §4.3 |
+| [ ] | ENG-03 | Backtest loop with `SimAccount`: preparation, open and close fills, mark to market, decide; alpha output validation | M1 | L | ENG-01, ENG-02, ACC-04, RSK-02, REG-01, SER-05 | `engine/backtest.py` | Spec 10 §4.1, §4.2 steps 1, 3, 4, 6; §10 items 1 to 4 |
 | [ ] | ENG-04 | Metrics and the `METRICS` registry | M1 | M | FND-05 | `engine/metrics.py` | Spec 10 §5 on a hand-computed fixture, including `None` cases |
 | [ ] | ENG-05 | `BacktestResult`: tables, diagnostics, summary with the assumptions block, `to_dict`, `to_parquet` | M1 | M | FND-09 | `engine/result.py` | Spec 10 §6 |
-| [ ] | ENG-06 | Price band in the fill model | M2 | S | ENG-02, PRF-02 | `engine/fills.py` | Spec 10 §4.4 |
-| [ ] | ENG-07 | Corporate-action adjustment step in the loop | M2 | M | ENG-03, ACC-09 | `engine/backtest.py` | Spec 10 §4.2 step 1; golden `backtest_adjustment` |
-| [ ] | ENG-08 | Loop integration of stops, funding, liquidation and breakers | M2 | M | ENG-03, RSK-05, RSK-07, ACC-07 | `engine/backtest.py` | Spec 10 §4.2 steps 3, 4, 7 |
+| [ ] | ENG-08 | Loop integration of stops and breakers | M2 | M | ENG-03, RSK-05, RSK-07 | `engine/backtest.py` | Spec 10 §4.2 steps 2, 5 |
 | [ ] | ENG-09 | Prefix test: sampling, comparison, mismatch report | M1 | M | SER-05, REG-01 | `engine/check.py` | Spec 06 §3 |
 | [ ] | ENG-10 | Lookback measurement and `CheckReport` | M2 | M | ENG-09 | `engine/check.py` | Spec 06 §4, §7 |
 | [ ] | ENG-11 | Pre-check inside `backtest` and `optimize`; `checked` flag in results | M1 | S | ENG-03, ENG-09 | `engine/backtest.py` | Spec 06 §10 items 6, 7 |
 | [ ] | ENG-12 | `compare()` and `ComparisonResult` with benchmarks | M2 | M | ENG-03, RSK-01 | `engine/compare.py` | Spec 09 §7 |
 | [ ] | ENG-13 | Positions frame recording and its invariant test | M2 | S | ENG-03 | `engine/backtest.py`, `engine/result.py` | Spec 03 §4 |
-| [ ] | ENG-14 | **Human-checked.** Golden scenarios with written arithmetic: basic (M1), futures, stops, adjustment (M2); determinism test | M1 | L | ENG-03 | `tests/golden/backtest_*/` | Spec 10 §9; a second person verified the arithmetic |
+| [ ] | ENG-14 | **Human-checked.** Golden scenarios with written arithmetic: basic (M1), shorts, stops (M2); determinism test | M1 | L | ENG-03 | `tests/golden/backtest_*/` | Spec 10 §9; a second person verified the arithmetic |
 | [ ] | ENG-15 | `combine_alphas` | M2 | S | REG-01, TA-08 | `engine/combine.py` | Spec 10 §7 |
 
-`ENG-03`, `ENG-07`, `ENG-08`, `ENG-11`, `ENG-13` share `engine/backtest.py`: one owner, in sequence.
+`ENG-03`, `ENG-08`, `ENG-11`, `ENG-13` share `engine/backtest.py`: one owner, in sequence.
 
 ## 9. Lane REG: Registry and Alphas
 
@@ -247,32 +241,34 @@ Spec: [14](14_DATA_LOADING_AND_INGESTION.md).
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
 | [ ] | DAT-01 | `load_data`: formats, aliases, datetime normalization, sorting, interval inference | M1 | M | FND-06, PRF-02, SER-05 | `data/loader.py` | Spec 14 §2, §3 |
-| [ ] | DAT-02 | `validate_panel` error rules and `ValidationReport` | M1 | M | FND-06 | `data/validate.py` | Spec 14 §4 error rules, one failing fixture each |
-| [ ] | DAT-03 | Sample generator (stocks, futures, intraday), deterministic; regenerate the committed sample | M1 | M | PRF-02 | `data/sample.py`, repository `data/sample_vn30_panel.parquet` | Spec 14 §7; byte-identical for the same seed |
+| [ ] | DAT-02 | `validate_panel` error rules (including `unsupported_adj_factor`) and `ValidationReport` | M1 | M | FND-06 | `data/validate.py` | Spec 14 §4 error rules, one failing fixture each |
+| [ ] | DAT-03 | Sample generator (hourly crypto-like panel and instruments table, also daily and 5-minute), deterministic; regenerate the committed sample | M1 | M | PRF-02 | `data/sample.py`, repository `data/sample_crypto_panel.parquet`, `data/sample_instruments.csv`, `.gitignore` | Spec 14 §7; byte-identical for the same seed |
 | [ ] | DAT-04 | File and directory fingerprint | M1 | S | - | `data/fingerprint.py` | Spec 14 §5 |
 | [ ] | DAT-05 | Validation warning rules that need the calendar | M2 | S | DAT-02, PRF-02 | `data/validate.py` | Spec 14 §4 warning rules |
-| [ ] | DAT-06 | `adj_factor` derivation from `adj_close`; tests of adjusted and raw columns together with `DataFrame` | M2 | S | DAT-01, SER-05 | `data/loader.py` | Spec 14 §2 last paragraph; Spec 03 §1.4 |
-| [ ] | DAT-07 | CLI group `data`: inspect, validate, sample, convert | M1 | M | DAT-01, DAT-02, DAT-03, CLI-01 | `cli/cmd_data.py` | Spec 14 §6 |
-| [ ] | DAT-08 | Fetchers: design note, then the first source | M6 | L | D-27 review | `data/sources/` | Spec 14 §8 constraints met |
+| [ ] | DAT-07 | CLI group `data`: inspect, validate, sample, convert | M1 | M | DAT-01, DAT-02, DAT-03, CLI-01 | `cli/cmd_data.py` | Spec 14 §6 (without `fetch`) |
+| [ ] | DAT-08 | `BinanceClient`: exchange filters to instruments table, klines with pagination, closed bars only, rate-limit retry, recorded-response tests. **A person verifies endpoints and limits against current public docs.** | M2 | M | DAT-01, DAT-02, FND-04 | `data/sources/binance.py`, `tests/fixtures/binance/rest/` | Spec 14 §8 and its acceptance items |
+| [ ] | DAT-09 | `pbt data fetch binance` with `--append`, `--instruments-out`, atomic write and post-fetch validation | M2 | S | DAT-08, DAT-07 | `cli/cmd_data.py` | Spec 14 §6, §8; append equals full fetch |
 
-## 13. Lane LIV: Paper and Live Trading
+## 13. Lane LIV: Paper Trading and Feeds
 
-Spec: [15](15_LIVE_AND_PAPER_TRADING.md). Starts after M3 is accepted.
+Spec: [15](15_PAPER_TRADING.md). Starts after M2 is accepted; it does not need M3. `DAT-08` is needed
+by `LIV-12` only.
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
-| [ ] | LIV-01 | `BarBuffer` | M5 | M | SER-05 | `live/buffer.py` | Spec 15 §4.2 |
-| [ ] | LIV-02 | `BarFeed` protocol and `ReplayFeed` | M5 | M | DAT-01 | `live/feed.py` | Spec 15 §4.1; replay at maximum and real-time speed |
-| [ ] | LIV-03 | `Broker` protocol, `BrokerAccountView`, broker contract test suite | M5 | M | ACC-01 | `live/broker.py`, `tests/integration/broker_contract.py` | Spec 15 §4.3 |
-| [ ] | LIV-04 | `MockBroker` on the backtest accounts and fill model | M5 | M | LIV-03, ENG-06, ACC-06 | `live/mock_broker.py` | Passes the broker contract suite |
-| [ ] | LIV-05 | `StateStore` with the control table | M5 | M | - | `live/state.py` | Spec 15 §7 |
-| [ ] | LIV-06 | `LiveEngine` loop with injected clock | M5 | L | LIV-01 to LIV-05, RSK-07 | `live/engine.py` | Spec 15 §5 |
-| [ ] | LIV-07 | Order-level checks and idempotent order ids | M5 | M | LIV-06 | `live/checks.py` | Spec 15 §6 |
-| [ ] | LIV-08 | Replay parity test against the backtest | M5 | M | LIV-06 | `tests/integration/test_replay_parity.py` | Spec 06 §6; Spec 15 §11 item 3 |
-| [ ] | LIV-09 | `pbt signal` | M5 | M | ENG-13, CLI-02 | `cli/cmd_signal.py` | Spec 15 §2, §8; §11 item 2 |
-| [ ] | LIV-10 | `pbt paper`, `pbt live status / pause / resume / kill`, the `KILL` file | M5 | M | LIV-06, LIV-07 | `cli/cmd_paper.py`, `cli/cmd_live.py` | Spec 15 §7, §8 |
-| [ ] | LIV-11 | Restart recovery and drill tests | M5 | M | LIV-10 | `live/engine.py`, `tests/integration/test_live_restart.py` | Spec 15 §7.1; §11 item 4 |
-| [ ] | LIV-12 | **Design review, then a human-led task.** First real broker adapter and feed | M6 | L | LIV-11, Q-10 | `live/brokers/` | Spec 15 §9, §10 |
+| [ ] | LIV-01 | `BarBuffer` | M5 | M | SER-05 | `paper/buffer.py` | Spec 15 §4.2 |
+| [ ] | LIV-02 | `BarFeed` protocol and `ReplayFeed` | M5 | M | DAT-01 | `paper/feed.py` | Spec 15 §4.1; replay at maximum and real-time speed |
+| [ ] | LIV-03 | `Broker` protocol and broker contract test suite | M5 | S | ACC-01 | `paper/broker.py`, `tests/integration/broker_contract.py` | Spec 15 §4.3 |
+| [ ] | LIV-04 | `PaperBroker` on `SimAccount` and the backtest fill model (`NEXT_OPEN` only) | M5 | M | LIV-03, ENG-02, ACC-02 | `paper/paper_broker.py` | Passes the broker contract suite |
+| [ ] | LIV-05 | `StateStore` with the control and account tables | M5 | M | - | `paper/state.py` | Spec 15 §8 |
+| [ ] | LIV-06 | `PaperEngine` loop with injected clock | M5 | L | LIV-01 to LIV-05, RSK-07, ENG-03 | `paper/engine.py` | Spec 15 §6 |
+| [ ] | LIV-07 | Order-level checks and idempotent order ids | M5 | M | LIV-06 | `paper/checks.py` | Spec 15 §7 |
+| [ ] | LIV-08 | Replay parity test against the backtest | M5 | M | LIV-06 | `tests/integration/test_replay_parity.py` | Spec 06 §6; Spec 15 §12 item 3 |
+| [ ] | LIV-09 | `pbt signal` | M5 | M | ENG-13, CLI-02 | `cli/cmd_signal.py` | Spec 15 §2, §9; §12 item 2 |
+| [ ] | LIV-10 | `pbt paper start / status / pause / resume / stop` and the `STOP` file | M5 | M | LIV-06, LIV-07 | `cli/cmd_paper.py` | Spec 15 §8, §9 |
+| [ ] | LIV-11 | Restart recovery and drill tests | M5 | M | LIV-10 | `paper/engine.py`, `tests/integration/test_paper_restart.py` | Spec 15 §8.1; §12 item 4 |
+| [ ] | LIV-12 | `BinanceFeed`: history through `BinanceClient`, closed-bar WebSocket stream, reconnect with backfill, recorded-message tests, grep test for order endpoints. **A person verifies the stream design against current public docs.** | M5 | L | LIV-02, DAT-08 | `paper/feeds/binance.py`, `tests/fixtures/binance/ws/` | Spec 15 §5; §12 item 8 |
+| [ ] | LIV-13 | Backlog: custom feed and broker registry, one worked example, design note | M6 | M | LIV-11 | `paper/feeds/`, `paper/brokers/` | Spec 15 §10 |
 
 ## 14. Lane WEB: Web UI
 
@@ -348,7 +344,7 @@ This is the order that keeps people unblocked. Tasks on one line can run in para
 
 | Wave | Tasks |
 |---|---|
-| 1 | `SER-01`, `SER-06`, `PRF-01`, `ACC-01`, `ACC-03`, `RSK-04`, `REG-01`, `ENG-01`, `ENG-04`, `ENG-05`, `OPT-01`, `CLI-01`, `DAT-02`, `DAT-04`, `QA-05`, `DOC-06` |
+| 1 | `SER-01`, `SER-06`, `PRF-01`, `ACC-01`, `ACC-03`, `PRF-05`, `RSK-04`, `REG-01`, `ENG-01`, `ENG-04`, `ENG-05`, `OPT-01`, `CLI-01`, `DAT-02`, `DAT-04`, `QA-05`, `DOC-06` |
 | 2 | `SER-02`, `SER-04`, `SER-05`, `TA-01`, `PRF-02`, `PRF-03`, `ACC-04`, `RSK-01`, `REG-02`, `ENG-02`, `CLI-10` |
 | 3 | `SER-03`, `TA-02`, `PRF-04`, `PRF-06`, `PRF-08`, `ACC-02`, `RSK-02`, `REG-03`, `REG-04`, `REG-07`, `ENG-09`, `DAT-01`, `DAT-03`, `OPT-02` |
 | 4 | `SER-07`, `TA-03` to `TA-09`, `ACC-05`, `PRF-07`, `CLI-02`, `DAT-07`, `OPT-03`, `OPT-04` |
@@ -359,9 +355,9 @@ This is the order that keeps people unblocked. Tasks on one line can run in para
 
 | Wave | Tasks |
 |---|---|
-| 1 | `ACC-06`, `RSK-05`, `ENG-06`, `ENG-10`, `ENG-13`, `ENG-15`, `TA-10` to `TA-15`, `PRF-05`, `DAT-05`, `DAT-06`, `QA-02`, `QA-03`, `CLI-08`, `CLI-11`, `SER-08` |
-| 2 | `ACC-07`, `ACC-09`, `RSK-03`, `RSK-06`, `RSK-07`, `ENG-12`, `CLI-04`, `REG-06` |
-| 3 | `ACC-08`, `RSK-08`, `RSK-09`, `ENG-07`, `ENG-08`, `CLI-12`, `REG-08`, `ENG-14` (remaining scenarios) |
+| 1 | `ACC-10`, `RSK-05`, `ENG-10`, `ENG-13`, `ENG-15`, `TA-10` to `TA-15`, `DAT-05`, `DAT-08`, `QA-02`, `QA-03`, `CLI-08`, `CLI-11`, `SER-08` |
+| 2 | `RSK-03`, `RSK-06`, `RSK-07`, `ENG-12`, `CLI-04`, `REG-06`, `DAT-09` |
+| 3 | `RSK-09`, `ENG-08`, `CLI-12`, `REG-08`, `ENG-14` (remaining scenarios) |
 | 4 | `QA-04` (M2 acceptance) |
 
 ### Milestone M3 (research workflow)
@@ -379,10 +375,10 @@ This is the order that keeps people unblocked. Tasks on one line can run in para
 | Milestone | Order |
 |---|---|
 | M4 | `WEB-01` -> `WEB-02`, `WEB-03` -> `WEB-04`, `WEB-05`, `WEB-07` -> `WEB-06` -> `WEB-08`, `WEB-09`, `WEB-10`, `WEB-11` in parallel -> `WEB-12` |
-| M5 | `LIV-01`, `LIV-02`, `LIV-03`, `LIV-05`, `LIV-09` in parallel -> `LIV-04` -> `LIV-06` -> `LIV-07`, `LIV-08` -> `LIV-10` -> `LIV-11` |
-| M6 | `LIV-12` (after the design review), `TUI-01` to `TUI-03`, `TA-16`, `OPT-12`, `DAT-08`, each independent |
+| M5 | `LIV-01`, `LIV-02`, `LIV-03`, `LIV-05`, `LIV-09` in parallel -> `LIV-04`, and `LIV-12` (after `LIV-02`, `DAT-08`) -> `LIV-06` -> `LIV-07`, `LIV-08` -> `LIV-10` -> `LIV-11` |
+| M6 | `LIV-13`, `TUI-01` to `TUI-03`, `TA-16`, `OPT-12`, each independent |
 
-M4 and M5 do not depend on each other. With enough people they run at the same time.
+M4 and M5 do not depend on each other, and **M5 (paper trading) needs only M2**, not M3. With enough people M3, M4 and M5 run at the same time. Paper trading is the priority after M2 ([D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ## 19. Critical path
 
@@ -396,5 +392,24 @@ FND-03 -> FND-05 -> FND-09 -> SER-01 -> SER-05 -> ENG-03 -> ENG-11 -> ENG-14 -> 
 ```
 
 `ENG-03` is the meeting point of four lanes. Protect it: its inputs (`ACC-04`, `RSK-02`, `REG-01`,
-`SER-05`, `ENG-02`) should be the first M1 tasks assigned, and their fakes from `FND-10` let
+`SER-05`, `ENG-02`, `PRF-05`) should be the first M1 tasks assigned, and their fakes from `FND-10` let
 `ENG-03` start before they are finished.
+
+## 20. Removed tasks (scope change D-31, D-33)
+
+These IDs no longer exist. Do not reuse them. Each row says where the idea went.
+
+| ID | Was | Why removed |
+|---|---|---|
+| `ACC-06` | `MarginAccount` | No margin account (D-31). Its slot's property-test idea became `ACC-10`. |
+| `ACC-07` | Funding cash flow and liquidation check | No funding, margin calls or liquidation (D-31) |
+| `ACC-08` | Property tests for both accounts | Replaced by `ACC-10` for `SimAccount` |
+| `ACC-09` | `apply_adjustment` (corporate actions) | Corporate actions out of scope (D-33) |
+| `RSK-08` | Stops with settlement lock and price band | No settlement or price limits (D-31) |
+| `ENG-06` | Price band in the fill model | No price limits (D-31) |
+| `ENG-07` | Corporate-action adjustment step in the loop | Corporate actions out of scope (D-33) |
+| `DAT-06` | `adj_factor` derivation | `adj_factor` reserved, must be 1.0 (D-33) |
+
+Changed meaning, same ID: `ACC-02` (`SimAccount` instead of `CashAccount`), `PRF-03` (one built-in
+profile), `DAT-08` (Binance client instead of "first fetcher"), `LIV-04` (`PaperBroker`), `LIV-12`
+(`BinanceFeed` instead of a real broker). New: `ACC-10`, `DAT-09`, `LIV-13`. `PRF-05` moved from M2 to M1.

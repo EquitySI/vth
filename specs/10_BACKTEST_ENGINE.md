@@ -3,17 +3,17 @@
 | | |
 |---|---|
 | **Status** | Ready |
-| **Milestone** | Basic loop, fills, metrics in M1. Price band, corporate actions, stops, comparison in M2. |
+| **Milestone** | Basic loop, fills, metrics in M1. Stops, breakers, comparison in M2. |
 | **Owner lane** | ENG |
 | **Code** | `vector_trading/engine/` |
-| **Depends on** | [03](03_DATA_MODEL_AND_CONTRACTS.md), [06](06_CAUSALITY_AND_PARITY.md), [07](07_MARKET_PROFILES.md), [08](08_ACCOUNTS_AND_RECONCILER.md), [09](09_RISK_AND_WEIGHT_PIPELINE.md) |
+| **Depends on** | [03](03_DATA_MODEL_AND_CONTRACTS.md), [06](06_CAUSALITY_AND_PARITY.md), [07](07_MARKET_PROFILES.md), [08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md), [09](09_RISK_AND_WEIGHT_PIPELINE.md) |
 
 ---
 
 ## 1. What the engine does
 
-It answers: "If this alpha had been run on this data under this market's rules, what would the
-account have done?"
+It answers: "If this alpha had been run on this data under this venue's trading rules, what would the
+simulated account have done?"
 
 Two phases:
 
@@ -23,8 +23,8 @@ Two phases:
    executes the orders decided on the previous bar, checks stops, marks the account to market, and
    decides the orders for the next bar.
 
-The ledger phase is a Python loop on purpose. Settlement locks, cash limits and stops depend on the
-past state of the account, so they cannot be computed in one vectorized pass.
+The ledger phase is a Python loop on purpose. Buying power, stops and breakers depend on the past
+state of the account, so they cannot be computed in one vectorized pass.
 
 ## 2. Entry points
 
@@ -35,8 +35,8 @@ result = backtest(
     data,                               # DataFrame from load_data()
     alpha="sample_momentum",            # registered name, AlphaSpec, or a callable(df) -> Series
     params={"lookback": 25},            # overrides of the alpha's defaults
-    profile="vn_stock_hsx",             # id, path, or MarketProfile
-    config=BacktestConfig(initial_cash=1_000_000_000),
+    profile="binance_spot",             # id, path, or MarketProfile
+    config=BacktestConfig(initial_cash=10_000),
     risk=RiskConfig(max_asset_weight=0.10),
     instruments=None,                   # optional instruments table
 )
@@ -50,11 +50,11 @@ There is no other way to run a backtest.
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `initial_cash` | float | `1_000_000_000` | Starting cash in the profile currency |
+| `initial_cash` | float | `10_000` | Starting cash in the profile currency |
 | `fill_at` | `FillAt` | `NEXT_OPEN` | Orders decided at the close of bar *t* fill at the open of bar *t+1* (`NEXT_OPEN`) or at its close (`NEXT_CLOSE`) |
 | `slippage_bps` | float | `5.0` | Buys fill this much above, sells this much below the reference price |
 | `max_volume_pct` | float or None | `None` | If set, a fill cannot exceed this fraction of the bar's volume |
-| `rebalance_tolerance_pct` | float | `0.0025` | See [Spec 08](08_ACCOUNTS_AND_RECONCILER.md), section 5.4 |
+| `rebalance_tolerance_pct` | float | `0.0025` | See [Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md), section 5.4 |
 | `cash_buffer_pct` | float | `0.002` | Same |
 | `start` | datetime or None | `None` | First bar on which the account may trade. The alpha is still evaluated on all earlier data, so indicators are warm. |
 | `end` | datetime or None | `None` | Last bar. Data after `end` is removed **before** the alpha is evaluated. |
@@ -74,7 +74,8 @@ Validation errors raise `ConfigError` before any computation.
 2. check   = prefix pre-check on the alpha (unless check=False)        -> LookaheadBiasError on FAIL
 3. raw     = alpha(panel copy, **params)                                -> validated per Spec 03 section 3
 4. times   = sorted unique datetimes with start <= datetime <= end
-5. account = CashAccount or MarginAccount from profile.account_model, with initial_cash
+5. account = SimAccount(profile, initial_cash, max_leverage=min(profile.max_leverage, risk.max_gross_leverage), cash_buffer_pct)
+   rules   = SymbolRules(profile, instruments)
 6. state   = RiskState(), pending = []
 ```
 
@@ -82,17 +83,15 @@ Validation errors raise `ConfigError` before any computation.
 
 | Step | Action |
 |---|---|
-| 1 | **Corporate actions.** For each held symbol whose `adj_factor` changed on this bar, call `account.apply_adjustment` and rescale its stop reference prices. Record an event. |
-| 2 | **Open fills.** If `fill_at == NEXT_OPEN`, execute `pending` at this bar's raw open (section 4.3). |
-| 3 | **Stops.** For each open position, evaluate stop and target levels against this bar's raw open, high and low ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md), section 4). Execute exits. |
-| 4 | **Funding.** If the panel has `funding_rate` and the value on this bar is non-null, apply the cash flow. |
-| 5 | **Close fills.** If `fill_at == NEXT_CLOSE`, execute `pending` at this bar's raw close. |
-| 6 | **Mark to market** at raw closes. Append one equity row. Update `best_price`, `bars_held`, `peak_equity`. |
-| 7 | **Liquidation and breakers.** Margin liquidation check ([Spec 08](08_ACCOUNTS_AND_RECONCILER.md), section 4.5). Circuit breakers ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md), section 5). |
-| 8 | **Decide.** If `t` is the last bar time: `pending = []` and stop. Otherwise: take `raw[t]`, run the weight pipeline, call `reconcile(targets, raw closes at t, account, fill_time, ...)`, store the intents in `pending`. `fill_time` is the start of bar `t+1` for `NEXT_OPEN` or its end for `NEXT_CLOSE`. Record positions-frame rows and rejections. |
+| 1 | **Open fills.** If `fill_at == NEXT_OPEN`, execute `pending` at this bar's raw open (section 4.3). |
+| 2 | **Stops.** For each open position, evaluate stop and target levels against this bar's raw open, high and low ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md), section 4). Execute exits. |
+| 3 | **Close fills.** If `fill_at == NEXT_CLOSE`, execute `pending` at this bar's raw close. |
+| 4 | **Mark to market** at raw closes. Append one equity row. Update `best_price`, `bars_held`, `peak_equity`. |
+| 5 | **Breakers.** Circuit breakers ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md), section 5). |
+| 6 | **Decide.** If `t` is the last bar time: `pending = []` and stop. Otherwise: take `raw[t]`, run the weight pipeline, call `reconcile(targets, raw closes at t, account, rules, config, at=t)`, store the intents in `pending`. Record positions-frame rows and rejections. |
 
 Symbols without a bar at `t` are valued at their last known raw close in step 6 and are skipped in
-steps 2, 3 and 5.
+steps 1, 2 and 3.
 
 ### 4.3 Fill model (`engine/fills.py`)
 
@@ -109,34 +108,16 @@ Checks, in order. Each failure records a `Rejection` and reduces or drops the fi
 | Check | Rule | Code |
 |---|---|---|
 | Bar exists and volume > 0 | Otherwise no fill | `NO_PRICE` |
-| Price band (daily limit) | See 4.4 | `PRICE_BAND` |
 | Volume cap | `qty <= max_volume_pct * volume[t]`, rounded down to the lot size | `VOLUME_CAP` |
-| Sellable quantity (cash account) | Re-checked at the actual fill time | `SETTLEMENT_LOCK` |
-| Affordability | If the fill price is higher than the decision price, reduce a buy to what cash or margin allows | `NO_CASH` / `MARGIN` |
+| Size floors | After any reduction, `qty >= min_qty` and `qty * price >= min_notional`, otherwise no fill (exits are exempt) | `BELOW_MIN_QTY` / `BELOW_MIN_NOTIONAL` |
+| Affordability | If the fill price is higher than the decision price, reduce a buy (or a short sale) to what `account.max_open_qty` allows | `NO_CASH` |
 
-Then `fee` and `tax` are computed from the profile ([Spec 07](07_MARKET_PROFILES.md), section 2.5),
+Then `fee` is computed from the profile ([Spec 07](07_MARKET_PROFILES.md), section 2.4),
 a `Fill` is created and `account.apply_fill(fill)` is called. Unfilled quantity is not carried
 forward: the next bar's reconciliation starts from the real account state.
 
 Fill ids and order ids are sequential counters (`F000001`), not random, so that a run is
 reproducible byte for byte.
-
-### 4.4 Price band
-
-Applies when `profile.price_band_pct` is set.
-
-```
-ref_close = raw close of the symbol on the previous trading day
-ceiling   = ref_close * (1 + band), rounded down to the tick size when the profile has one
-floor     = ref_close * (1 - band), rounded up to the tick size when the profile has one
-```
-
-| Situation | Result |
-|---|---|
-| Buy and the reference price `>= ceiling` | Not filled (`PRICE_BAND`). Nobody sells at limit-up. |
-| Sell and the reference price `<= floor` | Not filled (`PRICE_BAND`). |
-| The day's `adj_factor` changed | Band check is skipped for that symbol on that day, because the exchange uses an adjusted reference price. |
-| First bar of a symbol | No reference; no band check. |
 
 ## 5. Metrics (`engine/metrics.py`)
 
@@ -156,13 +137,13 @@ Metrics use **daily** equity: the last equity value of each trading date in the 
 | `var_95` | 5th percentile of `r` |
 | `trades` | Number of fills |
 | `round_trips` | Number of fills that closed or reduced a position |
-| `win_rate` | Share of round trips with realized PnL (net of fees and tax) above zero |
+| `win_rate` | Share of round trips with realized PnL (net of fees) above zero |
 | `profit_factor` | Sum of positive round-trip PnL divided by absolute sum of negative; `null` when there are no losses |
 | `avg_win_loss_ratio` | Mean winning PnL divided by absolute mean losing PnL |
 | `turnover` | `sum(abs(fill value)) / (2 * mean(equity)) * (365.25 / calendar_days)` |
 | `avg_gross_exposure`, `avg_net_exposure` | Means over bars |
-| `fees_paid`, `tax_paid`, `funding_paid` | Currency totals |
-| `fee_rate` | `(fees_paid + tax_paid) / initial_cash` |
+| `fees_paid` | Currency total |
+| `fee_rate` | `fees_paid / initial_cash` |
 
 Rules:
 
@@ -176,17 +157,16 @@ Rules:
 | Attribute | Type | Content |
 |---|---|---|
 | `equity` | `DataFrame` | `datetime, cash, positions_value, equity, drawdown, gross_exposure, net_exposure` (one row per bar time) |
-| `trades` | `DataFrame` | `datetime, symbol, side, qty, price, value, fee, tax, pnl, reason` (one row per fill; `pnl` is `null` for opening fills) |
+| `trades` | `DataFrame` | `datetime, symbol, side, qty, price, value, fee, pnl, reason` (one row per fill; `pnl` is `null` for opening fills) |
 | `positions` | `DataFrame` or None | Positions frame ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 4) |
 | `metrics` | `dict[str, float | None]` | Section 5 |
 | `diagnostics` | `dict` | See below |
-| `events` | `list[dict]` | Stops, deferred stops, breaker triggers, liquidations, corporate actions |
+| `events` | `list[dict]` | Stops, breaker triggers |
 | `config`, `risk`, `profile` | config objects | Exactly what was used |
 | `alpha_name`, `params`, `data_fingerprint`, `engine_version` | | For reproducibility |
 
 `diagnostics` keys: `checked` (bool), `check_bars`, `rule_counts` (per `RuleCode`), `rejection_counts`
-(per `RejectCode`), `bars`, `symbols`, `interval`, `fill_at`, `uses_adj_factor`, `funding_applied`,
-`bankrupt`, `seconds_alpha`, `seconds_ledger`.
+(per `RejectCode`), `bars`, `symbols`, `interval`, `fill_at`, `seconds_alpha`, `seconds_ledger`.
 
 Methods: `summary() -> str`, `to_dict() -> dict` (JSON-safe, used by `--json`),
 `to_parquet(directory)` (writes `equity.parquet`, `trades.parquet`, `positions.parquet`,
@@ -197,9 +177,9 @@ Methods: `summary() -> str`, `to_dict() -> dict` (JSON-safe, used by `--json`),
 The text summary and the JSON both include a short assumptions block, for example:
 
 ```text
-Assumptions: fills at next open, slippage 5.0 bps, fees 15.0 bps, sell tax 10.0 bps,
-settlement 2 trading days (13:00), lot 100, daily price band 7%.
-Prices adjusted with adj_factor (dividends treated as reinvested).
+Assumptions: profile binance_spot, fills at next open, slippage 5.0 bps, fee 10.0 bps,
+long-only, leverage 1.0, min order value 5.0 USDT (per-symbol values from the instruments table).
+No taxes, funding, borrow cost, margin calls or price limits are modelled. Shorts (if enabled) are free to hold.
 Look-ahead pre-check: PASS on 5 bars.
 ```
 
@@ -224,19 +204,21 @@ is accepted.
 
 ## 9. Worked scenario (golden test `tests/golden/backtest_basic/`)
 
-A hand-checked scenario with 3 symbols and 12 daily bars on `vn_stock_hsx`:
+A hand-checked scenario with 3 symbols and 12 daily bars on a small test profile
+(`lot_size` 0.01, `min_notional` 5, fee 10 bps, slippage 5 bps):
 
-- one buy that is rounded to the lot size,
-- one sell blocked by the settlement lock and executed two bars later,
-- one bar at limit-up where a buy is refused,
-- fee and sell tax on each fill.
+- one buy that is rounded down to the lot size,
+- one buy reduced by the volume cap,
+- one order dropped because it is below the minimum notional,
+- one sell funded buy (cash comes from the sale on the same bar),
+- fee on each fill.
 
 The expected equity and trade tables are stored as CSV next to a `README.md` that shows the
 arithmetic for every row. Any change to engine behaviour must update this file in the same pull
 request and explain why.
 
-Further golden scenarios: `backtest_futures/` (margin account, long to short flip, multiplier),
-`backtest_stops/` (gap through a stop, re-entry rule), `backtest_adjustment/` (a 2:1 split).
+Further golden scenarios: `backtest_shorts/` (a custom profile with shorts allowed: long to short
+flip, average-cost PnL, leverage cap) and `backtest_stops/` (gap through a stop, re-entry rule).
 
 ## 10. Acceptance checklist
 
@@ -248,7 +230,7 @@ Further golden scenarios: `backtest_futures/` (margin account, long to short fli
 - [ ] Metrics match hand-computed values on a 30-day fixture, including the `null` cases.
 - [ ] `max_drawdown` is negative or zero in every output.
 - [ ] Running the same backtest twice gives identical output files.
-- [ ] The accounting identity holds on every bar: `equity == cash + positions_value` (cash account) or `cash + unrealized` (margin account).
+- [ ] The accounting identity holds on every bar: `equity == cash + positions_value` and `equity - initial_cash == realized + unrealized - fees`.
 - [ ] The summary contains the assumptions block.
 - [ ] Performance target in [Spec 02](02_ARCHITECTURE.md), section 7 is met.
 

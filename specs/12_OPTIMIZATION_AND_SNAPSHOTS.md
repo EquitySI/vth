@@ -30,7 +30,7 @@
 | Inclusive range with step | `fast_span=8..16:2` | 8, 10, 12, 14, 16 |
 | Float range | `k=1.5..2.5:0.5` | 1.5, 2.0, 2.5 |
 | Single value | `atr_period=14` | 14 |
-| Booleans and strings | `use_filter=[true,false]`, `benchmark=[VNINDEX,VN30]` | as written |
+| Booleans and strings | `use_filter=[true,false]`, `benchmark=[equal_weight,none]` | as written |
 
 Values are converted to the type declared in the alpha's signature. A name that is not a parameter
 of the alpha raises `ConfigError` listing the valid names. Parameters not mentioned keep their
@@ -64,8 +64,8 @@ def expand_grid(grid: Mapping[str, Sequence], constraint=None) -> list[dict]: ..
 ```yaml
 # experiments/trend_atr_sweep.yaml
 alpha: trend_atr
-profile: vn_futures_vn30
-data: data/vn30f_1d.parquet
+profile: binance_spot
+data: data/sample_crypto_panel.parquet
 objective: sharpe_ratio
 min_trades: 20
 test_frac: 0.3
@@ -120,7 +120,7 @@ backlog items (`OPT-12`).
 ```python
 def optimize(
     data, alpha, grid, *,
-    constraint=None, profile="vn_stock_hsx",
+    constraint=None, profile="binance_spot",
     config: BacktestConfig | None = None, risk: RiskConfig | None = None,
     objective="sharpe_ratio", min_trades=10,
     test_frac=0.3, test_start=None, no_split=False,
@@ -276,7 +276,7 @@ conversion is provided; the old data lacks the fields needed for reproducibility
 Full flag tables are in [Spec 13](13_CLI.md). Summary:
 
 ```bash
-pbt optimize --alpha trend_atr --profile vn_futures_vn30 \
+pbt optimize --alpha trend_atr --profile binance_spot \
     --grid "fast_span=[8,10,12]" --grid "slow_span=20..40:10" \
     --constraint "fast_span < slow_span" --objective sharpe_ratio --top 10
 
@@ -291,7 +291,7 @@ pbt runs delete 3fa2
 Example ranking output for the experiment file in section 2.4 (numbers are illustrative):
 
 ```text
-Alpha trend_atr | profile vn_futures_vn30 | objective sharpe_ratio (ranked on train)
+Alpha trend_atr | profile binance_spot | objective sharpe_ratio (ranked on train)
 Train 2021-01-04 .. 2024-06-28 | Test 2024-07-01 .. 2025-12-31 | 60 combinations, 52 eligible
 
  Rank  Params                         Train Sharpe  Train CAGR  Train MDD  Trades | Test Sharpe  Test CAGR  Test MDD

@@ -2,24 +2,25 @@
 
 | | |
 |---|---|
-| **Status** | Loading, validation and sample generation: Ready. Fetchers: Draft (M6). |
-| **Milestone** | M1 for loader, validator, sample generator, fingerprint. M6 for fetchers. |
+| **Status** | Ready |
+| **Milestone** | M1 for loader, validator, sample generator, fingerprint. M2 for the Binance fetcher. |
 | **Owner lane** | DAT |
 | **Code** | `vector_trading/data/`, `cli/cmd_data.py` |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [07 Profiles](07_MARKET_PROFILES.md) |
+| **Install** | The fetcher needs `pip install -e ".[binance]"`. Everything else is in the core install. |
 
 ---
 
 ## 1. Scope
 
-Version 1 does **not** download market data. The user brings a file. The platform:
+The user brings a file, or fetches Binance public market data with one command. The platform:
 
 1. loads it and normalizes it to the panel contract,
 2. validates it and explains every problem,
 3. fingerprints it for reproducibility,
-4. ships a synthetic sample so everything works offline from the first minute.
-
-Downloading from exchanges or brokers is a later, optional feature (section 8).
+4. ships a synthetic sample so everything works offline from the first minute,
+5. fetches Binance public klines and symbol filters (section 8). No other source is built in.
+   Other sources are written by users as custom feeds ([Spec 15](15_PAPER_TRADING.md), section 10).
 
 ## 2. Accepted input
 
@@ -36,9 +37,9 @@ Column names are matched case-insensitively. These aliases are accepted and rena
 | `datetime` | `date`, `time`, `timestamp`, `ts` |
 | `symbol` | `ticker`, `code` |
 | `volume` | `vol` |
-| `adj_factor` | `adjustment_factor`, `factor` |
 
-If the file has `adj_close` but no `adj_factor`, the loader derives `adj_factor = adj_close / close`.
+Price adjustment columns are not supported ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 1.4):
+an `adj_factor` column other than `1.0` is an error, and an `adj_close` column is ignored with a notice.
 
 ## 3. `load_data`
 
@@ -63,7 +64,7 @@ Steps:
    - timezone-aware values are converted to UTC;
    - naive datetimes are assumed UTC, with a notice on stderr;
    - date-only values are stamped at the session close of that day using `profile`
-     (a `DataError` if no profile was given).
+     (a `DataError` if no profile was given). For a 24x7 UTC profile that is the next midnight.
 4. Cast price and volume columns to `Float64`, `symbol` to `String`.
 5. Filter by `symbols`, `start`, `end`.
 6. Sort by `(symbol, datetime)`.
@@ -89,13 +90,12 @@ def validate_panel(frame, *, profile=None, strict=True) -> ValidationReport: ...
 | `non_positive_price` | error | `open`, `high`, `low` or `close` `<= 0` |
 | `high_low_order` | error | `high < max(open, close)` or `low > min(open, close)` |
 | `negative_volume` | error | `volume < 0` |
-| `bad_adj_factor` | error | `adj_factor <= 0` |
+| `unsupported_adj_factor` | error | `adj_factor` present and not `1.0` on every row |
 | `empty_panel` | error | No rows |
-| `mixed_interval` | warning | More than 5% of gaps differ from the inferred interval (after removing weekends, holidays and session breaks when a profile is given) |
+| `mixed_interval` | warning | More than 5% of gaps differ from the inferred interval (after removing non-trading days and session breaks when a profile is given) |
 | `outside_session` | warning | An intraday bar ends outside the profile's trading sessions |
-| `non_trading_day` | warning | A bar on a weekend or listed holiday of the profile |
-| `price_jump` | warning | Adjusted close changes by more than 50% in one bar (probably a missing adjustment) |
-| `band_violation` | warning | Raw daily close outside the profile's price band relative to the previous close, without an `adj_factor` change |
+| `non_trading_day` | warning | A bar on a weekday excluded by the profile's weekmask or on a listed holiday |
+| `price_jump` | warning | Close changes by more than 50% in one bar (probably bad data) |
 | `stale_symbol` | warning | A symbol whose last bar is more than 20 bars before the panel end |
 | `short_history` | warning | A symbol with fewer than 60 bars |
 
@@ -121,10 +121,12 @@ fingerprint. That is accepted: the goal is to detect change, and a false alarm i
 ## 6. CLI
 
 ```bash
-pbt data inspect data/sample_vn30_panel.parquet [--json]
-pbt data validate data/my_panel.parquet --profile vn_stock_hsx [--json]
-pbt data sample -o data/sample_vn30_panel.parquet [--symbols 30] [--bars 1250] [--seed 7]
-pbt data convert input.csv -o data/panel.parquet --profile vn_stock_hsx      # normalize and save
+pbt data inspect data/sample_crypto_panel.parquet [--json]
+pbt data validate data/my_panel.parquet --profile binance_spot [--json]
+pbt data sample -o data/sample_crypto_panel.parquet [--symbols 8] [--bars 4320] [--interval 1h] [--seed 7]
+pbt data convert input.csv -o data/panel.parquet --profile binance_spot      # normalize and save
+pbt data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h --from 2025-01-01 --to 2025-07-01 \
+        -o data/binance_1h.parquet [--instruments-out data/binance_instruments.parquet] [--append]
 ```
 
 `inspect` is fast: it reads Parquet metadata and summary statistics, not every row.
@@ -135,43 +137,59 @@ Purpose: tests, tutorials and first-run experience without any download.
 
 | Property | Value |
 |---|---|
-| Default output | `data/sample_vn30_panel.parquet`, 30 symbols x 1,250 daily bars |
-| Symbols | Fictional codes `S01` .. `S30`. Real ticker names are not used, so nobody mistakes the file for market data. |
-| Calendar | Trading days of `vn_stock_hsx`, bars stamped at the session close |
+| Default output | `data/sample_crypto_panel.parquet` (8 symbols x 4,320 hourly bars, 180 days) and `data/sample_instruments.csv` |
+| Symbols | Fictional codes `SYM01USDT` .. `SYM08USDT`. Real ticker names are not used, so nobody mistakes the file for market data. |
+| Calendar | 24x7, UTC. Bars stamped at their end. |
 | Price process | Geometric Brownian motion with a common market factor plus symbol-specific noise; per-symbol drift and volatility drawn from fixed ranges |
-| OHLC | Open gaps from the previous close; high and low drawn so the OHLC rules hold |
-| Price limits | Daily change clipped to the profile's price band |
-| Volume | Log-normal, correlated with absolute return |
-| Corporate actions | Two symbols get a split (ratio 2:1) at fixed dates, with `adj_factor` set accordingly, so the adjustment path is exercised |
-| Missing bars | One symbol starts late (listing), one has a five-day halt |
+| OHLC | Open gaps slightly from the previous close; high and low drawn so the OHLC rules hold |
+| Volume | Log-normal, correlated with absolute return; `quote_volume` and `trades` columns are also written |
+| Instruments | Per-symbol `lot_size`, `min_qty`, `min_notional`, `tick_size` of varied magnitudes, so rounding paths are exercised |
+| Missing bars | One symbol starts late (listing), one has a 12-bar gap (maintenance) |
 | Determinism | Fully determined by `--seed`. The committed sample uses seed 7. The generator uses its own small pseudo-random routine or Python's `random.Random(seed)`, not NumPy, so the file is identical on every machine. |
 
-A second generator option `--kind futures` writes a one-symbol panel (`F1`) for the margin-account
-examples, and `--kind intraday` writes five days of 5-minute bars for session tests.
+`--interval 1d` writes daily bars (default 720 bars), `--interval 5m` writes five-minute bars.
 
-## 8. Fetchers (M6, Draft)
+## 8. Binance public data fetcher (`data/sources/binance.py`)
 
-Not designed in detail yet. Constraints for whoever picks this up:
+Fetches **public market data only**: no API key, no account endpoint, nothing signed. The same
+client is used by the paper trading feed ([Spec 15](15_PAPER_TRADING.md), section 5), which also
+lists the endpoint design, intervals and rate-limit behaviour. The values are verified by a person
+(task `DAT-08`) before release.
 
-- Each source is a separate module `data/sources/<name>.py` implementing
-  `fetch(symbols, start, end, interval) -> pl.DataFrame` in the panel schema, registered by name.
-- Network libraries come from the `live` extra, not the core install.
-- A fetcher never writes outside the path the user gave.
-- Terms of use of each source must be checked and noted in the module docstring before it is merged.
-- Adjustment factors must be point-in-time correct, or the output must be marked unadjusted.
-- CLI: `pbt data fetch --source NAME --symbols ... --start ... --end ... -o FILE`.
+```python
+class BinanceClient:
+    def __init__(self, base_url: str = "https://api.binance.com", *, transport=None): ...
+    def exchange_info(self, symbols: Sequence[str] | None = None) -> pl.DataFrame: ...   # instruments table
+    def klines(self, symbol: str, interval: str, start: datetime, end: datetime) -> pl.DataFrame: ...
+```
+
+| Rule | Detail |
+|---|---|
+| Output | Panel schema ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 1): `datetime` is the bar **end** (open time plus the interval), UTC; `open high low close volume`, plus `quote_volume` and `trades` |
+| Closed bars only | A bar whose end is later than the current time is dropped, so a file never contains an unfinished bar |
+| Pagination | At most 1,000 rows per request; advance the start time past the last row until the end is reached. Duplicates at page borders are removed. |
+| Symbols | Checked against the exchange's symbol list first; an unknown or non-trading symbol is a `DataError` naming it and suggesting the closest match |
+| Resume | `--append` reads the last bar of the existing output and fetches only newer closed bars. Without it an existing output file is refused unless `--overwrite` is given. |
+| Instruments | `--instruments-out` writes the instruments table (`symbol, lot_size, min_qty, min_notional, tick_size`) from the exchange's filters |
+| After the fetch | The file is validated ([section 4](#4-validation-datavalidatepy)) and the summary is printed; gaps are reported, not filled |
+| Failures | Rate limiting waits and retries with back-off; a network failure after the retry budget raises `DataError` with the last HTTP status. A partial output is never left behind: write to a temporary file, then rename. |
+| Writes | Only to the paths the user gave |
+| Terms of use | The docstring links the public data terms of use and the date they were read |
+| Tests | Recorded responses in `tests/fixtures/binance/`; no network in CI. A test with the marker `network` may call the real service and is run by hand. |
+| Adjustment | None. Data is as traded. |
 
 ## 9. Storage layout (recommendation, not enforced)
 
 ```
 data/
-├── sample_vn30_panel.parquet     # committed
-├── sample_futures.parquet        # generated on demand
-├── vn_stocks_1d.parquet          # user data, ignored by git
+├── sample_crypto_panel.parquet   # committed
+├── sample_instruments.csv        # committed
+├── binance_1h.parquet            # user data, ignored by git
+├── binance_instruments.parquet   # user data, ignored by git
 └── instruments.csv               # optional symbol metadata
 ```
 
-Only the sample file is committed. `.gitignore` excludes other files under `data/`.
+Only the sample files are committed. `.gitignore` excludes other files under `data/`.
 
 ## 10. Acceptance checklist
 
@@ -179,11 +197,15 @@ Only the sample file is committed. `.gitignore` excludes other files under `data
 - [ ] Date-only input without a profile raises `DataError` with the fix in the message.
 - [ ] Each validation rule has a test with a minimal failing file and checks the reported symbol and datetime.
 - [ ] A valid file with warnings loads and prints one summary line per rule on stderr.
+- [ ] A panel with an `adj_factor` column that is not all `1.0` fails with `unsupported_adj_factor`.
 - [ ] `fingerprint_file` is stable across runs and changes when one byte changes.
 - [ ] `pbt data sample --seed 7` reproduces the committed sample file byte for byte.
-- [ ] The sample contains two splits, one late listing and one halt, and passes `pbt data validate` with zero errors.
+- [ ] The sample contains one late listing and one gap, and passes `pbt data validate` with zero errors.
 - [ ] `pbt data inspect` on a 1 GB file returns in under 2 s.
+- [ ] The Binance client, driven by recorded responses, paginates correctly, drops the unfinished bar, stamps bars with their end time, converts filters to an instruments table, and retries after a rate-limit response.
+- [ ] `pbt data fetch binance --append` adds only newer bars and produces the same file as a single full fetch.
+- [ ] No module under `vector_trading/` contains a Binance order or account endpoint path (a grep test).
 
 ## 11. Tasks
 
-`DAT-01` to `DAT-08` on the [task board](23_TASK_BOARD.md).
+`DAT-01` to `DAT-05`, `DAT-07`, `DAT-08`, `DAT-09` on the [task board](23_TASK_BOARD.md). (`DAT-06` was removed with the scope change.)

@@ -27,7 +27,7 @@ Two things make the first hour with the project smooth:
 ```bash
 bash setup.sh                    # core + dev tools
 bash setup.sh --no-dev           # core only
-bash setup.sh --with live,tui    # extra dependency groups
+bash setup.sh --with binance,tui    # extra dependency groups
 bash setup.sh --link-cli         # also link pbt into ~/.local/bin
 bash setup.sh --link-skill DIR   # also link the skill into an agent's skills directory
 ```
@@ -38,7 +38,7 @@ bash setup.sh --link-skill DIR   # also link the skill into an agent's skills di
 | 2 | Create `.venv` if no virtual environment is active | Uses `uv venv` when `uv` is installed, else `python -m venv` |
 | 3 | Install the package in editable mode | `uv pip install -e ".[dev]"` or `pip install -e ".[dev]"`; extras per flags |
 | 4 | Create working directories | `data/`, `alphas/`, `profiles/`, `experiments/` |
-| 5 | Generate the sample panel if missing | `pbt data sample -o data/sample_vn30_panel.parquet --seed 7` |
+| 5 | Generate the sample panel if missing | `pbt data sample -o data/sample_crypto_panel.parquet --seed 7` |
 | 6 | Smoke test | `pbt version`, `pbt data validate` on the sample, `pbt backtest -a sample_momentum --no-save --json` must exit 0 |
 | 7 | Optional links | Only with the flags above |
 | 8 | Print next steps | Three example commands |
@@ -104,7 +104,7 @@ fails.
 User: Test a mean-reversion idea on the sample stocks and find a reasonable window.
 
 Agent:
-  1. pbt data inspect data/sample_vn30_panel.parquet --json
+  1. pbt data inspect data/sample_crypto_panel.parquet --json
   2. writes alphas/bollinger_reversion.py
   3. pbt alphas lint alphas/bollinger_reversion.py
   4. pbt check -a bollinger_reversion --json                  -> prefix PASS, lookback 64

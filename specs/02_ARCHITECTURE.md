@@ -22,14 +22,14 @@ path. A command starts, does its work in-process, writes results to SQLite and P
                                │ in-process Python calls
 ┌──────────────────────────────▼───────────────────────────────────────────────┐
 │ L6  cli/            command modules, JSON and table rendering                │
-│     live/ (M5)      bar buffer, live loop, brokers                           │
+│     paper/ (M5)     bar buffer, paper loop, feeds, simulated broker          │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ L5  optimize/       grid expansion, sweep runner, train/test split           │
 │     store/          SnapshotStore (SQLite)                                   │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ L4  engine/         backtest loop, fill model, metrics, comparison, check    │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ L3  portfolio/      accounts, reconciler, weight pipeline                    │
+│ L3  portfolio/      simulated account, reconciler, weight pipeline           │
 │     risk/           RiskConfig, stops, circuit breakers                      │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │ L2  ta/             indicator and operator library                           │
@@ -48,9 +48,10 @@ path. A command starts, does its work in-process, writes results to SQLite and P
 
 - `core` never imports `ta`, `engine`, `cli`, or anything above it.
 - `ta` never imports `portfolio` or `engine`.
-- `engine` never imports `cli`, `optimize`, `store` or `live`.
+- `engine` never imports `cli`, `optimize`, `store` or `paper`.
 - `optimize` may import `store` (same layer, declared exception).
-- `live` may import `engine`, `portfolio`, `risk`, `store`.
+- `paper` may import `engine`, `portfolio`, `risk`, `data`, `store`.
+- Network libraries (`httpx`, `websockets`) may be imported only in `data/sources/binance.py` and `paper/feeds/binance.py`.
 - Nothing imports `cli`.
 
 This rule is enforced by a test (`tests/test_architecture.py`, task `FND-07`). A pull request that
@@ -96,11 +97,10 @@ vector-trading/
     │   ├── registry.py           # register_alpha, get_alpha, discovery
     │   ├── import_check.py       # ast-based check of strategy files
     │   ├── profile.py            # MarketProfile, validation, loading
-    │   ├── calendar.py           # trading days, sessions, settlement time
-    │   └── instruments.py        # per-symbol metadata
+    │   ├── calendar.py           # trading days, sessions, bar times
+    │   └── instruments.py        # per-symbol metadata, SymbolRules
     ├── profiles/                 # built-in profile YAML files (package data)
-    │   ├── vn_stock_hsx.yaml
-    │   └── ...
+    │   └── binance_spot.yaml
     ├── ta/
     │   ├── __init__.py           # collects operators from the modules below
     │   ├── _registry.py          # @ta_op, @register_ta, operator metadata
@@ -118,11 +118,12 @@ vector-trading/
     │   ├── loader.py             # load_data()
     │   ├── validate.py           # validate and report
     │   ├── sample.py             # synthetic panel generator
-    │   └── fingerprint.py        # data fingerprint for reproducibility
+    │   ├── fingerprint.py        # data fingerprint for reproducibility
+    │   └── sources/
+    │       └── binance.py        # BinanceClient: public klines and symbol filters (M2)
     ├── portfolio/
     │   ├── account.py            # Account protocol, AccountSnapshot
-    │   ├── cash_account.py
-    │   ├── margin_account.py
+    │   ├── sim_account.py        # SimAccount, the only implementation in v1
     │   ├── weights.py            # weight pipeline
     │   └── reconciler.py
     ├── risk/
@@ -133,7 +134,7 @@ vector-trading/
     ├── engine/
     │   ├── config.py             # BacktestConfig
     │   ├── backtest.py           # BacktestEngine, backtest()
-    │   ├── fills.py              # fill price, costs, price band
+    │   ├── fills.py              # fill price, fee, volume cap, size floors
     │   ├── metrics.py
     │   ├── result.py             # BacktestResult
     │   ├── compare.py            # raw vs managed vs benchmark
@@ -165,17 +166,18 @@ vector-trading/
     │   ├── cmd_ui.py             # M4
     │   ├── cmd_signal.py         # M5
     │   ├── cmd_paper.py          # M5
-    │   ├── cmd_live.py           # M5
     │   └── cmd_tui.py            # M6
-    ├── live/                     # M5
+    ├── paper/                    # M5
     │   ├── buffer.py
-    │   ├── feed.py
-    │   ├── broker.py             # Broker protocol, BrokerAccountView
-    │   ├── mock_broker.py
+    │   ├── feed.py               # BarFeed protocol, ReplayFeed
+    │   ├── feeds/
+    │   │   └── binance.py        # BinanceFeed (public market data)
+    │   ├── broker.py             # Broker protocol
+    │   ├── paper_broker.py       # simulated broker on SimAccount and engine.fills
     │   ├── checks.py             # order-level checks
-    │   ├── engine.py
+    │   ├── engine.py             # PaperEngine
     │   ├── state.py
-    │   └── brokers/              # M6, one module per real broker
+    │   └── brokers/              # later: custom brokers, one module each
     └── tui/                      # M6, optional
 ```
 
@@ -214,7 +216,7 @@ board contains explicit migration tasks; nobody should "fix" these in passing.
  9. cli/output.py            print a table, or one JSON document with --json
 ```
 
-Step 5 is vectorized. Step 6 is a sequential loop because settlement locks, cash and stops depend on
+Step 5 is vectorized. Step 6 is a sequential loop because buying power and stops depend on
 what happened on earlier bars. This is deliberate. Do not try to vectorize the ledger.
 
 ## 4. Extension points
@@ -227,10 +229,11 @@ New functionality is added through these points. Each one is designed so that a 
 | An alpha | New file in `alphas/` with `@register_alpha` | none |
 | A custom indicator in a strategy | `@register_ta` in the strategy file | none |
 | A built-in indicator | Function with `@ta_op` in the right `ta/*.py` module | none (`ta/__init__.py` collects automatically) |
-| A market | New YAML in `vector_trading/profiles/` or `./profiles/` | none |
+| A market or venue rules | New YAML in `vector_trading/profiles/` or `./profiles/` | none |
 | A CLI command group | New `cli/cmd_<name>.py` exposing `app` | none (`cli/main.py` discovers `cmd_*.py`) |
 | A metric | New function in `engine/metrics.py` registered in `METRICS` | `engine/metrics.py` (ENG lane only) |
-| A broker (M6) | New class implementing the `Broker` protocol in `live/brokers/<name>.py` | none |
+| A data feed (later) | New class implementing `BarFeed` in `paper/feeds/<name>.py` | none |
+| A custom broker (later) | New class implementing the `Broker` protocol in `paper/brokers/<name>.py` | none |
 | A database migration | New numbered file in `store/migrations/` | none |
 
 ## 5. Dependencies
@@ -255,7 +258,7 @@ the rest.
 |---|---|---|
 | `dev` | `pytest`, `pytest-cov`, `hypothesis`, `jsonschema`, `ruff`, `mypy`, `pre-commit` | Development |
 | `reference` | `ta-lib` | Only to regenerate stored indicator reference values |
-| `live` | `httpx`, `websockets` | Paper and live trading (M5+) |
+| `binance` | `httpx`, `websockets` | Binance data fetcher (M2) and live paper feed (M5) |
 | `tui` | `textual` | Terminal UI (M6) |
 
 The web UI has its own `package.json` under `web/` and is not a Python dependency.
@@ -273,8 +276,8 @@ The web UI has its own `package.json` under `web/` and is not a Python dependenc
 | Snapshot database | `./alpha.sqlite3` | `--database PATH` or env `VT_DATABASE` |
 | Alpha directory | `./alphas` | `--alphas-dir PATH` or env `VT_ALPHAS_DIR` |
 | User profiles directory | `./profiles` | `--profiles-dir PATH` or env `VT_PROFILES_DIR` |
-| Default data panel | `./data/sample_vn30_panel.parquet` | `--data PATH` |
-| Live state database (M5) | `./live.sqlite3` | `--state PATH` |
+| Default data panel | `./data/sample_crypto_panel.parquet` | `--data PATH` |
+| Paper trading state database (M5) | `./paper.sqlite3` | `--state PATH` |
 
 There is exactly one snapshot database location per invocation. Nothing is written to the home
 directory by the core package.
@@ -286,10 +289,10 @@ These are the numbers that tests check. They replace any marketing-style claim.
 | Operation | Data size | Target on a 4-core laptop | Test |
 |---|---|---|---|
 | `import vector_trading` | - | under 1.5 s cold | `tests/integration/test_perf.py` |
-| One backtest, daily bars | 30 symbols x 1,250 bars | under 1.0 s | same |
-| Alpha evaluation only (tier-1 indicators) | 30 symbols x 1,250 bars | under 100 ms | same |
-| Grid sweep | 50 combinations, same panel | under 30 s single process | same |
-| Live recompute per bar (M5) | 30 symbols x lookback 500 | under 50 ms | same |
+| One backtest | the sample: 8 symbols x 4,320 hourly bars | under 1.5 s | same |
+| Alpha evaluation only (tier-1 indicators) | the sample | under 100 ms | same |
+| Grid sweep | 50 combinations, same panel | under 60 s single process | same |
+| Paper recompute per bar (M5) | 8 symbols x lookback 500 | under 50 ms | same |
 | `pbt runs list --json` | 1,000 stored runs | under 1.0 s including interpreter start | same |
 
 Performance tests are marked `@pytest.mark.perf` and run nightly, not on every pull request.

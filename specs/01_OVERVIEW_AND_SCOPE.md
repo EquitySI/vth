@@ -10,42 +10,43 @@
 
 ## 1. What VectorTrading is
 
-VectorTrading is a Python package and command-line tool (`pbt`) for researching and running
-bar-based trading strategies.
+VectorTrading is a Python package and command-line tool (`pbt`) for researching, simulating and
+paper trading bar-based strategies. It simulates; it never sends an order to an exchange.
 
 A user writes one Python function, called an **alpha**. The alpha reads a table of price bars and
 returns a **target weight** for every symbol at every bar. Everything else is done by the platform:
 
 1. It checks that the alpha does not use future data.
-2. It converts target weights into orders that respect the rules of the market
-   (lot size, settlement lock, short-selling rules, margin, fees, tax, price limits).
+2. It converts target weights into orders that respect the trading rules of the venue
+   (quantity step, minimum order value, short-selling rule, leverage limit, fees).
 3. It simulates those orders on history and reports honest performance numbers.
 4. It searches parameter values and stores every result so runs can be compared later.
-5. Later milestones run the same alpha on live bars, first against a mock broker, then a real one.
+5. It runs the same alpha on live closed bars (from Binance public data, or from a custom feed
+   later) against a simulated broker: **paper trading**. The first target market is Binance spot.
 
 ```
             alpha function                 platform
  bars  ───► (user code)  ───► target ───► weight   ───► reconciler ───► orders ───► fills ───► equity,
- panel      df -> Series      weights     pipeline      (market rules)              (backtest   trades,
-                                          (risk caps)                               or broker)  metrics
+ panel      df -> Series      weights     pipeline      (trading rules)             (backtest   trades,
+                                          (risk caps)                               or paper)   metrics
 ```
 
 ## 2. Who it is for
 
 | User | What they do with it |
 |---|---|
-| Individual quant / student | Write an alpha in a few lines, backtest it on Vietnam stocks, VN30 futures, crypto or US stocks. |
+| Individual quant / student | Write an alpha in a few lines, backtest it on crypto data, then paper trade it. |
 | Small research team | Share one alpha folder, sweep parameters, compare runs stored in one SQLite file. |
 | AI coding agent | Generate an alpha file, run `pbt check`, `pbt backtest --json`, `pbt optimize --json`, read the results. |
-| Operator (later) | Run one alpha on one account in paper mode, then live. |
+| Operator | Run one alpha on one simulated account against live Binance bars (paper mode). |
 
 ## 3. Design principles
 
 These are rules for every design decision. If a feature conflicts with a principle, the principle wins.
 
-### P1. One alpha function for research and live
+### P1. One alpha function for research and paper trading
 The alpha is a pure function `alpha(df, **params) -> Series`. The backtest, the optimizer, the
-causality checker and the live engine all call the same function. There is no second "live version"
+causality checker and the paper trading engine all call the same function. There is no second "paper version"
 of a strategy.
 
 ### P2. Recompute on a window, no streaming state
@@ -75,8 +76,8 @@ Every capability is available from `pbt` with a `--json` output. The web UI and 
 clients of the CLI. No business logic lives in a UI.
 
 ### P7. Small core, optional extras
-The research core depends on `polars`, `typer`, `rich` and `pyyaml` only. UI, live trading and
-broker code are optional extras installed separately.
+The research core depends on `polars`, `typer`, `rich` and `pyyaml` only. UI, Binance connectivity and
+the terminal UI are optional extras installed separately.
 
 ### P8. Honest numbers
 - Performance claims in the docs must be measurable by a test.
@@ -91,14 +92,14 @@ broker code are optional extras installed separately.
 |---|---|
 | Alpha authoring | `DataFrame` / `Series` wrapper with pandas-like methods, `ta` operator library (tier 1 and 2), `@register_alpha`, `@register_ta` |
 | Safety | Causality guard, prefix test, lookback measurement (`pbt check`) |
-| Markets | Vietnam stocks (HSX, HNX, UPCOM), VN30 index futures, crypto spot, crypto perpetuals, US stocks, custom YAML profiles |
-| Accounts | Cash account (lots, settlement lock) and margin account (multiplier, leverage, margin check) |
+| Markets | Binance spot (built-in profile) and custom YAML profiles |
+| Account | One simulated account: cash, signed positions, fees, optional leverage limit. No settlement, margin calls, tax or funding. |
 | Risk | Weight pipeline (position mode, per-asset cap, gross cap), stops, circuit breakers |
-| Backtest | Next-bar execution, slippage, fees, tax, price limits, metrics, raw vs risk-managed vs benchmark comparison |
+| Backtest | Next-bar execution, slippage, fees, volume cap, metrics, raw vs risk-managed vs benchmark comparison |
 | Optimization | Grid search with constraints, train/test split, ranking |
 | Storage | SQLite snapshot store for runs, steps and artifacts |
 | CLI | `backtest`, `check`, `optimize`, `runs`, `alphas`, `profiles`, `data` with `--json` |
-| Data | Parquet loader, validator, synthetic sample generator |
+| Data | Parquet loader, validator, synthetic sample generator, Binance public data fetcher (M2) |
 | Agent support | A skill file that teaches an AI agent the workflow |
 
 ### 4.2 Planned after version 1
@@ -106,8 +107,8 @@ broker code are optional extras installed separately.
 | Milestone | Area |
 |---|---|
 | M4 | Web UI for research (Next.js calling the CLI) |
-| M5 | Paper trading: bar buffer, live loop, mock broker, replay feed |
-| M6 | One real broker adapter, terminal UI, tier-3 indicators, data fetchers |
+| M5 | Paper trading: bar buffer, paper loop, simulated broker, replay feed, Binance live feed. Can start right after M2. |
+| M6 | Custom feed and broker extension, terminal UI, tier-3 indicators |
 
 ### 4.3 Not in scope (non-goals)
 
@@ -116,8 +117,10 @@ broker code are optional extras installed separately.
 | Tick or order-book strategies, sub-second latency | The design is bar-based. |
 | Multi-tenant cloud service, billing, user accounts | Different product. The core must stay usable by one person on one machine. |
 | Managing several investor accounts from one signal | Legal and operational scope is too large for this project. |
-| Options, bonds, portfolio margin | Needs different pricing and margin models. |
-| Execution algorithms beyond market and limit orders in v1 | TWAP and similar need quote data and a scheduler; revisit in M6. |
+| Real accounts: settlement locks, margin calls, liquidation, funding, taxes, tax lots, corporate actions | This is a simulator ([D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A custom account can implement the `Account` protocol later. |
+| Sending orders to any exchange, including a test network | Out of scope; custom brokers are a later extension ([Spec 15](15_PAPER_TRADING.md), section 10). |
+| Options, bonds, futures and perpetual contracts | Need different pricing and margin models. |
+| Execution algorithms beyond market orders in v1 | Limit orders, TWAP and similar need quote data and a scheduler; revisit later. |
 | A security sandbox for untrusted strategy code | The import check ([Spec 11](11_ALPHA_REGISTRY_AND_PLAYBOOK.md)) catches mistakes. It is not a security boundary. Run untrusted code in a container. |
 
 ## 5. Glossary
@@ -132,12 +135,12 @@ broker code are optional extras installed separately.
 | **Net exposure** | Sum of signed weights. |
 | **Weight pipeline** | The fixed sequence of steps that turns raw alpha output into allowed weights. |
 | **Reconciler** | The component that turns allowed weights into order quantities under market rules. |
-| **Market profile** | The description of one market's rules (lot size, fees, settlement, margin, sessions). |
-| **Cash account** | Account model where buying costs the full value and shares may be locked until settlement. |
-| **Margin account** | Account model where a position needs only a margin deposit and profit or loss moves cash. |
+| **Market profile** | The description of one venue's trading rules (quantity step, minimum order value, fees, short rule, leverage limit, sessions). |
+| **Simulated account** | The one account model of version 1: cash plus signed positions at average cost, with fees. |
+| **Paper trading** | Running an alpha on live closed bars with a simulated broker. No real order is sent. |
 | **Lookback** | The number of past bars an alpha needs so that its latest output equals the full-history output within tolerance. |
 | **Prefix test** | Recompute the alpha with later bars removed and compare. Proves no look-ahead. |
-| **Parity** | The property that live output equals backtest output for the same bar. |
+| **Parity** | The property that paper trading output equals backtest output for the same bar. |
 | **Run** | One backtest or one optimization, stored as an immutable record. |
 | **Step** | One parameter combination inside an optimization run. |
 | **Snapshot store** | The SQLite database that holds runs, steps and artifacts. |

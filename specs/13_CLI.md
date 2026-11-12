@@ -42,20 +42,19 @@ pbt
 │   ├── show <id|file>
 │   ├── validate <file>
 │   ├── init            Write a starter YAML
-│   ├── calendar <id>   List trading days in a range
-│   └── sellable <id>   Show when a purchase becomes sellable
+│   └── calendar <id>   List trading days in a range
 ├── data
 │   ├── inspect <file>  Schema, rows, symbols, date range, interval
 │   ├── validate <file> Full panel validation with a problem report
 │   ├── convert <file>  Normalize a CSV or Parquet file to the panel format
+│   ├── fetch binance   (M2) Download public Binance klines and symbol filters
 │   └── sample          Generate the synthetic sample panel
 ├── ta list             Operator catalog with metadata
 ├── metrics list        Metric names and descriptions
 ├── version
 ├── ui                  (M4) Start the web UI
 ├── signal              (M5) One-shot: target weights and order intents for the latest bar
-├── paper               (M5) Paper trading loop with the mock broker
-└── live                (M6) Live trading: start, status, kill, resume
+└── paper               (M5) Paper trading: start, status, pause, resume, stop
 ```
 
 Each group lives in its own module `cli/cmd_<group>.py` that exposes a Typer `app`. `cli/main.py`
@@ -131,8 +130,8 @@ print.
 |---|---|---|---|
 | `--alpha NAME` | `-a` | - | Registered alpha name |
 | `--strategy PATH` | `-s` | - | Strategy file. One of `--alpha` / `--strategy` is required. |
-| `--data PATH` | `-d` | `data/sample_vn30_panel.parquet` | Panel file |
-| `--profile ID|PATH` | `-p` | `vn_stock_hsx` | Market profile |
+| `--data PATH` | `-d` | `data/sample_crypto_panel.parquet` | Panel file |
+| `--profile ID|PATH` | `-p` | `binance_spot` | Market profile |
 | `--instruments PATH` | | - | Instruments table |
 | `--set KEY=VALUE` | | repeatable | Parameter override |
 | `--start DATE`, `--end DATE` | | whole file | Trading period |
@@ -166,7 +165,7 @@ Examples:
 ```bash
 pbt backtest -a sample_momentum
 pbt backtest -a sample_momentum --set lookback=25 --cash 2000000000 --risk risk.yaml --compare
-pbt backtest -s alphas/trend_atr.py -p vn_futures_vn30 -d data/vn30f_1d.parquet --json
+pbt backtest -s alphas/trend_atr.py -p binance_spot -d data/binance_1h.parquet --json
 ```
 
 ### 4.3 `pbt check`
@@ -202,7 +201,8 @@ Shared run flags plus the `backtest` flags for cash, fills and risk, plus:
 ### 4.6 `pbt alphas`, `pbt profiles`, `pbt data`
 
 See [Spec 11](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) section 6, [Spec 07](07_MARKET_PROFILES.md)
-section 7, and [Spec 14](14_DATA_LOADING_AND_INGESTION.md) section 6.
+section 7, and [Spec 14](14_DATA_LOADING_AND_INGESTION.md) sections 6 and 8. `pbt signal` and
+`pbt paper` are in [Spec 15](15_PAPER_TRADING.md), section 9.
 
 ## 5. JSON schemas
 
@@ -220,11 +220,14 @@ TypeScript types from these files. Field lists (summary):
 | `vt.runs.show.v1` | `run {..}`, `page`, `page_size`, `total`, `steps [{rank, idx, params, eligible, error, metrics {}, test_metrics {}}]`, optional `equity_curve` |
 | `vt.alphas.list.v1` | `items [{name, description, params [{name,type,default}], lookback, tags, source_file}]`, `errors [{file, message}]` |
 | `vt.alphas.show.v1` | One item plus `source_sha` |
-| `vt.profiles.list.v1` | `items [{market_id, description, account_model, currency, source}]` |
+| `vt.profiles.list.v1` | `items [{market_id, description, currency, source}]` |
 | `vt.profiles.show.v1` | Full profile dict plus `source` |
 | `vt.profiles.validate.v1` | `valid`, `problems [{field, message}]` |
-| `vt.data.inspect.v1` | `path`, `rows`, `symbols`, `symbol_list` (first 50), `start`, `end`, `interval`, `columns [{name,dtype,nulls}]`, `has_adj_factor`, `fingerprint` |
+| `vt.data.inspect.v1` | `path`, `rows`, `symbols`, `symbol_list` (first 50), `start`, `end`, `interval`, `columns [{name,dtype,nulls}]`, `fingerprint` |
 | `vt.data.validate.v1` | `valid`, `problems [{rule, symbol, datetime, message}]` (first 100), `problem_count` |
+| `vt.data.fetch.v1` | `source`, `symbols`, `interval`, `start`, `end`, `rows`, `output`, `instruments_output`, `appended`, `problem_count` |
+| `vt.signal.v1` | `datetime`, `alpha`, `profile`, `targets [{symbol, raw_weight, target_weight, rule}]`, `intents [{symbol, delta_qty}]`, `rejections [..]` |
+| `vt.paper.status.v1` | `session`, `control_state`, `last_bar`, `equity`, `cash`, `positions [{symbol, qty, avg_price, market_value, unrealized_pnl}]`, `open_orders`, `breaker` |
 | `vt.ta.list.v1` | `items [{name, kind, memory, tier, params, outputs}]` |
 | `vt.metrics.list.v1` | `items [{key, description}]` |
 | `vt.version.v1` | `version`, `python`, `polars` |

@@ -6,7 +6,7 @@
 | **Milestone** | M6 |
 | **Owner lane** | TUI |
 | **Code** | `vector_trading/tui/` |
-| **Depends on** | [12 Snapshot store](12_OPTIMIZATION_AND_SNAPSHOTS.md), [15 Live](15_LIVE_AND_PAPER_TRADING.md) |
+| **Depends on** | [12 Snapshot store](12_OPTIMIZATION_AND_SNAPSHOTS.md), [15 Paper trading](15_PAPER_TRADING.md) |
 | **Install** | `pip install -e ".[tui]"` |
 
 ---
@@ -14,12 +14,12 @@
 ## 1. Why it is deferred
 
 The CLI already prints tables, and the web UI covers charts. A terminal UI only adds value for one
-case: watching a paper or live session over SSH. It therefore waits until that session exists.
+case: watching a paper trading session over SSH. It therefore waits until that session exists.
 
 ## 2. Scope when it is built
 
 Two screens, switched with number keys. Built with `textual`. It runs in-process and reads the
-snapshot store and the live state database directly through their Python classes. It opens no
+snapshot store and the paper trading state database directly through their Python classes. It opens no
 network port.
 
 ### 2.1 Screen 1: Runs
@@ -33,19 +33,19 @@ network port.
 
 ### 2.2 Screen 2: Session monitor
 
-Read-only view of one live or paper session.
+Read-only view of one paper trading session.
 
-| Pane | Content | Source (`live.sqlite3`) |
+| Pane | Content | Source (`paper.sqlite3`) |
 |---|---|---|
 | Header | Session id, alpha, profile, mode, control state, last bar time, age of last bar | `sessions`, `control` |
-| Positions | Symbol, quantity, sellable quantity, average price, market value, unrealized PnL | latest `equity` and broker snapshot rows |
+| Positions | Symbol, quantity, average price, market value, unrealized PnL | latest `account` and `equity` rows |
 | Risk | Drawdown against its limit, daily loss against its limit, gross exposure against its limit | `risk_state` |
 | Orders | Last 20 orders with status | `orders` |
 | Decisions | Latest target weights and rule codes | `decisions` |
 | Events | Last 50 events | `events` |
-| Footer | Keys: `p` pause, `r` resume, `K` kill (asks for confirmation, then writes the control row) | `control` |
+| Footer | Keys: `p` pause, `r` resume, `S` stop (asks for confirmation, then writes the control row) | `control` |
 
-The monitor refreshes once a second by reading the database. It never talks to the broker.
+The monitor refreshes once a second by reading the database. It never talks to the feed or the broker.
 
 ## 3. Non-goals
 
@@ -63,7 +63,7 @@ The monitor refreshes once a second by reading the database. It never talks to t
 
 - [ ] `pbt tui` starts with only the snapshot store present and shows screen 1.
 - [ ] With a running `pbt paper` session, screen 2 updates within two seconds of a new bar.
-- [ ] `K` then confirm sets the control state to `killed`, and the session stops.
+- [ ] `S` then confirm sets the control state to `stopped`, and the session ends.
 - [ ] Textual snapshot tests exist for both screens.
 
 ## 6. Tasks

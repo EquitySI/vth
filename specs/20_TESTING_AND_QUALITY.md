@@ -51,7 +51,7 @@ modules never edit the same test file.
 | `slow` | Over 2 s | Nightly and before release |
 | `perf` | Checks a time budget | Nightly |
 | `reference` | Needs TA-Lib installed (used to regenerate golden values) | Manual |
-| `live` | Needs a broker sandbox | Manual, M6 |
+| `network` | Calls the real Binance public API | Manual only, never in CI |
 
 ## 3. What each kind of code must have
 
@@ -62,11 +62,12 @@ modules never edit the same test file.
 | Loop kernel | Comparison with a slow reference implementation on random input; prefix property |
 | Profile field or rule | Valid case, invalid case with the exact problem text, YAML round trip |
 | Calendar function | Weekday, weekend, holiday, year boundary, 24x7 profile |
-| Account | The shared behaviour suite (`tests/unit/portfolio/account_suite.py`) plus class-specific cases; property tests in section 5 |
-| Reconciler | Worked examples E1 to E8 of [Spec 08](08_ACCOUNTS_AND_RECONCILER.md); property tests; determinism |
+| Simulated account | The shared behaviour suite (`tests/unit/portfolio/account_suite.py`) plus `SimAccount` cases; property tests in section 5 |
+| Reconciler | Worked examples E1 to E10 of [Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md); property tests; determinism |
 | Weight pipeline, stops, breakers | Worked examples W1 to W9 of [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md); property tests; symmetry test for stops |
 | Backtest engine | Golden scenarios; invariants in section 4; determinism |
 | Metric | Hand-computed value on a short equity series; the `None` cases |
+| Binance client and feed | Recorded REST pages and WebSocket messages in `tests/fixtures/binance/`; pagination, closed-bar filter, reconnect with backfill, rate-limit retry; a grep test that no order endpoint appears |
 | Snapshot store | Round trip; pagination; atomic write under a simulated crash; migration from an empty file |
 | CLI command | Human-output smoke test; `--json` validated against the schema; each error path's exit code |
 | Alpha in the playbook | Runs on the sample; passes `check_alpha`; output type and alignment |
@@ -79,11 +80,11 @@ seeds. A change that breaks one is wrong, whatever else it improves.
 
 | # | Invariant |
 |---|---|
-| I1 | **Accounting identity.** At every bar, equity equals cash plus position value (cash account) or cash plus unrealized PnL (margin account). And `equity_end - initial_cash` equals realized PnL plus unrealized PnL minus fees, tax and funding, within `1e-6` relative. |
+| I1 | **Accounting identity.** At every bar, equity equals cash plus the signed value of all positions, and `equity - initial_cash` equals realized PnL plus unrealized PnL minus fees, within `1e-6` relative. |
 | I2 | **No future fill.** Every fill's timestamp is later than the decision time of the order that caused it. |
 | I3 | **No future data.** Appending arbitrary bars after `end` does not change any output. |
 | I4 | **Prefix property.** Every registered `ta` operator and every playbook alpha passes the prefix test on the sample data. The list is enumerated automatically from the registries, so a new operator is covered without anyone remembering. |
-| I5 | **Market rules hold.** Cash accounts never hold negative quantities or negative cash. Every traded quantity is a multiple of the lot size. No sell happens before `sellable_from`. |
+| I5 | **Trading rules hold.** Every traded quantity is a multiple of the symbol's quantity step, at least its minimum quantity, and every non-exit order is at least its minimum notional. Without shorts and with leverage 1, cash and positions are never negative. Gross exposure never exceeds `equity * max_leverage`. |
 | I6 | **Limits hold.** After the pipeline, enabled caps are satisfied and no weight exceeds its raw absolute value. |
 | I7 | **Determinism.** Two identical runs produce byte-identical Parquet outputs. |
 | I8 | **Positions frame causality.** `price_time <= datetime` on every row. |
@@ -98,8 +99,8 @@ fast; a nightly profile runs 2,000.
 | Target | Property |
 |---|---|
 | `round_toward_zero` | Result is a multiple of the step, has the sign of the input, and is within one step of it |
-| Cash account + reconciler | For random targets and prices: I5 holds after applying the intents at the decision prices |
-| Margin account | For random fill sequences: I1 holds; flipping all signs and mirroring prices mirrors the PnL |
+| Simulated account + reconciler | For random targets and prices on a long-only profile with leverage 1: I5 holds after applying the intents at the decision prices |
+| Simulated account with shorts | For random fill sequences: I1 holds; flipping all signs and mirroring prices mirrors the PnL |
 | Weight pipeline | I6; balanced mode gives zero net; output is unchanged when the input is already allowed |
 | Grid expansion | The count equals the product of lengths minus the filtered ones; order is stable |
 | Fingerprint | Stable for equal bytes; different after a one-byte change |
@@ -127,8 +128,7 @@ golden directory. CI never needs TA-Lib.
 | `make_panel(symbols, bars, seed, interval)` | Synthetic panel from the sample generator |
 | `trend_panel`, `flat_panel`, `gap_panel` | One symbol each with a known shape, for stops and fills |
 | `unbalanced_panel` | A late listing and a halt |
-| `split_panel` | One 2:1 split with `adj_factor` |
-| `test_profile_cash`, `test_profile_margin` | Minimal profiles with simple numbers (lot 10, fee 10 bps) |
+| `test_profile`, `test_profile_short` | Minimal profiles with simple numbers (lot 0.01, min notional 5, fee 10 bps); the second allows shorts and leverage 2 |
 | `fake_account` | In-memory `Account` with scripted answers, for reconciler tests |
 | `fixed_clock` | `Clock` returning a set time |
 | `tests/fixtures/alphas/leaky.py` | An alpha that normalizes by a whole-sample statistic through a custom route, used to prove that the prefix test fails when it should |
@@ -144,7 +144,7 @@ Tests must not use real market data. Only the committed synthetic sample and fix
 | `core`, `portfolio`, `risk`, `engine` | 90% |
 | `ta`, `data`, `optimize`, `store` | 85% |
 | `cli` | 75% |
-| `live` (from M5) | 80% |
+| `paper` (from M5) | 80% |
 | Whole package | 85% |
 
 **[CI]** The build fails below these numbers. Coverage is a floor, not a goal: a module at 100%
@@ -156,7 +156,7 @@ without the invariants of section 4 is not well tested.
 |---|---|---|
 | `lint` | Every push | `ruff format --check`, `ruff check` |
 | `types` | Every push | `mypy vector_trading` |
-| `test` | Every push, Python 3.11 and 3.12 | `pytest -m "not slow and not perf and not reference and not live"` with coverage |
+| `test` | Every push, Python 3.11 and 3.12 | `pytest -m "not slow and not perf and not reference and not network"` with coverage |
 | `contracts` | Every push | Architecture test, public API test, JSON schema tests |
 | `web` | When `web/` or `cli/schemas/` changes | `npm run check`, unit tests, type generation check |
 | `nightly` | Daily | `slow`, `perf`, the large hypothesis profile, end-to-end flows |

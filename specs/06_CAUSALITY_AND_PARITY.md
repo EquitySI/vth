@@ -1,4 +1,4 @@
-# Spec 06: Causality, Lookback and Backtest-Live Parity
+# Spec 06: Causality, Lookback and Backtest-Paper Parity
 
 | | |
 |---|---|
@@ -15,7 +15,7 @@
 | Question | Why it matters | Answered by |
 |---|---|---|
 | Does the alpha use data from the future? | A look-ahead makes a backtest worthless. | **Prefix test** |
-| How many past bars does the alpha need so that a short window gives the same answer as full history? | The live engine only holds a window. If the window is too short, live trades differ from the backtest. | **Lookback measurement** |
+| How many past bars does the alpha need so that a short window gives the same answer as full history? | The paper trading engine only holds a window. If the window is too short, live trades differ from the backtest. | **Lookback measurement** |
 
 Both are properties of the alpha's *behaviour*. They are measured by running the alpha, not by
 inspecting its code. This works for any alpha, including ones that use custom operators.
@@ -61,7 +61,7 @@ for t in times:
 
 - `k` bar times, evenly spaced between 40% and 95% of the timeline, plus the last bar time that has
   at least one bar after it. The choice is deterministic for a given panel and `k`.
-- `--full` tests every bar time. Use it for small panels or before going live.
+- `--full` tests every bar time. Use it for small panels or before paper trading.
 
 | Caller | Default `k` |
 |---|---|
@@ -107,21 +107,21 @@ intended (safe side).
 
 | Outcome | Meaning | Action |
 |---|---|---|
-| `L*` found | The alpha is safe to run live with a buffer of `L*` bars. | Stored in the report. The live engine uses `max(L*, declared lookback)`. |
+| `L*` found | The alpha is safe to run in paper trading with a buffer of `L*` bars. | Stored in the report. The paper trading engine uses `max(L*, declared lookback)`. |
 | `None` | Output depends on the start of the data: a cumulative operator (`ts_obv`, `cumsum`, a latch that never resets) reaches the output directly. | `WARN`. The report lists which declared-`cumulative` operators exist in the library so the author knows what to look for. Paper and live modes refuse to start unless the alpha declares `lookback=` explicitly. |
 | Panel too short | Fewer bars than the smallest candidate plus the sample range. | `SKIP` with a message. |
 
 ### 4.3 Declaring a lookback
 
 ```python
-@register_alpha("vn30f_trend_atr", lookback=400)
+@register_alpha("trend_atr", lookback=400)
 def alpha(df, fast_span: int = 10, slow_span: int = 30): ...
 ```
 
 - A declared value is a promise by the author. `pbt check` still measures and reports `FAIL` if the
   declared value is smaller than the measured one.
 - The lookback can depend on parameters. `pbt check --set slow_span=200` measures with those values.
-  `pbt optimize` does not re-measure for every combination; live deployment must run `pbt check`
+  `pbt optimize` does not re-measure for every combination; paper trading must run `pbt check`
   with the final parameters.
 
 ## 5. Guidance for authors (goes into the skill and the docs)
@@ -131,12 +131,12 @@ def alpha(df, fast_span: int = 10, slow_span: int = 30): ...
 | `x / x.sum()` | No whole-column `sum` exists; if written through a custom route it uses the future | `ta.cs_scale(x)` |
 | Min-max scaling over the whole series | Uses future extremes | `x.rolling(n).rank()` or `ta.cs_rank(x)` |
 | `ts_obv(...) > 0` | Cumulative level depends on the first bar | `ts_obv(...).diff(20) > 0` or compare to its own `rolling(n).mean()` |
-| `ts_ema(x, 200)` with a 300-bar live buffer | About 5% of the weight still sits on the first bar | Let `pbt check` report the lookback (about 2,000 bars for 1e-6) or use a shorter span |
+| `ts_ema(x, 200)` with a 300-bar paper trading buffer | About 5% of the weight still sits on the first bar | Let `pbt check` report the lookback (about 2,000 bars for 1e-6) or use a shorter span |
 | Entry/exit logic with `ffill` on a clipped Series | No nulls, so nothing is filled | `ta.ts_latch(entry, exit)` |
 
-## 6. Parity between backtest and live
+## 6. Parity between backtest and paper trading
 
-**Statement.** For an alpha with measured lookback `L*`, evaluated in live mode on a buffer of at
+**Statement.** For an alpha with measured lookback `L*`, evaluated in paper trading on a buffer of at
 least `L*` bars per symbol, the raw output at the latest bar equals the backtest output at that bar
 within the comparison tolerance.
 
@@ -144,9 +144,9 @@ Parity of *trades* additionally needs the same weight pipeline, the same reconci
 account state. The first two are shared code. The third is tested by the replay test below.
 
 **Replay parity test (M5, task `LIV-08`).** Run a backtest over a panel. Then feed the same panel bar
-by bar into the paper engine with the mock broker configured with the same fill model. The two
-order lists must be identical in symbol, side and quantity, and fill prices must match within one
-tick.
+by bar into the paper engine with the paper broker configured with the same fill model. The two
+fill lists must be identical in symbol, side, quantity and price, because both use the same
+fill model and the same `NEXT_OPEN` timing.
 
 ## 7. `CheckReport`
 
@@ -172,7 +172,7 @@ class CheckReport:
 ```bash
 pbt check --alpha sample_momentum                     # 30 bars, lookback measurement
 pbt check --alpha sample_momentum --full              # every bar
-pbt check --alpha vn30f_trend_atr --set slow_span=60 --max-lookback 8192
+pbt check --alpha trend_atr --set slow_span=60 --max-lookback 8192
 pbt check --alpha sample_momentum --json
 ```
 

@@ -158,15 +158,15 @@ The complete plan lives in [`specs/`](specs/). Start with [`specs/00_INDEX.md`](
 | [`04_SERIES_AND_DATAFRAME_API.md`](specs/04_SERIES_AND_DATAFRAME_API.md) | **Series and DataFrame API** | Pandas-like wrapper and its panel semantics. |
 | [`05_TA_OPERATOR_CATALOG.md`](specs/05_TA_OPERATOR_CATALOG.md) | **TA operator catalog** | `ts_*`, `cs_*`, `tf_*`, `cdl_*` operators in three tiers. |
 | [`06_CAUSALITY_AND_PARITY.md`](specs/06_CAUSALITY_AND_PARITY.md) | **Causality and parity** | Prefix test, lookback measurement, `pbt check`. |
-| [`07_MARKET_PROFILES.md`](specs/07_MARKET_PROFILES.md) | **Market profiles** | Profile fields, trading calendar, settlement rule, built-in markets. |
-| [`08_ACCOUNTS_AND_RECONCILER.md`](specs/08_ACCOUNTS_AND_RECONCILER.md) | **Accounts and reconciler** | Cash and margin accounts, weights to orders. |
+| [`07_MARKET_PROFILES.md`](specs/07_MARKET_PROFILES.md) | **Market profiles** | Venue trading rules, calendar, the `binance_spot` profile, custom profiles. |
+| [`08_SIMULATED_ACCOUNT_AND_RECONCILER.md`](specs/08_SIMULATED_ACCOUNT_AND_RECONCILER.md) | **Simulated account and reconciler** | One simulated account, weights to orders. |
 | [`09_RISK_AND_WEIGHT_PIPELINE.md`](specs/09_RISK_AND_WEIGHT_PIPELINE.md) | **Risk and weight pipeline** | Position modes, caps, stops, circuit breakers. |
 | [`10_BACKTEST_ENGINE.md`](specs/10_BACKTEST_ENGINE.md) | **Backtest engine** | Loop order, fill model, metrics, result object. |
 | [`11_ALPHA_REGISTRY_AND_PLAYBOOK.md`](specs/11_ALPHA_REGISTRY_AND_PLAYBOOK.md) | **Alpha registry and playbook** | `@register_alpha`, discovery, example alphas. |
 | [`12_OPTIMIZATION_AND_SNAPSHOTS.md`](specs/12_OPTIMIZATION_AND_SNAPSHOTS.md) | **Optimization and snapshots** | Grid search with train/test split, SQLite run store. |
 | [`13_CLI.md`](specs/13_CLI.md) | **CLI** | `pbt` commands, flags, JSON output contract. |
-| [`14_DATA_LOADING_AND_INGESTION.md`](specs/14_DATA_LOADING_AND_INGESTION.md) | **Data** | Loader, validation, fingerprint, sample generator. |
-| [`15_LIVE_AND_PAPER_TRADING.md`](specs/15_LIVE_AND_PAPER_TRADING.md) | **Paper and live trading** | Later milestone: feed, broker, live loop. |
+| [`14_DATA_LOADING_AND_INGESTION.md`](specs/14_DATA_LOADING_AND_INGESTION.md) | **Data** | Loader, validation, fingerprint, sample generator, Binance public data fetcher. |
+| [`15_PAPER_TRADING.md`](specs/15_PAPER_TRADING.md) | **Paper trading** | Feed (replay, Binance), simulated broker, paper loop. |
 | [`16_WEB_UI.md`](specs/16_WEB_UI.md) | **Web UI** | Later milestone: browser dashboard that calls the CLI. |
 | [`17_TERMINAL_UI.md`](specs/17_TERMINAL_UI.md) | **Terminal UI** | Optional, deferred. |
 | [`18_AGENT_SKILL_AND_SETUP.md`](specs/18_AGENT_SKILL_AND_SETUP.md) | **Agent skill and setup** | `setup.sh` and the agent skill. |

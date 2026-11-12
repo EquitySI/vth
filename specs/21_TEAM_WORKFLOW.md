@@ -36,14 +36,14 @@ mirrored in `.github/CODEOWNERS` (task `FND-01`).
 | `SER` | Series API | `core/series.py`, `core/rolling.py`, `core/dataframe.py`, `core/causality.py` | 04 | 2 |
 | `TA` | Operators | `ta/` | 05 | up to 6 (one per module file) |
 | `PRF` | Profiles | `core/profile.py`, `core/calendar.py`, `core/instruments.py`, `profiles/*.yaml`, `cli/cmd_profiles.py`, repository `profiles/` | 07 | 2 |
-| `ACC` | Accounts | `portfolio/account.py`, `portfolio/cash_account.py`, `portfolio/margin_account.py`, `portfolio/reconciler.py` | 08 | 3 |
+| `ACC` | Simulated account | `portfolio/account.py`, `portfolio/sim_account.py`, `portfolio/reconciler.py` | 08 | 3 |
 | `RSK` | Risk | `risk/`, `portfolio/weights.py` | 09 | 2 |
 | `ENG` | Engine | `engine/` | 06, 10 | 3 |
 | `REG` | Registry and alphas | `core/registry.py`, `core/import_check.py`, `cli/cmd_alphas.py`, repository `alphas/` | 11 | 2 |
 | `OPT` | Optimize and store | `optimize/`, `store/`, repository `experiments/` | 12 | 3 |
 | `CLI` | Command line | `cli/main.py`, `cli/output.py`, `cli/common.py`, `cli/schemas/`, `cli/cmd_backtest.py`, `cli/cmd_check.py`, `cli/cmd_optimize.py`, `cli/cmd_runs.py`, `cli/cmd_misc.py` | 13 | 2 |
 | `DAT` | Data | `data/`, `cli/cmd_data.py`, repository `data/` | 14 | 2 |
-| `LIV` | Live | `live/`, `cli/cmd_signal.py`, `cli/cmd_paper.py`, `cli/cmd_live.py` | 15 | 3 |
+| `LIV` | Paper trading and feeds | `paper/`, `cli/cmd_signal.py`, `cli/cmd_paper.py` | 15 | 3 |
 | `WEB` | Web UI | repository `web/`, `cli/cmd_ui.py` | 16 | 4 |
 | `TUI` | Terminal UI | `tui/`, `cli/cmd_tui.py` | 17 | 1 |
 | `DOC` | Docs and setup | `README.md`, `setup.sh`, `skills/`, `docs/`, `CHANGELOG.md` | 18 | 1 |
@@ -244,7 +244,27 @@ Rules:
 | Contract freeze and contract change decisions | Affect every lane |
 | Golden scenario arithmetic (`ENG-14`) | The point is an independent check |
 | Milestone acceptance (`QA-04`) | Independent verification |
-| Anything touching a real broker or real money (`LIV-12`) | Consequences |
+| Code that talks to an exchange over the network (`DAT-08`, `LIV-12`) | Endpoints, rate limits and terms of use must be checked by a person, and no order endpoint may ever appear |
+
+### 9.5 Which kind of agent gets which task
+
+Three tiers of AI developer are used. The tier follows the kind of work and the size on the board
+([Spec 23](23_TASK_BOARD.md)), not the lane alone.
+
+| Tier | Gets | Examples |
+|---|---|---|
+| **Strong** | Almost all backend work that is hard, shared or on the critical path: size `L`; anything in a hot file or the engine loop; money, accounting and causality logic; network clients | `SER-01`, `ACC-02`, `ACC-04`, `ENG-03`, `ENG-11`, `RSK-05`, `OPT-08`, `LIV-06`, `LIV-12`, `DAT-08`, `TA-10` |
+| **Medium** | Medium-size backend work with a clear spec and one owned file, and all frontend work | Operator modules (`TA-03` to `TA-09`), `PRF-01` to `PRF-03`, CLI command modules, `DAT-01`, `DAT-02`, every `WEB-*` task |
+| **Light** | Simple tasks: documentation, test cases, unit tests from worked examples, checklists, configuration files, mechanical removals | `DOC-*`, `QA-05`, `PRF-04`, `SER-08`, `REG-08`, `FND-11`, `FND-12`, `FND-01`, `ACC-05`, `OPT-04` |
+
+Rules of thumb:
+
+- A `S` task of pure documentation or tests goes to the light tier. An `S` task that touches
+  accounting, causality or contracts goes to the strong tier.
+- If a medium-tier task fails review twice, move it to the strong tier and record why on the card.
+- Contract tasks (`FND-09`), golden arithmetic (`ENG-14`) and verification of external facts
+  (`PRF-08`, the verification part of `DAT-08` and `LIV-12`) are human-led whatever the tier.
+- The tier is recorded on the task card. The reviewer is never the same agent that wrote the change.
 
 ## 10. Communication
 

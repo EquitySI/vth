@@ -1,0 +1,282 @@
+# Spec 15: Paper Trading
+
+| | |
+|---|---|
+| **Status** | Ready for M5. Section 10 (custom feeds and brokers) is a design note for later. |
+| **Milestone** | M5. May start as soon as M2 is accepted; it does not need M3. |
+| **Owner lane** | LIV |
+| **Code** | `vector_trading/paper/`, `cli/cmd_signal.py`, `cli/cmd_paper.py` |
+| **Depends on** | [06](06_CAUSALITY_AND_PARITY.md), [08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md), [09](09_RISK_AND_WEIGHT_PIPELINE.md), [10](10_BACKTEST_ENGINE.md), [14](14_DATA_LOADING_AND_INGESTION.md) |
+| **Install** | `pip install -e ".[binance]"` (HTTP and WebSocket clients, used only by the Binance feed and fetcher) |
+| **Scope decision** | [D-31 to D-34](24_DECISIONS_AND_OPEN_QUESTIONS.md): paper trading on Binance public data, or a custom feed later. **No order is ever sent to any exchange by this project.** |
+
+---
+
+## 1. Goal and limits
+
+Run the **same alpha** that was backtested, on bars as they close, and turn its targets into
+**simulated** orders on one simulated account. The result is a paper track record that can be
+compared with the backtest.
+
+| In scope | Out of scope |
+|---|---|
+| One alpha (or one blend), one simulated account, one market profile per process | Several accounts or markets in one process |
+| Bars from a replayed file or from Binance public market data | Tick or order-book reaction |
+| Bar intervals of 1 minute and slower | Real orders on any exchange, including a test network |
+| Market orders filled by the simulator at the next bar's open | Limit, TWAP, VWAP or passive orders |
+| Restart safety, pause, stop, audit trail in SQLite | API keys, account endpoints, wallets |
+
+A user who wants real execution can use `pbt signal` (section 2) to export targets, or can write a
+custom feed and broker later (section 9).
+
+## 2. Two steps
+
+| Step | Command | What it does | Risk |
+|---|---|---|---|
+| 1. Signal | `pbt signal` | One shot. Evaluates the alpha on a data file and prints the target weights and the order intents for the latest bar, given a holdings file. Places nothing. | None |
+| 2. Paper | `pbt paper start` | A loop. Bars come from a feed, orders go to the simulated broker. | None |
+
+`pbt signal` is also the integration point for a user who already has an execution system: it writes
+the positions frame ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 4) and they take it from
+there.
+
+## 3. Components
+
+```
+ BarFeed ──► BarBuffer ──► alpha ──► weight pipeline ──► reconciler ──► order checks ──► Broker
+ (replay or                              ▲                   ▲                              │
+  binance)                           RiskState          account view  ◄──── fills, account │
+                                         │                                                  │
+                                         └──────────────► StateStore (paper.sqlite3) ◄──────┘
+```
+
+| Component | Module | Responsibility |
+|---|---|---|
+| `BarFeed` (protocol) | `paper/feed.py` | Async stream of closed bars plus history. `ReplayFeed` reads a Parquet file. |
+| `BinanceFeed` | `paper/feeds/binance.py` | History from the public REST API, live closed bars from the public WebSocket stream. Section 5. |
+| `BarBuffer` | `paper/buffer.py` | Holds the last `capacity` bar times per symbol and produces a `DataFrame`. |
+| `Broker` (protocol) | `paper/broker.py` | Account state, order submission, fills. The extension point for custom venues. |
+| `PaperBroker` | `paper/paper_broker.py` | The simulated broker: a `SimAccount` plus the fill model of the backtest. |
+| `PaperEngine` | `paper/engine.py` | The loop in section 6, with an injected clock. |
+| `StateStore` | `paper/state.py` | SQLite persistence for restart and audit. |
+
+Shared, unchanged from research: `core.registry`, `portfolio.weights`, `portfolio.reconciler`,
+`portfolio.sim_account`, `risk.*`, `engine.fills`.
+
+## 4. Interfaces
+
+### 4.1 `BarFeed`
+
+```python
+class BarFeed(Protocol):
+    async def history(self, symbols: Sequence[str], bars: int) -> pl.DataFrame: ...   # panel schema
+    def stream(self, symbols: Sequence[str]) -> AsyncIterator[BarBatch]: ...
+
+@dataclass(frozen=True)
+class BarBatch:
+    datetime: datetime            # bar end, UTC
+    bars: pl.DataFrame            # panel schema, all rows share this datetime
+    complete: bool                # False if some symbols were missing when the grace period ended
+```
+
+A feed emits a batch when a bar interval ends and **only closed bars** are ever emitted. It waits up
+to `grace_seconds` (default 5) for late symbols, then emits what it has.
+
+### 4.2 `BarBuffer`
+
+| Method | Rule |
+|---|---|
+| `BarBuffer(capacity)` | `capacity = ceil(lookback * 1.25) + 5`, where `lookback` is the alpha's measured or declared lookback |
+| `seed(panel)` | Load history. Raises `PaperError` if fewer than `lookback` bar times are available. |
+| `append(batch)` | Adds one bar time. A batch with a datetime not later than the newest one is ignored and logged (duplicate or out of order). Drops the oldest bar time when over capacity. |
+| `to_dataframe()` | Sorted panel as a `DataFrame` with the right `interval` |
+| `ready` | True when at least `lookback` bar times are held |
+
+### 4.3 `Broker`
+
+```python
+class Broker(Protocol):
+    async def connect(self) -> None: ...
+    async def close(self) -> None: ...
+    async def account(self) -> AccountSnapshot: ...
+    async def submit(self, order: Order) -> OrderAck: ...      # idempotent on order.client_id
+    async def cancel(self, client_id: str) -> None: ...
+    async def open_orders(self) -> list[OrderState]: ...
+    async def fills_since(self, cursor: str | None) -> tuple[list[Fill], str]: ...
+```
+
+**The broker is the source of truth** for cash and positions. `PaperEngine` builds a read-only view
+with the account methods the reconciler needs (`equity`, `position_qty`, `max_open_qty`) from the
+broker's snapshot, so the reconciler works unchanged.
+
+### 4.4 `PaperBroker`
+
+- Holds a `SimAccount` and a queue of submitted orders.
+- When the next bar arrives, it fills queued market orders at that bar's **open** using
+  `engine.fills` with the same slippage, fee and volume rules as the backtest (`fill_at: NEXT_OPEN`).
+- It supports `NEXT_OPEN` only. Any other `fill_at` raises `ConfigError` at start.
+- Because it uses the same code and the same timing as the backtest, the replay parity test is exact
+  ([Spec 06](06_CAUSALITY_AND_PARITY.md), section 6).
+- **One bar of latency is by design.** An order decided when bar *t* closes is filled at the open of
+  bar *t+1*, exactly like the backtest. The paper session therefore does not claim to act at the
+  closing price.
+
+## 5. Binance public market data (`paper/feeds/binance.py`, `data/sources/binance.py`)
+
+Only **public market-data** endpoints are used. No API key, no signed request, no account or order
+endpoint. A test greps the package for order endpoint paths and fails if any appears.
+
+The values below are the starting design. A person verifies them against the venue's current
+documentation (task `LIV-12`), because limits and URLs change.
+
+| Item | Design |
+|---|---|
+| Base URL | `https://api.binance.com`, configurable with `--base-url`; the public market-data mirror `https://data-api.binance.vision` is an accepted value |
+| History | `GET /api/v3/klines` with `symbol`, `interval`, `startTime`, `endTime`, `limit` (at most 1000 rows). Paginate by advancing `startTime` past the last row. |
+| Filters | `GET /api/v3/exchangeInfo` for tick size, quantity step, minimum quantity, minimum order value per symbol. They become the instruments table. |
+| Live bars | WebSocket combined stream `wss://stream.binance.com:9443/stream?streams=<symbol>@kline_<interval>/...` (lower-case symbols). A message whose kline has `x == true` is a **closed** bar; others are ignored. |
+| Bar time | A kline gives its open time `t` in milliseconds. `datetime = t + interval` (the bar **end**), converted to `Datetime("ns","UTC")` ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 1.3). |
+| Columns | `open, high, low, close, volume` (base-asset volume), plus the extra numeric columns `quote_volume` and `trades`, which pass through to alphas. |
+| Intervals | `1m 3m 5m 15m 30m 1h 2h 4h 6h 8h 12h 1d`. Monthly bars are not supported. |
+| Rate limits | Respect `429` and `418` responses: wait for `Retry-After`, then back off exponentially with a cap. Never loop without a delay. |
+| Reconnect | The stream is dropped periodically by the server. On any disconnect: reconnect with exponential back-off, then backfill the missing closed bars through the REST history from the last emitted bar before resuming. A reconnect never produces a duplicate batch (the buffer ignores it) or a gap. |
+| Clock | Bars are keyed by their own timestamps, not by the local clock. The local clock is only used for the grace period and the stale-data rule. |
+
+Tests never use the network. They replay **recorded** REST pages and WebSocket messages stored in
+`tests/fixtures/binance/`. A test with the marker `network` may call the real service; it is run by
+hand only and is excluded from CI.
+
+## 6. The loop
+
+On each `BarBatch`:
+
+| Step | Action | On failure |
+|---|---|---|
+| 1 | Append to the buffer. If not `ready`, stop here. | - |
+| 2 | Read the control table (section 8). If stopped: flatten if requested, then end. If paused: skip to step 9. | - |
+| 3 | Let the broker fill queued orders at this bar's open; collect fills since the last cursor; store them; update `RiskState`. | Log, continue |
+| 4 | Read the account snapshot from the broker. | Fatal: stop (event `ACCOUNT_ERROR`); the simulator should never fail |
+| 5 | Mark-to-market checks: stops (`NEXT_BAR` model) and circuit breakers with the snapshot's equity. | - |
+| 6 | Evaluate the alpha on `buffer.to_dataframe()`; take the rows of the latest bar time. | Skip this bar, event `ALPHA_ERROR`; after 3 in a row, pause |
+| 7 | Weight pipeline, then `reconcile` against the broker's account view. | - |
+| 8 | Order checks (section 7), then `broker.submit` for each surviving intent. | Per order: event `ORDER_REJECTED` |
+| 9 | Persist: decision rows, orders, risk state, equity point. | Fatal: stop the process (never continue without an audit trail) |
+
+Stale-data rule: if the batch's datetime is older than `2 x interval` when it is processed, steps 5
+to 8 are skipped (event `STALE_BAR`). A restart in the middle of the day must not act on old bars.
+
+## 7. Order-level checks
+
+| Check | Default | Effect |
+|---|---|---|
+| Stopped | - | No orders at all |
+| Maximum order value | required setting, no default | An intent above it is reduced to the limit and flagged |
+| Maximum orders per bar | `50` | Extra intents are dropped, event `ORDER_LIMIT` |
+| Minimum notional and quantity | from the symbol rules | An intent below them is dropped (event `ORDER_REJECTED`) |
+| Duplicate guard | on | A second order for a symbol in the same bar is dropped |
+| Idempotent ids | on | `client_id = "<session>-<bar end as epoch>-<symbol>-<n>"`. A restart that reprocesses the same bar produces the same ids, and the broker rejects the duplicates. |
+
+Order type is `MARKET` only.
+
+## 8. State and control (`paper/state.py`)
+
+One SQLite file (default `./paper.sqlite3`).
+
+| Table | Content |
+|---|---|
+| `sessions` | One row per process start: id, started_at, alpha, params, profile, feed, lookback, config JSON |
+| `decisions` | Positions-frame rows for every processed bar |
+| `orders` | Every order with status history |
+| `fills` | Every fill |
+| `equity` | One point per bar |
+| `events` | Timestamped events with a code and JSON details |
+| `risk_state` | Latest `RiskState` JSON |
+| `account` | Latest `SimAccount` state (cash, positions, totals), so a restart resumes the same account |
+| `control` | Single row: `state` (`running` / `paused` / `stopped`), `flatten_on_stop`, `updated_at`, `updated_by` |
+
+Control commands write the `control` row; the engine reads it every loop and at least once a second
+while waiting for bars. No network port is opened.
+
+```bash
+pbt paper status [--json]       # session, last bar, equity, positions, control state
+pbt paper pause | resume
+pbt paper stop [--flatten]      # end the session; with --flatten, close all positions first
+```
+
+`stop` is also triggered by creating a file named `STOP` next to the state database, so it works
+even if the command line tooling is broken.
+
+### 8.1 Restart
+
+On start with an existing state file: load `risk_state` and `account`, seed the buffer from
+`feed.history`, write a `RESTART` event, then continue with the next batch. A halted drawdown
+breaker stays halted until `pbt paper resume --clear-breaker`. Starting with a different alpha,
+profile or feed than the stored session is refused unless `--new-session` is given, which archives
+the old file.
+
+## 9. Commands
+
+```bash
+# One shot
+pbt signal --alpha cs_momentum --data data/crypto_1h.parquet --profile binance_spot \
+           --holdings holdings.csv --cash 10000 [--json] [--out positions.parquet]
+
+# Paper trading on replayed history (fast, deterministic)
+pbt paper start --alpha cs_momentum --profile binance_spot --feed replay:data/crypto_1h.parquet \
+                --from 2025-01-01 --speed max --cash 10000 --max-order-value 2000
+
+# Paper trading on Binance live closed bars
+pbt paper start --alpha trend_atr --profile binance_spot --feed binance:BTCUSDT,ETHUSDT,SOLUSDT \
+                --interval 1h --cash 10000 --max-order-value 2000
+```
+
+`pbt paper start` refuses to start unless:
+
+- the alpha passes the prefix test on the seed history,
+- a lookback is known (measured or declared) and the feed can supply that much history,
+- `--max-order-value` is given.
+
+## 10. Custom feeds and brokers (design note, later)
+
+The user asked for "Binance or custom". Binance comes first. A custom venue means a user writes one
+or two small classes:
+
+| To add | Write | Where |
+|---|---|---|
+| A new data source | A class implementing `BarFeed` | `vector_trading/paper/feeds/<name>.py` |
+| A real or exchange-simulated execution venue | A class implementing `Broker` | `vector_trading/paper/brokers/<name>.py` |
+
+Planned in `LIV-13`: a small registry (`register_feed`, `register_broker`) so
+`--feed <name>:<args>` and `--broker <name>` find them, a contract test suite
+(`tests/integration/broker_contract.py`) that any `Broker` must pass (the `PaperBroker` passes it in
+CI), and one worked example. Rules that stay: no credentials in the state file, logs or events; a
+real-money broker needs its own design review before it is merged.
+
+## 11. Promotion review (operator, not developer)
+
+Paper results are only worth trusting if the following are true.
+
+- [ ] `pbt check --full` passes with the exact parameters traded.
+- [ ] The strategy was backtested with `stop_execution: NEXT_BAR` if it uses stops.
+- [ ] The replay parity test passes for this alpha and profile.
+- [ ] At least 14 days of paper trading on the Binance feed, reviewed against a backtest of the same period.
+- [ ] `--max-order-value` and a drawdown breaker are set.
+- [ ] Stop drill done: `pbt paper stop --flatten` closes all positions in the simulator.
+- [ ] Restart drill done: stop the process during a session and start it again; no duplicate orders and the same account.
+
+## 12. Acceptance checklist (M5)
+
+- [ ] `BarBuffer` rejects duplicates and out-of-order batches and never exceeds capacity.
+- [ ] `pbt signal` output for the last bar equals the backtest's decision for that bar.
+- [ ] Replay parity: fills from `pbt paper start --feed replay:...` equal the backtest's fills in symbol, side, quantity and price for the playbook alphas on the sample data.
+- [ ] Killing the process and restarting it mid-replay produces no duplicate order ids and ends with the same final positions and cash.
+- [ ] `pbt paper stop` ends order submission within one loop iteration; the `STOP` file works too.
+- [ ] A feed gap longer than `2 x interval` produces `STALE_BAR` and no orders.
+- [ ] Three consecutive alpha errors pause the session.
+- [ ] The Binance feed, driven by recorded fixtures, emits only closed bars, handles a dropped connection with backfill and no duplicate or missing bar, and never calls a non-public endpoint.
+- [ ] Per-bar processing time (steps 3 to 9, simulated broker) meets the target in [Spec 02](02_ARCHITECTURE.md), section 7.
+- [ ] No secret-like value ever appears in the state file or logs (test with a marker string).
+
+## 13. Tasks
+
+`LIV-01` to `LIV-13` on the [task board](23_TASK_BOARD.md).

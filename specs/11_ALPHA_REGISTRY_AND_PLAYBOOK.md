@@ -125,7 +125,7 @@ The examples are written to be correct first and profitable never: they exist to
 
 ### 5.1 Single instrument, trend following
 
-Works on a one-symbol panel such as a VN30 futures series. Uses a margin profile.
+Works on a one-symbol panel such as one Binance pair. Long-only on `binance_spot`; its short side needs a custom profile with `allow_short: true`.
 
 ```python
 # alphas/trend_atr.py
@@ -249,7 +249,7 @@ section 7) does the same without writing a file.
 
 | Idea | Why not |
 |---|---|
-| Pairs trading between a future and a stock or ETF | The two legs live in different markets with different account rules. One panel has one profile in version 1. |
+| Pairs trading between instruments on different venues | The legs live in different markets with different rules. One panel has one profile in version 1. |
 | Machine-learning model inside an alpha | Needs a model-loading story and features beyond version 1. `target_context()` exists so labels can be built for offline research. |
 
 ## 6. CLI

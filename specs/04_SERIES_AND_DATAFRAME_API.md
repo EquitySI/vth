@@ -161,7 +161,7 @@ This prevents Python loops over values inside strategies.
 | `df.head(n=5)`, `df.tail(n=5)` | Not allowed during alpha evaluation |
 | `df.to_polars()` | Not allowed during alpha evaluation |
 | `df.slice_time(start=None, end=None)` | New `DataFrame` restricted to a time range. Used by the engine and by research code. Not allowed during alpha evaluation. |
-| `df.last_n_bars(n)` | New `DataFrame` with the last `n` datetimes. Used by the checker and the live buffer. |
+| `df.last_n_bars(n)` | New `DataFrame` with the last `n` datetimes. Used by the checker and the paper trading buffer. |
 
 ## 8. Blocked operations
 

@@ -11,26 +11,31 @@
 ## 1. Overview
 
 Seven milestones. Each ends with something a person can run and check. M0 to M3 are version 1
-(the research product). M4 to M6 are extensions.
+(the research and simulation product). M4 to M6 are extensions. **Paper trading (M5) is the priority
+extension and needs only M2**, so it can run in parallel with M3 ([D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ```
-M0 Foundation ──► M1 Research core ──► M2 Trust ──► M3 Research workflow ──┬──► M4 Web UI
-   contracts        first honest         risk, margin,   optimize, store,   │
-   frozen           backtest             checks          JSON, skill        ├──► M5 Paper trading ──► M6 Live broker,
-                                                                            │                          terminal UI, extras
-                                                        version 1 ──────────┘
+M0 Foundation ──► M1 Research core ──► M2 Trust ──┬──► M3 Research workflow ──► M4 Web UI
+   contracts        first honest         risk,      │     optimize, store,
+   frozen           backtest             checks,    │     JSON, skill
+                                         Binance    │
+                                         data       └──► M5 Paper trading ──► M6 Extras
+                                                          (priority)           custom feed/broker,
+                                                                               terminal UI
 ```
 
 | Milestone | Name | Outcome in one sentence | Tasks | Effort (dev-days) |
 |---|---|---|---|---|
 | M0 | Foundation | The skeleton, contracts, CI and fixtures exist, so lanes can work in parallel. | 13 | 12.5 |
-| M1 | Research core | A user backtests an alpha on Vietnam stocks from the CLI and can trust the mechanics. | 62 | 90.0 |
-| M2 | Trust | Margin markets, stops, breakers, the causality checker and the wider indicator set. | 35 | 47.5 |
+| M1 | Research core | A user backtests an alpha on crypto data from the CLI and can trust the mechanics. | 63 | 83.5 |
+| M2 | Trust | Stops, breakers, the causality checker, the wider indicator set, and Binance public data download. | 29 | 39.0 |
 | M3 | Research workflow | Parameter sweeps with out-of-sample reporting, run history, stable JSON, agent skill. | 15 | 20.0 |
 | M4 | Web UI | The research workflow in a browser. | 12 | 21.0 |
-| M5 | Paper trading | The same alpha runs bar by bar against a mock broker, with replay parity. | 11 | 19.0 |
-| M6 | Live and extras | One real broker, optional terminal UI, backlog items. | 7 | 19.5 |
-| | **Total** | | **155** | **229.5** |
+| M5 | Paper trading | The same alpha runs bar by bar on Binance live bars (or a replay) against a simulated broker, with replay parity. | 12 | 22.0 |
+| M6 | Extras | Custom feed and broker extension, optional terminal UI, backlog items. | 6 | 13.0 |
+| | **Total** | | **150** | **211.0** |
+
+Version 1 (M0 to M3) is 155.0 dev-days by this measure.
 
 Effort is the sum of task sizes on the board (`S` = 0.5, `M` = 1.5, `L` = 4 days). It assumes the
 developer has read the spec and excludes review, rework and waiting. For planning, multiply by
@@ -72,15 +77,15 @@ python -c "import vector_trading as vt; print(vt.__version__, sorted(vt.__all__)
 
 | | |
 |---|---|
-| **Goal** | The first backtest whose mechanics are right: per-symbol indicators, lot sizes, settlement lock, fees, next-bar fills, honest metrics. |
-| **Delivers** | `Series` / `DataFrame`; tier-1 operators; registry, discovery, import check; profiles and calendar; cash account; reconciler; weight pipeline (mode, cap, gross); backtest loop; metrics; result object; prefix pre-check; snapshot store for single runs; CLI `backtest`, `alphas`, `profiles`, `data`, `version`; loader, validator, sample generator; three playbook alphas; README |
+| **Goal** | The first backtest whose mechanics are right: per-symbol indicators, quantity steps and minimum order values, fees, next-bar fills, honest metrics. |
+| **Delivers** | `Series` / `DataFrame`; tier-1 operators; registry, discovery, import check; profiles and calendar; simulated account; reconciler; weight pipeline (mode, cap, gross); backtest loop; metrics; result object; prefix pre-check; snapshot store for single runs; CLI `backtest`, `alphas`, `profiles`, `data`, `version`; loader, validator, sample generator; three playbook alphas; README |
 | **Lanes active** | SER, TA, PRF, ACC, RSK, ENG, REG, OPT (store), CLI, DAT, DOC, QA |
 | **People** | Up to 10 in parallel after wave 1 (see the waves on the task board). The TA lane alone takes up to 6. |
 | **Needs from PM** | Q-03, Q-04, Q-05, Q-08; review of D-24 and D-25 |
 
 Exit criteria:
 
-- [ ] Acceptance checklists of Specs 04, 07, 08 (cash parts), 10 (M1 parts), 11, 14 pass.
+- [ ] Acceptance checklists of Specs 04, 07, 08 (without property tests), 10 (M1 parts), 11, 14 (without the fetcher) pass.
 - [ ] Golden scenario `backtest_basic` passes and its arithmetic was checked by a second person.
 - [ ] Invariants I1, I2, I3, I5, I7 hold on the sample data for the three playbook alphas.
 - [ ] Built-in profile facts are verified (`PRF-08`) or the release notes list what is unverified.
@@ -90,8 +95,8 @@ Demo:
 
 ```bash
 pbt data sample -o /tmp/panel.parquet --seed 7 && pbt data validate /tmp/panel.parquet
-pbt profiles show vn_stock_hsx
-pbt profiles sellable vn_stock_hsx --bought "2026-03-06 10:00"      # prints Tuesday 13:00
+pbt profiles show binance_spot
+pbt profiles calendar binance_spot --from 2026-03-01 --to 2026-03-07  # 24x7: all seven days
 pbt alphas list
 pbt backtest -a sample_momentum                                      # summary with assumptions block
 pbt backtest -a sample_momentum --set lookback=25 --json | python -m json.tool | head -40
@@ -102,15 +107,15 @@ pbt backtest -s tests/fixtures/alphas/leaky.py; echo "exit code $?"   # a delibe
 
 | | |
 |---|---|
-| **Goal** | Everything needed to believe a result and to cover leveraged markets. |
-| **Delivers** | Margin account, funding, liquidation; price band; corporate actions; stops with the re-entry rule; circuit breakers; sector cap and balanced mode; `compare()`; lookback measurement and `pbt check`; positions frame; tier-2 operators and loop kernels; remaining playbook alphas; invariant suite; performance tests; remaining golden scenarios |
+| **Goal** | Everything needed to believe a result, plus real Binance data to run it on. |
+| **Delivers** | Stops with the re-entry rule; circuit breakers; sector cap and balanced mode; `compare()`; lookback measurement and `pbt check`; positions frame; tier-2 operators and loop kernels; remaining playbook alphas; invariant suite; performance tests; remaining golden scenarios; `BinanceClient` and `pbt data fetch binance`; account property tests |
 | **Lanes active** | ACC, RSK, ENG, TA, REG, CLI, DAT, QA |
-| **People** | 6 to 8 |
-| **Needs from PM** | Q-06, Q-07, Q-13; review of D-18 and D-23 |
+| **People** | 5 to 7 |
+| **Needs from PM** | Q-06, Q-07; review of D-18 and D-23 |
 
 Exit criteria:
 
-- [ ] Acceptance checklists of Specs 05 (tiers 1 and 2), 06, 08, 09, 10 pass completely.
+- [ ] Acceptance checklists of Specs 05 (tiers 1 and 2), 06, 08, 09, 10, 14 pass completely.
 - [ ] All golden scenarios pass.
 - [ ] Invariants I1 to I8 and I10 pass over every registered operator and playbook alpha.
 - [ ] Performance budgets of [Spec 02](02_ARCHITECTURE.md), section 7 are met in the nightly job.
@@ -118,12 +123,13 @@ Exit criteria:
 Demo:
 
 ```bash
-pbt data sample --kind futures -o /tmp/fut.parquet --seed 7
-pbt backtest -a trend_atr -d /tmp/fut.parquet -p vn_futures_vn30 --max-gross-leverage 1
-pbt check -a trend_atr -d /tmp/fut.parquet -p vn_futures_vn30        # prefix PASS, lookback reported
-pbt backtest -a cs_momentum --risk risk.yaml --compare               # raw, managed, benchmark side by side
-pbt backtest -a liquidity_reversal -p us_equity --position-mode long_short_balanced -d /tmp/panel.parquet
+pbt backtest -a trend_atr --max-gross-leverage 1                 # on the committed sample
+pbt check -a trend_atr                                           # prefix PASS, lookback reported
+pbt backtest -a cs_momentum --risk risk.yaml --compare           # raw, managed, benchmark side by side
+pbt backtest -a liquidity_reversal -p binance_spot_longshort --position-mode long_short_balanced
 pbt ta list | head
+pbt data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h --from 2025-01-01 --to 2025-02-01 \
+    -o /tmp/b.parquet --instruments-out /tmp/bi.parquet          # needs network; run by hand
 ```
 
 ### M3. Research workflow
@@ -146,7 +152,7 @@ Exit criteria:
 Demo:
 
 ```bash
-pbt optimize -a trend_atr -d /tmp/fut.parquet -p vn_futures_vn30 \
+pbt optimize -a trend_atr \
     -g "fast_span=[8,10,12]" -g "slow_span=20..40:10" --constraint "fast_span < slow_span" -j 4
 pbt runs list
 pbt runs show <id> --order-by test_sharpe_ratio --desc
@@ -178,36 +184,38 @@ run, cancel a running job.
 
 | | |
 |---|---|
-| **Goal** | Run the alpha bar by bar with the same decisions as the backtest, without real money. |
-| **Delivers** | Bar buffer; replay feed; broker protocol and contract tests; mock broker; state store and control; live loop; order checks; `pbt signal`, `pbt paper`, `pbt live status / pause / resume / kill`; restart recovery; replay parity test |
+| **Goal** | Run the alpha bar by bar with the same decisions as the backtest, on live Binance bars, without any real order. |
+| **Delivers** | Bar buffer; replay feed; Binance live feed; broker protocol and contract tests; simulated broker; state store and control; paper loop; order checks; `pbt signal`, `pbt paper start / status / pause / resume / stop`; restart recovery; replay parity test |
 | **Lanes active** | LIV |
 | **People** | 3 |
-| **Depends on** | M2 (risk, margin, checker). Independent of M4. |
-| **Needs from PM** | Q-09, Q-10; review of D-26 |
+| **Depends on** | M2 (risk, checker, Binance client). Independent of M3 and M4. |
+| **Needs from PM** | A person to verify the Binance stream design (`LIV-12`); review of D-26 and D-31 |
 
 Exit criteria:
 
-- [ ] Acceptance checklist of [Spec 15](15_LIVE_AND_PAPER_TRADING.md), section 11 passes.
+- [ ] Acceptance checklist of [Spec 15](15_PAPER_TRADING.md), section 12 passes.
 - [ ] Replay parity holds for every playbook alpha on the sample data.
 
 Demo:
 
 ```bash
-pbt signal -a cs_momentum --holdings holdings.csv --cash 500000000
-pbt paper -a cs_momentum --feed replay:data/sample_vn30_panel.parquet --from 2025-01-01 \
-          --speed max --max-order-value 200000000 &
-pbt live status
-pbt live kill --flatten
+pbt signal -a cs_momentum --holdings holdings.csv --cash 10000
+pbt paper start -a cs_momentum --feed replay:data/sample_crypto_panel.parquet --from 2025-01-01 \
+          --speed max --cash 10000 --max-order-value 2000 &
+pbt paper status
+pbt paper stop --flatten
+pbt paper start -a trend_atr --feed binance:BTCUSDT,ETHUSDT --interval 1h --cash 10000 \
+          --max-order-value 2000                                  # needs network; run by hand
 ```
 
-### M6. Live broker and extras
+### M6. Extras
 
 | | |
 |---|---|
 | **Goal** | Optional items, each decided on its own. |
-| **Delivers** | First real broker adapter and feed (after a design review); terminal UI (if wanted); tier-3 operators on request; walk-forward and deflated Sharpe; data fetchers |
+| **Delivers** | Custom feed and broker registry with a worked example (`LIV-13`); terminal UI (if wanted); tier-3 operators on request; walk-forward and deflated Sharpe |
 | **People** | 1 per item |
-| **Needs from PM** | A go/no-go per item; the go-live checklist of [Spec 15](15_LIVE_AND_PAPER_TRADING.md), section 10 for real trading |
+| **Needs from PM** | A go/no-go per item. A broker that places real orders needs its own design review first (not planned). |
 
 There is no single exit for M6. Each item closes with its own spec checklist.
 
@@ -220,20 +228,20 @@ Number of tasks per lane and milestone (from the task board).
 | FND | 12 | | | | | | | 12 |
 | SER | | 7 | 1 | | | | | 8 |
 | TA | | 9 | 6 | | | | 1 | 16 |
-| PRF | | 7 | 1 | | | | | 8 |
-| ACC | | 5 | 4 | | | | | 9 |
-| RSK | | 3 | 6 | | | | | 9 |
-| ENG | | 8 | 7 | | | | | 15 |
+| PRF | | 8 | | | | | | 8 |
+| ACC | | 5 | 1 | | | | | 6 |
+| RSK | | 3 | 5 | | | | | 8 |
+| ENG | | 8 | 5 | | | | | 13 |
 | REG | | 6 | 2 | | | | | 8 |
 | OPT | | 4 | | 7 | | | 1 | 12 |
 | CLI | | 4 | 4 | 4 | | | | 12 |
-| DAT | | 5 | 2 | | | | 1 | 8 |
-| LIV | | | | | | 11 | 1 | 12 |
+| DAT | | 5 | 3 | | | | | 8 |
+| LIV | | | | | | 12 | 1 | 13 |
 | WEB | | | | | 12 | | | 12 |
 | TUI | | | | | | | 3 | 3 |
 | DOC | 1 | 2 | | 3 | | | | 6 |
 | QA | | 2 | 2 | 1 | | | | 5 |
-| **Total** | **13** | **62** | **35** | **15** | **12** | **11** | **7** | **155** |
+| **Total** | **13** | **63** | **29** | **15** | **12** | **12** | **6** | **150** |
 
 `QA-04` (milestone acceptance) is listed once under M1 and is repeated at the end of every
 milestone.
@@ -244,9 +252,9 @@ These show how elapsed time changes with team size. They are illustrations, not 
 
 | Team | M0 | M1 | M2 | M3 | Version 1 total |
 |---|---|---|---|---|---|
-| 1 developer | ~4 weeks | ~27 weeks | ~14 weeks | ~6 weeks | ~51 weeks |
-| 3 developers | ~2 weeks | ~10 weeks | ~5 weeks | ~3 weeks | ~20 weeks |
-| 6 developers (people or AI agents with one human reviewer per two lanes) | ~2 weeks | ~5 weeks | ~3 weeks | ~2 weeks | ~12 weeks |
+| 1 developer | ~4 weeks | ~25 weeks | ~12 weeks | ~6 weeks | ~47 weeks |
+| 3 developers | ~2 weeks | ~9 weeks | ~4 weeks | ~3 weeks | ~18 weeks |
+| 6 developers (people or AI agents with one human reviewer per two lanes) | ~2 weeks | ~5 weeks | ~2 weeks | ~2 weeks | ~11 weeks |
 
 Basis: effort from section 1 times 1.5, five working days per week, and parallel work limited by
 the waves on the task board. M0 does not speed up much with more people because it is sequential.
@@ -260,9 +268,9 @@ does not depend on it.
 
 1. Tier-2 candlestick patterns (`TA-15`), then the rest of tier 2 except what playbook alphas use.
 2. Parallel sweep execution (`OPT-11`).
-3. Sector cap and instruments table (`RSK-03` sector part, `PRF-05`).
+3. The sector cap (the `RSK-03` sector part).
 4. `NEXT_CLOSE` fills and the volume cap (keep `NEXT_OPEN` only).
-5. Crypto and US profiles (keep the two Vietnam families).
+5. The custom feed and broker registry (`LIV-13`) and the terminal UI.
 6. Web UI (M4) entirely; the CLI is complete without it.
 
 Never cut: the prefix test, the golden scenarios, the invariant suite, the train/test split, the
@@ -283,9 +291,10 @@ assumptions block. They are what makes the numbers worth reading.
 | Before | Decide |
 |---|---|
 | M0 starts | Q-01 license, Q-02 metadata, Q-11 hosting, Q-12 tracker, Q-14 refactor or rewrite (after `FND-11`) |
-| M1 starts | Q-03 who verifies market facts, Q-04 default cash, Q-05 alias, Q-08 price quotation |
+| M1 starts | Q-03 who verifies Binance facts, Q-05 alias |
 | M1 ends | Confirm D-24 (fill convention) and D-25 (sample symbols) |
-| M2 starts | Q-06 candlesticks, Q-07 indicator source (D-18), Q-13 dividends, D-23 balanced mode |
+| M2 starts | Q-06 candlesticks, Q-07 indicator source (D-18), D-23 balanced mode |
 | M3 ends | Release version 1 |
-| M5 starts | Q-09 terminal UI, D-26 scope of live trading |
-| M5 ends | Q-10 first broker; schedule the M6 design review |
+| M2 ends | Start M5 (paper trading) in parallel with M3; D-26, D-31 |
+| M5 starts | A person assigned to verify the Binance stream design |
+| M5 ends | Which M6 items to fund (custom venue, terminal UI); Q-09 terminal UI |

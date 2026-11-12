@@ -1,0 +1,299 @@
+# Spec 08: The Simulated Account and the Reconciler
+
+| | |
+|---|---|
+| **Status** | Ready |
+| **Milestone** | M1 (account and reconciler). Property tests in M2. |
+| **Owner lane** | ACC |
+| **Code** | `vector_trading/portfolio/account.py`, `sim_account.py`, `reconciler.py`; `core/instruments.py` (`SymbolRules`) |
+| **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [07 Profiles](07_MARKET_PROFILES.md) |
+| **Used by** | [10 Backtest](10_BACKTEST_ENGINE.md), [15 Paper trading](15_PAPER_TRADING.md) |
+| **Scope decision** | [D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md): one simple simulated account. No real-account features. |
+
+---
+
+## 1. Overview
+
+```
+allowed target weights          SimAccount (state)
+(from the weight pipeline)      cash, positions
+            │                          │
+            ▼                          ▼
+        ┌───────────────────────────────────┐
+        │            Reconciler             │──► list[OrderIntent]
+        │  weights -> quantities -> deltas  │──► list[Rejection]
+        └───────────────────────────────────┘
+```
+
+- The **account** holds state (cash, positions) and answers two questions: what is the equity, and
+  how much more can be opened.
+- The **reconciler** is a pure function of (target weights, prices, account, symbol rules, config).
+  It holds no state.
+
+### 1.1 What this project does and does not do
+
+This project **simulates**. It does not model a broker's account.
+
+| Included | Not included (see [D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
+|---|---|
+| One account in one currency | Several accounts, sub-accounts, currencies or transfers |
+| Cash, signed positions, average cost | Lots, FIFO, tax lots |
+| Fees as a share of traded value | Taxes, rebates, fee tiers by volume |
+| Long positions; short positions when the profile allows | Borrow cost, funding, margin calls, liquidation |
+| A leverage limit (`max_leverage`) | Interest on borrowed cash |
+| Any quantity can be sold at once | Settlement locks, sellable quantity |
+| Realized and unrealized PnL | Corporate actions applied to positions |
+
+The `Account` protocol ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 6) stays small so that a
+different account model (for example one that talks to an exchange) can be added **later** as a
+custom implementation without changing the engine. Version 1 ships exactly one implementation:
+`SimAccount`.
+
+## 2. Symbol rules (`core/instruments.py`)
+
+The reconciler and the fill model need the size rules of a symbol. They get them from one place:
+
+```python
+@dataclass(frozen=True)
+class TradingRules:
+    lot_size: float
+    min_qty: float
+    min_notional: float
+
+class SymbolRules:
+    def __init__(self, profile: MarketProfile, instruments: pl.DataFrame | None = None): ...
+    def get(self, symbol: str) -> TradingRules: ...     # instruments row if present, else profile default
+```
+
+A missing or null instruments value falls back to the profile value. `min_qty` is never below
+`lot_size`.
+
+## 3. `SimAccount` (`portfolio/sim_account.py`)
+
+```python
+SimAccount(profile: MarketProfile, initial_cash: float,
+           max_leverage: float | None = None, cash_buffer_pct: float = 0.002)
+```
+
+`max_leverage` defaults to `profile.max_leverage`. The engine passes
+`min(profile.max_leverage, risk.max_gross_leverage)` and `config.cash_buffer_pct`.
+
+### 3.1 State
+
+| Field | Meaning |
+|---|---|
+| `cash` | Balance in the profile currency. It can be negative only when leverage above 1 is used. |
+| `positions` | Per symbol: signed `qty` and `avg_price` (average entry price). Long is positive. |
+| `realized_pnl`, `fees_paid` | Running totals |
+
+### 3.2 Definitions
+
+```
+market_value(symbol) = qty * price                      # signed
+equity               = cash + sum(market_value)
+gross                = sum(abs(market_value))
+```
+
+### 3.3 Methods
+
+| Method | Rule |
+|---|---|
+| `equity(prices)` | As above. A symbol without a price is valued at its last known price, or at its `avg_price` if none. |
+| `position_qty(symbol)` | Signed quantity, `0.0` when absent |
+| `max_open_qty(symbol, side, price, prices)` | Largest quantity that **increases** the absolute position in the direction of `side`. See 3.4. |
+| `apply_fill(fill)` | See 3.5. Returns the realized PnL of this fill, net of its fee. |
+| `snapshot(prices, at)` | `AccountSnapshot` ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 5) |
+
+Reducing a position is always possible, up to its size. The reconciler never asks for more.
+Selling or buying more than the position when that would flip the sign is split by the reconciler
+into a reduction and an increase.
+
+### 3.4 Buying power
+
+```
+fee_rate = taker_fee_bps / 10000
+room     = equity * max_leverage * (1 - cash_buffer_pct) - gross
+max_open_qty = max(0, room) / (price * (1 + fee_rate))
+```
+
+If the increase would open a short position (selling when flat or short) and `profile.allow_short`
+is false, `max_open_qty` is `0`. `cash_buffer_pct` is the constructor argument (default from
+`ReconcileConfig`, section 4.3).
+
+With `max_leverage = 1` and no shorts this rule keeps cash positive: `gross <= equity * (1 - buffer)`
+means at least the buffer is held in cash.
+
+### 3.5 Fill accounting (average-cost method)
+
+Let the position before the fill be `(q0, a0)` and the fill have signed quantity `dq` (positive for
+a buy) at price `p`, with fee `f = abs(dq) * p * fee_rate`.
+
+| Case | New quantity | New average price | Realized PnL (before fee) |
+|---|---|---|---|
+| Opening or adding (`q0 == 0` or same sign as `dq`) | `q0 + dq` | `(q0*a0 + dq*p) / (q0 + dq)` | `0` |
+| Reducing (`abs(dq) <= abs(q0)`, opposite sign) | `q0 + dq` | `a0` (or `0` when flat) | `-dq * (p - a0)` |
+| Flipping (`abs(dq) > abs(q0)`, opposite sign) | `q0 + dq` | `p` | `q0 * (p - a0)` on the closed part |
+
+Then:
+
+```
+cash         -= dq * p + f            # a buy lowers cash, a sell raises it
+realized_pnl += realized (before fee)
+fees_paid    += f
+return realized - f
+```
+
+**Accounting identity** (tested as invariant I1): `equity - initial_cash = realized_pnl + unrealized_pnl - fees_paid`
+at all times, where `unrealized_pnl = sum(qty * (price - avg_price))`.
+
+## 4. The reconciler (`portfolio/reconciler.py`)
+
+### 4.1 Signature
+
+```python
+def reconcile(
+    targets: Mapping[str, float],        # allowed target weight per symbol; missing symbol = 0.0
+    prices: Mapping[str, float],         # raw decision price per symbol (close of the decision bar)
+    account: Account,
+    rules: SymbolRules,
+    config: ReconcileConfig,             # rebalance_tolerance_pct, cash_buffer_pct
+    at: datetime,                        # decision time, stamped on every Rejection
+) -> tuple[list[OrderIntent], list[Rejection]]: ...
+```
+
+Weights mean `qty * price / equity` ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 3).
+
+### 4.2 Algorithm
+
+```
+universe = symbols in targets  ∪  symbols with a position
+equity   = account.equity(prices)
+
+for each symbol in universe (sorted by name):
+    w  = targets.get(symbol, 0.0)
+    if symbol has no price:                       # no bar on the decision bar
+        if position != 0: record Rejection(NO_PRICE)
+        continue
+    r          = rules.get(symbol)
+    target_qty = round_toward_zero(w * equity / price, r.lot_size)
+    delta      = target_qty - account.position_qty(symbol)
+    exit_all   = (target_qty == 0 and position != 0)
+
+    # 1. tolerance band: ignore small changes, but always allow a full exit
+    if not exit_all and abs(delta) * price < rebalance_tolerance_pct * equity:
+        record Rejection(BELOW_TOLERANCE); continue
+    # 2. size floors: also waived for a full exit
+    if not exit_all and 0 < abs(delta) < r.min_qty:
+        record Rejection(BELOW_MIN_QTY); continue
+    if not exit_all and 0 < abs(delta) * price < r.min_notional:
+        record Rejection(BELOW_MIN_NOTIONAL); continue
+    collect (symbol, delta)
+
+process reductions first (trades that lower abs(position)), then increases:
+
+    reduction (selling a long, or buying back a short):
+        allowed = min(abs(delta), abs(position))
+        simulate the fill at the decision price on a copy of the account,
+        so that later increases can use the proceeds
+
+    increase, long side (buy while flat or long):
+        allowed = min(delta, account_copy.max_open_qty(symbol, BUY, price, prices))
+        round allowed down to r.lot_size
+        if allowed < delta: record Rejection(NO_CASH)
+
+    increase, short side (sell while flat or short):
+        if not profile.allow_short: record Rejection(NO_SHORT); allowed = 0
+        else: allowed = min(abs(delta), account_copy.max_open_qty(symbol, SELL, price, prices)), rounded down
+              if allowed < abs(delta): record Rejection(NO_CASH)
+
+    if allowed >= r.min_qty and allowed * price >= r.min_notional (or it is an exit):
+        emit OrderIntent(symbol, signed allowed, REBALANCE)
+        update the account copy with the simulated fill
+```
+
+Processing order inside each group is by symbol name, so the result is deterministic.
+
+A trade that crosses zero (long to short) is split into the reduction part and the increase part
+and each follows its own rule.
+
+### 4.3 `ReconcileConfig` and rounding
+
+| Field | Default | Meaning |
+|---|---|---|
+| `rebalance_tolerance_pct` | `0.0025` | Skip a change smaller than this fraction of equity. Stops churn caused by small equity moves. |
+| `cash_buffer_pct` | `0.002` | Fraction of equity kept unused, so that a gap between the decision price and the fill price does not push cash below zero. |
+
+These fields are part of `BacktestConfig` ([Spec 10](10_BACKTEST_ENGINE.md)).
+
+`round_toward_zero(x, step)` = `sign(x) * floor(abs(x) / step) * step`, computed with a small
+epsilon (`1e-9 * step`) so that `0.3000000001` does not become `0.2`. This function lives in
+`portfolio/reconciler.py` and is the only quantity-rounding function in the code base.
+
+### 4.4 What the reconciler does not do
+
+- It does not look at stops, drawdown or position modes. That is the weight pipeline and the risk
+  module ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md)).
+- It does not keep pending orders. Each bar it recomputes from the current account state.
+- It does not know about fill prices. A fill can still be reduced by the fill model
+  ([Spec 10](10_BACKTEST_ENGINE.md), section 4.3).
+
+## 5. Worked examples (these become unit tests)
+
+Unless stated: fee 10 bps, `cash_buffer_pct` 0.002, `rebalance_tolerance_pct` 0.0025, `max_leverage` 1.0.
+
+**E1. Lot rounding.** Equity 10,000, target weight 0.5, price 64,321.5, lot 0.00001.
+`target_qty = 5,000 / 64,321.5 = 0.0777373...` -> `0.07773`.
+
+**E2. Sells fund buys.** Holding 100 of A at price 100 (equity 10,000, cash 0). Targets A = 0 and
+B = 1.0, B at price 50, lot 0.01. B wants `10,000 / 50 = 200`.
+The sale of A is simulated first: cash `10,000 - 10 (fee) = 9,990`. Room for B is
+`9,990 * 0.998 = 9,970.02`; `max_open_qty = 9,970.02 / (50 * 1.001) = 199.2012`, rounded down to
+`199.20`. Result: `SELL 100 A`, `BUY 199.20 B`, and `Rejection(NO_CASH, wanted 200, allowed 199.20)`.
+
+**E3. Short refused.** Flat, `allow_short: false`, target -0.5, price 100, equity 10,000, lot 0.01 ->
+`Rejection(NO_SHORT, wanted -50, allowed 0)`, no intent. (The weight pipeline normally clips this
+earlier; the reconciler is the last line of defence.)
+
+**E4. Short opened.** Same, but `allow_short: true`. `target_qty = -50.00`. Room is `9,980`;
+`max_open_qty = 9,980 / 100.1 = 99.70`, which is enough. Intent: `SELL 50`.
+
+**E5. Leverage cap.** `allow_short: true`, `max_leverage` 1.0, target -1.5, price 100, equity 10,000.
+`target_qty = -150`. `max_open_qty = 99.70`. Intent `SELL 99.70` and
+`Rejection(NO_CASH, wanted -150, allowed -99.70)`.
+
+**E6. Tolerance.** Equity 10,000, tolerance 0.25% = 25. Holding 0.07773 at price 64,321.5.
+A new target quantity of `0.07793` changes the position by `0.0002` = 12.86 -> `BELOW_TOLERANCE`.
+A new target of `0.07833` changes it by `0.0006` = 38.59 -> `BUY 0.0006`.
+
+**E7. Minimum notional.** Equity 100, price 10, lot 0.1, `min_notional` 5, flat, target 0.03.
+`target_qty = 0.3` (value 3.0): above the tolerance (0.25) but below 5 -> `BELOW_MIN_NOTIONAL`,
+no intent.
+
+**E8. A full exit is never blocked.** Equity 100,000 (tolerance 250). Holding 0.3 of a symbol at
+price 10 (value 3), target 0 -> `SELL 0.3` is emitted although the value is below both the
+tolerance and `min_notional`.
+
+**E9. Held symbol without a price.** A symbol with a position has no bar on the decision bar ->
+`Rejection(NO_PRICE)`, no exception, no order.
+
+**E10. Average cost and PnL.** Buy 2 at 100, buy 2 at 110 (average 105), sell 3 at 120, fee 0:
+realized `3 * (120 - 105) = 45`; remaining 1 at average 105. Then sell 3 at 100 (flip): the closed
+part is 1 unit, `1 * (100 - 105) = -5`; new position -2 at average 100.
+
+## 6. Acceptance checklist
+
+- [ ] `SimAccount` satisfies the `Account` protocol (`isinstance` check with `runtime_checkable` plus the shared behaviour suite).
+- [ ] Examples E1 to E10 are unit tests.
+- [ ] Property test: for random targets and prices on a long-only profile with `max_leverage` 1, after reconcile and fill at the decision price, cash is never negative and no position is negative.
+- [ ] Property test: gross exposure never exceeds `equity * max_leverage` after fills at the decision price.
+- [ ] Property test: `equity - initial_cash = realized_pnl + unrealized_pnl - fees_paid` to within `1e-6` of equity after random fill sequences.
+- [ ] Mirror test: flipping all signs of positions and mirroring prices around the entry mirrors the PnL.
+- [ ] `reconcile` is deterministic: same inputs, same output order.
+- [ ] A symbol that is held but absent from `targets` is sold.
+- [ ] A symbol with no price on the decision bar is skipped with `NO_PRICE` and does not raise.
+- [ ] Quantity rounding exists in exactly one function.
+- [ ] Per-symbol `lot_size`, `min_qty`, `min_notional` from the instruments table override the profile defaults.
+
+## 7. Tasks
+
+`ACC-01` to `ACC-05` and `ACC-10` on the [task board](23_TASK_BOARD.md). (`ACC-06` to `ACC-09` were removed with the scope change; see the board's list of removed tasks.)
