@@ -23,6 +23,14 @@
 
 All paths and names follow [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md).
 
+### 1.0 Language split (decision D-39)
+
+Simulation is Rust, alphas and orchestration are Python ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)).
+In the **Files** column, paths starting with `crates/` are Rust and are shown in full; other paths are
+Python under `vector_trading/`. A task that touches both lists both. Rust tasks are estimated with
+the same sizes; expect a premium of 20 to 30% until the binding conventions exist
+(after `RS-02` to `RS-06`), and the PM re-estimates after M0.
+
 ### 1.1 Notes on the existing prototype
 
 The repository contains an early prototype of several modules. Task `FND-11` audits it against
@@ -51,23 +59,40 @@ Notes / decisions:
 ## 2. Lane FND: Foundation
 
 Specs: [02](02_ARCHITECTURE.md), [03](03_DATA_MODEL_AND_CONTRACTS.md), [19](19_CODING_RULES.md).
-Everything else waits for this lane. Keep it short and finish it first.
+Everything else waits for this lane (and the Rust workspace of lane RS). Keep it short and finish it first. `FND-01` is done; the switch of the build backend to `maturin` belongs to `RS-02`.
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
 | [x] | FND-01 | Repository hygiene: `pyproject.toml` (Python 3.11+, Polars 1.0+, extras `dev`, `reference`, `binance` (httpx, websockets), `tui`, ruff and mypy config), `Makefile` with `make check`, pre-commit, `.gitignore`, CODEOWNERS from Spec 21 §3, pull request template | M0 | S | Q-01, Q-02 | `pyproject.toml`, `Makefile`, `.pre-commit-config.yaml`, `.github/` | `make check` runs format, lint, types, tests; `pip install -e .` installs only core dependencies |
 | [ ] | FND-02 | CI pipeline: jobs `lint`, `types`, `test` (3.11, 3.12), `contracts`, coverage gates, nightly job skeleton | M0 | M | FND-01 | `.github/workflows/` | Spec 20 §9 jobs exist and run on a pull request |
-| [ ] | FND-03 | Package skeleton: every package and module of Spec 02 §2 with a module docstring, `__all__`, signatures and `NotImplementedError` bodies | M0 | M | FND-01 | all `__init__.py`, empty module files | Spec 02 §8 item 1; `import vector_trading` works |
-| [ ] | FND-04 | Exception tree (including `CancelledError`) | M0 | S | FND-03 | `errors.py` | Spec 03 §9 tree exists; each class has a test; `ProfileValidationError.problems` works |
-| [ ] | FND-05 | Domain types: enums and dataclasses, `approx_equal`, constants (`BPS`) | M0 | M | FND-03 | `core/types.py` | Spec 03 §5 classes exist with validation tests |
-| [ ] | FND-06 | Panel schema constants and the `validate_panel` signature | M0 | S | FND-03 | `core/schema.py` | Column constants exist; a grep test forbids panel column literals elsewhere |
-| [ ] | FND-07 | Architecture tests: layer import rule, pandas and NumPy bans, network libraries only in the two Binance modules, no heavy imports at package import, no `print` | M0 | S | FND-03 | `tests/test_architecture.py` | Each rule fails on a deliberately bad sample module and passes on the tree |
+| [ ] | FND-03 | Package skeleton: every Python package and module of Spec 02 §2 with a module docstring, `__all__`, signatures and `NotImplementedError` bodies; the Rust modules of Spec 25 §4 as empty files with `//!` docs | M0 | M | FND-01, RS-01 | all `__init__.py`, empty module files, `crates/vt-core/src/**` stubs | Spec 02 §8 item 1; `import vector_trading` works; `cargo build` works |
+| [ ] | FND-04 | Exception tree (including `CancelledError`) in Python, and `VtError` / `ErrorKind` in Rust | M0 | S | FND-03 | `errors.py`, `crates/vt-core/src/error.rs` | Spec 03 §9 tree exists; each class has a test; `ProfileValidationError.problems` works; Rust kinds map 1:1 (Spec 25 §8) |
+| [ ] | FND-05 | Domain types: Rust enums and structs with `serde`, Python mirrors, `approx_equal`, constants (`BPS`) | M0 | M | FND-03 | `core/types.py`, `crates/vt-core/src/types.rs` | Spec 03 §5 classes exist in both languages with validation tests; enum contract test (after `RS-05`) |
+| [ ] | FND-06 | Panel schema constants (Python and Rust) and the `validate_panel` signature | M0 | S | FND-03 | `core/schema.py`, `crates/vt-core/src/schema.rs` | Column constants exist and agree; a grep test forbids panel column literals elsewhere |
+| [ ] | FND-07 | Architecture tests: Python layer import rule, pandas and NumPy bans, network libraries only in the two Binance modules, no heavy imports and no `_core` load at package import, no `print` | M0 | S | FND-03 | `tests/test_architecture.py` | Each rule fails on a deliberately bad sample module and passes on the tree (the Rust architecture test is `RS-01`) |
 | [ ] | FND-08 | Public API exports and the stored-list test | M0 | S | FND-03 | `__init__.py`, `tests/unit/test_public_api.py` | Spec 03 §8 list equals `__all__` |
-| [ ] | FND-09 | Contract freeze: `Account` protocol, `MarketProfile`, `RiskConfig`, `BacktestConfig`, `BacktestResult`, `AlphaSpec`, `CheckReport` as typed definitions without logic, `to_dict` / `from_dict` signatures. Review meeting with all lane leads, then freeze. | M0 | M | FND-05 | definitions only, in the modules named by Spec 03 §7 | All lane leads approve; Spec 03 status line updated to "Frozen" with the date |
+| [ ] | FND-09 | Contract freeze: `Account` trait, `MarketProfile`, `RiskConfig`, `BacktestConfig`, `BacktestResult`, `AlphaSpec`, `CheckReport` as typed definitions without logic, `to_dict` / `from_dict` signatures, and the `_core` function signatures of Spec 25 §6 as Rust stubs. Review meeting with all lane leads, then freeze. | M0 | M | FND-05, RS-03, RS-05 | definitions only, in the modules named by Spec 03 §7 and Spec 25 §6 | All lane leads approve; Spec 03 and Spec 25 §6 marked "Frozen" with the date |
 | [ ] | FND-10 | Shared test fixtures and fakes: panel builders, `FakeAccount`, `FixedClock`, test profiles, `clean_registries`, a deliberately leaky alpha in `tests/fixtures/alphas/leaky.py` | M0 | M | FND-05, FND-09 | `tests/conftest.py`, `tests/fixtures/` | Spec 20 §7 fixtures exist with a README |
 | [x] | FND-11 | Prototype audit: for each existing module, write "refactor" or "rewrite" and the gaps against its spec, as a comment on the matching tasks | M0 | S | - | `specs/acceptance/prototype_audit.md` | Every prototype module has a verdict; answers Q-14 |
 | [x] | FND-12 | Agent instruction file at the repository root pointing to Specs 03, 19, 21 and the brief template | M0 | S | - | repository root instruction file | Spec 21 §12 item 3 |
-| [ ] | FND-13 | `ProgressEvent`, `ProgressCallback` and `CancelToken` (`check`, `wait`, thread-safe `cancel`) | M0 | S | FND-03, FND-04 | `core/progress.py`, `tests/unit/core/test_progress.py` | Spec 03 §5.1; `wait()` returns at once when cancelled; `check()` raises `CancelledError` |
+| [ ] | FND-13 | `ProgressEvent`, `ProgressCallback` and `CancelToken` (`check`, `wait`, thread-safe `cancel`) wrapping `_core.CancelFlag` | M0 | S | FND-03, FND-04, RS-06 | `core/progress.py`, `tests/unit/core/test_progress.py` | Spec 03 §5.1; `wait()` returns at once when cancelled; `check()` raises `CancelledError`; Rust sees the flag without the GIL |
+
+## 2A. Lane RS: Rust Workspace and Binding
+
+Spec: [25](25_RUST_CORE_AND_PYTHON_BINDING.md). This lane makes the Rust core buildable, importable
+and safe to call from Python. It runs in parallel with `FND-03` to `FND-08` and must finish its M0
+tasks before the contract freeze. After that, every lane delivers its own Rust modules.
+
+| | ID | Task | MS | Size | Depends on | Files | Done when |
+|---|---|---|---|---|---|---|---|
+| [ ] | RS-01 | Cargo workspace (`vt-core`, `vt-py`), pinned toolchain, `rustfmt` and `clippy` configuration with the denied lints of Spec 25 §5, `deny.toml`, the Rust architecture test (no PyO3, network, database crates in `vt-core`; no `std::fs`, `std::env`, `SystemTime`, `Instant` outside tests; module layering), CI job `rust` | M0 | S | FND-01 | `Cargo.toml`, `rust-toolchain.toml`, `deny.toml`, `crates/vt-core/Cargo.toml`, `crates/vt-core/src/lib.rs`, `crates/vt-core/tests/architecture.rs`, `.github/workflows/` (rust job, via FND-02) | `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `cargo deny check` pass; the architecture test fails on a deliberately bad sample |
+| [ ] | RS-02 | `vt-py` crate, `maturin` as build backend (mixed layout), module `vector_trading._core` with `version()`, lazy import from Python, `ConfigError` with an install hint when the extension is missing, CI job `build` | M0 | M | RS-01 | `crates/vt-py/**`, `pyproject.toml` (build backend part), `vector_trading/core/_native.py` | Spec 25 §15 items 1, 8; `maturin develop` then `python -c "import vector_trading._core as c; print(c.version())"` works; `import vector_trading` does not load `_core` |
+| [ ] | RS-03 | **Frame exchange spike and decision record.** Round trip a 1-million-row panel through `pyo3-polars`; prove zero copy (buffer address or timing); release the GIL and run two ledger-like calls in two threads; test the minimum and latest Python Polars against the pinned Rust Polars; decide `abi3` or per-version wheels; write the findings into Spec 25 §7 and §11 and `docs/` | M0 | M | RS-02 | `crates/vt-py/src/frames.rs`, `tests/unit/test_core_frames.py`, `docs/rust_binding_notes.md` | Spec 25 §15 items 5, 6; Q-16 and Q-17 answered with evidence; risk R-12 updated |
+| [ ] | RS-04 | `VtError` to Python exception mapping (all kinds of Spec 25 §8, `.details`, `.problems`), panic guard to `InternalError`, a test hook that panics | M0 | M | FND-04, RS-02 | `crates/vt-py/src/errors.rs`, `tests/unit/test_core_errors.py` | Spec 25 §15 item 7; every `ErrorKind` has a test; messages keep the three-part form |
+| [ ] | RS-05 | Rust enums, structs and config definitions with `serde` (types, `RiskConfig`, `BacktestConfig`, `MarketProfile` shells), `_core.defaults()`, dict parsing with unknown-key hints, and the contract tests that compare enums, defaults and column names with the Python mirrors | M0 | M | FND-05, RS-02 | `crates/vt-core/src/{types,schema}.rs` (with FND), `crates/vt-py/src/types.rs`, `tests/unit/test_core_contract.py` | Spec 25 §9 table; the contract test fails when a value differs in one language |
+| [ ] | RS-06 | `CancelFlag` (atomic, read without the GIL), progress callback plumbing with the cadence of Spec 25 §10, `py.allow_threads` conventions and a test helper that proves GIL release | M0 | S | RS-02 | `crates/vt-py/src/runtime.rs`, `tests/unit/test_core_runtime.py` | Spec 25 §10; cancel returns within 2 s in a Rust loop test; progress is called at most 100 times per run |
+| [ ] | RS-07 | Deterministic helpers: seeded PRNG (`rng.rs`), `libm` wrappers, canonical ordering helpers, the determinism test harness (byte-identical outputs, thread-count invariance) used by later lanes | M1 | S | RS-01 | `crates/vt-core/src/rng.rs`, `crates/vt-core/tests/determinism.rs` | Spec 25 §5 determinism rows; PRNG has fixed expected values on a stored seed |
+| [ ] | RS-08 | Packaging and release: `maturin` wheels for the platforms of Q-16 in CI, sdist, wheel smoke test in a clean environment, `setup.sh` toolchain check hooks, release notes template | M3 | M | RS-03, DOC-01 | `.github/workflows/` (release), `docs/releasing.md` (Rust part) | Spec 25 §11; a clean machine installs the wheel without a Rust toolchain and runs `pbt backtest` |
 
 ## 3. Lane SER: Series and DataFrame
 
@@ -102,7 +127,7 @@ task. Up to six developers can work here at once.
 | [ ] | TA-07 | Tier 1 statistics operators | M1 | M | TA-02, SER-04 | `ta/ts_stats.py` | Spec 05 §4.5 |
 | [ ] | TA-08 | Tier 1 cross-sectional operators | M1 | M | TA-02 | `ta/cs.py` | Spec 05 §4.6 including the null rule and deterministic ties |
 | [ ] | TA-09 | Tier 1 transforms and utilities: `tf_*`, `ref`, `if_else`, `ts_latch` | M1 | M | TA-02 | `ta/tf.py`, `ta/util.py` | Spec 05 §4.7, §4.8 |
-| [ ] | TA-10 | Loop-kernel infrastructure and recursive operators: `ts_kama`, `ts_supertrend`, `ts_psar`, `tf_heikin_ashi` | M2 | L | TA-03 | `ta/_kernels.py` (plus the public wrappers in their modules, coordinated with TA-11) | Spec 05 §7; each kernel matches its slow reference |
+| [ ] | TA-10 | Rust loop-kernel infrastructure and recursive operators: `kama`, `supertrend`, `psar`, `heikin_ashi` kernels in `vt-core`, bound through `_core.kernels`, with the Python wrappers | M2 | L | TA-03, RS-03 | `crates/vt-core/src/kernels/*.rs` (not `mod.rs`), `crates/vt-py/src/kernels.rs` (with RS), `ta/_kernels.py`, wrappers in their `ta/*.py` modules (coordinated with TA-11) | Spec 05 §7; each kernel matches its slow reference in a `proptest`; no NumPy anywhere |
 | [ ] | TA-11 | Tier 2 trend operators (non-recursive) | M2 | M | TA-03 | `ta/ts_trend.py` | Spec 05 §5 row 1 |
 | [ ] | TA-12 | Tier 2 momentum operators | M2 | L | TA-04 | `ta/ts_momentum.py` | Spec 05 §5 row 2 |
 | [ ] | TA-13 | Tier 2 volatility and volume operators, `session_start`, anchored VWAP | M2 | M | TA-05, TA-06, PRF-02 | `ta/ts_volatility.py`, `ta/ts_volume.py` | Spec 05 §5 rows 3 and 4 |
@@ -116,11 +141,11 @@ Spec: [07](07_MARKET_PROFILES.md).
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
-| [ ] | PRF-01 | `MarketProfile` with all fields, `validate_profile_dict` collecting every problem, unknown-key hint, stable `to_dict` | M1 | M | FND-09 | `core/profile.py` | Spec 07 §2, §3 |
-| [ ] | PRF-02 | `TradingCalendar`: trading days, sessions, bar start, daily bar end | M1 | S | PRF-01 | `core/calendar.py` | Spec 07 §4; the worked examples as tests |
-| [ ] | PRF-03 | Built-in `binance_spot` YAML, loading from package data, `get_profile`, `list_profiles`, user directory override, `extends` | M1 | M | PRF-01 | `profiles/binance_spot.yaml`, `core/profile.py` (loader part) | Spec 07 §5, §6 |
-| [ ] | PRF-04 | Calendar edge-case tests: weekday session profile, holiday, year boundary, 24x7 profile, intraday bar start | M1 | S | PRF-02 | `tests/unit/core/test_calendar_edges.py` | Spec 07 §8 calendar items |
-| [ ] | PRF-05 | Instruments table loader, `TradingRules` and `SymbolRules` with profile fallback | M1 | S | FND-06, PRF-01 | `core/instruments.py` | Spec 03 §2; Spec 08 §2 |
+| [ ] | PRF-01 | `MarketProfile` (Rust struct, Python dataclass) with all fields, validation collecting every problem, unknown-key hint, stable `to_dict`, `_core.validate_profile` | M1 | M | FND-09 | `crates/vt-core/src/profile.rs`, `core/profile.py` | Spec 07 §2, §3 |
+| [ ] | PRF-02 | `TradingCalendar` in Rust: trading days, sessions, bar start, daily bar end; the Python wrapper | M1 | S | PRF-01 | `crates/vt-core/src/calendar.rs`, `core/calendar.py` | Spec 07 §4; the worked examples as tests |
+| [ ] | PRF-03 | Built-in `binance_spot` YAML, loading from package data in Python, `get_profile`, `list_profiles`, user directory override, `extends` (the merged dict is validated by Rust) | M1 | M | PRF-01 | `profiles/binance_spot.yaml`, `core/profile.py` (loader part) | Spec 07 §5, §6 |
+| [ ] | PRF-04 | Calendar edge-case tests: weekday session profile, holiday, year boundary, 24x7 profile, intraday bar start | M1 | S | PRF-02 | `crates/vt-core/tests/calendar_edges.rs`, `tests/unit/core/test_calendar_edges.py` | Spec 07 §8 calendar items |
+| [ ] | PRF-05 | Instruments table loader (Python), `TradingRules` and `SymbolRules` with profile fallback (Rust) | M1 | S | FND-06, PRF-01 | `crates/vt-core/src/rules.rs`, `core/instruments.py` | Spec 03 §2; Spec 08 §2 |
 | [ ] | PRF-06 | CLI group `profiles`: list, show, validate, init, calendar | M1 | M | PRF-03, CLI-01, CLI-13 | `cli/cmd_profiles.py` | Spec 07 §7; JSON validated against schemas |
 | [ ] | PRF-07 | Remove prototype profile constants and the other-market and mandate-variant YAML files in the repository `profiles/` directory; keep one custom example (`binance_spot_longshort.yaml`) | M1 | S | PRF-03, RSK-01 | `core/profile.py`, repository `profiles/` | No `position_mode` or removed field in any profile; examples still run |
 | [ ] | PRF-08 | **Human task.** Verify every value of `binance_spot` against the venue's documentation and record source and date in the YAML | M1 | S | PRF-03, Q-03 | `profiles/binance_spot.yaml` | Spec 07 §5.3 table fully checked and signed in `specs/acceptance/` |
@@ -132,12 +157,12 @@ run in parallel once `ACC-01` is done.
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
-| [ ] | ACC-01 | `Account` protocol, `AccountSnapshot` construction helper, shared behaviour test suite that any implementation must pass | M1 | M | FND-09 | `portfolio/account.py`, `tests/unit/portfolio/account_suite.py` | Suite runs against `FakeAccount` |
-| [ ] | ACC-02 | `SimAccount`: cash, signed positions at average cost, fees, realized PnL, buying power (`max_open_qty`), snapshot | M1 | M | ACC-01, PRF-05 | `portfolio/sim_account.py` | Spec 08 §3; example E10; passes the shared suite |
-| [ ] | ACC-03 | `round_toward_zero` and `ReconcileConfig` | M1 | S | FND-05 | `portfolio/reconciler.py` (top part) | Spec 08 §5.3, §5.4 with property test |
-| [ ] | ACC-04 | Reconciler algorithm with `SymbolRules` | M1 | M | ACC-01, ACC-03, PRF-05 | `portfolio/reconciler.py` | Spec 08 §4; examples E1 to E9 |
-| [ ] | ACC-05 | Remove the prototype reconciler module and its imports; port its useful tests | M1 | S | ACC-04 | `core/reconciler.py` (delete), tests | No import of the old path remains |
-| [ ] | ACC-10 | Property tests for `SimAccount` with the reconciler | M2 | M | ACC-02, ACC-04 | `tests/unit/portfolio/test_properties.py` | Spec 08 §6 property and mirror items |
+| [ ] | ACC-01 | `Account` trait, `AccountSnapshot` construction helper, shared behaviour test suite that any implementation must pass | M1 | M | FND-09 | `crates/vt-core/src/account.rs`, `crates/vt-core/tests/account_suite.rs` | Suite runs against a fake account |
+| [ ] | ACC-02 | `SimAccount`: cash, signed positions at average cost, fees, realized PnL, buying power (`max_open_qty`), snapshot | M1 | M | ACC-01, PRF-05 | `crates/vt-core/src/sim_account.rs` | Spec 08 §3; example E10; passes the shared suite |
+| [ ] | ACC-03 | `round_toward_zero` and `ReconcileConfig` | M1 | S | FND-05 | `crates/vt-core/src/reconciler.rs` (top part) | Spec 08 §4.3 with property test |
+| [ ] | ACC-04 | Reconciler algorithm with `SymbolRules`, and `_core.reconcile` | M1 | M | ACC-01, ACC-03, PRF-05 | `crates/vt-core/src/reconciler.rs`, `crates/vt-py/src/reconcile.rs` (with RS) | Spec 08 §4; examples E1 to E9 |
+| [ ] | ACC-05 | Remove the prototype Python reconciler module and its imports; port its useful tests to the worked examples | M1 | S | ACC-04 | `core/reconciler.py` (delete), tests | No import of the old path remains |
+| [ ] | ACC-10 | Property tests for `SimAccount` with the reconciler (`proptest`) | M2 | M | ACC-02, ACC-04 | `crates/vt-core/tests/properties_account.rs` | Spec 08 §6 property and mirror items |
 
 ## 7. Lane RSK: Risk and Weight Pipeline
 
@@ -145,16 +170,16 @@ Spec: [09](09_RISK_AND_WEIGHT_PIPELINE.md).
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
-| [ ] | RSK-01 | `RiskConfig` with validation and YAML loading; remove the prototype risk module | M1 | M | FND-09, PRF-01 | `risk/config.py`, `engine/risk.py` (delete) | Spec 09 §2 |
-| [ ] | RSK-02 | Weight pipeline steps 0, 3, 4, 7 (sanitize, position mode, asset cap, gross limit) with rule codes | M1 | M | RSK-01 | `portfolio/weights.py` | Spec 09 §3; examples W1 to W3 |
-| [ ] | RSK-03 | Pipeline steps 5 and 6 (sector cap, balance) | M2 | S | RSK-02, PRF-05 | `portfolio/weights.py` | Examples W4, W5 |
-| [ ] | RSK-04 | `RiskState` with serialization | M1 | S | FND-05 | `risk/state.py` | Spec 09 §6; round trip test |
-| [ ] | RSK-05 | Stops: reference prices, levels, triggers, both execution models, time stop | M2 | L | RSK-04 | `risk/stops.py` | Spec 09 §4.1 to §4.3; examples W6, W7; symmetry test |
-| [ ] | RSK-06 | Re-entry block and pipeline step 1 | M2 | M | RSK-05, RSK-02 | `risk/stops.py`, `portfolio/weights.py` | Spec 09 §4.5; example W8 |
-| [ ] | RSK-07 | Circuit breakers and pipeline step 2 | M2 | M | RSK-04, RSK-02 | `risk/breakers.py`, `portfolio/weights.py` | Spec 09 §5; example W9 |
-| [ ] | RSK-09 | Property tests for the pipeline | M2 | S | RSK-03 | `tests/unit/portfolio/test_weights_properties.py` | Spec 09 §10 items 3 to 5 |
+| [ ] | RSK-01 | `RiskConfig` (Rust struct with validation, Python dataclass mirror, YAML loading in Python); remove the prototype risk module | M1 | M | FND-09, PRF-01 | `crates/vt-core/src/risk/config.rs`, `risk/config.py`, `engine/risk.py` (delete) | Spec 09 §2 |
+| [ ] | RSK-02 | Weight pipeline steps 0, 3, 4, 7 (sanitize, position mode, asset cap, gross limit) with rule codes, and `_core.apply_weight_pipeline` | M1 | M | RSK-01 | `crates/vt-core/src/weights.rs` | Spec 09 §3; examples W1 to W3 |
+| [ ] | RSK-03 | Pipeline steps 5 and 6 (sector cap, balance) | M2 | S | RSK-02, PRF-05 | `crates/vt-core/src/weights.rs` | Examples W4, W5 |
+| [ ] | RSK-04 | `RiskState` with serialization (`serde`) | M1 | S | FND-05 | `crates/vt-core/src/risk/state.rs` | Spec 09 §6; round trip test |
+| [ ] | RSK-05 | Stops: reference prices, levels, triggers, both execution models, time stop | M2 | L | RSK-04 | `crates/vt-core/src/risk/stops.rs` | Spec 09 §4.1 to §4.3; examples W6, W7; symmetry test |
+| [ ] | RSK-06 | Re-entry block and pipeline step 1 | M2 | M | RSK-05, RSK-02 | `crates/vt-core/src/risk/stops.rs`, `crates/vt-core/src/weights.rs` | Spec 09 §4.5; example W8 |
+| [ ] | RSK-07 | Circuit breakers and pipeline step 2 | M2 | M | RSK-04, RSK-02 | `crates/vt-core/src/risk/breakers.rs`, `crates/vt-core/src/weights.rs` | Spec 09 §5; example W9 |
+| [ ] | RSK-09 | Property tests for the pipeline (`proptest`) | M2 | S | RSK-03 | `crates/vt-core/tests/properties_weights.rs` | Spec 09 §10 items 3 to 5 |
 
-`RSK-03`, `RSK-06` and `RSK-07` all touch `portfolio/weights.py`: schedule them in sequence or
+`RSK-03`, `RSK-06` and `RSK-07` all touch `crates/vt-core/src/weights.rs`: schedule them in sequence or
 give them to one developer.
 
 ## 8. Lane ENG: Backtest Engine and Checker
@@ -164,21 +189,21 @@ and `ENG-09` are independent files and can start as soon as the contracts are fr
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
-| [ ] | ENG-01 | `BacktestConfig` with validation | M1 | S | FND-09 | `engine/config.py` | Spec 10 §3 |
-| [ ] | ENG-02 | Fill model: reference price, slippage, fee, volume cap, size floors, affordability, missing bar | M1 | M | PRF-05, ACC-01 | `engine/fills.py` | Spec 10 §4.3 |
-| [ ] | ENG-03 | Backtest loop with `SimAccount`: preparation, open and close fills, mark to market, decide; alpha output validation | M1 | L | ENG-01, ENG-02, ACC-04, RSK-02, REG-01, SER-05 | `engine/backtest.py` | Spec 10 §4.1, §4.2 steps 1, 3, 4, 6; §10 items 1 to 4 |
-| [ ] | ENG-04 | Metrics and the `METRICS` registry | M1 | M | FND-05 | `engine/metrics.py` | Spec 10 §5 on a hand-computed fixture, including `None` cases |
-| [ ] | ENG-05 | `BacktestResult`: tables, diagnostics, summary with the assumptions block, `to_dict`, `to_parquet` | M1 | M | FND-09 | `engine/result.py` | Spec 10 §6 |
-| [ ] | ENG-08 | Loop integration of stops and breakers | M2 | M | ENG-03, RSK-05, RSK-07 | `engine/backtest.py` | Spec 10 §4.2 steps 2, 5 |
+| [ ] | ENG-01 | `BacktestConfig` (Rust validation and defaults, Python dataclass mirror) | M1 | S | FND-09 | `crates/vt-core/src/sim/config.rs`, `engine/config.py` | Spec 10 §3 |
+| [ ] | ENG-02 | Fill model: reference price, slippage, fee, volume cap, size floors, affordability, missing bar | M1 | M | PRF-05, ACC-01 | `crates/vt-core/src/sim/fills.rs` | Spec 10 §4.3 |
+| [ ] | ENG-03 | Rust `Simulator::step` and the ledger loop with `SimAccount`: preparation into flat arrays, open and close fills, mark to market, decide; `_core.run_backtest` and `LedgerOutput`; the Python wrapper (alpha evaluation, output validation, frame hand-over) | M1 | L | ENG-01, ENG-02, ACC-04, RSK-02, REG-01, SER-05, RS-03, RS-06 | `crates/vt-core/src/sim/{step,ledger}.rs`, `crates/vt-py/src/backtest.rs` (with RS), `engine/backtest.py` | Spec 10 §4.1, §4.2 steps 1, 3, 4, 6; §10 items 1 to 4; Spec 25 §15 items 6, 9 |
+| [ ] | ENG-04 | Metrics and the `METRICS` registry (Rust), `_core.compute_metrics` and `metrics_registry` | M1 | M | FND-05 | `crates/vt-core/src/metrics.rs`, `engine/metrics.py` | Spec 10 §5 on a hand-computed fixture, including `None` cases |
+| [ ] | ENG-05 | Rust result tables and diagnostics; Python `BacktestResult` with summary and the assumptions block, `to_dict`, `to_parquet` | M1 | M | FND-09 | `crates/vt-core/src/sim/result.rs`, `engine/result.py` | Spec 10 §6 |
+| [ ] | ENG-08 | Loop integration of stops and breakers | M2 | M | ENG-03, RSK-05, RSK-07 | `crates/vt-core/src/sim/step.rs` | Spec 10 §4.2 steps 2, 5 |
 | [ ] | ENG-09 | Prefix test: sampling, comparison, mismatch report | M1 | M | SER-05, REG-01 | `engine/check.py` | Spec 06 §3 |
 | [ ] | ENG-10 | Lookback measurement and `CheckReport` | M2 | M | ENG-09 | `engine/check.py` | Spec 06 §4, §7 |
-| [ ] | ENG-11 | Pre-check inside `backtest` and `optimize`; `checked` flag in results | M1 | S | ENG-03, ENG-09 | `engine/backtest.py` | Spec 06 §10 items 6, 7 |
+| [ ] | ENG-11 | Pre-check inside `backtest` and `optimize` (Python); `checked` flag in results | M1 | S | ENG-03, ENG-09 | `engine/backtest.py` | Spec 06 §10 items 6, 7 |
 | [ ] | ENG-12 | `compare()` and `ComparisonResult` with benchmarks | M2 | M | ENG-03, RSK-01 | `engine/compare.py` | Spec 09 §7 |
-| [ ] | ENG-13 | Positions frame recording and its invariant test | M2 | S | ENG-03 | `engine/backtest.py`, `engine/result.py` | Spec 03 §4 |
-| [ ] | ENG-14 | **Human-checked.** Golden scenarios with written arithmetic: basic (M1), shorts, stops (M2); determinism test | M1 | L | ENG-03 | `tests/golden/backtest_*/` | Spec 10 §9; a second person verified the arithmetic |
+| [ ] | ENG-13 | Positions frame recording and its invariant test | M2 | S | ENG-03 | `crates/vt-core/src/sim/result.rs`, `engine/result.py` | Spec 03 §4 |
+| [ ] | ENG-14 | **Human-checked.** Golden scenarios with written arithmetic: basic (M1), shorts, stops (M2); determinism test; read by `cargo test` and `pytest` | M1 | L | ENG-03, RS-07 | `tests/golden/backtest_*/`, `crates/vt-core/tests/golden.rs`, `tests/integration/test_golden_backtest.py` | Spec 10 §9; a second person verified the arithmetic; both suites pass on the same files |
 | [ ] | ENG-15 | `combine_alphas` | M2 | S | REG-01, TA-08 | `engine/combine.py` | Spec 10 §7 |
 
-`ENG-03`, `ENG-08`, `ENG-11`, `ENG-13` share `engine/backtest.py`: one owner, in sequence.
+`ENG-03`, `ENG-08`, `ENG-13` share `crates/vt-core/src/sim/` and `ENG-03`, `ENG-11` share `engine/backtest.py`: one owner per file, in sequence.
 
 ## 9. Lane REG: Registry and Alphas
 
@@ -206,13 +231,13 @@ M1 so single backtests can be saved.
 | [ ] | OPT-02 | `save_backtest`, `get_run` with prefix lookup, `list_runs`, artifacts as compressed Parquet | M1 | M | OPT-01, ENG-05 | `store/snapshots.py` | Spec 12 §5.4 for single runs |
 | [ ] | OPT-03 | `config_hash` canonical form and reuse lookup | M1 | S | OPT-02, DAT-04 | `store/hashing.py` | Spec 12 §5.2; one-byte data change alters the hash |
 | [ ] | OPT-04 | Remove the prototype snapshot module and update imports | M1 | S | OPT-02 | `optimize/snapshots.py` (delete) | No import of the old path remains |
-| [ ] | OPT-05 | Grid parsing, expansion, `max_combos`, experiment file loader | M3 | M | REG-01 | `optimize/grid.py` | Spec 12 §2.1, §2.3, §2.4 |
-| [ ] | OPT-06 | Constraint evaluator on `ast` | M3 | S | - | `optimize/constraint.py` | Spec 12 §2.2 |
-| [ ] | OPT-07 | Train/test split | M3 | S | ENG-03 | `optimize/split.py` | Spec 12 §3 |
-| [ ] | OPT-08 | Sweep runner: evaluation, eligibility, ranking, error capture, progress callback, top-k artifacts | M3 | L | OPT-05, OPT-06, OPT-07, ENG-11 | `optimize/runner.py` | Spec 12 §4 |
-| [ ] | OPT-09 | Overfitting indicators | M3 | S | OPT-08 | `optimize/overfit.py` | Spec 12 §3.1 |
+| [ ] | OPT-05 | Grid parsing, expansion, `max_combos` (Rust); experiment file loader (Python) | M3 | M | REG-01, RS-02 | `crates/vt-core/src/optimize/grid.rs`, `optimize/grid.py` | Spec 12 §2.1, §2.3, §2.4 |
+| [ ] | OPT-06 | Constraint evaluator (hand-written parser in Rust) | M3 | S | RS-02 | `crates/vt-core/src/optimize/constraint.rs` | Spec 12 §2.2 |
+| [ ] | OPT-07 | Train/test split (Rust) and `_core.run_split` | M3 | S | ENG-03 | `crates/vt-core/src/optimize/split.rs` | Spec 12 §3 |
+| [ ] | OPT-08 | Sweep runner: Python orchestration (alpha evaluation, ledger calls, error capture, progress callback, top-k artifacts) and Rust ranking with eligibility | M3 | L | OPT-05, OPT-06, OPT-07, ENG-11 | `optimize/runner.py`, `crates/vt-core/src/optimize/rank.rs` | Spec 12 §4 |
+| [ ] | OPT-09 | Overfitting indicators (Rust) | M3 | S | OPT-08 | `crates/vt-core/src/optimize/overfit.rs` | Spec 12 §3.1 |
 | [ ] | OPT-10 | `save_optimization`, `save_comparison`, `list_steps`, `delete_run`; atomicity test | M3 | M | OPT-02, OPT-08 | `store/snapshots.py` | Spec 12 §5.4; §7 item 9 |
-| [ ] | OPT-11 | Parallel execution with `jobs` | M3 | M | OPT-08 | `optimize/runner.py` | Same result object for `jobs=1` and `jobs=4` |
+| [ ] | OPT-11 | Parallel execution with `jobs` on threads (GIL released) | M3 | M | OPT-08, RS-06 | `optimize/runner.py` | Same result object for `jobs=1` and `jobs=4`; two threads run ledgers concurrently |
 | [ ] | OPT-12 | Backlog: walk-forward analysis, deflated Sharpe ratio | M6 | L | OPT-09 | `optimize/` | Design note first |
 
 ## 11. Lane CLI: Command Line
@@ -243,11 +268,11 @@ Spec: [14](14_DATA_LOADING_AND_INGESTION.md). `DAT-07`, `DAT-09`, `DAT-12` and `
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
-| [ ] | DAT-01 | `load_data`: formats, aliases, datetime normalization, sorting, interval inference | M1 | M | FND-06, PRF-02, SER-05 | `data/loader.py` | Spec 14 §2, §3 |
-| [ ] | DAT-02 | `validate_panel` error rules (including `unsupported_adj_factor`) and `ValidationReport` | M1 | M | FND-06 | `data/validate.py` | Spec 14 §4 error rules, one failing fixture each |
-| [ ] | DAT-03 | Sample generator (hourly crypto-like panel and instruments table, also daily and 5-minute), deterministic; regenerate the committed sample | M1 | M | PRF-02 | `data/sample.py`, repository `data/sample_crypto_panel.parquet`, `data/sample_instruments.csv`, `.gitignore` | Spec 14 §7; byte-identical for the same seed |
+| [ ] | DAT-01 | `load_data`: read formats in Python, then aliases, datetime normalization, sorting, interval inference in Rust (`normalize_panel`) | M1 | M | FND-06, PRF-02, SER-05 | `crates/vt-core/src/panel.rs` (normalize part), `data/loader.py` | Spec 14 §2, §3 |
+| [ ] | DAT-02 | `validate_panel` error rules (including `unsupported_adj_factor`) and `ValidationReport` (Rust) with the Python wrapper | M1 | M | FND-06 | `crates/vt-core/src/panel.rs` (validate part), `data/validate.py` | Spec 14 §4 error rules, one failing fixture each |
+| [ ] | DAT-03 | Sample generator in Rust (hourly crypto-like panel and instruments table, also daily and 5-minute), deterministic; Python writer; regenerate the committed sample | M1 | M | PRF-02, RS-07 | `crates/vt-core/src/sample.rs`, `data/sample.py`, repository `data/sample_crypto_panel.parquet`, `data/sample_instruments.csv`, `.gitignore` | Spec 14 §7; identical table for the same seed on every platform |
 | [ ] | DAT-04 | File and directory fingerprint | M1 | S | - | `data/fingerprint.py` | Spec 14 §5 |
-| [ ] | DAT-05 | Validation warning rules that need the calendar | M2 | S | DAT-02, PRF-02 | `data/validate.py` | Spec 14 §4 warning rules |
+| [ ] | DAT-05 | Validation warning rules that need the calendar | M2 | S | DAT-02, PRF-02 | `crates/vt-core/src/panel.rs` (warnings part) | Spec 14 §4 warning rules |
 | [ ] | DAT-07 | CLI group `data`: inspect, validate, sample, convert | M1 | M | DAT-01, DAT-02, DAT-03, CLI-01, CLI-13 | `cli/cmd_data.py` | Spec 14 §6 (without `fetch` and the dataset commands) |
 | [ ] | DAT-08 | `BinanceClient`: exchange filters to instruments table, klines with pagination, closed bars only, rate-limit retry, recorded-response tests. **A person verifies endpoints and limits against current public docs.** | M2 | M | DAT-01, DAT-02, FND-04 | `data/sources/binance.py`, `tests/fixtures/binance/rest/` | Spec 14 §8 and its acceptance items |
 | [ ] | DAT-09 | `pbt data fetch binance` with `--append`, `--instruments-out`, atomic write and post-fetch validation | M2 | S | DAT-08, DAT-07 | `cli/cmd_data.py` | Spec 14 §6, §8; append equals full fetch |
@@ -264,11 +289,11 @@ by `LIV-12` only.
 |---|---|---|---|---|---|---|---|
 | [ ] | LIV-01 | `BarBuffer` | M5 | M | SER-05 | `paper/buffer.py` | Spec 15 §4.2 |
 | [ ] | LIV-02 | `BarFeed` protocol and `ReplayFeed` | M5 | M | DAT-01 | `paper/feed.py` | Spec 15 §4.1; replay at maximum and real-time speed |
-| [ ] | LIV-03 | `Broker` protocol and broker contract test suite | M5 | S | ACC-01 | `paper/broker.py`, `tests/integration/broker_contract.py` | Spec 15 §4.3 |
-| [ ] | LIV-04 | `PaperBroker` on `SimAccount` and the backtest fill model (`NEXT_OPEN` only) | M5 | M | LIV-03, ENG-02, ACC-02 | `paper/paper_broker.py` | Passes the broker contract suite |
+| [ ] | LIV-03 | Python `Broker` protocol (for custom brokers) and broker contract test suite | M5 | S | ACC-01 | `paper/broker.py`, `tests/integration/broker_contract.py` | Spec 15 §4.3 |
+| [ ] | LIV-04 | `PaperCore` in Rust (simulated broker on `Simulator::step`, `NEXT_OPEN` only, JSON state) and the Python `PaperBroker` adapter | M5 | M | LIV-03, ENG-03, ACC-02 | `crates/vt-core/src/paper/core.rs`, `crates/vt-py/src/paper.rs` (with RS), `paper/broker.py` (adapter) | Passes the broker contract suite |
 | [ ] | LIV-05 | `StateStore` with the control and account tables | M5 | M | - | `paper/state.py` | Spec 15 §8 |
-| [ ] | LIV-06 | `PaperEngine` loop with injected clock | M5 | L | LIV-01 to LIV-05, RSK-07, ENG-03 | `paper/engine.py` | Spec 15 §6 |
-| [ ] | LIV-07 | Order-level checks and idempotent order ids | M5 | M | LIV-06 | `paper/checks.py` | Spec 15 §7 |
+| [ ] | LIV-06 | `PaperEngine` loop (Python, injected clock) over `PaperCore` | M5 | L | LIV-01 to LIV-05, RSK-07, ENG-03 | `paper/engine.py` | Spec 15 §6 |
+| [ ] | LIV-07 | Order-level checks and idempotent order ids (Rust) | M5 | M | LIV-06 | `crates/vt-core/src/paper/checks.rs` | Spec 15 §7 |
 | [ ] | LIV-08 | Replay parity test against the backtest | M5 | M | LIV-06 | `tests/integration/test_replay_parity.py` | Spec 06 §6; Spec 15 §12 item 3 |
 | [ ] | LIV-09 | `pbt signal` | M5 | M | ENG-13, CLI-02 | `cli/cmd_signal.py` | Spec 15 §2, §9; §12 item 2 |
 | [ ] | LIV-10 | `pbt paper start / status / pause / resume / stop` and the `STOP` file | M5 | M | LIV-06, LIV-07 | `cli/cmd_paper.py` | Spec 15 §8, §9 |
@@ -314,7 +339,7 @@ Spec: [18](18_AGENT_SKILL_AND_SETUP.md).
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
-| [ ] | DOC-01 | Rewrite `setup.sh`: steps, flags, no writes outside the repository by default, idempotent | M0 | M | FND-01 | `setup.sh` | Spec 18 §2; smoke test step enabled once `CLI-03` lands |
+| [ ] | DOC-01 | Rewrite `setup.sh`: steps (Rust toolchain and `maturin` check, `maturin develop`), flags, no writes outside the repository by default, idempotent | M0 | M | FND-01, RS-02 | `setup.sh` | Spec 18 §2; smoke test step enabled once `CLI-03` lands |
 | [ ] | DOC-02 | Rewrite the README in the required order | M1 | S | CLI-03, Q-01 | `README.md` | Spec 18 §5 |
 | [ ] | DOC-03 | Rewrite the agent skill | M3 | M | CLI-06, CLI-07 | `skills/vector-trading/SKILL.md` | Spec 18 §3 |
 | [ ] | DOC-04 | Test that runs every command and strategy snippet found in the skill and the README | M3 | S | DOC-03 | `tests/integration/test_skill.py` | Spec 18 §3.4 |
@@ -329,9 +354,9 @@ Spec: [20](20_TESTING_AND_QUALITY.md).
 |---|---|---|---|---|---|---|---|
 | [ ] | QA-01 | End-to-end CLI flow test: sample data, check, backtest, optimize, runs | M3 | M | CLI-07 | `tests/integration/test_e2e_cli.py` | Runs on a clean checkout in CI |
 | [ ] | QA-02 | Invariant suite I1 to I10 with automatic enumeration of operators and playbook alphas | M2 | M | ENG-03, TA-01 | `tests/integration/test_invariants.py` | Spec 20 §4 |
-| [ ] | QA-03 | Performance tests and the nightly job with baselines | M2 | M | ENG-03 | `tests/perf/` | Spec 20 §10; budgets of Spec 02 §7 |
+| [ ] | QA-03 | Performance tests (Python) and `criterion` benchmarks (Rust), nightly job with baselines | M2 | M | ENG-03 | `tests/perf/`, `crates/vt-core/benches/` | Spec 20 §10; budgets of Spec 02 §7 and Spec 25 §13 |
 | [ ] | QA-04 | **Human task, once per milestone.** Acceptance walk-through of every spec checklist in the milestone and the demo script | M1 | M | milestone tasks done | `specs/acceptance/M<n>.md` | Spec 20 §11 |
-| [ ] | QA-05 | Golden update flag, hypothesis profiles, coverage gates per package | M1 | S | FND-02 | `tests/conftest.py`, CI config | Spec 20 §5, §6, §8 |
+| [ ] | QA-05 | Golden update flag (Python and Rust), hypothesis and proptest profiles, coverage gates per package (including `cargo llvm-cov`) | M1 | S | FND-02, RS-01 | `tests/conftest.py`, CI config, `crates/vt-core/tests/golden.rs` (update flag) | Spec 20 §5, §6, §8 |
 
 ---
 
@@ -343,16 +368,17 @@ This is the order that keeps people unblocked. Tasks on one line can run in para
 
 | Wave | Tasks |
 |---|---|
-| 1 | `FND-01`, `FND-11`, `FND-12` |
-| 2 | `FND-02`, `FND-03`, `DOC-01` |
-| 3 | `FND-04`, `FND-05`, `FND-06`, `FND-07`, `FND-08`, `FND-13` |
-| 4 | `FND-09` (freeze), then `FND-10` |
+| 1 | `FND-01`, `FND-11`, `FND-12`, `RS-01` |
+| 2 | `FND-02`, `FND-03`, `RS-02`, `DOC-01` |
+| 3 | `FND-04`, `FND-05`, `FND-06`, `FND-07`, `FND-08`, `RS-03`, `RS-06` |
+| 4 | `RS-04`, `RS-05`, `FND-13` |
+| 5 | `FND-09` (freeze: Spec 03 and the `_core` API), then `FND-10` |
 
 ### Milestone M1 (research core)
 
 | Wave | Tasks |
 |---|---|
-| 1 | `SER-01`, `SER-06`, `PRF-01`, `ACC-01`, `ACC-03`, `PRF-05`, `RSK-04`, `REG-01`, `ENG-01`, `ENG-04`, `ENG-05`, `OPT-01`, `CLI-01`, `DAT-02`, `DAT-04`, `QA-05`, `DOC-06`, `CLI-13` |
+| 1 | `SER-01`, `SER-06`, `PRF-01`, `ACC-01`, `ACC-03`, `PRF-05`, `RSK-04`, `REG-01`, `ENG-01`, `ENG-04`, `ENG-05`, `OPT-01`, `CLI-01`, `DAT-02`, `DAT-04`, `QA-05`, `DOC-06`, `CLI-13`, `RS-07` |
 | 2 | `SER-02`, `SER-04`, `SER-05`, `TA-01`, `PRF-02`, `PRF-03`, `ACC-04`, `RSK-01`, `REG-02`, `ENG-02`, `CLI-10` |
 | 3 | `SER-03`, `TA-02`, `PRF-04`, `PRF-06`, `PRF-08`, `ACC-02`, `RSK-02`, `REG-03`, `REG-04`, `REG-07`, `ENG-09`, `DAT-01`, `DAT-03`, `OPT-02` |
 | 4 | `SER-07`, `TA-03` to `TA-09`, `ACC-05`, `PRF-07`, `CLI-02`, `DAT-07`, `OPT-03`, `OPT-04` |
@@ -373,7 +399,7 @@ This is the order that keeps people unblocked. Tasks on one line can run in para
 
 | Wave | Tasks |
 |---|---|
-| 1 | `OPT-05`, `OPT-06`, `OPT-07`, `CLI-05` |
+| 1 | `OPT-05`, `OPT-06`, `OPT-07`, `CLI-05`, `RS-08` |
 | 2 | `OPT-08` |
 | 3 | `OPT-09`, `OPT-10`, `OPT-11` |
 | 4 | `CLI-06`, `CLI-07`, `CLI-09` |
@@ -394,13 +420,13 @@ M4 and M5 do not depend on each other, and **M5 (paper trading) needs only M2**,
 The shortest chain from an empty repository to the first trustworthy backtest:
 
 ```
-FND-03 -> FND-05 -> FND-09 -> SER-01 -> SER-05 -> ENG-03 -> ENG-11 -> ENG-14 -> CLI-03 -> QA-04 (M1)
-                         \-> ACC-01 -> ACC-04 ----^
-                         \-> RSK-01 -> RSK-02 ----^
-                         \-> REG-01 --------------^
+RS-01 -> RS-02 -> RS-03 -> FND-09 -> SER-01 -> SER-05 -> ENG-03 -> ENG-11 -> ENG-14 -> CLI-03 -> QA-04 (M1)
+FND-03 -> FND-05 -> RS-05 -^   \-> ACC-01 -> ACC-04 ----^
+                               \-> RSK-01 -> RSK-02 ----^
+                               \-> REG-01 --------------^
 ```
 
-`ENG-03` is the meeting point of four lanes. Protect it: its inputs (`ACC-04`, `RSK-02`, `REG-01`,
+`ENG-03` is the meeting point of five lanes (it also needs the binding, `RS-03` and `RS-06`). Protect it: its inputs (`ACC-04`, `RSK-02`, `REG-01`,
 `SER-05`, `ENG-02`, `PRF-05`) should be the first M1 tasks assigned, and their fakes from `FND-10` let
 `ENG-03` start before they are finished.
 

@@ -18,10 +18,13 @@ checked in review.
 | `ruff format` | Formatting. Line length 100. Never argue about style; the formatter decides. | `ruff format .` |
 | `ruff check` | Lint. Rule sets: `E`, `F`, `I`, `B`, `UP`, `SIM`, `RUF`, `DTZ`, `T20`, `PT`, `S` (selected) | `ruff check .` |
 | `mypy` | Type checking of `vector_trading/` with `disallow_untyped_defs = true` | `mypy vector_trading` |
-| `pytest` | Tests | `pytest` |
+| `pytest` | Python tests | `pytest` |
+| `cargo fmt`, `cargo clippy` | Rust formatting and lint (`-D warnings`) | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` |
+| `cargo test`, `cargo deny` | Rust tests and dependency policy | `cargo test`, `cargo deny check` |
+| `maturin` | Builds the Rust core into `vector_trading._core` | `maturin develop` |
 | `pre-commit` | Runs format, lint and a fast test subset before each commit | `pre-commit install` |
 
-One command runs everything CI runs: `make check` (format check, lint, types, tests).
+One command runs everything CI runs: `make check` (Rust and Python: format check, lint, types, build of the extension, tests). Rust rules are in section 17 and in [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 5.
 
 **[CI]** A pull request that fails any of these cannot be merged.
 
@@ -46,8 +49,9 @@ One command runs everything CI runs: `make check` (format check, lint, types, te
 |---|---|
 | Import only from the same package or a lower layer ([Spec 02](02_ARCHITECTURE.md), section 1.1). **[CI]** | Keeps lanes independent |
 | `vector_trading/__init__.py` contains re-exports only. **[CI]** | Importing the package must be cheap and free of side effects |
-| `import vector_trading` must not import `typer`, `rich`, `httpx`, `websockets`, `textual`. **[CI]** | Core stays light |
-| No `pandas` anywhere. `numpy` only in `ta/_kernels.py`. `httpx` and `websockets` only in `data/sources/binance.py` and `paper/feeds/binance.py`. **[CI]** | Decisions D-08, D-34 |
+| `import vector_trading` must not import `typer`, `rich`, `httpx`, `websockets`, `textual`, and must not load `vector_trading._core`. Modules import `_core` lazily, inside the function that needs it. **[CI]** | Core stays light, `pbt version` stays fast |
+| No `pandas` and no `numpy` anywhere in `vector_trading/`. `httpx` and `websockets` only in `data/sources/binance.py` and `paper/feeds/binance.py`. **[CI]** | Decisions D-08, D-34, D-39 |
+| Market rules, accounting, risk, the ledger and metrics are implemented in Rust only. A Python module must not re-implement them, even "for convenience". **[CI]** (review) | One implementation of the money logic (D-39, D-43) |
 | Disk and network access only in `data/`, `store/`, `cli/`, `paper/`, plus `BacktestResult.to_parquet` and profile loading. | Everything else is pure computation and trivially testable |
 | Environment variables are read only in `cli/`. Library functions take explicit arguments. | No hidden inputs |
 | Public names, fields and JSON keys come from [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md). Changing one needs a contract change request. | Other lanes depend on them |
@@ -59,8 +63,9 @@ One command runs everything CI runs: `make check` (format check, lint, types, te
 | Use the Polars 1.x API. No deprecated calls. | One API across the code base |
 | Column names come from `core/schema.py` constants (`COL_DATETIME`, `COL_SYMBOL`, ...). No string literals for panel columns outside that module. **[CI]** (grep test) | Renames stay possible |
 | Never rely on row order unless the frame was sorted in the same function, or it is a panel below the loader (guaranteed sorted). | Silent misalignment is the worst bug class here |
-| Vectorized expressions only in `core/` and `ta/`. No `map_elements`, no Python loops over rows. Exception: `ta/_kernels.py`. | Speed, and loops hide look-ahead |
-| The ledger loop in `engine/` may loop over bar times and symbols. Before the loop, extract what it needs into plain Python structures (dicts of lists). Do not call Polars per bar. | A Polars call costs far more than a dict lookup |
+| Vectorized expressions only in `core/` and `ta/`. No `map_elements`, no Python loops over rows. Recursive indicators are Rust kernels called through `ta/_kernels.py`. | Speed, and loops hide look-ahead |
+| The ledger loop lives in Rust (`crates/vt-core/src/sim/`). Before the loop it extracts what it needs into flat arrays and does not call Polars per bar. Python never loops over bars. | A Polars call costs far more than an array read |
+| Frames cross into Rust only as sorted, validated panels ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7). Do not convert a frame to Python lists to pass it on. | Zero-copy hand-over |
 | Eager frames at module boundaries. A function may use lazy frames internally but returns eager. | Predictable behaviour and errors at the right place |
 | Never mutate a frame or Series received as an argument. | Callers share them |
 
@@ -70,7 +75,7 @@ One command runs everything CI runs: `make check` (format check, lint, types, te
 |---|---|
 | Money, prices, quantities and weights are `float`. | Decision D-12. Simple, fast, good enough at this scale. |
 | Never compare floats with `==` in logic, except against an exact `0.0` that was assigned, not computed. Use `approx_equal(a, b)` from `core/types.py` or an explicit epsilon. | Floating-point noise |
-| Rounding happens in exactly two places: quantity rounding in `portfolio/reconciler.py`, and number formatting in `cli/output.py`. Nowhere else. | Hidden rounding breaks accounting identities |
+| Rounding happens in exactly two places: quantity rounding in `reconciler::round_toward_zero` (Rust), and number formatting in `cli/output.py`. Nowhere else. | Hidden rounding breaks accounting identities |
 | No magic numbers. Named constants for `BPS = 1e-4`, tolerances and defaults. Annualization always comes from the profile. | The number 252 must not appear in the engine |
 | A metric that cannot be computed is `None`, not `0.0`, `nan` or `inf`. | Zero is a real value |
 
@@ -79,8 +84,8 @@ One command runs everything CI runs: `make check` (format check, lint, types, te
 | Rule | Reason |
 |---|---|
 | Every `datetime` inside the library is timezone-aware UTC. **[CI]** (`DTZ` lint rules) | Naive datetimes cause off-by-hours bar-time bugs |
-| Conversion to or from local time happens only in `core/calendar.py` and `data/loader.py`. | One place to get it right |
-| Library code never calls `datetime.now()`. The paper trading engine receives a `Clock` object; tests pass a fake clock. | Determinism and testability |
+| Conversion to or from local time happens only in `calendar.rs` (Rust, exposed through `core/calendar.py`) and in the panel normalization of `panel.rs`. | One place to get it right |
+| Library code never calls `datetime.now()`, and Rust code has no clock at all. The paper trading engine receives a `Clock` object; tests pass a fake clock. | Determinism and testability |
 | Dates of trading days are `datetime.date` in the profile's time zone and are called `trading_date` in code. | Avoids confusion with UTC dates |
 
 ## 7. Errors
@@ -101,7 +106,7 @@ One command runs everything CI runs: `make check` (format check, lint, types, te
 | Functions are pure by default. | Easy to test and to run in parallel |
 | Allowed global state: the alpha registry, the operator registry, the metric registry, the profile cache. Each has a `clear()` or a context manager for tests. Nothing else. | Hidden state breaks parallel test runs |
 | Value objects are frozen dataclasses. The mutable objects are the accounts and `RiskState`; they are owned by the engine and never shared. | Clear ownership |
-| No randomness in the library. The sample generator takes a seed. | Reproducible runs |
+| No randomness in the library. The sample generator takes a seed and uses the Rust core's own PRNG. | Reproducible runs |
 | Iterate over symbols in sorted order. Never iterate over a `set` when order affects output. | Byte-identical results |
 | Ids inside a run are counters, not UUIDs or timestamps. | Same |
 
@@ -152,7 +157,7 @@ Every pull request that changes behaviour adds or changes tests. Rules are in
 | One task, one branch, one pull request. | Small reviews, easy reverts |
 | Touch only the files your task owns ([Spec 21](21_TEAM_WORKFLOW.md), section 3). If another file must change, say so in the pull request and get that lane's review. | This is the main defence against merge conflicts |
 | No drive-by refactoring, renaming or reformatting of code outside the task. Open a separate task. | Unrelated diffs cause conflicts for everyone else |
-| Commit messages follow `type(scope): summary`, for example `feat(ta): add ts_keltner`. Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`. The scope is the lane code in lower case. | Searchable history, generated changelog |
+| Commit messages follow `type(scope): summary`, for example `feat(ta): add ts_keltner`. Rust changes use the same form with the lane code, for example `feat(acc): reconciler in vt-core`. Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`. The scope is the lane code in lower case. | Searchable history, generated changelog |
 | Rebase on `main` before asking for review. | The reviewer sees the real diff |
 
 ## 14. TypeScript (web/)
@@ -222,3 +227,19 @@ A task is done when all of these are true:
 - [ ] Docstrings exist for new public functions.
 - [ ] The spec was updated if behaviour differs from what it said.
 - [ ] The task board entry is ticked in the same pull request.
+
+## 17. Rust (`crates/`)
+
+The full rule list is [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 5. The short version, which
+reviewers check first:
+
+| Rule | Reason |
+|---|---|
+| `vt-core` is pure: no I/O, no network, no database, no clock, no PyO3. **[CI]** | Decision D-41 |
+| No `unsafe` in `vt-core`; `unsafe` in `vt-py` only with a `// SAFETY:` comment. **[CI]** | Memory safety is the point of using Rust |
+| No `unwrap`, `expect`, `panic!`, `todo!` or panicking indexing outside tests. User-caused failures are `VtError` with a three-part message. **[CI]** (clippy) | A panic must never cross the FFI boundary |
+| Transcendental functions from `libm`; fixed operation order; no output order from hash maps; parallelism only across independent items. | Determinism on every platform and thread count |
+| Quantities, prices, money and weights are `f64`; times are `i64` UTC nanoseconds; units in names (`slippage_bps`, `stop_loss_pct`). | Same conventions as Python (section 2) |
+| Public items have doc comments with units; every module starts with `//!`. | Same as Python docstrings |
+| A new function exposed to Python needs its Rust test, its binding test and its entry in [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 6. | The `_core` API is a contract |
+| Rust formatting is decided by `rustfmt`; no `#[allow(...)]` without a comment naming the reason. | No style debates |

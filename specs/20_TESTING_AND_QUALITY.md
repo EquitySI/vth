@@ -27,7 +27,7 @@ tests/
 ├── unit/
 │   ├── core/test_series.py ...    # mirrors the package tree, one test file per module
 │   ├── ta/test_ts_trend.py ...
-│   ├── portfolio/ ...
+│   ├── engine/ ...
 │   └── ...
 ├── integration/                   # several modules together, CLI end to end
 ├── golden/                        # stored expected outputs with their explanation
@@ -35,11 +35,22 @@ tests/
 │   ├── backtest_basic/
 │   └── ...
 ├── perf/                          # performance tests (nightly)
-└── test_architecture.py           # layering and import bans
+├── reference/                     # optional Python oracle of the ledger (not shipped)
+└── test_architecture.py           # layering and import bans (Python side)
+
+crates/vt-core/
+├── src/**/*.rs                    # Rust unit tests next to the code (#[cfg(test)])
+├── tests/                         # Rust integration tests: architecture.rs, golden.rs, properties.rs
+└── benches/                       # criterion benchmarks
 ```
 
 Rule: **one test file per source module**, same relative path. Two developers working on two
-modules never edit the same test file.
+modules never edit the same test file. In Rust the unit tests of a module live in that module's
+`#[cfg(test)]` block, so the same rule holds by construction.
+
+**Shared golden files.** The expected values of the worked examples and golden scenarios
+(`tests/golden/`) are read by both `cargo test` and `pytest`, so the Rust core and the Python API are
+checked against the same numbers ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 12).
 
 ### 2.1 Markers
 
@@ -53,6 +64,9 @@ modules never edit the same test file.
 | `reference` | Needs TA-Lib installed (used to regenerate golden values) | Manual |
 | `network` | Calls the real Binance public API | Manual only, never in CI |
 
+Rust tests have no markers: `cargo test` runs everything fast; long property runs use the `PROPTEST_CASES`
+environment variable (default 256, nightly 5,000).
+
 ## 3. What each kind of code must have
 
 | Code | Required tests |
@@ -62,11 +76,13 @@ modules never edit the same test file.
 | Loop kernel | Comparison with a slow reference implementation on random input; prefix property |
 | Profile field or rule | Valid case, invalid case with the exact problem text, YAML round trip |
 | Calendar function | Weekday, weekend, holiday, year boundary, 24x7 profile |
-| Simulated account | The shared behaviour suite (`tests/unit/portfolio/account_suite.py`) plus `SimAccount` cases; property tests in section 5 |
-| Reconciler | Worked examples E1 to E10 of [Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md); property tests; determinism |
+| Rust module (any) | `cargo test` unit tests, `clippy` clean, a doc comment per public item; a binding test in Python for every function exposed through `_core` |
+| Simulated account | The shared behaviour suite (a Rust `account_suite` run against `SimAccount` and a fake) plus `SimAccount` cases; property tests in section 5 |
+| Reconciler | Worked examples E1 to E10 of [Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) as Rust tests and golden files; property tests; determinism |
 | Weight pipeline, stops, breakers | Worked examples W1 to W9 of [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md); property tests; symmetry test for stops |
-| Backtest engine | Golden scenarios; invariants in section 4; determinism |
+| Backtest engine (Rust ledger and Python wrapper) | Golden scenarios through `cargo test` and through `backtest()`; invariants in section 4; determinism; thread-count invariance |
 | Metric | Hand-computed value on a short equity series; the `None` cases |
+| Binding (`vt-py`) | Frame round trip and zero-copy check, dict validation errors, exception mapping, `CancelFlag`, progress cadence, GIL release with two threads, enum and default contract tests ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 9) |
 | Binance client and feed | Recorded REST pages and WebSocket messages in `tests/fixtures/binance/`; pagination, closed-bar filter, reconnect with backfill, rate-limit retry; a grep test that no order endpoint appears |
 | Snapshot store | Round trip; pagination; atomic write under a simulated crash; migration from an empty file |
 | CLI command | Markdown output golden test (stable text, no colour codes, every table row has the same cell count); `--json` validated against the schema; each error path's exit code; for long commands, the progress events and the cancel path (exit code 4, no partial output) |
@@ -93,8 +109,8 @@ seeds. A change that breaks one is wrong, whatever else it improves.
 
 ## 5. Property-based tests
 
-Written with `hypothesis` (development dependency). Kept small (default 100 examples) so they stay
-fast; a nightly profile runs 2,000.
+Written with `proptest` in Rust (for the core) and `hypothesis` in Python (for the wrappers and the
+API). Kept small (default 100 to 256 examples) so they stay fast; a nightly profile runs thousands.
 
 | Target | Property |
 |---|---|
@@ -141,8 +157,9 @@ Tests must not use real market data. Only the committed synthetic sample and fix
 
 | Package | Minimum line coverage |
 |---|---|
-| `core`, `portfolio`, `risk`, `engine` | 90% |
-| `ta`, `data`, `optimize`, `store` | 85% |
+| `crates/vt-core` (Rust, `cargo llvm-cov`) | 90% |
+| `core`, `risk`, `engine` (Python) | 90% |
+| `ta`, `data`, `optimize`, `store` (Python) | 85% |
 | `cli` | 75% |
 | `paper` (from M5) | 80% |
 | Whole package | 85% |
@@ -154,19 +171,21 @@ without the invariants of section 4 is not well tested.
 
 | Job | Trigger | Steps |
 |---|---|---|
+| `rust` | Every push | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo deny check`, `cargo llvm-cov` gate |
 | `lint` | Every push | `ruff format --check`, `ruff check` |
+| `build` | Every push, Linux, macOS, Windows | `maturin build`, install the wheel in a clean virtual environment, import smoke test |
 | `types` | Every push | `mypy vector_trading` |
-| `test` | Every push, Python 3.11 and 3.12 | `pytest -m "not slow and not perf and not reference and not network"` with coverage |
-| `contracts` | Every push | Architecture test, public API test, JSON schema tests |
+| `test` | Every push, Python 3.11 and 3.12, minimum and latest Python Polars | `maturin develop`, then `pytest -m "not slow and not perf and not reference and not network"` with coverage |
+| `contracts` | Every push | Architecture tests (Python and Rust), public API test, enum and default contract tests, JSON schema tests |
 | `web` | When `web/` or `cli/schemas/` changes | `npm run check`, unit tests, type generation check |
-| `nightly` | Daily | `slow`, `perf`, the large hypothesis profile, end-to-end flows |
+| `nightly` | Daily | `slow`, `perf`, `criterion` benchmarks with baseline comparison, the large proptest and hypothesis profiles, end-to-end flows |
 | `docs` | When `README.md` or `skills/` changes | Runs every documented command |
 
 A pull request needs all push-triggered jobs green and one approving review from the owning lane.
 
 ## 10. Performance tests
 
-- Budgets are the table in [Spec 02](02_ARCHITECTURE.md), section 7.
+- Budgets are the tables in [Spec 02](02_ARCHITECTURE.md), section 7 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md), section 13. Rust budgets are `criterion` benchmarks.
 - Each test runs the operation three times and compares the best time with the budget times a
   machine factor read from an environment variable (default 1.0), so slower CI machines can be
   calibrated once.
