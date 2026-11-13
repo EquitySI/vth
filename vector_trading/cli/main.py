@@ -4,31 +4,29 @@ Interacts directly in-process with core engine, runners, and SQLite database.
 Zero background server requirement for backtesting, optimizing, querying, filtering, and paging.
 """
 
-import os
-import sys
-import math
 import importlib.util
+import math
+import sys
 from pathlib import Path
-from typing import Optional, List
-import yaml
+
+import polars as pl
 import typer
+import yaml
 from rich.console import Console
 from rich.table import Table
 
-import polars as pl
 from vector_trading.core.dataframe import DataFrame
-from vector_trading.core.registry import ALPHAS, get_alpha, list_alphas
 from vector_trading.core.profile import (
+    ProfileValidationError,
     get_profile,
     list_profiles,
     load_profile_file,
-    ProfileValidationError,
-    PROFILES,
 )
+from vector_trading.core.registry import ALPHAS, list_alphas
 from vector_trading.engine.backtest import BacktestEngine
-from vector_trading.optimize.runner import optimize
 from vector_trading.optimize.grid import parse_grid_spec
-from vector_trading.optimize.snapshots import SnapshotStore, DEFAULT_DB_PATH
+from vector_trading.optimize.runner import optimize
+from vector_trading.optimize.snapshots import DEFAULT_DB_PATH, SnapshotStore
 
 app = typer.Typer(
     name="pbt",
@@ -84,7 +82,7 @@ def backtest_cmd(
     ),
     profile: str = typer.Option("vn_stock_hsx", "--profile", "-p", help="Market profile."),
     cash: float = typer.Option(1_000_000_000.0, "--cash", help="Initial cash balance."),
-    set_param: Optional[List[str]] = typer.Option(
+    set_param: list[str] | None = typer.Option(
         None, "--set", help="Override parameter: key=value."
     ),
     database: str = typer.Option(
@@ -133,7 +131,8 @@ def backtest_cmd(
     console.print(res.summary())
 
     if save_run:
-        import hashlib, json
+        import hashlib
+        import json
 
         store = SnapshotStore(db_path=database)
         run_config = {"alpha": alpha_meta.name, "profile": prof.market_id, "params": params}
@@ -167,16 +166,16 @@ def optimize_cmd(
         "data/sample_vn30_panel.parquet", "--data", "-d", help="Path to Parquet data panel."
     ),
     profile: str = typer.Option("vn_stock_hsx", "--profile", "-p", help="Market profile."),
-    grid: Optional[List[str]] = typer.Option(
+    grid: list[str] | None = typer.Option(
         None, "--grid", "-g", help="Grid spec, e.g. 'fast_span=[8,10,12]'."
     ),
-    config: Optional[str] = typer.Option(None, "--config", "-c", help="YAML config file path."),
-    constraint: Optional[str] = typer.Option(
+    config: str | None = typer.Option(None, "--config", "-c", help="YAML config file path."),
+    constraint: str | None = typer.Option(
         None, "--constraint", help="Constraint expression, e.g. 'fast < slow'."
     ),
     objective: str = typer.Option("sharpe_ratio", "--objective", "-o", help="Ranking objective."),
     top: int = typer.Option(10, "--top", help="Top N snapshots to display."),
-    max_combos: Optional[int] = typer.Option(None, "--max-combos", help="Max combinations limit."),
+    max_combos: int | None = typer.Option(None, "--max-combos", help="Max combinations limit."),
     database: str = typer.Option(DEFAULT_DB_PATH, "--database", help="SQLite snapshots DB path."),
 ):
     """Execute standalone parameter grid optimization directly in-process (no server required)."""
@@ -191,7 +190,7 @@ def optimize_cmd(
 
     search_grid = {}
     if config:
-        with open(config, "r") as f:
+        with open(config) as f:
             cfg = yaml.safe_load(f)
             if "grid" in cfg:
                 search_grid.update(cfg["grid"])
@@ -230,7 +229,7 @@ def optimize_cmd(
 # Runs & History Subcommands (Query, Filter, Paging, Show)
 # =============================================================================
 def _render_runs_list(
-    alpha: Optional[str], profile: Optional[str], page: int, page_size: int, database: str
+    alpha: str | None, profile: str | None, page: int, page_size: int, database: str
 ):
     store = SnapshotStore(db_path=database)
     total_runs = store.count_runs(alpha_name=alpha, profile=profile)
@@ -267,7 +266,7 @@ def _render_runs_list(
 
 
 def _render_run_show(
-    run_id: str, page: int, page_size: int, objective: str, min_trades: Optional[int], database: str
+    run_id: str, page: int, page_size: int, objective: str, min_trades: int | None, database: str
 ):
     store = SnapshotStore(db_path=database)
     run = store.get_run(run_id)
@@ -317,12 +316,8 @@ def _render_run_show(
 
 @runs_app.command("list")
 def runs_list(
-    alpha: Optional[str] = typer.Option(
-        None, "--alpha", "-a", help="Filter by alpha strategy name."
-    ),
-    profile: Optional[str] = typer.Option(
-        None, "--profile", "-p", help="Filter by market profile."
-    ),
+    alpha: str | None = typer.Option(None, "--alpha", "-a", help="Filter by alpha strategy name."),
+    profile: str | None = typer.Option(None, "--profile", "-p", help="Filter by market profile."),
     page: int = typer.Option(1, "--page", help="Page number (1-indexed)."),
     page_size: int = typer.Option(10, "--page-size", "--limit", help="Number of records per page."),
     database: str = typer.Option(DEFAULT_DB_PATH, "--database", help="SQLite snapshots DB path."),
@@ -337,7 +332,7 @@ def runs_show(
     page: int = typer.Option(1, "--page", help="Page number for steps (1-indexed)."),
     page_size: int = typer.Option(10, "--page-size", "--limit", help="Steps per page."),
     objective: str = typer.Option("sharpe_ratio", "--objective", "-o", help="Ranking sort metric."),
-    min_trades: Optional[int] = typer.Option(
+    min_trades: int | None = typer.Option(
         None, "--min-trades", help="Filter steps by minimum executed trades."
     ),
     database: str = typer.Option(DEFAULT_DB_PATH, "--database", help="SQLite snapshots DB path."),
@@ -349,9 +344,7 @@ def runs_show(
 # Aliases under history command
 @history_app.command("list")
 def history_list_alias(
-    alpha: Optional[str] = typer.Option(
-        None, "--alpha", "-a", help="Filter by alpha strategy name."
-    ),
+    alpha: str | None = typer.Option(None, "--alpha", "-a", help="Filter by alpha strategy name."),
     page: int = typer.Option(1, "--page", help="Page number."),
     page_size: int = typer.Option(10, "--page-size", help="Items per page."),
     database: str = typer.Option(DEFAULT_DB_PATH, "--database", help="SQLite DB path."),
@@ -375,7 +368,7 @@ def history_show_alias(
 # =============================================================================
 @alphas_app.command("list")
 def alphas_list(
-    strategy: Optional[str] = typer.Option(
+    strategy: str | None = typer.Option(
         None, "--strategy", "-s", help="Optional strategy file to inspect."
     ),
 ):

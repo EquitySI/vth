@@ -7,59 +7,59 @@ checked against the compiled module with ``mypy.stubtest`` so they cannot drift.
 import enum
 from collections.abc import Iterable, Mapping
 from datetime import datetime
-from types import ModuleType, TracebackType
-from typing import Any, Final, Literal, NoReturn, Self, final, overload
+from types import ModuleType
+from typing import Any, Final, Literal, NoReturn, Self, TypeAlias, final, overload
 
 __all__ = [
-    "__version__",
-    "VectorTradingError",
-    "ConfigError",
-    "ProfileValidationError",
-    "DataError",
+    "AccountSnapshot",
     "AlphaError",
-    "AlphaNotFoundError",
-    "DuplicateAlphaError",
+    "AlphaEvalContext",
     "AlphaImportError",
+    "AlphaNotFoundError",
     "AlphaOutputError",
+    "BacktestConfig",
+    "BacktestResult",
     "BannedMethodError",
-    "LookaheadBiasError",
-    "StoreError",
+    "CancelToken",
     "CancelledError",
-    "PaperError",
-    "InternalError",
-    "errors",
-    "OrderSide",
-    "OrderType",
-    "OrderStatus",
-    "PositionMode",
+    "ConfigError",
+    "DataError",
+    "DataFrame",
+    "DuplicateAlphaError",
+    "Ewm",
+    "Fill",
     "FillAt",
-    "StopExecution",
+    "InternalError",
+    "LookaheadBiasError",
+    "MarketProfile",
+    "Order",
+    "OrderIntent",
+    "OrderSide",
+    "OrderStatus",
+    "OrderType",
+    "PaperError",
+    "PositionMode",
+    "PositionView",
+    "ProfileValidationError",
+    "ProgressEvent",
     "ReasonCode",
     "RejectCode",
-    "RuleCode",
-    "OrderIntent",
     "Rejection",
-    "Order",
-    "Fill",
-    "PositionView",
-    "AccountSnapshot",
-    "Series",
-    "Rolling",
-    "Ewm",
-    "DataFrame",
-    "MarketProfile",
     "RiskConfig",
-    "BacktestConfig",
-    "CancelToken",
-    "ProgressEvent",
+    "Rolling",
+    "RuleCode",
+    "Series",
+    "StopExecution",
+    "StoreError",
     "TargetContext",
-    "AlphaEvalContext",
-    "BacktestResult",
-    "simulate",
-    "version",
-    "target_context",
+    "VectorTradingError",
+    "__version__",
     "_alpha_eval",
     "_panel_from_columns",
+    "errors",
+    "simulate",
+    "target_context",
+    "version",
 ]
 
 __version__: Final[str]
@@ -152,7 +152,7 @@ class RuleCode(enum.StrEnum):
 
 # ---------------------------------------------------------------- records (read-only)
 
-type _Time = datetime | str
+_Time: TypeAlias = datetime | str
 
 @final
 class OrderIntent:
@@ -306,7 +306,7 @@ class AccountSnapshot:
     def positions(self) -> tuple[PositionView, ...]: ...
     def to_dict(self) -> dict[str, Any]: ...
 
-# ---------------------------------------------------------------- configuration (Spec 03, section 7)
+# ------------------------------------------------------------ configuration (Spec 03, section 7)
 
 @final
 class MarketProfile:
@@ -438,7 +438,7 @@ class BacktestConfig:
 
 # ---------------------------------------------------------------- backtest (Spec 10)
 
-type _Columns = dict[str, list[Any]]
+_Columns: TypeAlias = dict[str, list[Any]]
 
 @final
 class BacktestResult:
@@ -530,9 +530,9 @@ def version() -> str: ...
 
 # ---------------------------------------------------------------- Series and DataFrame (Spec 04)
 
-type _Scalar = int | float | bool | str
-type _Operand = Series | _Scalar
-type _DType = (
+_Scalar: TypeAlias = int | float | bool | str
+_Operand: TypeAlias = Series | _Scalar
+_DType: TypeAlias = (
     type[float] | type[int] | type[bool] | type[str] | Literal["float", "int", "bool", "str"]
 )
 

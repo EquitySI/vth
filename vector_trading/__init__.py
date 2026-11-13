@@ -3,56 +3,55 @@
 __version__ = "0.1.0"
 
 # Core Data Structures
-from vector_trading.core.dataframe import DataFrame
-from vector_trading.core.series import Series
+import sys
+
+# Domain-specific Technical Analysis Library
+import vector_trading.ta as ta
 
 # Causality & Guardrails
-from vector_trading.core.causality import target_context, LookaheadBiasError, CausalityContext
-
-# Strategy Registration & Reflection
-from vector_trading.core.registry import register_alpha, get_alpha, list_alphas, AlphaMetadata
+from vector_trading.core.causality import CausalityContext, LookaheadBiasError, target_context
+from vector_trading.core.dataframe import DataFrame
 
 # Market Profiles
 from vector_trading.core.profile import (
+    CRYPTO_PERP,
+    US_EQUITY,
+    VN_FUTURES_VN30,
+    VN_STOCK_HSX,
     MarketProfile,
     ProfileValidationError,
     get_profile,
     list_profiles,
     load_profile_file,
     register_profile,
-    VN_STOCK_HSX,
-    VN_FUTURES_VN30,
-    CRYPTO_PERP,
-    US_EQUITY,
+)
+from vector_trading.core.reconciler import PortfolioReconciler
+
+# Strategy Registration & Reflection
+from vector_trading.core.registry import AlphaMetadata, get_alpha, list_alphas, register_alpha
+from vector_trading.core.series import Series
+from vector_trading.core.types import (
+    AccountBalance,
+    Fill,
+    Order,
+    OrderSide,
+    OrderStatus,
+    OrderType,
+    Position,
+    ShareLot,
 )
 
 # Execution & Backtest
 from vector_trading.engine.backtest import BacktestEngine, BacktestResult
-from vector_trading.core.reconciler import PortfolioReconciler
-from vector_trading.core.types import (
-    Order,
-    OrderSide,
-    OrderType,
-    OrderStatus,
-    Fill,
-    Position,
-    AccountBalance,
-    ShareLot,
-)
+from vector_trading.optimize.grid import expand_grid, parse_grid_spec
 
 # Optimization
-from vector_trading.optimize.runner import optimize, OptimizationResult
-from vector_trading.optimize.grid import expand_grid, parse_grid_spec
+from vector_trading.optimize.runner import OptimizationResult, optimize
 from vector_trading.optimize.snapshots import SnapshotStore
-
-# Domain-specific Technical Analysis Library
-import vector_trading.ta as ta
 from vector_trading.ta import register_ta
 
-import sys
-
 try:
-    from . import _core  # type: ignore
+    from . import _core
 except ImportError:
     try:
         import _core  # type: ignore

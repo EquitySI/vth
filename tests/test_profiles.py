@@ -1,18 +1,17 @@
 """Tests for market profiles validation and discovery."""
 
 import pytest
-from pathlib import Path
+
 from vector_trading.core.profile import (
-    MarketProfile,
-    ProfileValidationError,
-    validate_profile_dict,
-    load_profile_file,
-    get_profile,
-    list_profiles,
-    VN_STOCK_HSX,
-    VN_FUTURES_VN30,
     CRYPTO_PERP,
     US_EQUITY,
+    VN_FUTURES_VN30,
+    VN_STOCK_HSX,
+    ProfileValidationError,
+    get_profile,
+    list_profiles,
+    load_profile_file,
+    validate_profile_dict,
 )
 
 

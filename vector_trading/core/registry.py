@@ -1,9 +1,11 @@
 """Alpha strategy registration and parameter reflection engine."""
 
 from __future__ import annotations
+
 import inspect
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable, Dict, Any, Optional, List
+from typing import Any
 
 
 @dataclass
@@ -11,11 +13,11 @@ class AlphaMetadata:
     name: str
     description: str
     fn: Callable
-    default_params: Dict[str, Any] = field(default_factory=dict)
-    param_types: Dict[str, Any] = field(default_factory=dict)
+    default_params: dict[str, Any] = field(default_factory=dict)
+    param_types: dict[str, Any] = field(default_factory=dict)
 
 
-ALPHAS: Dict[str, AlphaMetadata] = {}
+ALPHAS: dict[str, AlphaMetadata] = {}
 
 
 def register_alpha(name: str, description: str = ""):
@@ -26,8 +28,8 @@ def register_alpha(name: str, description: str = ""):
 
     def decorator(fn: Callable) -> Callable:
         sig = inspect.signature(fn)
-        default_params: Dict[str, Any] = {}
-        param_types: Dict[str, Any] = {}
+        default_params: dict[str, Any] = {}
+        param_types: dict[str, Any] = {}
 
         for param_name, param in sig.parameters.items():
             if param_name == "df":
@@ -59,7 +61,7 @@ def get_alpha(name: str) -> AlphaMetadata:
     return ALPHAS[name]
 
 
-def list_alphas() -> List[Dict[str, Any]]:
+def list_alphas() -> list[dict[str, Any]]:
     """List all registered alphas with their metadata."""
     return [
         {

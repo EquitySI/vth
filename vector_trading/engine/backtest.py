@@ -1,25 +1,28 @@
 """Vectorized and Event-Driven Backtesting Engine."""
 
 from __future__ import annotations
+
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Callable, Any, Union
+from datetime import timedelta
 from pathlib import Path
+from typing import Any
+
 import polars as pl
 
 from vector_trading.core.dataframe import DataFrame
-from vector_trading.core.series import Series
-from vector_trading.core.profile import MarketProfile, VN_STOCK_HSX
+from vector_trading.core.profile import VN_STOCK_HSX, MarketProfile
 from vector_trading.core.reconciler import PortfolioReconciler
-from vector_trading.core.types import ShareLot, OrderSide
+from vector_trading.core.series import Series
+from vector_trading.core.types import OrderSide, ShareLot
 
 
 @dataclass
 class BacktestResult:
     equity: DataFrame
     trades: DataFrame
-    metrics: Dict[str, float]
+    metrics: dict[str, float]
     profile: MarketProfile
 
     def summary(self) -> str:
@@ -45,7 +48,7 @@ class BacktestResult:
         ]
         return "\n".join(lines)
 
-    def to_parquet(self, output_dir: Union[str, Path]):
+    def to_parquet(self, output_dir: str | Path):
         """Save results as parquet."""
         p = Path(output_dir)
         p.mkdir(parents=True, exist_ok=True)
@@ -58,7 +61,7 @@ class BacktestEngine:
 
     def __init__(
         self,
-        profile: Optional[MarketProfile] = None,
+        profile: MarketProfile | None = None,
         initial_cash: float = 1_000_000_000.0,
         slippage_bps: float = 5.0,
     ):
@@ -71,7 +74,7 @@ class BacktestEngine:
         self,
         df: DataFrame,
         alpha_fn: Callable[..., Series],
-        params: Optional[Dict[str, Any]] = None,
+        params: dict[str, Any] | None = None,
     ) -> BacktestResult:
         """Execute backtest simulation."""
         params = params or {}
@@ -95,8 +98,8 @@ class BacktestEngine:
 
         # Portfolio state
         cash = self.initial_cash
-        holdings: Dict[str, int] = {}
-        settled_lots: List[ShareLot] = []
+        holdings: dict[str, int] = {}
+        settled_lots: list[ShareLot] = []
         equity_records = []
         trade_records = []
 
@@ -111,7 +114,7 @@ class BacktestEngine:
         # Group data by datetime for fast indexed iteration
         by_time = pdf.partition_by("datetime", as_dict=True)
 
-        pending_target_weights: Dict[str, float] = {}
+        pending_target_weights: dict[str, float] = {}
 
         for i, t in enumerate(timestamps):
             t_df = by_time.get((t,))

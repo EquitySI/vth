@@ -1,12 +1,13 @@
 """Combinatorial Grid Expansion and Constraint Filtering."""
 
-import itertools
 import ast
+import itertools
 import re
-from typing import Dict, List, Any, Optional, Callable, Tuple, Union
+from collections.abc import Callable
+from typing import Any
 
 
-def parse_grid_spec(spec: str) -> Tuple[str, List[Any]]:
+def parse_grid_spec(spec: str) -> tuple[str, list[Any]]:
     """Parse a grid string expression into (param_name, list_of_values).
 
     Supported formats:
@@ -57,10 +58,10 @@ def parse_grid_spec(spec: str) -> Tuple[str, List[Any]]:
 
 
 def expand_grid(
-    grid: Dict[str, Any],
-    constraint: Optional[Union[Callable[[dict], bool], str]] = None,
-    max_combos: Optional[int] = None,
-) -> List[Dict[str, Any]]:
+    grid: dict[str, Any],
+    constraint: Callable[[dict], bool] | str | None = None,
+    max_combos: int | None = None,
+) -> list[dict[str, Any]]:
     """Expands candidate parameters into a Cartesian product and applies constraints."""
     keys = list(grid.keys())
     values = [grid[k] if isinstance(grid[k], (list, tuple)) else [grid[k]] for k in keys]

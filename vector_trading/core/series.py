@@ -1,8 +1,9 @@
 """Custom Series class wrapping Polars Series with Pandas-compatible API and Look-Ahead Guards."""
 
 from __future__ import annotations
-import math
-from typing import Optional, Union, Any, List
+
+from typing import Any
+
 import polars as pl
 
 from vector_trading.core.causality import CausalityContext, LookaheadBiasError
@@ -14,8 +15,8 @@ class Series:
     def __init__(
         self,
         data: Any,
-        name: Optional[str] = None,
-        parent: Optional[Any] = None,
+        name: str | None = None,
+        parent: Any | None = None,
     ):
         self._parent = parent
         if isinstance(data, Series):
@@ -52,7 +53,7 @@ class Series:
         self._s = self._s.alias(val)
 
     @property
-    def parent(self) -> Optional[Any]:
+    def parent(self) -> Any | None:
         return self._parent
 
     @property
@@ -69,7 +70,7 @@ class Series:
     def __repr__(self) -> str:
         return f"Series({self.name}, len={len(self._s)}, dtype={self._s.dtype})\n{self._s.head(5)}"
 
-    def to_list(self) -> List[Any]:
+    def to_list(self) -> list[Any]:
         return self._s.to_list()
 
     def to_numpy(self):
@@ -162,12 +163,12 @@ class Series:
     def round(self, decimals: int = 2) -> Series:
         return Series(self._s.round(decimals), name=self.name, parent=self._parent)
 
-    def clip(self, lower: Optional[float] = None, upper: Optional[float] = None) -> Series:
+    def clip(self, lower: float | None = None, upper: float | None = None) -> Series:
         return Series(
             self._s.clip(lower_bound=lower, upper_bound=upper), name=self.name, parent=self._parent
         )
 
-    def fillna(self, value: Optional[float] = None, method: Optional[str] = None) -> Series:
+    def fillna(self, value: float | None = None, method: str | None = None) -> Series:
         if method == "ffill":
             return self.ffill()
         elif method == "bfill":
@@ -214,9 +215,9 @@ class Series:
 
     def ewm(
         self,
-        span: Optional[float] = None,
-        halflife: Optional[float] = None,
-        alpha: Optional[float] = None,
+        span: float | None = None,
+        halflife: float | None = None,
+        alpha: float | None = None,
     ) -> EWMWindow:
         return EWMWindow(self, span=span, halflife=halflife, alpha=alpha)
 
@@ -413,9 +414,9 @@ class EWMWindow:
     def __init__(
         self,
         series: Series,
-        span: Optional[float] = None,
-        halflife: Optional[float] = None,
-        alpha: Optional[float] = None,
+        span: float | None = None,
+        halflife: float | None = None,
+        alpha: float | None = None,
     ):
         self._series = series
         self._span = span

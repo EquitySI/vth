@@ -1,8 +1,10 @@
 """Custom DataFrame class wrapping Polars DataFrame with Pandas-compatible API."""
 
 from __future__ import annotations
-from typing import Optional, Union, List, Dict, Any, Sequence
+
 from pathlib import Path
+from typing import Any
+
 import polars as pl
 
 from vector_trading.core.series import Series
@@ -35,11 +37,11 @@ class DataFrame:
             raise TypeError(f"Cannot initialize DataFrame from type: {type(data)}")
 
     @classmethod
-    def read_parquet(cls, path: Union[str, Path]) -> DataFrame:
+    def read_parquet(cls, path: str | Path) -> DataFrame:
         """Load parquet file into DataFrame."""
         return cls(pl.read_parquet(path))
 
-    def to_parquet(self, path: Union[str, Path]):
+    def to_parquet(self, path: str | Path):
         """Save DataFrame to parquet file."""
         self._df.write_parquet(path)
 
@@ -48,11 +50,11 @@ class DataFrame:
         return self._df
 
     @property
-    def columns(self) -> List[str]:
+    def columns(self) -> list[str]:
         return self._df.columns
 
     @property
-    def dtypes(self) -> Dict[str, Any]:
+    def dtypes(self) -> dict[str, Any]:
         return dict(zip(self._df.columns, self._df.dtypes))
 
     @property
@@ -116,7 +118,7 @@ class DataFrame:
             return self[name]
         raise AttributeError(f"'DataFrame' object has no attribute '{name}'")
 
-    def filter(self, condition: Union[Series, pl.Series]) -> DataFrame:
+    def filter(self, condition: Series | pl.Series) -> DataFrame:
         """Filter rows based on boolean condition."""
         if isinstance(condition, Series):
             mask = condition._s
@@ -129,9 +131,7 @@ class DataFrame:
             mask = mask.cast(pl.Boolean)
         return DataFrame(self._df.filter(mask))
 
-    def sort_values(
-        self, by: Union[str, List[str]], ascending: Union[bool, List[bool]] = True
-    ) -> DataFrame:
+    def sort_values(self, by: str | list[str], ascending: bool | list[bool] = True) -> DataFrame:
         """Sort DataFrame by one or more columns."""
         if isinstance(by, str):
             by = [by]

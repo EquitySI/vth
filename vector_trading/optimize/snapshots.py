@@ -1,12 +1,11 @@
 """Simulation Snapshots Storage Engine (alpha-dev SQLite / PostgreSQL compatible)."""
 
-import sqlite3
 import hashlib
 import json
-from datetime import datetime, timezone
-from typing import Dict, List, Any, Optional, Tuple
+import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
-
+from typing import Any
 
 DEFAULT_DB_PATH = "alpha.sqlite3"
 
@@ -90,7 +89,7 @@ class SnapshotStore:
         combinations: int,
         source_sha: str,
         initial_cash: float,
-        config: Dict[str, Any],
+        config: dict[str, Any],
     ):
         with self._get_connection() as conn:
             cursor = conn.cursor()
@@ -103,7 +102,7 @@ class SnapshotStore:
                 """,
                 (
                     run_id,
-                    datetime.now(timezone.utc).isoformat(),
+                    datetime.now(UTC).isoformat(),
                     alpha_name,
                     profile,
                     objective,
@@ -119,10 +118,10 @@ class SnapshotStore:
         self,
         run_id: str,
         idx: int,
-        params: Dict[str, Any],
-        metrics: Optional[Dict[str, float]],
+        params: dict[str, Any],
+        metrics: dict[str, float] | None,
         seconds: float,
-        error: Optional[str] = None,
+        error: str | None = None,
         eligible: int = 1,
     ) -> str:
         params_hash = compute_hash(params)
@@ -188,7 +187,7 @@ class SnapshotStore:
                 )
             conn.commit()
 
-    def get_run(self, run_id: str) -> Optional[Dict[str, Any]]:
+    def get_run(self, run_id: str) -> dict[str, Any] | None:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM runs WHERE id = ? OR id LIKE ?", (run_id, f"{run_id}%"))
@@ -197,7 +196,7 @@ class SnapshotStore:
 
     def get_top_steps(
         self, run_id: str, top: int = 10, objective: str = "sharpe_ratio"
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
@@ -217,11 +216,11 @@ class SnapshotStore:
         limit: int = 20,
         offset: int = 0,
         objective: str = "sharpe_ratio",
-        min_trades: Optional[int] = None,
-    ) -> List[Dict[str, Any]]:
+        min_trades: int | None = None,
+    ) -> list[dict[str, Any]]:
         """Query steps of a run with sorting, filtering, and pagination."""
         query = "SELECT * FROM run_steps WHERE (run_id = ? OR run_id LIKE ?) AND error IS NULL"
-        params: List[Any] = [run_id, f"{run_id}%"]
+        params: list[Any] = [run_id, f"{run_id}%"]
 
         if min_trades is not None:
             query += " AND trades >= ?"
@@ -235,11 +234,11 @@ class SnapshotStore:
             cursor.execute(query, params)
             return [dict(row) for row in cursor.fetchall()]
 
-    def count_run_steps(self, run_id: str, min_trades: Optional[int] = None) -> int:
+    def count_run_steps(self, run_id: str, min_trades: int | None = None) -> int:
         query = (
             "SELECT COUNT(*) FROM run_steps WHERE (run_id = ? OR run_id LIKE ?) AND error IS NULL"
         )
-        params: List[Any] = [run_id, f"{run_id}%"]
+        params: list[Any] = [run_id, f"{run_id}%"]
         if min_trades is not None:
             query += " AND trades >= ?"
             params.append(min_trades)
@@ -250,14 +249,14 @@ class SnapshotStore:
 
     def list_runs(
         self,
-        alpha_name: Optional[str] = None,
-        profile: Optional[str] = None,
+        alpha_name: str | None = None,
+        profile: str | None = None,
         limit: int = 20,
         offset: int = 0,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Query historical runs with filtering and pagination."""
         conditions = []
-        params: List[Any] = []
+        params: list[Any] = []
 
         if alpha_name:
             conditions.append("alpha_name LIKE ?")
@@ -277,12 +276,12 @@ class SnapshotStore:
 
     def count_runs(
         self,
-        alpha_name: Optional[str] = None,
-        profile: Optional[str] = None,
+        alpha_name: str | None = None,
+        profile: str | None = None,
     ) -> int:
         """Count total historical runs matching filter criteria."""
         conditions = []
-        params: List[Any] = []
+        params: list[Any] = []
 
         if alpha_name:
             conditions.append("alpha_name LIKE ?")

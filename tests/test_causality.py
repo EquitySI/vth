@@ -1,7 +1,8 @@
 """Unit tests verifying strict look-ahead protection and target_context."""
 
 import pytest
-from vector_trading import DataFrame, Series, target_context, LookaheadBiasError, CausalityContext
+
+from vector_trading import LookaheadBiasError, Series, target_context
 
 
 def test_shift_positive():

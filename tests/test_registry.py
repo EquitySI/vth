@@ -1,6 +1,6 @@
 """Unit tests for @register_alpha reflection and registry."""
 
-from vector_trading import DataFrame, Series, register_alpha, get_alpha, list_alphas
+from vector_trading import DataFrame, Series, get_alpha, list_alphas, register_alpha
 
 
 def test_register_alpha_reflection():

@@ -69,7 +69,15 @@ select = [
 ignore = []
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "T201"]
+"tests/**" = ["S101", "T201", "RUF015"]
+"vector_trading/__init__.py" = ["F401", "RUF022"]
+# The legacy Python implementation. It is replaced by the Rust crates and removed by RS-02, so it
+# is not rewritten to the stricter rules. New code does not belong in these packages.
+"vector_trading/cli/**" = ["E501", "B008", "B904"]
+"vector_trading/core/**" = ["E501", "B904", "B905", "S110", "UP042"]
+"vector_trading/engine/**" = ["E501", "B007", "B905"]
+"vector_trading/optimize/**" = ["E501", "B905", "S110", "S307", "S608"]
+"vector_trading/server/**" = ["B904"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -83,6 +91,20 @@ module = [
 ]
 strict = true
 disallow_untyped_defs = true
+
+# Legacy Python modules that the Rust crates replace (RS-02) and the Python TA operators that the
+# Rust `ta` module replaces. They are excluded from strict typing until they are removed; the
+# typed surface (stubs, tests, new modules) stays strict.
+[[tool.mypy.overrides]]
+module = [
+    "vector_trading.cli.*",
+    "vector_trading.core.*",
+    "vector_trading.engine.*",
+    "vector_trading.optimize.*",
+    "vector_trading.server.*",
+    "vector_trading.ta.*",
+]
+ignore_errors = true
 
 [tool.pytest.ini_options]
 minversion = "8.0"
