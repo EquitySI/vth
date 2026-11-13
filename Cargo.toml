@@ -16,7 +16,7 @@ publish = false
 
 [workspace.dependencies]
 # Table engine. Minimal feature set (Spec 25, section 8, risk R-13).
-polars = { version = "0.54", default-features = false, features = ["dtype-datetime", "timezones"] }
+polars = { version = "0.54", default-features = false, features = ["dtype-datetime", "timezones", "lazy", "rolling_window", "cov", "ewma", "moment", "cum_agg", "diff", "pct_change", "rank", "abs", "log", "propagate_nans"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

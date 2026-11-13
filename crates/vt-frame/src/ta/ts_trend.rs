@@ -1,7 +1,7 @@
 //! Trend and moving average operators (Spec 05, sections 4.1 and 5).
 
 use super::{
-    finish_slice, map_segments_1, map_segments_2, map_segments_3_out2, map_segments_3_out3,
+    map_panel, map_segments_1, map_segments_2, map_segments_3_out2, map_segments_3_out3, take,
 };
 use crate::kernels::trend;
 use crate::series::Series;
@@ -69,31 +69,21 @@ pub fn ts_bollinger(
     k: f64,
     ddof: usize,
 ) -> VtResult<(Series, Series, Series, Series, Series)> {
-    let vals = x.f64_values()?;
-    let raw: Vec<f64> = vals.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
-    let n = raw.len();
-    let mut out_u = Vec::with_capacity(n);
-    let mut out_m = Vec::with_capacity(n);
-    let mut out_l = Vec::with_capacity(n);
-    let mut out_pb = Vec::with_capacity(n);
-    let mut out_bw = Vec::with_capacity(n);
-
-    for range in x.parent().index.segments() {
-        let seg = raw.get(range.clone()).unwrap_or(&[]);
-        let (u, m, l, pb, bw) = trend::bollinger(seg, window, k, ddof);
-        out_u.extend(finish_slice(&u));
-        out_m.extend(finish_slice(&m));
-        out_l.extend(finish_slice(&l));
-        out_pb.extend(finish_slice(&pb));
-        out_bw.extend(finish_slice(&bw));
-    }
-    let p = x.parent();
+    let mut out = map_panel(
+        &[x],
+        &["upper", "mid", "lower", "pct_b", "bandwidth"],
+        |r| {
+            let (u, m, l, pb, bw) = trend::bollinger(&r[0], window, k, ddof);
+            vec![u, m, l, pb, bw]
+        },
+    )?
+    .into_iter();
     Ok((
-        Series::from_f64(p, "upper", out_u)?,
-        Series::from_f64(p, "mid", out_m)?,
-        Series::from_f64(p, "lower", out_l)?,
-        Series::from_f64(p, "pct_b", out_pb)?,
-        Series::from_f64(p, "bandwidth", out_bw)?,
+        take(&mut out)?,
+        take(&mut out)?,
+        take(&mut out)?,
+        take(&mut out)?,
+        take(&mut out)?,
     ))
 }
 
@@ -103,42 +93,26 @@ pub fn ts_donchian(
     low: &Series,
     window: usize,
 ) -> VtResult<(Series, Series, Series)> {
-    high.check_parent(low)?;
-    let vals_h = high.f64_values()?;
-    let vals_l = low.f64_values()?;
-    let raw_h: Vec<f64> = vals_h.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
-    let raw_l: Vec<f64> = vals_l.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
-    let n = raw_h.len();
-    let mut out_u = Vec::with_capacity(n);
-    let mut out_m = Vec::with_capacity(n);
-    let mut out_l = Vec::with_capacity(n);
-
-    for range in high.parent().index.segments() {
-        let seg_h = raw_h.get(range.clone()).unwrap_or(&[]);
-        let seg_l = raw_l.get(range.clone()).unwrap_or(&[]);
-        let (u, m, l) = trend::donchian(seg_h, seg_l, window);
-        out_u.extend(finish_slice(&u));
-        out_m.extend(finish_slice(&m));
-        out_l.extend(finish_slice(&l));
-    }
-    let p = high.parent();
-    Ok((
-        Series::from_f64(p, "upper", out_u)?,
-        Series::from_f64(p, "mid", out_m)?,
-        Series::from_f64(p, "lower", out_l)?,
-    ))
+    let mut out = map_panel(&[high, low], &["upper", "mid", "lower"], |r| {
+        let (u, m, l) = trend::donchian(&r[0], &r[1], window);
+        vec![u, m, l]
+    })?
+    .into_iter();
+    Ok((take(&mut out)?, take(&mut out)?, take(&mut out)?))
 }
 
-/// Keltner Channels: (upper, mid, lower).
+/// Keltner Channels: (upper, mid, lower). An EMA of the close over `span` bars plus or minus
+/// `mult` times the Wilder ATR over `atr_period` bars.
 pub fn ts_keltner(
     high: &Series,
     low: &Series,
     close: &Series,
-    window: usize,
+    span: usize,
+    atr_period: usize,
     mult: f64,
 ) -> VtResult<(Series, Series, Series)> {
     map_segments_3_out3(high, low, close, "upper", "mid", "lower", |h, l, c| {
-        trend::keltner(h, l, c, window, mult)
+        trend::keltner(h, l, c, span, atr_period, mult)
     })
 }
 
@@ -168,32 +142,20 @@ pub fn ts_ichimoku(
     kijun: usize,
     senkou_b: usize,
 ) -> VtResult<(Series, Series, Series, Series)> {
-    high.check_parent(low)?;
-    let vals_h = high.f64_values()?;
-    let vals_l = low.f64_values()?;
-    let raw_h: Vec<f64> = vals_h.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
-    let raw_l: Vec<f64> = vals_l.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
-    let n = raw_h.len();
-    let mut out_t = Vec::with_capacity(n);
-    let mut out_k = Vec::with_capacity(n);
-    let mut out_a = Vec::with_capacity(n);
-    let mut out_b = Vec::with_capacity(n);
-
-    for range in high.parent().index.segments() {
-        let seg_h = raw_h.get(range.clone()).unwrap_or(&[]);
-        let seg_l = raw_l.get(range.clone()).unwrap_or(&[]);
-        let (t, k, a, b) = trend::ichimoku(seg_h, seg_l, tenkan, kijun, senkou_b);
-        out_t.extend(finish_slice(&t));
-        out_k.extend(finish_slice(&k));
-        out_a.extend(finish_slice(&a));
-        out_b.extend(finish_slice(&b));
-    }
-    let p = high.parent();
+    let mut out = map_panel(
+        &[high, low],
+        &["tenkan", "kijun", "senkou_span_a", "senkou_span_b"],
+        |r| {
+            let (t, k, a, b) = trend::ichimoku(&r[0], &r[1], tenkan, kijun, senkou_b);
+            vec![t, k, a, b]
+        },
+    )?
+    .into_iter();
     Ok((
-        Series::from_f64(p, "tenkan", out_t)?,
-        Series::from_f64(p, "kijun", out_k)?,
-        Series::from_f64(p, "senkou_span_a", out_a)?,
-        Series::from_f64(p, "senkou_span_b", out_b)?,
+        take(&mut out)?,
+        take(&mut out)?,
+        take(&mut out)?,
+        take(&mut out)?,
     ))
 }
 

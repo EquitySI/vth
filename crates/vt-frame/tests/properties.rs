@@ -211,7 +211,11 @@ proptest! {
             } else {
                 let slice = &closes[t + 1 - window..=t];
                 let expected = slice.iter().fold(0.0, |a, x| a + x) / window as f64;
-                prop_assert_eq!(values[t], Some(expected));
+                // Polars' rolling mean slides (adds the new bar, subtracts the old one), so it
+                // may differ from a fresh sum by floating-point rounding; it is still
+                // deterministic run to run.
+                let got = values[t].unwrap();
+                prop_assert!((got - expected).abs() <= 1e-12 * expected.abs().max(1.0));
             }
         }
     }

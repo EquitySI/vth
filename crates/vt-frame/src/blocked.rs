@@ -33,6 +33,42 @@ pub fn advice(call: &str) -> Option<&'static str> {
     })
 }
 
+/// Every blocked call name, for the editor and the linter.
+pub const NAMES: &[&str] = &[
+    "apply",
+    "map",
+    "iterrows",
+    "itertuples",
+    "to_numpy",
+    "filter",
+    "query",
+    "groupby",
+    "sort_values",
+    "sort",
+    "sort_index",
+    "merge",
+    "join",
+    "concat",
+    "sum",
+    "mean",
+    "std",
+    "var",
+    "min",
+    "max",
+    "median",
+    "quantile",
+    "skew",
+    "kurt",
+    "mode",
+    "count",
+    "nunique",
+    "unique",
+    "iloc",
+    "loc",
+    "at",
+    "iat",
+];
+
 /// The `BannedMethodError` for `call` (for example `"s.sum()"`), using the advice of `name`
 /// (for example `"sum"`). Unknown names fall back to a generic message.
 pub fn blocked_call(display: &str, name: &str) -> VtError {

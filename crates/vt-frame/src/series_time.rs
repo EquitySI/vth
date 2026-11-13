@@ -1,119 +1,16 @@
 //! Time-axis methods of `Series` (Spec 04, section 6.3): per symbol, in datetime order.
 //!
-//! Every method runs on the rows of one symbol at a time, so nothing crosses the boundary between
-//! two symbols. `shift(k<0)` and `bfill()` look at the future and raise `LookaheadBiasError`
+//! Every method is a Polars expression evaluated `.over(symbol)` ([`Series::pl_over`]), so nothing
+//! crosses the boundary between two symbols and no element loop runs. `shift(k<0)` and `bfill()` look at the future and raise `LookaheadBiasError`
 //! outside `target_context()`. The cumulative methods depend on the first bar of the panel; see
 //! Spec 06, section 5.
 
+use polars::prelude::*;
 use vt_core::error::{VtError, VtResult};
 
 use crate::causality::require_forward;
-use crate::index::PanelIndex;
 use crate::rolling::{Ewm, Rolling};
-use crate::series::{Series, Values};
-
-/// Applies `f` to the slice of every symbol segment and joins the results in row order.
-fn per_segment<T: Clone>(
-    index: &PanelIndex,
-    values: &[Option<T>],
-    f: impl Fn(&[Option<T>]) -> Vec<Option<T>>,
-) -> Vec<Option<T>> {
-    let mut out = Vec::with_capacity(values.len());
-    for range in index.segments() {
-        out.extend(f(values.get(range).unwrap_or(&[])));
-    }
-    out
-}
-
-fn shifted<T: Clone>(segment: &[Option<T>], periods: i64) -> Vec<Option<T>> {
-    let n = segment.len();
-    let k = usize::try_from(periods.unsigned_abs()).unwrap_or(usize::MAX);
-    (0..n)
-        .map(|i| {
-            let source = if periods >= 0 {
-                i.checked_sub(k)
-            } else {
-                i.checked_add(k).filter(|j| *j < n)
-            };
-            source.and_then(|j| segment.get(j)).cloned().flatten()
-        })
-        .collect()
-}
-
-fn forward_filled<T: Clone>(segment: &[Option<T>], limit: Option<usize>) -> Vec<Option<T>> {
-    let mut last: Option<&T> = None;
-    let mut run = 0usize;
-    segment
-        .iter()
-        .map(|v| match v {
-            Some(x) => {
-                last = Some(x);
-                run = 0;
-                Some(x.clone())
-            }
-            None => {
-                run += 1;
-                last.filter(|_| limit.is_none_or(|l| run <= l)).cloned()
-            }
-        })
-        .collect()
-}
-
-fn backward_filled<T: Clone>(segment: &[Option<T>]) -> Vec<Option<T>> {
-    let mut next: Option<&T> = None;
-    let mut out: Vec<Option<T>> = segment
-        .iter()
-        .rev()
-        .map(|v| match v {
-            Some(x) => {
-                next = Some(x);
-                Some(x.clone())
-            }
-            None => next.cloned(),
-        })
-        .collect();
-    out.reverse();
-    out
-}
-
-fn lagged(
-    segment: &[Option<f64>],
-    periods: usize,
-    f: impl Fn(f64, f64) -> Option<f64>,
-) -> Vec<Option<f64>> {
-    segment
-        .iter()
-        .enumerate()
-        .map(|(i, v)| {
-            let previous = i
-                .checked_sub(periods)
-                .and_then(|j| segment.get(j))
-                .copied()
-                .flatten();
-            match (v, previous) {
-                (Some(now), Some(before)) => f(*now, before),
-                _ => None,
-            }
-        })
-        .collect()
-}
-
-fn cumulative(
-    segment: &[Option<f64>],
-    start: Option<f64>,
-    step: impl Fn(f64, f64) -> f64,
-) -> Vec<Option<f64>> {
-    let mut acc = start;
-    segment
-        .iter()
-        .map(|v| {
-            let x = (*v)?;
-            let next = acc.map_or(x, |a| step(a, x));
-            acc = Some(next);
-            Some(next)
-        })
-        .collect()
-}
+use crate::series::Series;
 
 fn require_periods(what: &str, periods: i64) -> VtResult<usize> {
     usize::try_from(periods)
@@ -134,83 +31,57 @@ impl Series {
         if periods < 0 {
             require_forward(&format!("shift({periods})"))?;
         }
-        let index = self.index();
-        let values = match self.values()? {
-            Values::F64(v) => Values::F64(per_segment(index, &v, |s| shifted(s, periods))),
-            Values::I64(v) => Values::I64(per_segment(index, &v, |s| shifted(s, periods))),
-            Values::Bool(v) => Values::Bool(per_segment(index, &v, |s| shifted(s, periods))),
-            Values::Str(v) => Values::Str(per_segment(index, &v, |s| shifted(s, periods))),
-            Values::Datetime(v) => {
-                Values::Datetime(per_segment(index, &v, |s| shifted(s, periods)))
-            }
-        };
-        self.like(values)
+        self.pl_over(|x| x.shift(lit(periods)))
     }
 
     /// `x[t] - x[t - periods]` per symbol (`periods >= 1`).
     pub fn diff(&self, periods: i64) -> VtResult<Series> {
-        let k = require_periods("diff", periods)?;
-        self.map_segments(|s| lagged(s, k, |now, before| Some(now - before)))
+        let k = require_periods("diff", periods)? as i64;
+        self.pl_over_f64(|x| x.clone() - x.shift(lit(k)))
     }
 
     /// `x[t] / x[t - periods] - 1` per symbol (`periods >= 1`); a zero denominator gives null.
     pub fn pct_change(&self, periods: i64) -> VtResult<Series> {
-        let k = require_periods("pct_change", periods)?;
-        self.map_segments(|s| {
-            lagged(s, k, |now, before| {
-                (before != 0.0).then(|| now / before - 1.0)
-            })
+        let k = require_periods("pct_change", periods)? as i64;
+        self.pl_over_f64(|x| {
+            let before = x.clone().shift(lit(k));
+            when(before.clone().eq(lit(0.0)))
+                .then(lit(NULL).cast(DataType::Float64))
+                .otherwise(x / before - lit(1.0))
         })
     }
 
     /// Forward fill within each symbol; `limit` caps the number of consecutive fills.
     pub fn ffill(&self, limit: Option<usize>) -> VtResult<Series> {
-        let index = self.index();
-        let values = match self.values()? {
-            Values::F64(v) => Values::F64(per_segment(index, &v, |s| forward_filled(s, limit))),
-            Values::I64(v) => Values::I64(per_segment(index, &v, |s| forward_filled(s, limit))),
-            Values::Bool(v) => Values::Bool(per_segment(index, &v, |s| forward_filled(s, limit))),
-            Values::Str(v) => Values::Str(per_segment(index, &v, |s| forward_filled(s, limit))),
-            Values::Datetime(v) => {
-                Values::Datetime(per_segment(index, &v, |s| forward_filled(s, limit)))
-            }
-        };
-        self.like(values)
+        let limit = limit.map(|l| l as IdxSize);
+        self.pl_over(|x| x.fill_null_with_strategy(FillNullStrategy::Forward(limit)))
     }
 
     /// Backward fill within each symbol. Uses future bars: needs `target_context()`.
     pub fn bfill(&self) -> VtResult<Series> {
         require_forward("bfill()")?;
-        let index = self.index();
-        let values = match self.values()? {
-            Values::F64(v) => Values::F64(per_segment(index, &v, backward_filled)),
-            Values::I64(v) => Values::I64(per_segment(index, &v, backward_filled)),
-            Values::Bool(v) => Values::Bool(per_segment(index, &v, backward_filled)),
-            Values::Str(v) => Values::Str(per_segment(index, &v, backward_filled)),
-            Values::Datetime(v) => Values::Datetime(per_segment(index, &v, backward_filled)),
-        };
-        self.like(values)
+        self.pl_over(|x| x.fill_null_with_strategy(FillNullStrategy::Backward(None)))
     }
 
     /// Running sum per symbol. Nulls stay null and do not reset the sum. **Cumulative**: the
     /// result depends on the first bar of the panel.
     pub fn cumsum(&self) -> VtResult<Series> {
-        self.map_segments(|s| cumulative(s, None, |a, x| a + x))
+        self.pl_over_f64(|x| x.cum_sum(false))
     }
 
     /// Running product per symbol; see [`Series::cumsum`] for null handling.
     pub fn cumprod(&self) -> VtResult<Series> {
-        self.map_segments(|s| cumulative(s, None, |a, x| a * x))
+        self.pl_over_f64(|x| x.cum_prod(false))
     }
 
     /// Running maximum per symbol; see [`Series::cumsum`] for null handling.
     pub fn cummax(&self) -> VtResult<Series> {
-        self.map_segments(|s| cumulative(s, None, f64::max))
+        self.pl_over_f64(|x| x.cum_max(false))
     }
 
     /// Running minimum per symbol; see [`Series::cumsum`] for null handling.
     pub fn cummin(&self) -> VtResult<Series> {
-        self.map_segments(|s| cumulative(s, None, f64::min))
+        self.pl_over_f64(|x| x.cum_min(false))
     }
 
     /// A rolling window of `window` bars per symbol. The result is null until the window has
@@ -238,6 +109,7 @@ mod tests {
     use super::*;
     use crate::causality::TargetGuard;
     use crate::series::testkit::*;
+    use crate::series::Values;
     use vt_core::error::ErrorKind;
 
     fn close() -> Series {

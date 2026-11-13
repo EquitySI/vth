@@ -9,6 +9,8 @@
 
 pub mod cdl;
 pub mod cs;
+pub mod dispatch;
+pub mod registry;
 pub mod tf;
 pub mod ts_momentum;
 pub mod ts_stats;
@@ -19,6 +21,8 @@ pub mod util;
 
 use crate::series::Series;
 use vt_core::error::{VtError, VtResult};
+
+pub use crate::indicators::Cols;
 
 /// Grouping class of a TA operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,34 +112,88 @@ pub fn finish_slice(slice: &[f64]) -> Vec<Option<f64>> {
         .collect()
 }
 
-/// Helper: runs a 1-input kernel per symbol segment.
+/// Raw `f64` columns of the given Series (`NaN` for null), after checking they share a parent.
+fn raw_columns(series: &[&Series]) -> VtResult<Vec<Vec<f64>>> {
+    if let Some((first, rest)) = series.split_first() {
+        for other in rest {
+            first.check_parent(other)?;
+        }
+    }
+    series
+        .iter()
+        .map(|s| {
+            Ok(s.f64_values()?
+                .into_iter()
+                .map(|x| x.unwrap_or(f64::NAN))
+                .collect())
+        })
+        .collect()
+}
+
+/// Lengths of the symbol segments of the panel `s` belongs to.
+fn segment_lengths(s: &Series) -> Vec<usize> {
+    s.parent().index.segments().map(|r| r.len()).collect()
+}
+
+/// Runs `f` on the full-panel columns of `inputs` in panel mode ([`crate::indicators::with_segments`]):
+/// the indicator is evaluated by Polars once for the whole panel, `.over(symbol)`, and builds
+/// one aligned `Series` per name in `names`.
+pub fn map_panel<F>(inputs: &[&Series], names: &[&str], f: F) -> VtResult<Vec<Series>>
+where
+    F: FnOnce(&Cols<Vec<f64>>) -> Vec<Vec<f64>>,
+{
+    let Some(first) = inputs.first() else {
+        return Err(VtError::internal(
+            "an operator was run without input Series.",
+        ));
+    };
+    let raw = Cols::new(raw_columns(inputs)?, Vec::new());
+    let out = crate::indicators::with_segments(segment_lengths(first), || f(&raw));
+    if out.len() != names.len() {
+        return Err(VtError::internal(format!(
+            "a kernel returned {} outputs for {} names.",
+            out.len(),
+            names.len()
+        )));
+    }
+    out.into_iter()
+        .zip(names)
+        .map(|(values, name)| {
+            if values.len() != first.len() {
+                return Err(VtError::internal(format!(
+                    "kernel '{name}' returned {} values for a panel of {}.",
+                    values.len(),
+                    first.len()
+                )));
+            }
+            Series::from_f64(
+                first.parent(),
+                name,
+                values
+                    .into_iter()
+                    .map(|v| v.is_finite().then_some(v))
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// Splits `n` outputs off a vector of Series.
+pub fn take(out: &mut std::vec::IntoIter<Series>) -> VtResult<Series> {
+    out.next()
+        .ok_or_else(|| VtError::internal("a kernel returned too few outputs."))
+}
+
+/// Helper: a 1-input kernel evaluated for the whole panel.
 pub fn map_segments_1<F>(s: &Series, name: &str, f: F) -> VtResult<Series>
 where
     F: Fn(&[f64]) -> Vec<f64>,
 {
-    let vals = s.f64_values()?;
-    let raw: Vec<f64> = vals.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let n = raw.len();
-    let mut out: Vec<Option<f64>> = Vec::with_capacity(n);
-
-    for range in s.parent().index.segments() {
-        let seg = raw.get(range.clone()).unwrap_or(&[]);
-        let res = f(seg);
-        if res.len() != seg.len() {
-            return Err(VtError::internal(format!(
-                "kernel '{name}' returned {} values for a segment of {}.",
-                res.len(),
-                seg.len()
-            )));
-        }
-        for v in res {
-            out.push(if v.is_finite() { Some(v) } else { None });
-        }
-    }
-    Series::from_f64(s.parent(), name, out)
+    let mut out = map_panel(&[s], &[name], |r| vec![f(&r[0])])?.into_iter();
+    take(&mut out)
 }
 
-/// Helper: runs a 1-input kernel per symbol segment, returning 3 Series.
+/// Helper: a 1-input kernel with 3 outputs.
 pub fn map_segments_1_out3<F>(
     s: &Series,
     name1: &str,
@@ -146,64 +204,24 @@ pub fn map_segments_1_out3<F>(
 where
     F: Fn(&[f64]) -> (Vec<f64>, Vec<f64>, Vec<f64>),
 {
-    let v = s.f64_values()?;
-    let raw: Vec<f64> = v.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let n = raw.len();
-    let mut out1: Vec<Option<f64>> = Vec::with_capacity(n);
-    let mut out2: Vec<Option<f64>> = Vec::with_capacity(n);
-    let mut out3: Vec<Option<f64>> = Vec::with_capacity(n);
-
-    for range in s.parent().index.segments() {
-        let seg = raw.get(range.clone()).unwrap_or(&[]);
-        let (r1, r2, r3) = f(seg);
-        for v in r1 {
-            out1.push(if v.is_finite() { Some(v) } else { None });
-        }
-        for v in r2 {
-            out2.push(if v.is_finite() { Some(v) } else { None });
-        }
-        for v in r3 {
-            out3.push(if v.is_finite() { Some(v) } else { None });
-        }
-    }
-    let res1 = Series::from_f64(s.parent(), name1, out1)?;
-    let res2 = Series::from_f64(s.parent(), name2, out2)?;
-    let res3 = Series::from_f64(s.parent(), name3, out3)?;
-    Ok((res1, res2, res3))
+    let mut out = map_panel(&[s], &[name1, name2, name3], |r| {
+        let (a, b, c) = f(&r[0]);
+        vec![a, b, c]
+    })?
+    .into_iter();
+    Ok((take(&mut out)?, take(&mut out)?, take(&mut out)?))
 }
 
-/// Helper: runs a 2-input kernel per symbol segment, returning 1 Series.
+/// Helper: a 2-input kernel with 1 output.
 pub fn map_segments_2<F>(s1: &Series, s2: &Series, name: &str, f: F) -> VtResult<Series>
 where
     F: Fn(&[f64], &[f64]) -> Vec<f64>,
 {
-    s1.check_parent(s2)?;
-    let v1 = s1.f64_values()?;
-    let v2 = s2.f64_values()?;
-    let raw1: Vec<f64> = v1.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw2: Vec<f64> = v2.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let n = raw1.len();
-    let mut out: Vec<Option<f64>> = Vec::with_capacity(n);
-
-    for range in s1.parent().index.segments() {
-        let seg1 = raw1.get(range.clone()).unwrap_or(&[]);
-        let seg2 = raw2.get(range.clone()).unwrap_or(&[]);
-        let res = f(seg1, seg2);
-        if res.len() != seg1.len() {
-            return Err(VtError::internal(format!(
-                "kernel '{name}' returned {} values for a segment of {}.",
-                res.len(),
-                seg1.len()
-            )));
-        }
-        for v in res {
-            out.push(if v.is_finite() { Some(v) } else { None });
-        }
-    }
-    Series::from_f64(s1.parent(), name, out)
+    let mut out = map_panel(&[s1, s2], &[name], |r| vec![f(&r[0], &r[1])])?.into_iter();
+    take(&mut out)
 }
 
-/// Helper: runs a 2-input kernel per symbol segment, returning 2 Series.
+/// Helper: a 2-input kernel with 2 outputs.
 pub fn map_segments_2_out2<F>(
     s1: &Series,
     s2: &Series,
@@ -214,32 +232,15 @@ pub fn map_segments_2_out2<F>(
 where
     F: Fn(&[f64], &[f64]) -> (Vec<f64>, Vec<f64>),
 {
-    s1.check_parent(s2)?;
-    let v1 = s1.f64_values()?;
-    let v2 = s2.f64_values()?;
-    let raw1: Vec<f64> = v1.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw2: Vec<f64> = v2.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let n = raw1.len();
-    let mut out1: Vec<Option<f64>> = Vec::with_capacity(n);
-    let mut out2: Vec<Option<f64>> = Vec::with_capacity(n);
-
-    for range in s1.parent().index.segments() {
-        let seg1 = raw1.get(range.clone()).unwrap_or(&[]);
-        let seg2 = raw2.get(range.clone()).unwrap_or(&[]);
-        let (r1, r2) = f(seg1, seg2);
-        for v in r1 {
-            out1.push(if v.is_finite() { Some(v) } else { None });
-        }
-        for v in r2 {
-            out2.push(if v.is_finite() { Some(v) } else { None });
-        }
-    }
-    let res1 = Series::from_f64(s1.parent(), name1, out1)?;
-    let res2 = Series::from_f64(s1.parent(), name2, out2)?;
-    Ok((res1, res2))
+    let mut out = map_panel(&[s1, s2], &[name1, name2], |r| {
+        let (a, b) = f(&r[0], &r[1]);
+        vec![a, b]
+    })?
+    .into_iter();
+    Ok((take(&mut out)?, take(&mut out)?))
 }
 
-/// Helper: runs a 3-input kernel per symbol segment, returning 1 Series.
+/// Helper: a 3-input kernel with 1 output.
 pub fn map_segments_3<F>(
     s1: &Series,
     s2: &Series,
@@ -250,30 +251,11 @@ pub fn map_segments_3<F>(
 where
     F: Fn(&[f64], &[f64], &[f64]) -> Vec<f64>,
 {
-    s1.check_parent(s2)?;
-    s1.check_parent(s3)?;
-    let v1 = s1.f64_values()?;
-    let v2 = s2.f64_values()?;
-    let v3 = s3.f64_values()?;
-    let raw1: Vec<f64> = v1.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw2: Vec<f64> = v2.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw3: Vec<f64> = v3.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let n = raw1.len();
-    let mut out: Vec<Option<f64>> = Vec::with_capacity(n);
-
-    for range in s1.parent().index.segments() {
-        let seg1 = raw1.get(range.clone()).unwrap_or(&[]);
-        let seg2 = raw2.get(range.clone()).unwrap_or(&[]);
-        let seg3 = raw3.get(range.clone()).unwrap_or(&[]);
-        let res = f(seg1, seg2, seg3);
-        for v in res {
-            out.push(if v.is_finite() { Some(v) } else { None });
-        }
-    }
-    Series::from_f64(s1.parent(), name, out)
+    let mut out = map_panel(&[s1, s2, s3], &[name], |r| vec![f(&r[0], &r[1], &r[2])])?.into_iter();
+    take(&mut out)
 }
 
-/// Helper: runs a 3-input kernel per symbol segment, returning 2 Series.
+/// Helper: a 3-input kernel with 2 outputs.
 pub fn map_segments_3_out2<F>(
     s1: &Series,
     s2: &Series,
@@ -285,36 +267,16 @@ pub fn map_segments_3_out2<F>(
 where
     F: Fn(&[f64], &[f64], &[f64]) -> (Vec<f64>, Vec<f64>),
 {
-    s1.check_parent(s2)?;
-    s1.check_parent(s3)?;
-    let v1 = s1.f64_values()?;
-    let v2 = s2.f64_values()?;
-    let v3 = s3.f64_values()?;
-    let raw1: Vec<f64> = v1.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw2: Vec<f64> = v2.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw3: Vec<f64> = v3.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let n = raw1.len();
-    let mut out1: Vec<Option<f64>> = Vec::with_capacity(n);
-    let mut out2: Vec<Option<f64>> = Vec::with_capacity(n);
-
-    for range in s1.parent().index.segments() {
-        let seg1 = raw1.get(range.clone()).unwrap_or(&[]);
-        let seg2 = raw2.get(range.clone()).unwrap_or(&[]);
-        let seg3 = raw3.get(range.clone()).unwrap_or(&[]);
-        let (r1, r2) = f(seg1, seg2, seg3);
-        for v in r1 {
-            out1.push(if v.is_finite() { Some(v) } else { None });
-        }
-        for v in r2 {
-            out2.push(if v.is_finite() { Some(v) } else { None });
-        }
-    }
-    let res1 = Series::from_f64(s1.parent(), name1, out1)?;
-    let res2 = Series::from_f64(s1.parent(), name2, out2)?;
-    Ok((res1, res2))
+    let mut out = map_panel(&[s1, s2, s3], &[name1, name2], |r| {
+        let (a, b) = f(&r[0], &r[1], &r[2]);
+        vec![a, b]
+    })?
+    .into_iter();
+    Ok((take(&mut out)?, take(&mut out)?))
 }
 
-/// Helper: runs a 3-input kernel per symbol segment, returning 3 Series.
+/// Helper: a 3-input kernel with 3 outputs.
+#[allow(clippy::too_many_arguments)]
 pub fn map_segments_3_out3<F>(
     s1: &Series,
     s2: &Series,
@@ -327,41 +289,15 @@ pub fn map_segments_3_out3<F>(
 where
     F: Fn(&[f64], &[f64], &[f64]) -> (Vec<f64>, Vec<f64>, Vec<f64>),
 {
-    s1.check_parent(s2)?;
-    s1.check_parent(s3)?;
-    let v1 = s1.f64_values()?;
-    let v2 = s2.f64_values()?;
-    let v3 = s3.f64_values()?;
-    let raw1: Vec<f64> = v1.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw2: Vec<f64> = v2.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw3: Vec<f64> = v3.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let n = raw1.len();
-    let mut out1: Vec<Option<f64>> = Vec::with_capacity(n);
-    let mut out2: Vec<Option<f64>> = Vec::with_capacity(n);
-    let mut out3: Vec<Option<f64>> = Vec::with_capacity(n);
-
-    for range in s1.parent().index.segments() {
-        let seg1 = raw1.get(range.clone()).unwrap_or(&[]);
-        let seg2 = raw2.get(range.clone()).unwrap_or(&[]);
-        let seg3 = raw3.get(range.clone()).unwrap_or(&[]);
-        let (r1, r2, r3) = f(seg1, seg2, seg3);
-        for v in r1 {
-            out1.push(if v.is_finite() { Some(v) } else { None });
-        }
-        for v in r2 {
-            out2.push(if v.is_finite() { Some(v) } else { None });
-        }
-        for v in r3 {
-            out3.push(if v.is_finite() { Some(v) } else { None });
-        }
-    }
-    let res1 = Series::from_f64(s1.parent(), name1, out1)?;
-    let res2 = Series::from_f64(s1.parent(), name2, out2)?;
-    let res3 = Series::from_f64(s1.parent(), name3, out3)?;
-    Ok((res1, res2, res3))
+    let mut out = map_panel(&[s1, s2, s3], &[name1, name2, name3], |r| {
+        let (a, b, c) = f(&r[0], &r[1], &r[2]);
+        vec![a, b, c]
+    })?
+    .into_iter();
+    Ok((take(&mut out)?, take(&mut out)?, take(&mut out)?))
 }
 
-/// Helper: runs a 4-input kernel per symbol segment, returning 1 Series.
+/// Helper: a 4-input kernel with 1 output.
 pub fn map_segments_4<F>(
     s1: &Series,
     s2: &Series,
@@ -373,34 +309,14 @@ pub fn map_segments_4<F>(
 where
     F: Fn(&[f64], &[f64], &[f64], &[f64]) -> Vec<f64>,
 {
-    s1.check_parent(s2)?;
-    s1.check_parent(s3)?;
-    s1.check_parent(s4)?;
-    let v1 = s1.f64_values()?;
-    let v2 = s2.f64_values()?;
-    let v3 = s3.f64_values()?;
-    let v4 = s4.f64_values()?;
-    let raw1: Vec<f64> = v1.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw2: Vec<f64> = v2.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw3: Vec<f64> = v3.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw4: Vec<f64> = v4.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let n = raw1.len();
-    let mut out: Vec<Option<f64>> = Vec::with_capacity(n);
-
-    for range in s1.parent().index.segments() {
-        let seg1 = raw1.get(range.clone()).unwrap_or(&[]);
-        let seg2 = raw2.get(range.clone()).unwrap_or(&[]);
-        let seg3 = raw3.get(range.clone()).unwrap_or(&[]);
-        let seg4 = raw4.get(range.clone()).unwrap_or(&[]);
-        let res = f(seg1, seg2, seg3, seg4);
-        for v in res {
-            out.push(if v.is_finite() { Some(v) } else { None });
-        }
-    }
-    Series::from_f64(s1.parent(), name, out)
+    let mut out = map_panel(&[s1, s2, s3, s4], &[name], |r| {
+        vec![f(&r[0], &r[1], &r[2], &r[3])]
+    })?
+    .into_iter();
+    take(&mut out)
 }
 
-/// Helper: runs a 4-input kernel per symbol segment, returning 4 Series.
+/// Helper: a 4-input kernel with 4 outputs.
 #[allow(clippy::too_many_arguments)]
 pub fn map_segments_4_out4<F>(
     s1: &Series,
@@ -416,51 +332,22 @@ pub fn map_segments_4_out4<F>(
 where
     F: Fn(&[f64], &[f64], &[f64], &[f64]) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>),
 {
-    s1.check_parent(s2)?;
-    s1.check_parent(s3)?;
-    s1.check_parent(s4)?;
-    let v1 = s1.f64_values()?;
-    let v2 = s2.f64_values()?;
-    let v3 = s3.f64_values()?;
-    let v4 = s4.f64_values()?;
-    let raw1: Vec<f64> = v1.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw2: Vec<f64> = v2.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw3: Vec<f64> = v3.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let raw4: Vec<f64> = v4.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect();
-    let n = raw1.len();
-    let mut out1: Vec<Option<f64>> = Vec::with_capacity(n);
-    let mut out2: Vec<Option<f64>> = Vec::with_capacity(n);
-    let mut out3: Vec<Option<f64>> = Vec::with_capacity(n);
-    let mut out4: Vec<Option<f64>> = Vec::with_capacity(n);
-
-    for range in s1.parent().index.segments() {
-        let seg1 = raw1.get(range.clone()).unwrap_or(&[]);
-        let seg2 = raw2.get(range.clone()).unwrap_or(&[]);
-        let seg3 = raw3.get(range.clone()).unwrap_or(&[]);
-        let seg4 = raw4.get(range.clone()).unwrap_or(&[]);
-        let (r1, r2, r3, r4) = f(seg1, seg2, seg3, seg4);
-        for v in r1 {
-            out1.push(if v.is_finite() { Some(v) } else { None });
-        }
-        for v in r2 {
-            out2.push(if v.is_finite() { Some(v) } else { None });
-        }
-        for v in r3 {
-            out3.push(if v.is_finite() { Some(v) } else { None });
-        }
-        for v in r4 {
-            out4.push(if v.is_finite() { Some(v) } else { None });
-        }
-    }
-    let res1 = Series::from_f64(s1.parent(), name1, out1)?;
-    let res2 = Series::from_f64(s1.parent(), name2, out2)?;
-    let res3 = Series::from_f64(s1.parent(), name3, out3)?;
-    let res4 = Series::from_f64(s1.parent(), name4, out4)?;
-    Ok((res1, res2, res3, res4))
+    let mut out = map_panel(&[s1, s2, s3, s4], &[name1, name2, name3, name4], |r| {
+        let (a, b, c, d) = f(&r[0], &r[1], &r[2], &r[3]);
+        vec![a, b, c, d]
+    })?
+    .into_iter();
+    Ok((
+        take(&mut out)?,
+        take(&mut out)?,
+        take(&mut out)?,
+        take(&mut out)?,
+    ))
 }
 
 pub use cdl::*;
 pub use cs::*;
+pub use registry::{list_operators, operator};
 pub use tf::*;
 pub use ts_momentum::*;
 pub use ts_stats::*;

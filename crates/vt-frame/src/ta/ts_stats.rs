@@ -85,9 +85,7 @@ pub fn ts_delta(x: &Series, periods: usize) -> VtResult<Series> {
 }
 
 pub fn ts_spearman(x: &Series, y: &Series, window: usize) -> VtResult<Series> {
-    map_segments_2(x, y, "ts_spearman", |s1, s2| {
-        stats::spearman(s1, s2, window)
-    })
+    map_segments_2(x, y, "ts_spearman", |a, b| stats::spearman(a, b, window))
 }
 
 pub fn ts_mad(x: &Series, window: usize) -> VtResult<Series> {
