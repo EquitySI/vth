@@ -5,6 +5,8 @@ export interface JobView {
   percent: number;
   phase: string;
   label: string;
+  /** The last progress event, for details such as chunks done or rows (downloads). */
+  info: Record<string, unknown>;
   log: string[];
   result: Record<string, unknown> | null;
   error: { kind: string; message: string } | null;
@@ -15,6 +17,7 @@ const EMPTY: JobView = {
   percent: 0,
   phase: "",
   label: "",
+  info: {},
   log: [],
   result: null,
   error: null,
@@ -49,8 +52,8 @@ export function useJobStream(jobId: string | null, onDone?: (view: JobView) => v
     });
     source.addEventListener("progress", (e) => {
       const d = data(e);
-      update({ percent: d.percent ?? latest.percent, phase: d.phase ?? "", label: d.label ?? "" });
-      if (d.label) update({ log: [...latest.log, `${d.phase}: ${d.label}`] });
+      update({ percent: d.percent ?? latest.percent, phase: d.phase ?? "", label: d.label ?? "", info: d });
+      if (d.phase !== "download" && d.label) update({ log: [...latest.log, `${d.phase}: ${d.label}`] });
     });
     source.addEventListener("log", (e) => update({ log: [...latest.log, data(e).message] }));
     source.addEventListener("result", (e) => update({ result: data(e) }));

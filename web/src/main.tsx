@@ -4,7 +4,9 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { Alphas } from "./pages/Alphas";
+import { DatasetView } from "./pages/DatasetView";
 import { Datasets } from "./pages/Datasets";
+import { Download } from "./pages/Download";
 import { Optimize } from "./pages/Optimize";
 import { Overview } from "./pages/Overview";
 import { Profiles } from "./pages/Profiles";
@@ -29,6 +31,8 @@ const router = createBrowserRouter([
       { path: "/runs", element: <Runs /> },
       { path: "/runs/:id", element: <RunDetail /> },
       { path: "/datasets", element: <Datasets /> },
+      { path: "/datasets/download", element: <Download /> },
+      { path: "/datasets/:id", element: <DatasetView /> },
       { path: "/profiles", element: <Profiles /> },
     ],
   },

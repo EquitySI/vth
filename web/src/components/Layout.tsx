@@ -1,6 +1,7 @@
 import { Code2, Database, FlaskConical, History, Home, Moon, Sun, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
+import { JobsTray } from "./JobsTray";
 
 const NAV = [
   { to: "/", label: "Overview", icon: Home },
@@ -20,7 +21,7 @@ export function Layout() {
 
   return (
     <div className="flex h-full">
-      <nav className="flex w-48 shrink-0 flex-col border-r border-line bg-panel p-3">
+      <nav className="flex w-56 shrink-0 flex-col overflow-auto border-r border-line bg-panel p-3">
         <div className="mb-4 px-2 text-base font-semibold">VectorTrading</div>
         {NAV.map(({ to, label, icon: Icon }) => (
           <NavLink
@@ -36,6 +37,7 @@ export function Layout() {
             <Icon size={15} /> {label}
           </NavLink>
         ))}
+        <JobsTray />
         <button
           className="btn mt-auto justify-center"
           onClick={() => setTheme(theme === "dark" ? "light" : "dark")}

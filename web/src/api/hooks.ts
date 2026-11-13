@@ -53,3 +53,13 @@ export const useRuns = (filter: RunsFilter) =>
     queryFn: () => unwrap(api.GET("/api/v1/runs", { params: { query: filter } })),
     refetchInterval: 5000,
   });
+
+export const useSources = () =>
+  useQuery({ queryKey: ["sources"], queryFn: () => unwrap(api.GET("/api/v1/sources")), staleTime: 60_000 });
+
+export const useJobs = () =>
+  useQuery({
+    queryKey: ["jobs"],
+    queryFn: () => unwrap(api.GET("/api/v1/jobs")),
+    refetchInterval: 1500,
+  });
