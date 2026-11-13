@@ -12,6 +12,7 @@ build/
 *.sqlite3
 data/*.parquet
 !data/sample_vn30_panel.parquet
+data/*.meta.json
 .DS_Store
 .coverage
 htmlcov/

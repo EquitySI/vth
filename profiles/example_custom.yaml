@@ -1,0 +1,19 @@
+# A custom market profile (Spec 07): copy it, change market_id and the fields, then use the id
+# in a backtest. Built-in profiles: binance_spot, vn_stock_hose, vn_stock_hnx, vn_stock_upcom,
+# vn_futures_vn30.
+market_id: example_custom
+description: Example custom venue
+currency: USD
+
+timezone: America/New_York
+trading_sessions: ["09:30-16:00"]
+weekmask: "1111100"
+trading_days_per_year: 252
+
+allow_short: true
+max_leverage: 2.0
+lot_size: 1
+min_notional: 1.0
+
+taker_fee_bps: 1.0
+maker_fee_bps: 1.0

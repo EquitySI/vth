@@ -1,0 +1,302 @@
+"""The source interface and the HTTP layer shared by every vendor (Spec 27 section 3)."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+import httpx
+
+from vector_trading.errors import ConfigError, DataError
+
+#: Seconds in each interval name the panel supports.
+INTERVAL_SECONDS: dict[str, int] = {
+    "1m": 60,
+    "5m": 300,
+    "15m": 900,
+    "30m": 1800,
+    "1h": 3600,
+    "4h": 14400,
+    "1d": 86400,
+}
+
+USER_AGENT = "vector-trading/0.1 (research; +https://github.com/EquitySI/vector-trading)"
+
+
+@dataclass(frozen=True)
+class Market:
+    """A group of instruments a source can serve."""
+
+    id: str
+    name: str
+    kind: str  # "stock" | "etf" | "future" | "index" | "crypto" | "any"
+    currency: str
+    timezone: str
+    intervals: tuple[str, ...]
+    domestic: bool = False  # a Vietnamese market
+    tradable: bool = True  # False: data only (an index cannot be traded)
+    default_scale: float | None = None
+    description: str = ""
+    profile: str | None = None  # the built-in profile that fits this market
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "kind": self.kind,
+            "currency": self.currency,
+            "timezone": self.timezone,
+            "intervals": list(self.intervals),
+            "domestic": self.domestic,
+            "tradable": self.tradable,
+            "default_scale": self.default_scale,
+            "description": self.description,
+            "profile": self.profile,
+        }
+
+
+@dataclass(frozen=True)
+class Group:
+    """A named basket of symbols (for example VN30)."""
+
+    id: str
+    name: str
+    count: int | None = None
+
+
+@dataclass(frozen=True)
+class SymbolInfo:
+    symbol: str
+    name: str = ""
+    exchange: str = ""
+    kind: str = "stock"
+    tradable: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "symbol": self.symbol,
+            "name": self.name,
+            "exchange": self.exchange,
+            "kind": self.kind,
+            "tradable": self.tradable,
+        }
+
+
+@dataclass(frozen=True)
+class Chunk:
+    """One request of a download: the progress unit."""
+
+    symbol: str
+    start: datetime
+    end: datetime
+
+
+@dataclass(frozen=True)
+class Bar:
+    """A normalized bar; ``end`` is the bar **end** in UTC."""
+
+    end: datetime
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+@dataclass
+class DownloadRequest:
+    source: str
+    market: str
+    symbols: list[str]
+    interval: str
+    start: datetime
+    end: datetime
+    scale: float | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+def parse_day(value: str | None, default: datetime) -> datetime:
+    """A date or ISO datetime (UTC) as an aware datetime; ``None`` gives ``default``."""
+    if not value:
+        return default
+    try:
+        text = value.replace("Z", "+00:00")
+        parsed = (
+            datetime.fromisoformat(text)
+            if "T" in text or " " in text
+            else datetime.combine(date.fromisoformat(text), datetime.min.time())
+        )
+    except ValueError as exc:
+        raise ConfigError(
+            f"'{value}' is not a date. Use YYYY-MM-DD or an ISO datetime such as 2024-03-01T00:00:00Z."
+        ) from exc
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+
+
+def windows(start: datetime, end: datetime, span: timedelta) -> list[tuple[datetime, datetime]]:
+    """Consecutive windows of at most ``span`` covering ``[start, end]``."""
+    out: list[tuple[datetime, datetime]] = []
+    cursor = start
+    while cursor < end:
+        out.append((cursor, min(end, cursor + span)))
+        cursor += span
+    return out or [(start, end)]
+
+
+class Http:
+    """A small client: retries 429 and 5xx with exponential back-off, honours ``Retry-After``,
+    spaces requests, and lets a job's cancel token interrupt between requests."""
+
+    def __init__(
+        self,
+        transport: httpx.BaseTransport | None = None,
+        min_delay: float = 0.0,
+        retries: int = 4,
+        cancel: Any = None,
+        log: Callable[[str], None] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._client = httpx.Client(
+            transport=transport,
+            timeout=httpx.Timeout(30.0, connect=10.0),
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+            follow_redirects=True,
+        )
+        self._min_delay = min_delay
+        self._retries = retries
+        self._cancel = cancel
+        self._log = log or (lambda message: None)
+        self._sleep = sleep
+        self._last = 0.0
+
+    def get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
+        """GET and decode JSON; raises ``DataError`` with the vendor's status when it keeps failing."""
+        for attempt in range(self._retries + 1):
+            if self._cancel is not None:
+                self._cancel.check()
+            wait = self._min_delay - (time.monotonic() - self._last)
+            if wait > 0:
+                self._sleep(wait)
+            self._last = time.monotonic()
+            try:
+                response = self._client.get(url, params=params)
+            except httpx.TransportError as exc:
+                if attempt == self._retries:
+                    raise DataError(
+                        f"cannot reach {httpx.URL(url).host}: {exc}. Check the network and retry."
+                    ) from exc
+                self._pause(attempt, None, f"network error ({type(exc).__name__})")
+                continue
+            if response.status_code in (429, 500, 502, 503, 504):
+                if attempt == self._retries:
+                    raise DataError(
+                        f"{httpx.URL(url).host} answered {response.status_code} {self._retries + 1} times. "
+                        "Wait a few minutes (rate limit) and retry."
+                    )
+                self._pause(
+                    attempt, response.headers.get("Retry-After"), f"HTTP {response.status_code}"
+                )
+                continue
+            if response.status_code == 404:
+                raise NotFound(url)
+            if response.status_code >= 400:
+                raise DataError(
+                    f"{httpx.URL(url).host} answered {response.status_code}: {response.text[:200]}"
+                )
+            try:
+                return response.json()
+            except ValueError as exc:
+                raise DataError(
+                    f"{httpx.URL(url).host} returned something that is not JSON."
+                ) from exc
+        raise DataError("unreachable")  # pragma: no cover
+
+    def _pause(self, attempt: int, retry_after: str | None, reason: str) -> None:
+        try:
+            delay = float(retry_after) if retry_after else 0.0
+        except ValueError:
+            delay = 0.0
+        delay = min(max(delay, 0.5 * 2**attempt), 30.0)
+        self._log(f"{reason}; retrying in {delay:.1f}s")
+        self._sleep(delay)
+
+    def close(self) -> None:
+        self._client.close()
+
+
+class NotFound(DataError):  # type: ignore[misc]
+    """The vendor does not know the symbol (HTTP 404)."""
+
+    def __init__(self, url: str) -> None:
+        super().__init__(f"{url} was not found.")
+
+
+class Source:
+    """A data vendor. Subclasses fill the class attributes and implement ``plan`` and ``fetch``."""
+
+    id: str = ""
+    name: str = ""
+    description: str = ""
+    notes: tuple[str, ...] = ()
+    markets: tuple[Market, ...] = ()
+    min_delay: float = 0.0
+
+    def __init__(self, http: Http | None = None) -> None:
+        self.http = http or Http(min_delay=self.min_delay)
+
+    def market(self, market_id: str) -> Market:
+        for m in self.markets:
+            if m.id == market_id:
+                return m
+        known = ", ".join(m.id for m in self.markets)
+        raise ConfigError(f"source '{self.id}' has no market '{market_id}'. Markets: {known}.")
+
+    def groups(self, market: Market) -> list[Group]:
+        return []
+
+    def symbols(
+        self, market: Market, group: str | None = None, query: str | None = None, limit: int = 200
+    ) -> list[SymbolInfo]:
+        return []
+
+    def check(self, request: DownloadRequest) -> Market:
+        """Validate a request against the market's intervals and the period."""
+        market = self.market(request.market)
+        if request.interval not in market.intervals:
+            raise ConfigError(
+                f"{self.id}/{market.id} does not serve interval '{request.interval}'. "
+                f"Intervals: {', '.join(market.intervals)}."
+            )
+        if request.start >= request.end:
+            raise ConfigError("the start date must be before the end date.")
+        if not request.symbols:
+            raise ConfigError("choose at least one symbol.")
+        return market
+
+    def plan(self, request: DownloadRequest) -> list[Chunk]:
+        raise NotImplementedError
+
+    def fetch(self, chunk: Chunk, request: DownloadRequest) -> list[Bar]:
+        raise NotImplementedError
+
+
+def clean(bars: list[Bar]) -> list[Bar]:
+    """Make bars acceptable to the panel validator: drop bars with a non-positive price (vendors
+    send placeholders for halted days), widen ``high`` and ``low`` to contain open and close (float
+    noise in adjusted data), sort by end time and drop duplicate times."""
+    out: dict[datetime, Bar] = {}
+    for b in bars:
+        if min(b.open, b.high, b.low, b.close) <= 0:
+            continue
+        out[b.end] = Bar(
+            b.end,
+            b.open,
+            max(b.high, b.open, b.close),
+            min(b.low, b.open, b.close),
+            b.close,
+            max(b.volume, 0.0),
+        )
+    return [out[k] for k in sorted(out)]

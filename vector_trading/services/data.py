@@ -9,6 +9,7 @@ and write files.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import random
 import re
@@ -95,6 +96,23 @@ def to_panel(frame: pl.DataFrame, interval: str | None = None) -> Any:
     return _core._panel_from_columns(columns, interval=interval)
 
 
+def _provenance(path: Path) -> dict[str, Any]:
+    """Source facts from the sidecar written by a download or a merge (see ``downloads``)."""
+    sidecar = path.with_name(f"{path.stem}.meta.json")
+    out: dict[str, Any] = {"source": None, "market": None, "refreshable": False}
+    if sidecar.is_file():
+        try:
+            meta = json.loads(sidecar.read_text())
+        except ValueError:
+            return out
+        out.update(
+            source=meta.get("source"), market=meta.get("market"), refreshable="source" in meta
+        )
+        if meta.get("merged_from"):
+            out["source"] = "merge of " + ", ".join(meta["merged_from"])
+    return out
+
+
 def dataset_info(settings: Settings, dataset_id: str) -> dict[str, Any]:
     """Facts about a dataset: rows, symbols, interval, period, size and fingerprint."""
     path = _path(settings, dataset_id)
@@ -113,6 +131,7 @@ def dataset_info(settings: Settings, dataset_id: str) -> dict[str, Any]:
         "interval": None,
         "start": None,
         "end": None,
+        **_provenance(path),
     }
     if missing:
         return info

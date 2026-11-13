@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,24 +16,29 @@ from fastapi.staticfiles import StaticFiles
 from vector_trading.host import discover_alphas
 from vector_trading.server import errors
 from vector_trading.server.context import Context
-from vector_trading.server.routes import alphas, data, optimizations, runs, service
+from vector_trading.server.routes import alphas, data, optimizations, runs, service, sources
 from vector_trading.server.schemas import ErrorResponse
 from vector_trading.services import completion
 from vector_trading.services.jobs import JobManager
 from vector_trading.services.settings import Settings, load_settings
+from vector_trading.services.sources import Http
 from vector_trading.services.store import Store
 from vector_trading.version import __version__
 
 DEV_ORIGINS = ["http://127.0.0.1:5173", "http://localhost:5173"]
 
 
-def create_app(settings: Settings | None = None, web_dist: Path | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    web_dist: Path | None = None,
+    http_factory: Callable[[Any, Callable[[str], None] | None], Http] | None = None,
+) -> FastAPI:
     """Build the application. ``settings`` default to the ``VT_*`` environment."""
     cfg = (settings or load_settings()).ensure()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        ctx = Context(cfg, Store(cfg.db_path), JobManager(cfg.max_jobs))
+        ctx = Context(cfg, Store(cfg.db_path), JobManager(cfg.max_jobs), http_factory)
         app.state.ctx = ctx
         discover_alphas(cfg.alphas_dir)
         # Jedi is slow on its first request; warm it up off the request path.
@@ -64,7 +70,14 @@ def create_app(settings: Settings | None = None, web_dist: Path | None = None) -
     errors.install(app)
     app.include_router(service.root)
     v1 = APIRouter(prefix="/api/v1")
-    for router in (service.api, alphas.router, data.router, runs.router, optimizations.router):
+    for router in (
+        service.api,
+        alphas.router,
+        sources.router,
+        data.router,
+        runs.router,
+        optimizations.router,
+    ):
         v1.include_router(router)
     app.include_router(v1)
 

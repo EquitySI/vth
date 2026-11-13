@@ -1,0 +1,456 @@
+"""Query, describe and merge datasets (Spec 27 section 5). Polars does the work; nothing here
+loops over rows."""
+
+from __future__ import annotations
+
+import json
+import math
+from datetime import UTC, datetime
+from typing import Any
+
+import polars as pl
+
+from vector_trading.errors import ConfigError, DataError
+from vector_trading.services import data as data_service
+from vector_trading.services import downloads
+from vector_trading.services.settings import Settings
+
+OPS = (
+    "eq", "ne", "gt", "ge", "lt", "le", "in", "not_in", "between",
+    "contains", "starts_with", "is_null", "not_null",
+)  # fmt: skip
+MAX_LIMIT = 5000
+_TIME = pl.Datetime("us", "UTC")
+_SECONDS = {60: "1m", 300: "5m", 900: "15m", 1800: "30m", 3600: "1h", 14400: "4h", 86400: "1d"}
+
+
+# ---- loading ---------------------------------------------------------------------------------
+
+
+def _scan(settings: Settings, dataset_id: str) -> pl.LazyFrame:
+    path = data_service._path(settings, dataset_id)
+    lazy = pl.scan_parquet(path) if path.suffix == ".parquet" else pl.read_csv(path).lazy()
+    schema = lazy.collect_schema()
+    if "datetime" in schema:
+        dtype = schema["datetime"]
+        col = pl.col("datetime")
+        if dtype == pl.String:
+            col = col.str.to_datetime(time_zone="UTC")
+        elif isinstance(dtype, pl.Datetime):
+            col = (
+                col.dt.replace_time_zone("UTC")
+                if dtype.time_zone is None
+                else col.dt.convert_time_zone("UTC")
+            )
+        elif dtype.is_integer():
+            col = col.cast(pl.Datetime("ns")).dt.replace_time_zone("UTC")
+        lazy = lazy.with_columns(col.cast(_TIME).alias("datetime"))
+    return lazy
+
+
+def _time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    from vector_trading.services.sources.base import parse_day
+
+    return parse_day(value, datetime.now(UTC))
+
+
+def _cut(
+    lazy: pl.LazyFrame, symbols: list[str] | None, start: str | None, end: str | None
+) -> pl.LazyFrame:
+    if symbols:
+        lazy = lazy.filter(pl.col("symbol").is_in(symbols))
+    if (a := _time(start)) is not None:
+        lazy = lazy.filter(pl.col("datetime") >= pl.lit(a, dtype=_TIME))
+    if (b := _time(end)) is not None:
+        lazy = lazy.filter(pl.col("datetime") <= pl.lit(b, dtype=_TIME))
+    return lazy
+
+
+def _json_value(v: Any) -> Any:
+    if isinstance(v, float) and not math.isfinite(v):
+        return None
+    if isinstance(v, datetime):
+        return v.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return v
+
+
+def _table(frame: pl.DataFrame) -> dict[str, Any]:
+    """Columns, dtypes and rows as plain JSON values (datetimes as ISO strings, NaN as null)."""
+    return {
+        "columns": frame.columns,
+        "dtypes": [str(t) for t in frame.dtypes],
+        "rows": [[_json_value(v) for v in row] for row in frame.iter_rows()],
+    }
+
+
+def _check_column(schema: pl.Schema, name: str) -> None:
+    if name not in schema:
+        raise ConfigError(f"unknown column '{name}'. The dataset has: {', '.join(schema.names())}.")
+
+
+# ---- filters ---------------------------------------------------------------------------------
+
+
+def _coerce(dtype: Any, value: Any) -> Any:
+    try:
+        if dtype == pl.String:
+            return str(value)
+        if dtype == pl.Boolean:
+            if isinstance(value, bool):
+                return value
+            return str(value).lower() in ("true", "1", "yes")
+        if isinstance(dtype, pl.Datetime):
+            parsed = _time(str(value))
+            if parsed is None:
+                raise ValueError
+            return pl.lit(parsed, dtype=_TIME)
+        if dtype.is_numeric():
+            return float(value) if dtype.is_float() else int(float(value))
+    except (TypeError, ValueError):
+        raise ConfigError(
+            f"value {value!r} does not fit the {dtype} column. Use a value of that type."
+        ) from None
+    return value
+
+
+def filter_expr(schema: pl.Schema, spec: dict[str, Any]) -> pl.Expr:
+    """One filter as a Polars expression: ``{column, op, value}``."""
+    column, op = spec.get("column", ""), spec.get("op", "")
+    _check_column(schema, column)
+    if op not in OPS:
+        raise ConfigError(f"filter operator '{op}' is unknown. Use one of {', '.join(OPS)}.")
+    dtype = schema[column]
+    col = pl.col(column)
+    if op == "is_null":
+        return col.is_null()
+    if op == "not_null":
+        return col.is_not_null()
+    value = spec.get("value")
+    if value is None or value == "":
+        raise ConfigError(f"filter '{column} {op}' needs a value.")
+    if op in ("in", "not_in"):
+        items = value if isinstance(value, list) else [v.strip() for v in str(value).split(",")]
+        values = [_coerce(dtype, v) for v in items]
+        expr = col.is_in(values)
+        return expr if op == "in" else ~expr
+    if op == "between":
+        if not isinstance(value, list) or len(value) != 2:
+            raise ConfigError("'between' needs two values: [low, high].")
+        between: pl.Expr = (col >= _coerce(dtype, value[0])) & (col <= _coerce(dtype, value[1]))
+        return between
+    if op in ("contains", "starts_with"):
+        text = col.cast(pl.String)
+        needle = str(value)
+        return (
+            text.str.contains(needle, literal=True)
+            if op == "contains"
+            else text.str.starts_with(needle)
+        )
+    v = _coerce(dtype, value)
+    compared: dict[str, pl.Expr] = {
+        "eq": col == v,
+        "ne": col != v,
+        "gt": col > v,
+        "ge": col >= v,
+        "lt": col < v,
+        "le": col <= v,
+    }
+    return compared[op]
+
+
+# ---- query -----------------------------------------------------------------------------------
+
+
+def query(
+    settings: Settings,
+    dataset_id: str,
+    *,
+    columns: list[str] | None = None,
+    symbols: list[str] | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    filters: list[dict[str, Any]] | None = None,
+    sort: str | None = None,
+    descending: bool = False,
+    offset: int = 0,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Rows of a dataset with a column selection, symbols, period, filters, sort and paging.
+    ``total`` is the number of matching rows before paging."""
+    lazy = _scan(settings, dataset_id)
+    schema = lazy.collect_schema()
+    lazy = _cut(lazy, symbols, start, end)
+    for spec in filters or []:
+        lazy = lazy.filter(filter_expr(schema, spec))
+    if sort:
+        _check_column(schema, sort)
+        lazy = lazy.sort(sort, descending=descending, maintain_order=True)
+    else:
+        keys = [k for k in ("symbol", "datetime") if k in schema]
+        lazy = lazy.sort(keys, maintain_order=True) if keys else lazy
+    total = int(lazy.select(pl.len()).collect().item())
+    if columns:
+        for c in columns:
+            _check_column(schema, c)
+        lazy = lazy.select(columns)
+    limit = max(1, min(limit, MAX_LIMIT))
+    frame = lazy.slice(max(0, offset), limit).collect()
+    return {**_table(frame), "total": total, "offset": max(0, offset), "limit": limit}
+
+
+def values(
+    settings: Settings, dataset_id: str, column: str, q: str | None = None, limit: int = 50
+) -> list[dict[str, Any]]:
+    """Distinct values of a column with their counts (most frequent first), for filter pickers."""
+    lazy = _scan(settings, dataset_id)
+    _check_column(lazy.collect_schema(), column)
+    col = pl.col(column)
+    if q:
+        lazy = lazy.filter(col.cast(pl.String).str.contains(q, literal=True))
+    frame = (
+        lazy.group_by(column)
+        .agg(pl.len().alias("count"))
+        .sort(["count", column], descending=[True, False])
+        .head(max(1, min(limit, 500)))
+        .collect()
+    )
+    return [{"value": _json_value(v), "count": c} for v, c in frame.iter_rows()]
+
+
+# ---- statistics ------------------------------------------------------------------------------
+
+
+def _interval_name(seconds: int | None) -> str | None:
+    if seconds is None:
+        return None
+    return _SECONDS.get(seconds, f"{seconds}s")
+
+
+def stats(
+    settings: Settings,
+    dataset_id: str,
+    symbols: list[str] | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> dict[str, Any]:
+    """Overview, per-column description, per-symbol statistics and data-quality counters."""
+    lazy = _cut(_scan(settings, dataset_id), symbols, start, end)
+    frame = lazy.collect()
+    if frame.height == 0:
+        raise DataError(f"dataset '{dataset_id}' has no rows for that selection.")
+    missing = [c for c in downloads._SCHEMA if c not in frame.columns]
+    out: dict[str, Any] = {
+        "dataset": dataset_id,
+        "rows": frame.height,
+        "columns": [],
+        "per_symbol": [],
+        "quality": None,
+        "interval": None,
+        "start": None,
+        "end": None,
+        "symbols": 0,
+        "meta": downloads.read_meta(settings, dataset_id),
+    }
+    for name in frame.columns:
+        s = frame[name]
+        row: dict[str, Any] = {"name": name, "dtype": str(s.dtype), "nulls": s.null_count()}
+        if s.dtype.is_numeric():
+            d = s.drop_nulls()
+            row.update(
+                mean=_json_value(d.mean()), std=_json_value(d.std()), min=_json_value(d.min()),
+                p25=_json_value(d.quantile(0.25)), median=_json_value(d.median()),
+                p75=_json_value(d.quantile(0.75)), max=_json_value(d.max()),
+            )  # fmt: skip
+        else:
+            row.update(unique=s.n_unique())
+            if isinstance(s.dtype, pl.Datetime):
+                row.update(min=_json_value(s.min()), max=_json_value(s.max()))
+        out["columns"].append(row)
+    if missing:
+        out["quality"] = {"issues": [f"not a full price panel: missing {', '.join(missing)}"]}
+        return out
+
+    ordered = frame.sort(["symbol", "datetime"])
+    seconds = (
+        ordered.with_columns(
+            pl.col("datetime").diff().over("symbol").dt.total_seconds().alias("gap")
+        )
+        .get_column("gap")
+        .drop_nulls()
+    )
+    mode_value: Any = seconds.mode().min() if len(seconds) else None
+    expected = int(mode_value) if mode_value is not None else None
+    prices = ordered.with_columns(
+        (pl.col("close") / pl.col("close").shift(1)).log().over("symbol").alias("lr"),
+        (pl.col("close") / pl.col("close").cum_max().over("symbol") - 1).alias("dd"),
+        pl.col("datetime").diff().over("symbol").dt.total_seconds().alias("gap"),
+        (pl.col("close") * pl.col("volume")).alias("value"),
+    )
+    gap_limit = (expected or 0) * 1.5
+    per = (
+        prices.group_by("symbol", maintain_order=True)
+        .agg(
+            pl.len().alias("rows"),
+            pl.col("datetime").min().alias("start"),
+            pl.col("datetime").max().alias("end"),
+            pl.col("close").first().alias("first_close"),
+            pl.col("close").last().alias("last_close"),
+            pl.col("close").min().alias("min_close"),
+            pl.col("close").max().alias("max_close"),
+            pl.col("volume").mean().alias("mean_volume"),
+            pl.col("value").mean().alias("avg_value_traded"),
+            (pl.col("volume") == 0).sum().alias("zero_volume_bars"),
+            pl.col("lr").std().alias("volatility_per_bar"),
+            pl.col("dd").min().alias("max_drawdown"),
+            (pl.col("gap") > gap_limit).sum().alias("gaps"),
+            pl.col("gap").max().alias("largest_gap_seconds"),
+        )
+        .with_columns((pl.col("last_close") / pl.col("first_close") - 1).alias("total_return"))
+    )
+    out["per_symbol"] = [
+        {k: _json_value(v) for k, v in r.items()} for r in per.iter_rows(named=True)
+    ]
+    out["symbols"] = per.height
+    out["start"] = _json_value(ordered["datetime"].min())
+    out["end"] = _json_value(ordered["datetime"].max())
+    out["interval"] = _interval_name(expected)
+
+    dup = frame.height - frame.select(["symbol", "datetime"]).n_unique()
+    bad_price = int(
+        frame.filter(
+            (pl.col("open") <= 0)
+            | (pl.col("high") <= 0)
+            | (pl.col("low") <= 0)
+            | (pl.col("close") <= 0)
+        ).height
+    )
+    high_low = int(frame.filter(pl.col("high") < pl.col("low")).height)
+    outside = int(
+        frame.filter(
+            (pl.col("high") < pl.max_horizontal("open", "close"))
+            | (pl.col("low") > pl.min_horizontal("open", "close"))
+        ).height
+    )
+    nulls = int(frame.null_count().sum_horizontal().item())
+    gaps = int(per["gaps"].sum())
+    zero = int(per["zero_volume_bars"].sum())
+    issues = []
+    if dup:
+        issues.append(f"{dup} duplicate (symbol, datetime) rows")
+    if bad_price:
+        issues.append(f"{bad_price} bars with a non-positive price")
+    if high_low:
+        issues.append(f"{high_low} bars with high below low")
+    if outside:
+        issues.append(f"{outside} bars whose open or close is outside high-low")
+    if nulls:
+        issues.append(f"{nulls} empty cells")
+    out["quality"] = {
+        "duplicates": dup,
+        "non_positive_prices": bad_price,
+        "high_below_low": high_low,
+        "price_outside_range": outside,
+        "null_cells": nulls,
+        "irregular_gaps": gaps,
+        "zero_volume_bars": zero,
+        "issues": issues,
+        "note": "Irregular gaps include weekends, lunch breaks and holidays of markets that close.",
+    }
+    return out
+
+
+# ---- merge -----------------------------------------------------------------------------------
+
+
+def _summary(frame: pl.DataFrame) -> dict[str, Any]:
+    out: dict[str, Any] = {"rows": frame.height, "columns": frame.columns}
+    if {"datetime", "symbol"} <= set(frame.columns) and frame.height:
+        out.update(
+            symbols=sorted(frame["symbol"].unique().to_list()),
+            start=_json_value(frame["datetime"].min()),
+            end=_json_value(frame["datetime"].max()),
+        )
+    return out
+
+
+def merge(settings: Settings, body: dict[str, Any]) -> dict[str, Any]:
+    """Merge datasets into one result: preview, summary and (with ``save_as``) a new dataset."""
+    ids: list[str] = list(dict.fromkeys(body.get("datasets") or []))
+    if len(ids) < 2:
+        raise ConfigError("choose at least two different datasets to merge.")
+    mode = body.get("mode", "union")
+    if mode not in ("union", "join"):
+        raise ConfigError("mode must be 'union' or 'join'.")
+    keys = body.get("keys") or ["datetime", "symbol"]
+    how = body.get("how", "outer")
+    if how not in ("outer", "inner", "left"):
+        raise ConfigError("how must be 'outer', 'inner' or 'left'.")
+    prefer = body.get("prefer", "last")
+    if prefer not in ("first", "last"):
+        raise ConfigError("prefer must be 'first' or 'last'.")
+    frames = []
+    for dataset_id in ids:
+        lazy = _cut(
+            _scan(settings, dataset_id), body.get("symbols"), body.get("start"), body.get("end")
+        )
+        for k in keys:
+            _check_column(lazy.collect_schema(), k)
+        frames.append(lazy.collect())
+    conflicts = 0
+    if mode == "union":
+        stacked = pl.concat(frames, how="diagonal_relaxed")
+        merged = stacked.unique(subset=keys, keep=prefer, maintain_order=True)
+        conflicts = stacked.height - merged.height
+    else:
+        merged = frames[0]
+        for dataset_id, other in zip(ids[1:], frames[1:], strict=True):
+            clash = {
+                c: f"{c}_{dataset_id}"
+                for c in other.columns
+                if c not in keys and c in merged.columns
+            }
+            other = other.rename(clash)
+            merged = merged.join(
+                other, on=keys, how="full" if how == "outer" else how, coalesce=True
+            )
+    order = [k for k in ("symbol", "datetime") if k in merged.columns]
+    merged = merged.sort(order) if order else merged
+    if body.get("columns"):
+        for c in body["columns"]:
+            if c not in merged.columns:
+                raise ConfigError(
+                    f"column '{c}' is not in the merged result: {', '.join(merged.columns)}."
+                )
+        merged = merged.select(body["columns"])
+    limit = max(1, min(int(body.get("limit", 50)), 1000))
+    result: dict[str, Any] = {
+        **_table(merged.head(limit)),
+        "total": merged.height,
+        "summary": _summary(merged),
+        "conflicts": conflicts,
+        "saved": None,
+    }
+    if body.get("save_as"):
+        target = body["save_as"]
+        if not data_service.ID_RE.match(target):
+            raise ConfigError(f"dataset id '{target}' is invalid.")
+        if set(downloads._SCHEMA) <= set(merged.columns):
+            data_service.to_panel(merged)  # refuse to save a panel the engine would reject
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        merged.write_parquet(settings.data_dir / f"{target}.parquet")
+        downloads.meta_path(settings, target).write_text(
+            json.dumps(
+                {
+                    "id": target,
+                    "merged_from": ids,
+                    "mode": mode,
+                    "updated": datetime.now(UTC).isoformat(),
+                },
+                indent=2,
+            )
+        )
+        data_service._PANELS.clear()
+        result["saved"] = data_service.dataset_info(settings, target)
+    return result

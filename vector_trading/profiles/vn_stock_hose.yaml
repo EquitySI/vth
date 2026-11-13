@@ -1,0 +1,22 @@
+# Vietnam: Ho Chi Minh Stock Exchange (HOSE) stocks and ETFs. Pair with data from SSI (market hose, etf).
+#
+# Within Spec 07 (decision D-31) this profile does NOT model: T+2 settlement, the 0.1% tax on sales,
+# the +/-7% daily price band, margin. The fees below are the broker commission only; to approximate
+# the sales tax raise taker_fee_bps by about 5 (half of 10 bps per side). Verify fees with your broker.
+market_id: vn_stock_hose
+description: Vietnam, HOSE stocks and ETFs, VND, board lot 100, long only
+currency: VND
+
+timezone: Asia/Ho_Chi_Minh
+trading_sessions: ["09:00-11:30", "13:00-14:45"]
+weekmask: "1111100"
+trading_days_per_year: 250
+
+allow_short: false
+max_leverage: 1.0
+lot_size: 100
+min_notional: 0
+tick_size: 10.0            # 10 VND below 10,000; 50 VND to 49,950; 100 VND above (informational)
+
+taker_fee_bps: 15.0
+maker_fee_bps: 15.0

@@ -133,6 +133,9 @@ class DatasetModel(Out):
     fingerprint: str | None = None
     size_bytes: int | None = None
     modified: str | None = None
+    source: str | None = None
+    market: str | None = None
+    refreshable: bool = False
 
 
 class SampleRequest(BaseModel):
@@ -257,3 +260,112 @@ class OptimizationResults(Out):
     page_size: int
     objective: str
     steps: list[dict[str, Any]]
+
+
+class MarketModel(Out):
+    id: str
+    name: str
+    kind: str
+    currency: str
+    timezone: str
+    intervals: list[str]
+    domestic: bool
+    tradable: bool
+    default_scale: float | None = None
+    description: str
+    profile: str | None = None
+
+
+class SourceModel(Out):
+    id: str
+    name: str
+    description: str
+    notes: list[str]
+    markets: list[MarketModel]
+
+
+class GroupModel(Out):
+    id: str
+    name: str
+    count: int | None = None
+
+
+class SymbolModel(Out):
+    symbol: str
+    name: str
+    exchange: str
+    kind: str
+    tradable: bool
+
+
+class DownloadRequestModel(BaseModel):
+    source: str
+    market: str
+    symbols: list[str] = Field(min_length=1)
+    interval: str = "1d"
+    start: str | None = Field(None, description="YYYY-MM-DD or ISO datetime (UTC)")
+    end: str | None = None
+    dataset_id: str
+    mode: str = Field("replace", description="'replace' or 'merge' (upsert on symbol, datetime)")
+    scale: float | None = Field(None, description="multiplies prices (VN30 futures: 100000)")
+
+
+class DownloadStarted(Out):
+    job_id: str
+    dataset_id: str
+
+
+class FilterModel(BaseModel):
+    column: str
+    op: str
+    value: Any = None
+
+
+class QueryRequest(BaseModel):
+    columns: list[str] | None = None
+    symbols: list[str] | None = None
+    start: str | None = None
+    end: str | None = None
+    filters: list[FilterModel] = Field(default_factory=list)
+    sort: str | None = None
+    descending: bool = False
+    offset: int = Field(0, ge=0)
+    limit: int = Field(100, ge=1, le=5000)
+
+
+class QueryResult(Out):
+    columns: list[str]
+    dtypes: list[str]
+    rows: list[list[Any]]
+    total: int
+    offset: int
+    limit: int
+
+
+class ValueCount(Out):
+    value: Any
+    count: int
+
+
+class MergeRequest(BaseModel):
+    datasets: list[str] = Field(min_length=2, max_length=10)
+    mode: str = Field("union", description="'union' stacks rows, 'join' adds columns")
+    keys: list[str] = Field(default_factory=lambda: ["datetime", "symbol"])
+    how: str = "outer"
+    prefer: str = "last"
+    symbols: list[str] | None = None
+    start: str | None = None
+    end: str | None = None
+    columns: list[str] | None = None
+    save_as: str | None = None
+    limit: int = Field(50, ge=1, le=1000)
+
+
+class MergeResult(Out):
+    columns: list[str]
+    dtypes: list[str]
+    rows: list[list[Any]]
+    total: int
+    summary: dict[str, Any]
+    conflicts: int
+    saved: DatasetModel | None = None

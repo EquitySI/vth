@@ -92,35 +92,56 @@ def dual_momentum_alpha(
     return is_top_decile.astype(float)
 ```
 
-### 2. Run a Backtest (Vietnam Stock Market with T+2.5)
+### 2. Run a Backtest (Vietnam stocks on HOSE)
 ```python
-from vector_trading import DataFrame, BacktestEngine, get_alpha, get_profile
+from vector_trading import _core, evaluate, get_alpha, discover_alphas
+from vector_trading.services import data, profiles
+from vector_trading.services.settings import load_settings
 
-# Load historical multi-asset data as custom DataFrame
-df = DataFrame.read_parquet("data/sample_vn30_panel.parquet")
+settings = load_settings()
+discover_alphas(settings.alphas_dir)
 
-# Run backtest with registered alpha
-engine = BacktestEngine(profile=get_profile("vn_stock_hsx"))
-result = engine.run(df=df, alpha_fn=get_alpha("sample_momentum").fn)
+df = data.load_panel(settings, "sample_vn30_panel")        # a Rust DataFrame (Polars crate)
+weights = evaluate(get_alpha("sample_momentum"), df, {"lookback": 20})
+result = _core.simulate(df, weights, profiles.get_profile(settings, "vn_stock_hose"))
+print(result.metrics)
+```
+The same run from the terminal: `pbt backtest sample_momentum -p lookback=20`.
 
-print(result.summary())
+### 3. Download Data (Parquet, background job)
+Open **Datasets -> Download** in the UI, or call the API. A download is a job: it reports a percentage
+over Server-Sent Events and keeps running when you leave the page.
+
+```bash
+curl -X POST localhost:8000/api/v1/downloads -H 'content-type: application/json' -d '{
+  "source": "ssi", "market": "hose", "symbols": ["FPT", "ACB", "VCB"],
+  "interval": "1d", "start": "2022-01-01", "dataset_id": "vn_banks_daily"}'
 ```
 
-### 3. Local Alpha Blending (Ensemble Strategy)
+| Source | Markets | Notes |
+| :--- | :--- | :--- |
+| `ssi` (Vietnam) | HOSE, HNX, UPCOM, ETF, VN30 futures, indices | Prices in VND. Baskets VN30, VN100, HNX30 and more. Intraday history is limited to about 31 days. Futures are scaled by 100,000 (value of one contract). Indices are data only. |
+| `binance` | spot, USDT pairs | Public market-data endpoint, no key needed. |
+| `yahoo` | global equities, ETFs, indices, FX | Daily bars end at 00:00 UTC of the next day. |
+| `synthetic` | random walk | Offline, for trying the tools. |
+
+Datasets are `data/{id}.parquet` with a `{id}.meta.json` record (source, market, request), so a
+dataset can be **refreshed** from its last bar. In the viewer you can filter and page rows, see
+per-symbol statistics and data-quality checks, draw candles, and **merge** datasets (union or join) and
+save the result. Built-in profiles `vn_stock_hose`, `vn_stock_hnx`, `vn_stock_upcom` and
+`vn_futures_vn30` do not model T+2 settlement, the 0.1 % sell tax, price bands or margin
+(see `specs/27_DATA_SOURCES_AND_DATASET_TOOLS.md`). `scripts/smoke_sources.py` checks the live
+vendors by hand.
+
+### 4. Local Alpha Blending (Ensemble Strategy)
 ```python
-from vector_trading import DataFrame, Series, BacktestEngine, get_alpha, get_profile
+from vector_trading import DataFrame, Series, get_alpha, register_alpha
 
-df = DataFrame.read_parquet("data/sample_vn30_panel.parquet")
-
-# Combine two registered alphas locally: 0.4 * Alpha_1 + 0.6 * Alpha_2
-def ensemble_strategy(df: DataFrame) -> Series:
-    a1 = get_alpha("sample_momentum").fn(df, lookback=20)
-    a2 = get_alpha("vn30f_trend_atr").fn(df, fast_span=10, slow_span=30)
+@register_alpha("ensemble", description="0.4 * momentum + 0.6 * a second alpha")
+def ensemble(df: DataFrame, lookback: int = 20) -> Series:
+    a1 = get_alpha("sample_momentum").fn(df, lookback=lookback)
+    a2 = get_alpha("dual_momentum").fn(df)
     return 0.4 * a1 + 0.6 * a2
-
-engine = BacktestEngine(profile=get_profile("vn_stock_hsx"))
-result = engine.run(df=df, alpha_fn=ensemble_strategy)
-print(result.summary())
 ```
 
 ---

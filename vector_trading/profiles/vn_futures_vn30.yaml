@@ -1,0 +1,25 @@
+# Vietnam: VN30 index futures (VN30F1M, VN30F2M, VN30F1Q, VN30F2Q).
+#
+# Quotes are index points and Spec 07 has no contract multiplier, so DOWNLOAD THIS DATA SCALED: the SSI
+# futures market scales prices by 100,000 (one point is 100,000 VND), so a price in the panel is the
+# value of one contract in VND and a quantity is a number of contracts.
+# Not modelled: initial/maintenance margin, daily settlement, the +/-7% price band. max_leverage 5 is a
+# rough stand-in for the margin requirement; set it to your broker's figure. Fees are a rough
+# all-in figure per side; verify with your broker.
+market_id: vn_futures_vn30
+description: Vietnam, VN30 index futures, VND per contract, shorting allowed
+currency: VND
+
+timezone: Asia/Ho_Chi_Minh
+trading_sessions: ["09:00-11:30", "13:00-14:45"]
+weekmask: "1111100"
+trading_days_per_year: 250
+
+allow_short: true
+max_leverage: 5.0
+lot_size: 1
+min_notional: 0
+tick_size: 100000.0        # 0.1 point
+
+taker_fee_bps: 0.5
+maker_fee_bps: 0.5
