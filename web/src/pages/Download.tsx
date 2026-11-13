@@ -13,7 +13,7 @@ const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 export function Download() {
   const sources = useSources();
-  const [sourceId, setSourceId] = useState("ssi");
+  const [sourceId, setSourceId] = useState("vietnam");
   const [marketId, setMarketId] = useState("hose");
   const [interval, setInterval_] = useState("1d");
   const [start, setStart] = useState(day(Date.now() - 3 * YEAR));
@@ -21,6 +21,7 @@ export function Download() {
   const [name, setName] = useState("");
   const [mode, setMode] = useState("replace");
   const [scale, setScale] = useState("");
+  const [live, setLive] = useState(true);
   const [picked, setPicked] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState("");
@@ -67,7 +68,7 @@ export function Download() {
 
   const job = useJobStream(jobId);
   const running = job.state === "queued" || job.state === "running";
-  const result = job.result as { dataset_id?: string; rows?: number; symbols?: string[]; start?: string; end?: string; skipped?: string[]; size_bytes?: number } | null;
+  const result = job.result as { dataset_id?: string; rows?: number; symbols?: string[]; start?: string; end?: string; skipped?: string[]; size_bytes?: number; live?: boolean; live_job_id?: string } | null;
 
   const toggle = (s: string) => setPicked((p) => (p.includes(s) ? p.filter((x) => x !== s) : [...p, s]));
   const addManual = () => {
@@ -78,14 +79,14 @@ export function Download() {
   const shown = symbols.data ?? [];
   const allShown = shown.length > 0 && shown.every((s) => picked.includes(s.symbol));
   const profile = market?.profile;
-  const clamp = useMemo(() => interval !== "1d" && sourceId === "ssi", [interval, sourceId]);
+  const clamp = useMemo(() => interval !== "1d" && sourceId === "vietnam", [interval, sourceId]);
 
   const submit = async () => {
     setError("");
     try {
       const r = await unwrap(
         api.POST("/api/v1/downloads", {
-          body: { source: sourceId, market: marketId, symbols: picked, interval, start: start || null, end: end || null, dataset_id: name, mode, scale: scale ? Number(scale) : null },
+          body: { source: sourceId, market: marketId, symbols: picked, interval, start: start || null, end: end || null, dataset_id: name, mode, scale: scale ? Number(scale) : null, live },
         }),
       );
       setJobId(r.job_id);
@@ -125,7 +126,7 @@ export function Download() {
             {source && source.notes.length > 0 && (
               <ul className="mt-3 list-disc space-y-0.5 pl-5 text-xs text-muted">{source.notes.map((n) => <li key={n}>{n}</li>)}</ul>
             )}
-            {vn.length > 0 && sourceId !== "ssi" && <div className="mt-2 text-xs text-muted">Vietnamese stocks, ETFs and VN30 futures are in <button className="text-accent" onClick={() => setSourceId("ssi")}>SSI iBoard</button>.</div>}
+            {vn.length > 0 && sourceId !== "vietnam" && <div className="mt-2 text-xs text-muted">Vietnamese stocks, ETFs and VN30 futures are in <button className="text-accent" onClick={() => setSourceId("vietnam")}>Vietnam market</button>.</div>}
           </div>
 
           <div className="card p-4">
@@ -186,7 +187,7 @@ export function Download() {
               <label className="block text-sm"><span className="mb-0.5 block text-xs text-muted">From</span><input className="input" type="date" value={start} onChange={(e) => setStart(e.target.value)} /></label>
               <label className="block text-sm"><span className="mb-0.5 block text-xs text-muted">To (empty = now)</span><input className="input" type="date" value={end} onChange={(e) => setEnd(e.target.value)} /></label>
             </div>
-            {clamp && <div className="text-xs text-warn">SSI keeps intraday bars for about the last month; the start date is moved up to that.</div>}
+            {clamp && <div className="text-xs text-warn">Intraday bars are available for about the last month only; the start date is moved up to that.</div>}
             <label className="block text-sm"><span className="mb-0.5 block text-xs text-muted">Dataset name</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></label>
             <label className="block text-sm"><span className="mb-0.5 block text-xs text-muted">If it exists</span>
               <select className="input" value={mode} onChange={(e) => setMode(e.target.value)}>
@@ -197,6 +198,10 @@ export function Download() {
             {market?.default_scale && (
               <label className="block text-sm"><span className="mb-0.5 block text-xs text-muted">Price scale (points → VND per contract)</span><input className="input" value={scale} onChange={(e) => setScale(e.target.value)} /></label>
             )}
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={live} onChange={(e) => setLive(e.target.checked)} />
+              <span>Keep it live<span className="block text-xs text-muted">After the download a realtime feed adds each new closed bar to the dataset and tracks the latest prices, so a live run always has current data.</span></span>
+            </label>
             {profile && <div className="rounded-md bg-panel2 px-3 py-2 text-xs text-muted">Backtest this data with the market profile <b className="text-fg">{profile}</b>.</div>}
             <button className="btn btn-primary w-full justify-center" disabled={!picked.length || !name || running} onClick={() => void submit()}>
               <DownloadIcon size={14} /> Download {picked.length ? `${picked.length} symbol${picked.length > 1 ? "s" : ""}` : ""}
@@ -223,6 +228,7 @@ export function Download() {
               {job.state === "succeeded" && result && (
                 <div className="space-y-2 text-sm">
                   <div>{result.rows?.toLocaleString()} rows · {result.symbols?.length} symbols · {result.start?.slice(0, 10)} → {result.end?.slice(0, 10)}</div>
+                  {result.live_job_id && <div className="text-good">Realtime feed running: new bars are added as they close.</div>}
                   {(result.skipped?.length ?? 0) > 0 && <div className="text-warn">No data for: {result.skipped?.join(", ")}</div>}
                   <div className="flex gap-2">
                     <Link className="btn btn-primary" to={`/datasets/${result.dataset_id}`}>View data</Link>

@@ -422,6 +422,11 @@
             ],
             "title": "Interval"
           },
+          "live": {
+            "default": false,
+            "title": "Live",
+            "type": "boolean"
+          },
           "market": {
             "anyOf": [
               {
@@ -528,7 +533,8 @@
           "modified",
           "source",
           "market",
-          "refreshable"
+          "refreshable",
+          "live"
         ],
         "title": "DatasetModel",
         "type": "object"
@@ -596,6 +602,12 @@
             "default": "1d",
             "title": "Interval",
             "type": "string"
+          },
+          "live": {
+            "default": true,
+            "description": "keep the dataset current with a realtime feed once the download ends",
+            "title": "Live",
+            "type": "boolean"
           },
           "market": {
             "title": "Market",
@@ -925,6 +937,36 @@
           "run_id"
         ],
         "title": "JobStarted",
+        "type": "object"
+      },
+      "LiveStatus": {
+        "properties": {
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "running",
+          "job_id"
+        ],
+        "title": "LiveStatus",
         "type": "object"
       },
       "MarketModel": {
@@ -1657,6 +1699,51 @@
           "limit"
         ],
         "title": "QueryResult",
+        "type": "object"
+      },
+      "QuoteModel": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "change_pct": {
+            "title": "Change Pct",
+            "type": "number"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "session": {
+            "title": "Session",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "volume": {
+            "title": "Volume",
+            "type": "number"
+          }
+        },
+        "required": [
+          "symbol",
+          "price",
+          "change_pct",
+          "volume",
+          "at",
+          "session"
+        ],
+        "title": "QuoteModel",
         "type": "object"
       },
       "RunList": {
@@ -3354,6 +3441,206 @@
         ]
       }
     },
+    "/api/v1/datasets/{dataset_id}/live": {
+      "delete": {
+        "operationId": "stop_live_api_v1_datasets__dataset_id__live_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Stop Live",
+        "tags": [
+          "data sources"
+        ]
+      },
+      "get": {
+        "operationId": "live_status_api_v1_datasets__dataset_id__live_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Live Status",
+        "tags": [
+          "data sources"
+        ]
+      },
+      "post": {
+        "description": "Keep the dataset current: new closed bars are merged into the file and streamed as events.",
+        "operationId": "start_live_api_v1_datasets__dataset_id__live_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "poll_seconds",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Poll Seconds"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Start Live",
+        "tags": [
+          "data sources"
+        ]
+      }
+    },
     "/api/v1/datasets/{dataset_id}/meta": {
       "get": {
         "operationId": "meta_api_v1_datasets__dataset_id__meta_get",
@@ -3575,6 +3862,73 @@
           }
         },
         "summary": "Query",
+        "tags": [
+          "data sources"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/quotes": {
+      "get": {
+        "description": "Latest prices of the dataset's symbols from the vendor (realtime snapshot).",
+        "operationId": "dataset_quotes_api_v1_datasets__dataset_id__quotes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/QuoteModel"
+                  },
+                  "title": "Response Dataset Quotes Api V1 Datasets  Dataset Id  Quotes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Dataset Quotes",
         "tags": [
           "data sources"
         ]

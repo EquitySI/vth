@@ -280,6 +280,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/datasets/{dataset_id}/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Live Status */
+        get: operations["live_status_api_v1_datasets__dataset_id__live_get"];
+        put?: never;
+        /**
+         * Start Live
+         * @description Keep the dataset current: new closed bars are merged into the file and streamed as events.
+         */
+        post: operations["start_live_api_v1_datasets__dataset_id__live_post"];
+        /** Stop Live */
+        delete: operations["stop_live_api_v1_datasets__dataset_id__live_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/datasets/{dataset_id}/meta": {
         parameters: {
             query?: never;
@@ -325,6 +347,26 @@ export interface paths {
         put?: never;
         /** Query */
         post: operations["query_api_v1_datasets__dataset_id__query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/datasets/{dataset_id}/quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Dataset Quotes
+         * @description Latest prices of the dataset's symbols from the vendor (realtime snapshot).
+         */
+        get: operations["dataset_quotes_api_v1_datasets__dataset_id__quotes_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -943,6 +985,11 @@ export interface components {
             id: string;
             /** Interval */
             interval: string | null;
+            /**
+             * Live
+             * @default false
+             */
+            live: boolean;
             /** Market */
             market: string | null;
             /** Modified */
@@ -990,6 +1037,12 @@ export interface components {
              * @default 1d
              */
             interval?: string;
+            /**
+             * Live
+             * @description keep the dataset current with a realtime feed once the download ends
+             * @default true
+             */
+            live?: boolean;
             /** Market */
             market: string;
             /**
@@ -1103,6 +1156,15 @@ export interface components {
             job_id: string;
             /** Run Id */
             run_id: string | null;
+        };
+        /** LiveStatus */
+        LiveStatus: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Job Id */
+            job_id: string | null;
+            /** Running */
+            running: boolean;
         };
         /** MarketModel */
         MarketModel: {
@@ -1375,6 +1437,21 @@ export interface components {
             rows: unknown[][];
             /** Total */
             total: number;
+        };
+        /** QuoteModel */
+        QuoteModel: {
+            /** At */
+            at: string | null;
+            /** Change Pct */
+            change_pct: number;
+            /** Price */
+            price: number;
+            /** Session */
+            session: string;
+            /** Symbol */
+            symbol: string;
+            /** Volume */
+            volume: number;
         };
         /** RunList */
         RunList: {
@@ -2533,6 +2610,155 @@ export interface operations {
             };
         };
     };
+    live_status_api_v1_datasets__dataset_id__live_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveStatus"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_live_api_v1_datasets__dataset_id__live_post: {
+        parameters: {
+            query?: {
+                poll_seconds?: number | null;
+            };
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveStatus"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    stop_live_api_v1_datasets__dataset_id__live_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveStatus"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     meta_api_v1_datasets__dataset_id__meta_get: {
         parameters: {
             query?: never;
@@ -2660,6 +2886,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["QueryResult"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    dataset_quotes_api_v1_datasets__dataset_id__quotes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dataset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuoteModel"][];
                 };
             };
             /** @description Not Found */

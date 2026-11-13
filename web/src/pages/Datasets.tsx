@@ -5,11 +5,13 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, errorText, unwrap } from "../api/client";
 import { useDatasets } from "../api/hooks";
 import { Page } from "../components/Layout";
+import { useLiveIds } from "../components/Live";
 
 export function Datasets() {
   const datasets = useDatasets();
   const qc = useQueryClient();
   const nav = useNavigate();
+  const live = useLiveIds();
   const [error, setError] = useState("");
   const refresh = () => qc.invalidateQueries({ queryKey: ["datasets"] });
 
@@ -48,7 +50,7 @@ export function Datasets() {
           <tbody>
             {(datasets.data ?? []).map((d) => (
               <tr key={d.id} className="cursor-pointer hover:bg-panel2" onClick={() => d.valid && nav(`/datasets/${d.id}`)}>
-                <td><Link className="text-accent" to={`/datasets/${d.id}`} onClick={(e) => e.stopPropagation()}>{d.id}</Link>{!d.valid && <span className="ml-2 text-bad">{d.problems.join(", ")}</span>}</td>
+                <td><Link className="text-accent" to={`/datasets/${d.id}`} onClick={(e) => e.stopPropagation()}>{d.id}</Link>{live.has(d.id) && <span className="ml-2 rounded bg-good/20 px-1 text-[10px] text-good" title="Realtime feed running">● live</span>}{!d.valid && <span className="ml-2 text-bad">{d.problems.join(", ")}</span>}</td>
                 <td className="text-muted">{d.source ? `${d.source}${d.market ? " / " + d.market : ""}` : "file"}</td>
                 <td>{d.rows?.toLocaleString()}</td>
                 <td className="max-w-xs truncate text-muted" title={d.symbols.join(", ")}>{d.symbols.length <= 4 ? d.symbols.join(", ") : `${d.symbols.slice(0, 3).join(", ")} +${d.symbols.length - 3}`}</td>

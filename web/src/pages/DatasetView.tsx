@@ -7,8 +7,9 @@ import { useDatasets } from "../api/hooks";
 import { Candles } from "../components/Candles";
 import { DataTable, fmt } from "../components/DataTable";
 import { Page } from "../components/Layout";
+import { LiveButton, LiveTab } from "../components/Live";
 
-type Tab = "data" | "stats" | "chart" | "merge";
+type Tab = "data" | "stats" | "chart" | "merge" | "live";
 const OPS = ["eq", "ne", "gt", "ge", "lt", "le", "in", "not_in", "between", "contains", "starts_with", "is_null", "not_null"];
 
 interface Filter { column: string; op: string; value: string }
@@ -44,6 +45,7 @@ export function DatasetView() {
       title={id}
       actions={
         <>
+          {info.refreshable && <LiveButton id={id} onError={setNotice} />}
           {info.refreshable && <button className="btn" onClick={() => void refresh()}><RefreshCw size={14} /> Refresh</button>}
           <button className="btn" onClick={() => nav("/datasets")}>All datasets</button>
         </>
@@ -59,13 +61,14 @@ export function DatasetView() {
         {notice && <span className="text-accent">{notice}</span>}
       </div>
       <div className="mb-4 flex border-b border-line text-sm">
-        {(["data", "stats", "chart", "merge"] as Tab[]).map((t) => (
+        {((info.refreshable ? ["data", "stats", "chart", "merge", "live"] : ["data", "stats", "chart", "merge"]) as Tab[]).map((t) => (
           <button key={t} className={`px-4 py-1.5 capitalize ${tab === t ? "border-b-2 border-accent text-fg" : "text-muted"}`} onClick={() => setTab(t)}>{t}</button>
         ))}
       </div>
       {tab === "data" && <DataTab id={id} symbols={info.symbols} />}
       {tab === "stats" && <StatsTab id={id} />}
       {tab === "chart" && <ChartTab id={id} symbols={info.symbols} />}
+      {tab === "live" && <LiveTab id={id} />}
       {tab === "merge" && <MergeTab id={id} others={(datasets.data ?? []).filter((d) => d.id !== id && d.valid).map((d) => d.id)} onSaved={() => void qc.invalidateQueries({ queryKey: ["datasets"] })} />}
     </Page>
   );

@@ -61,7 +61,8 @@ export function JobsTray() {
                 </button>
               )}
             </div>
-            {running && (
+            {running && j.kind === "live" && <div className="mt-1 text-good">● realtime feed</div>}
+            {running && j.kind !== "live" && (
               <div className="mt-1.5 flex items-center gap-2">
                 <div className="h-1.5 flex-1 overflow-hidden rounded bg-panel"><div className="h-full bg-accent transition-all" style={{ width: `${j.progress}%` }} /></div>
                 <span className="tabular-nums text-muted">{j.progress.toFixed(0)}%</span>
