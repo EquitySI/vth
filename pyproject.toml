@@ -122,8 +122,16 @@ markers = [
 [tool.coverage.run]
 source = ["vector_trading"]
 branch = true
+# The legacy Python packages (replaced by the Rust crates, RS-02) and the Python TA operators
+# (replaced by the Rust `ta` module) are not measured. Rust code is covered by `cargo test`.
 omit = [
     "tests/*",
+    "vector_trading/cli/*",
+    "vector_trading/core/*",
+    "vector_trading/engine/*",
+    "vector_trading/optimize/*",
+    "vector_trading/server/*",
+    "vector_trading/ta/*",
 ]
 
 [tool.coverage.report]
