@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from vector_trading.host import discover_alphas
 from vector_trading.server import errors
 from vector_trading.server.context import Context
-from vector_trading.server.routes import alphas, data, runs, service
+from vector_trading.server.routes import alphas, data, optimizations, runs, service
 from vector_trading.server.schemas import ErrorResponse
 from vector_trading.services import completion
 from vector_trading.services.jobs import JobManager
@@ -64,7 +64,7 @@ def create_app(settings: Settings | None = None, web_dist: Path | None = None) -
     errors.install(app)
     app.include_router(service.root)
     v1 = APIRouter(prefix="/api/v1")
-    for router in (service.api, alphas.router, data.router, runs.router):
+    for router in (service.api, alphas.router, data.router, runs.router, optimizations.router):
         v1.include_router(router)
     app.include_router(v1)
 

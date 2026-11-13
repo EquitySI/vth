@@ -107,6 +107,8 @@ ignore_errors = true
 minversion = "8.0"
 testpaths = ["tests"]
 addopts = "-ra --strict-markers -m \"not slow\""
+# A test that stalls prints every thread's stack after 120 s instead of hanging silently.
+faulthandler_timeout = 120
 markers = [
     "integration: uses files, the CLI or several layers",
     "golden: compares against stored output",

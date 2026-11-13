@@ -62,6 +62,8 @@ pytest && (cd web && npm run check)                 # tests; Playwright flows: n
 The editor offers completion for every `ta.*` operator (kind, memory class, tier and parameters),
 dataset columns inside `df["..."]`, and the `Series` API; it flags unknown operators, banned imports
 and look-ahead patterns while you type. **Check causality** runs the prefix test of Spec 06.
+**Optimize** sweeps a grid (`8..16:2`, `[1,2,3]`, a constraint like `fast < slow`), ranks combinations by their
+*training* objective only, and reports the held-out test period with overfitting indicators.
 
 ---
 

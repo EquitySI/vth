@@ -221,3 +221,39 @@ class ProfileRow(Out):
     valid: bool
     problems: list[str]
     profile: dict[str, Any] | None = None
+
+
+class OptimizeRequest(BaseModel):
+    alpha: str | None = None
+    source: str | None = None
+    dataset: str
+    profile: str = "binance_spot"
+    grid: dict[str, Any] = Field(
+        default_factory=dict,
+        description="parameter -> list of values, or a spec such as '8..16:2' or '[1,2,3]'",
+    )
+    constraint: str | None = Field(None, description="e.g. 'fast < slow'")
+    objective: str = "sharpe_ratio"
+    min_trades: int = Field(0, ge=0)
+    test_frac: float = Field(0.3, ge=0.05, le=0.7)
+    test_start: str | None = None
+    no_split: bool = False
+    max_combos: int = Field(5000, ge=1, le=100_000)
+    range: DateRange | None = None
+    risk: dict[str, Any] = Field(default_factory=dict)
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class OptimizePreview(Out):
+    alpha: str
+    combinations: int
+    problem: str | None = None
+    sample: list[dict[str, Any]]
+
+
+class OptimizationResults(Out):
+    total: int
+    page: int
+    page_size: int
+    objective: str
+    steps: list[dict[str, Any]]
