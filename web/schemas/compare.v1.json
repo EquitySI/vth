@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.compare.v1",
+  "title": "VtCompareV1",
+  "type": "object",
+  "required": ["ok", "schema", "data"],
+  "properties": {
+    "ok": { "const": true },
+    "schema": { "const": "vt.compare.v1" },
+    "data": {
+      "type": "object",
+      "required": ["variants"],
+      "properties": {
+        "run_id": { "type": ["string", "null"] },
+        "reused": { "type": "boolean" },
+        "variants": {
+          "type": "object",
+          "required": ["raw", "managed"],
+          "properties": {
+            "raw": { "type": "object", "additionalProperties": true },
+            "managed": { "type": "object", "additionalProperties": true },
+            "benchmark": { "type": ["object", "null"], "additionalProperties": true }
+          }
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

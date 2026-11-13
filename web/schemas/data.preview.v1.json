@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.data.preview.v1",
+  "title": "VtDataPreviewV1",
+  "type": "object",
+  "required": ["ok", "schema", "data"],
+  "properties": {
+    "ok": { "const": true },
+    "schema": { "const": "vt.data.preview.v1" },
+    "data": {
+      "type": "object",
+      "required": ["name", "columns", "rows", "limit", "offset", "total"],
+      "properties": {
+        "name": { "type": "string" },
+        "columns": { "type": "array", "items": { "type": "string" } },
+        "rows": {
+          "type": "array",
+          "items": { "type": "array", "items": {} }
+        },
+        "limit": { "type": "integer" },
+        "offset": { "type": "integer" },
+        "total": { "type": "integer" }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}
