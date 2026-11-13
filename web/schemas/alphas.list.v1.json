@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.alphas.list.v1",
+  "title": "VtAlphasListV1",
+  "type": "object",
+  "required": ["ok", "schema", "data"],
+  "properties": {
+    "ok": { "const": true },
+    "schema": { "const": "vt.alphas.list.v1" },
+    "data": {
+      "type": "object",
+      "required": ["items", "errors"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "description", "params", "tags"],
+            "properties": {
+              "name": { "type": "string" },
+              "description": { "type": "string" },
+              "params": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["name", "type", "default"],
+                  "properties": {
+                    "name": { "type": "string" },
+                    "type": { "type": "string", "enum": ["int", "float", "bool", "str"] },
+                    "default": {}
+                  },
+                  "additionalProperties": true
+                }
+              },
+              "lookback": { "type": ["integer", "null"] },
+              "tags": { "type": "array", "items": { "type": "string" } },
+              "source_file": { "type": ["string", "null"] }
+            },
+            "additionalProperties": true
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "message"],
+            "properties": {
+              "file": { "type": "string" },
+              "message": { "type": "string" }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

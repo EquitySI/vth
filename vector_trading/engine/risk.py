@@ -6,9 +6,9 @@ from typing import Optional
 
 @dataclass
 class RiskConfig:
-    max_drawdown_limit: float = 0.20       # 20% max peak-to-trough drop triggers circuit breaker
-    max_position_pct: float = 0.25         # Max 25% NAV in a single asset
-    max_leverage: float = 1.0              # Max gross leverage
+    max_drawdown_limit: float = 0.20  # 20% max peak-to-trough drop triggers circuit breaker
+    max_position_pct: float = 0.25  # Max 25% NAV in a single asset
+    max_leverage: float = 1.0  # Max gross leverage
     stop_loss_pct: Optional[float] = None  # Position-level trailing stop loss
 
 

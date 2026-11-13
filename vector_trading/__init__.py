@@ -49,6 +49,18 @@ from vector_trading.optimize.snapshots import SnapshotStore
 import vector_trading.ta as ta
 from vector_trading.ta import register_ta
 
+import sys
+
+try:
+    from . import _core  # type: ignore
+except ImportError:
+    try:
+        import _core  # type: ignore
+
+        sys.modules["vector_trading._core"] = _core
+    except ImportError:
+        _core = None  # type: ignore
+
 __all__ = [
     # Data Structures
     "DataFrame",

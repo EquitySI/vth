@@ -6,6 +6,7 @@
 | **Milestone** | M0. Frozen at the end of M0. |
 | **Owner lane** | FND (Foundation) |
 | **Change process** | Any change after M0 needs a contract change request ([Spec 21, section 6](21_TEAM_WORKFLOW.md)). |
+| **Languages** | Everything is implemented in Rust ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md), D-46); Python is only the alpha code. Where this spec shows Python notation (dataclasses, `Protocol`), it states the contract; the Rust type has the same name and fields, and Python sees the same names through `vector_trading._core`. |
 
 If another spec, the README, a test or the code disagrees with this document, this document is
 right and the other one has a bug.
@@ -128,10 +129,12 @@ pipeline, saved as an artifact and usable by any external execution system.
 
 Invariant: `price_time <= datetime` on every row. A test asserts it.
 
-## 5. Domain types (`vector_trading/core/types.py`)
+## 5. Domain types (`crates/vt-core/src/types.rs`)
 
-All are plain dataclasses or string enums. They contain no logic beyond validation in
-`__post_init__`.
+All are plain Rust structs and enums (with `serde`). They contain no logic beyond validation. Those
+that users see (results, snapshots, enums) are exposed to Python read-only through `_core`, with the
+same names; the stubs ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 6) describe them. Enum
+values are the upper-case member names shown below.
 
 ```python
 class OrderSide(StrEnum):      BUY, SELL
@@ -207,8 +210,8 @@ class AccountSnapshot:
     positions: tuple[PositionView, ...]
 ```
 
-Quantities are `float` everywhere so that fractional markets work. Rounding to the lot size happens
-in exactly one place: the reconciler.
+Quantities are `float` (`f64` in Rust) everywhere so that fractional markets work. Rounding to the lot
+size happens in exactly one place: the reconciler (`reconciler::round_toward_zero`).
 
 ### 5.1 Progress and cancellation (`vector_trading/core/progress.py`)
 
@@ -235,29 +238,34 @@ class CancelToken:
     def wait(self, seconds: float) -> bool: ...        # sleeps; returns True at once if cancelled
 ```
 
+`CancelToken` is an `Arc<AtomicBool>` in `vt-core/src/progress.rs`; it is exposed to Python (library
+use) as the same object, so Rust code reads the flag without the GIL.
+
 Rules: a function that can run longer than a few seconds takes optional `progress` and `cancel`
 arguments. It calls `cancel.check()` between units of work (never in the middle of a file write),
 uses `cancel.wait()` instead of `time.sleep()`, and leaves no partial output behind when cancelled.
 Only the CLI installs signal handlers ([Spec 13](13_CLI.md), section 3.6).
 
-## 6. Account protocol (`vector_trading/portfolio/account.py`)
+## 6. Account contract (`crates/vt-core/src/account.rs`)
 
-The backtest engine, the reconciler and the paper trading engine only use this protocol. Version 1
-ships one implementation, `SimAccount`; a different one can be added later without touching them.
+The backtest engine, the reconciler and the paper trading core only use this trait. Version 1 ships
+one implementation, `SimAccount`; a different one can be added later without touching them. The
+account exists only in Rust; Python sees account state as snapshots and dicts.
 
-```python
-class Account(Protocol):
-    profile: MarketProfile
-
-    def equity(self, prices: Mapping[str, float]) -> float: ...
-    def position_qty(self, symbol: str) -> float: ...                 # signed
-    def max_open_qty(self, symbol: str, side: OrderSide, price: float,
-                     prices: Mapping[str, float]) -> float: ...       # largest increase of |position|
-    def apply_fill(self, fill: Fill) -> float: ...                    # returns realized PnL of this fill, net of fee
-    def snapshot(self, prices: Mapping[str, float], at: datetime) -> AccountSnapshot: ...
+```rust
+pub trait Account {
+    fn profile(&self) -> &MarketProfile;
+    fn equity(&self, prices: &Prices) -> f64;
+    fn position_qty(&self, symbol: &str) -> f64;                                   // signed
+    fn max_open_qty(&self, symbol: &str, side: OrderSide, price: f64,
+                    prices: &Prices) -> f64;                                       // largest increase of |position|
+    fn apply_fill(&mut self, fill: &Fill) -> f64;                                  // realized PnL of this fill, net of fee
+    fn snapshot(&self, prices: &Prices, at: DateTimeNs) -> AccountSnapshot;
+}
 ```
 
-Details are in [Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md).
+Test fakes implement the same trait in Rust (`crates/vt-core/tests/`). Python never sees an
+account, only snapshots. Details are in [Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md).
 
 ## 7. Configuration objects
 
@@ -266,15 +274,18 @@ has a stable key order, because it is hashed.
 
 | Class | Module | Spec |
 |---|---|---|
-| `MarketProfile` | `core/profile.py` | [07](07_MARKET_PROFILES.md) |
-| `RiskConfig` | `risk/config.py` | [09](09_RISK_AND_WEIGHT_PIPELINE.md) |
-| `BacktestConfig` | `engine/config.py` | [10](10_BACKTEST_ENGINE.md) |
-| `OptimizeConfig` | `optimize/runner.py` | [12](12_OPTIMIZATION_AND_SNAPSHOTS.md) |
+| `MarketProfile` | `vt-core/src/profile.rs` | [07](07_MARKET_PROFILES.md) |
+| `RiskConfig` | `vt-core/src/risk/config.rs` | [09](09_RISK_AND_WEIGHT_PIPELINE.md) |
+| `BacktestConfig` | `vt-core/src/sim/config.rs` | [10](10_BACKTEST_ENGINE.md) |
+| `OptimizeConfig` | `vt-app/src/optimize/runner.rs` | [12](12_OPTIMIZATION_AND_SNAPSHOTS.md) |
+
+They are Rust structs with `serde`; defaults and validation exist once, in Rust. Python users get
+the same classes through `_core` (constructed from keyword arguments or `from_dict`).
 
 ## 8. Public Python API
 
-This is the complete list of names exported from `vector_trading/__init__.py`. Nothing else is
-public. One concept has one name.
+This is the complete list of names exported from `vector_trading/__init__.py` (lazily, from the Rust
+extension). Nothing else is public, and `vector_trading._core` is private. One concept has one name.
 
 | Name | Kind | Purpose |
 |---|---|---|
@@ -338,6 +349,9 @@ Rules:
 - Library code raises only these classes (or lets programming errors such as `TypeError` surface).
 - Every error message says what was wrong **and** what to do about it.
 - The CLI maps error classes to exit codes and JSON error codes ([Spec 13](13_CLI.md), section 3).
+- The tree is `VtError` / `ErrorKind` in Rust; Python sees these classes, created in Rust
+  ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 9). A Rust bug surfaces as `InternalError`,
+  outside this tree, which the CLI reports as `INTERNAL` (exit code 2).
 
 ## 10. JSON conventions (CLI output and stored config)
 
@@ -357,10 +371,10 @@ Each CLI document has a `schema` field such as `"vt.backtest.v1"`. Field lists p
 
 ## 11. Acceptance checklist
 
-- [ ] `core/schema.py` defines the column names as constants; no other module spells them as string literals.
+- [ ] `vt-core/src/schema.rs` defines the column names as constants; no other module spells them as string literals (grep test).
 - [ ] `validate_panel()` rejects each violation in sections 1.1 and 1.2 with a `DataError` naming the column and the first bad row.
 - [ ] `vector_trading/__init__.py` exports exactly the names in section 8 (`tests/unit/test_public_api.py` compares against a stored list).
-- [ ] Every class in section 5 exists with the fields shown.
+- [ ] Every class in section 5 exists in Rust with the fields shown and is described in the Python stubs.
 - [ ] `errors.py` contains the tree in section 9.
 - [ ] Every configuration object round-trips: `from_dict(x.to_dict()) == x`.
 - [ ] The positions frame invariant `price_time <= datetime` has a test.

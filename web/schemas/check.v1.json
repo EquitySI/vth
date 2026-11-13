@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.check.v1",
+  "title": "VtCheckV1",
+  "type": "object",
+  "required": ["ok", "schema", "data"],
+  "properties": {
+    "ok": { "const": true },
+    "schema": { "const": "vt.check.v1" },
+    "data": {
+      "type": "object",
+      "required": ["ok", "alpha", "params", "data_fingerprint", "prefix_status", "prefix_bars_tested", "lookback_status", "alpha_eval_seconds"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "alpha": { "type": "string" },
+        "params": { "type": "object", "additionalProperties": true },
+        "data_fingerprint": { "type": "string" },
+        "prefix_status": { "type": "string", "enum": ["PASS", "FAIL", "SKIP"] },
+        "prefix_bars_tested": { "type": "integer" },
+        "prefix_mismatches": { "type": "array", "items": { "type": "object" } },
+        "lookback_status": { "type": "string", "enum": ["OK", "UNBOUNDED", "DECLARED_TOO_SMALL", "SKIP"] },
+        "lookback_measured": { "type": ["integer", "null"] },
+        "lookback_declared": { "type": ["integer", "null"] },
+        "worst_difference": { "type": ["number", "null"] },
+        "alpha_eval_seconds": { "type": "number" }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

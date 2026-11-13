@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.runs.list.v1",
+  "title": "VtRunsListV1",
+  "type": "object",
+  "required": ["ok", "schema", "data"],
+  "properties": {
+    "ok": { "const": true },
+    "schema": { "const": "vt.runs.list.v1" },
+    "data": {
+      "type": "object",
+      "required": ["page", "page_size", "total", "items"],
+      "properties": {
+        "page": { "type": "integer" },
+        "page_size": { "type": "integer" },
+        "total": { "type": "integer" },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "kind", "created_at", "alpha", "profile", "combinations", "checked"],
+            "properties": {
+              "id": { "type": "string" },
+              "kind": { "type": "string", "enum": ["backtest", "optimize", "compare"] },
+              "created_at": { "type": "string" },
+              "alpha": { "type": "string" },
+              "profile": { "type": "string" },
+              "combinations": { "type": "integer" },
+              "objective": { "type": ["string", "null"] },
+              "best_objective": { "type": ["number", "null"] },
+              "checked": { "type": "boolean" }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

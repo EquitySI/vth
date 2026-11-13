@@ -97,7 +97,11 @@ class DataFrame:
         elif isinstance(value, pl.Series):
             s_val = value.alias(key)
         else:
-            s_val = pl.Series(key, [value] * self._df.height) if self._df.height > 0 else pl.Series(key, [value])
+            s_val = (
+                pl.Series(key, [value] * self._df.height)
+                if self._df.height > 0
+                else pl.Series(key, [value])
+            )
 
         if key in self._df.columns:
             self._df = self._df.with_columns(s_val)
@@ -125,7 +129,9 @@ class DataFrame:
             mask = mask.cast(pl.Boolean)
         return DataFrame(self._df.filter(mask))
 
-    def sort_values(self, by: Union[str, List[str]], ascending: Union[bool, List[bool]] = True) -> DataFrame:
+    def sort_values(
+        self, by: Union[str, List[str]], ascending: Union[bool, List[bool]] = True
+    ) -> DataFrame:
         """Sort DataFrame by one or more columns."""
         if isinstance(by, str):
             by = [by]

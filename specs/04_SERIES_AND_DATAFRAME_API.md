@@ -5,7 +5,8 @@
 | **Status** | Ready |
 | **Milestone** | M1 |
 | **Owner lane** | SER |
-| **Code** | `vector_trading/core/series.py`, `core/dataframe.py`, `core/causality.py` |
+| **Code** | Rust: `crates/vt-frame/src/{series,rolling,dataframe,causality}.rs`; Python classes: `crates/vt-py/src/{series,dataframe}.rs` |
+| **Language** | Implemented in Rust (Polars crate) and exposed to Python as `Series` and `DataFrame`. Strategy authors write Python against this API; nothing in this spec changes for them ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 8). |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md) |
 | **Used by** | [05 TA catalog](05_TA_OPERATOR_CATALOG.md), [06 Causality](06_CAUSALITY_AND_PARITY.md), [11 Alphas](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) |
 
@@ -207,7 +208,9 @@ The guard is a convenience. It is not the proof of causality. The proof is the p
   All methods and all `ta` functions go through it. This keeps the conversion of `NaN` / `inf` to
   `null` in one place.
 - `Series` and `DataFrame` use `__slots__`. They define `__array__` to raise `BannedMethodError`, so
-  NumPy functions cannot silently pull values out.
+  NumPy functions cannot silently pull values out. (NumPy is not a dependency at all, [D-08](24_DECISIONS_AND_OPEN_QUESTIONS.md).)
+- The evaluated alpha is a Rust `Series` already; the engine reads it without any conversion. Strategies never see Rust types other than through these classes.
+- Python Polars is not involved. An optional `DataFrame.from_polars` / `to_polars` interop exists outside alpha evaluation ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 8).
 - Do not add a method that is not in this spec. Open a contract change request instead.
 
 ## 11. Acceptance checklist
@@ -223,6 +226,29 @@ The guard is a convenience. It is not the proof of causality. The proof is the p
 - [ ] A strategy file can be written using only `from vector_trading import DataFrame, Series, register_alpha, ta`.
 - [ ] The guard works correctly when two threads evaluate alphas at the same time (test with `threading`).
 
-## 12. Tasks
+## 12. Implementation notes
+
+Decisions taken where this spec left a detail open. They are covered by tests and apply to the Rust
+implementation (`vt-frame`) and the Python classes (`vt-py`).
+
+| Topic | Decision |
+|---|---|
+| Missing values | `Series::from_f64` ("finish") is the only place `NaN` and `±inf` become null. Boolean, integer, text and datetime Series carry nulls natively. |
+| Integers | `astype(int)` gives `Int64`. `+ - * // %` of two integer operands stay integer (overflow gives null); `/`, `**` and any float operand give `Float64`. Floor division and modulo follow Python (the result of `%` has the sign of the divisor). |
+| `Series op` wrong type | `TypeError` (the builtin). In Rust this is `ErrorKind::Type`, outside the Spec 03 tree. A Python alpha that raises it is reported by the alpha host as `AlphaError`. |
+| Datetime and text Series | `df['datetime']` and `df['symbol']` are Series. A text Series supports `==`, `!=`, `isin`, `shift`, `ffill`; a datetime Series compares with another datetime Series, an ISO string (`"2026-03-02T07:45:00Z"`) or UTC nanoseconds. Other arithmetic is a `TypeError`. |
+| `where` / `mask` | A null condition counts as false: `where` replaces the value, `mask` keeps it. The result type follows the operands (`other=None` keeps the dtype and gives nulls). |
+| `round` | Ties go to the even neighbour (pandas behaviour). `clip` returns `Float64` and raises `ConfigError` when `lower > upper`. |
+| `isin` | Nulls give `False`; text compares with text and numbers with numbers; other pairs never match. |
+| Cumulative methods | Nulls stay null and do not reset the running value. |
+| `rolling` | A window holds the last `window` bars **of one symbol** (shorter at the start of a symbol). Every output is recomputed from its own window with a fixed operation order, so it never depends on bars outside the window. `min_periods` must be in `1..=window`. `count()` ignores `min_periods` and reports the number of non-null values of the window. `skew` needs 3 values and `kurt` 4; both are null for a constant window. `rank(pct)` ranks the newest value inside its window, ties share the average rank. `zscore` is null when the window is constant. |
+| `ewm` | `min_periods` defaults to 1. A null input gives a null output and leaves the filter state unchanged. `std` and `var` are bias-corrected like the sample variance and need 2 observations. |
+| `head` / `tail` | `Series.head(n)` returns `{"datetime": [...], "symbol": [...], "value": [...]}`; `DataFrame.head(n)` returns a dict of column lists. Datetimes are timezone-aware UTC `datetime` objects with microsecond precision. |
+| `DataFrame.__setitem__` | Replaces or adds any column except `datetime` and `symbol`. The Series must come from the same `DataFrame` object (identity, not equality). `shallow_copy()` creates a new identity; Series of two copies cannot be combined. |
+| `to_polars()` | Exists on both classes, is blocked during alpha evaluation, and raises `ConfigError` unless the optional `interop` build feature is present. |
+| Construction | `DataFrame` has no public constructor. The private helper `_core._panel_from_columns(columns, interval=None)` builds a sorted, validated panel from column lists for tests and for the data lane until `load_data` exists. |
+| Blocked calls | The advice text lives in `vt-frame/src/blocked.rs`, the single source for both Python classes. `Series` also blocks `var`, `__getitem__` (positional access) and `__array__`; `DataFrame` also blocks `__iter__` and `__array__`. |
+
+## 13. Tasks
 
 `SER-01` to `SER-08` on the [task board](23_TASK_BOARD.md).

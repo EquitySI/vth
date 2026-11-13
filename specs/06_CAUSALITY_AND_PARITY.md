@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | M2 (a minimal prefix test ships in M1 with the first backtest) |
 | **Owner lane** | ENG (checker), SER (guard) |
-| **Code** | `vector_trading/engine/check.py`, `vector_trading/core/causality.py`, `cli/cmd_check.py` |
+| **Code** | Rust: `crates/vt-app/src/engine/check.rs` (prefix test, lookback; it re-evaluates the alpha through the `AlphaProvider` trait), `crates/vt-frame/src/causality.rs` (guard), `crates/vt-cli/src/commands/check.rs` |
 | **Depends on** | [04 Series API](04_SERIES_AND_DATAFRAME_API.md), [11 Registry](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) |
 
 ---
@@ -141,7 +141,12 @@ least `L*` bars per symbol, the raw output at the latest bar equals the backtest
 within the comparison tolerance.
 
 Parity of *trades* additionally needs the same weight pipeline, the same reconciler and the same
-account state. The first two are shared code. The third is tested by the replay test below.
+account state. The backtest loop and paper trading both call the **same Rust step**
+(`Simulator::step`, [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) sections 3 and 6.2), so the first
+two are one implementation, not two copies kept in sync. The account state is tested by the replay
+test below. The check itself is Rust code that calls the alpha through the host seam
+([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7), so it can be tested with Rust fake alphas
+that are deliberately causal or leaky.
 
 **Replay parity test (M5, task `LIV-08`).** Run a backtest over a panel. Then feed the same panel bar
 by bar into the paper engine with the paper broker configured with the same fill model. The two

@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.optimize.v1",
+  "title": "VtOptimizeV1",
+  "type": "object",
+  "required": ["ok", "schema", "data"],
+  "properties": {
+    "ok": { "const": true },
+    "schema": { "const": "vt.optimize.v1" },
+    "data": {
+      "type": "object",
+      "required": [
+        "run_id",
+        "reused",
+        "alpha",
+        "profile",
+        "objective",
+        "combinations",
+        "eligible",
+        "steps"
+      ],
+      "properties": {
+        "run_id": { "type": ["string", "null"] },
+        "reused": { "type": "boolean" },
+        "alpha": { "type": "string" },
+        "profile": { "type": "string" },
+        "objective": { "type": "string" },
+        "in_sample_only": { "type": "boolean" },
+        "split": {
+          "type": ["object", "null"],
+          "properties": {
+            "at": { "type": "string" },
+            "train": {
+              "type": "object",
+              "properties": { "start": { "type": "string" }, "end": { "type": "string" }, "bars": { "type": "integer" } }
+            },
+            "test": {
+              "type": "object",
+              "properties": { "start": { "type": "string" }, "end": { "type": "string" }, "bars": { "type": "integer" } }
+            }
+          }
+        },
+        "combinations": { "type": "integer" },
+        "eligible": { "type": "integer" },
+        "overfit": {
+          "type": ["object", "null"],
+          "properties": {
+            "combinations": { "type": "integer" },
+            "rank_correlation": { "type": ["number", "null"] },
+            "best_train": { "type": ["number", "null"] },
+            "best_test": { "type": ["number", "null"] },
+            "test_percentile_of_best": { "type": ["number", "null"] },
+            "warning": { "type": ["string", "null"] }
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["idx", "params", "eligible", "metrics"],
+            "properties": {
+              "rank": { "type": ["integer", "null"] },
+              "idx": { "type": "integer" },
+              "params": { "type": "object", "additionalProperties": true },
+              "eligible": { "type": "boolean" },
+              "error": { "type": ["string", "null"] },
+              "metrics": { "type": "object", "additionalProperties": true },
+              "test_metrics": { "type": ["object", "null"], "additionalProperties": true }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

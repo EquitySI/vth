@@ -11,23 +11,26 @@ import yaml
 
 class ProfileValidationError(ValueError):
     """Raised when a custom market profile violates the required setup schema."""
+
     pass
 
 
 @dataclass(frozen=True)
 class MarketProfile:
-    market_id: str                   # Unique identifier (e.g. "VN_STOCK_HSX")
-    allow_short: bool                 # Can the account hold negative shares?
-    settlement_days: float            # Delay before purchased shares can be sold (T+2.5, T+1, T+0)
-    board_lot: int                    # Order rounding unit (e.g. 100 shares in VN, 1 in US)
-    price_band_pct: Optional[float]   # Price ceiling/floor band (+/- 7% HSX, +/- 10% HNX)
-    tax_on_sell_bps: float            # Withholding transaction tax on sales (e.g. 10 bps for VN)
-    maker_fee_bps: float              # Exchange/broker commission for passive limit orders
-    taker_fee_bps: float              # Exchange/broker commission for aggressive market orders
-    initial_margin_pct: float = 1.0   # Margin requirement (1.0 for cash equity, 0.17 for VN30F)
+    market_id: str  # Unique identifier (e.g. "VN_STOCK_HSX")
+    allow_short: bool  # Can the account hold negative shares?
+    settlement_days: float  # Delay before purchased shares can be sold (T+2.5, T+1, T+0)
+    board_lot: int  # Order rounding unit (e.g. 100 shares in VN, 1 in US)
+    price_band_pct: Optional[float]  # Price ceiling/floor band (+/- 7% HSX, +/- 10% HNX)
+    tax_on_sell_bps: float  # Withholding transaction tax on sales (e.g. 10 bps for VN)
+    maker_fee_bps: float  # Exchange/broker commission for passive limit orders
+    taker_fee_bps: float  # Exchange/broker commission for aggressive market orders
+    initial_margin_pct: float = 1.0  # Margin requirement (1.0 for cash equity, 0.17 for VN30F)
     trading_sessions: List[str] = field(default_factory=lambda: ["09:00-11:30", "13:00-14:45"])
-    position_mode: str = "long_short" # "long_only", "short_only", "long_short", "long_short_balanced"
-    source: str = "built-in"          # "built-in" or path to custom profile file
+    position_mode: str = (
+        "long_short"  # "long_only", "short_only", "long_short", "long_short_balanced"
+    )
+    source: str = "built-in"  # "built-in" or path to custom profile file
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -108,12 +111,14 @@ PROFILES: Dict[str, MarketProfile] = {
 
 def validate_profile_dict(data: Dict[str, Any], source: str = "custom") -> MarketProfile:
     """Validate a custom profile dictionary against strict schema rules.
-    
+
     Raises:
         ProfileValidationError: If any required field is missing, invalid type, or out of bounds.
     """
     if not isinstance(data, dict):
-        raise ProfileValidationError(f"Profile configuration must be a dictionary/mapping, got {type(data)}.")
+        raise ProfileValidationError(
+            f"Profile configuration must be a dictionary/mapping, got {type(data)}."
+        )
 
     errors: List[str] = []
 
@@ -122,7 +127,9 @@ def validate_profile_dict(data: Dict[str, Any], source: str = "custom") -> Marke
     if not market_id or not isinstance(market_id, str):
         errors.append("Field 'market_id' is required and must be a non-empty string.")
     elif not re.match(r"^[A-Za-z0-9_-]+$", market_id):
-        errors.append(f"Field 'market_id' ('{market_id}') must contain only alphanumeric characters, underscores, or hyphens.")
+        errors.append(
+            f"Field 'market_id' ('{market_id}') must contain only alphanumeric characters, underscores, or hyphens."
+        )
 
     # 2. allow_short
     allow_short = data.get("allow_short")
@@ -147,9 +154,13 @@ def validate_profile_dict(data: Dict[str, Any], source: str = "custom") -> Marke
     price_band_pct = data.get("price_band_pct")
     if price_band_pct is not None:
         if not isinstance(price_band_pct, (int, float)):
-            errors.append("Field 'price_band_pct' must be null or a numeric percentage between 0.01 and 1.0.")
+            errors.append(
+                "Field 'price_band_pct' must be null or a numeric percentage between 0.01 and 1.0."
+            )
         elif not (0.01 <= float(price_band_pct) <= 1.0):
-            errors.append(f"Field 'price_band_pct' must be in range [0.01, 1.0] (e.g. 0.07 for 7%), got {price_band_pct}.")
+            errors.append(
+                f"Field 'price_band_pct' must be in range [0.01, 1.0] (e.g. 0.07 for 7%), got {price_band_pct}."
+            )
 
     # 6. tax_on_sell_bps
     tax_on_sell_bps = data.get("tax_on_sell_bps")
@@ -171,17 +182,29 @@ def validate_profile_dict(data: Dict[str, Any], source: str = "custom") -> Marke
 
     # 8. initial_margin_pct
     initial_margin_pct = data.get("initial_margin_pct", 1.0)
-    if not isinstance(initial_margin_pct, (int, float)) or not (0.0 < float(initial_margin_pct) <= 1.0):
-        errors.append(f"Field 'initial_margin_pct' must be in range (0.0, 1.0] (e.g. 1.0 for 100% cash, 0.17 for 17% margin), got {initial_margin_pct}.")
+    if not isinstance(initial_margin_pct, (int, float)) or not (
+        0.0 < float(initial_margin_pct) <= 1.0
+    ):
+        errors.append(
+            f"Field 'initial_margin_pct' must be in range (0.0, 1.0] (e.g. 1.0 for 100% cash, 0.17 for 17% margin), got {initial_margin_pct}."
+        )
 
     # 9. trading_sessions
     trading_sessions = data.get("trading_sessions")
-    if trading_sessions is None or not isinstance(trading_sessions, list) or len(trading_sessions) == 0:
-        errors.append("Field 'trading_sessions' is required and must be a non-empty list of session strings (e.g. ['09:00-11:30']).")
+    if (
+        trading_sessions is None
+        or not isinstance(trading_sessions, list)
+        or len(trading_sessions) == 0
+    ):
+        errors.append(
+            "Field 'trading_sessions' is required and must be a non-empty list of session strings (e.g. ['09:00-11:30'])."
+        )
     else:
         for s in trading_sessions:
             if not isinstance(s, str) or not re.match(r"^\d{2}:\d{2}-\d{2}:\d{2}$", s):
-                errors.append(f"Invalid trading session format: '{s}'. Expected 'HH:MM-HH:MM' (e.g. '09:00-11:30').")
+                errors.append(
+                    f"Invalid trading session format: '{s}'. Expected 'HH:MM-HH:MM' (e.g. '09:00-11:30')."
+                )
 
     # 10. position_mode (long_only, short_only, long_short, long_short_balanced)
     position_mode = data.get("position_mode")
@@ -189,11 +212,15 @@ def validate_profile_dict(data: Dict[str, Any], source: str = "custom") -> Marke
     if position_mode is None:
         position_mode = "long_only" if not allow_short else "long_short"
     elif not isinstance(position_mode, str) or position_mode.lower() not in valid_modes:
-        errors.append(f"Field 'position_mode' must be one of {sorted(list(valid_modes))}, got '{position_mode}'.")
+        errors.append(
+            f"Field 'position_mode' must be one of {sorted(list(valid_modes))}, got '{position_mode}'."
+        )
     else:
         position_mode = position_mode.lower()
         if allow_short is False and position_mode != "long_only":
-            errors.append(f"Market with allow_short=False cannot use position_mode '{position_mode}'. Only 'long_only' is permitted.")
+            errors.append(
+                f"Market with allow_short=False cannot use position_mode '{position_mode}'. Only 'long_only' is permitted."
+            )
 
     if errors:
         bullet_points = "\n  - " + "\n  - ".join(errors)
@@ -265,7 +292,7 @@ def discover_custom_profiles() -> List[MarketProfile]:
 
 def get_profile(name_or_path: str) -> MarketProfile:
     """Retrieve market profile by identifier, built-in key, or file path.
-    
+
     If name_or_path points to an existing file, loads and validates it.
     If not in catalog, scans ./profiles/ and ~/.vector-trading/profiles/.
     """

@@ -82,15 +82,15 @@ def test_validate_profile_dict_invalid_bounds():
     # Negative settlement_days, 0 board lot, invalid margin
     bad_data = {
         "market_id": "BAD_EXCHANGE!",  # invalid chars
-        "allow_short": "yes",          # should be boolean
-        "settlement_days": -1.0,       # negative
-        "board_lot": 0,                # < 1
-        "price_band_pct": 2.5,         # > 1.0
-        "tax_on_sell_bps": -5.0,       # negative
-        "maker_fee_bps": -1.0,         # negative
-        "taker_fee_bps": -2.0,         # negative
-        "initial_margin_pct": 1.5,     # > 1.0
-        "trading_sessions": ["9am to 5pm"], # invalid session format
+        "allow_short": "yes",  # should be boolean
+        "settlement_days": -1.0,  # negative
+        "board_lot": 0,  # < 1
+        "price_band_pct": 2.5,  # > 1.0
+        "tax_on_sell_bps": -5.0,  # negative
+        "maker_fee_bps": -1.0,  # negative
+        "taker_fee_bps": -2.0,  # negative
+        "initial_margin_pct": 1.5,  # > 1.0
+        "trading_sessions": ["9am to 5pm"],  # invalid session format
     }
     with pytest.raises(ProfileValidationError) as exc_info:
         validate_profile_dict(bad_data)
@@ -185,10 +185,14 @@ def test_validate_profile_dict_position_modes():
         validate_profile_dict({**base, "position_mode": "invalid_mode"})
 
     # Incompatible: allow_short=False with short_only or long_short
-    with pytest.raises(ProfileValidationError, match="allow_short=False cannot use position_mode 'short_only'"):
+    with pytest.raises(
+        ProfileValidationError, match="allow_short=False cannot use position_mode 'short_only'"
+    ):
         validate_profile_dict({**base, "allow_short": False, "position_mode": "short_only"})
 
-    with pytest.raises(ProfileValidationError, match="allow_short=False cannot use position_mode 'long_short'"):
+    with pytest.raises(
+        ProfileValidationError, match="allow_short=False cannot use position_mode 'long_short'"
+    ):
         validate_profile_dict({**base, "allow_short": False, "position_mode": "long_short"})
 
 

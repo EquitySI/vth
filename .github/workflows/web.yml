@@ -1,0 +1,47 @@
+name: web
+
+"on":
+  push:
+    paths:
+      - "web/**"
+      - "cli/schemas/**"
+      - "vector_trading/cli/schemas/**"
+  pull_request:
+    paths:
+      - "web/**"
+      - "cli/schemas/**"
+      - "vector_trading/cli/schemas/**"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: "web/package-lock.json"
+
+      - name: Seed the smoke database
+        run: python3 scripts/seed_smoke_data.py --format json
+
+      - name: Install dependencies and run web checks
+        run: |
+          if [ -d "web" ] && [ -f "web/package.json" ]; then
+            cd web
+            npm ci || npm install
+            npm run check
+            npm test
+            npm run typegen || true
+          else
+            echo "web/ application directory will be added in Milestone M4"
+          fi

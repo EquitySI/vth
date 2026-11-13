@@ -1,0 +1,264 @@
+"""Tests for CI pipeline workflows and coverage gates (Spec 20 §8, §9)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+from typing import Any
+
+import yaml  # type: ignore[import-untyped]
+
+WORKFLOWS_DIR = Path(".github/workflows")
+
+# Dynamically load check_coverage module from .github/workflows/check_coverage.py
+_coverage_script_path = WORKFLOWS_DIR / "check_coverage.py"
+_spec = importlib.util.spec_from_file_location("check_coverage", _coverage_script_path)
+assert _spec is not None
+assert _spec.loader is not None
+_check_coverage = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_check_coverage)
+
+OVERALL_THRESHOLD: float = _check_coverage.OVERALL_THRESHOLD
+PACKAGE_THRESHOLDS: dict[str, float] = _check_coverage.PACKAGE_THRESHOLDS
+PackageCoverageResult = _check_coverage.PackageCoverageResult
+evaluate_coverage = _check_coverage.evaluate_coverage
+extract_package_name = _check_coverage.extract_package_name
+coverage_main = _check_coverage.main
+
+
+def _load_workflow(filename: str) -> dict[str, Any]:
+    """Load and parse a GitHub Actions workflow YAML file."""
+    path = WORKFLOWS_DIR / filename
+    assert path.is_file(), f"Workflow file not found: {path}"
+    with open(path, encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+    assert isinstance(data, dict), f"Workflow {filename} root must be a dict"
+    return data
+
+
+def test_workflow_files_exist() -> None:
+    """Verify that all required workflow files exist."""
+    assert WORKFLOWS_DIR.is_dir()
+    required_files = ["ci.yml", "nightly.yml", "web.yml", "docs.yml", "check_coverage.py"]
+    for filename in required_files:
+        assert (WORKFLOWS_DIR / filename).exists(), f"Missing file: {filename}"
+
+
+def test_ci_workflow_structure() -> None:
+    """Verify ci.yml contains lint, types, test, and contracts jobs."""
+    data = _load_workflow("ci.yml")
+    assert "push" in data.get("on", {})
+    assert "pull_request" in data.get("on", {})
+
+    jobs = data.get("jobs", {})
+    assert "lint" in jobs
+    assert "types" in jobs
+    assert "test" in jobs
+    assert "contracts" in jobs
+
+
+def test_lint_job_steps() -> None:
+    """Verify lint job executes ruff format check and ruff lint."""
+    data = _load_workflow("ci.yml")
+    lint_job = data["jobs"]["lint"]
+    steps = lint_job.get("steps", [])
+    step_runs = [s.get("run", "") for s in steps]
+
+    has_format_check = any("ruff format --check" in cmd for cmd in step_runs)
+    has_lint_check = any("ruff check" in cmd for cmd in step_runs)
+    assert has_format_check, "lint job must run 'ruff format --check'"
+    assert has_lint_check, "lint job must run 'ruff check'"
+
+
+def test_types_job_steps() -> None:
+    """Verify types job executes mypy vector_trading."""
+    data = _load_workflow("ci.yml")
+    types_job = data["jobs"]["types"]
+    steps = types_job.get("steps", [])
+    step_runs = [s.get("run", "") for s in steps]
+
+    has_mypy = any("mypy vector_trading" in cmd for cmd in step_runs)
+    assert has_mypy, "types job must run 'mypy vector_trading'"
+
+
+def test_test_job_matrix_and_coverage() -> None:
+    """Verify test job runs matrix across Python 3.11 and 3.12 with coverage."""
+    data = _load_workflow("ci.yml")
+    test_job = data["jobs"]["test"]
+
+    # Matrix configuration
+    strategy = test_job.get("strategy", {})
+    matrix = strategy.get("matrix", {})
+    python_versions = matrix.get("python-version", [])
+    assert "3.11" in python_versions
+    assert "3.12" in python_versions
+
+    steps = test_job.get("steps", [])
+    step_runs = [s.get("run", "") for s in steps]
+
+    has_pytest_cov = any("pytest" in cmd and "--cov=vector_trading" in cmd for cmd in step_runs)
+    assert has_pytest_cov, "test job must run pytest with coverage"
+
+    has_coverage_gate = any("check_coverage.py" in cmd for cmd in step_runs)
+    assert has_coverage_gate, "test job must invoke check_coverage.py"
+
+
+def test_contracts_job_steps() -> None:
+    """Verify contracts job runs architecture, public API, and schema checks."""
+    data = _load_workflow("ci.yml")
+    contracts_job = data["jobs"]["contracts"]
+    steps = contracts_job.get("steps", [])
+    step_runs = "\n".join(s.get("run", "") for s in steps)
+
+    assert "test_architecture.py" in step_runs
+    step_names = "\n".join(s.get("name", "") for s in steps).lower()
+    assert "public api" in step_names
+    assert "json schema" in step_names
+
+
+def test_nightly_workflow_structure() -> None:
+    """Verify nightly.yml trigger and execution steps."""
+    data = _load_workflow("nightly.yml")
+    triggers = data.get("on", {})
+    assert "schedule" in triggers or "workflow_dispatch" in triggers
+
+    nightly_job = data.get("jobs", {}).get("nightly", {})
+    steps = nightly_job.get("steps", [])
+    step_runs = "\n".join(s.get("run", "") for s in steps)
+
+    assert "slow" in step_runs
+    assert "perf" in step_runs
+    assert "HYPOTHESIS_PROFILE" in step_runs or "hypothesis" in step_runs.lower()
+
+
+def test_web_workflow_structure() -> None:
+    """Verify web.yml has path triggers and runs npm checks."""
+    data = _load_workflow("web.yml")
+    triggers = data.get("on", {})
+
+    push_paths = triggers.get("push", {}).get("paths", [])
+    pr_paths = triggers.get("pull_request", {}).get("paths", [])
+    assert any("web/**" in p for p in push_paths)
+    assert any("cli/schemas/**" in p for p in push_paths)
+    assert any("web/**" in p for p in pr_paths)
+
+    web_job = data.get("jobs", {}).get("web", {})
+    steps = web_job.get("steps", [])
+    step_runs = "\n".join(s.get("run", "") for s in steps)
+    assert "npm run check" in step_runs
+
+
+def test_docs_workflow_structure() -> None:
+    """Verify docs.yml has path triggers for README and skills."""
+    data = _load_workflow("docs.yml")
+    triggers = data.get("on", {})
+
+    push_paths = triggers.get("push", {}).get("paths", [])
+    pr_paths = triggers.get("pull_request", {}).get("paths", [])
+    assert any("README.md" in p for p in push_paths)
+    assert any("skills/**" in p for p in push_paths)
+    assert any("README.md" in p for p in pr_paths)
+
+    docs_job = data.get("jobs", {}).get("docs", {})
+    steps = docs_job.get("steps", [])
+    step_runs = "\n".join(s.get("run", "") for s in steps)
+    assert "pbt" in step_runs or "vector_trading" in step_runs
+
+
+def test_coverage_gate_thresholds_match_spec() -> None:
+    """Verify thresholds in check_coverage.py strictly match Spec 20 §8."""
+    # 90% tier
+    for pkg in ["core", "portfolio", "risk", "engine"]:
+        assert PACKAGE_THRESHOLDS[pkg] == 90.0
+
+    # 85% tier
+    for pkg in ["ta", "data", "optimize", "store"]:
+        assert PACKAGE_THRESHOLDS[pkg] == 85.0
+
+    # 75% tier
+    assert PACKAGE_THRESHOLDS["cli"] == 75.0
+
+    # 80% tier (M5)
+    assert PACKAGE_THRESHOLDS["paper"] == 80.0
+
+    # Whole package
+    assert OVERALL_THRESHOLD == 85.0
+
+
+def test_extract_package_name() -> None:
+    """Verify extracting package name from file paths."""
+    assert extract_package_name("vector_trading/core/series.py") == "core"
+    assert extract_package_name("vector_trading/ta/ts.py") == "ta"
+    assert extract_package_name("vector_trading/portfolio/reconciler.py") == "portfolio"
+    assert extract_package_name("vector_trading/cli/main.py") == "cli"
+    assert extract_package_name("tests/test_something.py") is None
+
+
+def test_evaluate_coverage_passing() -> None:
+    """Verify evaluate_coverage with passing statistics."""
+    sample_data = {
+        "files": {
+            "vector_trading/core/types.py": {
+                "summary": {"covered_lines": 95, "num_statements": 100}
+            },
+            "vector_trading/ta/ts.py": {"summary": {"covered_lines": 90, "num_statements": 100}},
+        },
+        "totals": {"covered_lines": 185, "num_statements": 200},
+    }
+    pkg_results, overall_res, all_passed = evaluate_coverage(sample_data)
+    assert all_passed is True
+    assert overall_res.passed is True
+    assert overall_res.coverage_pct == 92.5
+
+    core_res = next(r for r in pkg_results if r.name == "core")
+    assert core_res.passed is True
+    assert core_res.coverage_pct == 95.0
+
+    portfolio_res = next(r for r in pkg_results if r.name == "portfolio")
+    assert portfolio_res.passed is True  # Skipped because num_statements == 0
+    assert portfolio_res.coverage_pct is None
+
+
+def test_evaluate_coverage_failing() -> None:
+    """Verify evaluate_coverage with failing statistics."""
+    sample_data = {
+        "files": {
+            "vector_trading/core/types.py": {
+                "summary": {"covered_lines": 80, "num_statements": 100}  # 80% < 90%
+            },
+        },
+        "totals": {"covered_lines": 80, "num_statements": 100},  # 80% < 85%
+    }
+    pkg_results, overall_res, all_passed = evaluate_coverage(sample_data)
+    assert all_passed is False
+    assert overall_res.passed is False
+
+    core_res = next(r for r in pkg_results if r.name == "core")
+    assert core_res.passed is False
+    assert core_res.coverage_pct == 80.0
+
+
+def test_check_coverage_main_cli(tmp_path: Path) -> None:
+    """Verify check_coverage.py CLI exit codes."""
+    cov_file = tmp_path / "coverage.json"
+
+    # Failing data
+    failing_data = {
+        "files": {
+            "vector_trading/core/types.py": {
+                "summary": {"covered_lines": 50, "num_statements": 100}
+            }
+        },
+        "totals": {"covered_lines": 50, "num_statements": 100},
+    }
+    with open(cov_file, "w", encoding="utf-8") as f:
+        json.dump(failing_data, f)
+
+    # In strict mode, exit code should be 1
+    exit_code_strict = coverage_main([str(cov_file), "--strict"])
+    assert exit_code_strict == 1
+
+    # In warn-only mode, exit code should be 0
+    exit_code_warn = coverage_main([str(cov_file), "--warn-only"])
+    assert exit_code_warn == 0

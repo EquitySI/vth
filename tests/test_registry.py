@@ -4,7 +4,9 @@ from vector_trading import DataFrame, Series, register_alpha, get_alpha, list_al
 
 
 def test_register_alpha_reflection():
-    @register_alpha(name="test_reflection_alpha", description="Testing automated parameter introspection")
+    @register_alpha(
+        name="test_reflection_alpha", description="Testing automated parameter introspection"
+    )
     def my_alpha(df: DataFrame, fast: int = 10, slow: int = 30, threshold: float = 0.05) -> Series:
         return df["close"] * 0.0
 

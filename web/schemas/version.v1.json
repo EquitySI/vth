@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.version.v1",
+  "title": "VtVersionV1",
+  "type": "object",
+  "required": ["ok", "schema", "data"],
+  "properties": {
+    "ok": { "const": true },
+    "schema": { "const": "vt.version.v1" },
+    "data": {
+      "type": "object",
+      "required": ["version", "python", "polars"],
+      "properties": {
+        "version": { "type": "string" },
+        "python": { "type": "string" },
+        "polars": { "type": "string" }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

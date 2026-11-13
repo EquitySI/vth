@@ -5,9 +5,9 @@
 | **Status** | Deferred. Optional. Do not start before M5 is accepted. |
 | **Milestone** | M6 |
 | **Owner lane** | TUI |
-| **Code** | `vector_trading/tui/` |
+| **Code** | `crates/vt-cli/src/tui/` (Rust, behind the cargo feature `tui`) |
 | **Depends on** | [12 Snapshot store](12_OPTIMIZATION_AND_SNAPSHOTS.md), [15 Paper trading](15_PAPER_TRADING.md) |
-| **Install** | `pip install -e ".[tui]"` |
+| **Install** | A wheel built with the `tui` feature; the default wheel prints a hint |
 
 ---
 
@@ -18,7 +18,7 @@ case: watching a paper trading session over SSH. It therefore waits until that s
 
 ## 2. Scope when it is built
 
-Two screens, switched with number keys. Built with `textual`. It runs in-process and reads the
+Two screens, switched with number keys. Built with `ratatui` (Rust). It runs in-process and reads the
 snapshot store and the paper trading state database directly through their Python classes. It opens no
 network port.
 
@@ -55,9 +55,9 @@ The monitor refreshes once a second by reading the database. It never talks to t
 
 ## 4. Rules
 
-- The package imports `textual` only inside `vector_trading/tui/`. The core install does not need it.
+- `ratatui` is used only inside `vt-cli/src/tui/`, behind the `tui` cargo feature. The default build does not include it.
 - All data access goes through `SnapshotStore` and `StateStore`. No SQL in the UI code.
-- `pbt tui` prints a clear install hint when the extra is missing.
+- `pbt tui` prints a clear hint when the binary was built without the `tui` feature.
 
 ## 5. Acceptance checklist
 

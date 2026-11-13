@@ -1,8 +1,11 @@
 """Tests for the thin FastAPI server endpoints."""
 
 import pytest
-from starlette.testclient import TestClient
-from vector_trading.server.app import app
+
+pytest.importorskip("starlette", reason="the server extra is not installed")
+
+from starlette.testclient import TestClient  # noqa: E402
+from vector_trading.server.app import app  # noqa: E402
 
 
 @pytest.fixture

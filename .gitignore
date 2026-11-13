@@ -17,3 +17,10 @@ data/*.parquet
 htmlcov/
 node_modules/
 .env
+target/
+*.so
+
+# build output and local databases
+.next/
+*.sqlite3-shm
+*.sqlite3-wal

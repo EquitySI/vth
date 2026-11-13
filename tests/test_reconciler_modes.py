@@ -18,7 +18,7 @@ def base_profile_kwargs():
         "tax_on_sell_bps": 0.0,
         "maker_fee_bps": 0.0,
         "taker_fee_bps": 5.0,
-        "initial_margin_pct": 1.0, # 1.0x cash
+        "initial_margin_pct": 1.0,  # 1.0x cash
         "trading_sessions": ["00:00-24:00"],
     }
 

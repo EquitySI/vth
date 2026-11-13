@@ -1,0 +1,396 @@
+# 07. JSON Schema Reference
+
+Sources: [Spec 13](../../specs/13_CLI.md) §3.3, §5; [Spec 03](../../specs/03_DATA_MODEL_AND_CONTRACTS.md) §10.
+This is the field-level reference for every JSON document the CLI prints (`--json`, and the `result`
+payload of `--ndjson`). Tags: **[spec]** is a field list from Spec 13 §5 (types filled in here);
+**[proposed]** is a schema or field the specs do not define yet
+([10_open_points.md](10_open_points.md)). Examples are illustrative.
+
+## 1. Rules
+
+| Rule | Detail |
+|---|---|
+| Where the schema files live | `crates/vt-cli/schemas/<name>.json`, JSON Schema draft 2020-12. File name = schema id without the `vt.` prefix: `vt.backtest.v1` is `backtest.v1.json`, `vt.runs.list.v1` is `runs.list.v1.json` **[proposed naming]**. |
+| What validates them | `crates/vt-cli/tests/json_schemas.rs` (task CLI-09) runs each command with `--json` in process and validates stdout with the `jsonschema` crate. The web UI generates TypeScript types from these files. |
+| Strictness | Every object lists `required` fields. Objects set `"additionalProperties": true` so that fields can be added within `v1`. |
+| Compatibility | Adding a field is allowed within `v1`. Removing or renaming a field, or changing its meaning, needs `v2` and a contract change request ([Spec 21](../../specs/21_TEAM_WORKFLOW.md) §6). |
+| Nullability | A field marked `?` is always present and may be `null`. Optional keys do not exist: a schema field is never missing. |
+| Value conventions | [01 §4.1](01_conventions.md#41-json-value-conventions-spec-03-10): `snake_case`, ISO datetimes with `Z`, fractions not percent strings, NaN as `null`. |
+
+Type notation used below:
+
+| Notation | JSON type |
+|---|---|
+| `str` | string |
+| `int`, `num` | integer, number |
+| `bool` | boolean |
+| `dt` | string, ISO 8601 UTC datetime with `Z` (`2025-06-30T00:00:00Z`) |
+| `date` | string, `YYYY-MM-DD` |
+| `obj` | object |
+| `list[T]` | array of `T` |
+| `T?` | `T` or `null` |
+| `enum(a,b)` | string, one of the listed values |
+
+## 2. The envelope
+
+Every document, data or error, has this outer shape.
+
+Success:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `ok` | `bool` | `true` |
+| `schema` | `str` | `vt.<name>.v1` |
+| `data` | `obj` | The fields of the schema in section 4 |
+
+Failure:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `ok` | `bool` | `false` |
+| `schema` | `str` | `vt.error.v1` |
+| `error` | `obj` | See `vt.error.v1` in 4.1 |
+
+NDJSON `result` and `error` events carry the same fields plus `"event"` ([01 §8](01_conventions.md#8-ndjson-events)).
+
+Example schema file, `crates/vt-cli/schemas/version.v1.json` (use it as the pattern for all the others):
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.version.v1",
+  "title": "vt.version.v1",
+  "type": "object",
+  "required": ["ok", "schema", "data"],
+  "properties": {
+    "ok": {"const": true},
+    "schema": {"const": "vt.version.v1"},
+    "data": {
+      "type": "object",
+      "required": ["version", "python", "polars"],
+      "properties": {
+        "version": {"type": "string"},
+        "python": {"type": "string"},
+        "polars": {"type": "string"}
+      },
+      "additionalProperties": true
+    }
+  }
+}
+```
+
+## 3. Shared shapes
+
+### 3.1 `Metrics` (object `metrics`, `test_metrics`)
+
+Keys of the metric registry ([Spec 10](../../specs/10_BACKTEST_ENGINE.md) §5). A metric that cannot be computed
+is `null`, never `0` and never `inf`; with fewer than 20 daily returns the ratio metrics are `null`.
+
+| Key | Type | `null` when |
+|---|---|---|
+| `total_return` | `num?` | never in practice |
+| `cagr` | `num?` | span too short |
+| `annual_volatility` | `num?` | fewer than 20 daily returns |
+| `sharpe_ratio` | `num?` | std is zero, or too short |
+| `sortino_ratio` | `num?` | no downside, or too short |
+| `max_drawdown` | `num?` | negative fraction or 0 |
+| `max_drawdown_days` | `int?` | |
+| `calmar_ratio` | `num?` | drawdown is zero |
+| `var_95` | `num?` | too short |
+| `trades` | `int` | |
+| `round_trips` | `int` | |
+| `win_rate` | `num?` | no round trips |
+| `profit_factor` | `num?` | no losses |
+| `avg_win_loss_ratio` | `num?` | no wins or no losses |
+| `turnover` | `num?` | |
+| `avg_gross_exposure` | `num?` | |
+| `avg_net_exposure` | `num?` | |
+| `fees_paid` | `num` | |
+| `fee_rate` | `num` | |
+
+### 3.2 `Diagnostics` (object `diagnostics`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `checked` | `bool` | Prefix pre-check ran and passed |
+| `check_bars` | `int` | Bar times sampled by the pre-check (0 with `--no-check`) |
+| `rule_counts` | `obj` | `RuleCode` -> number of bar times that rule changed at least one weight (`STOPPED, HALTED, MODE_CLIP, ASSET_CAP, SECTOR_CAP, BALANCE, GROSS_SCALE`); codes with count 0 may be absent |
+| `rejection_counts` | `obj` | `RejectCode` -> count (`NO_SHORT, NO_CASH, VOLUME_CAP, BELOW_TOLERANCE, BELOW_MIN_QTY, BELOW_MIN_NOTIONAL, NO_PRICE`) |
+| `bars` | `int` | Bar times in the run |
+| `symbols` | `int` | |
+| `interval` | `str` | `1h`, `1d`, ... |
+| `fill_at` | `enum(next_open,next_close)` | |
+| `seconds_alpha` | `num` | |
+| `seconds_ledger` | `num` | |
+
+### 3.3 `EquityPoint`
+
+A 3-element array `[datetime: dt, equity: num, drawdown: num]`. Drawdown is a negative fraction or `0`.
+
+### 3.4 `Step` (in `vt.optimize.v1` and `vt.runs.show.v1`)
+
+| Field | Type | Meaning |
+|---|---|---|
+| `rank` | `int?` | 1 = best; `null` when the step has an error |
+| `idx` | `int` | Index in the expanded grid (stable order) |
+| `params` | `obj` | Parameter name -> value |
+| `eligible` | `bool` | Enough trades and a non-null objective |
+| `error` | `str?` | Error message if the combination raised |
+| `metrics` | `Metrics` | Ranking period (the training period, or the whole period without a split) |
+| `test_metrics` | `Metrics?` | Test period; `null` without a split |
+
+### 3.5 `Period`
+
+`{start: dt, end: dt, bars: int}`.
+
+### 3.6 `Problem`
+
+| Field | Type | Used by |
+|---|---|---|
+| `field` | `str` | profile problems |
+| `rule`, `severity`, `symbol?`, `datetime?` | `str`, `enum(error,warning)`, `str?`, `dt?` | data problems |
+| `line` | `int` | lint problems |
+| `message` | `str` | all |
+
+## 4. The schemas
+
+### 4.1 `vt.error.v1`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `error.code` | `str` | One of the codes of [01 §5](01_conventions.md#5-exit-codes-and-error-codes) |
+| `error.message` | `str` | What was wrong and what to do |
+| `error.details` | `obj` | Depends on the code; `{}` when empty |
+
+### 4.2 `vt.backtest.v1`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `run_id` | `str?` | Stored run id; `null` with `--no-save` |
+| `reused` | `bool` | The stored result was reused (`--rerun` to force a new run) |
+| `alpha` | `str` | Alpha name (`combo(a=0.4,b=0.6)` for `--combine` **[proposed]**) |
+| `params` | `obj` | Parameters used (defaults plus `--set`) |
+| `profile` | `str` | Profile id |
+| `currency` | `str` | Account currency, stated once |
+| `period` | `Period` | First and last bar time of the run and the number of bar times |
+| `metrics` | `Metrics` | |
+| `diagnostics` | `Diagnostics` | |
+| `assumptions` | `list[str]` | The assumptions block, one line per element |
+| `events` | `list[Event]` | Stops and breaker triggers, in time order |
+| `equity_curve` | `list[EquityPoint]` | At most `--curve-points` points, first and last included |
+| `trades_count` | `int` | Equals `metrics.trades` |
+
+`Event` **[proposed shape]**: `{datetime: dt, kind: enum(stop,breaker), code: str, symbol: str?, details: obj}`.
+`code` is a `ReasonCode` (`STOP_LOSS`, `TAKE_PROFIT`, `TRAILING_STOP`, `TIME_STOP`, `BREAKER_FLATTEN`) or a
+breaker name (`max_portfolio_dd_pct`, `daily_loss_limit_pct`); breaker `details` hold the equity and the measured value.
+
+### 4.3 `vt.compare.v1`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `run_id` | `str?` | |
+| `reused` | `bool` | |
+| `variants.raw` | `Variant` | Only `position_mode` and `max_gross_leverage` of the user's risk |
+| `variants.managed` | `Variant` | The user's full config |
+| `variants.benchmark` | `Variant?` | `null` with `--benchmark none` |
+
+`Variant` is shaped like `vt.backtest.v1` **without** `run_id` and `reused` (Spec 13 says "without
+`run_id`"; dropping `reused` as well is **[proposed]**).
+
+### 4.4 `vt.check.v1`
+
+The `CheckReport` fields ([Spec 06](../../specs/06_CAUSALITY_AND_PARITY.md) §7) plus `ok`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `ok` | `bool` | Prefix `PASS` and lookback not `DECLARED_TOO_SMALL` |
+| `alpha` | `str` | |
+| `params` | `obj` | |
+| `data_fingerprint` | `str` | `vt1:...` |
+| `prefix_status` | `enum(PASS,FAIL,SKIP)` | |
+| `prefix_bars_tested` | `int` | |
+| `prefix_mismatches` | `list[Mismatch]` | First 20; `Mismatch` = `{datetime: dt, symbol: str, full_value: num?, prefix_value: num?}` **[proposed field names]** |
+| `lookback_status` | `enum(OK,UNBOUNDED,DECLARED_TOO_SMALL,SKIP)` | |
+| `lookback_measured` | `int?` | `L*`, `null` if unbounded or skipped |
+| `lookback_declared` | `int?` | From `@register_alpha(lookback=...)` |
+| `worst_difference` | `num?` | |
+| `alpha_eval_seconds` | `num` | One full evaluation |
+
+### 4.5 `vt.optimize.v1`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `run_id` | `str?` | |
+| `reused` | `bool` | |
+| `alpha` | `str` | |
+| `profile` | `str` | |
+| `objective` | `str` | Metric key |
+| `in_sample_only` | `bool` | `true` with `--no-split` **[proposed additive field]** |
+| `split` | `Split?` | `null` with `--no-split` |
+| `combinations` | `int` | Parameter sets tried |
+| `eligible` | `int` | |
+| `overfit` | `Overfit` | See below |
+| `steps` | `list[Step]` | Top `--top` steps in rank order |
+
+`Split` = `{at: dt, train: Period, test: Period}` (`at` is the first test bar) **[proposed inner shape]**.
+`Overfit` = `{combinations: int, rank_correlation: num?, best_train: num?, best_test: num?, test_percentile_of_best: num?, warning: str?}`
+([Spec 12](../../specs/12_OPTIMIZATION_AND_SNAPSHOTS.md) §3.1); without a split only `combinations` is filled and the other fields are `null`.
+
+### 4.6 `vt.runs.list.v1`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `page`, `page_size`, `total` | `int` | |
+| `items` | `list[RunItem]` | |
+
+`RunItem` = `{id: str, kind: enum(backtest,optimize,compare), created_at: dt, alpha: str, profile: str, combinations: int, objective: str?, best_objective: num?, checked: bool}`.
+
+### 4.7 `vt.runs.show.v1`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `run` | `Run` | See below |
+| `page`, `page_size`, `total` | `int` | Paging of `steps` |
+| `steps` | `list[Step]` | |
+| `equity_curve` | `list[EquityPoint]?` | `null` unless `--with-curve` (and stored) |
+
+`Run` **[proposed mapping of the `runs` table]**: `{id, kind, created_at: dt, alpha, alpha_source_sha, profile, data_path, data_fingerprint, data_start: dt, data_end: dt, symbols: int, bar_interval, engine_version, config_hash, config: obj, objective: str?, combinations: int, split_at: dt?, overfit: Overfit?, checked: bool, unsafe_imports: bool, seconds: num, note: str?}`.
+
+### 4.8 `vt.runs.export.v1` **[proposed]**
+
+`{run_id: str, what: enum(equity,trades,positions,result), step: int, variant: str, format: enum(parquet,csv,json), rows: int, output: str?, bytes: int?, columns: list[str], records: list[obj]?}`.
+`output`/`bytes` are set when written to a file; `records` when printed to stdout as JSON.
+
+### 4.9 `vt.runs.delete.v1` **[proposed]**
+
+`{id: str, deleted: bool}`.
+
+### 4.10 `vt.alphas.list.v1`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `items` | `list[AlphaItem]` | Sorted by name |
+| `errors` | `list[{file: str, message: str}]` | Files that failed to import |
+
+`AlphaItem` = `{name: str, description: str, params: list[{name: str, type: enum(int,float,bool,str), default: any}], lookback: int?, tags: list[str], source_file: str?}`.
+
+### 4.11 `vt.alphas.show.v1`
+
+One `AlphaItem` plus `source_sha: str` (64 lower-case hex characters).
+
+### 4.12 `vt.alphas.new.v1` **[proposed]**
+
+`{name: str, file: str}`.
+
+### 4.13 `vt.alphas.lint.v1` **[proposed]**
+
+`{file: str, valid: bool, problems: list[{line: int, message: str}]}`.
+
+### 4.14 `vt.profiles.list.v1`
+
+`{items: list[{market_id: str, description: str?, currency: str, source: str}]}`; `source` is `builtin` or the file path.
+
+### 4.15 `vt.profiles.show.v1`
+
+The full profile dict plus `source`: `{market_id, description, currency, timezone, trading_sessions: list[str], weekmask: str, holidays: list[date], trading_days_per_year: int, allow_short: bool, max_leverage: num, lot_size: num, min_qty: num, min_notional: num, tick_size: num?, taker_fee_bps: num, maker_fee_bps: num, source: str}`.
+
+### 4.16 `vt.profiles.validate.v1`
+
+`{valid: bool, problems: list[{field: str, message: str}]}`. In a data envelope `valid` is `true` and `problems` is empty;
+a failing validation is a `PROFILE_INVALID` error whose `details` has the same two fields with `valid: false`
+([01 §7](01_conventions.md#7-report-commands-check-validate-lint-proposed)).
+
+### 4.17 `vt.profiles.init.v1` **[proposed]**
+
+`{file: str, market_id: str, extends: str?}`.
+
+### 4.18 `vt.profiles.calendar.v1` **[proposed]**
+
+`{market_id: str, timezone: str, from: date, to: date, count: int, days: list[{date: date, open: dt, close: dt}]}`.
+
+### 4.19 `vt.data.inspect.v1`
+
+`{path: str, rows: int, symbols: int, symbol_list: list[str] (first 50), start: dt, end: dt, interval: str, columns: list[{name: str, dtype: str, nulls: int}], fingerprint: str}`.
+
+### 4.20 `vt.data.validate.v1`
+
+`{valid: bool, problem_count: int, problems: list[{rule: str, severity: enum(error,warning), symbol: str?, datetime: dt?, message: str}] (first 100)}`.
+`severity` is an additive field **[proposed]**. `valid` is false only inside the `DATA_ERROR` details.
+
+### 4.21 `vt.data.convert.v1` **[proposed]**
+
+`{input: str, output: str, rows: int, symbols: int, interval: str, start: dt, end: dt, fingerprint: str}`.
+
+### 4.22 `vt.data.sample.v1` **[proposed]**
+
+`{output: str, instruments_output: str, rows: int, symbols: int, interval: str, seed: int, start: dt, end: dt, fingerprint: str}`.
+
+### 4.23 `vt.data.fetch.v1`
+
+Also the result of `data refresh`.
+
+`{source: str, symbols: list[str], interval: str, start: dt, end: dt, rows: int, output: str, instruments_output: str?, appended: bool, problem_count: int}`.
+
+### 4.24 `vt.data.list.v1`
+
+`{items: list[DatasetItem]}`; `DatasetItem` = `{name: str, path: str, source: enum(binance,sample,import,unknown), symbols: int, interval: str, start: dt, end: dt, rows: int, size_bytes: int, updated_at: dt?, refreshable: bool, modified: bool}` (`modified` **[proposed additive]**).
+
+### 4.25 `vt.data.show.v1`
+
+One `DatasetItem` plus `columns: list[{name: str, dtype: str}]`, `recipe: obj?`, `fingerprint: str`, `symbol_list: list[str]`.
+`recipe` = `{command: str, symbols: list[str], interval: str, start: dt, end: dt?, base_url: str}`.
+
+### 4.26 `vt.data.preview.v1`
+
+`{name: str, columns: list[str], rows: list[list[any]], limit: int, offset: int, total: int}`.
+
+### 4.27 `vt.signal.v1` (M5)
+
+`{datetime: dt, alpha: str, profile: str, targets: list[{symbol: str, raw_weight: num, target_weight: num, rule: str}], intents: list[{symbol: str, delta_qty: num}], rejections: list[Rejection], positions_output?: str}`.
+`Rejection` = `{datetime: dt, symbol: str, wanted_qty: num, allowed_qty: num, code: str}` ([Spec 03](../../specs/03_DATA_MODEL_AND_CONTRACTS.md) §5).
+`positions_output` is **[proposed]** and present only with `--out`.
+
+### 4.28 `vt.paper.status.v1` (M5)
+
+`{session: Session, control_state: enum(running,paused,stopped), last_bar: dt?, equity: num, cash: num, positions: list[{symbol: str, qty: num, avg_price: num, market_value: num, unrealized_pnl: num}], open_orders: list[OpenOrder], breaker: {state: enum(none,halted,paused), since: dt?}}`.
+**[proposed inner shapes]**: `Session` = `{id: str, started_at: dt, alpha: str, params: obj, profile: str, feed: str, lookback: int}`;
+`OpenOrder` = `{client_id: str, symbol: str, side: enum(BUY,SELL), qty: num, status: str}`.
+
+### 4.29 `vt.paper.control.v1` (M5) **[proposed]**
+
+`{control_state: enum(running,paused,stopped), flatten_on_stop: bool, updated_at: dt}`.
+
+### 4.30 `vt.ta.list.v1`
+
+`{items: list[{name: str, kind: enum(ts,cs,tf,cdl,util), memory: enum(finite,decaying,cumulative), tier: int, params: list[{name: str, default: any}], outputs: list[str]}]}`. `params` entry shape **[proposed]**.
+
+### 4.31 `vt.metrics.list.v1`
+
+`{items: list[{key: str, description: str}]}`.
+
+### 4.32 `vt.version.v1`
+
+`{version: str, python: str, polars: str}`.
+
+## 5. The dataset sidecar `vt.dataset.v1`
+
+Not a CLI output. The file `<name>.meta.json` next to a dataset ([05 §1.2](05_data.md#12-datasets-and-sidecars)):
+`{schema: "vt.dataset.v1", name: str, source: enum(binance,sample,import), created_at: dt, updated_at: dt, recipe: obj?, rows: int, symbols: int, interval: str, first_datetime: dt, last_datetime: dt, fingerprint: str, size_bytes: int}`.
+
+## 6. NDJSON event schemas
+
+| Event | Required fields |
+|---|---|
+| `start` | `event`, `command: str`, `total: int?` |
+| `progress` | `event`, `done: num`, `total: num?`, `percent: num` (0 to 100, one decimal, non-decreasing); optional `stage: str`, `label: str?`, `message: str?`, `best: obj` |
+| `notice` | `event`, `message: str` |
+| `result` | `event`, `ok: true`, `schema: str`, `data: obj` |
+| `cancelled` | `event`, `message: str`, `partial_output: bool` |
+| `error` | `event`, `ok: false`, `schema: "vt.error.v1"`, `error: obj` |
+
+## 7. Checklist for adding or changing a schema
+
+1. Write or update the schema file and an example under `tests/`.
+2. Add the schema to the validation test (every `--json` command output must validate).
+3. Within `v1` only **add** fields. Anything else needs `v2` and a contract change request.
+4. Update this file, the command document, and Spec 13 §5 in the same pull request.

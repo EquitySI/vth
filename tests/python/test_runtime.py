@@ -1,0 +1,109 @@
+"""CancelToken, ProgressEvent and GIL release (Spec 03, section 5.1; Spec 25, section 10)."""
+
+from __future__ import annotations
+
+import threading
+import time
+
+import pytest
+from panels import make_panel
+
+pytest.importorskip(
+    "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
+)
+
+from vector_trading import _core
+from vector_trading._core import errors
+
+
+def test_cancel_token_basics() -> None:
+    token = _core.CancelToken()
+    assert token.cancelled is False
+    token.check()
+    token.cancel()
+    assert token.cancelled is True
+    with pytest.raises(errors.CancelledError):
+        token.check()
+    assert "cancelled=True" in repr(token)
+
+
+def test_wait_returns_at_once_when_cancelled_and_wakes_other_threads() -> None:
+    token = _core.CancelToken()
+    token.cancel()
+    start = time.monotonic()
+    assert token.wait(5.0) is True
+    assert time.monotonic() - start < 0.5
+
+    fresh = _core.CancelToken()
+    assert fresh.wait(0.01) is False
+    threading.Timer(0.05, fresh.cancel).start()
+    start = time.monotonic()
+    assert fresh.wait(10.0) is True
+    assert time.monotonic() - start < 5.0
+
+
+def test_progress_event_clamps_and_rounds_percent() -> None:
+    event = _core.ProgressEvent("download", 2400.0, 4320.0, 26.44, label="BTCUSDT")
+    assert (event.stage, event.done, event.total, event.percent, event.label) == (
+        "download",
+        2400.0,
+        4320.0,
+        26.4,
+        "BTCUSDT",
+    )
+    assert _core.ProgressEvent("x", 1.0, percent=140.0).percent == 100.0
+    assert _core.ProgressEvent("x", 1.0, percent=-5.0).percent == 0.0
+    assert event == _core.ProgressEvent("download", 2400.0, 4320.0, 26.44, label="BTCUSDT")
+
+
+def _large_series(symbols: int = 40, bars: int = 3000) -> _core.Series:
+    rows = [
+        (f"S{s:03d}", b, 100.0 + ((s * 31 + b * 17) % 50))
+        for s in range(symbols)
+        for b in range(1, bars + 1)
+    ]
+    return make_panel(rows)["close"]
+
+
+def test_methods_release_the_gil_so_python_threads_make_progress() -> None:
+    series = _large_series()
+    done = threading.Event()
+    timings: dict[str, float] = {}
+
+    def heavy() -> None:
+        start = time.monotonic()
+        series.rolling(300).quantile(0.5)
+        timings["heavy"] = time.monotonic() - start
+        done.set()
+
+    worker = threading.Thread(target=heavy)
+    worker.start()
+    ticks = 0
+    while not done.is_set():
+        ticks += 1
+        time.sleep(0.001)
+    worker.join()
+    # With the GIL held for the whole call the main thread would tick about once.
+    assert timings["heavy"] > 0.05, "the operation was too fast to prove anything"
+    assert ticks > 5
+
+
+def test_two_threads_run_rust_work_concurrently() -> None:
+    series = _large_series(symbols=20, bars=2500)
+
+    def work() -> None:
+        series.rolling(250).median()
+
+    start = time.monotonic()
+    work()
+    single = time.monotonic() - start
+
+    threads = [threading.Thread(target=work) for _ in range(2)]
+    start = time.monotonic()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    parallel = time.monotonic() - start
+    # Serial execution would take about 2x; allow generous slack for loaded machines.
+    assert parallel < 1.9 * single
