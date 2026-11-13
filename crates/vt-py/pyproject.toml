@@ -1,0 +1,21 @@
+# Build file of the extension module on its own: run `maturin develop` or `maturin build` from this
+# directory. It builds `vector_trading._core` into the repository's `vector_trading/` package
+# (python-source is the repository root). The repository-level pyproject.toml switches to this
+# configuration when the Python prototype is removed (task RS-02); until then it must not change,
+# because the prototype's tests and the TA lane still use it.
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "vector-trading-core"
+version = "0.1.0"
+description = "Rust core of VectorTrading: vector_trading._core"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.maturin]
+module-name = "vector_trading._core"
+python-source = "../.."
+python-packages = []
+features = ["pyo3/extension-module"]
