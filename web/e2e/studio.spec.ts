@@ -44,3 +44,17 @@ test("data and runs pages render", async ({ page }) => {
   await page.goto("/profiles");
   await expect(page.getByText("binance_spot").first()).toBeVisible();
 });
+
+test("flow 3: optimize two parameters and read the ranked, held-out results", async ({ page }) => {
+  await page.goto("/optimize");
+  const grids = page.getByPlaceholder(/8\.\.16:2/);
+  await expect(grids.first()).toBeVisible();
+  await grids.nth(0).fill("5..15:5"); // lookback
+  await grids.nth(1).fill("[20,40]"); // ema_span
+  await expect(page.getByText("6 combinations")).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("button", { name: /Run optimization/ }).click();
+  await expect(page.getByText("Rank correlation")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole("img", { name: "heatmap" })).toBeVisible();
+  await expect(page.locator("table.grid tbody tr")).toHaveCount(6);
+  await shot(page, "optimize-result");
+});

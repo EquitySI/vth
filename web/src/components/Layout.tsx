@@ -1,10 +1,11 @@
-import { Code2, Database, History, Home, Moon, Sun, SlidersHorizontal } from "lucide-react";
+import { Code2, Database, FlaskConical, History, Home, Moon, Sun, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 
 const NAV = [
   { to: "/", label: "Overview", icon: Home },
   { to: "/alphas", label: "Alphas", icon: Code2 },
+  { to: "/optimize", label: "Optimize", icon: FlaskConical },
   { to: "/runs", label: "Runs", icon: History },
   { to: "/datasets", label: "Datasets", icon: Database },
   { to: "/profiles", label: "Profiles", icon: SlidersHorizontal },

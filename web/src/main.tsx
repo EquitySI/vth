@@ -5,6 +5,7 @@ import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { Alphas } from "./pages/Alphas";
 import { Datasets } from "./pages/Datasets";
+import { Optimize } from "./pages/Optimize";
 import { Overview } from "./pages/Overview";
 import { Profiles } from "./pages/Profiles";
 import { RunDetail } from "./pages/RunDetail";
@@ -23,6 +24,8 @@ const router = createBrowserRouter([
       { path: "/", element: <Overview /> },
       { path: "/alphas", element: <Alphas /> },
       { path: "/alphas/:name", element: <Studio /> },
+      { path: "/optimize", element: <Optimize /> },
+      { path: "/optimize/:id", element: <Optimize /> },
       { path: "/runs", element: <Runs /> },
       { path: "/runs/:id", element: <RunDetail /> },
       { path: "/datasets", element: <Datasets /> },
