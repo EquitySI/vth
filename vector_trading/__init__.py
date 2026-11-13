@@ -1,104 +1,52 @@
-"""VectorTrading: A Minimalist Vectorized Quantitative Trading Engine."""
+"""VectorTrading: a bar-based strategy research and backtesting framework.
 
-__version__ = "0.1.0"
+The table engine, the technical-analysis operators and the simulated broker are Rust (the
+extension module ``vector_trading._core``, built on the Polars crate). Python is the alpha code,
+the application services and the HTTP server. See ``specs/25`` and ``specs/26``.
+"""
 
-# Core Data Structures
-import sys
-
-# Domain-specific Technical Analysis Library
-import vector_trading.ta as ta
-
-# Causality & Guardrails
-from vector_trading.core.causality import CausalityContext, LookaheadBiasError, target_context
-from vector_trading.core.dataframe import DataFrame
-
-# Market Profiles
-from vector_trading.core.profile import (
-    CRYPTO_PERP,
-    US_EQUITY,
-    VN_FUTURES_VN30,
-    VN_STOCK_HSX,
-    MarketProfile,
-    ProfileValidationError,
-    get_profile,
-    list_profiles,
-    load_profile_file,
-    register_profile,
+from vector_trading import _core
+from vector_trading import errors as errors
+from vector_trading import ta as ta
+from vector_trading.host import (
+    discover_alphas,
+    evaluate,
+    get_alpha,
+    list_alphas,
+    load_file,
+    register_alpha,
 )
-from vector_trading.core.reconciler import PortfolioReconciler
-
-# Strategy Registration & Reflection
-from vector_trading.core.registry import AlphaMetadata, get_alpha, list_alphas, register_alpha
-from vector_trading.core.series import Series
-from vector_trading.core.types import (
-    AccountBalance,
-    Fill,
-    Order,
-    OrderSide,
-    OrderStatus,
-    OrderType,
-    Position,
-    ShareLot,
-)
-
-# Execution & Backtest
-from vector_trading.engine.backtest import BacktestEngine, BacktestResult
-from vector_trading.optimize.grid import expand_grid, parse_grid_spec
-
-# Optimization
-from vector_trading.optimize.runner import OptimizationResult, optimize
-from vector_trading.optimize.snapshots import SnapshotStore
 from vector_trading.ta import register_ta
+from vector_trading.version import __version__
 
-try:
-    from . import _core
-except ImportError:
-    try:
-        import _core  # type: ignore
-
-        sys.modules["vector_trading._core"] = _core
-    except ImportError:
-        _core = None  # type: ignore
+Series = _core.Series
+DataFrame = _core.DataFrame
+MarketProfile = _core.MarketProfile
+RiskConfig = _core.RiskConfig
+BacktestConfig = _core.BacktestConfig
+BacktestResult = _core.BacktestResult
+CancelToken = _core.CancelToken
+simulate = _core.simulate
+target_context = _core.target_context
 
 __all__ = [
-    # Data Structures
+    "BacktestConfig",
+    "BacktestResult",
+    "CancelToken",
     "DataFrame",
+    "MarketProfile",
+    "RiskConfig",
     "Series",
-    # Causality
-    "target_context",
-    "LookaheadBiasError",
-    "CausalityContext",
-    # Registry
-    "register_alpha",
+    "__version__",
+    "discover_alphas",
+    "errors",
+    "evaluate",
     "get_alpha",
     "list_alphas",
-    "AlphaMetadata",
-    # Profiles
-    "MarketProfile",
-    "get_profile",
-    "VN_STOCK_HSX",
-    "VN_FUTURES_VN30",
-    "CRYPTO_PERP",
-    "US_EQUITY",
-    # Backtesting & Reconciler
-    "BacktestEngine",
-    "BacktestResult",
-    "PortfolioReconciler",
-    "Order",
-    "OrderSide",
-    "OrderType",
-    "OrderStatus",
-    "Fill",
-    "Position",
-    "AccountBalance",
-    "ShareLot",
-    # Optimization
-    "optimize",
-    "OptimizationResult",
-    "expand_grid",
-    "parse_grid_spec",
-    "SnapshotStore",
-    # Technical Analysis
-    "ta",
+    "load_file",
+    "register_alpha",
     "register_ta",
+    "simulate",
+    "ta",
+    "target_context",
 ]

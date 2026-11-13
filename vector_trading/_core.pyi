@@ -5,7 +5,7 @@ checked against the compiled module with ``mypy.stubtest`` so they cannot drift.
 """
 
 import enum
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from types import ModuleType
 from typing import Any, Final, Literal, NoReturn, Self, TypeAlias, final, overload
@@ -705,3 +705,18 @@ class DataFrame:
 def _panel_from_columns(columns: Mapping[str, list[Any]]) -> DataFrame: ...
 @overload
 def _panel_from_columns(columns: Mapping[str, list[Any]], interval: str | None) -> DataFrame: ...
+
+class _Ta:
+    """The operator module: list kernels and the table-driven ``call``."""
+
+    def call(
+        self, name: str, inputs: list[Series], params: Mapping[str, Any] | None = None
+    ) -> list[Series]: ...
+    def list_operators(self) -> list[dict[str, Any]]: ...
+    def blocked_methods(self) -> dict[str, str]: ...
+    def with_segments(
+        self, lengths: list[int], func: Callable[..., Any], *args: Any, **kwargs: Any
+    ) -> Any: ...
+    def __getattr__(self, name: str) -> Callable[..., Any]: ...
+
+ta: _Ta

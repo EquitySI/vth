@@ -66,13 +66,16 @@ def _large_series(symbols: int = 40, bars: int = 3000) -> _core.Series:
 
 
 def test_methods_release_the_gil_so_python_threads_make_progress() -> None:
-    series = _large_series()
+    # Rolling statistics run on Polars and are fast, so the panel must be large enough for the
+    # call to outlast the 50 ms floor below.
+    series = _large_series(symbols=60, bars=12000)
     done = threading.Event()
     timings: dict[str, float] = {}
 
     def heavy() -> None:
         start = time.monotonic()
-        series.rolling(300).quantile(0.5)
+        for _ in range(10):
+            series.rolling(300).quantile(0.5)
         timings["heavy"] = time.monotonic() - start
         done.set()
 
@@ -89,10 +92,11 @@ def test_methods_release_the_gil_so_python_threads_make_progress() -> None:
 
 
 def test_two_threads_run_rust_work_concurrently() -> None:
-    series = _large_series(symbols=20, bars=2500)
+    series = _large_series(symbols=60, bars=12000)
 
     def work() -> None:
-        series.rolling(250).median()
+        for _ in range(8):
+            series.rolling(250).median()
 
     start = time.monotonic()
     work()

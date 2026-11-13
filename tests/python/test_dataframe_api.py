@@ -21,13 +21,13 @@ def test_properties_of_a_two_symbol_panel() -> None:
     assert df.shape == (6, 7)
     assert df.symbols == ["A", "B"]
     assert df.interval == "1h"
-    assert df.start == hours(1) and df.end == hours(3)  # noqa: PT018
+    assert df.start == hours(1) and df.end == hours(3)
     assert df.columns[:2] == ["datetime", "symbol"]
     assert df.dtypes["close"] == "Float64"
     assert df.dtypes["datetime"] == "Datetime(ns, UTC)"
     assert df.dtypes["symbol"] == "String"
     assert len(df) == 6
-    assert "close" in df and "nope" not in df  # noqa: PT018
+    assert "close" in df and "nope" not in df
     assert "DataFrame" in repr(df)
 
 
@@ -36,7 +36,7 @@ def test_datetime_is_timezone_aware_utc_bar_end() -> None:
     assert df.start is not None
     assert df.start.tzinfo is not None
     offset = df.start.utcoffset()
-    assert offset is not None and offset.total_seconds() == 0  # noqa: PT018
+    assert offset is not None and offset.total_seconds() == 0
     assert values(df["datetime"])[0] == datetime(2026, 1, 1, 1, tzinfo=UTC)
 
 
@@ -97,7 +97,7 @@ def test_slice_time_is_inclusive_on_both_ends() -> None:
 def test_last_n_bars_keeps_the_last_datetimes_for_every_symbol() -> None:
     df = two_symbols()
     last = df.last_n_bars(2)
-    assert last.shape[0] == 4 and last.start == hours(2)  # noqa: PT018
+    assert last.shape[0] == 4 and last.start == hours(2)
     assert df.last_n_bars(100).shape[0] == 6
     with pytest.raises(errors.ConfigError):
         df.last_n_bars(0)

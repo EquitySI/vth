@@ -24,3 +24,12 @@ target/
 .next/
 *.sqlite3-shm
 *.sqlite3-wal
+
+# web (Vite)
+web/dist/
+web/test-results/
+web/playwright-report/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+web/test-results/

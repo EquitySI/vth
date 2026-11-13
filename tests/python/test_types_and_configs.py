@@ -84,7 +84,7 @@ def test_order_round_trip_and_validation() -> None:
     assert order.side is _core.OrderSide.BUY
     assert order.order_type is _core.OrderType.MARKET
     assert order.reason is _core.ReasonCode.REBALANCE
-    assert order.limit_price is None and order.qty == 0.5  # noqa: PT018
+    assert order.limit_price is None and order.qty == 0.5
     assert order.created_at == created
     assert order.to_dict()["created_at"] == "2026-03-02T07:45:00Z"
     assert order == _core.Order("c1", "BTCUSDT", _core.OrderSide.BUY, 0.5, created)
@@ -101,22 +101,22 @@ def test_order_round_trip_and_validation() -> None:
 def test_fill_intent_rejection_position_snapshot() -> None:
     when = datetime(2026, 3, 2, 8, tzinfo=UTC)
     fill = _core.Fill("f1", "c1", "BTCUSDT", "SELL", 2.0, 100.0, 0.2, when, "STOP_LOSS")
-    assert fill.side is _core.OrderSide.SELL and fill.reason is _core.ReasonCode.STOP_LOSS  # noqa: PT018
-    assert fill.timestamp == when and fill.fee == 0.2  # noqa: PT018
+    assert fill.side is _core.OrderSide.SELL and fill.reason is _core.ReasonCode.STOP_LOSS
+    assert fill.timestamp == when and fill.fee == 0.2
     with pytest.raises(errors.ConfigError):
         _core.Fill("f1", "c1", "BTCUSDT", "SELL", 2.0, 100.0, -1.0, when)
 
     intent = _core.OrderIntent("BTCUSDT", -1.5, "TIME_STOP")
-    assert intent.delta_qty == -1.5 and intent.reason is _core.ReasonCode.TIME_STOP  # noqa: PT018
+    assert intent.delta_qty == -1.5 and intent.reason is _core.ReasonCode.TIME_STOP
 
     rejection = _core.Rejection(when, "BTCUSDT", 1.0, 0.0, "NO_CASH")
-    assert rejection.code is _core.RejectCode.NO_CASH and rejection.datetime == when  # noqa: PT018
+    assert rejection.code is _core.RejectCode.NO_CASH and rejection.datetime == when
     assert rejection.to_dict()["datetime"] == "2026-03-02T08:00:00Z"
 
     position = _core.PositionView("BTCUSDT", 1.0, 100.0, 110.0, 110.0, 10.0)
     snapshot = _core.AccountSnapshot(when, 1010.0, 900.0, 110.0, 0.0, 1.0, 0.1, 0.1, [position])
     assert snapshot.positions == (position,)
-    assert snapshot.equity == 1010.0 and snapshot.datetime == when  # noqa: PT018
+    assert snapshot.equity == 1010.0 and snapshot.datetime == when
     assert snapshot.to_dict()["datetime"] == "2026-03-02T08:00:00Z"
     assert _core.AccountSnapshot(when, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0).positions == ()
 

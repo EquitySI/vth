@@ -1,108 +1,84 @@
-"""FastAPI Thin Async Server exposing core engine and SQLite database via REST API.
+"""The FastAPI application: one process serving the API and the built UI (Spec 26)."""
 
-No custom domain logic: delegates directly to the exact same services as the CLI.
-"""
+from __future__ import annotations
 
+import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from vector_trading.core.profile import ProfileValidationError, get_profile, list_profiles
-from vector_trading.core.registry import list_alphas
-from vector_trading.optimize.snapshots import DEFAULT_DB_PATH, SnapshotStore
+from vector_trading.host import discover_alphas
+from vector_trading.server import errors
+from vector_trading.server.context import Context
+from vector_trading.server.routes import alphas, data, runs, service
+from vector_trading.server.schemas import ErrorResponse
+from vector_trading.services import completion
+from vector_trading.services.jobs import JobManager
+from vector_trading.services.settings import Settings, load_settings
+from vector_trading.services.store import Store
+from vector_trading.version import __version__
 
-app = FastAPI(title="VectorTrading Thin API Server", version="0.1.0")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
-@app.get("/api/v1/health")
-def health():
-    return {"status": "ok", "engine": "VectorTrading", "version": "0.1.0"}
+DEV_ORIGINS = ["http://127.0.0.1:5173", "http://localhost:5173"]
 
 
-@app.get("/api/v1/alphas")
-def get_alphas():
-    return {"alphas": list_alphas()}
+def create_app(settings: Settings | None = None, web_dist: Path | None = None) -> FastAPI:
+    """Build the application. ``settings`` default to the ``VT_*`` environment."""
+    cfg = (settings or load_settings()).ensure()
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        ctx = Context(cfg, Store(cfg.db_path), JobManager(cfg.max_jobs))
+        app.state.ctx = ctx
+        discover_alphas(cfg.alphas_dir)
+        # Jedi is slow on its first request; warm it up off the request path.
+        threading.Thread(
+            target=lambda: completion.complete(
+                cfg, "import vector_trading\nvector_trading.", 2, 15
+            ),
+            daemon=True,
+        ).start()
+        try:
+            yield
+        finally:
+            ctx.jobs.shutdown()
 
-@app.get("/api/v1/profiles")
-def get_all_profiles():
-    profiles = list_profiles()
-    return {
-        "total": len(profiles),
-        "profiles": [p.to_dict() for p in profiles],
-    }
-
-
-@app.get("/api/v1/profiles/{profile_id}")
-def get_single_profile(profile_id: str):
-    try:
-        prof = get_profile(profile_id)
-        return {"profile": prof.to_dict()}
-    except (KeyError, FileNotFoundError, ProfileValidationError) as e:
-        raise HTTPException(status_code=404, detail=str(e))
-
-
-@app.get("/api/v1/runs")
-def list_runs(
-    alpha: str | None = Query(None, description="Filter by alpha name"),
-    profile: str | None = Query(None, description="Filter by market profile"),
-    page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
-    db_path: str = DEFAULT_DB_PATH,
-):
-    """List historical simulation runs with filtering and pagination."""
-    store = SnapshotStore(db_path=db_path)
-    total = store.count_runs(alpha_name=alpha, profile=profile)
-    offset = (page - 1) * page_size
-    runs = store.list_runs(alpha_name=alpha, profile=profile, limit=page_size, offset=offset)
-    return {
-        "total": total,
-        "page": page,
-        "page_size": page_size,
-        "runs": runs,
-    }
-
-
-@app.get("/api/v1/runs/{run_id}")
-def get_run(
-    run_id: str,
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-    objective: str = Query("sharpe_ratio"),
-    min_trades: int | None = Query(None),
-    db_path: str = DEFAULT_DB_PATH,
-):
-    """Retrieve details and paginated simulation steps for a run."""
-    store = SnapshotStore(db_path=db_path)
-    run = store.get_run(run_id)
-    if not run:
-        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found")
-
-    total_steps = store.count_run_steps(run_id=run_id, min_trades=min_trades)
-    offset = (page - 1) * page_size
-    steps = store.get_run_steps(
-        run_id=run_id, limit=page_size, offset=offset, objective=objective, min_trades=min_trades
+    app = FastAPI(
+        title="VectorTrading API",
+        version=__version__,
+        description="Research API: alphas, datasets, backtests, runs and editor intelligence.",
+        lifespan=lifespan,
+        responses={
+            404: {"model": ErrorResponse},
+            409: {"model": ErrorResponse},
+            422: {"model": ErrorResponse},
+        },
     )
-    return {
-        "run": run,
-        "total_steps": total_steps,
-        "page": page,
-        "page_size": page_size,
-        "steps": steps,
-    }
+    app.add_middleware(
+        CORSMiddleware, allow_origins=DEV_ORIGINS, allow_methods=["*"], allow_headers=["*"]
+    )
+    errors.install(app)
+    app.include_router(service.root)
+    v1 = APIRouter(prefix="/api/v1")
+    for router in (service.api, alphas.router, data.router, runs.router):
+        v1.include_router(router)
+    app.include_router(v1)
 
+    dist = (
+        web_dist if web_dist is not None else Path(__file__).resolve().parents[2] / "web" / "dist"
+    )
+    if (dist / "index.html").is_file():
+        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 
-# Static mount for React Web UI (web/dist) if built
-dist_path = Path(__file__).parent.parent.parent / "web" / "dist"
-if dist_path.exists():
-    app.mount("/", StaticFiles(directory=str(dist_path), html=True), name="web")
+        @app.get("/{path:path}", include_in_schema=False)
+        def spa(path: str) -> FileResponse:  # client-side routes fall back to index.html
+            target = (dist / path).resolve()
+            if path and dist.resolve() in target.parents and target.is_file():
+                return FileResponse(target)
+            return FileResponse(dist / "index.html")
+
+    return app

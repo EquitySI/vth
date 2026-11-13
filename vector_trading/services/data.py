@@ -1,0 +1,314 @@
+"""Datasets: Parquet and CSV panels in the data directory (Spec 14, simplified).
+
+A dataset is a file ``{id}.parquet`` or ``{id}.csv`` with the columns ``datetime``, ``symbol``,
+``open``, ``high``, ``low``, ``close``, ``volume`` (bar end in UTC). Loading converts it to the
+Rust ``DataFrame``, which validates and sorts it; the Python polars package is used only to read
+and write files.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import random
+import re
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+
+from vector_trading import _core
+from vector_trading.errors import ConfigError, DataError
+from vector_trading.services.settings import Settings
+
+ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+REQUIRED = ["datetime", "symbol", "open", "high", "low", "close", "volume"]
+INTERVALS = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
+_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "ADAUSDT", "DOGEUSDT", "LTCUSDT"]
+
+
+def _path(settings: Settings, dataset_id: str) -> Path:
+    if not ID_RE.match(dataset_id):
+        raise ConfigError(
+            f"dataset id '{dataset_id}' is invalid. Use letters, digits, '_', '-' or '.', "
+            "starting with a letter or digit."
+        )
+    for suffix in (".parquet", ".csv"):
+        candidate = settings.data_dir / f"{dataset_id}{suffix}"
+        if candidate.is_file():
+            return candidate
+    raise DataError(f"dataset '{dataset_id}' was not found in {settings.data_dir}.")
+
+
+def _read(path: Path) -> pl.DataFrame:
+    try:
+        return pl.read_parquet(path) if path.suffix == ".parquet" else pl.read_csv(path)
+    except Exception as exc:
+        raise DataError(f"cannot read {path.name}: {exc}. Check that it is a valid file.") from exc
+
+
+def _fingerprint(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()[:16]
+
+
+def _utc_ns(column: pl.Series) -> list[int]:
+    if column.dtype == pl.String:
+        column = column.str.to_datetime(time_zone="UTC")
+    if isinstance(column.dtype, pl.Datetime):
+        if column.dtype.time_zone is None:
+            column = column.dt.replace_time_zone("UTC")
+        column = column.dt.epoch("ns")
+    if column.dtype.is_integer():
+        if column.null_count():
+            raise DataError(
+                "column 'datetime' has missing values. Drop or fix those rows; every bar needs "
+                "a time."
+            )
+        return [int(v) for v in column.to_list()]
+    raise DataError(
+        f"column 'datetime' has type {column.dtype}. Use a UTC datetime, an ISO string or UTC "
+        "nanoseconds."
+    )
+
+
+def to_panel(frame: pl.DataFrame, interval: str | None = None) -> Any:
+    """Convert a polars frame to the Rust ``DataFrame`` (validated and sorted there)."""
+    missing = [c for c in REQUIRED if c not in frame.columns]
+    if missing:
+        raise DataError(
+            f"missing column(s) {', '.join(missing)}. A panel needs {', '.join(REQUIRED)}."
+        )
+    columns: dict[str, list[Any]] = {
+        "datetime": _utc_ns(frame["datetime"]),
+        "symbol": frame["symbol"].cast(pl.String).to_list(),
+    }
+    for name in frame.columns:
+        if name in columns:
+            continue
+        if frame[name].dtype.is_numeric():
+            columns[name] = frame[name].cast(pl.Float64).to_list()
+    return _core._panel_from_columns(columns, interval=interval)
+
+
+def dataset_info(settings: Settings, dataset_id: str) -> dict[str, Any]:
+    """Facts about a dataset: rows, symbols, interval, period, size and fingerprint."""
+    path = _path(settings, dataset_id)
+    frame = _read(path)
+    missing = [c for c in REQUIRED if c not in frame.columns]
+    info: dict[str, Any] = {
+        "id": dataset_id,
+        "file": path.name,
+        "size_bytes": path.stat().st_size,
+        "modified": datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat(),
+        "fingerprint": _fingerprint(path),
+        "rows": frame.height,
+        "valid": not missing,
+        "problems": [f"missing column '{c}'" for c in missing],
+        "symbols": [],
+        "interval": None,
+        "start": None,
+        "end": None,
+    }
+    if missing:
+        return info
+    ns = _utc_ns(frame["datetime"])
+    info["symbols"] = sorted(frame["symbol"].cast(pl.String).unique().to_list())
+    info["start"] = _iso(min(ns))
+    info["end"] = _iso(max(ns))
+    one = frame.filter(pl.col("symbol") == info["symbols"][0])
+    gaps = sorted(
+        set(
+            b - a
+            for a, b in zip(
+                sorted(_utc_ns(one["datetime"]))[:-1],
+                sorted(_utc_ns(one["datetime"]))[1:],
+                strict=False,
+            )
+        )
+    )
+    if gaps:
+        seconds = gaps[0] // 1_000_000_000
+        info["interval"] = next((k for k, v in INTERVALS.items() if v == seconds), f"{seconds}s")
+    return info
+
+
+def _iso(ns: int) -> str:
+    return datetime.fromtimestamp(ns / 1e9, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def list_datasets(settings: Settings) -> list[dict[str, Any]]:
+    """Every dataset file, with its facts (a file that cannot be read is listed as invalid)."""
+    out: list[dict[str, Any]] = []
+    for path in sorted(settings.data_dir.glob("*")):
+        if path.suffix not in (".parquet", ".csv") or not ID_RE.match(path.stem):
+            continue
+        try:
+            out.append(dataset_info(settings, path.stem))
+        except Exception as exc:
+            out.append({"id": path.stem, "file": path.name, "valid": False, "problems": [str(exc)]})
+    return out
+
+
+def read_frame(
+    settings: Settings,
+    dataset_id: str,
+    symbols: list[str] | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> pl.DataFrame:
+    """The raw rows of a dataset, optionally cut by symbols and time (polars, no Rust)."""
+    frame = _read(_path(settings, dataset_id))
+    if symbols:
+        frame = frame.filter(pl.col("symbol").is_in(symbols))
+    if start or end:
+        key = pl.Series(_utc_ns(frame["datetime"]))
+        mask = pl.Series([True] * frame.height)
+        if start:
+            mask &= key >= int(
+                datetime.fromisoformat(start.replace("Z", "+00:00")).timestamp() * 1e9
+            )
+        if end:
+            mask &= key <= int(datetime.fromisoformat(end.replace("Z", "+00:00")).timestamp() * 1e9)
+        frame = frame.filter(mask)
+    if frame.height == 0:
+        raise DataError(
+            f"dataset '{dataset_id}' has no rows for the chosen symbols and period. "
+            "Widen the range or pick other symbols."
+        )
+    return frame
+
+
+_PANELS: dict[tuple[Any, ...], Any] = {}
+
+
+def load_panel(
+    settings: Settings,
+    dataset_id: str,
+    symbols: list[str] | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> Any:
+    """The dataset as a Rust ``DataFrame`` (cached by file, modified time and range)."""
+    path = _path(settings, dataset_id)
+    key = (str(path), path.stat().st_mtime_ns, tuple(symbols or ()), start, end)
+    if key not in _PANELS:
+        if len(_PANELS) >= 4:
+            _PANELS.pop(next(iter(_PANELS)))
+        _PANELS[key] = to_panel(read_frame(settings, dataset_id, symbols, start, end))
+    return _PANELS[key]
+
+
+def preview(settings: Settings, dataset_id: str, symbol: str | None, limit: int) -> dict[str, Any]:
+    """The first ``limit`` rows (of one symbol if given) as column lists."""
+    frame = read_frame(settings, dataset_id, [symbol] if symbol else None)
+    head = frame.head(max(1, min(limit, 1000)))
+    return {"columns": head.columns, "rows": head.rows(), "total": frame.height}
+
+
+def bars(
+    settings: Settings,
+    dataset_id: str,
+    symbol: str,
+    start: str | None = None,
+    end: str | None = None,
+    max_points: int = 2000,
+) -> dict[str, list[Any]]:
+    """OHLCV of one symbol for a chart, thinned to at most ``max_points`` by taking, per bucket,
+    the first open, the highest high, the lowest low, the last close and the summed volume."""
+    frame = read_frame(settings, dataset_id, [symbol], start, end).sort("datetime")
+    ns = _utc_ns(frame["datetime"])
+    n = frame.height
+    step = max(1, math.ceil(n / max(10, max_points)))
+    out: dict[str, list[Any]] = {
+        k: [] for k in ("datetime", "open", "high", "low", "close", "volume")
+    }
+    o, h, lo, c, v = (frame[k].to_list() for k in ("open", "high", "low", "close", "volume"))
+    for i in range(0, n, step):
+        j = min(n, i + step)
+        out["datetime"].append(_iso(ns[j - 1]))
+        out["open"].append(o[i])
+        out["high"].append(max(h[i:j]))
+        out["low"].append(min(lo[i:j]))
+        out["close"].append(c[j - 1])
+        out["volume"].append(sum(v[i:j]))
+    return out
+
+
+def generate_sample(
+    settings: Settings,
+    dataset_id: str = "sample_panel",
+    symbols: int = 5,
+    bars_per_symbol: int = 1500,
+    interval: str = "1h",
+    seed: int = 7,
+) -> dict[str, Any]:
+    """Write a reproducible synthetic panel (geometric random walks with volatility regimes)."""
+    if interval not in INTERVALS:
+        raise ConfigError(
+            f"interval '{interval}' is not supported. Use one of {', '.join(INTERVALS)}."
+        )
+    if not ID_RE.match(dataset_id):
+        raise ConfigError(f"dataset id '{dataset_id}' is invalid.")
+    if not 1 <= symbols <= len(_SYMBOLS) or not 20 <= bars_per_symbol <= 200_000:
+        raise ConfigError(f"symbols must be 1 to {len(_SYMBOLS)} and bars 20 to 200000.")
+    rng = random.Random(seed)  # noqa: S311 - synthetic sample data, not security
+    step = timedelta(seconds=INTERVALS[interval])
+    first = datetime(2024, 1, 1, tzinfo=UTC) + step
+    rows: dict[str, list[Any]] = {k: [] for k in REQUIRED}
+    for name in _SYMBOLS[:symbols]:
+        price = rng.uniform(20, 400)
+        drift = rng.uniform(-0.00002, 0.00008)
+        vol = rng.uniform(0.003, 0.012)
+        for i in range(bars_per_symbol):
+            if i % 200 == 0:
+                vol = max(0.002, min(0.03, vol * math.exp(rng.gauss(0, 0.3))))
+            open_ = price
+            price = open_ * math.exp(drift + vol * rng.gauss(0, 1))
+            high = max(open_, price) * (1 + abs(rng.gauss(0, vol / 3)))
+            low = min(open_, price) * (1 - abs(rng.gauss(0, vol / 3)))
+            rows["datetime"].append(first + step * i)
+            rows["symbol"].append(name)
+            rows["open"].append(open_)
+            rows["high"].append(high)
+            rows["low"].append(low)
+            rows["close"].append(price)
+            rows["volume"].append(rng.uniform(500, 5000) * (1 + 10 * abs(price / open_ - 1)))
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame(rows).write_parquet(settings.data_dir / f"{dataset_id}.parquet")
+    return dataset_info(settings, dataset_id)
+
+
+def save_upload(
+    settings: Settings, dataset_id: str, filename: str, content: bytes
+) -> dict[str, Any]:
+    """Store an uploaded Parquet or CSV file after checking that the loader accepts it."""
+    suffix = Path(filename).suffix.lower()
+    if suffix not in (".parquet", ".csv"):
+        raise DataError(
+            f"'{filename}' is not a Parquet or CSV file. Upload a .parquet or .csv file."
+        )
+    if not ID_RE.match(dataset_id):
+        raise ConfigError(f"dataset id '{dataset_id}' is invalid.")
+    if len(content) > settings.max_upload_mb * 1_000_000:
+        raise DataError(f"the file is larger than {settings.max_upload_mb} MB.")
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    target = settings.data_dir / f"{dataset_id}{suffix}"
+    target.write_bytes(content)
+    try:
+        to_panel(_read(target))
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+    _PANELS.clear()
+    return dataset_info(settings, dataset_id)
+
+
+def delete_dataset(settings: Settings, dataset_id: str) -> None:
+    """Remove a dataset file."""
+    _path(settings, dataset_id).unlink()
+    _PANELS.clear()

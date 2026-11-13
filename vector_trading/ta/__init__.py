@@ -1,381 +1,149 @@
-"""Technical Analysis and Alpha Operator Package for VectorTrading.
+"""Technical analysis operators (Spec 05): ``ta.ts_ema(df["close"], span=20)``.
 
-Provides time-series (ts_*), cross-sectional (cs_*), price transforms (tf_*),
-candlestick pattern classifiers (cdl_*), and utility operators (util).
-All operators conform to the specifications in specs/05_TA_OPERATOR_CATALOG.md.
+Every built-in operator is **Rust on Polars**; this module only gives each one a Python
+signature, defaults and docstring, built at import time from the Rust registry
+(``_core.ta.operator_specs``). The list of names (``__all__``) is therefore never hand-written.
+Custom operators are added with :func:`register_ta` and compose ``Series`` methods and other
+operators (Spec 05 section 8).
 """
 
-# Candlestick pattern recognition
-from vector_trading.ta.cdl import (
-    cdl_3blackcrows,
-    cdl_3whitesoldiers,
-    cdl_dark_cloud_cover,
-    cdl_darkcloudcover,
-    cdl_doji,
-    cdl_engulfing,
-    cdl_evening_star,
-    cdl_eveningstar,
-    cdl_hammer,
-    cdl_hanging_man,
-    cdl_hangingman,
-    cdl_harami,
-    cdl_inverted_hammer,
-    cdl_invertedhammer,
-    cdl_marubozu,
-    cdl_morning_star,
-    cdl_morningstar,
-    cdl_piercing,
-    cdl_shooting_star,
-    cdl_shootingstar,
-    cdl_three_black_crows,
-    cdl_three_white_soldiers,
-)
+from __future__ import annotations
 
-# Cross-sectional operators
-from vector_trading.ta.cs import (
-    cs_count,
-    cs_demean,
-    cs_max,
-    cs_mean,
-    cs_min,
-    cs_neutralize,
-    cs_quantile,
-    cs_rank,
-    cs_scale,
-    cs_std,
-    cs_sum,
-    cs_top_bottom,
-    cs_top_n,
-    cs_weight_cap,
-    cs_winsorize,
-    cs_zscore,
-)
-from vector_trading.ta.registry import (
-    CUSTOM_TA,
-    OPERATORS,
-    OperatorMetadata,
-    list_operators,
-    register_ta,
-    ta_op,
-)
+import inspect
+from collections.abc import Callable
+from typing import Any
 
-# Single-bar transforms
-from vector_trading.ta.tf import (
-    tf_average_price,
-    tf_clip,
-    tf_diff,
-    tf_heikin_ashi,
-    tf_log,
-    tf_log_returns,
-    tf_median_price,
-    tf_pct_change,
-    tf_returns,
-    tf_scale,
-    tf_typical_price,
-    tf_weighted_close,
-)
+from vector_trading import _core
+from vector_trading.errors import ConfigError
 
-# Time-series momentum operators
-from vector_trading.ta.ts_momentum import (
-    ts_adx,
-    ts_adxr,
-    ts_apo,
-    ts_aroon,
-    ts_aroon_osc,
-    ts_awesome_osc,
-    ts_bop,
-    ts_cci,
-    ts_choppiness,
-    ts_cmo,
-    ts_coppock,
-    ts_dx,
-    ts_elder_ray,
-    ts_macd,
-    ts_minus_di,
-    ts_minus_dm,
-    ts_mom,
-    ts_plus_di,
-    ts_plus_dm,
-    ts_ppo,
-    ts_roc,
-    ts_rsi,
-    ts_squeeze,
-    ts_stoch,
-    ts_stoch_fast,
-    ts_stoch_rsi,
-    ts_trix,
-    ts_tsi,
-    ts_ultimate_osc,
-    ts_vortex,
-    ts_willr,
-)
+Series = _core.Series
 
-# Time-series statistics operators
-from vector_trading.ta.ts_stats import (
-    ts_argmax,
-    ts_argmin,
-    ts_beta,
-    ts_corr,
-    ts_cov,
-    ts_decay_linear,
-    ts_delay,
-    ts_delta,
-    ts_kurtosis,
-    ts_linear_regression,
-    ts_mad,
-    ts_max,
-    ts_median,
-    ts_min,
-    ts_quantile,
-    ts_rank,
-    ts_sem,
-    ts_sharpe,
-    ts_skew,
-    ts_sortino,
-    ts_spearman,
-    ts_std,
-    ts_sum,
-    ts_tsf,
-    ts_var,
-    ts_winsorize,
-    ts_zscore,
-)
+_PREFIXES = ("ts_", "cs_", "tf_", "cdl_")
+_SPECS: dict[str, dict[str, Any]] = {s["name"]: s for s in _core.ta.list_operators()}
+CUSTOM: dict[str, Callable[..., Any]] = {}
+__all__: list[str] = []
 
-# Time-series trend operators
-from vector_trading.ta.ts_trend import (
-    ts_alma,
-    ts_atr_bands,
-    ts_bollinger,
-    ts_chande_kroll_stop,
-    ts_dema,
-    ts_donchian,
-    ts_ema,
-    ts_hma,
-    ts_ichimoku,
-    ts_kama,
-    ts_keltner,
-    ts_psar,
-    ts_sma,
-    ts_supertrend,
-    ts_t3,
-    ts_tema,
-    ts_trima,
-    ts_wma,
-    ts_zlema,
-)
 
-# Time-series volatility operators
-from vector_trading.ta.ts_volatility import (
-    ts_atr,
-    ts_chaikin_vol,
-    ts_garman_klass,
-    ts_mass_index,
-    ts_natr,
-    ts_parkinson,
-    ts_realized_vol,
-    ts_rogers_satchell,
-    ts_trange,
-    ts_ulcer_index,
-    ts_yang_zhang,
-)
+def _signature(spec: dict[str, Any]) -> inspect.Signature:
+    positional: list[inspect.Parameter] = [
+        inspect.Parameter(name, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation="Series")
+        for name in spec["inputs"]
+    ]
+    keyword_only: list[inspect.Parameter] = []
+    for p in spec["params"]:
+        if p["required"]:
+            keyword_only.append(
+                inspect.Parameter(p["name"], inspect.Parameter.KEYWORD_ONLY, annotation=p["type"])
+            )
+        else:
+            positional.append(
+                inspect.Parameter(
+                    p["name"],
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    default=p["default"],
+                    annotation=p["type"],
+                )
+            )
+    return inspect.Signature(positional + keyword_only, return_annotation="Series")
 
-# Time-series volume operators
-from vector_trading.ta.ts_volume import (
-    ts_ad,
-    ts_addv,
-    ts_adosc,
-    ts_amihud,
-    ts_anchored_vwap,
-    ts_cmf,
-    ts_eom,
-    ts_force_index,
-    ts_mfi,
-    ts_obv,
-    ts_pvt,
-    ts_volume_osc,
-    ts_vwap,
-    ts_vwma,
-)
 
-# Utility operators
-from vector_trading.ta.util import (
-    if_else,
-    ref,
-    session_start,
-    ts_latch,
-)
+def _broadcast(cond: Any, value: Any) -> Any:
+    """A scalar as a Series aligned with ``cond`` (``if_else`` accepts scalars)."""
+    if isinstance(value, Series):
+        return value
+    return (cond * 0.0) + float(value)
 
-__all__ = [
-    # Registry and metadata
-    "CUSTOM_TA",
-    "OPERATORS",
-    "OperatorMetadata",
-    "cdl_3blackcrows",
-    "cdl_3whitesoldiers",
-    "cdl_dark_cloud_cover",
-    "cdl_darkcloudcover",
-    # Candlestick
-    "cdl_doji",
-    "cdl_engulfing",
-    "cdl_evening_star",
-    "cdl_eveningstar",
-    "cdl_hammer",
-    "cdl_hanging_man",
-    "cdl_hangingman",
-    "cdl_harami",
-    "cdl_inverted_hammer",
-    "cdl_invertedhammer",
-    "cdl_marubozu",
-    "cdl_morning_star",
-    "cdl_morningstar",
-    "cdl_piercing",
-    "cdl_shooting_star",
-    "cdl_shootingstar",
-    "cdl_three_black_crows",
-    "cdl_three_white_soldiers",
-    "cs_count",
-    "cs_demean",
-    "cs_max",
-    "cs_mean",
-    "cs_min",
-    "cs_neutralize",
-    "cs_quantile",
-    # Cross-sectional
-    "cs_rank",
-    "cs_scale",
-    "cs_std",
-    "cs_sum",
-    "cs_top_bottom",
-    "cs_top_n",
-    "cs_weight_cap",
-    "cs_winsorize",
-    "cs_zscore",
-    "if_else",
-    "list_operators",
-    # Utilities
-    "ref",
-    "register_ta",
-    "session_start",
-    "ta_op",
-    "tf_average_price",
-    "tf_clip",
-    "tf_diff",
-    "tf_heikin_ashi",
-    "tf_log",
-    "tf_log_returns",
-    "tf_median_price",
-    "tf_pct_change",
-    # Transforms
-    "tf_returns",
-    "tf_scale",
-    "tf_typical_price",
-    "tf_weighted_close",
-    "ts_ad",
-    "ts_addv",
-    "ts_adosc",
-    "ts_adx",
-    "ts_adxr",
-    "ts_alma",
-    "ts_amihud",
-    "ts_anchored_vwap",
-    "ts_apo",
-    "ts_argmax",
-    "ts_argmin",
-    "ts_aroon",
-    "ts_aroon_osc",
-    "ts_atr",
-    "ts_atr_bands",
-    "ts_awesome_osc",
-    "ts_beta",
-    "ts_bollinger",
-    "ts_bop",
-    "ts_cci",
-    "ts_chaikin_vol",
-    "ts_chande_kroll_stop",
-    "ts_choppiness",
-    "ts_cmf",
-    "ts_cmo",
-    "ts_coppock",
-    "ts_corr",
-    "ts_cov",
-    "ts_decay_linear",
-    "ts_delay",
-    "ts_delta",
-    "ts_dema",
-    "ts_donchian",
-    "ts_dx",
-    "ts_elder_ray",
-    "ts_ema",
-    "ts_eom",
-    "ts_force_index",
-    "ts_garman_klass",
-    "ts_hma",
-    "ts_ichimoku",
-    "ts_kama",
-    "ts_keltner",
-    "ts_kurtosis",
-    "ts_latch",
-    "ts_linear_regression",
-    "ts_macd",
-    "ts_mad",
-    "ts_mass_index",
-    "ts_max",
-    "ts_median",
-    "ts_mfi",
-    "ts_min",
-    "ts_minus_di",
-    "ts_minus_dm",
-    "ts_mom",
-    "ts_natr",
-    # Volume
-    "ts_obv",
-    "ts_parkinson",
-    "ts_plus_di",
-    "ts_plus_dm",
-    "ts_ppo",
-    "ts_psar",
-    "ts_pvt",
-    "ts_quantile",
-    "ts_rank",
-    "ts_realized_vol",
-    "ts_roc",
-    "ts_rogers_satchell",
-    # Momentum
-    "ts_rsi",
-    "ts_sem",
-    "ts_sharpe",
-    "ts_skew",
-    # Trend
-    "ts_sma",
-    "ts_sortino",
-    "ts_spearman",
-    "ts_squeeze",
-    "ts_std",
-    "ts_stoch",
-    "ts_stoch_fast",
-    "ts_stoch_rsi",
-    # Statistics
-    "ts_sum",
-    "ts_supertrend",
-    "ts_t3",
-    "ts_tema",
-    # Volatility
-    "ts_trange",
-    "ts_trima",
-    "ts_trix",
-    "ts_tsf",
-    "ts_tsi",
-    "ts_ulcer_index",
-    "ts_ultimate_osc",
-    "ts_var",
-    "ts_volume_osc",
-    "ts_vortex",
-    "ts_vwap",
-    "ts_vwma",
-    "ts_willr",
-    "ts_winsorize",
-    "ts_wma",
-    "ts_yang_zhang",
-    "ts_zlema",
-    "ts_zscore",
-]
+
+def _build(spec: dict[str, Any]) -> Callable[..., Any]:
+    name = spec["name"]
+    signature = _signature(spec)
+    input_names: list[str] = list(spec["inputs"])
+    outputs = spec["outputs"]
+
+    def operator(*args: Any, **kwargs: Any) -> Any:
+        bound = signature.bind(*args, **kwargs)
+        arguments = dict(bound.arguments)
+        if name == "if_else":
+            arguments["a"] = _broadcast(arguments["cond"], arguments["a"])
+            arguments["b"] = _broadcast(arguments["cond"], arguments["b"])
+        if name == "session_start" and hasattr(arguments["df_or_dt"], "columns"):
+            arguments["df_or_dt"] = arguments["df_or_dt"]["close"]
+        inputs = [arguments.pop(i) for i in input_names]
+        result = _core.ta.call(name, inputs, arguments)
+        return result[0] if len(outputs) == 1 else tuple(result)
+
+    operator.__name__ = operator.__qualname__ = name
+    operator.__module__ = __name__
+    operator.__signature__ = signature  # type: ignore[attr-defined]
+    returns = ", ".join(outputs)
+    doc = spec.get("doc") or spec.get("summary") or name
+    operator.__doc__ = (
+        f"{doc}\n\nKind: {spec['kind']}, memory: {spec['memory']}, tier: {spec['tier']}.\n"
+        f"Returns: {returns}."
+    )
+    return operator
+
+
+for _name in sorted(_SPECS):
+    if "inputs" in _SPECS[_name]:
+        globals()[_name] = _build(_SPECS[_name])
+        __all__.append(_name)
+
+
+def list_operators(tier: int | None = None) -> list[dict[str, Any]]:
+    """Metadata of every operator (built-in and custom): name, kind, memory, tier, outputs,
+    inputs, parameters, documentation."""
+    rows = [dict(s) for s in _SPECS.values() if tier in (None, s["tier"])]
+    if tier in (None, 0):
+        for name, fn in sorted(CUSTOM.items()):
+            parameters = [
+                {"name": p.name, "type": "Any", "required": p.default is p.empty, "default": None}
+                for p in inspect.signature(fn).parameters.values()
+            ]
+            rows.append(
+                {
+                    "name": name,
+                    "kind": name.split("_", 1)[0],
+                    "memory": "finite",
+                    "tier": 0,
+                    "outputs": [name],
+                    "forward": False,
+                    "inputs": [],
+                    "params": parameters,
+                    "summary": (inspect.getdoc(fn) or "").split("\n")[0],
+                    "doc": inspect.getdoc(fn) or "",
+                    "custom": True,
+                }
+            )
+    return rows
+
+
+def register_ta(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Register a custom operator written with ``Series`` methods and other operators."""
+    if not name.startswith(_PREFIXES):
+        raise ConfigError(
+            f"custom operator name '{name}' must start with one of {_PREFIXES}. "
+            "Rename it, for example 'ts_" + name.split("_")[-1] + "'."
+        )
+    if name in _SPECS or name in CUSTOM:
+        raise ConfigError(
+            f"operator '{name}' already exists. Built-in operators cannot be replaced; "
+            "pick another name."
+        )
+
+    def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+        CUSTOM[name] = fn
+        globals()[name] = fn
+        __all__.append(name)
+        return fn
+
+    return decorator
+
+
+def clear_custom() -> None:
+    """Remove every custom operator (test fixtures call this between tests)."""
+    for name in list(CUSTOM):
+        CUSTOM.pop(name)
+        globals().pop(name, None)
+        if name in __all__:
+            __all__.remove(name)

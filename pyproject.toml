@@ -1,22 +1,27 @@
 [build-system]
-requires = ["setuptools>=61.0"]
-build-backend = "setuptools.build_meta"
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
 
 [project]
 name = "vector-trading"
 version = "0.1.0"
-description = "Bar-based strategy research engine"
+description = "Bar-based strategy research and backtesting: Rust core on Polars, Python alphas, FastAPI server and a Vite UI"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [
     { name = "VectorTrading contributors" }
 ]
+# The Series, DataFrame, ta operators and the simulated broker are Rust (vector_trading._core).
+# These are the Python services around them: file IO, the HTTP server and editor intelligence.
 dependencies = [
     "polars>=1.0.0",
-    "typer>=0.12.0",
-    "rich>=13.0.0",
     "pyyaml>=6.0",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "python-multipart>=0.0.9",
+    "jedi>=0.19",
+    "typer>=0.12.0",
 ]
 
 [project.optional-dependencies]
@@ -24,33 +29,29 @@ dev = [
     "pytest>=8.0.0",
     "pytest-cov>=5.0.0",
     "hypothesis>=6.100.0",
+    "httpx>=0.27.0",
     "ruff>=0.4.0",
     "mypy>=1.10.0",
     "pre-commit>=3.7.0",
-    "jsonschema>=4.20.0",
 ]
 reference = [
     "ta-lib>=0.4.28",
-]
-binance = [
-    "httpx>=0.27.0",
-    "websockets>=12.0",
-]
-tui = [
-    "textual>=0.50.0",
 ]
 
 [project.scripts]
 pbt = "vector_trading.cli.main:app"
 
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["vector_trading*"]
+[tool.maturin]
+manifest-path = "crates/vt-py/Cargo.toml"
+module-name = "vector_trading._core"
+python-packages = ["vector_trading"]
+features = ["pyo3/abi3-py311"]
+include = ["vector_trading/ta/__init__.pyi", "vector_trading/profiles/*.yaml"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-extend-exclude = ["*.md"]
+extend-exclude = ["*.md", "vector_trading/ta/__init__.pyi"]
 
 [tool.ruff.lint]
 select = [
@@ -68,16 +69,17 @@ select = [
 ]
 ignore = []
 
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Header", "fastapi.File", "fastapi.Form"]
+
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "T201", "RUF015"]
+"tests/**" = ["S101", "T201", "RUF015", "E501", "PT018", "S603", "S101"]
 "vector_trading/__init__.py" = ["F401", "RUF022"]
-# The legacy Python implementation. It is replaced by the Rust crates and removed by RS-02, so it
-# is not rewritten to the stricter rules. New code does not belong in these packages.
-"vector_trading/cli/**" = ["E501", "B008", "B904"]
-"vector_trading/core/**" = ["E501", "B904", "B905", "S110", "UP042"]
-"vector_trading/engine/**" = ["E501", "B007", "B905"]
-"vector_trading/optimize/**" = ["E501", "B905", "S110", "S307", "S608"]
-"vector_trading/server/**" = ["B904"]
+# Prose-heavy tables (documentation strings, diagnostics text) read better on one line.
+"vector_trading/services/catalog.py" = ["E501"]
+"vector_trading/services/completion.py" = ["E501"]
+"vector_trading/services/lint.py" = ["E501"]
+"vector_trading/ta/stubs.py" = ["E501"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -92,28 +94,23 @@ module = [
 strict = true
 disallow_untyped_defs = true
 
-# Legacy Python modules that the Rust crates replace (RS-02) and the Python TA operators that the
-# Rust `ta` module replaces. They are excluded from strict typing until they are removed; the
-# typed surface (stubs, tests, new modules) stays strict.
+# The generated operator functions and the editor-intelligence services use dynamic Python
+# (signatures built at import time, Jedi objects); they keep a relaxed check.
 [[tool.mypy.overrides]]
 module = [
-    "vector_trading.cli.*",
-    "vector_trading.core.*",
-    "vector_trading.engine.*",
-    "vector_trading.optimize.*",
-    "vector_trading.server.*",
-    "vector_trading.ta.*",
+    "vector_trading.ta",
+    "vector_trading.services.completion",
 ]
 ignore_errors = true
 
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
+addopts = "-ra --strict-markers -m \"not slow\""
 markers = [
     "integration: uses files, the CLI or several layers",
     "golden: compares against stored output",
-    "slow: over 2 s",
+    "slow: over 2 s (a real install, a network call); run with -m slow",
     "perf: checks a time budget",
     "reference: needs TA-Lib installed (used to regenerate golden values)",
     "live: needs a broker sandbox",
@@ -126,12 +123,6 @@ branch = true
 # (replaced by the Rust `ta` module) are not measured. Rust code is covered by `cargo test`.
 omit = [
     "tests/*",
-    "vector_trading/cli/*",
-    "vector_trading/core/*",
-    "vector_trading/engine/*",
-    "vector_trading/optimize/*",
-    "vector_trading/server/*",
-    "vector_trading/ta/*",
 ]
 
 [tool.coverage.report]

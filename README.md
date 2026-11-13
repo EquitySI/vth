@@ -19,71 +19,49 @@
 
 ---
 
-## 🏗️ High-Level System Architecture
+## 🏗️ Architecture
+
+One Python process serves the API and the UI; the hot paths are Rust (see `specs/25` and `specs/26`).
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                    Standalone Quantitative Architecture                         │
-│                                                                                 │
-│   CLI Interface: pbt (Typer & Rich)                                             │
-│   • pbt simulate / backtest        • pbt profiles list/show/val/init            │
-│   • pbt optimize (grid sweep)      • pbt alphas list                            │
-│   • pbt runs list / show           • pbt data inspect                           │
-└───────────────────┬────────────────────────────────────────┬────────────────────┘
-                    │ In-Process Python Calls                ▲
-                    │                                        │ Node child_process (Only CLI)
-                    ▼                                        │
-┌────────────────────────────────────────┐  ┌────────────────┴────────────────────┐
-│      VectorTrading Core Engine         │  │       Next.js Web UI (web/)         │
-│                                        │  │                                     │
-│ • vector_trading.core (DataFrame, TA)  │  │ • Fullstack React 19 & TailwindCSS  │
-│ • vector_trading.engine (Backtest, OMS)│  │ • TradingView Lightweight Charts    │
-│ • vector_trading.optimize (Snapshots)  │  │ • Dynamic Parameter Form Studio    │
-│ • Database: SQLite (alpha.sqlite3)     │  │ • Route Handlers call `pbt ...`     │
-└───────────────────▲────────────────────┘  └─────────────────────────────────────┘
-                    │ In-Process Microsecond Calls
-┌───────────────────┴────────────────────┐
-│      Terminal TUI (pbt tui)            │
-│ • Pure Python (Textual & Rich)         │
-│ • 4-Cockpit Terminal Workspace         │
-│ • Zero Web/Node Dependencies           │
-└────────────────────────────────────────┘
+ Browser (Vite + React + TypeScript)         Python process (uvicorn, 127.0.0.1)           Rust, in-process
+┌──────────────────────────────┐ HTTP/JSON  ┌───────────────────────────────────┐ PyO3  ┌────────────────────────┐
+│ Alpha Studio (Monaco editor, │ + SSE      │ server/   FastAPI, thin routes     │ ────► │ vector_trading._core   │
+│ autocomplete, diagnostics),  │ ◄────────► │ services/ data, alphas, backtest,  │       │ Series / DataFrame on  │
+│ runs, charts, datasets       │            │           store, jobs, completion  │       │ the Polars crate, ta   │
+│ types generated from OpenAPI │            │ host/     alpha + operator registry│       │ (148 operators),       │
+└──────────────────────────────┘            └───────────────────────────────────┘       │ simulated broker       │
+                                                                                         └────────────────────────┘
 ```
+
+* **Alphas are plain Python files** in `alphas/` (`@register_alpha`), written against the Rust `Series`.
+* **Indicators are Rust on Polars** (rolling, ewm, shift, cumulative sums as expressions, not loops).
+* **The server runs your alpha code** with no login: it binds `127.0.0.1` and writes only inside `alphas/`.
 
 ---
 
-## ⚡ Standalone CLI & Simple Next.js Web Stack (`pbt`)
-
-VectorTrading provides a 100% standalone Python CLI (`pbt`) powered by Typer and Rich. It interacts directly in-process with the core engine and SQLite database—**zero background server or daemon required**. The Next.js Web UI operates on a **simple stack that calls only the CLI**:
+## ⚡ Run it
 
 ```bash
-# 1. Submit a simulation / backtest standalone (in-process, no server needed)
-pbt simulate --strategy alphas/sample_momentum.py --profile vn_stock_hsx
-
-# 2. Run hyperparameter grid search and store immutable snapshots in alpha.sqlite3
-pbt optimize --strategy alphas/vn30f_trend_atr.py \
-             --grid "fast_span=[8,10,12]" \
-             --grid "slow_span=[20,30]" \
-             --constraint "fast_span < slow_span" \
-             --profile vn_futures_vn30
-
-# 3. Query, filter by alpha/profile, and paginate historical simulation runs
-pbt runs list --alpha vn30f --profile vn_futures_vn30 --page 1 --page-size 10
-
-# 4. Inspect specific run details and paginate through ranked parameter steps
-pbt runs show <RUN_ID> --page 1 --page-size 10 --objective sharpe_ratio
-
-# 5. List and validate market profiles (built-in and custom YAML/JSON profiles)
-pbt profiles list
-pbt profiles validate profiles/my_custom_exchange.yaml
-
-# 6. Introspect registered alpha strategies and parameter signatures
-pbt alphas list --strategy alphas/sample_momentum.py
-
-# 7. Launch Python Textual TUI (pure terminal) or Next.js Web UI (browser)
-pbt tui
-pbt ui --open
+python3 -m venv .venv && source .venv/bin/activate
+pip install maturin && maturin develop --release   # builds the Rust extension and installs the package
+(cd web && npm install && npm run build)           # builds the UI into web/dist
+pbt sample                                         # writes data/sample_panel.parquet
+pbt serve                                          # UI and API on http://127.0.0.1:8000  (API docs: /docs)
 ```
+
+During UI development run `pbt serve` and `cd web && npm run dev` (Vite on :5173 proxies `/api`).
+
+```bash
+pbt alphas                                          # list alphas and their parameters
+pbt backtest sample_momentum -p lookback=10         # run from the terminal; the run is stored
+npm run export:api && npm run gen:api               # (in web/) regenerate the TypeScript API types
+pytest && (cd web && npm run check)                 # tests; Playwright flows: npx playwright test
+```
+
+The editor offers completion for every `ta.*` operator (kind, memory class, tier and parameters),
+dataset columns inside `df["..."]`, and the `Series` API; it flags unknown operators, banned imports
+and look-ahead patterns while you type. **Check causality** runs the prefix test of Spec 06.
 
 ---
 
