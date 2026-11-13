@@ -31,6 +31,9 @@ jobs:
           cache: "npm"
           cache-dependency-path: "web/package-lock.json"
 
+      - name: Seed the smoke database
+        run: python3 scripts/seed_smoke_data.py --format json
+
       - name: Install dependencies and run web checks
         run: |
           if [ -d "web" ] && [ -f "web/package.json" ]; then

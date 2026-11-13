@@ -10,6 +10,7 @@ _current_phase: contextvars.ContextVar[str] = contextvars.ContextVar(
 
 class LookaheadBiasError(RuntimeError):
     """Raised when an operation peeks into future data during signal generation."""
+
     pass
 
 

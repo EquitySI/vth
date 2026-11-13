@@ -48,11 +48,13 @@ def test_series_rolling_and_ewm():
 
 
 def test_dataframe_indexing_and_filtering():
-    df = DataFrame({
-        "open": [10.0, 20.0, 30.0],
-        "close": [12.0, 18.0, 35.0],
-        "symbol": ["A", "B", "C"],
-    })
+    df = DataFrame(
+        {
+            "open": [10.0, 20.0, 30.0],
+            "close": [12.0, 18.0, 35.0],
+            "symbol": ["A", "B", "C"],
+        }
+    )
 
     # Column access
     assert len(df["close"]) == 3

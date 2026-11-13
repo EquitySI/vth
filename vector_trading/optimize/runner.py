@@ -28,7 +28,13 @@ class OptimizationResult:
         """Formatted terminal table of top parameter combinations."""
         header = f"{'Rank':<5} | {'Sharpe':<7} | {'CAGR (%)':<9} | {'MDD (%)':<8} | {'WinRate':<8} | {'Trades':<7} | Params"
         sep = "-" * len(header) + "-" * 30
-        lines = [sep, f" Optimization Ranking: {self.alpha_name} (Run ID: {self.run_id[:8]})", sep, header, sep]
+        lines = [
+            sep,
+            f" Optimization Ranking: {self.alpha_name} (Run ID: {self.run_id[:8]})",
+            sep,
+            header,
+            sep,
+        ]
 
         for step in self.top_steps:
             r = step.get("rank") or "-"
@@ -140,6 +146,7 @@ def optimize(
     best_metrics = {}
     if top_steps:
         import json
+
         best_params = json.loads(top_steps[0]["params_json"])
         best_metrics = top_steps[0]
 

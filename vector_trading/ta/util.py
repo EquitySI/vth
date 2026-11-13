@@ -128,6 +128,7 @@ def session_start(df_or_dt: Any) -> Series:
     dt_s = _ensure_series(dt)
     return _apply_ts_kernel(kernel, dt_s, output_names=("session_start",))
 
+
 __all__ = [
     "if_else",
     "ref",

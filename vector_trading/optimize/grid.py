@@ -8,7 +8,7 @@ from typing import Dict, List, Any, Optional, Callable, Tuple, Union
 
 def parse_grid_spec(spec: str) -> Tuple[str, List[Any]]:
     """Parse a grid string expression into (param_name, list_of_values).
-    
+
     Supported formats:
         - "fast_span=[8, 10, 12]"
         - "fast_span=8..16:2" (start..stop:step)

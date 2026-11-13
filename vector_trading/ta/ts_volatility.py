@@ -474,6 +474,7 @@ def ts_mass_index(
         _k_mass_index, h, lo, fast=fast, slow=slow, period=period, output_names=("mass_index",)
     )  # type: ignore
 
+
 __all__ = [
     "ts_atr",
     "ts_chaikin_vol",

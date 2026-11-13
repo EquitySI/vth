@@ -113,9 +113,7 @@ class Series:
             and self._parent._df["symbol"].n_unique() > 1
         ):
             # Panel data: shift per symbol
-            res_df = self._parent._df.select(
-                pl.col(self.name).shift(periods).over("symbol")
-            )
+            res_df = self._parent._df.select(pl.col(self.name).shift(periods).over("symbol"))
             return Series(res_df[self.name], name=self.name, parent=self._parent)
 
         return Series(self._s.shift(periods), name=self.name, parent=self._parent)
@@ -165,7 +163,9 @@ class Series:
         return Series(self._s.round(decimals), name=self.name, parent=self._parent)
 
     def clip(self, lower: Optional[float] = None, upper: Optional[float] = None) -> Series:
-        return Series(self._s.clip(lower_bound=lower, upper_bound=upper), name=self.name, parent=self._parent)
+        return Series(
+            self._s.clip(lower_bound=lower, upper_bound=upper), name=self.name, parent=self._parent
+        )
 
     def fillna(self, value: Optional[float] = None, method: Optional[str] = None) -> Series:
         if method == "ffill":
@@ -182,9 +182,7 @@ class Series:
             and "symbol" in self._parent.columns
             and self._parent._df["symbol"].n_unique() > 1
         ):
-            res_df = self._parent._df.select(
-                pl.col(self.name).forward_fill().over("symbol")
-            )
+            res_df = self._parent._df.select(pl.col(self.name).forward_fill().over("symbol"))
             return Series(res_df[self.name], name=self.name, parent=self._parent)
         return Series(self._s.forward_fill(), name=self.name, parent=self._parent)
 
@@ -259,7 +257,13 @@ class Series:
         if val.dtype in (pl.Int32, pl.Int64, pl.UInt32, pl.UInt64, pl.Boolean):
             val = val.cast(pl.Float64)
         oth = self._unwrap(other)
-        if isinstance(oth, pl.Series) and oth.dtype in (pl.Int32, pl.Int64, pl.UInt32, pl.UInt64, pl.Boolean):
+        if isinstance(oth, pl.Series) and oth.dtype in (
+            pl.Int32,
+            pl.Int64,
+            pl.UInt32,
+            pl.UInt64,
+            pl.Boolean,
+        ):
             oth = oth.cast(pl.Float64)
         return Series(val / oth, parent=self._parent)
 
@@ -355,11 +359,17 @@ class RollingWindow:
         col_name = s.name
 
         # If panel, perform over symbol
-        if parent is not None and "symbol" in parent.columns and parent._df["symbol"].n_unique() > 1:
-            expr = getattr(pl.col(col_name), f"rolling_{op_name}")(window_size=self._window, **kwargs)
+        if (
+            parent is not None
+            and "symbol" in parent.columns
+            and parent._df["symbol"].n_unique() > 1
+        ):
+            expr = getattr(pl.col(col_name), f"rolling_{op_name}")(
+                window_size=self._window, **kwargs
+            )
             res_df = parent._df.select(expr.over("symbol"))
             return Series(res_df[col_name], name=col_name, parent=parent)
-        
+
         # Single asset
         method = getattr(s._s, f"rolling_{op_name}")
         return Series(method(window_size=self._window, **kwargs), name=col_name, parent=parent)
@@ -427,7 +437,11 @@ class EWMWindow:
         else:
             kwargs["span"] = 20
 
-        if parent is not None and "symbol" in parent.columns and parent._df["symbol"].n_unique() > 1:
+        if (
+            parent is not None
+            and "symbol" in parent.columns
+            and parent._df["symbol"].n_unique() > 1
+        ):
             expr = getattr(pl.col(col_name), f"ewm_{op_name}")(**kwargs)
             res_df = parent._df.select(expr.over("symbol"))
             return Series(res_df[col_name], name=col_name, parent=parent)

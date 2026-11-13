@@ -9,6 +9,7 @@ from vector_trading.ta.registry import _apply_ts_kernel, _ensure_series, ta_op
 
 try:
     from vector_trading import _core
+
     _rust_ta = getattr(_core, "ta", None)
 except ImportError:
     _rust_ta = None
@@ -893,6 +894,7 @@ def ts_chande_kroll_stop(
         _k_chande_kroll_stop, h, lo, c, p=p, x=x, q=q, output_names=("stop_long", "stop_short")
     )
     return res  # type: ignore
+
 
 __all__ = [
     "ts_alma",

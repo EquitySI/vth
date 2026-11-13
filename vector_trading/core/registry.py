@@ -20,9 +20,10 @@ ALPHAS: Dict[str, AlphaMetadata] = {}
 
 def register_alpha(name: str, description: str = ""):
     """Decorator to register an alpha strategy.
-    
+
     Inspects parameter names, types, and defaults directly from the function signature (DRY).
     """
+
     def decorator(fn: Callable) -> Callable:
         sig = inspect.signature(fn)
         default_params: Dict[str, Any] = {}

@@ -56,6 +56,7 @@ try:
 except ImportError:
     try:
         import _core  # type: ignore
+
         sys.modules["vector_trading._core"] = _core
     except ImportError:
         _core = None  # type: ignore

@@ -11,15 +11,55 @@ from types import ModuleType, TracebackType
 from typing import Any, Final, Literal, NoReturn, Self, final, overload
 
 __all__ = [
-    "__version__", "VectorTradingError", "ConfigError", "ProfileValidationError", "DataError",
-    "AlphaError", "AlphaNotFoundError", "DuplicateAlphaError", "AlphaImportError",
-    "AlphaOutputError", "BannedMethodError", "LookaheadBiasError", "StoreError",
-    "CancelledError", "PaperError", "InternalError", "errors", "OrderSide", "OrderType",
-    "OrderStatus", "PositionMode", "FillAt", "StopExecution", "ReasonCode", "RejectCode",
-    "RuleCode", "OrderIntent", "Rejection", "Order", "Fill", "PositionView",
-    "AccountSnapshot", "Series", "Rolling", "Ewm", "DataFrame", "MarketProfile",
-    "RiskConfig", "BacktestConfig", "CancelToken", "ProgressEvent", "TargetContext",
-    "AlphaEvalContext", "BacktestResult", "simulate", "version", "target_context", "_alpha_eval", "_panel_from_columns",
+    "__version__",
+    "VectorTradingError",
+    "ConfigError",
+    "ProfileValidationError",
+    "DataError",
+    "AlphaError",
+    "AlphaNotFoundError",
+    "DuplicateAlphaError",
+    "AlphaImportError",
+    "AlphaOutputError",
+    "BannedMethodError",
+    "LookaheadBiasError",
+    "StoreError",
+    "CancelledError",
+    "PaperError",
+    "InternalError",
+    "errors",
+    "OrderSide",
+    "OrderType",
+    "OrderStatus",
+    "PositionMode",
+    "FillAt",
+    "StopExecution",
+    "ReasonCode",
+    "RejectCode",
+    "RuleCode",
+    "OrderIntent",
+    "Rejection",
+    "Order",
+    "Fill",
+    "PositionView",
+    "AccountSnapshot",
+    "Series",
+    "Rolling",
+    "Ewm",
+    "DataFrame",
+    "MarketProfile",
+    "RiskConfig",
+    "BacktestConfig",
+    "CancelToken",
+    "ProgressEvent",
+    "TargetContext",
+    "AlphaEvalContext",
+    "BacktestResult",
+    "simulate",
+    "version",
+    "target_context",
+    "_alpha_eval",
+    "_panel_from_columns",
 ]
 
 __version__: Final[str]
@@ -45,6 +85,7 @@ class LookaheadBiasError(VectorTradingError): ...
 class StoreError(VectorTradingError): ...
 class CancelledError(VectorTradingError): ...
 class PaperError(VectorTradingError): ...
+
 class InternalError(Exception):
     details: dict[str, str]
     problems: list[tuple[str, str]]
@@ -126,7 +167,9 @@ class OrderIntent:
 
 @final
 class Rejection:
-    def __new__(cls, datetime: _Time, symbol: str, wanted_qty: float, allowed_qty: float, code: str) -> Self: ...
+    def __new__(
+        cls, datetime: _Time, symbol: str, wanted_qty: float, allowed_qty: float, code: str
+    ) -> Self: ...
     @property
     def datetime(self) -> datetime: ...
     @property
@@ -489,7 +532,9 @@ def version() -> str: ...
 
 type _Scalar = int | float | bool | str
 type _Operand = Series | _Scalar
-type _DType = type[float] | type[int] | type[bool] | type[str] | Literal["float", "int", "bool", "str"]
+type _DType = (
+    type[float] | type[int] | type[bool] | type[str] | Literal["float", "int", "bool", "str"]
+)
 
 @final
 class Series:

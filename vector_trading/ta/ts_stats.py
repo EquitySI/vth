@@ -708,6 +708,7 @@ def ts_sortino(x: Series, window: int = 60, periods_per_year: int = 252, rf: flo
         output_names=("sortino",),
     )
 
+
 __all__ = [
     "ts_argmax",
     "ts_argmin",

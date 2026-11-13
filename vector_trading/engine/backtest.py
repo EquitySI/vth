@@ -75,7 +75,7 @@ class BacktestEngine:
     ) -> BacktestResult:
         """Execute backtest simulation."""
         params = params or {}
-        
+
         # Ensure df is sorted by [datetime, symbol]
         pdf = df.to_polars()
         if "symbol" not in pdf.columns:
@@ -138,15 +138,17 @@ class BacktestEngine:
                         continue
 
                     # Apply slippage
-                    slippage_mult = (self.slippage_bps / 10000.0)
+                    slippage_mult = self.slippage_bps / 10000.0
                     if ord.side == OrderSide.BUY:
                         actual_px = fill_px * (1.0 + slippage_mult)
                         fee_rate = self.profile.taker_fee_bps / 10000.0
                         lot_size = max(1, self.profile.board_lot)
-                        
+
                         # Size quantity to available cash
                         buy_qty = ord.qty
-                        if not self.profile.allow_short and cash < buy_qty * actual_px * (1.0 + fee_rate):
+                        if not self.profile.allow_short and cash < buy_qty * actual_px * (
+                            1.0 + fee_rate
+                        ):
                             max_possible = int((cash * 0.999) / (actual_px * (1.0 + fee_rate)))
                             buy_qty = (max_possible // lot_size) * lot_size
 
@@ -171,16 +173,18 @@ class BacktestEngine:
                                 )
                             )
 
-                            trade_records.append({
-                                "datetime": t,
-                                "symbol": ord.symbol,
-                                "side": "BUY",
-                                "qty": buy_qty,
-                                "price": actual_px,
-                                "fee": fee,
-                                "tax": tax,
-                                "pnl": 0.0,
-                            })
+                            trade_records.append(
+                                {
+                                    "datetime": t,
+                                    "symbol": ord.symbol,
+                                    "side": "BUY",
+                                    "qty": buy_qty,
+                                    "price": actual_px,
+                                    "fee": fee,
+                                    "tax": tax,
+                                    "pnl": 0.0,
+                                }
+                            )
                             total_trades += 1
 
                     elif ord.side == OrderSide.SELL:
@@ -214,16 +218,18 @@ class BacktestEngine:
                         else:
                             gross_loss += abs(trade_pnl)
 
-                        trade_records.append({
-                            "datetime": t,
-                            "symbol": ord.symbol,
-                            "side": "SELL",
-                            "qty": ord.qty,
-                            "price": actual_px,
-                            "fee": fee,
-                            "tax": tax,
-                            "pnl": trade_pnl,
-                        })
+                        trade_records.append(
+                            {
+                                "datetime": t,
+                                "symbol": ord.symbol,
+                                "side": "SELL",
+                                "qty": ord.qty,
+                                "price": actual_px,
+                                "fee": fee,
+                                "tax": tax,
+                                "pnl": trade_pnl,
+                            }
+                        )
                         total_trades += 1
 
                 # Clean up empty lots
@@ -231,25 +237,31 @@ class BacktestEngine:
                 pending_target_weights = {}
 
             # Step B: Mark to Market at today's CLOSE
-            holdings_val = sum(holdings.get(s, 0) * current_prices.get(s, 0.0) for s in current_prices)
+            holdings_val = sum(
+                holdings.get(s, 0) * current_prices.get(s, 0.0) for s in current_prices
+            )
             current_nav = cash + holdings_val
 
-            equity_records.append({
-                "datetime": t,
-                "cash": cash,
-                "holdings_val": holdings_val,
-                "total_equity": current_nav,
-            })
+            equity_records.append(
+                {
+                    "datetime": t,
+                    "cash": cash,
+                    "holdings_val": holdings_val,
+                    "total_equity": current_nav,
+                }
+            )
 
             # Step C: Compute new target weights from bar t signals (to execute at Open t+1)
             new_targets = dict(zip(t_df["symbol"].to_list(), t_df["signal"].to_list()))
             # Filter non-null
-            pending_target_weights = {s: float(w) for s, w in new_targets.items() if w is not None and not math.isnan(w)}
+            pending_target_weights = {
+                s: float(w) for s, w in new_targets.items() if w is not None and not math.isnan(w)
+            }
 
         # 3. Calculate Performance Metrics
         eq_df = pl.DataFrame(equity_records)
         nav_series = eq_df["total_equity"]
-        
+
         # Drawdowns
         cummax = nav_series.cum_max()
         dd = (cummax - nav_series) / cummax
@@ -260,7 +272,11 @@ class BacktestEngine:
         ret = nav_series.pct_change().drop_nulls()
         n_days = max(1, len(timestamps))
         total_return = (nav_series[-1] - self.initial_cash) / self.initial_cash
-        cagr = (float(nav_series[-1]) / self.initial_cash) ** (252.0 / n_days) - 1.0 if nav_series[-1] > 0 else -1.0
+        cagr = (
+            (float(nav_series[-1]) / self.initial_cash) ** (252.0 / n_days) - 1.0
+            if nav_series[-1] > 0
+            else -1.0
+        )
 
         ret_mean = float(ret.mean() or 0.0)
         ret_std = float(ret.std() or 0.0)
@@ -272,10 +288,16 @@ class BacktestEngine:
 
         calmar = (cagr / max_dd) if max_dd > 0 else 0.0
         win_rate = (winning_trades / total_trades) if total_trades > 0 else 0.0
-        profit_factor = (gross_profit / (gross_loss + 1e-12)) if gross_loss > 0 else (gross_profit if gross_profit > 0 else 1.0)
-        
+        profit_factor = (
+            (gross_profit / (gross_loss + 1e-12))
+            if gross_loss > 0
+            else (gross_profit if gross_profit > 0 else 1.0)
+        )
+
         avg_nav = float(nav_series.mean() or self.initial_cash)
-        turnover = (total_volume_traded / (2.0 * avg_nav)) * (252.0 / n_days) if avg_nav > 0 else 0.0
+        turnover = (
+            (total_volume_traded / (2.0 * avg_nav)) * (252.0 / n_days) if avg_nav > 0 else 0.0
+        )
 
         metrics = {
             "total_return": total_return,
@@ -294,9 +316,22 @@ class BacktestEngine:
             "final_equity": float(nav_series[-1]),
         }
 
-        trades_df = pl.DataFrame(trade_records) if trade_records else pl.DataFrame({
-            "datetime": [], "symbol": [], "side": [], "qty": [], "price": [], "fee": [], "tax": [], "pnl": []
-        })
+        trades_df = (
+            pl.DataFrame(trade_records)
+            if trade_records
+            else pl.DataFrame(
+                {
+                    "datetime": [],
+                    "symbol": [],
+                    "side": [],
+                    "qty": [],
+                    "price": [],
+                    "fee": [],
+                    "tax": [],
+                    "pnl": [],
+                }
+            )
+        )
 
         return BacktestResult(
             equity=DataFrame(eq_df),

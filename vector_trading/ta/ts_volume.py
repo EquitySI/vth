@@ -8,6 +8,7 @@ from vector_trading.ta.ts_trend import _k_ema, _k_sma
 
 try:
     from vector_trading import _core
+
     _rust_ta = getattr(_core, "ta", None)
 except ImportError:
     _rust_ta = None
@@ -423,6 +424,7 @@ def ts_anchored_vwap(
     v = _ensure_series(volume)
     a = _ensure_series(anchor)
     return _apply_ts_kernel(_k_anchored_vwap, h, lo, c, v, a, output_names=("anchored_vwap",))  # type: ignore
+
 
 __all__ = [
     "ts_ad",

@@ -4,11 +4,12 @@ Validates that all TA operators produce mathematically identical results to TA-L
 and conform to the specifications in specs/05_TA_OPERATOR_CATALOG.md.
 """
 
-import numpy as np
 import pytest
-import talib
 
-from vector_trading import DataFrame, Series, ta
+np = pytest.importorskip("numpy", reason="the TA-Lib reference tests need the reference extra")
+talib = pytest.importorskip("talib", reason="install the reference extra (ta-lib)")
+
+from vector_trading import DataFrame, Series, ta  # noqa: E402
 
 
 @pytest.fixture

@@ -10,6 +10,7 @@ from vector_trading.ta.ts_trend import _k_ema, _k_sma, _k_wma
 
 try:
     from vector_trading import _core
+
     _rust_ta = getattr(_core, "ta", None)
 except ImportError:
     _rust_ta = None
@@ -1098,6 +1099,7 @@ def ts_squeeze(
         output_names=("squeeze_on", "momentum"),
     )
     return res  # type: ignore
+
 
 __all__ = [
     "ts_adx",

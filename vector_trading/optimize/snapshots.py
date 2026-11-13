@@ -73,8 +73,12 @@ class SnapshotStore:
             );
             """)
 
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_runs_alpha ON runs(alpha_name, created_at);")
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_steps_sharpe ON run_steps(sharpe_ratio DESC);")
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_runs_alpha ON runs(alpha_name, created_at);"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_steps_sharpe ON run_steps(sharpe_ratio DESC);"
+            )
             conn.commit()
 
     def save_run(
@@ -191,7 +195,9 @@ class SnapshotStore:
             row = cursor.fetchone()
             return dict(row) if row else None
 
-    def get_top_steps(self, run_id: str, top: int = 10, objective: str = "sharpe_ratio") -> List[Dict[str, Any]]:
+    def get_top_steps(
+        self, run_id: str, top: int = 10, objective: str = "sharpe_ratio"
+    ) -> List[Dict[str, Any]]:
         with self._get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
@@ -230,7 +236,9 @@ class SnapshotStore:
             return [dict(row) for row in cursor.fetchall()]
 
     def count_run_steps(self, run_id: str, min_trades: Optional[int] = None) -> int:
-        query = "SELECT COUNT(*) FROM run_steps WHERE (run_id = ? OR run_id LIKE ?) AND error IS NULL"
+        query = (
+            "SELECT COUNT(*) FROM run_steps WHERE (run_id = ? OR run_id LIKE ?) AND error IS NULL"
+        )
         params: List[Any] = [run_id, f"{run_id}%"]
         if min_trades is not None:
             query += " AND trades >= ?"

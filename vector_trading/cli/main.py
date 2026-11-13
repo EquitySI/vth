@@ -50,7 +50,9 @@ app.add_typer(alphas_app, name="alphas")
 data_app = typer.Typer(help="Parquet market data operations and validation.")
 app.add_typer(data_app, name="data")
 
-profiles_app = typer.Typer(help="Inspect, validate, and manage market profiles (built-in and custom).")
+profiles_app = typer.Typer(
+    help="Inspect, validate, and manage market profiles (built-in and custom)."
+)
 app.add_typer(profiles_app, name="profiles")
 
 
@@ -77,12 +79,20 @@ def _load_strategy_file(path_str: str):
 @app.command("simulate")
 def backtest_cmd(
     strategy: str = typer.Option(..., "--strategy", "-s", help="Path to strategy Python file."),
-    data: str = typer.Option("data/sample_vn30_panel.parquet", "--data", "-d", help="Path to Parquet data panel."),
+    data: str = typer.Option(
+        "data/sample_vn30_panel.parquet", "--data", "-d", help="Path to Parquet data panel."
+    ),
     profile: str = typer.Option("vn_stock_hsx", "--profile", "-p", help="Market profile."),
     cash: float = typer.Option(1_000_000_000.0, "--cash", help="Initial cash balance."),
-    set_param: Optional[List[str]] = typer.Option(None, "--set", help="Override parameter: key=value."),
-    database: str = typer.Option(DEFAULT_DB_PATH, "--database", help="SQLite database path to store snapshot."),
-    save_run: bool = typer.Option(True, "--save/--no-save", help="Automatically persist simulation run to SQLite."),
+    set_param: Optional[List[str]] = typer.Option(
+        None, "--set", help="Override parameter: key=value."
+    ),
+    database: str = typer.Option(
+        DEFAULT_DB_PATH, "--database", help="SQLite database path to store snapshot."
+    ),
+    save_run: bool = typer.Option(
+        True, "--save/--no-save", help="Automatically persist simulation run to SQLite."
+    ),
 ):
     """Execute standalone historical backtest/simulation directly in-process (no server required)."""
     console.print(f"[bold blue]Loading strategy:[/] {strategy}")
@@ -111,6 +121,7 @@ def backtest_cmd(
                 k, v = item.split("=", 1)
                 try:
                     import ast
+
                     params[k.strip()] = ast.literal_eval(v.strip())
                 except Exception:
                     params[k.strip()] = v.strip()
@@ -123,6 +134,7 @@ def backtest_cmd(
 
     if save_run:
         import hashlib, json
+
         store = SnapshotStore(db_path=database)
         run_config = {"alpha": alpha_meta.name, "profile": prof.market_id, "params": params}
         run_id = hashlib.sha256(json.dumps(run_config, sort_keys=True).encode()).hexdigest()[:16]
@@ -151,11 +163,17 @@ def backtest_cmd(
 @app.command("optimize")
 def optimize_cmd(
     strategy: str = typer.Option(..., "--strategy", "-s", help="Path to strategy Python file."),
-    data: str = typer.Option("data/sample_vn30_panel.parquet", "--data", "-d", help="Path to Parquet data panel."),
+    data: str = typer.Option(
+        "data/sample_vn30_panel.parquet", "--data", "-d", help="Path to Parquet data panel."
+    ),
     profile: str = typer.Option("vn_stock_hsx", "--profile", "-p", help="Market profile."),
-    grid: Optional[List[str]] = typer.Option(None, "--grid", "-g", help="Grid spec, e.g. 'fast_span=[8,10,12]'."),
+    grid: Optional[List[str]] = typer.Option(
+        None, "--grid", "-g", help="Grid spec, e.g. 'fast_span=[8,10,12]'."
+    ),
     config: Optional[str] = typer.Option(None, "--config", "-c", help="YAML config file path."),
-    constraint: Optional[str] = typer.Option(None, "--constraint", help="Constraint expression, e.g. 'fast < slow'."),
+    constraint: Optional[str] = typer.Option(
+        None, "--constraint", help="Constraint expression, e.g. 'fast < slow'."
+    ),
     objective: str = typer.Option("sharpe_ratio", "--objective", "-o", help="Ranking objective."),
     top: int = typer.Option(10, "--top", help="Top N snapshots to display."),
     max_combos: Optional[int] = typer.Option(None, "--max-combos", help="Max combinations limit."),
@@ -211,7 +229,9 @@ def optimize_cmd(
 # =============================================================================
 # Runs & History Subcommands (Query, Filter, Paging, Show)
 # =============================================================================
-def _render_runs_list(alpha: Optional[str], profile: Optional[str], page: int, page_size: int, database: str):
+def _render_runs_list(
+    alpha: Optional[str], profile: Optional[str], page: int, page_size: int, database: str
+):
     store = SnapshotStore(db_path=database)
     total_runs = store.count_runs(alpha_name=alpha, profile=profile)
 
@@ -246,7 +266,9 @@ def _render_runs_list(alpha: Optional[str], profile: Optional[str], page: int, p
     console.print(table)
 
 
-def _render_run_show(run_id: str, page: int, page_size: int, objective: str, min_trades: Optional[int], database: str):
+def _render_run_show(
+    run_id: str, page: int, page_size: int, objective: str, min_trades: Optional[int], database: str
+):
     store = SnapshotStore(db_path=database)
     run = store.get_run(run_id)
     if not run:
@@ -262,8 +284,12 @@ def _render_run_show(run_id: str, page: int, page_size: int, objective: str, min
         run_id=run_id, limit=page_size, offset=offset, objective=objective, min_trades=min_trades
     )
 
-    console.print(f"[bold cyan]Master Run:[/] {run['id']} | [bold green]Alpha:[/] {run['alpha_name']} | [yellow]Profile:[/] {run['profile']}")
-    console.print(f"Total Combinations: {run['combinations']} | Objective: {run['objective']} | Date: {run['created_at']}")
+    console.print(
+        f"[bold cyan]Master Run:[/] {run['id']} | [bold green]Alpha:[/] {run['alpha_name']} | [yellow]Profile:[/] {run['profile']}"
+    )
+    console.print(
+        f"Total Combinations: {run['combinations']} | Objective: {run['objective']} | Date: {run['created_at']}"
+    )
 
     table = Table(title=f"Simulation Steps (Page {page}/{total_pages} - Total {total_steps} steps)")
     table.add_column("Rank", style="cyan")
@@ -291,8 +317,12 @@ def _render_run_show(run_id: str, page: int, page_size: int, objective: str, min
 
 @runs_app.command("list")
 def runs_list(
-    alpha: Optional[str] = typer.Option(None, "--alpha", "-a", help="Filter by alpha strategy name."),
-    profile: Optional[str] = typer.Option(None, "--profile", "-p", help="Filter by market profile."),
+    alpha: Optional[str] = typer.Option(
+        None, "--alpha", "-a", help="Filter by alpha strategy name."
+    ),
+    profile: Optional[str] = typer.Option(
+        None, "--profile", "-p", help="Filter by market profile."
+    ),
     page: int = typer.Option(1, "--page", help="Page number (1-indexed)."),
     page_size: int = typer.Option(10, "--page-size", "--limit", help="Number of records per page."),
     database: str = typer.Option(DEFAULT_DB_PATH, "--database", help="SQLite snapshots DB path."),
@@ -307,7 +337,9 @@ def runs_show(
     page: int = typer.Option(1, "--page", help="Page number for steps (1-indexed)."),
     page_size: int = typer.Option(10, "--page-size", "--limit", help="Steps per page."),
     objective: str = typer.Option("sharpe_ratio", "--objective", "-o", help="Ranking sort metric."),
-    min_trades: Optional[int] = typer.Option(None, "--min-trades", help="Filter steps by minimum executed trades."),
+    min_trades: Optional[int] = typer.Option(
+        None, "--min-trades", help="Filter steps by minimum executed trades."
+    ),
     database: str = typer.Option(DEFAULT_DB_PATH, "--database", help="SQLite snapshots DB path."),
 ):
     """Show details and paginated parameter steps for a simulation run."""
@@ -317,7 +349,9 @@ def runs_show(
 # Aliases under history command
 @history_app.command("list")
 def history_list_alias(
-    alpha: Optional[str] = typer.Option(None, "--alpha", "-a", help="Filter by alpha strategy name."),
+    alpha: Optional[str] = typer.Option(
+        None, "--alpha", "-a", help="Filter by alpha strategy name."
+    ),
     page: int = typer.Option(1, "--page", help="Page number."),
     page_size: int = typer.Option(10, "--page-size", help="Items per page."),
     database: str = typer.Option(DEFAULT_DB_PATH, "--database", help="SQLite DB path."),
@@ -331,7 +365,9 @@ def history_show_alias(
     top: int = typer.Option(10, "--top", help="Top steps to display."),
     database: str = typer.Option(DEFAULT_DB_PATH, "--database", help="SQLite DB path."),
 ):
-    _render_run_show(run_id, page=1, page_size=top, objective="sharpe_ratio", min_trades=None, database=database)
+    _render_run_show(
+        run_id, page=1, page_size=top, objective="sharpe_ratio", min_trades=None, database=database
+    )
 
 
 # =============================================================================
@@ -339,7 +375,9 @@ def history_show_alias(
 # =============================================================================
 @alphas_app.command("list")
 def alphas_list(
-    strategy: Optional[str] = typer.Option(None, "--strategy", "-s", help="Optional strategy file to inspect."),
+    strategy: Optional[str] = typer.Option(
+        None, "--strategy", "-s", help="Optional strategy file to inspect."
+    ),
 ):
     """List registered alpha strategies and their parameter signatures."""
     if strategy:
@@ -416,8 +454,8 @@ def profiles_list():
     table.add_column("Source", style="dim")
 
     for p in profs:
-        band_str = f"±{p.price_band_pct*100:.1f}%" if p.price_band_pct else "None"
-        margin_str = f"{p.initial_margin_pct*100:.0f}%"
+        band_str = f"±{p.price_band_pct * 100:.1f}%" if p.price_band_pct else "None"
+        margin_str = f"{p.initial_margin_pct * 100:.0f}%"
         source_label = "built-in" if p.source == "built-in" else Path(p.source).name
         table.add_row(
             p.market_id,
@@ -436,7 +474,9 @@ def profiles_list():
 
 @profiles_app.command("show")
 def profiles_show(
-    profile: str = typer.Argument(..., help="Market profile identifier (e.g. 'vn_stock_hsx') or file path."),
+    profile: str = typer.Argument(
+        ..., help="Market profile identifier (e.g. 'vn_stock_hsx') or file path."
+    ),
 ):
     """Show detailed parameters and trading sessions for a market profile."""
     try:
@@ -454,11 +494,18 @@ def profiles_show(
     table.add_row("Short Selling Allowed", str(p.allow_short))
     table.add_row("Settlement Delay", f"T+{p.settlement_days} trading days")
     table.add_row("Board Lot Sizing", f"{p.board_lot} shares / contracts")
-    table.add_row("Price Band Limit", f"±{p.price_band_pct*100:.1f}%" if p.price_band_pct else "None")
-    table.add_row("Withholding Tax on Sell", f"{p.tax_on_sell_bps} bps ({p.tax_on_sell_bps/100:.2f}%)")
+    table.add_row(
+        "Price Band Limit", f"±{p.price_band_pct * 100:.1f}%" if p.price_band_pct else "None"
+    )
+    table.add_row(
+        "Withholding Tax on Sell", f"{p.tax_on_sell_bps} bps ({p.tax_on_sell_bps / 100:.2f}%)"
+    )
     table.add_row("Maker Fee (Passive)", f"{p.maker_fee_bps} bps")
     table.add_row("Taker Fee (Aggressive)", f"{p.taker_fee_bps} bps")
-    table.add_row("Initial Margin Requirement", f"{p.initial_margin_pct*100:.1f}% (leverage ~{1/p.initial_margin_pct:.1f}x)")
+    table.add_row(
+        "Initial Margin Requirement",
+        f"{p.initial_margin_pct * 100:.1f}% (leverage ~{1 / p.initial_margin_pct:.1f}x)",
+    )
     table.add_row("Daily Trading Sessions", ", ".join(p.trading_sessions))
     table.add_row("Profile Source", p.source)
 
@@ -479,7 +526,9 @@ def profiles_validate(
         prof = load_profile_file(p_path)
         console.print(f"[bold green]✓ Profile '{prof.market_id}' is valid and ready to use![/]")
         console.print(f"  • Source: {p_path.resolve()}")
-        console.print(f"  • Rules: Mode={prof.position_mode}, Short={prof.allow_short}, T+{prof.settlement_days}, Lot={prof.board_lot}, Margin={prof.initial_margin_pct*100:.0f}%")
+        console.print(
+            f"  • Rules: Mode={prof.position_mode}, Short={prof.allow_short}, T+{prof.settlement_days}, Lot={prof.board_lot}, Margin={prof.initial_margin_pct * 100:.0f}%"
+        )
     except ProfileValidationError as e:
         console.print(f"[bold red]✗ Custom profile validation failed for {p_path}:[/]")
         console.print(f"[red]{e}[/]")
@@ -491,7 +540,9 @@ def profiles_validate(
 
 @profiles_app.command("init")
 def profiles_init(
-    output: str = typer.Option("profiles/my_custom_profile.yaml", "--output", "-o", help="Path to save starter template."),
+    output: str = typer.Option(
+        "profiles/my_custom_profile.yaml", "--output", "-o", help="Path to save starter template."
+    ),
 ):
     """Scaffold a starter template for a custom market profile YAML."""
     out_path = Path(output)
@@ -534,9 +585,13 @@ def serve(
 ):
     """Start thin API server exposing core engine and SQLite via REST/WS."""
     import uvicorn
-    console.print(f"[bold green]Starting VectorTrading Thin API Server on http://{host}:{port}...[/]")
+
+    console.print(
+        f"[bold green]Starting VectorTrading Thin API Server on http://{host}:{port}...[/]"
+    )
     if open_browser:
         import webbrowser
+
         webbrowser.open(f"http://{host}:{port}")
     uvicorn.run("vector_trading.server.app:app", host=host, port=port, log_level="info")
 
