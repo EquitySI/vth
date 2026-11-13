@@ -1,0 +1,51 @@
+# Cargo workspace of VectorTrading (Spec 25, section 4).
+#
+# Only the crates that exist are members. The crates vt-io, vt-app and vt-cli are added by their
+# lanes (RS lane edits this file; see Spec 21, section 3.1).
+[workspace]
+resolver = "2"
+members = ["crates/vt-core", "crates/vt-frame", "crates/vt-py"]
+default-members = ["crates/vt-core", "crates/vt-frame"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# Table engine. Minimal feature set (Spec 25, section 8, risk R-13).
+polars = { version = "0.54", default-features = false, features = ["dtype-datetime", "timezones"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+libm = "0.2"
+chrono-tz = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+pyo3 = { version = "0.28", features = ["abi3-py311", "multiple-pymethods"] }
+proptest = "1"
+
+vt-core = { path = "crates/vt-core" }
+vt-frame = { path = "crates/vt-frame" }
+
+# Denied lints of Spec 25, section 5.2. Tests may use them (see clippy.toml).
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
