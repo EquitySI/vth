@@ -4,8 +4,9 @@ import pytest
 
 pytest.importorskip("starlette", reason="the server extra is not installed")
 
-from starlette.testclient import TestClient  # noqa: E402
-from vector_trading.server.app import app  # noqa: E402
+from starlette.testclient import TestClient
+
+from vector_trading.server.app import app
 
 
 @pytest.fixture

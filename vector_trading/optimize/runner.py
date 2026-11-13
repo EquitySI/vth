@@ -1,18 +1,20 @@
 """Optimization Runner executing parameter grid sweeps and snapshot logging."""
 
 from __future__ import annotations
-import time
-import inspect
+
 import hashlib
+import inspect
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Dict, List, Any, Optional, Callable, Union
+from typing import Any
 
 from vector_trading.core.dataframe import DataFrame
-from vector_trading.core.profile import MarketProfile, VN_STOCK_HSX
-from vector_trading.core.registry import get_alpha, AlphaMetadata
+from vector_trading.core.profile import VN_STOCK_HSX, MarketProfile
+from vector_trading.core.registry import get_alpha
 from vector_trading.engine.backtest import BacktestEngine
 from vector_trading.optimize.grid import expand_grid
-from vector_trading.optimize.snapshots import SnapshotStore, compute_hash, DEFAULT_DB_PATH
+from vector_trading.optimize.snapshots import DEFAULT_DB_PATH, SnapshotStore, compute_hash
 
 
 @dataclass
@@ -20,9 +22,9 @@ class OptimizationResult:
     run_id: str
     alpha_name: str
     total_evaluated: int
-    best_params: Dict[str, Any]
-    best_metrics: Dict[str, float]
-    top_steps: List[Dict[str, Any]]
+    best_params: dict[str, Any]
+    best_metrics: dict[str, float]
+    top_steps: list[dict[str, Any]]
 
     def ranking_table(self) -> str:
         """Formatted terminal table of top parameter combinations."""
@@ -51,14 +53,14 @@ class OptimizationResult:
 
 
 def optimize(
-    alpha: Union[str, Callable],
+    alpha: str | Callable,
     df: DataFrame,
-    grid: Dict[str, Any],
-    profile: Optional[MarketProfile] = None,
+    grid: dict[str, Any],
+    profile: MarketProfile | None = None,
     objective: str = "sharpe_ratio",
-    constraint: Optional[Union[Callable[[dict], bool], str]] = None,
+    constraint: Callable[[dict], bool] | str | None = None,
     min_trades: int = 1,
-    max_combos: Optional[int] = None,
+    max_combos: int | None = None,
     initial_cash: float = 1_000_000_000.0,
     db_path: str = DEFAULT_DB_PATH,
 ) -> OptimizationResult:

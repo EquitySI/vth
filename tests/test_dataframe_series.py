@@ -1,6 +1,5 @@
 """Unit tests for custom DataFrame and Series Pandas-style operations."""
 
-import pytest
 from vector_trading import DataFrame, Series
 
 

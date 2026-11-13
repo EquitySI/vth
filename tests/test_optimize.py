@@ -1,6 +1,5 @@
 """Unit tests for grid expansion, constraints, and SQLite snapshot store."""
 
-import os
 from vector_trading.optimize.grid import expand_grid, parse_grid_spec
 from vector_trading.optimize.snapshots import SnapshotStore
 

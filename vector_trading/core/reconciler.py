@@ -1,9 +1,9 @@
 """Portfolio reconciler enforcing settlement rules, board lots, and shorting constraints."""
 
-from datetime import datetime, timedelta
-from typing import Dict, List, Optional
-from vector_trading.core.types import Order, OrderSide, OrderType, ShareLot
+from datetime import datetime
+
 from vector_trading.core.profile import MarketProfile
+from vector_trading.core.types import Order, OrderSide, OrderType, ShareLot
 
 
 class PortfolioReconciler:
@@ -14,13 +14,13 @@ class PortfolioReconciler:
 
     def reconcile(
         self,
-        current_holdings: Dict[str, int],
-        current_prices: Dict[str, float],
-        target_weights: Dict[str, float],
+        current_holdings: dict[str, int],
+        current_prices: dict[str, float],
+        target_weights: dict[str, float],
         cash: float,
         timestamp: datetime,
-        settled_lots: Optional[List[ShareLot]] = None,
-    ) -> List[Order]:
+        settled_lots: list[ShareLot] | None = None,
+    ) -> list[Order]:
         """Generate Delta-Q executable orders."""
         settled_lots = settled_lots or []
 
@@ -65,7 +65,7 @@ class PortfolioReconciler:
             norm_weights = {s: w * scale_factor for s, w in norm_weights.items()}
 
         # 3. Calculate Available (Settled) Shares per Symbol
-        settled_qty: Dict[str, int] = {}
+        settled_qty: dict[str, int] = {}
         if self.profile.settlement_days > 0:
             for lot in settled_lots:
                 if lot.settled_time <= timestamp:
@@ -74,8 +74,8 @@ class PortfolioReconciler:
             # T+0: All current holdings are available to sell
             settled_qty = {s: max(0, q) for s, q in current_holdings.items()}
 
-        sell_orders: List[Order] = []
-        buy_orders: List[Order] = []
+        sell_orders: list[Order] = []
+        buy_orders: list[Order] = []
         lot_size = max(1, self.profile.board_lot)
 
         # All symbols currently held + targets

@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Optional
 
 
 class OrderSide(str, Enum):
@@ -35,8 +34,8 @@ class Order:
     side: OrderSide
     qty: int
     order_type: OrderType
-    price: Optional[float] = None
-    created_at: Optional[datetime] = None
+    price: float | None = None
+    created_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -49,7 +48,7 @@ class Fill:
     price: float
     fee: float = 0.0
     tax: float = 0.0
-    timestamp: Optional[datetime] = None
+    timestamp: datetime | None = None
 
 
 @dataclass

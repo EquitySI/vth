@@ -1,10 +1,12 @@
 """Tests for portfolio reconciler position modes: long_only, short_only, long_short_balanced."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 import pytest
-from vector_trading.core.types import OrderSide
+
 from vector_trading.core.profile import MarketProfile
 from vector_trading.core.reconciler import PortfolioReconciler
+from vector_trading.core.types import OrderSide
 
 
 @pytest.fixture
@@ -32,7 +34,7 @@ def test_reconciler_long_only_mode(base_profile_kwargs):
     # Alpha emits +50% on AAPL and -50% on TSLA
     target_weights = {"AAPL": 0.5, "TSLA": -0.5}
     cash = 100_000.0
-    ts = datetime.now(timezone.utc)
+    ts = datetime.now(UTC)
 
     orders = reconciler.reconcile(current_holdings, current_prices, target_weights, cash, ts)
 
@@ -53,7 +55,7 @@ def test_reconciler_short_only_mode(base_profile_kwargs):
     current_prices = {"AAPL": 100.0, "TSLA": 200.0}
     target_weights = {"AAPL": 0.5, "TSLA": -0.5}
     cash = 100_000.0
-    ts = datetime.now(timezone.utc)
+    ts = datetime.now(UTC)
 
     orders = reconciler.reconcile(current_holdings, current_prices, target_weights, cash, ts)
 
@@ -75,7 +77,7 @@ def test_reconciler_long_short_balanced_mode(base_profile_kwargs):
     # Alpha emits uneven raw weights: A: +0.6, B: +0.4 (sum pos = 1.0), C: -0.2 (sum neg = 0.2)
     target_weights = {"A": 0.6, "B": 0.4, "C": -0.2}
     cash = 100_000.0
-    ts = datetime.now(timezone.utc)
+    ts = datetime.now(UTC)
 
     orders = reconciler.reconcile(current_holdings, current_prices, target_weights, cash, ts)
 

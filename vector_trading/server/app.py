@@ -4,14 +4,14 @@ No custom domain logic: delegates directly to the exact same services as the CLI
 """
 
 from pathlib import Path
-from typing import Dict, Any, Optional
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.staticfiles import StaticFiles
-from fastapi.middleware.cors import CORSMiddleware
 
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from vector_trading.core.profile import ProfileValidationError, get_profile, list_profiles
 from vector_trading.core.registry import list_alphas
-from vector_trading.core.profile import list_profiles, get_profile, ProfileValidationError
-from vector_trading.optimize.snapshots import SnapshotStore, DEFAULT_DB_PATH
+from vector_trading.optimize.snapshots import DEFAULT_DB_PATH, SnapshotStore
 
 app = FastAPI(title="VectorTrading Thin API Server", version="0.1.0")
 
@@ -54,8 +54,8 @@ def get_single_profile(profile_id: str):
 
 @app.get("/api/v1/runs")
 def list_runs(
-    alpha: Optional[str] = Query(None, description="Filter by alpha name"),
-    profile: Optional[str] = Query(None, description="Filter by market profile"),
+    alpha: str | None = Query(None, description="Filter by alpha name"),
+    profile: str | None = Query(None, description="Filter by market profile"),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     db_path: str = DEFAULT_DB_PATH,
@@ -79,7 +79,7 @@ def get_run(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     objective: str = Query("sharpe_ratio"),
-    min_trades: Optional[int] = Query(None),
+    min_trades: int | None = Query(None),
     db_path: str = DEFAULT_DB_PATH,
 ):
     """Retrieve details and paginated simulation steps for a run."""

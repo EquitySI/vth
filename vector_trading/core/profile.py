@@ -1,11 +1,11 @@
 """Market profiles engine parameterizing market microstructures, settlement rules, and custom profile validation."""
 
-import os
-import re
 import json
+import re
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from dataclasses import dataclass, field, asdict
-from typing import Optional, List, Dict, Any, Union
+from typing import Any
+
 import yaml
 
 
@@ -21,18 +21,18 @@ class MarketProfile:
     allow_short: bool  # Can the account hold negative shares?
     settlement_days: float  # Delay before purchased shares can be sold (T+2.5, T+1, T+0)
     board_lot: int  # Order rounding unit (e.g. 100 shares in VN, 1 in US)
-    price_band_pct: Optional[float]  # Price ceiling/floor band (+/- 7% HSX, +/- 10% HNX)
+    price_band_pct: float | None  # Price ceiling/floor band (+/- 7% HSX, +/- 10% HNX)
     tax_on_sell_bps: float  # Withholding transaction tax on sales (e.g. 10 bps for VN)
     maker_fee_bps: float  # Exchange/broker commission for passive limit orders
     taker_fee_bps: float  # Exchange/broker commission for aggressive market orders
     initial_margin_pct: float = 1.0  # Margin requirement (1.0 for cash equity, 0.17 for VN30F)
-    trading_sessions: List[str] = field(default_factory=lambda: ["09:00-11:30", "13:00-14:45"])
+    trading_sessions: list[str] = field(default_factory=lambda: ["09:00-11:30", "13:00-14:45"])
     position_mode: str = (
         "long_short"  # "long_only", "short_only", "long_short", "long_short_balanced"
     )
     source: str = "built-in"  # "built-in" or path to custom profile file
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
@@ -97,7 +97,7 @@ US_EQUITY = MarketProfile(
     source="built-in",
 )
 
-PROFILES: Dict[str, MarketProfile] = {
+PROFILES: dict[str, MarketProfile] = {
     "vn_stock_hsx": VN_STOCK_HSX,
     "VN_STOCK_HSX": VN_STOCK_HSX,
     "vn_futures_vn30": VN_FUTURES_VN30,
@@ -109,7 +109,7 @@ PROFILES: Dict[str, MarketProfile] = {
 }
 
 
-def validate_profile_dict(data: Dict[str, Any], source: str = "custom") -> MarketProfile:
+def validate_profile_dict(data: dict[str, Any], source: str = "custom") -> MarketProfile:
     """Validate a custom profile dictionary against strict schema rules.
 
     Raises:
@@ -120,7 +120,7 @@ def validate_profile_dict(data: Dict[str, Any], source: str = "custom") -> Marke
             f"Profile configuration must be a dictionary/mapping, got {type(data)}."
         )
 
-    errors: List[str] = []
+    errors: list[str] = []
 
     # 1. market_id
     market_id = data.get("market_id")
@@ -242,13 +242,13 @@ def validate_profile_dict(data: Dict[str, Any], source: str = "custom") -> Marke
     )
 
 
-def load_profile_file(path: Union[str, Path]) -> MarketProfile:
+def load_profile_file(path: str | Path) -> MarketProfile:
     """Load and validate a custom profile from a YAML or JSON file."""
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"Profile configuration file not found: {p}")
 
-    with open(p, "r", encoding="utf-8") as f:
+    with open(p, encoding="utf-8") as f:
         if p.suffix in (".yaml", ".yml"):
             data = yaml.safe_load(f)
         elif p.suffix == ".json":
@@ -270,7 +270,7 @@ def register_profile(profile: MarketProfile):
     PROFILES[profile.market_id.lower()] = profile
 
 
-def discover_custom_profiles() -> List[MarketProfile]:
+def discover_custom_profiles() -> list[MarketProfile]:
     """Scan search paths for custom profile definitions (.yaml/.json)."""
     search_dirs = [
         Path("profiles"),
@@ -320,7 +320,7 @@ def get_profile(name_or_path: str) -> MarketProfile:
     )
 
 
-def list_profiles() -> List[MarketProfile]:
+def list_profiles() -> list[MarketProfile]:
     """Return all unique registered profiles (built-in and custom)."""
     discover_custom_profiles()
     unique = {}
