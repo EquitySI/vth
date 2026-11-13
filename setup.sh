@@ -1,184 +1,310 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# VectorTrading: Educational Environment Setup Script
+# VectorTrading: Setup Script (Spec 18 §2)
 # ==============================================================================
 # Usage:
-#   bash setup.sh
+#   bash setup.sh                       # core + dev tools
+#   bash setup.sh --no-dev              # core only
+#   bash setup.sh --with binance,tui    # extra dependency groups
+#   bash setup.sh --link-cli            # link pbt into ~/.local/bin
+#   bash setup.sh --link-skill DIR      # link skill into DIR/vector-trading
 # ==============================================================================
 
 set -euo pipefail
 
-# Colors
-GREEN='\033[0;32m'
-BLUE='\033[0;34m'
-YELLOW='\033[1;33m'
-RED='\033[0;31m'
-BOLD='\033[1m'
-NC='\033[0m' # No Color
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-echo -e "${BOLD}${BLUE}"
-cat << 'EOF'
- __      __        _              _______             _ _             
- \ \    / /       | |            |__   __|           | (_)            
-  \ \  / /__  ___| |_ ___  _ __     | |_ __ __ _  __| |_ _ __   __ _ 
-   \ \/ / _ \/ __| __/ _ \| '__|    | | '__/ _` |/ _` | | '_ \ / _` |
-    \  /  __/ (__| || (_) | |       | | | | (_| | (_| | | | | | (_| |
-     \/ \___|\___|\__\___/|_|       |_|_|  \__,_|\__,_|_|_| |_|\__, |
-                                                                __/ |
-     A Minimalist Vectorized Quantitative Trading Framework    |___/ 
-EOF
-echo -e "${NC}"
+DEV=true
+EXTRAS=""
+LINK_CLI=false
+LINK_SKILL_DIR=""
+CLEAN=false
+NO_DATA=false
 
-echo -e "${BLUE}[1/7] Checking Python runtime...${NC}"
-if ! command -v python3 &>/dev/null; then
-    echo -e "${RED}Error: python3 is not installed or not in PATH.${NC}" >&2
-    exit 1
-fi
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --no-dev)
+            DEV=false
+            shift
+            ;;
+        --dev)
+            DEV=true
+            shift
+            ;;
+        --clean)
+            CLEAN=true
+            shift
+            ;;
+        --no-data)
+            NO_DATA=true
+            shift
+            ;;
+        --with=*)
+            EXTRAS_ARG="${1#*=}"
+            if [[ -z "$EXTRAS_ARG" ]]; then
+                echo "Error: --with requires an argument (e.g. --with binance,tui)" >&2
+                exit 1
+            fi
+            if [[ -z "$EXTRAS" ]]; then
+                EXTRAS="$EXTRAS_ARG"
+            else
+                EXTRAS="${EXTRAS},$EXTRAS_ARG"
+            fi
+            shift
+            ;;
+        --with)
+            if [[ $# -lt 2 || "$2" == --* ]]; then
+                echo "Error: --with requires an argument (e.g. --with binance,tui)" >&2
+                exit 1
+            fi
+            if [[ -z "$EXTRAS" ]]; then
+                EXTRAS="$2"
+            else
+                EXTRAS="${EXTRAS},$2"
+            fi
+            shift 2
+            ;;
+        --link-cli)
+            LINK_CLI=true
+            shift
+            ;;
+        --link-skill=*)
+            LINK_SKILL_DIR="${1#*=}"
+            if [[ -z "$LINK_SKILL_DIR" ]]; then
+                echo "Error: --link-skill requires a directory argument (e.g. --link-skill DIR)" >&2
+                exit 1
+            fi
+            shift
+            ;;
+        --link-skill)
+            if [[ $# -lt 2 || "$2" == --* ]]; then
+                echo "Error: --link-skill requires a directory argument (e.g. --link-skill DIR)" >&2
+                exit 1
+            fi
+            LINK_SKILL_DIR="$2"
+            shift 2
+            ;;
+        -h|--help)
+            echo "Usage: bash setup.sh [OPTIONS]"
+            echo ""
+            echo "Options:"
+            echo "  --no-dev              Install core package only (skip dev tools)"
+            echo "  --with GROUPS         Extra dependency groups (comma-separated, e.g. binance,tui)"
+            echo "  --link-cli            Link pbt into ~/.local/bin"
+            echo "  --link-skill DIR      Link agent skill into DIR/vector-trading"
+            echo "  --clean               Remove and recreate virtual environment"
+            echo "  --no-data             Skip sample panel check/generation"
+            echo "  -h, --help            Show this help message"
+            exit 0
+            ;;
+        *)
+            echo "Error: Unknown option: $1" >&2
+            echo "Usage: bash setup.sh [--no-dev] [--with GROUPS] [--link-cli] [--link-skill DIR]" >&2
+            exit 1
+            ;;
+    esac
+done
 
-PY_VERSION=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
-PY_MAJOR=$(echo "$PY_VERSION" | cut -d. -f1)
-PY_MINOR=$(echo "$PY_VERSION" | cut -d. -f2)
-
-if [ "$PY_MAJOR" -lt 3 ] || [ "$PY_MINOR" -lt 10 ]; then
-    echo -e "${RED}Error: Python 3.10+ is required. Found Python $PY_VERSION.${NC}" >&2
-    exit 1
-fi
-echo -e "${GREEN}✓ Found Python $PY_VERSION${NC}"
-
-# Check/Create virtualenv
-echo -e "${BLUE}[2/7] Checking Python virtual environment...${NC}"
-if [ -z "${VIRTUAL_ENV:-}" ]; then
-    if [ ! -d ".venv" ]; then
-        echo -e "${YELLOW}Creating virtualenv at .venv...${NC}"
-        python3 -m venv .venv
+run_cmd() {
+    local cmd="$1"
+    local output
+    if ! output=$(eval "$cmd" 2>&1); then
+        echo "Command failed: $cmd" >&2
+        if [ -n "$output" ]; then
+            echo "$output" >&2
+        fi
+        exit 1
     fi
-    echo -e "${YELLOW}Activating .venv...${NC}"
+}
+
+# ------------------------------------------------------------------------------
+# Step 1: Check Python >= 3.11
+# ------------------------------------------------------------------------------
+if command -v python3 &>/dev/null; then
+    PYTHON_CMD="python3"
+elif command -v python &>/dev/null; then
+    PYTHON_CMD="python"
+else
+    echo "Error: python3 is not installed or not in PATH." >&2
+    exit 1
+fi
+
+PY_VER_INFO=$("$PYTHON_CMD" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro} {sys.version_info.major} {sys.version_info.minor}")' 2>/dev/null || true)
+if [ -z "$PY_VER_INFO" ]; then
+    echo "Error: Failed to determine Python version using $PYTHON_CMD." >&2
+    exit 1
+fi
+read -r PY_FULL PY_MAJOR PY_MINOR <<< "$PY_VER_INFO"
+
+if [ "$PY_MAJOR" -lt 3 ] || { [ "$PY_MAJOR" -eq 3 ] && [ "$PY_MINOR" -lt 11 ]; }; then
+    echo "Error: Python >= 3.11 is required. Found Python $PY_FULL." >&2
+    exit 1
+fi
+echo "[1/8] Verified Python $PY_FULL (>= 3.11)"
+
+# ------------------------------------------------------------------------------
+# Step 2: Create .venv if no virtual environment is active
+# ------------------------------------------------------------------------------
+if [ "$CLEAN" = true ] && [ -d ".venv" ]; then
+    rm -rf .venv
+fi
+
+VENV_CREATED=false
+if [ -n "${VIRTUAL_ENV:-}" ]; then
+    VENV_STATUS="already active ($VIRTUAL_ENV)"
+elif [ -d ".venv" ]; then
+    # shellcheck disable=SC1091
     source .venv/bin/activate
-fi
-echo -e "${GREEN}✓ Virtualenv active: $(which python)${NC}"
-
-# Ensure directories
-echo -e "${BLUE}[3/7] Setting up project directory scaffolding...${NC}"
-mkdir -p data alphas experiments skills/vector-trading web/dist ~/.local/bin ~/.vector-trading
-
-# Check Pip installer
-echo -e "${BLUE}[4/7] Installing VectorTrading package in editable mode...${NC}"
-if command -v uv &>/dev/null; then
-    echo -e "${GREEN}Using uv for fast package installation...${NC}"
-    uv pip install -e .
+    VENV_STATUS="already exists (.venv)"
 else
-    pip install -e .
+    if command -v uv &>/dev/null; then
+        run_cmd "uv venv .venv"
+    else
+        run_cmd "$PYTHON_CMD -m venv .venv"
+    fi
+    # shellcheck disable=SC1091
+    source .venv/bin/activate
+    VENV_STATUS="created (.venv)"
+    VENV_CREATED=true
 fi
-echo -e "${GREEN}✓ VectorTrading package installed${NC}"
-
-# Generate Sample Panel if not exists
-echo -e "${BLUE}[5/7] Checking market data panel...${NC}"
-SAMPLE_DATA="data/sample_vn30_panel.parquet"
-if [ ! -f "$SAMPLE_DATA" ]; then
-    echo -e "${YELLOW}Generating 5-year multi-asset sample panel ($SAMPLE_DATA)...${NC}"
-    python3 - << 'PYEOF'
-import datetime
-import math
-import random
-import polars as pl
-
-symbols = [
-    "ACB", "BCM", "BID", "BVH", "CTG", "FPT", "GAS", "GVR", "HDB", "HPG",
-    "MBB", "MSN", "MWG", "PLX", "POW", "SAB", "SHB", "SSB", "SSI", "STB",
-    "TCB", "TPB", "VCB", "VHM", "VIB", "VIC", "VJC", "VNM", "VPB", "VRE"
-]
-
-start_date = datetime.date(2021, 1, 1)
-n_days = 1250 # ~5 trading years
-
-dates = []
-curr = start_date
-while len(dates) < n_days:
-    if curr.weekday() < 5: # Monday-Friday
-        dates.append(curr)
-    curr += datetime.timedelta(days=1)
-
-random.seed(42)
-rows = []
-
-for sym in symbols:
-    # Base price between 15.0 and 120.0 (thousand VND)
-    base_px = random.uniform(20.0, 95.0)
-    drift = random.uniform(0.0001, 0.0004)
-    vol = random.uniform(0.015, 0.028)
-    
-    px = base_px
-    for d in dates:
-        ret = random.gauss(drift, vol)
-        open_px = round(px * (1 + random.gauss(0, 0.005)), 2)
-        close_px = round(open_px * (1 + ret), 2)
-        high_px = round(max(open_px, close_px) * (1 + abs(random.gauss(0, 0.008))), 2)
-        low_px = round(min(open_px, close_px) * (1 - abs(random.gauss(0, 0.008))), 2)
-        volume = float(random.randint(500_000, 15_000_000))
-        
-        dt = datetime.datetime.combine(d, datetime.time(15, 0, 0))
-        rows.append({
-            "datetime": dt,
-            "symbol": sym,
-            "open": open_px,
-            "high": high_px,
-            "low": low_px,
-            "close": close_px,
-            "volume": volume,
-        })
-        px = max(1.0, close_px)
-
-df = pl.DataFrame(rows).sort(["datetime", "symbol"])
-df.write_parquet("data/sample_vn30_panel.parquet")
-print(f"Generated {len(df)} rows across {len(symbols)} symbols.")
-PYEOF
-    echo -e "${GREEN}✓ Generated $SAMPLE_DATA${NC}"
+if [ "$VENV_CREATED" = true ]; then
+    echo "[2/8] Created virtual environment (.venv)"
 else
-    echo -e "${GREEN}✓ Existing data found at $SAMPLE_DATA${NC}"
+    echo "[2/8] Virtual environment $VENV_STATUS"
 fi
 
-# Link Antigravity Skill
-echo -e "${BLUE}[6/7] Linking Antigravity / Agent Skill...${NC}"
-SKILL_SRC="$SCRIPT_DIR/skills/vector-trading/SKILL.md"
-SKILL_DEST_DIR="$HOME/.gemini/antigravity-cli/skills/vector-trading"
-if [ -d "$HOME/.gemini/antigravity-cli/skills" ]; then
-    mkdir -p "$SKILL_DEST_DIR"
-    ln -sfn "$SKILL_SRC" "$SKILL_DEST_DIR/SKILL.md"
-    echo -e "${GREEN}✓ Linked skill to $SKILL_DEST_DIR/SKILL.md${NC}"
+# ------------------------------------------------------------------------------
+# Step 3: Install the package in editable mode
+# ------------------------------------------------------------------------------
+if [ "$DEV" = true ]; then
+    if [ -n "$EXTRAS" ]; then
+        INSTALL_EXTRAS="dev,$EXTRAS"
+    else
+        INSTALL_EXTRAS="dev"
+    fi
 else
-    echo -e "${YELLOW}Note: ~/.gemini/antigravity-cli/skills not found. Skill remains at skills/vector-trading/SKILL.md${NC}"
+    INSTALL_EXTRAS="$EXTRAS"
 fi
 
-# Symlink CLI
-echo -e "${BLUE}[7/7] Setting up global CLI symlink ('pbt')...${NC}"
-PBT_BIN="$(which pbt 2>/dev/null || true)"
-if [ -n "$PBT_BIN" ]; then
-    ln -sfn "$PBT_BIN" "$HOME/.local/bin/pbt"
-    echo -e "${GREEN}✓ Linked $PBT_BIN to ~/.local/bin/pbt${NC}"
+if [ -n "$INSTALL_EXTRAS" ]; then
+    INSTALL_TARGET=".[$INSTALL_EXTRAS]"
+else
+    INSTALL_TARGET="."
 fi
 
-# Verification Sanity Test
-echo ""
-echo -e "${BLUE}Running quick verification sanity check...${NC}"
-python3 -c "
-import polars as pl
-from vector_trading import DataFrame, Series, ta, register_alpha
-print('✓ vector_trading core imports successful.')
-"
+VENV_DIR="${VIRTUAL_ENV:-$PWD/.venv}"
+MARKER_FILE="$VENV_DIR/.setup_installed_target"
 
-echo ""
-echo -e "${BOLD}${GREEN}========================================================================${NC}"
-echo -e "${BOLD}${GREEN}   VectorTrading Environment Setup Complete! 🚀                         ${NC}"
-echo -e "${BOLD}${GREEN}========================================================================${NC}"
-echo ""
-echo -e "You can now run (100% standalone, zero server required):"
-echo -e "  ${BOLD}pbt simulate --strategy alphas/sample_momentum.py${NC}      # Submit standalone simulation"
-echo -e "  ${BOLD}pbt optimize --strategy alphas/vn30f_trend_atr.py${NC}      # Run grid optimization & snapshots"
-echo -e "  ${BOLD}pbt runs list --page 1 --page-size 10${NC}                  # Query, filter & paginate runs"
-echo -e "  ${BOLD}pbt alphas list --strategy alphas/sample_momentum.py${NC}   # Inspect registered alpha catalog"
-echo -e "  ${BOLD}pbt data inspect data/sample_vn30_panel.parquet${NC}         # Inspect sample data"
-echo -e "  ${BOLD}pbt serve --open${NC}                                        # (Optional) Start thin API & Web UI"
-echo ""
+ALREADY_INSTALLED=false
+if [ -f "$MARKER_FILE" ] && [ "$(cat "$MARKER_FILE" 2>/dev/null)" = "$INSTALL_TARGET" ]; then
+    if python -c "import vector_trading" &>/dev/null; then
+        ALREADY_INSTALLED=true
+    fi
+fi
+
+if [ "$ALREADY_INSTALLED" = true ]; then
+    echo "[3/8] Package already installed in editable mode ($INSTALL_TARGET)"
+else
+    if command -v uv &>/dev/null; then
+        INSTALL_CMD="uv pip install -e \"$INSTALL_TARGET\""
+    else
+        INSTALL_CMD="pip install -e \"$INSTALL_TARGET\""
+    fi
+    run_cmd "$INSTALL_CMD"
+    echo "$INSTALL_TARGET" > "$MARKER_FILE" 2>/dev/null || true
+    echo "[3/8] Installed package in editable mode ($INSTALL_TARGET)"
+fi
+
+# ------------------------------------------------------------------------------
+# Step 4: Create working directories
+# ------------------------------------------------------------------------------
+if [ -d "data" ] && [ -d "alphas" ] && [ -d "profiles" ] && [ -d "experiments" ]; then
+    echo "[4/8] Working directories already exist (data/, alphas/, profiles/, experiments/)"
+else
+    mkdir -p data alphas profiles experiments
+    echo "[4/8] Created working directories (data/, alphas/, profiles/, experiments/)"
+fi
+
+# ------------------------------------------------------------------------------
+# Step 5: Generate the sample panel if missing
+# ------------------------------------------------------------------------------
+SAMPLE_PANEL="data/sample_crypto_panel.parquet"
+if [ "$NO_DATA" = true ]; then
+    echo "[5/8] Sample panel skipped (--no-data)"
+elif [ -f "$SAMPLE_PANEL" ]; then
+    echo "[5/8] Sample panel already exists ($SAMPLE_PANEL)"
+else
+    if command -v pbt &>/dev/null && pbt data sample --help &>/dev/null; then
+        run_cmd "pbt data sample -o $SAMPLE_PANEL --seed 7"
+        echo "[5/8] Generated sample panel ($SAMPLE_PANEL)"
+    else
+        echo "[5/8] Sample panel skipped (pbt data sample not yet implemented)"
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# Step 6: Smoke test (enabled once CLI-03 lands)
+# ------------------------------------------------------------------------------
+if command -v pbt &>/dev/null && pbt version &>/dev/null && pbt backtest --help 2>&1 | grep -q -- "--no-save"; then
+    run_cmd "pbt version"
+    if [ -f "$SAMPLE_PANEL" ]; then
+        run_cmd "pbt data validate $SAMPLE_PANEL"
+    fi
+    run_cmd "pbt backtest -a sample_momentum --no-save --json"
+    echo "[6/8] Smoke test passed"
+else
+    echo "[6/8] Smoke test skipped (CLI-03 not yet merged)"
+fi
+
+# ------------------------------------------------------------------------------
+# Step 7: Optional links
+# ------------------------------------------------------------------------------
+if [ "$LINK_CLI" = false ] && [ -z "$LINK_SKILL_DIR" ]; then
+    echo "[7/8] Optional links skipped (no --link-* flags)"
+else
+    LINKS_ALREADY_CONFIGURED=true
+
+    if [ "$LINK_CLI" = true ]; then
+        PBT_BIN="$(command -v pbt 2>/dev/null || true)"
+        if [ -z "$PBT_BIN" ] && [ -f "$VENV_DIR/bin/pbt" ]; then
+            PBT_BIN="$VENV_DIR/bin/pbt"
+        fi
+        if [ -z "$PBT_BIN" ]; then
+            echo "Command failed: link pbt (binary not found)" >&2
+            exit 1
+        fi
+        CLI_TARGET_DIR="$HOME/.local/bin"
+        CLI_LINK="$CLI_TARGET_DIR/pbt"
+        if [ -L "$CLI_LINK" ] && [ "$(readlink "$CLI_LINK")" = "$PBT_BIN" ]; then
+            :
+        else
+            LINKS_ALREADY_CONFIGURED=false
+            mkdir -p "$CLI_TARGET_DIR"
+            ln -sfn "$PBT_BIN" "$CLI_LINK"
+        fi
+    fi
+
+    if [ -n "$LINK_SKILL_DIR" ]; then
+        SKILL_SRC="$SCRIPT_DIR/skills/vector-trading"
+        SKILL_LINK="$LINK_SKILL_DIR/vector-trading"
+        if [ -L "$SKILL_LINK" ] && [ "$(readlink "$SKILL_LINK")" = "$SKILL_SRC" ]; then
+            :
+        else
+            LINKS_ALREADY_CONFIGURED=false
+            mkdir -p "$LINK_SKILL_DIR"
+            ln -sfn "$SKILL_SRC" "$SKILL_LINK"
+        fi
+    fi
+
+    if [ "$LINKS_ALREADY_CONFIGURED" = true ]; then
+        echo "[7/8] Optional links already configured"
+    else
+        echo "[7/8] Configured optional links"
+    fi
+fi
+
+# ------------------------------------------------------------------------------
+# Step 8: Print next steps
+# ------------------------------------------------------------------------------
+echo "[8/8] Next steps: pbt check -a sample_momentum | pbt backtest -a sample_momentum | pbt optimize -a sample_momentum -g 'lookback=[15,20,25]'"
