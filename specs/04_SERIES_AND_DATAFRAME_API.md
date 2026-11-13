@@ -5,7 +5,8 @@
 | **Status** | Ready |
 | **Milestone** | M1 |
 | **Owner lane** | SER |
-| **Code** | `vector_trading/core/series.py`, `core/dataframe.py`, `core/causality.py` |
+| **Code** | Rust: `crates/vt-frame/src/{series,rolling,dataframe,causality}.rs`; Python classes: `crates/vt-py/src/{series,dataframe}.rs` |
+| **Language** | Implemented in Rust (Polars crate) and exposed to Python as `Series` and `DataFrame`. Strategy authors write Python against this API; nothing in this spec changes for them ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 8). |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md) |
 | **Used by** | [05 TA catalog](05_TA_OPERATOR_CATALOG.md), [06 Causality](06_CAUSALITY_AND_PARITY.md), [11 Alphas](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) |
 
@@ -207,7 +208,9 @@ The guard is a convenience. It is not the proof of causality. The proof is the p
   All methods and all `ta` functions go through it. This keeps the conversion of `NaN` / `inf` to
   `null` in one place.
 - `Series` and `DataFrame` use `__slots__`. They define `__array__` to raise `BannedMethodError`, so
-  NumPy functions cannot silently pull values out.
+  NumPy functions cannot silently pull values out. (NumPy is not a dependency at all, [D-08](24_DECISIONS_AND_OPEN_QUESTIONS.md).)
+- The evaluated alpha is a Rust `Series` already; the engine reads it without any conversion. Strategies never see Rust types other than through these classes.
+- Python Polars is not involved. An optional `DataFrame.from_polars` / `to_polars` interop exists outside alpha evaluation ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 8).
 - Do not add a method that is not in this spec. Open a contract change request instead.
 
 ## 11. Acceptance checklist

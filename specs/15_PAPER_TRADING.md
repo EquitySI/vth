@@ -5,12 +5,21 @@
 | **Status** | Ready for M5. Section 10 (custom feeds and brokers) is a design note for later. |
 | **Milestone** | M5. May start as soon as M2 is accepted; it does not need M3. |
 | **Owner lane** | LIV |
-| **Code** | `vector_trading/paper/`, `cli/cmd_signal.py`, `cli/cmd_paper.py` |
+| **Code** | Rust only: `crates/vt-core/src/paper/` (`PaperCore`, order checks) on the shared `sim/` step, `crates/vt-app/src/paper/` (engine loop, buffer, feeds, broker), `crates/vt-io/src/{binance/stream.rs,paper_state.rs}`, `crates/vt-cli/src/commands/{signal,paper}.rs` |
 | **Depends on** | [06](06_CAUSALITY_AND_PARITY.md), [08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md), [09](09_RISK_AND_WEIGHT_PIPELINE.md), [10](10_BACKTEST_ENGINE.md), [14](14_DATA_LOADING_AND_INGESTION.md) |
-| **Install** | `pip install -e ".[binance]"` (HTTP and WebSocket clients, used only by the Binance feed and fetcher) |
+| **Install** | Nothing extra: the HTTP and stream clients are part of the wheel (cargo feature `binance`, used only by the Binance feed and fetcher) |
 | **Scope decision** | [D-31 to D-34](24_DECISIONS_AND_OPEN_QUESTIONS.md): paper trading on Binance public data, or a custom feed later. **No order is ever sent to any exchange by this project.** |
 
 ---
+
+> **Language.** All of it is Rust: the simulated broker, fill model, risk state, order-level checks
+> and idempotent ids (`PaperCore`, built on the same `Simulator::step` as the backtest ledger), the
+> loop, the bar buffer, the feeds (replay, Binance REST and stream through blocking I/O and threads,
+> no async runtime) and the SQLite state database. Python appears only in the alpha it calls, and,
+> in M6, in optional **custom** feeds and brokers: Python classes that implement the `BarFeed` and
+> `Broker` protocols of section 4 are adapted to the Rust traits by the alpha host
+> ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7). `PaperCore` state is serialized to JSON
+> for the `account` and `risk_state` tables and restored on restart.
 
 ## 1. Goal and limits
 
@@ -52,16 +61,16 @@ there.
 
 | Component | Module | Responsibility |
 |---|---|---|
-| `BarFeed` (protocol) | `paper/feed.py` | Async stream of closed bars plus history. `ReplayFeed` reads a Parquet file. |
-| `BinanceFeed` | `paper/feeds/binance.py` | History from the public REST API, live closed bars from the public WebSocket stream. Section 5. |
-| `BarBuffer` | `paper/buffer.py` | Holds the last `capacity` bar times per symbol and produces a `DataFrame`. |
-| `Broker` (protocol) | `paper/broker.py` | Account state, order submission, fills. The extension point for custom venues. |
-| `PaperBroker` | `paper/paper_broker.py` | The simulated broker: a `SimAccount` plus the fill model of the backtest. |
-| `PaperEngine` | `paper/engine.py` | The loop in section 6, with an injected clock. |
-| `StateStore` | `paper/state.py` | SQLite persistence for restart and audit. |
+| `BarFeed` (protocol) | `vt-app/src/paper/feed.rs` | Async stream of closed bars plus history. `ReplayFeed` reads a Parquet file. |
+| `BinanceFeed` | `vt-io/src/binance/stream.rs` | History from the public REST API, live closed bars from the public WebSocket stream. Section 5. |
+| `BarBuffer` | `vt-app/src/paper/buffer.rs` | Holds the last `capacity` bar times per symbol and produces a `DataFrame`. |
+| `Broker` (protocol) | `vt-app/src/paper/broker.rs` | Account state, order submission, fills. The extension point for custom venues. |
+| `PaperBroker` | `vt-app/src/paper/broker.rs` over `PaperCore` (`vt-core/src/paper/core.rs`) | The simulated broker: a `SimAccount` plus the fill model of the backtest, driven by the same `Simulator::step`. |
+| `PaperEngine` | `vt-app/src/paper/engine.rs` | The loop in section 6, with an injected clock. |
+| `StateStore` | `vt-io/src/paper_state.rs` | SQLite persistence for restart and audit. |
 
-Shared, unchanged from research: `core.registry`, `portfolio.weights`, `portfolio.reconciler`,
-`portfolio.sim_account`, `risk.*`, `engine.fills`.
+Shared, unchanged from research: the registry, and the `weights`, `reconciler`,
+`sim_account`, `risk/*` and `sim/fills` modules, all reached through the one `Simulator::step`.
 
 ## 4. Interfaces
 
@@ -113,7 +122,7 @@ broker's snapshot, so the reconciler works unchanged.
 
 - Holds a `SimAccount` and a queue of submitted orders.
 - When the next bar arrives, it fills queued market orders at that bar's **open** using
-  `engine.fills` with the same slippage, fee and volume rules as the backtest (`fill_at: NEXT_OPEN`).
+  the Rust fill model (`sim/fills.rs`) with the same slippage, fee and volume rules as the backtest (`fill_at: NEXT_OPEN`).
 - It supports `NEXT_OPEN` only. Any other `fill_at` raises `ConfigError` at start.
 - Because it uses the same code and the same timing as the backtest, the replay parity test is exact
   ([Spec 06](06_CAUSALITY_AND_PARITY.md), section 6).
@@ -121,7 +130,7 @@ broker's snapshot, so the reconciler works unchanged.
   bar *t+1*, exactly like the backtest. The paper session therefore does not claim to act at the
   closing price.
 
-## 5. Binance public market data (`paper/feeds/binance.py`, `data/sources/binance.py`)
+## 5. Binance public market data (`vt-io/src/binance/stream.rs`, `data/sources/binance.py`)
 
 Only **public market-data** endpoints are used. No API key, no signed request, no account or order
 endpoint. A test greps the package for order endpoint paths and fails if any appears.
@@ -178,7 +187,7 @@ to 8 are skipped (event `STALE_BAR`). A restart in the middle of the day must no
 
 Order type is `MARKET` only.
 
-## 8. State and control (`paper/state.py`)
+## 8. State and control (`vt-io/src/paper_state.rs`)
 
 One SQLite file (default `./paper.sqlite3`).
 

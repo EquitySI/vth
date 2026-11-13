@@ -5,10 +5,14 @@
 | **Status** | Ready |
 | **Milestone** | Snapshot store for single backtests in M1. Optimization and train/test split in M3. |
 | **Owner lane** | OPT |
-| **Code** | `vector_trading/optimize/`, `vector_trading/store/`, `cli/cmd_optimize.py`, `cli/cmd_runs.py` |
+| **Code** | Rust only: `crates/vt-core/src/optimize/` (grid, constraint, split, rank, overfit), `crates/vt-app/src/optimize/runner.rs`, `crates/vt-io/src/store/`, `crates/vt-cli/src/commands/{optimize,runs}.rs` |
 | **Depends on** | [10 Backtest](10_BACKTEST_ENGINE.md), [11 Registry](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) |
 
 ---
+
+> **Language.** All of it is Rust: grid, constraint, split, ranking, overfitting indicators, the
+> sweep runner (which calls the alpha through the host seam and runs the ledger) and the store
+> (bundled SQLite through `rusqlite`). See [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md).
 
 ## 1. Principles
 
@@ -40,11 +44,13 @@ defaults.
 
 A boolean expression over parameter names, for example `fast_span < slow_span and slow_span - fast_span >= 10`.
 
-It is evaluated by a small evaluator built on `ast` that accepts only: parameter names, numeric and
-string literals, `+ - * / // %`, comparisons, `and`, `or`, `not`, and parentheses. Function calls,
-attribute access and subscripts are rejected with `ConfigError`. Python's `eval` is not used.
+It is evaluated by a small hand-written parser and evaluator in Rust (`optimize/constraint.rs`) that
+accepts only: parameter names, numeric and string literals, `+ - * / // %`, comparisons, `and`, `or`,
+`not`, and parentheses. Function calls, attribute access and subscripts are rejected with
+`ConfigError`. No general expression engine, no Python `eval`.
 
-In Python a callable may be passed instead: `constraint=lambda p: p["fast_span"] < p["slow_span"]`.
+In the Python API a callable may be passed instead: `constraint=lambda p: p["fast_span"] < p["slow_span"]`
+(a user Python function, applied after the Rust expansion).
 
 ### 2.3 Expansion (`optimize/grid.py`)
 
@@ -83,7 +89,7 @@ risk:
 
 Command-line flags override values from the file. Unknown keys are rejected.
 
-## 3. Train/test split (`optimize/split.py`)
+## 3. Train/test split (`crates/vt-core/src/optimize/split.rs`)
 
 | Option | Meaning |
 |---|---|
@@ -136,7 +142,7 @@ def optimize(
 | Ties | Broken by step index, so ranking is deterministic. |
 | Errors | An exception inside one combination is caught, stored in the step's `error` field, and the sweep continues. |
 | Pre-check | The prefix pre-check runs for the first combination and for the best-ranked one, not for all. |
-| Parallelism | `jobs > 1` uses a process pool. Results are identical to `jobs = 1` and ordered by step index. |
+| Parallelism | `jobs > 1` uses a pool of **threads**: each evaluates the alpha (the Python bytecode holds the GIL; every `Series` method releases it) and runs the ledger (no GIL). No processes, so no re-import of strategy files. Results are identical to `jobs = 1` and ordered by step index ([D-44](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Scaling is limited by the share of time spent in Python bytecode ([R-18](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | Artifacts | Equity and trades are stored for the top `top_k_artifacts` steps (both periods). |
 | Progress | The callback receives `(done, total, step_summary)`. The CLI turns it into a progress bar or NDJSON events. |
 
@@ -153,7 +159,7 @@ def optimize(
   A crashed run leaves nothing behind.
 - Rows are never updated. The only destructive operation is `delete_run`, called by an explicit
   user command.
-- The schema is created and upgraded by numbered SQL files in `store/migrations/`. On open, missing
+- The schema is created and upgraded by numbered SQL files in `crates/vt-io/migrations/`. On open, missing
   migrations are applied in order. A database with a newer schema than the code raises `StoreError`.
 
 ### 5.2 Identity and reproducibility
@@ -169,7 +175,7 @@ Reuse: before running, `pbt backtest` and `pbt optimize` look up `config_hash`. 
 same hash exists, the stored result is printed with a notice (`reused run 3fa2...`) and nothing is
 recomputed. `--rerun` forces a new run.
 
-### 5.3 Schema (`store/migrations/0001_init.sql`)
+### 5.3 Schema (`crates/vt-io/migrations/0001_init.sql`)
 
 ```sql
 CREATE TABLE schema_migrations (

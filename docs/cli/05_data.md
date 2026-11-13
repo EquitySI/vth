@@ -1,0 +1,500 @@
+# 05. Data: `pbt data`
+
+Sources: [Spec 14](../../specs/14_DATA_LOADING_AND_INGESTION.md) (all sections);
+[Spec 03](../../specs/03_DATA_MODEL_AND_CONTRACTS.md) §1, §2, §5.1; [Spec 13](../../specs/13_CLI.md) §3.5, §5.
+Common rules: [01_conventions.md](01_conventions.md). Tags: **[spec]** / **[proposed]**
+([legend](README.md#2-legend)). Numbers are illustrative.
+
+## 1. Background
+
+### 1.1 The panel
+
+All market data is a long table, one row per `(symbol, datetime)`:
+
+| Column | Type | Rule |
+|---|---|---|
+| `datetime` | `Datetime("ns","UTC")` | **End time of the bar**, UTC. A 1-hour bar opening at 12:00 UTC is stamped `13:00:00Z`; a `binance_spot` daily bar for 2026-03-02 is stamped `2026-03-03T00:00:00Z`. |
+| `symbol` | String | Non-empty, case-sensitive |
+| `open`, `high`, `low`, `close` | Float64 | `> 0`; `high >= max(open, close)`; `low <= min(open, close)` |
+| `volume` | Float64 | `>= 0` |
+| `adj_factor` | Float64 | Optional, reserved; must be `1.0` on every row if present |
+| other numeric columns | numeric | Passed through (`quote_volume`, `trades`) |
+
+Accepted input: Parquet (preferred), CSV, or a directory of Parquet files (one per symbol; the symbol
+comes from a `symbol` column or the file name). Column aliases are matched case-insensitively:
+`date`/`time`/`timestamp`/`ts` -> `datetime`, `ticker`/`code` -> `symbol`, `vol` -> `volume`. An
+`adj_close` column is ignored with a notice. Naive datetimes are assumed UTC (notice on stderr);
+date-only values need a profile (the session close of that day is used).
+
+### 1.2 Datasets and sidecars
+
+A **dataset** is a Parquet panel in the data directory (default `./data`) with an optional sidecar
+`<name>.meta.json`. `<name>` is the file name without `.parquet`; datasets created by the tool match
+`^[a-z0-9_]{1,64}$`. The sidecar is written atomically **after** the Parquet file:
+
+```json
+{"schema": "vt.dataset.v1", "name": "binance_1h", "source": "binance",
+ "created_at": "2026-03-01T10:00:00Z", "updated_at": "2026-03-05T08:30:00Z",
+ "recipe": {"command": "fetch", "symbols": ["BTCUSDT", "ETHUSDT"], "interval": "1h",
+            "start": "2025-01-01T00:00:00Z", "end": null, "base_url": "https://api.binance.com"},
+ "rows": 17280, "symbols": 2, "interval": "1h",
+ "first_datetime": "2025-01-01T01:00:00Z", "last_datetime": "2026-03-05T08:00:00Z",
+ "fingerprint": "vt1:...", "size_bytes": 912345}
+```
+
+- `source` is `binance`, `sample` or `import`. A Parquet file without a sidecar is still listed with
+  `source: unknown` and statistics from the Parquet metadata.
+- If the file's fingerprint differs from the sidecar's, `data list` marks the dataset `modified` and
+  recomputes the statistics.
+- `recipe.end: null` means "up to the latest closed bar at download time".
+- A dataset name containing a path separator or `..` is a `DataError`.
+
+### 1.3 Fingerprint
+
+`vt1:<sha256 hex>` of the file content (files up to 256 MB) or of size plus the first and last 64 MB
+(larger files); a directory hashes the sorted list of `(relative path, file fingerprint)`. It identifies
+the **file**, so the same bars with a different compression give a different value (accepted).
+
+### 1.4 Command summary
+
+| Command | Milestone | Network | `--ndjson` |
+|---|---|---|---|
+| `data inspect FILE` | M1 | no | no |
+| `data validate FILE` | M1 | no | no |
+| `data convert FILE` | M1 | no | no |
+| `data sample` | M1 | no | no |
+| `data fetch binance` | M2 | **yes**, public data only | yes |
+| `data list` | M2 | no | no |
+| `data show NAME` | M2 | no | no |
+| `data preview NAME` | M2 | no | no |
+| `data refresh NAME` | M2 | **yes** | yes |
+
+Extra flag for the dataset commands (not a global option) **[proposed]**: `--data-dir DIR` (default
+`./data`) on `list`, `show`, `preview`, `refresh`.
+
+---
+
+## 2. `pbt data inspect FILE`
+
+**Purpose.** Fast facts about a data file. It reads Parquet metadata and summary statistics, not every
+row (a 1 GB file returns in under 2 seconds).
+
+| Argument / flag | Default | Meaning |
+|---|---|---|
+| `FILE` | required | Parquet file, CSV file or directory. |
+| `--profile ID\|PATH` | none | Needed only for date-only input **[proposed]**. |
+| `--interval STR` | inferred | Force the interval. |
+
+The interval is inferred from the most common gap between consecutive rows of a symbol.
+
+Markdown:
+
+````markdown
+## Data: data/sample_crypto_panel.parquet
+
+| Field | Value |
+|---|---|
+| Rows | 34504 |
+| Symbols | 8 |
+| First bar | 2025-01-01T01:00:00Z |
+| Last bar | 2025-06-30T00:00:00Z |
+| Interval | 1h |
+| Fingerprint | vt1:9c1f0e5ab27d... |
+
+### Columns
+
+| Column | Type | Nulls |
+|---|---|---:|
+| datetime | Datetime(time_unit='ns', time_zone='UTC') | 0 |
+| symbol | String | 0 |
+| open | Float64 | 0 |
+| high | Float64 | 0 |
+| low | Float64 | 0 |
+| close | Float64 | 0 |
+| volume | Float64 | 0 |
+| quote_volume | Float64 | 0 |
+| trades | Float64 | 0 |
+
+### Symbols
+
+```text
+SYM01USDT, SYM02USDT, SYM03USDT, SYM04USDT, SYM05USDT, SYM06USDT, SYM07USDT, SYM08USDT
+```
+````
+
+(The Symbols block lists the first 50 symbols; add `... and N more` after the list when there are more.)
+
+JSON (`vt.data.inspect.v1`):
+
+```json
+{"ok": true, "schema": "vt.data.inspect.v1",
+ "data": {"path": "data/sample_crypto_panel.parquet", "rows": 34504, "symbols": 8,
+          "symbol_list": ["SYM01USDT", "SYM02USDT"], "start": "2025-01-01T01:00:00Z",
+          "end": "2025-06-30T00:00:00Z", "interval": "1h",
+          "columns": [{"name": "datetime", "dtype": "Datetime(time_unit='ns', time_zone='UTC')", "nulls": 0}],
+          "fingerprint": "vt1:9c1f0e5ab27d..."}}
+```
+
+Errors: missing file or unreadable schema -> `DATA_ERROR`.
+
+---
+
+## 3. `pbt data validate FILE`
+
+**Purpose.** Full panel validation with a problem report.
+
+| Argument / flag | Default | Meaning |
+|---|---|---|
+| `FILE` | required | Panel file or directory. |
+| `--profile ID\|PATH` | none | Enables the session checks (`outside_session`, `non_trading_day`) and date-only input. |
+
+Exit code: **0** when there is no `error`-severity problem (warnings allowed); **1** with
+`DATA_ERROR` when any error exists ([01 §7](01_conventions.md#7-report-commands-check-validate-lint-proposed)).
+
+### 3.1 Rules ([Spec 14](../../specs/14_DATA_LOADING_AND_INGESTION.md) §4)
+
+| Rule id | Severity | Check |
+|---|---|---|
+| `missing_column` | error | A required column is absent |
+| `wrong_type` | error | A column cannot be cast to its type |
+| `null_value` | error | Null in a required column |
+| `duplicate_key` | error | `(symbol, datetime)` appears twice |
+| `non_positive_price` | error | `open`, `high`, `low` or `close` `<= 0` |
+| `high_low_order` | error | `high < max(open, close)` or `low > min(open, close)` |
+| `negative_volume` | error | `volume < 0` |
+| `unsupported_adj_factor` | error | `adj_factor` present and not `1.0` on every row |
+| `empty_panel` | error | No rows |
+| `mixed_interval` | warning | More than 5% of gaps differ from the inferred interval |
+| `outside_session` | warning | An intraday bar ends outside the profile's sessions |
+| `non_trading_day` | warning | A bar on a weekday excluded by the weekmask or on a holiday |
+| `price_jump` | warning | Close changes by more than 50% in one bar |
+| `stale_symbol` | warning | A symbol's last bar is more than 20 bars before the panel end |
+| `short_history` | warning | A symbol with fewer than 60 bars |
+
+### 3.2 Markdown (passing, with warnings)
+
+```markdown
+## Data validation: data/sample_crypto_panel.parquet
+
+| Field | Value |
+|---|---|
+| Valid | true |
+| Problems | 2 (0 errors, 2 warnings) |
+
+| Severity | Rule | Symbol | Time | Message |
+|---|---|---|---|---|
+| warning | short_history | SYM08USDT | - | symbol has 48 bars; fewer than 60 |
+| warning | mixed_interval | - | - | 0.3% of gaps differ from 1h |
+```
+
+The table lists at most the first **100** problems; when there are more, the line
+`Showing 100 of 412 problems.` follows it.
+
+### 3.3 JSON (`vt.data.validate.v1`)
+
+```json
+{"ok": true, "schema": "vt.data.validate.v1",
+ "data": {"valid": true, "problem_count": 2,
+          "problems": [{"rule": "short_history", "severity": "warning", "symbol": "SYM08USDT",
+                        "datetime": null, "message": "symbol has 48 bars; fewer than 60"}]}}
+```
+
+`severity` is an additive field **[proposed]** (the `Problem` type has it; the schema summary of Spec 13
+§5 lists `rule, symbol, datetime, message`). When errors exist, stdout carries the error envelope with
+`code: DATA_ERROR`, `message: "panel is invalid (3 problems)"` and `details` equal to this `data` with
+`valid: false`.
+
+---
+
+## 4. `pbt data convert FILE`
+
+**Purpose.** Normalize a CSV or Parquet file to the panel format and save it as Parquet.
+
+| Argument / flag | Default | Meaning |
+|---|---|---|
+| `FILE` | required | Input file or directory. |
+| `-o, --output FILE` | required | Parquet file to write. |
+| `--profile ID\|PATH` | `binance_spot` | Needed for date-only input and session checks. |
+| `--overwrite` | off | Replace an existing output file **[proposed]**. |
+
+Behaviour: `load_data(FILE, profile=...)` (aliases renamed, datetimes converted to UTC, types cast,
+sorted by `(symbol, datetime)`, interval inferred, validated), then write the Parquet file atomically
+(temporary file in the target directory, rename) and its sidecar with `source: import`. An existing
+output without `--overwrite` is `CONFIG_ERROR`. Validation warnings are summarized once on stderr;
+validation errors are `DATA_ERROR`.
+
+Markdown: a `## Converted data/panel.parquet` record table (`Input`, `Output`, `Rows`, `Symbols`,
+`Interval`, `First bar`, `Last bar`, `Fingerprint`). JSON (`vt.data.convert.v1`, **[proposed schema]**):
+
+```json
+{"ok": true, "schema": "vt.data.convert.v1",
+ "data": {"input": "input.csv", "output": "data/panel.parquet", "rows": 17280, "symbols": 2,
+          "interval": "1h", "start": "2025-01-01T01:00:00Z", "end": "2025-06-30T00:00:00Z",
+          "fingerprint": "vt1:..."}}
+```
+
+Example: `pbt data convert input.csv -o data/panel.parquet --profile binance_spot`.
+
+---
+
+## 5. `pbt data sample`
+
+**Purpose.** Generate the synthetic sample panel so everything works offline from the first minute.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `-o, --output FILE` | `data/sample_crypto_panel.parquet` | Panel file. |
+| `--symbols N` | `8` | Number of fictional symbols `SYM01USDT` .. `SYMnnUSDT`. |
+| `--bars N` | `4320` for `1h`, `720` for `1d`, `8640` for `5m` **[proposed for 5m]** | Bars per symbol. |
+| `--interval 1h\|1d\|5m` | `1h` | Bar interval. |
+| `--seed N` | `7` | Seed; the committed sample uses 7. |
+| `--instruments-out FILE` | `<output dir>/sample_instruments.csv` **[proposed flag]** | Instruments table. |
+| `--overwrite` | off | Replace existing files **[proposed]**; without it an existing output is `CONFIG_ERROR`. |
+
+Properties ([Spec 14](../../specs/14_DATA_LOADING_AND_INGESTION.md) §7): fictional symbols only; 24x7
+UTC bars stamped at their end; geometric Brownian motion with a common market factor; OHLC rules hold;
+log-normal volume plus `quote_volume` and `trades` columns; one symbol starts late and one has a
+12-bar gap; per-symbol `lot_size`, `min_qty`, `min_notional`, `tick_size` in the instruments table. The
+generator is part of the Rust core and uses its own seeded PRNG and `libm` (never NumPy), so the
+same seed gives an **identical table** on every machine (the Parquet bytes also depend on the writer version). It passes `pbt data validate` with zero errors
+and writes a sidecar with `source: sample`.
+
+Markdown: `## Sample data` record table (`Output`, `Instruments`, `Rows`, `Symbols`, `Interval`,
+`Seed`, `Fingerprint`). JSON (`vt.data.sample.v1`, **[proposed schema]**):
+
+```json
+{"ok": true, "schema": "vt.data.sample.v1",
+ "data": {"output": "data/sample_crypto_panel.parquet", "instruments_output": "data/sample_instruments.csv",
+          "rows": 34504, "symbols": 8, "interval": "1h", "seed": 7,
+          "start": "2025-01-01T01:00:00Z", "end": "2025-06-30T00:00:00Z", "fingerprint": "vt1:..."}}
+```
+
+Example: `pbt data sample -o data/sample_crypto_panel.parquet --seed 7`.
+
+---
+
+## 6. `pbt data fetch binance`
+
+**Purpose.** Download **public** Binance klines and symbol filters into a Parquet panel with progress
+and cancel. Only public market-data endpoints are used: no API key, no account endpoint, nothing
+signed. Built into the wheel (cargo feature `binance`; a build without it gives `CONFIG_ERROR` with that
+install hint **[proposed]**).
+
+### 6.1 Flags
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--symbols A,B,C` | required | Comma-separated symbols (`BTCUSDT,ETHUSDT`). Each is checked against the exchange's symbol list first; an unknown or non-trading symbol is `DATA_ERROR` naming it with the closest match. |
+| `--interval I` | required | One of `1m 3m 5m 15m 30m 1h 2h 4h 6h 8h 12h 1d`. |
+| `--from DATE` | required (not with `--append`) | Start of the range. |
+| `--to DATE` | latest closed bar | End of the range. Omit it to keep "up to the latest closed bar" in the recipe (`end: null`). |
+| `-o, --output FILE` | required **[proposed]** | Parquet file to write (the dataset name is the file stem). |
+| `--instruments-out FILE` | none | Also write the instruments table (`symbol, lot_size, min_qty, min_notional, tick_size`) from the exchange filters. |
+| `--append` | off | Fetch only closed bars newer than the last bar of the existing output; `--symbols` and `--interval` must match it; `--from` is ignored **[proposed]**. |
+| `--overwrite` | off | Replace an existing output. |
+| `--base-url URL` | `https://api.binance.com` | `https://data-api.binance.vision` is an accepted value **[proposed flag, from Spec 15 §5]**. |
+| (global) `--ndjson` | off | Progress events. |
+
+An existing output without `--append` or `--overwrite` is refused (`CONFIG_ERROR`); `--append` with
+`--overwrite` is `CONFIG_ERROR` **[proposed]**.
+
+### 6.2 Behaviour ([Spec 14](../../specs/14_DATA_LOADING_AND_INGESTION.md) §8)
+
+1. Validate flags and load the exchange symbol list (`BinanceClient.exchange_info`).
+2. For each symbol **in sorted order**, page through `klines` (at most 1,000 rows per request;
+   advance the start time past the last row; remove duplicates at page borders).
+3. Output follows the panel schema; `datetime` is the bar **end** (open time plus the interval) in UTC;
+   columns `open high low close volume` plus `quote_volume` and `trades`. A bar whose end is later than
+   the current time is **dropped**: a file never contains an unfinished bar. No adjustment.
+4. Rate limiting (`429`, `418`): wait for `Retry-After`, then back off exponentially with a cap, and
+   print a notice. A network failure after the retry budget is `DATA_ERROR` carrying the last HTTP status.
+5. Write to a **temporary file in the target directory**, rename on success, then write the sidecar
+   (`source: binance`, with the recipe). Write the instruments table the same way.
+6. Validate the file (rules in section 3.1); gaps are reported, **not filled**; print the summary.
+
+Cancel (`Ctrl-C`, `SIGTERM`, the web cancel button) is checked before each page request and while
+waiting; a request in flight is abandoned; cancelling completes **within 2 seconds**; temporary files are
+deleted; **an existing dataset is exactly as it was** (a cancelled `--append` adds nothing); exit
+code 4 with `CANCELLED`.
+
+### 6.3 Progress ([Spec 14](../../specs/14_DATA_LOADING_AND_INGESTION.md) §8.1)
+
+- Expected bars of a symbol: `ceil((end - start) / interval)`, `end` clamped to the latest closed bar.
+  If a symbol's first page shows it started trading later, its total shrinks and `percent` is clamped
+  so it never decreases.
+- Overall `percent` weights: instruments **0 to 2**, downloading bars **2 to 95** (in proportion to
+  bars received), writing the file **95 to 99**, validating and writing the sidecar **99 to 100**.
+  `100.0` is reported only with the final result.
+- Events are emitted at most 10 times per second and at least once per received page.
+
+### 6.4 Markdown output
+
+stderr shows the bar (terminal only): `[#####---------------]  26.4%  BTCUSDT`. stdout, at the end:
+
+```markdown
+## Fetched binance data
+
+| Field | Value |
+|---|---|
+| Source | binance |
+| Symbols | BTCUSDT, ETHUSDT |
+| Interval | 1h |
+| First bar | 2025-01-01T01:00:00Z |
+| Last bar | 2025-07-01T00:00:00Z |
+| Rows | 8688 |
+| Output | data/binance_1h.parquet |
+| Instruments | data/binance_instruments.parquet |
+| Appended | false |
+| Validation problems | 0 |
+
+Refresh later with: pbt data refresh binance_1h
+```
+
+### 6.5 JSON and NDJSON
+
+JSON (`vt.data.fetch.v1`):
+
+```json
+{"ok": true, "schema": "vt.data.fetch.v1",
+ "data": {"source": "binance", "symbols": ["BTCUSDT", "ETHUSDT"], "interval": "1h",
+          "start": "2025-01-01T01:00:00Z", "end": "2025-07-01T00:00:00Z", "rows": 8688,
+          "output": "data/binance_1h.parquet", "instruments_output": "data/binance_instruments.parquet",
+          "appended": false, "problem_count": 0}}
+```
+
+`start` and `end` are the first and last bar of the output **[proposed meaning]**;
+`instruments_output` is `null` without `--instruments-out`.
+
+NDJSON (`--ndjson`):
+
+```json
+{"event": "start", "command": "data.fetch", "total": 8640}
+{"event": "progress", "stage": "instruments", "label": null, "done": 1, "total": 1, "percent": 2.0}
+{"event": "progress", "stage": "download", "label": "BTCUSDT", "done": 2400, "total": 4320, "percent": 28.3}
+{"event": "progress", "stage": "write", "label": null, "done": 1, "total": 1, "percent": 95.0}
+{"event": "result", "ok": true, "schema": "vt.data.fetch.v1", "data": {}}
+```
+
+### 6.6 Examples
+
+```bash
+pbt data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h \
+    --from 2025-01-01 --to 2025-07-01 -o data/binance_1h.parquet \
+    --instruments-out data/binance_instruments.parquet --ndjson
+pbt data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h -o data/binance_1h.parquet --append
+```
+
+---
+
+## 7. `pbt data list`
+
+**Purpose.** The datasets in the data directory with their metadata. Reads only the top level of the
+directory; every `*.parquet` file is listed, with or without a sidecar.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--data-dir DIR` | `./data` | Directory to list **[proposed flag]**. |
+
+Markdown:
+
+```markdown
+## Datasets
+
+| Name | Source | Symbols | Interval | First bar | Last bar | Rows | Size | Updated |
+|---|---|---:|---|---|---|---:|---:|---|
+| binance_1h | binance | 2 | 1h | 2025-01-01T01:00:00Z | 2025-07-01T00:00:00Z | 8688 | 912,345 | 2026-03-05T08:30:00Z |
+| sample_crypto_panel | sample | 8 | 1h | 2025-01-01T01:00:00Z | 2025-06-30T00:00:00Z | 34504 | 1,204,118 | 2026-03-01T10:00:00Z |
+```
+
+`Size` is in bytes with thousands separators. A dataset whose fingerprint no longer matches its
+sidecar shows `(modified)` after its name. No datasets: the heading and `No datasets in ./data.`
+
+JSON (`vt.data.list.v1`):
+
+```json
+{"ok": true, "schema": "vt.data.list.v1",
+ "data": {"items": [{"name": "binance_1h", "path": "data/binance_1h.parquet", "source": "binance",
+                     "symbols": 2, "interval": "1h", "start": "2025-01-01T01:00:00Z",
+                     "end": "2025-07-01T00:00:00Z", "rows": 8688, "size_bytes": 912345,
+                     "updated_at": "2026-03-05T08:30:00Z", "refreshable": true, "modified": false}]}}
+```
+
+`refreshable` is true when the dataset has a recipe. `modified` is an additive field **[proposed]**.
+
+## 8. `pbt data show NAME`
+
+**Purpose.** One dataset: metadata, columns, how it was downloaded.
+
+Markdown: the list row as a `| Field | Value |` table, `### Columns` (`Column | Type`), `### Recipe` (the
+exact command that recreates it, in a `text` code block such as
+`pbt data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h --from 2025-01-01 -o data/binance_1h.parquet`)
+and `### Symbols`. A dataset without a recipe prints `Recipe: none (source: sample)`.
+
+JSON (`vt.data.show.v1`): the `vt.data.list.v1` item plus `columns [{name, dtype}]`, `recipe` (the sidecar's
+recipe object, or `null`), `fingerprint` and `symbol_list`.
+
+Errors: unknown name or a name containing a separator or `..` -> `DATA_ERROR`.
+
+## 9. `pbt data preview NAME`
+
+**Purpose.** The first rows of a dataset, paged.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--limit N` | `20` | Rows to show; maximum 1,000 (more is `CONFIG_ERROR` **[proposed]**). |
+| `--offset N` | `0` | Rows to skip. |
+| `--symbol S` | none | Only rows of this symbol (`total` counts matching rows). |
+
+Markdown: heading `## Preview: binance_1h`, a table with the dataset's columns, and the footer
+`Showing rows 1 to 20 of 8688. Next page: pbt data preview binance_1h --offset 20`.
+
+JSON (`vt.data.preview.v1`): rows are arrays in column order; datetimes are ISO strings; NaN is `null`.
+
+```json
+{"ok": true, "schema": "vt.data.preview.v1",
+ "data": {"name": "binance_1h", "columns": ["datetime", "symbol", "open", "high", "low", "close", "volume"],
+          "rows": [["2025-01-01T01:00:00Z", "BTCUSDT", 93576.0, 93805.1, 93521.4, 93754.9, 412.7]],
+          "limit": 20, "offset": 0, "total": 8688}}
+```
+
+## 10. `pbt data refresh NAME`
+
+**Purpose.** **Download the dataset's snapshot again** using the recipe in its sidecar (`end: null`
+means the new latest closed bar) and replace the dataset atomically on success.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--append` | off | Fetch only newer bars instead of the whole recipe. |
+| `--data-dir DIR` | `./data` | **[proposed flag]** |
+| (global) `--ndjson` | off | Progress events as in section 6. |
+
+A dataset without a recipe (`sample`, `import`, `unknown`) is refused with `DATA_ERROR` whose message
+says how to create one: `pbt data fetch binance ... -o data/NAME.parquet`. Progress, cancel and
+atomic replacement behave exactly as in sections 6.2 and 6.3: after a cancel or failure the existing
+dataset is untouched. The result document is `vt.data.fetch.v1` with `appended` reflecting `--append`
+and the output path of the dataset.
+
+Examples: `pbt data refresh binance_1h`, `pbt data refresh binance_1h --append --ndjson`.
+
+---
+
+## 11. Errors in this group
+
+| Situation | `error.code` | Exit |
+|---|---|---|
+| File missing, schema violation, empty panel, unknown dataset, dataset without a recipe, unknown exchange symbol, network failure after retries | `DATA_ERROR` | 1 |
+| Existing output without `--append`/`--overwrite`, bad flag combination, `--limit` over 1,000, build without the `binance` feature | `CONFIG_ERROR` | 1 |
+| Bad profile for `--profile` | `PROFILE_INVALID` | 1 |
+| Cancelled | `CANCELLED` | 4 |
+
+## 12. Tests
+
+Recorded responses only; **no network in CI** (`tests/fixtures/binance/`; a `network`-marked test may
+call the real service by hand). Required: pagination, closed-bar filter, bar-end stamping, filters to
+instruments table, retry after a rate-limit response; `--append` equals a single full fetch; percent
+never decreases and stays below 100 until the result; cancel completes within 2 s, leaves no temporary
+file and leaves an existing dataset byte for byte unchanged (exit 4); `data list` shows files with and
+without a sidecar and marks a mismatching one; `refresh` replaces atomically and fails on a dataset
+without a recipe naming `data fetch`; names with a separator or `..` are rejected; a grep test proves
+no order or account endpoint path appears anywhere under `vector_trading/`. Every command has a
+Markdown golden test and a `--json` test validated against its schema.

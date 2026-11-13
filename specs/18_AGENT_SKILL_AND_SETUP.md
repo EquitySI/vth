@@ -27,16 +27,16 @@ Two things make the first hour with the project smooth:
 ```bash
 bash setup.sh                    # core + dev tools
 bash setup.sh --no-dev           # core only
-bash setup.sh --with binance,tui    # extra dependency groups
+bash setup.sh --with interop,tui    # optional cargo features
 bash setup.sh --link-cli         # also link pbt into ~/.local/bin
 bash setup.sh --link-skill DIR   # also link the skill into an agent's skills directory
 ```
 
 | Step | Action | Notes |
 |---|---|---|
-| 1 | Check Python `>= 3.11` | Clear message with the found version otherwise |
+| 1 | Check Python `>= 3.11` and the Rust toolchain (`rustc`, `cargo`, `maturin`) | Clear message with the found version, and how to install Rust (`rustup`) and maturin, otherwise |
 | 2 | Create `.venv` if no virtual environment is active | Uses `uv venv` when `uv` is installed, else `python -m venv` |
-| 3 | Install the package in editable mode | `uv pip install -e ".[dev]"` or `pip install -e ".[dev]"`; extras per flags |
+| 3 | Build and install the package in editable mode | `maturin develop` (compiles the Rust workspace into `vector_trading._core` and installs the `pbt` launcher), or `pip install -e ".[dev]"` (maturin is the build backend); cargo features per flags (`--with interop,tui`) |
 | 4 | Create working directories | `data/`, `alphas/`, `profiles/`, `experiments/` |
 | 5 | Generate the sample panel if missing | `pbt data sample -o data/sample_crypto_panel.parquet --seed 7` |
 | 6 | Smoke test | `pbt version`, `pbt data validate` on the sample, `pbt backtest -a sample_momentum --no-save --json` must exit 0 |
@@ -93,7 +93,7 @@ Length target: under 250 lines. An agent reads it on every use, so it must be sh
 
 ### 3.4 Keeping it true
 
-A test (`tests/integration/test_skill.py`) extracts every fenced `bash` block that starts with `pbt`
+A test (`tests/python/test_skill.py`) extracts every fenced `bash` block that starts with `pbt`
 and every fenced `python` block marked as a strategy file from `SKILL.md`, runs the commands against
 the sample data, and imports the strategy code. If the CLI changes and the skill is not updated, CI
 fails.

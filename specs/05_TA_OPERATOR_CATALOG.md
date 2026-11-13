@@ -5,7 +5,7 @@
 | **Status** | Ready for tier 1 and tier 2. Tier 3 is a backlog. |
 | **Milestone** | Tier 1 in M1, tier 2 in M2, tier 3 in M6 |
 | **Owner lane** | TA (one sub-lane per module file) |
-| **Code** | `vector_trading/ta/` |
+| **Code** | `crates/vt-frame/src/ta/*.rs` and `crates/vt-frame/src/kernels/*.rs` (Rust); custom user operators are Python (`@register_ta`) |
 | **Depends on** | [04 Series API](04_SERIES_AND_DATAFRAME_API.md) |
 
 ---
@@ -48,11 +48,17 @@ The first parameter after the input series may be passed by position, the rest b
 
 ## 3. Operator metadata
 
-Every built-in operator is declared with `@ta_op`:
+Every built-in operator is declared in Rust with the `ta_op!` macro, which registers its metadata
+and its Python-visible signature. The notation below states the contract (Python spelling):
 
 ```python
 @ta_op(kind="ts", memory="decaying", tier=1, outputs=("ema",))
 def ts_ema(x: Series, span: int = 20) -> Series: ...
+```
+
+```rust
+ta_op! { name = "ts_ema", kind = Ts, memory = Decaying, tier = 1, outputs = ["ema"],
+         fn ts_ema(x: &Series, span: usize = 20) -> Result<Series, VtError> { ... } }
 ```
 
 | Field | Values | Meaning |
@@ -244,14 +250,16 @@ Build only on request. Each needs a reference implementation to test against.
 Some indicators cannot be written as one vectorized expression because each output depends on the
 previous output through a branch (KAMA, Parabolic SAR, Supertrend, Heikin-Ashi open).
 
-- They are implemented in `ta/_kernels.py` as plain functions over NumPy arrays:
-  `kernel(arrays..., params) -> array(s)`.
-- The public function calls the kernel once per symbol through a Polars `map_batches` over
-  `symbol`, then returns a `Series`.
-- `ta/_kernels.py` is the only module that may import NumPy.
-- A kernel must be deterministic and must read only indices `<= i` when producing output `i`.
-- Each kernel has a slow, obviously-correct reference implementation in the tests and is compared
-  against it on random data.
+- They are implemented in Rust in `crates/vt-frame/src/kernels/` as plain functions over `&[f64]`
+  slices: `kernel(slices..., params) -> Vec<f64>` (several outputs where needed).
+- The public operator in `ta/*.rs` runs the kernel once per symbol segment of the panel, in sorted
+  order, and returns a column aligned with the panel as a `Series`.
+- NumPy is not used anywhere ([D-08](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+- A kernel must be deterministic (transcendental functions from `libm`) and must read only indices
+  `<= i` when producing output `i`.
+- Each kernel has a slow, obviously-correct reference implementation in the Rust tests and is
+  compared against it on random data (`proptest`); every operator also passes the six test rules of
+  section 9.
 
 ## 8. Custom operators: `@register_ta`
 
@@ -295,7 +303,7 @@ Every operator needs all of these (details in [Spec 20](20_TESTING_AND_QUALITY.m
 - [ ] `pbt ta list --json` returns name, kind, memory, tier, parameters and outputs for every operator.
 - [ ] `@register_ta` rejects a duplicate name and a name without a valid prefix.
 - [ ] No operator hard-codes 252 or any other annualization factor.
-- [ ] No module except `ta/_kernels.py` imports NumPy.
+- [ ] Nothing imports NumPy; every recursive kernel is a Rust function with a reference-implementation test.
 
 ## 11. Tasks
 
