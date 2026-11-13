@@ -29,6 +29,7 @@ everything else (README, code comments, the skill file).
 | 01 | [Overview and scope](01_OVERVIEW_AND_SCOPE.md) | Purpose, users, principles, in and out of scope, glossary | Ready | - |
 | 02 | [Architecture](02_ARCHITECTURE.md) | Rust crates and module order, import rules, repository layout, data flow, extension points, dependencies, performance targets | Ready | M0 |
 | 03 | [Data model and contracts](03_DATA_MODEL_AND_CONTRACTS.md) | Panel schema, alpha contract, positions frame, domain types, account contract, public API names, errors, JSON conventions | Ready, frozen at end of M0 | M0 |
+| 26 | [Python API server and Vite UI](26_PYTHON_API_AND_VITE_UI.md) | FastAPI service layer in the same process as the Rust core, job and SSE model, error shape, endpoints, autocomplete and diagnostics for the alpha editor, Vite + React + TypeScript pages | Ready (supersedes 16) | M3, M4 |
 | 25 | [Rust implementation and Python alpha host](25_RUST_CORE_AND_PYTHON_BINDING.md) | Everything in Rust, Python only for alpha code and custom functions: crate layout and purity rules, the Python-visible API, the alpha host traits, `Series` in Rust, errors, concurrency, determinism, build and test rules | Ready | M0 |
 
 ### Alpha authoring
