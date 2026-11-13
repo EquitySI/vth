@@ -1,4 +1,4 @@
-# Vietnam: Ho Chi Minh Stock Exchange (HOSE) stocks and ETFs. Pair with data from SSI (market hose, etf).
+# Vietnam: Ho Chi Minh Stock Exchange (HOSE) stocks and ETFs. Pair with data from the Vietnam source (market hose, etf).
 #
 # Within Spec 07 (decision D-31) this profile does NOT model: T+2 settlement, the 0.1% tax on sales,
 # the +/-7% daily price band, margin. The fees below are the broker commission only; to approximate

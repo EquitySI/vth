@@ -109,8 +109,11 @@ class JobManager:
         kind: str,
         label: str,
         work: Callable[[Job], dict[str, Any]],
+        dedicated: bool = False,
     ) -> Job:
-        """Queue ``work(job)``; it returns the result summary (the ``result`` event body)."""
+        """Queue ``work(job)``; it returns the result summary (the ``result`` event body).
+        A ``dedicated`` job (a live feed that runs until cancelled) gets its own thread so it
+        never takes a worker from the pool."""
         job = Job(kind, label)
         with self._lock:
             self._jobs[job.id] = job
@@ -136,7 +139,10 @@ class JobManager:
                 job.emit("error", {"error": job.error})
                 job.set_state("failed")
 
-        self._pool.submit(run)
+        if dedicated:
+            threading.Thread(target=run, name=f"vt-{job.id}", daemon=True).start()
+        else:
+            self._pool.submit(run)
         return job
 
     def get(self, job_id: str) -> Job | None:
@@ -155,4 +161,7 @@ class JobManager:
         return job
 
     def shutdown(self) -> None:
+        for job in list(self._jobs.values()):
+            if job.state not in TERMINAL:
+                job.cancel_token.cancel()
         self._pool.shutdown(wait=False, cancel_futures=True)

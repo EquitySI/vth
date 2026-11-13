@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -15,6 +16,7 @@ from vector_trading.services.sources.base import (
     Group,
     Market,
     NotFound,
+    Quote,
     Source,
     SymbolInfo,
     windows,
@@ -108,3 +110,22 @@ class BinanceSource(Source):
                 continue  # the bar that is still forming
             out.append(Bar(end, float(k[1]), float(k[2]), float(k[3]), float(k[4]), float(k[5])))
         return out
+
+    def quotes(self, market: Market, symbols: list[str]) -> list[Quote]:
+        """Last traded price and the 24-hour change, one request for all symbols."""
+        wanted = [s.upper() for s in symbols]
+        data = self.http.get_json(
+            f"{BASE}/api/v3/ticker/24hr", {"symbols": json.dumps(wanted, separators=(",", ":"))}
+        )
+        now = datetime.now(UTC)
+        return [
+            Quote(
+                row["symbol"],
+                float(row["lastPrice"]),
+                float(row.get("priceChangePercent") or 0.0),
+                float(row.get("quoteVolume") or 0.0),
+                now,
+                "",
+            )
+            for row in data or []
+        ]

@@ -1,4 +1,4 @@
-# Vietnam: UPCOM stocks. Pair with data from SSI (market upcom).
+# Vietnam: UPCOM stocks. Pair with data from the Vietnam source (market upcom).
 # Not modelled (Spec 07, D-31): T+2 settlement, the 0.1% sales tax, the +/-15% price band, margin.
 # UPCOM liquidity is thin: raise slippage_bps in the backtest config. Verify fees with your broker.
 market_id: vn_stock_upcom

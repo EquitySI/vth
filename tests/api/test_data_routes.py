@@ -11,7 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from test_api import wait_job
-from test_sources import ssi_handler
+from test_sources import vietnam_handler
 
 from vector_trading.host import registry
 from vector_trading.server.app import create_app
@@ -25,7 +25,7 @@ def api(tmp_path: pathlib.Path) -> Iterator[TestClient]:
 
     def factory(cancel: Any, log: Any) -> Http:
         return Http(
-            httpx.MockTransport(ssi_handler()), cancel=cancel, log=log, sleep=lambda s: None
+            httpx.MockTransport(vietnam_handler()), cancel=cancel, log=log, sleep=lambda s: None
         )
 
     app = create_app(
@@ -38,7 +38,7 @@ def api(tmp_path: pathlib.Path) -> Iterator[TestClient]:
 
 def download(client: TestClient, **over: Any) -> dict[str, Any]:
     body = {"source": "synthetic", "market": "random-walk", "symbols": ["ALPHA", "BRAVO"], "interval": "1d",
-            "start": "2024-01-01", "end": "2024-04-01", "dataset_id": "syn", **over}  # fmt: skip
+            "start": "2024-01-01", "end": "2024-04-01", "dataset_id": "syn", "live": False, **over}  # fmt: skip
     r = client.post("/api/v1/downloads", json=body)
     assert r.status_code == 202, r.text
     return r.json()
@@ -46,21 +46,21 @@ def download(client: TestClient, **over: Any) -> dict[str, Any]:
 
 def test_sources_list_vietnam_first_with_tradable_flags(api: TestClient) -> None:
     sources = api.get("/api/v1/sources").json()
-    assert sources[0]["id"] == "ssi"
+    assert sources[0]["id"] == "vietnam"
     markets = {m["id"]: m for m in sources[0]["markets"]}
     assert {"hose", "hnx", "upcom", "etf", "futures", "index"} <= set(markets)
     assert markets["index"]["tradable"] is False and markets["hose"]["domestic"] is True
-    assert {s["id"] for s in sources} >= {"ssi", "binance", "yahoo", "synthetic"}
+    assert {s["id"] for s in sources} >= {"vietnam", "binance", "yahoo", "synthetic"}
 
 
 def test_symbol_search_and_groups(api: TestClient) -> None:
-    out = api.get("/api/v1/sources/ssi/symbols", params={"market": "hose"}).json()
+    out = api.get("/api/v1/sources/vietnam/symbols", params={"market": "hose"}).json()
     assert [s["symbol"] for s in out] == ["ACB", "FPT"]
-    q = api.get("/api/v1/sources/ssi/symbols", params={"market": "hose", "q": "fpt"}).json()
+    q = api.get("/api/v1/sources/vietnam/symbols", params={"market": "hose", "q": "fpt"}).json()
     assert [s["symbol"] for s in q] == ["FPT"]
-    groups = api.get("/api/v1/sources/ssi/groups", params={"market": "hose"}).json()
+    groups = api.get("/api/v1/sources/vietnam/groups", params={"market": "hose"}).json()
     assert "VN30" in [g["id"] for g in groups]
-    bad = api.get("/api/v1/sources/ssi/symbols", params={"market": "nope"})
+    bad = api.get("/api/v1/sources/vietnam/symbols", params={"market": "nope"})
     assert bad.status_code == 422 and "no market" in bad.json()["error"]["message"]
 
 
@@ -86,21 +86,23 @@ def test_download_job_streams_percent_and_lists_the_dataset(api: TestClient) -> 
 
 
 def test_vietnam_download_through_the_api_gives_vnd_prices(api: TestClient) -> None:
-    started = download(api, source="ssi", market="hose", symbols=["FPT", "ACB"], dataset_id="vn")
+    started = download(
+        api, source="vietnam", market="hose", symbols=["FPT", "ACB"], dataset_id="vn"
+    )
     assert wait_job(api, started["job_id"])["state"] == "succeeded"
     rows = api.post(
         "/api/v1/datasets/vn/query",
         json={"symbols": ["FPT"], "columns": ["symbol", "close"], "limit": 3},
     ).json()
     assert [r[1] for r in rows["rows"]] == [20500.0, 21500.0, 22500.0]
-    fut = download(api, source="ssi", market="futures", symbols=["VN30F1M"], dataset_id="f")
+    fut = download(api, source="vietnam", market="futures", symbols=["VN30F1M"], dataset_id="f")
     assert wait_job(api, fut["job_id"])["state"] == "succeeded"
     q = api.post("/api/v1/datasets/f/query", json={"limit": 1}).json()
     assert q["rows"][0][q["columns"].index("close")] == pytest.approx(1800.5 * 100_000)
 
 
 def test_failed_download_reports_the_reason(api: TestClient) -> None:
-    started = download(api, source="ssi", market="hose", symbols=["NOPE"], dataset_id="x")
+    started = download(api, source="vietnam", market="hose", symbols=["NOPE"], dataset_id="x")
     job = wait_job(api, started["job_id"])
     assert job["state"] == "failed" and "returned no bars" in job["error"]["message"]
     assert api.get("/api/v1/datasets").json() == []
@@ -109,7 +111,7 @@ def test_failed_download_reports_the_reason(api: TestClient) -> None:
 def test_request_validation_is_a_422_with_the_one_error_shape(api: TestClient) -> None:
     r = api.post(
         "/api/v1/downloads",
-        json={"source": "ssi", "market": "hose", "symbols": [], "dataset_id": "a"},
+        json={"source": "vietnam", "market": "hose", "symbols": [], "dataset_id": "a"},
     )
     assert r.status_code == 422 and r.json()["error"]["problems"]
     started = download(api, interval="7m")

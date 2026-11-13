@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import Request
@@ -21,6 +21,8 @@ class Context:
     jobs: JobManager
     #: Builds the HTTP client of a download (tests inject a mock transport).
     http_factory: Callable[[Any, Callable[[str], None] | None], Http] | None = None
+    #: dataset id -> id of its running live feed job
+    live: dict[str, str] = field(default_factory=dict)
 
     def make_http(
         self, cancel: Any = None, log: Callable[[str], None] | None = None

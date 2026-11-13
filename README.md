@@ -114,19 +114,21 @@ over Server-Sent Events and keeps running when you leave the page.
 
 ```bash
 curl -X POST localhost:8000/api/v1/downloads -H 'content-type: application/json' -d '{
-  "source": "ssi", "market": "hose", "symbols": ["FPT", "ACB", "VCB"],
+  "source": "vietnam", "market": "hose", "symbols": ["FPT", "ACB", "VCB"],
   "interval": "1d", "start": "2022-01-01", "dataset_id": "vn_banks_daily"}'
 ```
 
 | Source | Markets | Notes |
 | :--- | :--- | :--- |
-| `ssi` (Vietnam) | HOSE, HNX, UPCOM, ETF, VN30 futures, indices | Prices in VND. Baskets VN30, VN100, HNX30 and more. Intraday history is limited to about 31 days. Futures are scaled by 100,000 (value of one contract). Indices are data only. |
+| `vietnam` | HOSE, HNX, UPCOM, ETF, VN30 futures, indices | Prices in VND. Baskets VN30, VN100, HNX30 and more. Intraday history is limited to about 31 days. Futures are scaled by 100,000 (value of one contract). Indices are data only. |
 | `binance` | spot, USDT pairs | Public market-data endpoint, no key needed. |
 | `yahoo` | global equities, ETFs, indices, FX | Daily bars end at 00:00 UTC of the next day. |
 | `synthetic` | random walk | Offline, for trying the tools. |
 
 Datasets are `data/{id}.parquet` with a `{id}.meta.json` record (source, market, request), so a
-dataset can be **refreshed** from its last bar. In the viewer you can filter and page rows, see
+dataset can be **refreshed** from its last bar. Every download is **live** by default: a realtime feed
+adds each bar as it closes (never a bar still forming) and tracks the latest prices, so a live run
+always has current data. Stop or restart it with **Go live** in the viewer, or untick *Keep it live*. In the viewer you can filter and page rows, see
 per-symbol statistics and data-quality checks, draw candles, and **merge** datasets (union or join) and
 save the result. Built-in profiles `vn_stock_hose`, `vn_stock_hnx`, `vn_stock_upcom` and
 `vn_futures_vn30` do not model T+2 settlement, the 0.1 % sell tax, price bands or margin

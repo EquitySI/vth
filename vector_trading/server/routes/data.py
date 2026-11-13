@@ -64,5 +64,7 @@ def bars(
 
 @router.delete("/datasets/{dataset_id}", status_code=204)
 def delete(dataset_id: str, ctx: Context = Depends(get_context)) -> Response:
+    if (live := ctx.live.pop(dataset_id, None)) is not None:
+        ctx.jobs.cancel(live)  # a feed for a dataset that is gone would only fail
     data.delete_dataset(ctx.settings, dataset_id)
     return Response(status_code=204)

@@ -16,7 +16,13 @@ from vector_trading.errors import ConfigError, DataError
 from vector_trading.services import data as data_service
 from vector_trading.services.settings import Settings
 from vector_trading.services.sources import Http, get_source
-from vector_trading.services.sources.base import DownloadRequest, Source, clean, parse_day
+from vector_trading.services.sources.base import (
+    INTERVAL_SECONDS,
+    DownloadRequest,
+    Source,
+    clean,
+    parse_day,
+)
 
 Progress = Callable[[float, str, dict[str, Any]], None]
 MAX_SYMBOLS = 500
@@ -114,6 +120,7 @@ def run_download(
     skipped: list[str] = []
     began = time.monotonic()
     scale = request.scale or 1.0
+    closed = datetime.now(UTC)
     for done, chunk in enumerate(chunks):
         if cancel is not None:
             cancel.check()
@@ -129,6 +136,8 @@ def run_download(
             },
         )
         for bar in clean(source.fetch(chunk, request)):
+            if bar.end > closed:
+                continue  # a bar still forming is not data yet: its close would change (look-ahead)
             rows["datetime"].append(bar.end)
             rows["symbol"].append(chunk.symbol)
             rows["open"].append(bar.open * scale)
@@ -157,16 +166,19 @@ def run_download(
     target = settings.data_dir / f"{dataset_id}.parquet"
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     previous = read_meta(settings, dataset_id)
+    old: pl.DataFrame | None = None
     if mode == "merge" and target.is_file():
-        old = _utc(data_service._read(target))
-        frame = pl.concat([old.select(frame.columns), frame]).unique(
+        old = _utc(data_service._read(target)).select(frame.columns).sort(["symbol", "datetime"])
+        frame = pl.concat([old, frame]).unique(
             subset=["symbol", "datetime"], keep="last", maintain_order=True
         )
     frame = frame.sort(["symbol", "datetime"])
-    # the Rust panel validator is the authority: refuse to store a file it would reject
-    data_service.to_panel(frame)
-    frame.write_parquet(target)
-    data_service._PANELS.clear()
+    changed = old is None or not frame.equals(old)
+    if changed:
+        # the Rust panel validator is the authority: refuse to store a file it would reject
+        data_service.to_panel(frame)
+        frame.write_parquet(target)
+        data_service._PANELS.clear()
     info = data_service.dataset_info(settings, dataset_id)
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     meta = {
@@ -188,9 +200,11 @@ def run_download(
             "symbols": request.symbols,
         },
         "skipped": skipped,
+        "live": bool(body.get("live", (previous or {}).get("live", False))),
         "engine": _core.version(),
     }
-    meta_path(settings, dataset_id).write_text(json.dumps(meta, indent=2))
+    if changed or previous is None:
+        meta_path(settings, dataset_id).write_text(json.dumps(meta, indent=2))
     report(100.0, "done", {"chunks_done": total, "chunks_total": total, "rows": frame.height})
     return {
         "dataset_id": dataset_id,
@@ -201,6 +215,7 @@ def run_download(
         "end": info["end"],
         "skipped": skipped,
         "size_bytes": info["size_bytes"],
+        "live": meta["live"],
         "duration_ms": int((time.monotonic() - began) * 1000),
     }
 
@@ -225,4 +240,93 @@ def refresh_body(settings: Settings, dataset_id: str) -> dict[str, Any]:
         "scale": meta.get("scale"),
         "dataset_id": dataset_id,
         "mode": "merge",
+        "live": meta.get("live", False),
     }
+
+
+def _keys(settings: Settings, dataset_id: str) -> pl.DataFrame:
+    return _utc(data_service._read(settings.data_dir / f"{dataset_id}.parquet"))
+
+
+def poll_seconds(interval: str) -> float:
+    """How often a live dataset is checked: four times per bar, between 15 s and 5 min."""
+    return float(min(300, max(15, INTERVAL_SECONDS.get(interval, 60) // 4)))
+
+
+def quotes(settings: Settings, dataset_id: str, http: Http | None = None) -> list[dict[str, Any]]:
+    """The latest prices of the symbols of a downloaded dataset (the vendor's realtime snapshot)."""
+    meta = read_meta(settings, dataset_id)
+    if meta is None:
+        raise ConfigError(
+            f"dataset '{dataset_id}' was not downloaded by this application, so it has no source "
+            "for realtime prices."
+        )
+    source = get_source(meta["source"], http)
+    market = source.market(meta["market"])
+    return [q.to_dict() for q in source.quotes(market, list(meta["symbols"])[:100])]
+
+
+def run_live(
+    settings: Settings,
+    dataset_id: str,
+    cancel: Any,
+    emit: Callable[[str, dict[str, Any]], None],
+    log: Callable[[str], None] | None = None,
+    http: Http | None = None,
+    poll: float | None = None,
+    max_polls: int | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> dict[str, Any]:
+    """Keep a downloaded dataset current until cancelled (Spec 27 section 5.1).
+
+    Each poll merges the bars that closed since the last one into the Parquet file and emits a
+    ``bar`` event with them, then a ``quote`` event with the latest prices. A network error is
+    logged and retried at the next poll; five in a row end the feed."""
+    say = log or (lambda message: None)
+    meta = read_meta(settings, dataset_id)
+    if meta is None:
+        raise ConfigError(
+            f"dataset '{dataset_id}' was not downloaded by this application, so it cannot be "
+            "kept live. Download it again with the Download page."
+        )
+    wait = max(1.0, poll if poll is not None else poll_seconds(meta["interval"]))
+    failures = 0
+    polls = 0
+    total_new = 0
+    while True:
+        cancel.check()
+        try:
+            before = _keys(settings, dataset_id).select("symbol", "datetime")
+            body = refresh_body(settings, dataset_id)
+            run_download(settings, body, cancel=cancel, log=say, http=http)
+            after = _keys(settings, dataset_id)
+            new = after.join(before, on=["symbol", "datetime"], how="anti").sort("datetime")
+            if new.height:
+                total_new += new.height
+                emit(
+                    "bar",
+                    {
+                        "dataset_id": dataset_id,
+                        "new_bars": new.height,
+                        "last": new["datetime"].max().strftime("%Y-%m-%dT%H:%M:%SZ"),  # type: ignore[union-attr]
+                        "bars": [
+                            {**r, "datetime": r["datetime"].strftime("%Y-%m-%dT%H:%M:%SZ")}
+                            for r in new.tail(200).to_dicts()
+                        ],
+                    },
+                )
+            emit("quote", {"dataset_id": dataset_id, "quotes": quotes(settings, dataset_id, http)})
+            failures = 0
+        except DataError as exc:
+            failures += 1
+            say(f"live update failed ({failures}/5): {exc}")
+            if failures >= 5:
+                raise
+        polls += 1
+        if max_polls is not None and polls >= max_polls:
+            return {"dataset_id": dataset_id, "polls": polls, "new_bars": total_new}
+        remaining = wait
+        while remaining > 0:
+            cancel.check()
+            sleep(min(1.0, remaining))
+            remaining -= 1.0

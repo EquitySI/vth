@@ -1,4 +1,4 @@
-# Vietnam: Hanoi Stock Exchange (HNX) stocks. Pair with data from SSI (market hnx).
+# Vietnam: Hanoi Stock Exchange (HNX) stocks. Pair with data from the Vietnam source (market hnx).
 # Not modelled (Spec 07, D-31): T+2 settlement, the 0.1% sales tax, the +/-10% price band, margin.
 # Fees are the broker commission only. Verify with your broker.
 market_id: vn_stock_hnx

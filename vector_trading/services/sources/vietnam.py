@@ -1,6 +1,6 @@
-"""SSI iBoard: Vietnamese stocks (HOSE, HNX, UPCOM), ETFs, VN30 futures and indices.
+"""The Vietnam market: stocks (HOSE, HNX, UPCOM), ETFs, VN30 futures and indices.
 
-Uses the public iBoard endpoints (no key). Verified behaviour:
+Uses public market-data endpoints (no key). Verified behaviour:
 
 * prices are quoted in **thousand VND** and are multiplied by 1,000;
 * daily bars are dated at 00:00 UTC of the trading day and end at the 15:00 Asia/Ho_Chi_Minh close
@@ -23,6 +23,7 @@ from vector_trading.services.sources.base import (
     Group,
     Market,
     NotFound,
+    Quote,
     Source,
     SymbolInfo,
     windows,
@@ -62,21 +63,23 @@ _INDICES = [
 _ETFS = [
     ("E1VFVN30", "VFMVN30 ETF"),
     ("FUEVFVND", "VFMVN Diamond ETF"),
-    ("FUESSV30", "SSIAM VN30 ETF"),
+    ("FUESSV30", "VN30 ETF"),
     ("FUEMAV30", "MAFM VN30 ETF"),
 ]
 
 
-class SsiSource(Source):
-    id = "ssi"
-    name = "SSI iBoard (Vietnam)"
-    description = "Vietnamese stocks, ETFs, VN30 futures and indices from SSI's public iBoard."
+class VietnamSource(Source):
+    id = "vietnam"
+    name = "Vietnam market"
+    description = "Vietnamese stocks, ETFs, VN30 futures and indices, with realtime quotes."
     notes = (
         "Prices are converted from thousand VND to VND.",
         f"Intraday history reaches back about {INTRADAY_DEPTH_DAYS} days; daily history goes back more than a decade.",
         "Futures are continuous contracts quoted in points; the download scales them by 100,000 so one "
         "contract is its value in VND (Spec 27 section 2).",
         "Indices are data only: they cannot be traded.",
+        "Realtime quotes (last price, change, volume) are available for stocks, ETFs and indices; "
+        "futures use the last one-minute bar.",
     )
     markets = (
         Market(
@@ -164,11 +167,11 @@ class SsiSource(Source):
     # ---- symbols -----------------------------------------------------------------------------
 
     def _list(self, path: str) -> list[dict[str, Any]]:
-        cached = SsiSource._cache.get(path)
+        cached = VietnamSource._cache.get(path)
         if cached and time.monotonic() - cached[0] < 1800:
             return cached[1]
         data = (self.http.get_json(f"{QUERY}/{path}") or {}).get("data") or []
-        SsiSource._cache[path] = (time.monotonic(), data)
+        VietnamSource._cache[path] = (time.monotonic(), data)
         return data
 
     def groups(self, market: Market) -> list[Group]:
@@ -258,6 +261,53 @@ class SsiSource(Source):
                     float(data["l"][i]) * factor,
                     float(data["c"][i]) * factor,
                     float(data["v"][i]),
+                )
+            )
+        return out
+
+    # ---- realtime ----------------------------------------------------------------------------
+
+    def quotes(self, market: Market, symbols: list[str]) -> list[Quote]:
+        """Last price, change and volume. The snapshot endpoints quote VND (not thousands)."""
+        if market.kind == "future":
+            return super().quotes(market, symbols)
+        now = datetime.now(UTC)
+        out: list[Quote] = []
+        for symbol in symbols:
+            try:
+                if market.kind == "index":
+                    data = (
+                        self.http.get_json(f"{QUERY.rsplit('/', 1)[0]}/exchange-index/{symbol}")
+                        or {}
+                    ).get("data")
+                    if data:
+                        out.append(
+                            Quote(
+                                symbol,
+                                float(data["indexValue"]),
+                                float(data.get("changePercent") or 0.0),
+                                float(data.get("allQty") or 0.0),
+                                now,
+                                "",
+                            )
+                        )
+                    continue
+                data = (self.http.get_json(f"{QUERY}/{symbol}") or {}).get("data")
+            except NotFound:
+                continue
+            if not data:
+                continue
+            price = data.get("matchedPrice") or data.get("priorClosePrice") or data.get("refPrice")
+            if not price:
+                continue
+            out.append(
+                Quote(
+                    symbol,
+                    float(price),
+                    float(data.get("priceChangePercent") or 0.0),
+                    float(data.get("stockVol") or 0.0),
+                    now,
+                    str(data.get("exchangeSession") or ""),
                 )
             )
         return out

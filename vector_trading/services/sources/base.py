@@ -106,6 +106,28 @@ class Bar:
     volume: float
 
 
+@dataclass(frozen=True)
+class Quote:
+    """The latest price of a symbol (realtime, from the vendor's snapshot)."""
+
+    symbol: str
+    price: float
+    change_pct: float = 0.0
+    volume: float = 0.0
+    at: datetime | None = None
+    session: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "symbol": self.symbol,
+            "price": self.price,
+            "change_pct": self.change_pct,
+            "volume": self.volume,
+            "at": self.at.strftime("%Y-%m-%dT%H:%M:%SZ") if self.at else None,
+            "session": self.session,
+        }
+
+
 @dataclass
 class DownloadRequest:
     source: str
@@ -275,6 +297,31 @@ class Source:
         if not request.symbols:
             raise ConfigError("choose at least one symbol.")
         return market
+
+    def quotes(self, market: Market, symbols: list[str]) -> list[Quote]:
+        """The latest price of each symbol. The default reads the close of the newest
+        finest-interval bar of the last days; vendors with a snapshot endpoint override it."""
+        now = datetime.now(UTC)
+        interval = market.intervals[0]
+        out: list[Quote] = []
+        for symbol in symbols:
+            request = DownloadRequest(
+                self.id, market.id, [symbol], interval, now - timedelta(days=4), now
+            )
+            scale = market.default_scale or 1.0
+            bars: list[Bar] = []
+            try:
+                for chunk in self.plan(request):
+                    bars += self.fetch(chunk, request)
+            except NotFound:
+                continue
+            bars = [b for b in clean(bars) if b.end <= now]
+            if bars:
+                first = bars[-2].close if len(bars) > 1 else bars[-1].open
+                last = bars[-1]
+                change = 100.0 * (last.close - first) / first if first else 0.0
+                out.append(Quote(symbol, last.close * scale, change, last.volume, last.end, ""))
+        return out
 
     def plan(self, request: DownloadRequest) -> list[Chunk]:
         raise NotImplementedError

@@ -12,10 +12,12 @@ from vector_trading.server.schemas import (
     DownloadRequestModel,
     DownloadStarted,
     GroupModel,
+    LiveStatus,
     MergeRequest,
     MergeResult,
     QueryRequest,
     QueryResult,
+    QuoteModel,
     SourceModel,
     SymbolModel,
     ValueCount,
@@ -68,9 +70,41 @@ def _start_download(ctx: Context, body: dict[str, Any], label: str) -> Any:
         result = downloads.run_download(
             ctx.settings, body, cancel=job.cancel_token, progress=progress, log=log, http=http
         )
+        if result.get("live"):
+            result["live_job_id"] = _start_live(ctx, result["dataset_id"]).id
         return result
 
     return ctx.jobs.submit("download", label, work)
+
+
+def _live_job(ctx: Context, dataset_id: str) -> Any:
+    job = ctx.jobs.get(ctx.live.get(dataset_id, ""))
+    return job if job is not None and job.state in ("queued", "running") else None
+
+
+def _start_live(ctx: Context, dataset_id: str, poll: float | None = None) -> Any:
+    """The running live feed of a dataset, started if there is none."""
+    running = _live_job(ctx, dataset_id)
+    if running is not None:
+        return running
+
+    def work(job: Any) -> dict[str, Any]:
+        def log(message: str) -> None:
+            job.emit("log", {"level": "info", "message": message})
+
+        return downloads.run_live(
+            ctx.settings,
+            dataset_id,
+            job.cancel_token,
+            job.emit,
+            log=log,
+            http=ctx.make_http(job.cancel_token, log),
+            poll=poll,
+        )
+
+    job = ctx.jobs.submit("live", f"live {dataset_id}", work, dedicated=True)
+    ctx.live[dataset_id] = job.id
+    return job
 
 
 @router.post("/downloads", response_model=DownloadStarted, status_code=202)
@@ -87,6 +121,40 @@ def refresh(dataset_id: str, ctx: Context = Depends(get_context)) -> DownloadSta
     request = downloads.refresh_body(ctx.settings, dataset_id)
     job = _start_download(ctx, request, f"refresh {dataset_id}")
     return DownloadStarted(job_id=job.id, dataset_id=dataset_id)
+
+
+@router.post("/datasets/{dataset_id}/live", response_model=LiveStatus, status_code=202)
+def start_live(
+    dataset_id: str,
+    poll_seconds: float | None = Query(None, ge=1),
+    ctx: Context = Depends(get_context),
+) -> LiveStatus:
+    """Keep the dataset current: new closed bars are merged into the file and streamed as events."""
+    downloads.refresh_body(ctx.settings, dataset_id)  # raises when there is no source record
+    job = _start_live(ctx, dataset_id, poll_seconds)
+    return LiveStatus(dataset_id=dataset_id, running=True, job_id=job.id)
+
+
+@router.get("/datasets/{dataset_id}/live", response_model=LiveStatus)
+def live_status(dataset_id: str, ctx: Context = Depends(get_context)) -> LiveStatus:
+    job = _live_job(ctx, dataset_id)
+    return LiveStatus(
+        dataset_id=dataset_id, running=job is not None, job_id=job.id if job else None
+    )
+
+
+@router.delete("/datasets/{dataset_id}/live", response_model=LiveStatus)
+def stop_live(dataset_id: str, ctx: Context = Depends(get_context)) -> LiveStatus:
+    job = _live_job(ctx, dataset_id)
+    if job is not None:
+        ctx.jobs.cancel(job.id)
+    return LiveStatus(dataset_id=dataset_id, running=False, job_id=None)
+
+
+@router.get("/datasets/{dataset_id}/quotes", response_model=list[QuoteModel])
+def dataset_quotes(dataset_id: str, ctx: Context = Depends(get_context)) -> list[dict[str, Any]]:
+    """Latest prices of the dataset's symbols from the vendor (realtime snapshot)."""
+    return downloads.quotes(ctx.settings, dataset_id, ctx.make_http())
 
 
 @router.get("/datasets/{dataset_id}/meta")

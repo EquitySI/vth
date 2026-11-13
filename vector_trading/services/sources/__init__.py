@@ -1,4 +1,4 @@
-"""Data sources (Spec 27): ``ssi`` (Vietnam), ``binance``, ``yahoo`` and an offline ``synthetic``."""
+"""Data sources (Spec 27): ``vietnam``, ``binance``, ``yahoo`` and an offline ``synthetic``."""
 
 from __future__ import annotations
 
@@ -7,13 +7,13 @@ from typing import Any
 from vector_trading.errors import ConfigError
 from vector_trading.services.sources.base import Http, Source
 from vector_trading.services.sources.binance import BinanceSource
-from vector_trading.services.sources.ssi import SsiSource
 from vector_trading.services.sources.synthetic import SyntheticSource
+from vector_trading.services.sources.vietnam import VietnamSource
 from vector_trading.services.sources.yahoo import YahooSource
 
 #: id -> class. Vietnam first: it is the primary market of this project.
 SOURCES: dict[str, type[Source]] = {
-    SsiSource.id: SsiSource,
+    VietnamSource.id: VietnamSource,
     BinanceSource.id: BinanceSource,
     YahooSource.id: YahooSource,
     SyntheticSource.id: SyntheticSource,

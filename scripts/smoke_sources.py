@@ -1,6 +1,6 @@
 """Call the real vendors once and print what came back. Run by hand: it needs the network.
 
-Usage: python scripts/smoke_sources.py [ssi|binance|yahoo ...]
+Usage: python scripts/smoke_sources.py [vietnam|binance|yahoo ...]
 """
 
 from __future__ import annotations
@@ -17,11 +17,11 @@ from vector_trading.services.sources import get_source
 
 TODAY = datetime.now(UTC)
 CASES = {
-    "ssi": [
+    "vietnam": [
         (
             "hose daily",
             {
-                "source": "ssi",
+                "source": "vietnam",
                 "market": "hose",
                 "symbols": ["FPT", "ACB", "VCB"],
                 "interval": "1d",
@@ -31,7 +31,7 @@ CASES = {
         (
             "hnx daily",
             {
-                "source": "ssi",
+                "source": "vietnam",
                 "market": "hnx",
                 "symbols": ["SHS", "PVS"],
                 "interval": "1d",
@@ -41,7 +41,7 @@ CASES = {
         (
             "upcom daily",
             {
-                "source": "ssi",
+                "source": "vietnam",
                 "market": "upcom",
                 "symbols": ["BSR", "ACV"],
                 "interval": "1d",
@@ -51,7 +51,7 @@ CASES = {
         (
             "etf daily",
             {
-                "source": "ssi",
+                "source": "vietnam",
                 "market": "etf",
                 "symbols": ["E1VFVN30"],
                 "interval": "1d",
@@ -61,7 +61,7 @@ CASES = {
         (
             "vn30 futures daily",
             {
-                "source": "ssi",
+                "source": "vietnam",
                 "market": "futures",
                 "symbols": ["VN30F1M", "VN30F2M"],
                 "interval": "1d",
@@ -71,7 +71,7 @@ CASES = {
         (
             "index daily",
             {
-                "source": "ssi",
+                "source": "vietnam",
                 "market": "index",
                 "symbols": ["VNINDEX", "VN30"],
                 "interval": "1d",
@@ -81,7 +81,7 @@ CASES = {
         (
             "hose 15m",
             {
-                "source": "ssi",
+                "source": "vietnam",
                 "market": "hose",
                 "symbols": ["FPT"],
                 "interval": "15m",
@@ -129,9 +129,11 @@ def main(names: list[str]) -> int:
                     )
                     stats = dataset_query.stats(settings, dataset)
                     row = stats["per_symbol"][0]
+                    live = downloads.quotes(settings, dataset)
                     print(
                         f"OK   {name:8} {label:20} rows={result['rows']:6} symbols={result['symbols']} {result['start'][:10]}..{result['end'][:10]} "
-                        f"{row['symbol']} close {row['first_close']:.2f} -> {row['last_close']:.2f} issues={stats['quality']['issues']}"
+                        f"{row['symbol']} close {row['first_close']:.2f} -> {row['last_close']:.2f} issues={stats['quality']['issues']} "
+                        f"live {live[0]['symbol']}={live[0]['price']:.2f}"
                     )
                 except Exception as exc:  # report every case, then fail at the end
                     failures += 1

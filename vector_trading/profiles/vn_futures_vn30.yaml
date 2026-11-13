@@ -1,6 +1,6 @@
 # Vietnam: VN30 index futures (VN30F1M, VN30F2M, VN30F1Q, VN30F2Q).
 #
-# Quotes are index points and Spec 07 has no contract multiplier, so DOWNLOAD THIS DATA SCALED: the SSI
+# Quotes are index points and Spec 07 has no contract multiplier, so DOWNLOAD THIS DATA SCALED: the Vietnam
 # futures market scales prices by 100,000 (one point is 100,000 VND), so a price in the panel is the
 # value of one contract in VND and a quantity is a number of contracts.
 # Not modelled: initial/maintenance margin, daily settlement, the +/-7% price band. max_leverage 5 is a

@@ -14,8 +14,8 @@
 | # | Decision |
 |---|---|
 | D-58 | **Downloading is Python** (`httpx`), not Rust. A download is network-bound and changes with every vendor; the Rust core only ever sees a finished Parquet panel. |
-| D-59 | **Sources are plug-ins** behind one small interface (`Source`): `markets`, `groups`, `symbols`, `plan`, `fetch`. Built in: `ssi` (Vietnam), `binance`, `yahoo` (global), `synthetic` (offline). `register_source()` adds another. |
-| D-60 | **Vietnam is first-class.** The SSI source lists HOSE, HNX, UPCOM, ETFs, VN30 futures and indices, with the baskets investors actually use (VN30, VN100, HNX30, ...). Every market and symbol carries `tradable`: an index is data only, a covered warrant is excluded by default. Built-in Vietnamese market profiles are provided. |
+| D-59 | **Sources are plug-ins** behind one small interface (`Source`): `markets`, `groups`, `symbols`, `plan`, `fetch`. Built in: `vietnam`, `binance`, `yahoo` (global), `synthetic` (offline). `register_source()` adds another. |
+| D-60 | **Vietnam is first-class.** The `vietnam` source lists HOSE, HNX, UPCOM, ETFs, VN30 futures and indices, with the baskets investors actually use (VN30, VN100, HNX30, ...). Every market and symbol carries `tradable`: an index is data only, a covered warrant is excluded by default. Built-in Vietnamese market profiles are provided. |
 | D-61 | **Datasets are Parquet** `{id}.parquet` plus a sidecar `{id}.meta.json` recording source, market, interval, symbols, scale and the request, so a dataset can be **refreshed** and so every number has a provenance. |
 
 ## 2. The panel a download writes
@@ -26,8 +26,8 @@ Columns `datetime` (bar **end**, UTC), `symbol`, `open`, `high`, `low`, `close`,
 | Source | Bar end | Price unit |
 |---|---|---|
 | `binance` | open time + interval (UTC) | quote asset (USDT) |
-| `ssi` intraday | bar start + resolution | VND (iBoard sends thousands; multiplied by 1,000) |
-| `ssi` daily | the day's close, 15:00 Asia/Ho_Chi_Minh (08:00 UTC) | VND |
+| `vietnam` intraday | bar start + resolution | VND (the vendor sends thousands; multiplied by 1,000) |
+| `vietnam` daily | the day's close, 15:00 Asia/Ho_Chi_Minh (08:00 UTC) | VND |
 | `yahoo` daily | 00:00 UTC of the next day (so symbols of different exchanges line up) | listing currency |
 | `synthetic` | open time + interval | arbitrary |
 
@@ -58,9 +58,9 @@ is **skipped** and reported; the job fails only when no symbol produced data.
 
 ```json
 {
-  "source": "ssi", "market": "hose", "symbols": ["ACB", "FPT", "VCB"],
+  "source": "vietnam", "market": "hose", "symbols": ["ACB", "FPT", "VCB"],
   "interval": "1d", "start": "2022-01-01", "end": null,
-  "dataset_id": "vn30_daily", "mode": "replace", "scale": null
+  "dataset_id": "vn30_daily", "mode": "replace", "scale": null, "live": true
 }
 ```
 
@@ -71,6 +71,27 @@ skipped symbols and retries, and a `result` event
 (upsert on `(symbol, datetime)`, new rows win). Cancelling discards the partial download.
 `POST /api/v1/datasets/{id}/refresh` re-runs the recorded request from the last stored bar to now, in
 `merge` mode.
+
+Only **closed** bars are stored: a bar whose end is after the time of the download is dropped, because
+its close would still change (look-ahead). Every downloaded dataset has a realtime feed by default
+(`live`, section 4.1).
+
+### 4.1 Realtime feed
+
+`live` (default true) starts a **feed job** when the download succeeds (`result.live_job_id`).
+The feed runs on its own thread until cancelled, so it never takes a worker from the job pool, and
+polls four times per bar (between 15 s and 5 min). Each poll
+
+1. merges the bars that closed since the last one into `{id}.parquet` (nothing is written when nothing
+   changed) and emits `bar` `{new_bars, last, bars[...]}`;
+2. emits `quote` `{quotes: [{symbol, price, change_pct, volume, session, at}]}` with the vendor's
+   latest prices (the Vietnam market uses the exchange snapshot in VND, Binance the 24-hour ticker, the
+   others the close of the newest one-minute bar).
+
+A failed poll is logged and retried; five in a row end the feed. `POST /datasets/{id}/live` starts a
+feed (one per dataset), `GET` reports it, `DELETE` stops it, `GET /datasets/{id}/quotes` returns the
+latest prices once. Deleting a dataset stops its feed. A feed does not survive a server restart; the
+dataset keeps its `live` flag and the UI offers **Go live**.
 
 ## 5. Dataset tools (`dataset_query.py`)
 
@@ -87,7 +108,7 @@ can only reduce rows.
 
 ## 6. Vietnam markets
 
-| Market (`ssi`) | Symbols | Notes |
+| Market (`vietnam`) | Symbols | Notes |
 |---|---|---|
 | `hose` | stocks and ETFs of HOSE (about 410) | groups VN30, VN100, VNMID, VNSML, VNALL, VNDIAMOND, VNFINLEAD, VNX50; covered warrants excluded |
 | `hnx` | HNX stocks (about 300) | group HNX30 |
@@ -106,8 +127,8 @@ Fees are approximations to verify against the broker's schedule.
 
 * **Datasets** lists datasets with source, interval, rows, period and actions View, Refresh, Delete.
 * **Download** (`/datasets/download`): source, market (Vietnam first), a symbol picker with search, quick groups (VN30, ...) and a selected list, interval, period, dataset name, mode. A progress bar shows the percent, the current symbol and the row count; the job keeps running when the page is left.
-* **Jobs tray** (all pages): running jobs with percent and Stop.
-* **Dataset viewer** (`/datasets/:id`): *Data* (columns, symbol, period, filter builder, sort, paging), *Stats* (overview, per-symbol table, quality), *Chart* (candles), *Merge* (choose datasets, mode, keys; preview; save).
+* **Jobs tray** (all pages): running jobs with percent and Stop; a live feed shows as *realtime feed*.
+* **Dataset viewer** (`/datasets/:id`): *Data* (columns, symbol, period, filter builder, sort, paging), *Stats* (overview, per-symbol table, quality), *Chart* (candles), *Merge* (choose datasets, mode, keys; preview; save), *Live* (latest prices, Go live / Stop). The Download page has a *Keep it live* option, on by default.
 
 ## 8. Tests
 
@@ -120,10 +141,11 @@ retry on 429 and 5xx, skipped symbols, cancellation. Services and routes are tes
 | ID | Task |
 |---|---|
 | DATA-01 | Source interface, HTTP layer, registry, `synthetic` |
-| DATA-02 | `ssi`, `binance`, `yahoo` sources |
+| DATA-02 | `vietnam`, `binance`, `yahoo` sources |
 | DATA-03 | `downloads` service: planning, progress, Parquet + sidecar, merge mode, refresh |
 | DATA-04 | `dataset_query`: query, stats, values, merge |
 | DATA-05 | Routes, schemas, OpenAPI |
 | DATA-06 | Vietnamese profiles |
+| DATA-07 | Realtime: quotes, closed-bar rule, live feed job |
 | WEB-D1 | Download page, jobs tray |
 | WEB-D2 | Dataset viewer: data, stats, chart, merge |

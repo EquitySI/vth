@@ -136,6 +136,7 @@ class DatasetModel(Out):
     source: str | None = None
     market: str | None = None
     refreshable: bool = False
+    live: bool = False
 
 
 class SampleRequest(BaseModel):
@@ -308,11 +309,29 @@ class DownloadRequestModel(BaseModel):
     dataset_id: str
     mode: str = Field("replace", description="'replace' or 'merge' (upsert on symbol, datetime)")
     scale: float | None = Field(None, description="multiplies prices (VN30 futures: 100000)")
+    live: bool = Field(
+        True, description="keep the dataset current with a realtime feed once the download ends"
+    )
 
 
 class DownloadStarted(Out):
     job_id: str
     dataset_id: str
+
+
+class LiveStatus(Out):
+    dataset_id: str
+    running: bool
+    job_id: str | None = None
+
+
+class QuoteModel(Out):
+    symbol: str
+    price: float
+    change_pct: float
+    volume: float
+    at: str | None = None
+    session: str
 
 
 class FilterModel(BaseModel):
