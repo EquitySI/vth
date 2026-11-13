@@ -66,16 +66,16 @@ Everything else waits for this lane (and the Rust workspace of lane RS). Keep it
 | [x] | FND-01 | Repository hygiene: `pyproject.toml` (Python 3.11+, Polars 1.0+, extras `dev`, `reference`, `binance` (httpx, websockets), `tui`, ruff and mypy config), `Makefile` with `make check`, pre-commit, `.gitignore`, CODEOWNERS from Spec 21 §3, pull request template | M0 | S | Q-01, Q-02 | `pyproject.toml`, `Makefile`, `.pre-commit-config.yaml`, `.github/` | `make check` runs format, lint, types, tests; `pip install -e .` installs only core dependencies |
 | [ ] | FND-02 | CI pipeline: jobs `lint`, `types`, `test` (3.11, 3.12), `contracts`, coverage gates, nightly job skeleton | M0 | M | FND-01 | `.github/workflows/` | Spec 20 §9 jobs exist and run on a pull request |
 | [ ] | FND-03 | Workspace skeleton: every crate and module of Spec 02 §2 with a `//!` doc and signatures that return `VtError::NotImplemented`; the thin Python package | M0 | M | FND-01, RS-01 | `crates/*/src/lib.rs` and module files, `vector_trading/__init__.py` | Spec 02 §8 item 1; `cargo build` works; `import vector_trading` works |
-| [ ] | FND-04 | Error tree: `VtError` and `ErrorKind` (including `Cancelled`) in Rust | M0 | S | FND-03 | `crates/vt-core/src/error.rs` | Spec 03 §9 tree exists; each kind has a test; `ProfileValidation` carries `problems` |
-| [ ] | FND-05 | Domain types: Rust enums and structs with `serde`, `approx_equal`, constants (`BPS`) | M0 | M | FND-03 | `crates/vt-core/src/types.rs` | Spec 03 §5 types exist with validation tests |
-| [ ] | FND-06 | Panel schema constants and the `validate_panel` signature | M0 | S | FND-03 | `crates/vt-core/src/schema.rs` | Column constants exist; a grep test forbids panel column literals elsewhere |
+| [x] | FND-04 | Error tree: `VtError` and `ErrorKind` (including `Cancelled`) in Rust | M0 | S | FND-03 | `crates/vt-core/src/error.rs` | Spec 03 §9 tree exists; each kind has a test; `ProfileValidation` carries `problems` |
+| [x] | FND-05 | Domain types: Rust enums and structs with `serde`, `approx_equal`, constants (`BPS`) | M0 | M | FND-03 | `crates/vt-core/src/types.rs` | Spec 03 §5 types exist with validation tests |
+| [x] | FND-06 | Panel schema constants and the `validate_panel` signature | M0 | S | FND-03 | `crates/vt-core/src/schema.rs` | Column constants exist; a grep test forbids panel column literals elsewhere |
 | [ ] | FND-07 | Architecture tests: crate and module layering, forbidden crates and `std::fs`/`std::env`/clock calls in `vt-core` and `vt-frame`, network crates only in the Binance modules, no order endpoint path, no `println!` outside `vt-cli` output, the Python package has no logic and no pandas or numpy | M0 | S | FND-03, RS-01 | `crates/vt-app/tests/architecture.rs`, `tests/python/test_architecture.py` | Each rule fails on a deliberately bad sample and passes on the tree |
 | [ ] | FND-08 | Public API names (Spec 03 §8), lazy re-exports and the stored-list test | M0 | S | FND-03 | `vector_trading/__init__.py`, `tests/python/test_public_api.py` | Spec 03 §8 list equals `__all__` and the stub names |
 | [ ] | FND-09 | Contract freeze: `Account` trait, `MarketProfile`, `RiskConfig`, `BacktestConfig`, `BacktestResult`, `AlphaSpec`, `CheckReport` as typed definitions without logic, `to_dict` / `from_dict` signatures, and the `_core` function signatures of Spec 25 §6 as Rust stubs. Review meeting with all lane leads, then freeze. | M0 | M | FND-05, RS-03, RS-05 | definitions only, in the modules named by Spec 03 §7 and Spec 25 §6 | All lane leads approve; Spec 03 and Spec 25 §6 marked "Frozen" with the date |
 | [ ] | FND-10 | Shared test fixtures and fakes (`vt-testkit`): panel builders, `FakeAccount`, `FnAlpha` (a Rust closure as an alpha), `FixedClock`, test profiles, registry reset, a deliberately leaky alpha (Rust and `tests/fixtures/alphas/leaky.py`) | M0 | M | FND-05, FND-09 | `crates/vt-testkit/**`, `tests/python/conftest.py`, `tests/fixtures/` | Spec 20 §7 fixtures exist with a README |
 | [x] | FND-11 | Prototype audit: for each existing module, write "refactor" or "rewrite" and the gaps against its spec, as a comment on the matching tasks | M0 | S | - | `specs/acceptance/prototype_audit.md` | Every prototype module has a verdict; answers Q-14 |
 | [x] | FND-12 | Agent instruction file at the repository root pointing to Specs 03, 19, 21 and the brief template | M0 | S | - | repository root instruction file | Spec 21 §12 item 3 |
-| [ ] | FND-13 | `ProgressEvent`, `ProgressCallback` and `CancelToken` (`check`, `wait`, thread-safe `cancel`) | M0 | S | FND-03, FND-04 | `crates/vt-core/src/progress.rs` | Spec 03 §5.1; `wait()` returns at once when cancelled; `check()` returns `Cancelled` |
+| [x] | FND-13 | `ProgressEvent`, `ProgressCallback` and `CancelToken` (`check`, `wait`, thread-safe `cancel`) | M0 | S | FND-03, FND-04 | `crates/vt-core/src/progress.rs` | Spec 03 §5.1; `wait()` returns at once when cancelled; `check()` returns `Cancelled` |
 
 ## 2A. Lane RS: Rust Workspace and Binding
 
@@ -104,13 +104,13 @@ parallel with them.
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
-| [ ] | SER-01 | `Series` core in Rust and its Python class: parent alignment, `finish` (NaN and infinity to null), combining rules, arithmetic, comparison and logic operators, type rules | M1 | L | FND-09 | `crates/vt-frame/src/series.rs`, `crates/vt-py/src/series.rs` | Spec 04 §2, §4, §5, §6.1 with two-symbol tests |
-| [ ] | SER-02 | Element-wise methods | M1 | M | SER-01 | `crates/vt-frame/src/series.rs`, `crates/vt-py/src/series.rs` | Spec 04 §6.2 |
-| [ ] | SER-03 | Time-axis methods: `shift`, `diff`, `pct_change`, `ffill`, `bfill`, cumulative methods | M1 | M | SER-01, SER-06 | `crates/vt-frame/src/series.rs`, `crates/vt-py/src/series.rs` | Spec 04 §6.3 first table; per-symbol isolation tests |
-| [ ] | SER-04 | `Rolling` and `Ewm` objects | M1 | M | SER-01 | `crates/vt-frame/src/rolling.rs`, `crates/vt-py/src/rolling.rs` | Spec 04 §6.3 rolling and ewm methods; `min_periods` behaviour |
-| [ ] | SER-05 | `DataFrame`: column access with price aliases, assignment on a per-call copy, segment indexes, properties, `slice_time`, `last_n_bars` | M1 | M | SER-01 | `crates/vt-frame/src/dataframe.rs`, `crates/vt-py/src/dataframe.rs` | Spec 04 §7; Spec 03 §1.4 price rules |
-| [ ] | SER-06 | Causality guard with thread-local flags; `target_context`; `in_alpha_eval` | M1 | S | FND-04 | `crates/vt-frame/src/causality.rs` | Spec 04 §9; thread-safety test |
-| [ ] | SER-07 | Blocked operations with advice messages; `__array__` guard; inspection methods blocked during alpha evaluation | M1 | S | SER-02, SER-05 | `crates/vt-frame/src/series.rs`, `crates/vt-frame/src/dataframe.rs`, `crates/vt-py/src/series.rs`, `crates/vt-py/src/dataframe.rs` | Spec 04 §8 table, every row tested |
+| [x] | SER-01 | `Series` core in Rust and its Python class: parent alignment, `finish` (NaN and infinity to null), combining rules, arithmetic, comparison and logic operators, type rules | M1 | L | FND-09 | `crates/vt-frame/src/series.rs`, `crates/vt-py/src/series.rs` | Spec 04 §2, §4, §5, §6.1 with two-symbol tests |
+| [x] | SER-02 | Element-wise methods | M1 | M | SER-01 | `crates/vt-frame/src/series.rs`, `crates/vt-py/src/series.rs` | Spec 04 §6.2 |
+| [x] | SER-03 | Time-axis methods: `shift`, `diff`, `pct_change`, `ffill`, `bfill`, cumulative methods | M1 | M | SER-01, SER-06 | `crates/vt-frame/src/series.rs`, `crates/vt-py/src/series.rs` | Spec 04 §6.3 first table; per-symbol isolation tests |
+| [x] | SER-04 | `Rolling` and `Ewm` objects | M1 | M | SER-01 | `crates/vt-frame/src/rolling.rs`, `crates/vt-py/src/rolling.rs` | Spec 04 §6.3 rolling and ewm methods; `min_periods` behaviour |
+| [x] | SER-05 | `DataFrame`: column access with price aliases, assignment on a per-call copy, segment indexes, properties, `slice_time`, `last_n_bars` | M1 | M | SER-01 | `crates/vt-frame/src/dataframe.rs`, `crates/vt-py/src/dataframe.rs` | Spec 04 §7; Spec 03 §1.4 price rules |
+| [x] | SER-06 | Causality guard with thread-local flags; `target_context`; `in_alpha_eval` | M1 | S | FND-04 | `crates/vt-frame/src/causality.rs` | Spec 04 §9; thread-safety test |
+| [x] | SER-07 | Blocked operations with advice messages; `__array__` guard; inspection methods blocked during alpha evaluation | M1 | S | SER-02, SER-05 | `crates/vt-frame/src/series.rs`, `crates/vt-frame/src/dataframe.rs`, `crates/vt-py/src/series.rs`, `crates/vt-py/src/dataframe.rs` | Spec 04 §8 table, every row tested |
 | [ ] | SER-08 | Docstring examples for every method, checked as doc-tests and in the stubs | M2 | S | SER-07 | `crates/vt-frame/src/series.rs`, `crates/vt-frame/src/rolling.rs`, `crates/vt-frame/src/dataframe.rs`, `vector_trading/_core.pyi` (docstrings) | Doctests run in CI |
 
 ## 4. Lane TA: Operators
@@ -143,7 +143,7 @@ Spec: [07](07_MARKET_PROFILES.md).
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
-| [ ] | PRF-01 | `MarketProfile` with all fields, validation collecting every problem, unknown-key hint, stable `to_dict` | M1 | M | FND-09 | `crates/vt-core/src/profile.rs` | Spec 07 §2, §3 |
+| [x] | PRF-01 | `MarketProfile` with all fields, validation collecting every problem, unknown-key hint, stable `to_dict` | M1 | M | FND-09 | `crates/vt-core/src/profile.rs` | Spec 07 §2, §3 |
 | [ ] | PRF-02 | `TradingCalendar`: trading days, sessions, bar start, daily bar end | M1 | S | PRF-01 | `crates/vt-core/src/calendar.rs` | Spec 07 §4; the worked examples as tests |
 | [ ] | PRF-03 | Built-in `binance_spot` YAML (embedded), YAML loading, `get_profile`, `list_profiles`, user directory override, `extends` | M1 | M | PRF-01, RS-02 | `crates/vt-core/profiles/binance_spot.yaml`, `crates/vt-io/src/profile_loader.rs` | Spec 07 §5, §6 |
 | [ ] | PRF-04 | Calendar edge-case tests: weekday session profile, holiday, year boundary, 24x7 profile, intraday bar start | M1 | S | PRF-02 | `crates/vt-core/tests/calendar_edges.rs` | Spec 07 §8 calendar items |
@@ -160,9 +160,9 @@ run in parallel once `ACC-01` is done.
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
 | [ ] | ACC-01 | `Account` trait, `AccountSnapshot` construction helper, shared behaviour test suite that any implementation must pass | M1 | M | FND-09 | `crates/vt-core/src/account.rs`, `crates/vt-core/tests/account_suite.rs` | Suite runs against a fake account |
-| [ ] | ACC-02 | `SimAccount`: cash, signed positions at average cost, fees, realized PnL, buying power (`max_open_qty`), snapshot | M1 | M | ACC-01, PRF-05 | `crates/vt-core/src/sim_account.rs` | Spec 08 §3; example E10; passes the shared suite |
-| [ ] | ACC-03 | `round_toward_zero` and `ReconcileConfig` | M1 | S | FND-05 | `crates/vt-core/src/reconciler.rs` (top part) | Spec 08 §4.3 with property test |
-| [ ] | ACC-04 | Reconciler algorithm with `SymbolRules` | M1 | M | ACC-01, ACC-03, PRF-05 | `crates/vt-core/src/reconciler.rs`, `crates/vt-py/src/reconcile.rs` (with RS) | Spec 08 §4; examples E1 to E9 |
+| [x] | ACC-02 | `SimAccount`: cash, signed positions at average cost, fees, realized PnL, buying power (`max_open_qty`), snapshot | M1 | M | ACC-01, PRF-05 | `crates/vt-core/src/sim_account.rs` | Spec 08 §3; example E10; passes the shared suite |
+| [x] | ACC-03 | `round_toward_zero` and `ReconcileConfig` | M1 | S | FND-05 | `crates/vt-core/src/reconciler.rs` (top part) | Spec 08 §4.3 with property test |
+| [x] | ACC-04 | Reconciler algorithm with `SymbolRules` | M1 | M | ACC-01, ACC-03, PRF-05 | `crates/vt-core/src/reconciler.rs`, `crates/vt-py/src/reconcile.rs` (with RS) | Spec 08 §4; examples E1 to E9 |
 | [ ] | ACC-05 | Remove the prototype Python reconciler module and its imports; port its useful tests to the worked examples | M1 | S | ACC-04 | `core/reconciler.py` (delete), tests | No import of the old path remains |
 | [ ] | ACC-10 | Property tests for `SimAccount` with the reconciler (`proptest`) | M2 | M | ACC-02, ACC-04 | `crates/vt-core/tests/properties_account.rs` | Spec 08 §6 property and mirror items |
 
@@ -191,10 +191,10 @@ and `ENG-09` are independent files and can start as soon as the contracts are fr
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
-| [ ] | ENG-01 | `BacktestConfig` with validation | M1 | S | FND-09 | `crates/vt-core/src/sim/config.rs` | Spec 10 §3 |
-| [ ] | ENG-02 | Fill model: reference price, slippage, fee, volume cap, size floors, affordability, missing bar | M1 | M | PRF-05, ACC-01 | `crates/vt-core/src/sim/fills.rs` | Spec 10 §4.3 |
+| [x] | ENG-01 | `BacktestConfig` with validation | M1 | S | FND-09 | `crates/vt-core/src/sim/config.rs` | Spec 10 §3 |
+| [x] | ENG-02 | Fill model: reference price, slippage, fee, volume cap, size floors, affordability, missing bar | M1 | M | PRF-05, ACC-01 | `crates/vt-core/src/sim/fills.rs` | Spec 10 §4.3 |
 | [ ] | ENG-03 | `Simulator::step` and the ledger loop with `SimAccount`: preparation into flat arrays, open and close fills, mark to market, decide; the `vt-app` backtest orchestration (alpha evaluation through `AlphaProvider`, output validation) | M1 | L | ENG-01, ENG-02, ACC-04, RSK-02, REG-01, SER-05, RS-03 | `crates/vt-core/src/sim/{step,ledger}.rs`, `crates/vt-app/src/engine/backtest.rs` | Spec 10 §4.1, §4.2 steps 1, 3, 4, 6; §10 items 1 to 4; Spec 25 §16 item 10 |
-| [ ] | ENG-04 | Metrics and the `METRICS` registry | M1 | M | FND-05 | `crates/vt-core/src/metrics.rs` | Spec 10 §5 on a hand-computed fixture, including `None` cases |
+| [x] | ENG-04 | Metrics and the `METRICS` registry | M1 | M | FND-05 | `crates/vt-core/src/metrics.rs` | Spec 10 §5 on a hand-computed fixture, including `None` cases |
 | [ ] | ENG-05 | Result tables and diagnostics, `BacktestResult` with summary and the assumptions block, `to_dict`, `to_parquet` | M1 | M | FND-09 | `crates/vt-core/src/sim/result.rs`, `crates/vt-app/src/engine/result.rs` | Spec 10 §6 |
 | [ ] | ENG-08 | Loop integration of stops and breakers | M2 | M | ENG-03, RSK-05, RSK-07 | `crates/vt-core/src/sim/step.rs` | Spec 10 §4.2 steps 2, 5 |
 | [ ] | ENG-09 | Prefix test: sampling, comparison, mismatch report | M1 | M | SER-05, REG-01 | `crates/vt-app/src/engine/check.rs` | Spec 06 §3 |
