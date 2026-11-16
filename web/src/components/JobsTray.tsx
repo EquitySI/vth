@@ -22,6 +22,7 @@ export function JobsTray() {
         seen.current.add(j.id);
         void qc.invalidateQueries({ queryKey: ["datasets"] });
         void qc.invalidateQueries({ queryKey: ["runs"] });
+        void qc.invalidateQueries({ queryKey: ["library"] });
       }
     }
   }, [jobs.data, qc]);

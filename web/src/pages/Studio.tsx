@@ -10,9 +10,12 @@ import {
   useAlphaSource,
   useDatasets,
   useEquity,
+  useLibrary,
   useProfiles,
   useRun,
 } from "../api/hooks";
+import { recipeLine, recipeOf } from "../lib/recipe";
+import { useResolvedTheme } from "../lib/theme";
 import { useJobStream } from "../api/sse";
 import { Chart } from "../components/Chart";
 import { JobProgress } from "../components/JobProgress";
@@ -37,6 +40,9 @@ export function Studio() {
   const [etag, setEtag] = useState("");
   const [dataset, setDataset] = useState("");
   const [profile, setProfile] = useState("binance_spot");
+  const [cash, setCash] = useState("");
+  const library = useLibrary();
+  const resolved = useResolvedTheme();
   const [params, setParams] = useState<Record<string, unknown>>({});
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
   const [tab, setTab] = useState<Tab>("problems");
@@ -56,14 +62,32 @@ export function Studio() {
   useEffect(() => {
     if (spec) setParams(Object.fromEntries(spec.params.map((p) => [p.name, p.default])));
   }, [spec?.name, spec?.source_hash]); // eslint-disable-line react-hooks/exhaustive-deps
+  // open with what this alpha was last run on (its dataset and profile), else the first dataset
+  const lastRun = library.data?.find((a) => a.name === name)?.last_run;
+  const recipe = recipeOf(spec?.data);
+  const prefilled = useRef("");
   useEffect(() => {
-    if (!dataset && datasets.data?.length) setDataset(datasets.data[0]!.id);
-  }, [datasets.data, dataset]);
+    if (!library.data || !alphas.data || !datasets.data || prefilled.current === name) return;
+    prefilled.current = name ?? "";
+    if (recipe) setDataset(""); // an alpha with a data recipe builds its own panel
+    else {
+      const known = datasets.data.some((d) => d.id === lastRun?.dataset);
+      setDataset(known ? lastRun!.dataset! : (datasets.data[0]?.id ?? ""));
+    }
+    if (lastRun?.profile) setProfile(lastRun.profile);
+  }, [datasets.data, library.data, alphas.data, lastRun, name, recipe]);
+  // capital in the profile's currency: one VN30 contract is about 180 million VND, so 10,000 would never trade
+  const currency = String(profiles.data?.find((p) => p.id === profile)?.profile?.currency ?? "");
+  const defaultCash = currency === "VND" ? "2000000000" : "10000";
+  const capital = cash || defaultCash;
   useEffect(() => {
     registerProviders({ dataset: () => datasetRef.current || undefined });
   }, []);
   const datasetRef = useRef("");
-  datasetRef.current = dataset;
+  // completions read the columns of a dataset: the alpha's own panel once it has been built
+  const own = `data_${name}`;
+  datasetRef.current = dataset || (datasets.data?.some((d) => d.id === own) ? own : "");
+  const canRun = !!dataset || !!recipe;
 
   // Diagnostics while typing (debounced); the server lints without saving.
   useEffect(() => {
@@ -112,7 +136,7 @@ export function Studio() {
   const equity = useEquity(job.state === "succeeded" ? runId : undefined);
 
   const start = async () => {
-    if (!name || !dataset) return;
+    if (!name || !canRun) return;
     setTab("output");
     try {
       const r = await unwrap(
@@ -120,9 +144,10 @@ export function Studio() {
           body: {
             alpha: name,
             source: text,
-            dataset,
+            dataset: dataset || undefined,
             profile,
             params,
+            config: { initial_cash: Number(capital) },
           },
         }),
       );
@@ -133,13 +158,13 @@ export function Studio() {
   };
 
   const startCheck = async () => {
-    if (!name || !dataset) return;
+    if (!name || !canRun) return;
     setTab("output");
     try {
       const r = await unwrap(
         api.POST("/api/v1/alphas/{name}/check", {
           params: { path: { name } },
-          body: { dataset, profile, params, source: text },
+          body: { dataset: dataset || undefined, profile, params, source: text },
         }),
       );
       setCheckId(r.job_id);
@@ -218,7 +243,7 @@ export function Studio() {
           <Editor
             height="100%"
             language="python"
-            theme={document.documentElement.dataset.theme === "light" ? "vs" : "vs-dark"}
+            theme={resolved === "light" ? "vs" : "vs-dark"}
             value={text}
             onChange={(v) => setText(v ?? "")}
             onMount={onMount}
@@ -308,10 +333,14 @@ export function Studio() {
       <aside className="w-72 shrink-0 space-y-4 overflow-auto border-l border-line bg-panel p-4">
         <div>
           <div className="mb-1 text-xs font-medium uppercase text-muted">Data</div>
-          {datasets.data?.length ? (
-            <select className="input" value={dataset} onChange={(e) => setDataset(e.target.value)}>
-              {datasets.data.map((d) => <option key={d.id} value={d.id}>{d.id}</option>)}
-            </select>
+          {datasets.data?.length || recipe ? (
+            <>
+              <select className="input" aria-label="Dataset" value={dataset} onChange={(e) => setDataset(e.target.value)}>
+                {recipe && <option value="">Alpha's own data (recipe)</option>}
+                {(datasets.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.id}</option>)}
+              </select>
+              {recipe && !dataset && <p className="mt-1.5 text-xs text-muted">df is built from the OHLCV store: {recipeLine(recipe)}. Edit the <code>data=</code> block in the code to change it.</p>}
+            </>
           ) : (
             <button
               className="btn w-full justify-center"
@@ -323,19 +352,22 @@ export function Studio() {
               Load sample data
             </button>
           )}
-          <select className="input mt-2" value={profile} onChange={(e) => setProfile(e.target.value)}>
+          <select className="input mt-2" value={profile} onChange={(e) => { setProfile(e.target.value); setCash(""); }}>
             {(profiles.data ?? []).filter((p) => p.valid).map((p) => <option key={p.id}>{p.id}</option>)}
           </select>
+          <label className="mt-2 block text-xs text-muted">Capital{currency ? ` (${currency})` : ""}
+            <input className="input mt-1" inputMode="decimal" aria-label="Capital" value={capital} onChange={(e) => setCash(e.target.value.replace(/[^0-9.]/g, ""))} />
+          </label>
         </div>
         <div>
           <div className="mb-1 text-xs font-medium uppercase text-muted">Parameters</div>
           <ParamForm params={spec?.params ?? []} values={params} onChange={setParams} />
         </div>
         <div className="space-y-2">
-          <button className="btn btn-primary w-full justify-center" onClick={() => void start()} disabled={!dataset || errors > 0} title="Ctrl+Enter">
+          <button className="btn btn-primary w-full justify-center" onClick={() => void start()} disabled={!canRun || errors > 0} title="Ctrl+Enter">
             <Play size={14} /> Run backtest
           </button>
-          <button className="btn w-full justify-center" onClick={() => void startCheck()} disabled={!dataset}>
+          <button className="btn w-full justify-center" onClick={() => void startCheck()} disabled={!canRun}>
             <ShieldCheck size={14} /> Check causality
           </button>
           <JobProgress view={job} onCancel={() => void cancel()} />

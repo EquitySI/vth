@@ -63,3 +63,19 @@ export const useJobs = () =>
     queryFn: () => unwrap(api.GET("/api/v1/jobs")),
     refetchInterval: 1500,
   });
+
+export const useLibrary = () =>
+  useQuery({ queryKey: ["library"], queryFn: () => unwrap(api.GET("/api/v1/alphas/library")), refetchInterval: 15_000 });
+
+export const usePool = (alphas: string[]) =>
+  useQuery({
+    queryKey: ["pool", alphas.join(",")],
+    enabled: alphas.length > 0,
+    queryFn: () => unwrap(api.POST("/api/v1/alphas/pool", { body: { alphas, suggest: true } })),
+  });
+
+export const useOhlcvCatalog = () =>
+  useQuery({ queryKey: ["ohlcv-catalog"], queryFn: () => unwrap(api.GET("/api/v1/ohlcv/catalog")) });
+
+export const useSuggestedName = () =>
+  useQuery({ queryKey: ["suggest-name"], queryFn: () => unwrap(api.GET("/api/v1/alphas/suggest-name")), staleTime: 0, gcTime: 0 });

@@ -6,6 +6,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { useEffect, useRef } from "react";
+import { useResolvedTheme } from "../lib/theme";
 
 export interface Line {
   name: string;
@@ -13,6 +14,7 @@ export interface Line {
   times: string[];
   values: (number | null)[];
   area?: boolean;
+  width?: 1 | 2 | 3 | 4;
 }
 
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name);
@@ -31,14 +33,16 @@ export function toLine(times: string[], values: (number | null)[]): LineData[] {
   return out;
 }
 
-export function Chart({ lines, height = 260 }: { lines: Line[]; height?: number }) {
+export function Chart({ lines, height = 260, percent = false }: { lines: Line[]; height?: number; percent?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
+  const theme = useResolvedTheme();
 
   useEffect(() => {
     if (!ref.current) return;
     const c = createChart(ref.current, {
       height,
+      localization: percent ? { priceFormatter: (v: number) => `${(v * 100).toFixed(1)}%` } : undefined,
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },
         textColor: css("--muted") || "#8b95a7",
@@ -58,7 +62,7 @@ export function Chart({ lines, height = 260 }: { lines: Line[]; height?: number 
       c.remove();
       chart.current = null;
     };
-  }, [height]);
+  }, [height, percent, theme]);
 
   useEffect(() => {
     const c = chart.current;
@@ -69,16 +73,20 @@ export function Chart({ lines, height = 260 }: { lines: Line[]; height?: number 
             lineColor: line.color,
             topColor: line.color + "55",
             bottomColor: line.color + "08",
-            lineWidth: 2,
+            lineWidth: line.width ?? 2,
             title: line.name,
           })
-        : c.addLineSeries({ color: line.color, lineWidth: 2, title: line.name });
+        : c.addLineSeries({ color: line.color, lineWidth: line.width ?? 2, title: line.name });
       series.setData(toLine(line.times, line.values));
       return series;
     });
     c.timeScale().fitContent();
-    return () => added.forEach((s) => c.removeSeries(s));
-  }, [lines]);
+    return () => {
+      // the chart effect cleans up first when the component unmounts, and a removed chart throws
+      if (chart.current !== c) return;
+      added.forEach((s) => c.removeSeries(s));
+    };
+  }, [lines, theme]);
 
   return <div ref={ref} className="w-full" />;
 }

@@ -7,6 +7,8 @@ import { Alphas } from "./pages/Alphas";
 import { DatasetView } from "./pages/DatasetView";
 import { Datasets } from "./pages/Datasets";
 import { Download } from "./pages/Download";
+import { NewAlpha } from "./pages/NewAlpha";
+import { Ohlcv } from "./pages/Ohlcv";
 import { Optimize } from "./pages/Optimize";
 import { Overview } from "./pages/Overview";
 import { Profiles } from "./pages/Profiles";
@@ -25,11 +27,13 @@ const router = createBrowserRouter([
     children: [
       { path: "/", element: <Overview /> },
       { path: "/alphas", element: <Alphas /> },
+      { path: "/alphas/new", element: <NewAlpha /> },
       { path: "/alphas/:name", element: <Studio /> },
       { path: "/optimize", element: <Optimize /> },
       { path: "/optimize/:id", element: <Optimize /> },
       { path: "/runs", element: <Runs /> },
       { path: "/runs/:id", element: <RunDetail /> },
+      { path: "/ohlcv", element: <Ohlcv /> },
       { path: "/datasets", element: <Datasets /> },
       { path: "/datasets/download", element: <Download /> },
       { path: "/datasets/:id", element: <DatasetView /> },

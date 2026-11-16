@@ -3,86 +3,103 @@ import { GitCompare } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, unwrap } from "../api/client";
-import { type RunsFilter, useRuns } from "../api/hooks";
+import { useDatasets, useLibrary, useRuns } from "../api/hooks";
 import { Chart } from "../components/Chart";
 import { Page } from "../components/Layout";
+import { Badge, Empty, Loading, Modal, Segmented } from "../components/ui";
+import { ago, colorOf, metric, metricTone } from "../lib/format";
+import { useQs } from "../lib/query";
 
-const COLORS = ["#4c8dff", "#3ecf8e", "#f5b84b", "#ff6b6b", "#b48cff", "#4dd0e1"];
-const pct = (v: unknown) => (typeof v === "number" ? `${(v * 100).toFixed(2)}%` : "n/a");
-const num = (v: unknown) => (typeof v === "number" ? v.toFixed(2) : "n/a");
+type State = "" | "succeeded" | "failed" | "cancelled";
+const SIZE = 25;
 
+/** The backtests that were run, newest first. Tick up to six to overlay their equity curves in a dialog. */
 export function Runs() {
-  const [filter, setFilter] = useState<RunsFilter>({ page: 1, page_size: 20 });
-  const runs = useRuns(filter);
+  const q = useQs();
+  const alpha = q.get("alpha"), dataset = q.get("dataset"), state = q.get("state") as State;
+  const page = Number(q.get("page") || 1);
+  const runs = useRuns({ alpha: alpha || undefined, dataset: dataset || undefined, state: state || undefined, page, page_size: SIZE });
+  const lib = useLibrary();
+  const datasets = useDatasets();
   const [selected, setSelected] = useState<string[]>([]);
-  const compare = useMutation({
-    mutationFn: () =>
-      unwrap(api.POST("/api/v1/runs/compare", { body: { run_ids: selected, max_points: 1500 } })),
-  });
-
+  const [open, setOpen] = useState(false);
+  const compare = useMutation({ mutationFn: () => unwrap(api.POST("/api/v1/runs/compare", { body: { run_ids: selected, max_points: 1500 } })) });
   const lines = useMemo(() => {
     const eq = compare.data?.equity as Record<string, (string | number | null)[]> | undefined;
     if (!eq) return [];
-    return selected.map((id, i) => ({
-      name: id,
-      color: COLORS[i % COLORS.length]!,
-      times: eq.datetime as string[],
-      values: (eq[id] ?? []) as (number | null)[],
-    }));
+    // every curve starts at 1.0 so runs with different capital compare
+    return selected.map((id, i) => {
+      const v = (eq[id] ?? []) as (number | null)[];
+      const first = v.find((x) => x != null) as number | undefined;
+      return { name: id, color: colorOf(i), times: eq.datetime as string[], values: v.map((x) => (x == null || !first ? null : (x as number) / first)) };
+    });
   }, [compare.data, selected]);
-
-  const toggle = (id: string) =>
-    setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id].slice(-6)));
+  const toggle = (id: string) => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id].slice(-6)));
+  const rows = runs.data?.runs ?? [];
+  const total = runs.data?.total ?? 0;
+  const set = (patch: Record<string, string | null>) => q.set({ ...patch, page: null });
 
   return (
     <Page
       title="Runs"
-      actions={
-        <button className="btn" disabled={selected.length < 2} onClick={() => compare.mutate()}>
-          <GitCompare size={14} /> Compare ({selected.length})
-        </button>
-      }
+      sub="Every backtest with its metrics. Tick two to six runs to compare their equity."
+      actions={<button className="btn btn-primary" disabled={selected.length < 2} onClick={() => { compare.mutate(); setOpen(true); }}><GitCompare size={14} /> Compare ({selected.length})</button>}
     >
-      <div className="mb-3 flex gap-2">
-        <input className="input w-48" placeholder="alpha" onChange={(e) => setFilter({ ...filter, alpha: e.target.value || undefined, page: 1 })} />
-        <select className="input w-40" onChange={(e) => setFilter({ ...filter, state: e.target.value || undefined, page: 1 })}>
-          <option value="">any state</option>
-          <option>succeeded</option><option>failed</option><option>running</option><option>cancelled</option>
+      <div className="card flex flex-wrap items-center gap-2.5 p-3">
+        <select className="input !w-56" aria-label="Alpha" value={alpha} onChange={(e) => set({ alpha: e.target.value })}>
+          <option value="">Every alpha</option>
+          {(lib.data ?? []).map((a) => <option key={a.name}>{a.name}</option>)}
         </select>
+        <select className="input !w-56" aria-label="Dataset" value={dataset} onChange={(e) => set({ dataset: e.target.value })}>
+          <option value="">Every dataset</option>
+          {(datasets.data ?? []).map((d) => <option key={d.id}>{d.id}</option>)}
+        </select>
+        <Segmented<State> label="State" value={state} onChange={(v) => set({ state: v })} options={[{ id: "", label: "All" }, { id: "succeeded", label: "Succeeded" }, { id: "failed", label: "Failed" }, { id: "cancelled", label: "Cancelled" }]} />
+        {selected.length > 0 && <button className="chip" onClick={() => setSelected([])}>Clear ticks</button>}
+        <span className="ml-auto text-muted">{total.toLocaleString()} runs</span>
       </div>
-      {lines.length > 0 && (
-        <div className="card mb-4 p-3"><Chart lines={lines} height={280} /></div>
-      )}
-      <div className="card overflow-hidden">
+      <div className="card overflow-x-auto">
         <table className="grid">
-          <thead>
-            <tr><th /><th>Run</th><th>Alpha</th><th>Dataset</th><th>Return</th><th>Sharpe</th><th>Max DD</th><th>Trades</th><th>State</th><th>Created</th></tr>
-          </thead>
+          <thead><tr><th style={{ width: 34 }} /><th>Run</th><th>Alpha</th><th>Dataset · profile</th><th className="r">Return</th><th className="r">Sharpe</th><th className="r">Max DD</th><th className="r">Trades</th><th>State</th><th>Created</th></tr></thead>
           <tbody>
-            {(runs.data?.runs ?? []).map((r) => (
-              <tr key={r.id}>
-                <td><input type="checkbox" checked={selected.includes(r.id)} onChange={() => toggle(r.id)} /></td>
-                <td><Link className="text-accent" to={`/runs/${r.id}`}>{r.id}</Link></td>
-                <td>{r.alpha}</td>
-                <td className="text-muted">{r.dataset}</td>
-                <td className={(r.metrics?.total_return as number) >= 0 ? "text-good" : "text-bad"}>{pct(r.metrics?.total_return)}</td>
-                <td>{num(r.metrics?.sharpe_ratio)}</td>
-                <td>{pct(r.metrics?.max_drawdown)}</td>
-                <td>{num(r.metrics?.trades)}</td>
-                <td className={r.state === "failed" ? "text-bad" : "text-muted"} title={r.error ?? ""}>{r.state}</td>
-                <td className="text-muted">{r.created}</td>
-              </tr>
-            ))}
+            {rows.map((r) => {
+              const m = (r.metrics ?? {}) as Record<string, number | null>;
+              return (
+                <tr key={r.id} className={selected.includes(r.id) ? "sel" : ""}>
+                  <td className="c"><input type="checkbox" aria-label={`Compare ${r.id}`} checked={selected.includes(r.id)} onChange={() => toggle(r.id)} /></td>
+                  <td><Link className="mono text-accent" to={`/runs/${r.id}`}>{r.id}</Link></td>
+                  <td><Link className="font-medium hover:text-accent" to={`/alphas?open=${r.alpha}`}>{r.alpha}</Link></td>
+                  <td><div>{r.dataset}</div><div className="text-[11px] text-faint">{r.profile}</div></td>
+                  <td className={`num r ${metricTone("total_return", m.total_return)}`}>{metric("total_return", m.total_return)}</td>
+                  <td className={`num r ${metricTone("sharpe_ratio", m.sharpe_ratio)}`}>{metric("sharpe_ratio", m.sharpe_ratio)}</td>
+                  <td className="num r">{metric("max_drawdown", m.max_drawdown)}</td>
+                  <td className="num r">{metric("trades", m.trades)}</td>
+                  <td><Badge kind={r.state === "succeeded" ? "up" : r.state === "failed" ? "down" : ""} title={r.error ?? ""}>{r.state}</Badge></td>
+                  <td className="whitespace-nowrap text-muted" title={r.created}>{ago(r.created)}</td>
+                </tr>
+              );
+            })}
+            {runs.isLoading && <tr><td colSpan={10}><Loading /></td></tr>}
+            {!runs.isLoading && rows.length === 0 && <tr><td colSpan={10}><Empty>No run matches.</Empty></td></tr>}
           </tbody>
         </table>
       </div>
-      <div className="mt-3 flex items-center justify-between text-sm text-muted">
-        <span>{runs.data?.total ?? 0} runs</span>
-        <span className="flex gap-2">
-          <button className="btn" disabled={(filter.page ?? 1) <= 1} onClick={() => setFilter({ ...filter, page: (filter.page ?? 1) - 1 })}>Prev</button>
-          <button className="btn" disabled={(runs.data?.runs.length ?? 0) < (filter.page_size ?? 20)} onClick={() => setFilter({ ...filter, page: (filter.page ?? 1) + 1 })}>Next</button>
-        </span>
+      <div className="flex items-center justify-end gap-2 text-muted">
+        <span>Page {page} of {Math.max(1, Math.ceil(total / SIZE))}</span>
+        <button className="btn btn-sm" disabled={page <= 1} onClick={() => q.set({ page: String(page - 1) })}>Prev</button>
+        <button className="btn btn-sm" disabled={page * SIZE >= total} onClick={() => q.set({ page: String(page + 1) })}>Next</button>
       </div>
+      {open && (
+        <Modal title="Compare runs" width={1000} onClose={() => setOpen(false)}>
+          {compare.isPending ? <Loading /> : (
+            <>
+              <p className="mb-3 text-muted">Equity of each run, rebased to 1.0 at its first bar.</p>
+              <Chart lines={lines} height={340} />
+              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">{selected.map((id, i) => <span key={id}><i className="swatch" style={{ background: colorOf(i) }} /><span className="mono">{id}</span> {rows.find((r) => r.id === id)?.alpha}</span>)}</div>
+            </>
+          )}
+        </Modal>
+      )}
     </Page>
   );
 }
