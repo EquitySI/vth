@@ -186,6 +186,23 @@ class Store:
             ).fetchall()
         return total, [self._row(r) for r in rows]
 
+    def backtest_summaries(self) -> list[dict[str, Any]]:
+        """Every backtest of a registered alpha, newest first, without the heavy payloads."""
+        with self._tx() as c:
+            rows = c.execute(
+                "SELECT id, alpha, dataset, profile, state, created, duration_ms, metrics_json "
+                "FROM runs WHERE kind='backtest' AND alpha IS NOT NULL "
+                "ORDER BY created DESC, rowid DESC"  # rowid: the order they were stored in
+            ).fetchall()
+        return [
+            {
+                **{k: r[k] for k in ("id", "alpha", "dataset", "profile", "state", "created")},
+                "duration_ms": r["duration_ms"],
+                "metrics": json.loads(r["metrics_json"]) if r["metrics_json"] else None,
+            }
+            for r in rows
+        ]
+
     def get_series(self, run_id: str, name: str) -> Any | None:
         with self._tx() as c:
             row = c.execute(

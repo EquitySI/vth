@@ -121,7 +121,7 @@ curl -X POST localhost:8000/api/v1/downloads -H 'content-type: application/json'
 | Source | Markets | Notes |
 | :--- | :--- | :--- |
 | `vietnam` | HOSE, HNX, UPCOM, ETF, VN30 futures, indices | Prices in VND. Baskets VN30, VN100, HNX30 and more. Intraday history is limited to about 31 days. Futures are scaled by 100,000 (value of one contract). Indices are data only. |
-| `binance` | spot, USDT pairs | Public market-data endpoint, no key needed. |
+| `binance` | spot and USDT perpetual futures | Public market-data endpoints, no key needed. Perpetuals are named `BTCUSDT.PERP` so spot and futures coexist. |
 | `yahoo` | global equities, ETFs, indices, FX | Daily bars end at 00:00 UTC of the next day. |
 | `synthetic` | random walk | Offline, for trying the tools. |
 
@@ -135,7 +135,51 @@ save the result. Built-in profiles `vn_stock_hose`, `vn_stock_hnx`, `vn_stock_up
 (see `specs/27_DATA_SOURCES_AND_DATASET_TOOLS.md`). `scripts/smoke_sources.py` checks the live
 vendors by hand.
 
-### 4. Local Alpha Blending (Ensemble Strategy)
+### 4. One OHLCV store, cross-market alphas
+Every download also lands in **one Polars frame** (`data/store/ohlcv.parquet`) with `market`, `source`,
+`symbol`, `instrument` and `interval` columns. Open **OHLCV store** in the UI to filter it by market,
+symbol or any column, tick instruments, and save them as one panel. Markets close at different times, so
+a panel picks a **clock** instrument and stamps the others on its bar ends with their latest *already
+closed* bar, never a later one. Alphas then read another instrument with `ta.ref(close, symbol="VN30")`:
+
+```bash
+.venv/bin/python scripts/seed_ohlcv.py     # real data: VN30 futures, index, stocks, crypto spot + perp
+```
+
+The `alphas/` folder has examples on it: `vn30f_trend_vol`, `vn30f_basis_reversion` (futures vs the VN30
+index), `vn30f_breadth_regime` (VN30 stock breadth), `vn30f_btc_risk_on` (Bitcoin as a risk gauge),
+`btc_perp_basis_trend` (perpetual premium over spot) and `crypto_perp_momentum_ls`. They are examples of
+the mechanics, not recommendations: the seed script prints the in-sample result of each, and some lose money.
+
+### 5. New alpha: select data, transform, code
+**Alphas → New alpha** is three steps. *Select datasets* from the OHLCV store (the same instrument may be
+stored at 1-minute and daily). *Transform & merge* brings them to one panel: a bar size, a clock
+instrument, and per instrument which stored size to read; finer bars are resampled up, coarser ones are
+stamped on the clock's bars with their latest closed bar. *Alpha code* gives a readable random name
+(`amber_falcon`, re-roll as you like) and a starting template whose first lines are the generated
+`data={...}` block; `df` is that panel. A run needs no dataset: the alpha builds its own.
+
+```python
+@register_alpha(
+    name="calm_walrus",
+    data={
+        "instruments": ["VN30F1M", "VN30", "BTCUSDT.PERP"],
+        "interval": "1h",
+        "read_at": {"VN30F1M": "1m", "VN30": "1d", "BTCUSDT.PERP": "1m"},
+        "align_to": "VN30F1M",
+    },
+)
+def calm_walrus(df, target="VN30F1M", ...): ...
+```
+
+### 6. Browse alphas, build a pool
+**Alphas** lists every alpha with its latest backtest (Sharpe, Return, Max DD, Turnover and more).
+Search and filter by profile, dataset or a metric limit, tick alphas to put them in the **pool**, and
+the Pool tab shows how their daily returns correlate, the equal-weight pool against each member, and
+which other alphas would add the least correlation. A click on an alpha opens its dialog: metrics,
+equity, every run, parameters and code. The theme follows the system (or choose Light or Dark).
+
+### 7. Local Alpha Blending (Ensemble Strategy)
 ```python
 from vector_trading import DataFrame, Series, get_alpha, register_alpha
 

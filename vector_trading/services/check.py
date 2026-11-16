@@ -18,7 +18,7 @@ def check_alpha(
 ) -> dict[str, Any]:
     """Evaluate the alpha on the full panel and on prefixes of it and compare the shared rows."""
     spec = backtest_service.resolve_alpha(settings, request)
-    dataset = request["dataset"]
+    dataset = backtest_service.dataset_for(settings, spec, request)
     window = request.get("range") or {}
     full = data_service.load_panel(
         settings, dataset, window.get("symbols"), window.get("from"), window.get("to")

@@ -89,7 +89,11 @@ All paths are under `/api/v1` unless stated. `{id}` values are short opaque stri
 | Method and path | Purpose |
 |---|---|
 | `GET /alphas` | List: name, file, description, parameters with types and defaults, last import error, modified time |
-| `POST /alphas` | Create from a template: `{name, template}` where template is `blank`, `momentum`, `mean_reversion`, `cross_sectional` |
+| `POST /alphas` | Create from a template: `{name?, template, data?, description?}`. Templates: `blank`, `momentum`, `mean_reversion`, `cross_sectional`; with `data` (the data recipe, Spec 27 section 6a): `blank`, `trend`, `mean_reversion`, `spread`, `cross_sectional`. No `name`: a readable random one |
+| `GET /alphas/suggest-name` | `{name}`: a readable random name no alpha uses |
+| `POST /alphas/preview` | `{name, source}` the source a create would write, without writing it |
+| `GET /alphas/library` | One row per alpha: file facts, parameters, run counts, the latest backtest (`last_run`) and its metrics (`metrics`, from the newest successful one; `best_sharpe` over all), the profiles and datasets it was run on. Declared before `/alphas/{name}` |
+| `POST /alphas/pool` | `{alphas, runs?, suggest?}`: compare alphas as a pool (section 5.6) |
 | `GET /alphas/{name}` | Metadata and parameter specs |
 | `GET /alphas/{name}/source` | `{source, path, etag}` |
 | `PUT /alphas/{name}/source` | Save `{source}`; `If-Match: etag` to avoid overwriting a concurrent edit; re-imports the file and returns diagnostics |
@@ -187,6 +191,29 @@ params_json, dataset, dataset_fingerprint, profile, request_json, metrics_json, 
 state, created, duration_ms), `run_series` (run_id, name, payload as compressed JSON or Parquet
 bytes: equity, trades, positions, weights), and the optimization tables of Spec 12. Schema changes
 are versioned SQL files applied at start-up.
+
+### 5.6 Library and pool (`library.py`, `pool.py`)
+
+The **library** joins the alpha files with the run store: for each alpha the count of backtests (and
+how many succeeded), the latest one, and the metrics of the newest *successful* one. "Newest" is the
+order runs were stored in, not the second they were stamped with. A failed run never replaces the
+metrics. The list is filtered and sorted in the page (hundreds of rows), so no query parameters.
+
+The **pool** compares alphas by their daily returns, all with Polars. Each alpha is its latest
+successful backtest (or the run named in `runs`); the daily return is the change of the last equity of
+each UTC day. It returns:
+
+* the Pearson **correlation** of every pair **on the days both have** and the number of those days (a
+  Vietnam alpha has no weekend rows, a crypto alpha does, so the pair uses the shared days);
+* each alpha's **compounded return** on one date axis (flat before its first and between its days);
+* the **pool**: equal weight in every alpha that traded the day (the mean of the available returns),
+  compounded, with Sharpe (252-day year), annual and total return, maximum drawdown, days and period;
+* per member: days, return, Sharpe and the mean absolute correlation with the others;
+* **suggestions**: the alphas outside the pool with a backtest, least correlated first (mean and
+  maximum absolute correlation with the members, and the correlation with the pool).
+
+A pool has at most 40 alphas; an alpha without a successful backtest is listed in `missing`.
+Pool figures describe the in-sample runs they are built from: they do not predict anything.
 
 ## 6. Progress and streaming
 
@@ -323,8 +350,9 @@ These checks are static (`ast`); the authoritative proof of causality is still t
 
 | Route | Page | Content |
 |---|---|---|
-| `/` | Overview | Recent runs, running jobs, shortcuts (New alpha, Run backtest, Load sample data) |
-| `/alphas` | Alpha list | Cards or table; search; new alpha dialog with templates |
+| `/` | Overview | Counts (alphas, with a backtest, runs, datasets, bars, live feeds), the best alphas by Sharpe, recent runs, the markets in the OHLCV store |
+| `/alphas` | Alpha **Library** and **Pool** | Section 9.2.1 |
+| `/alphas/new` | **New alpha** | Three steps: select datasets, transform and merge, alpha code (Spec 27 section 7) |
 | `/alphas/:name` | **Alpha Studio** | Section 9.3 |
 | `/runs` | Runs | Table with filters, sort, multi-select and **Compare** |
 | `/runs/:id` | Run detail | Metrics grid, equity and drawdown chart, positions, trades table, diagnostics, events, the saved request and a **Re-run** button |
@@ -332,6 +360,30 @@ These checks are static (`ast`); the authoritative proof of causality is still t
 | `/datasets` | Datasets | List, sample generator, upload, Binance download with progress and cancel, preview chart |
 | `/profiles` | Profiles | List and editor with live validation (`problems` shown by line) |
 | `/jobs` | Jobs drawer | Global panel, not a page: running jobs with progress and a cancel button |
+
+#### 9.2.1 Alphas: library, pool and dialog
+
+* **Library** tab: a search box, *All / With runs / No runs*, multi-select **Profile** and **Dataset**,
+  numeric limits (*Sharpe ≥, Return % ≥, Max DD % ≥, Turnover ≤*), *Reset* and the count
+  *"N of M alphas"*. One sortable table: a tick (pool), the alpha with its description and file, the
+  dataset and profile of its last run, when it ran, Sharpe, Sortino, Return, CAGR, Max DD, Calmar,
+  Turnover, Trades and the number of runs; a value that is missing sorts last. Every filter, the sort,
+  the pool and the open dialog are in the address (a view is a link); the pool is also remembered.
+* **Pool** tab: *Pool Sharpe, annual and total return, max drawdown, days, period*; the correlation
+  heat map (red together, blue against; hover for the pair and the common days); the compounded
+  return of each member and of the pool; the members table (Remove); and the alphas that add least
+  correlation (Add).
+* **Dialog** (a click on a row, a pool member or a suggestion): the metrics of the latest successful
+  run with its equity and drawdown, a *Runs* tab (every backtest of the alpha), *Parameters*, *Code*,
+  **Add to pool** and **Open in Studio**. Escape or a click outside closes it.
+* The same shell serves every page: a collapsible menu, a top bar with the API state, live feeds and
+  running jobs, a theme switch (**Auto** follows the system, **Light**, **Dark**) and a refresh button.
+  Colours are tokens; charts re-create when the theme changes. The OHLCV store opens an instrument in
+  a dialog (candles, last bars); *Compare* on Runs overlays the equity of up to six runs in one.
+* An alpha with a data recipe shows a *data* badge in the library and a **Data** tab in its dialog; Alpha Studio opens on "Alpha's own data (recipe)" and runs without a dataset.
+* Alpha Studio opens with the dataset and profile of the alpha's last run and a **Capital** field in
+  the profile's currency (2,000,000,000 for VND, otherwise 10,000): one VN30 contract is about 180
+  million VND, so the default capital of a crypto account would never trade it.
 
 ### 9.3 Alpha Studio
 

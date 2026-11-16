@@ -10,17 +10,22 @@ from vector_trading.host import get_alpha
 from vector_trading.server.context import Context, get_context
 from vector_trading.server.schemas import (
     AlphaModel,
+    AlphaPreview,
     AlphaSource,
     BacktestRequest,
     JobStarted,
+    LibraryRow,
     NewAlpha,
+    PoolRequest,
+    PoolResult,
     SaveResult,
     SaveSource,
+    SuggestedName,
     ValidateRequest,
     ValidateResponse,
 )
 from vector_trading.services import alphas as alpha_service
-from vector_trading.services import check, lint
+from vector_trading.services import check, library, lint, pool
 
 router = APIRouter(tags=["alphas"])
 
@@ -30,9 +35,35 @@ def list_alphas(ctx: Context = Depends(get_context)) -> list[dict[str, Any]]:
     return alpha_service.list_all(ctx.settings)
 
 
+@router.get("/alphas/library", response_model=list[LibraryRow])
+def alpha_library(ctx: Context = Depends(get_context)) -> list[dict[str, Any]]:
+    """Every alpha with its run counts and the metrics of its latest successful backtest."""
+    return library.library(ctx.settings, ctx.store)
+
+
+@router.post("/alphas/pool", response_model=PoolResult)
+def alpha_pool(body: PoolRequest, ctx: Context = Depends(get_context)) -> dict[str, Any]:
+    """Compare alphas as a pool: correlation, curves, equal-weight pool and what adds least."""
+    return pool.build(ctx.store, body.alphas, body.runs, body.suggest)
+
+
+@router.get("/alphas/suggest-name", response_model=SuggestedName)
+def suggest_name(ctx: Context = Depends(get_context)) -> dict[str, str]:
+    """A readable random name (``amber_falcon``) that no alpha uses yet."""
+    return {"name": alpha_service.suggest_name(ctx.settings)}
+
+
+@router.post("/alphas/preview", response_model=AlphaPreview)
+def preview_alpha(body: NewAlpha, ctx: Context = Depends(get_context)) -> dict[str, Any]:
+    """The source a new alpha would get, with its data block, without creating it."""
+    return alpha_service.preview(
+        ctx.settings, body.name, body.template, body.data, body.description
+    )
+
+
 @router.post("/alphas", response_model=AlphaSource, status_code=201)
 def create_alpha(body: NewAlpha, ctx: Context = Depends(get_context)) -> dict[str, Any]:
-    return alpha_service.create(ctx.settings, body.name, body.template)
+    return alpha_service.create(ctx.settings, body.name, body.template, body.data, body.description)
 
 
 @router.post("/alphas/validate", response_model=ValidateResponse)

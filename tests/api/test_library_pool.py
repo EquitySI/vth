@@ -1,0 +1,116 @@
+"""The alpha library and the pool (Spec 26 section 5.6): one row per alpha with its latest
+backtest, and a comparison of alphas by their daily returns. No network."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from test_api import wait_job
+
+NAMES = ["alp_fast", "alp_slow", "alp_rank"]
+
+
+def run(client: TestClient, alpha: str, dataset: str, **params: Any) -> dict[str, Any]:
+    started = client.post(
+        "/api/v1/backtests", json={"alpha": alpha, "dataset": dataset, "params": params}
+    ).json()
+    job = wait_job(client, started["job_id"])
+    assert job["state"] == "succeeded", job
+    return job["result"]
+
+
+@pytest.fixture
+def seeded(client: TestClient, sample: str) -> str:
+    for name, template in zip(NAMES, ["momentum", "momentum", "cross_sectional"], strict=True):
+        client.post("/api/v1/alphas", json={"name": name, "template": template}).raise_for_status()
+    client.post(
+        "/api/v1/alphas", json={"name": "alp_unrun", "template": "blank"}
+    ).raise_for_status()
+    run(client, "alp_fast", sample, lookback=5)
+    run(client, "alp_slow", sample, lookback=40)
+    run(client, "alp_rank", sample)
+    return sample
+
+
+def test_library_has_one_row_per_alpha_with_the_latest_metrics(
+    client: TestClient, seeded: str
+) -> None:
+    rows = {r["name"]: r for r in client.get("/api/v1/alphas/library").json()}
+    assert {"alp_fast", "alp_slow", "alp_rank", "alp_unrun"} <= set(rows)
+    fast = rows["alp_fast"]
+    assert fast["runs"] == 1 and fast["succeeded"] == 1 and fast["datasets"] == [seeded]
+    assert fast["last_run"]["dataset"] == seeded and fast["metrics_run"] == fast["last_run"]["id"]
+    assert {"sharpe_ratio", "total_return", "max_drawdown", "turnover"} <= set(fast["metrics"])
+    assert any(p["name"] == "lookback" for p in fast["params"]) and fast["modified"]
+    unrun = rows["alp_unrun"]
+    assert unrun["runs"] == 0 and unrun["metrics"] is None and unrun["last_run"] is None
+
+
+def test_library_shows_the_newest_successful_run_and_counts_failures(
+    client: TestClient, seeded: str
+) -> None:
+    first = client.get("/api/v1/alphas/library").json()
+    old = next(r for r in first if r["name"] == "alp_fast")["metrics_run"]
+    new = run(client, "alp_fast", seeded, lookback=10)["run_id"]
+    bad = client.post(
+        "/api/v1/backtests", json={"alpha": "alp_fast", "dataset": seeded, "params": {"nope": 1}}
+    ).json()
+    assert wait_job(client, bad["job_id"])["state"] == "failed"
+    row = next(r for r in client.get("/api/v1/alphas/library").json() if r["name"] == "alp_fast")
+    assert row["metrics_run"] == new != old  # a failed run does not replace the metrics
+    assert row["runs"] == 3 and row["succeeded"] == 2
+
+
+def test_pool_correlation_curves_and_pool_statistics(client: TestClient, seeded: str) -> None:
+    out = client.post("/api/v1/alphas/pool", json={"alphas": NAMES}).json()
+    assert out["alphas"] == NAMES and out["missing"] == []
+    n = len(NAMES)
+    for i in range(n):
+        assert out["matrix"][i][i] == pytest.approx(1.0)
+        for j in range(n):
+            assert out["matrix"][i][j] == pytest.approx(out["matrix"][j][i])
+            assert out["counts"][i][j] == out["counts"][j][i] > 10
+    assert len(out["dates"]) == len(out["pool"]["curve"]) == len(out["curves"][NAMES[0]])
+    pool = out["pool"]
+    assert pool["days"] > 10 and math.isfinite(pool["total_return"]) and pool["mdd"] <= 0
+    assert pool["start"] < pool["end"] and pool["curve"][-1] == pytest.approx(pool["total_return"])
+    assert [m["alpha"] for m in out["members"]] == NAMES
+    assert all(m["mean_abs_corr"] is not None for m in out["members"])
+
+
+def test_pool_suggests_alphas_outside_the_pool_by_least_correlation(
+    client: TestClient, seeded: str
+) -> None:
+    out = client.post("/api/v1/alphas/pool", json={"alphas": ["alp_fast"]}).json()
+    suggested = [s["alpha"] for s in out["suggestions"]]
+    assert set(suggested) == {"alp_slow", "alp_rank"} and "alp_fast" not in suggested
+    means = [s["mean_abs_corr"] for s in out["suggestions"]]
+    assert means == sorted(means) and out["candidates"] == 2
+    assert all(s["pool_corr"] is not None for s in out["suggestions"])
+    off = client.post("/api/v1/alphas/pool", json={"alphas": ["alp_fast"], "suggest": False}).json()
+    assert off["suggestions"] == []
+
+
+def test_pool_reports_alphas_without_a_backtest_and_refuses_an_empty_pool(
+    client: TestClient, seeded: str
+) -> None:
+    mixed = client.post("/api/v1/alphas/pool", json={"alphas": ["alp_fast", "alp_unrun"]}).json()
+    assert mixed["alphas"] == ["alp_fast"] and mixed["missing"] == ["alp_unrun"]
+    none = client.post("/api/v1/alphas/pool", json={"alphas": ["alp_unrun"]})
+    assert none.status_code == 422 and "successful backtest" in none.json()["error"]["message"]
+    assert client.post("/api/v1/alphas/pool", json={"alphas": []}).status_code == 422
+
+
+def test_pool_can_use_a_chosen_run(client: TestClient, seeded: str) -> None:
+    older = next(r for r in client.get("/api/v1/alphas/library").json() if r["name"] == "alp_fast")[
+        "metrics_run"
+    ]
+    run(client, "alp_fast", seeded, lookback=12)
+    latest = client.post("/api/v1/alphas/pool", json={"alphas": ["alp_fast"]}).json()
+    chosen = client.post(
+        "/api/v1/alphas/pool", json={"alphas": ["alp_fast"], "runs": {"alp_fast": older}}
+    ).json()
+    assert chosen["runs"]["alp_fast"] == older != latest["runs"]["alp_fast"]

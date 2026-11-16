@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
+import random
 from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import AlphaNotFoundError, ConfigError
+from vector_trading.host import recipe as recipe_mod
 from vector_trading.host import registry
 from vector_trading.services import lint as lint_service
+from vector_trading.services.names import readable_name
 from vector_trading.services.settings import Settings
 
 TEMPLATES: dict[str, str] = {
@@ -106,15 +110,174 @@ def list_all(settings: Settings) -> list[dict[str, Any]]:
     return rows
 
 
-def create(settings: Settings, name: str, template: str = "blank") -> dict[str, Any]:
-    """Create ``{name}.py`` from a template and load it."""
+# ---- alphas written over a data recipe ---------------------------------------------------------
+
+DATA_TEMPLATES: dict[str, str] = {
+    "blank": "Nothing yet: a flat position until you write the rule",
+    "trend": "Follow the target's EMA trend, long or short",
+    "mean_reversion": "Fade the target's stretch from its recent mean",
+    "spread": "Trade the target against a reference instrument",
+    "cross_sectional": "Long the strongest and short the weakest of every instrument",
+}
+_DATA_BODIES: dict[str, str] = {
+    "blank": """    # Return one target weight per row: positive = long, negative = short, 0 = flat.
+    close = df["close"]
+    signal = close * 0.0
+    return signal.where(df["symbol"] == target, 0.0)""",
+    "trend": """    close = df["close"]
+    up = ta.ts_ema(close, span=fast) > ta.ts_ema(close, span=slow)
+    weight = ta.if_else(up, 1.0, -1.0)
+    return weight.where(df["symbol"] == target, 0.0)""",
+    "mean_reversion": """    close = df["close"]
+    z = ta.ts_zscore(close, window=window)
+    long_book = ta.ts_latch(z < -entry, z > -exit_z)
+    short_book = ta.ts_latch(z > entry, z < exit_z)
+    weight = long_book * 1.0 - short_book * 1.0
+    return weight.where(df["symbol"] == target, 0.0)""",
+    "spread": """    close = df["close"]
+    other = ta.ref(close, symbol=reference)  # the reference's bar at the same time
+    z = ta.ts_zscore(close.log() - other.log(), window=window)
+    long_book = ta.ts_latch(z < -entry, z > -exit_z)
+    short_book = ta.ts_latch(z > entry, z < exit_z)
+    weight = long_book * 1.0 - short_book * 1.0
+    return weight.where(df["symbol"] == target, 0.0)""",
+    "cross_sectional": """    close = df["close"]
+    score = close.pct_change(lookback) / close.pct_change(1).rolling(lookback).std()
+    return ta.cs_top_bottom(score, top_pct=top_pct, bottom_pct=top_pct)""",
+}
+_DATA_SIGNATURES: dict[str, str] = {
+    "blank": 'target: str = "{target}"',
+    "trend": 'target: str = "{target}", fast: int = 20, slow: int = 60',
+    "mean_reversion": (
+        'target: str = "{target}", window: int = 30, entry: float = 1.5, exit_z: float = 0.25'
+    ),
+    "spread": (
+        'target: str = "{target}", reference: str = "{reference}", window: int = 60, '
+        "entry: float = 1.5, exit_z: float = 0.25"
+    ),
+    "cross_sectional": "lookback: int = 30, top_pct: float = 0.25",
+}
+
+
+def data_block(data: dict[str, Any]) -> str:
+    """The recipe as the ``data=`` argument of the decorator (readable Python, one key a line)."""
+    lines = ["    data={"]
+    for key in recipe_mod.KEYS:
+        if key not in data:
+            continue
+        value = data[key]
+        if isinstance(value, list):
+            inner = ", ".join(json.dumps(v) for v in value)
+            lines.append(f'        "{key}": [{inner}],')
+        elif isinstance(value, dict):
+            inner = ", ".join(f"{json.dumps(k)}: {json.dumps(v)}" for k, v in value.items())
+            lines.append(f'        "{key}": {{{inner}}},')
+        else:
+            lines.append(f'        "{key}": {json.dumps(value)},')
+    lines.append("    },")
+    return "\n".join(lines)
+
+
+def _targets(data: dict[str, Any]) -> tuple[str, str]:
+    names = data["instruments"]
+    target = data.get("align_to") or names[0]
+    others = [n for n in names if n != target]
+    return target, (others[0] if others else target)
+
+
+def render_with_data(
+    name: str, template: str, data: dict[str, Any], description: str | None = None
+) -> str:
+    """Source of a new alpha whose ``df`` is built from ``data`` (the recipe the UI generated)."""
+    if template not in DATA_TEMPLATES:
+        raise ConfigError(
+            f"template '{template}' is unknown for an alpha with data. "
+            f"Use one of {', '.join(DATA_TEMPLATES)}."
+        )
+    data = recipe_mod.validate(data)
+    target, reference = _targets(data)
+    names = data["instruments"]
+    size = data.get("interval") or "stored size"
+    summary = description or (
+        f"{DATA_TEMPLATES[template]} ({target}, {size})"
+        if template != "cross_sectional"
+        else f"{DATA_TEMPLATES[template]} ({len(names)} instruments, {size})"
+    )
+    resampled = [f"{n} from {s} bars" for n, s in (data.get("read_at") or {}).items()]
+    notes = [
+        "df is the panel this alpha reads, built from the data= recipe above:",
+        f"  instruments : {', '.join(names)}",
+        f"  bar size    : {size}"
+        + (f" ({'; '.join(resampled)}, resampled up)" if resampled else ""),
+    ]
+    if data.get("align_to"):
+        notes.append(
+            f"  clock       : {data['align_to']} (the others are stamped on its bar ends with "
+            "their latest closed bar; df['age_s'] is how old each is)"
+        )
+    notes.append(
+        "  columns     : open, high, low, close, volume"
+        + (", age_s" if data.get("align_to") else "")
+    )
+    note_block = "\n".join(f"    # {line}" for line in notes)
+    signature = _DATA_SIGNATURES[template].format(target=target, reference=reference)
+    return (
+        f'"""{name}: {summary}."""\n\n'
+        "from vector_trading import DataFrame, Series, register_alpha, ta\n\n\n"
+        "@register_alpha(\n"
+        f"    name={json.dumps(name)},\n"
+        f"    description={json.dumps(summary)},\n"
+        f"{data_block(data)}\n"
+        ")\n"
+        f"def {name}(df: DataFrame, {signature}) -> Series:\n"
+        f"{note_block}\n"
+        f"{_DATA_BODIES[template]}\n"
+    )
+
+
+def suggest_name(settings: Settings, rng: random.Random | None = None) -> str:
+    """A readable random name no alpha file or registered alpha uses yet."""
+    taken = {p.stem for p in settings.alphas_dir.glob("*.py")} | set(registry.ALPHAS)
+    return readable_name(taken, rng)
+
+
+def preview(
+    settings: Settings,
+    name: str | None,
+    template: str,
+    data: dict[str, Any] | None,
+    description: str | None = None,
+) -> dict[str, Any]:
+    """The source ``create`` would write, without writing it."""
+    name = name or suggest_name(settings)
+    if not registry.NAME_RE.match(name):
+        raise ConfigError(
+            f"alpha name '{name}' is invalid. Use lower-case letters, digits and underscores, "
+            "starting with a letter (2 to 64 characters)."
+        )
+    if data is not None:
+        return {"name": name, "source": render_with_data(name, template, data, description)}
     if template not in TEMPLATES:
         raise ConfigError(f"template '{template}' is unknown. Use one of {', '.join(TEMPLATES)}.")
+    return {"name": name, "source": TEMPLATES[template].format(name=name)}
+
+
+def create(
+    settings: Settings,
+    name: str | None = None,
+    template: str = "blank",
+    data: dict[str, Any] | None = None,
+    description: str | None = None,
+) -> dict[str, Any]:
+    """Create ``{name}.py`` from a template and load it. Without a name a readable random one is
+    chosen. With ``data`` the alpha carries that data recipe and reads its ``df`` from it."""
+    made = preview(settings, name, template, data, description)
+    name = made["name"]
     path = _file(settings, name)
     if path.exists():
         raise ConfigError(f"alpha file {path.name} already exists. Pick another name.")
     settings.alphas_dir.mkdir(parents=True, exist_ok=True)
-    path.write_text(TEMPLATES[template].format(name=name), encoding="utf-8")
+    path.write_text(made["source"], encoding="utf-8")
     registry.load_file(path)
     return read_source(settings, name)
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -16,7 +17,15 @@ from fastapi.staticfiles import StaticFiles
 from vector_trading.host import discover_alphas
 from vector_trading.server import errors
 from vector_trading.server.context import Context
-from vector_trading.server.routes import alphas, data, optimizations, runs, service, sources
+from vector_trading.server.routes import (
+    alphas,
+    data,
+    ohlcv,
+    optimizations,
+    runs,
+    service,
+    sources,
+)
 from vector_trading.server.schemas import ErrorResponse
 from vector_trading.services import completion
 from vector_trading.services.jobs import JobManager
@@ -75,15 +84,19 @@ def create_app(
         alphas.router,
         sources.router,
         data.router,
+        ohlcv.router,
         runs.router,
         optimizations.router,
     ):
         v1.include_router(router)
     app.include_router(v1)
 
-    dist = (
-        web_dist if web_dist is not None else Path(__file__).resolve().parents[2] / "web" / "dist"
-    )
+    if web_dist is not None:
+        dist = web_dist
+    elif os.environ.get("WEB_DIST"):  # the container image sets it
+        dist = Path(os.environ["WEB_DIST"])
+    else:
+        dist = Path(__file__).resolve().parents[2] / "web" / "dist"
     if (dist / "index.html").is_file():
         app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 

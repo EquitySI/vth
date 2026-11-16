@@ -100,7 +100,9 @@ def test_errors_have_one_shape(client: TestClient, sample: str) -> None:
     assert missing.json()["error"]["kind"] == "AlphaNotFoundError"
     bad = client.post("/api/v1/backtests", json={"dataset": sample})
     assert bad.status_code == 422 and bad.json()["error"]["kind"] == "ConfigError"
-    invalid = client.post("/api/v1/backtests", json={"alpha": "mom"})
+    nodata = client.post("/api/v1/backtests", json={"alpha": "mom"})
+    assert nodata.status_code == 422 and "data recipe" in nodata.json()["error"]["message"]
+    invalid = client.post("/api/v1/backtests", json={"alpha": "mom", "dataset": 5})
     assert invalid.status_code == 422 and invalid.json()["error"]["problems"]
 
 

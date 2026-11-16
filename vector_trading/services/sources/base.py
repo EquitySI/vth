@@ -41,6 +41,7 @@ class Market:
     default_scale: float | None = None
     description: str = ""
     profile: str | None = None  # the built-in profile that fits this market
+    suffix: str = ""  # added to a symbol to name its instrument when markets share symbols
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -55,6 +56,7 @@ class Market:
             "default_scale": self.default_scale,
             "description": self.description,
             "profile": self.profile,
+            "suffix": self.suffix,
         }
 
 

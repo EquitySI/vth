@@ -48,6 +48,29 @@ def resolve_alpha(settings: Settings, request: dict[str, Any]) -> Any:
     return get_alpha(name)
 
 
+def require_data(spec: Any, request: dict[str, Any]) -> None:
+    """Refuse early (before a job starts) a run that names no dataset and has no data recipe."""
+    if not request.get("dataset") and not getattr(spec, "data", None):
+        raise ConfigError(
+            "a run needs a 'dataset'. Pick one, or give the alpha a data recipe (data=...) so it "
+            "builds its own from the OHLCV store."
+        )
+
+
+def dataset_for(settings: Settings, spec: Any, request: dict[str, Any]) -> str:
+    """The dataset a run reads. A named dataset is used as it is; without one the alpha's data
+    recipe is built from the OHLCV store (an up to date panel, reused while nothing changed)."""
+    named = request.get("dataset")
+    if named:
+        return str(named)
+    if getattr(spec, "data", None):
+        from vector_trading.services import ohlcv
+
+        return ohlcv.build_for_alpha(settings, spec.name, spec.data)
+    require_data(spec, request)
+    raise ConfigError("a run needs a 'dataset'.")  # unreachable: require_data raised
+
+
 def run_backtest(
     settings: Settings,
     store: Store,
@@ -63,9 +86,7 @@ def run_backtest(
     began = time.monotonic()
     spec = resolve_alpha(settings, request)
     window = request.get("range") or {}
-    dataset_id = request.get("dataset")
-    if not dataset_id:
-        raise ConfigError("a backtest needs a 'dataset'. Load the sample data or upload a panel.")
+    dataset_id = dataset_for(settings, spec, request)
     profile_id = request.get("profile") or "binance_spot"
     info = data_service.dataset_info(settings, dataset_id)
     save = request.get("save", True)

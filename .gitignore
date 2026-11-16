@@ -13,6 +13,7 @@ build/
 data/*.parquet
 !data/sample_vn30_panel.parquet
 data/*.meta.json
+data/store/
 .DS_Store
 .coverage
 htmlcov/

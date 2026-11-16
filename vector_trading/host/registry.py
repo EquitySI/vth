@@ -29,6 +29,7 @@ from vector_trading.errors import (
     ConfigError,
     DuplicateAlphaError,
 )
+from vector_trading.host import recipe as recipe_mod
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 
@@ -69,6 +70,7 @@ class AlphaSpec:
     file: str | None = None
     source_hash: str | None = None
     module: str | None = None
+    data: dict[str, Any] | None = None  # the data recipe (host/recipe.py)
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -81,6 +83,7 @@ class AlphaSpec:
             "description": self.description,
             "file": self.file,
             "source_hash": self.source_hash,
+            "data": self.data,
             "params": [
                 {"name": p.name, "type": p.type, "default": p.default, "choices": p.choices}
                 for p in self.params
@@ -140,9 +143,11 @@ def params_of(fn: Callable[..., Any]) -> list[ParamSpec]:
 
 
 def register_alpha(
-    name: str | None = None, description: str = ""
+    name: str | None = None, description: str = "", *, data: dict[str, Any] | None = None
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    """Register ``alpha(df, **params) -> Series`` under ``name`` (default: the function name)."""
+    """Register ``alpha(df, **params) -> Series`` under ``name`` (default: the function name).
+    ``data`` is the optional data recipe the alpha's ``df`` is built from (``host/recipe.py``)."""
+    recipe = recipe_mod.validate(data) if data is not None else None
 
     def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
         alpha_name = name or fn.__name__
@@ -157,6 +162,7 @@ def register_alpha(
             fn=fn,
             params=params_of(fn),
             module=getattr(fn, "__module__", None),
+            data=recipe,
         )
         collector = _COLLECT.get()
         if collector is not None:

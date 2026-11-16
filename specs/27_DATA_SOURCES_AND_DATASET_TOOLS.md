@@ -123,8 +123,81 @@ the scope of Spec 07 (D-31) they do **not** model T+2 settlement, the 0.1 % sell
 margin; their fees are the broker commission and a user who wants the tax raises `taker_fee_bps`.
 Fees are approximations to verify against the broker's schedule.
 
+## 6a. The OHLCV store (`ohlcv.py`)
+
+Datasets are one file per download. The **OHLCV store** is the other view: every bar of every
+market in **one Polars frame**, `data/store/ohlcv.parquet` (a subfolder, so it is never listed as a
+dataset), sorted by `(source, market, symbol, interval, datetime)`.
+
+| Column | Meaning |
+|---|---|
+| `datetime` | bar end, UTC (the contract of Spec 03) |
+| `source`, `market`, `interval` | where the bar came from (`vietnam` / `futures` / `1d`) |
+| `symbol` | the vendor's symbol (`BTCUSDT`) |
+| `instrument` | the **panel name**: the symbol plus the market's `suffix` (`.PERP` for Binance perpetuals), so spot `BTCUSDT` and `BTCUSDT.PERP` are two instruments of one symbol |
+| `open` .. `volume` | the bar, as downloaded (already multiplied by `scale`) |
+| `scale` | the multiplier applied at download (100,000 for VN30 futures) |
+
+Every download upserts its bars (key `source, market, symbol, interval, datetime`; a repeat is a
+no-op and rewrites nothing), including each bar a live feed adds. `sync` puts datasets that predate the
+store into it.
+
+**Selection.** Fields narrow (AND), the values of one field widen (OR): `symbols` (vendor symbols:
+`BTCUSDT` matches spot and perpetual), `instruments` (exact panel names), `markets`, `sources`, `interval`,
+`start`, `end`, and `filters` on any column with the operators of section 5.
+
+**Panel.** A panel has one bar size and one name per instrument, so a selection that spans intervals,
+or one instrument name in two markets or sources, is an error that says how to narrow it. Markets close
+at different times (Hanoi 08:00 UTC, Bitcoin 00:00 UTC), so a panel may name a **clock**
+(`align_to`): its bar ends become the panel's, and every other instrument is stamped on them with its
+**latest bar that had already closed** (a backward as-of join, never a later bar), no older than
+`tolerance_hours` (default the larger of four bars and five days). `age_s` says how old each stamped bar is
+(0 for the clock). An alpha then reads another instrument with `ta.ref(close, symbol="VN30")`.
+`save_as` writes the panel as a dataset whose sidecar holds the selection (`ohlcv`, no `source`: it is
+not refreshable from a vendor) so any backtest, optimization or viewer can use it.
+
+**Bar sizes.** The same instrument can be stored at several sizes (1m and 1d). A panel has one size,
+`interval`, and each instrument is read at one stored size (`read_at` names it; otherwise the exact
+size, else the coarsest finer size that divides the panel's, else, with a clock, the finest coarser
+size):
+
+* **Resampled** (stored finer than the panel): a bar's period is `[end - size, end)`; the bucket is the
+  UTC period of the panel's size holding its start; the new bar has the first open, highest high, lowest
+  low, last close and summed volume, and **ends where its last bar ended** (a market that closes at
+  07:45 UTC has daily bars ending 07:45). A symbol's newest bucket is kept only once its period is over
+  (a bar still forming is not data), so the last day of a market that closes before midnight UTC appears
+  when the next day's first bar does. A series that starts mid-bucket gives one partial first bar.
+* **Stamped** (stored coarser, needs a clock): the clock's bars carry the instrument's latest bar that
+  had already closed (backward as-of, never a later one), with `age_s` the age. A daily index beside
+  1-minute futures is one value per day, repeated on that day's bars and one day old.
+* An instrument that is the clock must be at the panel's size or finer.
+
+**Data recipe.** `@register_alpha(name, description, data={...})` declares what the alpha's `df` is
+built from. The keys are those of a selection (`instruments`, `interval`, `read_at`, `align_to`,
+`tolerance_hours`, `start`, `end`) and are validated when the file is imported (`host/recipe.py`); the
+recipe is plain data, so the alpha stays pure. A run that names no dataset builds the panel into the
+dataset `data_{alpha}` (rebuilt when the recipe or the store changed since, reused otherwise), so a
+backtest, an optimization and a causality check read current bars. A run that names a dataset ignores
+the recipe. The UI generates the recipe and pins `read_at` for every instrument not stored at the panel's
+size, so the alpha keeps reading the same bars when finer data arrives later.
+
+**New alpha.** `POST /alphas` takes `{name?, template, data?, description?}`. Without a name a readable
+random one (`amber_falcon`) is chosen that no file or registered alpha uses; `GET /alphas/suggest-name`
+gives one and `POST /alphas/preview` returns the source without creating it. With `data`, the templates
+are `blank`, `trend`, `mean_reversion`, `spread` (the target against a reference instrument) and
+`cross_sectional`; the target is the clock, or the first instrument. The source starts with the `data=`
+block and a comment that says what `df` holds.
+
+Routes: `GET /ohlcv/catalog`, `POST /ohlcv/query`, `GET /ohlcv/bars`, `POST /ohlcv/panel` (preview, or
+save with `save_as`), `POST /ohlcv/delete` (refuses an empty selection), `POST /ohlcv/sync`.
+
+Binance has two markets: `spot-usdt` and `perp-usdt` (USDT-margined perpetuals, suffix `.PERP`, profile
+`binance_perp`: shorting allowed, leverage 3; funding, margin calls and liquidation are not modelled).
+
 ## 7. UI
 
+* **New alpha** (`/alphas/new`): *Select datasets* (every stored series, an instrument at a bar size, filtered by market, bar size and search; tick any), *Transform & merge* (panel bar size, clock, read-at per instrument, max age, period; the panel is previewed as it is built with a badge per instrument: as stored, resampled from, stamped from), *Alpha code* (a readable random name with a re-roll, a template, the generated source with the data block tinted). Create opens Alpha Studio on the alpha's own data.
+* **OHLCV store** (`/ohlcv`): market and source chips, an interval, a symbol search and column filters over the one frame; tick instruments; *Bars* (paged rows), *Chart* (candles) and *Panel for backtests* (choose the clock, preview the aligned panel and its per-instrument row counts, save it as a dataset).
 * **Datasets** lists datasets with source, interval, rows, period and actions View, Refresh, Delete.
 * **Download** (`/datasets/download`): source, market (Vietnam first), a symbol picker with search, quick groups (VN30, ...) and a selected list, interval, period, dataset name, mode. A progress bar shows the percent, the current symbol and the row count; the job keeps running when the page is left.
 * **Jobs tray** (all pages): running jobs with percent and Stop; a live feed shows as *realtime feed*.

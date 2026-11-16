@@ -14,6 +14,7 @@ import polars as pl
 from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.services import data as data_service
+from vector_trading.services import ohlcv
 from vector_trading.services.settings import Settings
 from vector_trading.services.sources import Http, get_source
 from vector_trading.services.sources.base import (
@@ -47,6 +48,18 @@ def read_meta(settings: Settings, dataset_id: str) -> dict[str, Any] | None:
     """The provenance sidecar of a dataset, or ``None`` for a file that was not downloaded."""
     path = meta_path(settings, dataset_id)
     return json.loads(path.read_text()) if path.is_file() else None
+
+
+def _source_meta(settings: Settings, dataset_id: str, what: str) -> dict[str, Any]:
+    """The sidecar of a dataset that came from a source, or an error that says what to do."""
+    meta = read_meta(settings, dataset_id)
+    if meta is None or "source" not in meta:
+        raise ConfigError(
+            f"dataset '{dataset_id}' was not downloaded from a source (it is an upload, a merge "
+            f"or a saved selection of the OHLCV store), so it has no source {what}. Download it "
+            "again with the Download page."
+        )
+    return meta
 
 
 def _utc(frame: pl.DataFrame) -> pl.DataFrame:
@@ -179,6 +192,15 @@ def run_download(
         data_service.to_panel(frame)
         frame.write_parquet(target)
         data_service._PANELS.clear()
+        ohlcv.ingest(
+            settings,
+            frame,
+            source=source.id,
+            market=request.market,
+            interval=request.interval,
+            suffix=source.market(request.market).suffix,
+            scale=request.scale,
+        )
     info = data_service.dataset_info(settings, dataset_id)
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     meta = {
@@ -222,12 +244,7 @@ def run_download(
 
 def refresh_body(settings: Settings, dataset_id: str) -> dict[str, Any]:
     """The request that brings a downloaded dataset up to date (merge mode, from the last bar)."""
-    meta = read_meta(settings, dataset_id)
-    if meta is None:
-        raise ConfigError(
-            f"dataset '{dataset_id}' was not downloaded by this application, so it has no "
-            "source to refresh from. Download it again with the Download page."
-        )
+    meta = _source_meta(settings, dataset_id, "to refresh from")
     info = data_service.dataset_info(settings, dataset_id)
     last = parse_day(info["end"], datetime.now(UTC))
     return {
@@ -255,12 +272,7 @@ def poll_seconds(interval: str) -> float:
 
 def quotes(settings: Settings, dataset_id: str, http: Http | None = None) -> list[dict[str, Any]]:
     """The latest prices of the symbols of a downloaded dataset (the vendor's realtime snapshot)."""
-    meta = read_meta(settings, dataset_id)
-    if meta is None:
-        raise ConfigError(
-            f"dataset '{dataset_id}' was not downloaded by this application, so it has no source "
-            "for realtime prices."
-        )
+    meta = _source_meta(settings, dataset_id, "for realtime prices")
     source = get_source(meta["source"], http)
     market = source.market(meta["market"])
     return [q.to_dict() for q in source.quotes(market, list(meta["symbols"])[:100])]
@@ -283,12 +295,7 @@ def run_live(
     ``bar`` event with them, then a ``quote`` event with the latest prices. A network error is
     logged and retried at the next poll; five in a row end the feed."""
     say = log or (lambda message: None)
-    meta = read_meta(settings, dataset_id)
-    if meta is None:
-        raise ConfigError(
-            f"dataset '{dataset_id}' was not downloaded by this application, so it cannot be "
-            "kept live. Download it again with the Download page."
-        )
+    meta = _source_meta(settings, dataset_id, "to keep live")
     wait = max(1.0, poll if poll is not None else poll_seconds(meta["interval"]))
     failures = 0
     polls = 0
@@ -330,3 +337,28 @@ def run_live(
             cancel.check()
             sleep(min(1.0, remaining))
             remaining -= 1.0
+
+
+def sync_ohlcv(settings: Settings) -> dict[str, Any]:
+    """Put every downloaded dataset into the OHLCV store (for files downloaded before the store
+    existed). Safe to repeat: a bar already stored is replaced by itself."""
+    added = 0
+    done: list[str] = []
+    for sidecar in sorted(settings.data_dir.glob("*.meta.json")):
+        meta = json.loads(sidecar.read_text())
+        dataset_id = sidecar.name.removesuffix(".meta.json")
+        target = settings.data_dir / f"{dataset_id}.parquet"
+        if "source" not in meta or not target.is_file():
+            continue
+        market = get_source(meta["source"]).market(meta["market"])
+        added += ohlcv.ingest(
+            settings,
+            _utc(data_service._read(target)).select(list(_SCHEMA)),
+            source=meta["source"],
+            market=meta["market"],
+            interval=meta["interval"],
+            suffix=market.suffix,
+            scale=meta.get("scale"),
+        )
+        done.append(dataset_id)
+    return {"datasets": done, "rows_added": added}

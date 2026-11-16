@@ -364,9 +364,7 @@ def run_optimization(
         request.get("constraint"),
         int(request.get("max_combos", 5000)),
     )
-    dataset_id = request.get("dataset")
-    if not dataset_id:
-        raise ConfigError("an optimization needs a 'dataset'.")
+    dataset_id = backtest_service.dataset_for(settings, spec, request)
     profile_id = request.get("profile") or "binance_spot"
     info = data_service.dataset_info(settings, dataset_id)
     store.create_run(

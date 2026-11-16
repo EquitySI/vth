@@ -113,6 +113,9 @@ def _provenance(path: Path) -> dict[str, Any]:
         )
         if meta.get("merged_from"):
             out["source"] = "merge of " + ", ".join(meta["merged_from"])
+        if meta.get("ohlcv"):
+            out["source"] = "ohlcv store"
+            out["market"] = ", ".join(sorted({i["market"] for i in meta.get("instruments", [])}))
     return out
 
 

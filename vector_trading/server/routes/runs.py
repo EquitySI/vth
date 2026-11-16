@@ -38,8 +38,12 @@ def start_backtest(body: BacktestRequest, ctx: Context = Depends(get_context)) -
     if not body.alpha and not body.source:
         raise ConfigError("send an 'alpha' name or the editor 'source' to run.")
     request = body.model_dump(by_alias=True)
+    if not body.dataset:  # only an alpha with a data recipe can build its own
+        backtest_service.require_data(
+            backtest_service.resolve_alpha(ctx.settings, request), request
+        )
     run_id = "r_" + uuid.uuid4().hex[:8]
-    label = f"{body.alpha or 'editor'} on {body.dataset}"
+    label = f"{body.alpha or 'editor'} on {body.dataset or 'its own data'}"
 
     def work(job: Any) -> dict[str, Any]:
         def progress(stage: str, percent: float, text: str) -> None:

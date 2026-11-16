@@ -4,11 +4,25 @@ services:
     build: .
     container_name: vector-trading
     restart: unless-stopped
+    user: "1000:1000"          # files written to ./data belong to you, not root
     environment:
       - VT_HOME=/app
+      - HOME=/tmp            # caches (editor completion) need a writable home for a non-root user
     volumes:
       - ./alphas:/app/alphas
       - ./data:/app/data
       - ./profiles:/app/profiles
     ports:
       - "127.0.0.1:8000:8000"
+    networks:
+      - traefik-network
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-network
+      - traefik.http.routers.vector-trading.entrypoints=web
+      - traefik.http.routers.vector-trading.rule=Host(`vector-trading.equitysi.local`)
+      - traefik.http.services.vector-trading.loadbalancer.server.port=8000
+
+networks:
+  traefik-network:
+    external: true

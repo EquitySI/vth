@@ -55,13 +55,27 @@ class AlphaModel(Out):
     description: str = ""
     file: str | None = None
     source_hash: str | None = None
+    data: dict[str, Any] | None = None
     params: list[ParamModel] = Field(default_factory=list)
     error: str | None = None
 
 
 class NewAlpha(BaseModel):
-    name: str
+    name: str | None = Field(None, description="blank: a readable random name is chosen")
     template: str = "blank"
+    description: str | None = None
+    data: dict[str, Any] | None = Field(
+        None, description="the data recipe the alpha's df is built from (see the Alpha data block)"
+    )
+
+
+class AlphaPreview(Out):
+    name: str
+    source: str
+
+
+class SuggestedName(Out):
+    name: str
 
 
 class AlphaSource(Out):
@@ -159,7 +173,9 @@ class BacktestRequest(BaseModel):
     alpha: str | None = None
     params: dict[str, Any] = Field(default_factory=dict)
     source: str | None = None
-    dataset: str
+    dataset: str | None = Field(
+        None, description="blank: the alpha's data recipe is built from the OHLCV store"
+    )
     profile: str = "binance_spot"
     range: DateRange | None = None
     risk: dict[str, Any] = Field(default_factory=dict)
@@ -230,7 +246,9 @@ class ProfileRow(Out):
 class OptimizeRequest(BaseModel):
     alpha: str | None = None
     source: str | None = None
-    dataset: str
+    dataset: str | None = Field(
+        None, description="blank: the alpha's data recipe is built from the OHLCV store"
+    )
     profile: str = "binance_spot"
     grid: dict[str, Any] = Field(
         default_factory=dict,
@@ -275,6 +293,7 @@ class MarketModel(Out):
     default_scale: float | None = None
     description: str
     profile: str | None = None
+    suffix: str = ""
 
 
 class SourceModel(Out):
@@ -388,3 +407,193 @@ class MergeResult(Out):
     summary: dict[str, Any]
     conflicts: int
     saved: DatasetModel | None = None
+
+
+# ---- the OHLCV store (Spec 27 section 6) -----------------------------------------------------
+
+
+class OhlcvSelection(BaseModel):
+    """Which bars of the store: every field narrows the selection."""
+
+    symbols: list[str] | None = Field(
+        None,
+        description="vendor symbols (BTCUSDT matches every market) or instruments (BTCUSDT.PERP)",
+    )
+    instruments: list[str] | None = Field(
+        None, description="exact panel names: BTCUSDT is spot only, BTCUSDT.PERP the perpetual"
+    )
+    markets: list[str] | None = None
+    sources: list[str] | None = None
+    interval: str | None = Field(
+        None, description="for a panel: its bar size; finer stored bars are resampled up to it"
+    )
+    read_at: dict[str, str] | None = Field(
+        None, description="for a panel: instrument to the stored bar size to read it at"
+    )
+    start: str | None = None
+    end: str | None = None
+    filters: list[FilterModel] = Field(default_factory=list)
+
+
+class OhlcvQueryRequest(OhlcvSelection):
+    columns: list[str] | None = None
+    sort: str | None = None
+    descending: bool = False
+    offset: int = Field(0, ge=0)
+    limit: int = Field(100, ge=1, le=5000)
+
+
+class OhlcvPanelRequest(OhlcvSelection):
+    align_to: str | None = Field(
+        None,
+        description="the instrument whose bar ends are the clock; the others are stamped on it "
+        "with their latest closed bar",
+    )
+    tolerance_hours: float | None = Field(None, gt=0)
+    save_as: str | None = None
+    limit: int = Field(50, ge=1, le=1000)
+
+
+class OhlcvSeries(Out):
+    source: str
+    market: str
+    instrument: str
+    symbol: str
+    interval: str
+    rows: int
+    first: str
+    last: str
+    last_close: float | None = None
+    scale: float | None = None
+
+
+class OhlcvCount(Out):
+    value: str
+    rows: int
+    instruments: int
+
+
+class OhlcvCatalog(Out):
+    rows: int
+    series: list[OhlcvSeries]
+    markets: list[OhlcvCount]
+    sources: list[OhlcvCount]
+    intervals: list[OhlcvCount]
+
+
+class PanelInstrument(Out):
+    instrument: str
+    source: str
+    market: str
+    rows: int
+    panel_rows: int | None = None
+    first: str
+    last: str
+    clock: bool
+    read_at: str = Field(description="the stored bar size it was read at")
+    resampled: bool = Field(description="true when read_at is finer than the panel's bar size")
+    stamped: bool = Field(
+        False,
+        description="true when read_at is coarser: its latest closed bar is stamped on the clock",
+    )
+
+
+class OhlcvPanelResult(Out):
+    columns: list[str]
+    dtypes: list[str]
+    rows: list[list[Any]]
+    total: int
+    interval: str
+    instruments: list[PanelInstrument]
+    saved: DatasetModel | None = None
+
+
+class OhlcvDeleteResult(Out):
+    removed: int
+
+
+class OhlcvSyncResult(Out):
+    datasets: list[str]
+    rows_added: int
+
+
+# ---- the alpha library and the pool (Spec 26 section 5.6) ------------------------------------
+
+
+class RunBrief(Out):
+    id: str
+    created: str
+    state: str
+    dataset: str | None = None
+    profile: str | None = None
+
+
+class LibraryRow(Out):
+    name: str
+    description: str = ""
+    file: str | None = None
+    source_hash: str | None = None
+    modified: str | None = None
+    error: str | None = None
+    params: list[ParamModel] = Field(default_factory=list)
+    runs: int
+    succeeded: int
+    last_run: RunBrief | None = None
+    data: dict[str, Any] | None = None
+    metrics_run: str | None = Field(None, description="the run the metrics are from")
+    metrics: dict[str, float | None] | None = None
+    best_sharpe: float | None = None
+    profiles: list[str]
+    datasets: list[str]
+
+
+class PoolRequest(BaseModel):
+    alphas: list[str] = Field(min_length=1, max_length=40)
+    runs: dict[str, str] | None = Field(
+        None, description="alpha to run id; default is the latest successful backtest"
+    )
+    suggest: bool = True
+
+
+class PoolCurve(Out):
+    curve: list[float | None]
+    days: int
+    sharpe: float | None = None
+    annual_return: float | None = None
+    total_return: float
+    mdd: float
+    start: str | None = None
+    end: str | None = None
+
+
+class PoolMember(Out):
+    alpha: str
+    run: str
+    days: int
+    total_return: float
+    sharpe: float | None = None
+    mean_abs_corr: float | None = None
+
+
+class PoolSuggestion(Out):
+    alpha: str
+    run: str
+    sharpe: float | None = None
+    total_return: float | None = None
+    max_corr: float | None = None
+    mean_abs_corr: float | None = None
+    pool_corr: float | None = None
+
+
+class PoolResult(Out):
+    alphas: list[str]
+    runs: dict[str, str]
+    missing: list[str]
+    matrix: list[list[float | None]]
+    counts: list[list[int]]
+    dates: list[str]
+    curves: dict[str, list[float | None]]
+    pool: PoolCurve
+    members: list[PoolMember]
+    suggestions: list[PoolSuggestion]
+    candidates: int = 0

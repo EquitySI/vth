@@ -16,6 +16,7 @@ from vector_trading.server.schemas import (
     OptimizeRequest,
     RunModel,
 )
+from vector_trading.services import backtest as backtest_service
 from vector_trading.services import optimize as optimize_service
 
 router = APIRouter(tags=["optimizations"])
@@ -40,6 +41,9 @@ def start(body: OptimizeRequest, ctx: Context = Depends(get_context)) -> JobStar
     if not body.alpha and not body.source:
         raise ConfigError("send an 'alpha' name or the editor 'source' to optimize.")
     request = body.model_dump(by_alias=True)
+    if not body.dataset:
+        spec = backtest_service.resolve_alpha(ctx.settings, request)
+        backtest_service.require_data(spec, request)
     run_id = "o_" + uuid.uuid4().hex[:8]
 
     def work(job: Any) -> dict[str, Any]:
