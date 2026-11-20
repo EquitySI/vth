@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 
@@ -91,6 +92,10 @@ def test_methods_release_the_gil_so_python_threads_make_progress() -> None:
     assert ticks > 5
 
 
+@pytest.mark.skipif(
+    (os.cpu_count() or 1) < 4,
+    reason="Polars already uses every core for one call; two threads cannot beat 1.9x on fewer than 4",
+)
 def test_two_threads_run_rust_work_concurrently() -> None:
     series = _large_series(symbols=60, bars=12000)
 
