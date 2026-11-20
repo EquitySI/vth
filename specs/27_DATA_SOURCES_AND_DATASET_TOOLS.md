@@ -108,6 +108,9 @@ can only reduce rows.
 
 ## 6. Vietnam markets
 
+DNSE (`dnse`, section 6b) is the preferred Vietnamese source: it has the realtime stream and a deeper
+minute history. The `vietnam` source below stays available.
+
 | Market (`vietnam`) | Symbols | Notes |
 |---|---|---|
 | `hose` | stocks and ETFs of HOSE (about 410) | groups VN30, VN100, VNMID, VNSML, VNALL, VNDIAMOND, VNFINLEAD, VNX50; covered warrants excluded |
@@ -123,24 +126,59 @@ the scope of Spec 07 (D-31) they do **not** model T+2 settlement, the 0.1 % sell
 margin; their fees are the broker commission and a user who wants the tax raises `taker_fee_bps`.
 Fees are approximations to verify against the broker's schedule.
 
-## 6a. The OHLCV store (`ohlcv.py`)
+## 6a. The OHLCV store (`vt-io`, Rust)
 
-Datasets are one file per download. The **OHLCV store** is the other view: every bar of every
-market in **one Polars frame**, `data/store/ohlcv.parquet` (a subfolder, so it is never listed as a
-dataset), sorted by `(source, market, symbol, interval, datetime)`.
+Datasets are one file per download. The **OHLCV store** is the other view: every bar of every market
+and source, kept by the Rust crate `vt-io` on the Polars crate and reached from Python as
+`_core.Store` (`vector_trading/services/ohlcv.py` only carries data across the binding; D-66).
+
+**One dataset per bar size.** The store keeps exactly two bar sizes, `1m` and `1d`. Bar sizes are
+minutes and days everywhere in the services layer (`1m 5m 15m 30m 60m 120m 240m 1d`; an hour is
+`60m`; D-67): any other size is **resampled** from `1m` when a panel is built. Each dataset is
+time-major, sorted by `(datetime, source, market, symbol)`, and split into Parquet files by period of
+the bar end:
+
+```text
+data/store/1m/2026-11-17.parquet     one file per UTC day
+data/store/1d/2026.parquet           one file per UTC year
+```
+
+A subfolder of `data/`, so it is never listed as a dataset. The bar size is the folder, so a file has
+no `interval` column; a read adds it back.
 
 | Column | Meaning |
 |---|---|
 | `datetime` | bar end, UTC (the contract of Spec 03) |
-| `source`, `market`, `interval` | where the bar came from (`vietnam` / `futures` / `1d`) |
+| `source`, `market` | where the bar came from (`dnse` / `futures`) |
 | `symbol` | the vendor's symbol (`BTCUSDT`) |
 | `instrument` | the **panel name**: the symbol plus the market's `suffix` (`.PERP` for Binance perpetuals), so spot `BTCUSDT` and `BTCUSDT.PERP` are two instruments of one symbol |
 | `open` .. `volume` | the bar, as downloaded (already multiplied by `scale`) |
 | `scale` | the multiplier applied at download (100,000 for VN30 futures) |
 
-Every download upserts its bars (key `source, market, symbol, interval, datetime`; a repeat is a
-no-op and rewrites nothing), including each bar a live feed adds. `sync` puts datasets that predate the
-store into it.
+**Append = tail dedupe.** Realtime bars repeat: a bar is re-sent while it forms and again when it is
+corrected, so duplicates only ever sit in the newest minute. An append (key `source, market, symbol,
+datetime`, last write wins) dedupes the new rows among themselves, finds where they start in the file
+by binary search and compares only that slice; the head of the file is reused and the newest
+partitions stay in memory. It returns the number of rows that were new or **changed**; an identical
+repeat rewrites nothing. A backfill of an old day rewrites that day's file only. Files are replaced
+atomically (write, then rename). Measured in `docs/benchmarks/dataset-append.md`: an append of a
+100-symbol tick costs about the size of the batch plus one file write, whatever the history, where
+rewriting one file grew from 0.4 s to 20 s between 1M and 20M rows.
+
+**Python binding.** `store.ingest(columns, source, market, interval, suffix, scale)` takes bars as
+column lists (the buffer of a download or of a live feed: a list of bars goes to Rust without a Python
+table in between). A panel comes out as the Rust `DataFrame` (its columns are `Series`):
+`store.panel(selection) -> (DataFrame, summary)`. A raw table that cannot satisfy the panel contract
+(the spot and the perpetual of one symbol share a name; `1m` and `1d` coexist) comes out as a dict of
+columns: `select` (sorted and paged in Rust, with the total), `catalog`. `remove`, `stamp` (changes
+whenever a file changes; keys the rebuild of an alpha's `data_{alpha}`). Bars of the earlier
+single-file store (`store/ohlcv.parquet`) are moved into the two datasets on first use; bars of any
+other size are kept aside in `store/legacy/`.
+
+**Merging.** Picking several instruments of one dataset merges them into one frame:
+`1m` of `VN30` plus `1m` of `VN30F1M` is `panel({"instruments": ["VN30", "VN30F1M"], "interval":
+"1m"})`, one `DataFrame` sorted by `(symbol, datetime)`. Add `align_to` to put them on one grid
+(below). Whole datasets (downloaded files) merge with the union/join tools of section 5.
 
 **Selection.** Fields narrow (AND), the values of one field widen (OR): `symbols` (vendor symbols:
 `BTCUSDT` matches spot and perpetual), `instruments` (exact panel names), `markets`, `sources`, `interval`,
@@ -193,6 +231,26 @@ save with `save_as`), `POST /ohlcv/delete` (refuses an empty selection), `POST /
 
 Binance has two markets: `spot-usdt` and `perp-usdt` (USDT-margined perpetuals, suffix `.PERP`, profile
 `binance_perp`: shorting allowed, leverage 3; funding, margin calls and liquidation are not modelled).
+
+## 6b. DNSE (`dnse`, D-68)
+
+Public market data of the DNSE price board, **no login**. Verified against the live service.
+
+| What | How |
+|---|---|
+| History | `GET https://api.dnse.com.vn/chart-api/v2/ohlcs/{stock|derivative|index}?symbol=&resolution=&from=&to=` with `resolution` `1` (minute) or `1D`, `from`/`to` in Unix seconds. One call returns the range as arrays `t o h l c v` (`t` null when empty). `t` is the bar **start**: a minute bar ends a minute later; a daily bar is dated at the Hanoi trading day and ends at its 15:00 close (08:00 UTC). The vendor's `60` (hour) is refused, only `1H` works, so the source serves `1m` and `1d` and the panel resamples. |
+| Units | Stock prices are in thousand VND (x1,000 here); indices and futures are points (a futures contract is points x 100,000 VND, the market's `default_scale`). |
+| Depth | `1m`: stocks about 3 months, `VN30F1M` since 2019, indices since 2020. `1d`: 2010-2014 onward. A minute without a trade has no bar. The planner clamps stock minutes and says so in the job log. |
+| Catalog | `chart-api/symbols?type=HOSE|HNX|UPCOM|VN30|VN100|HNX30|index`; futures `VN30F1M 2M 1Q 2Q`. |
+| Realtime | MQTT 5 over WebSocket, `wss://datafeed-krx.dnse.com.vn/wss`, anonymous, topic `quotes/krx/mdds/v2/ohlc/{stock|derivative|index}/{1|1D}/{symbol or +}`, protobuf: field 1 bar start, 2-5 open high low close (float32), 6 volume, 7 symbol. A bar is re-sent on every trade of its minute (open, high, low, close and volume so far); the broker replays the last bar of each topic on subscribe. |
+| LightSpeed | `datafeed-lts.dnse.com.vn` and the trading API need a customer login (anonymous connect answers "not authorized", code 135), so they are **not** used; the web feed above is. |
+
+**Live stream** (`downloads.run_stream`). Updates are buffered in a list keyed by bar (the latest
+update wins). A bar whose period is over is **closed**; closed bars go to the store in one `ingest`
+call and into the dataset file, and one `bar` event reports them; a bar still forming is never stored
+(D-62). A late correction of an older bar replaces it in the store. `quote` events carry the latest
+prices. A broken link is retried; five failures in a row end the feed. A source that pushes bars sets
+`streams = True`; the others are polled as before.
 
 ## 7. UI
 

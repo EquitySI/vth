@@ -5,6 +5,8 @@
 //! `backtest()` with an alpha and the check is added by the application crate. Table attributes
 //! are dictionaries of column lists; datetime columns hold timezone-aware UTC `datetime` objects.
 
+use std::collections::BTreeMap;
+
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use serde_json::Value;
@@ -146,7 +148,7 @@ impl PyBacktestResult {
     }
 }
 
-fn profile_from(obj: &Bound<'_, PyAny>) -> VtPyResult<MarketProfile> {
+pub(crate) fn profile_from(obj: &Bound<'_, PyAny>) -> VtPyResult<MarketProfile> {
     if let Ok(p) = obj.cast::<PyMarketProfile>() {
         return Ok(p.get().0.clone());
     }
@@ -159,7 +161,7 @@ fn profile_from(obj: &Bound<'_, PyAny>) -> VtPyResult<MarketProfile> {
     )))
 }
 
-fn config_from(obj: Option<&Bound<'_, PyAny>>) -> VtPyResult<BacktestConfig> {
+pub(crate) fn config_from(obj: Option<&Bound<'_, PyAny>>) -> VtPyResult<BacktestConfig> {
     match obj {
         None => Ok(BacktestConfig::default()),
         Some(o) if o.is_none() => Ok(BacktestConfig::default()),
@@ -177,7 +179,7 @@ fn config_from(obj: Option<&Bound<'_, PyAny>>) -> VtPyResult<BacktestConfig> {
     }
 }
 
-fn risk_from(obj: Option<&Bound<'_, PyAny>>) -> VtPyResult<RiskConfig> {
+pub(crate) fn risk_from(obj: Option<&Bound<'_, PyAny>>) -> VtPyResult<RiskConfig> {
     match obj {
         None => Ok(RiskConfig::default()),
         Some(o) if o.is_none() => Ok(RiskConfig::default()),
@@ -196,7 +198,7 @@ fn risk_from(obj: Option<&Bound<'_, PyAny>>) -> VtPyResult<RiskConfig> {
 }
 
 /// `{symbol: {"lot_size": .., "min_qty": .., "min_notional": ..}}` to the instruments table.
-fn instruments_from_dict(obj: &Bound<'_, PyAny>) -> VtPyResult<Instruments> {
+pub(crate) fn instruments_from_dict(obj: &Bound<'_, PyAny>) -> VtPyResult<Instruments> {
     let Value::Object(rows) = py_to_json(obj)? else {
         return Err(PyVt::Vt(VtError::type_error(
             "instruments must be a dict of {symbol: {lot_size, min_qty, min_notional}}.",
@@ -222,9 +224,14 @@ fn instruments_from_dict(obj: &Bound<'_, PyAny>) -> VtPyResult<Instruments> {
 /// `weights` must be a `Series` created from `data` (null and NaN count as 0, an infinite value
 /// raises `AlphaOutputError`). `profile` is a `MarketProfile` or a dict; `config` and `risk`
 /// default to their defaults; `instruments` is a dict of per-symbol size overrides and defaults
-/// to the instruments table attached to `data`. The GIL is released while the ledger runs.
+/// to the instruments table attached to `data`; `sectors` maps symbols to sectors for
+/// `max_sector_weight`. The GIL is released while the ledger runs.
 #[pyfunction]
-#[pyo3(signature = (data, weights, profile, config=None, risk=None, instruments=None, cancel=None))]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the Python signature of simulate lists every optional input"
+)]
+#[pyo3(signature = (data, weights, profile, config=None, risk=None, instruments=None, cancel=None, sectors=None))]
 pub fn simulate(
     data: &Bound<'_, PyDataFrame>,
     weights: &PySeries,
@@ -233,6 +240,7 @@ pub fn simulate(
     risk: Option<&Bound<'_, PyAny>>,
     instruments: Option<&Bound<'_, PyAny>>,
     cancel: Option<&PyCancelToken>,
+    sectors: Option<BTreeMap<String, String>>,
 ) -> VtPyResult<PyBacktestResult> {
     let py = data.py();
     let data_ref = data.borrow();
@@ -255,6 +263,7 @@ pub fn simulate(
         },
     };
     let frame = data.polars().clone();
+    let sectors = sectors.unwrap_or_default();
     let token = cancel.map(|c| c.0.clone());
     let result = py.detach(move || {
         run_backtest(
@@ -265,6 +274,7 @@ pub fn simulate(
                 config: &config,
                 risk: &risk,
                 instruments: &table,
+                sectors: &sectors,
             },
             token.as_ref(),
         )

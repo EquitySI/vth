@@ -117,7 +117,15 @@ def run_backtest(
         alpha_ms = int((time.monotonic() - started) * 1000)
         report("simulate", 55.0, f"alpha evaluated in {alpha_ms} ms")
         token.check()
-        result = _core.simulate(df, weights, profile, config=config, risk=risk, cancel=token)
+        result = _core.simulate(
+            df,
+            weights,
+            profile,
+            config=config,
+            risk=risk,
+            cancel=token,
+            sectors=request.get("sectors") or None,
+        )
         report("store", 90.0, "")
         diagnostics = {**result.diagnostics, "alpha_ms": alpha_ms}
         series = {

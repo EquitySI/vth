@@ -21,11 +21,13 @@ import polars as pl
 
 from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
+from vector_trading.intervals import INTERVAL_SECONDS
+from vector_trading.intervals import label as interval_label
 from vector_trading.services.settings import Settings
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 REQUIRED = ["datetime", "symbol", "open", "high", "low", "close", "volume"]
-INTERVALS = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
+INTERVALS = INTERVAL_SECONDS
 _SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "ADAUSDT", "DOGEUSDT", "LTCUSDT"]
 
 
@@ -158,7 +160,7 @@ def dataset_info(settings: Settings, dataset_id: str) -> dict[str, Any]:
     )
     if gaps:
         seconds = gaps[0] // 1_000_000_000
-        info["interval"] = next((k for k, v in INTERVALS.items() if v == seconds), f"{seconds}s")
+        info["interval"] = interval_label(seconds)
     return info
 
 
@@ -269,7 +271,7 @@ def generate_sample(
     dataset_id: str = "sample_panel",
     symbols: int = 5,
     bars_per_symbol: int = 1500,
-    interval: str = "1h",
+    interval: str = "60m",
     seed: int = 7,
 ) -> dict[str, Any]:
     """Write a reproducible synthetic panel (geometric random walks with volatility regimes)."""

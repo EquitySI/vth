@@ -23,7 +23,6 @@ CRYPTO = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT", "DOG
 
 
 def plan(start: str) -> list[dict[str, object]]:
-    hourly = (datetime.now(UTC) - timedelta(days=365)).date().isoformat()
     recent_vn = (
         (datetime.now(UTC) - timedelta(days=30)).date().isoformat()
     )  # about the depth served
@@ -39,16 +38,12 @@ def plan(start: str) -> list[dict[str, object]]:
          "symbols": CRYPTO, "interval": "1d", "start": start},
         {"dataset_id": "crypto_perp_1d", "source": "binance", "market": "perp-usdt",
          "symbols": CRYPTO, "interval": "1d", "start": start},
-        {"dataset_id": "btc_spot_1h", "source": "binance", "market": "spot-usdt",
-         "symbols": ["BTCUSDT"], "interval": "1h", "start": hourly},
         {"dataset_id": "vn_futures_1m", "source": "vietnam", "market": "futures",
          "symbols": ["VN30F1M", "VN30F2M"], "interval": "1m", "start": recent_vn},
         {"dataset_id": "crypto_spot_1m", "source": "binance", "market": "spot-usdt",
          "symbols": ["BTCUSDT", "ETHUSDT"], "interval": "1m", "start": recent_crypto},
         {"dataset_id": "crypto_perp_1m", "source": "binance", "market": "perp-usdt",
          "symbols": ["BTCUSDT", "ETHUSDT"], "interval": "1m", "start": recent_crypto},
-        {"dataset_id": "btc_perp_1h", "source": "binance", "market": "perp-usdt",
-         "symbols": ["BTCUSDT"], "interval": "1h", "start": hourly},
     ]  # fmt: skip
 
 
@@ -66,8 +61,9 @@ def views(settings: Settings, start: str) -> dict[str, dict[str, object]]:
             instruments=["BTCUSDT.PERP", "BTCUSDT", "ETHUSDT", "VN30", "VNINDEX"],
             interval="1d", start=start, align_to="BTCUSDT.PERP",
         ),
-        "xm_btc_perp_1h": dict(
-            instruments=["BTCUSDT.PERP", "BTCUSDT"], interval="1h", align_to="BTCUSDT.PERP"
+        # 60m bars are resampled from the stored 1m bars
+        "xm_btc_perp_60m": dict(
+            instruments=["BTCUSDT.PERP", "BTCUSDT"], interval="60m", align_to="BTCUSDT.PERP"
         ),
         "crypto_perp_1d": dict(
             instruments=[f"{c}.PERP" for c in CRYPTO], interval="1d", start=start
@@ -83,8 +79,8 @@ RUNS = [
     ("vn30f_breadth_regime", "xm_vn30f_1d", VN, {}),
     ("vn30f_btc_risk_on", "xm_vn30f_1d", VN, {}),
     ("btc_perp_basis_trend", "xm_btc_perp_1d", PERP, {}),
-    # the same alpha on hourly bars: windows are in bars, so 24 bars is one day
-    ("btc_perp_basis_trend", "xm_btc_perp_1h", PERP,
+    # the same alpha on 60m bars: windows are in bars, so 24 bars is one day
+    ("btc_perp_basis_trend", "xm_btc_perp_60m", PERP,
      {"fast": 120, "slow": 480, "z_window": 240}),
     ("crypto_perp_momentum_ls", "crypto_perp_1d", PERP, {"top_pct": 0.25, "bottom_pct": 0.25}),
 ]  # fmt: skip

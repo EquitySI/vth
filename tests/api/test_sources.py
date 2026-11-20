@@ -139,12 +139,12 @@ def test_vietnam_prices_are_converted_from_thousand_vnd_and_daily_bars_end_at_th
 
 def test_vietnam_intraday_bar_end_is_start_plus_resolution_and_the_period_is_clamped() -> None:
     source = get_source("vietnam", mock_http(vietnam_handler()))
-    request = DownloadRequest("vietnam", "hose", ["FPT"], "1h", NOW - timedelta(days=400), NOW)
+    request = DownloadRequest("vietnam", "hose", ["FPT"], "1m", NOW - timedelta(days=400), NOW)
     chunks = source.plan(request)
     assert "clamped_start" in request.extra
     assert chunks[0].start >= NOW - timedelta(days=32)
     bars = source.fetch(chunks[0], request)
-    assert bars[0].end == datetime(2024, 3, 4, 1, 0, tzinfo=UTC)
+    assert bars[0].end == datetime(2024, 3, 4, 0, 1, tzinfo=UTC)
 
 
 def test_vietnam_symbol_lists_exclude_warrants_and_support_groups_and_search() -> None:
@@ -235,7 +235,7 @@ def binance_handler(calls: list[int] | None = None) -> Any:
         if p["symbol"] == "BAD":
             return httpx.Response(400, json={"code": -1121, "msg": "Invalid symbol."})
         a, b = int(p["startTime"]), int(p["endTime"])
-        step = {"1h": 3_600_000, "1d": 86_400_000}[p["interval"]]
+        step = {"1m": 60_000, "1d": 86_400_000}[p["interval"]]
         if calls is not None:
             calls.append(a)
         rows = []
@@ -255,15 +255,15 @@ def test_binance_paginates_in_windows_of_1000_bars_and_bar_end_is_open_plus_inte
         "binance",
         "spot-usdt",
         ["BTCUSDT"],
-        "1h",
+        "1m",
         datetime(2024, 1, 1, tzinfo=UTC),
-        datetime(2024, 3, 1, tzinfo=UTC),
+        datetime(2024, 1, 2, tzinfo=UTC),
     )
     chunks = source.plan(request)
-    assert len(chunks) == 2, "1,440 hourly bars need two requests"
+    assert len(chunks) == 2, "1,440 minute bars need two requests"
     bars = [b for c in chunks for b in source.fetch(c, request)]
     assert len(bars) == 1440 and len({b.end for b in bars}) == 1440
-    assert bars[0].end == datetime(2024, 1, 1, 1, tzinfo=UTC)
+    assert bars[0].end == datetime(2024, 1, 1, 0, 1, tzinfo=UTC)
 
 
 def test_binance_symbols_only_trading_usdt_pairs_and_unknown_symbol_is_a_clear_error() -> None:

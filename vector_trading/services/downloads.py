@@ -19,8 +19,11 @@ from vector_trading.services.settings import Settings
 from vector_trading.services.sources import Http, get_source
 from vector_trading.services.sources.base import (
     INTERVAL_SECONDS,
+    STORED,
     DownloadRequest,
+    Quote,
     Source,
+    StreamBar,
     clean,
     parse_day,
 )
@@ -124,8 +127,8 @@ def run_download(
     chunks = source.plan(request)
     if "clamped_start" in request.extra:
         say(
-            f"{source.name} serves intraday bars for about the last month only; starting at "
-            f"{request.extra['clamped_start'][:10]}."
+            f"{source.name} keeps {request.interval} bars of these symbols back to "
+            f"{request.extra['clamped_start'][:10]} only; starting there."
         )
     total = len(chunks)
     rows: dict[str, list[Any]] = {k: [] for k in _SCHEMA}
@@ -278,6 +281,160 @@ def quotes(settings: Settings, dataset_id: str, http: Http | None = None) -> lis
     return [q.to_dict() for q in source.quotes(market, list(meta["symbols"])[:100])]
 
 
+def _append_to_dataset(settings: Settings, dataset_id: str, frame: pl.DataFrame) -> int:
+    """Merge bars (``datetime, symbol, open..volume``) into the file of a downloaded dataset
+    (last write wins) and return the number of rows that were new or changed."""
+    target = settings.data_dir / f"{dataset_id}.parquet"
+    old = _utc(data_service._read(target)).select(frame.columns).sort(["symbol", "datetime"])
+    merged = (
+        pl.concat([old, frame])
+        .unique(subset=["symbol", "datetime"], keep="last", maintain_order=True)
+        .sort(["symbol", "datetime"])
+    )
+    if merged.equals(old):
+        return 0
+    data_service.to_panel(merged)  # the Rust panel validator is the authority
+    merged.write_parquet(target)
+    data_service._PANELS.clear()
+    return merged.height - old.height or 1
+
+
+def run_stream(
+    settings: Settings,
+    dataset_id: str,
+    meta: dict[str, Any],
+    source: Source,
+    cancel: Any,
+    emit: Callable[[str, dict[str, Any]], None],
+    log: Callable[[str], None] | None = None,
+    flush_every: float = 1.0,
+    quote_every: float = 5.0,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    sleep: Callable[[float], None] = time.sleep,
+    max_batches: int | None = None,
+) -> dict[str, Any]:
+    """Keep a downloaded dataset current from the vendor's realtime stream (Spec 27 section 5.2).
+
+    Updates arrive as a list (the buffer): a bar is re-sent on every trade of its period, so the
+    buffer keeps the latest update per bar. Once a bar's period is over it is **closed**: closed
+    bars go to the Rust store in one call (a late correction of an older bar replaces it there)
+    and into the dataset file, and a ``bar`` event reports them; a bar still forming is never
+    stored. ``quote`` events carry the latest prices. A broken link is retried; five failures in
+    a row end the feed."""
+    from vector_trading.services.sources.mqtt import MqttError
+
+    say = log or (lambda message: None)
+    market = source.market(meta["market"])
+    interval = meta["interval"]
+    symbols = list(meta["symbols"])
+    scale = meta.get("scale") or 1.0
+    buffer: dict[tuple[str, datetime], StreamBar] = {}
+    latest: dict[str, StreamBar] = {}
+    first_prices: dict[str, float] = {}
+    total_new = 0
+    failures = 0
+    batches = 0
+    last_flush = last_quote = time.monotonic()
+
+    def flush() -> None:
+        nonlocal total_new
+        now = clock()
+        done = [k for k, u in buffer.items() if u.bar.end <= now]
+        if not done:
+            return
+        rows: dict[str, list[Any]] = {k: [] for k in _SCHEMA}
+        for key in sorted(done, key=lambda k: (k[1], k[0])):
+            update = buffer.pop(key)
+            for bar in clean([update.bar]):
+                rows["datetime"].append(bar.end)
+                rows["symbol"].append(update.symbol)
+                rows["open"].append(bar.open * scale)
+                rows["high"].append(bar.high * scale)
+                rows["low"].append(bar.low * scale)
+                rows["close"].append(bar.close * scale)
+                rows["volume"].append(bar.volume)
+        if not rows["close"]:
+            return
+        frame = pl.DataFrame(rows, schema=_SCHEMA)
+        stored = ohlcv.ingest_columns(
+            settings,
+            {"datetime": rows["datetime"], **{k: rows[k] for k in _SCHEMA if k != "datetime"}},
+            source=meta["source"],
+            market=meta["market"],
+            interval=interval,
+            suffix=market.suffix,
+            scale=meta.get("scale"),
+        )
+        added = _append_to_dataset(settings, dataset_id, frame)
+        if not (stored or added):
+            return
+        total_new += added
+        newest = frame["datetime"].max()
+        emit(
+            "bar",
+            {
+                "dataset_id": dataset_id,
+                "new_bars": added,
+                "last": newest.strftime("%Y-%m-%dT%H:%M:%SZ"),  # type: ignore[union-attr]
+                "bars": [
+                    {**r, "datetime": r["datetime"].strftime("%Y-%m-%dT%H:%M:%SZ")}
+                    for r in frame.tail(200).to_dicts()
+                ],
+            },
+        )
+
+    def quote() -> None:
+        out = []
+        for symbol, update in sorted(latest.items()):
+            opened = first_prices.get(symbol) or update.bar.open
+            change = 100.0 * (update.bar.close - opened) / opened if opened else 0.0
+            out.append(
+                Quote(
+                    symbol,
+                    update.bar.close * scale,
+                    change,
+                    update.bar.volume,
+                    clock(),
+                    "",
+                ).to_dict()
+            )
+        if out:
+            emit("quote", {"dataset_id": dataset_id, "quotes": out})
+
+    while True:
+        cancel.check()
+        try:
+            for batch in source.stream(market, symbols, interval, cancel):
+                failures = 0
+                batches += 1
+                for update in batch:
+                    buffer[(update.symbol, update.bar.end)] = update
+                    if (
+                        update.symbol not in latest
+                        or update.bar.end >= latest[update.symbol].bar.end
+                    ):
+                        latest[update.symbol] = update
+                    first_prices.setdefault(update.symbol, update.bar.open)
+                if time.monotonic() - last_flush >= flush_every:
+                    flush()
+                    last_flush = time.monotonic()
+                if time.monotonic() - last_quote >= quote_every:
+                    quote()
+                    last_quote = time.monotonic()
+                if max_batches is not None and batches >= max_batches:
+                    flush()
+                    return {"dataset_id": dataset_id, "batches": batches, "new_bars": total_new}
+            raise MqttError("the stream ended.")
+        except (MqttError, DataError) as exc:
+            failures += 1
+            say(f"live stream failed ({failures}/5): {exc}")
+            if failures >= 5:
+                raise
+            for _ in range(min(30, 2**failures)):
+                cancel.check()
+                sleep(1.0)
+
+
 def run_live(
     settings: Settings,
     dataset_id: str,
@@ -296,6 +453,9 @@ def run_live(
     logged and retried at the next poll; five in a row end the feed."""
     say = log or (lambda message: None)
     meta = _source_meta(settings, dataset_id, "to keep live")
+    pushed = get_source(meta["source"], http)
+    if pushed.streams:
+        return run_stream(settings, dataset_id, meta, pushed, cancel, emit, say)
     wait = max(1.0, poll if poll is not None else poll_seconds(meta["interval"]))
     failures = 0
     polls = 0
@@ -344,11 +504,15 @@ def sync_ohlcv(settings: Settings) -> dict[str, Any]:
     existed). Safe to repeat: a bar already stored is replaced by itself."""
     added = 0
     done: list[str] = []
+    skipped: list[str] = []
     for sidecar in sorted(settings.data_dir.glob("*.meta.json")):
         meta = json.loads(sidecar.read_text())
         dataset_id = sidecar.name.removesuffix(".meta.json")
         target = settings.data_dir / f"{dataset_id}.parquet"
         if "source" not in meta or not target.is_file():
+            continue
+        if meta["interval"] not in STORED:
+            skipped.append(dataset_id)  # the store keeps 1m and 1d only
             continue
         market = get_source(meta["source"]).market(meta["market"])
         added += ohlcv.ingest(
@@ -361,4 +525,4 @@ def sync_ohlcv(settings: Settings) -> dict[str, Any]:
             scale=meta.get("scale"),
         )
         done.append(dataset_id)
-    return {"datasets": done, "rows_added": added}
+    return {"datasets": done, "rows_added": added, "skipped": skipped}

@@ -1,0 +1,25 @@
+RESULT {"section": "env", "polars": "2.1.0", "threads": 12, "quick": false}
+RESULT {"section": "rust_fill", "total_rows": 1000000, "seconds": 2.2, "rows_per_s": 456466}
+RESULT {"section": "rust_append", "total_rows": 1000000, "shape": "1 record (1 symbol)", "p50_ms": 19.64, "mean_ms": 19.797, "p95_ms": 21.772, "max_ms": 21.772, "n": 13}
+RESULT {"section": "rust_append", "total_rows": 1000000, "shape": "full tick (100 symbols)", "p50_ms": 19.954, "mean_ms": 19.592, "p95_ms": 21.446, "max_ms": 21.446, "n": 13}
+RESULT {"section": "rust_read", "total_rows": 1000000, "what": "last day of 1 symbol", "p50_ms": 12.533, "mean_ms": 12.557, "p95_ms": 12.649, "max_ms": 12.649, "n": 5}
+RESULT {"section": "rust_read", "total_rows": 1000000, "what": "whole history of 1 symbol", "p50_ms": 59.969, "mean_ms": 59.206, "p95_ms": 63.387, "max_ms": 63.387, "n": 5}
+RESULT {"section": "rust_panel", "total_rows": 1000000, "what": "panel: 1 symbol, whole history, 60m", "p50_ms": 33.151, "mean_ms": 33.368, "p95_ms": 35.811, "max_ms": 35.811, "n": 5}
+RESULT {"section": "rust_panel", "total_rows": 1000000, "what": "panel: 30 symbols merged, last day, 1m", "p50_ms": 63.793, "mean_ms": 64.298, "p95_ms": 68.27, "max_ms": 68.27, "n": 5}
+RESULT {"section": "rust_panel", "total_rows": 1000000, "what": "panel: 30 symbols, last day, 5m", "p50_ms": 58.39, "mean_ms": 58.398, "p95_ms": 60.89, "max_ms": 60.89, "n": 5}
+RESULT {"section": "rust_fill", "total_rows": 5000000, "seconds": 11.2, "rows_per_s": 447960}
+RESULT {"section": "rust_append", "total_rows": 5000000, "shape": "1 record (1 symbol)", "p50_ms": 15.588, "mean_ms": 15.739, "p95_ms": 17.034, "max_ms": 17.034, "n": 13}
+RESULT {"section": "rust_append", "total_rows": 5000000, "shape": "full tick (100 symbols)", "p50_ms": 16.377, "mean_ms": 16.554, "p95_ms": 18.124, "max_ms": 18.124, "n": 13}
+RESULT {"section": "rust_read", "total_rows": 5000000, "what": "last day of 1 symbol", "p50_ms": 12.217, "mean_ms": 12.358, "p95_ms": 12.751, "max_ms": 12.751, "n": 5}
+RESULT {"section": "rust_read", "total_rows": 5000000, "what": "whole history of 1 symbol", "p50_ms": 293.157, "mean_ms": 293.841, "p95_ms": 298.2, "max_ms": 298.2, "n": 5}
+RESULT {"section": "rust_panel", "total_rows": 5000000, "what": "panel: 1 symbol, whole history, 60m", "p50_ms": 158.155, "mean_ms": 158.593, "p95_ms": 162.314, "max_ms": 162.314, "n": 5}
+RESULT {"section": "rust_panel", "total_rows": 5000000, "what": "panel: 30 symbols merged, last day, 1m", "p50_ms": 42.944, "mean_ms": 43.397, "p95_ms": 44.979, "max_ms": 44.979, "n": 5}
+RESULT {"section": "rust_panel", "total_rows": 5000000, "what": "panel: 30 symbols, last day, 5m", "p50_ms": 31.758, "mean_ms": 41.633, "p95_ms": 78.122, "max_ms": 78.122, "n": 5}
+RESULT {"section": "rust_fill", "total_rows": 20000000, "seconds": 44.9, "rows_per_s": 445283}
+RESULT {"section": "rust_append", "total_rows": 20000000, "shape": "1 record (1 symbol)", "p50_ms": 17.393, "mean_ms": 18.245, "p95_ms": 22.339, "max_ms": 22.339, "n": 13}
+RESULT {"section": "rust_append", "total_rows": 20000000, "shape": "full tick (100 symbols)", "p50_ms": 19.948, "mean_ms": 20.122, "p95_ms": 21.202, "max_ms": 21.202, "n": 13}
+RESULT {"section": "rust_read", "total_rows": 20000000, "what": "last day of 1 symbol", "p50_ms": 13.087, "mean_ms": 13.087, "p95_ms": 13.497, "max_ms": 13.497, "n": 5}
+RESULT {"section": "rust_read", "total_rows": 20000000, "what": "whole history of 1 symbol", "p50_ms": 1255.11, "mean_ms": 1262.253, "p95_ms": 1300.406, "max_ms": 1300.406, "n": 5}
+RESULT {"section": "rust_panel", "total_rows": 20000000, "what": "panel: 1 symbol, whole history, 60m", "p50_ms": 589.225, "mean_ms": 591.356, "p95_ms": 602.737, "max_ms": 602.737, "n": 5}
+RESULT {"section": "rust_panel", "total_rows": 20000000, "what": "panel: 30 symbols merged, last day, 1m", "p50_ms": 43.927, "mean_ms": 44.066, "p95_ms": 44.573, "max_ms": 44.573, "n": 5}
+RESULT {"section": "rust_panel", "total_rows": 20000000, "what": "panel: 30 symbols, last day, 5m", "p50_ms": 31.712, "mean_ms": 31.763, "p95_ms": 32.429, "max_ms": 32.429, "n": 5}

@@ -62,7 +62,7 @@ SERIES_DOCS: dict[str, tuple[str, str]] = {
     "slice_time": ("slice_time(start=None, end=None)", "Rows between two times."),
     "columns": ("columns", "Column names."),
     "symbols": ("symbols", "Sorted symbol names."),
-    "interval": ("interval", "The bar interval, for example `1h`."),
+    "interval": ("interval", "The bar interval, for example `60m`."),
 }
 
 

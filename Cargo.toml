@@ -4,8 +4,10 @@
 # lanes (RS lane edits this file; see Spec 21, section 3.1).
 [workspace]
 resolver = "2"
-members = ["crates/vt-core", "crates/vt-frame", "crates/vt-py"]
-default-members = ["crates/vt-core", "crates/vt-frame"]
+members = ["crates/vt-core", "crates/vt-frame", "crates/vt-io", "crates/vt-py"]
+default-members = ["crates/vt-core", "crates/vt-frame", "crates/vt-io"]
+# The terminal UI and the desktop app are clients of the CLI, built on their own (Spec 28).
+exclude = ["apps"]
 
 [workspace.package]
 version = "0.1.0"
@@ -25,9 +27,11 @@ chrono-tz = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 pyo3 = { version = "0.28", features = ["abi3-py311", "multiple-pymethods"] }
 proptest = "1"
+tempfile = "3"
 
 vt-core = { path = "crates/vt-core" }
 vt-frame = { path = "crates/vt-frame" }
+vt-io = { path = "crates/vt-io" }
 
 # Denied lints of Spec 25, section 5.2. Tests may use them (see clippy.toml).
 [workspace.lints.rust]

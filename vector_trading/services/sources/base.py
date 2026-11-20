@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -11,17 +11,8 @@ from typing import Any
 import httpx
 
 from vector_trading.errors import ConfigError, DataError
-
-#: Seconds in each interval name the panel supports.
-INTERVAL_SECONDS: dict[str, int] = {
-    "1m": 60,
-    "5m": 300,
-    "15m": 900,
-    "30m": 1800,
-    "1h": 3600,
-    "4h": 14400,
-    "1d": 86400,
-}
+from vector_trading.intervals import INTERVAL_SECONDS as INTERVAL_SECONDS  # re-exported
+from vector_trading.intervals import STORED as STORED  # re-exported
 
 USER_AGENT = "vector-trading/0.1 (research; +https://github.com/EquitySI/vector-trading)"
 
@@ -106,6 +97,16 @@ class Bar:
     low: float
     close: float
     volume: float
+
+
+@dataclass(frozen=True)
+class StreamBar:
+    """One realtime update of a bar: the bar so far (``bar.end`` is its end, in UTC). A bar is
+    re-sent on every trade until its period ends, and again if the vendor corrects it."""
+
+    symbol: str
+    interval: str
+    bar: Bar
 
 
 @dataclass(frozen=True)
@@ -324,6 +325,17 @@ class Source:
                 change = 100.0 * (last.close - first) / first if first else 0.0
                 out.append(Quote(symbol, last.close * scale, change, last.volume, last.end, ""))
         return out
+
+    #: Whether the vendor pushes bars (``stream``) instead of being polled.
+    streams: bool = False
+
+    def stream(
+        self, market: Market, symbols: list[str], interval: str, cancel: Any
+    ) -> Iterator[list[StreamBar]]:
+        """Realtime bars of ``symbols`` as lists of updates (several per list when they arrive
+        together), until ``cancel`` is set or the link breaks. Prices are in the units of a
+        download (already multiplied by the market's factor, not by ``scale``)."""
+        raise NotImplementedError
 
     def plan(self, request: DownloadRequest) -> list[Chunk]:
         raise NotImplementedError

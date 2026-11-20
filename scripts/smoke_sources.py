@@ -89,15 +89,37 @@ CASES = {
             },
         ),
     ],
+    "dnse": [
+        (
+            "VN30 stocks 1m",
+            {
+                "source": "dnse",
+                "market": "hose",
+                "symbols": ["FPT", "VNM"],
+                "interval": "1m",
+                "start": (TODAY - timedelta(days=5)).date().isoformat(),
+            },
+        ),
+        (
+            "VN30F1M 1d",
+            {
+                "source": "dnse",
+                "market": "futures",
+                "symbols": ["VN30F1M"],
+                "interval": "1d",
+                "start": (TODAY - timedelta(days=60)).date().isoformat(),
+            },
+        ),
+    ],
     "binance": [
         (
-            "spot 1h",
+            "spot 1m",
             {
                 "source": "binance",
                 "market": "spot-usdt",
                 "symbols": ["BTCUSDT", "ETHUSDT"],
-                "interval": "1h",
-                "start": (TODAY - timedelta(days=60)).date().isoformat(),
+                "interval": "1m",
+                "start": (TODAY - timedelta(days=2)).date().isoformat(),
             },
         ),
     ],

@@ -46,11 +46,12 @@ def download(client: TestClient, **over: Any) -> dict[str, Any]:
 
 def test_sources_list_vietnam_first_with_tradable_flags(api: TestClient) -> None:
     sources = api.get("/api/v1/sources").json()
-    assert sources[0]["id"] == "vietnam"
-    markets = {m["id"]: m for m in sources[0]["markets"]}
+    assert [s["id"] for s in sources[:2]] == ["dnse", "vietnam"]  # the Vietnamese vendors first
+    markets = {m["id"]: m for m in sources[1]["markets"]}
     assert {"hose", "hnx", "upcom", "etf", "futures", "index"} <= set(markets)
+    assert {"hose", "hnx", "upcom", "futures", "index"} == {m["id"] for m in sources[0]["markets"]}
     assert markets["index"]["tradable"] is False and markets["hose"]["domestic"] is True
-    assert {s["id"] for s in sources} >= {"vietnam", "binance", "yahoo", "synthetic"}
+    assert {s["id"] for s in sources} >= {"dnse", "vietnam", "binance", "yahoo", "synthetic"}
 
 
 def test_symbol_search_and_groups(api: TestClient) -> None:

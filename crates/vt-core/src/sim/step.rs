@@ -4,7 +4,8 @@
 //! in the sense of Spec 25: no clock, no I/O, no randomness; all state is in the `Simulator`.
 //!
 //! Order of work on a bar: (1) open fills, (2) stops, (3) close fills, (4) mark to market,
-//! (5) breakers, (6) decide. Steps 2 and 5 are reserved for the risk lane and do nothing yet.
+//! (5) breakers, (6) decide. Steps 2 and 5 run only when the simulator has a [`RiskEngine`]
+//! ([`Simulator::with_risk`]); without one the weights are traded as the pipeline gives them.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -12,13 +13,15 @@ use std::sync::Arc;
 use crate::account::{Account, Prices};
 use crate::error::VtResult;
 use crate::profile::MarketProfile;
-use crate::reconciler::{reconcile, ReconcileConfig};
+use crate::reconciler::{reconcile, round_toward_zero, ReconcileConfig};
+use crate::risk::engine::RiskEngine;
+use crate::risk::stops::RiskBar;
 use crate::rules::SymbolRules;
 use crate::sim::config::BacktestConfig;
-use crate::sim::fills::{plan_fill, Bar, FillEnv, PendingOrder};
+use crate::sim::fills::{plan_fill, slipped_price, Bar, FillEnv, PendingOrder};
 use crate::sim::result::{EquityRow, PositionRow, TradeRow};
 use crate::sim_account::SimAccount;
-use crate::types::{DateTimeNs, Fill, FillAt, OrderSide, Rejection, RuleCode};
+use crate::types::{DateTimeNs, Fill, FillAt, OrderIntent, OrderSide, Rejection, RuleCode};
 
 /// A weight after the weight pipeline, with the last rule that changed it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -93,12 +96,25 @@ pub struct StepOutput {
     pub positions: Vec<PositionRow>,
 }
 
+/// Order-level checks of paper trading (Spec 15, section 7). They make no sense in a backtest, so
+/// they are off unless the caller sets them.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct OrderLimits {
+    /// An order above this value is reduced to it.
+    pub max_order_value: Option<f64>,
+    /// At most this many orders per bar; the rest are dropped.
+    pub max_orders_per_bar: Option<usize>,
+}
+
 /// The ledger state carried from bar to bar.
 pub struct Simulator {
     config: BacktestConfig,
     rules: SymbolRules,
     account: SimAccount,
     pipeline: Box<dyn WeightPipeline>,
+    risk: Option<RiskEngine>,
+    limits: OrderLimits,
+    notes: Vec<serde_json::Value>,
     pending: Vec<PendingOrder>,
     last_close: Prices,
     last_close_time: BTreeMap<String, DateTimeNs>,
@@ -128,12 +144,107 @@ impl Simulator {
             peak_equity: config.initial_cash,
             account,
             pipeline,
+            risk: None,
+            limits: OrderLimits::default(),
+            notes: Vec::new(),
             pending: Vec::new(),
             last_close: Prices::new(),
             last_close_time: BTreeMap::new(),
             order_seq: 0,
             fill_seq: 0,
         })
+    }
+
+    /// Adds the risk controls: the weight pipeline of Spec 09 replaces the pass-through, and
+    /// stops and breakers run on every step.
+    #[must_use]
+    pub fn with_risk(mut self, engine: RiskEngine) -> Simulator {
+        self.risk = Some(engine);
+        self
+    }
+
+    /// Sets the order-level checks.
+    #[must_use]
+    pub fn with_order_limits(mut self, limits: OrderLimits) -> Simulator {
+        self.limits = limits;
+        self
+    }
+
+    /// The risk engine, when the simulator has one.
+    pub fn risk(&self) -> Option<&RiskEngine> {
+        self.risk.as_ref()
+    }
+
+    /// The risk engine for the paper trading loop (restore, clear a halt).
+    pub fn risk_mut(&mut self) -> Option<&mut RiskEngine> {
+        self.risk.as_mut()
+    }
+
+    /// Takes the stop, breaker and order-limit events recorded since the last call.
+    pub fn take_risk_events(&mut self) -> Vec<serde_json::Value> {
+        let mut events = self
+            .risk
+            .as_mut()
+            .map(RiskEngine::take_events)
+            .unwrap_or_default();
+        events.append(&mut self.notes);
+        events
+    }
+
+    /// Reduces or drops intents that break the order limits and notes each change.
+    fn apply_order_limits(
+        &mut self,
+        time: DateTimeNs,
+        closes: &Prices,
+        intents: Vec<OrderIntent>,
+    ) -> Vec<OrderIntent> {
+        let limits = self.limits;
+        let mut kept: Vec<OrderIntent> = Vec::with_capacity(intents.len());
+        for mut intent in intents {
+            if let (Some(max), Some(&price)) = (limits.max_order_value, closes.get(&intent.symbol))
+            {
+                let value = intent.delta_qty.abs() * price;
+                if value > max {
+                    let lot = self.rules.get(&intent.symbol).lot_size;
+                    let qty = round_toward_zero(max / price, lot);
+                    self.notes.push(serde_json::json!({
+                        "type": "ORDER_REDUCED",
+                        (crate::schema::COL_DATETIME): crate::panel::format_ns(time),
+                        (crate::schema::COL_SYMBOL): intent.symbol,
+                        "wanted_value": value,
+                        "limit": max,
+                    }));
+                    if qty <= 0.0 {
+                        continue;
+                    }
+                    intent.delta_qty = qty.copysign(intent.delta_qty);
+                }
+            }
+            kept.push(intent);
+        }
+        if let Some(max) = limits.max_orders_per_bar {
+            if kept.len() > max {
+                for dropped in kept.split_off(max) {
+                    self.notes.push(serde_json::json!({
+                        "type": "ORDER_LIMIT",
+                        (crate::schema::COL_DATETIME): crate::panel::format_ns(time),
+                        (crate::schema::COL_SYMBOL): dropped.symbol,
+                        "limit": max,
+                    }));
+                }
+            }
+        }
+        kept
+    }
+
+    /// Opens positions that exist before the first bar (`signal` with holdings): each entry is
+    /// `(symbol, signed quantity, average price)`. The purchase costs cash, so give the
+    /// simulator `initial_cash` plus the cost to end with the cash you meant.
+    pub fn seed_positions(&mut self, holdings: &[(String, f64, f64)]) {
+        for (symbol, qty, price) in holdings {
+            self.account.apply_trade(symbol, *qty, *price, 0.0);
+        }
+        self.sync_risk();
     }
 
     /// The simulated account.
@@ -153,10 +264,12 @@ impl Simulator {
 
         if self.config.fill_at == FillAt::NextOpen {
             self.execute_pending(input, &mut trades, &mut rejections);
+            self.sync_risk();
         }
-        // Step 2 (stops) is added by the risk lane.
+        self.run_stops(input, &mut trades);
         if self.config.fill_at == FillAt::NextClose {
             self.execute_pending(input, &mut trades, &mut rejections);
+            self.sync_risk();
         }
 
         let closes: Prices = input
@@ -170,7 +283,10 @@ impl Simulator {
             self.last_close_time.insert(symbol.clone(), input.time);
         }
         let equity = self.equity_row(input.time);
-        // Step 5 (breakers) is added by the risk lane.
+        if let Some(risk) = self.risk.as_mut() {
+            let bars = risk_bars(input.bars);
+            risk.on_bar_close(input.time, &bars, equity.equity);
+        }
 
         let mut positions = Vec::new();
         if input.last {
@@ -184,6 +300,61 @@ impl Simulator {
             rejections,
             positions,
         }
+    }
+
+    /// Aligns the risk engine's position memory with the account after fills.
+    fn sync_risk(&mut self) {
+        if let Some(risk) = self.risk.as_mut() {
+            risk.sync_positions(self.account.positions());
+        }
+    }
+
+    /// Step 2: closes the positions whose stop or target this bar crossed (`INTRABAR` model).
+    fn run_stops(&mut self, input: &StepInput<'_>, trades: &mut Vec<TradeRow>) {
+        let exits = match self.risk.as_ref() {
+            Some(risk) => risk.intrabar_exits(&risk_bars(input.bars)),
+            None => return,
+        };
+        for exit in exits {
+            let held = self.account.position_qty(&exit.symbol);
+            if held == 0.0 {
+                continue;
+            }
+            let side = if held > 0.0 {
+                OrderSide::Sell
+            } else {
+                OrderSide::Buy
+            };
+            let price = slipped_price(exit.price, side, self.config.slippage_bps);
+            let qty = held.abs();
+            let fee = self.account.profile().taker_fee(qty * price);
+            self.order_seq += 1;
+            self.fill_seq += 1;
+            let fill = Fill {
+                fill_id: format!("F{:06}", self.fill_seq),
+                client_id: format!("O{:06}", self.order_seq),
+                symbol: exit.symbol.clone(),
+                side,
+                qty,
+                price,
+                fee,
+                timestamp: input.time,
+                reason: exit.reason,
+            };
+            let effect =
+                self.account
+                    .apply_trade(&fill.symbol, fill.signed_qty(), fill.price, fill.fee);
+            trades.push(TradeRow {
+                pnl: effect.reduces.then(|| effect.net()),
+                fill,
+            });
+            // An order decided on the previous bar must not reopen what the stop just closed.
+            self.pending.retain(|order| order.symbol != exit.symbol);
+            if let Some(risk) = self.risk.as_mut() {
+                risk.stop_executed(input.time, &exit, price);
+            }
+        }
+        self.sync_risk();
     }
 
     fn equity_row(&mut self, time: DateTimeNs) -> EquityRow {
@@ -269,9 +440,16 @@ impl Simulator {
         rejections: &mut Vec<Rejection>,
         positions: &mut Vec<PositionRow>,
     ) {
-        let allowed = self
-            .pipeline
-            .apply(input.time, input.raw_weights, &self.account, closes);
+        let allowed = match self.risk.as_mut() {
+            Some(risk) => risk
+                .decide(input.raw_weights)
+                .into_iter()
+                .map(|(symbol, (weight, rule))| (symbol, TargetWeight { weight, rule }))
+                .collect(),
+            None => self
+                .pipeline
+                .apply(input.time, input.raw_weights, &self.account, closes),
+        };
         let targets: BTreeMap<String, f64> = allowed
             .iter()
             .map(|(symbol, t)| (symbol.clone(), t.weight))
@@ -289,18 +467,28 @@ impl Simulator {
             input.time,
         );
         rejections.extend(rejected);
+        let intents = self.apply_order_limits(input.time, closes, intents);
         for intent in intents {
             let Some(&decision_price) = closes.get(&intent.symbol) else {
                 continue;
             };
             self.order_seq += 1;
+            let held = self.account.position_qty(&intent.symbol);
+            let closing = held != 0.0 && (held > 0.0) != (intent.delta_qty > 0.0);
+            let reason = match self.risk.as_ref() {
+                Some(risk) if closing => risk.exit_reason(&intent.symbol).unwrap_or(intent.reason),
+                _ => intent.reason,
+            };
             self.pending.push(PendingOrder {
                 client_id: format!("O{:06}", self.order_seq),
                 symbol: intent.symbol,
                 delta_qty: intent.delta_qty,
-                reason: intent.reason,
+                reason,
                 decision_price,
             });
+        }
+        if let Some(risk) = self.risk.as_mut() {
+            risk.finish_decision();
         }
 
         let mut universe: Vec<&str> = input.raw_weights.keys().map(String::as_str).collect();
@@ -330,6 +518,21 @@ impl Simulator {
             });
         }
     }
+}
+
+/// The raw prices of every bar of this time, as the risk engine reads them.
+fn risk_bars(bars: &BTreeMap<String, Bar>) -> BTreeMap<String, RiskBar> {
+    bars.iter()
+        .map(|(symbol, bar)| {
+            let converted = RiskBar {
+                open: bar.open,
+                high: bar.high,
+                low: bar.low,
+                close: bar.close,
+            };
+            (symbol.clone(), converted)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -533,5 +736,29 @@ mod tests {
             .iter()
             .any(|r| r.code == crate::types::RejectCode::NoPrice));
         assert!(out.trades.is_empty());
+    }
+
+    #[test]
+    fn order_limits_reduce_and_drop_orders() {
+        let mut sim = simulator(&zero_slippage()).with_order_limits(OrderLimits {
+            max_order_value: Some(1_000.0),
+            max_orders_per_bar: Some(1),
+        });
+        let w = weights(&[("A", 0.5), ("B", 0.5)]);
+        let t0 = bars(&[("A", bar(100.0, 100.0)), ("B", bar(50.0, 50.0))]);
+        sim.step(&StepInput {
+            time: 1,
+            bars: &t0,
+            raw_weights: &w,
+            last: false,
+        });
+        assert_eq!(sim.pending().len(), 1, "one order per bar");
+        let first = &sim.pending()[0];
+        assert!(
+            first.delta_qty * 100.0 <= 1_000.0 + 1e-9 || first.delta_qty * 50.0 <= 1_000.0 + 1e-9
+        );
+        let events = sim.take_risk_events();
+        assert!(events.iter().any(|e| e["type"] == "ORDER_REDUCED"));
+        assert!(events.iter().any(|e| e["type"] == "ORDER_LIMIT"));
     }
 }

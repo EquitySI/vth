@@ -11,6 +11,7 @@ from typing import Any
 import polars as pl
 
 from vector_trading.errors import ConfigError, DataError
+from vector_trading.intervals import label as interval_label
 from vector_trading.services import data as data_service
 from vector_trading.services import downloads
 from vector_trading.services.settings import Settings
@@ -21,7 +22,6 @@ OPS = (
 )  # fmt: skip
 MAX_LIMIT = 5000
 _TIME = pl.Datetime("us", "UTC")
-_SECONDS = {60: "1m", 300: "5m", 900: "15m", 1800: "30m", 3600: "1h", 14400: "4h", 86400: "1d"}
 
 
 # ---- loading ---------------------------------------------------------------------------------
@@ -225,7 +225,7 @@ def values(
 def _interval_name(seconds: int | None) -> str | None:
     if seconds is None:
         return None
-    return _SECONDS.get(seconds, f"{seconds}s")
+    return interval_label(seconds)
 
 
 def stats(

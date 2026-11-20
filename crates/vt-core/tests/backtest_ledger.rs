@@ -7,6 +7,8 @@
     reason = "tests may use them"
 )]
 
+use std::collections::BTreeMap;
+
 use polars::prelude::{DataFrame, NamedFrom, Series};
 use serde_json::json;
 use vt_core::error::{ErrorKind, VtResult};
@@ -18,7 +20,7 @@ use vt_core::rules::Instruments;
 use vt_core::sim::config::BacktestConfig;
 use vt_core::sim::ledger::{run_backtest, BacktestInput};
 use vt_core::sim::result::BacktestResult;
-use vt_core::types::{FillAt, OrderSide, RejectCode};
+use vt_core::types::{FillAt, OrderSide, ReasonCode, RejectCode, StopExecution};
 
 const DAY: i64 = 86_400 * 1_000_000_000;
 
@@ -82,6 +84,7 @@ fn run(
             config,
             risk: &RiskConfig::default(),
             instruments: &Instruments::new(),
+            sectors: &BTreeMap::new(),
         },
         None,
     )
@@ -289,29 +292,180 @@ fn a_weight_count_that_does_not_match_the_panel_is_a_data_error() {
     assert!(err.message.contains("3 weights"));
 }
 
-#[test]
-fn risk_controls_that_are_not_enforced_are_refused() {
-    let frame = panel(&one_symbol());
-    let risk = RiskConfig {
-        stop_loss_pct: Some(0.05),
-        max_asset_weight: Some(0.2),
-        ..RiskConfig::default()
-    };
-    let err = run_backtest(
+fn run_with_risk(
+    quotes: &[Quote],
+    weights: &[Option<f64>],
+    risk: &RiskConfig,
+    short: bool,
+) -> VtResult<BacktestResult> {
+    let frame = panel(quotes);
+    run_backtest(
         &BacktestInput {
             panel: &frame,
-            weights: &all(1.0, 4),
-            profile: &profile(false),
+            weights,
+            profile: &profile(short),
             config: &config(),
-            risk: &risk,
+            risk,
             instruments: &Instruments::new(),
+            sectors: &BTreeMap::new(),
         },
         None,
     )
-    .unwrap_err();
+}
+
+#[test]
+fn a_stop_loss_exits_inside_the_bar_at_the_stop_level() {
+    // Long from bar 2's open at 100. Bar 3 trades down to 90: the 5% stop sits at 95.
+    let quotes: Vec<Quote> = vec![
+        ("A", 1, 100.0, 100.0, 1e9),
+        ("A", 2, 100.0, 100.0, 1e9),
+        ("A", 3, 100.0, 92.0, 1e9),
+        ("A", 4, 92.0, 92.0, 1e9),
+        ("A", 5, 92.0, 92.0, 1e9),
+    ];
+    let risk = RiskConfig {
+        stop_loss_pct: Some(0.05),
+        ..RiskConfig::default()
+    };
+    let result = run_with_risk(&quotes, &all(1.0, 5), &risk, false).unwrap();
+    let exit = result
+        .trades
+        .iter()
+        .find(|t| t.fill.reason == ReasonCode::StopLoss)
+        .expect("a stop-loss fill");
+    assert_eq!(exit.fill.side, OrderSide::Sell);
+    assert!(close(exit.fill.price, 95.0), "{}", exit.fill.price);
+    assert_eq!(exit.fill.timestamp, 3 * DAY);
+    assert!(exit.pnl.unwrap() < 0.0);
+    // The alpha still asks for the same side, so the symbol is not bought again.
+    let buys = result
+        .trades
+        .iter()
+        .filter(|t| t.fill.side == OrderSide::Buy)
+        .count();
+    assert_eq!(buys, 1);
+    assert_eq!(result.events[0]["type"], "STOP");
+    assert_eq!(result.events[0]["reason"], "STOP_LOSS");
+}
+
+#[test]
+fn the_alpha_letting_go_allows_a_new_entry_after_a_stop() {
+    let quotes: Vec<Quote> = vec![
+        ("A", 1, 100.0, 100.0, 1e9),
+        ("A", 2, 100.0, 100.0, 1e9),
+        ("A", 3, 100.0, 92.0, 1e9),
+        ("A", 4, 92.0, 92.0, 1e9),
+        ("A", 5, 92.0, 92.0, 1e9),
+        ("A", 6, 92.0, 92.0, 1e9),
+        ("A", 7, 92.0, 92.0, 1e9),
+    ];
+    let risk = RiskConfig {
+        stop_loss_pct: Some(0.05),
+        ..RiskConfig::default()
+    };
+    // The alpha lets go on bar 4 and asks again from bar 5.
+    let weights = [
+        Some(1.0),
+        Some(1.0),
+        Some(1.0),
+        Some(0.0),
+        Some(1.0),
+        Some(1.0),
+        Some(1.0),
+    ];
+    let result = run_with_risk(&quotes, &weights, &risk, false).unwrap();
+    let buys: Vec<_> = result
+        .trades
+        .iter()
+        .filter(|t| t.fill.side == OrderSide::Buy)
+        .collect();
+    assert_eq!(buys.len(), 2, "{:?}", result.trades);
+    assert_eq!(
+        buys[1].fill.timestamp,
+        6 * DAY,
+        "decided on bar 5, filled on bar 6"
+    );
+}
+
+#[test]
+fn next_bar_stops_exit_at_the_following_open() {
+    let quotes: Vec<Quote> = vec![
+        ("A", 1, 100.0, 100.0, 1e9),
+        ("A", 2, 100.0, 100.0, 1e9),
+        ("A", 3, 100.0, 92.0, 1e9),
+        ("A", 4, 91.0, 91.0, 1e9),
+        ("A", 5, 91.0, 91.0, 1e9),
+    ];
+    let risk = RiskConfig {
+        stop_loss_pct: Some(0.05),
+        stop_execution: StopExecution::NextBar,
+        ..RiskConfig::default()
+    };
+    let result = run_with_risk(&quotes, &all(1.0, 5), &risk, false).unwrap();
+    let exit = result
+        .trades
+        .iter()
+        .find(|t| t.fill.reason == ReasonCode::StopLoss)
+        .expect("a stop-loss fill");
+    assert_eq!(exit.fill.timestamp, 4 * DAY);
+    assert!(close(exit.fill.price, 91.0), "{}", exit.fill.price);
+}
+
+#[test]
+fn the_drawdown_breaker_flattens_and_keeps_the_account_flat() {
+    let quotes: Vec<Quote> = vec![
+        ("A", 1, 100.0, 100.0, 1e9),
+        ("A", 2, 100.0, 100.0, 1e9),
+        ("A", 3, 100.0, 80.0, 1e9),
+        ("A", 4, 80.0, 80.0, 1e9),
+        ("A", 5, 80.0, 120.0, 1e9),
+        ("A", 6, 120.0, 120.0, 1e9),
+    ];
+    let risk = RiskConfig {
+        max_portfolio_dd_pct: Some(0.15),
+        ..RiskConfig::default()
+    };
+    let result = run_with_risk(&quotes, &all(1.0, 6), &risk, false).unwrap();
+    let flatten = result
+        .trades
+        .iter()
+        .find(|t| t.fill.reason == ReasonCode::BreakerFlatten)
+        .expect("a flattening fill");
+    assert_eq!(flatten.fill.timestamp, 4 * DAY);
+    let last = result.equity.last().unwrap();
+    assert!(close(last.positions_value, 0.0));
+    assert_eq!(last.equity, result.equity[3].equity, "flat after the halt");
+    assert!(result
+        .events
+        .iter()
+        .any(|e| e["type"] == "BREAKER" && e["breaker"] == "max_portfolio_dd_pct"));
+}
+
+#[test]
+fn the_asset_cap_limits_the_position() {
+    let quotes: Vec<Quote> = vec![("A", 1, 100.0, 100.0, 1e9), ("A", 2, 100.0, 100.0, 1e9)];
+    let risk = RiskConfig {
+        max_asset_weight: Some(0.2),
+        ..RiskConfig::default()
+    };
+    let result = run_with_risk(&quotes, &all(1.0, 2), &risk, false).unwrap();
+    // 20% of 10_000 at a price of 100 is 20 units; the cap, not the cash, limits the size.
+    let qty = result.trades[0].fill.qty;
+    assert!(close(qty, 20.0), "qty {qty}");
+    let rules = &result.diagnostics.rule_counts;
+    assert_eq!(rules.get("ASSET_CAP"), Some(&1));
+}
+
+#[test]
+fn a_sector_cap_without_sectors_is_a_config_error() {
+    let quotes: Vec<Quote> = vec![("A", 1, 100.0, 100.0, 1e9), ("A", 2, 100.0, 100.0, 1e9)];
+    let risk = RiskConfig {
+        max_sector_weight: Some(0.2),
+        ..RiskConfig::default()
+    };
+    let err = run_with_risk(&quotes, &all(1.0, 2), &risk, false).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Config);
-    assert!(err.message.contains("stop_loss_pct"));
-    assert!(err.message.contains("max_asset_weight"));
+    assert!(err.message.contains("max_sector_weight"));
 }
 
 #[test]
@@ -329,6 +483,7 @@ fn the_leverage_limit_is_the_smaller_of_profile_and_risk() {
             config: &config(),
             risk: &risk,
             instruments: &Instruments::new(),
+            sectors: &BTreeMap::new(),
         },
         None,
     )
@@ -358,6 +513,7 @@ fn cancellation_stops_the_run() {
             config: &config(),
             risk: &RiskConfig::default(),
             instruments: &Instruments::new(),
+            sectors: &BTreeMap::new(),
         },
         Some(&token),
     )
@@ -409,6 +565,7 @@ fn a_short_flip_realizes_average_cost_pnl() {
             config: &config(),
             risk: &RiskConfig::default(),
             instruments: &Instruments::new(),
+            sectors: &BTreeMap::new(),
         },
         None,
     )

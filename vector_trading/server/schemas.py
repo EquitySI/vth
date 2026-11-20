@@ -157,7 +157,7 @@ class SampleRequest(BaseModel):
     dataset_id: str = "sample_panel"
     symbols: int = Field(5, ge=1, le=8)
     bars: int = Field(1500, ge=20, le=200_000)
-    interval: str = "1h"
+    interval: str = "60m"
     seed: int = 7
 
 

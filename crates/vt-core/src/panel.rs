@@ -448,25 +448,38 @@ const INTERVALS: [(&str, i64); 14] = [
     ("5m", 300),
     ("15m", 900),
     ("30m", 1_800),
-    ("1h", 3_600),
-    ("2h", 7_200),
-    ("4h", 14_400),
-    ("12h", 43_200),
+    ("60m", 3_600),
+    ("120m", 7_200),
+    ("240m", 14_400),
+    ("720m", 43_200),
     ("1d", 86_400),
 ];
 
-/// Length in nanoseconds of an interval label such as `"1h"`; weeks (`"1w"`) are accepted too.
+/// The canonical name of a bar size: bar sizes are minutes and days, so the hour names of earlier
+/// versions (`1h`, `2h`, `4h`, `12h`) are the minute names `60m`, `120m`, `240m`, `720m`.
+pub fn canonical_interval(label: &str) -> &str {
+    match label {
+        "1h" => "60m",
+        "2h" => "120m",
+        "4h" => "240m",
+        "12h" => "720m",
+        other => other,
+    }
+}
+
+/// Length in nanoseconds of an interval label such as `"60m"` (`"1h"` still works); weeks (`"1w"`) are accepted too.
 pub fn interval_to_ns(label: &str) -> VtResult<i64> {
     if label == "1w" {
         return Ok(7 * 86_400 * NANOS_PER_SECOND);
     }
+    let label = canonical_interval(label);
     for (name, secs) in INTERVALS {
         if name == label {
             return Ok(secs * NANOS_PER_SECOND);
         }
     }
     Err(VtError::config(format!(
-        "interval must be one of {}, 1w, got '{label}'. Pass a supported interval such as '1h'.",
+        "interval must be one of {}, 1w, got '{label}'. Pass a supported interval such as '60m'.",
         INTERVALS.map(|(n, _)| n).join(", ")
     )))
 }
@@ -714,7 +727,7 @@ mod tests {
         let symbols: Vec<String> = ["A", "A", "A", "A", "B", "B", "B", "B"]
             .map(String::from)
             .to_vec();
-        assert_eq!(infer_interval(&times, &symbols), "1h");
+        assert_eq!(infer_interval(&times, &symbols), "60m");
         let daily = [0, 24 * H, 48 * H];
         let one: Vec<String> = vec!["A".into(); 3];
         assert_eq!(infer_interval(&daily, &one), "1d");
@@ -726,6 +739,8 @@ mod tests {
     #[test]
     fn interval_labels_convert_to_nanoseconds() {
         assert_eq!(interval_to_ns("1h").unwrap(), H);
+        assert_eq!(interval_to_ns("60m").unwrap(), H);
+        assert_eq!(interval_to_ns("120m").unwrap(), 2 * H);
         assert_eq!(interval_to_ns("1d").unwrap(), 24 * H);
         assert_eq!(interval_to_ns("1w").unwrap(), 7 * 24 * H);
         assert!(interval_to_ns("7x").is_err());

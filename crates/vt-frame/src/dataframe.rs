@@ -11,7 +11,8 @@ use std::sync::Arc;
 use polars::prelude::{BooleanChunked, Column, DataFrame as PlFrame, NewChunkedArray};
 use vt_core::error::{VtError, VtResult};
 use vt_core::panel::{
-    coerce_and_sort, datetime_values, infer_interval, interval_to_ns, symbol_values, validate_panel,
+    canonical_interval, coerce_and_sort, datetime_values, infer_interval, interval_to_ns,
+    symbol_values, validate_panel,
 };
 use vt_core::schema::{resolve_alias, COL_DATETIME, COL_SYMBOL};
 use vt_core::types::DateTimeNs;
@@ -32,7 +33,7 @@ pub struct DataFrame {
 
 impl DataFrame {
     /// Builds a `DataFrame` from a panel that is already sorted by `(symbol, datetime)`; every
-    /// rule of `validate_panel` is checked. `interval` (for example `"1h"`) is inferred from the
+    /// rule of `validate_panel` is checked. `interval` (for example `"60m"`) is inferred from the
     /// most common gap when `None`.
     pub fn new(frame: PlFrame, interval: Option<&str>) -> VtResult<DataFrame> {
         validate_panel(&frame)?;
@@ -41,7 +42,7 @@ impl DataFrame {
         let interval = match interval {
             Some(label) => {
                 interval_to_ns(label)?;
-                label.to_owned()
+                canonical_interval(label).to_owned()
             }
             None => infer_interval(&times, &symbols),
         };
@@ -147,7 +148,7 @@ impl DataFrame {
         self.row_symbols.as_ref().clone()
     }
 
-    /// Bar interval label, for example `"1h"`.
+    /// Bar interval label, for example `"60m"`.
     pub fn interval(&self) -> &str {
         &self.interval
     }
@@ -281,7 +282,7 @@ mod tests {
         let df = two_symbol_panel();
         assert_eq!(df.shape(), (6, 7));
         assert_eq!(df.symbols(), ["A", "B"]);
-        assert_eq!(df.interval(), "1h");
+        assert_eq!(df.interval(), "60m");
         assert_eq!((df.start(), df.end()), (Some(H), Some(3 * H)));
         assert_eq!(df.columns()[..2], ["datetime", "symbol"]);
         let dtypes = df.dtypes().unwrap();
@@ -294,7 +295,7 @@ mod tests {
     fn interval_is_inferred_when_not_given() {
         let df = two_symbol_panel();
         let again = DataFrame::new(df.polars().clone(), None).unwrap();
-        assert_eq!(again.interval(), "1h");
+        assert_eq!(again.interval(), "60m");
         assert!(DataFrame::new(df.polars().clone(), Some("7x")).is_err());
     }
 

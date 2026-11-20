@@ -176,7 +176,7 @@ def test_causality_check_flags_look_ahead(client: TestClient, sample: str, home:
 
 def test_dataset_endpoints(client: TestClient, sample: str) -> None:
     info = client.get(f"/api/v1/datasets/{sample}").json()
-    assert info["rows"] == 1600 and info["interval"] == "1h" and len(info["symbols"]) == 4
+    assert info["rows"] == 1600 and info["interval"] == "60m" and len(info["symbols"]) == 4
     bars = client.get(
         f"/api/v1/datasets/{sample}/bars", params={"symbol": info["symbols"][0], "max_points": 100}
     ).json()

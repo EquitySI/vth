@@ -5,7 +5,7 @@ and nothing is read here); the application builds ``df`` from the OHLCV store wh
 run without a chosen dataset. Keys:
 
 ``instruments``   panel names to read, for example ``["VN30F1M", "VN30", "BTCUSDT.PERP"]``
-``interval``      the panel's bar size: ``1m 5m 15m 30m 1h 4h 1d``
+``interval``      the panel's bar size: ``1m 5m 15m 30m 60m 120m 240m 1d``
 ``read_at``       instrument to the stored bar size to read it at (finer data is resampled up)
 ``align_to``      the instrument whose bar ends are the clock; the others are stamped on it
 ``tolerance_hours``  the oldest a stamped bar may be
@@ -17,10 +17,9 @@ from __future__ import annotations
 from typing import Any
 
 from vector_trading.errors import ConfigError
+from vector_trading.intervals import INTERVAL_SECONDS
 
-INTERVALS: dict[str, int] = {
-    "1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400,
-}  # fmt: skip
+INTERVALS = INTERVAL_SECONDS
 KEYS = ("instruments", "interval", "read_at", "align_to", "tolerance_hours", "start", "end")
 
 

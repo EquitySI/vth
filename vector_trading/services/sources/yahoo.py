@@ -18,8 +18,8 @@ from vector_trading.services.sources.base import (
 
 CHART = "https://query1.finance.yahoo.com/v8/finance/chart"
 SEARCH = "https://query2.finance.yahoo.com/v1/finance/search"
-_RANGE_DAYS = {"1m": 7, "5m": 59, "15m": 59, "30m": 59, "1h": 700, "1d": 36500}
-_SECONDS = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "1d": 86400}
+_RANGE_DAYS = {"1m": 7, "1d": 36500}
+_SECONDS = {"1m": 60, "1d": 86400}
 
 
 class YahooSource(Source):
@@ -30,7 +30,7 @@ class YahooSource(Source):
         "Unofficial public endpoint: it may rate-limit or change; check Yahoo's terms before relying on it.",
         "Daily bars end at 00:00 UTC of the next day so symbols of different exchanges line up. "
         "Prices are as quoted by Yahoo (split-adjusted, not dividend-adjusted).",
-        "Intraday history is limited: 1m about 7 days, 5m to 30m about 60 days, 1h about 2 years.",
+        "Intraday history is limited: 1m about 7 days. Larger minute bars (60m, 120m) are resampled from 1m.",
     )
     markets = (
         Market(
@@ -39,7 +39,7 @@ class YahooSource(Source):
             "any",
             "USD",
             "UTC",
-            ("1m", "5m", "15m", "30m", "1h", "1d"),
+            ("1m", "1d"),
             description="Any ticker Yahoo knows. Search by name or type the ticker.",
         ),
     )

@@ -104,7 +104,7 @@ impl PyDataFrame {
         self.0.symbols().to_vec()
     }
 
-    /// Bar interval, for example `"1h"`.
+    /// Bar interval, for example `"60m"`.
     #[getter]
     fn interval(&self) -> String {
         self.0.interval().to_owned()
@@ -267,7 +267,7 @@ impl PyDataFrame {
     }
 }
 
-fn frame_to_dict<'py>(py: Python<'py>, frame: &PlFrame) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn frame_to_dict<'py>(py: Python<'py>, frame: &PlFrame) -> PyResult<Bound<'py, PyDict>> {
     let dict = PyDict::new(py);
     for column in frame.columns() {
         let values = Values::from_polars(column.as_materialized_series()).map_err(PyVt::Vt)?;
@@ -276,18 +276,13 @@ fn frame_to_dict<'py>(py: Python<'py>, frame: &PlFrame) -> PyResult<Bound<'py, P
     Ok(dict)
 }
 
-/// Builds a validated, sorted panel from a dict of column lists. This is an internal helper for
-/// tests and for the data layer until `load_data` exists; it is not part of the public API.
-///
-/// `datetime` may hold timezone-aware datetimes, ISO strings or UTC nanoseconds; `symbol` holds
-/// text; every other column holds numbers (None for null).
-#[pyfunction]
-#[pyo3(signature = (columns, interval=None))]
-pub fn _panel_from_columns(
-    py: Python<'_>,
+/// A plain table from a dict of column lists (no panel rules): `datetime` holds timezone-aware
+/// datetimes, ISO strings or UTC nanoseconds, `symbol` (and any other text column listed in
+/// `text`) holds text, every other column holds numbers (None for null).
+pub(crate) fn frame_from_columns(
     columns: &Bound<'_, PyDict>,
-    interval: Option<&str>,
-) -> VtPyResult<PyDataFrame> {
+    text: &[&str],
+) -> VtPyResult<PlFrame> {
     let mut built: Vec<Column> = Vec::new();
     let mut height = 0usize;
     for (key, value) in columns.iter() {
@@ -300,7 +295,7 @@ pub fn _panel_from_columns(
                 ns.push(datetime_to_ns(item)?);
             }
             datetime_series(&name, ns)?
-        } else if name == COL_SYMBOL {
+        } else if name == COL_SYMBOL || text.contains(&name.as_str()) {
             let symbols: Vec<String> =
                 items.iter().map(|i| i.extract()).collect::<PyResult<_>>()?;
             PlSeries::new(name.as_str().into(), symbols)
@@ -319,11 +314,27 @@ pub fn _panel_from_columns(
         };
         built.push(series.into());
     }
-    let frame = PlFrame::new(height, built).map_err(|e| {
+    PlFrame::new(height, built).map_err(|e| {
         VtError::data(format!(
-            "cannot build the panel: {e}. Pass columns of equal length."
+            "cannot build the table: {e}. Pass columns of equal length."
         ))
-    })?;
+        .into()
+    })
+}
+
+/// Builds a validated, sorted panel from a dict of column lists. This is an internal helper for
+/// tests and for the data layer until `load_data` exists; it is not part of the public API.
+///
+/// `datetime` may hold timezone-aware datetimes, ISO strings or UTC nanoseconds; `symbol` holds
+/// text; every other column holds numbers (None for null).
+#[pyfunction]
+#[pyo3(signature = (columns, interval=None))]
+pub fn _panel_from_columns(
+    py: Python<'_>,
+    columns: &Bound<'_, PyDict>,
+    interval: Option<&str>,
+) -> VtPyResult<PyDataFrame> {
+    let frame = frame_from_columns(columns, &[])?;
     let interval = interval.map(str::to_owned);
     let df = py.detach(move || DataFrame::normalize(&frame, interval.as_deref()))?;
     Ok(PyDataFrame(df))

@@ -4,6 +4,7 @@ example cross-market alphas (Spec 27 section 6). No network."""
 from __future__ import annotations
 
 import random
+import shutil
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from itertools import accumulate
@@ -133,7 +134,7 @@ def test_selection_by_symbol_market_instrument_and_any_column(mixed: Settings) -
         mixed, {"instruments": ["BTCUSDT"], "start": "2024-02-01", "end": "2024-02-10"}
     )
     assert cut["total"] == 10
-    with pytest.raises(ConfigError, match="unknown column"):
+    with pytest.raises(ConfigError, match="does not exist"):
         ohlcv.query(mixed, {"filters": [{"column": "nope", "op": "eq", "value": 1}]})
 
 
@@ -147,9 +148,7 @@ def test_remove_refuses_an_empty_selection(mixed: Settings) -> None:
 def test_bars_for_a_chart_are_thinned_with_correct_ohlc(mixed: Settings) -> None:
     thin = ohlcv.bars(mixed, "BTCUSDT.PERP", "1d", max_points=10)
     assert 10 <= len(thin["close"]) <= 12
-    raw = pl.read_parquet(mixed.data_dir / "store" / "ohlcv.parquet").filter(
-        pl.col("instrument") == "BTCUSDT.PERP"
-    )
+    raw = ohlcv.select(mixed, {"instruments": ["BTCUSDT.PERP"], "interval": "1d"}).collect()
     assert max(thin["high"]) == raw["high"].max() and min(thin["low"]) == raw["low"].min()
     assert sum(thin["volume"]) == pytest.approx(raw["volume"].sum())
     with pytest.raises(DataError, match="no bars"):
@@ -169,9 +168,7 @@ def test_aligned_panel_stamps_the_latest_closed_bar_and_never_a_later_one(mixed:
     btc = frame.filter(pl.col("symbol") == "BTCUSDT")
     # every clock bar end (08:00) gets the BTC bar that closed at 00:00 the same day: 8 hours old
     assert btc.height == 60 and set(btc["age_s"].to_list()) == {8 * 3600.0}
-    raw = pl.read_parquet(mixed.data_dir / "store" / "ohlcv.parquet").filter(
-        pl.col("instrument") == "BTCUSDT"
-    )
+    raw = ohlcv.select(mixed, {"instruments": ["BTCUSDT"], "interval": "1d"}).collect()
     joined = btc.join(
         raw.select(pl.col("datetime").alias("bar_end"), "close"),
         left_on=pl.col("datetime").dt.truncate("1d"),
@@ -208,7 +205,7 @@ def test_panel_refuses_ambiguous_selections(mixed: Settings) -> None:
     assert ok.height == 90
     ohlcv.ingest(
         mixed, bars("FUT", days("2024-01-01", 3, 8), 1), source="vietnam", market="futures",
-        interval="1h",
+        interval="1m",
     )  # fmt: skip
     with pytest.raises(ConfigError, match="several bar sizes"):
         ohlcv.panel_frame(mixed, {"instruments": ["FUT"]})
@@ -278,7 +275,7 @@ def test_sync_puts_older_datasets_into_the_store(settings: Settings) -> None:
         {"source": "synthetic", "market": "random-walk", "symbols": ["ALPHA"], "interval": "1d",
          "start": "2024-01-01", "end": "2024-02-01", "dataset_id": "syn"},
     )  # fmt: skip
-    (settings.data_dir / "store" / "ohlcv.parquet").unlink()
+    shutil.rmtree(settings.data_dir / "store")
     assert ohlcv.catalog(settings)["rows"] == 0
     out = downloads.sync_ohlcv(settings)
     assert out["datasets"] == ["syn"] and ohlcv.catalog(settings)["rows"] == out["rows_added"] > 0

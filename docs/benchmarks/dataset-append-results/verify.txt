@@ -1,0 +1,8 @@
+RESULT {"section": "env", "polars": "2.1.0", "threads": 12, "quick": false}
+RESULT {"section": "verify", "layout": "A symbol-major, full unique+sort (current)", "ok": true, "rows": 6827, "expected": 6827}
+RESULT {"section": "verify", "layout": "A symbol-major, batch dedupe + anti-join + sort", "ok": true, "rows": 6827, "expected": 6827}
+RESULT {"section": "verify", "layout": "A time-major, tail dedupe, rechunk each append", "ok": true, "rows": 6827, "expected": 6827}
+RESULT {"section": "verify", "layout": "A time-major, tail dedupe, chunked, rechunk/100", "ok": true, "rows": 6827, "expected": 6827}
+RESULT {"section": "verify", "layout": "B per-symbol frames, tail dedupe, rechunk each append", "ok": true, "rows": 6827, "expected": 6827}
+RESULT {"section": "verify", "layout": "B per-symbol frames, tail dedupe, chunked, rechunk/100", "ok": true, "rows": 6827, "expected": 6827}
+RESULT {"section": "verify", "layout": "A hot/cold, hot folded every 400 rows", "ok": true, "rows": 6827, "expected": 6827}

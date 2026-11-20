@@ -33,9 +33,9 @@ HISTORY = "https://iboard-api.ssi.com.vn/statistics/charts/history"
 QUERY = "https://iboard-query.ssi.com.vn/stock"
 INTRADAY_DEPTH_DAYS = 31
 DAILY_CLOSE = timedelta(hours=8)  # 15:00 Asia/Ho_Chi_Minh is 08:00 UTC
-_RESOLUTION = {"1m": "1", "5m": "5", "15m": "15", "30m": "30", "1h": "60", "1d": "1D"}
-_SECONDS = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600}
-_ALL = ("1m", "5m", "15m", "30m", "1h", "1d")
+_RESOLUTION = {"1m": "1", "1d": "1D"}
+_SECONDS = {"1m": 60}
+_ALL = ("1m", "1d")
 
 _HOSE_GROUPS = [
     ("VN30", "VN30: 30 largest, most liquid"),

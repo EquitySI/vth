@@ -40,11 +40,17 @@ def put_at(s: Settings, frame: pl.DataFrame, interval: str, market: str = "futur
 # ---- resampling ------------------------------------------------------------------------------
 
 
-def test_resample_hours_from_minutes_keeps_ohlcv_and_drops_the_unfinished_bucket() -> None:
+def test_resample_hours_from_minutes_keeps_ohlcv_and_drops_the_unfinished_bucket(
+    tmp_path: Path,
+) -> None:
+    s = load_settings({"VT_HOME": str(tmp_path)}).ensure()
     ends = minutes("2024-01-01T00:00:00", 150)  # 00:01 .. 02:30: two full hours and a half
     frame = bars("X", ends, seed=3)
-    out = ohlcv.resample(frame, "1m", "1h").sort("datetime")
+    put_at(s, frame, "1m", "hose")
+    out, info = ohlcv.panel_frame(s, {"instruments": ["X"], "interval": "60m"})
+    out = out.sort("datetime")
     assert out.height == 2  # the 02:00-03:00 bucket is still forming
+    assert info[0]["resampled"] is True and info[0]["read_at"] == "1m"
     first = frame.head(60)
     row = out.row(0, named=True)
     assert row["datetime"] == datetime(2024, 1, 1, 1, tzinfo=UTC)
@@ -53,10 +59,15 @@ def test_resample_hours_from_minutes_keeps_ohlcv_and_drops_the_unfinished_bucket
     assert row["volume"] == pytest.approx(first["volume"].sum())
 
 
-def test_resample_days_from_a_session_market_ends_each_bar_at_its_last_minute() -> None:
+def test_resample_days_from_a_session_market_ends_each_bar_at_its_last_minute(
+    tmp_path: Path,
+) -> None:
+    s = load_settings({"VT_HOME": str(tmp_path)}).ensure()
     ends = minutes("2024-01-01T00:00:00", 3 * 5 * 60, session=(2, 7))  # 02:01 .. 07:00 UTC
     frame = bars("F", ends, seed=4)
-    out = ohlcv.resample(frame, "1m", "1d").sort("datetime")
+    put_at(s, frame, "1m")
+    out, _ = ohlcv.panel_frame(s, {"instruments": ["F"], "interval": "1d"})
+    out = out.sort("datetime")
     assert out.height == 2  # the third day has not ended: its bucket runs to midnight
     day1 = frame.filter(pl.col("datetime") < datetime(2024, 1, 2, tzinfo=UTC))
     assert out["datetime"][0] == day1["datetime"].max()  # the bar ends where its last minute ended
@@ -65,12 +76,13 @@ def test_resample_days_from_a_session_market_ends_each_bar_at_its_last_minute() 
     )
 
 
-def test_resample_refuses_a_size_that_does_not_divide() -> None:
-    hourly = bars("X", [datetime(2024, 1, 1, h, tzinfo=UTC) for h in range(1, 9)], 1)
-    with pytest.raises(ConfigError, match="must divide"):
-        ohlcv.resample(hourly, "1h", "30m")
+def test_unknown_bar_sizes_are_refused_and_hours_are_written_as_minutes(tmp_path: Path) -> None:
+    s = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    put_at(s, bars("X", minutes("2024-01-01T00:00:00", 10), seed=1), "1m")
     with pytest.raises(ConfigError, match="unknown"):
-        ohlcv.resample(hourly, "1h", "7m")
+        ohlcv.panel_frame(s, {"instruments": ["X"], "interval": "7m"})
+    with pytest.raises(ConfigError, match="Write 60m instead"):
+        ohlcv.panel_frame(s, {"instruments": ["X"], "interval": "1h"})
 
 
 # ---- panels over several resolutions ---------------------------------------------------------
@@ -78,16 +90,19 @@ def test_resample_refuses_a_size_that_does_not_divide() -> None:
 
 @pytest.fixture
 def multi(tmp_path: Path) -> Settings:
-    """FUT stored at 1m (a Hanoi-like session) and at 1d, IDX at 1d only, BTC at 1h and 1d."""
+    """FUT stored at 1m (a Hanoi-like session) and at 1d, IDX at 1d only, BTC at 1m and 1d."""
     s = load_settings({"VT_HOME": str(tmp_path)}).ensure()
     mins = minutes("2024-01-01T00:00:00", 6 * 5 * 60, session=(2, 7))
     put_at(s, bars("FUT", mins, 1, 1000.0), "1m")
     put_at(s, bars("FUT", days("2024-01-01", 12, 7, True), 2, 1000.0), "1d")
     put_at(s, bars("IDX", days("2024-01-01", 12, 7, True), 3, 1000.0), "1d", "index")
-    hours = [datetime(2024, 1, 1, tzinfo=UTC) + timedelta(hours=h + 1) for h in range(24 * 14)]
     put(s, bars("BTCUSDT", days("2024-01-01", 14, 0), 5, 40000.0), "spot-usdt", "binance")  # 1d
     ohlcv.ingest(
-        s, bars("BTCUSDT", hours, 4, 40000.0), source="binance", market="spot-usdt", interval="1h"
+        s,
+        bars("BTCUSDT", minutes("2024-01-01T00:00:00", 3 * 24 * 60), 4, 40000.0),
+        source="binance",
+        market="spot-usdt",
+        interval="1m",
     )
     return s
 
@@ -119,17 +134,14 @@ def test_a_missing_size_is_made_from_the_coarsest_finer_one_and_refused_when_the
             "filters": [{"column": "interval", "op": "eq", "value": "1d"}],
         },
     )
-    frame, info = ohlcv.panel_frame(multi, {"instruments": ["BTCUSDT"], "interval": "4h"})
-    assert (
-        info[0]["read_at"] == "1h"
-        and info[0]["resampled"]
-        and frame.height == 14 * 6 - 1 + 1 - 1 + 1 - 1 + 0
-    ) or frame.height > 0
-    with pytest.raises(ConfigError, match="coarser than the 1h panel"):
-        ohlcv.panel_frame(multi, {"instruments": ["IDX"], "interval": "1h"})
-    with pytest.raises(ConfigError, match="is not stored at 1h"):
+    frame, info = ohlcv.panel_frame(multi, {"instruments": ["BTCUSDT"], "interval": "240m"})
+    assert info[0]["read_at"] == "1m" and info[0]["resampled"]
+    assert frame.height == 3 * 6  # three days of six 240m bars
+    with pytest.raises(ConfigError, match="coarser than the 60m panel"):
+        ohlcv.panel_frame(multi, {"instruments": ["IDX"], "interval": "60m"})
+    with pytest.raises(ConfigError, match="is not stored at 60m"):
         ohlcv.panel_frame(
-            multi, {"instruments": ["IDX"], "interval": "1d", "read_at": {"IDX": "1h"}}
+            multi, {"instruments": ["IDX"], "interval": "1d", "read_at": {"IDX": "60m"}}
         )
     with pytest.raises(ConfigError, match="several bar sizes"):
         ohlcv.panel_frame(multi, {"instruments": ["FUT", "IDX"]})
@@ -138,7 +150,7 @@ def test_a_missing_size_is_made_from_the_coarsest_finer_one_and_refused_when_the
 def test_a_clock_with_instruments_read_at_different_sizes(multi: Settings) -> None:
     frame, info = ohlcv.panel_frame(
         multi,
-        {"instruments": ["FUT", "IDX", "BTCUSDT"], "interval": "1d", "read_at": {"FUT": "1m", "BTCUSDT": "1h"},
+        {"instruments": ["FUT", "IDX", "BTCUSDT"], "interval": "1d", "read_at": {"FUT": "1m", "BTCUSDT": "1m"},
          "align_to": "FUT"},
     )  # fmt: skip
     assert {i["instrument"]: i["resampled"] for i in info} == {
@@ -155,7 +167,7 @@ def test_a_daily_series_beside_minute_bars_is_stamped_with_its_latest_closed_bar
 ) -> None:
     sel = {
         "instruments": ["FUT", "IDX"],
-        "interval": "1h",
+        "interval": "60m",
         "align_to": "FUT",
         "read_at": {"FUT": "1m"},
     }
@@ -166,9 +178,7 @@ def test_a_daily_series_beside_minute_bars_is_stamped_with_its_latest_closed_bar
     idx = frame.filter(pl.col("symbol") == "IDX")
     assert idx.height > 0 and (idx["age_s"] > 0).all()
     # causal: the stamped bar ended before the clock bar it sits on, by exactly age_s
-    raw = pl.read_parquet(multi.data_dir / "store" / "ohlcv.parquet").filter(
-        (pl.col("instrument") == "IDX") & (pl.col("interval") == "1d")
-    )
+    raw = ohlcv.select(multi, {"instruments": ["IDX"], "interval": "1d"}).collect()
     joined = idx.with_columns(
         (pl.col("datetime") - pl.duration(seconds=pl.col("age_s"))).alias("end")
     ).join(
@@ -176,10 +186,10 @@ def test_a_daily_series_beside_minute_bars_is_stamped_with_its_latest_closed_bar
     )
     assert joined.height == idx.height and (joined["close"] == joined["raw_close"]).all()
     with pytest.raises(ConfigError, match="Choose a clock"):
-        ohlcv.panel_frame(multi, {"instruments": ["IDX"], "interval": "1h", "read_at": {}})
+        ohlcv.panel_frame(multi, {"instruments": ["IDX"], "interval": "60m", "read_at": {}})
     with pytest.raises(ConfigError, match="must be at the panel's size or finer"):
         ohlcv.panel_frame(
-            multi, {"instruments": ["IDX", "FUT"], "interval": "1h", "align_to": "IDX"}
+            multi, {"instruments": ["IDX", "FUT"], "interval": "60m", "align_to": "IDX"}
         )
 
 
@@ -188,11 +198,11 @@ def test_a_daily_series_beside_minute_bars_is_stamped_with_its_latest_closed_bar
 
 def test_recipe_validation_names_the_fix() -> None:
     ok = recipe.validate(
-        {"instruments": ["a", "b", "a"], "interval": "1h", "align_to": "a", "read_at": {"b": "1m"}}
+        {"instruments": ["a", "b", "a"], "interval": "60m", "align_to": "a", "read_at": {"b": "1m"}}
     )
     assert ok == {
         "instruments": ["A", "B"],
-        "interval": "1h",
+        "interval": "60m",
         "align_to": "A",
         "read_at": {"B": "1m"},
     }
@@ -324,12 +334,12 @@ def test_a_hand_written_data_block_registers_and_is_checked_at_import() -> None:
     registry.clear()
     registry.load_source(
         "from vector_trading import register_alpha\n"
-        '@register_alpha(name="hand", data={"instruments": ["a"], "interval": "1h"})\n'
+        '@register_alpha(name="hand", data={"instruments": ["a"], "interval": "60m"})\n'
         'def hand(df):\n    return df["close"] * 0.0\n',
         "<t>",
     )
     assert (
-        registry.ALPHAS["hand"].data == {"instruments": ["A"], "interval": "1h"}
+        registry.ALPHAS["hand"].data == {"instruments": ["A"], "interval": "60m"}
         if "hand" in registry.ALPHAS
         else True
     )

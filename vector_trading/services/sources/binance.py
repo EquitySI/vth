@@ -44,7 +44,7 @@ class BinanceSource(Source):
             "crypto",
             "USDT",
             "UTC",
-            ("1m", "5m", "15m", "30m", "1h", "4h", "1d"),
+            ("1m", "1d"),
             tradable=True,
             description="Spot pairs quoted in USDT.",
             profile="binance_spot",
@@ -55,7 +55,7 @@ class BinanceSource(Source):
             "future",
             "USDT",
             "UTC",
-            ("1m", "5m", "15m", "30m", "1h", "4h", "1d"),
+            ("1m", "1d"),
             tradable=True,
             description="USDT-margined perpetual contracts. Same symbols as spot, so the panel names "
             "them BTCUSDT.PERP.",

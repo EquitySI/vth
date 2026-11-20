@@ -409,7 +409,13 @@ def run_optimization(
             row: dict[str, Any] = {"index": index, "params": params}
             for name, config in configs.items():
                 metrics = _core.simulate(
-                    df, weights, profile, config=config, risk=risk, cancel=token
+                    df,
+                    weights,
+                    profile,
+                    config=config,
+                    risk=risk,
+                    cancel=token,
+                    sectors=request.get("sectors") or None,
                 ).metrics
                 row[name] = metrics.get(objective)
                 row[f"{name}_metrics"] = {

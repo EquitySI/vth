@@ -20,7 +20,7 @@ def test_properties_of_a_two_symbol_panel() -> None:
     df = two_symbols()
     assert df.shape == (6, 7)
     assert df.symbols == ["A", "B"]
-    assert df.interval == "1h"
+    assert df.interval == "60m"
     assert df.start == hours(1) and df.end == hours(3)
     assert df.columns[:2] == ["datetime", "symbol"]
     assert df.dtypes["close"] == "Float64"
