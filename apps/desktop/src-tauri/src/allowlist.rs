@@ -17,16 +17,16 @@ fn commands() -> Vec<CommandSpec> {
     serde_json::from_str(LIST).unwrap_or_default()
 }
 
-/// The registered command an argument list starts with (the longest match, one or two words).
+/// The registered command an argument list starts with (the longest match, one to three words).
 pub fn resolve(argv: &[String]) -> Result<CommandSpec, String> {
     let words: Vec<&str> = argv
         .iter()
         .map(String::as_str)
         .filter(|a| !a.starts_with('-'))
-        .take(2)
+        .take(3)
         .collect();
     let all = commands();
-    for size in [2usize, 1] {
+    for size in [3usize, 2, 1] {
         if words.len() < size {
             continue;
         }
@@ -71,6 +71,10 @@ mod tests {
             Ok("runs list".into())
         );
         assert!(resolve(&args(&["data", "download"])).is_ok_and(|c| c.stream));
+        assert_eq!(
+            resolve(&args(&["chat", "sessions", "list", "--json"])).map(|c| c.name),
+            Ok("chat sessions list".into())
+        );
     }
 
     #[test]

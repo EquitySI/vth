@@ -61,12 +61,24 @@ pub enum Loaded {
     Datasets(Vec<Value>),
     Paper(Option<Value>),
     Sources(Vec<Value>),
-    Source { name: String, text: String },
-    RunDetail { run: Value, equity: Value },
-    Preview { id: String, data: Value },
+    Source {
+        name: String,
+        text: String,
+    },
+    RunDetail {
+        run: Value,
+        equity: Value,
+    },
+    Preview {
+        id: String,
+        data: Value,
+    },
     ChatHarnesses(Vec<Value>),
     ChatSessions(Vec<Value>),
-    ChatSessionDetail { session: Value, messages: Vec<Value> },
+    ChatSessionDetail {
+        session: Value,
+        messages: Vec<Value>,
+    },
     ChatModels(Vec<Value>),
     ChatSearchResults(Vec<Value>),
     Failed(String),
@@ -297,8 +309,12 @@ impl App {
             Screen::Download => call(vec!["sources", "list"], |v| Loaded::Sources(rows_of(&v))),
             Screen::Jobs => {}
             Screen::Chat => {
-                call(vec!["chat", "harnesses"], |v| Loaded::ChatHarnesses(rows_of(&v)));
-                call(vec!["chat", "sessions", "list"], |v| Loaded::ChatSessions(rows_of(&v)));
+                call(vec!["chat", "harnesses"], |v| {
+                    Loaded::ChatHarnesses(rows_of(&v))
+                });
+                call(vec!["chat", "sessions", "list"], |v| {
+                    Loaded::ChatSessions(rows_of(&v))
+                });
             }
         }
     }
@@ -364,7 +380,8 @@ impl App {
                         if let Some(sess_id) = data.pointer("/session/id").and_then(Value::as_str) {
                             self.chat.active_session_id = Some(sess_id.to_owned());
                         }
-                        if let Some(title) = data.pointer("/session/title").and_then(Value::as_str) {
+                        if let Some(title) = data.pointer("/session/title").and_then(Value::as_str)
+                        {
                             self.chat.active_session_title = Some(title.to_owned());
                         }
                         self.chat.stream_buffer.clear();
@@ -372,7 +389,8 @@ impl App {
                         let backend = Arc::clone(backend);
                         let tx2 = tx.clone();
                         thread::spawn(move || {
-                            let res = backend.run(&["chat".into(), "sessions".into(), "list".into()]);
+                            let res =
+                                backend.run(&["chat".into(), "sessions".into(), "list".into()]);
                             if let Ok(v) = res {
                                 let _ = tx2.send(Msg::Loaded(Loaded::ChatSessions(rows_of(&v))));
                             }
@@ -416,8 +434,12 @@ impl App {
                 self.chat.harnesses = rows;
                 if self.chat.active_harness.is_none() {
                     if let Some(first) = self.chat.harnesses.first() {
-                        self.chat.active_harness = first.get("name").and_then(Value::as_str).map(str::to_owned);
-                        self.chat.active_model = first.get("default_model").and_then(Value::as_str).map(str::to_owned);
+                        self.chat.active_harness =
+                            first.get("name").and_then(Value::as_str).map(str::to_owned);
+                        self.chat.active_model = first
+                            .get("default_model")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
                     }
                 }
             }
@@ -425,8 +447,12 @@ impl App {
                 self.chat.sessions = rows;
             }
             Loaded::ChatSessionDetail { session, messages } => {
-                self.chat.active_session_id = session.get("id").and_then(Value::as_str).map(str::to_owned);
-                self.chat.active_session_title = session.get("title").and_then(Value::as_str).map(str::to_owned);
+                self.chat.active_session_id =
+                    session.get("id").and_then(Value::as_str).map(str::to_owned);
+                self.chat.active_session_title = session
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 if let Some(h) = session.get("harness").and_then(Value::as_str) {
                     self.chat.active_harness = Some(h.to_owned());
                 }
@@ -450,7 +476,11 @@ impl App {
                 }
             }
             Loaded::ChatSearchResults(rows) => {
-                self.status = format!("found {} messages matching '{}'", rows.len(), self.chat.search_query);
+                self.status = format!(
+                    "found {} messages matching '{}'",
+                    rows.len(),
+                    self.chat.search_query
+                );
                 self.chat.sessions = rows;
                 self.chat.selected_session = 0;
             }
@@ -759,12 +789,7 @@ impl App {
         }
     }
 
-    fn chat_key(
-        &mut self,
-        key: KeyEvent,
-        backend: &Arc<dyn Backend>,
-        tx: &Sender<Msg>,
-    ) -> bool {
+    fn chat_key(&mut self, key: KeyEvent, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) -> bool {
         if self.chat.typing {
             match key.code {
                 KeyCode::Esc => self.chat.typing = false,
@@ -862,8 +887,10 @@ impl App {
                         if let Some(h) = self.chat.harnesses.get(self.chat.selected_harness) {
                             self.chat.active_harness =
                                 h.get("name").and_then(Value::as_str).map(str::to_owned);
-                            self.chat.active_model =
-                                h.get("default_model").and_then(Value::as_str).map(str::to_owned);
+                            self.chat.active_model = h
+                                .get("default_model")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned);
                         }
                     }
                     ChatPane::Input => self.chat.typing = true,
@@ -971,7 +998,12 @@ impl App {
             match res {
                 Ok(data) => {
                     let session = data.get("session").cloned().unwrap_or(data.clone());
-                    let messages = rows_of(&data.get("messages").cloned().unwrap_or(Value::Array(vec![])));
+                    let messages = rows_of(
+                        &data
+                            .get("messages")
+                            .cloned()
+                            .unwrap_or(Value::Array(vec![])),
+                    );
                     let _ = tx.send(Msg::Loaded(Loaded::ChatSessionDetail { session, messages }));
                 }
                 Err(e) => {
@@ -1400,7 +1432,10 @@ mod tests {
         let app = session(&[KeyCode::Char('8')]);
         assert_eq!(app.screen(), Screen::Chat);
         let screen = screen_text(&app);
-        assert!(screen.contains("agy") && screen.contains("Alpha Research Chat"), "{screen}");
+        assert!(
+            screen.contains("agy") && screen.contains("Alpha Research Chat"),
+            "{screen}"
+        );
         assert_eq!(app.chat.harnesses.len(), 1);
         assert_eq!(app.chat.sessions.len(), 1);
     }
@@ -1415,7 +1450,13 @@ mod tests {
         assert_eq!(app.chat.pane, ChatPane::Input);
         let app = session(&[KeyCode::Char('8'), KeyCode::Tab, KeyCode::Tab, KeyCode::Tab]);
         assert_eq!(app.chat.pane, ChatPane::Harnesses);
-        let app = session(&[KeyCode::Char('8'), KeyCode::Tab, KeyCode::Tab, KeyCode::Tab, KeyCode::Tab]);
+        let app = session(&[
+            KeyCode::Char('8'),
+            KeyCode::Tab,
+            KeyCode::Tab,
+            KeyCode::Tab,
+            KeyCode::Tab,
+        ]);
         assert_eq!(app.chat.pane, ChatPane::Sessions);
     }
 
@@ -1443,14 +1484,19 @@ mod tests {
         let screen = screen_text(&app);
         assert!(screen.contains("Hello world!"), "{screen}");
         assert!(app.chat.messages.iter().any(|m| text(m, "content") == "hi"));
-        assert!(app.chat.messages.iter().any(|m| text(m, "content") == "Hello world!"));
+        assert!(app
+            .chat
+            .messages
+            .iter()
+            .any(|m| text(m, "content") == "Hello world!"));
     }
 
     #[test]
     fn chat_cancel_stream() {
         let mut app = App::new();
         app.chat.streaming = true;
-        let cancel_file = std::env::temp_dir().join(format!("vt-test-cancel-{}", std::process::id()));
+        let cancel_file =
+            std::env::temp_dir().join(format!("vt-test-cancel-{}", std::process::id()));
         if let Ok(mut slot) = app.chat_pid.lock() {
             *slot = Some(crate::backend::Handle {
                 pid: std::process::id(),

@@ -629,23 +629,14 @@ fn help(frame: &mut Frame) {
 }
 
 fn chat(frame: &mut Frame, area: Rect, app: &App) {
-    let [main_area, input_area] = Layout::vertical([
-        Constraint::Min(6),
-        Constraint::Length(3),
-    ])
-    .areas(area);
+    let [main_area, input_area] =
+        Layout::vertical([Constraint::Min(6), Constraint::Length(3)]).areas(area);
 
-    let [left_col, right_col] = Layout::horizontal([
-        Constraint::Length(32),
-        Constraint::Min(30),
-    ])
-    .areas(main_area);
+    let [left_col, right_col] =
+        Layout::horizontal([Constraint::Length(32), Constraint::Min(30)]).areas(main_area);
 
-    let [harness_area, session_area] = Layout::vertical([
-        Constraint::Length(7),
-        Constraint::Min(6),
-    ])
-    .areas(left_col);
+    let [harness_area, session_area] =
+        Layout::vertical([Constraint::Length(7), Constraint::Min(6)]).areas(left_col);
 
     // 1. Harnesses pane
     let h_style = if app.chat.pane == crate::app::ChatPane::Harnesses {
@@ -660,7 +651,10 @@ fn chat(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(h_block, harness_area);
 
     let h_lines: Vec<Line> = if app.chat.harnesses.is_empty() {
-        vec![Line::from(Span::styled("No harnesses detected", Style::new().fg(Color::DarkGray)))]
+        vec![Line::from(Span::styled(
+            "No harnesses detected",
+            Style::new().fg(Color::DarkGray),
+        ))]
     } else {
         app.chat
             .harnesses
@@ -669,7 +663,11 @@ fn chat(frame: &mut Frame, area: Rect, app: &App) {
             .map(|(i, h)| {
                 let name = text(h, "name");
                 let status = text(h, "status");
-                let marker = if i == app.chat.selected_harness { "> " } else { "  " };
+                let marker = if i == app.chat.selected_harness {
+                    "> "
+                } else {
+                    "  "
+                };
                 let is_active = app.chat.active_harness.as_deref() == Some(name);
                 let tag = if is_active { "*" } else { " " };
                 let style = if i == app.chat.selected_harness {
@@ -700,7 +698,10 @@ fn chat(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(s_block, session_area);
 
     let s_lines: Vec<Line> = if app.chat.sessions.is_empty() {
-        vec![Line::from(Span::styled("No sessions. Press 'n' for new", Style::new().fg(Color::DarkGray)))]
+        vec![Line::from(Span::styled(
+            "No sessions. Press 'n' for new",
+            Style::new().fg(Color::DarkGray),
+        ))]
     } else {
         app.chat
             .sessions
@@ -708,8 +709,13 @@ fn chat(frame: &mut Frame, area: Rect, app: &App) {
             .enumerate()
             .map(|(i, s)| {
                 let title = text(s, "title");
-                let marker = if i == app.chat.selected_session { "> " } else { "  " };
-                let is_active = app.chat.active_session_id.as_deref() == s.get("id").and_then(Value::as_str);
+                let marker = if i == app.chat.selected_session {
+                    "> "
+                } else {
+                    "  "
+                };
+                let is_active =
+                    app.chat.active_session_id.as_deref() == s.get("id").and_then(Value::as_str);
                 let tag = if is_active { "*" } else { " " };
                 let style = if i == app.chat.selected_session {
                     Style::new().add_modifier(Modifier::REVERSED)
@@ -731,11 +737,17 @@ fn chat(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         Style::new()
     };
-    let sess_title = app.chat.active_session_title.as_deref().unwrap_or("New Session");
+    let sess_title = app
+        .chat
+        .active_session_title
+        .as_deref()
+        .unwrap_or("New Session");
     let harness_str = app.chat.active_harness.as_deref().unwrap_or("agy");
     let model_str = app.chat.active_model.as_deref().unwrap_or("-");
     let m_block = Block::bordered()
-        .title(format!(" Conversation: {sess_title} [{harness_str}:{model_str}] "))
+        .title(format!(
+            " Conversation: {sess_title} [{harness_str}:{model_str}] "
+        ))
         .border_style(m_style);
     let m_inner = m_block.inner(right_col);
     frame.render_widget(m_block, right_col);
@@ -751,8 +763,14 @@ fn chat(frame: &mut Frame, area: Rect, app: &App) {
             let role = text(msg, "role");
             let content = text(msg, "content");
             let (label, style) = match role {
-                "user" => ("User: ", Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                "assistant" => ("Assistant: ", Style::new().fg(Color::Green).add_modifier(Modifier::BOLD)),
+                "user" => (
+                    "User: ",
+                    Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                ),
+                "assistant" => (
+                    "Assistant: ",
+                    Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
+                ),
                 _ => ("System: ", Style::new().fg(Color::DarkGray)),
             };
             m_lines.push(Line::from(vec![
@@ -763,16 +781,16 @@ fn chat(frame: &mut Frame, area: Rect, app: &App) {
         }
         if app.chat.streaming {
             m_lines.push(Line::from(vec![
-                Span::styled("Assistant (streaming): ", Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    "Assistant (streaming): ",
+                    Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                ),
                 Span::raw(&app.chat.stream_buffer),
                 Span::styled("█", Style::new().fg(Color::Yellow)),
             ]));
         }
     }
-    frame.render_widget(
-        Paragraph::new(m_lines).wrap(Wrap { trim: false }),
-        m_inner,
-    );
+    frame.render_widget(Paragraph::new(m_lines).wrap(Wrap { trim: false }), m_inner);
 
     // 4. Input pane
     let (i_title, i_text, i_style) = if app.chat.searching {
