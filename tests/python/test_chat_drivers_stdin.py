@@ -21,6 +21,7 @@ from vector_trading.services.chat.drivers.codex import CodexDriver
 from vector_trading.services.chat.drivers.grok import GrokDriver
 from vector_trading.services.chat.drivers.omp import OmpDriver
 from vector_trading.services.chat.drivers.opencode import OpencodeDriver
+from vector_trading.services.chat.drivers.qwen import QwenDriver
 
 DRIVERS = [
     AntigravityDriver,
@@ -29,6 +30,7 @@ DRIVERS = [
     GrokDriver,
     OmpDriver,
     OpencodeDriver,
+    QwenDriver,
 ]
 
 

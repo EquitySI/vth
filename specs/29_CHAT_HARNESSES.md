@@ -43,6 +43,7 @@ The first implemented driver is **Antigravity (`agy`)**. All other drivers follo
 | `grok` | `grok` | Implemented | Print mode (`grok -p --output-format streaming-json [-m <model>] [--reasoning-effort <effort>] [--resume <session_id>] [extra_args...] [--] <prompt>`) |
 | `omp` | `omp` | Implemented | Print mode (`omp -p "<text>" --model <m> [--resume <id>] --mode json`) |
 | `opencode` | `opencode` | Implemented | Run mode (`opencode run --format json [-m <model>] [--session <id>] [--] <prompt>`) |
+| `qwen` | `qwen` | Implemented | Print mode (`qwen -p "<text>" [--model <m>] [--resume <id>] --output-format stream-json --include-partial-messages`) |
 | `pi` | `pi` | Planned | Upstream project (CLI flags differ: `--session` vs `--resume`, text `--list-models`) |
 
 ---
@@ -185,6 +186,35 @@ Event stream format (newline-delimited JSON on stdout, `--output-format streamin
    `--reasoning-effort <level>` (or `--effort <level>`) supports canonical levels: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (`source: "static"`).
 9. **Cancellation**:
    Process tree is terminated cleanly when cancelled (`VT_CANCEL_FILE` or `cancel_token`). All subprocess executions enforce `stdin=subprocess.DEVNULL`.
+
+### 2.6 Qwen Code Protocol (`qwen`)
+
+Non-interactive print mode invocation:
+`qwen -p "<text>" [--model <model>] [--resume <session_id>] --output-format stream-json --include-partial-messages [extra_args...]`
+
+The user's prompt text is passed unchanged as an argument element to `-p`.
+
+Event stream format (line-delimited JSON on stdout):
+1. **Streaming Text Deltas**:
+   `{"type": "stream_event", "session_id": "<session_id>", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "..."}}}`
+   Incremental text chunks are emitted as `{"event": "delta", "text": "..."}` events.
+2. **Assistant Messages**:
+   `{"type": "assistant", "session_id": "...", "message": {"id": "...", "role": "assistant", "content": [{"type": "text", "text": "..."}], "usage": {...}}}`
+   Used as fallback response content if streaming deltas were not emitted.
+3. **Session ID & Resume**:
+   The `session_id` field is present in all event frames (`stream_event`, `assistant`, `result`), captured across turns and resumed with `--resume <session_id>`.
+4. **Turn Completion & Usage**:
+   `{"type": "result", "subtype": "success", "session_id": "...", "is_error": false, "result": "...", "usage": {"input_tokens": N, "output_tokens": M}}`
+   Extracts `input_tokens` and `output_tokens` usage statistics and final response text.
+5. **Errors & Failures**:
+   `{"type": "result", "subtype": "error_during_execution", "session_id": "...", "is_error": true, "error": {"message": "..."}, "usage": {...}}`
+   On non-zero exit code or `is_error: true`, extracts the error reason directly from `error.message`, `result`, or stderr.
+6. **Model Discovery**:
+   Live query via `qwen models` cached in `<home>/chat/models_cache.json`. If live enumeration fails or exits non-zero, falls back to built-in static models (`coder-model`, `qwen3.7-max`, `qwen3.8-max`, `qwen3.8-plus`, `qwen3.5-plus`) with `source: "static"` and an explanatory note.
+7. **Reasoning Levels**:
+   The Qwen Code CLI does not provide a reasoning/thinking effort flag. Returns an empty items list (`source: "static"`), hiding the reasoning picker in the UI. When explicit reasoning is passed, `--effort <level>` is forwarded.
+8. **Cancellation**:
+   Process tree is terminated cleanly when cancelled (`VT_CANCEL_FILE` or `cancel_token`).
 
 ---
 
@@ -370,3 +400,4 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 - [x] CHAT-11: Live model and reasoning lists with static fallback and cache (Spec 29, Issue #34)
 - [x] CHAT-12: GLM Code / Z.ai investigation and harness routing specification (Issue #40)
 - [x] CHAT-13: Grok Build driver (grok -p/models, streaming JSON protocol, session resume, unit tests) (Spec 29, Issue #39)
+- [x] CHAT-14: Qwen Code driver (qwen) integration, protocol definition, and unit tests (Spec 29, Issue #38)
