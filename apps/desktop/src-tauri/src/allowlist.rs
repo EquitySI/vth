@@ -1,0 +1,91 @@
+//! The commands the window may run. The list is generated from the CLI's own registry
+//! (`scripts/export_cli_commands.py`), and a test keeps it in sync. A page can therefore start
+//! `pbt backtest` but not `pbt serve`, and it cannot pass anything but `pbt` arguments: there is
+//! no shell and no other program.
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CommandSpec {
+    pub name: String,
+    pub stream: bool,
+}
+
+const LIST: &str = include_str!("../allowlist.json");
+
+fn commands() -> Vec<CommandSpec> {
+    serde_json::from_str(LIST).unwrap_or_default()
+}
+
+/// The registered command an argument list starts with (the longest match, one or two words).
+pub fn resolve(argv: &[String]) -> Result<CommandSpec, String> {
+    let words: Vec<&str> = argv
+        .iter()
+        .map(String::as_str)
+        .filter(|a| !a.starts_with('-'))
+        .take(2)
+        .collect();
+    let all = commands();
+    for size in [2usize, 1] {
+        if words.len() < size {
+            continue;
+        }
+        let name = words[..size].join(" ");
+        if let Some(found) = all.iter().find(|c| c.name == name) {
+            return Ok(found.clone());
+        }
+    }
+    Err(format!(
+        "'{}' is not a command the app may run.",
+        words.join(" ")
+    ))
+}
+
+/// Arguments the app sets itself and the page may not.
+pub fn check_flags(argv: &[String]) -> Result<(), String> {
+    for arg in argv {
+        let flag = arg.split('=').next().unwrap_or(arg);
+        if matches!(flag, "--home" | "--json" | "--ndjson") {
+            return Err(format!("{flag} is set by the app."));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_registered_command_is_found_by_one_or_two_words() {
+        assert_eq!(
+            resolve(&args(&["backtest", "-a", "x"])).map(|c| c.name),
+            Ok("backtest".into())
+        );
+        assert_eq!(
+            resolve(&args(&["runs", "list", "--page", "2"])).map(|c| c.name),
+            Ok("runs list".into())
+        );
+        assert!(resolve(&args(&["data", "download"])).is_ok_and(|c| c.stream));
+    }
+
+    #[test]
+    fn servers_and_unknown_commands_are_refused() {
+        assert!(resolve(&args(&["serve"])).is_err());
+        assert!(resolve(&args(&["ui"])).is_err());
+        assert!(resolve(&args(&["rm", "-rf"])).is_err());
+        assert!(resolve(&args(&[])).is_err());
+    }
+
+    #[test]
+    fn the_page_cannot_set_home_or_output_mode() {
+        assert!(check_flags(&args(&["--home", "/etc"])).is_err());
+        assert!(check_flags(&args(&["--json"])).is_err());
+        assert!(check_flags(&args(&["--ndjson"])).is_err());
+        assert!(check_flags(&args(&["--alpha", "x"])).is_ok());
+    }
+}
