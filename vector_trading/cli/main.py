@@ -59,7 +59,7 @@ def sample(
     dataset_id: str = "sample_panel",
     symbols: int = 5,
     bars: int = 1500,
-    interval: str = "1h",
+    interval: str = "60m",
     seed: int = 7,
 ) -> None:
     """Write the reproducible sample panel into the data directory."""
