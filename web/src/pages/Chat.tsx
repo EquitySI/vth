@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bot,
   Plus,
+  RefreshCw,
   Search,
   Send,
   Settings as SettingsIcon,
@@ -16,6 +17,7 @@ import {
   chatHarnessSet,
   chatHarnessesList,
   chatModels,
+  chatReasoning,
   chatSearch,
   chatSessionDelete,
   chatSessionShow,
@@ -54,10 +56,30 @@ export function Chat() {
     staleTime: 60_000,
   });
 
-  const models = modelsQuery.data ?? [];
+  const models = modelsQuery.data?.items ?? [];
+  const modelsSource = modelsQuery.data?.source;
+  const modelsNote = modelsQuery.data?.note;
   const [selectedModel, setSelectedModel] = useState<string>("");
   const [customModel, setCustomModel] = useState<string>("");
   const [useCustomModel, setUseCustomModel] = useState<boolean>(false);
+
+  // Reasoning levels
+  const [selectedReasoning, setSelectedReasoning] = useState<string>("");
+  const [customReasoning, setCustomReasoning] = useState<string>("");
+  const [useCustomReasoning, setUseCustomReasoning] = useState<boolean>(false);
+
+  const reasoningQuery = useQuery({
+    queryKey: ["chat-reasoning", selectedHarness, selectedModel],
+    queryFn: () => chatReasoning(selectedHarness, selectedModel),
+    enabled: !!selectedHarness && currentHarness?.status === "ready",
+    staleTime: 60_000,
+  });
+
+  const currentModelObj = models.find((m) => m.id === selectedModel);
+  const reasoningLevels =
+    currentModelObj?.reasoning_levels && currentModelObj.reasoning_levels.length > 0
+      ? currentModelObj.reasoning_levels
+      : reasoningQuery.data?.items ?? [];
 
   useEffect(() => {
     if (models.length > 0 && !selectedModel) {
@@ -65,6 +87,18 @@ export function Chat() {
       setSelectedModel(def ? def.id : models[0]?.id ?? "");
     }
   }, [models, selectedModel]);
+
+  const handleRefreshModels = async () => {
+    if (!selectedHarness) return;
+    try {
+      const refreshedModels = await chatModels(selectedHarness, true);
+      qc.setQueryData(["chat-models", selectedHarness], refreshedModels);
+      const refreshedReasoning = await chatReasoning(selectedHarness, selectedModel, true);
+      qc.setQueryData(["chat-reasoning", selectedHarness, selectedModel], refreshedReasoning);
+    } catch (e) {
+      console.error("Refresh failed:", e);
+    }
+  };
 
   // Sessions & Search
   const sessionsQuery = useQuery({
@@ -167,6 +201,12 @@ export function Chat() {
     scrollToBottom();
   }, [messages, streamingText]);
 
+  useEffect(() => {
+    if (sessionDetail?.session?.reasoning) {
+      setSelectedReasoning(sessionDetail.session.reasoning);
+    }
+  }, [sessionDetail]);
+
   const handleSend = async () => {
     const text = inputPrompt.trim();
     if (!text || isSending) return;
@@ -174,6 +214,10 @@ export function Chat() {
     const modelToUse = useCustomModel
       ? customModel.trim()
       : selectedModel || currentHarness?.default_model;
+
+    const reasoningToUse = useCustomReasoning
+      ? customReasoning.trim()
+      : selectedReasoning;
 
     setIsSending(true);
     setStreamingText("");
@@ -186,6 +230,7 @@ export function Chat() {
       ...(isNew ? ["--new"] : [selectedSessionId!]),
       ...(selectedHarness ? ["--harness", selectedHarness] : []),
       ...(modelToUse ? ["--model", modelToUse] : []),
+      ...(reasoningToUse ? ["--reasoning", reasoningToUse] : []),
       text,
     ];
 
@@ -397,7 +442,67 @@ export function Chat() {
                 >
                   {useCustomModel ? "Pick listed" : "Custom ID"}
                 </button>
+                {modelsSource && (
+                  <span
+                    className={`chip !py-0.5 text-[10px] ${
+                      modelsSource === "live"
+                        ? "bg-accent/20 text-accent border-accent/30"
+                        : "bg-muted/20 text-muted border-line"
+                    }`}
+                    title={modelsNote || (modelsSource === "live" ? "Live model catalog" : "Static fallback")}
+                  >
+                    {modelsSource}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleRefreshModels()}
+                  className="iconbtn text-muted hover:text-fg ml-0.5"
+                  title="Refresh models and reasoning"
+                  disabled={modelsQuery.isFetching || reasoningQuery.isFetching}
+                >
+                  <RefreshCw
+                    size={12}
+                    className={modelsQuery.isFetching || reasoningQuery.isFetching ? "animate-spin" : ""}
+                  />
+                </button>
               </div>
+
+              {/* Reasoning Picker */}
+              {(reasoningLevels.length > 0 || useCustomReasoning) && (
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className="text-muted">Reasoning:</span>
+                  {!useCustomReasoning ? (
+                    <select
+                      value={selectedReasoning}
+                      onChange={(e) => setSelectedReasoning(e.target.value)}
+                      className="input py-1 text-xs"
+                    >
+                      <option value="">(default)</option>
+                      {reasoningLevels.map((lvl) => (
+                        <option key={lvl} value={lvl}>
+                          {lvl}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      placeholder="Custom reasoning (e.g. high)"
+                      value={customReasoning}
+                      onChange={(e) => setCustomReasoning(e.target.value)}
+                      className="input py-1 text-xs w-28"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setUseCustomReasoning(!useCustomReasoning)}
+                    className="text-[11px] text-accent underline ml-1"
+                  >
+                    {useCustomReasoning ? "Pick listed" : "Custom"}
+                  </button>
+                </div>
+              )}
             </div>
 
             {selectedSessionId && (

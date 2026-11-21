@@ -255,12 +255,30 @@ export interface ModelInfo {
   name: string;
   description?: string;
   is_default: boolean;
+  reasoning_levels?: string[];
+  source?: string;
+}
+
+export interface ChatModelsResult {
+  harness: string;
+  items: ModelInfo[];
+  source: string;
+  note?: string | null;
+}
+
+export interface ChatReasoningResult {
+  harness: string;
+  model?: string | null;
+  items: string[];
+  source: string;
+  note?: string | null;
 }
 
 export interface ChatSession {
   id: string;
   harness: string;
   model: string;
+  reasoning?: string | null;
   conversation_id: string | null;
   title: string;
   created_at: string;
@@ -311,8 +329,17 @@ export const chatHarnessSet = (
     ...(opts.extra_args ?? []).flatMap((a) => ["--arg", a]),
   ]);
 
-export const chatModels = async (harness: string) =>
-  (await run<{ harness: string; items: ModelInfo[] }>(["chat", "models", harness])).items;
+export const chatModels = (harness: string, refresh = false) =>
+  run<ChatModelsResult>(["chat", "models", harness, ...flag("refresh", refresh)]);
+
+export const chatReasoning = (harness: string, model?: string, refresh = false) =>
+  run<ChatReasoningResult>([
+    "chat",
+    "reasoning",
+    harness,
+    ...opt("model", model),
+    ...flag("refresh", refresh),
+  ]);
 
 export const chatSessionsList = async (limit = 100) =>
   (await run<{ items: ChatSession[] }>(["chat", "sessions", "list", ...opt("limit", limit)])).items;
@@ -320,13 +347,19 @@ export const chatSessionsList = async (limit = 100) =>
 export const chatSessionShow = (sessionId: string) =>
   run<{ session: ChatSession; messages: ChatMessage[] }>(["chat", "sessions", "show", sessionId]);
 
-export const chatSessionNew = (b?: { harness?: string; model?: string; title?: string }) =>
+export const chatSessionNew = (b?: {
+  harness?: string;
+  model?: string;
+  reasoning?: string;
+  title?: string;
+}) =>
   run<ChatSession>([
     "chat",
     "sessions",
     "new",
     ...opt("harness", b?.harness),
     ...opt("model", b?.model),
+    ...opt("reasoning", b?.reasoning),
     ...opt("title", b?.title),
   ]);
 
@@ -345,6 +378,7 @@ export const startChatSend = (
     prompt: string;
     harness?: string;
     model?: string;
+    reasoning?: string;
     isNew?: boolean;
   },
   onDone?: DoneHook,
@@ -355,6 +389,7 @@ export const startChatSend = (
     ...(b.isNew ? ["--new"] : b.sessionId ? [b.sessionId] : []),
     ...opt("harness", b.harness),
     ...opt("model", b.model),
+    ...opt("reasoning", b.reasoning),
     b.prompt,
   ];
   return startJob("chat", `Chat: ${b.prompt.slice(0, 30)}`, argv, { onDone });

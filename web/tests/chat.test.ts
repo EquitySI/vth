@@ -3,6 +3,7 @@ import {
   chatHarnessSet,
   chatHarnessesList,
   chatModels,
+  chatReasoning,
   chatSearch,
   chatSessionDelete,
   chatSessionNew,
@@ -115,22 +116,46 @@ describe("chat command wrappers", () => {
     ]);
   });
 
-  it("chatModels queries harness models", async () => {
+  it("chatModels queries harness models with source and refresh", async () => {
     setTransport(
       fake(() => ({
         ok: true,
         schema: "vt.chat.models.v1",
         data: {
           harness: "agy",
-          items: [{ id: "m1", name: "Model 1", is_default: true }],
+          items: [{ id: "m1", name: "Model 1", is_default: true, reasoning_levels: ["low", "high"] }],
+          source: "live",
+          note: null,
         },
       })),
     );
 
-    const models = await chatModels("agy");
-    expect(models).toHaveLength(1);
-    expect(models[0]?.id).toBe("m1");
-    expect(seen[0]).toEqual(["chat", "models", "agy"]);
+    const modelsRes = await chatModels("agy", true);
+    expect(modelsRes.items).toHaveLength(1);
+    expect(modelsRes.items[0]?.id).toBe("m1");
+    expect(modelsRes.source).toBe("live");
+    expect(seen[0]).toEqual(["chat", "models", "agy", "--refresh"]);
+  });
+
+  it("chatReasoning queries harness reasoning levels", async () => {
+    setTransport(
+      fake(() => ({
+        ok: true,
+        schema: "vt.chat.reasoning.v1",
+        data: {
+          harness: "codex",
+          model: "gpt-6-astra",
+          items: ["low", "medium", "high", "max"],
+          source: "live",
+          note: null,
+        },
+      })),
+    );
+
+    const reasoningRes = await chatReasoning("codex", "gpt-6-astra", true);
+    expect(reasoningRes.items).toHaveLength(4);
+    expect(reasoningRes.source).toBe("live");
+    expect(seen[0]).toEqual(["chat", "reasoning", "codex", "--model", "gpt-6-astra", "--refresh"]);
   });
 
   it("chatSessions CRUD wrappers build correct arguments", async () => {
@@ -177,7 +202,12 @@ describe("chat command wrappers", () => {
     );
 
     // New
-    const newSess = await chatSessionNew({ harness: "agy", model: "m1", title: "New Chat" });
+    const newSess = await chatSessionNew({
+      harness: "agy",
+      model: "m1",
+      reasoning: "high",
+      title: "New Chat",
+    });
     expect(newSess.id).toBe("s_100");
     expect(seen[seen.length - 1]).toEqual([
       "chat",
@@ -187,6 +217,8 @@ describe("chat command wrappers", () => {
       "agy",
       "--model",
       "m1",
+      "--reasoning",
+      "high",
       "--title",
       "New Chat",
     ]);
@@ -250,7 +282,7 @@ describe("chat command wrappers", () => {
 
     const donePromise = new Promise<string>((resolve) => {
       const jobId = startChatSend(
-        { prompt: "hello", isNew: true, harness: "agy", model: "m1" },
+        { prompt: "hello", isNew: true, harness: "agy", model: "m1", reasoning: "high" },
         (job) => {
           expect(job.state).toBe("succeeded");
           dismissJob(job.id);
@@ -261,6 +293,17 @@ describe("chat command wrappers", () => {
     });
 
     await donePromise;
-    expect(seen[0]).toEqual(["chat", "send", "--new", "--harness", "agy", "--model", "m1", "hello"]);
+    expect(seen[0]).toEqual([
+      "chat",
+      "send",
+      "--new",
+      "--harness",
+      "agy",
+      "--model",
+      "m1",
+      "--reasoning",
+      "high",
+      "hello",
+    ]);
   });
 });

@@ -89,7 +89,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
                 } else if app.chat.streaming {
                     "Streaming: c cancel  ? help  q quit"
                 } else {
-                    "i type  Tab pane  j/k move  Enter open  n new  m model  / search  c cancel  r refresh  1-8 screens  ? help  q quit"
+                    "i type  Tab pane  j/k move  Enter open  n new  m model  r reasoning  R refresh  / search  c cancel  1-8 screens  ? help  q quit"
                 }
             }
             _ => "Tab/1-8 screens  j/k move  Enter open  / filter  r run  c cancel  R refresh  ? help  q quit",
@@ -616,7 +616,7 @@ fn help(frame: &mut Frame) {
         "R                      reload the screen",
         "Paper: p u s S         pause, resume, stop, stop and flatten",
         "Download: g            start the download as a job",
-        "Chat: i n m / c        type, new, model, search, cancel",
+        "Chat: i n m r R / c   type, new, model, reasoning, refresh, search, cancel",
         "?                      this help",
         "q, Ctrl-C              quit",
         "",
@@ -645,7 +645,7 @@ fn chat(frame: &mut Frame, area: Rect, app: &App) {
         Style::new()
     };
     let h_block = Block::bordered()
-        .title(" Harnesses (m = model) ")
+        .title(" Harnesses (m=model, r=reasoning, R=refresh) ")
         .border_style(h_style);
     let h_inner = h_block.inner(harness_area);
     frame.render_widget(h_block, harness_area);
@@ -744,9 +744,22 @@ fn chat(frame: &mut Frame, area: Rect, app: &App) {
         .unwrap_or("New Session");
     let harness_str = app.chat.active_harness.as_deref().unwrap_or("agy");
     let model_str = app.chat.active_model.as_deref().unwrap_or("-");
+    let model_src = app
+        .chat
+        .active_model_source
+        .as_deref()
+        .map(|s| format!(" ({s})"))
+        .unwrap_or_default();
+    let reasoning_str = app.chat.active_reasoning.as_deref().unwrap_or("-");
+    let reasoning_src = app
+        .chat
+        .active_reasoning_source
+        .as_deref()
+        .map(|s| format!(" ({s})"))
+        .unwrap_or_default();
     let m_block = Block::bordered()
         .title(format!(
-            " Conversation: {sess_title} [{harness_str}:{model_str}] "
+            " Conversation: {sess_title} [{harness_str} | model: {model_str}{model_src} | reasoning: {reasoning_str}{reasoning_src}] "
         ))
         .border_style(m_style);
     let m_inner = m_block.inner(right_col);
