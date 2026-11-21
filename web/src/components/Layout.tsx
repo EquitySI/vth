@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  Bot,
   Code2, Database, FlaskConical, History, Home, Layers, Monitor, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw,
   Radio, SlidersHorizontal, Sun,
 } from "lucide-react";
@@ -20,6 +21,7 @@ const NAV = [
   { to: "/ohlcv", label: "OHLCV store", icon: Layers },
   { to: "/datasets", label: "Datasets", icon: Database },
   { to: "/profiles", label: "Profiles", icon: SlidersHorizontal },
+  { to: "/chat", label: "Agent Chat", icon: Bot },
 ];
 const THEMES: { id: Pref; label: string; icon: typeof Sun }[] = [
   { id: "auto", label: "Auto (follow the system)", icon: Monitor },

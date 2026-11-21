@@ -70,6 +70,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Screen::Paper => paper(frame, body, app),
         Screen::Download => download(frame, body, app),
         Screen::Jobs => jobs(frame, body, app),
+        Screen::Chat => chat(frame, body, app),
     }
 
     let hint = if app.filtering {
@@ -80,7 +81,18 @@ pub fn draw(frame: &mut Frame, app: &App) {
         match app.screen() {
             Screen::Paper => "p pause  u resume  s stop  S stop+flatten  R refresh  Tab screens  ? help  q quit",
             Screen::Download => "j/k field  h/l choose  Enter edit text  g start download  Tab screens  ? help",
-            _ => "Tab/1-7 screens  j/k move  Enter open  / filter  r run  c cancel  R refresh  ? help  q quit",
+            Screen::Chat => {
+                if app.chat.typing {
+                    "Typing: Enter sends  Esc normal mode"
+                } else if app.chat.searching {
+                    "Searching: Enter submits  Esc cancel"
+                } else if app.chat.streaming {
+                    "Streaming: c cancel  ? help  q quit"
+                } else {
+                    "i type  Tab pane  j/k move  Enter open  n new  m model  / search  c cancel  r refresh  1-8 screens  ? help  q quit"
+                }
+            }
+            _ => "Tab/1-8 screens  j/k move  Enter open  / filter  r run  c cancel  R refresh  ? help  q quit",
         }
             .to_owned()
     };
@@ -584,8 +596,8 @@ fn jobs(frame: &mut Frame, area: Rect, app: &App) {
 
 fn help(frame: &mut Frame) {
     let area = frame.area();
-    let width = 62.min(area.width);
-    let height = 18.min(area.height);
+    let width = 64.min(area.width);
+    let height = 20.min(area.height);
     let popup = Rect::new(
         area.x + (area.width - width) / 2,
         area.y + (area.height - height) / 2,
@@ -594,16 +606,17 @@ fn help(frame: &mut Frame) {
     );
     frame.render_widget(Clear, popup);
     let lines = [
-        "Tab / Shift-Tab, 1-7   switch screens",
+        "Tab / Shift-Tab, 1-8   switch screens",
         "j / k, arrows          move the selection",
-        "Enter                  open a run, dataset or alpha source",
-        "Esc                    close the detail",
-        "/                      filter the list (Enter or Esc ends)",
-        "r                      backtest the selected alpha (Alphas)",
-        "c                      stop the running job (selected on Jobs)",
+        "Enter                  open a run, dataset, session or alpha",
+        "Esc                    close detail / exit typing mode",
+        "/                      filter the list or search chat",
+        "r                      backtest alpha (Alphas) / reload (Chat)",
+        "c                      stop job or cancel chat stream",
         "R                      reload the screen",
         "Paper: p u s S         pause, resume, stop, stop and flatten",
         "Download: g            start the download as a job",
+        "Chat: i n m / c        type, new, model, search, cancel",
         "?                      this help",
         "q, Ctrl-C              quit",
         "",
@@ -612,5 +625,200 @@ fn help(frame: &mut Frame) {
     frame.render_widget(
         Paragraph::new(lines.join("\n")).block(Block::bordered().title(" Keys ")),
         popup,
+    );
+}
+
+fn chat(frame: &mut Frame, area: Rect, app: &App) {
+    let [main_area, input_area] =
+        Layout::vertical([Constraint::Min(6), Constraint::Length(3)]).areas(area);
+
+    let [left_col, right_col] =
+        Layout::horizontal([Constraint::Length(32), Constraint::Min(30)]).areas(main_area);
+
+    let [harness_area, session_area] =
+        Layout::vertical([Constraint::Length(7), Constraint::Min(6)]).areas(left_col);
+
+    // 1. Harnesses pane
+    let h_style = if app.chat.pane == crate::app::ChatPane::Harnesses {
+        Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)
+    } else {
+        Style::new()
+    };
+    let h_block = Block::bordered()
+        .title(" Harnesses (m = model) ")
+        .border_style(h_style);
+    let h_inner = h_block.inner(harness_area);
+    frame.render_widget(h_block, harness_area);
+
+    let h_lines: Vec<Line> = if app.chat.harnesses.is_empty() {
+        vec![Line::from(Span::styled(
+            "No harnesses detected",
+            Style::new().fg(Color::DarkGray),
+        ))]
+    } else {
+        app.chat
+            .harnesses
+            .iter()
+            .enumerate()
+            .map(|(i, h)| {
+                let name = text(h, "name");
+                let status = text(h, "status");
+                let marker = if i == app.chat.selected_harness {
+                    "> "
+                } else {
+                    "  "
+                };
+                let is_active = app.chat.active_harness.as_deref() == Some(name);
+                let tag = if is_active { "*" } else { " " };
+                let style = if i == app.chat.selected_harness {
+                    Style::new().add_modifier(Modifier::REVERSED)
+                } else {
+                    Style::new()
+                };
+                Line::from(vec![
+                    Span::styled(marker, Style::new().fg(ACCENT)),
+                    Span::styled(format!("{tag}{name:<10}"), style),
+                    Span::styled(format!(" [{status}]"), Style::new().fg(Color::DarkGray)),
+                ])
+            })
+            .collect()
+    };
+    frame.render_widget(Paragraph::new(h_lines), h_inner);
+
+    // 2. Sessions pane
+    let s_style = if app.chat.pane == crate::app::ChatPane::Sessions {
+        Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)
+    } else {
+        Style::new()
+    };
+    let s_block = Block::bordered()
+        .title(" Sessions (n=new, /=search) ")
+        .border_style(s_style);
+    let s_inner = s_block.inner(session_area);
+    frame.render_widget(s_block, session_area);
+
+    let s_lines: Vec<Line> = if app.chat.sessions.is_empty() {
+        vec![Line::from(Span::styled(
+            "No sessions. Press 'n' for new",
+            Style::new().fg(Color::DarkGray),
+        ))]
+    } else {
+        app.chat
+            .sessions
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let title = text(s, "title");
+                let marker = if i == app.chat.selected_session {
+                    "> "
+                } else {
+                    "  "
+                };
+                let is_active =
+                    app.chat.active_session_id.as_deref() == s.get("id").and_then(Value::as_str);
+                let tag = if is_active { "*" } else { " " };
+                let style = if i == app.chat.selected_session {
+                    Style::new().add_modifier(Modifier::REVERSED)
+                } else {
+                    Style::new()
+                };
+                Line::from(vec![
+                    Span::styled(marker, Style::new().fg(ACCENT)),
+                    Span::styled(format!("{tag}{title}"), style),
+                ])
+            })
+            .collect()
+    };
+    frame.render_widget(Paragraph::new(s_lines), s_inner);
+
+    // 3. Conversation Messages pane
+    let m_style = if app.chat.pane == crate::app::ChatPane::Messages {
+        Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)
+    } else {
+        Style::new()
+    };
+    let sess_title = app
+        .chat
+        .active_session_title
+        .as_deref()
+        .unwrap_or("New Session");
+    let harness_str = app.chat.active_harness.as_deref().unwrap_or("agy");
+    let model_str = app.chat.active_model.as_deref().unwrap_or("-");
+    let m_block = Block::bordered()
+        .title(format!(
+            " Conversation: {sess_title} [{harness_str}:{model_str}] "
+        ))
+        .border_style(m_style);
+    let m_inner = m_block.inner(right_col);
+    frame.render_widget(m_block, right_col);
+
+    let mut m_lines: Vec<Line> = Vec::new();
+    if app.chat.messages.is_empty() && !app.chat.streaming {
+        m_lines.push(Line::from(Span::styled(
+            "No messages. Press 'i' to type a message and Enter to send.",
+            Style::new().fg(Color::DarkGray),
+        )));
+    } else {
+        for msg in &app.chat.messages {
+            let role = text(msg, "role");
+            let content = text(msg, "content");
+            let (label, style) = match role {
+                "user" => (
+                    "User: ",
+                    Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                ),
+                "assistant" => (
+                    "Assistant: ",
+                    Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
+                ),
+                _ => ("System: ", Style::new().fg(Color::DarkGray)),
+            };
+            m_lines.push(Line::from(vec![
+                Span::styled(label, style),
+                Span::raw(content),
+            ]));
+            m_lines.push(Line::raw(""));
+        }
+        if app.chat.streaming {
+            m_lines.push(Line::from(vec![
+                Span::styled(
+                    "Assistant (streaming): ",
+                    Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(&app.chat.stream_buffer),
+                Span::styled("█", Style::new().fg(Color::Yellow)),
+            ]));
+        }
+    }
+    frame.render_widget(Paragraph::new(m_lines).wrap(Wrap { trim: false }), m_inner);
+
+    // 4. Input pane
+    let (i_title, i_text, i_style) = if app.chat.searching {
+        (
+            " Search (Enter executes, Esc cancels) ",
+            format!("{}_", app.chat.search_query),
+            Style::new().fg(Color::Yellow),
+        )
+    } else if app.chat.typing {
+        (
+            " Message (Typing - Enter sends, Esc leaves) ",
+            format!("{}_", app.chat.input),
+            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        )
+    } else {
+        let style = if app.chat.pane == crate::app::ChatPane::Input {
+            Style::new().fg(ACCENT)
+        } else {
+            Style::new()
+        };
+        (
+            " Message (Press 'i' to type) ",
+            app.chat.input.clone(),
+            style,
+        )
+    };
+    frame.render_widget(
+        Paragraph::new(i_text).block(Block::bordered().title(i_title).border_style(i_style)),
+        input_area,
     );
 }

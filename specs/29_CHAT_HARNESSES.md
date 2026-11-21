@@ -1,0 +1,163 @@
+# Spec 29: Chat Harnesses and Agent CLI Drivers
+
+| | |
+|---|---|
+| **Status** | Ready. Living checklist: tick a box in the change that completes it. |
+| **Milestone** | M3 (CLI & services), M4 (Web UI & Desktop), M5 (TUI) |
+| **Decisions** | [D-74](24_DECISIONS_AND_OPEN_QUESTIONS.md) (chat with agent CLIs through `pbt chat`), [D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the CLI is the one interface) |
+| **Code** | `vector_trading/services/chat/`, `vector_trading/cli/commands/chat.py`, `web/src/pages/Chat.tsx`, `apps/tui/src/` |
+| **Related** | [28 CLI as core interface](28_CLI_CORE_AND_CLIENTS.md), [13 CLI](13_CLI.md), [19 Coding rules](19_CODING_RULES.md) |
+
+---
+
+## 1. Goal and Overview
+
+VectorTrading enables researchers, developers, and autonomous trading strategies to interact
+directly with coding agent CLIs installed on the user's workstation ("harnesses").
+Interactions take place uniformly across the CLI (`pbt chat`), the web UI, the desktop app,
+and the terminal UI (TUI).
+
+A **harness** is an autonomous agent CLI tool. Examples include Antigravity (`agy`), Claude Code
+(`claude`), Codex (`codex`), oh-my-pi (`omp`, `pi`), and others.
+
+The framework defines a clean driver abstraction:
+- **Detection**: automatic discovery of installed CLIs on `PATH` and standard user directories.
+- **Configuration**: per-harness configuration stored locally in `<home>/chat/harnesses.json`.
+- **Model discovery**: querying supported models for a harness, or specifying a custom model id.
+- **Session & message store**: local conversation history, metadata, and full-text search stored in `<home>/chat/chat.sqlite3`.
+- **Streaming send**: execution of prompt turns non-interactively, streaming deltas via NDJSON, and recording conversation state.
+- **Process management and cancellation**: graceful termination of process trees when cancelled via `CancelToken` or `VT_CANCEL_FILE`.
+
+The first implemented driver is **Antigravity (`agy`)**. All other drivers follow the same driver contract.
+
+---
+
+## 2. Driver Inventory
+
+| Harness | CLI Binary | Status | Notes |
+|---|---|---|---|
+| `agy` | `agy` | Implemented | Print mode (`agy -p "<text>" --model <m> [--conversation <id>] --output-format stream-json`) |
+| `claude` | `claude` | Planned | Claude Code CLI integration |
+| `codex` | `codex` | Planned | Codex CLI integration |
+| `omp` / `pi` | `omp`, `pi` | Planned | oh-my-pi CLI integration |
+
+---
+
+## 3. Configuration Contract
+
+Per-harness configuration is persisted in JSON format at `<home>/chat/harnesses.json`. It is never checked into git.
+
+### Schema
+
+```json
+{
+  "harnesses": {
+    "agy": {
+      "path": "/home/user/.local/bin/agy",
+      "enabled": true,
+      "default_model": "gemini-3.8-flash-low",
+      "extra_args": ["--dangerously-skip-permissions"]
+    }
+  }
+}
+```
+
+### Configuration Rules
+1. **Configured path precedence**: If `path` is specified in config and points to an executable file, it overrides auto-detection.
+2. **Atomic writes**: Saving config writes to a temporary file in the same directory (`<home>/chat/harnesses.json.tmp.<pid>`) before atomic rename/replace.
+3. **Invalid JSON handling**: Corrupted or unparseable JSON raises a descriptive `ConfigError` and never crashes the runtime.
+4. **Driver arguments (`extra_args`)**: Extra CLI flags (such as permission flags) are user-configurable per harness and default to empty.
+
+---
+
+## 4. Detection
+
+Detection discovers CLIs without requiring manual configuration:
+- Checks system `PATH` via standard path resolution.
+- Checks well-known user directories:
+  - Linux / macOS: `~/.local/bin`, `~/.cargo/bin`, `~/.npm-global/bin`, `/usr/local/bin`, `/opt/homebrew/bin`
+  - Windows: `%LOCALAPPDATA%`, `%APPDATA%\npm`, `%USERPROFILE%\.cargo\bin`
+- Verifies execution by running `<cli> --version` with a bounded timeout (2.0s). Never hangs.
+- Reports `detected: bool`, `path: str | None`, `version: str | None`.
+
+---
+
+## 5. Storage Contract (`chat.sqlite3`)
+
+Chat sessions and message history are kept in SQLite at `<home>/chat/chat.sqlite3`.
+Chat data is strictly local and private.
+
+### Database Tables
+
+```sql
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    harness TEXT NOT NULL,
+    model TEXT NOT NULL,
+    conversation_id TEXT,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    usage TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at);
+```
+
+### Search
+Full-text search indexing is implemented using SQLite `FTS5` virtual tables over `messages(content, session_id)`.
+If `FTS5` is unavailable in the Python SQLite build, search gracefully falls back to `LIKE %query%`.
+
+---
+
+## 6. Send & Streaming Event Contract
+
+When a user sends a prompt, VectorTrading passes the user's text unchanged to the agent CLI without any system prompt, prefix, or templating.
+
+When invoked with `--ndjson` or via `POST /api/v1/cli/stream`, `pbt chat send` emits NDJSON events:
+1. `{"event": "start", "session": {...}}`
+2. `{"event": "delta", "text": "..."}` (partial response tokens/chunks)
+3. `{"event": "result", "ok": true, "schema": "vt.chat.send.v1", "data": {"session": {...}, "message": {...}, "conversation_id": "...", "usage": {...}}}`
+
+If cancelled, child processes are terminated, emitting:
+- `{"event": "cancelled"}`
+- `{"event": "error", "ok": false, "schema": "vt.error.v1", "error": {"code": "CANCELLED", "message": "..."}}`
+
+---
+
+## 7. Command Inventory
+
+All commands are in the `pbt chat` group. Every command supports `--json` and `--ndjson`.
+All commands are callable via the gateway (`G`). `send` supports streaming (`S`).
+
+| Command | Schema | G | S | Description |
+|---|---|---|---|---|
+| `pbt chat harnesses` | `vt.chat.harnesses.v1` | G | | List detected and configured harnesses |
+| `pbt chat harnesses set <name>` | `vt.chat.harness_set.v1` | G | | Configure harness path, default model, enabled state, extra args |
+| `pbt chat models <harness>` | `vt.chat.models.v1` | G | | List models supported by the harness |
+| `pbt chat sessions list` | `vt.chat.sessions.list.v1` | G | | List stored chat sessions |
+| `pbt chat sessions show <id>` | `vt.chat.sessions.show.v1` | G | | Show session detail and message history |
+| `pbt chat sessions new` | `vt.chat.sessions.new.v1` | G | | Create a new chat session |
+| `pbt chat sessions rename <id> <title>` | `vt.chat.sessions.rename.v1` | G | | Rename a session |
+| `pbt chat sessions delete <id>` | `vt.chat.sessions.delete.v1` | G | | Delete a session and its messages |
+| `pbt chat search <query>` | `vt.chat.search.v1` | G | | Search across stored sessions and messages |
+| `pbt chat send <session|--new> <text>` | `vt.chat.send.v1` | G | S | Send text to a harness session, streaming output (`-` for stdin) |
+
+---
+
+## 8. Living Checklist
+
+- [x] CHAT-01: Spec 29 and Decision D-74
+- [x] CHAT-02: Core chat service (harness registry, detection, config JSON, SQLite store, Antigravity driver)
+- [x] CHAT-03: `pbt chat` CLI commands and tests in `tests/cli/test_chat.py`
+- [x] CHAT-04: Web UI Chat page (`web/src/pages/Chat.tsx`), API client wrappers, Vitest tests
+- [x] CHAT-05: Terminal UI Chat screen (`apps/tui`) and TestBackend unit tests
+- [x] CHAT-06: Verification, command allow-list export, and live smoke test

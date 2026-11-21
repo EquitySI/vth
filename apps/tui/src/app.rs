@@ -21,9 +21,10 @@ pub enum Screen {
     Paper,
     Download,
     Jobs,
+    Chat,
 }
 
-pub const SCREENS: [(Screen, &str); 7] = [
+pub const SCREENS: [(Screen, &str); 8] = [
     (Screen::Overview, "Overview"),
     (Screen::Alphas, "Alphas"),
     (Screen::Runs, "Runs"),
@@ -31,6 +32,7 @@ pub const SCREENS: [(Screen, &str); 7] = [
     (Screen::Paper, "Paper"),
     (Screen::Download, "Download"),
     (Screen::Jobs, "Jobs"),
+    (Screen::Chat, "Chat"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,9 +61,26 @@ pub enum Loaded {
     Datasets(Vec<Value>),
     Paper(Option<Value>),
     Sources(Vec<Value>),
-    Source { name: String, text: String },
-    RunDetail { run: Value, equity: Value },
-    Preview { id: String, data: Value },
+    Source {
+        name: String,
+        text: String,
+    },
+    RunDetail {
+        run: Value,
+        equity: Value,
+    },
+    Preview {
+        id: String,
+        data: Value,
+    },
+    ChatHarnesses(Vec<Value>),
+    ChatSessions(Vec<Value>),
+    ChatSessionDetail {
+        session: Value,
+        messages: Vec<Value>,
+    },
+    ChatModels(Vec<Value>),
+    ChatSearchResults(Vec<Value>),
     Failed(String),
 }
 
@@ -79,6 +98,38 @@ pub enum Msg {
         id: usize,
         result: Result<Value, String>,
     },
+    ChatStreamDelta(String),
+    ChatStreamDone(Result<Value, String>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ChatPane {
+    Harnesses,
+    #[default]
+    Sessions,
+    Messages,
+    Input,
+}
+
+#[derive(Default, Clone)]
+pub struct ChatState {
+    pub harnesses: Vec<Value>,
+    pub selected_harness: usize,
+    pub sessions: Vec<Value>,
+    pub selected_session: usize,
+    pub messages: Vec<Value>,
+    pub message_scroll: usize,
+    pub active_session_id: Option<String>,
+    pub active_session_title: Option<String>,
+    pub active_harness: Option<String>,
+    pub active_model: Option<String>,
+    pub input: String,
+    pub typing: bool,
+    pub streaming: bool,
+    pub stream_buffer: String,
+    pub pane: ChatPane,
+    pub search_query: String,
+    pub searching: bool,
 }
 
 /// The form of the Download screen. `field`: 0 source, 1 market, 2 symbols, 3 dataset id,
@@ -164,7 +215,7 @@ pub struct App {
     pub runs: Vec<Value>,
     pub datasets: Vec<Value>,
     pub paper: Option<Value>,
-    pub selected: [usize; 7],
+    pub selected: [usize; 8],
     pub source_view: Option<(String, String)>,
     pub source_scroll: u16,
     pub dl: DownloadForm,
@@ -175,6 +226,8 @@ pub struct App {
     pub status: String,
     pub quit: bool,
     next_job: usize,
+    pub chat: ChatState,
+    pub chat_pid: Pid,
 }
 
 fn text<'a>(row: &'a Value, key: &str) -> &'a str {
@@ -255,6 +308,14 @@ impl App {
             Screen::Paper => call(vec!["paper", "status"], |v| Loaded::Paper(Some(v))),
             Screen::Download => call(vec!["sources", "list"], |v| Loaded::Sources(rows_of(&v))),
             Screen::Jobs => {}
+            Screen::Chat => {
+                call(vec!["chat", "harnesses"], |v| {
+                    Loaded::ChatHarnesses(rows_of(&v))
+                });
+                call(vec!["chat", "sessions", "list"], |v| {
+                    Loaded::ChatSessions(rows_of(&v))
+                });
+            }
         }
     }
 
@@ -300,6 +361,58 @@ impl App {
                 }
                 self.refresh(backend, tx);
             }
+            Msg::ChatStreamDelta(delta) => {
+                self.chat.stream_buffer.push_str(&delta);
+            }
+            Msg::ChatStreamDone(result) => {
+                self.chat.streaming = false;
+                match result {
+                    Ok(data) => {
+                        let content = data
+                            .pointer("/message/content")
+                            .and_then(Value::as_str)
+                            .unwrap_or(&self.chat.stream_buffer)
+                            .to_owned();
+                        self.chat.messages.push(serde_json::json!({
+                            "role": "assistant",
+                            "content": content,
+                        }));
+                        if let Some(sess_id) = data.pointer("/session/id").and_then(Value::as_str) {
+                            self.chat.active_session_id = Some(sess_id.to_owned());
+                        }
+                        if let Some(title) = data.pointer("/session/title").and_then(Value::as_str)
+                        {
+                            self.chat.active_session_title = Some(title.to_owned());
+                        }
+                        self.chat.stream_buffer.clear();
+                        self.chat.message_scroll = self.chat.messages.len().saturating_sub(1);
+                        let backend = Arc::clone(backend);
+                        let tx2 = tx.clone();
+                        thread::spawn(move || {
+                            let res =
+                                backend.run(&["chat".into(), "sessions".into(), "list".into()]);
+                            if let Ok(v) = res {
+                                let _ = tx2.send(Msg::Loaded(Loaded::ChatSessions(rows_of(&v))));
+                            }
+                        });
+                    }
+                    Err(e) if e.starts_with("CANCELLED") => {
+                        self.status = "chat cancelled".to_owned();
+                        if !self.chat.stream_buffer.is_empty() {
+                            self.chat.messages.push(serde_json::json!({
+                                "role": "assistant",
+                                "content": format!("{} [cancelled]", self.chat.stream_buffer),
+                            }));
+                            self.chat.stream_buffer.clear();
+                            self.chat.message_scroll = self.chat.messages.len().saturating_sub(1);
+                        }
+                    }
+                    Err(e) => {
+                        self.status = format!("chat error: {e}");
+                        self.chat.stream_buffer.clear();
+                    }
+                }
+            }
         }
     }
 
@@ -317,6 +430,60 @@ impl App {
             }
             Loaded::RunDetail { run, equity } => self.run_detail = Some((run, equity)),
             Loaded::Preview { id, data } => self.preview = Some((id, data)),
+            Loaded::ChatHarnesses(rows) => {
+                self.chat.harnesses = rows;
+                if self.chat.active_harness.is_none() {
+                    if let Some(first) = self.chat.harnesses.first() {
+                        self.chat.active_harness =
+                            first.get("name").and_then(Value::as_str).map(str::to_owned);
+                        self.chat.active_model = first
+                            .get("default_model")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                    }
+                }
+            }
+            Loaded::ChatSessions(rows) => {
+                self.chat.sessions = rows;
+            }
+            Loaded::ChatSessionDetail { session, messages } => {
+                self.chat.active_session_id =
+                    session.get("id").and_then(Value::as_str).map(str::to_owned);
+                self.chat.active_session_title = session
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                if let Some(h) = session.get("harness").and_then(Value::as_str) {
+                    self.chat.active_harness = Some(h.to_owned());
+                }
+                if let Some(m) = session.get("model").and_then(Value::as_str) {
+                    self.chat.active_model = Some(m.to_owned());
+                }
+                self.chat.messages = messages;
+                self.chat.message_scroll = self.chat.messages.len().saturating_sub(1);
+            }
+            Loaded::ChatModels(items) => {
+                if !items.is_empty() {
+                    let curr = self.chat.active_model.as_deref().unwrap_or("");
+                    let idx = items
+                        .iter()
+                        .position(|m| text(m, "id") == curr)
+                        .map(|i| (i + 1) % items.len())
+                        .unwrap_or(0);
+                    let next = text(&items[idx], "id").to_owned();
+                    self.status = format!("model: {next}");
+                    self.chat.active_model = Some(next);
+                }
+            }
+            Loaded::ChatSearchResults(rows) => {
+                self.status = format!(
+                    "found {} messages matching '{}'",
+                    rows.len(),
+                    self.chat.search_query
+                );
+                self.chat.sessions = rows;
+                self.chat.selected_session = 0;
+            }
             Loaded::Failed(message) => self.status = message,
         }
     }
@@ -364,6 +531,9 @@ impl App {
             self.help = false;
             return;
         }
+        if self.screen() == Screen::Chat && self.chat_key(key, backend, tx) {
+            return;
+        }
         if self.screen() == Screen::Download && self.download_key(key.code, backend, tx) {
             return;
         }
@@ -383,7 +553,7 @@ impl App {
                 let prev = SCREENS[(self.index() + SCREENS.len() - 1) % SCREENS.len()].0;
                 self.goto(prev, backend, tx);
             }
-            KeyCode::Char(d @ '1'..='7') => {
+            KeyCode::Char(d @ '1'..='8') => {
                 let i = (d as usize) - ('1' as usize);
                 self.goto(SCREENS[i].0, backend, tx);
             }
@@ -618,6 +788,278 @@ impl App {
             }
         }
     }
+
+    fn chat_key(&mut self, key: KeyEvent, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) -> bool {
+        if self.chat.typing {
+            match key.code {
+                KeyCode::Esc => self.chat.typing = false,
+                KeyCode::Enter => self.send_chat(backend, tx),
+                KeyCode::Backspace => {
+                    self.chat.input.pop();
+                }
+                KeyCode::Char(c) => self.chat.input.push(c),
+                _ => {}
+            }
+            return true;
+        }
+        if self.chat.searching {
+            match key.code {
+                KeyCode::Esc => {
+                    self.chat.searching = false;
+                    self.chat.search_query.clear();
+                }
+                KeyCode::Enter => self.search_chat(backend, tx),
+                KeyCode::Backspace => {
+                    self.chat.search_query.pop();
+                }
+                KeyCode::Char(c) => self.chat.search_query.push(c),
+                _ => {}
+            }
+            return true;
+        }
+        match key.code {
+            KeyCode::Char('i') => {
+                self.chat.typing = true;
+                self.chat.pane = ChatPane::Input;
+                true
+            }
+            KeyCode::Tab => {
+                self.chat.pane = match self.chat.pane {
+                    ChatPane::Harnesses => ChatPane::Sessions,
+                    ChatPane::Sessions => ChatPane::Messages,
+                    ChatPane::Messages => ChatPane::Input,
+                    ChatPane::Input => ChatPane::Harnesses,
+                };
+                true
+            }
+            KeyCode::BackTab => {
+                self.chat.pane = match self.chat.pane {
+                    ChatPane::Harnesses => ChatPane::Input,
+                    ChatPane::Sessions => ChatPane::Harnesses,
+                    ChatPane::Messages => ChatPane::Sessions,
+                    ChatPane::Input => ChatPane::Messages,
+                };
+                true
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
+                match self.chat.pane {
+                    ChatPane::Harnesses => {
+                        if !self.chat.harnesses.is_empty() {
+                            self.chat.selected_harness =
+                                (self.chat.selected_harness + 1).min(self.chat.harnesses.len() - 1);
+                        }
+                    }
+                    ChatPane::Sessions => {
+                        if !self.chat.sessions.is_empty() {
+                            self.chat.selected_session =
+                                (self.chat.selected_session + 1).min(self.chat.sessions.len() - 1);
+                        }
+                    }
+                    ChatPane::Messages => {
+                        if !self.chat.messages.is_empty() {
+                            self.chat.message_scroll =
+                                (self.chat.message_scroll + 1).min(self.chat.messages.len() - 1);
+                        }
+                    }
+                    ChatPane::Input => {}
+                }
+                true
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                match self.chat.pane {
+                    ChatPane::Harnesses => {
+                        self.chat.selected_harness = self.chat.selected_harness.saturating_sub(1);
+                    }
+                    ChatPane::Sessions => {
+                        self.chat.selected_session = self.chat.selected_session.saturating_sub(1);
+                    }
+                    ChatPane::Messages => {
+                        self.chat.message_scroll = self.chat.message_scroll.saturating_sub(1);
+                    }
+                    ChatPane::Input => {}
+                }
+                true
+            }
+            KeyCode::Enter => {
+                match self.chat.pane {
+                    ChatPane::Sessions => self.open_selected_session(backend, tx),
+                    ChatPane::Harnesses => {
+                        if let Some(h) = self.chat.harnesses.get(self.chat.selected_harness) {
+                            self.chat.active_harness =
+                                h.get("name").and_then(Value::as_str).map(str::to_owned);
+                            self.chat.active_model = h
+                                .get("default_model")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned);
+                        }
+                    }
+                    ChatPane::Input => self.chat.typing = true,
+                    ChatPane::Messages => {}
+                }
+                true
+            }
+            KeyCode::Char('n') => {
+                self.chat.active_session_id = None;
+                self.chat.active_session_title = Some("New Session".to_owned());
+                self.chat.messages.clear();
+                self.chat.message_scroll = 0;
+                self.chat.pane = ChatPane::Input;
+                self.chat.typing = true;
+                self.status = "new session; type your message".to_owned();
+                true
+            }
+            KeyCode::Char('m') => {
+                self.cycle_model(backend, tx);
+                true
+            }
+            KeyCode::Char('/') => {
+                self.chat.searching = true;
+                self.chat.search_query.clear();
+                true
+            }
+            KeyCode::Char('c') if self.chat.streaming => {
+                self.cancel_chat();
+                true
+            }
+            KeyCode::Char('r') => {
+                self.refresh(backend, tx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn send_chat(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) {
+        let text = self.chat.input.trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        self.chat.input.clear();
+        self.chat.typing = false;
+        self.chat.streaming = true;
+        self.chat.stream_buffer.clear();
+        self.chat.messages.push(serde_json::json!({
+            "role": "user",
+            "content": text,
+        }));
+        self.chat.message_scroll = self.chat.messages.len().saturating_sub(1);
+
+        let mut argv = vec!["chat".to_owned(), "send".to_owned()];
+        if let Some(sess_id) = &self.chat.active_session_id {
+            argv.push(sess_id.clone());
+        } else {
+            argv.push("--new".to_owned());
+            if let Some(harness) = &self.chat.active_harness {
+                argv.extend(["--harness".to_owned(), harness.clone()]);
+            }
+            if let Some(model) = &self.chat.active_model {
+                argv.extend(["--model".to_owned(), model.clone()]);
+            }
+        }
+        argv.push(text);
+
+        let pid = Arc::clone(&self.chat_pid);
+        let backend = Arc::clone(backend);
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let event_tx = tx.clone();
+            let result = backend.stream(&argv, &pid, &mut |event| {
+                if event.get("event").and_then(Value::as_str) == Some("delta") {
+                    if let Some(delta) = event.get("text").and_then(Value::as_str) {
+                        let _ = event_tx.send(Msg::ChatStreamDelta(delta.to_owned()));
+                    }
+                }
+            });
+            let _ = tx.send(Msg::ChatStreamDone(result));
+        });
+    }
+
+    fn cancel_chat(&mut self) {
+        if self.chat.streaming {
+            if let Some(handle) = self.chat_pid.lock().ok().and_then(|p| p.clone()) {
+                cancel(&handle);
+                self.status = "cancelling chat stream...".to_owned();
+            }
+        }
+    }
+
+    fn open_selected_session(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) {
+        let Some(sess) = self.chat.sessions.get(self.chat.selected_session) else {
+            return;
+        };
+        let id = text(sess, "id").to_owned();
+        if id.is_empty() {
+            return;
+        }
+        let backend = Arc::clone(backend);
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let res = backend.run(&["chat".into(), "sessions".into(), "show".into(), id]);
+            match res {
+                Ok(data) => {
+                    let session = data.get("session").cloned().unwrap_or(data.clone());
+                    let messages = rows_of(
+                        &data
+                            .get("messages")
+                            .cloned()
+                            .unwrap_or(Value::Array(vec![])),
+                    );
+                    let _ = tx.send(Msg::Loaded(Loaded::ChatSessionDetail { session, messages }));
+                }
+                Err(e) => {
+                    let _ = tx.send(Msg::Loaded(Loaded::Failed(e)));
+                }
+            }
+        });
+    }
+
+    fn cycle_model(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) {
+        let harness = self
+            .chat
+            .active_harness
+            .clone()
+            .or_else(|| {
+                self.chat
+                    .harnesses
+                    .first()
+                    .and_then(|h| h.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "agy".to_owned());
+        let backend = Arc::clone(backend);
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let res = backend.run(&["chat".into(), "models".into(), harness.clone()]);
+            match res {
+                Ok(data) => {
+                    let items = rows_of(&data);
+                    let _ = tx.send(Msg::Loaded(Loaded::ChatModels(items)));
+                }
+                Err(e) => {
+                    let _ = tx.send(Msg::Loaded(Loaded::Failed(e)));
+                }
+            }
+        });
+    }
+
+    fn search_chat(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) {
+        let query = self.chat.search_query.trim().to_owned();
+        self.chat.searching = false;
+        if query.is_empty() {
+            return;
+        }
+        let backend = Arc::clone(backend);
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let argv = vec!["chat".to_owned(), "search".to_owned(), query];
+            let loaded = match backend.run(&argv) {
+                Ok(data) => Loaded::ChatSearchResults(rows_of(&data)),
+                Err(e) => Loaded::Failed(e),
+            };
+            let _ = tx.send(Msg::Loaded(loaded));
+        });
+    }
 }
 
 /// The `items` list of a command's data (or the data itself when it is a list).
@@ -689,16 +1131,85 @@ mod tests {
                 ["paper", "status"] => {
                     json!({"session": {"id": "p_1", "alpha": "momo", "feed": "dataset:d1", "profile": "binance_spot"}, "control_state": "running", "last_bar": "2024-01-02T00:00:00Z", "equity": 10100.0, "cash": 50.0, "drawdown": -0.01, "positions": [{"symbol": "A", "qty": 2.0, "avg_price": 10.0, "market_value": 21.0}]})
                 }
+                ["chat", "harnesses"] => json!({"items": [
+                    {
+                        "name": "agy",
+                        "display_name": "Antigravity",
+                        "status": "ready",
+                        "detected": true,
+                        "path": "/bin/agy",
+                        "version": "1.0",
+                        "enabled": true,
+                        "default_model": "gemini-3.8-flash-low",
+                        "extra_args": []
+                    }
+                ]}),
+                ["chat", "sessions", "list", ..] => json!({"items": [
+                    {
+                        "id": "s_1",
+                        "title": "Alpha Research Chat",
+                        "harness": "agy",
+                        "model": "gemini-3.8-flash-low",
+                        "created_at": "2026-11-21T10:00:00Z",
+                        "updated_at": "2026-11-21T10:05:00Z",
+                        "message_count": 2
+                    }
+                ]}),
+                ["chat", "sessions", "show", _] => json!({
+                    "session": {
+                        "id": "s_1",
+                        "title": "Alpha Research Chat",
+                        "harness": "agy",
+                        "model": "gemini-3.8-flash-low"
+                    },
+                    "messages": [
+                        {"id": "m_1", "role": "user", "content": "How to create momentum alpha?"},
+                        {"id": "m_2", "role": "assistant", "content": "You can use the ta operators."}
+                    ]
+                }),
+                ["chat", "sessions", "new", ..] => json!({
+                    "id": "s_2",
+                    "title": "New Chat",
+                    "harness": "agy",
+                    "model": "gemini-3.8-flash-low"
+                }),
+                ["chat", "models", _] => json!({
+                    "harness": "agy",
+                    "items": [
+                        {"id": "gemini-3.8-flash-low", "name": "Flash Low", "is_default": true},
+                        {"id": "gemini-3.8-flash-high", "name": "Flash High", "is_default": false}
+                    ]
+                }),
+                ["chat", "search", _, ..] => json!({
+                    "query": "momentum",
+                    "items": [
+                        {
+                            "id": "s_1",
+                            "title": "Alpha Research Chat",
+                            "snippet": "momentum alpha"
+                        }
+                    ]
+                }),
                 _ => return Err(format!("unexpected {words:?}")),
             })
         }
 
         fn stream(
             &self,
-            _argv: &[String],
+            argv: &[String],
             _pid: &Pid,
             on_event: &mut dyn FnMut(Value),
         ) -> Result<Value, String> {
+            let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+            if words.len() >= 2 && words[0] == "chat" && words[1] == "send" {
+                on_event(json!({"event": "delta", "text": "Hello "}));
+                on_event(json!({"event": "delta", "text": "world!"}));
+                return Ok(json!({
+                    "session": {"id": "s_1", "title": "Chat"},
+                    "message": {"id": "m_3", "role": "assistant", "content": "Hello world!"},
+                    "conversation_id": "c_1"
+                }));
+            }
             on_event(json!({"event": "progress", "percent": 50.0, "label": "half"}));
             Ok(json!({"run_id": "r_9"}))
         }
@@ -770,7 +1281,7 @@ mod tests {
         let app = session(&[KeyCode::BackTab]);
         assert_eq!(
             app.screen(),
-            Screen::Jobs,
+            Screen::Chat,
             "Shift-Tab from the first screen wraps"
         );
     }
@@ -914,5 +1425,87 @@ mod tests {
         let mut app = App::new();
         app.update(Msg::Quit, &backend, &tx);
         assert!(app.quit);
+    }
+
+    #[test]
+    fn chat_screen_loads_harnesses_and_sessions() {
+        let app = session(&[KeyCode::Char('8')]);
+        assert_eq!(app.screen(), Screen::Chat);
+        let screen = screen_text(&app);
+        assert!(
+            screen.contains("agy") && screen.contains("Alpha Research Chat"),
+            "{screen}"
+        );
+        assert_eq!(app.chat.harnesses.len(), 1);
+        assert_eq!(app.chat.sessions.len(), 1);
+    }
+
+    #[test]
+    fn chat_tab_cycles_focus_between_panes() {
+        let app = session(&[KeyCode::Char('8')]);
+        assert_eq!(app.chat.pane, ChatPane::Sessions);
+        let app = session(&[KeyCode::Char('8'), KeyCode::Tab]);
+        assert_eq!(app.chat.pane, ChatPane::Messages);
+        let app = session(&[KeyCode::Char('8'), KeyCode::Tab, KeyCode::Tab]);
+        assert_eq!(app.chat.pane, ChatPane::Input);
+        let app = session(&[KeyCode::Char('8'), KeyCode::Tab, KeyCode::Tab, KeyCode::Tab]);
+        assert_eq!(app.chat.pane, ChatPane::Harnesses);
+        let app = session(&[
+            KeyCode::Char('8'),
+            KeyCode::Tab,
+            KeyCode::Tab,
+            KeyCode::Tab,
+            KeyCode::Tab,
+        ]);
+        assert_eq!(app.chat.pane, ChatPane::Sessions);
+    }
+
+    #[test]
+    fn chat_enter_on_session_opens_history() {
+        let app = session(&[KeyCode::Char('8'), KeyCode::Enter]);
+        let screen = screen_text(&app);
+        assert!(
+            screen.contains("How to create momentum alpha?") && screen.contains("ta operators"),
+            "{screen}"
+        );
+        assert_eq!(app.chat.messages.len(), 2);
+    }
+
+    #[test]
+    fn chat_typing_and_sending_dispatches_chat_send_and_accumulates_stream() {
+        let keys = [
+            KeyCode::Char('8'),
+            KeyCode::Char('i'),
+            KeyCode::Char('h'),
+            KeyCode::Char('i'),
+            KeyCode::Enter,
+        ];
+        let app = session(&keys);
+        let screen = screen_text(&app);
+        assert!(screen.contains("Hello world!"), "{screen}");
+        assert!(app.chat.messages.iter().any(|m| text(m, "content") == "hi"));
+        assert!(app
+            .chat
+            .messages
+            .iter()
+            .any(|m| text(m, "content") == "Hello world!"));
+    }
+
+    #[test]
+    fn chat_cancel_stream() {
+        let mut app = App::new();
+        app.chat.streaming = true;
+        let cancel_file =
+            std::env::temp_dir().join(format!("vt-test-cancel-{}", std::process::id()));
+        if let Ok(mut slot) = app.chat_pid.lock() {
+            *slot = Some(crate::backend::Handle {
+                pid: std::process::id(),
+                cancel_file: cancel_file.clone(),
+            });
+        }
+        app.cancel_chat();
+        assert!(cancel_file.exists());
+        let _ = std::fs::remove_file(cancel_file);
+        assert!(app.status.contains("cancelling"));
     }
 }

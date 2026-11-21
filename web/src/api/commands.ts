@@ -235,3 +235,128 @@ function selectionArgs(b: Obj): string[] {
 export const profilesList = async () => (await run<{ items: Schemas["ProfileRow"][] }>(["profiles", "list"])).items;
 export const validateProfile = (yaml: string) =>
   run<{ valid: boolean; problems: string[]; profile: Obj | null }>(["profiles", "validate", "-"], yaml);
+
+// -- chat harnesses, sessions, search ---------------------------------------------------------
+
+export interface HarnessInfo {
+  name: string;
+  display_name: string;
+  status: "ready" | "not_detected" | "disabled" | "planned";
+  detected: boolean;
+  path: string | null;
+  version: string | null;
+  enabled: boolean;
+  default_model: string;
+  extra_args: string[];
+}
+
+export interface ModelInfo {
+  id: string;
+  name: string;
+  description?: string;
+  is_default: boolean;
+}
+
+export interface ChatSession {
+  id: string;
+  harness: string;
+  model: string;
+  conversation_id: string | null;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  session_id: string;
+  role: "user" | "assistant";
+  content: string;
+  created_at: string;
+  usage?: Record<string, unknown> | null;
+}
+
+export interface ChatSearchResult {
+  message_id: string;
+  session_id: string;
+  session_title: string;
+  harness: string;
+  model: string;
+  role: string;
+  content: string;
+  created_at: string;
+}
+
+export const chatHarnessesList = async () =>
+  (await run<{ items: HarnessInfo[] }>(["chat", "harnesses"])).items;
+
+export const chatHarnessSet = (
+  name: string,
+  opts: {
+    path?: string | null;
+    model?: string | null;
+    enabled?: boolean | null;
+    extra_args?: string[] | null;
+  },
+) =>
+  run<HarnessInfo>([
+    "chat",
+    "harnesses",
+    "set",
+    name,
+    ...opt("path", opts.path),
+    ...opt("model", opts.model),
+    ...(opts.enabled === true ? ["--enable"] : opts.enabled === false ? ["--disable"] : []),
+    ...(opts.extra_args ?? []).flatMap((a) => ["--arg", a]),
+  ]);
+
+export const chatModels = async (harness: string) =>
+  (await run<{ harness: string; items: ModelInfo[] }>(["chat", "models", harness])).items;
+
+export const chatSessionsList = async (limit = 100) =>
+  (await run<{ items: ChatSession[] }>(["chat", "sessions", "list", ...opt("limit", limit)])).items;
+
+export const chatSessionShow = (sessionId: string) =>
+  run<{ session: ChatSession; messages: ChatMessage[] }>(["chat", "sessions", "show", sessionId]);
+
+export const chatSessionNew = (b?: { harness?: string; model?: string; title?: string }) =>
+  run<ChatSession>([
+    "chat",
+    "sessions",
+    "new",
+    ...opt("harness", b?.harness),
+    ...opt("model", b?.model),
+    ...opt("title", b?.title),
+  ]);
+
+export const chatSessionRename = (sessionId: string, title: string) =>
+  run<ChatSession>(["chat", "sessions", "rename", sessionId, title]);
+
+export const chatSessionDelete = (sessionId: string) =>
+  run<{ id: string; deleted: boolean }>(["chat", "sessions", "delete", sessionId]);
+
+export const chatSearch = async (query: string, limit = 50) =>
+  (await run<{ query: string; items: ChatSearchResult[] }>(["chat", "search", query, ...opt("limit", limit)])).items;
+
+export const startChatSend = (
+  b: {
+    sessionId?: string | null;
+    prompt: string;
+    harness?: string;
+    model?: string;
+    isNew?: boolean;
+  },
+  onDone?: DoneHook,
+) => {
+  const argv = [
+    "chat",
+    "send",
+    ...(b.isNew ? ["--new"] : b.sessionId ? [b.sessionId] : []),
+    ...opt("harness", b.harness),
+    ...opt("model", b.model),
+    b.prompt,
+  ];
+  return startJob("chat", `Chat: ${b.prompt.slice(0, 30)}`, argv, { onDone });
+};
+

@@ -11,7 +11,17 @@ from typing import Any
 import typer
 
 from vector_trading.cli import runner
-from vector_trading.cli.commands import alphas, backtests, core, data, paper, profiles, runs, serve
+from vector_trading.cli.commands import (
+    alphas,
+    backtests,
+    chat,
+    core,
+    data,
+    paper,
+    profiles,
+    runs,
+    serve,
+)
 
 app = typer.Typer(
     name="pbt",
@@ -28,6 +38,7 @@ runs.add(app)
 data.add(app)
 serve.add(app)
 paper.add(app)
+chat.add(app)
 
 
 def root_command() -> Any:

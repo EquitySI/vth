@@ -120,6 +120,7 @@ markers = [
     "perf: checks a time budget",
     "reference: needs TA-Lib installed (used to regenerate golden values)",
     "live: needs a broker sandbox",
+    "network: calls real external agent CLI or network (skipped by default)",
 ]
 
 [tool.coverage.run]

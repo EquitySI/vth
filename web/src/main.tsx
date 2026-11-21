@@ -5,6 +5,7 @@ import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { appStatus, isDesktop } from "./api/desktop";
 import { Layout } from "./components/Layout";
 import { Alphas } from "./pages/Alphas";
+import { Chat } from "./pages/Chat";
 import { DatasetView } from "./pages/DatasetView";
 import { Datasets } from "./pages/Datasets";
 import { Download } from "./pages/Download";
@@ -52,6 +53,7 @@ const router = createBrowserRouter([
       { path: "/datasets/download", element: <Download /> },
       { path: "/datasets/:id", element: <DatasetView /> },
       { path: "/profiles", element: <Profiles /> },
+      { path: "/chat", element: <Chat /> },
       { path: "/setup", element: <Setup /> },
     ],
   },

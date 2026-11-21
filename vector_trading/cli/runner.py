@@ -455,8 +455,8 @@ def _fail(env: Env, error: dict[str, Any], code: int) -> Any:
 
 def resolve(argv: list[str]) -> CommandSpec | None:
     """The registered command an argv starts with (the longest match), if any."""
-    words = [w for w in argv if not w.startswith("-")][:2]
-    for size in (2, 1):
+    words = [w for w in argv if not w.startswith("-")][:3]
+    for size in (3, 2, 1):
         key = " ".join(words[:size])
         if len(words) >= size and key in REGISTRY:
             return REGISTRY[key]
