@@ -46,17 +46,50 @@ One Python process serves the API and the UI; the hot paths are Rust (see `specs
 python3 -m venv .venv && source .venv/bin/activate
 pip install maturin && maturin develop --release   # builds the Rust extension and installs the package
 (cd web && npm install && npm run build)           # builds the UI into web/dist
-pbt sample                                         # writes data/sample_panel.parquet
-pbt serve                                          # UI and API on http://127.0.0.1:8000  (API docs: /docs)
+pbt data sample                                     # writes data/sample_panel.parquet
+pbt ui                                              # the web UI on http://127.0.0.1:8000 (gateway: /api/v1/cli)
 ```
 
-During UI development run `pbt serve` and `cd web && npm run dev` (Vite on :5173 proxies `/api`).
+### One interface: the `pbt` command line
+
+Every feature is a `pbt` command ([Spec 28](specs/28_CLI_CORE_AND_CLIENTS.md)). Output is plain text;
+`--json` prints one envelope, `--ndjson` prints progress events. The terminal UI, the web UI and the
+desktop app only run these commands.
 
 ```bash
-pbt alphas                                          # list alphas and their parameters
-pbt backtest sample_momentum -p lookback=10         # run from the terminal; the run is stored
-npm run export:api && npm run gen:api               # (in web/) regenerate the TypeScript API types
-pytest && (cd web && npm run check)                 # tests; Playwright flows: npx playwright test
+pbt alphas list                                     # alphas and their parameters
+pbt backtest -a sample_momentum -d sample_panel     # text summary; the run is stored
+pbt backtest -a sample_momentum -d sample_panel --stop-loss 0.03 --max-drawdown 0.2 --json
+pbt compare -a sample_momentum -d sample_panel --stop-loss 0.03   # raw, with risk controls, benchmark
+pbt runs list / show R / export R --what trades / compare R1 R2
+pbt optimize -a sample_momentum -d sample_panel -g lookback=10..30:10
+pbt data download -s dnse -m futures --symbols VN30F1M --id vn30f --interval 1d
+pbt paper start -a sample_momentum --feed dataset:sample_panel --max-order-value 2000
+pbt paper status / pause / resume / stop --flatten
+pbt --help                                          # the whole command tree
+```
+
+### Continuous integration and releases
+
+Pull requests and pushes to `main` only **validate** (ruff, mypy, Rust fmt/clippy/tests, the Python
+tests with coverage gates, the web and terminal UI checks). Nothing is built for distribution
+there. A **release** builds everything for Linux, macOS and Windows: push a tag `vX.Y.Z` that
+matches `pyproject.toml`, or run the *release* workflow by hand with *dry run* to try it. It
+produces the Python wheels, the desktop installers (`.deb`, AppImage, `.dmg`, `.msi`, setup `.exe`,
+each with a bundled `pbt`) and the `pbt-tui` binaries, and attaches them to the GitHub release.
+
+### Clients
+
+| Client | Start | Notes |
+|---|---|---|
+| Web UI | `pbt ui` (or `pbt serve`) | Vite + React; talks to the gateway `POST /api/v1/cli`; `cd web && npm run dev` for development |
+| Desktop app | `cd apps/desktop && npm install && npm run dev` | Tauri 2 around the same UI; runs `pbt` as a child process ([apps/desktop/README.md](apps/desktop/README.md)) |
+| Terminal UI | `cd apps/tui && cargo install --path . && pbt tui` | Rust, `ratatui`; one static binary `pbt-tui` |
+
+```bash
+pytest                                              # Python tests, including tests/cli
+cargo test --workspace                              # Rust core; apps/tui and apps/desktop/src-tauri have their own
+(cd web && npm run check && npx playwright test)    # web: types, unit tests, build; browser flows need `pbt serve --port 8123`
 ```
 
 The editor offers completion for every `ta.*` operator (kind, memory class, tier and parameters),
@@ -106,7 +139,7 @@ weights = evaluate(get_alpha("sample_momentum"), df, {"lookback": 20})
 result = _core.simulate(df, weights, profiles.get_profile(settings, "vn_stock_hose"))
 print(result.metrics)
 ```
-The same run from the terminal: `pbt backtest sample_momentum -p lookback=20`.
+The same run from the terminal: `pbt backtest -a sample_momentum -d sample_panel -P lookback=20`.
 
 ### 3. Download Data (Parquet, background job)
 Open **Datasets -> Download** in the UI, or call the API. A download is a job: it reports a percentage

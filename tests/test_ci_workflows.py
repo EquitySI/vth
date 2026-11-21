@@ -45,6 +45,7 @@ def test_workflow_files_exist() -> None:
         "nightly.yml",
         "web.yml",
         "docs.yml",
+        "release.yml",
         "check_coverage.py",
     ]
     for filename in required_files:
@@ -121,6 +122,25 @@ def test_rust_job_checks_format_lint_and_tests() -> None:
     assert "cargo fmt --all --check" in commands
     assert "cargo clippy --workspace --all-targets -- -D warnings" in commands
     assert "cargo test --workspace" in commands
+
+
+def test_release_workflow_builds_installers_for_every_system() -> None:
+    """Installers are built on a tag (or by hand), never on a pull request."""
+    data = _load_workflow("release.yml")
+    triggers = data["on"]
+    assert triggers["push"]["tags"] == ["v*"]
+    assert "workflow_dispatch" in triggers
+    assert "pull_request" not in triggers
+    jobs = data["jobs"]
+    assert {"version", "wheels", "desktop", "tui", "publish"} <= set(jobs)
+    systems = {row["os"] for row in jobs["desktop"]["strategy"]["matrix"]["include"]}
+    assert systems == {"ubuntu-latest", "macos-latest", "windows-latest"}
+    bundles = {
+        row["os"]: row["bundles"] for row in jobs["desktop"]["strategy"]["matrix"]["include"]
+    }
+    assert "deb" in bundles["ubuntu-latest"] and "dmg" in bundles["macos-latest"]
+    assert "msi" in bundles["windows-latest"]
+    assert "startsWith(github.ref, 'refs/tags/v')" in jobs["publish"]["if"]
 
 
 def test_nightly_workflow_structure() -> None:
