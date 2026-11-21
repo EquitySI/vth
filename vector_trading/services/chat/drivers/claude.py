@@ -109,6 +109,7 @@ class ClaudeDriver(Driver):
         try:
             res = subprocess.run(  # noqa: S603
                 [path, "--version"],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 timeout=2.0,
@@ -171,6 +172,7 @@ class ClaudeDriver(Driver):
         try:
             proc = subprocess.Popen(  # noqa: S603
                 argv,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
