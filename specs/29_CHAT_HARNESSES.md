@@ -37,7 +37,7 @@ The first implemented driver is **Antigravity (`agy`)**. All other drivers follo
 | Harness | CLI Binary | Status | Notes |
 |---|---|---|---|
 | `agy` | `agy` | Implemented | Print mode (`agy -p "<text>" --model <m> [--conversation <id>] --output-format stream-json`) |
-| `claude` | `claude` | Planned | Claude Code CLI integration |
+| `claude` | `claude` | Implemented | Print mode (`claude -p "<text>" [--model <m>] [--resume <id>] --verbose --output-format stream-json --include-partial-messages`) |
 | `codex` | `codex` | Planned | Codex CLI integration |
 | `omp` / `pi` | `omp`, `pi` | Planned | oh-my-pi CLI integration |
 
@@ -131,6 +131,24 @@ If cancelled, child processes are terminated, emitting:
 - `{"event": "cancelled"}`
 - `{"event": "error", "ok": false, "schema": "vt.error.v1", "error": {"code": "CANCELLED", "message": "..."}}`
 
+### 6.1 Claude Code Protocol
+
+Claude Code (`claude`) is driven via non-interactive print mode with NDJSON event streaming:
+
+```bash
+claude -p "<text>" [--model <model>] [--resume <session-id>] --verbose --output-format stream-json --include-partial-messages [extra_args]
+```
+
+Key protocol characteristics:
+- **Print mode constraints**: When using `-p` / `--print`, `--output-format stream-json` requires `--verbose`.
+- **Session management & resume**: Claude Code assigns a UUID `session_id` arriving in the initial `{"type": "system", "subtype": "init", "session_id": "..."}` event and in the final `{"type": "result", "session_id": "..."}` event. VectorTrading captures this identifier as `conversation_id`. Follow-up messages in the same session resume the conversation by passing `--resume <session-id>`.
+- **Streaming token deltas**: When `--include-partial-messages` is enabled, partial text chunks arrive as:
+  `{"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "..."}}}`
+  These are mapped directly into VectorTrading `delta` events (`{"event": "delta", "text": "..."}`).
+- **Message completion**: An `assistant` message event `{"type": "assistant", "message": {"content": [{"type": "text", "text": "..."}]}}` provides a fallback full text when token deltas are not emitted.
+- **Turn completion & usage**: The final event is `{"type": "result", "subtype": "success", "is_error": false, "result": "...", "session_id": "...", "total_cost_usd": ..., "usage": {...}}`. It provides the finalized response text, token counts (`input_tokens`, `output_tokens`, cache read/write tokens), and dollar cost.
+- **Error handling**: When an error occurs (such as an invalid model name or API failure), Claude Code outputs `{"type": "result", "is_error": true, "result": "..."}` and exits with a non-zero code. The driver surfaces the error description from `result` or `stderr` as a `ConfigError`.
+
 ---
 
 ## 7. Command Inventory
@@ -161,3 +179,4 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 - [x] CHAT-04: Web UI Chat page (`web/src/pages/Chat.tsx`), API client wrappers, Vitest tests
 - [x] CHAT-05: Terminal UI Chat screen (`apps/tui`) and TestBackend unit tests
 - [x] CHAT-06: Verification, command allow-list export, and live smoke test
+- [x] CHAT-07: Claude Code driver (detection, models, streaming send with session resume, tests)

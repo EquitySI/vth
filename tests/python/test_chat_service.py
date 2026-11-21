@@ -141,7 +141,7 @@ def test_harness_detection_and_listing(tmp_path: Path) -> None:
     assert "agy" in names
     assert names["agy"].status == "ready"
     assert "claude" in names
-    assert names["claude"].status == "planned"
+    assert names["claude"].status in ("ready", "not_detected")
 
 
 def test_agy_driver_models(tmp_path: Path) -> None:

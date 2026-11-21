@@ -16,6 +16,7 @@ from typing import Any
 from vector_trading.errors import ConfigError
 from vector_trading.services.chat.drivers import (
     AntigravityDriver,
+    ClaudeDriver,
     Driver,
     PlannedDriver,
 )
@@ -36,7 +37,7 @@ __all__ = [
 
 KNOWN_DRIVERS: dict[str, Driver] = {
     "agy": AntigravityDriver(),
-    "claude": PlannedDriver("claude", "Claude Code"),
+    "claude": ClaudeDriver(),
     "codex": PlannedDriver("codex", "Codex"),
     "omp": PlannedDriver("omp", "oh-my-pi"),
 }
