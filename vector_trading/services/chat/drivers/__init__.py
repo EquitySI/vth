@@ -10,13 +10,21 @@ from vector_trading.services.chat.drivers.base import (
     terminate_process_tree,
 )
 from vector_trading.services.chat.drivers.claude import ClaudeDriver
+from vector_trading.services.chat.drivers.omp import (
+    DEFAULT_OMP_MODELS,
+    OhMyPiDriver,
+    OmpDriver,
+)
 
 __all__ = [
+    "DEFAULT_OMP_MODELS",
     "AntigravityDriver",
     "ClaudeDriver",
     "Driver",
     "DriverResult",
     "ModelInfo",
+    "OhMyPiDriver",
+    "OmpDriver",
     "PlannedDriver",
     "SendRequest",
     "terminate_process_tree",

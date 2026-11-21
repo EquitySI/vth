@@ -1,0 +1,341 @@
+"""oh-my-pi (omp) driver for coding agent chat.
+
+Implements CLI discovery, model enumeration, and streaming non-interactive print mode
+via ``omp -p --mode json [--model <m>] [--resume <id>] <prompt>``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+from vector_trading.errors import CancelledError, ConfigError
+from vector_trading.services.chat.drivers.base import (
+    Driver,
+    ModelInfo,
+    SendRequest,
+    terminate_process_tree,
+)
+
+__all__ = ["DEFAULT_OMP_MODELS", "OhMyPiDriver", "OmpDriver"]
+
+logger = logging.getLogger(__name__)
+
+ANSI_ESCAPE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+
+DEFAULT_OMP_MODELS = [
+    ModelInfo("gemini-2.5-flash", "Gemini 2.5 Flash", is_default=True),
+    ModelInfo("gemini-2.5-pro", "Gemini 2.5 Pro"),
+    ModelInfo("claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)"),
+    ModelInfo("claude-opus-4-6-thinking", "Claude Opus 4.6 (Thinking)"),
+    ModelInfo("gpt-5.2", "GPT-5.2"),
+    ModelInfo("gpt-4o", "GPT-4o"),
+    ModelInfo("gpt-4o-mini", "GPT-4o Mini"),
+]
+
+
+class OmpDriver(Driver):
+    """Driver for the oh-my-pi (omp) coding agent CLI."""
+
+    def __init__(self) -> None:
+        self.name = "omp"
+        self.display_name = "oh-my-pi"
+        self.binary_names = ["omp"]
+        self.default_model = "gemini-2.5-flash"
+        self._active_proc: subprocess.Popen[Any] | None = None
+        self._cancelled = False
+        self._lock = threading.Lock()
+
+    def _candidate_paths(self) -> list[Path]:
+        candidates: list[Path] = []
+        which_path = shutil.which("omp")
+        if which_path:
+            candidates.append(Path(which_path))
+
+        home = Path.home()
+        candidates.extend(
+            [
+                home / ".local" / "bin" / "omp",
+                home / ".cargo" / "bin" / "omp",
+                home / ".npm-global" / "bin" / "omp",
+                Path("/usr/local/bin/omp"),
+                Path("/opt/homebrew/bin/omp"),
+            ]
+        )
+
+        if sys.platform == "win32":
+            local_app_data = os.environ.get("LOCALAPPDATA")
+            if local_app_data:
+                candidates.append(Path(local_app_data) / "Programs" / "omp" / "omp.exe")
+            app_data = os.environ.get("APPDATA")
+            if app_data:
+                candidates.append(Path(app_data) / "npm" / "omp.cmd")
+            candidates.append(home / ".cargo" / "bin" / "omp.exe")
+
+        seen: set[str] = set()
+        unique: list[Path] = []
+        for path in candidates:
+            resolved = str(path.resolve()) if path.exists() else str(path)
+            if resolved not in seen:
+                seen.add(resolved)
+                unique.append(path)
+        return unique
+
+    def detect(self, configured_path: str | None = None) -> tuple[str | None, str | None]:
+        """Detect omp path and version. Configured path overrides auto-detection."""
+        if configured_path:
+            p = Path(configured_path).resolve()
+            if p.is_file() and os.access(p, os.X_OK):
+                ver = self._probe_version(str(p))
+                if ver is not None:
+                    return (str(p), ver)
+            return (None, None)
+
+        for candidate in self._candidate_paths():
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                ver = self._probe_version(str(candidate))
+                if ver is not None:
+                    return (str(candidate.resolve()), ver)
+        return (None, None)
+
+    def _probe_version(self, path: str) -> str | None:
+        try:
+            res = subprocess.run(  # noqa: S603
+                [path, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            if res.returncode == 0:
+                out = res.stdout.strip()
+                if out:
+                    return out.splitlines()[0].strip()
+                err = res.stderr.strip()
+                if err:
+                    return err.splitlines()[0].strip()
+        except Exception:
+            return None
+        return None
+
+    def models(self, binary_path: str) -> list[ModelInfo]:
+        """Query available models from ``omp models --json``."""
+        try:
+            res = subprocess.run(  # noqa: S603
+                [binary_path, "models", "--json"],
+                capture_output=True,
+                text=True,
+                timeout=10.0,
+                check=False,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                data = json.loads(res.stdout)
+                if isinstance(data, dict):
+                    items = data.get("models")
+                    if isinstance(items, list) and items:
+                        parsed: list[ModelInfo] = []
+                        for item in items:
+                            if not isinstance(item, dict):
+                                continue
+                            m_id = str(item.get("selector") or item.get("id") or "").strip()
+                            if not m_id:
+                                continue
+                            m_name = str(item.get("name") or m_id).strip()
+                            desc = str(item.get("description") or "").strip()
+                            parsed.append(
+                                ModelInfo(
+                                    id=m_id,
+                                    name=m_name,
+                                    description=desc,
+                                    is_default=(m_id == self.default_model),
+                                )
+                            )
+                        if parsed:
+                            return parsed
+        except Exception as exc:
+            logger.debug("Failed to query models from %s: %s", binary_path, exc)
+
+        return list(DEFAULT_OMP_MODELS)
+
+    def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
+        """Stream reply events for a prompt."""
+        argv = [binary_path, "-p", "--mode", "json"]
+        model = request.model or self.default_model
+        if model:
+            argv.extend(["--model", model])
+        if request.conversation_id:
+            argv.extend(["--resume", request.conversation_id])
+        if request.extra_args:
+            argv.extend(request.extra_args)
+        argv.append(request.prompt)
+
+        self._cancelled = False
+        stop_watcher = threading.Event()
+        cancel_file = os.environ.get("VT_CANCEL_FILE")
+
+        def watch_cancel(proc: subprocess.Popen[Any]) -> None:
+            while not stop_watcher.wait(0.05):
+                file_cancelled = bool(cancel_file and os.path.exists(cancel_file))
+                token_cancelled = request.cancel_token is not None and getattr(
+                    request.cancel_token, "cancelled", False
+                )
+                if self._cancelled or file_cancelled or token_cancelled:
+                    self._cancelled = True
+                    terminate_process_tree(proc)
+                    return
+
+        try:
+            proc = subprocess.Popen(  # noqa: S603
+                argv,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                start_new_session=(sys.platform != "win32"),
+            )
+        except Exception as exc:
+            raise ConfigError(f"Failed to start harness '{binary_path}': {exc}") from exc
+
+        with self._lock:
+            self._active_proc = proc
+
+        watcher_thread = threading.Thread(
+            target=watch_cancel, args=(proc,), name="omp-cancel-watch", daemon=True
+        )
+        watcher_thread.start()
+
+        conversation_id: str | None = request.conversation_id
+        accumulated_text = ""
+        deltas_emitted = 0
+        final_usage: dict[str, Any] | None = None
+        status = "SUCCESS"
+        error_message: str | None = None
+
+        try:
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    if self._cancelled:
+                        break
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        data = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+
+                    if not isinstance(data, dict):
+                        continue
+
+                    if data.get("type") == "session" and "id" in data:
+                        conversation_id = str(data["id"])
+                    elif "conversation_id" in data and not conversation_id:
+                        conversation_id = str(data["conversation_id"])
+
+                    ev_type = data.get("type") or data.get("event")
+                    if ev_type == "message_update":
+                        ame = data.get("assistantMessageEvent")
+                        delta_text: str | None = None
+                        if isinstance(ame, dict) and ame.get("type") == "text_delta":
+                            val = ame.get("delta")
+                            if isinstance(val, str):
+                                delta_text = val
+                        elif isinstance(data.get("delta"), str):
+                            delta_text = str(data["delta"])
+                        elif isinstance(data.get("text_delta"), str):
+                            delta_text = str(data["text_delta"])
+
+                        if delta_text:
+                            accumulated_text += delta_text
+                            deltas_emitted += 1
+                            yield {"event": "delta", "text": delta_text}
+
+                        if "usage" in data and isinstance(data["usage"], dict):
+                            final_usage = data["usage"]
+
+                    elif ev_type in ("turn_end", "message_end"):
+                        msg = data.get("message")
+                        if isinstance(msg, dict):
+                            if "usage" in msg and isinstance(msg["usage"], dict):
+                                final_usage = msg["usage"]
+                            if msg.get("errorMessage"):
+                                error_message = str(msg["errorMessage"])
+                            if msg.get("stopReason") == "error":
+                                status = "ERROR"
+                            if not accumulated_text:
+                                for block in msg.get("content", []):
+                                    if (
+                                        isinstance(block, dict)
+                                        and block.get("type") == "text"
+                                        and block.get("text")
+                                    ):
+                                        accumulated_text += str(block["text"])
+
+                    elif ev_type == "result":
+                        res = data.get("result", {})
+                        if isinstance(res, dict):
+                            conv = res.get("conversation_id")
+                            if conv:
+                                conversation_id = str(conv)
+                            res_text = res.get("response", "")
+                            if "usage" in res and isinstance(res["usage"], dict):
+                                final_usage = res["usage"]
+                            if "status" in res:
+                                status = str(res["status"])
+                            if not accumulated_text and res_text:
+                                accumulated_text = str(res_text)
+                                deltas_emitted += 1
+                                yield {"event": "delta", "text": str(res_text)}
+                    elif data.get("errorMessage"):
+                        error_message = str(data["errorMessage"])
+        finally:
+            stop_watcher.set()
+            watcher_thread.join(timeout=0.5)
+            with self._lock:
+                self._active_proc = None
+
+        proc.wait()
+
+        if self._cancelled or (
+            request.cancel_token is not None and getattr(request.cancel_token, "cancelled", False)
+        ):
+            raise CancelledError("Chat send was cancelled")
+
+        if proc.returncode != 0:
+            err_output = proc.stderr.read() if proc.stderr else ""
+            raise ConfigError(
+                f"Harness '{self.name}' exited with code {proc.returncode}: {err_output.strip()}"
+            )
+
+        if not accumulated_text and error_message:
+            raise ConfigError(f"Harness '{self.name}' error: {error_message.strip()}")
+
+        if deltas_emitted == 0 and accumulated_text:
+            yield {"event": "delta", "text": accumulated_text}
+
+        yield {
+            "event": "result",
+            "conversation_id": conversation_id,
+            "response": accumulated_text,
+            "usage": final_usage,
+            "status": status,
+        }
+
+    def cancel(self) -> None:
+        """Cancel the active process."""
+        self._cancelled = True
+        with self._lock:
+            if self._active_proc is not None:
+                terminate_process_tree(self._active_proc)
+
+
+OhMyPiDriver = OmpDriver
