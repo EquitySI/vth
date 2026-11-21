@@ -1,0 +1,202 @@
+"""Paper trading (Spec 15): replay parity, restart, control, limits."""
+
+import shutil
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vector_trading import _core
+from vector_trading.errors import CancelledError, PaperError
+from vector_trading.services import paper
+from vector_trading.services.settings import load_settings
+
+ALPHAS = Path(__file__).resolve().parents[2] / "alphas"
+BARS = "240"
+
+
+@pytest.fixture
+def ready(pbt: Callable[..., Any], home: Path) -> Callable[..., Any]:
+    shutil.copy(ALPHAS / "sample_momentum.py", home / "alphas" / "sample_momentum.py")
+    assert pbt("data", "sample", "--bars", BARS).code == 0
+    return pbt
+
+
+START = ("paper", "start", "-a", "sample_momentum", "--feed", "dataset:sample_panel")
+LIMIT = ("--max-order-value", "1000000", "--buffer-bars", "5000", "--quiet")
+
+
+def fills(db: Path) -> list[tuple[Any, ...]]:
+    with sqlite3.connect(db) as conn:
+        return conn.execute(
+            "SELECT client_id, symbol, side, qty, price FROM fills ORDER BY fill_id"
+        ).fetchall()
+
+
+def test_replay_fills_equal_the_backtest_fills(ready: Callable[..., Any], home: Path) -> None:
+    out = ready(*START, *LIMIT, "--json")
+    assert out.code == 0, out.stderr
+    run = ready("backtest", "-a", "sample_momentum", "-d", "sample_panel", "--json").json()["data"]
+    exported = ready("runs", "export", run["run_id"], "--what", "trades").stdout.splitlines()[1:]
+    backtest = [tuple(line.split(",")[1:5]) for line in exported]
+    paper_fills = [
+        (s, side, repr(q), repr(p)) for _, s, side, q, p in fills(home / "data" / "paper.sqlite3")
+    ]
+    assert len(backtest) == len(paper_fills) > 10
+    for (sym, side, qty, price), (psym, pside, pqty, pprice) in zip(
+        backtest, paper_fills, strict=True
+    ):
+        assert (sym, side) == (psym, pside)
+        assert float(qty) == pytest.approx(float(pqty), rel=1e-9)
+        assert float(price) == pytest.approx(float(pprice), rel=1e-9)
+    status = ready("paper", "status", "--json").json()["data"]
+    assert status["equity"] == pytest.approx(
+        run["metrics"]["total_return"] * 10_000 + 10_000, rel=1e-6
+    )
+
+
+def test_a_restart_gives_the_same_fills_and_no_duplicate_ids(home: Path) -> None:
+    shutil.copy(ALPHAS / "sample_momentum.py", home / "alphas" / "sample_momentum.py")
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    from vector_trading.services import data
+
+    data.generate_sample(settings, "sample_panel", 5, int(BARS), "60m", 7)
+
+    def options(db: Path) -> paper.PaperOptions:
+        return paper.PaperOptions(
+            alpha="sample_momentum",
+            dataset="sample_panel",
+            max_order_value=1e9,
+            buffer_bars=5000,
+            db=db,
+        )
+
+    whole = home / "whole.sqlite3"
+    paper.run_paper(
+        settings, options(whole), paper.DatasetFeed(settings, "sample_panel"), _core.CancelToken()
+    )
+
+    halves = home / "halves.sqlite3"
+    token = _core.CancelToken()
+    seen = {"bars": 0}
+
+    def stop_after_100(kind: str, payload: dict[str, Any]) -> None:
+        if kind == "bar":
+            seen["bars"] += 1
+            if seen["bars"] == 100:
+                token.cancel()
+
+    with pytest.raises(CancelledError):
+        paper.run_paper(
+            settings,
+            options(halves),
+            paper.DatasetFeed(settings, "sample_panel"),
+            token,
+            stop_after_100,
+        )
+    second = paper.run_paper(
+        settings, options(halves), paper.DatasetFeed(settings, "sample_panel"), _core.CancelToken()
+    )
+    assert second["restarted"] is True
+    assert fills(halves) == fills(whole)
+    ids = [f[0] for f in fills(halves)]
+    assert len(ids) == len(set(ids))
+    assert paper.status(halves)["equity"] == pytest.approx(paper.status(whole)["equity"], rel=1e-12)
+
+
+def test_max_order_value_is_required(ready: Callable[..., Any]) -> None:
+    out = ready(*START, "--json")
+    assert out.code == 1 and "max-order-value" in out.json()["error"]["message"]
+
+
+def test_a_stopped_state_ends_the_session_and_stop_file_works(
+    ready: Callable[..., Any], home: Path
+) -> None:
+    assert ready(*START, *LIMIT).code == 0
+    db = home / "data" / "paper.sqlite3"
+    stopped = ready("paper", "stop", "--json").json()["data"]
+    assert stopped["control_state"] == "stopped" and stopped["stop_file"] is True
+    # A new process with the same state sees the stop request and trades no further bar.
+    summary = ready(*START, *LIMIT, "--json").json()["data"]
+    assert summary["bars_processed"] == 0 and summary["stopped"] is True
+    ready("paper", "resume")
+    assert not db.with_name("STOP").exists()
+    assert "running" in ready("paper", "status").stdout
+
+
+def test_a_different_alpha_needs_a_new_session(ready: Callable[..., Any], home: Path) -> None:
+    assert ready(*START, *LIMIT).code == 0
+    other = ("paper", "start", "-a", "sample_momentum", "--feed", "dataset:sample_panel")
+    ready("alphas", "new", "second", "--template", "momentum")
+    out = ready(*other[:3], "second", *other[4:], *LIMIT, "--json")
+    assert out.code == 1 and "new-session" in out.json()["error"]["message"]
+    renewed = ready(*other[:3], "second", *other[4:], *LIMIT, "--new-session", "--json")
+    assert renewed.code == 0, renewed.stdout
+    with pytest.raises(PaperError):
+        paper.status(home / "missing.sqlite3")
+
+
+def test_order_limits_reduce_big_orders(ready: Callable[..., Any], home: Path) -> None:
+    out = ready(*START, "--max-order-value", "500", "--buffer-bars", "5000", "--quiet", "--json")
+    assert out.code == 0, out.stderr
+    with sqlite3.connect(home / "data" / "paper.sqlite3") as conn:
+        values = [q * p for q, p in conn.execute("SELECT qty, price FROM fills").fetchall()]
+        codes = {r[0] for r in conn.execute("SELECT code FROM events").fetchall()}
+    assert values and max(values) <= 500 * 1.001
+    assert "ORDER_REDUCED" in codes
+
+
+def test_signal_prints_targets_and_orders(ready: Callable[..., Any]) -> None:
+    data = ready("signal", "-a", "sample_momentum", "-d", "sample_panel", "--json").json()["data"]
+    assert data["targets"] and data["alpha"] == "sample_momentum"
+    assert "Orders" in ready("signal", "-a", "sample_momentum", "-d", "sample_panel").stdout
+
+
+def test_a_stale_bar_is_filled_and_marked_but_decides_nothing(home: Path) -> None:
+    from datetime import UTC, datetime
+
+    shutil.copy(ALPHAS / "sample_momentum.py", home / "alphas" / "sample_momentum.py")
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    from vector_trading.services import data
+
+    data.generate_sample(settings, "sample_panel", 3, 120, "60m", 7)
+    db = home / "stale.sqlite3"
+    opts = paper.PaperOptions(
+        alpha="sample_momentum",
+        dataset="sample_panel",
+        max_order_value=1e9,
+        db=db,
+        realtime=True,
+        buffer_bars=5000,
+    )
+    paper.run_paper(
+        settings,
+        opts,
+        paper.DatasetFeed(settings, "sample_panel"),
+        _core.CancelToken(),
+        clock=lambda: datetime(2035, 1, 1, tzinfo=UTC),  # years after the bars: every bar is stale
+    )
+    with sqlite3.connect(db) as conn:
+        decided = conn.execute("SELECT COUNT(*) FROM equity WHERE decided = 1").fetchone()[0]
+        stale = conn.execute("SELECT COUNT(*) FROM events WHERE code = 'STALE_BAR'").fetchone()[0]
+        fills_n = conn.execute("SELECT COUNT(*) FROM fills").fetchone()[0]
+    assert decided == 0 and stale > 50 and fills_n == 0
+
+
+def test_the_live_feed_downloads_history_and_stops(home: Path) -> None:
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    spec = paper.parse_live_feed("synthetic:random-walk:ALPHA,BRAVO:1d")
+    assert spec["dataset_id"] == "paper_synthetic_random-walk"
+    messages: list[str] = []
+    stop = paper.start_live_feed(settings, spec, None, messages.append, poll=1.0, history_days=40)
+    try:
+        info = __import__("vector_trading.services.data", fromlist=["x"]).dataset_info(
+            settings, spec["dataset_id"]
+        )
+        assert info["rows"] > 20 and info["symbols"] == ["ALPHA", "BRAVO"]
+    finally:
+        stop()
+    with pytest.raises(Exception, match="live:SOURCE:MARKET"):
+        paper.parse_live_feed("synthetic")

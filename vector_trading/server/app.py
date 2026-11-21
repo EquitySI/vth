@@ -19,6 +19,7 @@ from vector_trading.server import errors
 from vector_trading.server.context import Context
 from vector_trading.server.routes import (
     alphas,
+    cli,
     data,
     ohlcv,
     optimizations,
@@ -79,6 +80,9 @@ def create_app(
     errors.install(app)
     app.include_router(service.root)
     v1 = APIRouter(prefix="/api/v1")
+    v1.include_router(cli.router)
+    # The REST routes below are deprecated: no client uses them any more (Spec 28). The gateway
+    # above is the one way in; these stay only while the service tests exercise them.
     for router in (
         service.api,
         alphas.router,
@@ -88,7 +92,7 @@ def create_app(
         runs.router,
         optimizations.router,
     ):
-        v1.include_router(router)
+        v1.include_router(router, deprecated=True)
     app.include_router(v1)
 
     if web_dist is not None:
@@ -96,7 +100,14 @@ def create_app(
     elif os.environ.get("WEB_DIST"):  # the container image sets it
         dist = Path(os.environ["WEB_DIST"])
     else:
-        dist = Path(__file__).resolve().parents[2] / "web" / "dist"
+        # An installed wheel carries the built UI inside the package (release.yml copies it
+        # there); a source checkout has it in web/dist.
+        packaged = Path(__file__).resolve().parents[1] / "webui"
+        dist = (
+            packaged
+            if (packaged / "index.html").is_file()
+            else (Path(__file__).resolve().parents[2] / "web" / "dist")
+        )
     if (dist / "index.html").is_file():
         app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 

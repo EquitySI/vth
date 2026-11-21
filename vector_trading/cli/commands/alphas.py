@@ -1,0 +1,323 @@
+"""``alphas`` (library of alpha files) and ``editor`` (language support), Spec 28 section 4.2."""
+
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+
+from vector_trading.cli import render
+from vector_trading.cli.commands import common as c
+from vector_trading.cli.runner import Env, Result, cmd
+from vector_trading.errors import ConfigError
+
+alphas_app = typer.Typer(
+    help="The alpha files: list, show, create, edit, lint.", no_args_is_help=True
+)
+editor_app = typer.Typer(help="Editor language support for alpha code.", no_args_is_help=True)
+
+
+def _params(row: dict[str, Any]) -> str:
+    return ", ".join(f"{p['name']}={p['default']!r}" for p in row.get("params", []))
+
+
+def add(app: typer.Typer) -> None:
+    app.add_typer(alphas_app, name="alphas")
+    app.add_typer(editor_app, name="editor")
+
+    @cmd(alphas_app, "list", "vt.alphas.list.v1", group="alphas")
+    def alphas_list(env: Env) -> Result:
+        """List the alphas with their parameters."""
+        from vector_trading.services import alphas as alpha_service
+
+        rows = alpha_service.list_all(env.settings)
+        shown = [
+            {
+                "name": r["name"],
+                "params": _params(r) if not r.get("error") else f"ERROR {r['error']}",
+                "lookback": r.get("lookback"),
+                "description": (r.get("description") or "").split("\n")[0][:60],
+            }
+            for r in rows
+        ]
+        text = render.table(
+            shown,
+            [
+                ("name", "Name", "l"),
+                ("params", "Parameters", "l"),
+                ("lookback", "Lookback", "r"),
+                ("description", "Description", "l"),
+            ],
+        )
+        return Result("vt.alphas.list.v1", {"items": rows}, text)
+
+    @cmd(alphas_app, "show", "vt.alphas.show.v1", group="alphas")
+    def alphas_show(env: Env, name: str) -> Result:
+        """Show one alpha: its parameters and where its file is."""
+        from vector_trading.host import get_alpha
+        from vector_trading.services import alphas as alpha_service
+
+        src = alpha_service.read_source(env.settings, name)
+        row = get_alpha(name).to_dict()
+        data = {**row, "path": src["path"], "etag": src["etag"]}
+        text = render.join(
+            render.record(
+                [
+                    ("name", row["name"]),
+                    ("file", src["path"]),
+                    ("lookback", row.get("lookback")),
+                    ("description", row.get("description")),
+                ]
+            ),
+            "Parameters\n"
+            + render.table(
+                row.get("params", []),
+                [("name", "Name", "l"), ("type", "Type", "l"), ("default", "Default", "r")],
+            ),
+        )
+        return Result("vt.alphas.show.v1", data, text)
+
+    @cmd(alphas_app, "source", "vt.alphas.source.v1", group="alphas")
+    def alphas_source(env: Env, name: str) -> Result:
+        """Print the source code of an alpha."""
+        from vector_trading.services import alphas as alpha_service
+
+        src = alpha_service.read_source(env.settings, name)
+        return Result("vt.alphas.source.v1", src, src["source"].rstrip("\n"))
+
+    @cmd(alphas_app, "new", "vt.alphas.new.v1", group="alphas")
+    def alphas_new(
+        env: Env,
+        name: Annotated[
+            str | None, typer.Argument(help="Blank: a readable name is chosen.")
+        ] = None,
+        template: Annotated[
+            str, typer.Option(help="blank, momentum, trend, mean_reversion or rank.")
+        ] = "blank",
+        description: Annotated[str | None, typer.Option()] = None,
+        data: Annotated[str | None, typer.Option(help="Data recipe as JSON or @file.")] = None,
+        show: Annotated[
+            bool, typer.Option("--show", help="Print the source without creating.")
+        ] = False,
+    ) -> Result:
+        """Create an alpha file from a template."""
+        from vector_trading.services import alphas as alpha_service
+
+        recipe = c.json_arg(env, data, "--data")
+        if show:
+            preview = alpha_service.preview(env.settings, name, template, recipe, description)
+            return Result("vt.alphas.preview.v1", preview, preview["source"].rstrip("\n"))
+        created = alpha_service.create(env.settings, name, template, recipe, description)
+        return Result(
+            "vt.alphas.new.v1", created, f"Created {created['name']} at {created['path']}"
+        )
+
+    @cmd(alphas_app, "save", "vt.alphas.save.v1", group="alphas")
+    def alphas_save(
+        env: Env,
+        name: str,
+        file: Annotated[str, typer.Argument(help="Source file, or - for stdin.")],
+        if_match: Annotated[
+            str | None, typer.Option(help="Refuse if the file changed (etag).")
+        ] = None,
+    ) -> Result:
+        """Save the source of an alpha."""
+        from vector_trading.services import alphas as alpha_service
+
+        source = c.text_arg(env, "-" if file == "-" else f"@{file}")
+        saved = alpha_service.save_source(env.settings, name, source, if_match)
+        return Result("vt.alphas.save.v1", saved, f"Saved {name} ({saved.get('etag', '')})")
+
+    @cmd(alphas_app, "delete", "vt.alphas.delete.v1", group="alphas")
+    def alphas_delete(env: Env, name: str) -> Result:
+        """Delete an alpha file."""
+        from vector_trading.services import alphas as alpha_service
+
+        alpha_service.delete(env.settings, name)
+        return Result("vt.alphas.delete.v1", {"deleted": name}, f"Deleted {name}")
+
+    @cmd(alphas_app, "lint", "vt.alphas.lint.v1", group="alphas")
+    def alphas_lint(
+        env: Env, file: Annotated[str, typer.Argument(help="Alpha file, or - for stdin.")]
+    ) -> Result:
+        """Check alpha code without importing it."""
+        from vector_trading.services import lint
+
+        source = c.text_arg(env, "-" if file == "-" else f"@{file}")
+        diagnostics = lint.lint(source)
+        rows = [
+            d if isinstance(d, dict) else getattr(d, "__dict__", {"message": str(d)})
+            for d in diagnostics
+        ]
+        text = render.table(
+            rows,
+            [
+                ("line", "Line", "r"),
+                ("column", "Col", "r"),
+                ("severity", "Severity", "l"),
+                ("code", "Code", "l"),
+                ("message", "Message", "l"),
+            ],
+        )
+        result = Result(
+            "vt.alphas.lint.v1",
+            {"ok": not rows, "diagnostics": rows},
+            text if rows else "No problems found.",
+        )
+        result.exit_code = 1 if rows else 0
+        return result
+
+    @cmd(alphas_app, "validate", "vt.alphas.validate.v1", group="alphas")
+    def alphas_validate(env: Env, name: str) -> Result:
+        """Lint the stored source of an alpha."""
+        from vector_trading.services import alphas as alpha_service
+        from vector_trading.services import lint
+
+        source = alpha_service.read_source(env.settings, name)["source"]
+        diagnostics = [d if isinstance(d, dict) else d.__dict__ for d in lint.lint(source)]
+        text = (
+            render.table(
+                diagnostics,
+                [("line", "Line", "r"), ("severity", "Severity", "l"), ("message", "Message", "l")],
+            )
+            if diagnostics
+            else "No problems found."
+        )
+        result = Result(
+            "vt.alphas.validate.v1", {"ok": not diagnostics, "diagnostics": diagnostics}, text
+        )
+        result.exit_code = 1 if diagnostics else 0
+        return result
+
+    @cmd(alphas_app, "library", "vt.alphas.library.v1", group="alphas")
+    def alphas_library(env: Env) -> Result:
+        """Every alpha with its run counts and the metrics of its newest backtest."""
+        from vector_trading.services import library
+
+        rows = library.library(env.settings, env.store)
+        shown = []
+        for r in rows:
+            m = r.get("metrics") or {}
+            shown.append(
+                {
+                    "name": r["name"],
+                    "runs": r.get("runs"),
+                    "return": render.pct(m.get("total_return")) if m else "-",
+                    "sharpe": m.get("sharpe_ratio"),
+                    "drawdown": render.pct(m.get("max_drawdown"), signed=False) if m else "-",
+                    "trades": m.get("trades"),
+                }
+            )
+        text = render.table(
+            shown,
+            [
+                ("name", "Alpha", "l"),
+                ("runs", "Runs", "r"),
+                ("return", "Return", "r"),
+                ("sharpe", "Sharpe", "r"),
+                ("drawdown", "Max DD", "r"),
+                ("trades", "Trades", "r"),
+            ],
+        )
+        return Result("vt.alphas.library.v1", {"items": rows}, text)
+
+    @cmd(alphas_app, "pool", "vt.alphas.pool.v1", group="alphas")
+    def alphas_pool(
+        env: Env,
+        names: Annotated[list[str], typer.Argument(help="Alphas to compare.")],
+        run: Annotated[
+            list[str] | None, typer.Option("--run", help="alpha=run_id (repeat).")
+        ] = None,
+        no_suggest: Annotated[bool, typer.Option("--no-suggest")] = False,
+    ) -> Result:
+        """Compare alphas as a pool: correlation of daily returns and the equal-weight pool."""
+        from vector_trading.services import pool
+
+        runs = {}
+        for item in run or []:
+            key, _, value = item.partition("=")
+            runs[key] = value
+        data = pool.build(env.store, names, runs or None, not no_suggest)
+        members = data.get("members", [])
+        text = render.join(
+            render.table(
+                members,
+                [
+                    ("alpha", "Alpha", "l"),
+                    ("run", "Run", "l"),
+                    ("days", "Days", "r"),
+                    ("total_return", "Return", "r"),
+                    ("sharpe", "Sharpe", "r"),
+                    ("mean_abs_corr", "Mean |corr|", "r"),
+                ],
+            ),
+            render.record(
+                [(k, v) for k, v in (data.get("pool") or {}).items() if not isinstance(v, list)]
+            ),
+        )
+        return Result("vt.alphas.pool.v1", data, text)
+
+    @cmd(alphas_app, "suggest-name", "vt.alphas.name.v1", group="alphas")
+    def alphas_suggest(env: Env) -> Result:
+        """A readable random alpha name that no alpha uses yet."""
+        from vector_trading.services import alphas as alpha_service
+
+        name = alpha_service.suggest_name(env.settings)
+        return Result("vt.alphas.name.v1", {"name": name}, name)
+
+    # -- editor --------------------------------------------------------------------------------
+
+    def _source(env: Env, file: str) -> str:
+        return c.text_arg(env, "-" if file == "-" else f"@{file}")
+
+    @cmd(editor_app, "complete", "vt.editor.complete.v1", group="editor")
+    def editor_complete(
+        env: Env,
+        file: Annotated[str, typer.Argument(help="Alpha file, or - for stdin.")],
+        line: Annotated[int, typer.Option(help="1-based line.")],
+        column: Annotated[int, typer.Option(help="0-based column.")],
+        dataset: Annotated[
+            str | None, typer.Option(help="Dataset whose columns complete df['...'].")
+        ] = None,
+    ) -> Result:
+        """Completions at a position of alpha code."""
+        from vector_trading.services import completion
+
+        data = completion.complete(env.settings, _source(env, file), line, column, dataset)
+        items = data.get("items", [])
+        text = render.table(
+            [
+                {"label": i.get("label"), "kind": i.get("kind"), "detail": i.get("detail")}
+                for i in items
+            ],
+            [("label", "Label", "l"), ("kind", "Kind", "l"), ("detail", "Detail", "l")],
+        )
+        return Result("vt.editor.complete.v1", data, text)
+
+    @cmd(editor_app, "hover", "vt.editor.hover.v1", group="editor")
+    def editor_hover(
+        env: Env,
+        file: Annotated[str, typer.Argument()],
+        line: Annotated[int, typer.Option()],
+        column: Annotated[int, typer.Option()],
+    ) -> Result:
+        """Documentation of the name at a position."""
+        from vector_trading.services import completion
+
+        data = completion.hover(_source(env, file), line, column)
+        return Result("vt.editor.hover.v1", data, render.generic(data))
+
+    @cmd(editor_app, "signature", "vt.editor.signature.v1", group="editor")
+    def editor_signature(
+        env: Env,
+        file: Annotated[str, typer.Argument()],
+        line: Annotated[int, typer.Option()],
+        column: Annotated[int, typer.Option()],
+    ) -> Result:
+        """The signature of the call at a position."""
+        from vector_trading.services import completion
+
+        data = completion.signature(_source(env, file), line, column)
+        return Result("vt.editor.signature.v1", data, render.generic(data))
+
+
+_ = (Path, ConfigError)

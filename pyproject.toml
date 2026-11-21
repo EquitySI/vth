@@ -41,7 +41,7 @@ reference = [
 ]
 
 [project.scripts]
-pbt = "vector_trading.cli.main:app"
+pbt = "vector_trading.cli.main:main"
 
 [tool.maturin]
 manifest-path = "crates/vt-py/Cargo.toml"
