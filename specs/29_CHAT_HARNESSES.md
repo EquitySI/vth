@@ -39,6 +39,7 @@ The first implemented driver is **Antigravity (`agy`)**. All other drivers follo
 | `agy` | `agy` | Implemented | Print mode (`agy -p "<text>" --model <m> [--conversation <id>] --output-format stream-json`) |
 | `claude` | `claude` | Implemented | Print mode (`claude -p "<text>" [--model <m>] [--resume <id>] --verbose --output-format stream-json --include-partial-messages`) |
 | `codex` | `codex` | Implemented | Exec mode (`codex exec --json --skip-git-repo-check [-m <model>] <prompt>`, resume with `codex exec resume <thread_id> <prompt>`) |
+| `glm` | None | No standalone CLI (via other harnesses) | Reached via supported harnesses (e.g. `claude`, `opencode`) configuring Z.ai provider/base URL |
 | `omp` | `omp` | Implemented | Print mode (`omp -p "<text>" --model <m> [--resume <id>] --mode json`) |
 | `opencode` | `opencode` | Implemented | Run mode (`opencode run --format json [-m <model>] [--session <id>] [--] <prompt>`) |
 | `pi` | `pi` | Planned | Upstream project (CLI flags differ: `--session` vs `--resume`, text `--list-models`) |
@@ -116,6 +117,40 @@ Event stream format (line-delimited JSON on stdout):
    Variants are represented as `#<variant>` suffixes on the model identifier (`provider/model#variant`). Supported static levels are `low`, `medium`, `high` (`source: "static"`).
 8. **Cancellation**:
    Process tree is terminated cleanly when cancelled (`VT_CANCEL_FILE` or `cancel_token`).
+
+---
+
+### 2.4 GLM Code / Z.ai Protocol & Investigation
+
+An investigation was conducted (Issue #40) to determine whether an official standalone agent CLI exists for GLM Code / Z.ai.
+
+#### Investigation Scope & Methodology
+1. **npm Registry**:
+   - Official scope `@z_ai`:
+     - `@z_ai/coding-helper` (binaries `chelper`, `coding-helper`): Examined package metadata and scripts. Verified that this is a setup and configuration helper to connect multi-coding tools to the GLM Coding Plan; it is not an autonomous coding agent.
+     - `@z_ai/zai-cli` (binary `zai-cli`): Examined package metadata and commands (`chat`, `image-gen`, `video-gen`, `task-query`, `audio-transcribe`, `web-search`, `web-read`, `doc-parse`). Verified that it is a general API utility client for Z.ai PaaS endpoints, not an interactive or autonomous coding agent CLI.
+     - `@z_ai/mcp-server`: Model Context Protocol server exposing Z.ai API capabilities.
+   - Searches for `glm-code`, `zcode`, `zcode-cli`: Unofficial community forks exist, but no official standalone agent CLI package is published by Z.ai.
+2. **PyPI Registry**:
+   - `zhipuai`: Official Python SDK for programmatic API access, not a coding agent CLI. No standalone coding agent CLI packages exist on PyPI.
+3. **Official Documentation (`docs.z.ai`)**:
+   - Reviewed "GLM Coding Plan" integration documentation (`docs.z.ai/devpack/` and `docs.z.ai/devpack/tool/others.md`).
+   - The documentation explicitly lists supported coding tools: Claude Code, OpenCode, Codex, Pi, Cursor, Cline, Roo Code, etc., along with ZCode.
+   - Integration guides for CLI agents (such as Claude Code and OpenCode) instruct users to configure environment variables pointing to Z.ai's endpoints (e.g. `ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic` or OpenAI-compatible endpoint `https://api.z.ai/api/coding/paas/v4`).
+4. **Repository Analysis (`zai-org/ZCode`)**:
+   - ZCode is an Agentic Development Environment (ADE) desktop application (Electron app with installers for macOS `.dmg`, Windows `.exe`, and Linux `.AppImage`).
+   - Its internal CLI package (`apps/zcode-cli`) is private (`"private": true`), unreleased as an independent package, and designed as an internal component of the desktop workbench.
+
+#### Outcome & Decision
+- **No standalone agent CLI exists**: Z.ai does not provide an official standalone coding agent CLI equivalent to `agy`, `claude`, `codex`, `omp`, or `opencode`.
+- **Harness routing**: GLM models (such as `glm-5.3`, `glm-5.3-flash`, `glm-5.2`) are reached in VectorTrading by configuring already-supported agent harnesses:
+  - Through **Claude Code (`claude`)**: set `ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic` and `ANTHROPIC_API_KEY=<key>`.
+  - Through **OpenCode (`opencode`)**: configure Z.ai provider endpoints (`https://api.z.ai/api/coding/paas/v4`).
+- Per the decision rule in the task brief, no dedicated `drivers/glm.py` wrapper is invented. The entry `glm` is recorded in the driver inventory as "No standalone CLI (via other harnesses)".
+
+#### Verification Status
+- **Verified**: Official documentation at `docs.z.ai` regarding supported tool integrations and endpoint URLs; npm package contents of `@z_ai/coding-helper` and `@z_ai/zai-cli`; architecture and distribution format of `zai-org/ZCode`.
+- **Not verified**: Unofficial community wrappers or third-party forks, which are not official products of Z.ai / Zhipu.
 
 ---
 
@@ -299,3 +334,4 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 - [x] CHAT-09: Codex driver (CLI discovery, models cache/defaults, exec/resume JSONL streaming, cancellation)
 - [x] CHAT-10: OpenCode driver (opencode run/models, streaming JSON protocol, session resume, unit tests)
 - [x] CHAT-11: Live model and reasoning lists with static fallback and cache (Spec 29, Issue #34)
+- [x] CHAT-12: GLM Code / Z.ai investigation and harness routing specification (Issue #40)
