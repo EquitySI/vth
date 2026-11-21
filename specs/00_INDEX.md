@@ -68,6 +68,7 @@ everything else (README, code comments, the skill file).
 | 16 | [Web UI](16_WEB_UI.md) | Next.js app that calls the CLI: bridge, jobs, pages (including datasets with download, progress and cancel), input rules | Draft | M4 |
 | 17 | [Terminal UI](17_TERMINAL_UI.md) | Optional two-screen monitor | Deferred | M6 |
 | 18 | [Agent skill and setup](18_AGENT_SKILL_AND_SETUP.md) | `setup.sh`, the agent skill, README requirements | Ready | M0, M3 |
+| 29 | [Chat harnesses and agent CLI drivers](29_CHAT_HARNESSES.md) | Chat with coding agent CLIs (Antigravity first, others planned); detection, config, sessions SQLite, streaming send, CLI commands, web and TUI clients | Ready | M3, M4, M5 |
 
 ### How the team works
 
