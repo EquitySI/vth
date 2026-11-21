@@ -1,11 +1,6 @@
 name: docs
 
 "on":
-  push:
-    branches: [main]
-    paths:
-      - "README.md"
-      - "skills/**"
   pull_request:
     paths:
       - "README.md"

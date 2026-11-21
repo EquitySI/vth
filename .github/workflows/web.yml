@@ -1,12 +1,6 @@
 name: web
 
 "on":
-  push:
-    branches: [main]
-    paths:
-      - "web/**"
-      - "cli/schemas/**"
-      - "vector_trading/cli/schemas/**"
   pull_request:
     paths:
       - "web/**"

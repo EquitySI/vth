@@ -3,9 +3,6 @@ name: apps-desktop
 # The desktop app's Rust code, on Linux only. The installers for Linux, macOS and Windows are
 # built by release.yml (run it by hand with "dry run" to try them before tagging).
 "on":
-  push:
-    branches: [main]
-    paths: ["apps/desktop/**", ".github/workflows/apps-desktop.yml"]
   pull_request:
     paths: ["apps/desktop/**", ".github/workflows/apps-desktop.yml"]
 

@@ -2,9 +2,6 @@ name: apps-tui
 
 # The terminal UI, a client of the CLI (Spec 28). Validation only; release.yml builds binaries.
 "on":
-  push:
-    branches: [main]
-    paths: ["apps/tui/**", ".github/workflows/apps-tui.yml"]
   pull_request:
     paths: ["apps/tui/**", ".github/workflows/apps-tui.yml"]
 

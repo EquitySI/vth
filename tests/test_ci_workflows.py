@@ -116,6 +116,14 @@ def test_ci_only_validates_and_does_not_double_run() -> None:
         assert forbidden not in text
 
 
+def test_a_push_to_main_runs_only_the_unit_tests() -> None:
+    """lint, types and Rust are for pull requests; main gets the Python unit tests."""
+    jobs = _load_workflow("ci.yml")["jobs"]
+    for name in ("lint", "types", "rust"):
+        assert jobs[name]["if"] == "github.event_name == 'pull_request'"
+    assert "if" not in jobs["test"]
+
+
 def test_rust_job_checks_format_lint_and_tests() -> None:
     steps = _load_workflow("ci.yml")["jobs"]["rust"]["steps"]
     commands = "\n".join(s.get("run", "") for s in steps)
@@ -163,11 +171,10 @@ def test_web_workflow_structure() -> None:
     data = _load_workflow("web.yml")
     triggers = data.get("on", {})
 
-    push_paths = triggers.get("push", {}).get("paths", [])
+    assert "push" not in triggers, "a push to main runs the unit tests only (ci.yml)"
     pr_paths = triggers.get("pull_request", {}).get("paths", [])
-    assert any("web/**" in p for p in push_paths)
-    assert any("cli/schemas/**" in p for p in push_paths)
     assert any("web/**" in p for p in pr_paths)
+    assert any("cli/schemas/**" in p for p in pr_paths)
 
     web_job = data.get("jobs", {}).get("web", {})
     steps = web_job.get("steps", [])
@@ -180,11 +187,10 @@ def test_docs_workflow_structure() -> None:
     data = _load_workflow("docs.yml")
     triggers = data.get("on", {})
 
-    push_paths = triggers.get("push", {}).get("paths", [])
+    assert "push" not in triggers, "a push to main runs the unit tests only (ci.yml)"
     pr_paths = triggers.get("pull_request", {}).get("paths", [])
-    assert any("README.md" in p for p in push_paths)
-    assert any("skills/**" in p for p in push_paths)
     assert any("README.md" in p for p in pr_paths)
+    assert any("skills/**" in p for p in pr_paths)
 
     docs_job = data.get("jobs", {}).get("docs", {})
     steps = docs_job.get("steps", [])
