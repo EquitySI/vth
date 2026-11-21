@@ -111,6 +111,7 @@ class OmpDriver(Driver):
         try:
             res = subprocess.run(  # noqa: S603
                 [path, "--version"],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 timeout=2.0,
@@ -132,6 +133,7 @@ class OmpDriver(Driver):
         try:
             res = subprocess.run(  # noqa: S603
                 [binary_path, "models", "--json"],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 timeout=10.0,
@@ -196,6 +198,7 @@ class OmpDriver(Driver):
         try:
             proc = subprocess.Popen(  # noqa: S603
                 argv,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
