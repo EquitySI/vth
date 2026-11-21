@@ -193,7 +193,7 @@ def run_download(
     if changed:
         # the Rust panel validator is the authority: refuse to store a file it would reject
         data_service.to_panel(frame)
-        frame.write_parquet(target)
+        data_service.write_parquet_atomic(frame, target)
         data_service._PANELS.clear()
         ohlcv.ingest(
             settings,
@@ -294,7 +294,7 @@ def _append_to_dataset(settings: Settings, dataset_id: str, frame: pl.DataFrame)
     if merged.equals(old):
         return 0
     data_service.to_panel(merged)  # the Rust panel validator is the authority
-    merged.write_parquet(target)
+    data_service.write_parquet_atomic(merged, target)
     data_service._PANELS.clear()
     return merged.height - old.height or 1
 
