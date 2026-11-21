@@ -14,6 +14,7 @@ concurrency:
 jobs:
   lint:
     name: lint
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -37,6 +38,7 @@ jobs:
 
   types:
     name: types
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -64,6 +66,7 @@ jobs:
 
   rust:
     name: rust
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     env:
       # Polars makes debug test binaries very large; without debug info the linker no longer
@@ -105,6 +108,7 @@ jobs:
 
   test:
     name: test (${{ matrix.python-version }})
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

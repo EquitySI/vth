@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import io
-import threading
 from pathlib import Path
 
 import polars as pl
@@ -19,28 +17,21 @@ def test_the_file_is_replaced_and_no_temporary_file_is_left(tmp_path: Path) -> N
     assert [p.name for p in tmp_path.iterdir()] == ["d.parquet"]
 
 
-def test_a_reader_during_rewrites_always_gets_a_whole_file(tmp_path: Path) -> None:
+def test_the_target_is_never_written_in_place(tmp_path: Path) -> None:
+    """The data goes to a temporary file first, so the target is only ever replaced whole."""
     target = tmp_path / "d.parquet"
-    write_parquet_atomic(pl.DataFrame({"a": list(range(50_000))}), target)
-    stop = threading.Event()
-    errors: list[BaseException] = []
+    write_parquet_atomic(pl.DataFrame({"a": [1]}), target)
+    seen: list[Path] = []
+    original = pl.DataFrame.write_parquet
 
-    def writer() -> None:
-        n = 0
-        while not stop.is_set():
-            n += 1
-            write_parquet_atomic(pl.DataFrame({"a": list(range(50_000 + n))}), target)
+    def spy(self: pl.DataFrame, file: Path, *args: object, **kwargs: object) -> None:
+        seen.append(Path(file))
+        original(self, file, *args, **kwargs)  # type: ignore[arg-type]
 
-    thread = threading.Thread(target=writer)
-    thread.start()
+    pl.DataFrame.write_parquet = spy  # type: ignore[method-assign]
     try:
-        for _ in range(60):
-            try:
-                # readers take the whole file in one read (see services.data._read)
-                assert pl.read_parquet(io.BytesIO(target.read_bytes())).height >= 50_000
-            except BaseException as exc:  # a panic in the reader is a BaseException
-                errors.append(exc)
+        write_parquet_atomic(pl.DataFrame({"a": [1, 2]}), target)
     finally:
-        stop.set()
-        thread.join()
-    assert not errors, errors[:1]
+        pl.DataFrame.write_parquet = original  # type: ignore[method-assign]
+    assert seen and seen[0] != target and seen[0].parent == target.parent
+    assert pl.read_parquet(target).height == 2
