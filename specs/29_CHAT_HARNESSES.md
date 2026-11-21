@@ -39,6 +39,7 @@ The first implemented driver is **Antigravity (`agy`)**. All other drivers follo
 | `agy` | `agy` | Implemented | Print mode (`agy -p "<text>" --model <m> [--conversation <id>] --output-format stream-json`) |
 | `claude` | `claude` | Implemented | Print mode (`claude -p "<text>" [--model <m>] [--resume <id>] --verbose --output-format stream-json --include-partial-messages`) |
 | `codex` | `codex` | Implemented | Exec mode (`codex exec --json --skip-git-repo-check [-m <model>] <prompt>`, resume with `codex exec resume <thread_id> <prompt>`) |
+| `devin` | `devin` | Implemented | Print mode (`devin -p --respect-workspace-trust false [--model <m>] [-r <id>] [extra_args...] -- <prompt>`) |
 | `glm` | None | No standalone CLI (via other harnesses) | Reached via supported harnesses (e.g. `claude`, `opencode`) configuring Z.ai provider/base URL |
 | `omp` | `omp` | Implemented | Print mode (`omp -p "<text>" --model <m> [--resume <id>] --mode json`) |
 | `opencode` | `opencode` | Implemented | Run mode (`opencode run --format json [-m <model>] [--session <id>] [--] <prompt>`) |
@@ -151,6 +152,39 @@ An investigation was conducted (Issue #40) to determine whether an official stan
 #### Verification Status
 - **Verified**: Official documentation at `docs.z.ai` regarding supported tool integrations and endpoint URLs; npm package contents of `@z_ai/coding-helper` and `@z_ai/zai-cli`; architecture and distribution format of `zai-org/ZCode`.
 - **Not verified**: Unofficial community wrappers or third-party forks, which are not official products of Z.ai / Zhipu.
+
+---
+
+### 2.5 Devin (Windsurf) Protocol (`devin`)
+
+Non-interactive print mode invocation:
+`devin -p --respect-workspace-trust false [--model <model>] [-r <session_id>] [extra_args...] -- <prompt>`
+
+The user's prompt text is passed unchanged as an argument element preceded by `--` to prevent flags inside prompt text from being parsed as CLI options. Non-interactive print mode requires `--respect-workspace-trust false` so that the CLI does not fail or attempt an interactive workspace trust prompt. Child processes execute with a neutral working directory (the Devin user data directory `~/.local/share/devin` or system temporary directory) so that Devin does not scan, index, or modify workspace repository files.
+
+Event stream format:
+1. **Session Initialization & ID Capture**:
+   - In JSON stream mode: emits an init event such as `{"type": "init", "session_id": "<session_id>"}`.
+   - In plain-text print mode: captures session ID from header lines matching `Session ID: <id>` or from `devin list --format json`.
+   - The session ID is recorded as `conversation_id` and resumed in subsequent turns via `-r <session_id>`.
+2. **Text Deltas & Streaming**:
+   - JSON stream deltas: `{"type": "delta", "delta": "..."}` or `{"type": "text", "text": "..."}`.
+   - Text output chunks: lines emitted to stdout are streamed incrementally as `{"event": "delta", "text": "..."}` chunks.
+3. **Turn Completion & Usage**:
+   - `{"type": "result", "session_id": "...", "usage": {"input_tokens": N, "output_tokens": M, "total_tokens": T}}`.
+   - When usage statistics are present, token counts are extracted and attached to the assistant message.
+4. **Model Discovery**:
+   - Live query: `devin models list --format json` returns model metadata including `model_uid`, `label`, and `description` (`source: "live"`).
+   - Text fallback: `devin models list` outputs model identifiers organized by model family.
+   - Offline / unauthenticated fallback: When not logged in or when the query fails, falls back to built-in static models (`claude-sonnet-4`, `claude-opus-4.6`, `opus`, `codex`) with `source: "static"` and an explanatory note (e.g. `"Devin CLI is not logged in (run 'devin auth login' to authenticate)"`).
+5. **Reasoning / Thinking Levels**:
+   - The Devin CLI does not expose an effort or thinking parameter. The driver returns an empty list (`items: []`, `source: "static"`), which causes the UI to hide the reasoning picker.
+6. **Authentication & Error Handling**:
+   - All subprocess calls use `stdin=subprocess.DEVNULL` and bounded timeouts.
+   - If the CLI is not logged in, `devin auth status` or `devin models list` reports `"Not logged in. Run 'devin auth login' to authenticate."`
+   - Non-interactive print mode detects the interactive login prompt or error message and immediately terminates without hanging, raising a descriptive `ConfigError`.
+7. **Cancellation**:
+   - The process tree is terminated gracefully when cancelled via `CancelToken`, `VT_CANCEL_FILE`, or `driver.cancel()`.
 
 ---
 
@@ -335,3 +369,4 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 - [x] CHAT-10: OpenCode driver (opencode run/models, streaming JSON protocol, session resume, unit tests)
 - [x] CHAT-11: Live model and reasoning lists with static fallback and cache (Spec 29, Issue #34)
 - [x] CHAT-12: GLM Code / Z.ai investigation and harness routing specification (Issue #40)
+- [x] CHAT-13: Devin (Windsurf) driver (devin print/models, streaming protocol, session resume, unit tests) (Issue #37)

@@ -12,6 +12,11 @@ from vector_trading.services.chat.drivers.base import (
 )
 from vector_trading.services.chat.drivers.claude import ClaudeDriver
 from vector_trading.services.chat.drivers.codex import CodexDriver
+from vector_trading.services.chat.drivers.devin import (
+    DEFAULT_DEVIN_MODELS,
+    DEFAULT_DEVIN_REASONING,
+    DevinDriver,
+)
 from vector_trading.services.chat.drivers.omp import (
     DEFAULT_OMP_MODELS,
     OhMyPiDriver,
@@ -24,11 +29,14 @@ from vector_trading.services.chat.drivers.opencode import (
 )
 
 __all__ = [
+    "DEFAULT_DEVIN_MODELS",
+    "DEFAULT_DEVIN_REASONING",
     "DEFAULT_OMP_MODELS",
     "DEFAULT_OPENCODE_MODELS",
     "AntigravityDriver",
     "ClaudeDriver",
     "CodexDriver",
+    "DevinDriver",
     "Driver",
     "DriverResult",
     "ListResult",

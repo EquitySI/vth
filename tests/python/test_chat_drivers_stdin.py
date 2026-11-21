@@ -18,10 +18,11 @@ from vector_trading.services.chat.drivers import base
 from vector_trading.services.chat.drivers.agy import AntigravityDriver
 from vector_trading.services.chat.drivers.claude import ClaudeDriver
 from vector_trading.services.chat.drivers.codex import CodexDriver
+from vector_trading.services.chat.drivers.devin import DevinDriver
 from vector_trading.services.chat.drivers.omp import OmpDriver
 from vector_trading.services.chat.drivers.opencode import OpencodeDriver
 
-DRIVERS = [AntigravityDriver, ClaudeDriver, CodexDriver, OmpDriver, OpencodeDriver]
+DRIVERS = [AntigravityDriver, ClaudeDriver, CodexDriver, DevinDriver, OmpDriver, OpencodeDriver]
 
 
 @pytest.fixture

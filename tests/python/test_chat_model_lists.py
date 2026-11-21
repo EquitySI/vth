@@ -19,6 +19,10 @@ from vector_trading.services.chat.drivers.codex import (
     DEFAULT_CODEX_MODELS,
     CodexDriver,
 )
+from vector_trading.services.chat.drivers.devin import (
+    DEFAULT_DEVIN_MODELS,
+    DevinDriver,
+)
 from vector_trading.services.chat.drivers.omp import (
     DEFAULT_OMP_MODELS,
     OmpDriver,
@@ -228,6 +232,35 @@ def test_opencode_list_models_fallback(tmp_path: Path) -> None:
     assert len(result.items) == len(DEFAULT_OPENCODE_MODELS)
 
 
+# --- DevinDriver ---
+
+
+def test_devin_list_models_live(tmp_path: Path) -> None:
+    script = (
+        "#!/bin/sh\n"
+        'if [ "$1" = "models" ] && [ "$2" = "list" ]; then\n'
+        '  echo \'[{"model_uid": "claude-sonnet-4", "label": "Claude Sonnet 4"}]\'\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 1\n"
+    )
+    fake_bin = _make_executable(tmp_path / "fake_devin", script)
+    driver = DevinDriver()
+    result = driver.list_models(fake_bin, refresh=True)
+    assert result.source == "live"
+    assert len(result.items) == 1
+    assert result.items[0].id == "claude-sonnet-4"
+
+
+def test_devin_list_models_fallback(tmp_path: Path) -> None:
+    script = "#!/bin/sh\nexit 1\n"
+    fake_bin = _make_executable(tmp_path / "fail_devin", script)
+    driver = DevinDriver()
+    result = driver.list_models(fake_bin, refresh=True)
+    assert result.source == "static"
+    assert len(result.items) == len(DEFAULT_DEVIN_MODELS)
+
+
 # --- Network Tests (Run only when VT_TEST_NETWORK=1) ---
 
 
@@ -293,4 +326,17 @@ def test_network_opencode_live_models() -> None:
     driver = OpencodeDriver()
     res = driver.list_models(path, refresh=True)
     assert res.source == "live"
+    assert len(res.items) > 0
+
+
+@pytest.mark.network
+def test_network_devin_live_models() -> None:
+    if os.environ.get("VT_TEST_NETWORK") != "1":
+        pytest.skip("VT_TEST_NETWORK=1 required")
+    path = shutil.which("devin")
+    if not path:
+        pytest.skip("devin binary not found")
+    driver = DevinDriver()
+    res = driver.list_models(path, refresh=True)
+    assert res.source in ("live", "static")
     assert len(res.items) > 0
