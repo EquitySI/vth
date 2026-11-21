@@ -2,7 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Download, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, errorText, unwrap } from "../api/client";
+import { errorText } from "../api/client";
+import { deleteDataset, importDataset, makeSample, startRefresh } from "../api/commands";
 import { useDatasets } from "../api/hooks";
 import { Page } from "../components/Layout";
 import { useLiveIds } from "../components/Live";
@@ -21,7 +22,7 @@ export function Datasets() {
       actions={
         <>
           <Link className="btn btn-primary" to="/datasets/download"><Download size={14} /> Download data</Link>
-          <button className="btn" onClick={async () => { try { await unwrap(api.POST("/api/v1/datasets/sample", { body: {} })); await refresh(); } catch (e) { setError(errorText(e)); } }}>Sample data</button>
+          <button className="btn" onClick={async () => { try { await makeSample(); await refresh(); } catch (e) { setError(errorText(e)); } }}>Sample data</button>
           <label className="btn cursor-pointer">
             <Upload size={14} /> Upload
             <input
@@ -31,11 +32,16 @@ export function Datasets() {
               onChange={async (e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
-                const body = new FormData();
-                body.append("dataset_id", file.name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_.-]/g, "_"));
-                body.append("file", file);
-                const r = await fetch("/api/v1/datasets/upload", { method: "POST", body });
-                setError(r.ok ? "" : ((await r.json()) as { error: { message: string } }).error.message);
+                const id = file.name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_.-]/g, "_");
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                let binary = "";
+                for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+                try {
+                  await importDataset(id, file.name, btoa(binary));
+                  setError("");
+                } catch (err) {
+                  setError(errorText(err));
+                }
                 await refresh();
               }}
             />
@@ -57,8 +63,8 @@ export function Datasets() {
                 <td>{d.interval}</td>
                 <td className="text-muted">{d.start?.slice(0, 10)} → {d.end?.slice(0, 10)}</td>
                 <td className="whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
-                  {d.refreshable && <button className="mr-3 text-muted hover:text-accent" title="Refresh to now" onClick={async () => { await api.POST("/api/v1/datasets/{dataset_id}/refresh", { params: { path: { dataset_id: d.id } } }); }}><RefreshCw size={14} /></button>}
-                  <button className="text-muted hover:text-bad" title="Delete" onClick={async () => { if (!confirm(`Delete ${d.id}?`)) return; await api.DELETE("/api/v1/datasets/{dataset_id}", { params: { path: { dataset_id: d.id } } }); await refresh(); }}><Trash2 size={14} /></button>
+                  {d.refreshable && <button className="mr-3 text-muted hover:text-accent" title="Refresh to now" onClick={() => startRefresh(d.id, () => void refresh())}><RefreshCw size={14} /></button>}
+                  <button className="text-muted hover:text-bad" title="Delete" onClick={async () => { if (!confirm(`Delete ${d.id}?`)) return; await deleteDataset(d.id); await refresh(); }}><Trash2 size={14} /></button>
                 </td>
               </tr>
             ))}

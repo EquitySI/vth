@@ -1,4 +1,5 @@
 import type * as Monaco from "monaco-editor";
+import { editorAsk } from "../api/commands";
 import { monaco } from "./monaco";
 
 interface Item {
@@ -32,7 +33,7 @@ export interface EditorContext {
   dataset: () => string | undefined;
 }
 
-let controller: AbortController | undefined;
+let sequence = 0;
 
 /** Asks the server; a newer request aborts the previous one (Spec 26 section 8.3). */
 export async function ask(
@@ -42,25 +43,13 @@ export async function ask(
   dataset: string | undefined,
   trigger?: string,
 ): Promise<Reply | null> {
-  controller?.abort();
-  controller = new AbortController();
+  void trigger;
+  const mine = ++sequence;
   try {
-    const response = await fetch("/api/v1/completions", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        source: model.getValue(),
-        line: position.lineNumber,
-        column: position.column - 1,
-        kind,
-        dataset,
-        trigger,
-      }),
-      signal: controller.signal,
-    });
-    return response.ok ? ((await response.json()) as Reply) : null;
+    const reply = (await editorAsk(kind, model.getValue(), position.lineNumber, position.column - 1, dataset)) as Reply;
+    return mine === sequence ? reply : null; // a newer request replaced this one
   } catch {
-    return null; // aborted or the server is down: show nothing rather than an error
+    return null; // the command failed or pbt is down: show nothing rather than an error
   }
 }
 

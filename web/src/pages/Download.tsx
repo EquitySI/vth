@@ -2,8 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { Download as DownloadIcon, Flag, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, errorText, unwrap } from "../api/client";
+import { errorText } from "../api/client";
+import { sourceGroups, sourceSymbols, startDownload, startLive } from "../api/commands";
 import { useSources } from "../api/hooks";
+import { cancelJob } from "../api/jobs";
 import { useJobStream } from "../api/sse";
 import { JobProgress } from "../components/JobProgress";
 import { Page } from "../components/Layout";
@@ -52,7 +54,7 @@ export function Download() {
   const groups = useQuery({
     queryKey: ["groups", sourceId, marketId],
     enabled: !!market,
-    queryFn: () => unwrap(api.GET("/api/v1/sources/{source_id}/groups", { params: { path: { source_id: sourceId }, query: { market: marketId } } })),
+    queryFn: () => sourceGroups(sourceId, marketId),
   });
   const [debounced, setDebounced] = useState("");
   useEffect(() => {
@@ -62,8 +64,7 @@ export function Download() {
   const symbols = useQuery({
     queryKey: ["symbols", sourceId, marketId, group, debounced],
     enabled: !!market && (sourceId !== "yahoo" || debounced.length > 0),
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/sources/{source_id}/symbols", { params: { path: { source_id: sourceId }, query: { market: marketId, group: group || undefined, q: debounced || undefined, limit: 400 } } })),
+    queryFn: () => sourceSymbols(sourceId, marketId, group || undefined, debounced || undefined, 400),
   });
 
   const job = useJobStream(jobId);
@@ -84,17 +85,20 @@ export function Download() {
   const submit = async () => {
     setError("");
     try {
-      const r = await unwrap(
-        api.POST("/api/v1/downloads", {
-          body: { source: sourceId, market: marketId, symbols: picked, interval, start: start || null, end: end || null, dataset_id: name, mode, scale: scale ? Number(scale) : null, live },
-        }),
+      setJobId(
+        startDownload(
+          { source: sourceId, market: marketId, symbols: picked, interval, start: start || null, end: end || null, dataset_id: name, mode, scale: scale ? Number(scale) : null, live },
+          `download ${name}`,
+          (job) => {
+            if (job.state === "succeeded" && live) startLive(name); // keep the dataset current
+          },
+        ),
       );
-      setJobId(r.job_id);
     } catch (e) {
       setError(errorText(e));
     }
   };
-  const stop = () => jobId && void api.POST("/api/v1/jobs/{job_id}/cancel", { params: { path: { job_id: jobId } } });
+  const stop = () => jobId && cancelJob(jobId);
 
   return (
     <Page title="Download data" actions={<Link className="btn" to="/datasets">Datasets</Link>}>
@@ -228,7 +232,7 @@ export function Download() {
               {job.state === "succeeded" && result && (
                 <div className="space-y-2 text-sm">
                   <div>{result.rows?.toLocaleString()} rows · {result.symbols?.length} symbols · {result.start?.slice(0, 10)} → {result.end?.slice(0, 10)}</div>
-                  {result.live_job_id && <div className="text-good">Realtime feed running: new bars are added as they close.</div>}
+                  {live && job.state === "succeeded" && <div className="text-good">Realtime feed running: new bars are added as they close.</div>}
                   {(result.skipped?.length ?? 0) > 0 && <div className="text-warn">No data for: {result.skipped?.join(", ")}</div>}
                   <div className="flex gap-2">
                     <Link className="btn btn-primary" to={`/datasets/${result.dataset_id}`}>View data</Link>

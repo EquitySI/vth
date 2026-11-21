@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, RefreshCw, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, errorText, unwrap } from "../api/client";
+import { errorText } from "../api/client";
+import { datasetMeta, datasetQuery, datasetStats, mergeDatasets, startRefresh } from "../api/commands";
 import { useDatasets } from "../api/hooks";
 import { Candles } from "../components/Candles";
 import { DataTable, fmt } from "../components/DataTable";
@@ -25,12 +26,16 @@ export function DatasetView() {
   const meta = useQuery({
     queryKey: ["meta", id],
     retry: false,
-    queryFn: () => unwrap(api.GET("/api/v1/datasets/{dataset_id}/meta", { params: { path: { dataset_id: id } } })) as Promise<Record<string, unknown>>,
+    queryFn: async () => {
+      const recipe = await datasetMeta(id);
+      if (!recipe) throw new Error("this dataset was not downloaded");
+      return recipe;
+    },
   });
 
   const refresh = async () => {
     try {
-      await unwrap(api.POST("/api/v1/datasets/{dataset_id}/refresh", { params: { path: { dataset_id: id } } }));
+      startRefresh(id);
       setNotice("Refresh started; follow it in the Jobs list.");
     } catch (e) {
       setNotice(errorText(e));
@@ -98,22 +103,17 @@ function DataTab({ id, symbols }: { id: string; symbols: string[] }) {
     placeholderData: (prev) => prev,
     retry: false,
     queryFn: () =>
-      unwrap(
-        api.POST("/api/v1/datasets/{dataset_id}/query", {
-          params: { path: { dataset_id: id } },
-          body: {
-            symbols: applied.picked.length ? applied.picked : null,
-            start: applied.from || null,
-            end: applied.to || null,
-            filters: applied.filters.filter((f) => f.column).map(filterBody),
-            sort: applied.sort || null,
-            descending: applied.desc,
-            columns: applied.shown.length ? applied.shown : null,
-            offset,
-            limit,
-          },
-        }),
-      ),
+      datasetQuery(id, {
+        symbols: applied.picked.length ? applied.picked : null,
+        start: applied.from || null,
+        end: applied.to || null,
+        filters: applied.filters.filter((f) => f.column).map(filterBody),
+        sort: applied.sort || null,
+        descending: applied.desc,
+        columns: applied.shown.length ? applied.shown : null,
+        offset,
+        limit,
+      }),
   });
   const [allColumns, setAllColumns] = useState<string[]>([]);
   useEffect(() => {
@@ -197,7 +197,7 @@ type Row = Record<string, unknown>;
 function StatsTab({ id }: { id: string }) {
   const stats = useQuery({
     queryKey: ["stats", id],
-    queryFn: () => unwrap(api.GET("/api/v1/datasets/{dataset_id}/stats", { params: { path: { dataset_id: id } } })) as Promise<Record<string, unknown>>,
+    queryFn: () => datasetStats(id),
   });
   const [sortKey, setSortKey] = useState("symbol");
   const [asc, setAsc] = useState(true);
@@ -264,9 +264,9 @@ function MergeTab({ id, others, onSaved }: { id: string; others: string[]; onSav
   const [prefer, setPrefer] = useState("last");
   const [saveAs, setSaveAs] = useState("");
   const body = { datasets: [id, ...chosen], mode, how, prefer, limit: 50 };
-  const preview = useMutation({ mutationFn: () => unwrap(api.POST("/api/v1/datasets/merge", { body })) });
+  const preview = useMutation({ mutationFn: () => mergeDatasets(body) });
   const save = useMutation({
-    mutationFn: () => unwrap(api.POST("/api/v1/datasets/merge", { body: { ...body, save_as: saveAs } })),
+    mutationFn: () => mergeDatasets({ ...body, save_as: saveAs }),
     onSuccess: onSaved,
   });
   const out = save.data ?? preview.data;

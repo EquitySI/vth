@@ -2,7 +2,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, RefreshCw, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, errorText, unwrap, type Schemas } from "../api/client";
+import { errorText, type Schemas } from "../api/client";
+import { ohlcvCatalog, ohlcvPanel, ohlcvQuery, ohlcvSync } from "../api/commands";
 import { Candles } from "../components/Candles";
 import { DataTable } from "../components/DataTable";
 import { Page } from "../components/Layout";
@@ -38,7 +39,7 @@ function Chips({ label, items, picked, onToggle }: { label: string; items: { val
 
 export function Ohlcv() {
   const qc = useQueryClient();
-  const catalog = useQuery({ queryKey: ["ohlcv-catalog"], queryFn: () => unwrap(api.GET("/api/v1/ohlcv/catalog")) });
+  const catalog = useQuery({ queryKey: ["ohlcv-catalog"], queryFn: ohlcvCatalog });
   const [markets, setMarkets] = useState<string[]>([]);
   const [sources, setSources] = useState<string[]>([]);
   const [interval, setInterval_] = useState("1d");
@@ -73,14 +74,14 @@ export function Ohlcv() {
   const rows = useQuery({
     queryKey: ["ohlcv-query", key],
     enabled: tab === "bars" && !!catalog.data?.rows,
-    queryFn: () => unwrap(api.POST("/api/v1/ohlcv/query", { body: { ...selection, sort: "datetime", descending: true, offset, limit: 100 } })),
+    queryFn: () => ohlcvQuery({ ...selection, sort: "datetime", descending: true, offset, limit: 100 }),
   });
   const total = rows.data?.total ?? 0;
   const first = chosen[0] ?? shown[0]?.instrument;
 
   const sync = async () => {
     try {
-      const r = await unwrap(api.POST("/api/v1/ohlcv/sync"));
+      const r = await ohlcvSync();
       setNote(`Synced ${r.datasets.length} datasets, ${r.rows_added.toLocaleString()} bars added.`);
       await qc.invalidateQueries({ queryKey: ["ohlcv-catalog"] });
     } catch (e) {
@@ -183,7 +184,7 @@ export function Ohlcv() {
 function InstrumentDialog({ s, picked, onTick, onClose }: { s: Series; picked: boolean; onTick: () => void; onClose: () => void }) {
   const recent = useQuery({
     queryKey: ["ohlcv-recent", s.instrument, s.interval],
-    queryFn: () => unwrap(api.POST("/api/v1/ohlcv/query", { body: { instruments: [s.instrument], interval: s.interval, columns: ["datetime", "open", "high", "low", "close", "volume"], sort: "datetime", descending: true, limit: 12 } })),
+    queryFn: () => ohlcvQuery({ instruments: [s.instrument], interval: s.interval, columns: ["datetime", "open", "high", "low", "close", "volume"], sort: "datetime", descending: true, limit: 12 }),
   });
   return (
     <Modal
@@ -222,7 +223,7 @@ function PanelBuilder({ instruments, interval }: { instruments: string[]; interv
   const run = async (save: boolean) => {
     try {
       setError("");
-      setResult(await unwrap(api.POST("/api/v1/ohlcv/panel", { body: body(save) })));
+      setResult(await ohlcvPanel(body(save)));
       if (save) await qc.invalidateQueries({ queryKey: ["datasets"] });
     } catch (e) {
       setResult(null);

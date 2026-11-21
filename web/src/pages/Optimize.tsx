@@ -2,7 +2,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { api, errorText, unwrap } from "../api/client";
+import { errorText } from "../api/client";
+import { getRun, optimizationSteps, optimizePreview, runsList, startBacktest, startOptimize } from "../api/commands";
+import { cancelJob } from "../api/jobs";
+import { type RiskForm, RiskPanel, riskBody } from "../components/RiskPanel";
 import { useAlphas, useDatasets, useProfiles } from "../api/hooks";
 import { useJobStream } from "../api/sse";
 import { Heatmap } from "../components/Heatmap";
@@ -38,6 +41,7 @@ export function Optimize() {
   const [noSplit, setNoSplit] = useState(false);
   const [constraint, setConstraint] = useState("");
   const [grid, setGrid] = useState<Record<string, string>>({});
+  const [risk, setRisk] = useState<RiskForm>({});
   const [jobId, setJobId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [sort, setSort] = useState("rank");
@@ -57,19 +61,20 @@ export function Optimize() {
       dataset,
       profile,
       objective,
+      risk: riskBody(risk),
       min_trades: minTrades,
       test_frac: testFrac,
       no_split: noSplit,
       constraint: constraint || null,
       grid: Object.fromEntries(Object.entries(grid).filter(([, v]) => v.trim() !== "")),
     }),
-    [alpha, dataset, profile, objective, minTrades, testFrac, noSplit, constraint, grid],
+    [alpha, dataset, profile, objective, minTrades, testFrac, noSplit, constraint, grid, risk],
   );
 
   const preview = useQuery({
     queryKey: ["opt-preview", body],
     enabled: !!alpha && !!dataset && Object.keys(body.grid).length > 0,
-    queryFn: () => unwrap(api.POST("/api/v1/optimizations/preview", { body })),
+    queryFn: () => optimizePreview(body),
     staleTime: 0,
   });
 
@@ -82,8 +87,7 @@ export function Optimize() {
   const start = async () => {
     setError("");
     try {
-      const r = await unwrap(api.POST("/api/v1/optimizations", { body }));
-      setJobId(r.job_id);
+      setJobId(startOptimize(body, `optimize ${alpha}`));
     } catch (e) {
       setError(errorText(e));
     }
@@ -92,17 +96,16 @@ export function Optimize() {
   const run = useQuery({
     queryKey: ["optimization", id],
     enabled: !!id,
-    queryFn: () => unwrap(api.GET("/api/v1/optimizations/{run_id}", { params: { path: { run_id: id! } } })),
+    queryFn: () => getRun(id!),
   });
   const results = useQuery({
     queryKey: ["optimization-results", id, sort],
     enabled: !!id,
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/optimizations/{run_id}/results", { params: { path: { run_id: id! }, query: { sort, page_size: 500 } } })),
+    queryFn: () => optimizationSteps(id!, sort, 500),
   });
   const past = useQuery({
     queryKey: ["runs", "optimization"],
-    queryFn: () => unwrap(api.GET("/api/v1/runs", { params: { query: { kind: "optimization", page_size: 20 } } })),
+    queryFn: () => runsList({ kind: "optimization", page_size: 20 }),
   });
 
   const summary = run.data?.metrics as Record<string, unknown> | null | undefined;
@@ -117,17 +120,14 @@ export function Optimize() {
   );
 
   const backtest = async (params: Record<string, unknown>) => {
-    const r = await unwrap(
-      api.POST("/api/v1/backtests", {
-        body: { alpha: run.data?.alpha ?? alpha, dataset: run.data?.dataset ?? dataset, profile: run.data?.profile ?? profile, params },
-      }),
+    startBacktest(
+      { alpha: run.data?.alpha ?? alpha, dataset: run.data?.dataset ?? dataset, profile: run.data?.profile ?? profile, params },
+      `backtest ${run.data?.alpha ?? alpha}`,
+      (job) => {
+        const runId = job.result?.run_id as string | undefined;
+        if (job.state === "succeeded" && runId) nav(`/runs/${runId}`);
+      },
     );
-    for (let i = 0; i < 100; i++) {
-      const j = await unwrap(api.GET("/api/v1/jobs/{job_id}", { params: { path: { job_id: r.job_id } } }));
-      if (["succeeded", "failed", "cancelled"].includes(j.state)) break;
-      await new Promise((ok) => setTimeout(ok, 300));
-    }
-    nav(`/runs/${r.run_id}`);
   };
 
   return (
@@ -187,6 +187,7 @@ export function Optimize() {
             </Field>
             <label className="flex items-center gap-2 pb-1.5 text-sm"><input type="checkbox" checked={noSplit} onChange={(e) => setNoSplit(e.target.checked)} /> in-sample only</label>
           </div>
+          <RiskPanel value={risk} onChange={setRisk} />
           <div className={`text-sm ${preview.data?.problem ? "text-bad" : "text-muted"}`}>
             {preview.data ? (preview.data.problem ?? `${preview.data.combinations} combinations`) : "Add a range to a parameter."}
           </div>
@@ -195,7 +196,7 @@ export function Optimize() {
           </button>
           <JobProgress
             view={job}
-            onCancel={() => jobId && void api.POST("/api/v1/jobs/{job_id}/cancel", { params: { path: { job_id: jobId } } })}
+            onCancel={() => jobId && cancelJob(jobId)}
           />
           {(error || job.error) && <pre className="whitespace-pre-wrap text-sm text-bad">{error || job.error?.message}</pre>}
           {past.data && past.data.runs.length > 0 && (

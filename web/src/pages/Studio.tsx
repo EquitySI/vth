@@ -4,7 +4,9 @@ import { Play, Save, ShieldCheck } from "lucide-react";
 import type * as Monaco from "monaco-editor";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, errorText, unwrap } from "../api/client";
+import { errorText } from "../api/client";
+import { lintSource, makeSample, saveAlpha, startBacktest, startCheck as startCheckJob, startCompare } from "../api/commands";
+import { cancelJob } from "../api/jobs";
 import {
   useAlphas,
   useAlphaSource,
@@ -21,6 +23,7 @@ import { Chart } from "../components/Chart";
 import { JobProgress } from "../components/JobProgress";
 import { MetricsGrid } from "../components/MetricsGrid";
 import { ParamForm } from "../components/ParamForm";
+import { type RiskForm, RiskPanel, riskBody } from "../components/RiskPanel";
 import { monaco } from "../editor/monaco";
 import { type Diagnostic, registerProviders, setMarkers } from "../editor/providers";
 
@@ -49,6 +52,8 @@ export function Studio() {
   const [notice, setNotice] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
   const [checkId, setCheckId] = useState<string | null>(null);
+  const [compareId, setCompareId] = useState<string | null>(null);
+  const [risk, setRisk] = useState<RiskForm>({});
   const editor = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
 
   const dirty = source.data ? text !== source.data.source : false;
@@ -94,7 +99,7 @@ export function Studio() {
     if (!text) return;
     const timer = setTimeout(async () => {
       try {
-        const r = await unwrap(api.POST("/api/v1/alphas/validate", { body: { source: text } }));
+        const r = await lintSource(text);
         setDiagnostics(r.diagnostics as unknown as Diagnostic[]);
         const model = editor.current?.getModel();
         if (model) setMarkers(model, r.diagnostics as unknown as Diagnostic[]);
@@ -108,12 +113,7 @@ export function Studio() {
   const save = useCallback(async () => {
     if (!name) return;
     try {
-      const r = await unwrap(
-        api.PUT("/api/v1/alphas/{name}/source", {
-          params: { path: { name }, header: { "if-match": etag } },
-          body: { source: editor.current?.getValue() ?? text },
-        }),
-      );
+      const r = await saveAlpha(name, editor.current?.getValue() ?? text, etag);
       setEtag(r.etag);
       setDiagnostics(r.diagnostics as unknown as Diagnostic[]);
       setNotice(r.import_error ? `Saved, but it does not import: ${r.import_error}` : "Saved.");
@@ -131,6 +131,7 @@ export function Studio() {
     void qc.invalidateQueries({ queryKey: ["runs"] });
   });
   const check = useJobStream(checkId, () => setTab("output"));
+  const compare = useJobStream(compareId, () => setTab("result"));
   const runId = (job.result?.run_id as string | undefined) ?? undefined;
   const run = useRun(job.state === "succeeded" ? runId : undefined);
   const equity = useEquity(job.state === "succeeded" ? runId : undefined);
@@ -139,42 +140,40 @@ export function Studio() {
     if (!name || !canRun) return;
     setTab("output");
     try {
-      const r = await unwrap(
-        api.POST("/api/v1/backtests", {
-          body: {
-            alpha: name,
-            source: text,
-            dataset: dataset || undefined,
-            profile,
-            params,
-            config: { initial_cash: Number(capital) },
-          },
-        }),
+      setJobId(
+        startBacktest(
+          { alpha: name, source: text, dataset: dataset || undefined, profile, params, config: { initial_cash: Number(capital) }, risk: riskBody(risk) },
+          `backtest ${name}`,
+        ),
       );
-      setJobId(r.job_id);
     } catch (e) {
       setNotice(errorText(e));
     }
+  };
+
+  const startCompareRun = () => {
+    if (!name || !canRun) return;
+    setTab("result");
+    setCompareId(
+      startCompare(
+        { alpha: name, source: text, dataset: dataset || undefined, profile, params, config: { initial_cash: Number(capital) }, risk: riskBody(risk) },
+        `compare ${name}`,
+      ),
+    );
   };
 
   const startCheck = async () => {
     if (!name || !canRun) return;
     setTab("output");
     try {
-      const r = await unwrap(
-        api.POST("/api/v1/alphas/{name}/check", {
-          params: { path: { name } },
-          body: { dataset: dataset || undefined, profile, params, source: text },
-        }),
-      );
-      setCheckId(r.job_id);
+      setCheckId(startCheckJob({ alpha: name, dataset: dataset || undefined, profile, params, source: text }, `check ${name}`));
     } catch (e) {
       setNotice(errorText(e));
     }
   };
 
   const cancel = async () => {
-    if (jobId) await api.POST("/api/v1/jobs/{job_id}/cancel", { params: { path: { job_id: jobId } } });
+    if (jobId) cancelJob(jobId);
   };
 
   const stateRef = useRef({ save, start });
@@ -313,7 +312,9 @@ export function Studio() {
               </div>
             )}
             {tab === "result" &&
-              (run.data ? (
+              (compare.result ? (
+                <CompareTable result={compare.result} />
+              ) : run.data ? (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-muted">Run {run.data.id} · {run.data.duration_ms} ms</span>
@@ -345,7 +346,7 @@ export function Studio() {
             <button
               className="btn w-full justify-center"
               onClick={async () => {
-                await unwrap(api.POST("/api/v1/datasets/sample", { body: {} }));
+                await makeSample();
                 await qc.invalidateQueries({ queryKey: ["datasets"] });
               }}
             >
@@ -363,12 +364,16 @@ export function Studio() {
           <div className="mb-1 text-xs font-medium uppercase text-muted">Parameters</div>
           <ParamForm params={spec?.params ?? []} values={params} onChange={setParams} />
         </div>
+        <RiskPanel value={risk} onChange={setRisk} />
         <div className="space-y-2">
           <button className="btn btn-primary w-full justify-center" onClick={() => void start()} disabled={!canRun || errors > 0} title="Ctrl+Enter">
             <Play size={14} /> Run backtest
           </button>
           <button className="btn w-full justify-center" onClick={() => void startCheck()} disabled={!canRun}>
             <ShieldCheck size={14} /> Check causality
+          </button>
+          <button className="btn w-full justify-center" onClick={startCompareRun} disabled={!canRun || Object.keys(riskBody(risk)).length === 0} title="Raw, with the risk controls, and a benchmark">
+            Compare with risk controls
           </button>
           <JobProgress view={job} onCancel={() => void cancel()} />
         </div>
@@ -384,4 +389,28 @@ function AlphaPicker({ onPick }: { onPick: (name: string) => void }) {
     if (first.data) onPick(first.data);
   }, [first.data, onPick]);
   return <div className="p-5 text-muted">Pick an alpha from the list.</div>;
+}
+
+const COMPARE_KEYS = ["total_return", "cagr", "sharpe_ratio", "max_drawdown", "trades"];
+const PERCENT = new Set(["total_return", "cagr", "max_drawdown"]);
+
+function CompareTable({ result }: { result: Record<string, unknown> }) {
+  const variants = (result.variants ?? {}) as Record<string, { metrics: Record<string, number | null>; events: { type: string }[] }>;
+  const names = Object.keys(variants);
+  const show = (key: string, v: number | null | undefined) =>
+    v === null || v === undefined ? "–" : PERCENT.has(key) ? `${(v * 100).toFixed(2)}%` : Number(v).toLocaleString(undefined, { maximumFractionDigits: 3 });
+  return (
+    <div className="space-y-2">
+      <div className="text-muted">Same data and alpha: raw, with the risk controls, and the {String(result.benchmark)} benchmark. Risk controls do not improve returns as a rule.</div>
+      <table className="grid">
+        <thead><tr><th>Metric</th>{names.map((n) => <th key={n}>{n}</th>)}</tr></thead>
+        <tbody>
+          {COMPARE_KEYS.map((k) => (
+            <tr key={k}><td>{k}</td>{names.map((n) => <td key={n}>{show(k, variants[n]!.metrics[k])}</td>)}</tr>
+          ))}
+          <tr><td>risk events</td>{names.map((n) => <td key={n}>{variants[n]!.events.length}</td>)}</tr>
+        </tbody>
+      </table>
+    </div>
+  );
 }

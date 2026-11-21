@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { GitCompare } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, unwrap } from "../api/client";
+import { compareRuns } from "../api/commands";
 import { useDatasets, useLibrary, useRuns } from "../api/hooks";
 import { Chart } from "../components/Chart";
 import { Page } from "../components/Layout";
@@ -23,7 +23,7 @@ export function Runs() {
   const datasets = useDatasets();
   const [selected, setSelected] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
-  const compare = useMutation({ mutationFn: () => unwrap(api.POST("/api/v1/runs/compare", { body: { run_ids: selected, max_points: 1500 } })) });
+  const compare = useMutation({ mutationFn: () => compareRuns(selected, 1500) });
   const lines = useMemo(() => {
     const eq = compare.data?.equity as Record<string, (string | number | null)[]> | undefined;
     if (!eq) return [];
