@@ -4,6 +4,7 @@ from vector_trading.services.chat.drivers.agy import AntigravityDriver
 from vector_trading.services.chat.drivers.base import (
     Driver,
     DriverResult,
+    ListResult,
     ModelInfo,
     PlannedDriver,
     SendRequest,
@@ -30,6 +31,7 @@ __all__ = [
     "CodexDriver",
     "Driver",
     "DriverResult",
+    "ListResult",
     "ModelInfo",
     "OhMyPiDriver",
     "OmpDriver",

@@ -21,23 +21,40 @@ from typing import Any
 from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.services.chat.drivers.base import (
     Driver,
+    ListResult,
     ModelInfo,
     SendRequest,
     terminate_process_tree,
 )
 
-__all__ = ["DEFAULT_CLAUDE_MODELS", "ClaudeDriver"]
+__all__ = ["DEFAULT_CLAUDE_MODELS", "DEFAULT_CLAUDE_REASONING", "ClaudeDriver"]
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_CLAUDE_REASONING: list[str] = ["low", "medium", "high", "xhigh", "max"]
+
 DEFAULT_CLAUDE_MODELS = [
-    ModelInfo("haiku", "Claude Haiku (fast and cheap)", is_default=True),
-    ModelInfo("sonnet", "Claude Sonnet (balanced)"),
-    ModelInfo("opus", "Claude Opus (powerful)"),
-    ModelInfo("claude-3-7-sonnet", "Claude 3.7 Sonnet"),
-    ModelInfo("claude-3-5-sonnet", "Claude 3.5 Sonnet"),
-    ModelInfo("claude-3-5-haiku", "Claude 3.5 Haiku"),
-    ModelInfo("claude-3-opus", "Claude 3 Opus"),
+    ModelInfo(
+        "haiku",
+        "Claude Haiku (fast and cheap)",
+        is_default=True,
+        reasoning_levels=list(DEFAULT_CLAUDE_REASONING),
+    ),
+    ModelInfo(
+        "sonnet", "Claude Sonnet (balanced)", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)
+    ),
+    ModelInfo("opus", "Claude Opus (powerful)", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)),
+    ModelInfo("opusplan", "Claude Opus Plan", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)),
+    ModelInfo(
+        "claude-3-7-sonnet", "Claude 3.7 Sonnet", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)
+    ),
+    ModelInfo(
+        "claude-3-5-sonnet", "Claude 3.5 Sonnet", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)
+    ),
+    ModelInfo(
+        "claude-3-5-haiku", "Claude 3.5 Haiku", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)
+    ),
+    ModelInfo("claude-3-opus", "Claude 3 Opus", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)),
 ]
 
 
@@ -128,21 +145,55 @@ class ClaudeDriver(Driver):
 
     def models(self, binary_path: str) -> list[ModelInfo]:
         """Query available models for Claude Code."""
-        return [
-            ModelInfo(
-                id=m.id,
-                name=m.name,
-                description=m.description,
-                is_default=(m.id == self.default_model),
-            )
-            for m in DEFAULT_CLAUDE_MODELS
-        ]
+        return self.list_models(binary_path).items
+
+    def list_models(
+        self,
+        binary_path: str,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        """Query available models for Claude Code.
+
+        Claude Code does not provide a non-interactive CLI listing command, so static
+        aliases are returned.
+        """
+        return ListResult(
+            items=[
+                ModelInfo(
+                    id=m.id,
+                    name=m.name,
+                    description=m.description,
+                    is_default=(m.id == self.default_model),
+                    reasoning_levels=list(m.reasoning_levels),
+                )
+                for m in DEFAULT_CLAUDE_MODELS
+            ],
+            source="static",
+            note="claude CLI does not provide a non-interactive model listing command",
+        )
+
+    def reasoning_levels(
+        self,
+        binary_path: str,
+        model: str | None = None,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        """List reasoning levels supported by Claude Code."""
+        return ListResult(
+            items=list(DEFAULT_CLAUDE_REASONING),
+            source="static",
+            note="from claude --effort CLI flag",
+        )
 
     def _build_argv(self, binary_path: str, request: SendRequest) -> list[str]:
         argv = [binary_path, "-p", request.prompt]
         model = request.model or self.default_model
         if model:
             argv.extend(["--model", model])
+        if request.reasoning:
+            argv.extend(["--effort", request.reasoning])
         if request.conversation_id:
             argv.extend(["--resume", request.conversation_id])
         argv.extend(["--verbose", "--output-format", "stream-json", "--include-partial-messages"])

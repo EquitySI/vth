@@ -21,25 +21,73 @@ from typing import Any
 from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.services.chat.drivers.base import (
     Driver,
+    ListResult,
     ModelInfo,
     SendRequest,
     terminate_process_tree,
 )
+from vector_trading.services.chat.modelcache import (
+    get_model_cache_path,
+    load_cached,
+    make_cache_key,
+    resolve_cache_dir,
+    save_cached,
+)
 
-__all__ = ["DEFAULT_OMP_MODELS", "OhMyPiDriver", "OmpDriver"]
+__all__ = ["DEFAULT_OMP_MODELS", "DEFAULT_OMP_REASONING", "OhMyPiDriver", "OmpDriver"]
 
 logger = logging.getLogger(__name__)
 
 ANSI_ESCAPE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 
+DEFAULT_OMP_REASONING: list[str] = [
+    "off",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "auto",
+]
+
 DEFAULT_OMP_MODELS = [
-    ModelInfo("gemini-2.5-flash", "Gemini 2.5 Flash", is_default=True),
-    ModelInfo("gemini-2.5-pro", "Gemini 2.5 Pro"),
-    ModelInfo("claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)"),
-    ModelInfo("claude-opus-4-6-thinking", "Claude Opus 4.6 (Thinking)"),
-    ModelInfo("gpt-5.2", "GPT-5.2"),
-    ModelInfo("gpt-4o", "GPT-4o"),
-    ModelInfo("gpt-4o-mini", "GPT-4o Mini"),
+    ModelInfo(
+        "gemini-2.5-flash",
+        "Gemini 2.5 Flash",
+        is_default=True,
+        reasoning_levels=list(DEFAULT_OMP_REASONING),
+    ),
+    ModelInfo(
+        "gemini-2.5-pro",
+        "Gemini 2.5 Pro",
+        reasoning_levels=list(DEFAULT_OMP_REASONING),
+    ),
+    ModelInfo(
+        "claude-sonnet-4-6",
+        "Claude Sonnet 4.6 (Thinking)",
+        reasoning_levels=list(DEFAULT_OMP_REASONING),
+    ),
+    ModelInfo(
+        "claude-opus-4-6-thinking",
+        "Claude Opus 4.6 (Thinking)",
+        reasoning_levels=list(DEFAULT_OMP_REASONING),
+    ),
+    ModelInfo(
+        "gpt-5.2",
+        "GPT-5.2",
+        reasoning_levels=list(DEFAULT_OMP_REASONING),
+    ),
+    ModelInfo(
+        "gpt-4o",
+        "GPT-4o",
+        reasoning_levels=list(DEFAULT_OMP_REASONING),
+    ),
+    ModelInfo(
+        "gpt-4o-mini",
+        "GPT-4o Mini",
+        reasoning_levels=list(DEFAULT_OMP_REASONING),
+    ),
 ]
 
 
@@ -130,6 +178,41 @@ class OmpDriver(Driver):
 
     def models(self, binary_path: str) -> list[ModelInfo]:
         """Query available models from ``omp models --json``."""
+        return self.list_models(binary_path).items
+
+    def list_models(
+        self,
+        binary_path: str,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        """Query available models from ``omp models --json`` with caching and fallback."""
+        c_dir = resolve_cache_dir(cache_dir)
+        c_path = get_model_cache_path(c_dir)
+        version = self._probe_version(binary_path)
+        cache_key = make_cache_key("omp", binary_path, version, kind="models")
+
+        if not refresh:
+            cached, is_stale = load_cached(c_path, cache_key)
+            if cached and not is_stale:
+                items_data = cached.get("items", [])
+                parsed = [
+                    ModelInfo(
+                        id=str(item.get("id", "")),
+                        name=str(item.get("name", "")),
+                        description=str(item.get("description", "")),
+                        is_default=bool(item.get("is_default", False)),
+                        reasoning_levels=list(
+                            item.get("reasoning_levels") or DEFAULT_OMP_REASONING
+                        ),
+                    )
+                    for item in items_data
+                    if isinstance(item, dict) and item.get("id")
+                ]
+                if parsed:
+                    return ListResult(items=parsed, source="live", note=cached.get("note"))
+
+        err_msg: str | None = None
         try:
             res = subprocess.run(  # noqa: S603
                 [binary_path, "models", "--json"],
@@ -144,11 +227,13 @@ class OmpDriver(Driver):
                 if isinstance(data, dict):
                     items = data.get("models")
                     if isinstance(items, list) and items:
-                        parsed: list[ModelInfo] = []
+                        parsed = []
                         for item in items:
                             if not isinstance(item, dict):
                                 continue
-                            m_id = str(item.get("selector") or item.get("id") or "").strip()
+                            m_id = str(
+                                item.get("selector") or item.get("id") or item.get("name") or ""
+                            ).strip()
                             if not m_id:
                                 continue
                             m_name = str(item.get("name") or m_id).strip()
@@ -159,14 +244,69 @@ class OmpDriver(Driver):
                                     name=m_name,
                                     description=desc,
                                     is_default=(m_id == self.default_model),
+                                    reasoning_levels=list(DEFAULT_OMP_REASONING),
                                 )
                             )
                         if parsed:
-                            return parsed
+                            save_cached(
+                                c_path,
+                                cache_key,
+                                [m.to_dict() for m in parsed],
+                                source="live",
+                            )
+                            return ListResult(items=parsed, source="live")
+                        err_msg = "omp models returned an empty model list"
+                    else:
+                        err_msg = "omp models returned no models (no API keys configured)"
+            else:
+                err_msg = (
+                    f"omp models failed with code {res.returncode}: {res.stderr.strip()[:100]}"
+                )
         except Exception as exc:
+            err_msg = f"Failed to run omp models: {exc}"
             logger.debug("Failed to query models from %s: %s", binary_path, exc)
 
-        return list(DEFAULT_OMP_MODELS)
+        # Fallback to stale cache
+        cached, _ = load_cached(c_path, cache_key, ttl=float("inf"))
+        if cached:
+            items_data = cached.get("items", [])
+            parsed = [
+                ModelInfo(
+                    id=str(item.get("id", "")),
+                    name=str(item.get("name", "")),
+                    description=str(item.get("description", "")),
+                    is_default=bool(item.get("is_default", False)),
+                    reasoning_levels=list(item.get("reasoning_levels") or DEFAULT_OMP_REASONING),
+                )
+                for item in items_data
+                if isinstance(item, dict) and item.get("id")
+            ]
+            if parsed:
+                return ListResult(
+                    items=parsed,
+                    source="live",
+                    note=f"cached, refresh failed: {err_msg}",
+                )
+
+        return ListResult(
+            items=list(DEFAULT_OMP_MODELS),
+            source="static",
+            note=err_msg or "static fallback",
+        )
+
+    def reasoning_levels(
+        self,
+        binary_path: str,
+        model: str | None = None,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        """List reasoning levels supported by omp."""
+        return ListResult(
+            items=list(DEFAULT_OMP_REASONING),
+            source="static",
+            note="from omp --thinking CLI flag",
+        )
 
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
         """Stream reply events for a prompt."""
@@ -174,6 +314,8 @@ class OmpDriver(Driver):
         model = request.model or self.default_model
         if model:
             argv.extend(["--model", model])
+        if request.reasoning:
+            argv.extend([f"--thinking={request.reasoning}"])
         if request.conversation_id:
             argv.extend(["--resume", request.conversation_id])
         if request.extra_args:

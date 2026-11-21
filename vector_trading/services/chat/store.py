@@ -33,12 +33,14 @@ class Session:
     created_at: str
     updated_at: str
     message_count: int = 0
+    reasoning: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "harness": self.harness,
             "model": self.model,
+            "reasoning": self.reasoning,
             "conversation_id": self.conversation_id,
             "title": self.title,
             "created_at": self.created_at,
@@ -95,10 +97,17 @@ class ChatStore:
                     conversation_id TEXT,
                     title TEXT NOT NULL,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    reasoning TEXT
                 );
                 """
             )
+            # Safe schema migration for pre-existing databases lacking reasoning column
+            cursor = conn.execute("PRAGMA table_info(sessions);")
+            columns = {row["name"] for row in cursor.fetchall()}
+            if "reasoning" not in columns:
+                conn.execute("ALTER TABLE sessions ADD COLUMN reasoning TEXT;")
+
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS messages (
@@ -136,6 +145,7 @@ class ChatStore:
         model: str,
         title: str = "New chat",
         conversation_id: str | None = None,
+        reasoning: str | None = None,
     ) -> Session:
         """Create a new chat session."""
         session_id = f"s_{uuid.uuid4().hex[:12]}"
@@ -144,10 +154,10 @@ class ChatStore:
             conn.execute(
                 """
                 INSERT INTO sessions
-                    (id, harness, model, conversation_id, title, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?);
+                    (id, harness, model, conversation_id, title, created_at, updated_at, reasoning)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
                 """,
-                (session_id, harness, model, conversation_id, title, now, now),
+                (session_id, harness, model, conversation_id, title, now, now, reasoning),
             )
         return Session(
             id=session_id,
@@ -158,6 +168,7 @@ class ChatStore:
             created_at=now,
             updated_at=now,
             message_count=0,
+            reasoning=reasoning,
         )
 
     def get_session(self, session_id: str) -> Session | None:
@@ -166,7 +177,7 @@ class ChatStore:
             row = conn.execute(
                 """
                 SELECT s.id, s.harness, s.model, s.conversation_id, s.title,
-                       s.created_at, s.updated_at,
+                       s.created_at, s.updated_at, s.reasoning,
                        COUNT(m.id) as message_count
                 FROM sessions s
                 LEFT JOIN messages m ON s.id = m.session_id
@@ -186,6 +197,7 @@ class ChatStore:
                 created_at=row["created_at"],
                 updated_at=row["updated_at"],
                 message_count=row["message_count"],
+                reasoning=row["reasoning"],
             )
 
     def list_sessions(self, limit: int = 100) -> list[Session]:
@@ -194,7 +206,7 @@ class ChatStore:
             rows = conn.execute(
                 """
                 SELECT s.id, s.harness, s.model, s.conversation_id, s.title,
-                       s.created_at, s.updated_at,
+                       s.created_at, s.updated_at, s.reasoning,
                        COUNT(m.id) as message_count
                 FROM sessions s
                 LEFT JOIN messages m ON s.id = m.session_id
@@ -214,6 +226,7 @@ class ChatStore:
                     created_at=row["created_at"],
                     updated_at=row["updated_at"],
                     message_count=row["message_count"],
+                    reasoning=row["reasoning"],
                 )
                 for row in rows
             ]
@@ -239,13 +252,14 @@ class ChatStore:
         conversation_id: str | None = None,
         title: str | None = None,
         model: str | None = None,
+        reasoning: str | None = None,
     ) -> Session:
-        """Update session conversation_id, title, or model."""
+        """Update session conversation_id, title, model, or reasoning."""
         now = datetime.now(UTC).isoformat()
         with self._connect() as conn:
             # Check session exists
             existing = conn.execute(
-                "SELECT conversation_id, title, model FROM sessions WHERE id = ?;",
+                "SELECT conversation_id, title, model, reasoning FROM sessions WHERE id = ?;",
                 (session_id,),
             ).fetchone()
             if not existing:
@@ -256,14 +270,15 @@ class ChatStore:
             )
             new_title = title if title is not None else existing["title"]
             new_model = model if model is not None else existing["model"]
+            new_reasoning = reasoning if reasoning is not None else existing["reasoning"]
 
             conn.execute(
                 """
                 UPDATE sessions
-                SET conversation_id = ?, title = ?, model = ?, updated_at = ?
+                SET conversation_id = ?, title = ?, model = ?, reasoning = ?, updated_at = ?
                 WHERE id = ?;
                 """,
-                (new_conv, new_title, new_model, now, session_id),
+                (new_conv, new_title, new_model, new_reasoning, now, session_id),
             )
 
         sess = self.get_session(session_id)

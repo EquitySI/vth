@@ -15,6 +15,7 @@ import time
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import ConfigError
@@ -22,6 +23,7 @@ from vector_trading.errors import ConfigError
 __all__ = [
     "Driver",
     "DriverResult",
+    "ListResult",
     "ModelInfo",
     "PlannedDriver",
     "SendRequest",
@@ -37,6 +39,7 @@ class ModelInfo:
     name: str
     description: str = ""
     is_default: bool = False
+    reasoning_levels: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -44,6 +47,23 @@ class ModelInfo:
             "name": self.name,
             "description": self.description,
             "is_default": self.is_default,
+            "reasoning_levels": list(self.reasoning_levels),
+        }
+
+
+@dataclass(frozen=True)
+class ListResult:
+    """Result of querying models or reasoning levels."""
+
+    items: list[Any]
+    source: str
+    note: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "items": [item.to_dict() if hasattr(item, "to_dict") else item for item in self.items],
+            "source": self.source,
+            "note": self.note,
         }
 
 
@@ -54,6 +74,7 @@ class SendRequest:
     prompt: str
     session_id: str
     model: str | None = None
+    reasoning: str | None = None
     conversation_id: str | None = None
     extra_args: list[str] = field(default_factory=list)
     cancel_token: Any = None
@@ -133,6 +154,25 @@ class Driver(ABC):
     def models(self, binary_path: str) -> list[ModelInfo]:
         """List models offered by the harness."""
 
+    def list_models(
+        self,
+        binary_path: str,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        """List models offered by the harness with provenance."""
+        return ListResult(items=self.models(binary_path), source="static")
+
+    def reasoning_levels(
+        self,
+        binary_path: str,
+        model: str | None = None,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        """List reasoning levels supported by the harness or model."""
+        return ListResult(items=[], source="static")
+
     @abstractmethod
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
         """Stream reply events for a prompt."""
@@ -156,6 +196,23 @@ class PlannedDriver(Driver):
 
     def models(self, binary_path: str) -> list[ModelInfo]:
         return []
+
+    def list_models(
+        self,
+        binary_path: str,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        return ListResult(items=[], source="static")
+
+    def reasoning_levels(
+        self,
+        binary_path: str,
+        model: str | None = None,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        return ListResult(items=[], source="static")
 
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
         msg = f"Harness driver '{self.name}' ({self.display_name}) is planned but not implemented."
