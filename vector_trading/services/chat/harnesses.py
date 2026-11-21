@@ -20,6 +20,7 @@ from vector_trading.services.chat.drivers import (
     CodexDriver,
     Driver,
     OmpDriver,
+    OpencodeDriver,
     PlannedDriver,
 )
 
@@ -42,6 +43,7 @@ KNOWN_DRIVERS: dict[str, Driver] = {
     "claude": ClaudeDriver(),
     "codex": CodexDriver(),
     "omp": OmpDriver(),
+    "opencode": OpencodeDriver(),
 }
 
 
