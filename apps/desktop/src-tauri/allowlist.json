@@ -1,0 +1,266 @@
+[
+  {
+    "name": "alphas delete",
+    "stream": false
+  },
+  {
+    "name": "alphas library",
+    "stream": false
+  },
+  {
+    "name": "alphas lint",
+    "stream": false
+  },
+  {
+    "name": "alphas list",
+    "stream": false
+  },
+  {
+    "name": "alphas new",
+    "stream": false
+  },
+  {
+    "name": "alphas pool",
+    "stream": false
+  },
+  {
+    "name": "alphas save",
+    "stream": false
+  },
+  {
+    "name": "alphas show",
+    "stream": false
+  },
+  {
+    "name": "alphas source",
+    "stream": false
+  },
+  {
+    "name": "alphas suggest-name",
+    "stream": false
+  },
+  {
+    "name": "alphas validate",
+    "stream": false
+  },
+  {
+    "name": "backtest",
+    "stream": true
+  },
+  {
+    "name": "check",
+    "stream": true
+  },
+  {
+    "name": "compare",
+    "stream": true
+  },
+  {
+    "name": "config show",
+    "stream": false
+  },
+  {
+    "name": "data bars",
+    "stream": false
+  },
+  {
+    "name": "data delete",
+    "stream": false
+  },
+  {
+    "name": "data download",
+    "stream": true
+  },
+  {
+    "name": "data import",
+    "stream": false
+  },
+  {
+    "name": "data list",
+    "stream": false
+  },
+  {
+    "name": "data live",
+    "stream": true
+  },
+  {
+    "name": "data merge",
+    "stream": false
+  },
+  {
+    "name": "data preview",
+    "stream": false
+  },
+  {
+    "name": "data query",
+    "stream": false
+  },
+  {
+    "name": "data quotes",
+    "stream": false
+  },
+  {
+    "name": "data refresh",
+    "stream": true
+  },
+  {
+    "name": "data sample",
+    "stream": false
+  },
+  {
+    "name": "data show",
+    "stream": false
+  },
+  {
+    "name": "data stats",
+    "stream": false
+  },
+  {
+    "name": "data values",
+    "stream": false
+  },
+  {
+    "name": "doctor",
+    "stream": false
+  },
+  {
+    "name": "editor complete",
+    "stream": false
+  },
+  {
+    "name": "editor hover",
+    "stream": false
+  },
+  {
+    "name": "editor signature",
+    "stream": false
+  },
+  {
+    "name": "metrics list",
+    "stream": false
+  },
+  {
+    "name": "ohlcv bars",
+    "stream": false
+  },
+  {
+    "name": "ohlcv catalog",
+    "stream": false
+  },
+  {
+    "name": "ohlcv delete",
+    "stream": false
+  },
+  {
+    "name": "ohlcv panel",
+    "stream": false
+  },
+  {
+    "name": "ohlcv query",
+    "stream": false
+  },
+  {
+    "name": "ohlcv sync",
+    "stream": false
+  },
+  {
+    "name": "optimize",
+    "stream": true
+  },
+  {
+    "name": "paper pause",
+    "stream": false
+  },
+  {
+    "name": "paper resume",
+    "stream": false
+  },
+  {
+    "name": "paper start",
+    "stream": true
+  },
+  {
+    "name": "paper status",
+    "stream": false
+  },
+  {
+    "name": "paper stop",
+    "stream": false
+  },
+  {
+    "name": "paper table",
+    "stream": false
+  },
+  {
+    "name": "profiles calendar",
+    "stream": false
+  },
+  {
+    "name": "profiles list",
+    "stream": false
+  },
+  {
+    "name": "profiles show",
+    "stream": false
+  },
+  {
+    "name": "profiles validate",
+    "stream": false
+  },
+  {
+    "name": "runs compare",
+    "stream": false
+  },
+  {
+    "name": "runs delete",
+    "stream": false
+  },
+  {
+    "name": "runs export",
+    "stream": false
+  },
+  {
+    "name": "runs list",
+    "stream": false
+  },
+  {
+    "name": "runs series",
+    "stream": false
+  },
+  {
+    "name": "runs show",
+    "stream": false
+  },
+  {
+    "name": "runs steps",
+    "stream": false
+  },
+  {
+    "name": "series-api",
+    "stream": false
+  },
+  {
+    "name": "signal",
+    "stream": false
+  },
+  {
+    "name": "sources groups",
+    "stream": false
+  },
+  {
+    "name": "sources list",
+    "stream": false
+  },
+  {
+    "name": "sources symbols",
+    "stream": false
+  },
+  {
+    "name": "ta list",
+    "stream": false
+  },
+  {
+    "name": "version",
+    "stream": false
+  }
+]
