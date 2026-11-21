@@ -114,7 +114,7 @@ exists, has its text and JSON form and a test.
 | paper | `signal` (with `--holdings`) | G | | [x] |
 | paper | `paper start` | G | S | [x] |
 | paper | `paper status`, `pause`, `resume`, `stop`, `table` | G | | [x] |
-| chat | `chat harnesses`, `chat harnesses set`, `chat models` | G | | [ ] |
+| chat | `chat harnesses`, `chat harnesses set`, `chat models`, `chat reasoning` | G | | [ ] |
 | chat | `chat sessions list`, `chat sessions show`, `chat sessions new`, `chat sessions rename`, `chat sessions delete` | G | | [ ] |
 | chat | `chat search` | G | | [ ] |
 | chat | `chat send` | G | S | [ ] |

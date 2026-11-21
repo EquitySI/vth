@@ -64,6 +64,10 @@
     "stream": false
   },
   {
+    "name": "chat reasoning",
+    "stream": false
+  },
+  {
     "name": "chat search",
     "stream": false
   },
