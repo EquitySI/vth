@@ -12,6 +12,11 @@ from vector_trading.services.chat.drivers.base import (
 )
 from vector_trading.services.chat.drivers.claude import ClaudeDriver
 from vector_trading.services.chat.drivers.codex import CodexDriver
+from vector_trading.services.chat.drivers.devin import (
+    DEFAULT_DEVIN_MODELS,
+    DEFAULT_DEVIN_REASONING,
+    DevinDriver,
+)
 from vector_trading.services.chat.drivers.grok import (
     DEFAULT_GROK_MODELS,
     DEFAULT_GROK_REASONING,
@@ -35,6 +40,8 @@ from vector_trading.services.chat.drivers.qwen import (
 )
 
 __all__ = [
+    "DEFAULT_DEVIN_MODELS",
+    "DEFAULT_DEVIN_REASONING",
     "DEFAULT_GROK_MODELS",
     "DEFAULT_GROK_REASONING",
     "DEFAULT_OMP_MODELS",
@@ -43,6 +50,7 @@ __all__ = [
     "AntigravityDriver",
     "ClaudeDriver",
     "CodexDriver",
+    "DevinDriver",
     "Driver",
     "DriverResult",
     "GrokBuildDriver",
