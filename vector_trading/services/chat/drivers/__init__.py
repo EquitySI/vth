@@ -17,6 +17,12 @@ from vector_trading.services.chat.drivers.devin import (
     DEFAULT_DEVIN_REASONING,
     DevinDriver,
 )
+from vector_trading.services.chat.drivers.grok import (
+    DEFAULT_GROK_MODELS,
+    DEFAULT_GROK_REASONING,
+    GrokBuildDriver,
+    GrokDriver,
+)
 from vector_trading.services.chat.drivers.omp import (
     DEFAULT_OMP_MODELS,
     OhMyPiDriver,
@@ -27,18 +33,28 @@ from vector_trading.services.chat.drivers.opencode import (
     OpenCodeDriver,
     OpencodeDriver,
 )
+from vector_trading.services.chat.drivers.qwen import (
+    DEFAULT_QWEN_MODELS,
+    QwenCodeDriver,
+    QwenDriver,
+)
 
 __all__ = [
     "DEFAULT_DEVIN_MODELS",
     "DEFAULT_DEVIN_REASONING",
+    "DEFAULT_GROK_MODELS",
+    "DEFAULT_GROK_REASONING",
     "DEFAULT_OMP_MODELS",
     "DEFAULT_OPENCODE_MODELS",
+    "DEFAULT_QWEN_MODELS",
     "AntigravityDriver",
     "ClaudeDriver",
     "CodexDriver",
     "DevinDriver",
     "Driver",
     "DriverResult",
+    "GrokBuildDriver",
+    "GrokDriver",
     "ListResult",
     "ModelInfo",
     "OhMyPiDriver",
@@ -46,6 +62,8 @@ __all__ = [
     "OpenCodeDriver",
     "OpencodeDriver",
     "PlannedDriver",
+    "QwenCodeDriver",
+    "QwenDriver",
     "SendRequest",
     "terminate_process_tree",
 ]
