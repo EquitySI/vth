@@ -38,7 +38,7 @@ The first implemented driver is **Antigravity (`agy`)**. All other drivers follo
 |---|---|---|---|
 | `agy` | `agy` | Implemented | Print mode (`agy -p "<text>" --model <m> [--conversation <id>] --output-format stream-json`) |
 | `claude` | `claude` | Implemented | Print mode (`claude -p "<text>" [--model <m>] [--resume <id>] --verbose --output-format stream-json --include-partial-messages`) |
-| `codex` | `codex` | Planned | Codex CLI integration |
+| `codex` | `codex` | Implemented | Exec mode (`codex exec --json --skip-git-repo-check [-m <model>] <prompt>`, resume with `codex exec resume <thread_id> <prompt>`) |
 | `omp` | `omp` | Implemented | Print mode (`omp -p "<text>" --model <m> [--resume <id>] --mode json`) |
 | `pi` | `pi` | Planned | Upstream project (CLI flags differ: `--session` vs `--resume`, text `--list-models`) |
 
@@ -186,6 +186,28 @@ Key protocol characteristics:
 - **Turn completion & usage**: The final event is `{"type": "result", "subtype": "success", "is_error": false, "result": "...", "session_id": "...", "total_cost_usd": ..., "usage": {...}}`. It provides the finalized response text, token counts (`input_tokens`, `output_tokens`, cache read/write tokens), and dollar cost.
 - **Error handling**: When an error occurs (such as an invalid model name or API failure), Claude Code outputs `{"type": "result", "is_error": true, "result": "..."}` and exits with a non-zero code. The driver surfaces the error description from `result` or `stderr` as a `ConfigError`.
 
+### 6.2 Codex Protocol
+
+> **Status:** the event names below come from the CLI's documentation and canned tests. They have **not** been verified against a signed-in `codex` (see https://github.com/EquitySI/vector-trading/issues/30).
+
+The Codex driver integrates with the OpenAI Codex CLI (`codex`) non-interactive execution mode:
+
+- **Invocation**:
+  - New session: `codex exec --json --skip-git-repo-check [-m <model>] [extra_args...] <prompt>`
+  - Resume session: `codex exec resume --json --skip-git-repo-check [-m <model>] [extra_args...] <thread_id> <prompt>`
+  - The `--skip-git-repo-check` flag is included by default because chat sessions execute in the user's data directory outside a Git repository.
+  - User prompt text is passed directly as an argument, unchanged, without system prompt prefixes or templating.
+- **JSONL Event Stream**:
+  - `thread.started` / `session_meta`: extracts the unique `thread_id` (recorded as `conversation_id` for session persistence and subsequent resume turns).
+  - `item/agentMessage/delta`, `agent_message_delta`, `item.delta`, `text_delta`: emitted as `{"event": "delta", "text": "..."}` streaming chunks.
+  - `item.completed`: emits completed assistant message content (`agent_message`, `assistant_text`) if not already streamed via deltas; non-assistant items (`reasoning`, `tool`, `command_execution`, `userMessage`) are ignored.
+  - `turn.completed`: captures token usage statistics (`input_tokens`, `output_tokens`, cached_input_tokens`).
+  - `error` / `turn.failed`: captures fatal errors, non-zero process exits, and refusal messages.
+- **Model Discovery**:
+  - Reads active and configured models from `~/.codex/models_cache.json` and `~/.codex/config.toml` (read-only, never modifies user config), with fallback to standard default models (`gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.4`, etc.).
+- **Cancellation**:
+  - Processes terminate gracefully on `CancelToken`, `VT_CANCEL_FILE` appearance, or invocation timeout via process group signal termination (`terminate_process_tree`).
+
 ---
 
 ## 7. Command Inventory
@@ -218,3 +240,4 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 - [x] CHAT-06: Verification, command allow-list export, and live smoke test
 - [x] CHAT-07: Claude Code driver (detection, models, streaming send with session resume, tests)
 - [x] CHAT-08: oh-my-pi driver (omp) integration, protocol definition, and unit tests
+- [x] CHAT-09: Codex driver (CLI discovery, models cache/defaults, exec/resume JSONL streaming, cancellation)

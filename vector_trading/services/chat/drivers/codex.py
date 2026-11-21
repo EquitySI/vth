@@ -1,0 +1,480 @@
+"""Codex driver for coding agent chat.
+
+Implements CLI discovery, model enumeration, and streaming non-interactive execution
+via ``codex exec --json --skip-git-repo-check`` and ``codex exec resume``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import tomllib
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+from vector_trading.errors import CancelledError, ConfigError
+from vector_trading.services.chat.drivers.base import (
+    Driver,
+    ModelInfo,
+    SendRequest,
+    terminate_process_tree,
+)
+
+__all__ = ["CodexDriver"]
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_CODEX_MODELS = [
+    ModelInfo(
+        "gpt-6.1-sol",
+        "GPT-6.1 Sol",
+        "Latest workhorse model for coding and everyday work.",
+        is_default=True,
+    ),
+    ModelInfo("gpt-6-astra", "GPT-6 Astra", "Flagship model with deep reasoning"),
+    ModelInfo("gpt-6-sol", "GPT-6 Sol", "Workhorse model"),
+    ModelInfo("gpt-6-luna", "GPT-6 Luna", "Fast and affordable model"),
+    ModelInfo("gpt-5.6-sol", "GPT-5.6 Sol", "Previous generation workhorse"),
+    ModelInfo("gpt-5.6-terra", "GPT-5.6 Terra", "Previous generation balanced"),
+    ModelInfo("gpt-5.6-luna", "GPT-5.6 Luna", "Previous generation fast"),
+    ModelInfo("gpt-5.4", "GPT-5.4", "Legacy model"),
+    ModelInfo("gpt-5.4-mini", "GPT-5.4 Mini", "Legacy fast model"),
+    ModelInfo("gpt-5.3-codex-spark", "GPT-5.3 Codex Spark", "Legacy spark model"),
+]
+
+ASSISTANT_ITEM_TYPES = frozenset({"agent_message", "AgentMessage", "assistant_text", "assistant"})
+
+
+def _get_configured_default_model() -> str | None:
+    """Read the configured default model from ~/.codex/config.toml if present."""
+    try:
+        config_path = Path.home() / ".codex" / "config.toml"
+        if config_path.is_file():
+            with open(config_path, "rb") as f:
+                data = tomllib.load(f)
+            model = data.get("model")
+            if isinstance(model, str) and model.strip():
+                return model.strip()
+    except Exception as exc:
+        logger.debug("Could not read ~/.codex/config.toml: %s", exc)
+    return None
+
+
+class CodexDriver(Driver):
+    """Driver for the Codex (codex) coding agent CLI."""
+
+    def __init__(self, timeout: float | None = None) -> None:
+        self.name = "codex"
+        self.display_name = "Codex"
+        self.binary_names = ["codex"]
+        configured_default = _get_configured_default_model()
+        self.default_model = configured_default or "gpt-6.1-sol"
+        self.timeout = timeout
+        self._active_proc: subprocess.Popen[Any] | None = None
+        self._cancelled = False
+        self._timed_out = False
+        self._lock = threading.Lock()
+
+    def _candidate_paths(self) -> list[Path]:
+        candidates: list[Path] = []
+        which_path = shutil.which("codex")
+        if which_path:
+            candidates.append(Path(which_path))
+
+        home = Path.home()
+        candidates.extend(
+            [
+                home / ".local" / "bin" / "codex",
+                home / ".cargo" / "bin" / "codex",
+                home / ".npm-global" / "bin" / "codex",
+                Path("/usr/local/bin/codex"),
+                Path("/opt/homebrew/bin/codex"),
+            ]
+        )
+
+        if sys.platform == "win32":
+            local_app_data = os.environ.get("LOCALAPPDATA")
+            if local_app_data:
+                candidates.append(Path(local_app_data) / "Programs" / "codex" / "codex.exe")
+            app_data = os.environ.get("APPDATA")
+            if app_data:
+                candidates.append(Path(app_data) / "npm" / "codex.cmd")
+            candidates.append(home / ".cargo" / "bin" / "codex.exe")
+
+        seen: set[str] = set()
+        unique: list[Path] = []
+        for path in candidates:
+            resolved = str(path.resolve()) if path.exists() else str(path)
+            if resolved not in seen:
+                seen.add(resolved)
+                unique.append(path)
+        return unique
+
+    def detect(self, configured_path: str | None = None) -> tuple[str | None, str | None]:
+        """Detect codex path and version. Configured path overrides auto-detection."""
+        if configured_path:
+            p = Path(configured_path).resolve()
+            if p.is_file() and os.access(p, os.X_OK):
+                ver = self._probe_version(str(p))
+                if ver is not None:
+                    return (str(p), ver)
+            return (None, None)
+
+        for candidate in self._candidate_paths():
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                ver = self._probe_version(str(candidate))
+                if ver is not None:
+                    return (str(candidate.resolve()), ver)
+        return (None, None)
+
+    def _probe_version(self, path: str) -> str | None:
+        try:
+            res = subprocess.run(  # noqa: S603
+                [path, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            if res.returncode == 0:
+                out = res.stdout.strip()
+                if out:
+                    return out.splitlines()[0].strip()
+                err = res.stderr.strip()
+                if err:
+                    return err.splitlines()[0].strip()
+        except Exception as exc:
+            logger.debug("Failed to probe version for %s: %s", path, exc)
+            return None
+        return None
+
+    def models(self, binary_path: str) -> list[ModelInfo]:
+        """List models offered by Codex (from cache or built-in list)."""
+        cache_path = Path.home() / ".codex" / "models_cache.json"
+        if cache_path.is_file():
+            try:
+                content = cache_path.read_text(encoding="utf-8")
+                raw = json.loads(content)
+                raw_models = raw.get("models")
+                if isinstance(raw_models, list) and raw_models:
+                    parsed: list[ModelInfo] = []
+                    for item in raw_models:
+                        if isinstance(item, dict):
+                            m_id = item.get("slug") or item.get("id")
+                            if m_id and isinstance(m_id, str):
+                                name = item.get("display_name") or item.get("title") or m_id
+                                desc = item.get("description") or ""
+                                parsed.append(
+                                    ModelInfo(
+                                        id=m_id,
+                                        name=str(name),
+                                        description=str(desc),
+                                        is_default=(m_id == self.default_model),
+                                    )
+                                )
+                    if parsed:
+                        if not any(m.is_default for m in parsed):
+                            parsed.insert(
+                                0,
+                                ModelInfo(
+                                    id=self.default_model,
+                                    name=self.default_model,
+                                    is_default=True,
+                                ),
+                            )
+                        return parsed
+            except Exception as exc:
+                logger.debug("Could not read models from cache: %s", exc)
+
+        models = [
+            ModelInfo(
+                id=m.id,
+                name=m.name,
+                description=m.description,
+                is_default=(m.id == self.default_model),
+            )
+            for m in DEFAULT_CODEX_MODELS
+        ]
+        if not any(m.is_default for m in models):
+            models.insert(
+                0,
+                ModelInfo(
+                    id=self.default_model,
+                    name=self.default_model,
+                    is_default=True,
+                ),
+            )
+        return models
+
+    def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
+        """Stream reply events for a prompt via codex exec / codex exec resume."""
+        model = request.model or self.default_model
+
+        if request.conversation_id:
+            argv = [
+                binary_path,
+                "exec",
+                "resume",
+                "--json",
+                "--skip-git-repo-check",
+            ]
+            if model:
+                argv.extend(["-m", model])
+            if request.extra_args:
+                argv.extend(request.extra_args)
+            argv.extend([request.conversation_id, request.prompt])
+        else:
+            argv = [binary_path, "exec", "--json", "--skip-git-repo-check"]
+            if model:
+                argv.extend(["-m", model])
+            if request.extra_args:
+                argv.extend(request.extra_args)
+            argv.append(request.prompt)
+
+        self._cancelled = False
+        self._timed_out = False
+        stop_watcher = threading.Event()
+        start_time = time.time()
+
+        def watch_cancel(proc: subprocess.Popen[Any]) -> None:
+            cancel_file = os.environ.get("VT_CANCEL_FILE")
+            while not stop_watcher.wait(0.05):
+                file_cancelled = bool(cancel_file and os.path.exists(cancel_file))
+                token_cancelled = bool(
+                    request.cancel_token is not None
+                    and getattr(request.cancel_token, "cancelled", False)
+                )
+                if self._cancelled or file_cancelled or token_cancelled:
+                    self._cancelled = True
+                    terminate_process_tree(proc)
+                    return
+                if self.timeout is not None and (time.time() - start_time) > self.timeout:
+                    self._timed_out = True
+                    terminate_process_tree(proc)
+                    return
+
+        try:
+            proc = subprocess.Popen(  # noqa: S603
+                argv,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                start_new_session=(sys.platform != "win32"),
+            )
+        except Exception as exc:
+            raise ConfigError(f"Failed to start harness '{binary_path}': {exc}") from exc
+
+        with self._lock:
+            self._active_proc = proc
+
+        watcher_thread = threading.Thread(
+            target=watch_cancel,
+            args=(proc,),
+            name="codex-cancel-watch",
+            daemon=True,
+        )
+        watcher_thread.start()
+
+        conversation_id: str | None = request.conversation_id
+        accumulated_text = ""
+        deltas_emitted = 0
+        final_usage: dict[str, Any] | None = None
+        fatal_error: str | None = None
+        turn_failed_error: str | None = None
+        status = "SUCCESS"
+
+        try:
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    if self._cancelled or self._timed_out:
+                        break
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        data = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+
+                    if not isinstance(data, dict):
+                        continue
+
+                    thread_id = (
+                        data.get("thread_id")
+                        or data.get("conversation_id")
+                        or data.get("session_id")
+                    )
+                    if not thread_id and isinstance(data.get("thread"), dict):
+                        thread_id = data["thread"].get("id")
+                    if not thread_id and isinstance(data.get("payload"), dict):
+                        thread_id = data["payload"].get("thread_id") or data["payload"].get(
+                            "session_id"
+                        )
+                    if thread_id and not conversation_id:
+                        conversation_id = str(thread_id)
+
+                    ev_type = data.get("type") or data.get("event")
+
+                    # Delta events
+                    if ev_type in (
+                        "item/agentMessage/delta",
+                        "agent_message_delta",
+                        "item.delta",
+                        "text_delta",
+                    ):
+                        delta = (
+                            data.get("delta")
+                            or data.get("text")
+                            or (
+                                data.get("params", {}).get("delta")
+                                if isinstance(data.get("params"), dict)
+                                else None
+                            )
+                        )
+                        if delta and isinstance(delta, str):
+                            accumulated_text += delta
+                            deltas_emitted += 1
+                            yield {"event": "delta", "text": delta}
+                    elif ev_type == "delta":
+                        delta = data.get("text") or data.get("delta")
+                        if delta and isinstance(delta, str):
+                            accumulated_text += delta
+                            deltas_emitted += 1
+                            yield {"event": "delta", "text": delta}
+                    elif ev_type in ("item.completed", "item_completed"):
+                        item = data.get("item") or (
+                            data.get("payload", {}).get("item")
+                            if isinstance(data.get("payload"), dict)
+                            else None
+                        )
+                        if isinstance(item, dict):
+                            item_type = item.get("type")
+                            if item_type in ASSISTANT_ITEM_TYPES:
+                                text = item.get("text") or item.get("content")
+                                if isinstance(text, str):
+                                    if not accumulated_text:
+                                        accumulated_text = text
+                                        deltas_emitted += 1
+                                        yield {"event": "delta", "text": text}
+                                    elif text != accumulated_text and text.startswith(
+                                        accumulated_text
+                                    ):
+                                        remaining = text[len(accumulated_text) :]
+                                        if remaining:
+                                            accumulated_text = text
+                                            deltas_emitted += 1
+                                            yield {
+                                                "event": "delta",
+                                                "text": remaining,
+                                            }
+                                    elif text != accumulated_text and deltas_emitted == 0:
+                                        accumulated_text = text
+                                        deltas_emitted += 1
+                                        yield {"event": "delta", "text": text}
+                    elif ev_type in ("turn.completed", "turn_completed"):
+                        reported = (
+                            data.get("usage")
+                            or data.get("tokenUsage")
+                            or (
+                                data.get("turn", {}).get("usage")
+                                if isinstance(data.get("turn"), dict)
+                                else None
+                            )
+                        )
+                        if isinstance(reported, dict):
+                            final_usage = reported
+                        status = "SUCCESS"
+                    elif ev_type in ("turn.failed", "turn_failed"):
+                        err = data.get("error")
+                        turn_failed_error = (
+                            err.get("message") if isinstance(err, dict) else str(err)
+                        )
+                        status = "FAILED"
+                    elif ev_type == "error":
+                        msg = data.get("message")
+                        if isinstance(msg, str):
+                            fatal_error = msg
+                    elif ev_type == "result":
+                        res = data.get("result", {})
+                        if isinstance(res, dict):
+                            conv = res.get("conversation_id")
+                            if conv and not conversation_id:
+                                conversation_id = str(conv)
+                            res_text = res.get("response", "")
+                            if "usage" in res and isinstance(res["usage"], dict):
+                                final_usage = res["usage"]
+                            if "status" in res:
+                                status = str(res["status"])
+                            if not accumulated_text and res_text:
+                                accumulated_text = str(res_text)
+                                deltas_emitted += 1
+                                yield {"event": "delta", "text": str(res_text)}
+                    elif "response" in data and "status" in data:
+                        conv = data.get("conversation_id")
+                        if conv and not conversation_id:
+                            conversation_id = str(conv)
+                        res_text = data.get("response", "")
+                        if "usage" in data and isinstance(data["usage"], dict):
+                            final_usage = data["usage"]
+                        status = str(data.get("status", "SUCCESS"))
+                        if not accumulated_text and res_text:
+                            accumulated_text = str(res_text)
+                            deltas_emitted += 1
+                            yield {"event": "delta", "text": str(res_text)}
+        finally:
+            stop_watcher.set()
+            watcher_thread.join(timeout=0.5)
+            with self._lock:
+                self._active_proc = None
+
+        proc.wait()
+
+        if self._timed_out:
+            raise ConfigError(f"Harness '{self.name}' timed out after {self.timeout}s")
+
+        cancel_file = os.environ.get("VT_CANCEL_FILE")
+        file_cancelled = bool(cancel_file and os.path.exists(cancel_file))
+        token_cancelled = bool(
+            request.cancel_token is not None and getattr(request.cancel_token, "cancelled", False)
+        )
+        if self._cancelled or token_cancelled or file_cancelled:
+            raise CancelledError("Chat send was cancelled")
+
+        if proc.returncode != 0:
+            err_output = proc.stderr.read() if proc.stderr else ""
+            detail = err_output.strip()
+            if fatal_error and fatal_error not in detail:
+                detail = f"{detail} ({fatal_error})" if detail else fatal_error
+            if not detail:
+                detail = "unknown error"
+            raise ConfigError(f"Harness '{self.name}' exited with code {proc.returncode}: {detail}")
+
+        if not accumulated_text and (fatal_error or turn_failed_error):
+            msg = fatal_error or turn_failed_error
+            raise ConfigError(f"Harness '{self.name}' failed: {msg}")
+
+        if deltas_emitted == 0 and accumulated_text:
+            yield {"event": "delta", "text": accumulated_text}
+
+        yield {
+            "event": "result",
+            "conversation_id": conversation_id,
+            "response": accumulated_text,
+            "usage": final_usage,
+            "status": status,
+        }
+
+    def cancel(self) -> None:
+        """Cancel the active process."""
+        self._cancelled = True
+        with self._lock:
+            if self._active_proc is not None:
+                terminate_process_tree(self._active_proc)
