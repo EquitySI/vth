@@ -1,0 +1,217 @@
+"""Option types and helpers shared by the command modules."""
+
+import json
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+
+from vector_trading.cli.runner import Env
+from vector_trading.errors import ConfigError
+
+#: Metrics that are fractions and print as percentages.
+PERCENT_METRICS = {
+    "total_return",
+    "annual_return",
+    "annualized_return",
+    "max_drawdown",
+    "volatility",
+    "annual_volatility",
+    "win_rate",
+    "avg_gross_exposure",
+    "avg_net_exposure",
+    "cagr",
+}
+
+
+#: Percent metrics that can be negative and print with a sign.
+SIGNED_METRICS = {"total_return", "annual_return", "annualized_return", "cagr"}
+
+
+def parse_params(items: list[str] | None) -> dict[str, Any]:
+    """``name=value`` options as a dict; values are JSON when they parse, text otherwise."""
+    params: dict[str, Any] = {}
+    for item in items or []:
+        key, sep, raw = item.partition("=")
+        if not sep or not key:
+            raise ConfigError(
+                f"parameter '{item}' must look like name=value. Example: lookback=20."
+            )
+        try:
+            params[key.strip()] = json.loads(raw)
+        except json.JSONDecodeError:
+            params[key.strip()] = raw
+    return params
+
+
+def json_arg(env: Env, value: str | None, label: str) -> Any:
+    """A JSON value given inline, as ``@file`` or as ``-`` (standard input)."""
+    if value is None:
+        return None
+    try:
+        if value == "-":
+            return json.loads(env.stdin_text())
+        if value.startswith("@"):
+            return json.loads(Path(value[1:]).read_text())
+        return json.loads(value)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ConfigError(
+            f"{label} is not valid JSON ({exc}). Pass JSON text, @file.json or - for stdin."
+        ) from exc
+
+
+def text_arg(env: Env, value: str) -> str:
+    """Text given as ``@file`` or ``-`` (standard input)."""
+    if value == "-":
+        return env.stdin_text()
+    if value.startswith("@"):
+        try:
+            return Path(value[1:]).read_text()
+        except OSError as exc:
+            raise ConfigError(f"cannot read {value[1:]}: {exc}") from exc
+    return value
+
+
+def csv(value: str | None) -> list[str] | None:
+    """``a,b,c`` as a list (``None`` stays ``None``)."""
+    if value is None:
+        return None
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
+# -- the options of a run ------------------------------------------------------------------------
+
+Alpha = Annotated[str | None, typer.Option("--alpha", "-a", help="Alpha name.")]
+Source = Annotated[
+    str | None,
+    typer.Option("--source", "-s", help="An alpha file (or - for stdin) to run without saving."),
+]
+Dataset = Annotated[
+    str | None,
+    typer.Option("--dataset", "-d", help="Dataset id (default: the alpha's own data recipe)."),
+]
+Profile = Annotated[str, typer.Option("--profile", "-p", help="Market profile id.")]
+Param = Annotated[
+    list[str] | None, typer.Option("--param", "-P", help="Alpha parameter name=value (repeat).")
+]
+From = Annotated[str | None, typer.Option("--from", help="First bar, YYYY-MM-DD or ISO.")]
+To = Annotated[str | None, typer.Option("--to", help="Last bar, YYYY-MM-DD or ISO.")]
+Symbols = Annotated[str | None, typer.Option("--symbols", help="Comma-separated symbols.")]
+Config = Annotated[
+    str | None, typer.Option("--config", help="Backtest config as JSON, @file or - (stdin).")
+]
+RiskArg = Annotated[
+    str | None, typer.Option("--risk", help="Risk config as JSON, @file.json or YAML file.")
+]
+Sectors = Annotated[
+    str | None, typer.Option("--sectors", help="Symbol to sector map as JSON or @file.")
+]
+InitialCash = Annotated[float | None, typer.Option("--initial-cash")]
+FillAt = Annotated[str | None, typer.Option("--fill-at", help="NEXT_OPEN or NEXT_CLOSE.")]
+Slippage = Annotated[float | None, typer.Option("--slippage-bps")]
+PositionMode = Annotated[
+    str | None,
+    typer.Option("--position-mode", help="LONG_ONLY, SHORT_ONLY, LONG_SHORT, LONG_SHORT_BALANCED."),
+]
+MaxGross = Annotated[float | None, typer.Option("--max-gross-leverage")]
+MaxAsset = Annotated[float | None, typer.Option("--max-asset-weight")]
+MaxSector = Annotated[float | None, typer.Option("--max-sector-weight")]
+StopLoss = Annotated[float | None, typer.Option("--stop-loss", help="0.05 = 5% against entry.")]
+TakeProfit = Annotated[float | None, typer.Option("--take-profit", help="0.15 = 15% in favour.")]
+Trailing = Annotated[float | None, typer.Option("--trailing-stop", help="0.04 = 4% from the best.")]
+AtrStop = Annotated[float | None, typer.Option("--atr-stop", help="ATR multiple from the best.")]
+Holding = Annotated[int | None, typer.Option("--max-holding-bars")]
+Cooldown = Annotated[int | None, typer.Option("--stop-cooldown-bars")]
+StopExec = Annotated[str | None, typer.Option("--stop-execution", help="INTRABAR or NEXT_BAR.")]
+MaxDd = Annotated[float | None, typer.Option("--max-drawdown", help="Halt at this drawdown.")]
+DailyLoss = Annotated[float | None, typer.Option("--daily-loss", help="Pause for the day.")]
+
+_RISK_FLAGS = {
+    "position_mode": "position_mode",
+    "max_gross_leverage": "max_gross_leverage",
+    "max_asset_weight": "max_asset_weight",
+    "max_sector_weight": "max_sector_weight",
+    "stop_loss": "stop_loss_pct",
+    "take_profit": "take_profit_pct",
+    "trailing_stop": "trailing_stop_pct",
+    "atr_stop": "atr_stop_mult",
+    "max_holding_bars": "max_holding_bars",
+    "stop_cooldown_bars": "stop_cooldown_bars",
+    "stop_execution": "stop_execution",
+    "max_drawdown": "max_portfolio_dd_pct",
+    "daily_loss": "daily_loss_limit_pct",
+}
+
+
+def read_mapping(env: Env, value: str | None, label: str) -> dict[str, Any]:
+    """A mapping from JSON text, ``@file.json``, ``@file.yaml`` or ``-``."""
+    if value is None:
+        return {}
+    if value.startswith("@") and value.lower().endswith((".yaml", ".yml")):
+        import yaml
+
+        try:
+            loaded = yaml.safe_load(Path(value[1:]).read_text())
+        except (OSError, yaml.YAMLError) as exc:
+            raise ConfigError(f"{label}: cannot read {value[1:]}: {exc}") from exc
+    else:
+        loaded = json_arg(env, value, label)
+    if not isinstance(loaded, dict):
+        raise ConfigError(f"{label} must be an object (key: value pairs).")
+    return loaded
+
+
+def run_request(
+    env: Env,
+    *,
+    alpha: str | None,
+    source: str | None,
+    dataset: str | None,
+    profile: str,
+    param: list[str] | None,
+    start: str | None,
+    end: str | None,
+    symbols: str | None,
+    config: str | None,
+    risk: str | None,
+    sectors: str | None,
+    initial_cash: float | None = None,
+    fill_at: str | None = None,
+    slippage_bps: float | None = None,
+    flags: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The request dict the services take, from the options of a run command."""
+    if not alpha and source is None:
+        raise ConfigError("name an alpha with --alpha, or an alpha file with --source.")
+    cfg = read_mapping(env, config, "--config")
+    for key, value in (
+        ("initial_cash", initial_cash),
+        ("fill_at", fill_at),
+        ("slippage_bps", slippage_bps),
+    ):
+        if value is not None:
+            cfg[key] = value
+    risk_cfg = read_mapping(env, risk, "--risk")
+    for flag, key in _RISK_FLAGS.items():
+        value = (flags or {}).get(flag)
+        if value is not None:
+            risk_cfg[key] = value
+    request: dict[str, Any] = {
+        "alpha": alpha,
+        "dataset": dataset,
+        "profile": profile,
+        "params": parse_params(param),
+        "config": cfg,
+        "risk": risk_cfg,
+    }
+    if source is not None:
+        try:
+            request["source"] = env.stdin_text() if source == "-" else Path(source).read_text()
+        except OSError as exc:
+            raise ConfigError(f"cannot read {source}: {exc}") from exc
+    window = {"from": start, "to": end, "symbols": csv(symbols)}
+    if any(v is not None for v in window.values()):
+        request["range"] = window
+    if sectors is not None:
+        request["sectors"] = read_mapping(env, sectors, "--sectors")
+    return request

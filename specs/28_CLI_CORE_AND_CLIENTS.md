@@ -1,0 +1,182 @@
+# Spec 28: The CLI as the Core Interface, and its Clients
+
+| | |
+|---|---|
+| **Status** | Ready. Living checklist: tick a box in the change that completes it. |
+| **Decisions** | D-69 (the CLI is the one interface), D-70 (plain text by default), D-71 (the gateway), D-72 (client technology), D-73 (risk and paper trading) in [Spec 24](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
+| **Supersedes** | D-52 (the web UI no longer has a private API), the Markdown default of D-36, and [Spec 16](16_WEB_UI.md) |
+| **Related** | [13 CLI](13_CLI.md), [26 Python API and Vite UI](26_PYTHON_API_AND_VITE_UI.md), [15 Paper trading](15_PAPER_TRADING.md), [17 Terminal UI](17_TERMINAL_UI.md), [09 Risk](09_RISK_AND_WEIGHT_PIPELINE.md) |
+
+---
+
+## 1. Shape
+
+```
+        +-----------+     +-----------+     +------------------+
+        | terminal  |     |  web UI   |     |   desktop app    |
+        | UI (TUI)  |     | Vite/React|     | Tauri + same UI  |
+        +-----+-----+     +-----+-----+     +--------+---------+
+              |                 | HTTP             | spawn or HTTP
+      spawn   |           +-----v-----+            |
+      `pbt`   |           |  gateway  |<-----------+
+              |           | `pbt serve`|
+              |           +-----+-----+
+              |                 | in-process call of the same runner
+        +-----v-----------------v-------------------------------+
+        |  CLI  `pbt`   text by default, --json, --ndjson         |
+        +----------------------------+--------------------------+
+                                     |
+        +----------------------------v--------------------------+
+        |  core: `vector_trading.services` (Python) over the      |
+        |  Rust crates vt-core, vt-frame, vt-io (via _core)       |
+        +---------------------------------------------------------+
+```
+
+1. **The CLI is the only public interface of the core.** Every feature is a command. A client
+   never imports `services`, never reads the store files and never has a private route.
+2. **Three clients**: a terminal UI, a web UI and a desktop app. Each one only runs `pbt` commands
+   and reads their output.
+3. **The gateway** (`pbt serve`) is a transport, not an API: it runs the same command runner in a
+   warm process so a browser (which cannot start a process) and an editor (which needs answers in
+   milliseconds) can call commands. Its one data route is `POST /api/v1/cli`.
+4. A feature exists when its command exists. A client feature is done when it only uses commands.
+
+## 2. Output contract (every command)
+
+| Mode | Option | stdout | Use |
+|---|---|---|---|
+| Text | default | Plain text: aligned tables, `key  value` blocks, no colour codes, no Markdown syntax | People, shell, agents |
+| JSON | `--json` | Exactly one envelope (below) | Programs and clients |
+| Events | `--ndjson` | One JSON event per line, ending with `result` or `error` | Long commands, progress |
+
+- stderr carries progress bars (terminal only), notices and the text form of errors. stdout never
+  carries anything else.
+- Envelope: `{"ok": true, "schema": "vt.<name>.v1", "data": {...}}` or
+  `{"ok": false, "schema": "vt.error.v1", "error": {"code", "message", "details"}}`
+  ([Spec 13](13_CLI.md) section 3.3). Exit codes and error codes follow section 3.4 of that spec.
+- Events follow [Spec 13](13_CLI.md) section 3.5: `start`, `progress` (`percent` never decreases),
+  `notice`, `bar`/`quote` for live feeds, `result`, `error`, `cancelled`.
+- Every command accepts `--json` and `--ndjson` after its name, and `--home DIR` (also
+  `VT_HOME`) before or after it. `Ctrl-C` and `SIGTERM` cancel and exit 4.
+- Text errors: `Error [CODE]: message` then `Fix: ...` on stderr.
+- A command that cannot stream rejects `--ndjson` with a usage error.
+
+## 3. The gateway
+
+| Route | Body | Result |
+|---|---|---|
+| `POST /api/v1/cli` | `{"argv": ["backtest", "--alpha", "x"], "stdin": null}` | The `--json` envelope, HTTP 200 (a failed command is still 200 with `ok: false`; HTTP errors mean the transport failed) |
+| `POST /api/v1/cli/stream` | same | NDJSON events; the first event is `{"event": "start", "call_id": "..."}` |
+| `POST /api/v1/cli/{call_id}/cancel` | - | Cancels a streaming call |
+| `GET /healthz`, `GET /api/v1/cli/commands` (the command list) | - | Liveness and versions |
+
+- Only commands marked **G** in section 4 are callable through the gateway. `serve`, `ui` and
+  `tui` are not.
+- The gateway binds `127.0.0.1` unless `--allow-remote` is given and adds no login (D-56).
+- Static files of the web UI are served from the same port.
+- The old REST routes of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) stay until every web page is
+  migrated (section 6), are marked deprecated in the OpenAPI document and are then deleted.
+
+## 4. Command inventory and checklist
+
+`G` = callable through the gateway. `S` = supports `--ndjson` streaming. Tick when the command
+exists, has its text and JSON form and a test.
+
+### 4.1 Framework
+
+- [x] CLI-00 Runner: one decorator gives every command `--json`, `--ndjson`, `--home`, error mapping and exit codes
+- [x] CLI-01 Text renderers (table, record, notice, warning) in one module (`cli/render.py`), covered by the command tests
+- [x] CLI-02 Envelope, schema names and error codes ([Spec 13](13_CLI.md) section 3), covered by a test per error class (`tests/cli/test_error_codes.py`)
+- [x] CLI-03 Progress: stderr bar in a terminal, events with `--ndjson` (percent never decreases, tested), cancel on `SIGINT`/`SIGTERM` (handlers installed, no automated signal test yet)
+- [x] CLI-04 `--help` and `pbt version` start in about 0.2 s (the extension loads in 0.06 s; data and alphas load only when a command needs them)
+- [x] CLI-05 Every command has a test that runs it with `--json` and checks the envelope and the text form
+
+### 4.2 Commands
+
+| Group | Command | G | S | Done |
+|---|---|---|---|---|
+| core | `version` | G | | [x] |
+| core | `doctor` (paths, extension, ports, optional tools) | G | | [x] |
+| core | `config show` | G | | [x] |
+| backtest | `backtest` (risk flags), `compare` | G | S | [x] |
+| backtest | `check` | G | S | [x] |
+| backtest | `optimize` (`--preview` counts the combinations) | G | S | [x] |
+| runs | `runs list`, `show`, `export`, `delete`, `compare`, `series` (curves and trade pages for charts), `steps` (the ranked combinations of an optimization) | G | | [x] |
+| alphas | `alphas list`, `show`, `new` (`--show` previews), `source`, `save`, `delete`, `lint`, `validate`, `library`, `pool`, `suggest-name` | G | | [x] |
+| editor | `editor complete`, `hover`, `signature` (the alpha editor's language support) | G | | [x] |
+| profiles | `profiles list`, `show`, `validate`, `calendar` | G | | [x] |
+| catalog | `ta list`, `series-api`, `metrics list` (the Rust registry, bound as `_core.metrics_catalog`) | G | | [x] |
+| sources | `sources list`, `groups`, `symbols` | G | | [x] |
+| datasets | `data list`, `show`, `preview`, `query`, `stats`, `values`, `bars`, `merge`, `delete`, `sample`, `import` (path or base64 on stdin), `inspect`, `validate` (the last two read any path, so they are CLI only) | G | | [x] |
+| datasets | `data download`, `data refresh` | G | S | [x] |
+| datasets | `data live` (feed in the foreground), `data quotes` | G | S | [x] |
+| store | `ohlcv catalog`, `query`, `bars`, `panel`, `delete`, `sync` | G | | [x] |
+| paper | `signal` (with `--holdings`) | G | | [x] |
+| paper | `paper start` | G | S | [x] |
+| paper | `paper status`, `pause`, `resume`, `stop`, `table` | G | | [x] |
+| clients | `serve`, `ui` (serve and open the browser), `tui` (start the terminal UI) | | | [x] |
+
+### 4.3 Engine features the commands expose
+
+- [x] ENG-01 Weight pipeline: position mode, asset cap, sector cap, balance, gross limit ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 3), Rust
+- [x] ENG-02 Stops: stop loss, take profit, trailing, ATR, time stop, `INTRABAR` and `NEXT_BAR`, re-entry rule, Rust
+- [x] ENG-03 Circuit breakers: drawdown halt, daily loss pause, Rust
+- [x] ENG-04 `RiskState` with `to_dict` / `from_dict` (paper trading restart), Rust
+- [x] ENG-05 Risk options reach `backtest`, `optimize` and `check` (`--risk FILE`, single-field flags, `--sectors FILE`)
+- [x] ENG-06 `compare` (`pbt compare`): raw, managed and benchmark variants ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 7)
+- [x] ENG-07 Run result carries the stop and breaker events and the rule counts
+- [x] ENG-08 Paper trading core: bar buffer, replay and followed-dataset feeds (a `pbt data live` process keeps a dataset current; `--feed live:SOURCE:MARKET:SYMBOLS[:INTERVAL]` downloads recent history and follows the source with a live thread), simulated broker over `Simulator::step`, loop, order limits, state in SQLite, restart by replay, control table, `STOP` file ([Spec 15](15_PAPER_TRADING.md)). Open: stale-bar rule is tested only through the option, `pbt signal --holdings`
+- [x] ENG-09 Replay parity (tested: fills equal the backtest's on 240 bars; restart gives the same fills and ids): paper replay fills equal the backtest fills
+- [x] ENG-10 `PySimulator` binding (`_core.Simulator`) (one step per call) so Python can drive `Simulator::step`
+
+## 5. Clients
+
+All clients run `pbt` (spawn) or call the gateway; none imports the core.
+
+### 5.1 Terminal UI (`apps/tui`, Rust, `ratatui` + `crossterm`)
+
+Chosen because it is a single static binary that needs no Python, and `ratatui` with an event
+loop and a draw function per widget is the idiomatic way to write a Rust TUI.
+
+- [x] TUI-00 Crate `apps/tui` outside the core workspace; `pbt tui` starts it; it finds `pbt` on `PATH`, `VT_PBT` or `--pbt PATH`
+- [x] TUI-01 One `Backend` trait over `pbt <args> --json` / `--ndjson`; a fake backend for tests
+- [x] TUI-02 Event loop: input, ticks and backend events on channels; the UI thread never blocks on a command
+- [x] TUI-03 Screens: Overview, Alphas (library, source view), Runs (list, detail with equity sparkline and metrics), Datasets (list, preview), Paper (status, positions, pause/resume/stop/flatten keys), Download (a form that starts `data download` as a job), Jobs
+- [x] TUI-04 Keys: `Tab`/numbers switch screens, `j`/`k` and arrows move, `Enter` opens, `/` filters, `r` runs, `c` cancels, `?` help, `q` quits; every key is listed in the help overlay
+- [x] TUI-05 Terminal state restored on exit, on panic (`ratatui::init` hook) and on `SIGTERM`/`SIGHUP` (checked in a pseudo-terminal); resize is redrawn on the next event
+- [x] TUI-06 Screen tests with `TestBackend` (13 tests: overview, switching, selection and filter, run detail, dataset preview, alpha source, paper and its keys, the download form, a job, help, quit) of each screen with `ratatui::backend::TestBackend`
+
+### 5.2 Web UI (`web/`, Vite + React + TypeScript)
+
+- [x] WEB-00 One client module `src/api/cli.ts`: `run(argv)` returns the typed `data`, `stream(argv, onEvent)` for `--ndjson`, cancel; types in `src/api/commands.ts`
+- [x] WEB-01 Migrate each page to `cli.run`/`cli.stream`: Overview, Alphas (library, pool, dialog, new-alpha wizard), Alpha Studio (editor language support through `editor *`), Runs, Run detail, Optimize, Datasets, Dataset view, Download, OHLCV store, Profiles, Jobs tray
+- [x] WEB-02 New pages that the CLI already offers: a risk panel in Alpha Studio, Compare (raw, managed, benchmark) in Studio, a Paper trading page (start, status, positions, equity, pause, resume, stop). the Optimize page has the same risk panel
+- [x] WEB-03 No page imports `openapi-fetch` or generated REST types: `web/src/api/types.ts` is hand-owned and the browser tests seed through the gateway. The REST routes are marked `deprecated` in OpenAPI and kept only because `tests/api` exercises the services through them; deleting them means moving those tests to the service or CLI level first
+- [x] WEB-04 Unit tests for the client module (`web/tests/cli.test.ts`); all 15 Playwright flows pass
+- [x] WEB-05 The client works the same in a browser (gateway) and in the desktop app (Tauri transport); checked by running the app under Xvfb (gateway over HTTP) and in the desktop app
+
+### 5.3 Desktop app (`apps/desktop`, Tauri 2, same React UI)
+
+- [x] APP-00 `apps/desktop/src-tauri`: window, tray menu, single instance, window state
+- [x] APP-01 The webview loads the built `web/dist`; the transport is chosen at runtime (the Tauri commands). A gateway started by the app is not built: the app always spawns `pbt`
+- [x] APP-02 Tauri commands (`pbt_run`, `pbt_stream`, `pbt_cancel`, `app_status`, `app_set_config`; no `gateway_*` commands): `pbt_run(argv)` -> envelope, `pbt_stream(argv, channel)` -> events, `pbt_cancel(call_id)`, `gateway_start/stop/status`; argv is checked against the command allow-list of section 4.2, so the webview cannot run anything else
+- [x] APP-03 The `pbt` executable is found by setting, `VT_PBT`, `PATH`, then a development `.venv`; the Setup page opens first when it is missing. A bundled sidecar is open (APP-07)
+- [x] APP-04 Data directory: the app's own data directory by default, changeable in Setup and stored in the app config
+- [x] APP-05 Capabilities file grants only what is used (shell scoped to `pbt`, dialog for the data directory); CSP set
+- [x] APP-06 `tauri build` produces a deb on Linux (built here: 7 MiB; the window was run headless under Xvfb); `.github/workflows/apps.yml` builds the bundles on Linux, macOS and Windows. The workflow has not run yet; AppImage, dmg and msi are untested
+- [x] APP-07 Docs: build prerequisites per OS (`apps/desktop/README.md`) and `apps/desktop/scripts/build_sidecar.py` (PyInstaller, merged with `tauri.sidecar.conf.json`); the app finds a sidecar next to its executable
+
+## 6. Order of work
+
+1. ENG-01 to ENG-04 (done in Rust) -> CLI-00 to CLI-05 -> the commands of section 4.2, group by group.
+2. The gateway (D-71) and `src/api/cli.ts` (WEB-00), then page by page (WEB-01).
+3. ENG-05 to ENG-10 and their commands; the Risk, Compare and Paper pages (WEB-02).
+4. The Tauri app (APP-*): it needs only the CLI and the built web UI.
+5. The terminal UI (TUI-*).
+
+## 7. Acceptance
+
+- [x] Every command of section 4.2 has `--help` tested; behaviour tests cover all except the ones that need a vendor network (`data download`, `refresh`, `live`, `quotes`, `sources groups`, `sources symbols`), which have mock-transport tests in `tests/api`.
+- [x] Tests list the command tree and fail when a command is missing from this document (`test_every_registered_command_is_in_the_spec`) or from the desktop allow-list (`test_the_allowlist_file_matches_the_registry`).
+- [x] Nothing under `web/src` (apart from the generated `schema.d.ts` types), `apps/tui` or `apps/desktop` calls a REST path other than `/api/v1/cli`.
+- [x] `make check-all` runs the Python (with the CLI tests), Rust, web and client tests; `make check` stays Python only.

@@ -1,0 +1,675 @@
+"""``sources``, ``data`` (datasets), ``ohlcv`` (the bar store): Spec 28 section 4.2."""
+
+import json
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+
+from vector_trading.cli import render
+from vector_trading.cli.commands import common as c
+from vector_trading.cli.runner import Env, Result, cmd
+from vector_trading.errors import ConfigError
+
+sources_app = typer.Typer(help="Data sources: markets, groups and symbols.", no_args_is_help=True)
+data_app = typer.Typer(help="Datasets: download, list, query, merge.", no_args_is_help=True)
+ohlcv_app = typer.Typer(help="The OHLCV bar store.", no_args_is_help=True)
+
+
+def grid(result: dict[str, Any]) -> str:
+    """A ``{columns, rows, total}`` query result as a table with a footer."""
+    columns = result["columns"]
+    rows = [dict(zip(columns, row, strict=True)) for row in result["rows"]]
+    numeric = {"open", "high", "low", "close", "volume"}
+    table = render.table(rows, [(k, k, "r" if k in numeric else "l") for k in columns])
+    total = result.get("total")
+    footer = f"{len(rows)} of {total} rows" if total is not None else ""
+    return render.join(table, footer)
+
+
+def _http_progress(env: Env) -> Any:
+    def progress(percent: float, text: str, info: dict[str, Any]) -> None:
+        env.progress("download", percent, text, **info)
+
+    return progress
+
+
+def add(app: typer.Typer) -> None:
+    app.add_typer(sources_app, name="sources")
+    app.add_typer(data_app, name="data")
+    app.add_typer(ohlcv_app, name="ohlcv")
+
+    # -- sources -------------------------------------------------------------------------------
+
+    @cmd(sources_app, "list", "vt.sources.list.v1", group="sources")
+    def sources_list(env: Env) -> Result:
+        """List the data sources and their markets."""
+        from vector_trading.services.sources import describe_sources
+
+        sources = describe_sources()
+        rows = [
+            {
+                "source": s["id"],
+                "market": m["id"],
+                "name": m["name"],
+                "kind": m["kind"],
+                "currency": m["currency"],
+                "intervals": ",".join(m["intervals"]),
+                "tradable": m["tradable"],
+            }
+            for s in sources
+            for m in s["markets"]
+        ]
+        text = render.table(
+            rows,
+            [
+                ("source", "Source", "l"),
+                ("market", "Market", "l"),
+                ("name", "Name", "l"),
+                ("kind", "Kind", "l"),
+                ("currency", "Cur", "l"),
+                ("intervals", "Intervals", "l"),
+                ("tradable", "Tradable", "l"),
+            ],
+        )
+        return Result("vt.sources.list.v1", {"items": sources}, text)
+
+    @cmd(sources_app, "groups", "vt.sources.groups.v1", group="sources")
+    def sources_groups(
+        env: Env, source: str, market: Annotated[str, typer.Option("--market", "-m")]
+    ) -> Result:
+        """List the symbol groups of a market (indices, baskets)."""
+        from vector_trading.services.sources import get_source
+
+        src = get_source(source, env.http())
+        rows = [
+            {"id": g.id, "name": g.name, "count": g.count} for g in src.groups(src.market(market))
+        ]
+        text = render.table(
+            rows, [("id", "Group", "l"), ("name", "Name", "l"), ("count", "Count", "r")]
+        )
+        return Result("vt.sources.groups.v1", {"items": rows}, text)
+
+    @cmd(sources_app, "symbols", "vt.sources.symbols.v1", group="sources")
+    def sources_symbols(
+        env: Env,
+        source: str,
+        market: Annotated[str, typer.Option("--market", "-m")],
+        group: Annotated[str | None, typer.Option("--group", "-g")] = None,
+        query: Annotated[str | None, typer.Option("--query", "-q")] = None,
+        limit: int = 200,
+    ) -> Result:
+        """List or search the symbols of a market."""
+        from vector_trading.services.sources import get_source
+
+        src = get_source(source, env.http())
+        rows = [s.to_dict() for s in src.symbols(src.market(market), group, query, limit)]
+        text = render.table(
+            rows,
+            [
+                (k, k.capitalize(), "l")
+                for k in ("symbol", "name", "exchange", "kind")
+                if rows and k in rows[0]
+            ],
+        )
+        return Result("vt.sources.symbols.v1", {"items": rows}, text)
+
+    # -- datasets ------------------------------------------------------------------------------
+
+    @cmd(data_app, "list", "vt.data.list.v1", group="data")
+    def data_list(env: Env) -> Result:
+        """List the datasets in the data directory."""
+        from vector_trading.services import data
+
+        rows = data.list_datasets(env.settings)
+        shown = [
+            {
+                "id": r["id"],
+                "rows": r.get("rows"),
+                "symbols": len(r.get("symbols") or []),
+                "interval": r.get("interval"),
+                "start": (r.get("start") or "")[:10],
+                "end": (r.get("end") or "")[:10],
+                "source": r.get("source"),
+                "valid": r.get("valid"),
+            }
+            for r in rows
+        ]
+        text = render.table(
+            shown,
+            [
+                ("id", "Dataset", "l"),
+                ("rows", "Rows", "r"),
+                ("symbols", "Symbols", "r"),
+                ("interval", "Interval", "l"),
+                ("start", "Start", "l"),
+                ("end", "End", "l"),
+                ("source", "Source", "l"),
+                ("valid", "Valid", "l"),
+            ],
+        )
+        return Result("vt.data.list.v1", {"items": rows}, text)
+
+    @cmd(data_app, "show", "vt.data.show.v1", group="data")
+    def data_show(env: Env, dataset_id: str) -> Result:
+        """Show one dataset: facts, columns and how it was downloaded."""
+        from vector_trading.services import catalog, data, downloads
+
+        info = data.dataset_info(env.settings, dataset_id)
+        columns = catalog.columns(env.settings, dataset_id)
+        meta = downloads.read_meta(env.settings, dataset_id)
+        out = {**info, "columns": columns, "recipe": meta}
+        head = render.record(
+            [
+                (k, info.get(k))
+                for k in (
+                    "id",
+                    "rows",
+                    "interval",
+                    "start",
+                    "end",
+                    "size_bytes",
+                    "fingerprint",
+                    "source",
+                    "market",
+                )
+            ]
+        )
+        text = render.join(
+            head,
+            "Symbols\n  " + ", ".join(info.get("symbols") or [])[:300],
+            "Columns\n" + render.table(columns, [("name", "Name", "l"), ("dtype", "Type", "l")]),
+            ("Download request\n" + render.record(list((meta.get("request") or {}).items()), 2))
+            if meta
+            else "",
+        )
+        return Result("vt.data.show.v1", out, text)
+
+    @cmd(data_app, "preview", "vt.data.preview.v1", group="data")
+    def data_preview(
+        env: Env,
+        dataset_id: str,
+        symbol: Annotated[str | None, typer.Option("--symbol")] = None,
+        limit: int = 20,
+    ) -> Result:
+        """The first rows of a dataset."""
+        from vector_trading.services import data
+
+        out = data.preview(env.settings, dataset_id, symbol, limit)
+        return Result("vt.data.preview.v1", out, grid(out))
+
+    @cmd(data_app, "query", "vt.data.query.v1", group="data")
+    def data_query(
+        env: Env,
+        dataset_id: str,
+        columns: Annotated[str | None, typer.Option(help="Comma-separated columns.")] = None,
+        symbols: Annotated[str | None, typer.Option(help="Comma-separated symbols.")] = None,
+        start: Annotated[str | None, typer.Option("--from")] = None,
+        end: Annotated[str | None, typer.Option("--to")] = None,
+        filters: Annotated[
+            str | None, typer.Option(help='JSON list: [{"column":"close","op":">","value":10}]')
+        ] = None,
+        sort: str | None = None,
+        desc: bool = False,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> Result:
+        """Rows with a column selection, symbols, period, filters, sort and paging."""
+        from vector_trading.services import dataset_query
+
+        out = dataset_query.query(
+            env.settings,
+            dataset_id,
+            columns=c.csv(columns),
+            symbols=c.csv(symbols),
+            start=start,
+            end=end,
+            filters=c.json_arg(env, filters, "--filters") or [],
+            sort=sort,
+            descending=desc,
+            offset=offset,
+            limit=limit,
+        )
+        return Result("vt.data.query.v1", out, grid(out))
+
+    @cmd(data_app, "bars", "vt.data.bars.v1", group="data")
+    def data_bars(
+        env: Env,
+        dataset_id: str,
+        symbol: Annotated[str, typer.Option("--symbol")],
+        start: Annotated[str | None, typer.Option("--from")] = None,
+        end: Annotated[str | None, typer.Option("--to")] = None,
+        max_points: int = 2000,
+    ) -> Result:
+        """OHLCV of one symbol for a chart, thinned to at most max-points."""
+        from vector_trading.services import data
+
+        out = data.bars(env.settings, dataset_id, symbol, start, end, max_points)
+        n = len(out["datetime"])
+        return Result("vt.data.bars.v1", out, f"{n} bars of {symbol}")
+
+    @cmd(data_app, "stats", "vt.data.stats.v1", group="data")
+    def data_stats(
+        env: Env,
+        dataset_id: str,
+        symbols: Annotated[str | None, typer.Option()] = None,
+        start: Annotated[str | None, typer.Option("--from")] = None,
+        end: Annotated[str | None, typer.Option("--to")] = None,
+    ) -> Result:
+        """Column statistics and per-symbol coverage of a dataset."""
+        from vector_trading.services import dataset_query
+
+        out = dataset_query.stats(env.settings, dataset_id, c.csv(symbols), start, end)
+        return Result("vt.data.stats.v1", out, render.generic(out))
+
+    @cmd(data_app, "values", "vt.data.values.v1", group="data")
+    def data_values(
+        env: Env,
+        dataset_id: str,
+        column: str,
+        query: Annotated[str | None, typer.Option("--query", "-q")] = None,
+        limit: int = 50,
+    ) -> Result:
+        """The distinct values of a column with their counts."""
+        from vector_trading.services import dataset_query
+
+        rows = dataset_query.values(env.settings, dataset_id, column, query, limit)
+        text = render.table(rows, [("value", "Value", "l"), ("count", "Count", "r")])
+        return Result("vt.data.values.v1", {"items": rows}, text)
+
+    @cmd(data_app, "merge", "vt.data.merge.v1", group="data")
+    def data_merge(
+        env: Env,
+        datasets: Annotated[list[str], typer.Argument(help="Two or more dataset ids.")],
+        save_as: Annotated[
+            str | None, typer.Option(help="Save the result as this dataset.")
+        ] = None,
+        mode: Annotated[str, typer.Option(help="union or join.")] = "union",
+        how: Annotated[str, typer.Option(help="outer, inner or left (join).")] = "outer",
+        prefer: Annotated[
+            str, typer.Option(help="first or last wins on a duplicate key.")
+        ] = "last",
+        symbols: str | None = None,
+        start: Annotated[str | None, typer.Option("--from")] = None,
+        end: Annotated[str | None, typer.Option("--to")] = None,
+    ) -> Result:
+        """Merge datasets (union of rows or join of columns)."""
+        from vector_trading.services import dataset_query
+
+        body = {
+            "datasets": datasets,
+            "mode": mode,
+            "how": how,
+            "prefer": prefer,
+            "symbols": c.csv(symbols),
+            "start": start,
+            "end": end,
+            "save_as": save_as,
+        }
+        out = dataset_query.merge(env.settings, body)
+        scalars = [(k, v) for k, v in out.items() if not isinstance(v, dict | list)]
+        return Result("vt.data.merge.v1", out, render.record(scalars))
+
+    @cmd(data_app, "delete", "vt.data.delete.v1", group="data")
+    def data_delete(env: Env, dataset_id: str) -> Result:
+        """Delete a dataset and its provenance file."""
+        from vector_trading.services import data
+
+        data.delete_dataset(env.settings, dataset_id)
+        return Result("vt.data.delete.v1", {"deleted": dataset_id}, f"Deleted {dataset_id}")
+
+    @cmd(data_app, "sample", "vt.data.sample.v1", group="data")
+    def data_sample(
+        env: Env,
+        dataset_id: Annotated[str, typer.Argument()] = "sample_panel",
+        symbols: int = 5,
+        bars: int = 1500,
+        interval: str = "60m",
+        seed: int = 7,
+    ) -> Result:
+        """Write the reproducible synthetic sample panel (fictional symbols)."""
+        from vector_trading.services import data
+
+        info = data.generate_sample(env.settings, dataset_id, symbols, bars, interval, seed)
+        return Result(
+            "vt.data.sample.v1",
+            info,
+            f"Wrote {info['id']}: {info['rows']} rows, {len(info['symbols'])} symbols",
+        )
+
+    @cmd(data_app, "import", "vt.data.import.v1", group="data")
+    def data_import(
+        env: Env,
+        source: Annotated[str, typer.Argument(help="A .parquet or .csv path, or - for stdin.")],
+        dataset_id: Annotated[str, typer.Option("--id", help="Dataset id to write.")],
+        filename: Annotated[
+            str | None, typer.Option(help="Name of the file (sets the type).")
+        ] = None,
+        base64_input: Annotated[
+            bool, typer.Option("--base64", help="Standard input is base64 text (browsers).")
+        ] = False,
+    ) -> Result:
+        """Add a Parquet or CSV panel file to the datasets after validating it."""
+        import base64
+
+        from vector_trading.services import data
+
+        if source == "-":
+            if not filename:
+                raise ConfigError("--filename is required when reading standard input.")
+            raw = env.stdin_text()
+            content = base64.b64decode(raw) if base64_input else raw.encode()
+            name = filename
+        else:
+            path = Path(source)
+            if not path.is_file():
+                raise ConfigError(f"file '{path}' does not exist.")
+            content, name = path.read_bytes(), filename or path.name
+        info = data.save_upload(env.settings, dataset_id, name, content)
+        return Result("vt.data.import.v1", info, f"Imported {info['id']}: {info['rows']} rows")
+
+    @cmd(data_app, "validate", "vt.data.validate.v1", group="data", gateway=False)
+    def data_validate(
+        env: Env, target: Annotated[str, typer.Argument(help="A dataset id or a file path.")]
+    ) -> Result:
+        """Check that a panel file or dataset satisfies the panel rules; list every problem."""
+        import polars as pl
+
+        from vector_trading.services import data
+
+        path = Path(target)
+        if path.is_file():
+            frame = pl.read_parquet(path) if path.suffix == ".parquet" else pl.read_csv(path)
+        else:
+            frame = data.read_frame(env.settings, target)
+        problems: list[str] = []
+        try:
+            data.to_panel(frame)
+        except Exception as exc:
+            found = getattr(exc, "problems", None) or [str(exc)]
+            problems = [str(p) for p in found]
+        out = {"valid": not problems, "problems": problems[:100], "problem_count": len(problems)}
+        text = (
+            "Valid."
+            if not problems
+            else "Invalid:\n" + "\n".join(f"  - {p}" for p in problems[:100])
+        )
+        result = Result("vt.data.validate.v1", out, text)
+        result.exit_code = 0 if not problems else 1
+        return result
+
+    @cmd(data_app, "inspect", "vt.data.inspect.v1", group="data", gateway=False)
+    def data_inspect(env: Env, path: Path) -> Result:
+        """Schema, rows, symbols and date range of a Parquet or CSV file."""
+        import polars as pl
+
+        if not path.is_file():
+            raise ConfigError(f"file '{path}' does not exist.")
+        frame = pl.read_parquet(path) if path.suffix == ".parquet" else pl.read_csv(path)
+        out: dict[str, Any] = {
+            "path": str(path),
+            "rows": frame.height,
+            "columns": [
+                {"name": n, "dtype": str(t), "nulls": frame[n].null_count()}
+                for n, t in frame.schema.items()
+            ],
+        }
+        if "symbol" in frame.columns:
+            out["symbols"] = frame["symbol"].n_unique()
+        if "datetime" in frame.columns:
+            out["start"], out["end"] = str(frame["datetime"].min()), str(frame["datetime"].max())
+        text = render.join(
+            render.record([(k, v) for k, v in out.items() if k != "columns"]),
+            render.table(
+                out["columns"],
+                [("name", "Column", "l"), ("dtype", "Type", "l"), ("nulls", "Nulls", "r")],
+            ),
+        )
+        return Result("vt.data.inspect.v1", out, text)
+
+    # -- download, refresh, live, quotes -------------------------------------------------------
+
+    @cmd(data_app, "download", "vt.data.download.v1", group="data", stream=True)
+    def data_download(
+        env: Env,
+        source: Annotated[str, typer.Option("--source", "-s")],
+        market: Annotated[str, typer.Option("--market", "-m")],
+        symbols: Annotated[str, typer.Option(help="Comma-separated symbols.")],
+        dataset_id: Annotated[str, typer.Option("--id", help="Dataset id to write.")],
+        interval: str = "1d",
+        start: str | None = None,
+        end: str | None = None,
+        mode: Annotated[str, typer.Option(help="replace or merge.")] = "replace",
+        scale: Annotated[
+            float | None, typer.Option(help="Multiply prices (VN30 futures: 100000).")
+        ] = None,
+    ) -> Result:
+        """Download history into a dataset (and the bar store)."""
+        from vector_trading.services import downloads
+
+        body = {
+            "source": source,
+            "market": market,
+            "symbols": c.csv(symbols),
+            "interval": interval,
+            "start": start,
+            "end": end,
+            "dataset_id": dataset_id,
+            "mode": mode,
+            "scale": scale,
+        }
+        result = downloads.run_download(
+            env.settings,
+            body,
+            cancel=env.cancel,
+            progress=_http_progress(env),
+            log=env.notice,
+            http=env.http(),
+        )
+        scalars = [(k, v) for k, v in result.items() if not isinstance(v, dict | list)]
+        return Result("vt.data.download.v1", result, render.record(scalars))
+
+    @cmd(data_app, "refresh", "vt.data.refresh.v1", group="data", stream=True)
+    def data_refresh(env: Env, dataset_id: str) -> Result:
+        """Download a dataset again from its last bar, with the same request."""
+        from vector_trading.services import downloads
+
+        body = downloads.refresh_body(env.settings, dataset_id)
+        result = downloads.run_download(
+            env.settings,
+            body,
+            cancel=env.cancel,
+            progress=_http_progress(env),
+            log=env.notice,
+            http=env.http(),
+        )
+        scalars = [(k, v) for k, v in result.items() if not isinstance(v, dict | list)]
+        return Result("vt.data.refresh.v1", result, render.record(scalars))
+
+    @cmd(data_app, "live", "vt.data.live.v1", group="data", stream=True)
+    def data_live(
+        env: Env,
+        dataset_id: str,
+        poll: Annotated[float | None, typer.Option(help="Seconds between polls.")] = None,
+        max_polls: Annotated[int | None, typer.Option(help="Stop after this many polls.")] = None,
+    ) -> Result:
+        """Keep a dataset current with closed bars until cancelled (Ctrl-C)."""
+        from vector_trading.services import downloads
+
+        def emit(kind: str, payload: dict[str, Any]) -> None:
+            if env.mode == "text":
+                typer.echo(f"{kind}  {json.dumps(payload, default=str)[:200]}")
+            else:
+                env.event(kind, **payload)
+
+        result = downloads.run_live(
+            env.settings,
+            dataset_id,
+            env.cancel,
+            emit,
+            log=env.notice,
+            http=env.http(),
+            poll=poll,
+            max_polls=max_polls,
+        )
+        return Result("vt.data.live.v1", result, render.generic(result))
+
+    @cmd(data_app, "quotes", "vt.data.quotes.v1", group="data")
+    def data_quotes(env: Env, dataset_id: str) -> Result:
+        """The latest prices of a dataset's symbols from its source."""
+        from vector_trading.services import downloads
+
+        rows = downloads.quotes(env.settings, dataset_id, env.http())
+        text = render.table(
+            rows,
+            [
+                (k, k.capitalize(), "r" if k == "price" else "l")
+                for k in ("symbol", "price", "change_pct", "time")
+                if rows and k in rows[0]
+            ],
+        )
+        return Result("vt.data.quotes.v1", {"items": rows}, text)
+
+    # -- the OHLCV store -----------------------------------------------------------------------
+
+    def _selection(
+        env: Env,
+        symbols: str | None,
+        instruments: str | None,
+        markets: str | None,
+        sources: str | None,
+        interval: str | None,
+        start: str | None,
+        end: str | None,
+        selection: str | None,
+    ) -> dict[str, Any]:
+        sel = c.read_mapping(env, selection, "--selection")
+        for key, value in (
+            ("symbols", c.csv(symbols)),
+            ("instruments", c.csv(instruments)),
+            ("markets", c.csv(markets)),
+            ("sources", c.csv(sources)),
+            ("interval", interval),
+            ("start", start),
+            ("end", end),
+        ):
+            if value is not None:
+                sel[key] = value
+        return sel
+
+    @cmd(ohlcv_app, "catalog", "vt.ohlcv.catalog.v1", group="ohlcv")
+    def ohlcv_catalog(env: Env) -> Result:
+        """What the bar store holds: instruments, bar sizes and periods."""
+        from vector_trading.services import ohlcv
+
+        out = ohlcv.catalog(env.settings)
+        rows = out.get("instruments") or out.get("items") or []
+        text = render.table(rows, [(k, k, "l") for k in (rows[0] if rows else {})][:8])
+        return Result("vt.ohlcv.catalog.v1", out, text)
+
+    @cmd(ohlcv_app, "query", "vt.ohlcv.query.v1", group="ohlcv")
+    def ohlcv_query(
+        env: Env,
+        symbols: str | None = None,
+        instruments: str | None = None,
+        markets: str | None = None,
+        sources: str | None = None,
+        interval: str | None = None,
+        start: Annotated[str | None, typer.Option("--from")] = None,
+        end: Annotated[str | None, typer.Option("--to")] = None,
+        selection: Annotated[str | None, typer.Option(help="Selection as JSON or @file.")] = None,
+        columns: Annotated[str | None, typer.Option(help="Comma-separated columns.")] = None,
+        sort: str | None = None,
+        desc: bool = False,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> Result:
+        """Query stored bars."""
+        from vector_trading.services import ohlcv
+
+        sel = _selection(
+            env, symbols, instruments, markets, sources, interval, start, end, selection
+        )
+        out = ohlcv.query(
+            env.settings,
+            sel,
+            columns=c.csv(columns),
+            sort=sort,
+            descending=desc,
+            offset=offset,
+            limit=limit,
+        )
+        return Result("vt.ohlcv.query.v1", out, grid(out))
+
+    @cmd(ohlcv_app, "bars", "vt.ohlcv.bars.v1", group="ohlcv")
+    def ohlcv_bars(env: Env, instrument: str, interval: str, max_points: int = 600) -> Result:
+        """Bars of one instrument, thinned to at most max-points."""
+        from vector_trading.services import ohlcv
+
+        out = ohlcv.bars(env.settings, instrument, interval, max_points)
+        n = len(next(iter(out.values()), []))
+        return Result("vt.ohlcv.bars.v1", out, f"{n} bars of {instrument} at {interval}")
+
+    @cmd(ohlcv_app, "panel", "vt.ohlcv.panel.v1", group="ohlcv")
+    def ohlcv_panel(
+        env: Env,
+        symbols: str | None = None,
+        instruments: str | None = None,
+        markets: str | None = None,
+        sources: str | None = None,
+        interval: str | None = None,
+        start: Annotated[str | None, typer.Option("--from")] = None,
+        end: Annotated[str | None, typer.Option("--to")] = None,
+        selection: Annotated[str | None, typer.Option(help="Selection as JSON or @file.")] = None,
+        save_as: Annotated[str | None, typer.Option(help="Save the panel as this dataset.")] = None,
+        limit: int = 20,
+    ) -> Result:
+        """Preview the panel a selection gives, or save it as a dataset to backtest."""
+        from vector_trading.services import ohlcv
+
+        sel = _selection(
+            env, symbols, instruments, markets, sources, interval, start, end, selection
+        )
+        out = (
+            ohlcv.materialize(env.settings, sel, save_as, limit)
+            if save_as
+            else ohlcv.preview(env.settings, sel, limit)
+        )
+        text = render.join(
+            f"interval {out.get('interval')}  saved {out.get('saved') or '-'}",
+            render.table(
+                out.get("instruments") or [],
+                [(k, k, "l") for k in ("instrument", "read_at", "rows", "first", "last")],
+            ),
+            grid(out),
+        )
+        return Result("vt.ohlcv.panel.v1", out, text)
+
+    @cmd(ohlcv_app, "delete", "vt.ohlcv.delete.v1", group="ohlcv")
+    def ohlcv_delete(
+        env: Env,
+        symbols: str | None = None,
+        instruments: str | None = None,
+        markets: str | None = None,
+        sources: str | None = None,
+        interval: str | None = None,
+        start: Annotated[str | None, typer.Option("--from")] = None,
+        end: Annotated[str | None, typer.Option("--to")] = None,
+        selection: str | None = None,
+    ) -> Result:
+        """Delete the stored bars a selection matches."""
+        from vector_trading.services import ohlcv
+
+        sel = _selection(
+            env, symbols, instruments, markets, sources, interval, start, end, selection
+        )
+        removed = ohlcv.remove(env.settings, sel)
+        return Result("vt.ohlcv.delete.v1", {"removed": removed}, f"Removed {removed} rows")
+
+    @cmd(ohlcv_app, "sync", "vt.ohlcv.sync.v1", group="ohlcv")
+    def ohlcv_sync(env: Env) -> Result:
+        """Put every downloaded dataset into the store."""
+        from vector_trading.services import downloads
+
+        out = downloads.sync_ohlcv(env.settings)
+        return Result("vt.ohlcv.sync.v1", out, render.generic(out))

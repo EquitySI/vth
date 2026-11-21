@@ -1,110 +1,61 @@
-"""``pbt``: serve the UI and API, list alphas, create data, run a backtest."""
+"""``pbt``: the command line of VectorTrading and the only interface of the core.
 
-from __future__ import annotations
+Text is the default output; ``--json`` prints one envelope and ``--ndjson`` prints events
+(Spec 28). This module builds the command tree and imports nothing heavy: the compiled engine
+and the services load when a command runs.
+"""
 
-import json
-from pathlib import Path
-from typing import Annotated
+import sys
+from typing import Any
 
 import typer
 
-from vector_trading import _core
-from vector_trading.version import __version__
+from vector_trading.cli import runner
+from vector_trading.cli.commands import alphas, backtests, core, data, paper, profiles, runs, serve
 
-app = typer.Typer(name="pbt", help="VectorTrading command line.", no_args_is_help=True)
+app = typer.Typer(
+    name="pbt",
+    help="VectorTrading: backtest alphas, manage data and run paper trading.",
+    no_args_is_help=True,
+    add_completion=False,
+)
 
-
-@app.command()
-def version() -> None:
-    """Print the package and engine versions."""
-    typer.echo(f"vector-trading {__version__} (engine {_core.version()})")
-
-
-@app.command()
-def serve(
-    host: Annotated[str, typer.Option(help="Address to bind.")] = "127.0.0.1",
-    port: Annotated[int, typer.Option(help="Port.")] = 8000,
-    allow_remote: Annotated[bool, typer.Option(help="Allow a non-local address.")] = False,
-    reload: Annotated[bool, typer.Option(help="Reload on code changes (development).")] = False,
-) -> None:
-    """Start the API server and the UI (one process)."""
-    import uvicorn
-
-    if host not in ("127.0.0.1", "localhost", "::1") and not allow_remote:
-        raise typer.BadParameter(
-            f"'{host}' is not a local address. The server runs your alpha code without a login; "
-            "pass --allow-remote only on a network you trust.",
-            param_hint="--host",
-        )
-    typer.echo(f"VectorTrading on http://{host}:{port}  (API docs: /docs)")
-    uvicorn.run(
-        "vector_trading.server.app:create_app", host=host, port=port, factory=True, reload=reload
-    )
+core.add(app)
+backtests.add(app)
+alphas.add(app)
+profiles.add(app)
+runs.add(app)
+data.add(app)
+serve.add(app)
+paper.add(app)
 
 
-@app.command()
-def alphas() -> None:
-    """List the alphas in the alphas directory."""
-    from vector_trading.services import alphas as alpha_service
-    from vector_trading.services.settings import load_settings
-
-    for row in alpha_service.list_all(load_settings().ensure()):
-        params = ", ".join(f"{p['name']}={p['default']!r}" for p in row["params"])
-        status = f"ERROR {row['error']}" if row.get("error") else params
-        typer.echo(f"{row['name']:<28} {status}")
+def root_command() -> Any:
+    """The command object of the whole tree (the gateway runs commands through it)."""
+    return typer.main.get_command(app)
 
 
-@app.command()
-def sample(
-    dataset_id: str = "sample_panel",
-    symbols: int = 5,
-    bars: int = 1500,
-    interval: str = "60m",
-    seed: int = 7,
-) -> None:
-    """Write the reproducible sample panel into the data directory."""
-    from vector_trading.services import data
-    from vector_trading.services.settings import load_settings
+def main() -> None:
+    """Console entry point: install the cancel handlers, then run."""
+    import signal
 
-    info = data.generate_sample(load_settings().ensure(), dataset_id, symbols, bars, interval, seed)
-    typer.echo(json.dumps(info, indent=2))
+    # Names and messages are not always ASCII (Vietnamese symbols); the default console encoding
+    # on Windows would fail on them.
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
 
+    def on_signal(signum: int, _frame: object) -> None:
+        runner.cancel_current()
+        if signum == signal.SIGINT and getattr(on_signal, "hit", False):
+            raise SystemExit(runner.EXIT_CANCELLED)
+        on_signal.hit = True  # type: ignore[attr-defined]
 
-@app.command()
-def backtest(
-    alpha: str,
-    dataset: str = "sample_panel",
-    profile: str = "binance_spot",
-    param: Annotated[list[str] | None, typer.Option("--param", "-p", help="name=value")] = None,
-    output: Annotated[Path | None, typer.Option(help="Write the metrics as JSON.")] = None,
-) -> None:
-    """Run a backtest and print its metrics."""
-    from vector_trading.services import backtest as backtest_service
-    from vector_trading.services.settings import load_settings
-    from vector_trading.services.store import Store
-
-    params: dict[str, object] = {}
-    for item in param or []:
-        key, _, raw = item.partition("=")
-        try:
-            params[key] = json.loads(raw)
-        except json.JSONDecodeError:
-            params[key] = raw
-    settings = load_settings().ensure()
-    result = backtest_service.run_backtest(
-        settings,
-        Store(settings.db_path),
-        {"alpha": alpha, "dataset": dataset, "profile": profile, "params": params},
-        progress=lambda stage, percent, label: typer.echo(
-            f"[{percent:5.1f}%] {stage} {label}", err=True
-        ),
-    )
-    text = json.dumps(result["metrics"], indent=2)
-    if output:
-        output.write_text(text)
-    typer.echo(text)
-    typer.echo(f"run {result['run_id']} stored", err=True)
+    signal.signal(signal.SIGINT, on_signal)
+    signal.signal(signal.SIGTERM, on_signal)
+    app()
 
 
 if __name__ == "__main__":
-    app()
+    main()
