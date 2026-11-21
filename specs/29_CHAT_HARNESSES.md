@@ -40,6 +40,7 @@ The first implemented driver is **Antigravity (`agy`)**. All other drivers follo
 | `claude` | `claude` | Implemented | Print mode (`claude -p "<text>" [--model <m>] [--resume <id>] --verbose --output-format stream-json --include-partial-messages`) |
 | `codex` | `codex` | Implemented | Exec mode (`codex exec --json --skip-git-repo-check [-m <model>] <prompt>`, resume with `codex exec resume <thread_id> <prompt>`) |
 | `omp` | `omp` | Implemented | Print mode (`omp -p "<text>" --model <m> [--resume <id>] --mode json`) |
+| `opencode` | `opencode` | Implemented | Run mode (`opencode run --format json [-m <model>] [--session <id>] [--] <prompt>`) |
 | `pi` | `pi` | Planned | Upstream project (CLI flags differ: `--session` vs `--resume`, text `--list-models`) |
 
 ---
@@ -77,6 +78,36 @@ Event stream format (line-delimited JSON on stdout):
    `omp models --json` returns `{"models": [{"id": "...", "selector": "...", "name": "...", "kind": "chat", ...}]}`.
 5. **Cancellation & Errors**:
    Process tree is terminated when cancelled (`VT_CANCEL_FILE` or `cancel_token`). Errors (non-zero exit code or `errorMessage`) report clear messages with stderr context.
+
+---
+
+### 2.3 OpenCode Protocol (`opencode`)
+
+Non-interactive run mode invocation:
+`opencode run --format json [--model <model>] [--session <session_id>] [extra_args...] [--] <prompt>`
+
+The user's prompt text is passed unchanged as the last argument element, preceded by `--` to prevent flags inside prompt text from being parsed as CLI options.
+
+Event stream format (line-delimited JSON on stdout):
+1. **Session & Step Initialization**:
+   `{"type": "step_start", "timestamp": ..., "sessionID": "<session_id>", "part": {"id": "...", "sessionID": "<session_id>", "type": "step-start", ...}}`
+   The `sessionID` field identifies the conversation session across turns, resumed with `--session <session_id>`.
+2. **Text Generation & Streaming**:
+   `{"type": "text", "timestamp": ..., "sessionID": "...", "part": {"id": "...", "type": "text", "text": "...", "time": {...}}}`
+   Text content from `part.text` or `part.delta` is emitted incrementally as `{"event": "delta", "text": "..."}` chunks.
+3. **Reasoning / Thinking**:
+   `{"type": "reasoning", "part": {"type": "reasoning", "text": "..."}}`
+   Emitted when `--thinking` is enabled. Internal chain-of-thought is skipped so user-facing text remains clean.
+4. **Step Completion & Usage**:
+   `{"type": "step_finish", "sessionID": "...", "part": {"type": "step-finish", "tokens": {"input": N, "output": M, "reasoning": R, "cache": {"read": CR, "write": CW}}, "cost": C}}`
+   Extracts `input_tokens`, `output_tokens`, `reasoning_tokens`, cache usage, and dollar cost.
+5. **Errors & Failures**:
+   `{"type": "error", "timestamp": ..., "sessionID": "...", "error": {"type": "...", "message": "..."}}`
+   Parsed into descriptive error messages on non-zero exit or error event.
+6. **Model Discovery**:
+   `opencode models` prints one `provider/model` identifier per line.
+7. **Cancellation**:
+   Process tree is terminated cleanly when cancelled (`VT_CANCEL_FILE` or `cancel_token`).
 
 ---
 
@@ -241,3 +272,4 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 - [x] CHAT-07: Claude Code driver (detection, models, streaming send with session resume, tests)
 - [x] CHAT-08: oh-my-pi driver (omp) integration, protocol definition, and unit tests
 - [x] CHAT-09: Codex driver (CLI discovery, models cache/defaults, exec/resume JSONL streaming, cancellation)
+- [x] CHAT-10: OpenCode driver (opencode run/models, streaming JSON protocol, session resume, unit tests)

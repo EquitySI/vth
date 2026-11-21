@@ -16,9 +16,15 @@ from vector_trading.services.chat.drivers.omp import (
     OhMyPiDriver,
     OmpDriver,
 )
+from vector_trading.services.chat.drivers.opencode import (
+    DEFAULT_OPENCODE_MODELS,
+    OpenCodeDriver,
+    OpencodeDriver,
+)
 
 __all__ = [
     "DEFAULT_OMP_MODELS",
+    "DEFAULT_OPENCODE_MODELS",
     "AntigravityDriver",
     "ClaudeDriver",
     "CodexDriver",
@@ -27,6 +33,8 @@ __all__ = [
     "ModelInfo",
     "OhMyPiDriver",
     "OmpDriver",
+    "OpenCodeDriver",
+    "OpencodeDriver",
     "PlannedDriver",
     "SendRequest",
     "terminate_process_tree",
