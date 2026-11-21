@@ -5,7 +5,10 @@ name: ci
 "on":
   push:
     branches: [main]
+    # the release workflow is only exercised by running it
+    paths-ignore: [".github/workflows/release.yml"]
   pull_request:
+    paths-ignore: [".github/workflows/release.yml"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

@@ -113,14 +113,19 @@ jobs:
         with:
           name: wheel-${{ matrix.os }}
           path: dist
+      # bash on every system: it stops at the first failing command (PowerShell does not) and
+      # expands the wheel path the same way everywhere.
       - name: Install the wheel and freeze pbt as the bundled sidecar
+        shell: bash
         run: |
-          python -m pip install --no-index --find-links dist vector-trading
+          wheel=$(ls dist/*.whl | head -n 1)
+          python -m pip install "$wheel"
           python apps/desktop/scripts/build_sidecar.py
       - name: Install JavaScript dependencies
+        shell: bash
         run: |
-          npm ci --prefix web
-          npm install --prefix apps/desktop
+          (cd web && npm ci)
+          (cd apps/desktop && npm install)
       - name: Build the installers
         run: npx tauri build --ci --bundles ${{ matrix.bundles }} --config src-tauri/tauri.sidecar.conf.json
         working-directory: apps/desktop
