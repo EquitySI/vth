@@ -160,4 +160,4 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 - [x] CHAT-03: `pbt chat` CLI commands and tests in `tests/cli/test_chat.py`
 - [x] CHAT-04: Web UI Chat page (`web/src/pages/Chat.tsx`), API client wrappers, Vitest tests
 - [x] CHAT-05: Terminal UI Chat screen (`apps/tui`) and TestBackend unit tests
-- [ ] CHAT-06: Verification, command allow-list export, and live smoke test
+- [x] CHAT-06: Verification, command allow-list export, and live smoke test
