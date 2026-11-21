@@ -21,12 +21,20 @@ from typing import Any
 from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.services.chat.drivers.base import (
     Driver,
+    ListResult,
     ModelInfo,
     SendRequest,
     terminate_process_tree,
 )
+from vector_trading.services.chat.modelcache import (
+    get_model_cache_path,
+    load_cached,
+    make_cache_key,
+    resolve_cache_dir,
+    save_cached,
+)
 
-__all__ = ["AntigravityDriver"]
+__all__ = ["DEFAULT_AGY_MODELS", "DEFAULT_AGY_REASONING", "AntigravityDriver"]
 
 logger = logging.getLogger(__name__)
 
@@ -34,13 +42,40 @@ ANSI_ESCAPE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 
 SPINNER_CHARS = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 
+DEFAULT_AGY_REASONING: list[str] = ["low", "medium", "high", "xhigh", "max"]
+
 DEFAULT_AGY_MODELS = [
-    ModelInfo("gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)", is_default=True),
-    ModelInfo("gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"),
-    ModelInfo("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
-    ModelInfo("claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)"),
-    ModelInfo("claude-opus-4-6-thinking", "Claude Opus 4.6 (Thinking)"),
-    ModelInfo("gpt-oss-120b-medium", "GPT-OSS 120B (Medium)"),
+    ModelInfo(
+        "gemini-3.8-flash-low",
+        "Gemini 3.8 Flash (Low)",
+        is_default=True,
+        reasoning_levels=list(DEFAULT_AGY_REASONING),
+    ),
+    ModelInfo(
+        "gemini-3.8-flash-medium",
+        "Gemini 3.8 Flash (Medium)",
+        reasoning_levels=list(DEFAULT_AGY_REASONING),
+    ),
+    ModelInfo(
+        "gemini-3.8-flash-high",
+        "Gemini 3.8 Flash (High)",
+        reasoning_levels=list(DEFAULT_AGY_REASONING),
+    ),
+    ModelInfo(
+        "claude-sonnet-4-6",
+        "Claude Sonnet 4.6 (Thinking)",
+        reasoning_levels=list(DEFAULT_AGY_REASONING),
+    ),
+    ModelInfo(
+        "claude-opus-4-6-thinking",
+        "Claude Opus 4.6 (Thinking)",
+        reasoning_levels=list(DEFAULT_AGY_REASONING),
+    ),
+    ModelInfo(
+        "gpt-oss-120b-medium",
+        "GPT-OSS 120B (Medium)",
+        reasoning_levels=list(DEFAULT_AGY_REASONING),
+    ),
 ]
 
 
@@ -131,6 +166,42 @@ class AntigravityDriver(Driver):
 
     def models(self, binary_path: str) -> list[ModelInfo]:
         """Query available models from agy models."""
+        return self.list_models(binary_path).items
+
+    def list_models(
+        self,
+        binary_path: str,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        """Query available models from agy models with caching and fallback."""
+        c_dir = resolve_cache_dir(cache_dir)
+        c_path = get_model_cache_path(c_dir)
+        version = self._probe_version(binary_path)
+        cache_key = make_cache_key("agy", binary_path, version, kind="models")
+
+        if not refresh:
+            cached, is_stale = load_cached(c_path, cache_key)
+            if cached and not is_stale:
+                items_data = cached.get("items", [])
+                parsed = [
+                    ModelInfo(
+                        id=str(item.get("id", "")),
+                        name=str(item.get("name", "")),
+                        description=str(item.get("description", "")),
+                        is_default=bool(item.get("is_default", False)),
+                        reasoning_levels=list(
+                            item.get("reasoning_levels") or DEFAULT_AGY_REASONING
+                        ),
+                    )
+                    for item in items_data
+                    if isinstance(item, dict) and item.get("id")
+                ]
+                if parsed:
+                    return ListResult(items=parsed, source="live", note=cached.get("note"))
+
+        # Attempt live query
+        err_msg: str | None = None
         try:
             res = subprocess.run(  # noqa: S603
                 [binary_path, "models"],
@@ -142,7 +213,7 @@ class AntigravityDriver(Driver):
             )
             if res.returncode == 0:
                 lines = res.stdout.splitlines()
-                parsed: list[ModelInfo] = []
+                parsed = []
                 for line in lines:
                     clean = ANSI_ESCAPE.sub("", line).strip()
                     if not clean or clean.startswith(SPINNER_CHARS):
@@ -156,20 +227,71 @@ class AntigravityDriver(Driver):
                                 id=m_id,
                                 name=m_name,
                                 is_default=(m_id == self.default_model),
+                                reasoning_levels=list(DEFAULT_AGY_REASONING),
                             )
                         )
                 if parsed:
-                    return parsed
+                    save_cached(
+                        c_path,
+                        cache_key,
+                        [m.to_dict() for m in parsed],
+                        source="live",
+                    )
+                    return ListResult(items=parsed, source="live")
+            err_msg = f"agy models exited with code {res.returncode}: {res.stderr.strip()[:100]}"
         except Exception as exc:
+            err_msg = f"Failed to run agy models: {exc}"
             logger.debug("Failed to query models from %s: %s", binary_path, exc)
 
-        return list(DEFAULT_AGY_MODELS)
+        # On failure, attempt stale cache
+        cached, _ = load_cached(c_path, cache_key, ttl=float("inf"))
+        if cached:
+            items_data = cached.get("items", [])
+            parsed = [
+                ModelInfo(
+                    id=str(item.get("id", "")),
+                    name=str(item.get("name", "")),
+                    description=str(item.get("description", "")),
+                    is_default=bool(item.get("is_default", False)),
+                    reasoning_levels=list(item.get("reasoning_levels") or DEFAULT_AGY_REASONING),
+                )
+                for item in items_data
+                if isinstance(item, dict) and item.get("id")
+            ]
+            if parsed:
+                return ListResult(
+                    items=parsed,
+                    source="live",
+                    note=f"cached, refresh failed: {err_msg}",
+                )
+
+        return ListResult(
+            items=list(DEFAULT_AGY_MODELS),
+            source="static",
+            note=err_msg or "live model listing unavailable",
+        )
+
+    def reasoning_levels(
+        self,
+        binary_path: str,
+        model: str | None = None,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        """List reasoning levels supported by agy."""
+        return ListResult(
+            items=list(DEFAULT_AGY_REASONING),
+            source="static",
+            note="from agy --effort CLI flag",
+        )
 
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
         """Stream reply events for a prompt."""
         argv = [binary_path, "-p", request.prompt]
         model = request.model or self.default_model
         argv.extend(["--model", model])
+        if request.reasoning:
+            argv.extend(["--effort", request.reasoning])
         if request.conversation_id:
             argv.extend(["--conversation", request.conversation_id])
         argv.extend(["--output-format", "stream-json"])

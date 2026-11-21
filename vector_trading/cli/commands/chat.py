@@ -123,9 +123,13 @@ def add(app: typer.Typer) -> None:
     def chat_models(
         env: Env,
         harness: Annotated[str, typer.Argument(help="Harness name (e.g. agy).")],
+        refresh: Annotated[
+            bool, typer.Option("--refresh", help="Bypass cache and query live models.")
+        ] = False,
     ) -> Result:
         """List models supported by an agent harness."""
         from vector_trading.services.chat import (
+            get_chat_dir,
             get_config_path,
             get_driver,
             load_config,
@@ -141,17 +145,81 @@ def add(app: typer.Typer) -> None:
                 f"Set path with: pbt chat harnesses set {harness} --path <PATH>"
             )
 
-        models = driver.models(resolved_path)
-        rows = [m.to_dict() for m in models]
+        cache_dir = get_chat_dir(env.settings.home)
+        list_res = driver.list_models(resolved_path, refresh=refresh, cache_dir=cache_dir)
+        rows: list[dict[str, Any]] = []
+        for m in list_res.items:
+            d = m.to_dict()
+            d["source"] = list_res.source
+            d["reasoning"] = ", ".join(m.reasoning_levels) if m.reasoning_levels else "-"
+            rows.append(d)
         table = render.table(
             rows,
             [
                 ("id", "ID", "l"),
                 ("name", "Name", "l"),
                 ("is_default", "Default", "l"),
+                ("reasoning", "Reasoning", "l"),
+                ("source", "Source", "l"),
             ],
         )
-        return Result("vt.chat.models.v1", {"harness": harness, "items": rows}, table)
+        json_data = {
+            "harness": harness,
+            "items": rows,
+            "source": list_res.source,
+            "note": list_res.note,
+        }
+        return Result("vt.chat.models.v1", json_data, table)
+
+    # -- reasoning -----------------------------------------------------------------------------
+
+    @cmd(chat_app, "reasoning", "vt.chat.reasoning.v1", group="chat")
+    def chat_reasoning(
+        env: Env,
+        harness: Annotated[str, typer.Argument(help="Harness name (e.g. agy).")],
+        model: Annotated[str | None, typer.Option("--model", "-m", help="Model ID.")] = None,
+        refresh: Annotated[
+            bool, typer.Option("--refresh", help="Bypass cache and query live.")
+        ] = False,
+    ) -> Result:
+        """List reasoning levels supported by an agent harness."""
+        from vector_trading.services.chat import (
+            get_chat_dir,
+            get_config_path,
+            get_driver,
+            load_config,
+        )
+
+        cfg = load_config(get_config_path(env.settings.home))
+        h_cfg = cfg.harnesses.get(harness)
+        driver = get_driver(harness)
+        resolved_path, _ = driver.detect(configured_path=h_cfg.path if h_cfg else None)
+        if not resolved_path:
+            raise ConfigError(
+                f"Harness '{harness}' is not installed or detected. "
+                f"Set path with: pbt chat harnesses set {harness} --path <PATH>"
+            )
+
+        cache_dir = get_chat_dir(env.settings.home)
+        res = driver.reasoning_levels(
+            resolved_path, model=model, refresh=refresh, cache_dir=cache_dir
+        )
+        rows = [{"level": lvl, "source": res.source} for lvl in res.items]
+        table = render.table(
+            rows,
+            [
+                ("level", "Reasoning Level", "l"),
+                ("source", "Source", "l"),
+            ],
+        )
+        json_data = {
+            "harness": harness,
+            "model": model,
+            "items": list(res.items),
+            "source": res.source,
+            "note": res.note,
+        }
+        return Result("vt.chat.reasoning.v1", json_data, table)
 
     # -- sessions list -------------------------------------------------------------------------
 
@@ -203,6 +271,7 @@ def add(app: typer.Typer) -> None:
                 ("Title", session.title),
                 ("Harness", session.harness),
                 ("Model", session.model),
+                ("Reasoning", session.reasoning or "-"),
                 ("Conversation ID", session.conversation_id or "-"),
                 ("Messages", session.message_count),
                 ("Updated", session.updated_at),
@@ -229,6 +298,9 @@ def add(app: typer.Typer) -> None:
             str | None, typer.Option("--harness", "-h", help="Harness to use.")
         ] = None,
         model: Annotated[str | None, typer.Option("--model", "-m", help="Model ID.")] = None,
+        reasoning: Annotated[
+            str | None, typer.Option("--reasoning", "-r", help="Reasoning / effort level.")
+        ] = None,
         title: Annotated[str, typer.Option("--title", "-t", help="Session title.")] = "New chat",
     ) -> Result:
         """Create a new chat session."""
@@ -252,7 +324,12 @@ def add(app: typer.Typer) -> None:
         )
 
         store = ChatStore(get_db_path(env.settings.home))
-        sess = store.create_session(harness=h_name, model=selected_model, title=title)
+        sess = store.create_session(
+            harness=h_name,
+            model=selected_model,
+            title=title,
+            reasoning=reasoning,
+        )
         record = render.record(list(sess.to_dict().items()))
         return Result("vt.chat.sessions.new.v1", sess.to_dict(), record)
 
@@ -344,6 +421,9 @@ def add(app: typer.Typer) -> None:
         model: Annotated[
             str | None, typer.Option("--model", "-m", help="Model ID (or custom model ID).")
         ] = None,
+        reasoning: Annotated[
+            str | None, typer.Option("--reasoning", "-r", help="Reasoning / effort level.")
+        ] = None,
     ) -> Result:
         """Send a prompt to an agent harness and stream the response."""
         from vector_trading.services.chat import (
@@ -407,7 +487,13 @@ def add(app: typer.Typer) -> None:
             # Create title from first 6 words of prompt
             words = prompt_text.split()
             title = " ".join(words[:6]) if words else "New chat"
-            sess = store.create_session(harness=h_name, model=selected_model, title=title)
+            sess = store.create_session(
+                harness=h_name,
+                model=selected_model,
+                title=title,
+                reasoning=reasoning,
+            )
+            selected_reasoning = reasoning
         else:
             sess_obj = store.get_session(session_id)
             if sess_obj is None:
@@ -417,6 +503,9 @@ def add(app: typer.Typer) -> None:
             driver = get_driver(h_name)
             h_cfg = cfg.harnesses.get(h_name)
             selected_model = model or sess.model
+            selected_reasoning = reasoning if reasoning is not None else sess.reasoning
+            if reasoning is not None and reasoning != sess.reasoning:
+                sess = store.update_session(sess.id, reasoning=reasoning)
 
         resolved_path, _ = driver.detect(configured_path=h_cfg.path if h_cfg else None)
         if not resolved_path:
@@ -442,6 +531,7 @@ def add(app: typer.Typer) -> None:
             prompt=prompt_text,
             session_id=sess.id,
             model=selected_model,
+            reasoning=selected_reasoning,
             conversation_id=sess.conversation_id,
             extra_args=extra_args,
             cancel_token=env.cancel,
@@ -471,6 +561,7 @@ def add(app: typer.Typer) -> None:
             sess.id,
             conversation_id=conversation_id,
             model=selected_model,
+            reasoning=selected_reasoning,
         )
 
         result_data = {

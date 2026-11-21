@@ -22,14 +22,31 @@ from typing import Any
 from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.services.chat.drivers.base import (
     Driver,
+    ListResult,
     ModelInfo,
     SendRequest,
     terminate_process_tree,
 )
+from vector_trading.services.chat.modelcache import (
+    get_model_cache_path,
+    load_cached,
+    make_cache_key,
+    resolve_cache_dir,
+    save_cached,
+)
 
-__all__ = ["CodexDriver"]
+__all__ = ["DEFAULT_CODEX_MODELS", "DEFAULT_CODEX_REASONING", "CodexDriver"]
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_CODEX_REASONING: list[str] = [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+]
 
 DEFAULT_CODEX_MODELS = [
     ModelInfo(
@@ -37,16 +54,62 @@ DEFAULT_CODEX_MODELS = [
         "GPT-6.1 Sol",
         "Latest workhorse model for coding and everyday work.",
         is_default=True,
+        reasoning_levels=list(DEFAULT_CODEX_REASONING),
     ),
-    ModelInfo("gpt-6-astra", "GPT-6 Astra", "Flagship model with deep reasoning"),
-    ModelInfo("gpt-6-sol", "GPT-6 Sol", "Workhorse model"),
-    ModelInfo("gpt-6-luna", "GPT-6 Luna", "Fast and affordable model"),
-    ModelInfo("gpt-5.6-sol", "GPT-5.6 Sol", "Previous generation workhorse"),
-    ModelInfo("gpt-5.6-terra", "GPT-5.6 Terra", "Previous generation balanced"),
-    ModelInfo("gpt-5.6-luna", "GPT-5.6 Luna", "Previous generation fast"),
-    ModelInfo("gpt-5.4", "GPT-5.4", "Legacy model"),
-    ModelInfo("gpt-5.4-mini", "GPT-5.4 Mini", "Legacy fast model"),
-    ModelInfo("gpt-5.3-codex-spark", "GPT-5.3 Codex Spark", "Legacy spark model"),
+    ModelInfo(
+        "gpt-6-astra",
+        "GPT-6 Astra",
+        "Flagship model with deep reasoning",
+        reasoning_levels=list(DEFAULT_CODEX_REASONING),
+    ),
+    ModelInfo(
+        "gpt-6-sol",
+        "GPT-6 Sol",
+        "Workhorse model",
+        reasoning_levels=list(DEFAULT_CODEX_REASONING),
+    ),
+    ModelInfo(
+        "gpt-6-luna",
+        "GPT-6 Luna",
+        "Fast and affordable model",
+        reasoning_levels=list(DEFAULT_CODEX_REASONING),
+    ),
+    ModelInfo(
+        "gpt-5.6-sol",
+        "GPT-5.6 Sol",
+        "Previous generation workhorse",
+        reasoning_levels=list(DEFAULT_CODEX_REASONING),
+    ),
+    ModelInfo(
+        "gpt-5.6-terra",
+        "GPT-5.6 Terra",
+        "Previous generation balanced",
+        reasoning_levels=list(DEFAULT_CODEX_REASONING),
+    ),
+    ModelInfo(
+        "gpt-5.6-luna",
+        "GPT-5.6 Luna",
+        "Previous generation fast",
+        reasoning_levels=list(DEFAULT_CODEX_REASONING),
+    ),
+    ModelInfo(
+        "gpt-5.4",
+        "GPT-5.4",
+        "Legacy model",
+        reasoning_levels=list(DEFAULT_CODEX_REASONING),
+    ),
+    ModelInfo(
+        "gpt-5.4-mini",
+        "GPT-5.4 Mini",
+        "Legacy fast model",
+        reasoning_levels=list(DEFAULT_CODEX_REASONING),
+    ),
+    ModelInfo(
+        "gpt-5.3-codex-spark",
+        "GPT-5.3 Codex Spark",
+        "Legacy spark model",
+        reasoning_levels=list(DEFAULT_CODEX_REASONING),
+    ),
 ]
 
 ASSISTANT_ITEM_TYPES = frozenset({"agent_message", "AgentMessage", "assistant_text", "assistant"})
@@ -158,28 +221,87 @@ class CodexDriver(Driver):
 
     def models(self, binary_path: str) -> list[ModelInfo]:
         """List models offered by Codex (from cache or built-in list)."""
-        cache_path = Path.home() / ".codex" / "models_cache.json"
-        if cache_path.is_file():
-            try:
-                content = cache_path.read_text(encoding="utf-8")
-                raw = json.loads(content)
-                raw_models = raw.get("models")
+        return self.list_models(binary_path).items
+
+    def _parse_codex_models_json(self, raw_models: list[Any]) -> list[ModelInfo]:
+        parsed: list[ModelInfo] = []
+        for item in raw_models:
+            if not isinstance(item, dict):
+                continue
+            m_id = item.get("slug") or item.get("id")
+            if not m_id or not isinstance(m_id, str):
+                continue
+            name = item.get("display_name") or item.get("title") or m_id
+            desc = item.get("description") or ""
+            levels: list[str] = []
+            supp = item.get("supported_reasoning_levels")
+            if isinstance(supp, list):
+                for r in supp:
+                    if isinstance(r, dict) and r.get("effort"):
+                        levels.append(str(r["effort"]))
+                    elif isinstance(r, str):
+                        levels.append(r)
+            if not levels:
+                levels = list(DEFAULT_CODEX_REASONING)
+            parsed.append(
+                ModelInfo(
+                    id=m_id,
+                    name=str(name),
+                    description=str(desc),
+                    is_default=(m_id == self.default_model),
+                    reasoning_levels=levels,
+                )
+            )
+        return parsed
+
+    def list_models(
+        self,
+        binary_path: str,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        """List models offered by Codex with caching and fallback."""
+        c_dir = resolve_cache_dir(cache_dir)
+        c_path = get_model_cache_path(c_dir)
+        version = self._probe_version(binary_path)
+        cache_key = make_cache_key("codex", binary_path, version, kind="models")
+
+        if not refresh:
+            cached, is_stale = load_cached(c_path, cache_key)
+            if cached and not is_stale:
+                items_data = cached.get("items", [])
+                parsed = [
+                    ModelInfo(
+                        id=str(item.get("id", "")),
+                        name=str(item.get("name", "")),
+                        description=str(item.get("description", "")),
+                        is_default=bool(item.get("is_default", False)),
+                        reasoning_levels=list(
+                            item.get("reasoning_levels") or DEFAULT_CODEX_REASONING
+                        ),
+                    )
+                    for item in items_data
+                    if isinstance(item, dict) and item.get("id")
+                ]
+                if parsed:
+                    return ListResult(items=parsed, source="live", note=cached.get("note"))
+
+        # Attempt live query: codex debug models
+        err_msg: str | None = None
+        try:
+            res = subprocess.run(  # noqa: S603
+                [binary_path, "debug", "models"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=10.0,
+                check=False,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                data = json.loads(res.stdout)
+                raw_models = data.get("models")
                 if isinstance(raw_models, list) and raw_models:
-                    parsed: list[ModelInfo] = []
-                    for item in raw_models:
-                        if isinstance(item, dict):
-                            m_id = item.get("slug") or item.get("id")
-                            if m_id and isinstance(m_id, str):
-                                name = item.get("display_name") or item.get("title") or m_id
-                                desc = item.get("description") or ""
-                                parsed.append(
-                                    ModelInfo(
-                                        id=m_id,
-                                        name=str(name),
-                                        description=str(desc),
-                                        is_default=(m_id == self.default_model),
-                                    )
-                                )
+                    parsed = self._parse_codex_models_json(raw_models)
                     if parsed:
                         if not any(m.is_default for m in parsed):
                             parsed.insert(
@@ -188,18 +310,81 @@ class CodexDriver(Driver):
                                     id=self.default_model,
                                     name=self.default_model,
                                     is_default=True,
+                                    reasoning_levels=list(DEFAULT_CODEX_REASONING),
                                 ),
                             )
-                        return parsed
-            except Exception as exc:
-                logger.debug("Could not read models from cache: %s", exc)
+                        save_cached(
+                            c_path,
+                            cache_key,
+                            [m.to_dict() for m in parsed],
+                            source="live",
+                        )
+                        return ListResult(items=parsed, source="live")
+            err_msg = (
+                f"codex debug models failed with code {res.returncode}: {res.stderr.strip()[:100]}"
+            )
+        except Exception as exc:
+            err_msg = f"Failed to run codex debug models: {exc}"
+            logger.debug("Failed to query codex debug models from %s: %s", binary_path, exc)
 
+        # Fallback 1: check CLI internal cache ~/.codex/models_cache.json
+        cli_cache_path = Path.home() / ".codex" / "models_cache.json"
+        if cli_cache_path.is_file():
+            try:
+                raw_content = cli_cache_path.read_text(encoding="utf-8")
+                raw = json.loads(raw_content)
+                raw_models = raw.get("models")
+                if isinstance(raw_models, list) and raw_models:
+                    parsed = self._parse_codex_models_json(raw_models)
+                    if parsed:
+                        if not any(m.is_default for m in parsed):
+                            parsed.insert(
+                                0,
+                                ModelInfo(
+                                    id=self.default_model,
+                                    name=self.default_model,
+                                    is_default=True,
+                                    reasoning_levels=list(DEFAULT_CODEX_REASONING),
+                                ),
+                            )
+                        return ListResult(
+                            items=parsed,
+                            source="live",
+                            note="from ~/.codex/models_cache.json (offline fallback)",
+                        )
+            except Exception as exc:
+                logger.debug("Could not read ~/.codex/models_cache.json: %s", exc)
+
+        # Fallback 2: check stale cache in models_cache.json
+        cached, _ = load_cached(c_path, cache_key, ttl=float("inf"))
+        if cached:
+            items_data = cached.get("items", [])
+            parsed = [
+                ModelInfo(
+                    id=str(item.get("id", "")),
+                    name=str(item.get("name", "")),
+                    description=str(item.get("description", "")),
+                    is_default=bool(item.get("is_default", False)),
+                    reasoning_levels=list(item.get("reasoning_levels") or DEFAULT_CODEX_REASONING),
+                )
+                for item in items_data
+                if isinstance(item, dict) and item.get("id")
+            ]
+            if parsed:
+                return ListResult(
+                    items=parsed,
+                    source="live",
+                    note=f"cached, refresh failed: {err_msg}",
+                )
+
+        # Fallback 3: static models
         models = [
             ModelInfo(
                 id=m.id,
                 name=m.name,
                 description=m.description,
                 is_default=(m.id == self.default_model),
+                reasoning_levels=list(m.reasoning_levels),
             )
             for m in DEFAULT_CODEX_MODELS
         ]
@@ -210,9 +395,33 @@ class CodexDriver(Driver):
                     id=self.default_model,
                     name=self.default_model,
                     is_default=True,
+                    reasoning_levels=list(DEFAULT_CODEX_REASONING),
                 ),
             )
-        return models
+        return ListResult(items=models, source="static", note=err_msg or "static fallback")
+
+    def reasoning_levels(
+        self,
+        binary_path: str,
+        model: str | None = None,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        """List reasoning levels supported by Codex, per model when known."""
+        res = self.list_models(binary_path, refresh=refresh, cache_dir=cache_dir)
+        target_model = model or self.default_model
+        for m in res.items:
+            if isinstance(m, ModelInfo) and m.id == target_model and m.reasoning_levels:
+                return ListResult(
+                    items=list(m.reasoning_levels),
+                    source=res.source,
+                    note=res.note,
+                )
+        return ListResult(
+            items=list(DEFAULT_CODEX_REASONING),
+            source=res.source,
+            note=res.note or "default codex reasoning levels",
+        )
 
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
         """Stream reply events for a prompt via codex exec / codex exec resume."""
@@ -228,6 +437,8 @@ class CodexDriver(Driver):
             ]
             if model:
                 argv.extend(["-m", model])
+            if request.reasoning:
+                argv.extend(["-c", f'model_reasoning_effort="{request.reasoning}"'])
             if request.extra_args:
                 argv.extend(request.extra_args)
             argv.extend([request.conversation_id, request.prompt])
@@ -235,6 +446,8 @@ class CodexDriver(Driver):
             argv = [binary_path, "exec", "--json", "--skip-git-repo-check"]
             if model:
                 argv.extend(["-m", model])
+            if request.reasoning:
+                argv.extend(["-c", f'model_reasoning_effort="{request.reasoning}"'])
             if request.extra_args:
                 argv.extend(request.extra_args)
             argv.append(request.prompt)

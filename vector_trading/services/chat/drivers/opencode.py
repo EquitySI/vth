@@ -20,23 +20,67 @@ from typing import Any
 from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.services.chat.drivers.base import (
     Driver,
+    ListResult,
     ModelInfo,
     SendRequest,
     terminate_process_tree,
 )
+from vector_trading.services.chat.modelcache import (
+    get_model_cache_path,
+    load_cached,
+    make_cache_key,
+    resolve_cache_dir,
+    save_cached,
+)
 
-__all__ = ["DEFAULT_OPENCODE_MODELS", "OpenCodeDriver", "OpencodeDriver"]
+__all__ = [
+    "DEFAULT_OPENCODE_MODELS",
+    "DEFAULT_OPENCODE_REASONING",
+    "OpenCodeDriver",
+    "OpencodeDriver",
+]
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_OPENCODE_REASONING: list[str] = ["low", "medium", "high"]
+
 DEFAULT_OPENCODE_MODELS = [
-    ModelInfo("opencode/beam-free", "opencode/beam-free", is_default=True),
-    ModelInfo("opencode/deepseek-v4.1-flash-free", "opencode/deepseek-v4.1-flash-free"),
-    ModelInfo("opencode/flint-40b-free", "opencode/flint-40b-free"),
-    ModelInfo("opencode/gemini-3.5-flash-lite", "opencode/gemini-3.5-flash-lite"),
-    ModelInfo("opencode/claude-sonnet-5-5", "opencode/claude-sonnet-5-5"),
-    ModelInfo("opencode/gpt-5-nano", "opencode/gpt-5-nano"),
-    ModelInfo("google/antigravity-gemini-3.8-flash-low", "google/antigravity-gemini-3.8-flash-low"),
+    ModelInfo(
+        "opencode/beam-free",
+        "opencode/beam-free",
+        is_default=True,
+        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
+    ),
+    ModelInfo(
+        "opencode/deepseek-v4.1-flash-free",
+        "opencode/deepseek-v4.1-flash-free",
+        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
+    ),
+    ModelInfo(
+        "opencode/flint-40b-free",
+        "opencode/flint-40b-free",
+        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
+    ),
+    ModelInfo(
+        "opencode/gemini-3.5-flash-lite",
+        "opencode/gemini-3.5-flash-lite",
+        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
+    ),
+    ModelInfo(
+        "opencode/claude-sonnet-5-5",
+        "opencode/claude-sonnet-5-5",
+        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
+    ),
+    ModelInfo(
+        "opencode/gpt-5-nano",
+        "opencode/gpt-5-nano",
+        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
+    ),
+    ModelInfo(
+        "google/antigravity-gemini-3.8-flash-low",
+        "google/antigravity-gemini-3.8-flash-low",
+        reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
+    ),
 ]
 
 
@@ -129,6 +173,41 @@ class OpencodeDriver(Driver):
 
     def models(self, binary_path: str) -> list[ModelInfo]:
         """Query available models from ``opencode models``."""
+        return self.list_models(binary_path).items
+
+    def list_models(
+        self,
+        binary_path: str,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        """Query available models from ``opencode models`` with caching and fallback."""
+        c_dir = resolve_cache_dir(cache_dir)
+        c_path = get_model_cache_path(c_dir)
+        version = self._probe_version(binary_path)
+        cache_key = make_cache_key("opencode", binary_path, version, kind="models")
+
+        if not refresh:
+            cached, is_stale = load_cached(c_path, cache_key)
+            if cached and not is_stale:
+                items_data = cached.get("items", [])
+                parsed = [
+                    ModelInfo(
+                        id=str(item.get("id", "")),
+                        name=str(item.get("name", "")),
+                        description=str(item.get("description", "")),
+                        is_default=bool(item.get("is_default", False)),
+                        reasoning_levels=list(
+                            item.get("reasoning_levels") or DEFAULT_OPENCODE_REASONING
+                        ),
+                    )
+                    for item in items_data
+                    if isinstance(item, dict) and item.get("id")
+                ]
+                if parsed:
+                    return ListResult(items=parsed, source="live", note=cached.get("note"))
+
+        err_msg: str | None = None
         try:
             res = subprocess.run(  # noqa: S603
                 [binary_path, "models"],
@@ -140,7 +219,7 @@ class OpencodeDriver(Driver):
             )
             if res.returncode == 0:
                 lines = res.stdout.splitlines()
-                parsed: list[ModelInfo] = []
+                parsed = []
                 for line in lines:
                     m_id = line.strip()
                     if not m_id:
@@ -150,26 +229,88 @@ class OpencodeDriver(Driver):
                             id=m_id,
                             name=m_id,
                             is_default=(m_id == self.default_model),
+                            reasoning_levels=list(DEFAULT_OPENCODE_REASONING),
                         )
                     )
                 if parsed:
-                    return parsed
+                    save_cached(
+                        c_path,
+                        cache_key,
+                        [m.to_dict() for m in parsed],
+                        source="live",
+                    )
+                    return ListResult(items=parsed, source="live")
+                err_msg = "opencode models returned no models"
+            else:
+                err_msg = (
+                    f"opencode models failed with code {res.returncode}: {res.stderr.strip()[:100]}"
+                )
         except Exception as exc:
+            err_msg = f"Failed to run opencode models: {exc}"
             logger.debug("Failed to query models from %s: %s", binary_path, exc)
 
-        return [
-            ModelInfo(
-                id=m.id,
-                name=m.name,
-                description=m.description,
-                is_default=(m.id == self.default_model),
-            )
-            for m in DEFAULT_OPENCODE_MODELS
-        ]
+        # Fallback to stale cache
+        cached, _ = load_cached(c_path, cache_key, ttl=float("inf"))
+        if cached:
+            items_data = cached.get("items", [])
+            parsed = [
+                ModelInfo(
+                    id=str(item.get("id", "")),
+                    name=str(item.get("name", "")),
+                    description=str(item.get("description", "")),
+                    is_default=bool(item.get("is_default", False)),
+                    reasoning_levels=list(
+                        item.get("reasoning_levels") or DEFAULT_OPENCODE_REASONING
+                    ),
+                )
+                for item in items_data
+                if isinstance(item, dict) and item.get("id")
+            ]
+            if parsed:
+                return ListResult(
+                    items=parsed,
+                    source="live",
+                    note=f"cached, refresh failed: {err_msg}",
+                )
+
+        return ListResult(
+            items=[
+                ModelInfo(
+                    id=m.id,
+                    name=m.name,
+                    description=m.description,
+                    is_default=(m.id == self.default_model),
+                    reasoning_levels=list(m.reasoning_levels),
+                )
+                for m in DEFAULT_OPENCODE_MODELS
+            ],
+            source="static",
+            note=err_msg or "static fallback",
+        )
+
+    def reasoning_levels(
+        self,
+        binary_path: str,
+        model: str | None = None,
+        refresh: bool = False,
+        cache_dir: Path | None = None,
+    ) -> ListResult:
+        """List reasoning levels supported by opencode."""
+        return ListResult(
+            items=list(DEFAULT_OPENCODE_REASONING),
+            source="static",
+            note="opencode model variant suffix (#low, #medium, #high)",
+        )
 
     def _build_argv(self, binary_path: str, request: SendRequest) -> list[str]:
         argv = [binary_path, "run", "--format", "json"]
         model = request.model or self.default_model
+        if request.reasoning:
+            if "#" in model:
+                base_model = model.split("#")[0]
+                model = f"{base_model}#{request.reasoning}"
+            else:
+                model = f"{model}#{request.reasoning}"
         if model:
             argv.extend(["--model", model])
         if request.conversation_id:

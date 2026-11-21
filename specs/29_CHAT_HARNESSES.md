@@ -48,19 +48,23 @@ The first implemented driver is **Antigravity (`agy`)**. All other drivers follo
 ### 2.1 Antigravity Protocol (`agy`)
 
 Print mode invocation:
-`agy -p "<text>" --model <m> [--conversation <id>] --output-format stream-json`
+`agy -p "<text>" --model <m> [--effort <level>] [--conversation <id>] --output-format stream-json`
 
 Event stream format:
 - Init event: `{"event": "init", "conversation_id": "...", "init": {...}}`
 - Step update: `{"event": "step_update", "step_update": {"text_delta": "...", "usage": {...}}}`
 - Result event: `{"event": "result", "result": {"response": "...", "status": "SUCCESS", "usage": {...}}}`
 
+Model and reasoning discovery:
+- **Models**: `agy models` outputs `id<TAB>Display name` lines (live). Stored in the model cache. If the command fails or times out, falls back to the built-in static models with a explanatory note.
+- **Reasoning**: `--effort <level>` supports `low`, `medium`, `high`, `xhigh`, `max` (`source: "static"` from CLI flag specification). If a model ID already encodes effort (e.g. `gemini-3.8-flash-high`) and no explicit reasoning is passed, `--effort` is omitted so the model ID's intrinsic effort is respected. When `--reasoning <level>` is specified, `--effort <level>` is passed.
+
 ---
 
 ### 2.2 oh-my-pi Protocol (`omp`)
 
 Non-interactive print mode invocation:
-`omp -p --mode json [--model <model>] [--resume <session_id>] [extra_args...] <prompt>`
+`omp -p --mode json [--model <model>] [--thinking=<level>] [--resume <session_id>] [extra_args...] <prompt>`
 
 The user's prompt text is passed unchanged as an argument element.
 
@@ -75,8 +79,10 @@ Event stream format (line-delimited JSON on stdout):
    `{"type": "turn_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "..."}], "usage": {"input": N, "output": M, "totalTokens": T}, "stopReason": "stop"}}`
    Optionally followed by `{"type": "agent_end", "messages": [...]}`.
 4. **Model discovery**:
-   `omp models --json` returns `{"models": [{"id": "...", "selector": "...", "name": "...", "kind": "chat", ...}]}`.
-5. **Cancellation & Errors**:
+   `omp models --json` returns `{"models": [{"id": "...", "selector": "...", "name": "...", "kind": "chat", ...}]}` (live). If no models are returned (e.g. no API keys configured) or the command fails, falls back to built-in static models with `source: "static"`.
+5. **Reasoning levels**:
+   `--thinking=<value>` supports `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto` (`source: "static"`).
+6. **Cancellation & Errors**:
    Process tree is terminated when cancelled (`VT_CANCEL_FILE` or `cancel_token`). Errors (non-zero exit code or `errorMessage`) report clear messages with stderr context.
 
 ---
@@ -84,7 +90,7 @@ Event stream format (line-delimited JSON on stdout):
 ### 2.3 OpenCode Protocol (`opencode`)
 
 Non-interactive run mode invocation:
-`opencode run --format json [--model <model>] [--session <session_id>] [extra_args...] [--] <prompt>`
+`opencode run --format json [-m <model>[#<variant>]] [--session <session_id>] [extra_args...] [--] <prompt>`
 
 The user's prompt text is passed unchanged as the last argument element, preceded by `--` to prevent flags inside prompt text from being parsed as CLI options.
 
@@ -105,8 +111,10 @@ Event stream format (line-delimited JSON on stdout):
    `{"type": "error", "timestamp": ..., "sessionID": "...", "error": {"type": "...", "message": "..."}}`
    Parsed into descriptive error messages on non-zero exit or error event.
 6. **Model Discovery**:
-   `opencode models` prints one `provider/model` identifier per line.
-7. **Cancellation**:
+   `opencode models` prints one `provider/model` identifier per line (live). Falls back to static list if the command fails.
+7. **Reasoning Variants**:
+   Variants are represented as `#<variant>` suffixes on the model identifier (`provider/model#variant`). Supported static levels are `low`, `medium`, `high` (`source: "static"`).
+8. **Cancellation**:
    Process tree is terminated cleanly when cancelled (`VT_CANCEL_FILE` or `cancel_token`).
 
 ---
@@ -135,6 +143,16 @@ Per-harness configuration is persisted in JSON format at `<home>/chat/harnesses.
 2. **Atomic writes**: Saving config writes to a temporary file in the same directory (`<home>/chat/harnesses.json.tmp.<pid>`) before atomic rename/replace.
 3. **Invalid JSON handling**: Corrupted or unparseable JSON raises a descriptive `ConfigError` and never crashes the runtime.
 4. **Driver arguments (`extra_args`)**: Extra CLI flags (such as permission flags) are user-configurable per harness and default to empty.
+
+### 3.1 Model and Reasoning Cache Contract
+
+Live model and reasoning lists discovered from agent CLIs are cached under `<home>/chat/models_cache.json`.
+
+1. **TTL (Time to Live)**: Default TTL is 10 minutes (`DEFAULT_CACHE_TTL = 600.0s`).
+2. **Refresh Option**: The `--refresh` CLI option bypasses the cache and forces a live query to the harness CLI.
+3. **Cache Key**: Keys include harness name, resolved executable path, probed version, and cache kind (`models` or `reasoning`), e.g. `codex:/bin/codex:1.0:models`.
+4. **Atomic Writes**: Writes to cache use a temporary file in `<home>/chat/` replaced atomically via `os.replace`.
+5. **Stale on Failure**: When a live query to the harness CLI fails or times out, an existing stale cache entry is used if available. In this case, `source` remains `"live"` while `note` reports the fallback condition (e.g. `"cached, refresh failed: <error>"`). If no cache exists, the driver falls back to built-in static models with `source: "static"`.
 
 ---
 
@@ -204,7 +222,7 @@ If cancelled, child processes are terminated, emitting:
 Claude Code (`claude`) is driven via non-interactive print mode with NDJSON event streaming:
 
 ```bash
-claude -p "<text>" [--model <model>] [--resume <session-id>] --verbose --output-format stream-json --include-partial-messages [extra_args]
+claude -p "<text>" [--model <model>] [--effort <level>] [--resume <session-id>] --verbose --output-format stream-json --include-partial-messages [extra_args]
 ```
 
 Key protocol characteristics:
@@ -216,6 +234,7 @@ Key protocol characteristics:
 - **Message completion**: An `assistant` message event `{"type": "assistant", "message": {"content": [{"type": "text", "text": "..."}]}}` provides a fallback full text when token deltas are not emitted.
 - **Turn completion & usage**: The final event is `{"type": "result", "subtype": "success", "is_error": false, "result": "...", "session_id": "...", "total_cost_usd": ..., "usage": {...}}`. It provides the finalized response text, token counts (`input_tokens`, `output_tokens`, cache read/write tokens), and dollar cost.
 - **Error handling**: When an error occurs (such as an invalid model name or API failure), Claude Code outputs `{"type": "result", "is_error": true, "result": "..."}` and exits with a non-zero code. The driver surfaces the error description from `result` or `stderr` as a `ConfigError`.
+- **Model Discovery & Reasoning**: Claude Code provides no non-interactive command to enumerate models. The driver returns static model aliases (`haiku`, `sonnet`, `opus`, `opusplan`, `claude-3-7-sonnet`, etc.) with `source: "static"`. Supported effort/reasoning levels are `low`, `medium`, `high`, `xhigh`, `max` (`source: "static"`), passed as `--effort <level>`.
 
 ### 6.2 Codex Protocol
 
@@ -224,8 +243,8 @@ Key protocol characteristics:
 The Codex driver integrates with the OpenAI Codex CLI (`codex`) non-interactive execution mode:
 
 - **Invocation**:
-  - New session: `codex exec --json --skip-git-repo-check [-m <model>] [extra_args...] <prompt>`
-  - Resume session: `codex exec resume --json --skip-git-repo-check [-m <model>] [extra_args...] <thread_id> <prompt>`
+  - New session: `codex exec --json --skip-git-repo-check [-m <model>] [-c model_reasoning_effort="<level>"] [extra_args...] <prompt>`
+  - Resume session: `codex exec resume --json --skip-git-repo-check [-m <model>] [-c model_reasoning_effort="<level>"] [extra_args...] <thread_id> <prompt>`
   - The `--skip-git-repo-check` flag is included by default because chat sessions execute in the user's data directory outside a Git repository.
   - User prompt text is passed directly as an argument, unchanged, without system prompt prefixes or templating.
 - **JSONL Event Stream**:
@@ -235,7 +254,12 @@ The Codex driver integrates with the OpenAI Codex CLI (`codex`) non-interactive 
   - `turn.completed`: captures token usage statistics (`input_tokens`, `output_tokens`, cached_input_tokens`).
   - `error` / `turn.failed`: captures fatal errors, non-zero process exits, and refusal messages.
 - **Model Discovery**:
-  - Reads active and configured models from `~/.codex/models_cache.json` and `~/.codex/config.toml` (read-only, never modifies user config), with fallback to standard default models (`gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.4`, etc.).
+  - Live query: `codex debug models` outputs the model catalog containing model slugs, descriptions, and per-model `supported_reasoning_levels` (`source: "live"`).
+  - Offline fallback: Reads from `~/.codex/models_cache.json` if debug models is unavailable offline.
+  - Static fallback: Standard default models (`gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.4`, etc.).
+- **Reasoning**:
+  - Config key `model_reasoning_effort` passed as `-c model_reasoning_effort="<level>"`.
+  - Levels per model from catalog (`low`, `medium`, `high`, `xhigh`, `max`, `ultra`).
 - **Cancellation**:
   - Processes terminate gracefully on `CancelToken`, `VT_CANCEL_FILE` appearance, or invocation timeout via process group signal termination (`terminate_process_tree`).
 
@@ -250,7 +274,8 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 |---|---|---|---|---|
 | `pbt chat harnesses` | `vt.chat.harnesses.v1` | G | | List detected and configured harnesses |
 | `pbt chat harnesses set <name>` | `vt.chat.harness_set.v1` | G | | Configure harness path, default model, enabled state, extra args |
-| `pbt chat models <harness>` | `vt.chat.models.v1` | G | | List models supported by the harness |
+| `pbt chat models <harness> [--refresh]` | `vt.chat.models.v1` | G | | List models supported by the harness |
+| `pbt chat reasoning <harness> [--model M] [--refresh]` | `vt.chat.reasoning.v1` | G | | List reasoning levels supported by the harness |
 | `pbt chat sessions list` | `vt.chat.sessions.list.v1` | G | | List stored chat sessions |
 | `pbt chat sessions show <id>` | `vt.chat.sessions.show.v1` | G | | Show session detail and message history |
 | `pbt chat sessions new` | `vt.chat.sessions.new.v1` | G | | Create a new chat session |
@@ -273,3 +298,4 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 - [x] CHAT-08: oh-my-pi driver (omp) integration, protocol definition, and unit tests
 - [x] CHAT-09: Codex driver (CLI discovery, models cache/defaults, exec/resume JSONL streaming, cancellation)
 - [x] CHAT-10: OpenCode driver (opencode run/models, streaming JSON protocol, session resume, unit tests)
+- [x] CHAT-11: Live model and reasoning lists with static fallback and cache (Spec 29, Issue #34)

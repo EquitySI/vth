@@ -79,7 +79,14 @@ pub enum Loaded {
         session: Value,
         messages: Vec<Value>,
     },
-    ChatModels(Vec<Value>),
+    ChatModels {
+        items: Vec<Value>,
+        source: String,
+    },
+    ChatReasoning {
+        items: Vec<Value>,
+        source: String,
+    },
     ChatSearchResults(Vec<Value>),
     Failed(String),
 }
@@ -123,6 +130,9 @@ pub struct ChatState {
     pub active_session_title: Option<String>,
     pub active_harness: Option<String>,
     pub active_model: Option<String>,
+    pub active_model_source: Option<String>,
+    pub active_reasoning: Option<String>,
+    pub active_reasoning_source: Option<String>,
     pub input: String,
     pub typing: bool,
     pub streaming: bool,
@@ -459,10 +469,15 @@ impl App {
                 if let Some(m) = session.get("model").and_then(Value::as_str) {
                     self.chat.active_model = Some(m.to_owned());
                 }
+                self.chat.active_reasoning = session
+                    .get("reasoning")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 self.chat.messages = messages;
                 self.chat.message_scroll = self.chat.messages.len().saturating_sub(1);
             }
-            Loaded::ChatModels(items) => {
+            Loaded::ChatModels { items, source } => {
+                self.chat.active_model_source = Some(source.clone());
                 if !items.is_empty() {
                     let curr = self.chat.active_model.as_deref().unwrap_or("");
                     let idx = items
@@ -471,8 +486,35 @@ impl App {
                         .map(|i| (i + 1) % items.len())
                         .unwrap_or(0);
                     let next = text(&items[idx], "id").to_owned();
-                    self.status = format!("model: {next}");
+                    self.status = format!("model: {next} ({source})");
                     self.chat.active_model = Some(next);
+                }
+            }
+            Loaded::ChatReasoning { items, source } => {
+                self.chat.active_reasoning_source = Some(source.clone());
+                if !items.is_empty() {
+                    let levels: Vec<String> = items
+                        .iter()
+                        .filter_map(|v| {
+                            v.as_str()
+                                .map(str::to_owned)
+                                .or_else(|| v.get("id").and_then(Value::as_str).map(str::to_owned))
+                        })
+                        .collect();
+                    if !levels.is_empty() {
+                        let curr = self.chat.active_reasoning.as_deref().unwrap_or("");
+                        let idx = levels
+                            .iter()
+                            .position(|r| r == curr)
+                            .map(|i| (i + 1) % levels.len())
+                            .unwrap_or(0);
+                        let next = levels[idx].clone();
+                        self.status = format!("reasoning: {next} ({source})");
+                        self.chat.active_reasoning = Some(next);
+                    }
+                } else {
+                    self.status = format!("no reasoning levels for harness ({source})");
+                    self.chat.active_reasoning = None;
                 }
             }
             Loaded::ChatSearchResults(rows) => {
@@ -909,7 +951,18 @@ impl App {
                 true
             }
             KeyCode::Char('m') => {
-                self.cycle_model(backend, tx);
+                self.cycle_model(backend, tx, false);
+                true
+            }
+            KeyCode::Char('r') => {
+                self.cycle_reasoning(backend, tx, false);
+                true
+            }
+            KeyCode::Char('R') => {
+                self.cycle_model(backend, tx, true);
+                self.cycle_reasoning(backend, tx, true);
+                self.refresh(backend, tx);
+                self.status = "refreshing models and reasoning".to_owned();
                 true
             }
             KeyCode::Char('/') => {
@@ -919,10 +972,6 @@ impl App {
             }
             KeyCode::Char('c') if self.chat.streaming => {
                 self.cancel_chat();
-                true
-            }
-            KeyCode::Char('r') => {
-                self.refresh(backend, tx);
                 true
             }
             _ => false,
@@ -955,6 +1004,9 @@ impl App {
             if let Some(model) = &self.chat.active_model {
                 argv.extend(["--model".to_owned(), model.clone()]);
             }
+        }
+        if let Some(reasoning) = &self.chat.active_reasoning {
+            argv.extend(["--reasoning".to_owned(), reasoning.clone()]);
         }
         argv.push(text);
 
@@ -1013,7 +1065,7 @@ impl App {
         });
     }
 
-    fn cycle_model(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) {
+    fn cycle_model(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>, refresh: bool) {
         let harness = self
             .chat
             .active_harness
@@ -1030,11 +1082,63 @@ impl App {
         let backend = Arc::clone(backend);
         let tx = tx.clone();
         thread::spawn(move || {
-            let res = backend.run(&["chat".into(), "models".into(), harness.clone()]);
+            let mut argv = vec!["chat".to_owned(), "models".to_owned(), harness];
+            if refresh {
+                argv.push("--refresh".to_owned());
+            }
+            let res = backend.run(&argv);
             match res {
                 Ok(data) => {
+                    let source = data
+                        .get("source")
+                        .and_then(Value::as_str)
+                        .unwrap_or("static")
+                        .to_owned();
                     let items = rows_of(&data);
-                    let _ = tx.send(Msg::Loaded(Loaded::ChatModels(items)));
+                    let _ = tx.send(Msg::Loaded(Loaded::ChatModels { items, source }));
+                }
+                Err(e) => {
+                    let _ = tx.send(Msg::Loaded(Loaded::Failed(e)));
+                }
+            }
+        });
+    }
+
+    fn cycle_reasoning(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>, refresh: bool) {
+        let harness = self
+            .chat
+            .active_harness
+            .clone()
+            .or_else(|| {
+                self.chat
+                    .harnesses
+                    .first()
+                    .and_then(|h| h.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "agy".to_owned());
+        let model = self.chat.active_model.clone();
+        let backend = Arc::clone(backend);
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let mut argv = vec!["chat".to_owned(), "reasoning".to_owned(), harness];
+            if let Some(m) = model {
+                argv.extend(["--model".to_owned(), m]);
+            }
+            if refresh {
+                argv.push("--refresh".to_owned());
+            }
+            let res = backend.run(&argv);
+            match res {
+                Ok(data) => {
+                    let source = data
+                        .get("source")
+                        .and_then(Value::as_str)
+                        .unwrap_or("static")
+                        .to_owned();
+                    let items = rows_of(&data);
+                    let _ = tx.send(Msg::Loaded(Loaded::ChatReasoning { items, source }));
                 }
                 Err(e) => {
                     let _ = tx.send(Msg::Loaded(Loaded::Failed(e)));
@@ -1173,12 +1277,18 @@ mod tests {
                     "harness": "agy",
                     "model": "gemini-3.8-flash-low"
                 }),
-                ["chat", "models", _] => json!({
+                ["chat", "models", ..] => json!({
                     "harness": "agy",
+                    "source": "live",
                     "items": [
                         {"id": "gemini-3.8-flash-low", "name": "Flash Low", "is_default": true},
                         {"id": "gemini-3.8-flash-high", "name": "Flash High", "is_default": false}
                     ]
+                }),
+                ["chat", "reasoning", ..] => json!({
+                    "harness": "agy",
+                    "source": "live",
+                    "items": ["low", "high"]
                 }),
                 ["chat", "search", _, ..] => json!({
                     "query": "momentum",
@@ -1202,11 +1312,15 @@ mod tests {
         ) -> Result<Value, String> {
             let words: Vec<&str> = argv.iter().map(String::as_str).collect();
             if words.len() >= 2 && words[0] == "chat" && words[1] == "send" {
-                on_event(json!({"event": "delta", "text": "Hello "}));
-                on_event(json!({"event": "delta", "text": "world!"}));
+                let text = if words.iter().any(|w| *w == "--reasoning") {
+                    "Hello world with reasoning!"
+                } else {
+                    "Hello world!"
+                };
+                on_event(json!({"event": "delta", "text": text}));
                 return Ok(json!({
                     "session": {"id": "s_1", "title": "Chat"},
-                    "message": {"id": "m_3", "role": "assistant", "content": "Hello world!"},
+                    "message": {"id": "m_3", "role": "assistant", "content": text},
                     "conversation_id": "c_1"
                 }));
             }
@@ -1507,5 +1621,53 @@ mod tests {
         assert!(cancel_file.exists());
         let _ = std::fs::remove_file(cancel_file);
         assert!(app.status.contains("cancelling"));
+    }
+
+    #[test]
+    fn chat_cycle_model_shows_source() {
+        let app = session(&[KeyCode::Char('8'), KeyCode::Char('m')]);
+        assert_eq!(app.screen(), Screen::Chat);
+        assert_eq!(
+            app.chat.active_model.as_deref(),
+            Some("gemini-3.8-flash-high")
+        );
+        assert_eq!(app.chat.active_model_source.as_deref(), Some("live"));
+        assert!(app.status.contains("model: gemini-3.8-flash-high (live)"));
+        let screen = screen_text(&app);
+        assert!(screen.contains("gemini-3.8-flash-high (live)"), "{screen}");
+    }
+
+    #[test]
+    fn chat_cycle_reasoning_shows_source() {
+        let app = session(&[KeyCode::Char('8'), KeyCode::Char('r')]);
+        assert_eq!(app.screen(), Screen::Chat);
+        assert_eq!(app.chat.active_reasoning.as_deref(), Some("low"));
+        assert_eq!(app.chat.active_reasoning_source.as_deref(), Some("live"));
+        assert!(app.status.contains("reasoning: low (live)"));
+        let screen = screen_text(&app);
+        assert!(screen.contains("reasoning: low (live)"), "{screen}");
+    }
+
+    #[test]
+    fn chat_refresh_models_and_reasoning() {
+        let app = session(&[KeyCode::Char('8'), KeyCode::Char('R')]);
+        assert_eq!(app.screen(), Screen::Chat);
+        assert_eq!(app.chat.active_model_source.as_deref(), Some("live"));
+        assert_eq!(app.chat.active_reasoning_source.as_deref(), Some("live"));
+    }
+
+    #[test]
+    fn chat_send_passes_reasoning_when_set() {
+        let keys = [
+            KeyCode::Char('8'),
+            KeyCode::Char('r'),
+            KeyCode::Char('i'),
+            KeyCode::Char('h'),
+            KeyCode::Char('i'),
+            KeyCode::Enter,
+        ];
+        let app = session(&keys);
+        let screen = screen_text(&app);
+        assert!(screen.contains("Hello world with reasoning!"), "{screen}");
     }
 }
