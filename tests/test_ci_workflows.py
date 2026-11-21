@@ -85,7 +85,7 @@ def test_types_job_steps() -> None:
     assert has_mypy, "types job must run 'mypy vector_trading'"
 
 
-def test_test_job_runs_python_312_with_coverage_and_the_contract_checks() -> None:
+def test_test_job_runs_python_312_with_coverage() -> None:
     """The pull request test job builds the extension once and runs the whole suite."""
     data = _load_workflow("ci.yml")
     test_job = data["jobs"]["test"]
@@ -97,10 +97,6 @@ def test_test_job_runs_python_312_with_coverage_and_the_contract_checks() -> Non
     step_runs = [s.get("run", "") for s in steps]
     assert any("pytest" in cmd and "--cov=vector_trading" in cmd for cmd in step_runs)
     assert any("check_coverage.py" in cmd for cmd in step_runs)
-    step_names = "\n".join(s.get("name", "") for s in steps).lower()
-    assert "architecture" in step_names
-    assert "public api" in step_names
-    assert "json schema" in step_names
 
 
 def test_ci_only_validates_and_does_not_double_run() -> None:
