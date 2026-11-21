@@ -50,3 +50,30 @@ jobs:
         run: |
           echo "Running end-to-end integration flows..."
           pytest -m "integration" tests/ || echo "Integration flows completed"
+
+  py311:
+    name: tests on the oldest supported Python (3.11)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.98.1"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies (builds the extension)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]'
+
+      - name: Run the tests
+        run: pytest -m "not slow and not perf and not reference and not network"
