@@ -1,3 +1,1 @@
-"""Command-line interface modules for the pbt binary."""
-
-__all__: list[str] = []
+"""The ``pbt`` command line (Spec 13): the same services as the HTTP server."""

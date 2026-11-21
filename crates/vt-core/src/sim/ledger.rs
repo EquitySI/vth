@@ -2,8 +2,9 @@
 //!
 //! `run_backtest` extracts the panel and the weights into flat rows once, groups them by bar time
 //! and repeats [`Simulator::step`] over the times from `start` to `end`. It evaluates no alpha: the
-//! caller supplies one raw weight per panel row. Alpha evaluation, the prefix pre-check and the
-//! full weight pipeline are layered on top by later tasks.
+//! caller supplies one raw weight per panel row. The risk engine ([`RiskEngine`]) turns the raw
+//! weights into allowed ones and runs the stops and breakers; alpha evaluation and the prefix
+//! pre-check are layered on top by the caller.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -16,6 +17,7 @@ use crate::panel::{datetime_values, f64_values, infer_interval, symbol_values, v
 use crate::profile::MarketProfile;
 use crate::progress::CancelToken;
 use crate::risk::config::RiskConfig;
+use crate::risk::engine::RiskEngine;
 use crate::rules::{Instruments, SymbolRules};
 use crate::schema::{COL_CLOSE, COL_HIGH, COL_LOW, COL_OPEN, COL_VOLUME};
 use crate::sim::config::BacktestConfig;
@@ -38,11 +40,12 @@ pub struct BacktestInput<'a> {
     pub profile: &'a MarketProfile,
     /// Simulation settings.
     pub config: &'a BacktestConfig,
-    /// Risk settings. Only `max_gross_leverage` is applied for now; see
-    /// [`unapplied_risk_controls`].
+    /// Risk settings: the mandate, caps, stops and breakers of Spec 09.
     pub risk: &'a RiskConfig,
     /// Per-symbol size overrides.
     pub instruments: &'a Instruments,
+    /// Sector of each symbol, for `max_sector_weight` (empty when the run has no sectors).
+    pub sectors: &'a BTreeMap<String, String>,
 }
 
 /// One panel row after extraction.
@@ -51,28 +54,6 @@ struct Row {
     symbol: String,
     bar: Bar,
     weight: f64,
-}
-
-/// Risk controls that are set but not enforced yet. The weight pipeline, stops and breakers are
-/// added by the risk lane; until then a run that asks for them is refused instead of ignoring
-/// them.
-pub fn unapplied_risk_controls(risk: &RiskConfig) -> Vec<&'static str> {
-    let flags = [
-        ("position_mode", risk.position_mode.is_some()),
-        ("max_asset_weight", risk.max_asset_weight.is_some()),
-        ("max_sector_weight", risk.max_sector_weight.is_some()),
-        ("stop_loss_pct", risk.stop_loss_pct.is_some()),
-        ("take_profit_pct", risk.take_profit_pct.is_some()),
-        ("trailing_stop_pct", risk.trailing_stop_pct.is_some()),
-        ("atr_stop_mult", risk.atr_stop_mult.is_some()),
-        ("max_holding_bars", risk.max_holding_bars.is_some()),
-        ("max_portfolio_dd_pct", risk.max_portfolio_dd_pct.is_some()),
-        ("daily_loss_limit_pct", risk.daily_loss_limit_pct.is_some()),
-    ];
-    flags
-        .into_iter()
-        .filter_map(|(name, set)| set.then_some(name))
-        .collect()
 }
 
 fn read_rows(input: &BacktestInput<'_>) -> VtResult<Vec<Row>> {
@@ -152,15 +133,9 @@ pub fn run_backtest(
     cancel: Option<&CancelToken>,
 ) -> VtResult<BacktestResult> {
     input.config.validate()?;
-    input.risk.validate(input.profile, true)?;
-    let unapplied = unapplied_risk_controls(input.risk);
-    if !unapplied.is_empty() {
-        return Err(VtError::config(format!(
-            "risk controls {} are not enforced by this engine version. Remove them from the \
-             risk config, or apply them to the weights before the backtest.",
-            unapplied.join(", ")
-        )));
-    }
+    input
+        .risk
+        .validate(input.profile, !input.sectors.is_empty())?;
     validate_panel(input.panel)?;
     let rows = read_rows(input)?;
 
@@ -189,19 +164,27 @@ pub fn run_backtest(
         .max_leverage
         .min(input.risk.max_gross_leverage);
     let rules = SymbolRules::new(input.profile, input.instruments)?;
+    let engine = RiskEngine::new(
+        input.risk.clone(),
+        input.profile,
+        input.config.initial_cash,
+        input.sectors.clone(),
+    );
     let mut simulator = Simulator::new(
         profile,
         input.config,
         max_leverage,
         rules,
         Box::new(PassThrough),
-    )?;
+    )?
+    .with_risk(engine);
 
     let groups: Vec<&[Row]> = window.chunk_by(|a, b| a.time == b.time).collect();
     let mut equity = Vec::with_capacity(groups.len());
     let mut trades: Vec<TradeRow> = Vec::new();
     let mut rejections = Vec::new();
     let mut positions: Vec<PositionRow> = Vec::new();
+    let mut events: Vec<serde_json::Value> = Vec::new();
     let last_index = groups.len().saturating_sub(1);
     for (index, group) in groups.iter().enumerate() {
         if index % CANCEL_EVERY == 0 {
@@ -225,6 +208,7 @@ pub fn run_backtest(
         trades.extend(out.trades);
         rejections.extend(out.rejections);
         positions.extend(out.positions);
+        events.extend(simulator.take_risk_events());
     }
 
     let bar_stats: Vec<BarStat> = equity
@@ -270,7 +254,7 @@ pub fn run_backtest(
         rejections,
         metrics: Metrics::compute(&metrics_input),
         diagnostics,
-        events: Vec::new(),
+        events,
         config: input.config.clone(),
         risk: input.risk.clone(),
         profile: input.profile.clone(),

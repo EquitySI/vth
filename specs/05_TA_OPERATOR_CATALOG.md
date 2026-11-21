@@ -261,6 +261,52 @@ previous output through a branch (KAMA, Parabolic SAR, Supertrend, Heikin-Ashi o
   compared against it on random data (`proptest`); every operator also passes the six test rules of
   section 9.
 
+### 7.1 Implementation: the Polars expression engine
+
+Everything that is not recursive is **one Polars expression**, never a loop over bars
+(`crates/vt-frame/src/indicators/`, one module per family of this spec):
+
+| Need | Polars kernel used |
+|---|---|
+| Rolling sum, mean, min, max, variance, standard deviation, median, quantile, rank, skew, kurtosis, correlation, covariance | `rolling_*`, `rolling_corr`, `rolling_cov` |
+| EMA, Wilder smoothing, EW variance | `ewm_mean`, `ewm_var`, `ewm_std` with `adjust = false`, `ignore_nulls = true` |
+| Lags, differences, returns | `shift`, `diff` arithmetic |
+| Cumulative indicators (OBV, A/D, PVT, anchored VWAP) | `cum_sum` (the anchored one restarts with a carried-forward base) |
+| Weighted averages (WMA, HMA, ALMA, regression slope) | a sum of shifted copies with fixed weights (`wsum`); Polars' own `weights` option panics on inputs with nulls |
+| Bars since the window extreme (`ts_argmax`, `ts_argmin`, Aroon) | `rolling_max`/`rolling_min` over growing windows, compared with the full-window extreme |
+| Candlestick patterns | boolean conditions over shifted candles and shifted rolling averages of body and range |
+| Cross-sectional operators | `.over(datetime)` windows (`rank`, `mean`, `std`, `quantile`, ...) |
+
+Rules of the engine:
+
+- **Panel mode.** The `ta` layer evaluates a whole panel with a single Polars call and `.over(symbol)`,
+  so no window crosses from one symbol into the next and a panel of 500 symbols costs one plan, not 500
+  (`indicators::with_segments`, `Series::pl_over`, `Series::pl_over_groups`).
+- **Only these are loops**, because each output depends on the previous output through a branch, or
+  because Polars has no rolling kernel for them: `ts_kama`, `ts_supertrend`, `ts_psar`,
+  `tf_heikin_ashi`, `ts_latch` and `ts_spearman`. They run once per symbol segment in `kernels/` with a
+  slow reference test, as section 7 requires.
+- **Transcendental functions** (`ln`, `sqrt`, `log10`, `exp`) are applied through `libm`
+  (`indicators::map_f64`), not through the Polars/`std` versions.
+- **Sliding sums are not bit-identical to a fresh sum.** Polars adds the new bar and subtracts the old one, so
+  `ts_sum`/`ts_mean`/`ts_std` can differ from a recomputation by floating-point rounding (about `1e-15`
+  relative). Runs are still deterministic and the prefix property holds exactly; tests compare with a
+  relative tolerance of `1e-12`.
+- **EMA family seed.** Section 3.2 is implemented literally: seeded with the first non-null value, null for
+  the first `span - 1` observations. It differs from TA-Lib (SMA seed) only inside the warm-up window;
+  rule 5 of section 9 skips `10 x span` bars for that reason.
+
+Deviations of the earlier loop kernels that this implementation corrected:
+
+| Operator | Earlier behaviour | Now |
+|---|---|---|
+| `ts_keltner` | Ignored `atr_period`; used an SMA of the true range with `span` | EMA(`span`) of the close plus or minus `mult` x Wilder ATR(`atr_period`), as section 4.1 says |
+| `ts_beta` | Beta of the *returns* of both inputs (TA-Lib) | `cov(x, b) / var(b)` of the inputs, as section 4.5 says; pass returns for a market beta |
+| `ts_macd` | MACD line withheld until the signal line was valid | MACD line valid from bar `slow - 1`; signal and histogram unchanged |
+| `ts_tsi`, `ts_mass_index`, `ts_amihud`, `ts_eom`, `ts_force_index` | All-null output (a leading `NaN` poisoned a running-sum SMA) | Correct values |
+| `tf_scale` | Whole-column minimum and maximum (look-ahead, Spec 06 section 5) | Expanding minimum and maximum |
+| `cdl_3whitesoldiers` | `near`/`far` averages updated inconsistently | Consistent windows |
+
 ## 8. Custom operators: `@register_ta`
 
 ```python

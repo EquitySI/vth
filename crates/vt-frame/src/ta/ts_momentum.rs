@@ -1,8 +1,8 @@
 //! Momentum indicator operators (Spec 05, sections 4.2 and 5).
 
 use super::{
-    finish_slice, map_segments_1, map_segments_2, map_segments_2_out2, map_segments_3,
-    map_segments_3_out2, map_segments_4,
+    map_panel, map_segments_1, map_segments_2, map_segments_2_out2, map_segments_3,
+    map_segments_3_out2, map_segments_4, take,
 };
 use crate::kernels::momentum;
 use crate::series::Series;
@@ -20,26 +20,12 @@ pub fn ts_macd(
     slow: usize,
     signal: usize,
 ) -> VtResult<(Series, Series, Series)> {
-    let vals = x.f64_values()?;
-    let raw: Vec<f64> = vals.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
-    let n = raw.len();
-    let mut out_m = Vec::with_capacity(n);
-    let mut out_s = Vec::with_capacity(n);
-    let mut out_h = Vec::with_capacity(n);
-
-    for range in x.parent().index.segments() {
-        let seg = raw.get(range.clone()).unwrap_or(&[]);
-        let (m, s, h) = momentum::macd(seg, fast, slow, signal);
-        out_m.extend(finish_slice(&m));
-        out_s.extend(finish_slice(&s));
-        out_h.extend(finish_slice(&h));
-    }
-    let p = x.parent();
-    Ok((
-        Series::from_f64(p, "macd", out_m)?,
-        Series::from_f64(p, "signal", out_s)?,
-        Series::from_f64(p, "hist", out_h)?,
-    ))
+    let mut out = map_panel(&[x], &["macd", "signal", "hist"], |r| {
+        let (m, s, h) = momentum::macd(&r[0], fast, slow, signal);
+        vec![m, s, h]
+    })?
+    .into_iter();
+    Ok((take(&mut out)?, take(&mut out)?, take(&mut out)?))
 }
 
 /// Rate of change (percent).
@@ -171,23 +157,12 @@ pub fn ts_stoch_rsi(
     fastk_period: usize,
     fastd_period: usize,
 ) -> VtResult<(Series, Series)> {
-    let vals = x.f64_values()?;
-    let raw: Vec<f64> = vals.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
-    let n = raw.len();
-    let mut out_k = Vec::with_capacity(n);
-    let mut out_d = Vec::with_capacity(n);
-
-    for range in x.parent().index.segments() {
-        let seg = raw.get(range.clone()).unwrap_or(&[]);
-        let (k, d) = momentum::stoch_rsi(seg, period, fastk_period, fastd_period);
-        out_k.extend(finish_slice(&k));
-        out_d.extend(finish_slice(&d));
-    }
-    let p = x.parent();
-    Ok((
-        Series::from_f64(p, "fastk", out_k)?,
-        Series::from_f64(p, "fastd", out_d)?,
-    ))
+    let mut out = map_panel(&[x], &["fastk", "fastd"], |r| {
+        let (k, d) = momentum::stoch_rsi(&r[0], period, fastk_period, fastd_period);
+        vec![k, d]
+    })?
+    .into_iter();
+    Ok((take(&mut out)?, take(&mut out)?))
 }
 
 /// Percentage Price Oscillator (PPO).

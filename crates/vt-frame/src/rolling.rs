@@ -2,11 +2,12 @@
 //!
 //! `rolling(window)` looks at the last `window` bars of **each symbol**; the result is null until
 //! the window holds `min_periods` non-null values (default `window`, so until the window is
-//! full). There is no `center=True`. Each output is recomputed from its own window with a fixed
-//! operation order, so the value at bar *t* never depends on bars outside the window (the prefix
-//! property). `ewm` is a recursive per-symbol filter; nulls in the input give null output and
-//! leave the filter state unchanged.
+//! full). There is no `center=True`. Both are Polars expressions (`rolling_*`, `ewm_*`) evaluated
+//! `.over(symbol)`, never loops over bars; the value at bar *t* depends only on bars up to *t*
+//! (the prefix property). Nulls in the input give null output and leave the `ewm` state unchanged.
 
+use polars::polars_compute::rolling::{RollingQuantileParams, RollingRankMethod};
+use polars::prelude::*;
 use vt_core::error::{VtError, VtResult};
 
 use crate::series::Series;
@@ -54,67 +55,75 @@ impl Rolling {
         self.min_periods
     }
 
-    /// Applies `f(values, last)` to every window with enough observations. `values` holds the
-    /// window's non-null values in time order; `last` is the newest value of the window (null if
-    /// the newest bar is null).
-    fn apply<F>(&self, min_periods: usize, f: F) -> VtResult<Series>
-    where
-        F: Fn(&[f64], Option<f64>) -> Option<f64>,
-    {
-        let window = self.window;
-        self.series.map_segments(|segment| {
-            segment
-                .iter()
-                .enumerate()
-                .map(|(i, last)| {
-                    let lo = (i + 1).saturating_sub(window);
-                    let slice = segment.get(lo..=i).unwrap_or(&[]);
-                    let values: Vec<f64> = slice.iter().flatten().copied().collect();
-                    if values.len() < min_periods {
-                        None
-                    } else {
-                        f(&values, *last)
-                    }
-                })
-                .collect()
-        })
+    fn options(&self, min_periods: usize) -> RollingOptionsFixedWindow {
+        RollingOptionsFixedWindow {
+            window_size: self.window,
+            min_periods: min_periods.clamp(1, self.window),
+            ..Default::default()
+        }
+    }
+
+    fn with_params(
+        &self,
+        min_periods: usize,
+        params: RollingFnParams,
+    ) -> RollingOptionsFixedWindow {
+        RollingOptionsFixedWindow {
+            fn_params: Some(params),
+            ..self.options(min_periods)
+        }
     }
 
     /// Mean of the window.
     pub fn mean(&self) -> VtResult<Series> {
-        self.apply(self.min_periods, |v, _| Some(sum(v) / v.len() as f64))
+        let o = self.options(self.min_periods);
+        self.series.pl_over_f64(|x| x.rolling_mean(o))
     }
 
     /// Sum of the window.
     pub fn sum(&self) -> VtResult<Series> {
-        self.apply(self.min_periods, |v, _| Some(sum(v)))
+        let o = self.options(self.min_periods);
+        self.series.pl_over_f64(|x| x.rolling_sum(o))
     }
 
     /// Variance with `ddof` degrees of freedom (default 1); null when `count <= ddof`.
     pub fn var(&self, ddof: usize) -> VtResult<Series> {
-        self.apply(self.min_periods, move |v, _| variance(v, ddof))
+        let o = self.with_params(
+            self.min_periods,
+            RollingFnParams::Var(RollingVarParams {
+                ddof: ddof.min(255) as u8,
+            }),
+        );
+        self.series.pl_over_f64(|x| x.rolling_var(o))
     }
 
     /// Standard deviation with `ddof` degrees of freedom (default 1).
     pub fn std(&self, ddof: usize) -> VtResult<Series> {
-        self.apply(self.min_periods, move |v, _| {
-            variance(v, ddof).map(f64::sqrt)
-        })
+        let o = self.with_params(
+            self.min_periods,
+            RollingFnParams::Var(RollingVarParams {
+                ddof: ddof.min(255) as u8,
+            }),
+        );
+        self.series.pl_over_f64(|x| x.rolling_std(o))
     }
 
     /// Smallest value of the window.
     pub fn min(&self) -> VtResult<Series> {
-        self.apply(self.min_periods, |v, _| v.iter().copied().reduce(f64::min))
+        let o = self.options(self.min_periods);
+        self.series.pl_over_f64(|x| x.rolling_min(o))
     }
 
     /// Largest value of the window.
     pub fn max(&self) -> VtResult<Series> {
-        self.apply(self.min_periods, |v, _| v.iter().copied().reduce(f64::max))
+        let o = self.options(self.min_periods);
+        self.series.pl_over_f64(|x| x.rolling_max(o))
     }
 
     /// Median of the window.
     pub fn median(&self) -> VtResult<Series> {
-        self.apply(self.min_periods, |v, _| quantile_of(v, 0.5))
+        let o = self.options(self.min_periods);
+        self.series.pl_over_f64(|x| x.rolling_median(o))
     }
 
     /// Quantile `q` in `[0, 1]` of the window, linear interpolation between neighbours.
@@ -124,105 +133,85 @@ impl Rolling {
                 "quantile q must be between 0 and 1, got {q}. Pass a fraction such as 0.25."
             )));
         }
-        self.apply(self.min_periods, move |v, _| quantile_of(v, q))
+        let o = self.with_params(
+            self.min_periods,
+            RollingFnParams::Quantile(RollingQuantileParams {
+                prob: q,
+                method: QuantileMethod::Linear,
+            }),
+        );
+        self.series
+            .pl_over_f64(|x| x.rolling_quantile(QuantileMethod::Linear, q, o))
     }
 
     /// Unbiased sample skewness of the window (needs 3 values; null when the window is constant).
     pub fn skew(&self) -> VtResult<Series> {
-        self.apply(self.min_periods.max(3), |v, _| skewness(v))
+        let o = self.with_params(
+            self.min_periods.max(3),
+            RollingFnParams::Skew { bias: false },
+        );
+        self.series.pl_over_f64(|x| x.rolling_skew(o))
     }
 
     /// Unbiased excess kurtosis of the window (needs 4 values; null when the window is constant).
     pub fn kurt(&self) -> VtResult<Series> {
-        self.apply(self.min_periods.max(4), |v, _| kurtosis(v))
+        let o = self.with_params(
+            self.min_periods.max(4),
+            RollingFnParams::Kurtosis {
+                fisher: true,
+                bias: false,
+            },
+        );
+        self.series.pl_over_f64(|x| x.rolling_kurtosis(o))
     }
 
     /// Rank of the newest value inside its window (ties share the average rank). With
     /// `pct=true` the rank is divided by the number of values, so it lies in `(0, 1]`.
     pub fn rank(&self, pct: bool) -> VtResult<Series> {
-        self.apply(self.min_periods, move |v, last| {
-            let x = last?;
-            let less = v.iter().filter(|y| **y < x).count() as f64;
-            let equal = v.iter().filter(|y| **y == x).count() as f64;
-            let rank = less + (equal + 1.0) / 2.0;
-            Some(if pct { rank / v.len() as f64 } else { rank })
+        let o = self.with_params(
+            self.min_periods,
+            RollingFnParams::Rank {
+                method: RollingRankMethod::Average,
+                seed: None,
+            },
+        );
+        let count = self.options(1);
+        self.series.pl_over_f64(|x| {
+            let rank = x.clone().rolling_rank(o).cast(DataType::Float64);
+            if pct {
+                let seen = x.is_not_null().cast(DataType::Float64).rolling_sum(count);
+                rank / seen
+            } else {
+                rank
+            }
         })
     }
 
     /// `(x - mean) / std` of the newest value against its window (`ddof` default 1); null when
     /// the standard deviation is zero.
     pub fn zscore(&self, ddof: usize) -> VtResult<Series> {
-        self.apply(self.min_periods, move |v, last| {
-            let x = last?;
-            let std = variance(v, ddof)?.sqrt();
-            (std > 0.0).then(|| (x - sum(v) / v.len() as f64) / std)
+        let mean = self.options(self.min_periods);
+        let sd = self.with_params(
+            self.min_periods,
+            RollingFnParams::Var(RollingVarParams {
+                ddof: ddof.min(255) as u8,
+            }),
+        );
+        self.series.pl_over_f64(|x| {
+            let std = x.clone().rolling_std(sd);
+            when(std.clone().gt(lit(0.0)))
+                .then((x.clone() - x.rolling_mean(mean)) / std)
+                .otherwise(lit(NULL).cast(DataType::Float64))
         })
     }
 
     /// Number of non-null values in the window. Unlike the other methods it ignores
     /// `min_periods`: the first bars of a symbol report their short windows.
     pub fn count(&self) -> VtResult<Series> {
-        self.apply(0, |v, _| Some(v.len() as f64))
+        let o = self.options(1);
+        self.series
+            .pl_over(|x| x.is_not_null().cast(DataType::Float64).rolling_sum(o))
     }
-}
-
-fn sum(values: &[f64]) -> f64 {
-    values.iter().fold(0.0, |acc, x| acc + x)
-}
-
-fn variance(values: &[f64], ddof: usize) -> Option<f64> {
-    let n = values.len();
-    if n <= ddof {
-        return None;
-    }
-    let mean = sum(values) / n as f64;
-    let squares = values
-        .iter()
-        .fold(0.0, |acc, x| acc + (x - mean) * (x - mean));
-    Some(squares / (n - ddof) as f64)
-}
-
-fn quantile_of(values: &[f64], q: f64) -> Option<f64> {
-    if values.is_empty() {
-        return None;
-    }
-    let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let position = q * (sorted.len() - 1) as f64;
-    let lower = position.floor();
-    let fraction = position - lower;
-    let lo = sorted.get(lower as usize).copied()?;
-    let hi = sorted.get(lower as usize + 1).copied().unwrap_or(lo);
-    Some(if fraction == 0.0 {
-        lo
-    } else {
-        lo + (hi - lo) * fraction
-    })
-}
-
-fn standardized_moment(values: &[f64], power: i32) -> Option<(f64, f64)> {
-    let n = values.len() as f64;
-    let mean = sum(values) / n;
-    let std = variance(values, 1)?.sqrt();
-    if std <= 0.0 || !std.is_finite() {
-        return None;
-    }
-    let total = values.iter().fold(0.0, |acc, x| {
-        acc + libm::pow((x - mean) / std, f64::from(power))
-    });
-    Some((n, total))
-}
-
-fn skewness(values: &[f64]) -> Option<f64> {
-    let (n, total) = standardized_moment(values, 3)?;
-    Some(n / ((n - 1.0) * (n - 2.0)) * total)
-}
-
-fn kurtosis(values: &[f64]) -> Option<f64> {
-    let (n, total) = standardized_moment(values, 4)?;
-    let lead = n * (n + 1.0) / ((n - 1.0) * (n - 2.0) * (n - 3.0));
-    let tail = 3.0 * (n - 1.0) * (n - 1.0) / ((n - 2.0) * (n - 3.0));
-    Some(lead * total - tail)
 }
 
 /// An exponentially weighted window; build it with [`Series::ewm`].
@@ -290,98 +279,53 @@ impl Ewm {
         self.alpha
     }
 
-    /// Exponentially weighted mean.
+    fn options(&self) -> EWMOptions {
+        EWMOptions {
+            alpha: self.alpha,
+            adjust: self.adjust,
+            bias: false,
+            min_periods: self.min_periods,
+            ignore_nulls: true,
+        }
+    }
+
+    /// Exponentially weighted mean. A null input gives a null output and leaves the filter
+    /// state unchanged.
     pub fn mean(&self) -> VtResult<Series> {
-        self.filter(|state| state.mean())
+        let o = self.options();
+        self.series
+            .pl_over_f64(|x| keep_nulls(x.clone(), x.ewm_mean(o)))
     }
 
     /// Exponentially weighted variance (bias-corrected like the sample variance); needs 2
     /// observations.
     pub fn var(&self) -> VtResult<Series> {
-        self.filter(|state| state.variance())
+        let o = self.options();
+        self.series
+            .pl_over_f64(|x| keep_nulls(x.clone(), need_two(x.clone(), x.ewm_var(o))))
     }
 
     /// Exponentially weighted standard deviation.
     pub fn std(&self) -> VtResult<Series> {
-        self.filter(|state| state.variance().map(f64::sqrt))
-    }
-
-    fn filter<F>(&self, read: F) -> VtResult<Series>
-    where
-        F: Fn(&EwmState) -> Option<f64>,
-    {
-        let (alpha, adjust, min_periods) = (self.alpha, self.adjust, self.min_periods);
-        self.series.map_segments(|segment| {
-            let mut state = EwmState::new(alpha, adjust);
-            segment
-                .iter()
-                .map(|value| {
-                    let x = (*value)?;
-                    state.push(x);
-                    (state.count >= min_periods).then(|| read(&state)).flatten()
-                })
-                .collect()
-        })
+        let o = self.options();
+        self.series
+            .pl_over_f64(|x| keep_nulls(x.clone(), need_two(x.clone(), x.ewm_std(o))))
     }
 }
 
-/// Running weighted sums of the filter: `w`, `w^2`, `w*x`, `w*x^2`.
-struct EwmState {
-    decay: f64,
-    new_weight: f64,
-    count: usize,
-    s1: f64,
-    s2: f64,
-    sx: f64,
-    sxx: f64,
+/// Null until two non-null observations have been seen (a variance needs two).
+fn need_two(input: Expr, result: Expr) -> Expr {
+    let seen = input.is_not_null().cast(DataType::Float64).cum_sum(false);
+    when(seen.lt(lit(2.0)))
+        .then(lit(NULL).cast(DataType::Float64))
+        .otherwise(result)
 }
 
-impl EwmState {
-    fn new(alpha: f64, adjust: bool) -> EwmState {
-        // adjust=true: new observations weigh 1 and old ones decay by (1-alpha).
-        // adjust=false: the weights sum to 1; a new observation weighs alpha.
-        EwmState {
-            decay: 1.0 - alpha,
-            new_weight: if adjust { 1.0 } else { alpha },
-            count: 0,
-            s1: 0.0,
-            s2: 0.0,
-            sx: 0.0,
-            sxx: 0.0,
-        }
-    }
-
-    fn push(&mut self, x: f64) {
-        if self.count == 0 {
-            // the first observation always carries weight 1
-            self.s1 = 1.0;
-            self.s2 = 1.0;
-            self.sx = x;
-            self.sxx = x * x;
-        } else {
-            let d = self.decay;
-            let a = self.new_weight;
-            self.s1 = d * self.s1 + a;
-            self.s2 = d * d * self.s2 + a * a;
-            self.sx = d * self.sx + a * x;
-            self.sxx = d * self.sxx + a * x * x;
-        }
-        self.count += 1;
-    }
-
-    fn mean(&self) -> Option<f64> {
-        (self.s1 > 0.0).then(|| self.sx / self.s1)
-    }
-
-    fn variance(&self) -> Option<f64> {
-        let mean = self.mean()?;
-        let denominator = self.s1 * self.s1 - self.s2;
-        if self.count < 2 || denominator <= 0.0 {
-            return None;
-        }
-        let biased = (self.sxx / self.s1 - mean * mean).max(0.0);
-        Some(biased * self.s1 * self.s1 / denominator)
-    }
+/// `result` where `input` is not null, null elsewhere.
+fn keep_nulls(input: Expr, result: Expr) -> Expr {
+    when(input.is_null())
+        .then(lit(NULL).cast(DataType::Float64))
+        .otherwise(result)
 }
 
 #[cfg(test)]

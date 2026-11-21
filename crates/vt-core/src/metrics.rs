@@ -83,7 +83,7 @@ pub struct MetricsInput {
 }
 
 /// Days since 0001-01-01 of the bar's last instant in `tz` (UTC when `tz` is unknown).
-fn local_day(end: DateTimeNs, tz: Option<Tz>) -> i64 {
+pub(crate) fn local_day(end: DateTimeNs, tz: Option<Tz>) -> i64 {
     let last = end.saturating_sub(1);
     let secs = last.div_euclid(NANOS);
     let nanos = u32::try_from(last.rem_euclid(NANOS)).unwrap_or(0);

@@ -1,0 +1,22 @@
+# Binance USDT-margined perpetual futures (Spec 07 section 5.1 shape).
+#
+# Not modelled: funding payments, margin calls, liquidation, mark-price vs last-price gaps.
+# max_leverage 3 is a deliberately cautious stand-in for the margin requirement; the fee is the
+# default taker tier. Verify both with your account before trusting a result.
+market_id: binance_perp
+description: Binance USDT-margined perpetual futures, default fee tier, shorting allowed
+currency: USDT
+
+timezone: UTC
+trading_sessions: ["00:00-24:00"]
+weekmask: "1111111"
+trading_days_per_year: 365
+
+allow_short: true
+max_leverage: 3.0
+lot_size: 0.001
+min_notional: 5.0
+tick_size: 0.1
+
+taker_fee_bps: 5.0
+maker_fee_bps: 2.0

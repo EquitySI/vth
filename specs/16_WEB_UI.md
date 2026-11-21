@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft. Ready to start once the CLI JSON schemas of M3 are frozen. |
+| **Status** | **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53): the UI is Vite + React on a Python FastAPI server, not Next.js over the CLI. Kept for the page and input rules, which still apply. |
 | **Milestone** | M4 |
 | **Owner lane** | WEB |
 | **Code** | `web/` |

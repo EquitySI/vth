@@ -1,0 +1,8 @@
+RESULT {"section": "env", "polars": "2.1.0", "threads": 12, "quick": false}
+RESULT {"section": "segments", "segments": 1, "read_last500": {"p50_ms": 12.52, "mean_ms": 12.833, "p95_ms": 14.647, "max_ms": 14.647, "n": 5}}
+RESULT {"section": "segments", "segments": 10, "read_last500": {"p50_ms": 12.396, "mean_ms": 12.381, "p95_ms": 12.724, "max_ms": 12.724, "n": 5}}
+RESULT {"section": "segments", "segments": 60, "read_last500": {"p50_ms": 14.517, "mean_ms": 14.596, "p95_ms": 15.417, "max_ms": 15.417, "n": 5}}
+RESULT {"section": "segments", "segments": 240, "read_last500": {"p50_ms": 22.618, "mean_ms": 23.708, "p95_ms": 27.898, "max_ms": 27.898, "n": 5}}
+RESULT {"section": "segments", "segments": 720, "read_last500": {"p50_ms": 48.021, "mean_ms": 47.433, "p95_ms": 49.69, "max_ms": 49.69, "n": 5}}
+RESULT {"section": "segments", "segments": 1440, "read_last500": {"p50_ms": 80.99, "mean_ms": 81.402, "p95_ms": 84.302, "max_ms": 84.302, "n": 5}}
+RESULT {"section": "segments", "note": "compact 1440 segments + base into one file", "p50_ms": 440.437, "mean_ms": 440.437, "p95_ms": 450.654, "max_ms": 450.654, "n": 2}

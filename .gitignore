@@ -12,6 +12,8 @@ build/
 *.sqlite3
 data/*.parquet
 !data/sample_vn30_panel.parquet
+data/*.meta.json
+data/store/
 .DS_Store
 .coverage
 htmlcov/
@@ -24,3 +26,18 @@ target/
 .next/
 *.sqlite3-shm
 *.sqlite3-wal
+
+# web (Vite)
+web/dist/
+web/test-results/
+web/playwright-report/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+web/test-results/
+
+# Tauri generated schemas and build output
+apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/binaries/
+apps/desktop/src-tauri/target/
+apps/tui/target/

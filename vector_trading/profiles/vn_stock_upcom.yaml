@@ -1,0 +1,20 @@
+# Vietnam: UPCOM stocks. Pair with data from the Vietnam source (market upcom).
+# Not modelled (Spec 07, D-31): T+2 settlement, the 0.1% sales tax, the +/-15% price band, margin.
+# UPCOM liquidity is thin: raise slippage_bps in the backtest config. Verify fees with your broker.
+market_id: vn_stock_upcom
+description: Vietnam, UPCOM stocks, VND, board lot 100, long only
+currency: VND
+
+timezone: Asia/Ho_Chi_Minh
+trading_sessions: ["09:00-11:30", "13:00-15:00"]
+weekmask: "1111100"
+trading_days_per_year: 250
+
+allow_short: false
+max_leverage: 1.0
+lot_size: 100
+min_notional: 0
+tick_size: 100.0
+
+taker_fee_bps: 20.0
+maker_fee_bps: 20.0

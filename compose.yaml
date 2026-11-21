@@ -1,27 +1,27 @@
 services:
-  web:
-    image: vector-trading-web:latest
-    build:
-      context: ./web
-      dockerfile: Dockerfile
-    container_name: vector-trading-web
+  app:
+    image: vector-trading:latest
+    build: .
+    container_name: vector-trading
     restart: unless-stopped
+    user: "1000:1000"          # files written to ./data belong to you, not root
     environment:
-      - NODE_ENV=production
-      - PORT=3000
-      - HOSTNAME=0.0.0.0
-      - VT_PROJECT_ROOT=/app/project
-      - VT_DATABASE=/app/project/alpha.sqlite3
+      - VT_HOME=/app
+      - HOME=/tmp            # caches (editor completion) need a writable home for a non-root user
     volumes:
-      - .:/app/project
+      - ./alphas:/app/alphas
+      - ./data:/app/data
+      - ./profiles:/app/profiles
+    ports:
+      - "127.0.0.1:8000:8000"
     networks:
       - traefik-network
     labels:
-      - "traefik.enable=true"
-      - "traefik.docker.network=traefik-network"
-      - "traefik.http.routers.vector-trading.entrypoints=web"
-      - "traefik.http.routers.vector-trading.rule=Host(`vector-trading.equitysi.local`)"
-      - "traefik.http.services.vector-trading.loadbalancer.server.port=3000"
+      - traefik.enable=true
+      - traefik.docker.network=traefik-network
+      - traefik.http.routers.vector-trading.entrypoints=web
+      - traefik.http.routers.vector-trading.rule=Host(`vector-trading.equitysi.local`)
+      - traefik.http.services.vector-trading.loadbalancer.server.port=8000
 
 networks:
   traefik-network:

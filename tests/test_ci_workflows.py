@@ -40,22 +40,25 @@ def _load_workflow(filename: str) -> dict[str, Any]:
 def test_workflow_files_exist() -> None:
     """Verify that all required workflow files exist."""
     assert WORKFLOWS_DIR.is_dir()
-    required_files = ["ci.yml", "nightly.yml", "web.yml", "docs.yml", "check_coverage.py"]
+    required_files = [
+        "ci.yml",
+        "nightly.yml",
+        "web.yml",
+        "docs.yml",
+        "check_coverage.py",
+    ]
     for filename in required_files:
         assert (WORKFLOWS_DIR / filename).exists(), f"Missing file: {filename}"
 
 
 def test_ci_workflow_structure() -> None:
-    """Verify ci.yml contains lint, types, test, and contracts jobs."""
+    """Verify ci.yml contains the lint, types, rust and test jobs."""
     data = _load_workflow("ci.yml")
     assert "push" in data.get("on", {})
     assert "pull_request" in data.get("on", {})
 
     jobs = data.get("jobs", {})
-    assert "lint" in jobs
-    assert "types" in jobs
-    assert "test" in jobs
-    assert "contracts" in jobs
+    assert {"lint", "types", "rust", "test"} <= set(jobs)
 
 
 def test_lint_job_steps() -> None:
@@ -82,39 +85,42 @@ def test_types_job_steps() -> None:
     assert has_mypy, "types job must run 'mypy vector_trading'"
 
 
-def test_test_job_matrix_and_coverage() -> None:
-    """Verify test job runs matrix across Python 3.11 and 3.12 with coverage."""
+def test_test_job_runs_python_312_with_coverage() -> None:
+    """The pull request test job builds the extension once and runs the whole suite."""
     data = _load_workflow("ci.yml")
     test_job = data["jobs"]["test"]
 
-    # Matrix configuration
-    strategy = test_job.get("strategy", {})
-    matrix = strategy.get("matrix", {})
-    python_versions = matrix.get("python-version", [])
-    assert "3.11" in python_versions
-    assert "3.12" in python_versions
+    python_versions = test_job.get("strategy", {}).get("matrix", {}).get("python-version", [])
+    assert python_versions == ["3.12"], "3.11 runs nightly, not on every pull request"
 
     steps = test_job.get("steps", [])
     step_runs = [s.get("run", "") for s in steps]
-
-    has_pytest_cov = any("pytest" in cmd and "--cov=vector_trading" in cmd for cmd in step_runs)
-    assert has_pytest_cov, "test job must run pytest with coverage"
-
-    has_coverage_gate = any("check_coverage.py" in cmd for cmd in step_runs)
-    assert has_coverage_gate, "test job must invoke check_coverage.py"
+    assert any("pytest" in cmd and "--cov=vector_trading" in cmd for cmd in step_runs)
+    assert any("check_coverage.py" in cmd for cmd in step_runs)
 
 
-def test_contracts_job_steps() -> None:
-    """Verify contracts job runs architecture, public API, and schema checks."""
+def test_ci_only_validates_and_does_not_double_run() -> None:
+    """Pushes to main and pull requests validate; nothing is built for distribution (release.yml)."""
     data = _load_workflow("ci.yml")
-    contracts_job = data["jobs"]["contracts"]
-    steps = contracts_job.get("steps", [])
-    step_runs = "\n".join(s.get("run", "") for s in steps)
+    triggers = data["on"]
+    assert triggers["push"]["branches"] == ["main"], "a branch push would repeat the PR run"
+    assert "pull_request" in triggers
+    assert set(data["jobs"]) == {"lint", "types", "rust", "test"}
+    text = (WORKFLOWS_DIR / "ci.yml").read_text()
+    for forbidden in (
+        "tauri build",
+        "maturin build",
+        "upload-artifact@v4\n        with:\n          name: wheel",
+    ):
+        assert forbidden not in text
 
-    assert "test_architecture.py" in step_runs
-    step_names = "\n".join(s.get("name", "") for s in steps).lower()
-    assert "public api" in step_names
-    assert "json schema" in step_names
+
+def test_rust_job_checks_format_lint_and_tests() -> None:
+    steps = _load_workflow("ci.yml")["jobs"]["rust"]["steps"]
+    commands = "\n".join(s.get("run", "") for s in steps)
+    assert "cargo fmt --all --check" in commands
+    assert "cargo clippy --workspace --all-targets -- -D warnings" in commands
+    assert "cargo test --workspace" in commands
 
 
 def test_nightly_workflow_structure() -> None:

@@ -1,0 +1,297 @@
+"""The alpha registry: ``@register_alpha``, discovery and import checks (Spec 11).
+
+An alpha is a function ``alpha(df, **params) -> Series`` in a Python file. Registration records
+its parameters (name, type, default) read from the signature, so the UI can build a form without
+per-alpha code. Loading a file first checks its imports statically (no pandas, numpy, files,
+network or processes), then executes it in a fresh module; the previous registration of that
+file is replaced only when the new one loads.
+"""
+
+from __future__ import annotations
+
+import ast
+import contextvars
+import hashlib
+import inspect
+import re
+import sys
+import types
+import typing
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from vector_trading.errors import (
+    AlphaImportError,
+    AlphaNotFoundError,
+    ConfigError,
+    DuplicateAlphaError,
+)
+from vector_trading.host import recipe as recipe_mod
+
+NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
+
+#: Modules an alpha may not import (Spec 11 section 4: alphas are pure functions of ``df``).
+BANNED_IMPORTS = {
+    "pandas": "use the Series and DataFrame passed to the alpha; pandas is not allowed",
+    "numpy": "use Series methods and ta operators; numpy is not allowed",
+    "os": "an alpha must not touch the file system or the environment",
+    "sys": "an alpha must not touch the interpreter",
+    "subprocess": "an alpha must not start processes",
+    "socket": "an alpha must not use the network",
+    "requests": "an alpha must not use the network",
+    "httpx": "an alpha must not use the network",
+    "urllib": "an alpha must not use the network",
+    "pathlib": "an alpha must not touch the file system",
+    "shutil": "an alpha must not touch the file system",
+}
+
+
+@dataclass(frozen=True)
+class ParamSpec:
+    """One alpha parameter, as the form needs it."""
+
+    name: str
+    type: str  # "int" | "float" | "bool" | "str" | "choice"
+    default: Any
+    choices: tuple[Any, ...] | None = None
+
+
+@dataclass
+class AlphaSpec:
+    """A registered alpha."""
+
+    name: str
+    description: str
+    fn: Callable[..., Any]
+    params: list[ParamSpec]
+    file: str | None = None
+    source_hash: str | None = None
+    module: str | None = None
+    data: dict[str, Any] | None = None  # the data recipe (host/recipe.py)
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def defaults(self) -> dict[str, Any]:
+        return {p.name: p.default for p in self.params}
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "file": self.file,
+            "source_hash": self.source_hash,
+            "data": self.data,
+            "params": [
+                {"name": p.name, "type": p.type, "default": p.default, "choices": p.choices}
+                for p in self.params
+            ],
+        }
+
+
+ALPHAS: dict[str, AlphaSpec] = {}
+_COLLECT: contextvars.ContextVar[list[AlphaSpec] | None] = contextvars.ContextVar(
+    "alpha_collector", default=None
+)
+
+
+def _param_type(annotation: Any, default: Any) -> tuple[str, tuple[Any, ...] | None]:
+    if typing.get_origin(annotation) is typing.Literal:
+        return "choice", typing.get_args(annotation)
+    if annotation in (int, "int"):
+        return "int", None
+    if annotation in (float, "float"):
+        return "float", None
+    if annotation in (bool, "bool"):
+        return "bool", None
+    if annotation in (str, "str"):
+        return "str", None
+    if isinstance(default, bool):
+        return "bool", None
+    if isinstance(default, int):
+        return "int", None
+    if isinstance(default, float):
+        return "float", None
+    if isinstance(default, str):
+        return "str", None
+    raise ConfigError(
+        f"alpha parameter has unsupported type {annotation!r}. Use int, float, bool, str or "
+        "Literal[...] with a default so the parameter form can be built."
+    )
+
+
+def params_of(fn: Callable[..., Any]) -> list[ParamSpec]:
+    """Parameters of an alpha function (everything after ``df``), from its signature."""
+    parameters = list(inspect.signature(fn).parameters.values())
+    if not parameters:
+        raise ConfigError(
+            f"alpha '{fn.__name__}' must take the DataFrame as its first parameter. "
+            "Write: def alpha(df, ...)."
+        )
+    out: list[ParamSpec] = []
+    for p in parameters[1:]:
+        if p.default is inspect.Parameter.empty:
+            raise ConfigError(
+                f"alpha parameter '{p.name}' has no default. Give every parameter after df a "
+                f"default, for example {p.name}: int = 20."
+            )
+        kind, choices = _param_type(p.annotation, p.default)
+        out.append(ParamSpec(p.name, kind, p.default, choices))
+    return out
+
+
+def register_alpha(
+    name: str | None = None, description: str = "", *, data: dict[str, Any] | None = None
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Register ``alpha(df, **params) -> Series`` under ``name`` (default: the function name).
+    ``data`` is the optional data recipe the alpha's ``df`` is built from (``host/recipe.py``)."""
+    recipe = recipe_mod.validate(data) if data is not None else None
+
+    def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+        alpha_name = name or fn.__name__
+        if not NAME_RE.match(alpha_name):
+            raise ConfigError(
+                f"alpha name '{alpha_name}' is invalid. Use lower-case letters, digits and "
+                "underscores, starting with a letter (2 to 64 characters)."
+            )
+        spec = AlphaSpec(
+            name=alpha_name,
+            description=description or (inspect.getdoc(fn) or "").split("\n")[0],
+            fn=fn,
+            params=params_of(fn),
+            module=getattr(fn, "__module__", None),
+            data=recipe,
+        )
+        collector = _COLLECT.get()
+        if collector is not None:
+            collector.append(spec)
+        else:
+            if alpha_name in ALPHAS:
+                raise DuplicateAlphaError(f"alpha '{alpha_name}' is already registered.")
+            ALPHAS[alpha_name] = spec
+        return fn
+
+    return decorator
+
+
+def get_alpha(name: str) -> AlphaSpec:
+    """The registered alpha ``name``."""
+    try:
+        return ALPHAS[name]
+    except KeyError:
+        known = ", ".join(sorted(ALPHAS)) or "none"
+        raise AlphaNotFoundError(
+            f"alpha '{name}' is not registered. Registered alphas: {known}."
+        ) from None
+
+
+def list_alphas() -> list[AlphaSpec]:
+    """Every registered alpha, sorted by name."""
+    return [ALPHAS[n] for n in sorted(ALPHAS)]
+
+
+def check_imports(source: str, filename: str = "<alpha>") -> None:
+    """Raise ``AlphaImportError`` when the source cannot be parsed or imports a banned module."""
+    try:
+        tree = ast.parse(source, filename=filename)
+    except SyntaxError as exc:
+        raise AlphaImportError(
+            f"{filename}:{exc.lineno}: syntax error: {exc.msg}. Fix the syntax and save again."
+        ) from exc
+    for node in ast.walk(tree):
+        modules: list[str] = []
+        if isinstance(node, ast.Import):
+            modules = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            modules = [node.module]
+        for module in modules:
+            root = module.split(".")[0]
+            if root in BANNED_IMPORTS:
+                line = getattr(node, "lineno", 1)
+                raise AlphaImportError(
+                    f"{filename}:{line}: import of '{module}' is not allowed in an alpha: "
+                    f"{BANNED_IMPORTS[root]}."
+                )
+
+
+def source_hash(source: str) -> str:
+    """A short stable hash of alpha source, recorded with every run."""
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
+
+
+@contextmanager
+def _collecting() -> Iterator[list[AlphaSpec]]:
+    found: list[AlphaSpec] = []
+    token = _COLLECT.set(found)
+    try:
+        yield found
+    finally:
+        _COLLECT.reset(token)
+
+
+def load_source(source: str, filename: str = "<editor>") -> list[AlphaSpec]:
+    """Execute alpha ``source`` in a fresh module and return what it registers, **without**
+    changing the global registry (used to run unsaved editor text and to validate a save)."""
+    check_imports(source, filename)
+    module = types.ModuleType(f"_alpha_{source_hash(source)}")
+    module.__file__ = filename
+    code = compile(source, filename, "exec")
+    sys.modules[module.__name__] = module
+    try:
+        with _collecting() as found:
+            try:
+                exec(code, module.__dict__)  # noqa: S102 - the user's own alpha code (Spec 26, D-56)
+            except (AlphaImportError, ConfigError, DuplicateAlphaError):
+                raise
+            except Exception as exc:
+                raise AlphaImportError(
+                    f"{filename}: importing the alpha failed with {type(exc).__name__}: {exc}. "
+                    "Fix the error and save again."
+                ) from exc
+    finally:
+        sys.modules.pop(module.__name__, None)
+    digest = source_hash(source)
+    for spec in found:
+        spec.file = filename if filename != "<editor>" else None
+        spec.source_hash = digest
+    return found
+
+
+def load_file(path: Path | str) -> list[AlphaSpec]:
+    """Load an alpha file and register its alphas, replacing that file's earlier registration.
+    On any error the previous registration stays."""
+    path = Path(path)
+    source = path.read_text(encoding="utf-8")
+    found = load_source(source, filename=str(path))
+    names = [s.name for s in found]
+    for other, spec in ALPHAS.items():
+        if other in names and spec.file != str(path):
+            raise DuplicateAlphaError(
+                f"alpha '{other}' is already registered from {spec.file}. Rename one of them."
+            )
+    for stale in [n for n, s in ALPHAS.items() if s.file == str(path)]:
+        ALPHAS.pop(stale)
+    for spec in found:
+        ALPHAS[spec.name] = spec
+    return found
+
+
+def discover_alphas(directory: Path | str) -> dict[str, str]:
+    """Load every ``*.py`` file in ``directory``; returns ``{file name: error text}`` for the
+    files that failed (the others are registered)."""
+    errors: dict[str, str] = {}
+    for path in sorted(Path(directory).glob("*.py")):
+        if path.name.startswith("_"):
+            continue
+        try:
+            load_file(path)
+        except Exception as exc:
+            errors[path.name] = str(exc)
+    return errors
+
+
+def clear() -> None:
+    """Forget every registered alpha (test fixtures)."""
+    ALPHAS.clear()

@@ -131,7 +131,7 @@ def test_diagnostics_and_summary() -> None:
     result = run(df, full_weight(df))
     assert result.diagnostics["bars"] == 48
     assert result.diagnostics["symbols"] == 1
-    assert result.diagnostics["interval"] == "1h"
+    assert result.diagnostics["interval"] == "60m"
     assert result.diagnostics["fill_at"] == "NEXT_OPEN"
     assert result.diagnostics["checked"] is False
     text = result.summary()
@@ -198,10 +198,35 @@ def test_boolean_weights_are_read_as_one_and_zero() -> None:
     assert result.trades["symbol"] == ["A"]
 
 
-def test_risk_controls_that_are_not_enforced_are_refused() -> None:
+def test_a_stop_loss_closes_the_position_and_is_reported() -> None:
+    falling = make_panel(
+        [("A", h, 100.0) for h in range(1, 4)]
+        + [("A", h, 100.0 - 3 * (h - 3)) for h in range(4, 12)]
+    )
+    result = run(falling, full_weight(falling), risk=_core.RiskConfig(stop_loss_pct=0.05))
+    assert "STOP_LOSS" in result.trades["reason"]
+    assert result.events[0]["type"] == "STOP"
+    # The alpha keeps asking for the stopped side, so the symbol is not bought again.
+    assert result.trades["side"].count("BUY") == 1
+
+
+def test_the_position_mode_and_asset_cap_come_from_the_risk_config() -> None:
+    df = make_panel([("A", h, 100.0) for h in range(1, 6)])
+    capped = run(df, full_weight(df), risk=_core.RiskConfig(max_asset_weight=0.25))
+    full = run(df, full_weight(df))
+    assert capped.trades["qty"][0] < 0.3 * full.trades["qty"][0]
+    assert capped.diagnostics["rule_counts"].get("ASSET_CAP", 0) > 0
+
+
+def test_sectors_are_needed_for_a_sector_cap() -> None:
     df = rising()
-    with pytest.raises(errors.ConfigError, match="stop_loss_pct"):
-        run(df, full_weight(df), risk=_core.RiskConfig(stop_loss_pct=0.05))
+    risk = _core.RiskConfig(max_sector_weight=0.3)
+    with pytest.raises(errors.ConfigError, match="max_sector_weight"):
+        run(df, full_weight(df), risk=risk)
+    result = _core.simulate(
+        df, full_weight(df), SPOT, config=config(), risk=risk, sectors={"A": "tech"}
+    )
+    assert result.diagnostics["rule_counts"].get("SECTOR_CAP", 0) > 0
 
 
 def test_the_risk_leverage_limit_is_applied() -> None:

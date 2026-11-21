@@ -1,0 +1,116 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel2: var(--panel-2);
+  --color-hover: var(--hover);
+  --color-line: var(--border);
+  --color-line2: var(--border-2);
+  --color-fg: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-good: var(--good);
+  --color-bad: var(--bad);
+  --color-warn: var(--warn);
+  --color-accent-bg: var(--accent-bg);
+  --color-good-bg: var(--good-bg);
+  --color-bad-bg: var(--bad-bg);
+  --color-warn-bg: var(--warn-bg);
+}
+:root {
+  --bg: #0b0e13; --panel: #11151c; --panel-2: #171c26; --hover: #1b2230;
+  --border: #222a38; --border-2: #2b3547; --text: #e7eaf0; --muted: #8c96a8; --faint: #5d6678;
+  --good: #34c47c; --bad: #f26466; --accent: #6b9bff; --warn: #e9b350;
+  --good-bg: rgba(52, 196, 124, 0.13); --bad-bg: rgba(242, 100, 102, 0.13);
+  --accent-bg: rgba(107, 155, 255, 0.15); --warn-bg: rgba(233, 179, 80, 0.15);
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+/* Auto follows the system; an explicit choice sets data-theme on <html>. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #f4f6fa; --panel: #ffffff; --panel-2: #f0f3f8; --hover: #eaeff7;
+    --border: #dde3ee; --border-2: #c9d2e2; --text: #151a24; --muted: #5d6779; --faint: #8b95a8;
+    --good: #0e9a58; --bad: #d63c3f; --accent: #2e62d8; --warn: #b9780b;
+    --good-bg: rgba(14, 154, 88, 0.1); --bad-bg: rgba(214, 60, 63, 0.1);
+    --accent-bg: rgba(46, 98, 216, 0.1); --warn-bg: rgba(185, 120, 11, 0.12);
+    color-scheme: light;
+  }
+}
+:root[data-theme="light"] {
+  --bg: #f4f6fa; --panel: #ffffff; --panel-2: #f0f3f8; --hover: #eaeff7;
+  --border: #dde3ee; --border-2: #c9d2e2; --text: #151a24; --muted: #5d6779; --faint: #8b95a8;
+  --good: #0e9a58; --bad: #d63c3f; --accent: #2e62d8; --warn: #b9780b;
+  --good-bg: rgba(14, 154, 88, 0.1); --bad-bg: rgba(214, 60, 63, 0.1);
+  --accent-bg: rgba(46, 98, 216, 0.1); --warn-bg: rgba(185, 120, 11, 0.12);
+  color-scheme: light;
+}
+html, body, #root { height: 100%; }
+body { background: var(--bg); color: var(--text); font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; -webkit-font-smoothing: antialiased; }
+button { cursor: pointer; font: inherit; }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); }
+
+.btn { @apply inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-[13px] hover:border-line2 hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50; }
+.btn-primary { @apply border-accent bg-accent text-white hover:opacity-90 hover:bg-accent; }
+.btn-sm { @apply px-2 py-1 text-xs; }
+.input { @apply w-full rounded-lg border border-line bg-panel px-2.5 py-1.5 text-[13px] outline-none focus:border-accent; }
+.card { @apply rounded-xl border border-line bg-panel; }
+.iconbtn { @apply inline-flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-fg; }
+
+/* chips and segmented controls */
+.chip { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-line bg-panel px-2.5 py-1 text-xs text-muted hover:border-line2 hover:text-fg; }
+.chip.on { @apply border-accent bg-accent-bg text-accent; }
+.seg { @apply inline-flex overflow-hidden rounded-lg border border-line bg-panel2 p-0.5; }
+.seg button { @apply rounded-md border-0 bg-transparent px-2.5 py-1 text-xs text-muted hover:text-fg; }
+.seg button.on { @apply bg-accent text-white; }
+.tabs { @apply inline-flex gap-0.5 rounded-xl border border-line bg-panel2 p-1; }
+.tabs button { @apply rounded-lg border-0 bg-transparent px-3 py-1.5 text-[13px] text-muted hover:text-fg; }
+.tabs button.on { @apply bg-accent text-white; }
+.tabs button .n { @apply opacity-70; }
+
+/* badges */
+.badge { @apply inline-flex items-center whitespace-nowrap rounded-full bg-panel2 px-2 py-0.5 text-[11px] font-medium text-muted; }
+.badge.up { @apply bg-good-bg text-good; }
+.badge.down { @apply bg-bad-bg text-bad; }
+.badge.accent { @apply bg-accent-bg text-accent; }
+.badge.warn { @apply bg-warn-bg text-warn; }
+.code { @apply rounded bg-accent-bg px-1.5 py-0.5 font-mono text-[11px] font-semibold text-accent; }
+
+/* stat tiles */
+.stat { @apply rounded-xl border border-line bg-panel px-3.5 py-2.5; }
+.stat .k { @apply text-[11px] uppercase tracking-wide text-muted; }
+.stat .v { @apply mt-0.5 font-mono text-lg font-semibold; }
+
+/* tables */
+table.grid { display: table; @apply w-full border-collapse text-left text-[13px]; } /* not Tailwind's .grid utility */
+table.grid th { @apply sticky top-0 z-[1] whitespace-nowrap bg-panel px-3 py-2 text-[11px] font-medium uppercase tracking-wide text-muted; box-shadow: inset 0 -1px 0 var(--border); }
+table.grid th.sort { @apply cursor-pointer select-none hover:text-fg; }
+table.grid th.sorted { @apply text-fg; }
+table.grid td { @apply border-b border-line px-3 py-2 align-middle; }
+table.grid tbody tr:hover { background: var(--hover); }
+table.grid tr.sel { background: var(--accent-bg); }
+table.grid .r { @apply text-right; }
+table.grid .c { @apply text-center; }
+.up { color: var(--good); } .down { color: var(--bad); } .flat { color: var(--muted); }
+.faint { color: var(--faint); } .muted { color: var(--muted); }
+
+/* dropdown */
+.menu { @apply absolute z-30 mt-1 max-h-72 min-w-48 overflow-auto rounded-xl border border-line bg-panel p-1.5 shadow-xl; }
+.menu label { @apply flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-[13px] hover:bg-hover; }
+
+/* dialog */
+.modal-back { @apply fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-black/55 p-4 sm:p-8; backdrop-filter: blur(2px); }
+.modal { @apply w-full rounded-2xl border border-line2 bg-bg shadow-2xl outline-none; }
+.modal > header { @apply flex items-center justify-between gap-3 border-b border-line px-5 py-3; }
+.modal-body { @apply p-5; }
+.modal > footer { @apply flex justify-end gap-2 border-t border-line px-5 py-3; }
+
+.empty { @apply rounded-xl border border-dashed border-line2 px-4 py-8 text-center text-muted; }
+.pagehead h1 { @apply text-xl font-semibold tracking-tight; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.heat { display: grid; gap: 2px; font-size: 11px; }
+.heat > div { display: flex; align-items: center; justify-content: center; border-radius: 4px; min-height: 30px; font-family: var(--mono); }
+.heat .hd { justify-content: flex-start; color: var(--muted); font-family: inherit; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 0 6px; }

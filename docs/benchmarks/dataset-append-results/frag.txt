@@ -1,0 +1,8 @@
+RESULT {"section": "env", "polars": "2.1.0", "threads": 12, "quick": false}
+RESULT {"section": "frag", "appended": 0, "chunks": 12, "append_p50_ms": null, "last500_p50_ms": 8.572, "history_p50_ms": 8.548}
+RESULT {"section": "frag", "appended": 100, "chunks": 112, "append_p50_ms": 2.056, "last500_p50_ms": 11.7, "history_p50_ms": 11.009}
+RESULT {"section": "frag", "appended": 300, "chunks": 312, "append_p50_ms": 2.496, "last500_p50_ms": 13.08, "history_p50_ms": 13.626}
+RESULT {"section": "frag", "appended": 1000, "chunks": 1012, "append_p50_ms": 3.416, "last500_p50_ms": 21.311, "history_p50_ms": 20.631}
+RESULT {"section": "frag", "appended": 2000, "chunks": 2012, "append_p50_ms": 5.03, "last500_p50_ms": 28.27, "history_p50_ms": 30.368}
+RESULT {"section": "frag", "note": "one rechunk() of the whole frame", "ms": 90.6}
+RESULT {"section": "frag", "note": "history after rechunk", "history_p50_ms": 9.672}

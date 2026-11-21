@@ -2,10 +2,12 @@
 //!
 //! Exposes all TA operators and computation kernels to Python via PyO3.
 
+#![allow(clippy::too_many_arguments)]
+
 use crate::errors::PyVt;
 use crate::series::PySeries;
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyTuple};
+use pyo3::types::{PyDict, PyList, PyTuple};
 use vt_frame::kernels::{cdl, momentum, stats, tf, trend, util, volatility, volume};
 
 fn to_f64_slice(obj: &Bound<'_, PyAny>) -> PyResult<Vec<f64>> {
@@ -198,19 +200,20 @@ fn donchian(
 }
 
 #[pyfunction]
-#[pyo3(signature = (high, low, close, window=20, multiplier=2.0))]
+#[pyo3(signature = (high, low, close, span=20, atr_period=10, multiplier=2.0))]
 fn keltner(
     py: Python<'_>,
     high: &Bound<'_, PyAny>,
     low: &Bound<'_, PyAny>,
     close: &Bound<'_, PyAny>,
-    window: usize,
+    span: usize,
+    atr_period: usize,
     multiplier: f64,
 ) -> PyResult<Py<PyAny>> {
     let h = to_f64_slice(high)?;
     let l = to_f64_slice(low)?;
     let c = to_f64_slice(close)?;
-    let (u, m, lo) = trend::keltner(&h, &l, &c, window, multiplier);
+    let (u, m, lo) = trend::keltner(&h, &l, &c, span, atr_period, multiplier);
     to_py_tuple_lists(py, vec![u, m, lo])
 }
 
@@ -1667,8 +1670,146 @@ fn ts_latch(
 // Submodule Registration
 // =============================================================================
 
+/// Calls `func(*args, **kwargs)` in **panel mode**: the whole panel goes to Polars in one call
+/// per kernel, and window functions run `.over(symbol)` with the symbol segments of the given
+/// `lengths` (rows of one symbol are consecutive). Kernels called by `func` on this thread see
+/// the segmentation; it is restored when `func` returns.
+#[pyfunction]
+#[pyo3(signature = (lengths, func, *args, **kwargs))]
+fn with_segments(
+    lengths: Vec<usize>,
+    func: &Bound<'_, PyAny>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    let mut result: Option<PyResult<Bound<'_, PyAny>>> = None;
+    vt_frame::indicators::with_segments(lengths, || {
+        result = Some(func.call(args, kwargs));
+    });
+    match result {
+        Some(r) => r.map(Bound::unbind),
+        None => Err(pyo3::exceptions::PyRuntimeError::new_err(
+            "with_segments did not run the function",
+        )),
+    }
+}
+
+/// A Python value as an operator parameter.
+fn to_value(obj: &Bound<'_, PyAny>) -> PyResult<vt_frame::ta::dispatch::Value> {
+    use vt_frame::ta::dispatch::Value;
+    if obj.is_none() {
+        return Ok(Value::Null);
+    }
+    if let Ok(b) = obj.cast::<pyo3::types::PyBool>() {
+        return Ok(Value::Bool(b.is_true()));
+    }
+    if let Ok(i) = obj.extract::<i64>() {
+        return Ok(Value::Int(i));
+    }
+    if let Ok(f) = obj.extract::<f64>() {
+        return Ok(Value::Float(f));
+    }
+    if let Ok(t) = obj.extract::<String>() {
+        return Ok(Value::Text(t));
+    }
+    Err(pyo3::exceptions::PyTypeError::new_err(format!(
+        "an operator parameter must be a number, bool, str or None, got {}. Pass plain values.",
+        obj.get_type().name()?
+    )))
+}
+
+/// Runs the operator `name` on Series `inputs` with keyword parameters `params` (defaults
+/// applied) and returns one Series per output. The GIL is released while Polars runs.
+#[pyfunction]
+#[pyo3(signature = (name, inputs, params=None))]
+fn call(
+    py: Python<'_>,
+    name: &str,
+    inputs: Vec<PyRef<'_, PySeries>>,
+    params: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Vec<PySeries>> {
+    let series: Vec<vt_frame::Series> = inputs.iter().map(|s| s.0.clone()).collect();
+    let mut given = Vec::new();
+    if let Some(dict) = params {
+        for (key, value) in dict.iter() {
+            given.push((key.extract::<String>()?, to_value(&value)?));
+        }
+    }
+    let name = name.to_owned();
+    let out = py
+        .detach(move || {
+            let refs: Vec<&vt_frame::Series> = series.iter().collect();
+            vt_frame::ta::dispatch::call(&name, &refs, given)
+        })
+        .map_err(PyVt::from)?;
+    Ok(out.into_iter().map(PySeries).collect())
+}
+
+/// Metadata of every built-in operator (`name`, `kind`, `memory`, `tier`, `outputs`, `forward`),
+/// from the Rust registry (Spec 05, section 3).
+#[pyfunction]
+fn list_operators(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    let rows = PyList::empty(py);
+    for info in vt_frame::ta::list_operators() {
+        let row = PyDict::new(py);
+        row.set_item("name", info.name)?;
+        row.set_item("kind", info.kind.as_str())?;
+        row.set_item("memory", info.memory.as_str())?;
+        row.set_item("tier", info.tier as u8)?;
+        row.set_item("outputs", info.outputs.to_vec())?;
+        row.set_item("forward", info.forward)?;
+        if let Some(spec) = vt_frame::ta::dispatch::spec(info.name) {
+            use vt_frame::ta::dispatch::{Default, Kind};
+            row.set_item("inputs", spec.inputs.to_vec())?;
+            row.set_item("summary", spec.summary)?;
+            row.set_item("doc", spec.doc)?;
+            let params = PyList::empty(py);
+            for p in spec.params {
+                let item = PyDict::new(py);
+                item.set_item("name", p.name)?;
+                let kind = match p.kind {
+                    Kind::Usize => "int",
+                    Kind::F64 => "float",
+                    Kind::Bool => "bool",
+                    Kind::Text => "str",
+                    Kind::OptF64 => "float | None",
+                };
+                item.set_item("type", kind)?;
+                item.set_item("required", matches!(p.default, Default::Required))?;
+                match p.default {
+                    Default::Required | Default::Null => item.set_item("default", py.None())?,
+                    Default::Bool(b) => item.set_item("default", b)?,
+                    Default::Int(i) => item.set_item("default", i)?,
+                    Default::Float(f) => item.set_item("default", f)?,
+                    Default::Text(t) => item.set_item("default", t)?,
+                }
+                params.append(item)?;
+            }
+            row.set_item("params", params)?;
+        }
+        rows.append(row)?;
+    }
+    Ok(rows.into_any().unbind())
+}
+
+/// The blocked method names and their advice (Spec 04, section 8).
+#[pyfunction]
+pub fn blocked_methods(py: Python<'_>) -> PyResult<Py<PyAny>> {
+    let out = PyDict::new(py);
+    for name in vt_frame::blocked::NAMES {
+        if let Some(advice) = vt_frame::blocked::advice(name) {
+            out.set_item(*name, advice)?;
+        }
+    }
+    Ok(out.into_any().unbind())
+}
+
 pub fn register(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let m = PyModule::new(py, "ta")?;
+    m.add_function(wrap_pyfunction!(with_segments, &m)?)?;
+    m.add_function(wrap_pyfunction!(list_operators, &m)?)?;
+    m.add_function(wrap_pyfunction!(call, &m)?)?;
+    m.add_function(wrap_pyfunction!(blocked_methods, &m)?)?;
 
     // Trend
     m.add_function(wrap_pyfunction!(sma, &m)?)?;

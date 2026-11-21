@@ -1,0 +1,17 @@
+RESULT {"section": "env", "polars": "2.1.0", "threads": 12, "quick": false}
+RESULT {"section": "convert", "rows": 1, "how": "tuples orient=row + schema", "p50_ms": 0.034, "mean_ms": 0.038, "p95_ms": 0.075, "max_ms": 0.075, "n": 15}
+RESULT {"section": "convert", "rows": 1, "how": "dict of column lists + schema", "p50_ms": 0.183, "mean_ms": 0.189, "p95_ms": 0.225, "max_ms": 0.225, "n": 15}
+RESULT {"section": "convert", "rows": 1, "how": "list of dicts + schema", "p50_ms": 0.02, "mean_ms": 0.021, "p95_ms": 0.029, "max_ms": 0.029, "n": 15}
+RESULT {"section": "convert", "rows": 1, "how": "pl.from_dicts + schema", "p50_ms": 0.02, "mean_ms": 0.021, "p95_ms": 0.024, "max_ms": 0.024, "n": 15}
+RESULT {"section": "convert", "rows": 100, "how": "tuples orient=row + schema", "p50_ms": 0.212, "mean_ms": 0.214, "p95_ms": 0.235, "max_ms": 0.235, "n": 15}
+RESULT {"section": "convert", "rows": 100, "how": "dict of column lists + schema", "p50_ms": 0.304, "mean_ms": 0.307, "p95_ms": 0.317, "max_ms": 0.317, "n": 15}
+RESULT {"section": "convert", "rows": 100, "how": "list of dicts + schema", "p50_ms": 0.178, "mean_ms": 0.182, "p95_ms": 0.21, "max_ms": 0.21, "n": 15}
+RESULT {"section": "convert", "rows": 100, "how": "pl.from_dicts + schema", "p50_ms": 0.177, "mean_ms": 0.179, "p95_ms": 0.192, "max_ms": 0.192, "n": 15}
+RESULT {"section": "convert", "rows": 1500, "how": "tuples orient=row + schema", "p50_ms": 2.675, "mean_ms": 2.664, "p95_ms": 2.701, "max_ms": 2.701, "n": 15}
+RESULT {"section": "convert", "rows": 1500, "how": "dict of column lists + schema", "p50_ms": 2.079, "mean_ms": 2.085, "p95_ms": 2.147, "max_ms": 2.147, "n": 15}
+RESULT {"section": "convert", "rows": 1500, "how": "list of dicts + schema", "p50_ms": 2.391, "mean_ms": 2.396, "p95_ms": 2.44, "max_ms": 2.44, "n": 15}
+RESULT {"section": "convert", "rows": 1500, "how": "pl.from_dicts + schema", "p50_ms": 2.397, "mean_ms": 2.397, "p95_ms": 2.417, "max_ms": 2.417, "n": 15}
+RESULT {"section": "convert", "rows": 15000, "how": "tuples orient=row + schema", "p50_ms": 26.379, "mean_ms": 26.455, "p95_ms": 27.03, "max_ms": 27.03, "n": 15}
+RESULT {"section": "convert", "rows": 15000, "how": "dict of column lists + schema", "p50_ms": 19.151, "mean_ms": 19.163, "p95_ms": 19.55, "max_ms": 19.55, "n": 15}
+RESULT {"section": "convert", "rows": 15000, "how": "list of dicts + schema", "p50_ms": 23.973, "mean_ms": 23.97, "p95_ms": 24.128, "max_ms": 24.128, "n": 15}
+RESULT {"section": "convert", "rows": 15000, "how": "pl.from_dicts + schema", "p50_ms": 23.87, "mean_ms": 23.931, "p95_ms": 24.268, "max_ms": 24.268, "n": 15}

@@ -1,563 +1,231 @@
-//! Cross-sectional operators across assets.
+//! Cross-sectional operators (Spec 05, section 4.6).
+//!
+//! Every operator is a Polars expression evaluated `.over(datetime)`
+//! ([`Series::pl_over_groups`]): the statistic is computed across the symbols that have a row at
+//! each datetime. Null rule: a null input is ignored by the statistic and stays null in the
+//! output (for selections it is never selected). Ties are broken by row order, which is symbol
+//! order, so results are deterministic.
 
-use crate::series::{Series, Values};
-use std::collections::HashMap;
+use polars::prelude::*;
 use vt_core::error::VtResult;
 
-fn for_each_group<F>(s: &Series, total_len: usize, mut f: F)
-where
-    F: FnMut(&[usize]),
-{
-    let mut has_groups = false;
-    for rows in s.parent().index.groups() {
-        has_groups = true;
-        f(rows);
-    }
-    if !has_groups && total_len > 0 {
-        let all_rows: Vec<usize> = (0..total_len).collect();
-        f(&all_rows);
-    }
+use crate::series::{Series, Values};
+
+fn null() -> Expr {
+    lit(NULL).cast(DataType::Float64)
 }
 
+/// Number of non-null values of `x` in the group.
+fn count(x: Expr) -> Expr {
+    x.is_not_null().cast(DataType::Float64).sum()
+}
+
+/// `value` on rows where `x` is not null, null elsewhere.
+fn keep(x: Expr, value: Expr) -> Expr {
+    when(x.is_not_null()).then(value).otherwise(null())
+}
+
+/// Average rank (1-based) of `x` in its group; null stays null.
+fn average_rank(x: Expr) -> Expr {
+    x.rank(
+        RankOptions {
+            method: RankMethod::Average,
+            descending: false,
+        },
+        None,
+    )
+    .cast(DataType::Float64)
+}
+
+/// Percentile rank `(rank - 1) / (count - 1)` in `[0, 1]`; a group of one gives `0.5`.
+fn pct_rank(x: Expr) -> Expr {
+    let n = count(x.clone());
+    when(n.clone().lt_eq(lit(1.0)))
+        .then(lit(0.5))
+        .otherwise((average_rank(x.clone()) - lit(1.0)) / (n - lit(1.0)))
+}
+
+/// Rank across symbols at each datetime; `pct=true` gives `[0, 1]`.
 pub fn cs_rank(s: &Series, pct: bool) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let mut non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        if non_null.is_empty() {
-            return;
-        }
-
-        non_null.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        let cnt = non_null.len();
-
-        let mut i = 0;
-        while i < cnt {
-            let mut j = i + 1;
-            while j < cnt
-                && (non_null.get(j).map(|x| x.1).unwrap_or(0.0)
-                    - non_null.get(i).map(|x| x.1).unwrap_or(0.0))
-                .abs()
-                    < 1e-12
-            {
-                j += 1;
-            }
-            let avg_rank = ((i + 1 + j) as f64) / 2.0;
-            let val = if pct {
-                if cnt <= 1 {
-                    0.5
-                } else {
-                    (avg_rank - 1.0) / (cnt as f64 - 1.0)
-                }
-            } else {
-                avg_rank
-            };
-
-            for item in non_null.iter().take(j).skip(i) {
-                if let Some(slot) = out.get_mut(item.0) {
-                    *slot = Some(val);
-                }
-            }
-            i = j;
-        }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
-}
-
-pub fn cs_zscore(s: &Series) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        let cnt = non_null.len();
-        if cnt < 2 {
-            return;
-        }
-
-        let sum: f64 = non_null.iter().map(|x| x.1).sum();
-        let mean = sum / (cnt as f64);
-        let sum_sq: f64 = non_null
-            .iter()
-            .map(|x| {
-                let d = x.1 - mean;
-                d * d
-            })
-            .sum();
-        let var = sum_sq / ((cnt - 1) as f64);
-        let std_dev = libm::sqrt(var);
-
-        if std_dev > 1e-14 {
-            for item in non_null {
-                if let Some(slot) = out.get_mut(item.0) {
-                    *slot = Some((item.1 - mean) / std_dev);
-                }
-            }
-        }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
-}
-
-pub fn cs_demean(s: &Series) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        let cnt = non_null.len();
-        if cnt == 0 {
-            return;
-        }
-
-        let sum: f64 = non_null.iter().map(|x| x.1).sum();
-        let mean = sum / (cnt as f64);
-
-        for item in non_null {
-            if let Some(slot) = out.get_mut(item.0) {
-                *slot = Some(item.1 - mean);
-            }
-        }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
-}
-
-pub fn cs_scale(s: &Series, target_gross: f64) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        if non_null.is_empty() {
-            return;
-        }
-
-        let abs_sum: f64 = non_null.iter().map(|x| libm::fabs(x.1)).sum();
-        if abs_sum == 0.0 {
-            for item in non_null {
-                if let Some(slot) = out.get_mut(item.0) {
-                    *slot = Some(0.0);
-                }
-            }
+    s.pl_over_groups(None, |x| {
+        if pct {
+            keep(x.clone(), pct_rank(x))
         } else {
-            for item in non_null {
-                if let Some(slot) = out.get_mut(item.0) {
-                    *slot = Some((item.1 / abs_sum) * target_gross);
-                }
-            }
+            average_rank(x)
         }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
+    })
 }
 
+/// `(x - mean) / std` across symbols; a standard deviation of zero (or one symbol) gives null.
+pub fn cs_zscore(s: &Series) -> VtResult<Series> {
+    s.pl_over_groups(None, |x| {
+        let sd = x.clone().std(1);
+        when(
+            count(x.clone())
+                .lt(lit(2.0))
+                .or(sd.clone().lt_eq(lit(1e-14))),
+        )
+        .then(null())
+        .otherwise((x.clone() - x.mean()) / sd)
+    })
+}
+
+/// `x - mean` across symbols.
+pub fn cs_demean(s: &Series) -> VtResult<Series> {
+    s.pl_over_groups(None, |x| x.clone() - x.mean())
+}
+
+/// Scales so that the sum of absolute values equals `target_gross`; all-zero stays zero.
+pub fn cs_scale(s: &Series, target_gross: f64) -> VtResult<Series> {
+    s.pl_over_groups(None, |x| {
+        let gross = x.clone().abs().sum();
+        keep(
+            x.clone(),
+            when(gross.clone().eq(lit(0.0)))
+                .then(lit(0.0))
+                .otherwise(x / gross * lit(target_gross)),
+        )
+    })
+}
+
+/// The sum across symbols, on every row that has a value.
 pub fn cs_sum(s: &Series) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        if non_null.is_empty() {
-            return;
-        }
-
-        let sum: f64 = non_null.iter().map(|x| x.1).sum();
-        for item in non_null {
-            if let Some(slot) = out.get_mut(item.0) {
-                *slot = Some(sum);
-            }
-        }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
+    s.pl_over_groups(None, |x| keep(x.clone(), x.sum()))
 }
 
+/// The mean across symbols, on every row that has a value.
 pub fn cs_mean(s: &Series) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        let cnt = non_null.len();
-        if cnt == 0 {
-            return;
-        }
-
-        let sum: f64 = non_null.iter().map(|x| x.1).sum();
-        let mean = sum / (cnt as f64);
-        for item in non_null {
-            if let Some(slot) = out.get_mut(item.0) {
-                *slot = Some(mean);
-            }
-        }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
+    s.pl_over_groups(None, |x| keep(x.clone(), x.mean()))
 }
 
+/// The sample standard deviation across symbols (null for fewer than two values).
 pub fn cs_std(s: &Series) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        let cnt = non_null.len();
-        if cnt < 2 {
-            return;
-        }
-
-        let sum: f64 = non_null.iter().map(|x| x.1).sum();
-        let mean = sum / (cnt as f64);
-        let sum_sq: f64 = non_null
-            .iter()
-            .map(|x| {
-                let d = x.1 - mean;
-                d * d
-            })
-            .sum();
-        let var = sum_sq / ((cnt - 1) as f64);
-        let std_dev = libm::sqrt(var);
-
-        for item in non_null {
-            if let Some(slot) = out.get_mut(item.0) {
-                *slot = Some(std_dev);
-            }
-        }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
+    s.pl_over_groups(None, |x| {
+        keep(
+            x.clone(),
+            when(count(x.clone()).lt(lit(2.0)))
+                .then(null())
+                .otherwise(x.std(1)),
+        )
+    })
 }
 
+/// The number of non-null values across symbols, on every row that has a value.
 pub fn cs_count(s: &Series) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        let cnt = non_null.len() as f64;
-        for item in non_null {
-            if let Some(slot) = out.get_mut(item.0) {
-                *slot = Some(cnt);
-            }
-        }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
+    s.pl_over_groups(None, |x| keep(x.clone(), count(x)))
 }
 
+/// The minimum across symbols, on every row that has a value.
 pub fn cs_min(s: &Series) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        if non_null.is_empty() {
-            return;
-        }
-
-        let min_val = non_null.iter().fold(f64::INFINITY, |acc, x| acc.min(x.1));
-        for item in non_null {
-            if let Some(slot) = out.get_mut(item.0) {
-                *slot = Some(min_val);
-            }
-        }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
+    s.pl_over_groups(None, |x| keep(x.clone(), x.min()))
 }
 
+/// The maximum across symbols, on every row that has a value.
 pub fn cs_max(s: &Series) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        if non_null.is_empty() {
-            return;
-        }
-
-        let max_val = non_null
-            .iter()
-            .fold(f64::NEG_INFINITY, |acc, x| acc.max(x.1));
-        for item in non_null {
-            if let Some(slot) = out.get_mut(item.0) {
-                *slot = Some(max_val);
-            }
-        }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
+    s.pl_over_groups(None, |x| keep(x.clone(), x.max()))
 }
 
+/// Bucket number `1..=buckets` of the percentile rank.
 pub fn cs_quantile(s: &Series, buckets: usize) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let mut non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        if non_null.is_empty() {
-            return;
-        }
-
-        non_null.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        let cnt = non_null.len();
-
-        let mut i = 0;
-        while i < cnt {
-            let mut j = i + 1;
-            while j < cnt
-                && (non_null.get(j).map(|x| x.1).unwrap_or(0.0)
-                    - non_null.get(i).map(|x| x.1).unwrap_or(0.0))
-                .abs()
-                    < 1e-12
-            {
-                j += 1;
-            }
-            let avg_rank = ((i + 1 + j) as f64) / 2.0;
-            let pct_rk = if cnt <= 1 {
-                0.5
-            } else {
-                (avg_rank - 1.0) / (cnt as f64 - 1.0)
-            };
-
-            let b = libm::fmin(buckets as f64, libm::floor(pct_rk * (buckets as f64)) + 1.0);
-
-            for item in non_null.iter().take(j).skip(i) {
-                if let Some(slot) = out.get_mut(item.0) {
-                    *slot = Some(b);
-                }
-            }
-            i = j;
-        }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
+    let b = buckets as f64;
+    s.pl_over_groups(None, |x| {
+        let scaled = keep(x.clone(), pct_rank(x)) * lit(b);
+        let raw = scaled.cast(DataType::Int64).cast(DataType::Float64) + lit(1.0);
+        when(raw.clone().gt(lit(b))).then(lit(b)).otherwise(raw)
+    })
 }
 
+/// Rounds a non-negative number half away from zero (what `libm::round` does).
+fn round_half_up(x: Expr) -> Expr {
+    (x + lit(0.5)).cast(DataType::Int64).cast(DataType::Float64)
+}
+
+/// `+1` for the top, `-1` for the bottom, `0` otherwise; at least one symbol per side.
 pub fn cs_top_bottom(s: &Series, top_pct: f64, bottom_pct: f64) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let mut non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        let cnt = non_null.len();
-        if cnt < 2 {
-            for item in non_null {
-                if let Some(slot) = out.get_mut(item.0) {
-                    *slot = Some(0.0);
-                }
-            }
-            return;
-        }
-
-        non_null.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        let n_top = 1.max(libm::round((cnt as f64) * top_pct) as usize);
-        let n_bot = 1.max(libm::round((cnt as f64) * bottom_pct) as usize);
-
-        for (rank_asc, item) in non_null.iter().enumerate() {
-            let rk_asc_1 = rank_asc + 1;
-            let rk_desc_1 = cnt - rank_asc;
-            let val = if rk_desc_1 <= n_top {
-                1.0
-            } else if rk_asc_1 <= n_bot {
-                -1.0
-            } else {
-                0.0
-            };
-            if let Some(slot) = out.get_mut(item.0) {
-                *slot = Some(val);
-            }
-        }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
+    s.pl_over_groups(None, |x| {
+        let n = count(x.clone());
+        let n_top = when(round_half_up(n.clone() * lit(top_pct)).lt(lit(1.0)))
+            .then(lit(1.0))
+            .otherwise(round_half_up(n.clone() * lit(top_pct)));
+        let n_bot = when(round_half_up(n.clone() * lit(bottom_pct)).lt(lit(1.0)))
+            .then(lit(1.0))
+            .otherwise(round_half_up(n.clone() * lit(bottom_pct)));
+        let asc = x
+            .clone()
+            .rank(
+                RankOptions {
+                    method: RankMethod::Ordinal,
+                    descending: false,
+                },
+                None,
+            )
+            .cast(DataType::Float64);
+        let desc = n.clone() - asc.clone() + lit(1.0);
+        keep(
+            x,
+            when(n.lt(lit(2.0))).then(lit(0.0)).otherwise(
+                when(desc.lt_eq(n_top))
+                    .then(lit(1.0))
+                    .otherwise(when(asc.lt_eq(n_bot)).then(lit(-1.0)).otherwise(lit(0.0))),
+            ),
+        )
+    })
 }
 
+/// `True` for the `n` largest values at each datetime. Ties are broken by symbol order.
 pub fn cs_top_n(s: &Series, n: usize) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let total_len = input.len();
-    let mut out: Vec<Option<bool>> = vec![Some(false); total_len];
-
-    for_each_group(s, total_len, |rows| {
-        let mut non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        // Sort descending by value; stable sort preserves row order on tie
-        non_null.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-
-        for (rank, item) in non_null.iter().enumerate() {
-            if let Some(slot) = out.get_mut(item.0) {
-                *slot = Some(rank < n);
-            }
-        }
-    });
-
-    Series::from_values(s.parent(), s.name(), Values::Bool(out))
-}
-
-pub fn cs_weight_cap(s: &Series, max_weight: f64) -> VtResult<Series> {
-    let cap = libm::fabs(max_weight);
-    let input = s.f64_values()?;
-    let out: Vec<Option<f64>> = input
+    let flags = s.pl_over_groups(None, |x| {
+        let rank = x
+            .clone()
+            .rank(
+                RankOptions {
+                    method: RankMethod::Ordinal,
+                    descending: true,
+                },
+                None,
+            )
+            .cast(DataType::Float64);
+        keep(
+            x,
+            when(rank.lt_eq(lit(n as f64)))
+                .then(lit(1.0))
+                .otherwise(lit(0.0)),
+        )
+    })?;
+    let bools: Vec<Option<bool>> = flags
+        .f64_values()?
         .into_iter()
-        .map(|opt| opt.map(|v| libm::fmax(-cap, libm::fmin(cap, v))))
+        .map(|v| Some(v == Some(1.0)))
         .collect();
-    Series::from_f64(s.parent(), s.name(), out)
+    Series::from_values(s.parent(), s.name(), Values::Bool(bools))
 }
 
+/// Clips the absolute value to `max_weight`.
+pub fn cs_weight_cap(s: &Series, max_weight: f64) -> VtResult<Series> {
+    let cap = max_weight.abs();
+    s.pl_over_groups(None, |x| {
+        when(x.clone().gt(lit(cap)))
+            .then(lit(cap))
+            .otherwise(when(x.clone().lt(lit(-cap))).then(lit(-cap)).otherwise(x))
+    })
+}
+
+/// Clips to the cross-sectional `lower` and `upper` quantiles (nearest rank).
 pub fn cs_winsorize(s: &Series, lower: f64, upper: f64) -> VtResult<Series> {
-    let input = s.f64_values()?;
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let mut non_null: Vec<(usize, f64)> = rows
-            .iter()
-            .filter_map(|&r| input.get(r).copied().flatten().map(|v| (r, v)))
-            .collect();
-
-        let cnt = non_null.len();
-        if cnt == 0 {
-            return;
-        }
-
-        non_null.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        let idx_l = (libm::round(lower * ((cnt - 1) as f64)) as usize).min(cnt - 1);
-        let idx_u = (libm::round(upper * ((cnt - 1) as f64)) as usize).min(cnt - 1);
-
-        let q_low = non_null.get(idx_l).map(|x| x.1).unwrap_or(0.0);
-        let q_high = non_null.get(idx_u).map(|x| x.1).unwrap_or(0.0);
-
-        for item in non_null {
-            if let Some(slot) = out.get_mut(item.0) {
-                *slot = Some(libm::fmax(q_low, libm::fmin(q_high, item.1)));
-            }
-        }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
+    s.pl_over_groups(None, |x| {
+        let lo = x.clone().quantile(lit(lower), QuantileMethod::Nearest);
+        let hi = x.clone().quantile(lit(upper), QuantileMethod::Nearest);
+        keep(
+            x.clone(),
+            when(x.clone().lt(lo.clone()))
+                .then(lo)
+                .otherwise(when(x.clone().gt(hi.clone())).then(hi).otherwise(x)),
+        )
+    })
 }
 
+/// Demeans inside each group of `group` (for example a sector) at each datetime.
 pub fn cs_neutralize(s: &Series, group: &Series) -> VtResult<Series> {
     s.check_parent(group)?;
-    let input = s.f64_values()?;
-    let grp_keys: Vec<Option<String>> = match group.values()? {
-        Values::Str(v) => v,
-        Values::I64(v) => v
-            .into_iter()
-            .map(|opt| opt.map(|x| x.to_string()))
-            .collect(),
-        Values::F64(v) => v
-            .into_iter()
-            .map(|opt| opt.map(|x| x.to_string()))
-            .collect(),
-        Values::Bool(v) => v
-            .into_iter()
-            .map(|opt| opt.map(|x| x.to_string()))
-            .collect(),
-        Values::Datetime(v) => v
-            .into_iter()
-            .map(|opt| opt.map(|x| x.to_string()))
-            .collect(),
-    };
-
-    let n = input.len();
-    let mut out: Vec<Option<f64>> = vec![None; n];
-
-    for_each_group(s, n, |rows| {
-        let mut cat_sums: HashMap<&str, (f64, usize)> = HashMap::new();
-        for &r in rows {
-            if let (Some(val), Some(key)) = (
-                input.get(r).copied().flatten(),
-                grp_keys.get(r).and_then(|k| k.as_deref()),
-            ) {
-                let entry = cat_sums.entry(key).or_insert((0.0, 0));
-                entry.0 += val;
-                entry.1 += 1;
-            }
-        }
-
-        for &r in rows {
-            if let (Some(val), Some(key)) = (
-                input.get(r).copied().flatten(),
-                grp_keys.get(r).and_then(|k| k.as_deref()),
-            ) {
-                if let Some(&(sum, cnt)) = cat_sums.get(key) {
-                    if cnt > 0 {
-                        let mean = sum / (cnt as f64);
-                        if let Some(slot) = out.get_mut(r) {
-                            *slot = Some(val - mean);
-                        }
-                    }
-                }
-            }
-        }
-    });
-
-    Series::from_f64(s.parent(), s.name(), out)
+    s.pl_over_groups(Some(group), |x| x.clone() - x.mean())
 }

@@ -1,6 +1,6 @@
 //! Volume indicator operators (Spec 05, sections 4.4 and 5).
 
-use super::{map_segments_1, map_segments_2, map_segments_3, map_segments_4};
+use super::{map_panel, map_segments_1, map_segments_2, map_segments_3, map_segments_4, take};
 use crate::kernels::volume;
 use crate::series::Series;
 use vt_core::error::VtResult;
@@ -126,31 +126,14 @@ pub fn ts_anchored_vwap(
     high.check_parent(volume)?;
     high.check_parent(anchor)?;
 
-    let vals_h = high.f64_values()?;
-    let vals_l = low.f64_values()?;
-    let vals_c = close.f64_values()?;
-    let vals_v = volume.f64_values()?;
-    let vals_a = anchor.bool_values()?;
-
-    let raw_h: Vec<f64> = vals_h.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
-    let raw_l: Vec<f64> = vals_l.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
-    let raw_c: Vec<f64> = vals_c.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
-    let raw_v: Vec<f64> = vals_v.into_iter().map(|v| v.unwrap_or(f64::NAN)).collect();
-    let raw_a: Vec<bool> = vals_a.into_iter().map(|v| v.unwrap_or(false)).collect();
-
-    let n = raw_h.len();
-    let mut out: Vec<Option<f64>> = Vec::with_capacity(n);
-
-    for range in high.parent().index.segments() {
-        let seg_h = raw_h.get(range.clone()).unwrap_or(&[]);
-        let seg_l = raw_l.get(range.clone()).unwrap_or(&[]);
-        let seg_c = raw_c.get(range.clone()).unwrap_or(&[]);
-        let seg_v = raw_v.get(range.clone()).unwrap_or(&[]);
-        let seg_a = raw_a.get(range.clone()).unwrap_or(&[]);
-        let res = volume::anchored_vwap(seg_h, seg_l, seg_c, seg_v, seg_a);
-        for v in res {
-            out.push(if v.is_finite() { Some(v) } else { None });
-        }
-    }
-    Series::from_f64(high.parent(), "anchored_vwap", out)
+    let flags: Vec<bool> = anchor
+        .bool_values()?
+        .into_iter()
+        .map(|v| v.unwrap_or(false))
+        .collect();
+    let mut out = map_panel(&[high, low, close, volume], &["anchored_vwap"], |r| {
+        vec![volume::anchored_vwap(&r[0], &r[1], &r[2], &r[3], &flags)]
+    })?
+    .into_iter();
+    take(&mut out)
 }

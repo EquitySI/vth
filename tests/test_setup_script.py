@@ -6,6 +6,8 @@ import stat
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SETUP_SH = REPO_ROOT / "setup.sh"
 BASH_PATH = shutil.which("bash") or "/bin/bash"
@@ -22,7 +24,7 @@ def run_setup(
     run_env = os.environ.copy()
     if env:
         run_env.update(env)
-    return subprocess.run(  # noqa: S603
+    return subprocess.run(
         cmd,
         cwd=str(REPO_ROOT),
         capture_output=True,
@@ -64,6 +66,7 @@ def test_setup_link_skill_missing_arg() -> None:
     assert "requires a directory argument" in result.stderr
 
 
+@pytest.mark.slow
 def test_setup_default_run_and_idempotence() -> None:
     """setup.sh runs 8 steps, each printing one line, and is idempotent on second run."""
     # First execution
@@ -92,6 +95,7 @@ def test_setup_default_run_and_idempotence() -> None:
     assert "Next steps:" in lines2[7]
 
 
+@pytest.mark.slow
 def test_setup_no_dev_and_with_flags() -> None:
     """setup.sh --no-dev and --with install appropriate extras targets."""
     # Test --no-dev
@@ -116,6 +120,7 @@ def test_setup_no_dev_and_with_flags() -> None:
     assert "(.[dev])" in lines_restore[2]
 
 
+@pytest.mark.slow
 def test_setup_no_writes_outside_repo_by_default(tmp_path: Path) -> None:
     """setup.sh without --link-* flags touches nothing in HOME."""
     fake_home = tmp_path / "fake_home"
@@ -129,6 +134,7 @@ def test_setup_no_writes_outside_repo_by_default(tmp_path: Path) -> None:
     assert contents == [], f"Expected clean fake_home, but found: {contents}"
 
 
+@pytest.mark.slow
 def test_setup_link_skill(tmp_path: Path) -> None:
     """setup.sh --link-skill creates DIR/vector-trading symlink and is idempotent."""
     skill_target_dir = tmp_path / "agent_skills"
@@ -149,6 +155,7 @@ def test_setup_link_skill(tmp_path: Path) -> None:
     assert "[7/8] Optional links already configured" in lines2[6]
 
 
+@pytest.mark.slow
 def test_setup_link_cli(tmp_path: Path) -> None:
     """setup.sh --link-cli links pbt into HOME/.local/bin/pbt."""
     fake_home = tmp_path / "home_cli"
@@ -170,6 +177,7 @@ def test_setup_link_cli(tmp_path: Path) -> None:
     assert "[7/8] Optional links already configured" in lines2[6]
 
 
+@pytest.mark.slow
 def test_setup_python_version_check(tmp_path: Path) -> None:
     """setup.sh rejects Python versions below 3.11."""
     bin_dir = tmp_path / "mock_bin"
@@ -193,6 +201,7 @@ def test_setup_python_version_check(tmp_path: Path) -> None:
     assert "Python >= 3.11 is required. Found Python 3.10.12." in result.stderr
 
 
+@pytest.mark.slow
 def test_setup_smoke_test_when_cli_03_available(tmp_path: Path) -> None:
     """setup.sh runs and verifies smoke test when CLI-03 commands are available."""
     fake_venv = tmp_path / "mock_cli_venv"
@@ -229,6 +238,7 @@ def test_setup_smoke_test_when_cli_03_available(tmp_path: Path) -> None:
     assert "[6/8] Smoke test passed" in lines[5]
 
 
+@pytest.mark.slow
 def test_setup_smoke_test_failure_exits_nonzero(tmp_path: Path) -> None:
     """setup.sh reports failing command and exits non-zero if smoke test fails."""
     fake_venv = tmp_path / "mock_cli_fail_venv"

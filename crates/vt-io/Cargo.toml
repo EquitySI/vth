@@ -1,0 +1,22 @@
+[package]
+name = "vt-io"
+description = "Disk: the OHLCV store (one time-major Parquet dataset per bar size) on the Polars crate."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vt-core = { workspace = true }
+vt-frame = { workspace = true }
+# parquet (read and write the store), temporal (datetime arithmetic), semi_anti_join (tail dedupe),
+# partition_by (split a batch by period). Compile-time note: Spec 24 R-13.
+polars = { workspace = true, features = ["parquet", "temporal", "semi_anti_join", "partition_by", "strings", "diagonal_concat"] }
+chrono = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

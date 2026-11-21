@@ -5,7 +5,7 @@ checked against the compiled module with ``mypy.stubtest`` so they cannot drift.
 """
 
 import enum
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from types import ModuleType
 from typing import Any, Final, Literal, NoReturn, Self, TypeAlias, final, overload
@@ -49,7 +49,9 @@ __all__ = [
     "Rolling",
     "RuleCode",
     "Series",
+    "Simulator",
     "StopExecution",
+    "Store",
     "StoreError",
     "TargetContext",
     "VectorTradingError",
@@ -57,6 +59,8 @@ __all__ = [
     "_alpha_eval",
     "_panel_from_columns",
     "errors",
+    "metrics_catalog",
+    "panel_seconds",
     "simulate",
     "target_context",
     "version",
@@ -469,6 +473,7 @@ class BacktestResult:
     def assumptions(self) -> list[str]: ...
     def to_dict(self) -> dict[str, Any]: ...
 
+def metrics_catalog() -> list[tuple[str, str]]: ...
 def simulate(
     data: DataFrame,
     weights: Series,
@@ -477,7 +482,35 @@ def simulate(
     risk: RiskConfig | Mapping[str, Any] | None = None,
     instruments: Mapping[str, Mapping[str, float]] | None = None,
     cancel: CancelToken | None = None,
+    sectors: Mapping[str, str] | None = None,
 ) -> BacktestResult: ...
+
+@final
+class Simulator:
+    """The ledger one bar at a time (paper trading). Use it from one thread."""
+
+    def __new__(
+        cls,
+        profile: MarketProfile | Mapping[str, Any],
+        config: BacktestConfig | Mapping[str, Any] | None = None,
+        risk: RiskConfig | Mapping[str, Any] | None = None,
+        instruments: Mapping[str, Mapping[str, float]] | None = None,
+        sectors: Mapping[str, str] | None = None,
+        max_order_value: float | None = None,
+        max_orders_per_bar: int | None = None,
+    ) -> Simulator: ...
+    def step(
+        self,
+        time: datetime | str | int,
+        bars: Mapping[str, tuple[float, float, float, float, float]],
+        weights: Mapping[str, float],
+        last: bool = False,
+    ) -> dict[str, Any]: ...
+    def account(self) -> dict[str, Any]: ...
+    def pending(self) -> list[dict[str, Any]]: ...
+    def risk_state(self) -> dict[str, Any] | None: ...
+    def clear_halt(self) -> None: ...
+    def seed_positions(self, holdings: Mapping[str, tuple[float, float]]) -> None: ...
 
 # ---------------------------------------------------------------- progress and guards
 
@@ -705,3 +738,51 @@ class DataFrame:
 def _panel_from_columns(columns: Mapping[str, list[Any]]) -> DataFrame: ...
 @overload
 def _panel_from_columns(columns: Mapping[str, list[Any]], interval: str | None) -> DataFrame: ...
+
+@final
+class Store:
+    """The OHLCV store: one time-major Parquet dataset per bar size, ``1m`` and ``1d`` (Spec 27
+    section 6a). Bars go in as column lists; panels come out as ``DataFrame``."""
+
+    def __new__(cls, root: str) -> Self: ...
+    @property
+    def root(self) -> str: ...
+    def ingest(
+        self,
+        columns: Mapping[str, list[Any]],
+        source: str,
+        market: str,
+        interval: str,
+        suffix: str = "",
+        scale: float | None = None,
+    ) -> int: ...
+    def remove(self, selection_: Mapping[str, Any]) -> int: ...
+    def stamp(self) -> str: ...
+    def select(
+        self,
+        selection_: Mapping[str, Any],
+        sort: str | None = None,
+        descending: bool = False,
+        offset: int = 0,
+        limit: int | None = None,
+        columns: list[str] | None = None,
+    ) -> tuple[dict[str, list[Any]], int]: ...
+    def catalog(self) -> dict[str, list[Any]]: ...
+    def panel(self, selection_: Mapping[str, Any]) -> tuple[DataFrame, list[dict[str, Any]]]: ...
+
+def panel_seconds(interval: str) -> int: ...
+
+class _Ta:
+    """The operator module: list kernels and the table-driven ``call``."""
+
+    def call(
+        self, name: str, inputs: list[Series], params: Mapping[str, Any] | None = None
+    ) -> list[Series]: ...
+    def list_operators(self) -> list[dict[str, Any]]: ...
+    def blocked_methods(self) -> dict[str, str]: ...
+    def with_segments(
+        self, lengths: list[int], func: Callable[..., Any], *args: Any, **kwargs: Any
+    ) -> Any: ...
+    def __getattr__(self, name: str) -> Callable[..., Any]: ...
+
+ta: _Ta

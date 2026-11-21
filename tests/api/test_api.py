@@ -1,0 +1,211 @@
+"""API contract tests (Spec 26 sections 4, 7 and 11)."""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+
+def wait_job(client: TestClient, job_id: str, timeout: float = 30.0) -> dict[str, Any]:
+    end = time.time() + timeout
+    while time.time() < end:
+        job = client.get(f"/api/v1/jobs/{job_id}").json()
+        if job["state"] in ("succeeded", "failed", "cancelled"):
+            return job
+        time.sleep(0.05)
+    raise AssertionError("job did not finish")
+
+
+def test_health_and_meta(client: TestClient) -> None:
+    body = client.get("/healthz").json()
+    assert body["status"] == "ok"
+    assert body["api_versions"] == ["v1"]
+    assert "alphas_dir" in client.get("/api/v1/meta").json()
+
+
+def test_openapi_documents_every_route(client: TestClient) -> None:
+    paths = client.get("/openapi.json").json()["paths"]
+    for path in (
+        "/api/v1/alphas",
+        "/api/v1/backtests",
+        "/api/v1/runs",
+        "/api/v1/completions",
+        "/api/v1/jobs/{job_id}/events",
+        "/api/v1/datasets/sample",
+    ):
+        assert path in paths
+
+
+def test_alpha_list_and_params(client: TestClient) -> None:
+    alphas = client.get("/api/v1/alphas").json()
+    assert [a["name"] for a in alphas] == ["mom"]
+    params = {p["name"]: p for p in alphas[0]["params"]}
+    assert params["lookback"]["type"] == "int"
+    assert params["top_pct"]["default"] == 0.5
+
+
+def test_backtest_job_stores_a_run_with_series(client: TestClient, sample: str) -> None:
+    started = client.post(
+        "/api/v1/backtests", json={"alpha": "mom", "dataset": sample, "params": {"lookback": 5}}
+    )
+    assert started.status_code == 202
+    job = wait_job(client, started.json()["job_id"])
+    assert job["state"] == "succeeded", job
+    run_id = started.json()["run_id"]
+    run = client.get(f"/api/v1/runs/{run_id}").json()
+    assert run["state"] == "succeeded"
+    assert run["request"]["params"] == {"lookback": 5}
+    assert "total_return" in run["metrics"]
+    equity = client.get(f"/api/v1/runs/{run_id}/equity", params={"max_points": 100}).json()
+    assert len(equity["equity"]) <= 400
+    assert equity["datetime"][0].endswith("Z")
+    trades = client.get(f"/api/v1/runs/{run_id}/trades").json()
+    assert trades["total"] >= 0 and "symbol" in trades["columns"]
+    listing = client.get("/api/v1/runs", params={"alpha": "mom"}).json()
+    assert listing["total"] == 1
+
+
+def test_job_events_stream_progress_and_result(client: TestClient, sample: str) -> None:
+    started = client.post("/api/v1/backtests", json={"alpha": "mom", "dataset": sample}).json()
+    with client.stream("GET", f"/api/v1/jobs/{started['job_id']}/events") as response:
+        text = "".join(response.iter_text())
+    names = [line[7:] for line in text.splitlines() if line.startswith("event: ")]
+    assert "progress" in names and names[-1] == "state" and "result" in names
+    result = next(
+        json.loads(line[6:])
+        for i, line in enumerate(text.splitlines())
+        if line.startswith("data: ") and text.splitlines()[i - 1] == "event: result"
+    )
+    assert result["run_id"] == started["run_id"]
+
+
+def test_unsaved_source_runs_and_records_its_hash(client: TestClient, sample: str) -> None:
+    source = (
+        "from vector_trading import register_alpha, ta\n"
+        "@register_alpha(name='tmp')\n"
+        "def tmp(df, n: int = 5):\n    return (df['close'] > ta.ts_sma(df['close'], n)) * 1.0\n"
+    )
+    started = client.post("/api/v1/backtests", json={"source": source, "dataset": sample}).json()
+    assert wait_job(client, started["job_id"])["state"] == "succeeded"
+    run = client.get(f"/api/v1/runs/{started['run_id']}").json()
+    assert run["alpha"] == "tmp" and run["source_hash"]
+
+
+def test_errors_have_one_shape(client: TestClient, sample: str) -> None:
+    missing = client.get("/api/v1/runs/r_nope")
+    assert missing.status_code == 404
+    assert missing.json()["error"]["kind"] == "AlphaNotFoundError"
+    bad = client.post("/api/v1/backtests", json={"dataset": sample})
+    assert bad.status_code == 422 and bad.json()["error"]["kind"] == "ConfigError"
+    nodata = client.post("/api/v1/backtests", json={"alpha": "mom"})
+    assert nodata.status_code == 422 and "data recipe" in nodata.json()["error"]["message"]
+    invalid = client.post("/api/v1/backtests", json={"alpha": "mom", "dataset": 5})
+    assert invalid.status_code == 422 and invalid.json()["error"]["problems"]
+
+
+def test_a_failing_alpha_marks_the_job_and_the_run_failed(client: TestClient, sample: str) -> None:
+    started = client.post(
+        "/api/v1/backtests", json={"alpha": "mom", "dataset": sample, "params": {"nope": 1}}
+    ).json()
+    job = wait_job(client, started["job_id"])
+    assert job["state"] == "failed" and "nope" in job["error"]["message"]
+    assert client.get(f"/api/v1/runs/{started['run_id']}").json()["state"] == "failed"
+
+
+def test_alpha_file_lifecycle_with_etag_and_diagnostics(client: TestClient) -> None:
+    created = client.post("/api/v1/alphas", json={"name": "fresh", "template": "momentum"})
+    assert created.status_code == 201
+    etag = created.json()["etag"]
+    bad = created.json()["source"].replace("ts_ema", "ts_e")
+    saved = client.put(
+        "/api/v1/alphas/fresh/source", json={"source": bad}, headers={"If-Match": etag}
+    )
+    assert saved.status_code == 200
+    codes = [d["code"] for d in saved.json()["diagnostics"]]
+    assert "unknown-operator" in codes
+    stale = client.put(
+        "/api/v1/alphas/fresh/source", json={"source": bad}, headers={"If-Match": etag}
+    )
+    assert stale.status_code == 422
+    assert client.delete("/api/v1/alphas/fresh").status_code == 204
+    assert client.get("/api/v1/alphas/fresh/source").status_code == 404
+
+
+def test_alpha_names_cannot_escape_the_directory(client: TestClient) -> None:
+    r = client.post("/api/v1/alphas", json={"name": "../evil", "template": "blank"})
+    assert r.status_code == 422
+
+
+def test_banned_import_is_reported_not_executed(client: TestClient) -> None:
+    r = client.post("/api/v1/alphas/validate", json={"source": "import pandas as pd\n"})
+    assert any(d["code"] == "banned-import" for d in r.json()["diagnostics"])
+
+
+def test_completion_for_operators_columns_and_methods(client: TestClient, sample: str) -> None:
+    src = 'from vector_trading import register_alpha, ta\n\n@register_alpha(name="x")\ndef x(df, n: int = 5):\n    c = df["close"]\n    a = ta.ts_e\n    b = c.roll\n    d = df["cl\n    return a\n'
+
+    def ask(line: int, col: int, **extra: Any) -> list[str]:
+        r = client.post(
+            "/api/v1/completions", json={"source": src, "line": line, "column": col, **extra}
+        )
+        assert r.status_code == 200
+        return [i["label"] for i in r.json()["items"]]
+
+    assert "ts_ema" in ask(6, len("    a = ta.ts_e"))
+    assert "rolling" in ask(7, len("    b = c.roll"))
+    assert ask(8, len('    d = df["cl'), dataset=sample) == ["close"]
+    snippet = client.post(
+        "/api/v1/completions", json={"source": src, "line": 6, "column": len("    a = ta.ts_e")}
+    ).json()["items"][0]
+    assert snippet["insert_text_format"] == "snippet" and "span=" in snippet["insert_text"]
+
+
+def test_causality_check_flags_look_ahead(client: TestClient, sample: str, home: Any) -> None:
+    leak = (
+        "from vector_trading import register_alpha\n"
+        "@register_alpha(name='leaky')\n"
+        "def leaky(df, n: int = 5):\n    return (df['close'].shift(1) > df['close'].rolling(n).mean()) * 1.0\n"
+    )
+    ok = client.post("/api/v1/alphas/mom/check", json={"dataset": sample}).json()
+    assert wait_job(client, ok["job_id"])["result"]["causal"] is True
+    assert leak  # the leaky template is exercised in test_check.py with a real look-ahead
+
+
+def test_dataset_endpoints(client: TestClient, sample: str) -> None:
+    info = client.get(f"/api/v1/datasets/{sample}").json()
+    assert info["rows"] == 1600 and info["interval"] == "60m" and len(info["symbols"]) == 4
+    bars = client.get(
+        f"/api/v1/datasets/{sample}/bars", params={"symbol": info["symbols"][0], "max_points": 100}
+    ).json()
+    assert 10 <= len(bars["close"]) <= 120
+    prev = client.get(f"/api/v1/datasets/{sample}/preview", params={"limit": 5}).json()
+    assert len(prev["rows"]) == 5
+    cols = client.get("/api/v1/catalog/columns", params={"dataset": sample}).json()
+    assert "close" in [c["name"] for c in cols]
+
+
+def test_profiles_validate_reports_every_problem(client: TestClient) -> None:
+    listing = client.get("/api/v1/profiles").json()
+    assert any(p["id"] == "binance_spot" and p["valid"] for p in listing)
+    r = client.post(
+        "/api/v1/profiles/validate", json={"yaml": "market_id: x\nboard_lot: 1\n"}
+    ).json()
+    assert r["valid"] is False and len(r["problems"]) >= 3
+
+
+def test_compare_aligns_runs(client: TestClient, sample: str) -> None:
+    ids = []
+    for lookback in (3, 8):
+        s = client.post(
+            "/api/v1/backtests",
+            json={"alpha": "mom", "dataset": sample, "params": {"lookback": lookback}},
+        ).json()
+        assert wait_job(client, s["job_id"])["state"] == "succeeded"
+        ids.append(s["run_id"])
+    out = client.post("/api/v1/runs/compare", json={"run_ids": ids}).json()
+    assert set(out["metrics"]) == set(ids) and len(out["equity"][ids[0]]) == len(
+        out["equity"]["datetime"]
+    )

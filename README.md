@@ -19,71 +19,51 @@
 
 ---
 
-## 🏗️ High-Level System Architecture
+## 🏗️ Architecture
+
+One Python process serves the API and the UI; the hot paths are Rust (see `specs/25` and `specs/26`).
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────────┐
-│                    Standalone Quantitative Architecture                         │
-│                                                                                 │
-│   CLI Interface: pbt (Typer & Rich)                                             │
-│   • pbt simulate / backtest        • pbt profiles list/show/val/init            │
-│   • pbt optimize (grid sweep)      • pbt alphas list                            │
-│   • pbt runs list / show           • pbt data inspect                           │
-└───────────────────┬────────────────────────────────────────┬────────────────────┘
-                    │ In-Process Python Calls                ▲
-                    │                                        │ Node child_process (Only CLI)
-                    ▼                                        │
-┌────────────────────────────────────────┐  ┌────────────────┴────────────────────┐
-│      VectorTrading Core Engine         │  │       Next.js Web UI (web/)         │
-│                                        │  │                                     │
-│ • vector_trading.core (DataFrame, TA)  │  │ • Fullstack React 19 & TailwindCSS  │
-│ • vector_trading.engine (Backtest, OMS)│  │ • TradingView Lightweight Charts    │
-│ • vector_trading.optimize (Snapshots)  │  │ • Dynamic Parameter Form Studio    │
-│ • Database: SQLite (alpha.sqlite3)     │  │ • Route Handlers call `pbt ...`     │
-└───────────────────▲────────────────────┘  └─────────────────────────────────────┘
-                    │ In-Process Microsecond Calls
-┌───────────────────┴────────────────────┐
-│      Terminal TUI (pbt tui)            │
-│ • Pure Python (Textual & Rich)         │
-│ • 4-Cockpit Terminal Workspace         │
-│ • Zero Web/Node Dependencies           │
-└────────────────────────────────────────┘
+ Browser (Vite + React + TypeScript)         Python process (uvicorn, 127.0.0.1)           Rust, in-process
+┌──────────────────────────────┐ HTTP/JSON  ┌───────────────────────────────────┐ PyO3  ┌────────────────────────┐
+│ Alpha Studio (Monaco editor, │ + SSE      │ server/   FastAPI, thin routes     │ ────► │ vector_trading._core   │
+│ autocomplete, diagnostics),  │ ◄────────► │ services/ data, alphas, backtest,  │       │ Series / DataFrame on  │
+│ runs, charts, datasets       │            │           store, jobs, completion  │       │ the Polars crate, ta   │
+│ types generated from OpenAPI │            │ host/     alpha + operator registry│       │ (148 operators),       │
+└──────────────────────────────┘            └───────────────────────────────────┘       │ simulated broker       │
+                                                                                         └────────────────────────┘
 ```
+
+* **Alphas are plain Python files** in `alphas/` (`@register_alpha`), written against the Rust `Series`.
+* **Indicators are Rust on Polars** (rolling, ewm, shift, cumulative sums as expressions, not loops).
+* **The server runs your alpha code** with no login: it binds `127.0.0.1` and writes only inside `alphas/`.
 
 ---
 
-## ⚡ Standalone CLI & Simple Next.js Web Stack (`pbt`)
-
-VectorTrading provides a 100% standalone Python CLI (`pbt`) powered by Typer and Rich. It interacts directly in-process with the core engine and SQLite database—**zero background server or daemon required**. The Next.js Web UI operates on a **simple stack that calls only the CLI**:
+## ⚡ Run it
 
 ```bash
-# 1. Submit a simulation / backtest standalone (in-process, no server needed)
-pbt simulate --strategy alphas/sample_momentum.py --profile vn_stock_hsx
-
-# 2. Run hyperparameter grid search and store immutable snapshots in alpha.sqlite3
-pbt optimize --strategy alphas/vn30f_trend_atr.py \
-             --grid "fast_span=[8,10,12]" \
-             --grid "slow_span=[20,30]" \
-             --constraint "fast_span < slow_span" \
-             --profile vn_futures_vn30
-
-# 3. Query, filter by alpha/profile, and paginate historical simulation runs
-pbt runs list --alpha vn30f --profile vn_futures_vn30 --page 1 --page-size 10
-
-# 4. Inspect specific run details and paginate through ranked parameter steps
-pbt runs show <RUN_ID> --page 1 --page-size 10 --objective sharpe_ratio
-
-# 5. List and validate market profiles (built-in and custom YAML/JSON profiles)
-pbt profiles list
-pbt profiles validate profiles/my_custom_exchange.yaml
-
-# 6. Introspect registered alpha strategies and parameter signatures
-pbt alphas list --strategy alphas/sample_momentum.py
-
-# 7. Launch Python Textual TUI (pure terminal) or Next.js Web UI (browser)
-pbt tui
-pbt ui --open
+python3 -m venv .venv && source .venv/bin/activate
+pip install maturin && maturin develop --release   # builds the Rust extension and installs the package
+(cd web && npm install && npm run build)           # builds the UI into web/dist
+pbt sample                                         # writes data/sample_panel.parquet
+pbt serve                                          # UI and API on http://127.0.0.1:8000  (API docs: /docs)
 ```
+
+During UI development run `pbt serve` and `cd web && npm run dev` (Vite on :5173 proxies `/api`).
+
+```bash
+pbt alphas                                          # list alphas and their parameters
+pbt backtest sample_momentum -p lookback=10         # run from the terminal; the run is stored
+npm run export:api && npm run gen:api               # (in web/) regenerate the TypeScript API types
+pytest && (cd web && npm run check)                 # tests; Playwright flows: npx playwright test
+```
+
+The editor offers completion for every `ta.*` operator (kind, memory class, tier and parameters),
+dataset columns inside `df["..."]`, and the `Series` API; it flags unknown operators, banned imports
+and look-ahead patterns while you type. **Check causality** runs the prefix test of Spec 06.
+**Optimize** sweeps a grid (`8..16:2`, `[1,2,3]`, a constraint like `fast < slow`), ranks combinations by their
+*training* objective only, and reports the held-out test period with overfitting indicators.
 
 ---
 
@@ -112,35 +92,102 @@ def dual_momentum_alpha(
     return is_top_decile.astype(float)
 ```
 
-### 2. Run a Backtest (Vietnam Stock Market with T+2.5)
+### 2. Run a Backtest (Vietnam stocks on HOSE)
 ```python
-from vector_trading import DataFrame, BacktestEngine, get_alpha, get_profile
+from vector_trading import _core, evaluate, get_alpha, discover_alphas
+from vector_trading.services import data, profiles
+from vector_trading.services.settings import load_settings
 
-# Load historical multi-asset data as custom DataFrame
-df = DataFrame.read_parquet("data/sample_vn30_panel.parquet")
+settings = load_settings()
+discover_alphas(settings.alphas_dir)
 
-# Run backtest with registered alpha
-engine = BacktestEngine(profile=get_profile("vn_stock_hsx"))
-result = engine.run(df=df, alpha_fn=get_alpha("sample_momentum").fn)
+df = data.load_panel(settings, "sample_vn30_panel")        # a Rust DataFrame (Polars crate)
+weights = evaluate(get_alpha("sample_momentum"), df, {"lookback": 20})
+result = _core.simulate(df, weights, profiles.get_profile(settings, "vn_stock_hose"))
+print(result.metrics)
+```
+The same run from the terminal: `pbt backtest sample_momentum -p lookback=20`.
 
-print(result.summary())
+### 3. Download Data (Parquet, background job)
+Open **Datasets -> Download** in the UI, or call the API. A download is a job: it reports a percentage
+over Server-Sent Events and keeps running when you leave the page.
+
+```bash
+curl -X POST localhost:8000/api/v1/downloads -H 'content-type: application/json' -d '{
+  "source": "vietnam", "market": "hose", "symbols": ["FPT", "ACB", "VCB"],
+  "interval": "1d", "start": "2022-01-01", "dataset_id": "vn_banks_daily"}'
 ```
 
-### 3. Local Alpha Blending (Ensemble Strategy)
+| Source | Markets | Notes |
+| :--- | :--- | :--- |
+| `vietnam` | HOSE, HNX, UPCOM, ETF, VN30 futures, indices | Prices in VND. Baskets VN30, VN100, HNX30 and more. Intraday history is limited to about 31 days. Futures are scaled by 100,000 (value of one contract). Indices are data only. |
+| `binance` | spot and USDT perpetual futures | Public market-data endpoints, no key needed. Perpetuals are named `BTCUSDT.PERP` so spot and futures coexist. |
+| `yahoo` | global equities, ETFs, indices, FX | Daily bars end at 00:00 UTC of the next day. |
+| `synthetic` | random walk | Offline, for trying the tools. |
+
+Datasets are `data/{id}.parquet` with a `{id}.meta.json` record (source, market, request), so a
+dataset can be **refreshed** from its last bar. Every download is **live** by default: a realtime feed
+adds each bar as it closes (never a bar still forming) and tracks the latest prices, so a live run
+always has current data. Stop or restart it with **Go live** in the viewer, or untick *Keep it live*. In the viewer you can filter and page rows, see
+per-symbol statistics and data-quality checks, draw candles, and **merge** datasets (union or join) and
+save the result. Built-in profiles `vn_stock_hose`, `vn_stock_hnx`, `vn_stock_upcom` and
+`vn_futures_vn30` do not model T+2 settlement, the 0.1 % sell tax, price bands or margin
+(see `specs/27_DATA_SOURCES_AND_DATASET_TOOLS.md`). `scripts/smoke_sources.py` checks the live
+vendors by hand.
+
+### 4. One OHLCV store, cross-market alphas
+Every download also lands in **one Polars frame** (`data/store/ohlcv.parquet`) with `market`, `source`,
+`symbol`, `instrument` and `interval` columns. Open **OHLCV store** in the UI to filter it by market,
+symbol or any column, tick instruments, and save them as one panel. Markets close at different times, so
+a panel picks a **clock** instrument and stamps the others on its bar ends with their latest *already
+closed* bar, never a later one. Alphas then read another instrument with `ta.ref(close, symbol="VN30")`:
+
+```bash
+.venv/bin/python scripts/seed_ohlcv.py     # real data: VN30 futures, index, stocks, crypto spot + perp
+```
+
+The `alphas/` folder has examples on it: `vn30f_trend_vol`, `vn30f_basis_reversion` (futures vs the VN30
+index), `vn30f_breadth_regime` (VN30 stock breadth), `vn30f_btc_risk_on` (Bitcoin as a risk gauge),
+`btc_perp_basis_trend` (perpetual premium over spot) and `crypto_perp_momentum_ls`. They are examples of
+the mechanics, not recommendations: the seed script prints the in-sample result of each, and some lose money.
+
+### 5. New alpha: select data, transform, code
+**Alphas → New alpha** is three steps. *Select datasets* from the OHLCV store (the same instrument may be
+stored at 1-minute and daily). *Transform & merge* brings them to one panel: a bar size, a clock
+instrument, and per instrument which stored size to read; finer bars are resampled up, coarser ones are
+stamped on the clock's bars with their latest closed bar. *Alpha code* gives a readable random name
+(`amber_falcon`, re-roll as you like) and a starting template whose first lines are the generated
+`data={...}` block; `df` is that panel. A run needs no dataset: the alpha builds its own.
+
 ```python
-from vector_trading import DataFrame, Series, BacktestEngine, get_alpha, get_profile
+@register_alpha(
+    name="calm_walrus",
+    data={
+        "instruments": ["VN30F1M", "VN30", "BTCUSDT.PERP"],
+        "interval": "1h",
+        "read_at": {"VN30F1M": "1m", "VN30": "1d", "BTCUSDT.PERP": "1m"},
+        "align_to": "VN30F1M",
+    },
+)
+def calm_walrus(df, target="VN30F1M", ...): ...
+```
 
-df = DataFrame.read_parquet("data/sample_vn30_panel.parquet")
+### 6. Browse alphas, build a pool
+**Alphas** lists every alpha with its latest backtest (Sharpe, Return, Max DD, Turnover and more).
+Search and filter by profile, dataset or a metric limit, tick alphas to put them in the **pool**, and
+the Pool tab shows how their daily returns correlate, the equal-weight pool against each member, and
+which other alphas would add the least correlation. A click on an alpha opens its dialog: metrics,
+equity, every run, parameters and code. The theme follows the system (or choose Light or Dark).
 
-# Combine two registered alphas locally: 0.4 * Alpha_1 + 0.6 * Alpha_2
-def ensemble_strategy(df: DataFrame) -> Series:
-    a1 = get_alpha("sample_momentum").fn(df, lookback=20)
-    a2 = get_alpha("vn30f_trend_atr").fn(df, fast_span=10, slow_span=30)
+### 7. Local Alpha Blending (Ensemble Strategy)
+```python
+from vector_trading import DataFrame, Series, get_alpha, register_alpha
+
+@register_alpha("ensemble", description="0.4 * momentum + 0.6 * a second alpha")
+def ensemble(df: DataFrame, lookback: int = 20) -> Series:
+    a1 = get_alpha("sample_momentum").fn(df, lookback=lookback)
+    a2 = get_alpha("dual_momentum").fn(df)
     return 0.4 * a1 + 0.6 * a2
-
-engine = BacktestEngine(profile=get_profile("vn_stock_hsx"))
-result = engine.run(df=df, alpha_fn=ensemble_strategy)
-print(result.summary())
 ```
 
 ---
