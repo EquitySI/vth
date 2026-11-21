@@ -48,6 +48,50 @@
     "stream": true
   },
   {
+    "name": "chat harnesses",
+    "stream": false
+  },
+  {
+    "name": "chat harnesses list",
+    "stream": false
+  },
+  {
+    "name": "chat harnesses set",
+    "stream": false
+  },
+  {
+    "name": "chat models",
+    "stream": false
+  },
+  {
+    "name": "chat search",
+    "stream": false
+  },
+  {
+    "name": "chat send",
+    "stream": true
+  },
+  {
+    "name": "chat sessions delete",
+    "stream": false
+  },
+  {
+    "name": "chat sessions list",
+    "stream": false
+  },
+  {
+    "name": "chat sessions new",
+    "stream": false
+  },
+  {
+    "name": "chat sessions rename",
+    "stream": false
+  },
+  {
+    "name": "chat sessions show",
+    "stream": false
+  },
+  {
     "name": "check",
     "stream": true
   },
