@@ -10,10 +10,12 @@ from vector_trading.services.chat.drivers.base import (
     terminate_process_tree,
 )
 from vector_trading.services.chat.drivers.claude import ClaudeDriver
+from vector_trading.services.chat.drivers.codex import CodexDriver
 
 __all__ = [
     "AntigravityDriver",
     "ClaudeDriver",
+    "CodexDriver",
     "Driver",
     "DriverResult",
     "ModelInfo",
