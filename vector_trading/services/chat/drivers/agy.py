@@ -1,0 +1,312 @@
+"""Antigravity (agy) driver for coding agent chat.
+
+Implements CLI discovery, model enumeration, and streaming non-interactive print mode
+via ``agy -p "<text>" --model <m> [--conversation <id>] --output-format stream-json``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+from vector_trading.errors import CancelledError, ConfigError
+from vector_trading.services.chat.drivers.base import (
+    Driver,
+    ModelInfo,
+    SendRequest,
+    terminate_process_tree,
+)
+
+__all__ = ["AntigravityDriver"]
+
+logger = logging.getLogger(__name__)
+
+ANSI_ESCAPE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+
+SPINNER_CHARS = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
+DEFAULT_AGY_MODELS = [
+    ModelInfo("gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)", is_default=True),
+    ModelInfo("gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"),
+    ModelInfo("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
+    ModelInfo("claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)"),
+    ModelInfo("claude-opus-4-6-thinking", "Claude Opus 4.6 (Thinking)"),
+    ModelInfo("gpt-oss-120b-medium", "GPT-OSS 120B (Medium)"),
+]
+
+
+class AntigravityDriver(Driver):
+    """Driver for the Antigravity (agy) coding agent CLI."""
+
+    def __init__(self) -> None:
+        self.name = "agy"
+        self.display_name = "Antigravity"
+        self.binary_names = ["agy"]
+        self.default_model = "gemini-3.8-flash-low"
+        self._active_proc: subprocess.Popen[Any] | None = None
+        self._cancelled = False
+        self._lock = threading.Lock()
+
+    def _candidate_paths(self) -> list[Path]:
+        candidates: list[Path] = []
+        which_path = shutil.which("agy")
+        if which_path:
+            candidates.append(Path(which_path))
+
+        home = Path.home()
+        candidates.extend(
+            [
+                home / ".local" / "bin" / "agy",
+                home / ".cargo" / "bin" / "agy",
+                home / ".npm-global" / "bin" / "agy",
+                Path("/usr/local/bin/agy"),
+                Path("/opt/homebrew/bin/agy"),
+            ]
+        )
+
+        if sys.platform == "win32":
+            local_app_data = os.environ.get("LOCALAPPDATA")
+            if local_app_data:
+                candidates.append(Path(local_app_data) / "Programs" / "agy" / "agy.exe")
+            app_data = os.environ.get("APPDATA")
+            if app_data:
+                candidates.append(Path(app_data) / "npm" / "agy.cmd")
+            candidates.append(home / ".cargo" / "bin" / "agy.exe")
+
+        seen: set[str] = set()
+        unique: list[Path] = []
+        for path in candidates:
+            resolved = str(path.resolve()) if path.exists() else str(path)
+            if resolved not in seen:
+                seen.add(resolved)
+                unique.append(path)
+        return unique
+
+    def detect(self, configured_path: str | None = None) -> tuple[str | None, str | None]:
+        """Detect agy path and version. Configured path overrides auto-detection."""
+        if configured_path:
+            p = Path(configured_path).resolve()
+            if p.is_file() and os.access(p, os.X_OK):
+                ver = self._probe_version(str(p))
+                if ver is not None:
+                    return (str(p), ver)
+            return (None, None)
+
+        for candidate in self._candidate_paths():
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                ver = self._probe_version(str(candidate))
+                if ver is not None:
+                    return (str(candidate.resolve()), ver)
+        return (None, None)
+
+    def _probe_version(self, path: str) -> str | None:
+        try:
+            res = subprocess.run(  # noqa: S603
+                [path, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            if res.returncode == 0:
+                out = res.stdout.strip()
+                if out:
+                    return out.splitlines()[0].strip()
+                err = res.stderr.strip()
+                if err:
+                    return err.splitlines()[0].strip()
+        except Exception:
+            return None
+        return None
+
+    def models(self, binary_path: str) -> list[ModelInfo]:
+        """Query available models from agy models."""
+        try:
+            res = subprocess.run(  # noqa: S603
+                [binary_path, "models"],
+                capture_output=True,
+                text=True,
+                timeout=10.0,
+                check=False,
+            )
+            if res.returncode == 0:
+                lines = res.stdout.splitlines()
+                parsed: list[ModelInfo] = []
+                for line in lines:
+                    clean = ANSI_ESCAPE.sub("", line).strip()
+                    if not clean or clean.startswith(SPINNER_CHARS):
+                        continue
+                    parts = clean.split(None, 1)
+                    if parts:
+                        m_id = parts[0]
+                        m_name = parts[1] if len(parts) > 1 else m_id
+                        parsed.append(
+                            ModelInfo(
+                                id=m_id,
+                                name=m_name,
+                                is_default=(m_id == self.default_model),
+                            )
+                        )
+                if parsed:
+                    return parsed
+        except Exception as exc:
+            logger.debug("Failed to query models from %s: %s", binary_path, exc)
+
+        return list(DEFAULT_AGY_MODELS)
+
+    def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
+        """Stream reply events for a prompt."""
+        argv = [binary_path, "-p", request.prompt]
+        model = request.model or self.default_model
+        argv.extend(["--model", model])
+        if request.conversation_id:
+            argv.extend(["--conversation", request.conversation_id])
+        argv.extend(["--output-format", "stream-json"])
+        if request.extra_args:
+            argv.extend(request.extra_args)
+
+        self._cancelled = False
+        stop_watcher = threading.Event()
+
+        def watch_cancel(proc: subprocess.Popen[Any]) -> None:
+            while not stop_watcher.wait(0.05):
+                if self._cancelled or (
+                    request.cancel_token is not None
+                    and getattr(request.cancel_token, "cancelled", False)
+                ):
+                    self._cancelled = True
+                    terminate_process_tree(proc)
+                    return
+
+        try:
+            proc = subprocess.Popen(  # noqa: S603
+                argv,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                start_new_session=(sys.platform != "win32"),
+            )
+        except Exception as exc:
+            raise ConfigError(f"Failed to start harness '{binary_path}': {exc}") from exc
+
+        with self._lock:
+            self._active_proc = proc
+
+        watcher_thread = threading.Thread(
+            target=watch_cancel, args=(proc,), name="agy-cancel-watch", daemon=True
+        )
+        watcher_thread.start()
+
+        conversation_id: str | None = request.conversation_id
+        accumulated_text = ""
+        deltas_emitted = 0
+        final_usage: dict[str, Any] | None = None
+        status = "SUCCESS"
+
+        try:
+            if proc.stdout is not None:
+                for line in proc.stdout:
+                    if self._cancelled:
+                        break
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        data = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+
+                    if not isinstance(data, dict):
+                        continue
+
+                    if "conversation_id" in data and not conversation_id:
+                        conversation_id = str(data["conversation_id"])
+
+                    ev_type = data.get("event")
+                    if ev_type == "step_update":
+                        step = data.get("step_update", {})
+                        if isinstance(step, dict):
+                            conv = step.get("conversation_id")
+                            if conv and not conversation_id:
+                                conversation_id = str(conv)
+                            text_delta = step.get("text_delta")
+                            if text_delta:
+                                accumulated_text += text_delta
+                                deltas_emitted += 1
+                                yield {"event": "delta", "text": text_delta}
+                            if "usage" in step and isinstance(step["usage"], dict):
+                                final_usage = step["usage"]
+                    elif ev_type == "result":
+                        res = data.get("result", {})
+                        if isinstance(res, dict):
+                            conv = res.get("conversation_id")
+                            if conv:
+                                conversation_id = str(conv)
+                            res_text = res.get("response", "")
+                            if "usage" in res and isinstance(res["usage"], dict):
+                                final_usage = res["usage"]
+                            if "status" in res:
+                                status = str(res["status"])
+                            if not accumulated_text and res_text:
+                                accumulated_text = res_text
+                                deltas_emitted += 1
+                                yield {"event": "delta", "text": res_text}
+                    elif "response" in data and "status" in data:
+                        # Plain JSON response fallback
+                        conv = data.get("conversation_id")
+                        if conv:
+                            conversation_id = str(conv)
+                        res_text = data.get("response", "")
+                        if "usage" in data and isinstance(data["usage"], dict):
+                            final_usage = data["usage"]
+                        status = str(data.get("status", "SUCCESS"))
+                        if not accumulated_text and res_text:
+                            accumulated_text = res_text
+                            deltas_emitted += 1
+                            yield {"event": "delta", "text": res_text}
+        finally:
+            stop_watcher.set()
+            watcher_thread.join(timeout=0.5)
+            with self._lock:
+                self._active_proc = None
+
+        proc.wait()
+
+        if self._cancelled or (
+            request.cancel_token is not None and getattr(request.cancel_token, "cancelled", False)
+        ):
+            raise CancelledError("Chat send was cancelled")
+
+        if proc.returncode != 0:
+            err_output = proc.stderr.read() if proc.stderr else ""
+            raise ConfigError(
+                f"Harness '{self.name}' exited with code {proc.returncode}: {err_output.strip()}"
+            )
+
+        if deltas_emitted == 0 and accumulated_text:
+            yield {"event": "delta", "text": accumulated_text}
+
+        yield {
+            "event": "result",
+            "conversation_id": conversation_id,
+            "response": accumulated_text,
+            "usage": final_usage,
+            "status": status,
+        }
+
+    def cancel(self) -> None:
+        """Cancel the active process."""
+        self._cancelled = True
+        with self._lock:
+            if self._active_proc is not None:
+                terminate_process_tree(self._active_proc)
