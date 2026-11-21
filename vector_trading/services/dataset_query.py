@@ -439,7 +439,7 @@ def merge(settings: Settings, body: dict[str, Any]) -> dict[str, Any]:
         if set(downloads._SCHEMA) <= set(merged.columns):
             data_service.to_panel(merged)  # refuse to save a panel the engine would reject
         settings.data_dir.mkdir(parents=True, exist_ok=True)
-        merged.write_parquet(settings.data_dir / f"{target}.parquet")
+        data_service.write_parquet_atomic(merged, settings.data_dir / f"{target}.parquet")
         downloads.meta_path(settings, target).write_text(
             json.dumps(
                 {

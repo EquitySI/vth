@@ -9,10 +9,13 @@ and write files.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import math
+import os
 import random
 import re
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -44,9 +47,24 @@ def _path(settings: Settings, dataset_id: str) -> Path:
     raise DataError(f"dataset '{dataset_id}' was not found in {settings.data_dir}.")
 
 
+def write_parquet_atomic(frame: pl.DataFrame, target: Path) -> None:
+    """Write ``frame`` to ``target`` so that a reader sees the old file or the new one, never a
+    half-written one (a live feed rewrites a dataset while the list and the UI read it)."""
+    temp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        frame.write_parquet(temp)
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def _read(path: Path) -> pl.DataFrame:
     try:
-        return pl.read_parquet(path) if path.suffix == ".parquet" else pl.read_csv(path)
+        if path.suffix == ".parquet":
+            # One read of the whole file: Polars opens a path twice (footer, then data), and a
+            # live feed may replace the file in between.
+            return pl.read_parquet(io.BytesIO(path.read_bytes()))
+        return pl.read_csv(path)
     except Exception as exc:
         raise DataError(f"cannot read {path.name}: {exc}. Check that it is a valid file.") from exc
 
@@ -306,7 +324,7 @@ def generate_sample(
             rows["close"].append(price)
             rows["volume"].append(rng.uniform(500, 5000) * (1 + 10 * abs(price / open_ - 1)))
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    pl.DataFrame(rows).write_parquet(settings.data_dir / f"{dataset_id}.parquet")
+    write_parquet_atomic(pl.DataFrame(rows), settings.data_dir / f"{dataset_id}.parquet")
     return dataset_info(settings, dataset_id)
 
 
