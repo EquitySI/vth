@@ -1,4 +1,4 @@
-.PHONY: install format lint types test check clean
+.PHONY: install format lint types test check check-rust check-web check-apps check-all clean
 
 VENV_DIR ?= .venv
 VENV_BIN := $(if $(wildcard $(VENV_DIR)/bin),$(VENV_DIR)/bin/,)
@@ -46,3 +46,20 @@ clean:
 	@rm -rf .mypy_cache .ruff_cache .pytest_cache .coverage htmlcov dist build *.egg-info
 	@find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 	@find . -type f -name "*.py[cod]" -delete 2>/dev/null || true
+
+# The Rust core (Spec 25): format, lint, test.
+check-rust:
+	cargo fmt --all --check
+	cargo clippy --workspace --all-targets -- -D warnings
+	cargo test --workspace
+
+# The web UI (Spec 28 WEB-*): types, unit tests, build.
+check-web:
+	cd web && npm run check
+
+# The clients of the CLI: the terminal UI, and the desktop app (needs the Tauri system libraries).
+check-apps:
+	cd apps/tui && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+	cd apps/desktop/src-tauri && cargo test --lib
+
+check-all: check check-rust check-web check-apps
