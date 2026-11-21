@@ -39,7 +39,44 @@ The first implemented driver is **Antigravity (`agy`)**. All other drivers follo
 | `agy` | `agy` | Implemented | Print mode (`agy -p "<text>" --model <m> [--conversation <id>] --output-format stream-json`) |
 | `claude` | `claude` | Implemented | Print mode (`claude -p "<text>" [--model <m>] [--resume <id>] --verbose --output-format stream-json --include-partial-messages`) |
 | `codex` | `codex` | Implemented | Exec mode (`codex exec --json --skip-git-repo-check [-m <model>] <prompt>`, resume with `codex exec resume <thread_id> <prompt>`) |
-| `omp` / `pi` | `omp`, `pi` | Planned | oh-my-pi CLI integration |
+| `omp` | `omp` | Implemented | Print mode (`omp -p "<text>" --model <m> [--resume <id>] --mode json`) |
+| `pi` | `pi` | Planned | Upstream project (CLI flags differ: `--session` vs `--resume`, text `--list-models`) |
+
+---
+
+### 2.1 Antigravity Protocol (`agy`)
+
+Print mode invocation:
+`agy -p "<text>" --model <m> [--conversation <id>] --output-format stream-json`
+
+Event stream format:
+- Init event: `{"event": "init", "conversation_id": "...", "init": {...}}`
+- Step update: `{"event": "step_update", "step_update": {"text_delta": "...", "usage": {...}}}`
+- Result event: `{"event": "result", "result": {"response": "...", "status": "SUCCESS", "usage": {...}}}`
+
+---
+
+### 2.2 oh-my-pi Protocol (`omp`)
+
+Non-interactive print mode invocation:
+`omp -p --mode json [--model <model>] [--resume <session_id>] [extra_args...] <prompt>`
+
+The user's prompt text is passed unchanged as an argument element.
+
+Event stream format (line-delimited JSON on stdout):
+1. **Session header**:
+   `{"type": "session", "version": 3, "id": "<session_uuid>", "timestamp": "...", "cwd": "..."}`
+   The `id` field provides the harness session ID for subsequent `--resume <session_id>` turns.
+2. **Text deltas**:
+   `{"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "contentIndex": 1, "delta": "..."}}`
+   Emits incremental tokens/chunks as `delta` events.
+3. **Turn completion & usage**:
+   `{"type": "turn_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "..."}], "usage": {"input": N, "output": M, "totalTokens": T}, "stopReason": "stop"}}`
+   Optionally followed by `{"type": "agent_end", "messages": [...]}`.
+4. **Model discovery**:
+   `omp models --json` returns `{"models": [{"id": "...", "selector": "...", "name": "...", "kind": "chat", ...}]}`.
+5. **Cancellation & Errors**:
+   Process tree is terminated when cancelled (`VT_CANCEL_FILE` or `cancel_token`). Errors (non-zero exit code or `errorMessage`) report clear messages with stderr context.
 
 ---
 
@@ -151,6 +188,8 @@ Key protocol characteristics:
 
 ### 6.2 Codex Protocol
 
+> **Status:** the event names below come from the CLI's documentation and canned tests. They have **not** been verified against a signed-in `codex` (see https://github.com/EquitySI/vector-trading/issues/30).
+
 The Codex driver integrates with the OpenAI Codex CLI (`codex`) non-interactive execution mode:
 
 - **Invocation**:
@@ -200,4 +239,5 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 - [x] CHAT-05: Terminal UI Chat screen (`apps/tui`) and TestBackend unit tests
 - [x] CHAT-06: Verification, command allow-list export, and live smoke test
 - [x] CHAT-07: Claude Code driver (detection, models, streaming send with session resume, tests)
-- [x] CHAT-08: Codex driver (CLI discovery, models cache/defaults, exec/resume JSONL streaming, cancellation)
+- [x] CHAT-08: oh-my-pi driver (omp) integration, protocol definition, and unit tests
+- [x] CHAT-09: Codex driver (CLI discovery, models cache/defaults, exec/resume JSONL streaming, cancellation)
