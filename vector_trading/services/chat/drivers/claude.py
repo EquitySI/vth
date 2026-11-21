@@ -27,35 +27,56 @@ from vector_trading.services.chat.drivers.base import (
     terminate_process_tree,
 )
 
-__all__ = ["DEFAULT_CLAUDE_MODELS", "DEFAULT_CLAUDE_REASONING", "ClaudeDriver"]
+__all__ = [
+    "CLAUDE_FAMILY_REASONING",
+    "DEFAULT_CLAUDE_MODELS",
+    "DEFAULT_CLAUDE_REASONING",
+    "ClaudeDriver",
+]
 
 logger = logging.getLogger(__name__)
 
+# Effort levels of the current model behind each alias, read from the Claude Code model table
+# (Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5 all accept low to max). Keyed by family so that
+# a family can differ from the others when its capabilities change.
 DEFAULT_CLAUDE_REASONING: list[str] = ["low", "medium", "high", "xhigh", "max"]
 
+CLAUDE_FAMILY_REASONING: dict[str, list[str]] = {
+    "fable": list(DEFAULT_CLAUDE_REASONING),
+    "opus": list(DEFAULT_CLAUDE_REASONING),
+    "sonnet": list(DEFAULT_CLAUDE_REASONING),
+    "haiku": list(DEFAULT_CLAUDE_REASONING),
+}
+
+# Smartest first. The aliases always point at the latest model of the family.
 DEFAULT_CLAUDE_MODELS = [
+    ModelInfo(
+        "fable", "Claude Fable (smartest)", reasoning_levels=list(CLAUDE_FAMILY_REASONING["fable"])
+    ),
+    ModelInfo(
+        "opus", "Claude Opus (powerful)", reasoning_levels=list(CLAUDE_FAMILY_REASONING["opus"])
+    ),
+    ModelInfo(
+        "sonnet",
+        "Claude Sonnet (balanced)",
+        reasoning_levels=list(CLAUDE_FAMILY_REASONING["sonnet"]),
+    ),
     ModelInfo(
         "haiku",
         "Claude Haiku (fast and cheap)",
         is_default=True,
-        reasoning_levels=list(DEFAULT_CLAUDE_REASONING),
+        reasoning_levels=list(CLAUDE_FAMILY_REASONING["haiku"]),
     ),
-    ModelInfo(
-        "sonnet", "Claude Sonnet (balanced)", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)
-    ),
-    ModelInfo("opus", "Claude Opus (powerful)", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)),
-    ModelInfo("opusplan", "Claude Opus Plan", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)),
-    ModelInfo(
-        "claude-3-7-sonnet", "Claude 3.7 Sonnet", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)
-    ),
-    ModelInfo(
-        "claude-3-5-sonnet", "Claude 3.5 Sonnet", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)
-    ),
-    ModelInfo(
-        "claude-3-5-haiku", "Claude 3.5 Haiku", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)
-    ),
-    ModelInfo("claude-3-opus", "Claude 3 Opus", reasoning_levels=list(DEFAULT_CLAUDE_REASONING)),
 ]
+
+
+def _family_of(model: str | None) -> str | None:
+    """The family in a model alias or full id (``opus``, ``claude-sonnet-5-5``), if any."""
+    lowered = (model or "").lower()
+    for family in CLAUDE_FAMILY_REASONING:
+        if family in lowered:
+            return family
+    return None
 
 
 class ClaudeDriver(Driver):
@@ -180,11 +201,13 @@ class ClaudeDriver(Driver):
         refresh: bool = False,
         cache_dir: Path | None = None,
     ) -> ListResult:
-        """List reasoning levels supported by Claude Code."""
+        """Reasoning levels of the model's family (``--effort``); the default list otherwise."""
+        family = _family_of(model or self.default_model)
+        levels = CLAUDE_FAMILY_REASONING.get(family or "", DEFAULT_CLAUDE_REASONING)
         return ListResult(
-            items=list(DEFAULT_CLAUDE_REASONING),
+            items=list(levels),
             source="static",
-            note="from claude --effort CLI flag",
+            note="from the claude --effort flag and the model family",
         )
 
     def _build_argv(self, binary_path: str, request: SendRequest) -> list[str]:

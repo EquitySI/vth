@@ -193,12 +193,9 @@ sys.exit(0)
 def test_claude_driver_models() -> None:
     driver = ClaudeDriver()
     models = driver.models("/any/path")
-    assert len(models) >= 3
 
-    model_ids = [m.id for m in models]
-    assert "haiku" in model_ids
-    assert "sonnet" in model_ids
-    assert "opus" in model_ids
+    # Only the four families, smartest first.
+    assert [m.id for m in models] == ["fable", "opus", "sonnet", "haiku"]
 
     # Default is haiku
     haiku_m = next(m for m in models if m.id == "haiku")
@@ -437,3 +434,16 @@ def test_claude_driver_real_network() -> None:
     assert res["status"] == "SUCCESS"
     assert res["conversation_id"] is not None
     assert "pong" in res["response"].lower()
+
+
+def test_claude_reasoning_follows_the_model_family() -> None:
+    driver = ClaudeDriver()
+    full = ["low", "medium", "high", "xhigh", "max"]
+    for model in ("fable", "opus", "sonnet", "haiku", "claude-sonnet-5-5", None):
+        result = driver.reasoning_levels("/any/path", model)
+        assert result.source == "static"
+        assert result.items == full
+    # A custom id of no known family still gets the default list.
+    assert driver.reasoning_levels("/any/path", "my-custom-model").items == full
+    # Every listed model carries the levels of its family.
+    assert all(m.reasoning_levels == full for m in driver.models("/any/path"))
