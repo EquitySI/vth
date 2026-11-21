@@ -1,14 +1,5 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
-
-async function download(request: APIRequestContext, id: string, symbols: string[], interval: string, start: string, end: string) {
-  const r = await request.post("/api/v1/downloads", { data: { source: "synthetic", market: "random-walk", symbols, interval, start, end, dataset_id: id, live: false } });
-  const { job_id } = await r.json();
-  for (let i = 0; i < 150; i++) {
-    const j = await (await request.get(`/api/v1/jobs/${job_id}`)).json();
-    if (j.state !== "queued" && j.state !== "running") return;
-    await new Promise((res) => setTimeout(res, 200));
-  }
-}
+import { expect, test } from "@playwright/test";
+import { cli, download } from "./cli";
 
 test("new alpha: select datasets at two resolutions, transform, generate the code, run it", async ({ page, request }) => {
   await download(request, "wiz_1m", ["ALPHA"], "1m", "2024-01-01", "2024-01-08");
@@ -63,7 +54,7 @@ test("new alpha: select datasets at two resolutions, transform, generate the cod
   // the library shows its data recipe
   await page.goto("/alphas");
   await expect(page.getByText(/data · ALPHA \+1 · 1d · clock ALPHA/).first()).toBeVisible();
-  await request.delete(`/api/v1/alphas/${finalName}`);
-  for (const id of ["wiz_1m", "wiz_1d", `data_${finalName}`]) await request.delete(`/api/v1/datasets/${id}`);
-  await request.post("/api/v1/ohlcv/delete", { data: { sources: ["synthetic"] } });
+  await cli(request, ["alphas", "delete", finalName]);
+  for (const id of ["wiz_1m", "wiz_1d", `data_${finalName}`]) await cli(request, ["data", "delete", id]);
+  await cli(request, ["ohlcv", "delete", "--sources", "synthetic"]);
 });

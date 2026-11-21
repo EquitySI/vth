@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { cli, download } from "./cli";
 
 const shots = process.env.VT_SHOTS ?? "";
 const shot = async (page: Page, name: string) => {
@@ -37,7 +38,7 @@ test("download shows a progress bar with a percentage and ends with the dataset"
   await expect(panel.getByText("Download complete")).toBeVisible({ timeout: 120_000 });
   await expect(panel.getByText("100%")).toBeVisible();
   await shot(page, "download-done");
-  await request.delete("/api/v1/datasets/synthetic_random-walk_1m");
+  await cli(request, ["data", "delete", "synthetic_random-walk_1m"]);
 });
 
 test("jobs tray shows a running download on another page", async ({ page }) => {
@@ -52,18 +53,12 @@ test("jobs tray shows a running download on another page", async ({ page }) => {
   await expect(page.getByText("Jobs", { exact: true })).toBeVisible();
   await expect(page.getByText(/download synthetic/).first()).toBeVisible();
   await shot(page, "jobs-tray");
-  await page.request.delete("/api/v1/datasets/synthetic_random-walk_1m").catch(() => undefined);
+  await cli(page.request, ["data", "delete", "synthetic_random-walk_1m"]);
 });
 
 test("view data: query with a filter, stats, merge and save", async ({ page, request }) => {
   for (const [id, symbols] of [["e2e_a", ["ALPHA", "BRAVO"]], ["e2e_b", ["BRAVO", "CHARLIE"]]] as const) {
-    const r = await request.post("/api/v1/downloads", { data: { source: "synthetic", market: "random-walk", symbols, interval: "1d", start: "2024-01-01", end: "2024-06-01", dataset_id: id, live: false } });
-    const { job_id } = await r.json();
-    for (let i = 0; i < 60; i++) {
-      const j = await (await request.get(`/api/v1/jobs/${job_id}`)).json();
-      if (j.state !== "queued" && j.state !== "running") break;
-      await page.waitForTimeout(200);
-    }
+    await download(request, id, [...symbols]);
   }
   await page.goto("/datasets/e2e_a");
   await expect(page.getByText("304 rows", { exact: true })).toBeVisible();
@@ -90,12 +85,11 @@ test("view data: query with a filter, stats, merge and save", async ({ page, req
   await page.getByRole("button", { name: "Save as dataset" }).click();
   await expect(page.getByRole("link", { name: "e2e_ab" })).toBeVisible();
   await shot(page, "view-merge");
-  for (const id of ["e2e_a", "e2e_b", "e2e_ab"]) await request.delete(`/api/v1/datasets/${id}`);
+  for (const id of ["e2e_a", "e2e_b", "e2e_ab"]) await cli(request, ["data", "delete", id]);
 });
 
 test("a download is kept live: the feed runs, shows prices and can be stopped", async ({ page, request }) => {
-  await request.delete("/api/v1/datasets/synthetic_random-walk_1d/live");
-  await request.delete("/api/v1/datasets/synthetic_random-walk_1d");
+    await cli(request, ["data", "delete", "synthetic_random-walk_1d"]);
   await chooseSynthetic(page);
   await page.getByRole("button", { name: /Select all shown/ }).click();
   await expect(page.getByRole("checkbox", { name: /Keep it live/ })).toBeChecked(); // live is the default
@@ -115,6 +109,5 @@ test("a download is kept live: the feed runs, shows prices and can be stopped", 
   await shot(page, "live-prices");
   await page.getByRole("button", { name: /^Live$/ }).click(); // stop
   await expect(page.getByRole("button", { name: /Go live/ })).toBeVisible();
-  await request.delete("/api/v1/datasets/synthetic_random-walk_1d/live");
-  await request.delete("/api/v1/datasets/synthetic_random-walk_1d");
+    await cli(request, ["data", "delete", "synthetic_random-walk_1d"]);
 });

@@ -1,11 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Code2, Database, FlaskConical, History, Home, Layers, Monitor, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw,
-  SlidersHorizontal, Sun,
+  Radio, SlidersHorizontal, Sun,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { useJobs } from "../api/hooks";
+import { useQuery } from "@tanstack/react-query";
+import { versionInfo } from "../api/commands";
+import { useJobs } from "../api/jobs";
 import { useThemePref, type Pref } from "../lib/theme";
 import { JobsTray } from "./JobsTray";
 
@@ -14,6 +16,7 @@ const NAV = [
   { to: "/alphas", label: "Alphas", icon: Code2 },
   { to: "/optimize", label: "Optimize", icon: FlaskConical },
   { to: "/runs", label: "Runs", icon: History },
+  { to: "/paper", label: "Paper", icon: Radio },
   { to: "/ohlcv", label: "OHLCV store", icon: Layers },
   { to: "/datasets", label: "Datasets", icon: Database },
   { to: "/profiles", label: "Profiles", icon: SlidersHorizontal },
@@ -37,13 +40,14 @@ function TopBar() {
   const clock = useClock();
   const loc = useLocation();
   const here = NAV.find((n) => (n.to === "/" ? loc.pathname === "/" : loc.pathname.startsWith(n.to)));
-  const running = (jobs.data ?? []).filter((j) => j.state === "running" || j.state === "queued");
+  const health = useQuery({ queryKey: ["health"], queryFn: versionInfo, refetchInterval: 15_000, retry: false });
+  const running = jobs.filter((j) => j.state === "running" || j.state === "queued");
   const live = running.filter((j) => j.kind === "live").length;
   const busy = running.length - live;
   return (
     <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-bg/90 px-6 py-2.5 backdrop-blur">
       <div className="min-w-0 flex-1 truncate text-muted">{here?.label ?? "VectorTrading"}</div>
-      <span className="chip" title="The API answers"><i className={`swatch !mr-0 ${jobs.isError ? "bg-bad" : "bg-good"}`} style={{ borderRadius: 99 }} /> {jobs.isError ? "offline" : "API"}</span>
+      <span className="chip" title="pbt answers"><i className={`swatch !mr-0 ${health.isError ? "bg-bad" : "bg-good"}`} style={{ borderRadius: 99 }} /> {health.isError ? "offline" : "pbt"}</span>
       <span className={`chip ${live ? "on" : ""}`} title="Realtime feeds running">● live {live}</span>
       <span className={`chip ${busy ? "on" : ""}`} title="Downloads, backtests and other jobs running">jobs {busy}</span>
       <div className="seg" role="group" aria-label="Theme">

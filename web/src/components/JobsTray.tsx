@@ -2,15 +2,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Loader2, X, XCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../api/client";
-import { useJobs } from "../api/hooks";
+import { cancelJob, dismissJob, useJobs } from "../api/jobs";
 
 const DONE = ["succeeded", "failed", "cancelled"];
 
 /** Running jobs on every page: percent, the current item, Stop; finished ones stay until dismissed.
  *  A download keeps running on the server when you leave its page; this is where you see it. */
 export function JobsTray() {
-  const jobs = useJobs();
+  const jobs = { data: useJobs() };
   const qc = useQueryClient();
   const [dismissed, setDismissed] = useState<string[]>([]);
   const seen = useRef<Set<string>>(new Set());
@@ -53,11 +52,11 @@ export function JobsTray() {
                 )}
               </span>
               {running ? (
-                <button className="text-muted hover:text-bad" title="Stop" onClick={() => void api.POST("/api/v1/jobs/{job_id}/cancel", { params: { path: { job_id: j.id } } })}>
+                <button className="text-muted hover:text-bad" title="Stop" onClick={() => cancelJob(j.id)}>
                   <X size={12} />
                 </button>
               ) : (
-                <button className="text-muted hover:text-fg" title="Dismiss" onClick={() => setDismissed([...dismissed, j.id])}>
+                <button className="text-muted hover:text-fg" title="Dismiss" onClick={() => { setDismissed([...dismissed, j.id]); dismissJob(j.id); }}>
                   <X size={12} />
                 </button>
               )}

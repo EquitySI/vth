@@ -1,23 +1,14 @@
-import { expect, test, type APIRequestContext } from "@playwright/test";
-
-async function backtest(request: APIRequestContext, alpha: string, params: Record<string, number>) {
-  const r = await request.post("/api/v1/backtests", { data: { alpha, dataset: "sample_panel", params } });
-  const { job_id } = await r.json();
-  for (let i = 0; i < 150; i++) {
-    const j = await (await request.get(`/api/v1/jobs/${job_id}`)).json();
-    if (j.state !== "queued" && j.state !== "running") return;
-    await new Promise((res) => setTimeout(res, 200));
-  }
-}
+import { expect, test } from "@playwright/test";
+import { cli, download } from "./cli";
 
 test.beforeAll(async ({ request }) => {
-  await request.post("/api/v1/datasets/sample", { data: {} });
-  await request.post("/api/v1/alphas", { data: { name: "e2e_second", template: "momentum" } });
-  await backtest(request, "sample_momentum", { lookback: 10 });
-  await backtest(request, "e2e_second", { lookback: 20 });
+  await cli(request, ["data", "sample"]);
+  await cli(request, ["alphas", "new", "e2e_second", "--template", "momentum"]);
+  await cli(request, ["backtest", "-a", "sample_momentum", "-d", "sample_panel", "-P", "lookback=10"]);
+  await cli(request, ["backtest", "-a", "e2e_second", "-d", "sample_panel", "-P", "lookback=20"]);
 });
 test.afterAll(async ({ request }) => {
-  await request.delete("/api/v1/alphas/e2e_second");
+  await cli(request, ["alphas", "delete", "e2e_second"]);
 });
 
 test("library: search, filter, tick into the pool, compare and open a dialog", async ({ page }) => {

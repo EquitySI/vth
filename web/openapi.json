@@ -3367,7 +3367,7 @@
             "type": "string"
           },
           "interval": {
-            "default": "1h",
+            "default": "60m",
             "title": "Interval",
             "type": "string"
           },

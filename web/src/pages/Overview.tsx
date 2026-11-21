@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
-import { useDatasets, useJobs, useLibrary, useOhlcvCatalog, useRuns } from "../api/hooks";
+import { useDatasets, useLibrary, useOhlcvCatalog, useRuns } from "../api/hooks";
+import { useJobs } from "../api/jobs";
 import { Page } from "../components/Layout";
 import { Badge, Stat } from "../components/ui";
 import { ago, metric, metricTone, num } from "../lib/format";
@@ -12,7 +13,7 @@ export function Overview() {
   const jobs = useJobs();
   const rows = lib.data ?? [];
   const top = rows.filter((r) => r.metrics?.sharpe_ratio != null).sort((a, b) => (b.metrics!.sharpe_ratio ?? 0) - (a.metrics!.sharpe_ratio ?? 0)).slice(0, 6);
-  const live = (jobs.data ?? []).filter((j) => j.kind === "live" && j.state === "running").length;
+  const live = jobs.filter((j) => j.kind === "live" && j.state === "running").length;
   return (
     <Page title="Overview" sub="Research on the data you hold: alphas, their backtests and the bars behind them.">
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-6">

@@ -2,7 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Code2, Plus, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, errorText, type Schemas } from "../../api/client";
+import { errorText, type Schemas } from "../../api/client";
+import { deleteAlpha } from "../../api/commands";
 import { useAlphaSource, useEquity, useRuns } from "../../api/hooks";
 import { ago, day, METRIC_LABEL, metric, metricTone, num, pct, tone } from "../../lib/format";
 import { recipeOf } from "../../lib/recipe";
@@ -102,7 +103,7 @@ export function Dossier({ row, inPool, onPool, onClose, onDeleted }: { row: Row;
   const remove = async () => {
     if (!confirm(`Delete ${row.name}? The file is removed; its runs stay in Runs.`)) return;
     try {
-      await api.DELETE("/api/v1/alphas/{name}", { params: { path: { name: row.name } } });
+      await deleteAlpha(row.name);
       await qc.invalidateQueries({ queryKey: ["library"] });
       onDeleted();
     } catch (e) {

@@ -1,7 +1,8 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Radio } from "lucide-react";
-import { api, errorText, unwrap } from "../api/client";
-import { useJobs } from "../api/hooks";
+import { errorText } from "../api/client";
+import { datasetQuotes, startLive } from "../api/commands";
+import { cancelJob, liveJobFor, useJobs } from "../api/jobs";
 import { DataTable } from "./DataTable";
 
 const RUNNING = ["queued", "running"];
@@ -9,24 +10,24 @@ const RUNNING = ["queued", "running"];
 /** Ids of the datasets whose realtime feed is running (a live feed is a job of kind "live"). */
 export function useLiveIds(): Set<string> {
   const jobs = useJobs();
-  return new Set((jobs.data ?? []).filter((j) => j.kind === "live" && RUNNING.includes(j.state)).map((j) => j.label.replace(/^live /, "")));
+  return new Set(jobs.filter((j) => j.kind === "live" && RUNNING.includes(j.state)).map((j) => String(j.meta.dataset_id)));
 }
 
 /** Starts or stops the realtime feed of a dataset. */
 export function LiveButton({ id, onError }: { id: string; onError?: (message: string) => void }) {
-  const qc = useQueryClient();
+  const jobs = useJobs();
   const on = useLiveIds().has(id);
-  const toggle = async () => {
+  const toggle = () => {
     try {
-      if (on) await api.DELETE("/api/v1/datasets/{dataset_id}/live", { params: { path: { dataset_id: id } } });
-      else await unwrap(api.POST("/api/v1/datasets/{dataset_id}/live", { params: { path: { dataset_id: id } } }));
+      const running = liveJobFor(jobs, id);
+      if (running) cancelJob(running.id);
+      else startLive(id);
     } catch (e) {
       onError?.(errorText(e));
     }
-    await qc.invalidateQueries({ queryKey: ["jobs"] });
   };
   return (
-    <button className={`btn ${on ? "border-good text-good" : ""}`} title={on ? "Stop the realtime feed" : "Keep this dataset current with a realtime feed"} onClick={() => void toggle()}>
+    <button className={`btn ${on ? "border-good text-good" : ""}`} title={on ? "Stop the realtime feed" : "Keep this dataset current with a realtime feed"} onClick={toggle}>
       <Radio size={14} className={on ? "animate-pulse" : ""} /> {on ? "Live" : "Go live"}
     </button>
   );
@@ -39,7 +40,7 @@ export function LiveTab({ id }: { id: string }) {
     queryKey: ["quotes", id],
     retry: false,
     refetchInterval: 10_000,
-    queryFn: () => unwrap(api.GET("/api/v1/datasets/{dataset_id}/quotes", { params: { path: { dataset_id: id } } })),
+    queryFn: async () => (await datasetQuotes(id)).items,
   });
   return (
     <div className="space-y-3">

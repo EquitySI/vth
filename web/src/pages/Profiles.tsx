@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, unwrap } from "../api/client";
+import { validateProfile } from "../api/commands";
 import { useProfiles } from "../api/hooks";
 import { Page } from "../components/Layout";
 
@@ -11,7 +11,7 @@ export function Profiles() {
   useEffect(() => {
     const t = setTimeout(async () => {
       try {
-        const r = await unwrap(api.POST("/api/v1/profiles/validate", { body: { yaml } }));
+        const r = await validateProfile(yaml);
         setResult(r as { valid: boolean; problems: string[] });
       } catch {
         setResult(null);

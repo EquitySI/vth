@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, unwrap } from "../api/client";
+import { tradesOf } from "../api/commands";
 import { useEquity, useRun } from "../api/hooks";
 import { Chart } from "../components/Chart";
 import { Page } from "../components/Layout";
@@ -15,12 +15,7 @@ export function RunDetail() {
   const trades = useQuery({
     queryKey: ["trades", id, page],
     enabled: !!id,
-    queryFn: () =>
-      unwrap(api.GET("/api/v1/runs/{run_id}/trades", { params: { path: { run_id: id! }, query: { page, page_size: 25 } } })) as Promise<{
-        total: number;
-        columns: string[];
-        rows: (string | number | null)[][];
-      }>,
+    queryFn: () => tradesOf(id!, page, 25) as Promise<{ total: number; columns: string[]; rows: (string | number | null)[][] }>,
   });
 
   const eq = equity.data;

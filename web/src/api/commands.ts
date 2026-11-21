@@ -1,0 +1,237 @@
+/** One function per `pbt` command the UI uses. The shapes are the `data` of the command, which
+ *  is what the REST routes used to return (types come from the generated schema for now). */
+import type { Schemas } from "./client";
+import { flag, opt, params, run } from "./cli";
+import { type DoneHook, startJob } from "./jobs";
+
+type Obj = Record<string, unknown>;
+const json = (v: unknown) => JSON.stringify(v);
+const nonEmpty = (o?: Obj) => !!o && Object.keys(o).length > 0;
+
+export const versionInfo = () => run<{ version: string; engine: string; python: string }>(["version"]);
+
+// -- alphas, editor ---------------------------------------------------------------------------
+
+export const alphasList = async () => (await run<{ items: Schemas["AlphaModel"][] }>(["alphas", "list"])).items;
+export const alphaSource = (name: string) => run<Schemas["AlphaSource"]>(["alphas", "source", name]);
+export const saveAlpha = (name: string, source: string, etag?: string) =>
+  run<Schemas["SaveResult"]>(["alphas", "save", name, "-", ...opt("if-match", etag)], source);
+export const deleteAlpha = (name: string) => run(["alphas", "delete", name]);
+export const lintSource = (source: string) =>
+  run<{ ok: boolean; diagnostics: Schemas["ValidateResponse"]["diagnostics"] }>(["alphas", "lint", "-"], source);
+export const suggestName = () => run<{ name: string }>(["alphas", "suggest-name"]);
+export const libraryRows = async () => (await run<{ items: Schemas["LibraryRow"][] }>(["alphas", "library"])).items;
+export const poolOf = (alphas: string[]) => run<Schemas["PoolResult"]>(["alphas", "pool", ...alphas]);
+export const newAlphaPreview = (b: { name?: string | null; template: string; data?: Obj | null }) =>
+  run<Schemas["AlphaPreview"]>(["alphas", "new", ...(b.name ? [b.name] : []), "--template", b.template, "--show", ...opt("data", b.data ? json(b.data) : "")]);
+export const createAlpha = (b: { name?: string | null; template: string; data?: Obj | null }) =>
+  run<Schemas["AlphaSource"]>(["alphas", "new", ...(b.name ? [b.name] : []), "--template", b.template, ...opt("data", b.data ? json(b.data) : "")]);
+
+export type EditorKind = "complete" | "hover" | "signature";
+export const editorAsk = (kind: EditorKind, source: string, line: number, column: number, dataset?: string) =>
+  run<Obj>(["editor", kind, "-", "--line", line, "--column", column, ...opt("dataset", dataset)], source);
+
+// -- backtest, check, optimize ----------------------------------------------------------------
+
+export interface RunBody {
+  alpha?: string | null;
+  source?: string | null;
+  dataset?: string | null;
+  profile?: string;
+  params?: Obj;
+  range?: { from?: string | null; to?: string | null; symbols?: string[] | null } | null;
+  risk?: Obj;
+  config?: Obj;
+  save?: boolean;
+}
+
+function runArgv(command: string, b: RunBody): (string | number | false | null | undefined)[] {
+  return [
+    command,
+    ...opt("alpha", b.alpha),
+    ...(b.source ? ["--source", "-"] : []),
+    ...opt("dataset", b.dataset),
+    ...opt("profile", b.profile),
+    ...params(b.params),
+    ...opt("from", b.range?.from),
+    ...opt("to", b.range?.to),
+    ...opt("symbols", b.range?.symbols?.join(",")),
+    ...(nonEmpty(b.config) ? ["--config", json(b.config)] : []),
+    ...(nonEmpty(b.risk) ? ["--risk", json(b.risk)] : []),
+    ...flag("no-save", b.save === false),
+  ];
+}
+
+/** Starts a backtest job; `onDone` gets the job with `result.run_id`. */
+export const startBacktest = (b: RunBody, label: string, onDone?: DoneHook) =>
+  startJob("backtest", label, runArgv("backtest", b), { stdin: b.source ?? undefined, onDone });
+
+export const startCheck = (b: RunBody, label: string, onDone?: DoneHook) =>
+  startJob("check", label, runArgv("check", { ...b, profile: undefined, config: undefined, risk: undefined }), {
+    stdin: b.source ?? undefined, onDone,
+  });
+
+export interface OptimizeBody extends RunBody {
+  grid?: Record<string, string>;
+  constraint?: string | null;
+  objective?: string;
+  min_trades?: number;
+  test_frac?: number;
+  test_start?: string | null;
+  no_split?: boolean;
+  max_combos?: number;
+}
+
+function optimizeArgv(b: OptimizeBody) {
+  return [
+    ...runArgv("optimize", { ...b, params: undefined }),
+    ...Object.entries(b.grid ?? {}).flatMap(([k, v]) => ["--grid", `${k}=${v}`]),
+    ...opt("constraint", b.constraint),
+    ...opt("objective", b.objective),
+    ...opt("min-trades", b.min_trades),
+    ...opt("test-frac", b.test_frac),
+    ...opt("test-start", b.test_start),
+    ...flag("no-split", b.no_split),
+    ...opt("max-combos", b.max_combos),
+  ];
+}
+
+export const startOptimize = (b: OptimizeBody, label: string, onDone?: DoneHook) =>
+  startJob("optimization", label, optimizeArgv(b), { stdin: b.source ?? undefined, onDone });
+
+export const optimizePreview = (b: OptimizeBody) =>
+  run<Schemas["OptimizePreview"]>([...optimizeArgv(b), "--preview"], b.source ?? undefined);
+
+export const startCompare = (b: RunBody & { benchmark?: string }, label: string, onDone?: DoneHook) =>
+  startJob("compare", label, [...runArgv("compare", b), ...opt("benchmark", b.benchmark)], { stdin: b.source ?? undefined, onDone });
+
+// -- paper trading ----------------------------------------------------------------------------
+
+export interface PaperStatus {
+  session: { id: string; alpha: string; profile: string; feed: string } | null;
+  control_state: string;
+  stop_file: boolean;
+  last_bar: string | null;
+  equity: number | null;
+  cash: number | null;
+  drawdown: number | null;
+  positions: { symbol: string; qty: number; avg_price: number; market_value: number }[];
+  counts: { bars: number; fills: number; decisions: number };
+  events: { at: string; code: string; details: Obj }[];
+}
+
+export const paperStatus = () => run<PaperStatus>(["paper", "status"]);
+export const paperControl = (action: "pause" | "resume" | "stop", flatten = false) =>
+  run<PaperStatus>(["paper", action, ...flag("flatten", flatten)]);
+export const paperTable = (name: "equity" | "fills" | "decisions" | "events", limit = 500) =>
+  run<{ name: string; columns: Record<string, (string | number | null)[]> }>(["paper", "table", name, "--limit", limit]);
+export const startPaper = (
+  b: { alpha: string; dataset: string; profile: string; maxOrderValue: number; follow: boolean; newSession: boolean; risk?: Obj },
+  onDone?: DoneHook,
+) =>
+  startJob(
+    "paper",
+    `paper ${b.alpha}`,
+    [
+      "paper", "start", "--alpha", b.alpha, "--feed", `dataset:${b.dataset}${b.follow ? ":follow" : ""}`,
+      "--profile", b.profile, "--max-order-value", b.maxOrderValue, ...flag("new-session", b.newSession),
+      ...(nonEmpty(b.risk) ? ["--risk", json(b.risk)] : []),
+    ],
+    { meta: { dataset_id: b.dataset }, onDone },
+  );
+
+// -- runs -------------------------------------------------------------------------------------
+
+export interface RunsFilter {
+  alpha?: string;
+  dataset?: string;
+  state?: string;
+  kind?: string;
+  sort?: string;
+  desc?: boolean;
+  page?: number;
+  page_size?: number;
+}
+
+export const runsList = async (f: RunsFilter) => {
+  const out = await run<{ total: number; page: number; page_size: number; items: Schemas["RunModel"][] }>([
+    "runs", "list", ...opt("alpha", f.alpha), ...opt("dataset", f.dataset), ...opt("state", f.state), ...opt("kind", f.kind),
+    ...opt("sort", f.sort), ...flag("asc", f.desc === false), ...opt("page", f.page), ...opt("page-size", f.page_size),
+  ]);
+  return { total: out.total, page: out.page, page_size: out.page_size, runs: out.items };
+};
+export const getRun = async (id: string) => (await run<{ run: Schemas["RunModel"] }>(["runs", "show", id])).run;
+export const runSeries = <T = Record<string, (string | number | null)[]>>(id: string, what: string, extra: (string | number)[] = []) =>
+  run<T>(["runs", "series", id, "--what", what, ...extra]);
+export const equityOf = (id: string, maxPoints = 2000) => runSeries(id, "equity", ["--max-points", maxPoints]);
+export const tradesOf = (id: string, page: number, pageSize: number) =>
+  runSeries<{ total: number; page: number; page_size: number; columns: string[]; rows: unknown[][] }>(id, "trades", ["--page", page, "--page-size", pageSize]);
+export const compareRuns = (ids: string[], maxPoints = 1500) =>
+  run<{ equity: Record<string, (string | number | null)[]>; metrics: Record<string, Obj> }>(["runs", "compare", ...ids, "--max-points", maxPoints]);
+export const optimizationSteps = (id: string, sort: string, pageSize: number) =>
+  run<Schemas["OptimizationResults"]>(["runs", "steps", id, "--sort", sort, "--page-size", pageSize]);
+
+// -- data -------------------------------------------------------------------------------------
+
+export const datasetsList = async () => (await run<{ items: Schemas["DatasetModel"][] }>(["data", "list"])).items;
+export const makeSample = (id?: string) => run<Schemas["DatasetModel"]>(["data", "sample", ...(id ? [id] : [])]);
+export const importDataset = (id: string, filename: string, base64: string) =>
+  run<Schemas["DatasetModel"]>(["data", "import", "-", "--id", id, "--filename", filename, "--base64"], base64);
+export const deleteDataset = (id: string) => run(["data", "delete", id]);
+export const datasetMeta = async (id: string) => (await run<{ recipe: Obj | null }>(["data", "show", id])).recipe;
+export const datasetStats = (id: string) => run<Obj>(["data", "stats", id]);
+export const datasetBars = (id: string, symbol: string, maxPoints = 600) =>
+  run<Record<string, (string | number)[]>>(["data", "bars", id, "--symbol", symbol, "--max-points", maxPoints]);
+export const datasetQuery = (id: string, b: Obj) =>
+  run<Schemas["QueryResult"]>([
+    "data", "query", id, ...opt("columns", (b.columns as string[] | undefined)?.join(",")),
+    ...opt("symbols", (b.symbols as string[] | undefined)?.join(",")), ...opt("from", b.start), ...opt("to", b.end),
+    ...(Array.isArray(b.filters) && b.filters.length ? ["--filters", json(b.filters)] : []),
+    ...opt("sort", b.sort), ...flag("desc", b.descending), ...opt("offset", b.offset), ...opt("limit", b.limit),
+  ]);
+export const mergeDatasets = (b: { datasets: string[]; mode?: string; how?: string; prefer?: string; save_as?: string | null } & Obj) =>
+  run<Schemas["MergeResult"]>([
+    "data", "merge", ...b.datasets, ...opt("mode", b.mode), ...opt("how", b.how), ...opt("prefer", b.prefer),
+    ...opt("save-as", b.save_as), ...opt("symbols", (b.symbols as string[] | undefined)?.join(",")),
+    ...opt("from", b.start), ...opt("to", b.end),
+  ]);
+export const datasetQuotes = (id: string) => run<{ items: Schemas["QuoteModel"][] }>(["data", "quotes", id]);
+
+export const startDownload = (b: Schemas["DownloadRequestModel"], label: string, onDone?: DoneHook) =>
+  startJob("download", label, [
+    "data", "download", "--source", b.source, "--market", b.market, "--symbols", b.symbols.join(","), "--id", b.dataset_id,
+    ...opt("interval", b.interval), ...opt("start", b.start), ...opt("end", b.end), ...opt("mode", b.mode), ...opt("scale", b.scale),
+  ], { meta: { dataset_id: b.dataset_id }, onDone });
+export const startRefresh = (id: string, onDone?: DoneHook) =>
+  startJob("download", `refresh ${id}`, ["data", "refresh", id], { meta: { dataset_id: id }, onDone });
+export const startLive = (id: string) => startJob("live", `live ${id}`, ["data", "live", id], { meta: { dataset_id: id } });
+
+export const sourcesList = async () => (await run<{ items: Schemas["SourceModel"][] }>(["sources", "list"])).items;
+export const sourceGroups = async (source: string, market: string) =>
+  (await run<{ items: Schemas["GroupModel"][] }>(["sources", "groups", source, "--market", market])).items;
+export const sourceSymbols = async (source: string, market: string, group?: string, q?: string, limit = 200) =>
+  (await run<{ items: Schemas["SymbolModel"][] }>(["sources", "symbols", source, "--market", market, ...opt("group", group), ...opt("query", q), "--limit", limit])).items;
+
+// -- the bar store ----------------------------------------------------------------------------
+
+export const ohlcvCatalog = () => run<Schemas["OhlcvCatalog"]>(["ohlcv", "catalog"]);
+export const ohlcvSync = () => run<Schemas["OhlcvSyncResult"]>(["ohlcv", "sync"]);
+export const ohlcvBars = (instrument: string, interval: string, maxPoints = 600) =>
+  run<Record<string, (string | number)[]>>(["ohlcv", "bars", instrument, interval, "--max-points", maxPoints]);
+export const ohlcvQuery = (b: Obj) =>
+  run<Schemas["QueryResult"]>(["ohlcv", "query", ...selectionArgs(b), ...opt("columns", (b.columns as string[] | undefined)?.join(",")), ...opt("sort", b.sort), ...flag("desc", b.descending), ...opt("offset", b.offset), ...opt("limit", b.limit)]);
+export const ohlcvPanel = (b: Obj & { save_as?: string | null; limit?: number }) =>
+  run<Schemas["OhlcvPanelResult"]>(["ohlcv", "panel", ...selectionArgs(b), ...opt("save-as", b.save_as), ...opt("limit", b.limit)]);
+
+/** A selection travels as one JSON argument: it has nested parts (filters, read_at). */
+function selectionArgs(b: Obj): string[] {
+  const { sort: _s, descending: _d, offset: _o, limit: _l, save_as: _a, columns: _c, ...selection } = b;
+  void [_s, _d, _o, _l, _a, _c];
+  return ["--selection", json(selection)];
+}
+
+// -- profiles ---------------------------------------------------------------------------------
+
+export const profilesList = async () => (await run<{ items: Schemas["ProfileRow"][] }>(["profiles", "list"])).items;
+export const validateProfile = (yaml: string) =>
+  run<{ valid: boolean; problems: string[]; profile: Obj | null }>(["profiles", "validate", "-"], yaml);

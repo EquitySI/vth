@@ -1,6 +1,6 @@
 import { type CandlestickData, ColorType, createChart, type UTCTimestamp } from "lightweight-charts";
 import { useEffect, useRef } from "react";
-import { api, unwrap } from "../api/client";
+import { datasetBars, ohlcvBars } from "../api/commands";
 import { useResolvedTheme } from "../lib/theme";
 
 const css = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
@@ -24,12 +24,8 @@ export function Candles({ dataset = "", symbol, interval, height = 340 }: { data
     const resize = new ResizeObserver(() => chart.applyOptions({ width: ref.current?.clientWidth }));
     resize.observe(ref.current);
     let alive = true;
-    const load = interval
-      ? api.GET("/api/v1/ohlcv/bars", { params: { query: { instrument: symbol, interval, max_points: 600 } } })
-      : api.GET("/api/v1/datasets/{dataset_id}/bars", {
-          params: { path: { dataset_id: dataset }, query: { symbol, max_points: 600 } },
-        });
-    void unwrap(load).then((b) => {
+    const load = interval ? ohlcvBars(symbol, interval, 600) : datasetBars(dataset!, symbol, 600);
+    void load.then((b) => {
       if (!alive) return;
       const bars = b as Record<string, (string | number)[]>;
       const data: CandlestickData[] = [];

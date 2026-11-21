@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Check, Dices } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, errorText, unwrap, type Schemas } from "../api/client";
+import { errorText, type Schemas } from "../api/client";
+import { createAlpha, newAlphaPreview, ohlcvPanel, suggestName } from "../api/commands";
 import { useOhlcvCatalog } from "../api/hooks";
 import { DataTable } from "../components/DataTable";
 import { Page } from "../components/Layout";
@@ -13,8 +14,8 @@ type Series = Schemas["OhlcvSeries"];
 type Preview = Schemas["OhlcvPanelResult"];
 type Step = 1 | 2 | 3;
 
-const SIZES = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"];
-const SEC: Record<string, number> = { "1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400 };
+const SIZES = ["1m", "5m", "15m", "30m", "60m", "120m", "240m", "1d"];
+const SEC: Record<string, number> = { "1m": 60, "5m": 300, "15m": 900, "30m": 1800, "60m": 3600, "120m": 7200, "240m": 14400, "1d": 86400 };
 const TEMPLATES = [
   { id: "trend", label: "Trend", about: "Follow the target's EMA trend, long or short" },
   { id: "mean_reversion", label: "Mean reversion", about: "Fade the target's stretch from its recent mean" },
@@ -215,7 +216,7 @@ export function NewAlpha() {
     queryKey: ["wizard-panel", JSON.stringify(selection)],
     enabled: step >= 2 && names.length > 0,
     retry: false,
-    queryFn: () => unwrap(api.POST("/api/v1/ohlcv/panel", { body: selection })),
+    queryFn: () => ohlcvPanel(selection),
   });
   // the recipe pins the stored size of every instrument that is not stored at the panel's, so it stays the same when more data arrives
   const recipe = useMemo(() => {
@@ -233,18 +234,18 @@ export function NewAlpha() {
   const [name, setName] = useState("");
   const [template, setTemplate] = useState("trend");
   const [error, setError] = useState("");
-  const roll = async () => setName((await unwrap(api.GET("/api/v1/alphas/suggest-name"))).name);
+  const roll = async () => setName((await suggestName()).name);
   useEffect(() => { if (step === 3 && !name) void roll(); }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
   const source = useQuery({
     queryKey: ["wizard-source", name, template, JSON.stringify(recipe)],
     enabled: step === 3 && !!name,
     retry: false,
-    queryFn: () => unwrap(api.POST("/api/v1/alphas/preview", { body: { name, template, data: recipe } })),
+    queryFn: () => newAlphaPreview({ name, template, data: recipe }),
   });
   const create = async () => {
     try {
       setError("");
-      const made = await unwrap(api.POST("/api/v1/alphas", { body: { name, template, data: recipe } }));
+      const made = await createAlpha({ name, template, data: recipe });
       nav(`/alphas/${made.name}`);
     } catch (e) {
       setError(errorText(e));

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { cli } from "./cli";
 
 const shots = process.env.VT_SHOTS ?? "";
 const shot = async (page: import("@playwright/test").Page, name: string) => {
@@ -6,7 +7,7 @@ const shot = async (page: import("@playwright/test").Page, name: string) => {
 };
 
 test.beforeAll(async ({ request }) => {
-  await request.post("/api/v1/datasets/sample", { data: {} });
+  await cli(request, ["data", "sample"]);
 });
 
 test("flow 1: open an alpha, run it, see metrics and an equity chart", async ({ page }) => {
