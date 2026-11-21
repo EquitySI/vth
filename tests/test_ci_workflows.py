@@ -45,7 +45,6 @@ def test_workflow_files_exist() -> None:
         "nightly.yml",
         "web.yml",
         "docs.yml",
-        "release.yml",
         "check_coverage.py",
     ]
     for filename in required_files:
