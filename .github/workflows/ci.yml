@@ -156,7 +156,7 @@ jobs:
 
       - name: JSON schema contract tests (Spec 13 §2, Invariant I9, CLI-11)
         run: |
-          pytest -k "schema or json_contract or invariant_i9" tests/ tests/cli
+          pytest -k "schema or json_contract or invariant_i9" tests/
 
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v4
