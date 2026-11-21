@@ -12,6 +12,12 @@ from vector_trading.services.chat.drivers.base import (
 )
 from vector_trading.services.chat.drivers.claude import ClaudeDriver
 from vector_trading.services.chat.drivers.codex import CodexDriver
+from vector_trading.services.chat.drivers.grok import (
+    DEFAULT_GROK_MODELS,
+    DEFAULT_GROK_REASONING,
+    GrokBuildDriver,
+    GrokDriver,
+)
 from vector_trading.services.chat.drivers.omp import (
     DEFAULT_OMP_MODELS,
     OhMyPiDriver,
@@ -29,6 +35,8 @@ from vector_trading.services.chat.drivers.qwen import (
 )
 
 __all__ = [
+    "DEFAULT_GROK_MODELS",
+    "DEFAULT_GROK_REASONING",
     "DEFAULT_OMP_MODELS",
     "DEFAULT_OPENCODE_MODELS",
     "DEFAULT_QWEN_MODELS",
@@ -37,6 +45,8 @@ __all__ = [
     "CodexDriver",
     "Driver",
     "DriverResult",
+    "GrokBuildDriver",
+    "GrokDriver",
     "ListResult",
     "ModelInfo",
     "OhMyPiDriver",
