@@ -14,6 +14,7 @@ from vector_trading.services.chat.drivers import (
     codex,
     omp,
     opencode,
+    qwen,
 )
 from vector_trading.services.chat.store import ChatStore
 
@@ -36,6 +37,10 @@ def test_driver_reasoning_levels_static() -> None:
     opencode_drv = opencode.OpencodeDriver().reasoning_levels("/bin/opencode")
     assert opencode_drv.source == "static"
     assert opencode_drv.items == ["low", "medium", "high"]
+
+    qwen_drv = qwen.QwenDriver().reasoning_levels("/bin/qwen")
+    assert qwen_drv.source == "static"
+    assert qwen_drv.items == []
 
 
 def test_codex_reasoning_levels_per_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -130,6 +135,19 @@ def test_argv_construction_reasoning_flags(
     assert "--model" in captured_argv
     idx_open = captured_argv.index("--model")
     assert captured_argv[idx_open + 1] == "anthropic/claude-3-7-sonnet#high"
+
+    # 6. Qwen: --effort <level> when reasoning is set
+    monkeypatch.setattr(qwen.subprocess, "Popen", lambda a, **kw: DummyProc(a))
+    qwen_drv = qwen.QwenDriver()
+    req_qwen = base.SendRequest(prompt="hello", session_id="s1", reasoning="high")
+    list(qwen_drv.send("/bin/qwen", req_qwen))
+    assert "--effort" in captured_argv
+    idx_qwen = captured_argv.index("--effort")
+    assert captured_argv[idx_qwen + 1] == "high"
+
+    # Without reasoning -> no --effort
+    list(qwen_drv.send("/bin/qwen", base.SendRequest(prompt="hello", session_id="s1")))
+    assert "--effort" not in captured_argv
 
 
 def test_sqlite_store_migration_adds_reasoning(tmp_path: Path) -> None:

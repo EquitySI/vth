@@ -22,10 +22,16 @@ from vector_trading.services.chat.drivers.opencode import (
     OpenCodeDriver,
     OpencodeDriver,
 )
+from vector_trading.services.chat.drivers.qwen import (
+    DEFAULT_QWEN_MODELS,
+    QwenCodeDriver,
+    QwenDriver,
+)
 
 __all__ = [
     "DEFAULT_OMP_MODELS",
     "DEFAULT_OPENCODE_MODELS",
+    "DEFAULT_QWEN_MODELS",
     "AntigravityDriver",
     "ClaudeDriver",
     "CodexDriver",
@@ -38,6 +44,8 @@ __all__ = [
     "OpenCodeDriver",
     "OpencodeDriver",
     "PlannedDriver",
+    "QwenCodeDriver",
+    "QwenDriver",
     "SendRequest",
     "terminate_process_tree",
 ]
