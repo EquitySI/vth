@@ -124,23 +124,70 @@ def test_chat_models(pbt: Callable[..., Out], home: Path) -> None:
     data = res.json()
     assert data["ok"] is True
     assert data["schema"] == "vt.chat.models.v1"
+    assert data["data"]["source"] == "live"
     models = data["data"]["items"]
     assert len(models) == 2
     assert models[0]["id"] == "gemini-3.8-flash-high"
     assert models[1]["id"] == "gemini-3.8-flash-low"
 
-    # Text mode
+    # Refresh flag
+    res_refresh = pbt("chat", "models", "agy", "--refresh", "--json")
+    assert res_refresh.code == 0
+    assert res_refresh.json()["data"]["source"] == "live"
+
+    # Text mode has all required columns
     res_text = pbt("chat", "models", "agy")
     assert res_text.code == 0
     assert "gemini-3.8-flash-low" in res_text.stdout
+    assert "ID" in res_text.stdout
+    assert "Name" in res_text.stdout
+    assert "Default" in res_text.stdout
+    assert "Reasoning" in res_text.stdout
+    assert "Source" in res_text.stdout
 
     # Non-existent harness
     res_bad = pbt("chat", "models", "nonexistent", "--json")
     assert res_bad.code != 0
 
 
+def test_chat_reasoning(pbt: Callable[..., Out], home: Path) -> None:
+    fake_bin = _make_fake_agy(home)
+    pbt("chat", "harnesses", "set", "agy", "--path", str(fake_bin))
+
+    res = pbt("chat", "reasoning", "agy", "--json")
+    assert res.code == 0
+    data = res.json()
+    assert data["ok"] is True
+    assert data["schema"] == "vt.chat.reasoning.v1"
+    assert data["data"]["harness"] == "agy"
+    assert data["data"]["source"] == "static"
+    items = data["data"]["items"]
+    assert "low" in items
+    assert "high" in items
+
+    # Text mode
+    res_text = pbt("chat", "reasoning", "agy")
+    assert res_text.code == 0
+    assert "Reasoning Level" in res_text.stdout
+    assert "Source" in res_text.stdout
+    assert "high" in res_text.stdout
+
+    # With model and refresh
+    res_model = pbt(
+        "chat",
+        "reasoning",
+        "agy",
+        "--model",
+        "gemini-3.8-flash-low",
+        "--refresh",
+        "--json",
+    )
+    assert res_model.code == 0
+    assert res_model.json()["data"]["model"] == "gemini-3.8-flash-low"
+
+
 def test_chat_sessions_crud(pbt: Callable[..., Out]) -> None:
-    # 1. Create session
+    # 1. Create session with reasoning
     res_new = pbt(
         "chat",
         "sessions",
@@ -149,6 +196,8 @@ def test_chat_sessions_crud(pbt: Callable[..., Out]) -> None:
         "agy",
         "--model",
         "gemini-3.8-flash-low",
+        "--reasoning",
+        "high",
         "--title",
         "Strategy Alpha",
         "--json",
@@ -160,6 +209,7 @@ def test_chat_sessions_crud(pbt: Callable[..., Out]) -> None:
     sess_id = new_data["data"]["id"]
     assert sess_id.startswith("s_")
     assert new_data["data"]["title"] == "Strategy Alpha"
+    assert new_data["data"]["reasoning"] == "high"
 
     # 2. List sessions
     res_list = pbt("chat", "sessions", "list", "--json")
@@ -177,7 +227,14 @@ def test_chat_sessions_crud(pbt: Callable[..., Out]) -> None:
     assert res_show.code == 0
     show_data = res_show.json()
     assert show_data["data"]["session"]["id"] == sess_id
+    assert show_data["data"]["session"]["reasoning"] == "high"
     assert show_data["data"]["messages"] == []
+
+    # Text mode show displays Reasoning
+    res_show_txt = pbt("chat", "sessions", "show", sess_id)
+    assert res_show_txt.code == 0
+    assert "Reasoning" in res_show_txt.stdout
+    assert "high" in res_show_txt.stdout
 
     # 4. Rename session
     res_rename = pbt(
@@ -205,7 +262,7 @@ def test_chat_send_and_streaming(pbt: Callable[..., Out], home: Path) -> None:
     fake_bin = _make_fake_agy(home)
     pbt("chat", "harnesses", "set", "agy", "--path", str(fake_bin))
 
-    # Send --new
+    # Send --new with reasoning
     res = pbt(
         "chat",
         "send",
@@ -214,6 +271,8 @@ def test_chat_send_and_streaming(pbt: Callable[..., Out], home: Path) -> None:
         "agy",
         "--model",
         "gemini-3.8-flash-low",
+        "--reasoning",
+        "high",
         "hello",
         "--json",
     )
@@ -222,6 +281,7 @@ def test_chat_send_and_streaming(pbt: Callable[..., Out], home: Path) -> None:
     assert data["ok"] is True
     assert data["schema"] == "vt.chat.send.v1"
     sess_id = data["data"]["session"]["id"]
+    assert data["data"]["session"]["reasoning"] == "high"
     assert data["data"]["message"]["content"] == "hello world"
     assert data["data"]["conversation_id"] == "c-456"
 
