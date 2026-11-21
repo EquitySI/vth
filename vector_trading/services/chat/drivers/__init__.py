@@ -9,9 +9,11 @@ from vector_trading.services.chat.drivers.base import (
     SendRequest,
     terminate_process_tree,
 )
+from vector_trading.services.chat.drivers.claude import ClaudeDriver
 
 __all__ = [
     "AntigravityDriver",
+    "ClaudeDriver",
     "Driver",
     "DriverResult",
     "ModelInfo",
