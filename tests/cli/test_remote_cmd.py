@@ -648,7 +648,7 @@ def test_serve_remote_tls_real_session(home: Path) -> None:
             assert me_resp.json()["device_id"] == auth_data["device_id"]
 
         # A client that trusts a different certificate refuses the connection.
-        other = ensure_tls(home.parent / f"{home.name}-other", ["127.0.0.1"])
+        other = ensure_tls(home / "other-home", ["127.0.0.1"])
         other_context = ssl.create_default_context(cafile=str(other.cert_path))
         with pytest.raises(httpx.ConnectError):
             httpx.get(f"{base_url}/healthz", verify=other_context, timeout=2.0)
