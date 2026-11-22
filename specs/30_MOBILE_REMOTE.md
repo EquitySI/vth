@@ -256,44 +256,46 @@ the command against the parsed CLI command registry (`vector_trading.cli.runner.
 
 ### 4.1 Permitted Commands and Options
 
+The options below are the real options of the commands (checked against `pbt <command> --help`). The output options `--json`, `--ndjson` and `--quiet` are always allowed; `--home`, `--db`, `--help` and every option not listed are rejected. When a command gains an option, the allow-list does not change until the option is added here on purpose; a test walks the whole command registry and fails for a command that is neither allowed nor refused explicitly.
+
 | Group | Command | Allowed Options | Behavior / Notes |
 |---|---|---|---|
-| **runs** | `runs list` | `--alpha`, `--state`, `--limit`, `--sort`, `--reverse`, `--json` | Read-only run catalog |
-| | `runs show` | `<run_id>`, `--json` | Run metadata and performance metrics |
-| | `runs series` | `<run_id>`, `--max-points`, `--metrics`, `--json` | Equity and drawdown time series |
-| | `runs steps` | `<run_id>`, `--limit`, `--sort`, `--reverse`, `--json` | Optimization step combinations |
-| **alphas** | `alphas list` | `--json` | Read-only alpha list |
-| | `alphas show` | `<name>`, `--json` | Alpha parameters and metadata |
-| | `alphas source` | `<name>`, `--json` | Monospace code viewer (read-only) |
-| | `alphas library` | `--json` | Alpha library summary |
-| | `alphas pool` | `--alphas`, `--json` | Equal-weight pool correlation |
-| **profiles** | `profiles list` | `--json` | Installed market profiles |
-| | `profiles show` | `<name>`, `--json` | Profile details |
-| | `profiles calendar` | `<name>`, `--year`, `--json` | Trading days and holiday schedule |
-| **data** | `data list` | `--json` | Downloaded dataset catalog |
-| | `data show` | `<id>`, `--json` | Dataset metadata and schema |
-| | `data preview` | `<id>`, `--limit`, `--json` | Table preview rows |
-| | `data query` | `<id>`, `--filter`, `--columns`, `--limit`, `--json` | Filtered dataset query |
-| | `data stats` | `<id>`, `--json` | Statistical summary of columns |
-| | `data values` | `<id>`, `--column`, `--limit`, `--json` | Unique values |
-| | `data bars` | `<id>`, `--symbol`, `--limit`, `--json` | Historical bar inspection |
-| **paper** | `paper status` | `--session`, `--json` | Current execution status |
-| | `paper table` | `--session`, `--limit`, `--json` | Orders, positions, and trades |
-| | `paper signal` | `--session`, `--holdings`, `--json` | Current alpha signal values |
-| | `paper pause` | `--session`, `--json` | Pauses simulated broker (confirm modal) |
-| | `paper resume` | `--session`, `--json` | Resumes simulated broker (confirm modal) |
-| | `paper stop` | `--session`, `--json` | Stops session cleanly (confirm modal) |
-| **chat** | `chat harnesses` | `--json` | Discovered coding agent CLIs (read-only) |
-| | `chat models` | `--harness`, `--json` | Model catalog for selected harness |
-| | `chat reasoning` | `--harness`, `--model`, `--json` | Supported reasoning/thinking levels |
-| | `chat sessions list` | `--harness`, `--limit`, `--sort`, `--reverse`, `--json` | Conversation session list |
-| | `chat sessions show` | `<session_id>`, `--json` | Message history of a session |
-| | `chat sessions new` | `--harness`, `--name`, `--json` | Create new conversation session |
-| | `chat sessions rename` | `<session_id>`, `--name`, `--json` | Rename existing session |
-| | `chat sessions delete` | `<session_id>`, `--json` | Delete conversation session |
-| | `chat search` | `<query>`, `--harness`, `--limit`, `--json` | Full-text conversation search |
-| | `chat send` | `<prompt>`, `--harness`, `--model`, `--reasoning`, `--session`, `--ndjson`, `--json` | Streamed prompt execution |
-| **meta** | `version` | `--json` | Version information |
+| **runs** | `runs list` | `--alpha`, `--dataset`, `--profile`, `--kind`, `--state`, `--sort`, `--asc`, `--page`, `--page-size` | Read-only run catalog |
+|  | `runs show` | `<run_id>` | Run metadata and performance metrics |
+|  | `runs series` | `<run_id>`, `--what`, `--max-points`, `--symbol`, `--page`, `--page-size` | Equity and drawdown time series |
+|  | `runs steps` | `<run_id>`, `--sort`, `--min-trades`, `--page`, `--page-size` | Optimization step combinations |
+| **alphas** | `alphas list` | none | Read-only alpha list |
+|  | `alphas show` | `<name>` | Alpha parameters and metadata |
+|  | `alphas source` | `<name>` | Monospace code viewer (read-only) |
+|  | `alphas library` | none | Alpha library summary |
+|  | `alphas pool` | `--run`, `--no-suggest` | Equal-weight pool correlation |
+| **profiles** | `profiles list` | none | Installed market profiles |
+|  | `profiles show` | `<name>` | Profile details |
+|  | `profiles calendar` | `<name>` | Trading days and holiday schedule |
+| **data** | `data list` | none | Downloaded dataset catalog |
+|  | `data show` | `<id>` | Dataset metadata and schema |
+|  | `data preview` | `<id>`, `--symbol`, `--limit` | Table preview rows |
+|  | `data query` | `<id>`, `--columns`, `--symbols`, `--from`, `--to`, `--filters`, `--sort`, `--desc`, `--offset`, `--limit` | Filtered dataset query |
+|  | `data stats` | `<id>`, `--symbols`, `--from`, `--to` | Statistical summary of columns |
+|  | `data values` | `<id>`, `--query`, `--limit` | Unique values |
+|  | `data bars` | `<id>`, `--from`, `--to`, `--max-points` | Historical bar inspection |
+| **paper** | `paper status` | none | Current execution status |
+|  | `paper table` | `--limit` | Orders, positions, and trades |
+|  | `paper signal` | none | Current alpha signal values |
+|  | `paper pause` | none | Pauses simulated broker (confirm modal) |
+|  | `paper resume` | `--clear-breaker` | Resumes simulated broker (confirm modal) |
+|  | `paper stop` | `--flatten` | Stops session cleanly (confirm modal) |
+| **chat** | `chat harnesses` | none | Discovered coding agent CLIs (read-only) |
+|  | `chat models` | `<harness>`, `--refresh` | Model catalog for selected harness |
+|  | `chat reasoning` | `<harness>`, `--model`, `--refresh` | Supported reasoning/thinking levels |
+|  | `chat sessions list` | `--limit` | Conversation session list |
+|  | `chat sessions show` | `<session_id>` | Message history of a session |
+|  | `chat sessions new` | `--harness`, `--model`, `--reasoning`, `--title` | Create new conversation session |
+|  | `chat sessions rename` | `<session_id>`, `<title>` | Rename existing session |
+|  | `chat sessions delete` | `<session_id>` | Delete conversation session |
+|  | `chat search` | `<text>`, `--limit` | Full-text conversation search |
+|  | `chat send` | `<target>` (a session id, or `--new`), `<text>` (or `-` for stdin), `--new`, `--harness`, `--model`, `--reasoning` | Streamed prompt execution |
+| **meta** | `version` | none | Version information |
 
 ### 4.2 Prohibited Commands and Options
 
