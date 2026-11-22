@@ -1,17 +1,62 @@
-"""Bot scope and Father scope rules and enforcement (Spec 31 section 5)."""
+"""Bot, head and chief scope rules and enforcement (Spec 31 section 5, Spec 32 section 5)."""
 
 from __future__ import annotations
 
 import shlex
 from collections.abc import Mapping
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Final
 
 from vector_trading.cli import runner
 from vector_trading.services.bots.errors import BotConfirmRequired, BotForbidden
 from vector_trading.services.remote.errors import CommandForbidden
-from vector_trading.services.remote.scopes import MOBILE, Parsed, Rule, parse
+from vector_trading.services.remote.scopes import MOBILE, OptionKind, Parsed, Rule, parse
 
-#: Rules a non-Father bot may always run on its own bot id and its own chats (Spec 31 section 5.2).
+#: The bindings of the head scope (Spec 32 section 5.4).
+BIND_SELF: Final = "self"
+BIND_MEMBER: Final = "member"
+BIND_SELF_OR_MEMBER: Final = "self-or-member"
+BIND_DEPARTMENT: Final = "department"
+
+#: Options of ``bots schedules add`` (Spec 32 section 5.3).
+_SCHEDULE_ADD_OPTIONS: Mapping[str, OptionKind] = {
+    "--prompt-file": "str",
+    "--name": "str",
+    "--at": "str",
+    "--every": "str",
+    "--cron": "str",
+    "--tz": "str",
+    "--session": "str",
+    "--harness": "str",
+    "--model": "str",
+    "--reasoning": "str",
+    "--misfire": "str",
+    "--catchup": "str",
+    "--timeout": "str",
+    "--paused": "flag",
+    "--dry-run": "flag",
+}
+
+#: Options of ``bots schedules edit``: the add options without ``--paused`` plus the clear flags.
+_SCHEDULE_EDIT_OPTIONS: Mapping[str, OptionKind] = {
+    **{name: kind for name, kind in _SCHEDULE_ADD_OPTIONS.items() if name != "--paused"},
+    "--clear-harness": "flag",
+    "--clear-model": "flag",
+    "--clear-reasoning": "flag",
+}
+
+#: Commands that a scheduled run may not create, change or resume without the user.
+_SCHEDULE_USER_PATHS: Final = frozenset(
+    {
+        "bots schedules add",
+        "bots schedules edit",
+        "bots schedules delete",
+        "bots schedules resume",
+    }
+)
+
+#: Rules a non-Father bot may always run on its own bot id and its own chats (Spec 31 section 5.2,
+#: Spec 32 section 5.3).
 BOT_SELF: Mapping[str, Rule] = {
     "bots show": Rule("bots show", 1, 1, {}, bound_positional=0),
     "bots agent show": Rule("bots agent show", 1, 1, {}, bound_positional=0),
@@ -78,6 +123,53 @@ BOT_SELF: Mapping[str, Rule] = {
         bound_option="--bot",
     ),
     "chat sessions show": Rule("chat sessions show", 1, 1, {}),
+    "bots schedules list": Rule(
+        "bots schedules list",
+        1,
+        1,
+        {"--status": "str"},
+        bound_positional=0,
+    ),
+    "bots schedules show": Rule("bots schedules show", 2, 2, {}, bound_positional=0),
+    "bots schedules add": Rule(
+        "bots schedules add",
+        2,
+        3,
+        _SCHEDULE_ADD_OPTIONS,
+        bound_positional=0,
+    ),
+    "bots schedules edit": Rule(
+        "bots schedules edit",
+        2,
+        3,
+        _SCHEDULE_EDIT_OPTIONS,
+        bound_positional=0,
+    ),
+    "bots schedules pause": Rule("bots schedules pause", 2, 2, {}, bound_positional=0),
+    "bots schedules resume": Rule("bots schedules resume", 2, 2, {}, bound_positional=0),
+    "bots schedules delete": Rule("bots schedules delete", 2, 2, {}, bound_positional=0),
+    "bots schedules run": Rule(
+        "bots schedules run",
+        2,
+        2,
+        {"--ndjson": "flag"},
+        bound_positional=0,
+    ),
+    "bots schedules runs": Rule(
+        "bots schedules runs",
+        1,
+        2,
+        {"--limit": "int", "--status": "str"},
+        bound_positional=0,
+    ),
+    "bots schedules preview": Rule(
+        "bots schedules preview",
+        0,
+        0,
+        {"--at": "str", "--every": "str", "--cron": "str", "--tz": "str", "--count": "int"},
+    ),
+    "bots schedules status": Rule("bots schedules status", 0, 0, {}),
+    "bots schedules config": Rule("bots schedules config", 0, 0, {}),
 }
 
 _MOBILE_PLATFORM_PATHS: tuple[str, ...] = (
@@ -111,6 +203,263 @@ PLATFORM_READ: Mapping[str, Rule] = {
 
 #: Complete bot scope when ``platform_access == "read"`` (Spec 31 section 5.2).
 BOT: Mapping[str, Rule] = {**BOT_SELF, **PLATFORM_READ}
+
+
+@dataclass(frozen=True)
+class HeadRule:
+    """One row of the head scope: the parse rule and how its arguments bind (Spec 32 5.4)."""
+
+    rule: Rule
+    #: Relation of positional 0 when the row binds one.
+    positional: str | None = None
+    #: Option name and the relation its value must satisfy.
+    option_binds: tuple[tuple[str, str], ...] = ()
+    #: Options that must be present; a missing one is refused with reason ``bound``.
+    required: tuple[str, ...] = ()
+    #: Exactly one of positional 0 and the first option bind must be present.
+    exactly_one: bool = False
+
+
+#: The scope of a department head (Spec 32 section 5.4).
+HEAD: Mapping[str, HeadRule] = {
+    "bots list": HeadRule(
+        Rule("bots list", 0, 0, {"--department": "str"}),
+        option_binds=(("--department", BIND_DEPARTMENT),),
+        required=("--department",),
+    ),
+    "departments show": HeadRule(
+        Rule("departments show", 1, 1, {}),
+        positional=BIND_DEPARTMENT,
+    ),
+    "bots show": HeadRule(Rule("bots show", 1, 1, {}), positional=BIND_SELF_OR_MEMBER),
+    "bots agent show": HeadRule(
+        Rule("bots agent show", 1, 1, {}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots agent set": HeadRule(
+        Rule("bots agent set", 2, 2, {"--if-match": "str"}),
+        positional=BIND_MEMBER,
+    ),
+    "bots agent reset": HeadRule(
+        Rule("bots agent reset", 1, 1, {}),
+        positional=BIND_MEMBER,
+    ),
+    "bots skills list": HeadRule(
+        Rule("bots skills list", 1, 1, {}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots skills show": HeadRule(
+        Rule("bots skills show", 2, 2, {}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots skills set": HeadRule(
+        Rule("bots skills set", 3, 3, {"--if-match": "str"}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots skills delete": HeadRule(
+        Rule("bots skills delete", 2, 2, {}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots memory list": HeadRule(
+        Rule("bots memory list", 1, 1, {}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots memory show": HeadRule(
+        Rule("bots memory show", 1, 2, {}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots memory set": HeadRule(
+        Rule("bots memory set", 3, 3, {"--if-match": "str"}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots memory append": HeadRule(
+        Rule("bots memory append", 2, 2, {"--file": "str"}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots memory delete": HeadRule(
+        Rule("bots memory delete", 2, 2, {}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots files list": HeadRule(
+        Rule("bots files list", 1, 1, {"--path": "str"}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots files read": HeadRule(
+        Rule("bots files read", 2, 2, {"--base64": "flag"}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots files write": HeadRule(
+        Rule("bots files write", 3, 3, {"--base64": "flag", "--if-match": "str"}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots files delete": HeadRule(
+        Rule("bots files delete", 2, 2, {"--recursive": "flag"}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots create": HeadRule(
+        Rule(
+            "bots create",
+            1,
+            1,
+            {
+                "--department": "str",
+                "--name": "str",
+                "--description": "str",
+                "--harness": "str",
+                "--model": "str",
+                "--reasoning": "str",
+            },
+        ),
+        option_binds=(("--department", BIND_DEPARTMENT),),
+        required=("--department",),
+    ),
+    "bots edit": HeadRule(
+        Rule(
+            "bots edit",
+            1,
+            1,
+            {
+                "--name": "str",
+                "--description": "str",
+                "--harness": "str",
+                "--model": "str",
+                "--clear-model": "flag",
+                "--reasoning": "str",
+                "--clear-reasoning": "flag",
+            },
+        ),
+        positional=BIND_MEMBER,
+    ),
+    "bots enable": HeadRule(Rule("bots enable", 1, 1, {}), positional=BIND_MEMBER),
+    "bots disable": HeadRule(Rule("bots disable", 1, 1, {}), positional=BIND_MEMBER),
+    "bots move": HeadRule(
+        Rule(
+            "bots move",
+            1,
+            1,
+            {"--department": "str", "--position": "int", "--unassigned": "flag"},
+        ),
+        positional=BIND_MEMBER,
+        option_binds=(("--department", BIND_DEPARTMENT),),
+    ),
+    "bots delete": HeadRule(
+        Rule("bots delete", 1, 1, {"--purge": "flag"}),
+        positional=BIND_MEMBER,
+    ),
+    "bots audit": HeadRule(
+        Rule("bots audit", 0, 0, {"--limit": "int", "--target": "str"}),
+        option_binds=(("--target", BIND_SELF_OR_MEMBER),),
+        required=("--target",),
+    ),
+    "chat sessions list": HeadRule(
+        Rule("chat sessions list", 0, 0, {"--limit": "int", "--bot": "str"}),
+        option_binds=(("--bot", BIND_SELF_OR_MEMBER),),
+        required=("--bot",),
+    ),
+    "chat sessions show": HeadRule(Rule("chat sessions show", 1, 1, {})),
+    "chat send": HeadRule(
+        Rule(
+            "chat send",
+            2,
+            2,
+            {"--new": "flag", "--bot": "str", "--ndjson": "flag"},
+        ),
+        option_binds=(("--bot", BIND_MEMBER),),
+        required=("--bot", "--new"),
+    ),
+    "bots schedules list": HeadRule(
+        Rule(
+            "bots schedules list",
+            0,
+            1,
+            {"--department": "str", "--status": "str"},
+        ),
+        positional=BIND_SELF_OR_MEMBER,
+        option_binds=(("--department", BIND_DEPARTMENT),),
+        exactly_one=True,
+    ),
+    "bots schedules show": HeadRule(
+        Rule("bots schedules show", 2, 2, {}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots schedules add": HeadRule(
+        Rule("bots schedules add", 2, 3, _SCHEDULE_ADD_OPTIONS),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots schedules edit": HeadRule(
+        Rule("bots schedules edit", 2, 3, _SCHEDULE_EDIT_OPTIONS),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots schedules pause": HeadRule(
+        Rule("bots schedules pause", 2, 2, {}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots schedules resume": HeadRule(
+        Rule("bots schedules resume", 2, 2, {}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots schedules delete": HeadRule(
+        Rule("bots schedules delete", 2, 2, {}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots schedules run": HeadRule(
+        Rule("bots schedules run", 2, 2, {"--ndjson": "flag"}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots schedules runs": HeadRule(
+        Rule(
+            "bots schedules runs",
+            1,
+            2,
+            {"--limit": "int", "--status": "str"},
+        ),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots schedules preview": HeadRule(
+        Rule(
+            "bots schedules preview",
+            0,
+            0,
+            {"--at": "str", "--every": "str", "--cron": "str", "--tz": "str", "--count": "int"},
+        )
+    ),
+    "bots schedules status": HeadRule(Rule("bots schedules status", 0, 0, {})),
+    "bots schedules config": HeadRule(Rule("bots schedules config", 0, 0, {})),
+}
+
+#: Paths a head may run while the user is on a phone when the target is a member or the department
+#: (Spec 32 section 5.4 rule 5).
+HEAD_REMOTE_MEMBER_ALLOWED: Final = frozenset(
+    {
+        "bots list",
+        "departments show",
+        "bots show",
+        "bots agent show",
+        "bots skills list",
+        "bots skills show",
+        "bots memory list",
+        "bots memory show",
+        "bots files list",
+        "bots files read",
+        "bots audit",
+        "chat sessions list",
+        "chat sessions show",
+        "bots schedules list",
+        "bots schedules show",
+        "bots schedules runs",
+        "bots schedules pause",
+        "bots schedules resume",
+        "bots schedules run",
+        "bots schedules preview",
+        "bots schedules status",
+        "bots schedules config",
+    }
+)
+
+#: The message of a head that hands a task without ``--new`` (Spec 32 section 5.4 rule 1).
+_HEAD_DELEGATE_MESSAGE = (
+    'a head hands a task only as a new chat: pbt chat send --bot <id> --new -- new "<task>"'
+)
 
 #: Commands the Father is never allowed to run (Spec 31 section 5.3).
 FATHER_DENY: frozenset[str] = frozenset(
@@ -274,16 +623,19 @@ REMOTE_ALLOWED: frozenset[str] = frozenset(
         "bots audit",
         "bots schedules list",
         "bots schedules pause",
+        "bots schedules preview",
         "bots schedules resume",
         "bots schedules run",
         "bots schedules runs",
         "bots schedules show",
         "bots schedules status",
+        "bots schedules config",
     }
 )
 
 _FATHER_DELEGATE_MESSAGE = (
-    'the Father delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"'
+    "the chief of staff delegates only to another bot: "
+    'pbt chat send --bot <id> --new -- new "<text>"'
 )
 
 _BOTS_EDIT_FORBIDDEN_OPTIONS: frozenset[str] = frozenset(
@@ -368,13 +720,30 @@ def bot_forbidden(
     return BotForbidden(message, details=details)
 
 
+def _worker_origin_rules(path: str, argv: list[str], bot_id: str, origin: str) -> None:
+    """Refuse schedule commands that a worker's origin does not allow (Spec 32 section 5.3)."""
+    if origin == "schedule":
+        if path == "bots schedules run":
+            raise bot_forbidden(bot_id, path, "schedule")
+        if path in _SCHEDULE_USER_PATHS:
+            raise schedule_confirm(path, argv)
+    if origin == "remote" and path in {
+        "bots schedules add",
+        "bots schedules edit",
+        "bots schedules delete",
+    }:
+        raise remote_confirm(path)
+
+
 def parse_bot(
     argv: list[str],
     bot: Any,
     *,
     platform_access: str | None = None,
+    origin: str = "local",
 ) -> Parsed:
-    """Parse and authorize ``argv`` in the bot scope for ``bot`` (Spec 31 sections 5.2 and 5.4)."""
+    """Parse and authorize ``argv`` in the bot scope for ``bot`` (Spec 31 sections 5.2 and 5.4,
+    Spec 32 section 5.3)."""
     bot_id = _bot_id_of(bot)
     access = platform_access if platform_access is not None else _platform_access_of(bot)
     rules = bot_rules(access)
@@ -395,6 +764,7 @@ def parse_bot(
     if rule.bound_option is not None and parsed.options.get(rule.bound_option) != bot_id:
         raise bot_forbidden(bot_id, parsed.path, "bound")
 
+    _worker_origin_rules(parsed.path, argv, bot_id, origin)
     return parsed
 
 
@@ -403,15 +773,227 @@ def check_bot(
     bot: Any,
     *,
     platform_access: str | None = None,
+    origin: str = "local",
 ) -> str:
     """Validate ``argv`` in the bot scope and return the canonical command path."""
-    return parse_bot(argv, bot, platform_access=platform_access).path
+    return parse_bot(argv, bot, platform_access=platform_access, origin=origin).path
 
 
 def confirm_message(path: str, argv: list[str]) -> str:
     """Format the exact ``BOT_CONFIRM_REQUIRED`` confirmation message (Spec 31 section 5.3)."""
     quoted = " ".join(shlex.quote(elem) for elem in argv)
     return f"'{path}' needs the user's confirmation; ask the user to run: pbt {quoted}"
+
+
+def remote_confirm(path: str) -> BotConfirmRequired:
+    """Build the ``BOT_CONFIRM_REQUIRED`` refusal of the ``remote`` origin (Spec 31 5.3 step 7)."""
+    return BotConfirmRequired(
+        f"'{path}' is not available while the user chats from a phone; "
+        "ask the user to run it at the PC",
+        details={"command": path, "reason": "remote"},
+    )
+
+
+def schedule_confirm(path: str, argv: list[str]) -> BotConfirmRequired:
+    """Build the ``BOT_CONFIRM_REQUIRED`` refusal of the ``schedule`` origin (Spec 32 5.5)."""
+    quoted = " ".join(shlex.quote(elem) for elem in argv)
+    return BotConfirmRequired(
+        f"'{path}' is not available in a scheduled run; ask the user to run: pbt {quoted}",
+        details={"command": path, "reason": "schedule"},
+    )
+
+
+def head_rules(bot: Any = None) -> Mapping[str, Rule]:
+    """Return the parse rules of a head: ``HEAD`` plus ``PLATFORM_READ`` when allowed."""
+    rules = {path: head.rule for path, head in HEAD.items()}
+    if _platform_access_of(bot) == "read":
+        rules.update(PLATFORM_READ)
+    return rules
+
+
+def _bind_accepts(
+    head_id: str,
+    department: str,
+    member_ids: frozenset[str],
+    value: str,
+    relation: str,
+) -> bool:
+    """Whether ``value`` satisfies ``relation`` for a head (Spec 32 section 5.4 rule 2)."""
+    if relation == BIND_SELF:
+        return value == head_id
+    if relation == BIND_MEMBER:
+        return value != head_id and value in member_ids
+    if relation == BIND_SELF_OR_MEMBER:
+        return value == head_id or value in member_ids
+    if relation == BIND_DEPARTMENT:
+        return value == department
+    return False
+
+
+def _check_head_bind(
+    head_id: str,
+    department: str,
+    member_ids: frozenset[str],
+    path: str,
+    value: str,
+    relation: str,
+) -> None:
+    """Refuse a head binding that names itself where a member is required or a stranger."""
+    if _bind_accepts(head_id, department, member_ids, value, relation):
+        return
+    reason = "self" if relation == BIND_MEMBER and value == head_id else "department"
+    raise bot_forbidden(head_id, path, reason)
+
+
+def _head_binds(
+    parsed: Parsed,
+    head_rule: HeadRule,
+    head_id: str,
+    department: str,
+    members: tuple[str, ...] | list[str],
+) -> None:
+    """Apply the bindings of one head row to ``parsed`` (Spec 32 section 5.4 rule 2)."""
+    member_ids = frozenset(members)
+    path = parsed.path
+
+    if head_rule.exactly_one:
+        option_name, option_relation = head_rule.option_binds[0]
+        present = int(bool(parsed.positionals)) + int(option_name in parsed.options)
+        if present != 1:
+            raise bot_forbidden(head_id, path, "bound")
+        if parsed.positionals:
+            _check_head_bind(
+                head_id,
+                department,
+                member_ids,
+                path,
+                parsed.positionals[0],
+                head_rule.positional or BIND_SELF_OR_MEMBER,
+            )
+        else:
+            _check_head_bind(
+                head_id,
+                department,
+                member_ids,
+                path,
+                str(parsed.options[option_name]),
+                option_relation,
+            )
+        return
+
+    if head_rule.positional is not None and parsed.positionals:
+        _check_head_bind(
+            head_id,
+            department,
+            member_ids,
+            path,
+            parsed.positionals[0],
+            head_rule.positional,
+        )
+
+    for option_name, relation in head_rule.option_binds:
+        if option_name not in parsed.options:
+            if option_name in head_rule.required:
+                raise bot_forbidden(head_id, path, "bound")
+            continue
+        _check_head_bind(
+            head_id,
+            department,
+            member_ids,
+            path,
+            str(parsed.options[option_name]),
+            relation,
+        )
+
+
+def _head_remote_self(
+    parsed: Parsed,
+    head_rule: HeadRule,
+    head_id: str,
+) -> bool:
+    """Whether the command targets the head itself (or no bot at all) for rule 5."""
+    if head_rule.exactly_one:
+        if parsed.positionals:
+            return parsed.positionals[0] == head_id
+        return False
+    if head_rule.positional is not None and parsed.positionals:
+        return parsed.positionals[0] == head_id
+    for option_name, _relation in head_rule.option_binds:
+        if option_name in parsed.options:
+            return str(parsed.options[option_name]) == head_id
+    return True
+
+
+def check_head(
+    argv: list[str],
+    bot: Any,
+    department: str,
+    members: tuple[str, ...] | list[str],
+    origin: str = "local",
+) -> str:
+    """Validate ``argv`` under the head scope and ``origin`` (Spec 32 section 5.4).
+
+    Returns the canonical command path or raises :class:`BotForbidden` or
+    :class:`BotConfirmRequired`.
+    """
+    head_id = _bot_id_of(bot)
+    access = _platform_access_of(bot)
+    rules = head_rules(access)
+    try:
+        parsed = parse(argv, rules)
+    except CommandForbidden as exc:
+        if exc.reason == "command" and exc.command in PLATFORM_READ and access == "none":
+            raise bot_forbidden(head_id, exc.command, "access") from None
+        resolved = exc.command if exc.command in runner.REGISTRY else ""
+        raise bot_forbidden(head_id, resolved, exc.reason, option=exc.option) from None
+
+    head_rule = HEAD.get(parsed.path)
+    if head_rule is None:
+        return parsed.path
+
+    # 1. A head hands a task only as a new chat (checked before the binds).
+    if parsed.path == "chat send" and not parsed.options.get("--new"):
+        raise BotForbidden(
+            _HEAD_DELEGATE_MESSAGE,
+            details={
+                "command": parsed.path,
+                "reason": "option",
+                "bot": head_id,
+                "option": "--new",
+            },
+        )
+
+    # 2. Binds.
+    _head_binds(parsed, head_rule, head_id, department, members)
+
+    # 3. A head deletes a bot only through the user.
+    if parsed.path == "bots delete":
+        raise BotConfirmRequired(
+            confirm_message(parsed.path, argv),
+            details={"command": parsed.path, "reason": "confirm"},
+        )
+
+    # 4. Origin schedule.
+    if origin == "schedule":
+        if parsed.path in {"chat send", "bots schedules run"}:
+            raise bot_forbidden(head_id, parsed.path, "schedule")
+        if parsed.path in _SCHEDULE_USER_PATHS:
+            raise schedule_confirm(parsed.path, argv)
+
+    # 5. Origin remote.
+    if origin == "remote":
+        if _head_remote_self(parsed, head_rule, head_id):
+            if parsed.path in {
+                "bots schedules add",
+                "bots schedules edit",
+                "bots schedules delete",
+            }:
+                raise remote_confirm(parsed.path)
+        elif parsed.path not in HEAD_REMOTE_MEMBER_ALLOWED:
+            raise remote_confirm(parsed.path)
+
+    # 6. Return the path.
+    return parsed.path
 
 
 def _option_before_dd(tail: list[str], names: frozenset[str]) -> str | None:
@@ -505,6 +1087,28 @@ def check_father(argv: list[str], origin: str = "local") -> str:
             details={"command": path, "reason": "confirm"},
         )
 
+    # 5a. chat send with --schedule: BOT_FORBIDDEN reason option.
+    if path == "chat send" and _option_before_dd(tail, frozenset({"--schedule"})) is not None:
+        raise bot_forbidden("father", path, "option", option="--schedule")
+
+    # 5b. bots schedules config with --max-concurrent or --timezone: confirmation required.
+    if path == "bots schedules config" and (
+        _option_before_dd(tail, frozenset({"--max-concurrent", "--timezone"})) is not None
+    ):
+        raise BotConfirmRequired(
+            confirm_message(path, argv),
+            details={"command": path, "reason": "confirm"},
+        )
+
+    # 5c. bots schedules resume --all: confirmation required.
+    if path == "bots schedules resume" and (
+        _option_before_dd(tail, frozenset({"--all"})) is not None
+    ):
+        raise BotConfirmRequired(
+            confirm_message(path, argv),
+            details={"command": path, "reason": "confirm"},
+        )
+
     # 6. Path in FATHER_DENY: forbidden; in FATHER_CONFIRM: confirm required.
     if path in FATHER_DENY:
         raise bot_forbidden("father", path, "command")
@@ -514,31 +1118,48 @@ def check_father(argv: list[str], origin: str = "local") -> str:
             details={"command": path, "reason": "confirm"},
         )
 
+    # 6a. Origin schedule: no chaining and no schedule changes without the user.
+    if origin == "schedule":
+        if path in {"chat send", "bots schedules run"}:
+            raise BotForbidden(
+                f"'{path}' is not allowed in a scheduled run (schedule)",
+                details={"command": path, "reason": "schedule", "bot": "father"},
+            )
+        if path in _SCHEDULE_USER_PATHS:
+            raise schedule_confirm(path, argv)
+
     # 7. Origin remote and path not in REMOTE_ALLOWED: BOT_CONFIRM_REQUIRED reason remote.
     if origin == "remote" and path not in REMOTE_ALLOWED:
-        raise BotConfirmRequired(
-            f"'{path}' is not available while the user chats from a phone; "
-            "ask the user to run it at the PC",
-            details={"command": path, "reason": "remote"},
-        )
+        raise remote_confirm(path)
 
     # 8. Return the path.
     return path
 
 
 __all__ = [
+    "BIND_DEPARTMENT",
+    "BIND_MEMBER",
+    "BIND_SELF",
+    "BIND_SELF_OR_MEMBER",
     "BOT",
     "BOT_SELF",
     "FATHER_ALLOWED",
     "FATHER_CONFIRM",
     "FATHER_DENY",
+    "HEAD",
+    "HEAD_REMOTE_MEMBER_ALLOWED",
     "PLATFORM_READ",
     "REMOTE_ALLOWED",
+    "HeadRule",
     "bot_forbidden",
     "bot_rules",
     "check_bot",
     "check_father",
+    "check_head",
     "confirm_message",
+    "head_rules",
     "parse_bot",
+    "remote_confirm",
     "resolve_command_path",
+    "schedule_confirm",
 ]

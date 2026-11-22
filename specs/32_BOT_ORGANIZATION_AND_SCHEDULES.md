@@ -2266,7 +2266,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
   `check_father(argv, origin="local") -> str` (origin `schedule`), the renamed delegation message.
 - Done when: `pytest -q tests/python/test_bots_scopes.py tests/python/test_bots_head_scope.py
   tests/python/test_remote_scopes.py` and the whole suite pass; lint and types clean.
-- [ ] ORG-09
+- [x] ORG-09
 
 ### ORG-10 Guard, command re-checks, session privacy, naming test (backend, medium)
 
