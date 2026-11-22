@@ -362,7 +362,7 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
 
       // Check options in order: Father, enabled bots by name (Analyst, Scout; helper is disabled so excluded), No bot
       const options = Array.from(botSelect.options).map((o) => ({ value: o.value, text: o.text }));
-      expect(options[0]).toEqual({ value: "father", text: "Father" });
+      expect(options[0]).toEqual({ value: "father", text: "Chief of staff" });
       expect(options).toContainEqual({ value: "analyst", text: "Analyst" });
       expect(options).toContainEqual({ value: "scout", text: "Scout" });
       // Disabled bot helper must NOT be in the select

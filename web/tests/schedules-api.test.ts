@@ -1,0 +1,366 @@
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  scheduleAdd,
+  scheduleDelete,
+  scheduleEdit,
+  schedulePause,
+  schedulePreview,
+  scheduleResume,
+  scheduleRun,
+  scheduleRuns,
+  scheduleShow,
+  schedulerConfig,
+  schedulerStatus,
+  schedulesList,
+  schedulesPauseAll,
+  schedulesResumeAll,
+} from "../src/api/schedules";
+import { type CliEvent, type Envelope, setTransport, type Transport } from "../src/api/transport";
+
+const seen: { argv: string[]; stdin?: string }[] = [];
+const streamed: { argv: string[]; events: CliEvent[] }[] = [];
+
+function call(i: number): { argv: string[]; stdin?: string } {
+  const entry = seen[i];
+  if (!entry) throw new Error(`Missing call at index ${i}`);
+  return entry;
+}
+
+function fakeTransport(): Transport {
+  return {
+    async run(argv, stdin) {
+      seen.push({ argv, stdin });
+      return { ok: true, schema: "vt.ok.v1", data: {} };
+    },
+    stream(argv, onEvent) {
+      const events: CliEvent[] = [];
+      streamed.push({ argv, events });
+      const event = { event: "delta", text: "working" };
+      events.push(event);
+      onEvent(event);
+      const done = Promise.resolve<Envelope>({ ok: true, schema: "vt.ok.v1", data: {} });
+      return { cancel() {}, done };
+    },
+  };
+}
+
+afterEach(() => {
+  seen.length = 0;
+  streamed.length = 0;
+  setTransport(null);
+});
+
+describe("schedules API wrapper", () => {
+  it("lists schedules with optional filters and a bot positional after --", async () => {
+    setTransport(fakeTransport());
+
+    await schedulesList();
+    expect(call(0).argv).toEqual(["bots", "schedules", "list"]);
+
+    await schedulesList({ department: "research", status: "active" });
+    expect(call(1).argv).toEqual([
+      "bots",
+      "schedules",
+      "list",
+      "--department",
+      "research",
+      "--status",
+      "active",
+    ]);
+
+    await schedulesList({ bot: "analyst" });
+    expect(call(2).argv).toEqual(["bots", "schedules", "list", "--", "analyst"]);
+  });
+
+  it("shows one schedule", async () => {
+    setTransport(fakeTransport());
+
+    await scheduleShow("analyst", "morning-report");
+
+    expect(call(0).argv).toEqual([
+      "bots",
+      "schedules",
+      "show",
+      "--",
+      "analyst",
+      "morning-report",
+    ]);
+  });
+
+  it("adds a schedule with every option in order and the prompt on stdin", async () => {
+    setTransport(fakeTransport());
+
+    await scheduleAdd({
+      bot: "scout",
+      id: "scan",
+      prompt: "Scan the new runs.",
+      name: "Scan",
+      trigger: { cron: "0 9 * * 1-5", tz: "UTC" },
+      session: "new",
+      harness: "claude",
+      model: "sonnet",
+      reasoning: "high",
+      misfire: "skip",
+      catchup: "6h",
+      timeout: "30m",
+      paused: true,
+      dryRun: true,
+    });
+
+    expect(call(0).argv).toEqual([
+      "bots",
+      "schedules",
+      "add",
+      "--name",
+      "Scan",
+      "--cron",
+      "0 9 * * 1-5",
+      "--tz",
+      "UTC",
+      "--session",
+      "new",
+      "--harness",
+      "claude",
+      "--model",
+      "sonnet",
+      "--reasoning",
+      "high",
+      "--misfire",
+      "skip",
+      "--catchup",
+      "6h",
+      "--timeout",
+      "30m",
+      "--paused",
+      "--dry-run",
+      "--",
+      "scout",
+      "scan",
+      "-",
+    ]);
+    expect(call(0).stdin).toBe("Scan the new runs.");
+  });
+
+  it("adds once and interval schedules with the matching trigger option", async () => {
+    setTransport(fakeTransport());
+
+    await scheduleAdd({
+      bot: "analyst",
+      id: "one-shot",
+      prompt: "One run.",
+      trigger: { at: "2026-12-01 09:00", tz: "Asia/Ho_Chi_Minh" },
+    });
+    expect(call(0).argv).toEqual([
+      "bots",
+      "schedules",
+      "add",
+      "--at",
+      "2026-12-01 09:00",
+      "--tz",
+      "Asia/Ho_Chi_Minh",
+      "--",
+      "analyst",
+      "one-shot",
+      "-",
+    ]);
+    expect(call(0).stdin).toBe("One run.");
+
+    await scheduleAdd({
+      bot: "analyst",
+      id: "interval",
+      prompt: "Every run.",
+      trigger: { every: "30m" },
+    });
+    expect(call(1).argv).toEqual([
+      "bots",
+      "schedules",
+      "add",
+      "--every",
+      "30m",
+      "--",
+      "analyst",
+      "interval",
+      "-",
+    ]);
+  });
+
+  it("edits a schedule with clear flags and the prompt on stdin", async () => {
+    setTransport(fakeTransport());
+
+    await scheduleEdit("analyst", "morning-report", {
+      prompt: "A new prompt.",
+      name: "Morning report",
+      trigger: { at: "2026-12-01T02:00:00Z", tz: "UTC" },
+      session: "reuse",
+      harness: "codex",
+      model: "gpt",
+      reasoning: "low",
+      misfire: "run-once",
+      catchup: "2h",
+      timeout: "1h",
+      clearHarness: true,
+      clearModel: true,
+      clearReasoning: true,
+      dryRun: true,
+    });
+
+    expect(call(0).argv).toEqual([
+      "bots",
+      "schedules",
+      "edit",
+      "--name",
+      "Morning report",
+      "--at",
+      "2026-12-01T02:00:00Z",
+      "--tz",
+      "UTC",
+      "--session",
+      "reuse",
+      "--harness",
+      "codex",
+      "--model",
+      "gpt",
+      "--reasoning",
+      "low",
+      "--misfire",
+      "run-once",
+      "--catchup",
+      "2h",
+      "--timeout",
+      "1h",
+      "--clear-harness",
+      "--clear-model",
+      "--clear-reasoning",
+      "--dry-run",
+      "--",
+      "analyst",
+      "morning-report",
+      "-",
+    ]);
+    expect(call(0).stdin).toBe("A new prompt.");
+  });
+
+  it("edits without a prompt keeps the stdin marker off", async () => {
+    setTransport(fakeTransport());
+
+    await scheduleEdit("analyst", "morning-report", { trigger: { every: "2h" } });
+
+    expect(call(0).argv).toEqual([
+      "bots",
+      "schedules",
+      "edit",
+      "--every",
+      "2h",
+      "--",
+      "analyst",
+      "morning-report",
+    ]);
+    expect(call(0).stdin).toBeUndefined();
+  });
+
+  it("pauses, resumes and deletes one schedule or all schedules", async () => {
+    setTransport(fakeTransport());
+
+    await schedulePause("analyst", "morning-report");
+    await scheduleResume("analyst", "morning-report");
+    await schedulesPauseAll();
+    await schedulesResumeAll();
+    await scheduleDelete("analyst", "morning-report");
+
+    expect(call(0).argv).toEqual(["bots", "schedules", "pause", "--", "analyst", "morning-report"]);
+    expect(call(1).argv).toEqual(["bots", "schedules", "resume", "--", "analyst", "morning-report"]);
+    expect(call(2).argv).toEqual(["bots", "schedules", "pause", "--all"]);
+    expect(call(3).argv).toEqual(["bots", "schedules", "resume", "--all"]);
+    expect(call(4).argv).toEqual(["bots", "schedules", "delete", "--", "analyst", "morning-report"]);
+  });
+
+  it("runs a schedule as a stream and forwards events", async () => {
+    setTransport(fakeTransport());
+    const events: CliEvent[] = [];
+
+    const handle = await scheduleRun("analyst", "morning-report", (e) => events.push(e));
+
+    expect(streamed[0]!.argv).toEqual([
+      "bots",
+      "schedules",
+      "run",
+      "--ndjson",
+      "--",
+      "analyst",
+      "morning-report",
+    ]);
+    expect(events).toEqual([{ event: "delta", text: "working" }]);
+    expect(handle.done).toBeInstanceOf(Promise);
+  });
+
+  it("lists runs with the default limit and optional filters", async () => {
+    setTransport(fakeTransport());
+
+    await scheduleRuns("scout");
+    expect(call(0).argv).toEqual(["bots", "schedules", "runs", "--limit", "50", "--", "scout"]);
+
+    await scheduleRuns("scout", "hourly-scan", { limit: 10, status: "failed" });
+    expect(call(1).argv).toEqual([
+      "bots",
+      "schedules",
+      "runs",
+      "--limit",
+      "10",
+      "--status",
+      "failed",
+      "--",
+      "scout",
+      "hourly-scan",
+    ]);
+  });
+
+  it("previews a trigger without positionals", async () => {
+    setTransport(fakeTransport());
+
+    await schedulePreview({ cron: "0 9 * * 1-5", tz: "UTC" });
+    expect(call(0).argv).toEqual([
+      "bots",
+      "schedules",
+      "preview",
+      "--cron",
+      "0 9 * * 1-5",
+      "--tz",
+      "UTC",
+      "--count",
+      "5",
+    ]);
+
+    await schedulePreview({ at: "2026-12-01 09:00", tz: "Asia/Ho_Chi_Minh" }, 3);
+    expect(call(1).argv).toEqual([
+      "bots",
+      "schedules",
+      "preview",
+      "--at",
+      "2026-12-01 09:00",
+      "--tz",
+      "Asia/Ho_Chi_Minh",
+      "--count",
+      "3",
+    ]);
+  });
+
+  it("reads and changes the scheduler status and config", async () => {
+    setTransport(fakeTransport());
+
+    await schedulerStatus();
+    await schedulerConfig();
+    await schedulerConfig({ maxConcurrent: 3, timezone: "UTC" });
+
+    expect(call(0).argv).toEqual(["bots", "schedules", "status"]);
+    expect(call(1).argv).toEqual(["bots", "schedules", "config"]);
+    expect(call(2).argv).toEqual([
+      "bots",
+      "schedules",
+      "config",
+      "--max-concurrent",
+      "3",
+      "--timezone",
+      "UTC",
+    ]);
+  });
+});

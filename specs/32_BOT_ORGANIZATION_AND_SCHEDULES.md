@@ -2290,7 +2290,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
   `web/tests/bots-org.test.tsx`.
 - Spec: 10.3, 10.13, 12.1 to 12.3.
 - Done when: `cd web && npx tsc --noEmit && npx vitest run && npx vite build` exit 0.
-- [ ] ORG-11
+- [x] ORG-11
 
 ### ORG-12 Web: Schedules tab, form, trigger picker, run history (frontend, medium)
 

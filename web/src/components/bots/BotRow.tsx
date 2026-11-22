@@ -228,7 +228,7 @@ export function BotRow({
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-medium text-sm text-fg truncate">{bot.name}</span>
             <span className="font-mono text-xs text-muted">@{bot.id}</span>
-            {isHead && <Badge kind="accent">Head</Badge>}
+            {isHead && <Badge kind="accent" title="Manages this department">Head</Badge>}
             {!bot.enabled && <Badge kind="warn">Disabled</Badge>}
           </div>
           <span className="text-xs text-muted truncate">{harnessText}</span>

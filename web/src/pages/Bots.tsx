@@ -27,6 +27,8 @@ import { DeleteDepartmentDialog } from "../components/bots/DeleteDepartmentDialo
 import { DepartmentCard } from "../components/bots/DepartmentCard";
 import { DepartmentDialog } from "../components/bots/DepartmentDialog";
 import { FatherCard } from "../components/bots/FatherCard";
+import { MakeHeadDialog } from "../components/bots/MakeHeadDialog";
+import { ManageDepartmentDialog } from "../components/bots/ManageDepartmentDialog";
 import { MoveBotDialog } from "../components/bots/MoveBotDialog";
 import { NewBotDialog } from "../components/bots/NewBotDialog";
 import { Empty, Loading } from "../components/ui";
@@ -51,6 +53,12 @@ export function Bots() {
   const [deleteDept, setDeleteDept] = useState<Department | null>(null);
   const [moveBot, setMoveBot] = useState<BotInfo | null>(null);
   const [deleteBot, setDeleteBot] = useState<BotInfo | null>(null);
+  const [headDialog, setHeadDialog] = useState<{
+    bot: BotInfo;
+    department: Department;
+    mode: "make" | "clear";
+  } | null>(null);
+  const [manageDept, setManageDept] = useState<Department | null>(null);
 
   const invalidateAll = async () => {
     await Promise.all([
@@ -100,16 +108,15 @@ export function Bots() {
     await invalidateAll();
   };
 
-  const handleMakeHead = async (bot: BotInfo) => {
+  const openHeadDialog = (bot: BotInfo) => {
     if (!bot.department) return;
     const dept = deptsQuery.data?.items.find((d) => d.id === bot.department);
     if (!dept) return;
-    const isHead = dept.head === bot.id;
-    await departmentEdit(dept.id, {
-      head: isHead ? undefined : bot.id,
-      clearHead: isHead,
+    setHeadDialog({
+      bot,
+      department: dept,
+      mode: dept.head === bot.id ? "clear" : "make",
     });
-    await invalidateAll();
   };
 
   const handleMoveBotUp = async (bot: BotInfo) => {
@@ -235,7 +242,7 @@ export function Bots() {
         {father && <FatherCard father={father} />}
 
         {isEmpty ? (
-          <Empty>No other bots yet. Ask the Father to create one, or use New bot.</Empty>
+          <Empty>No other bots yet. Ask the chief of staff to create one, or use New bot.</Empty>
         ) : (
           <div className="grid grid-cols-1 min-[700px]:grid-cols-2 min-[1100px]:grid-cols-3 gap-4">
             {departments.map((dept, index) => {
@@ -248,13 +255,14 @@ export function Bots() {
                   canMoveUp={index > 0}
                   canMoveDown={index < departments.length - 1}
                   onEdit={(d) => setEditDept(d)}
+                  onManage={(d) => setManageDept(d)}
                   onMoveUp={handleMoveDepartmentUp}
                   onMoveDown={handleMoveDepartmentDown}
                   onDelete={(d) => setDeleteDept(d)}
                   onMoveBotTo={(b) => setMoveBot(b)}
                   onMoveBotUp={handleMoveBotUp}
                   onMoveBotDown={handleMoveBotDown}
-                  onMakeHead={handleMakeHead}
+                  onMakeHead={openHeadDialog}
                   onToggleBotEnabled={handleToggleBotEnabled}
                   onDeleteBot={(b) => setDeleteBot(b)}
                 />
@@ -352,6 +360,26 @@ export function Bots() {
           bot={deleteBot}
           onClose={() => setDeleteBot(null)}
           onDelete={handleDeleteBot}
+        />
+      )}
+
+      {headDialog && (
+        <MakeHeadDialog
+          bot={headDialog.bot}
+          department={headDialog.department}
+          bots={allBots}
+          mode={headDialog.mode}
+          onClose={() => setHeadDialog(null)}
+          onSubmit={(input) => handleEditDepartment(headDialog.department.id, input)}
+        />
+      )}
+
+      {manageDept && (
+        <ManageDepartmentDialog
+          department={manageDept}
+          bots={allBots}
+          onClose={() => setManageDept(null)}
+          onSave={handleEditDepartment}
         />
       )}
     </Page>

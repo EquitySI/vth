@@ -127,7 +127,7 @@ export function BotWorkspace() {
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-xl font-bold text-fg tracking-tight">{bot.name}</h1>
                 <span className="font-mono text-sm text-muted">@{bot.id}</span>
-                {isFather && <Badge kind="accent">Father</Badge>}
+                {isFather && <Badge kind="accent">Chief of staff</Badge>}
                 {bot.is_head && deptName && (
                   <Badge kind="accent">Head of {deptName}</Badge>
                 )}

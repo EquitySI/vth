@@ -418,7 +418,7 @@ export function Chat() {
                   disabled={!!selectedSessionId}
                   className="input py-1 text-xs font-medium"
                 >
-                  <option value="father">Father</option>
+                  <option value="father">Chief of staff</option>
                   {otherEnabledBots.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.name}

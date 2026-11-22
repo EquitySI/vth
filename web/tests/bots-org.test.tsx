@@ -22,12 +22,15 @@ function createTestQueryClient() {
   });
 }
 
+const seen: string[][] = [];
+
 function fakeTransport(
   botsData: unknown = FIXTURE_BOTS_LIST,
   deptsData: unknown = FIXTURE_DEPARTMENTS_LIST,
 ): Transport {
   return {
     async run(argv) {
+      seen.push(argv);
       if (argv[0] === "bots" && argv[1] === "list") {
         return { ok: true, schema: "vt.bots.list.v1", data: botsData };
       }
@@ -43,11 +46,12 @@ function fakeTransport(
 }
 
 afterEach(() => {
+  seen.length = 0;
   setTransport(null);
 });
 
 describe("Bots org view page", () => {
-  it("renders Father first without destructive actions", async () => {
+  it("renders the chief of staff first without destructive actions", async () => {
     setTransport(fakeTransport(FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST));
     const qc = createTestQueryClient();
 
@@ -61,19 +65,20 @@ describe("Bots org view page", () => {
 
     // Wait for bots to load
     await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Father", level: 2 })).toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Chief of staff", level: 2 })).toBeInTheDocument();
     });
 
-    const fatherCard = screen.getByRole("region", { name: "Father" });
+    const fatherCard = screen.getByTestId("father-card");
     expect(fatherCard).toBeInTheDocument();
-    expect(fatherCard).toHaveTextContent("Manages every bot and department and can run the platform.");
+    expect(screen.getByRole("region", { name: "Chief of staff" })).toBe(fatherCard);
+    expect(fatherCard).toHaveTextContent("Manages every bot, department and schedule");
 
     // Chat button exists
-    const chatBtn = screen.getByRole("link", { name: /Chat with Father/i });
+    const chatBtn = screen.getByRole("link", { name: /Chat with the chief of staff/i });
     expect(chatBtn).toBeInTheDocument();
     expect(chatBtn).toHaveAttribute("href", "/bots/father");
 
-    // Destructive actions (Delete, Disable, Move) MUST NOT be present on the Father card
+    // Destructive actions (Delete, Disable, Move) MUST NOT be present on the chief's card
     expect(fatherCard).not.toHaveTextContent("Delete");
     expect(fatherCard).not.toHaveTextContent("Disable");
     expect(fatherCard).not.toHaveTextContent("Move");
@@ -135,7 +140,7 @@ describe("Bots org view page", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("No other bots yet. Ask the Father to create one, or use New bot.")).toBeInTheDocument();
+      expect(screen.getByText("No other bots yet. Ask the chief of staff to create one, or use New bot.")).toBeInTheDocument();
     });
   });
 
@@ -235,5 +240,174 @@ describe("Bots org view page", () => {
 
     // Name should be auto-prefilled
     expect(nameInput).toHaveValue("Trader desk");
+  });
+
+  it("opens the Make head dialog from the row menu and saves the head", async () => {
+    setTransport(fakeTransport(FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST));
+    const qc = createTestQueryClient();
+
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <Bots />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("department-card-research")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Scout" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Make head" }));
+
+    expect(screen.getByTestId("make-head-dialog")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Make Scout the head of Research?" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Scout will manage the bots of Research: read and change their instructions/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/A head cannot touch other departments or the chief of staff/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Analyst stops being the head.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Make head" }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("make-head-dialog")).not.toBeInTheDocument();
+    });
+    expect(seen).toContainEqual(["departments", "edit", "--head", "scout", "--", "research"]);
+  });
+
+  it("opens the Clear head dialog from the row menu", async () => {
+    setTransport(fakeTransport(FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST));
+    const qc = createTestQueryClient();
+
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <Bots />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("department-card-research")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Analyst" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Clear head" }));
+
+    expect(screen.getByTestId("make-head-dialog")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Stop Analyst being the head of Research?" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Analyst keeps its own data and chats but can no longer manage the other bots of Research\./,
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear head" }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("make-head-dialog")).not.toBeInTheDocument();
+    });
+    expect(seen).toContainEqual(["departments", "edit", "--clear-head", "--", "research"]);
+  });
+
+  it("manages a department from the card menu", async () => {
+    setTransport(fakeTransport(FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST));
+    const qc = createTestQueryClient();
+
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <Bots />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("department-card-research")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Research" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Manage" }));
+
+    expect(screen.getByTestId("manage-department-research")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Manage Research" })).toBeInTheDocument();
+
+    const headSelect = screen.getByLabelText("Head");
+    expect(headSelect).toHaveValue("analyst");
+    expect(screen.getByRole("link", { name: "Chat with the head" })).toHaveAttribute(
+      "href",
+      "/bots/analyst?tab=chat",
+    );
+    expect(screen.getByRole("link", { name: "Schedules of this department" })).toHaveAttribute(
+      "href",
+      "/bots/schedules?department=research",
+    );
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    fireEvent.change(headSelect, { target: { value: "scout" } });
+
+    expect(
+      screen.getByRole("heading", { name: "Make Scout the head of Research?" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Analyst stops being the head.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Chat with the head" })).toHaveAttribute(
+      "href",
+      "/bots/scout?tab=chat",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("manage-department-research")).not.toBeInTheDocument();
+    });
+    expect(seen).toContainEqual(["departments", "edit", "--head", "scout", "--", "research"]);
+  });
+
+  it("shows the Clear head text in the Manage dialog when No head is chosen", async () => {
+    setTransport(fakeTransport(FIXTURE_BOTS_LIST, FIXTURE_DEPARTMENTS_LIST));
+    const qc = createTestQueryClient();
+
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <Bots />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("department-card-research")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Research" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Manage" }));
+
+    fireEvent.change(screen.getByLabelText("Head"), { target: { value: "" } });
+
+    expect(
+      screen.getByRole("heading", { name: "Stop Analyst being the head of Research?" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Analyst keeps its own data and chats but can no longer manage the other bots of Research\./,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Chat with the head" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("manage-department-research")).not.toBeInTheDocument();
+    });
+    expect(seen).toContainEqual(["departments", "edit", "--clear-head", "--", "research"]);
   });
 });
