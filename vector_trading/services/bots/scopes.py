@@ -179,6 +179,16 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "bots memory set",
         "bots memory show",
         "bots move",
+        "bots schedules add",
+        "bots schedules config",
+        "bots schedules delete",
+        "bots schedules edit",
+        "bots schedules list",
+        "bots schedules pause",
+        "bots schedules preview",
+        "bots schedules resume",
+        "bots schedules show",
+        "bots schedules status",
         "bots show",
         "bots skills delete",
         "bots skills list",
@@ -258,6 +268,11 @@ REMOTE_ALLOWED: frozenset[str] = frozenset(
         "bots files read",
         "departments show",
         "bots audit",
+        "bots schedules list",
+        "bots schedules pause",
+        "bots schedules resume",
+        "bots schedules show",
+        "bots schedules status",
     }
 )
 

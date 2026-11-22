@@ -128,6 +128,46 @@
     "stream": false
   },
   {
+    "name": "bots schedules add",
+    "stream": false
+  },
+  {
+    "name": "bots schedules config",
+    "stream": false
+  },
+  {
+    "name": "bots schedules delete",
+    "stream": false
+  },
+  {
+    "name": "bots schedules edit",
+    "stream": false
+  },
+  {
+    "name": "bots schedules list",
+    "stream": false
+  },
+  {
+    "name": "bots schedules pause",
+    "stream": false
+  },
+  {
+    "name": "bots schedules preview",
+    "stream": false
+  },
+  {
+    "name": "bots schedules resume",
+    "stream": false
+  },
+  {
+    "name": "bots schedules show",
+    "stream": false
+  },
+  {
+    "name": "bots schedules status",
+    "stream": false
+  },
+  {
     "name": "bots show",
     "stream": false
   },

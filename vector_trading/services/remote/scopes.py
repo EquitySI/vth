@@ -208,6 +208,19 @@ MOBILE: Mapping[str, Rule] = {
     "bots show": Rule("bots show", 1, 1, {}),
     "bots memory list": Rule("bots memory list", 1, 1, {}),
     "bots memory show": Rule("bots memory show", 1, 2, {}),
+    "bots schedules list": Rule(
+        "bots schedules list",
+        0,
+        1,
+        {
+            "--department": "str",
+            "--status": "str",
+        },
+    ),
+    "bots schedules show": Rule("bots schedules show", 2, 2, {}),
+    "bots schedules pause": Rule("bots schedules pause", 2, 2, {}),
+    "bots schedules resume": Rule("bots schedules resume", 2, 2, {}),
+    "bots schedules status": Rule("bots schedules status", 0, 0, {}),
 }
 
 # Exactly the refused command paths from Spec 30 section 4.2
@@ -294,6 +307,11 @@ REFUSED: frozenset[str] = frozenset(
         "bots files write",
         "bots files delete",
         "bots audit",
+        "bots schedules add",
+        "bots schedules config",
+        "bots schedules delete",
+        "bots schedules edit",
+        "bots schedules preview",
     ]
 )
 
