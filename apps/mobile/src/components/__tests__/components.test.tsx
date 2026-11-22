@@ -154,20 +154,6 @@ describe("UI Components (Spec 30 Section 6.2 & 6.12)", () => {
     });
   });
 
-  describe("Feature Placeholders Rendering", () => {
-    const placeholders = [
-    ];
-
-    placeholders.forEach(({ name, component }) => {
-      it(`renders placeholder for ${name}`, async () => {
-        const { getByText } = await withTheme(component);
-        expect(
-          getByText("This screen or card will be implemented in a subsequent issue.")
-        ).toBeTruthy();
-      });
-    });
-  });
-
   describe("ConfirmDialog", () => {
     it("renders title, message, and triggers onConfirm / onCancel", async () => {
       const onConfirm = jest.fn();
