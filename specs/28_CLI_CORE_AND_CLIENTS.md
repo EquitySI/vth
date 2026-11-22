@@ -73,6 +73,9 @@
 - Only commands marked **G** in section 4 are callable through the gateway. `serve`, `ui` and
   `tui` are not.
 - The gateway binds `127.0.0.1` unless `--allow-remote` is given and adds no login (D-56).
+- Exception: `pbt serve --remote` ([Spec 30](30_MOBILE_REMOTE.md), D-75) binds a VPN or LAN
+  address, requires a device token on every route but `/healthz` and pairing, allows only the
+  `mobile` scope of commands and mounts neither the web UI nor the old REST routes.
 - Static files of the web UI are served from the same port.
 - The old REST routes of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) stay until every web page is
   migrated (section 6), are marked deprecated in the OpenAPI document and are then deleted.
@@ -118,7 +121,7 @@ exists, has its text and JSON form and a test.
 | chat | `chat sessions list`, `chat sessions show`, `chat sessions new`, `chat sessions rename`, `chat sessions delete` | G | | [ ] |
 | chat | `chat search` | G | | [ ] |
 | chat | `chat send` | G | S | [ ] |
-| remote | `remote pair`, `remote devices`, `remote revoke`, `remote status` | | | [ ] |
+| remote | `remote pair`, `remote devices`, `remote revoke`, `remote status`; `serve --remote` ([Spec 30](30_MOBILE_REMOTE.md) section 5) | | | [ ] |
 | clients | `serve`, `ui` (serve and open the browser), `tui` (start the terminal UI) | | | [x] |
 
 ### 4.3 Engine features the commands expose
