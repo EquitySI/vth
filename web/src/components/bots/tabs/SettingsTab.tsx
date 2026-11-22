@@ -1,6 +1,425 @@
-import { Empty } from "../../ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, Trash2 } from "lucide-react";
+import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  botDelete,
+  botEdit,
+  botMove,
+  botSetEnabled,
+  departmentsList,
+} from "../../../api/bots";
+import type {
+  BotEditInput,
+  Department,
+  PlatformAccess,
+} from "../../../api/bots-types";
+import { errorText } from "../../../api/cli";
+import {
+  chatHarnessesList,
+  chatModels,
+  chatReasoning,
+  type HarnessInfo,
+  type ModelInfo,
+} from "../../../api/commands";
+import { DeleteBotDialog } from "../DeleteBotDialog";
 import type { BotTabProps } from "./index";
 
-export function SettingsTab(_props: BotTabProps) {
-  return <Empty>Coming soon</Empty>;
+export function SettingsTab({ bot }: BotTabProps) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+
+  const isFather = bot.kind === "father" || bot.id === "father";
+
+  // Form states
+  const [name, setName] = useState(bot.name);
+  const [description, setDescription] = useState(bot.description);
+  const [harness, setHarness] = useState(bot.harness.name ?? "");
+  const [model, setModel] = useState(bot.harness.model ?? "");
+  const [customModel, setCustomModel] = useState("");
+  const [isCustomModel, setIsCustomModel] = useState(false);
+  const [reasoning, setReasoning] = useState(bot.harness.reasoning ?? "");
+  const [platformAccess, setPlatformAccess] = useState<PlatformAccess>(bot.platform_access);
+  const [extraArgsText, setExtraArgsText] = useState((bot.harness.extra_args ?? []).join("\n"));
+  const [enabled, setEnabled] = useState(bot.enabled);
+  const [deptId, setDeptId] = useState(bot.department ?? "");
+
+  const [saving, setSaving] = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+
+  // Queries for harnesses, models, reasoning, departments
+  const harnessesQuery = useQuery({
+    queryKey: ["chat", "harnesses"],
+    queryFn: () => chatHarnessesList(),
+    enabled: !isFather,
+  });
+
+  const modelsQuery = useQuery({
+    queryKey: ["chat", "models", harness],
+    queryFn: () => chatModels(harness),
+    enabled: !isFather && Boolean(harness),
+  });
+
+  const reasoningQuery = useQuery({
+    queryKey: ["chat", "reasoning", harness, model],
+    queryFn: () => chatReasoning(harness, model || undefined),
+    enabled: !isFather && Boolean(harness),
+  });
+
+  const deptsQuery = useQuery({
+    queryKey: ["departments"],
+    queryFn: () => departmentsList(),
+    enabled: !isFather,
+  });
+
+  const readyHarnesses = (harnessesQuery.data ?? []).filter(
+    (h: HarnessInfo) => h.status === "ready",
+  );
+
+  const availableModels = modelsQuery.data?.items ?? [];
+  const reasoningLevels = reasoningQuery.data?.items ?? [];
+  const departments = deptsQuery.data?.items ?? [];
+
+  const handleHarnessChange = (newHarness: string) => {
+    setHarness(newHarness);
+    setModel("");
+    setCustomModel("");
+    setIsCustomModel(false);
+    setReasoning("");
+  };
+
+  const handleModelSelect = (selected: string) => {
+    if (selected === "__custom__") {
+      setIsCustomModel(true);
+      setModel(customModel);
+    } else {
+      setIsCustomModel(false);
+      setModel(selected);
+    }
+  };
+
+  const handleCustomModelChange = (customVal: string) => {
+    setCustomModel(customVal);
+    setModel(customVal);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setSaveError(null);
+    setSaveSuccess(false);
+
+    try {
+      const editInput: BotEditInput = {};
+      let hasEdit = false;
+
+      if (name !== bot.name) {
+        editInput.name = name;
+        hasEdit = true;
+      }
+      if (description !== bot.description) {
+        editInput.description = description;
+        hasEdit = true;
+      }
+
+      if (!isFather) {
+        if (harness !== (bot.harness.name ?? "")) {
+          editInput.harness = harness;
+          hasEdit = true;
+        }
+
+        const effectiveModel = isCustomModel ? customModel.trim() : model.trim();
+        const oldModel = (bot.harness.model ?? "").trim();
+        if (effectiveModel !== oldModel) {
+          if (effectiveModel) {
+            editInput.model = effectiveModel;
+          } else {
+            editInput.clearModel = true;
+          }
+          hasEdit = true;
+        }
+
+        const effectiveReasoning = reasoning.trim();
+        const oldReasoning = (bot.harness.reasoning ?? "").trim();
+        if (effectiveReasoning !== oldReasoning) {
+          if (effectiveReasoning) {
+            editInput.reasoning = effectiveReasoning;
+          } else {
+            editInput.clearReasoning = true;
+          }
+          hasEdit = true;
+        }
+
+        if (platformAccess !== bot.platform_access) {
+          editInput.platformAccess = platformAccess;
+          hasEdit = true;
+        }
+
+        const newArgs = extraArgsText
+          .split("\n")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const oldArgs = bot.harness.extra_args ?? [];
+        if (JSON.stringify(newArgs) !== JSON.stringify(oldArgs)) {
+          if (newArgs.length > 0) {
+            editInput.args = newArgs;
+          } else {
+            editInput.clearArgs = true;
+          }
+          hasEdit = true;
+        }
+      }
+
+      // Execute botEdit only if changed
+      if (hasEdit) {
+        await botEdit(bot.id, editInput);
+      }
+
+      // Enable / Disable
+      if (!isFather && enabled !== bot.enabled) {
+        await botSetEnabled(bot.id, enabled);
+      }
+
+      // Department move
+      if (!isFather) {
+        const oldDept = bot.department ?? "";
+        if (deptId !== oldDept) {
+          if (!deptId || deptId === "unassigned") {
+            await botMove(bot.id, { unassigned: true });
+          } else {
+            await botMove(bot.id, { department: deptId });
+          }
+        }
+      }
+
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["bots"] }),
+        qc.invalidateQueries({ queryKey: ["bots", bot.id] }),
+      ]);
+
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 2500);
+    } catch (err: unknown) {
+      setSaveError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteBot = async (botId: string, purge: boolean) => {
+    await botDelete(botId, purge);
+    await qc.invalidateQueries({ queryKey: ["bots"] });
+    navigate("/bots");
+  };
+
+  return (
+    <div className="max-w-2xl flex flex-col gap-6">
+      <form onSubmit={handleSave} className="flex flex-col gap-5">
+        {saveError && (
+          <div className="text-bad text-xs bg-bad-bg p-3 rounded-lg border border-bad">
+            {saveError}
+          </div>
+        )}
+
+        {/* Basic info */}
+        <div>
+          <label className="block text-xs font-semibold text-fg mb-1">Name</label>
+          <input
+            type="text"
+            className="input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-fg mb-1">Description</label>
+          <textarea
+            className="input resize-y min-h-[70px]"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </div>
+
+        {/* Bot-only settings */}
+        {!isFather && (
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-fg mb-1">Harness</label>
+                <select
+                  className="input"
+                  value={harness}
+                  onChange={(e) => handleHarnessChange(e.target.value)}
+                >
+                  <option value="">Default harness</option>
+                  {readyHarnesses.map((h: HarnessInfo) => (
+                    <option key={h.name} value={h.name}>
+                      {h.display_name} ({h.name})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-fg mb-1">Model</label>
+                <select
+                  className="input"
+                  value={isCustomModel ? "__custom__" : model}
+                  onChange={(e) => handleModelSelect(e.target.value)}
+                >
+                  <option value="">Default model</option>
+                  {availableModels.map((m: ModelInfo) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                  <option value="__custom__">Custom model…</option>
+                </select>
+                {isCustomModel && (
+                  <input
+                    type="text"
+                    className="input mt-1.5 font-mono text-xs"
+                    placeholder="Enter model id"
+                    value={customModel}
+                    onChange={(e) => handleCustomModelChange(e.target.value)}
+                    autoFocus
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Reasoning (hidden when empty) */}
+            {reasoningLevels.length > 0 && (
+              <div>
+                <label className="block text-xs font-semibold text-fg mb-1">Reasoning</label>
+                <select
+                  className="input"
+                  value={reasoning}
+                  onChange={(e) => setReasoning(e.target.value)}
+                >
+                  <option value="">None / Default</option>
+                  {reasoningLevels.map((r: string) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Platform access */}
+            <div>
+              <label className="block text-xs font-semibold text-fg mb-1">Platform access</label>
+              <select
+                className="input"
+                value={platformAccess}
+                onChange={(e) => setPlatformAccess(e.target.value as PlatformAccess)}
+              >
+                <option value="read">Read</option>
+                <option value="none">None</option>
+              </select>
+              <p className="text-xs text-muted mt-1">
+                Read lets the bot run read-only pbt commands: runs, alphas, datasets, paper status.
+              </p>
+            </div>
+
+            {/* Extra arguments */}
+            <div>
+              <label className="block text-xs font-semibold text-fg mb-1">Extra arguments</label>
+              <textarea
+                className="input font-mono text-xs resize-y min-h-[80px]"
+                placeholder="--permission-flag&#10;--sandbox-flag"
+                value={extraArgsText}
+                onChange={(e) => setExtraArgsText(e.target.value)}
+              />
+              <p className="text-xs text-muted mt-1 leading-relaxed">
+                Extra arguments go to the harness after its own. Use them for the harness's permission or sandbox flags so the agent can only write in the bot's folder; see the harness's --help. Never put keys or passwords here.
+              </p>
+            </div>
+
+            {/* Enabled switch */}
+            <div className="pt-2">
+              <label className="flex items-center gap-2.5 cursor-pointer text-sm font-medium text-fg">
+                <input
+                  type="checkbox"
+                  checked={enabled}
+                  onChange={(e) => setEnabled(e.target.checked)}
+                  className="rounded border-line"
+                />
+                <span>Enabled</span>
+              </label>
+              <p className="text-xs text-muted mt-0.5">
+                Disabled bots cannot receive chat messages.
+              </p>
+            </div>
+
+            {/* Department select */}
+            <div>
+              <label className="block text-xs font-semibold text-fg mb-1">Department</label>
+              <select
+                className="input"
+                value={deptId}
+                onChange={(e) => setDeptId(e.target.value)}
+              >
+                <option value="">No department</option>
+                {departments.map((d: Department) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        )}
+
+        {/* Submit button */}
+        <div className="flex items-center gap-3 pt-3 border-t border-line">
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={saving}
+          >
+            {saving ? "Saving…" : "Save settings"}
+          </button>
+          {saveSuccess && (
+            <span className="text-good flex items-center gap-1 text-xs font-medium">
+              <Check size={13} /> Settings saved
+            </span>
+          )}
+        </div>
+      </form>
+
+      {/* Danger zone / Delete bot */}
+      {!isFather && (
+        <div className="pt-6 border-t border-line flex flex-col gap-3">
+          <h3 className="text-sm font-semibold text-bad">Danger zone</h3>
+          <p className="text-xs text-muted">
+            Deleting this bot moves its directory to <code className="code">bots/.trash</code>. Its chats stay.
+          </p>
+          <div>
+            <button
+              type="button"
+              className="btn text-bad border-bad hover:bg-bad-bg"
+              onClick={() => setDeleteOpen(true)}
+            >
+              <Trash2 size={13} /> Delete bot…
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Delete bot modal */}
+      {deleteOpen && (
+        <DeleteBotDialog
+          bot={bot}
+          onClose={() => setDeleteOpen(false)}
+          onDelete={handleDeleteBot}
+        />
+      )}
+    </div>
+  );
 }
