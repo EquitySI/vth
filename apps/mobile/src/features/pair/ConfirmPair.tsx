@@ -230,7 +230,6 @@ export function ConfirmPair({
           disabled={!canConfirm}
           testID="btn-confirm-pair"
           style={{ flex: 1, marginLeft: spacing.sm }}
-          testID="btn-confirm-pair"
         />
       </View>
     </Card>
