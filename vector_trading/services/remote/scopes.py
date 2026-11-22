@@ -14,12 +14,23 @@ OptionKind = Literal["flag", "int", "str"]
 
 @dataclass(frozen=True)
 class Rule:
-    """Allowed command rule specifying positional counts and allowed options."""
+    """Allowed command rule specifying positional counts, allowed options, and bot bindings."""
 
     path: str
     min_positionals: int
     max_positionals: int
     options: Mapping[str, OptionKind]
+    bound_positional: int | None = None
+    bound_option: str | None = None
+
+
+@dataclass(frozen=True)
+class Parsed:
+    """The validated command path, positional arguments, and options of an argv."""
+
+    path: str
+    positionals: tuple[str, ...]
+    options: Mapping[str, str | bool]
 
 
 GLOBAL_FLAGS: Mapping[str, OptionKind] = {"--json": "flag", "--quiet": "flag"}
@@ -145,6 +156,7 @@ MOBILE: Mapping[str, Rule] = {
         0,
         {
             "--limit": "int",
+            "--bot": "str",
         },
     ),
     "chat sessions show": Rule("chat sessions show", 1, 1, {}),
@@ -157,6 +169,7 @@ MOBILE: Mapping[str, Rule] = {
             "--model": "str",
             "--reasoning": "str",
             "--title": "str",
+            "--bot": "str",
         },
     ),
     "chat sessions rename": Rule("chat sessions rename", 2, 2, {}),
@@ -179,6 +192,7 @@ MOBILE: Mapping[str, Rule] = {
             "--model": "str",
             "--reasoning": "str",
             "--ndjson": "flag",
+            "--bot": "str",
         },
     ),
     "departments list": Rule("departments list", 0, 0, {}),
@@ -294,10 +308,10 @@ def _ensure_registry() -> None:
         root_command()
 
 
-def check(argv: list[str], scope: str = "mobile") -> str:
-    """Validate argv against scope allow-list rules (Spec 30 section 4.4).
+def parse(argv: list[str], rules: Mapping[str, Rule]) -> Parsed:
+    """Validate ``argv`` against ``rules`` (Spec 30 section 4.4 and Spec 31 section 5.2).
 
-    Returns the canonical command path or raises CommandForbidden.
+    Returns the parsed command path, positionals, and options or raises :class:`CommandForbidden`.
     """
     _ensure_registry()
 
@@ -310,12 +324,8 @@ def check(argv: list[str], scope: str = "mobile") -> str:
     # 2. Command path
     words: list[str] = []
     for elem in argv:
-        if elem.startswith("-"):
+        if elem.startswith("-") or any(ch.isspace() for ch in elem):
             break
-        if any(ch.isspace() for ch in elem):
-            # A command word is exactly one registry word; a word with a space would only match
-            # because the words are joined below, and the command parser would read it differently.
-            raise CommandForbidden(elem, "command")
         words.append(elem)
         if len(words) == 3:
             break
@@ -333,16 +343,15 @@ def check(argv: list[str], scope: str = "mobile") -> str:
         raise CommandForbidden(" ".join(words), "command")
 
     # 3. Scope
-    scope_rules = SCOPES.get(scope, {})
-    if matched_path not in scope_rules:
+    if matched_path not in rules:
         raise CommandForbidden(matched_path, "command")
 
-    rule = scope_rules[matched_path]
+    rule = rules[matched_path]
 
     # 4. Arguments
     after_dd = False
-    positionals = 0
-    seen_options: set[str] = set()
+    positionals: list[str] = []
+    seen_options: dict[str, str | bool] = {}
 
     i = k
     n = len(argv)
@@ -350,7 +359,7 @@ def check(argv: list[str], scope: str = "mobile") -> str:
         elem = argv[i]
 
         if after_dd:
-            positionals += 1
+            positionals.append(elem)
             i += 1
             continue
 
@@ -360,7 +369,7 @@ def check(argv: list[str], scope: str = "mobile") -> str:
             continue
 
         if elem == "-":
-            positionals += 1
+            positionals.append(elem)
             i += 1
             continue
 
@@ -375,10 +384,10 @@ def check(argv: list[str], scope: str = "mobile") -> str:
             if elem in seen_options:
                 raise CommandForbidden(matched_path, "repeated", option=elem)
 
-            seen_options.add(elem)
             kind = rule.options.get(elem) or GLOBAL_FLAGS.get(elem)
 
             if kind == "flag":
+                seen_options[elem] = True
                 i += 1
             else:
                 # Valued option: consumes next element
@@ -387,6 +396,7 @@ def check(argv: list[str], scope: str = "mobile") -> str:
                 val = argv[i + 1]
                 if val.startswith("-"):
                     raise CommandForbidden(matched_path, "value", option=elem)
+                seen_options[elem] = val
                 i += 2
             continue
 
@@ -394,15 +404,26 @@ def check(argv: list[str], scope: str = "mobile") -> str:
             raise CommandForbidden(matched_path, "syntax")
 
         # Anything else: a positional
-        positionals += 1
+        positionals.append(elem)
         i += 1
 
     # 5. Positionals range check
-    if not (rule.min_positionals <= positionals <= rule.max_positionals):
+    if not (rule.min_positionals <= len(positionals) <= rule.max_positionals):
         raise CommandForbidden(matched_path, "positional")
 
-    # 6. Return path
-    return matched_path
+    return Parsed(
+        path=matched_path,
+        positionals=tuple(positionals),
+        options=seen_options,
+    )
+
+
+def check(argv: list[str], scope: str = "mobile") -> str:
+    """Validate argv against scope allow-list rules (Spec 30 section 4.4).
+
+    Returns the canonical command path or raises CommandForbidden.
+    """
+    return parse(argv, SCOPES.get(scope, {})).path
 
 
 __all__ = [
@@ -411,6 +432,8 @@ __all__ = [
     "REFUSED",
     "SCOPES",
     "OptionKind",
+    "Parsed",
     "Rule",
     "check",
+    "parse",
 ]

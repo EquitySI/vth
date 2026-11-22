@@ -1405,7 +1405,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
   `tests/python/test_remote_scopes.py`.
 - Spec: 5, 9.1, 12.3.
 - Done when: `pytest -q tests/python/test_bots_scopes.py tests/cli/test_bots_guard.py tests/python/test_remote_scopes.py tests/api/test_remote_gateway.py` and the whole suite pass; lint and types clean.
-- [ ] BOT-12
+- [x] BOT-12
 
 ### BOT-13 Backend end-to-end (B, backend, medium)
 

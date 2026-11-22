@@ -1,0 +1,771 @@
+"""Tests for bot and Father scopes (Spec 31 sections 5.2, 5.3, 13.1)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from vector_trading.cli import runner
+from vector_trading.cli.main import root_command
+from vector_trading.services.bots.errors import BotConfirmRequired, BotForbidden
+from vector_trading.services.bots.model import Bot, HarnessSettings
+from vector_trading.services.bots.scopes import (
+    BOT,
+    BOT_SELF,
+    FATHER_ALLOWED,
+    FATHER_CONFIRM,
+    FATHER_DENY,
+    PLATFORM_READ,
+    REMOTE_ALLOWED,
+    bot_rules,
+    check_bot,
+    check_father,
+    confirm_message,
+    parse_bot,
+)
+from vector_trading.services.remote.scopes import GLOBAL_FLAGS, MOBILE
+
+
+def _find_command(root: Any, path: str) -> Any:
+    cmd = root
+    for part in path.split():
+        cmd = cmd.commands[part]
+    return cmd
+
+
+def _make_bot(bot_id: str = "analyst", platform_access: str = "read") -> Bot:
+    return Bot(
+        id=bot_id,
+        name=bot_id.capitalize(),
+        description="Test bot",
+        kind="bot",
+        enabled=True,
+        harness=HarnessSettings(name="claude", model="sonnet"),
+        platform_access=platform_access,
+        created_at="2026-11-22T05:00:00Z",
+        updated_at="2026-11-22T05:00:00Z",
+    )
+
+
+def test_bot_rules_reflection_against_cli_registry() -> None:
+    """Every rule in BOT exists in the registry with real options and valid positional counts."""
+    root = root_command()
+    reg = set(runner.REGISTRY.keys())
+    assert set(BOT.keys()) <= reg
+    assert set(BOT_SELF.keys()) & set(PLATFORM_READ.keys()) == set()
+    assert set(BOT.keys()) == set(BOT_SELF.keys()) | set(PLATFORM_READ.keys())
+
+    for path, rule in BOT.items():
+        cmd = _find_command(root, path)
+
+        real_options: dict[str, bool] = {}
+        for param in getattr(cmd, "params", []):
+            opts = getattr(param, "opts", None)
+            if opts:
+                is_flag = bool(getattr(param, "is_flag", False))
+                for opt in opts:
+                    if opt.startswith("--"):
+                        real_options[opt] = is_flag
+
+        for opt_name, opt_kind in rule.options.items():
+            assert opt_name in real_options, f"Option {opt_name} not found in real command {path}"
+            expected_flag = opt_kind == "flag"
+            assert real_options[opt_name] == expected_flag, (
+                f"Flag mismatch for {opt_name} in {path}: expected {expected_flag}, "
+                f"got {real_options[opt_name]}"
+            )
+
+        if rule.bound_option is not None:
+            assert rule.bound_option in rule.options
+
+        args = [
+            p for p in getattr(cmd, "params", []) if getattr(p, "param_type_name", "") == "argument"
+        ]
+        if not args:
+            assert rule.min_positionals == 0
+            assert rule.max_positionals == 0
+        else:
+            total_min = sum(
+                1 for a in args if getattr(a, "required", False) and getattr(a, "nargs", 1) == 1
+            )
+            assert rule.min_positionals >= total_min
+            if rule.bound_positional is not None:
+                assert 0 <= rule.bound_positional < rule.min_positionals
+
+
+def test_bot_unlisted_options_are_refused() -> None:
+    """Every real option not in a BOT rule (including --home, --help, short opts) is refused."""
+    root = root_command()
+    bot = _make_bot("analyst", platform_access="read")
+
+    for path, rule in BOT.items():
+        cmd = _find_command(root, path)
+        pos = ["analyst"] + ["arg"] * max(0, rule.min_positionals - 1)
+        pos = pos[: rule.min_positionals]
+        base_opts = ["--bot", "analyst"] if rule.bound_option == "--bot" else []
+
+        with pytest.raises(BotForbidden) as exc:
+            check_bot(
+                [
+                    *path.split(),
+                    *base_opts,
+                    "--home",
+                    "/nonexistent",
+                    *(["--", *pos] if pos else []),
+                ],
+                bot,
+            )
+        assert exc.value.reason == "option"
+        assert exc.value.details["option"] == "--home"
+
+        with pytest.raises(BotForbidden) as exc:
+            check_bot([*path.split(), *base_opts, "--help", *(["--", *pos] if pos else [])], bot)
+        assert exc.value.reason == "option"
+        assert exc.value.details["option"] == "--help"
+
+        with pytest.raises(BotForbidden) as exc:
+            check_bot([*path.split(), *base_opts, "-h", *(["--", *pos] if pos else [])], bot)
+        assert exc.value.reason == "syntax"
+
+        for param in getattr(cmd, "params", []):
+            opts = getattr(param, "opts", None)
+            if not opts:
+                continue
+            for opt in opts:
+                if opt in rule.options or opt in GLOBAL_FLAGS:
+                    continue
+                if opt.startswith("--"):
+                    with pytest.raises(BotForbidden) as exc_opt:
+                        check_bot(
+                            [*path.split(), *base_opts, opt, "val", *(["--", *pos] if pos else [])],
+                            bot,
+                        )
+                    assert exc_opt.value.reason in ("option", "syntax")
+                elif opt.startswith("-") and len(opt) > 1:
+                    with pytest.raises(BotForbidden) as exc_opt:
+                        check_bot(
+                            [*path.split(), *base_opts, opt, "val", *(["--", *pos] if pos else [])],
+                            bot,
+                        )
+                    assert exc_opt.value.reason == "syntax"
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_path"),
+    [
+        (["bots", "show", "analyst"], "bots show"),
+        (["bots", "agent", "show", "--", "analyst"], "bots agent show"),
+        (["bots", "skills", "list", "analyst"], "bots skills list"),
+        (["bots", "skills", "show", "analyst", "weekly"], "bots skills show"),
+        (
+            ["bots", "skills", "set", "--if-match", "abc", "--", "analyst", "weekly", "-"],
+            "bots skills set",
+        ),
+        (["bots", "skills", "delete", "analyst", "weekly"], "bots skills delete"),
+        (["bots", "memory", "list", "analyst"], "bots memory list"),
+        (["bots", "memory", "show", "analyst"], "bots memory show"),
+        (["bots", "memory", "show", "analyst", "notes.md"], "bots memory show"),
+        (
+            ["bots", "memory", "set", "--if-match", "abc", "--", "analyst", "notes.md", "-"],
+            "bots memory set",
+        ),
+        (
+            ["bots", "memory", "append", "--file", "notes.md", "--", "analyst", "remember this"],
+            "bots memory append",
+        ),
+        (["bots", "memory", "delete", "analyst", "notes.md"], "bots memory delete"),
+        (["bots", "files", "list", "--path", "reports", "--", "analyst"], "bots files list"),
+        (
+            ["bots", "files", "read", "--base64", "--", "analyst", "reports/a.txt"],
+            "bots files read",
+        ),
+        (
+            [
+                "bots",
+                "files",
+                "write",
+                "--base64",
+                "--if-match",
+                "abc",
+                "--",
+                "analyst",
+                "reports/a.txt",
+                "-",
+            ],
+            "bots files write",
+        ),
+        (
+            ["bots", "files", "delete", "--recursive", "--", "analyst", "reports"],
+            "bots files delete",
+        ),
+        (["chat", "sessions", "list", "--limit", "20", "--bot", "analyst"], "chat sessions list"),
+        (["chat", "sessions", "show", "s_123"], "chat sessions show"),
+        (["version", "--json"], "version"),
+        (["runs", "list", "--page-size", "10"], "runs list"),
+        (["ta", "list", "--query", "ema"], "ta list"),
+        (["series-api"], "series-api"),
+        (["metrics", "list"], "metrics list"),
+    ],
+)
+def test_bot_scope_allows_own_and_platform_read_commands(
+    argv: list[str],
+    expected_path: str,
+) -> None:
+    """A bot with platform_access='read' may run all own-bot commands and PLATFORM_READ commands."""
+    bot = _make_bot("analyst", platform_access="read")
+    parsed = parse_bot(argv, bot)
+    assert parsed.path == expected_path
+    assert check_bot(argv, bot) == expected_path
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_command"),
+    [
+        (["bots", "show", "other"], "bots show"),
+        (["bots", "show", "father"], "bots show"),
+        (["bots", "agent", "show", "other"], "bots agent show"),
+        (["bots", "skills", "list", "other"], "bots skills list"),
+        (["bots", "skills", "show", "other", "weekly"], "bots skills show"),
+        (["bots", "skills", "set", "other", "weekly", "-"], "bots skills set"),
+        (["bots", "skills", "delete", "other", "weekly"], "bots skills delete"),
+        (["bots", "memory", "list", "other"], "bots memory list"),
+        (["bots", "memory", "show", "other"], "bots memory show"),
+        (["bots", "memory", "set", "other", "notes.md", "-"], "bots memory set"),
+        (["bots", "memory", "append", "other", "hi"], "bots memory append"),
+        (["bots", "memory", "delete", "other", "notes.md"], "bots memory delete"),
+        (["bots", "files", "list", "other"], "bots files list"),
+        (["bots", "files", "read", "other", "a.txt"], "bots files read"),
+        (["bots", "files", "write", "other", "a.txt", "-"], "bots files write"),
+        (["bots", "files", "delete", "other", "a.txt"], "bots files delete"),
+        (["chat", "sessions", "list"], "chat sessions list"),
+        (["chat", "sessions", "list", "--limit", "10"], "chat sessions list"),
+        (["chat", "sessions", "list", "--bot", "other"], "chat sessions list"),
+        (["chat", "sessions", "list", "--bot", "father"], "chat sessions list"),
+    ],
+)
+def test_bot_scope_bound_checks(argv: list[str], expected_command: str) -> None:
+    """Commands bound to pos 0 or --bot refuse any other bot id or missing --bot with 'bound'."""
+    bot = _make_bot("analyst", platform_access="read")
+    with pytest.raises(BotForbidden) as exc:
+        check_bot(argv, bot)
+    assert exc.value.code == "BOT_FORBIDDEN"
+    assert exc.value.reason == "bound"
+    assert exc.value.details == {
+        "command": expected_command,
+        "reason": "bound",
+        "bot": "analyst",
+    }
+    assert str(exc.value) == f"'{expected_command}' is not allowed for bot 'analyst' (bound)"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["version"],
+        ["runs", "list"],
+        ["runs", "show", "r_1"],
+        ["runs", "series", "r_1"],
+        ["runs", "steps", "r_1"],
+        ["runs", "compare", "r_1", "r_2"],
+        ["alphas", "list"],
+        ["alphas", "library"],
+        ["alphas", "show", "sample_momentum"],
+        ["alphas", "source", "sample_momentum"],
+        ["profiles", "list"],
+        ["profiles", "show", "binance_spot"],
+        ["data", "list"],
+        ["data", "show", "sample_panel"],
+        ["data", "preview", "sample_panel"],
+        ["data", "stats", "sample_panel"],
+        ["paper", "status"],
+        ["paper", "table", "orders"],
+        ["ta", "list"],
+        ["series-api"],
+        ["metrics", "list"],
+    ],
+)
+def test_bot_scope_platform_access_none_refuses_with_access(argv: list[str]) -> None:
+    """When platform_access is 'none', every PLATFORM_READ command is refused with reason 'access'."""
+    bot = _make_bot("analyst", platform_access="none")
+    assert set(bot_rules(bot).keys()) == set(BOT_SELF.keys())
+    with pytest.raises(BotForbidden) as exc:
+        check_bot(argv, bot)
+    expected_cmd = (
+        " ".join(argv[:2]) if len(argv) >= 2 and " ".join(argv[:2]) in PLATFORM_READ else argv[0]
+    )
+    assert exc.value.reason == "access"
+    assert exc.value.details == {
+        "command": expected_cmd,
+        "reason": "access",
+        "bot": "analyst",
+    }
+    assert str(exc.value) == f"'{expected_cmd}' is not allowed for bot 'analyst' (access)"
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_cmd", "expected_reason", "expected_msg"),
+    [
+        ([], "", "command", "this command is not allowed for bot 'analyst' (command)"),
+        (["nonsense"], "", "command", "this command is not allowed for bot 'analyst' (command)"),
+        (["--help"], "", "command", "this command is not allowed for bot 'analyst' (command)"),
+        (["bots"] + ["x"] * 65, "", "size", "this command is not allowed for bot 'analyst' (size)"),
+        (
+            ["bots", "list"],
+            "bots list",
+            "command",
+            "'bots list' is not allowed for bot 'analyst' (command)",
+        ),
+        (
+            ["departments", "list"],
+            "departments list",
+            "command",
+            "'departments list' is not allowed for bot 'analyst' (command)",
+        ),
+        (
+            ["bots", "create", "scout"],
+            "bots create",
+            "command",
+            "'bots create' is not allowed for bot 'analyst' (command)",
+        ),
+        (
+            ["bots", "edit", "analyst", "--name", "New"],
+            "bots edit",
+            "command",
+            "'bots edit' is not allowed for bot 'analyst' (command)",
+        ),
+        (
+            ["bots", "agent", "set", "analyst", "-"],
+            "bots agent set",
+            "command",
+            "'bots agent set' is not allowed for bot 'analyst' (command)",
+        ),
+        (
+            ["bots", "agent", "reset", "analyst"],
+            "bots agent reset",
+            "command",
+            "'bots agent reset' is not allowed for bot 'analyst' (command)",
+        ),
+        (
+            ["chat", "send", "--new", "--", "new", "hi"],
+            "chat send",
+            "command",
+            "'chat send' is not allowed for bot 'analyst' (command)",
+        ),
+        (
+            ["chat", "search", "query"],
+            "chat search",
+            "command",
+            "'chat search' is not allowed for bot 'analyst' (command)",
+        ),
+        (
+            ["runs", "delete", "r_1"],
+            "runs delete",
+            "command",
+            "'runs delete' is not allowed for bot 'analyst' (command)",
+        ),
+        (
+            ["bots", "show"],
+            "bots show",
+            "positional",
+            "'bots show' is not allowed for bot 'analyst' (positional)",
+        ),
+        (
+            ["bots", "files", "list", "analyst", "--path=sub"],
+            "bots files list",
+            "syntax",
+            "'bots files list' is not allowed for bot 'analyst' (syntax)",
+        ),
+        (
+            ["bots", "files", "list", "analyst", "--path", "a", "--path", "b"],
+            "bots files list",
+            "repeated",
+            "'bots files list' is not allowed for bot 'analyst' (repeated)",
+        ),
+        (
+            ["bots", "files", "list", "analyst", "--path", "--json"],
+            "bots files list",
+            "value",
+            "'bots files list' is not allowed for bot 'analyst' (value)",
+        ),
+    ],
+)
+def test_bot_scope_refusal_reasons_and_messages(
+    argv: list[str],
+    expected_cmd: str,
+    expected_reason: str,
+    expected_msg: str,
+) -> None:
+    """Every refusal path in the bot scope formats the exact error message and details."""
+    bot = _make_bot("analyst", platform_access="read")
+    with pytest.raises(BotForbidden) as exc:
+        check_bot(argv, bot)
+    assert exc.value.reason == expected_reason
+    assert exc.value.details["command"] == expected_cmd
+    assert exc.value.details["bot"] == "analyst"
+    assert str(exc.value) == expected_msg
+
+
+def test_father_sets_partition_registry_and_remote_allowed_is_subset() -> None:
+    """FATHER_ALLOWED, FATHER_CONFIRM, FATHER_DENY partition runner.REGISTRY; REMOTE_ALLOWED <= REGISTRY."""
+    root_command()
+    reg = set(runner.REGISTRY.keys())
+
+    assert not (FATHER_ALLOWED & FATHER_CONFIRM)
+    assert not (FATHER_ALLOWED & FATHER_DENY)
+    assert not (FATHER_CONFIRM & FATHER_DENY)
+    assert reg == (FATHER_ALLOWED | FATHER_CONFIRM | FATHER_DENY)
+
+    assert reg >= REMOTE_ALLOWED
+    expected_remote = set(MOBILE.keys()) | {
+        "bots agent show",
+        "bots skills list",
+        "bots skills show",
+        "bots files list",
+        "bots files read",
+        "departments show",
+        "bots audit",
+    }
+    assert expected_remote == set(REMOTE_ALLOWED)
+
+
+@pytest.mark.parametrize(
+    ("argv", "origin", "expected_path"),
+    [
+        (["bots", "list", "--json"], "local", "bots list"),
+        (["bots", "create", "analyst", "--name", "Analyst"], "local", "bots create"),
+        (["bots", "edit", "analyst", "--name", "New"], "local", "bots edit"),
+        (["bots", "delete", "analyst"], "local", "bots delete"),
+        (["departments", "create", "research"], "local", "departments create"),
+        (["runs", "export", "r_1"], "local", "runs export"),
+        (["backtest", "--alpha", "sample_momentum"], "local", "backtest"),
+        (
+            ["chat", "send", "--bot", "analyst", "--new", "--", "new", "run report"],
+            "local",
+            "chat send",
+        ),
+        (
+            ["chat", "send", "--bot=analyst", "--new", "--", "new", "run report"],
+            "local",
+            "chat send",
+        ),
+        (["bots", "list", "--json"], "remote", "bots list"),
+        (["bots", "agent", "show", "analyst"], "remote", "bots agent show"),
+        (["bots", "skills", "list", "analyst"], "remote", "bots skills list"),
+        (["bots", "skills", "show", "analyst", "weekly"], "remote", "bots skills show"),
+        (["bots", "files", "list", "analyst"], "remote", "bots files list"),
+        (["bots", "files", "read", "analyst", "a.txt"], "remote", "bots files read"),
+        (["departments", "show", "research"], "remote", "departments show"),
+        (["bots", "audit", "--limit", "20"], "remote", "bots audit"),
+    ],
+)
+def test_father_scope_allowed_commands(
+    argv: list[str],
+    origin: str,
+    expected_path: str,
+) -> None:
+    """Commands allowed for the Father return the canonical command path."""
+    assert check_father(argv, origin) == expected_path
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_cmd", "expected_reason", "expected_opt", "expected_msg"),
+    [
+        # Step 1: unresolved command
+        ([], "", "command", None, "this command is not allowed for bot 'father' (command)"),
+        (
+            ["unknown"],
+            "",
+            "command",
+            None,
+            "this command is not allowed for bot 'father' (command)",
+        ),
+        (["--help"], "", "command", None, "this command is not allowed for bot 'father' (command)"),
+        # Step 2: --home or --home=
+        (
+            ["bots", "list", "--home", "/nonexistent"],
+            "bots list",
+            "option",
+            "--home",
+            "'bots list' is not allowed for bot 'father' (option)",
+        ),
+        (
+            ["runs", "list", "--home=/nonexistent"],
+            "runs list",
+            "option",
+            "--home",
+            "'runs list' is not allowed for bot 'father' (option)",
+        ),
+        # Step 3: bots edit forbidden options
+        (
+            ["bots", "edit", "analyst", "--arg", "--yolo"],
+            "bots edit",
+            "option",
+            "--arg",
+            "'bots edit' is not allowed for bot 'father' (option)",
+        ),
+        (
+            ["bots", "edit", "analyst", "--arg=--yolo"],
+            "bots edit",
+            "option",
+            "--arg",
+            "'bots edit' is not allowed for bot 'father' (option)",
+        ),
+        (
+            ["bots", "edit", "analyst", "--clear-args"],
+            "bots edit",
+            "option",
+            "--clear-args",
+            "'bots edit' is not allowed for bot 'father' (option)",
+        ),
+        (
+            ["bots", "edit", "analyst", "--platform-access", "none"],
+            "bots edit",
+            "option",
+            "--platform-access",
+            "'bots edit' is not allowed for bot 'father' (option)",
+        ),
+        (
+            ["bots", "edit", "analyst", "--platform-access=none"],
+            "bots edit",
+            "option",
+            "--platform-access",
+            "'bots edit' is not allowed for bot 'father' (option)",
+        ),
+        # Step 3: bots create forbidden options
+        (
+            ["bots", "create", "analyst", "--arg", "--yolo"],
+            "bots create",
+            "option",
+            "--arg",
+            "'bots create' is not allowed for bot 'father' (option)",
+        ),
+        (
+            ["bots", "create", "analyst", "--arg=--yolo"],
+            "bots create",
+            "option",
+            "--arg",
+            "'bots create' is not allowed for bot 'father' (option)",
+        ),
+        (
+            ["bots", "create", "analyst", "--platform-access", "none"],
+            "bots create",
+            "option",
+            "--platform-access",
+            "'bots create' is not allowed for bot 'father' (option)",
+        ),
+        (
+            ["bots", "create", "analyst", "--platform-access=none"],
+            "bots create",
+            "option",
+            "--platform-access",
+            "'bots create' is not allowed for bot 'father' (option)",
+        ),
+        # Step 3: runs export --out
+        (
+            ["runs", "export", "r_1", "--out", "/nonexistent/out.json"],
+            "runs export",
+            "option",
+            "--out",
+            "'runs export' is not allowed for bot 'father' (option)",
+        ),
+        (
+            ["runs", "export", "r_1", "--out=/nonexistent/out.json"],
+            "runs export",
+            "option",
+            "--out",
+            "'runs export' is not allowed for bot 'father' (option)",
+        ),
+        # Step 4: chat send delegation rules
+        (
+            ["chat", "send", "--new", "--", "new", "hi"],
+            "chat send",
+            "option",
+            "--bot",
+            'the Father delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+        ),
+        (
+            ["chat", "send", "--bot", "father", "--new", "--", "new", "hi"],
+            "chat send",
+            "option",
+            "--bot",
+            'the Father delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+        ),
+        (
+            ["chat", "send", "--bot=father", "--new", "--", "new", "hi"],
+            "chat send",
+            "option",
+            "--bot",
+            'the Father delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+        ),
+        (
+            ["chat", "send", "--bot"],
+            "chat send",
+            "option",
+            "--bot",
+            'the Father delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+        ),
+        (
+            ["chat", "send", "--bot", "--new"],
+            "chat send",
+            "option",
+            "--bot",
+            'the Father delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+        ),
+        # Step 6: FATHER_DENY
+        (["serve"], "serve", "command", None, "'serve' is not allowed for bot 'father' (command)"),
+        (["ui"], "ui", "command", None, "'ui' is not allowed for bot 'father' (command)"),
+        (["tui"], "tui", "command", None, "'tui' is not allowed for bot 'father' (command)"),
+        (
+            ["remote", "pair"],
+            "remote pair",
+            "command",
+            None,
+            "'remote pair' is not allowed for bot 'father' (command)",
+        ),
+        (
+            ["remote", "devices"],
+            "remote devices",
+            "command",
+            None,
+            "'remote devices' is not allowed for bot 'father' (command)",
+        ),
+        (
+            ["remote", "revoke", "d_1"],
+            "remote revoke",
+            "command",
+            None,
+            "'remote revoke' is not allowed for bot 'father' (command)",
+        ),
+        (
+            ["remote", "status"],
+            "remote status",
+            "command",
+            None,
+            "'remote status' is not allowed for bot 'father' (command)",
+        ),
+        (
+            ["chat", "harnesses", "set", "claude", "--path", "/bin/echo"],
+            "chat harnesses set",
+            "command",
+            None,
+            "'chat harnesses set' is not allowed for bot 'father' (command)",
+        ),
+        (
+            ["data", "inspect", "/nonexistent/a.parquet"],
+            "data inspect",
+            "command",
+            None,
+            "'data inspect' is not allowed for bot 'father' (command)",
+        ),
+        (
+            ["data", "validate", "sample_panel"],
+            "data validate",
+            "command",
+            None,
+            "'data validate' is not allowed for bot 'father' (command)",
+        ),
+    ],
+)
+def test_father_scope_forbidden_steps_1_to_4_and_6(
+    argv: list[str],
+    expected_cmd: str,
+    expected_reason: str,
+    expected_opt: str | None,
+    expected_msg: str,
+) -> None:
+    """Steps 1 to 4 and step 6 (FATHER_DENY) raise BotForbidden with exact message and details."""
+    with pytest.raises(BotForbidden) as exc:
+        check_father(argv, "local")
+    assert exc.value.code == "BOT_FORBIDDEN"
+    assert exc.value.reason == expected_reason
+    assert exc.value.details["command"] == expected_cmd
+    assert exc.value.details["bot"] == "father"
+    if expected_opt is not None:
+        assert exc.value.details["option"] == expected_opt
+    assert str(exc.value) == expected_msg
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_cmd"),
+    [
+        # Step 5: bots delete --purge
+        (["bots", "delete", "analyst", "--purge"], "bots delete"),
+        (["bots", "delete", "--purge", "analyst"], "bots delete"),
+        # Step 6: every path in FATHER_CONFIRM
+        (["paper", "start", "--alpha", "momentum", "--feed", "replay:sample_panel"], "paper start"),
+        (["data", "download", "--source", "binance"], "data download"),
+        (["data", "refresh", "sample_panel"], "data refresh"),
+        (["data", "live"], "data live"),
+        (["data", "quotes"], "data quotes"),
+        (["data", "import", "my_data"], "data import"),
+        (["data", "delete", "sample_panel"], "data delete"),
+        (["runs", "delete", "r_1"], "runs delete"),
+        (["alphas", "delete", "demo"], "alphas delete"),
+        (["ohlcv", "delete", "--source", "binance"], "ohlcv delete"),
+        (["ohlcv", "sync", "sample_panel"], "ohlcv sync"),
+    ],
+)
+def test_father_scope_confirm_required_steps_5_and_6(
+    argv: list[str],
+    expected_cmd: str,
+) -> None:
+    """Step 5 (bots delete --purge) and step 6 (FATHER_CONFIRM) raise BotConfirmRequired."""
+    with pytest.raises(BotConfirmRequired) as exc:
+        check_father(argv, "local")
+    assert exc.value.code == "BOT_CONFIRM_REQUIRED"
+    assert exc.value.details == {"command": expected_cmd, "reason": "confirm"}
+    assert str(exc.value) == confirm_message(expected_cmd, argv)
+
+
+def test_confirm_message_exact_text_and_quoting() -> None:
+    """BOT_CONFIRM_REQUIRED formats exact confirmation text with shlex.quote on each element."""
+    argv = ["paper", "start", "--alpha", "momentum", "--feed", "replay:sample_panel"]
+    assert confirm_message("paper start", argv) == (
+        "'paper start' needs the user's confirmation; ask the user to run: "
+        "pbt paper start --alpha momentum --feed replay:sample_panel"
+    )
+    spaced = ["bots", "delete", "--purge", "my bot"]
+    assert confirm_message("bots delete", spaced) == (
+        "'bots delete' needs the user's confirmation; ask the user to run: "
+        "pbt bots delete --purge 'my bot'"
+    )
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_cmd"),
+    [
+        (["bots", "create", "analyst"], "bots create"),
+        (["bots", "edit", "analyst", "--name", "Analyst"], "bots edit"),
+        (["bots", "enable", "analyst"], "bots enable"),
+        (["bots", "disable", "analyst"], "bots disable"),
+        (["bots", "delete", "analyst"], "bots delete"),
+        (["bots", "move", "analyst", "--unassigned"], "bots move"),
+        (["bots", "agent", "set", "analyst", "-"], "bots agent set"),
+        (["bots", "agent", "reset", "analyst"], "bots agent reset"),
+        (["bots", "skills", "set", "analyst", "weekly", "-"], "bots skills set"),
+        (["bots", "skills", "delete", "analyst", "weekly"], "bots skills delete"),
+        (["bots", "memory", "set", "analyst", "MEMORY.md", "-"], "bots memory set"),
+        (["bots", "memory", "append", "analyst", "hi"], "bots memory append"),
+        (["bots", "memory", "delete", "analyst", "notes.md"], "bots memory delete"),
+        (["bots", "files", "write", "analyst", "a.txt", "-"], "bots files write"),
+        (["bots", "files", "delete", "analyst", "a.txt"], "bots files delete"),
+        (["departments", "create", "research"], "departments create"),
+        (["departments", "edit", "research", "--name", "R"], "departments edit"),
+        (["departments", "delete", "research"], "departments delete"),
+        (["backtest", "--alpha", "sample_momentum"], "backtest"),
+    ],
+)
+def test_father_scope_remote_origin_refuses_non_remote_allowed(
+    argv: list[str],
+    expected_cmd: str,
+) -> None:
+    """Step 7: when origin is 'remote', paths outside REMOTE_ALLOWED raise BotConfirmRequired."""
+    with pytest.raises(BotConfirmRequired) as exc:
+        check_father(argv, "remote")
+    assert exc.value.code == "BOT_CONFIRM_REQUIRED"
+    assert exc.value.details == {"command": expected_cmd, "reason": "remote"}
+    assert str(exc.value) == (
+        f"'{expected_cmd}' is not available while the user chats from a phone; "
+        "ask the user to run it at the PC"
+    )
