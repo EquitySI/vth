@@ -522,6 +522,23 @@ def _check_bots(home: Path, texts: list[str]) -> None:
     print(f"  bots audit log {len(lines)} lines, no chat text")
 
 
+def _check_schedules(milestones: dict[str, Any]) -> None:
+    """The phone lists the bot's schedules and cannot add one (Spec 32 section 14.3)."""
+    listed = milestones.get("schedules: list ok")
+    if listed is None:
+        raise E2EFailure("the Node runner did not list the schedules of the bot")
+    if listed.get("bot") != E2E_BOT_ID:
+        raise E2EFailure(f"the schedule list reported another bot: {listed.get('bot')}")
+    if not isinstance(listed.get("total"), int):
+        raise E2EFailure("the schedule list reported no total")
+    refused = milestones.get("schedules: add refused (403)")
+    if refused is None:
+        raise E2EFailure("the Node runner did not see the refused schedule add")
+    if refused.get("status") != 403 or refused.get("kind") != "FORBIDDEN_COMMAND":
+        raise E2EFailure(f"the schedule add was refused differently: {refused}")
+    print("  schedules: list ok; add refused (403)")
+
+
 def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
     home = Path(tempfile.mkdtemp(prefix="vt-mobile-e2e-")).resolve()
     port = _free_port()
@@ -564,6 +581,7 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
 
         print("  checking the bot of the home")
         _check_bots(home, [chat_text, slow_text])
+        _check_schedules(milestones)
 
         print("  stopping the server")
         _stop_server(server)
