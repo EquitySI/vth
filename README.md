@@ -87,14 +87,14 @@ each with a bundled `pbt`) and the `pbt-tui` binaries, and attaches them to the 
 | Terminal UI | `cd apps/tui && cargo install --path . && pbt tui` | Rust, `ratatui`; one static binary `pbt-tui` |
 | Mobile app | `cd apps/mobile && npm ci && npm start` | Expo (iOS and Android) as a remote for the PC ([apps/mobile/README.md](apps/mobile/README.md)) |
 
-### Mobile app (iOS and Android)
+### Mobile app
 
-The phone is a **remote** for the PC: it watches runs, alphas, datasets and paper trading, controls
-paper trading, and chats with the agent CLIs installed on the PC. All work stays on the PC. The app
-holds one revocable device token in the platform secure store and can do only what the server-side
-`mobile` scope allows: no alpha or dataset editing, no downloads, no backtest or optimize launch,
-no harness configuration and no push notifications. The app id `com.vectortrading.remote` and the
-name `VectorTrading` are placeholders.
+The mobile app (iOS and Android) is a **remote** for the PC: it watches runs, alphas, datasets and
+paper trading, controls paper trading, and chats with the agent CLIs installed on the PC. All work
+stays on the PC. The app holds one revocable device token in the platform secure store and can do
+only what the server-side `mobile` scope allows: no alpha or dataset editing, no downloads, no
+backtest or optimize launch, no harness configuration and no push notifications. The app id
+`com.vectortrading.remote` and the name `VectorTrading` are placeholders.
 
 **Start the server and pair.** The server binds a private address only; `--host auto` prefers a VPN
 address, then the LAN address, then loopback.
