@@ -27,7 +27,8 @@ import typer
 
 from vector_trading.cli import render
 from vector_trading.cli.runner import Env, Result, cmd
-from vector_trading.services.bots.authority import actor_name, origin_of
+from vector_trading.services.bots._lock import bots_lock
+from vector_trading.services.bots.authority import actor_name, origin_of, require_target
 from vector_trading.services.bots.errors import (
     BotForbidden,
     ScheduleBusy,
@@ -193,8 +194,10 @@ def add(app: typer.Typer) -> None:
         """Run one schedule now and wait for it."""
         from vector_trading.services.bots.schedule_runner import Runner
 
+        root = bots_root(env.settings.home)
+        with bots_lock(root):
+            require_target(root, os.environ, "bots schedules run", bot_id, "self-or-member")
         store = _store(env)
-        root = store.root
         store.get(bot_id, schedule_id)
         bot = load_bot(root / bot_id)
         if not bot.enabled:
