@@ -219,3 +219,173 @@ def test_departments_list_and_bots_list_agree_without_a_departments_file(home: P
 
     unassigned = ok_data(run_pbt(home, "bots", "list", "--unassigned", "--json"))
     assert [item["id"] for item in unassigned["items"]] == ["analyst", "scout"]
+
+
+# -- the single-instance file lock (Spec 32 section 8.2) -------------------------------------------
+
+_HOLD_LOCK_SCRIPT = """
+import sys
+import time
+from pathlib import Path
+
+from vector_trading.services.bots._lock import FileLock
+
+lock = FileLock(Path(sys.argv[1]))
+if not lock.try_acquire():
+    sys.exit(3)
+Path(sys.argv[2]).write_text("ready", encoding="utf-8")
+deadline = time.monotonic() + 10.0
+while not Path(sys.argv[3]).exists():
+    if time.monotonic() >= deadline:
+        break
+    time.sleep(0.01)
+lock.release()
+"""
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def _child_env() -> dict[str, str]:
+    env = dict(os.environ)
+    repo = str(_repo_root())
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = repo if not existing else repo + os.pathsep + existing
+    return env
+
+
+def _wait_for(
+    path: Path, process: subprocess.Popen[bytes], log: Path, timeout: float = 10.0
+) -> None:
+    deadline = time.monotonic() + timeout
+    while not path.exists():
+        if process.poll() is not None:
+            detail = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+            pytest.fail(f"the child exited with {process.returncode} before the lock: {detail}")
+        if time.monotonic() >= deadline:
+            pytest.fail("the child did not take the lock in time")
+        time.sleep(0.02)
+
+
+def _stop_child(process: subprocess.Popen[bytes], release: Path) -> None:
+    release.write_text("go", encoding="utf-8")
+    try:
+        process.wait(timeout=10.0)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5.0)
+
+
+def test_file_lock_is_exclusive_across_processes(tmp_path: Path) -> None:
+    lock_file = tmp_path / "locks" / "scheduler.lock"
+    ready = tmp_path / "ready"
+    release = tmp_path / "release"
+    log = tmp_path / "child.log"
+    with log.open("wb") as handle:
+        process = subprocess.Popen(
+            [sys.executable, "-c", _HOLD_LOCK_SCRIPT, str(lock_file), str(ready), str(release)],
+            env=_child_env(),
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+        )
+    try:
+        _wait_for(ready, process, log)
+        assert is_locked(lock_file) is True
+
+        contender = FileLock(lock_file)
+        assert contender.try_acquire() is False
+        assert contender.held is False
+    finally:
+        _stop_child(process, release)
+
+    assert process.returncode == 0
+    assert is_locked(lock_file) is False
+    assert FileLock(lock_file).try_acquire() is True
+
+
+def test_the_operating_system_releases_the_file_lock_when_the_holder_dies(
+    tmp_path: Path,
+) -> None:
+    lock_file = tmp_path / "locks" / "scheduler.lock"
+    ready = tmp_path / "ready"
+    release = tmp_path / "release"
+    log = tmp_path / "child.log"
+    with log.open("wb") as handle:
+        process = subprocess.Popen(
+            [sys.executable, "-c", _HOLD_LOCK_SCRIPT, str(lock_file), str(ready), str(release)],
+            env=_child_env(),
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+        )
+    try:
+        _wait_for(ready, process, log)
+        assert is_locked(lock_file) is True
+    finally:
+        process.kill()
+        process.wait(timeout=10.0)
+
+    assert is_locked(lock_file) is False
+
+
+def test_two_file_lock_instances_in_one_process_conflict(tmp_path: Path) -> None:
+    path = tmp_path / "locks" / "run-analyst.lock"
+    first = FileLock(path)
+    second = FileLock(path)
+
+    assert first.held is False
+    assert first.try_acquire() is True
+    assert first.held is True
+    assert second.try_acquire() is False
+    assert second.held is False
+
+    first.release()
+    assert first.held is False
+    assert second.try_acquire() is True
+    second.release()
+
+
+def test_file_lock_release_is_idempotent(tmp_path: Path) -> None:
+    path = tmp_path / "locks" / "scheduler.lock"
+    lock = FileLock(path)
+
+    lock.release()
+    assert lock.held is False
+    assert lock.try_acquire() is True
+    lock.release()
+    lock.release()
+    assert lock.held is False
+
+    later = FileLock(path)
+    assert later.try_acquire() is True
+    later.release()
+
+
+def test_file_lock_creates_private_directories_and_file(tmp_path: Path) -> None:
+    path = tmp_path / ".schedules" / "locks" / "scheduler.lock"
+    lock = FileLock(path)
+
+    assert lock.try_acquire() is True
+    try:
+        assert path.is_file()
+        if os.name == "posix":
+            assert (path.parent.stat().st_mode & 0o777) == 0o700
+            assert (path.stat().st_mode & 0o777) == 0o600
+    finally:
+        lock.release()
+
+
+def test_is_locked_is_false_for_a_missing_file_and_follows_the_holder(tmp_path: Path) -> None:
+    path = tmp_path / "locks" / "scheduler.lock"
+
+    assert is_locked(path) is False
+    assert not path.parent.exists(), "is_locked must not create the file"
+
+    holder = FileLock(path)
+    assert holder.try_acquire() is True
+    try:
+        assert is_locked(path) is True
+    finally:
+        holder.release()
+
+    assert is_locked(path) is False
