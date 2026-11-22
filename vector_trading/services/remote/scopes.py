@@ -1,0 +1,378 @@
+"""Scope definitions and argv allow-list enforcement (Spec 30 section 4)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Literal
+
+from vector_trading.cli import runner
+from vector_trading.services.remote.errors import CommandForbidden
+
+OptionKind = Literal["flag", "int", "str"]
+
+
+@dataclass(frozen=True)
+class Rule:
+    """Allowed command rule specifying positional counts and allowed options."""
+
+    path: str
+    min_positionals: int
+    max_positionals: int
+    options: Mapping[str, OptionKind]
+
+
+GLOBAL_FLAGS: Mapping[str, OptionKind] = {"--json": "flag", "--quiet": "flag"}
+
+# Exactly the 31 allowed command paths from Spec 30 section 4.1
+MOBILE: Mapping[str, Rule] = {
+    "version": Rule("version", 0, 0, {}),
+    "runs list": Rule(
+        "runs list",
+        0,
+        0,
+        {
+            "--alpha": "str",
+            "--dataset": "str",
+            "--profile": "str",
+            "--kind": "str",
+            "--state": "str",
+            "--sort": "str",
+            "--asc": "flag",
+            "--page": "int",
+            "--page-size": "int",
+        },
+    ),
+    "runs show": Rule("runs show", 1, 1, {}),
+    "runs series": Rule(
+        "runs series",
+        1,
+        1,
+        {
+            "--what": "str",
+            "--max-points": "int",
+            "--symbol": "str",
+            "--page": "int",
+            "--page-size": "int",
+        },
+    ),
+    "runs steps": Rule(
+        "runs steps",
+        1,
+        1,
+        {
+            "--sort": "str",
+            "--min-trades": "int",
+            "--page": "int",
+            "--page-size": "int",
+        },
+    ),
+    "runs compare": Rule(
+        "runs compare",
+        2,
+        12,
+        {
+            "--max-points": "int",
+        },
+    ),
+    "alphas list": Rule("alphas list", 0, 0, {}),
+    "alphas library": Rule("alphas library", 0, 0, {}),
+    "alphas show": Rule("alphas show", 1, 1, {}),
+    "alphas source": Rule("alphas source", 1, 1, {}),
+    "profiles list": Rule("profiles list", 0, 0, {}),
+    "profiles show": Rule("profiles show", 1, 1, {}),
+    "data list": Rule("data list", 0, 0, {}),
+    "data show": Rule("data show", 1, 1, {}),
+    "data preview": Rule(
+        "data preview",
+        1,
+        1,
+        {
+            "--symbol": "str",
+            "--limit": "int",
+        },
+    ),
+    "data stats": Rule(
+        "data stats",
+        1,
+        1,
+        {
+            "--symbols": "str",
+            "--from": "str",
+            "--to": "str",
+        },
+    ),
+    "paper status": Rule("paper status", 0, 0, {}),
+    "paper table": Rule(
+        "paper table",
+        1,
+        1,
+        {
+            "--limit": "int",
+        },
+    ),
+    "paper pause": Rule("paper pause", 0, 0, {}),
+    "paper resume": Rule("paper resume", 0, 0, {}),
+    "paper stop": Rule(
+        "paper stop",
+        0,
+        0,
+        {
+            "--flatten": "flag",
+        },
+    ),
+    "chat harnesses list": Rule("chat harnesses list", 0, 0, {}),
+    "chat models": Rule(
+        "chat models",
+        1,
+        1,
+        {
+            "--refresh": "flag",
+        },
+    ),
+    "chat reasoning": Rule(
+        "chat reasoning",
+        1,
+        1,
+        {
+            "--model": "str",
+            "--refresh": "flag",
+        },
+    ),
+    "chat sessions list": Rule(
+        "chat sessions list",
+        0,
+        0,
+        {
+            "--limit": "int",
+        },
+    ),
+    "chat sessions show": Rule("chat sessions show", 1, 1, {}),
+    "chat sessions new": Rule(
+        "chat sessions new",
+        0,
+        0,
+        {
+            "--harness": "str",
+            "--model": "str",
+            "--reasoning": "str",
+            "--title": "str",
+        },
+    ),
+    "chat sessions rename": Rule("chat sessions rename", 2, 2, {}),
+    "chat sessions delete": Rule("chat sessions delete", 1, 1, {}),
+    "chat search": Rule(
+        "chat search",
+        1,
+        1,
+        {
+            "--limit": "int",
+        },
+    ),
+    "chat send": Rule(
+        "chat send",
+        2,
+        2,
+        {
+            "--new": "flag",
+            "--harness": "str",
+            "--model": "str",
+            "--reasoning": "str",
+            "--ndjson": "flag",
+        },
+    ),
+}
+
+# Exactly the refused command paths from Spec 30 section 4.2
+REFUSED: frozenset[str] = frozenset(
+    [
+        "backtest",
+        "compare",
+        "check",
+        "optimize",
+        "signal",
+        "paper start",
+        "alphas new",
+        "alphas save",
+        "alphas delete",
+        "alphas lint",
+        "alphas validate",
+        "alphas suggest-name",
+        "alphas pool",
+        "editor complete",
+        "editor hover",
+        "editor signature",
+        "data download",
+        "data refresh",
+        "data live",
+        "data quotes",
+        "data import",
+        "data merge",
+        "data delete",
+        "data sample",
+        "data inspect",
+        "data validate",
+        "data query",
+        "data values",
+        "data bars",
+        "runs delete",
+        "runs export",
+        "profiles calendar",
+        "profiles validate",
+        "ohlcv catalog",
+        "ohlcv query",
+        "ohlcv bars",
+        "ohlcv panel",
+        "ohlcv delete",
+        "ohlcv sync",
+        "sources list",
+        "sources groups",
+        "sources symbols",
+        "ta list",
+        "series-api",
+        "metrics list",
+        "chat harnesses",
+        "chat harnesses set",
+        "doctor",
+        "config show",
+        "serve",
+        "ui",
+        "tui",
+        "remote pair",
+        "remote devices",
+        "remote revoke",
+        "remote status",
+    ]
+)
+
+SCOPES: Mapping[str, Mapping[str, Rule]] = {"mobile": MOBILE}
+
+
+def _ensure_registry() -> None:
+    """Ensure runner.REGISTRY is populated by importing CLI root."""
+    if not runner.REGISTRY:
+        from vector_trading.cli.main import root_command
+
+        root_command()
+
+
+def check(argv: list[str], scope: str = "mobile") -> str:
+    """Validate argv against scope allow-list rules (Spec 30 section 4.4).
+
+    Returns the canonical command path or raises CommandForbidden.
+    """
+    _ensure_registry()
+
+    # 1. Size
+    if not argv:
+        raise CommandForbidden("", "command")
+    if len(argv) > 64 or any(len(elem) > 65536 for elem in argv):
+        raise CommandForbidden("", "size")
+
+    # 2. Command path
+    words: list[str] = []
+    for elem in argv:
+        if elem.startswith("-"):
+            break
+        if any(ch.isspace() for ch in elem):
+            # A command word is exactly one registry word; a word with a space would only match
+            # because the words are joined below, and the command parser would read it differently.
+            raise CommandForbidden(elem, "command")
+        words.append(elem)
+        if len(words) == 3:
+            break
+
+    matched_path: str | None = None
+    k = 0
+    for length in range(len(words), 0, -1):
+        candidate = " ".join(words[:length])
+        if candidate in runner.REGISTRY:
+            matched_path = candidate
+            k = length
+            break
+
+    if matched_path is None:
+        raise CommandForbidden(" ".join(words), "command")
+
+    # 3. Scope
+    scope_rules = SCOPES.get(scope, {})
+    if matched_path not in scope_rules:
+        raise CommandForbidden(matched_path, "command")
+
+    rule = scope_rules[matched_path]
+
+    # 4. Arguments
+    after_dd = False
+    positionals = 0
+    seen_options: set[str] = set()
+
+    i = k
+    n = len(argv)
+    while i < n:
+        elem = argv[i]
+
+        if after_dd:
+            positionals += 1
+            i += 1
+            continue
+
+        if elem == "--":
+            after_dd = True
+            i += 1
+            continue
+
+        if elem == "-":
+            positionals += 1
+            i += 1
+            continue
+
+        if elem.startswith("--") and "=" in elem:
+            raise CommandForbidden(matched_path, "syntax")
+
+        if elem.startswith("--"):
+            # Option name
+            if elem not in rule.options and elem not in GLOBAL_FLAGS:
+                raise CommandForbidden(matched_path, "option", option=elem)
+
+            if elem in seen_options:
+                raise CommandForbidden(matched_path, "repeated", option=elem)
+
+            seen_options.add(elem)
+            kind = rule.options.get(elem) or GLOBAL_FLAGS.get(elem)
+
+            if kind == "flag":
+                i += 1
+            else:
+                # Valued option: consumes next element
+                if i + 1 >= n:
+                    raise CommandForbidden(matched_path, "syntax", option=elem)
+                val = argv[i + 1]
+                if val.startswith("-"):
+                    raise CommandForbidden(matched_path, "value", option=elem)
+                i += 2
+            continue
+
+        if elem.startswith("-") and len(elem) > 1:
+            raise CommandForbidden(matched_path, "syntax")
+
+        # Anything else: a positional
+        positionals += 1
+        i += 1
+
+    # 5. Positionals range check
+    if not (rule.min_positionals <= positionals <= rule.max_positionals):
+        raise CommandForbidden(matched_path, "positional")
+
+    # 6. Return path
+    return matched_path
+
+
+__all__ = [
+    "GLOBAL_FLAGS",
+    "MOBILE",
+    "REFUSED",
+    "SCOPES",
+    "OptionKind",
+    "Rule",
+    "check",
+]
