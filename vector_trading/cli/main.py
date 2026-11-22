@@ -14,9 +14,11 @@ from vector_trading.cli import runner
 from vector_trading.cli.commands import (
     alphas,
     backtests,
+    bots,
     chat,
     core,
     data,
+    departments,
     paper,
     profiles,
     remote,
@@ -41,6 +43,8 @@ serve.add(app)
 paper.add(app)
 chat.add(app)
 remote.add(app)
+bots.add(app)
+departments.add(app)
 
 
 def root_command() -> Any:

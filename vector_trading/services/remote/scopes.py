@@ -181,6 +181,7 @@ MOBILE: Mapping[str, Rule] = {
             "--ndjson": "flag",
         },
     ),
+    "departments list": Rule("departments list", 0, 0, {}),
 }
 
 # Exactly the refused command paths from Spec 30 section 4.2
@@ -242,6 +243,10 @@ REFUSED: frozenset[str] = frozenset(
         "remote devices",
         "remote revoke",
         "remote status",
+        "departments show",
+        "departments create",
+        "departments edit",
+        "departments delete",
     ]
 )
 
