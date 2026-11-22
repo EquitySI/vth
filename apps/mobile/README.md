@@ -8,14 +8,14 @@ The PC runs the trading and backtesting engine; the mobile app connects to watch
 - Built with Expo SDK, TypeScript (strict), and `expo-router`.
 - Connects to the VectorTrading gateway via authenticated HTTP and NDJSON streaming.
 - Secure credential storage in platform keychain/Keystore via `expo-secure-store`.
-- Transport encryption awareness (Loopback, Tailscale/VPN 100.64.0.0/10, or unencrypted LAN).
+- Transport encryption awareness (Loopback, Tailscale/VPN, LAN, Host name, Public address, or TLS pinned).
 
 ## Getting Started
 
 ### Prerequisites
 
 - Node.js 20+ and npm
-- Expo Go app on iOS or Android, or an Expo development build
+- Expo Go app on iOS or Android, or an Expo development client
 
 ### Installation
 
@@ -47,21 +47,24 @@ npm run start
    ```bash
    pbt remote pair
    ```
-   This displays a one-time 8-character code (e.g. `ABCD-EFGH`).
+   This displays a one-time 8-character Crockford base32 code (e.g. `ABCD-EFGH`).
 3. In the mobile app, navigate to the **Pair** screen.
-4. Enter the PC IP address (e.g. your LAN address or VPN address like `100.64.x.y`), the port (default `8765`), and the pairing code.
+4. Enter the PC IP address (e.g. your VPN address like `100.64.x.y` or LAN address), the port (default `8765`), and the pairing code.
 5. Review the **Encryption Badge**:
-   - `VPN (Encrypted)`: Private network tunnel (`100.64.0.0/10`).
-   - `Loopback`: Local machine (`127.0.0.1` or `localhost`).
-   - `LAN (Not Encrypted)`: Local network without transport encryption.
-6. Tap **Pair Device**. Once paired, a revocable device session token is stored securely on the device.
+   - `VPN` (Encrypted by your VPN): Private mesh network (`100.64.0.0/10` or `fd7a:115c:a1e0::/48`).
+   - `Loopback`: Local machine (`127.0.0.0/8` or `::1`).
+   - `LAN, not encrypted`: Local network without transport encryption.
+   - `Host name, not encrypted`: Host name without transport encryption.
+   - `Public address, not encrypted`: Public IP requiring explicit confirmation checkbox.
+   - `Encrypted, pinned`: HTTPS with pinned certificate fingerprint.
+6. Tap **Pair Device**. Once confirmed, a revocable device session token is stored securely on the device.
 
 ## Commands and Verification
 
 ```bash
-npm run typecheck       # TypeScript type checking
-npm run lint            # ESLint static code analysis
-npm run test            # Jest test suite (mock gateway and crypto checks)
+npm run typecheck       # TypeScript type checking (tsc --noEmit)
+npm run lint            # ESLint static code analysis (eslint . --max-warnings 0)
+npm run test            # Jest test suite
 npm run check           # Full validation (typecheck + lint + test)
 npm run export:android  # Bundle check for Android platform
 npm run export:ios      # Bundle check for iOS platform
@@ -69,6 +72,6 @@ npm run export:ios      # Bundle check for iOS platform
 
 ## Security
 
-- Device tokens and connection details are stored strictly in `expo-secure-store`.
-- Tokens and sensitive payload values are never written to standard logs or unencrypted storage.
+- Device tokens and connection details are stored strictly in `expo-secure-store` with `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`.
+- Tokens and sensitive payload values are never written to standard logs or diagnostics.
 - If a token is revoked or invalidated (HTTP 401), the connection store is automatically cleared and the app returns to the pairing screen.

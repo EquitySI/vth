@@ -1775,7 +1775,7 @@ Implementers tick a box in the PR that completes it; nothing else in this file c
 ### 10.1 Per child issue
 
 - [ ] **MOB-01** Server remote mode core: store, pairing, rate limit, auth middleware, route table, scope check, stdin rule, stream limit, call owners, revocation watcher, audit (sections 3, 4, 7) - issue #48
-- [ ] **MOB-02** App scaffold: Expo project, scripts, `src/api`, connection store, provider, Pair manual form, tabs and placeholders, theme, components (sections 6.1 to 6.8, 6.10.1 manual part) - issue #49
+- [x] **MOB-02** App scaffold: Expo project, scripts, `src/api`, connection store, provider, Pair manual form, tabs and placeholders, theme, components (sections 6.1 to 6.8, 6.10.1 manual part) - issue #49
 - [ ] **MOB-03** CLI: `pbt remote pair/devices/revoke/status`, `serve --remote`, address policy, `auto`, banner, `server.json`, link, QR (section 5) - issue #50
 - [ ] **MOB-04** QR scanning and `vtpair://` links (sections 5.7, 6.10.1) - issue #51
 - [ ] **MOB-05** Runs, run detail, compare, alphas and datasets screens, chart (sections 6.10.3 to 6.10.7) - issue #52

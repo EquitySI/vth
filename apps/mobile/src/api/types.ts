@@ -1,54 +1,301 @@
-/**
- * Types and interfaces for VectorTrading mobile client.
- */
+export * from "./transport";
+export * from "./errors";
+export * from "./pairing";
 
-import type { CliError, Envelope, CliEvent, StreamHandle, Transport } from './transport';
+// Runs Types (Spec 30 Section 6.10.3 - 6.10.5)
+export type RunState = "running" | "succeeded" | "failed" | "cancelled";
 
-export type { CliError, Envelope, CliEvent, StreamHandle, Transport };
-
-export interface ConnectionInfo {
-  host: string;
-  port: number;
-  token: string;
-  deviceId: string;
-  serverName: string;
-  scope?: string;
-}
-
-export interface ServerInfo {
-  name: string;
-  version: string;
-  home_label?: string;
-}
-
-export interface PairRequest {
-  code: string;
-  device_name: string;
-  platform: 'ios' | 'android';
-}
-
-export interface PairResponse {
-  device_id: string;
-  token: string;
-  scope: string;
-  server: ServerInfo;
-}
-
-export interface MeResponse {
-  device_id: string;
-  name: string;
-  scope: string;
+export interface Run {
+  id: string;
+  kind: "backtest" | "optimization";
+  alpha: string;
+  source_hash: string | null;
+  dataset: string;
+  profile: string;
+  state: RunState;
   created: string;
-  server: ServerInfo;
+  duration_ms: number | null;
+  error: string | null;
+  dataset_fingerprint: string | null;
+  request: Record<string, unknown>;
+  metrics: Record<string, number | string | boolean | null> | null;
+  diagnostics: Record<string, unknown> | null;
+  events: unknown[] | null;
 }
 
-export type EncryptionType = 'loopback' | 'vpn' | 'lan' | 'unencrypted';
+export interface RunsPage {
+  total: number;
+  page: number;
+  page_size: number;
+  items: Run[];
+}
 
-export interface EncryptionBadgeInfo {
-  type: EncryptionType;
-  label: string;
-  encrypted: boolean;
+export type Columns = Record<string, (string | number | null)[]>;
+
+export interface TradesPage {
+  total: number;
+  page: number;
+  page_size: number;
+  columns: string[];
+  rows: (string | number | null)[][];
+}
+
+export interface Step {
+  index: number;
+  params: Record<string, unknown>;
+  train: number | null;
+  train_metrics: Record<string, number | null>;
+  test: number | null;
+  test_metrics: Record<string, number | null>;
+  trades: number | null;
+  eligible: boolean;
+  rank: number | null;
+}
+
+export interface StepsPage {
+  total: number;
+  page: number;
+  page_size: number;
+  objective: string;
+  steps: Step[];
+}
+
+// Alphas Types (Spec 30 Section 6.10.6)
+export interface AlphaParam {
+  name: string;
+  type: string;
+  default: unknown;
+  choices: unknown[] | null;
+}
+
+export interface LibraryRow {
+  name: string;
   description: string;
+  file: string;
+  source_hash: string | null;
+  modified: string | null;
+  error: string | null;
+  data: Record<string, unknown> | null;
+  params: AlphaParam[];
+  runs: number;
+  succeeded: number;
+  last_run: {
+    id: string;
+    created: string;
+    state: string;
+    dataset: string;
+    profile: string;
+  } | null;
+  metrics_run: string | null;
+  metrics: Record<string, number | null> | null;
+  best_sharpe: number | null;
+  profiles: string[];
+  datasets: string[];
 }
 
-export type ConnectionStatus = 'connected' | 'reconnecting' | 'offline' | 'unauthorized';
+export interface AlphaShow {
+  name: string;
+  description: string;
+  file: string;
+  source_hash: string | null;
+  data: Record<string, unknown> | null;
+  params: AlphaParam[];
+  path: string;
+  etag: string | null;
+}
+
+export interface AlphaSource {
+  name: string;
+  source: string;
+}
+
+// Datasets Types (Spec 30 Section 6.10.7)
+export interface Dataset {
+  id: string;
+  file: string;
+  size_bytes: number;
+  modified: string;
+  fingerprint: string;
+  rows: number;
+  valid: boolean;
+  problems: string[];
+  symbols: string[];
+  interval: string | null;
+  start: string | null;
+  end: string | null;
+  source: string | null;
+  market: string | null;
+  refreshable: boolean;
+  live: boolean;
+}
+
+export interface DatasetShow extends Dataset {
+  columns: { name: string; dtype: string }[];
+  recipe: Record<string, unknown> | null;
+}
+
+export interface Preview {
+  columns: string[];
+  rows: (string | number | null)[][];
+  total: number;
+}
+
+export interface ColumnStats {
+  name: string;
+  dtype: string;
+  nulls: number;
+  unique?: number;
+  mean?: number | null;
+  std?: number | null;
+  min?: number | string | null;
+  p25?: number | null;
+  median?: number | null;
+  p75?: number | null;
+  max?: number | string | null;
+}
+
+export interface SymbolStats {
+  symbol: string;
+  rows: number;
+  start: string;
+  end: string;
+  first_close: number | null;
+  last_close: number | null;
+  min_close: number | null;
+  max_close: number | null;
+  mean_volume: number | null;
+  avg_value_traded: number | null;
+  zero_volume_bars: number;
+  volatility_per_bar: number | null;
+  max_drawdown: number | null;
+  gaps: number;
+  largest_gap_seconds: number;
+  total_return: number | null;
+}
+
+export interface DataStats {
+  dataset: string;
+  rows: number;
+  columns: ColumnStats[];
+  per_symbol: SymbolStats[];
+}
+
+// Paper Trading Types (Spec 30 Section 6.10.8)
+export type ControlState = "running" | "paused" | "stopped";
+
+export interface PaperSession {
+  id: string;
+  started_at: string;
+  alpha: string;
+  params: string;
+  profile: string;
+  feed: string;
+  interval: string;
+  config: string;
+  risk: string;
+  max_order_value: number | null;
+  max_orders_per_bar: number;
+}
+
+export interface PaperPosition {
+  symbol: string;
+  qty: number;
+  avg_price: number;
+  market_value: number;
+}
+
+export interface PaperStatus {
+  session: PaperSession | null;
+  control_state: ControlState;
+  flatten_on_stop: boolean;
+  stop_file: boolean;
+  last_bar: string | null;
+  equity: number | null;
+  cash: number | null;
+  drawdown: number | null;
+  positions: PaperPosition[];
+  counts: { bars: number; fills: number; decisions: number };
+  events: { at: string; code: string; details: Record<string, unknown> }[];
+}
+
+export interface PaperTable {
+  name: "equity" | "fills" | "decisions" | "events";
+  columns: Columns;
+}
+
+// Chat Types (Spec 30 Section 6.10.9)
+export interface HarnessInfo {
+  name: string;
+  display_name: string;
+  status: "ready" | "not_detected" | "disabled" | "planned";
+  detected: boolean;
+  path: string | null;
+  version: string | null;
+  enabled: boolean;
+  default_model: string;
+  extra_args: string[];
+}
+
+export interface ModelInfo {
+  id: string;
+  name: string;
+  description: string;
+  is_default: boolean;
+  reasoning_levels: string[];
+  source: string;
+  reasoning: string;
+}
+
+export interface ModelsResult {
+  harness: string;
+  items: ModelInfo[];
+  source: "live" | "static";
+  note: string | null;
+}
+
+export interface ReasoningResult {
+  harness: string;
+  model: string | null;
+  items: string[];
+  source: string;
+  note: string | null;
+}
+
+export interface ChatSession {
+  id: string;
+  harness: string;
+  model: string;
+  reasoning: string | null;
+  conversation_id: string | null;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  session_id: string;
+  role: "user" | "assistant";
+  content: string;
+  created_at: string;
+  usage: Record<string, unknown> | null;
+}
+
+export interface SearchHit {
+  message_id: string;
+  session_id: string;
+  session_title: string;
+  harness: string;
+  model: string;
+  role: string;
+  content: string;
+  created_at: string;
+}
+
+export interface SendResult {
+  session: ChatSession;
+  message: ChatMessage;
+  conversation_id: string | null;
+  usage: Record<string, unknown> | null;
+}
