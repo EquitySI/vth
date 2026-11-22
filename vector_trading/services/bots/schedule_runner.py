@@ -1,0 +1,617 @@
+"""Execute one schedule run as a non-interactive ``pbt chat send`` turn (Spec 32 sections 8.5 to
+8.7).
+
+The runner is the run executor the scheduler and run now call (Spec 32 section 8.3). It claims the
+bot lock and one global slot, starts the turn as a child ``pbt chat send --ndjson --schedule <id>``
+process with the prompt on standard input, reads the NDJSON events, enforces the schedule's timeout
+and the caller's cancellation, and records the final line of ``runs/<bot_id>.jsonl``.
+
+The child is the user's own ``pbt``: the bot scope applies to the turn because the child starts the
+harness with ``VT_BOT_ID`` and ``VT_BOT_ORIGIN=schedule``. The runner itself never loads an agent
+harness and never writes the prompt into an argv, a log line or a run record.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import queue
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, Final, Protocol
+
+from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.bots.audit import BotAudit
+from vector_trading.services.bots.authority import origin_of
+from vector_trading.services.bots.errors import (
+    BotInvalid,
+    BotNotFound,
+    ScheduleInvalid,
+    ScheduleNotFound,
+)
+from vector_trading.services.bots.ids import check_bot_id
+from vector_trading.services.bots.model import Bot, load_bot
+from vector_trading.services.bots.paths import bots_root, lock_path, schedules_root
+from vector_trading.services.bots.schedule_model import (
+    RUN_FIELDS,
+    Claim,
+    RunBusy,
+    RunRequest,
+    merge_run_lines,
+    run_info,
+)
+from vector_trading.services.bots.schedule_store import ScheduleStore
+from vector_trading.services.chat.harnesses import get_db_path
+from vector_trading.services.chat.store import ChatStore
+
+__all__ = ["Child", "Runner", "Spawn", "spawn_pbt"]
+
+_LOG = logging.getLogger("vector_trading.schedules")
+
+_TIMESTAMP_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
+_POLL_SECONDS: Final = 0.05
+_READER_GRACE_SECONDS: Final = 2.0
+_STDERR_TAIL_CHARS: Final = 2_000
+_STDERR_BUFFER_BYTES: Final = 8_192
+_REMOVED_ENV: Final = ("VT_BOT_ID", "VT_BOT_DIR", "VT_BOT_ORIGIN", "VT_CANCEL_FILE")
+
+
+class Child(Protocol):
+    """The child process interface the runner needs; tests inject their own."""
+
+    def lines(self) -> Iterator[str]:
+        """Yield the child's standard output lines."""
+        ...
+
+    def wait(self, timeout: float) -> int | None:
+        """Wait up to ``timeout`` seconds; return the exit code, or ``None`` on timeout."""
+        ...
+
+    def stderr_tail(self) -> str:
+        """Return the last 2 000 characters of standard error."""
+        ...
+
+    def kill_tree(self) -> None:
+        """Stop the child and its descendants."""
+        ...
+
+
+Spawn = Callable[[list[str], dict[str, str], bytes], Child]
+
+
+class _ProcessChild:
+    """The default :class:`Child`: a ``subprocess.Popen`` with a draining stderr thread."""
+
+    def __init__(self, proc: subprocess.Popen[bytes], prompt: bytes) -> None:
+        self._proc = proc
+        self._tail = bytearray()
+        self._tail_lock = threading.Lock()
+        self._reader = threading.Thread(
+            target=self._drain_stderr, name="vt-schedule-stderr", daemon=True
+        )
+        self._reader.start()
+        try:
+            if proc.stdin is not None:
+                proc.stdin.write(prompt)
+                proc.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
+
+    def _drain_stderr(self) -> None:
+        stream = self._proc.stderr
+        if stream is None:
+            return
+        while True:
+            try:
+                chunk = stream.read(1024)
+            except (OSError, ValueError):
+                return
+            if not chunk:
+                return
+            with self._tail_lock:
+                self._tail.extend(chunk)
+                if len(self._tail) > _STDERR_BUFFER_BYTES:
+                    del self._tail[:-_STDERR_BUFFER_BYTES]
+
+    def lines(self) -> Iterator[str]:
+        stream = self._proc.stdout
+        if stream is None:
+            return
+        for raw in stream:
+            yield raw.decode("utf-8", "replace").rstrip("\r\n")
+
+    def wait(self, timeout: float) -> int | None:
+        try:
+            return self._proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return None
+
+    def stderr_tail(self) -> str:
+        self._reader.join(timeout=1.0)
+        with self._tail_lock:
+            text = bytes(self._tail).decode("utf-8", "replace")
+        return text[-_STDERR_TAIL_CHARS:]
+
+    def kill_tree(self) -> None:
+        from vector_trading.services.chat.drivers.base import terminate_process_tree
+
+        terminate_process_tree(self._proc)
+
+
+def spawn_pbt(argv: list[str], env: dict[str, str], prompt: bytes) -> Child:
+    """Start ``argv`` in its own process group and write ``prompt`` to its standard input."""
+    options: dict[str, Any] = {}
+    if os.name == "nt":
+        options["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        options["start_new_session"] = True
+    proc = subprocess.Popen(  # noqa: S603
+        argv,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **options,
+    )
+    return _ProcessChild(proc, prompt)
+
+
+def _timestamp(clock: Callable[[], datetime]) -> str:
+    return clock().astimezone(UTC).strftime(_TIMESTAMP_FORMAT)
+
+
+def _duration_ms(started_at: str, finished_at: str) -> int:
+    try:
+        start = datetime.strptime(started_at, _TIMESTAMP_FORMAT).replace(tzinfo=UTC)
+        end = datetime.strptime(finished_at, _TIMESTAMP_FORMAT).replace(tzinfo=UTC)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, int((end - start).total_seconds() * 1000))
+
+
+def _base_argv() -> list[str]:
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    return [sys.executable, "-m", "vector_trading.cli.main"]
+
+
+class Runner:
+    """Run one schedule as a ``chat send`` subprocess (Spec 32 sections 8.5 to 8.7)."""
+
+    def __init__(
+        self,
+        home: Path,
+        clock: Callable[[], datetime],
+        *,
+        spawn: Spawn = spawn_pbt,
+        cancel: Any = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
+        self.home = Path(home)
+        self.root = bots_root(self.home)
+        self._clock = clock
+        self._spawn = spawn
+        self.cancel = cancel
+        self.on_event = on_event
+        self.store = ScheduleStore(self.home, clock)
+        self.audit = BotAudit(self.root, clock)
+
+    # -- claim ---------------------------------------------------------------------------------
+
+    def claim(self, bot_id: str, max_slots: int) -> Claim:
+        """Take the bot lock, then the first free slot; release everything on failure."""
+        bot_lock = FileLock(lock_path(self.root, f"run-{bot_id}"))
+        if not bot_lock.try_acquire():
+            raise RunBusy("overlap")
+        try:
+            for index in range(max(0, int(max_slots))):
+                slot_lock = FileLock(lock_path(self.root, f"slot-{index}"))
+                if slot_lock.try_acquire():
+                    return Claim(bot_lock=bot_lock, slot_lock=slot_lock)
+        except Exception:
+            bot_lock.release()
+            raise
+        bot_lock.release()
+        raise RunBusy("capacity")
+
+    # -- run records ---------------------------------------------------------------------------
+
+    def start(self, request: RunRequest, claim: Claim) -> dict[str, Any]:
+        """Write the ``running`` line and return its RunInfo; release the claim on failure."""
+        try:
+            started_at = _timestamp(self._clock)
+            record: dict[str, Any] = {
+                "run_id": self.store.new_run_id(request.bot_id, request.schedule_id, started_at),
+                "bot_id": request.bot_id,
+                "schedule_id": request.schedule_id,
+                "trigger": request.trigger,
+                "actor": request.actor,
+                "due_at": request.due_at,
+                "started_at": started_at,
+                "finished_at": None,
+                "status": "running",
+                "reason": None,
+                "late_seconds": request.late_seconds,
+                "missed_count": request.missed_count,
+                "session_id": None,
+                "message_id": None,
+                "error": None,
+                "duration_ms": 0,
+            }
+            started = self.store.append_run(record)
+        except Exception:
+            claim.slot_lock.release()
+            claim.bot_lock.release()
+            raise
+        _LOG.info("run started: %s %s %s", request.bot_id, request.schedule_id, started["run_id"])
+        return run_info(started)
+
+    def finish(self, request: RunRequest, claim: Claim, started: dict[str, Any]) -> dict[str, Any]:
+        """Run the turn, write the final line, update the state and release the claim."""
+        try:
+            final = self._finish(request, started)
+        finally:
+            claim.slot_lock.release()
+            claim.bot_lock.release()
+        if self.on_event is not None:
+            self.on_event({"event": "run", "run": final})
+        return final
+
+    def skip(self, request: RunRequest, reason: str) -> dict[str, Any]:
+        """Write one ``skipped`` line and return its RunInfo."""
+        now = _timestamp(self._clock)
+        record: dict[str, Any] = {
+            "run_id": self.store.new_run_id(request.bot_id, request.schedule_id, now),
+            "bot_id": request.bot_id,
+            "schedule_id": request.schedule_id,
+            "trigger": request.trigger,
+            "actor": request.actor,
+            "due_at": request.due_at,
+            "started_at": now,
+            "finished_at": now,
+            "status": "skipped",
+            "reason": reason,
+            "late_seconds": request.late_seconds,
+            "missed_count": request.missed_count,
+            "session_id": None,
+            "message_id": None,
+            "error": None,
+            "duration_ms": 0,
+        }
+        skipped = self.store.append_run(record)
+        info = run_info(skipped)
+        self._update_state(request, info, now, session_id=None)
+        self._write_audit(request, info, "SCHEDULE_SKIPPED")
+        if self.on_event is not None:
+            self.on_event({"event": "run", "run": info})
+        return info
+
+    def repair(self) -> int:
+        """Mark runs left ``running`` by a stopped process as ``failed`` (section 8.7)."""
+        directory = schedules_root(self.root) / "runs"
+        if not directory.is_dir():
+            return 0
+        repaired = 0
+        for path in sorted(directory.iterdir()):
+            if path.suffix != ".jsonl" or not path.is_file():
+                continue
+            try:
+                check_bot_id(path.stem, creating=False)
+            except BotInvalid:
+                continue
+            try:
+                lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+            running = [
+                record
+                for record in merge_run_lines(lines)
+                if record.get("status") == "running"
+                and isinstance(record.get("bot_id"), str)
+                and isinstance(record.get("schedule_id"), str)
+                and isinstance(record.get("started_at"), str)
+            ]
+            if not running:
+                continue
+            probe = FileLock(lock_path(self.root, f"run-{path.stem}"))
+            if not probe.try_acquire():
+                continue
+            probe.release()
+            finished_at = _timestamp(self._clock)
+            for record in running:
+                final_record: dict[str, Any] = {key: record.get(key) for key in RUN_FIELDS}
+                final_record["finished_at"] = finished_at
+                final_record["status"] = "failed"
+                final_record["error"] = {
+                    "code": "SCHEDULE_INTERRUPTED",
+                    "message": (
+                        "the run stopped before it finished (the scheduler or the computer stopped)"
+                    ),
+                }
+                final_record["duration_ms"] = _duration_ms(
+                    str(record.get("started_at", "")), finished_at
+                )
+                try:
+                    repaired_info = run_info(self.store.append_run(final_record))
+                except ScheduleInvalid:
+                    continue
+                request = RunRequest(
+                    home=self.home,
+                    bot_id=str(record["bot_id"]),
+                    schedule_id=str(record["schedule_id"]),
+                    trigger="schedule" if record.get("trigger") == "schedule" else "manual",
+                    actor=str(record.get("actor") or "scheduler"),
+                    due_at=record.get("due_at"),
+                )
+                self._write_audit(request, repaired_info, "SCHEDULE_INTERRUPTED")
+                repaired += 1
+        return repaired
+
+    # -- execution -----------------------------------------------------------------------------
+
+    def _finish(self, request: RunRequest, started: dict[str, Any]) -> dict[str, Any]:
+        schedule: dict[str, Any] | None = None
+        error: dict[str, str] | None = None
+        try:
+            schedule = self.store.get(request.bot_id, request.schedule_id)
+        except ScheduleNotFound as exc:
+            error = {"code": "SCHEDULE_NOT_FOUND", "message": str(exc)}
+        except BotNotFound as exc:
+            error = {"code": "BOT_NOT_FOUND", "message": str(exc)}
+        except Exception as exc:  # an unreadable schedule file still ends the run
+            error = {"code": "SCHEDULE_FAILED", "message": str(exc)}
+
+        bot: Bot | None = None
+        if schedule is not None:
+            try:
+                bot = load_bot(self.root / request.bot_id)
+            except BotNotFound as exc:
+                error = {"code": "BOT_NOT_FOUND", "message": str(exc)}
+            except Exception as exc:
+                error = {"code": "SCHEDULE_FAILED", "message": str(exc)}
+            else:
+                if not bot.enabled:
+                    error = {
+                        "code": "BOT_FORBIDDEN",
+                        "message": (
+                            f"bot '{request.bot_id}' is disabled; enable it with: "
+                            f"pbt bots enable {request.bot_id}"
+                        ),
+                    }
+
+        status = "failed"
+        session_id: str | None = None
+        message_id: str | None = None
+        if schedule is not None and bot is not None and error is None:
+            session_id = self._reuse_session(request, schedule)
+            prompt = str(schedule["prompt"])
+            argv = self._argv(request, schedule, session_id)
+            child_env = self._environment()
+            try:
+                child = self._spawn(argv, child_env, prompt.encode("utf-8"))
+            except Exception as exc:
+                error = {"code": "SCHEDULE_FAILED", "message": str(exc)}
+            else:
+                status, error, session_id, message_id = self._run_child(child, schedule, session_id)
+
+        finished_at = _timestamp(self._clock)
+        final_record: dict[str, Any] = {key: started.get(key) for key in RUN_FIELDS}
+        final_record["finished_at"] = finished_at
+        final_record["status"] = status
+        final_record["error"] = error
+        final_record["session_id"] = session_id
+        final_record["message_id"] = message_id
+        final_record["duration_ms"] = _duration_ms(str(started.get("started_at", "")), finished_at)
+        final = run_info(self.store.append_run(final_record))
+
+        if schedule is not None:
+            self._update_state(request, final, finished_at, session_id=session_id)
+        self._write_audit(request, final, error["code"] if error is not None else None)
+        if status == "ok":
+            _LOG.info("run finished: %s %s ok", request.bot_id, request.schedule_id)
+        else:
+            _LOG.warning(
+                "run finished: %s %s %s %s",
+                request.bot_id,
+                request.schedule_id,
+                status,
+                error["code"] if error is not None else "",
+            )
+        return final
+
+    def _reuse_session(self, request: RunRequest, schedule: dict[str, Any]) -> str | None:
+        """Return the session to continue, or ``None`` for a new session (section 8.7)."""
+        if schedule["session"] != "reuse":
+            return None
+        stored = schedule["state"]["session_id"]
+        if stored is None:
+            return None
+        session = ChatStore(get_db_path(self.home)).get_session(str(stored))
+        if session is not None:
+            return str(stored)
+        self.store.set_state(request.bot_id, request.schedule_id, session_id=None)
+        return None
+
+    def _argv(
+        self, request: RunRequest, schedule: dict[str, Any], session_id: str | None
+    ) -> list[str]:
+        argv = [
+            *_base_argv(),
+            "chat",
+            "send",
+            "--ndjson",
+            "--schedule",
+            request.schedule_id,
+        ]
+        if session_id is None:
+            argv += ["--new", "--bot", request.bot_id]
+            for flag, value in (
+                ("--harness", schedule["harness"]),
+                ("--model", schedule["model"]),
+                ("--reasoning", schedule["reasoning"]),
+            ):
+                if value is not None:
+                    argv += [flag, str(value)]
+            argv += ["--", "new", "-"]
+        else:
+            argv += ["--", session_id, "-"]
+        return argv
+
+    def _environment(self) -> dict[str, str]:
+        env = {key: value for key, value in os.environ.items() if key not in _REMOVED_ENV}
+        env["VT_HOME"] = str(self.home.resolve())
+        env["VT_BOT_ORIGIN"] = "schedule"
+        env["PYTHONIOENCODING"] = "utf-8"
+        return env
+
+    def _run_child(
+        self,
+        child: Child,
+        schedule: dict[str, Any],
+        session_id: str | None,
+    ) -> tuple[str, dict[str, str] | None, str | None, str | None]:
+        events: queue.Queue[dict[str, Any] | None] = queue.Queue()
+
+        def read() -> None:
+            try:
+                for line in child.lines():
+                    try:
+                        payload = json.loads(line)
+                    except (json.JSONDecodeError, TypeError):
+                        continue
+                    if isinstance(payload, dict):
+                        events.put(payload)
+            except Exception:
+                _LOG.debug("the run's stdout reader stopped", exc_info=True)
+            finally:
+                events.put(None)
+
+        reader = threading.Thread(target=read, name="vt-schedule-stdout", daemon=True)
+        reader.start()
+        timeout_minutes = int(schedule["timeout_minutes"])
+        deadline = self._clock() + timedelta(minutes=timeout_minutes)
+        timed_out = False
+        cancelled = False
+        exit_code: int | None = None
+        while True:
+            if bool(getattr(self.cancel, "cancelled", False)):
+                cancelled = True
+                child.kill_tree()
+                break
+            if self._clock() >= deadline:
+                timed_out = True
+                child.kill_tree()
+                break
+            code = child.wait(_POLL_SECONDS)
+            if code is not None:
+                exit_code = code
+                break
+        reader.join(timeout=_READER_GRACE_SECONDS)
+
+        message_id: str | None = None
+        error: dict[str, str] | None = None
+        result_seen = False
+        while True:
+            try:
+                event = events.get_nowait()
+            except queue.Empty:
+                break
+            if event is None:
+                continue
+            session = event.get("session")
+            if session_id is None and isinstance(session, dict):
+                candidate = session.get("id")
+                if isinstance(candidate, str):
+                    session_id = candidate
+            if event.get("event") == "result" and event.get("ok") is True:
+                result_seen = True
+                data = event.get("data")
+                if isinstance(data, dict):
+                    message = data.get("message")
+                    if isinstance(message, dict) and isinstance(message.get("id"), str):
+                        message_id = message["id"]
+                    if session_id is None and isinstance(data.get("session"), dict):
+                        candidate = data["session"].get("id")
+                        if isinstance(candidate, str):
+                            session_id = candidate
+            if event.get("event") == "error":
+                payload = event.get("error")
+                if isinstance(payload, dict) and isinstance(payload.get("code"), str):
+                    error = {
+                        "code": payload["code"],
+                        "message": str(payload.get("message", "")),
+                    }
+
+        if cancelled:
+            return (
+                "failed",
+                {"code": "CANCELLED", "message": "the run was cancelled"},
+                session_id,
+                message_id,
+            )
+        if timed_out:
+            return (
+                "timeout",
+                {
+                    "code": "SCHEDULE_TIMEOUT",
+                    "message": (
+                        f"the run took longer than {timeout_minutes} minutes and was stopped"
+                    ),
+                },
+                session_id,
+                message_id,
+            )
+        if error is not None:
+            return "failed", error, session_id, message_id
+        if exit_code == 0 and result_seen:
+            return "ok", None, session_id, message_id
+        return (
+            "failed",
+            {"code": "SCHEDULE_FAILED", "message": child.stderr_tail()},
+            session_id,
+            message_id,
+        )
+
+    # -- final state and audit -----------------------------------------------------------------
+
+    def _update_state(
+        self,
+        request: RunRequest,
+        info: dict[str, Any],
+        finished_at: str,
+        *,
+        session_id: str | None,
+    ) -> None:
+        fields: dict[str, Any] = {
+            "last_run_id": info["run_id"],
+            "last_status": info["status"],
+            "last_started_at": info["started_at"],
+            "last_finished_at": finished_at,
+        }
+        if info["status"] == "ok" and session_id is not None:
+            try:
+                schedule = self.store.get(request.bot_id, request.schedule_id)
+            except (BotNotFound, ScheduleNotFound):
+                return
+            if schedule["session"] == "reuse":
+                fields["session_id"] = session_id
+        self.store.set_state(request.bot_id, request.schedule_id, **fields)
+
+    def _write_audit(self, request: RunRequest, info: dict[str, Any], code: str | None) -> None:
+        origin = "schedule" if request.trigger == "schedule" else origin_of(os.environ)
+        self.audit.write(
+            kind="run",
+            actor=request.actor,
+            origin=origin,
+            command="bots schedules run",
+            target=request.bot_id,
+            ok=info["status"] == "ok",
+            code=code,
+            exit=None,
+            duration_ms=int(info.get("duration_ms") or 0),
+        )

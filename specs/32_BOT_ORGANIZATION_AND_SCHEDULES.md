@@ -2224,7 +2224,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
 - Done when: `pytest -q tests/python/test_schedule_runner.py tests/cli/test_chat_schedule.py
   tests/cli/test_chat.py tests/cli/test_chat_bots.py tests/python/test_chat_service.py` passes;
   lint and types clean.
-- [ ] ORG-06
+- [x] ORG-06
 
 ### ORG-07 `pbt bots schedules` management commands (backend, medium)
 

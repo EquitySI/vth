@@ -187,12 +187,13 @@ def test_chat_sqlite_migration_adds_bot_id_column_and_index(tmp_path: Path) -> N
     legacy = store.get_session("s_legacy000001")
     assert legacy is not None
     assert legacy.bot_id is None
-    assert list(legacy.to_dict().keys())[-1] == "bot_id"
+    assert list(legacy.to_dict().keys())[-1] == "schedule_id"
+    assert legacy.to_dict()["schedule_id"] is None
     assert legacy.to_dict()["bot_id"] is None
 
     bot_sess = store.create_session("claude", "sonnet", title="Bot chat", bot_id="analyst")
     assert bot_sess.bot_id == "analyst"
-    assert list(bot_sess.to_dict().keys())[-1] == "bot_id"
+    assert list(bot_sess.to_dict().keys())[-1] == "schedule_id"
     assert bot_sess.to_dict()["bot_id"] == "analyst"
 
     assert [s.id for s in store.list_sessions(bot_id="analyst")] == [bot_sess.id]
