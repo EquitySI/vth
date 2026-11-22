@@ -8,7 +8,7 @@ The PC runs the trading and backtesting engine; the mobile app connects to watch
 - Built with Expo SDK, TypeScript (strict), and `expo-router`.
 - Connects to the VectorTrading gateway via authenticated HTTP and NDJSON streaming.
 - Secure credential storage in platform keychain/Keystore via `expo-secure-store`.
-- Transport encryption awareness (Loopback, Tailscale/VPN, LAN, Host name, Public address, or TLS pinned).
+- Transport encryption awareness (Loopback, VPN, LAN, Host name, Public address, or TLS pinned).
 
 ## Getting Started
 
