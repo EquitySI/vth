@@ -279,7 +279,7 @@ def test_remote_status_not_running_and_running(pbt: Callable[..., Out], home: Pa
         assert running_data["server"]["pid"] == 12345
         assert running_data["server"]["network"] == "vpn"
         assert running_data["server"]["url"] == "http://100.100.1.1:8765"
-        assert running_data["server"]["fp"] is None
+        assert "fp" not in running_data["server"]
 
 
 def test_remote_status_shows_the_tls_fingerprint(pbt: Callable[..., Out], home: Path) -> None:

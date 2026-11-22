@@ -255,8 +255,9 @@ def add(app: typer.Typer) -> None:
                 "started": str(server_info["started"]),
                 "url": url,
                 "network": net,
-                "fp": str(fp_val) if isinstance(fp_val, str) else None,
             }
+            if isinstance(fp_val, str):
+                server_dict["fp"] = fp_val
 
         r_dir = remote_dir(env.settings.home)
         store = RemoteStore(r_dir / "remote.sqlite3")
@@ -282,7 +283,7 @@ def add(app: typer.Typer) -> None:
             ("Network", server_dict["network"] if server_dict else "-"),
             (
                 "Fingerprint",
-                str(server_dict["fp"]) if server_dict and server_dict["fp"] else "-",
+                str(server_dict.get("fp")) if server_dict and server_dict.get("fp") else "-",
             ),
             ("Started", server_dict["started"] if server_dict else "-"),
             ("PID", str(server_dict["pid"]) if server_dict else "-"),
