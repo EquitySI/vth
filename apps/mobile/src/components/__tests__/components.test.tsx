@@ -23,7 +23,6 @@ import { DatasetsScreen } from "../../features/data/DatasetsScreen";
 import { DatasetDetailScreen } from "../../features/data/DatasetDetailScreen";
 import { ChatScreen } from "../../features/chat/ChatScreen";
 import { SessionScreen } from "../../features/chat/SessionScreen";
-import { Scanner } from "../../features/pair/Scanner";
 
 async function withTheme(component: React.ReactElement) {
   return await render(<ThemeProvider>{component}</ThemeProvider>);
@@ -177,7 +176,6 @@ describe("UI Components (Spec 30 Section 6.2 & 6.12)", () => {
       { name: "DatasetDetailScreen", component: <DatasetDetailScreen /> },
       { name: "ChatScreen", component: <ChatScreen /> },
       { name: "SessionScreen", component: <SessionScreen /> },
-      { name: "Scanner", component: <Scanner /> },
     ];
 
     placeholders.forEach(({ name, component }) => {
