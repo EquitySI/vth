@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import ssl
 from pathlib import Path
 from typing import Any
 
@@ -46,10 +47,14 @@ def remove_server_json(home: Path) -> None:
         target.unlink()
 
 
-def is_server_live(info: dict[str, Any] | None, timeout: float = 1.0) -> bool:
+def is_server_live(
+    info: dict[str, Any] | None, timeout: float = 1.0, home: Path | None = None
+) -> bool:
     """Check whether a remote server is live (Spec 30 §5.5).
 
     GET <scheme>://<host>:<port>/healthz answers 200 within 1.0 s with "remote": true.
+    For an HTTPS server the self-signed certificate under ``<home>/remote/tls`` is
+    the trust anchor, so the liveness probe verifies the same pin the phone uses.
     """
     if not info:
         return False
@@ -60,10 +65,18 @@ def is_server_live(info: dict[str, Any] | None, timeout: float = 1.0) -> bool:
         return False
     host_str = f"[{host}]" if ":" in str(host) else str(host)
     url = f"{scheme}://{host_str}:{port}/healthz"
+    verify: bool | ssl.SSLContext = True
+    if scheme == "https":
+        if home is None:
+            return False
+        cert_path = home.resolve() / "remote" / "tls" / "cert.pem"
+        if not cert_path.is_file():
+            return False
+        verify = ssl.create_default_context(cafile=str(cert_path))
     try:
         import httpx
 
-        resp = httpx.get(url, timeout=timeout)
+        resp = httpx.get(url, timeout=timeout, verify=verify)
         if resp.status_code == 200:
             payload = resp.json()
             return bool(payload.get("remote") is True)

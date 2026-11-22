@@ -7,11 +7,20 @@ import urllib.parse
 
 from vector_trading.services.remote import pairing
 
+_FP_CHARS = frozenset("0123456789abcdef")
 
-def build_link(host: str, port: int, code: str, name: str | None = None) -> str:
+
+def _valid_fingerprint(fp: str) -> bool:
+    return len(fp) == 64 and all(char in _FP_CHARS for char in fp)
+
+
+def build_link(
+    host: str, port: int, code: str, name: str | None = None, fp: str | None = None
+) -> str:
     """Build a vtpair:// pairing link according to Spec 30 §5.7.
 
     The code is written without the dash. An IPv6 address is enclosed in brackets.
+    ``fp`` is the SHA-256 of the server certificate (DER) for an HTTPS server.
     """
     norm_code = pairing.normalize_code(code)
     if norm_code is None:
@@ -19,6 +28,9 @@ def build_link(host: str, port: int, code: str, name: str | None = None) -> str:
 
     if not (1 <= port <= 65535):
         raise ValueError(f"invalid port: {port}")
+
+    if fp is not None and not _valid_fingerprint(fp):
+        raise ValueError("fp must be 64 lowercase hex characters")
 
     host_clean = host.strip("[]")
     host_part = f"[{host_clean}]" if ":" in host_clean else host_clean
@@ -31,6 +43,8 @@ def build_link(host: str, port: int, code: str, name: str | None = None) -> str:
 
     quoted_name = urllib.parse.quote(name_str, safe="")
     link = f"vtpair://{host_part}:{port}?code={norm_code}&name={quoted_name}"
+    if fp is not None:
+        link = f"{link}&fp={fp}"
     if len(link) > 512:
         raise ValueError("link exceeds 512 characters")
     return link

@@ -21,6 +21,7 @@ import {
 } from "../api/pairing";
 import type { Transport } from "../api/transport";
 import { RemoteError } from "../api/errors";
+import { normalizeFingerprint } from "../api/tls";
 import {
   defaultJitter,
   getRetryDelay,
@@ -385,7 +386,10 @@ export function ConnectionProvider({
           scheme: target.scheme,
           host: target.host,
           port: target.port,
-          fp: target.fp,
+          fp:
+            target.scheme === "https" && target.fp
+              ? (normalizeFingerprint(target.fp) ?? undefined)
+              : undefined,
           token: pairRes.token,
           deviceId: pairRes.device_id,
           deviceName: deviceName.trim(),

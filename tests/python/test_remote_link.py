@@ -52,6 +52,21 @@ def test_build_link_validation_errors() -> None:
         build_link("127.0.0.1", 8765, "ABCD-EFGH", "a" * 65)
 
 
+def test_build_link_includes_the_certificate_fingerprint() -> None:
+    fp = "0123456789abcdef" * 4
+    link = build_link("192.168.1.10", 8765, "ABCD-EFGH", "workstation", fp=fp)
+    assert link == ("vtpair://192.168.1.10:8765?code=ABCDEFGH&name=workstation&fp=" + fp)
+    parsed = parse_link(link)
+    assert parsed["fp"] == fp
+
+
+def test_build_link_rejects_a_bad_fingerprint() -> None:
+    with pytest.raises(ValueError, match="fp must be 64 lowercase hex characters"):
+        build_link("127.0.0.1", 8765, "ABCD-EFGH", "server", fp="not-hex")
+    with pytest.raises(ValueError, match="fp must be 64 lowercase hex characters"):
+        build_link("127.0.0.1", 8765, "ABCD-EFGH", "server", fp="A" * 64)
+
+
 def test_parse_link_valid_with_fp() -> None:
     link = "vtpair://100.101.102.103:8765?code=ABCDEFGH&name=workstation&fp=" + "a" * 64
     parsed = parse_link(link)

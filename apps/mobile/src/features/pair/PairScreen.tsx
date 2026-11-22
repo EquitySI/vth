@@ -18,7 +18,6 @@ import { Scanner } from "./Scanner";
 import {
   parsePairLink,
   INVALID_LINK_MESSAGE,
-  UNSUPPORTED_TLS_MESSAGE,
 } from "./link";
 import type { Target } from "../../api/pairing";
 import { RemoteError } from "../../api/errors";
@@ -48,13 +47,9 @@ export function PairScreen() {
       setError(INVALID_LINK_MESSAGE);
       return;
     }
-    if (parsed.fp) {
-      setError(UNSUPPORTED_TLS_MESSAGE);
-      return;
-    }
 
     const target: Target = {
-      scheme: "http",
+      scheme: parsed.fp ? "https" : "http",
       host: parsed.host,
       port: parsed.port,
       fp: parsed.fp,
