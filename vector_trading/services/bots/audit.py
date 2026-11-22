@@ -13,6 +13,7 @@ from typing import Any, Final
 
 MAX_AUDIT_LOG_BYTES: Final = 5 * 1024 * 1024
 AUDIT_KINDS: Final = frozenset({"mutation", "command", "refused"})
+_WRITE_LOCK: Final = threading.Lock()
 
 
 def format_audit_timestamp(value: datetime) -> str:
@@ -34,7 +35,6 @@ class BotAudit:
         self.log_path = root / "audit.log"
         self.rotated_path = root / "audit.log.1"
         self._clock = clock
-        self._lock = threading.Lock()
 
     def _ensure_root(self) -> None:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -72,7 +72,7 @@ class BotAudit:
             "duration_ms": int(fields.get("duration_ms", 0)),
         }
         line = json.dumps(entry, separators=(",", ":"), ensure_ascii=False) + "\n"
-        with self._lock:
+        with _WRITE_LOCK:
             self._ensure_root()
             self._rotate_if_needed()
             with open(self.log_path, "a", encoding="utf-8") as handle:
