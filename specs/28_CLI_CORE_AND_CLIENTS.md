@@ -122,7 +122,7 @@ exists, has its text and JSON form and a test.
 | chat | `chat search` | G | | [ ] |
 | chat | `chat send` | G | S | [ ] |
 | remote | `remote pair`, `remote devices`, `remote revoke`, `remote status`; `serve --remote` ([Spec 30](30_MOBILE_REMOTE.md) section 5) | | | [x] |
-| bots | `bots list`, `show`, `create`, `edit`, `enable`, `disable`, `delete`, `move`, `audit`; `bots agent show`, `set`, `reset`; `bots skills list`, `show`, `set`, `delete`; `bots memory list`, `show`, `set`, `append`, `delete`; `bots files list`, `read`, `write`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.3) | G | | [ ] |
+| bots | `bots list`, `show`, `create`, `edit`, `enable`, `disable`, `delete`, `move`, `audit`; `bots agent show`, `set`, `reset`; `bots skills list`, `show`, `set`, `delete`; `bots memory list`, `show`, `set`, `append`, `delete`; `bots files list`, `read`, `write`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.3) | G | | [x] |
 | departments | `departments list`, `show`, `create`, `edit`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.4) | G | | [x] |
 | clients | `serve`, `ui` (serve and open the browser), `tui` (start the terminal UI) | | | [x] |
 

@@ -1366,7 +1366,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
   `specs/28_CLI_CORE_AND_CLIENTS.md` (tick the bots row), `tests/cli/test_bots_cmd.py`.
 - Spec: 7, 9.1 (bots rows), 11, 12.1.
 - Done when: `pytest -q tests/cli/test_bots_cmd.py tests/cli/test_commands.py tests/cli/test_allowlist.py tests/python/test_remote_scopes.py` passes; lint and types clean.
-- [ ] BOT-08
+- [x] BOT-08
 
 ### BOT-09 Chat with a bot (A, backend, hard)
 
