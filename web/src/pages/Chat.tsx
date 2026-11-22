@@ -19,6 +19,7 @@ import {
   chatModels,
   chatReasoning,
   chatSearch,
+  chatSendArgv,
   chatSessionDelete,
   chatSessionShow,
   chatSessionsList,
@@ -224,15 +225,14 @@ export function Chat() {
     setInputPrompt("");
 
     const isNew = !selectedSessionId;
-    const argv = [
-      "chat",
-      "send",
-      ...(isNew ? ["--new"] : [selectedSessionId!]),
-      ...(selectedHarness ? ["--harness", selectedHarness] : []),
-      ...(modelToUse ? ["--model", modelToUse] : []),
-      ...(reasoningToUse ? ["--reasoning", reasoningToUse] : []),
-      text,
-    ];
+    const argv = chatSendArgv({
+      sessionId: selectedSessionId,
+      prompt: text,
+      harness: selectedHarness,
+      model: modelToUse,
+      reasoning: reasoningToUse,
+      isNew,
+    });
 
     try {
       const handle = await stream(argv, (ev) => {

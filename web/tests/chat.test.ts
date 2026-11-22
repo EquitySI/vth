@@ -5,6 +5,7 @@ import {
   chatModels,
   chatReasoning,
   chatSearch,
+  chatSendArgv,
   chatSessionDelete,
   chatSessionNew,
   chatSessionRename,
@@ -259,6 +260,43 @@ describe("chat command wrappers", () => {
     expect(seen[0]).toEqual(["chat", "search", "momentum", "--limit", "10"]);
   });
 
+  it("chatSendArgv includes --ndjson and formats arguments", () => {
+    expect(
+      chatSendArgv({
+        prompt: "hello",
+        isNew: true,
+        harness: "agy",
+        model: "m1",
+        reasoning: "high",
+      }),
+    ).toEqual([
+      "chat",
+      "send",
+      "--ndjson",
+      "--new",
+      "--harness",
+      "agy",
+      "--model",
+      "m1",
+      "--reasoning",
+      "high",
+      "hello",
+    ]);
+
+    expect(
+      chatSendArgv({
+        sessionId: "s_123",
+        prompt: "continue conversation",
+      }),
+    ).toEqual([
+      "chat",
+      "send",
+      "--ndjson",
+      "s_123",
+      "continue conversation",
+    ]);
+  });
+
   it("startChatSend starts a job with stream events", async () => {
     const events: CliEvent[] = [
       { event: "start" },
@@ -296,6 +334,7 @@ describe("chat command wrappers", () => {
     expect(seen[0]).toEqual([
       "chat",
       "send",
+      "--ndjson",
       "--new",
       "--harness",
       "agy",
