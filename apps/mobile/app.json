@@ -12,7 +12,14 @@
       "bundleIdentifier": "com.vectortrading.remote",
       "infoPlist": {
         "NSCameraUsageDescription": "Scan the pairing code shown by pbt on your PC.",
-        "NSLocalNetworkUsageDescription": "Connect to the VectorTrading server on your PC."
+        "NSLocalNetworkUsageDescription": "Connect to the VectorTrading server on your PC.",
+        "CFBundleURLTypes": [
+          {
+            "CFBundleURLSchemes": [
+              "vtpair"
+            ]
+          }
+        ]
       }
     },
     "android": {
@@ -22,6 +29,20 @@
       },
       "permissions": [
         "CAMERA"
+      ],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "data": [
+            {
+              "scheme": "vtpair"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
       ]
     },
     "plugins": [

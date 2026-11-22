@@ -1138,12 +1138,12 @@ Acceptance:
   fd7a:115c:a1e0::1, 10.0.0.5, 172.31.0.1, 172.32.0.1 (public), 192.168.1.20, 169.254.1.1,
   fe80::1, 8.8.8.8, `pc.local` (name).
 - [ ] A public address cannot be paired until the checkbox is ticked.
-- [ ] (#51) The link parser accepts and rejects the cases of 5.7 (table test, at least 20 rows,
+- [x] (#51) The link parser accepts and rejects the cases of 5.7 (table test, at least 20 rows,
   including a 513-character link, `vtpair://h:0?code=...`, `vtpair://h:65536?...`, a duplicate
   `code`, a fragment, `http://` scheme, IPv6 in brackets, percent-encoded UTF-8 name, `fp` kept).
-- [ ] (#51) A scanned QR code and an opened link both land on the confirm step with the values of
+- [x] (#51) A scanned QR code and an opened link both land on the confirm step with the values of
   the link; nothing is sent before the user confirms.
-- [ ] (#51) Permission denied shows the denied state and the manual form is reachable.
+- [x] (#51) Permission denied shows the denied state and the manual form is reachable.
 
 #### 6.10.2 Home (`/(tabs)/index`, issues #49, #52, #53)
 
@@ -1777,7 +1777,7 @@ Implementers tick a box in the PR that completes it; nothing else in this file c
 - [x] **MOB-01** Server remote mode core: store, pairing, rate limit, auth middleware, route table, scope check, stdin rule, stream limit, call owners, revocation watcher, audit (sections 3, 4, 7) - issue #48
 - [x] **MOB-02** App scaffold: Expo project, scripts, `src/api`, connection store, provider, Pair manual form, tabs and placeholders, theme, components (sections 6.1 to 6.8, 6.10.1 manual part) - issue #49
 - [x] **MOB-03** CLI: `pbt remote pair/devices/revoke/status`, `serve --remote`, address policy, `auto`, banner, `server.json`, link, QR (section 5) - issue #50
-- [ ] **MOB-04** QR scanning and `vtpair://` links (sections 5.7, 6.10.1) - issue #51
+- [x] **MOB-04** QR scanning and `vtpair://` links (sections 5.7, 6.10.1) - issue #51
 - [x] **MOB-05** Runs, run detail, compare, alphas and datasets screens, chart (sections 6.10.3 to 6.10.7) - issue #52
 - [x] **MOB-06** Paper screen and Home paper card (sections 6.10.2, 6.10.8) - issue #53
 - [ ] **MOB-07** Chat screens and reducer (sections 6.10.9, 6.11) - issue #54
@@ -1787,7 +1787,7 @@ Implementers tick a box in the PR that completes it; nothing else in this file c
 
 ### 10.2 Per screen
 
-- [ ] **MOB-11** Pair screen: manual entry, confirm, badge, errors (#49); QR and links (#51)
+- [x] **MOB-11** Pair screen: manual entry, confirm, badge, errors (#49); QR and links (#51)
 - [ ] **MOB-12** Home: connection and library cards (#49), latest runs card (#52), paper card (#53)
 - [x] **MOB-13** Runs list (#52)
 - [x] **MOB-14** Run detail and compare (#52)

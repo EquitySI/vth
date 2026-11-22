@@ -1,3 +1,5 @@
+import { hasPinnedFingerprint } from "../api/tls";
+
 export type HostClass = "loopback" | "vpn" | "lan" | "name" | "public";
 
 export interface EncryptionBadge {
@@ -82,10 +84,13 @@ export function getEncryptionBadge(
   scheme: "http" | "https" = "http",
   fp?: string
 ): EncryptionBadge {
-  if (scheme === "https" && fp) {
+  if (hasPinnedFingerprint(scheme, fp)) {
     return {
-      badge: "Encrypted, pinned",
-      color: "green",
+      // The app keeps the fingerprint but cannot check it against the certificate yet (managed
+      // Expo has no pinning API), so it must not claim the certificate is pinned.
+      badge: "Encrypted, not pinned",
+      subtitle: "This phone keeps the fingerprint but cannot check it yet; prefer a VPN",
+      color: "amber",
       requiresConfirm: false,
     };
   }

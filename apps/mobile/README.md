@@ -13,13 +13,13 @@ owner confirms them.
 | Area | State |
 |---|---|
 | Pair by typing host, port and code; confirm step with encryption badge | available |
-| QR scan and `vtpair://` links | in progress (link parser is a placeholder) |
+| QR scan and `vtpair://` links | available; a link with `fp=` uses HTTPS |
 | Home: connection card, server info, library links | available |
 | Runs list/detail/compare, alphas, datasets | in progress (screens are placeholders) |
 | Paper trading: live status, positions, tables, pause/resume/stop with confirm | available |
 | Chat: session list, model/reasoning pickers, streaming reply, stop | screens in progress; the API client and NDJSON streaming are available and covered by the end-to-end check |
 | Settings: server, encryption, theme, diagnostics, unpair | available |
-| TLS with a pinned certificate | not in this version |
+| TLS with a pinned certificate | server available; the app stores and confirms the fingerprint (see below) |
 
 The transport, argv builders, pairing functions, error mapping, connection store, connection state
 machine and diagnostics are the app's API layer. The end-to-end check runs that same layer under
@@ -93,10 +93,42 @@ minute; the app shows the countdown.
 | host name | Host name, not encrypted | same risk as LAN |
 | public address | Public address, not encrypted | extra confirmation required |
 
-Use a VPN when the phone is not on a trusted network. Version 1 relies on the private network and
-does not add TLS; do not expose the port to the internet. The server refuses public and wildcard
+Use a VPN when the phone is not on a trusted network. Remote mode does not add TLS unless
+`--tls` is passed; do not expose the port to the internet. The server refuses public and wildcard
 bind addresses unless `--allow-public` is passed, and the app refuses a public pairing until the
 "traffic is not encrypted" checkbox is ticked.
+
+### Encrypted pairing (optional TLS)
+
+Start the PC server with TLS when the phone reaches it over a plain LAN:
+
+```bash
+pbt serve --remote --tls
+pbt remote pair
+```
+
+The server creates a self-signed ECDSA P-256 certificate under `<home>/remote/tls/` (the private
+key is mode `0600`), serves HTTPS and puts the SHA-256 fingerprint of the DER certificate in the
+pairing link (`fp=`), in `server.json` and in `pbt remote status`. The pairing link looks like:
+
+```text
+vtpair://192.168.1.20:8765?code=ABCDEFGH&name=workstation&fp=<64 lower-case hex characters>
+```
+
+The app keeps the fingerprint from the link in the secure pairing store and shows it on the
+confirm step; the user compares it with the value printed by the PC before pairing. A link with
+`fp=` always uses HTTPS, and a target without a valid fingerprint is refused.
+
+**What is verified and what is not.** The transport layer of this Expo app (`expo/fetch`, and React
+Native networking in general) does not expose the peer certificate to JavaScript, so the app cannot
+recompute the DER SHA-256 while connecting. Managed Expo has no API for certificate pinning. The
+implemented fallback is trust-on-first-use: the fingerprint is displayed for manual confirmation
+and stored, and the platform trust store verifies the certificate on every later request. For
+cryptographic enforcement, the generated certificate must be installed as a trusted certificate on
+the phone (then only that certificate is accepted for the server), or the app must be built as a
+development client with a maintained native pinning module. The native pinning path is not
+implemented or verified in this repository because it needs a native iOS/Android build; the local
+checks are TypeScript, lint, Jest, both `expo export` bundles and the Python suite.
 
 ## What the phone can do
 
@@ -149,9 +181,9 @@ stops the server, checks `server.json` is gone and checks the audit log holds ne
 the chat text.
 
 `apps/mobile/e2e/register.mjs` is the small Node loader: it maps `expo/fetch` to the global fetch
-and runs `src/api` through Babel's TypeScript preset, so no app code is duplicated. The placeholder
-link parser can be included with `scripts/mobile_e2e.py --with-link-check`; it reports a skip until
-the QR/link work lands. TLS is reported as skipped until it lands.
+and runs `src/api` through Babel's TypeScript preset, so no app code is duplicated. The link parser
+check can be included with `scripts/mobile_e2e.py --with-link-check`. The TLS pairing path is not
+part of this end-to-end run yet.
 
 ## Release builds
 
@@ -200,7 +232,7 @@ under Node are checked locally.
 
 ```text
 app/                  routes (expo-router): pair, tabs (Home, Runs, Paper, Chat, Settings)
-src/api/              transport, HTTP, NDJSON, errors, pairing, argv, types
+src/api/              transport, HTTP, NDJSON, errors, pairing, TLS pin, argv, types
 src/connection/       secure store, address badge, state machine, provider, health
 src/components/       buttons, cards, badges, states, dialogs, charts
 src/features/         pair, home, runs, alphas, data, paper, chat, settings
