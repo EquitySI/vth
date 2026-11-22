@@ -1,0 +1,907 @@
+"""Reads and writes of a bot's AGENT.md, skills, memory and files (Spec 31 sections 2.5 to 2.9).
+
+Every path goes through :func:`confine`, every write takes :func:`bots_lock`, and every write that
+takes ``--if-match`` compares the current digest inside that lock. The module also exposes the
+read-only primitives the instruction renderer needs, so scanning a skill directory has one
+implementation.
+"""
+
+from __future__ import annotations
+
+import binascii
+import contextlib
+import hashlib
+import os
+import re
+import shutil
+import stat
+from base64 import b64decode, b64encode
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Final
+
+from vector_trading.services.bots._lock import bots_lock
+from vector_trading.services.bots.atomic import atomic_write
+from vector_trading.services.bots.defaults import (
+    BOT_AGENT_MD,
+    DEFAULT_DESCRIPTION,
+    FATHER_AGENT_MD,
+)
+from vector_trading.services.bots.errors import BotConflict, BotForbidden, BotInvalid, BotLimit
+from vector_trading.services.bots.frontmatter import parse
+from vector_trading.services.bots.ids import SKILL_RE
+from vector_trading.services.bots.model import load_bot
+from vector_trading.services.bots.paths import Area, bot_dir, confine
+from vector_trading.services.bots.store import (
+    MAX_FILE_BYTES,
+    MAX_FILES_BYTES,
+    MAX_MEMORY_BYTES,
+    MAX_MEMORY_FILE_BYTES,
+    MAX_MEMORY_FILES,
+    BotStore,
+)
+
+MAX_AGENT_BYTES: Final = 64 * 1024
+MAX_SKILL_BYTES: Final = 64 * 1024
+MAX_SKILLS: Final = 50
+MAX_SKILL_DESCRIPTION_LENGTH: Final = 300
+MAX_MEMORY_APPEND_TEXT: Final = 2000
+MAX_TEXT_READ_BYTES: Final = 1024 * 1024
+MEMORY_INDEX: Final = "MEMORY.md"
+
+_MEMORY_NAME_RE: Final[re.Pattern[str]] = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\.md\Z", re.ASCII)
+
+
+@dataclass(frozen=True)
+class SkillInfo:
+    """One skill directory as ``bots skills list`` reports it (Spec 31 section 2.7).
+
+    ``valid`` is false when the ``SKILL.md`` does not parse or breaks the name and description
+    rules; ``problem`` then says why and the renderer leaves the skill out.
+    """
+
+    name: str
+    description: str = ""
+    valid: bool = True
+    problem: str | None = None
+    bytes: int = 0
+    sha256: str = ""
+    updated_at: str = ""
+
+    def as_item(self) -> dict[str, Any]:
+        """Return the list item of ``vt.bots.skills.list.v1`` (Spec 31 section 7.3)."""
+        return {
+            "name": self.name,
+            "description": self.description,
+            "bytes": self.bytes,
+            "sha256": self.sha256,
+            "updated_at": self.updated_at,
+            "valid": self.valid,
+            "problem": self.problem,
+        }
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    if os.path.islink(path):
+        return True
+    isjunction = getattr(os.path, "isjunction", None)
+    return bool(isjunction is not None and isjunction(path))
+
+
+def _refuse_link(path: Path, label: str) -> None:
+    if _is_link_or_junction(path):
+        raise BotForbidden(f"symbolic link refused at {label}", reason="symlink")
+
+
+def _make_directories(directory: Path) -> None:
+    """Create ``directory`` and its missing parents with mode ``0700`` (Spec 31 section 2.1)."""
+    missing: list[Path] = []
+    current = directory
+    while not current.exists():
+        missing.append(current)
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+    for path in reversed(missing):
+        path.mkdir(mode=0o700, exist_ok=True)
+        if os.name == "posix":
+            with contextlib.suppress(OSError):
+                path.chmod(0o700)
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _timestamp(moment: float) -> str:
+    return datetime.fromtimestamp(moment, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _lstat(path: Path) -> os.stat_result | None:
+    try:
+        return os.lstat(path)
+    except FileNotFoundError:
+        return None
+
+
+def _read_bytes(path: Path) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags)
+    try:
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(descriptor, 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(descriptor)
+
+
+def _encode_text(text: str, label: str) -> bytes:
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise BotInvalid(f"{label} is not valid UTF-8 text", reason="content") from exc
+
+
+def _decode_text(raw: bytes, label: str) -> str:
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise BotInvalid(f"{label} is not valid UTF-8", reason="content") from exc
+
+
+def _read_text_file(path: Path, label: str) -> tuple[bytes, str]:
+    info = _lstat(path)
+    if info is None:
+        raise BotInvalid(f"{label} is missing", reason="missing")
+    if not stat.S_ISREG(info.st_mode):
+        raise BotInvalid(f"{label} is not a regular file", reason="file")
+    raw = _read_bytes(path)
+    return raw, _decode_text(raw, label)
+
+
+def _current_sha256(path: Path) -> str:
+    info = _lstat(path)
+    if info is None or not stat.S_ISREG(info.st_mode):
+        return ""
+    return _sha256(_read_bytes(path))
+
+
+def _check_if_match(path: Path, if_match: str | None, label: str) -> None:
+    if if_match is None:
+        return
+    current = _current_sha256(path)
+    if not current or current != if_match:
+        raise BotConflict(f"{label} changed since it was read; read it again", current=current)
+
+
+def _require_writable_regular(path: Path, label: str) -> os.stat_result | None:
+    info = _lstat(path)
+    if info is not None and not stat.S_ISREG(info.st_mode):
+        raise BotInvalid(f"{label} is not a regular file", reason="file")
+    return info
+
+
+def _bot_directory(root: Path, bot_id: str) -> Path:
+    directory = bot_dir(root, bot_id)
+    load_bot(directory)
+    _refuse_link(directory, f"bot directory of '{bot_id}'")
+    return directory
+
+
+def _memory_directory(root: Path, bot_id: str) -> Path:
+    directory = _bot_directory(root, bot_id) / "memory"
+    _refuse_link(directory, f"memory/ of bot '{bot_id}'")
+    return directory
+
+
+def _memory_entries(directory: Path) -> list[tuple[str, int, float]]:
+    entries: list[tuple[str, int, float]] = []
+    try:
+        with os.scandir(directory) as scan:
+            for entry in scan:
+                name = entry.name
+                if name != MEMORY_INDEX and _MEMORY_NAME_RE.match(name) is None:
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    entries.append((name, info.st_size, info.st_mtime))
+    except OSError:
+        return []
+    entries.sort(key=lambda item: (item[0] != MEMORY_INDEX, item[0]))
+    return entries
+
+
+def _files_directory(root: Path, bot_id: str, rel: str) -> Path:
+    if rel == "":
+        directory = _bot_directory(root, bot_id) / "files"
+        _refuse_link(directory, f"files/ of bot '{bot_id}'")
+        return directory
+    target = confine(root, bot_id, Area.FILES, rel, for_write=False)
+    info = _lstat(target)
+    if info is None or not stat.S_ISDIR(info.st_mode):
+        raise BotInvalid(f"path '{rel}' in bot '{bot_id}' is not a directory", reason="file")
+    return target
+
+
+def _files_total(base: Path) -> int:
+    total = 0
+    for current, _directories, names in os.walk(base, followlinks=False):
+        for name in names:
+            try:
+                info = os.lstat(Path(current) / name)
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+    return total
+
+
+def _count_skills(directory: Path) -> int:
+    count = 0
+    try:
+        with os.scandir(directory) as scan:
+            for entry in scan:
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                try:
+                    info = os.lstat(Path(entry.path) / "SKILL.md")
+                except OSError:
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    count += 1
+    except OSError:
+        return 0
+    return count
+
+
+def _skill_problem(name: str, fields: dict[str, str]) -> str | None:
+    if "name" not in fields:
+        return "the front-matter has no 'name'"
+    if fields["name"] != name:
+        return (
+            f"the front-matter name '{fields['name']}' does not match the skill directory '{name}'"
+        )
+    if "description" not in fields:
+        return "the front-matter has no 'description'"
+    description = fields["description"]
+    if not 1 <= len(description) <= MAX_SKILL_DESCRIPTION_LENGTH:
+        return (
+            "the description must be 1 to "
+            f"{MAX_SKILL_DESCRIPTION_LENGTH} characters, got {len(description)}"
+        )
+    if "\n" in description or "\r" in description:
+        return "the description must be one line"
+    return None
+
+
+def _skill_info(root: Path, bot_id: str, name: str) -> SkillInfo | None:
+    target = confine(root, bot_id, Area.SKILLS, name, for_write=False)
+    info = _lstat(target)
+    if info is None or not stat.S_ISREG(info.st_mode):
+        return None
+    raw = _read_bytes(target)
+    digest = _sha256(raw)
+    updated = _timestamp(info.st_mtime)
+    if info.st_size > MAX_SKILL_BYTES:
+        return SkillInfo(
+            name=name,
+            valid=False,
+            problem=f"SKILL.md is larger than {MAX_SKILL_BYTES} bytes",
+            bytes=info.st_size,
+            sha256=digest,
+            updated_at=updated,
+        )
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return SkillInfo(
+            name=name,
+            valid=False,
+            problem="SKILL.md is not valid UTF-8",
+            bytes=info.st_size,
+            sha256=digest,
+            updated_at=updated,
+        )
+    try:
+        fields = parse(text)
+    except BotInvalid as exc:
+        return SkillInfo(
+            name=name,
+            valid=False,
+            problem=str(exc),
+            bytes=info.st_size,
+            sha256=digest,
+            updated_at=updated,
+        )
+    problem = _skill_problem(name, fields)
+    return SkillInfo(
+        name=name,
+        description=fields.get("description", ""),
+        valid=problem is None,
+        problem=problem,
+        bytes=info.st_size,
+        sha256=digest,
+        updated_at=updated,
+    )
+
+
+def scan_skills(root: Path, bot_id: str) -> list[SkillInfo]:
+    """Return every skill of one bot sorted by name, invalid ones included (Spec 31 section 2.7)."""
+    directory = _bot_directory(root, bot_id)
+    skills = directory / "skills"
+    _refuse_link(skills, f"skills/ of bot '{bot_id}'")
+    try:
+        with os.scandir(skills) as scan:
+            entries = list(scan)
+    except OSError:
+        return []
+    infos: list[SkillInfo] = []
+    for entry in entries:
+        if entry.name.startswith(".") or SKILL_RE.match(entry.name) is None:
+            continue
+        if not entry.is_dir(follow_symlinks=False):
+            continue
+        info = _skill_info(root, bot_id, entry.name)
+        if info is not None:
+            infos.append(info)
+    infos.sort(key=lambda info: info.name)
+    return infos
+
+
+def read_agent_text(root: Path, bot_id: str) -> str:
+    """Return the AGENT.md text of one bot (Spec 31 section 2.5)."""
+    target = confine(root, bot_id, Area.AGENT, "", for_write=False)
+    label = f"AGENT.md of bot '{bot_id}'"
+    _raw, text = _read_text_file(target, label)
+    if "\x00" in text:
+        raise BotInvalid(f"{label} contains a NUL byte", reason="content")
+    return text
+
+
+def read_memory_text(root: Path, bot_id: str, file: str = MEMORY_INDEX) -> str:
+    """Return one memory file of a bot (Spec 31 section 2.8)."""
+    target = confine(root, bot_id, Area.MEMORY, file, for_write=False)
+    _raw, text = _read_text_file(target, f"memory/{file} of bot '{bot_id}'")
+    return text
+
+
+class BotContent:
+    """The content operations of ``pbt bots`` (Spec 31 sections 2.5 to 2.9 and 7.3)."""
+
+    def __init__(self, store: BotStore) -> None:
+        self._store = store
+        self.root = store.root
+
+    def _now_ts(self) -> str:
+        return self._store._now_ts()
+
+    def _audit(self, command: str, bot_id: str) -> None:
+        self._store.audit.write(
+            kind="mutation",
+            actor=self._store.actor,
+            origin=self._store.origin,
+            command=command,
+            target=bot_id,
+            ok=True,
+            code=None,
+            exit=None,
+            duration_ms=0,
+        )
+
+    def agent_show(self, bot_id: str) -> dict[str, Any]:
+        """Return ``vt.bots.agent.show.v1`` data for ``AGENT.md``."""
+        target = confine(self.root, bot_id, Area.AGENT, "", for_write=False)
+        label = f"AGENT.md of bot '{bot_id}'"
+        info = _lstat(target)
+        raw, text = _read_text_file(target, label)
+        if "\x00" in text:
+            raise BotInvalid(f"{label} contains a NUL byte", reason="content")
+        updated = "" if info is None else _timestamp(info.st_mtime)
+        return {
+            "bot_id": bot_id,
+            "text": text,
+            "bytes": len(raw),
+            "sha256": _sha256(raw),
+            "updated_at": updated,
+        }
+
+    def agent_set(self, bot_id: str, text: str, *, if_match: str | None = None) -> dict[str, Any]:
+        """Write ``AGENT.md`` from standard input (Spec 31 sections 2.5 and 7.2)."""
+        label = f"AGENT.md of bot '{bot_id}'"
+        raw = _encode_text(text, label)
+        if "\x00" in text:
+            raise BotInvalid(f"{label} contains a NUL byte", reason="content")
+        if len(raw) > MAX_AGENT_BYTES:
+            raise BotInvalid(
+                f"{label} is limited to {MAX_AGENT_BYTES} bytes",
+                reason="size",
+                limit="agent_bytes",
+            )
+        with bots_lock(self.root):
+            target = confine(self.root, bot_id, Area.AGENT, "", for_write=True)
+            _check_if_match(target, if_match, label)
+            _require_writable_regular(target, label)
+            atomic_write(target, raw)
+        self._audit("bots agent set", bot_id)
+        return {
+            "bot_id": bot_id,
+            "bytes": len(raw),
+            "sha256": _sha256(raw),
+            "updated_at": self._now_ts(),
+        }
+
+    def agent_reset(self, bot_id: str) -> dict[str, Any]:
+        """Write the default ``AGENT.md`` of the bot kind (Spec 31 sections 3.1 and 3.2)."""
+        bot = self._store.get(bot_id)
+        if bot.kind == "father":
+            text = FATHER_AGENT_MD
+        else:
+            text = BOT_AGENT_MD.format(
+                name=bot.name,
+                description=bot.description or DEFAULT_DESCRIPTION,
+            )
+        raw = text.encode("utf-8")
+        with bots_lock(self.root):
+            target = confine(self.root, bot_id, Area.AGENT, "", for_write=True)
+            _require_writable_regular(target, f"AGENT.md of bot '{bot_id}'")
+            atomic_write(target, raw)
+        self._audit("bots agent reset", bot_id)
+        return {
+            "bot_id": bot_id,
+            "bytes": len(raw),
+            "sha256": _sha256(raw),
+            "updated_at": self._now_ts(),
+        }
+
+    def skills_list(self, bot_id: str) -> dict[str, Any]:
+        """Return ``vt.bots.skills.list.v1`` data, invalid skills included."""
+        return {
+            "bot_id": bot_id,
+            "items": [info.as_item() for info in scan_skills(self.root, bot_id)],
+        }
+
+    def skills_show(self, bot_id: str, skill: str) -> dict[str, Any]:
+        """Return ``vt.bots.skills.show.v1`` data for one skill."""
+        target = confine(self.root, bot_id, Area.SKILLS, skill, for_write=False)
+        info = next(
+            (item for item in scan_skills(self.root, bot_id) if item.name == skill),
+            None,
+        )
+        if info is None:
+            raise BotInvalid(f"skill '{skill}' of bot '{bot_id}' not found", reason="missing")
+        if not info.valid:
+            raise BotInvalid(
+                info.problem or f"skill '{skill}' of bot '{bot_id}' is invalid",
+                reason="frontmatter",
+            )
+        raw, text = _read_text_file(target, f"skill '{skill}' of bot '{bot_id}'")
+        fields = parse(text)
+        return {
+            "bot_id": bot_id,
+            "name": skill,
+            "description": fields.get("description", ""),
+            "text": text,
+            "bytes": len(raw),
+            "sha256": _sha256(raw),
+            "updated_at": info.updated_at,
+        }
+
+    def skills_set(
+        self, bot_id: str, skill: str, text: str, *, if_match: str | None = None
+    ) -> dict[str, Any]:
+        """Write ``skills/<skill>/SKILL.md`` (Spec 31 sections 2.7 and 7.2)."""
+        label = f"skill '{skill}' of bot '{bot_id}'"
+        raw = _encode_text(text, label)
+        if len(raw) > MAX_SKILL_BYTES:
+            raise BotInvalid(
+                f"{label} is limited to {MAX_SKILL_BYTES} bytes",
+                reason="size",
+                limit="skill_bytes",
+            )
+        fields = parse(text)
+        problem = _skill_problem(skill, fields)
+        if problem is not None:
+            raise BotInvalid(f"{label}: {problem}", reason="frontmatter")
+        with bots_lock(self.root):
+            target = confine(self.root, bot_id, Area.SKILLS, skill, for_write=True)
+            _check_if_match(target, if_match, label)
+            created = _require_writable_regular(target, label) is None
+            if created:
+                skills = _bot_directory(self.root, bot_id) / "skills"
+                if _count_skills(skills) >= MAX_SKILLS:
+                    raise BotLimit(
+                        f"bot '{bot_id}' is limited to {MAX_SKILLS} skills",
+                        reason="limit",
+                        limit="skills",
+                    )
+            _make_directories(target.parent)
+            atomic_write(target, raw)
+        self._audit("bots skills set", bot_id)
+        return {
+            "bot_id": bot_id,
+            "name": skill,
+            "description": fields["description"],
+            "bytes": len(raw),
+            "sha256": _sha256(raw),
+            "updated_at": self._now_ts(),
+            "created": created,
+        }
+
+    def skills_delete(self, bot_id: str, skill: str) -> dict[str, Any]:
+        """Remove a skill directory and everything inside it (Spec 31 section 7.3)."""
+        with bots_lock(self.root):
+            target = confine(self.root, bot_id, Area.SKILLS, skill, for_write=True)
+            info = _lstat(target.parent)
+            if info is None or not stat.S_ISDIR(info.st_mode):
+                raise BotInvalid(f"skill '{skill}' of bot '{bot_id}' not found", reason="missing")
+            shutil.rmtree(target.parent)
+        self._audit("bots skills delete", bot_id)
+        return {"bot_id": bot_id, "name": skill, "deleted": True}
+
+    def memory_list(self, bot_id: str) -> dict[str, Any]:
+        """Return ``vt.bots.memory.list.v1`` data (Spec 31 section 2.8)."""
+        directory = _memory_directory(self.root, bot_id)
+        entries = _memory_entries(directory)
+        total = sum(size for _name, size, _mtime in entries)
+        over_limit = (
+            total > MAX_MEMORY_BYTES
+            or len(entries) > MAX_MEMORY_FILES
+            or any(size > MAX_MEMORY_FILE_BYTES for _name, size, _mtime in entries)
+        )
+        items: list[dict[str, Any]] = []
+        for name, _size, mtime in entries:
+            raw = _read_bytes(directory / name)
+            items.append(
+                {
+                    "file": name,
+                    "bytes": len(raw),
+                    "sha256": _sha256(raw),
+                    "updated_at": _timestamp(mtime),
+                }
+            )
+        return {
+            "bot_id": bot_id,
+            "items": items,
+            "total_bytes": total,
+            "limit_bytes": MAX_MEMORY_BYTES,
+            "over_limit": over_limit,
+        }
+
+    def memory_show(self, bot_id: str, file: str = MEMORY_INDEX) -> dict[str, Any]:
+        """Return ``vt.bots.memory.show.v1`` data for one memory file."""
+        target = confine(self.root, bot_id, Area.MEMORY, file, for_write=False)
+        label = f"memory/{file} of bot '{bot_id}'"
+        info = _lstat(target)
+        raw, text = _read_text_file(target, label)
+        updated = "" if info is None else _timestamp(info.st_mtime)
+        return {
+            "bot_id": bot_id,
+            "file": file,
+            "text": text,
+            "bytes": len(raw),
+            "sha256": _sha256(raw),
+            "updated_at": updated,
+        }
+
+    def _check_memory_limits(
+        self,
+        bot_id: str,
+        file: str,
+        current_size: int,
+        new_size: int,
+        *,
+        created: bool,
+    ) -> None:
+        if new_size > MAX_MEMORY_FILE_BYTES:
+            raise BotLimit(
+                f"memory/{file} of bot '{bot_id}' is limited to {MAX_MEMORY_FILE_BYTES} bytes",
+                reason="limit",
+                limit="memory_file_bytes",
+            )
+        entries = _memory_entries(_memory_directory(self.root, bot_id))
+        if len(entries) > MAX_MEMORY_FILES:
+            raise BotLimit(
+                f"bot '{bot_id}' has more than {MAX_MEMORY_FILES} memory files; delete one",
+                reason="limit",
+                limit="memory_files",
+            )
+        if created and len(entries) >= MAX_MEMORY_FILES:
+            raise BotLimit(
+                f"bot '{bot_id}' is limited to {MAX_MEMORY_FILES} memory files",
+                reason="limit",
+                limit="memory_files",
+            )
+        if any(size > MAX_MEMORY_FILE_BYTES and name != file for name, size, _mtime in entries):
+            raise BotLimit(
+                f"memory/ of bot '{bot_id}' has a file over {MAX_MEMORY_FILE_BYTES} bytes; "
+                "delete it before writing",
+                reason="limit",
+                limit="memory_file_bytes",
+            )
+        total = sum(size for _name, size, _mtime in entries)
+        if total - current_size + new_size > MAX_MEMORY_BYTES:
+            raise BotLimit(
+                f"memory/ of bot '{bot_id}' is limited to {MAX_MEMORY_BYTES} bytes",
+                reason="limit",
+                limit="memory_bytes",
+            )
+
+    def memory_set(
+        self, bot_id: str, file: str, text: str, *, if_match: str | None = None
+    ) -> dict[str, Any]:
+        """Write one memory file (Spec 31 sections 2.8 and 7.2)."""
+        label = f"memory/{file} of bot '{bot_id}'"
+        raw = _encode_text(text, label)
+        if len(raw) > MAX_MEMORY_FILE_BYTES:
+            raise BotLimit(
+                f"{label} is limited to {MAX_MEMORY_FILE_BYTES} bytes",
+                reason="limit",
+                limit="memory_file_bytes",
+            )
+        with bots_lock(self.root):
+            target = confine(self.root, bot_id, Area.MEMORY, file, for_write=True)
+            _check_if_match(target, if_match, label)
+            info = _require_writable_regular(target, label)
+            created = info is None
+            current_size = 0 if info is None else info.st_size
+            self._check_memory_limits(bot_id, file, current_size, len(raw), created=created)
+            _make_directories(target.parent)
+            atomic_write(target, raw)
+        self._audit("bots memory set", bot_id)
+        return {
+            "bot_id": bot_id,
+            "file": file,
+            "bytes": len(raw),
+            "sha256": _sha256(raw),
+            "updated_at": self._now_ts(),
+            "created": created,
+        }
+
+    def memory_append(self, bot_id: str, text: str, *, file: str = MEMORY_INDEX) -> dict[str, Any]:
+        """Append the dated line of Spec 31 section 2.8 and return its text."""
+        if not isinstance(text, str) or not 1 <= len(text) <= MAX_MEMORY_APPEND_TEXT:
+            raise BotInvalid(
+                f"a memory note must be 1 to {MAX_MEMORY_APPEND_TEXT} characters",
+                reason="text",
+            )
+        if "\n" in text or "\r" in text:
+            raise BotInvalid("a memory note must be one line", reason="text")
+        line = f"- {self._now_ts()[:10]}: {text}"
+        label = f"memory/{file} of bot '{bot_id}'"
+        with bots_lock(self.root):
+            target = confine(self.root, bot_id, Area.MEMORY, file, for_write=True)
+            info = _require_writable_regular(target, label)
+            created = info is None
+            current = b"" if info is None else _read_bytes(target)
+            separator = b"" if not current or current.endswith(b"\n") else b"\n"
+            updated = current + separator + line.encode("utf-8") + b"\n"
+            self._check_memory_limits(bot_id, file, len(current), len(updated), created=created)
+            _make_directories(target.parent)
+            atomic_write(target, updated)
+        self._audit("bots memory append", bot_id)
+        return {
+            "bot_id": bot_id,
+            "file": file,
+            "line": line,
+            "bytes": len(updated),
+            "sha256": _sha256(updated),
+            "updated_at": self._now_ts(),
+        }
+
+    def memory_delete(self, bot_id: str, file: str) -> dict[str, Any]:
+        """Delete one memory file; ``MEMORY.md`` is refused (Spec 31 section 7.3)."""
+        if file == MEMORY_INDEX:
+            raise BotInvalid(
+                "MEMORY.md is the memory index and cannot be deleted", reason="memory-index"
+            )
+        with bots_lock(self.root):
+            target = confine(self.root, bot_id, Area.MEMORY, file, for_write=True)
+            info = _lstat(target)
+            if info is None or not stat.S_ISREG(info.st_mode):
+                raise BotInvalid(f"memory/{file} of bot '{bot_id}' not found", reason="missing")
+            target.unlink()
+        self._audit("bots memory delete", bot_id)
+        return {"bot_id": bot_id, "file": file, "deleted": True}
+
+    def files_list(self, bot_id: str, path: str = "") -> dict[str, Any]:
+        """List one level below ``files/`` (Spec 31 section 2.9)."""
+        directory = _files_directory(self.root, bot_id, path)
+        items: list[dict[str, Any]] = []
+        try:
+            with os.scandir(directory) as scan:
+                entries = list(scan)
+        except OSError:
+            entries = []
+        for entry in entries:
+            if entry.name.startswith("."):
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            if entry.is_symlink():
+                kind = "symlink"
+            elif entry.is_dir(follow_symlinks=False):
+                kind = "dir"
+            elif entry.is_file(follow_symlinks=False):
+                kind = "file"
+            else:
+                kind = "other"
+            items.append(
+                {
+                    "name": entry.name,
+                    "path": f"{path}/{entry.name}" if path else entry.name,
+                    "type": kind,
+                    "bytes": info.st_size if kind == "file" else None,
+                    "updated_at": _timestamp(info.st_mtime),
+                }
+            )
+        items.sort(key=lambda item: (0 if item["type"] == "dir" else 1, item["name"]))
+        base = _files_directory(self.root, bot_id, "")
+        return {
+            "bot_id": bot_id,
+            "path": path,
+            "items": items,
+            "total_bytes": _files_total(base),
+            "limit_bytes": MAX_FILES_BYTES,
+        }
+
+    def files_read(self, bot_id: str, path: str, *, base64: bool = False) -> dict[str, Any]:
+        """Read one file below ``files/`` as UTF-8 or base64 (Spec 31 section 2.9)."""
+        target = confine(self.root, bot_id, Area.FILES, path, for_write=False)
+        label = f"files/{path} of bot '{bot_id}'"
+        info = _lstat(target)
+        if info is None:
+            raise BotInvalid(f"{label} is missing", reason="missing")
+        if not stat.S_ISREG(info.st_mode):
+            raise BotInvalid(f"{label} is not a regular file", reason="file")
+        if info.st_size > MAX_FILE_BYTES:
+            raise BotInvalid(
+                f"{label} is limited to {MAX_FILE_BYTES} bytes",
+                reason="size",
+                limit="file_bytes",
+            )
+        if not base64 and info.st_size > MAX_TEXT_READ_BYTES:
+            raise BotInvalid(f"{label} is binary; use --base64", reason="binary")
+        raw = _read_bytes(target)
+        if base64:
+            content = b64encode(raw).decode("ascii")
+            encoding = "base64"
+        else:
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise BotInvalid(f"{label} is binary; use --base64", reason="binary") from exc
+            if "\x00" in text:
+                raise BotInvalid(f"{label} is binary; use --base64", reason="binary")
+            content = text
+            encoding = "utf-8"
+        return {
+            "bot_id": bot_id,
+            "path": path,
+            "encoding": encoding,
+            "content": content,
+            "bytes": len(raw),
+            "sha256": _sha256(raw),
+            "updated_at": _timestamp(info.st_mtime),
+        }
+
+    def files_write(
+        self,
+        bot_id: str,
+        path: str,
+        content: str,
+        *,
+        base64: bool = False,
+        if_match: str | None = None,
+    ) -> dict[str, Any]:
+        """Write one file below ``files/`` from text or base64 (Spec 31 sections 2.9 and 7.2)."""
+        label = f"files/{path} of bot '{bot_id}'"
+        raw = self._decode_base64(content, label) if base64 else _encode_text(content, label)
+        if len(raw) > MAX_FILE_BYTES:
+            raise BotInvalid(
+                f"{label} is limited to {MAX_FILE_BYTES} bytes",
+                reason="size",
+                limit="file_bytes",
+            )
+        with bots_lock(self.root):
+            target = confine(self.root, bot_id, Area.FILES, path, for_write=True)
+            _check_if_match(target, if_match, label)
+            info = _require_writable_regular(target, label)
+            created = info is None
+            current_size = 0 if info is None else info.st_size
+            base = _files_directory(self.root, bot_id, "")
+            if _files_total(base) - current_size + len(raw) > MAX_FILES_BYTES:
+                raise BotLimit(
+                    f"files/ of bot '{bot_id}' is limited to {MAX_FILES_BYTES} bytes",
+                    reason="limit",
+                    limit="files_bytes",
+                )
+            _make_directories(target.parent)
+            atomic_write(target, raw)
+        self._audit("bots files write", bot_id)
+        return {
+            "bot_id": bot_id,
+            "path": path,
+            "bytes": len(raw),
+            "sha256": _sha256(raw),
+            "updated_at": self._now_ts(),
+            "created": created,
+        }
+
+    @staticmethod
+    def _decode_base64(content: str, label: str) -> bytes:
+        compact = "".join(content.split())
+        try:
+            return b64decode(compact.encode("ascii"), validate=True)
+        except (UnicodeEncodeError, binascii.Error) as exc:
+            raise BotInvalid(f"{label} is not valid base64", reason="base64") from exc
+
+    def _delete_target(self, bot_id: str, path: str) -> Path:
+        try:
+            return confine(self.root, bot_id, Area.FILES, path, for_write=True)
+        except BotForbidden as exc:
+            if exc.reason != "symlink":
+                raise
+            parent_rel, _separator, name = path.rpartition("/")
+            parent = _files_directory(self.root, bot_id, parent_rel)
+            target = parent / name
+            if not os.path.islink(target):
+                raise
+            return target
+
+    def files_delete(self, bot_id: str, path: str, *, recursive: bool = False) -> dict[str, Any]:
+        """Delete a file, a link (never its target) or a directory below ``files/``."""
+        with bots_lock(self.root):
+            target = self._delete_target(bot_id, path)
+            info = _lstat(target)
+            if info is None:
+                raise BotInvalid(f"files/{path} of bot '{bot_id}' not found", reason="missing")
+            if stat.S_ISLNK(info.st_mode):
+                target.unlink()
+            elif stat.S_ISDIR(info.st_mode):
+                with os.scandir(target) as scan:
+                    non_empty = any(True for _entry in scan)
+                if recursive:
+                    shutil.rmtree(target)
+                elif non_empty:
+                    raise BotInvalid(
+                        f"files/{path} of bot '{bot_id}' is not empty; use --recursive",
+                        reason="not-empty",
+                    )
+                else:
+                    target.rmdir()
+            else:
+                target.unlink()
+        self._audit("bots files delete", bot_id)
+        return {"bot_id": bot_id, "path": path, "deleted": True}
+
+
+__all__ = [
+    "MAX_AGENT_BYTES",
+    "MAX_FILES_BYTES",
+    "MAX_FILE_BYTES",
+    "MAX_MEMORY_APPEND_TEXT",
+    "MAX_MEMORY_BYTES",
+    "MAX_MEMORY_FILES",
+    "MAX_MEMORY_FILE_BYTES",
+    "MAX_SKILLS",
+    "MAX_SKILL_BYTES",
+    "MAX_SKILL_DESCRIPTION_LENGTH",
+    "MAX_TEXT_READ_BYTES",
+    "MEMORY_INDEX",
+    "BotContent",
+    "SkillInfo",
+    "read_agent_text",
+    "read_memory_text",
+    "scan_skills",
+]
