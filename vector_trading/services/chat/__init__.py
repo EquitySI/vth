@@ -1,6 +1,6 @@
 """Chat service package for interacting with coding agent CLI harnesses."""
 
-from vector_trading.services.chat.drivers import ListResult
+from vector_trading.services.chat.drivers import ListResult, SendRequest
 from vector_trading.services.chat.harnesses import (
     ChatConfig,
     HarnessConfig,
@@ -31,6 +31,7 @@ __all__ = [
     "HarnessInfo",
     "ListResult",
     "Message",
+    "SendRequest",
     "Session",
     "get_chat_dir",
     "get_config_path",

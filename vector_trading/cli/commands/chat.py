@@ -22,28 +22,118 @@ __all__ = ["add"]
 
 
 def _harnesses_list_impl(env: Env) -> Result:
-    from vector_trading.services.chat import (
-        get_config_path,
-        list_harnesses,
-        load_config,
-    )
+    from vector_trading.services.chat import get_config_path, list_harnesses, load_config
 
     cfg = load_config(get_config_path(env.settings.home))
-    items = list_harnesses(cfg)
-    rows = [h.to_dict() for h in items]
-    table = render.table(
-        rows,
-        [
-            ("name", "Name", "l"),
-            ("display_name", "Display Name", "l"),
-            ("status", "Status", "l"),
-            ("version", "Version", "l"),
-            ("path", "Path", "l"),
-            ("default_model", "Default Model", "l"),
-            ("enabled", "Enabled", "l"),
-        ],
+    rows = [h.to_dict() for h in list_harnesses(cfg)]
+    cols = [
+        ("name", "Name", "l"),
+        ("display_name", "Display Name", "l"),
+        ("status", "Status", "l"),
+        ("version", "Version", "l"),
+        ("path", "Path", "l"),
+        ("default_model", "Default Model", "l"),
+        ("enabled", "Enabled", "l"),
+    ]
+    return Result("vt.chat.harnesses.v1", {"items": rows}, render.table(rows, cols))
+
+
+def _load_bot_for_new(home: Path, bot_id: str) -> Any:
+    from datetime import UTC, datetime
+
+    from vector_trading.services.bots.errors import BotForbidden
+    from vector_trading.services.bots.store import BotStore
+
+    bot_store = BotStore(home, lambda: datetime.now(UTC), departments=None)
+    bot_store.ensure_father()
+    bot_obj = bot_store.get(bot_id)
+    if not bot_obj.enabled:
+        raise BotForbidden(
+            f"bot '{bot_id}' is disabled; enable it with: pbt bots enable {bot_id}",
+            reason="disabled",
+        )
+    return bot_obj
+
+
+def _load_bot_for_session(home: Path, sess: Any, bot_opt: str | None) -> Any:
+    from datetime import UTC, datetime
+
+    from vector_trading.services.bots.errors import BotForbidden, BotNotFound
+    from vector_trading.services.bots.store import BotStore
+
+    if bot_opt is not None and bot_opt != sess.bot_id:
+        owner = f"bot '{sess.bot_id}'" if sess.bot_id is not None else "no bot"
+        raise BotForbidden(f"session '{sess.id}' belongs to {owner}", reason="session")
+    if sess.bot_id is None:
+        return None
+    bot_store = BotStore(home, lambda: datetime.now(UTC), departments=None)
+    try:
+        bot_obj = bot_store.get(sess.bot_id)
+    except BotNotFound as exc:
+        raise BotNotFound(f"the bot '{sess.bot_id}' of session '{sess.id}' was deleted") from exc
+    if not bot_obj.enabled:
+        raise BotForbidden(
+            f"bot '{sess.bot_id}' is disabled; enable it with: pbt bots enable {sess.bot_id}",
+            reason="disabled",
+        )
+    return bot_obj
+
+
+def _resolve_new_session_params(
+    cfg: Any,
+    harness: str | None,
+    model: str | None,
+    reasoning: str | None,
+    bot_obj: Any,
+) -> tuple[str, Any, Any, str, str | None]:
+    from vector_trading.services.chat import get_driver
+
+    bot_harness = (bot_obj.harness.name or "agy") if bot_obj is not None else "agy"
+    h_name = harness or bot_harness
+    use_bot = bot_obj is not None and h_name == bot_harness
+    driver = get_driver(h_name)
+    h_cfg = cfg.harnesses.get(h_name)
+    bot_model = bot_obj.harness.model if use_bot else None
+    selected_model = str(
+        model
+        or bot_model
+        or (h_cfg.default_model if h_cfg and h_cfg.default_model else "")
+        or getattr(driver, "default_model", "")
     )
-    return Result("vt.chat.harnesses.v1", {"items": rows}, table)
+    selected_reasoning = (
+        reasoning if reasoning is not None else (bot_obj.harness.reasoning if use_bot else None)
+    )
+    return h_name, driver, h_cfg, selected_model, selected_reasoning
+
+
+def _resolve_send_args(
+    env: Env, new: bool, target: str | None, text: str | None
+) -> tuple[bool, str | None, str]:
+    from vector_trading.services.chat import ChatStore, get_db_path
+
+    session_id: str | None = None
+    if new:
+        is_new, prompt_text = True, (text if text is not None else (target or ""))
+    elif target in ("--new", "new"):
+        is_new, prompt_text = True, (text if text is not None else "")
+    elif text is not None:
+        is_new, session_id, prompt_text = False, target, text
+    elif target is not None:
+        existing = ChatStore(get_db_path(env.settings.home)).get_session(target)
+        if existing is not None:
+            is_new, session_id, prompt_text = False, target, ""
+        else:
+            is_new, prompt_text = True, target
+    else:
+        is_new, prompt_text = True, ""
+
+    if prompt_text == "-" or not prompt_text:
+        stdin_val = env.stdin_text()
+        if stdin_val:
+            prompt_text = stdin_val.strip()
+    if not prompt_text:
+        raise ConfigError("Prompt text is required (pass text or '-' for stdin).")
+    return is_new, session_id, prompt_text
 
 
 def add(app: typer.Typer) -> None:
@@ -228,13 +318,13 @@ def add(app: typer.Typer) -> None:
     def sessions_list(
         env: Env,
         limit: Annotated[int, typer.Option("--limit", "-n", help="Max sessions to list.")] = 100,
+        bot: Annotated[str | None, typer.Option("--bot", help="Filter by bot ID.")] = None,
     ) -> Result:
         """List stored chat sessions."""
         from vector_trading.services.chat import ChatStore, get_db_path
 
         store = ChatStore(get_db_path(env.settings.home))
-        sessions = store.list_sessions(limit=limit)
-        rows = [s.to_dict() for s in sessions]
+        rows = [s.to_dict() for s in store.list_sessions(limit=limit, bot_id=bot)]
         table = render.table(
             rows,
             [
@@ -256,6 +346,8 @@ def add(app: typer.Typer) -> None:
         session_id: Annotated[str, typer.Argument(help="Session ID.")],
     ) -> Result:
         """Show session details and message history."""
+        import os
+
         from vector_trading.services.chat import ChatStore, get_db_path
 
         store = ChatStore(get_db_path(env.settings.home))
@@ -263,6 +355,14 @@ def add(app: typer.Typer) -> None:
         if session is None:
             raise ConfigError(f"Chat session '{session_id}' not found.")
 
+        caller_bot = os.environ.get("VT_BOT_ID")
+        if caller_bot and caller_bot != "father" and session.bot_id != caller_bot:
+            from vector_trading.services.bots.errors import BotForbidden
+
+            raise BotForbidden(
+                f"session '{session_id}' belongs to another bot",
+                reason="session",
+            )
         messages = store.get_messages(session_id)
         msg_rows = [m.to_dict() for m in messages]
 
@@ -303,33 +403,30 @@ def add(app: typer.Typer) -> None:
             str | None, typer.Option("--reasoning", "-r", help="Reasoning / effort level.")
         ] = None,
         title: Annotated[str, typer.Option("--title", "-t", help="Session title.")] = "New chat",
+        bot: Annotated[str | None, typer.Option("--bot", help="Bot ID.")] = None,
     ) -> Result:
         """Create a new chat session."""
         from vector_trading.services.chat import (
             ChatStore,
             get_config_path,
             get_db_path,
-            get_driver,
             load_config,
         )
 
-        h_name = harness or "agy"
-        cfg = load_config(get_config_path(env.settings.home))
-        h_cfg = cfg.harnesses.get(h_name)
-        driver = get_driver(h_name)
-
-        selected_model = str(
-            model
-            or (h_cfg.default_model if h_cfg and h_cfg.default_model else "")
-            or getattr(driver, "default_model", "")
+        home = env.settings.home
+        bot_obj = _load_bot_for_new(home, bot) if bot is not None else None
+        cfg = load_config(get_config_path(home))
+        h_name, _driver, _h_cfg, selected_model, selected_reasoning = _resolve_new_session_params(
+            cfg, harness, model, reasoning, bot_obj
         )
 
-        store = ChatStore(get_db_path(env.settings.home))
+        store = ChatStore(get_db_path(home))
         sess = store.create_session(
             harness=h_name,
             model=selected_model,
             title=title,
-            reasoning=reasoning,
+            reasoning=selected_reasoning,
+            bot_id=bot,
         )
         record = render.record(list(sess.to_dict().items()))
         return Result("vt.chat.sessions.new.v1", sess.to_dict(), record)
@@ -425,81 +522,43 @@ def add(app: typer.Typer) -> None:
         reasoning: Annotated[
             str | None, typer.Option("--reasoning", "-r", help="Reasoning / effort level.")
         ] = None,
+        bot: Annotated[str | None, typer.Option("--bot", help="Bot ID.")] = None,
     ) -> Result:
         """Send a prompt to an agent harness and stream the response."""
         from vector_trading.services.chat import (
             ChatStore,
+            SendRequest,
             get_config_path,
             get_db_path,
             get_driver,
             load_config,
         )
-        from vector_trading.services.chat.drivers import SendRequest
 
-        # Resolve positional target and text arguments
-        prompt_text: str
-        session_id: str | None = None
-
-        if new or target in ("--new", "new"):
-            is_new = True
-            fallback: str = target if target and target not in ("--new", "new") else ""
-            prompt_text = text if text is not None else fallback
-        elif text is not None:
-            is_new = False
-            session_id = target
-            prompt_text = text
-        elif target is not None:
-            # Only one positional arg provided without --new: check if target is an existing session
-            store_probe = ChatStore(get_db_path(env.settings.home))
-            existing_sess = store_probe.get_session(target)
-            if existing_sess is not None:
-                # Target is an existing session, prompt must come from stdin
-                session_id = target
-                is_new = False
-                prompt_text = ""
-            else:
-                # Target is prompt text for a new session
-                is_new = True
-                prompt_text = target
-        else:
-            is_new = True
-            prompt_text = ""
-
-        if prompt_text == "-" or not prompt_text:
-            stdin_val = env.stdin_text()
-            if stdin_val:
-                prompt_text = stdin_val.strip()
-
-        if not prompt_text:
-            raise ConfigError("Prompt text is required (pass text or '-' for stdin).")
-
-        store = ChatStore(get_db_path(env.settings.home))
-        cfg = load_config(get_config_path(env.settings.home))
+        is_new, session_id, prompt_text = _resolve_send_args(env, new, target, text)
+        home = env.settings.home
+        store = ChatStore(get_db_path(home))
+        cfg = load_config(get_config_path(home))
 
         if is_new or session_id is None:
-            h_name = harness or "agy"
-            driver = get_driver(h_name)
-            h_cfg = cfg.harnesses.get(h_name)
-            selected_model = str(
-                model
-                or (h_cfg.default_model if h_cfg and h_cfg.default_model else "")
-                or getattr(driver, "default_model", "")
+            bot_obj = _load_bot_for_new(home, bot) if bot is not None else None
+            h_name, driver, h_cfg, selected_model, selected_reasoning = _resolve_new_session_params(
+                cfg, harness, model, reasoning, bot_obj
             )
-            # Create title from first 6 words of prompt
             words = prompt_text.split()
             title = " ".join(words[:6]) if words else "New chat"
             sess = store.create_session(
                 harness=h_name,
                 model=selected_model,
                 title=title,
-                reasoning=reasoning,
+                reasoning=selected_reasoning,
+                bot_id=bot,
             )
-            selected_reasoning = reasoning
         else:
             sess_obj = store.get_session(session_id)
             if sess_obj is None:
                 raise ConfigError(f"Chat session '{session_id}' not found.")
             sess = sess_obj
+            bot_obj = _load_bot_for_session(home, sess, bot)
             h_name = harness or sess.harness
             driver = get_driver(h_name)
             h_cfg = cfg.harnesses.get(h_name)
@@ -514,20 +573,40 @@ def add(app: typer.Typer) -> None:
                 f"Harness '{h_name}' is not installed or detected. "
                 f"Set path with: pbt chat harnesses set {h_name} --path <PATH>"
             )
-
         if h_cfg and not h_cfg.enabled:
             raise ConfigError(
                 f"Harness '{h_name}' is disabled in configuration. "
                 f"Enable it with: pbt chat harnesses set {h_name} --enable"
             )
 
-        # Record user message
+        req_cwd: Path | None = None
+        req_env: dict[str, str] | None = None
+        notice: str | None = None
+        extra_args = list(h_cfg.extra_args) if h_cfg else []
+        if bot_obj is not None:
+            from vector_trading.services.bots.instructions import materialize
+            from vector_trading.services.bots.paths import bot_dir, bots_root
+
+            root = bots_root(home)
+            b_dir = bot_dir(root, bot_obj.id)
+            notice = materialize(root, bot_obj.id, driver.instruction_file)
+            origin = (
+                str(env.shared.extra.get("origin", "local")) if env.shared is not None else "local"
+            )
+            req_cwd = b_dir
+            req_env = {
+                "VT_HOME": str(home.resolve()),
+                "VT_BOT_ID": bot_obj.id,
+                "VT_BOT_DIR": str(b_dir.resolve()),
+                "VT_BOT_ORIGIN": origin,
+            }
+            extra_args = [*extra_args, *bot_obj.harness.extra_args]
+
         store.add_message(sess.id, role="user", content=prompt_text)
-
-        # Emit start event
         env.event("start", session=sess.to_dict())
+        if notice is not None:
+            env.notice(notice)
 
-        extra_args = h_cfg.extra_args if h_cfg else []
         req = SendRequest(
             prompt=prompt_text,
             session_id=sess.id,
@@ -536,12 +615,12 @@ def add(app: typer.Typer) -> None:
             conversation_id=sess.conversation_id,
             extra_args=extra_args,
             cancel_token=env.cancel,
+            cwd=req_cwd,
+            env=req_env,
         )
-
         full_reply = ""
         conversation_id: str | None = sess.conversation_id
         usage: dict[str, Any] | None = None
-
         for event in driver.send(resolved_path, req):
             ev_name = event.get("event")
             if ev_name == "delta":
