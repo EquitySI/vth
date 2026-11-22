@@ -70,6 +70,7 @@ everything else (README, code comments, the skill file).
 | 18 | [Agent skill and setup](18_AGENT_SKILL_AND_SETUP.md) | `setup.sh`, the agent skill, README requirements | Ready | M0, M3 |
 | 29 | [Chat harnesses and agent CLI drivers](29_CHAT_HARNESSES.md) | Chat with coding agent CLIs (Antigravity first, others planned); detection, config, sessions SQLite, streaming send, CLI commands, web and TUI clients | Ready | M3, M4, M5 |
 | 30 | [Mobile remote companion app](30_MOBILE_REMOTE.md) | Mobile companion app (iOS, Android) as a remote for the PC server: pairing, device tokens, `pbt serve --remote`, the `mobile` command scope, watching runs, alphas, datasets and paper trading, paper pause, resume and stop, chat | Ready | M4, M5 |
+| 31 | [Bot mode](31_BOT_MODE.md) | Bots as directories under the home (config, instructions, skills, memory, files), departments, the Father bot, path confinement, the bot and Father command scopes, chatting with a bot through the harnesses, `pbt bots` and `pbt departments`, web, desktop and mobile screens, work packages | Ready | M4 |
 
 ### How the team works
 
