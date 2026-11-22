@@ -1,0 +1,80 @@
+import { argv } from "../argv";
+
+describe("Argv Builders (Spec 30 Section 6.4)", () => {
+  it("builds runs commands with positionals after --", () => {
+    expect(argv.runsList({ page: 2, pageSize: 20, alpha: "mom", state: "running", kind: "backtest" }))
+      .toEqual(["runs", "list", "--page", "2", "--page-size", "20", "--alpha", "mom", "--state", "running", "--kind", "backtest"]);
+
+    expect(argv.runsShow("r_123")).toEqual(["runs", "show", "--", "r_123"]);
+    expect(argv.runsSeriesEquity("r_123", 400)).toEqual(["runs", "series", "--what", "equity", "--max-points", "400", "--", "r_123"]);
+    expect(argv.runsSeriesTrades("r_123", 1, 50)).toEqual(["runs", "series", "--what", "trades", "--page", "1", "--page-size", "50", "--", "r_123"]);
+    expect(argv.runsSteps("r_123", 2, 25)).toEqual(["runs", "steps", "--page", "2", "--page-size", "25", "--", "r_123"]);
+    expect(argv.runsCompare("r_1", "r_2", 400)).toEqual(["runs", "compare", "--max-points", "400", "--", "r_1", "r_2"]);
+  });
+
+  it("builds alphas commands", () => {
+    expect(argv.alphasLibrary()).toEqual(["alphas", "library"]);
+    expect(argv.alphasShow("mom_demo")).toEqual(["alphas", "show", "--", "mom_demo"]);
+    expect(argv.alphasSource("mom_demo")).toEqual(["alphas", "source", "--", "mom_demo"]);
+  });
+
+  it("builds data commands", () => {
+    expect(argv.dataList()).toEqual(["data", "list"]);
+    expect(argv.dataShow("sample_panel")).toEqual(["data", "show", "--", "sample_panel"]);
+    expect(argv.dataPreview("sample_panel", 50, "BTCUSDT")).toEqual(["data", "preview", "--limit", "50", "--symbol", "BTCUSDT", "--", "sample_panel"]);
+    expect(argv.dataStats("sample_panel")).toEqual(["data", "stats", "--", "sample_panel"]);
+  });
+
+  it("builds paper commands", () => {
+    expect(argv.paperStatus()).toEqual(["paper", "status"]);
+    expect(argv.paperTable("fills", 50)).toEqual(["paper", "table", "--limit", "50", "--", "fills"]);
+    expect(argv.paperEquityTable(300)).toEqual(["paper", "table", "--limit", "300", "--", "equity"]);
+    expect(argv.paperPause()).toEqual(["paper", "pause"]);
+    expect(argv.paperResume()).toEqual(["paper", "resume"]);
+    expect(argv.paperStop(false)).toEqual(["paper", "stop"]);
+    expect(argv.paperStop(true)).toEqual(["paper", "stop", "--flatten"]);
+  });
+
+  it("builds chat commands with --ndjson for streaming", () => {
+    expect(argv.chatHarnessesList()).toEqual(["chat", "harnesses", "list"]);
+    expect(argv.chatModels("claude", false)).toEqual(["chat", "models", "--", "claude"]);
+    expect(argv.chatModels("claude", true)).toEqual(["chat", "models", "--refresh", "--", "claude"]);
+    expect(argv.chatReasoning("claude", "opus")).toEqual(["chat", "reasoning", "--model", "opus", "--", "claude"]);
+    expect(argv.chatSessionsList(100)).toEqual(["chat", "sessions", "list", "--limit", "100"]);
+    expect(argv.chatSearch("query", 50)).toEqual(["chat", "search", "--limit", "50", "--", "query"]);
+    expect(argv.chatSessionsShow("s_1")).toEqual(["chat", "sessions", "show", "--", "s_1"]);
+    expect(argv.chatSessionsRename("s_1", "new title")).toEqual(["chat", "sessions", "rename", "--", "s_1", "new title"]);
+    expect(argv.chatSessionsDelete("s_1")).toEqual(["chat", "sessions", "delete", "--", "s_1"]);
+
+    // Chat send new
+    expect(argv.chatSendNew("hello", { harness: "claude", model: "haiku" })).toEqual([
+      "chat",
+      "send",
+      "--ndjson",
+      "--new",
+      "--harness",
+      "claude",
+      "--model",
+      "haiku",
+      "--",
+      "new",
+      "hello",
+    ]);
+
+    // Chat send existing
+    expect(argv.chatSendExisting("s_1", "hello", { harness: "claude" })).toEqual([
+      "chat",
+      "send",
+      "--ndjson",
+      "--harness",
+      "claude",
+      "--",
+      "s_1",
+      "hello",
+    ]);
+  });
+
+  it("builds version command", () => {
+    expect(argv.version()).toEqual(["version"]);
+  });
+});

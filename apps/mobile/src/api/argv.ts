@@ -1,0 +1,198 @@
+/**
+ * Argv builders for all VectorTrading CLI commands sent by the mobile app.
+ * Adheres strictly to Spec 30 Section 6.4:
+ * - Positionals always after a '--' element
+ * - Options use long names only, value as separate element
+ * - Output flags: none for run; --ndjson for chat send streams
+ */
+
+export const argv = {
+  // Runs
+  runsList(options?: {
+    page?: number;
+    pageSize?: number;
+    alpha?: string;
+    state?: string;
+    kind?: string;
+  }): string[] {
+    const args = ["runs", "list"];
+    if (options?.page !== undefined) {
+      args.push("--page", String(options.page));
+    }
+    if (options?.pageSize !== undefined) {
+      args.push("--page-size", String(options.pageSize));
+    }
+    if (options?.alpha) {
+      args.push("--alpha", options.alpha);
+    }
+    if (options?.state) {
+      args.push("--state", options.state);
+    }
+    if (options?.kind) {
+      args.push("--kind", options.kind);
+    }
+    return args;
+  },
+
+  runsShow(id: string): string[] {
+    return ["runs", "show", "--", id];
+  },
+
+  runsSeriesEquity(id: string, maxPoints = 400): string[] {
+    return ["runs", "series", "--what", "equity", "--max-points", String(maxPoints), "--", id];
+  },
+
+  runsSeriesTrades(id: string, page = 1, pageSize = 50): string[] {
+    return ["runs", "series", "--what", "trades", "--page", String(page), "--page-size", String(pageSize), "--", id];
+  },
+
+  runsSteps(id: string, page = 1, pageSize = 25): string[] {
+    return ["runs", "steps", "--page", String(page), "--page-size", String(pageSize), "--", id];
+  },
+
+  runsCompare(id1: string, id2: string, maxPoints = 400): string[] {
+    return ["runs", "compare", "--max-points", String(maxPoints), "--", id1, id2];
+  },
+
+  // Alphas
+  alphasLibrary(): string[] {
+    return ["alphas", "library"];
+  },
+
+  alphasShow(name: string): string[] {
+    return ["alphas", "show", "--", name];
+  },
+
+  alphasSource(name: string): string[] {
+    return ["alphas", "source", "--", name];
+  },
+
+  // Data
+  dataList(): string[] {
+    return ["data", "list"];
+  },
+
+  dataShow(id: string): string[] {
+    return ["data", "show", "--", id];
+  },
+
+  dataPreview(id: string, limit = 50, symbol?: string): string[] {
+    const args = ["data", "preview", "--limit", String(limit)];
+    if (symbol) {
+      args.push("--symbol", symbol);
+    }
+    args.push("--", id);
+    return args;
+  },
+
+  dataStats(id: string): string[] {
+    return ["data", "stats", "--", id];
+  },
+
+  // Paper
+  paperStatus(): string[] {
+    return ["paper", "status"];
+  },
+
+  paperTable(table: "equity" | "fills" | "decisions" | "events", limit = 50): string[] {
+    return ["paper", "table", "--limit", String(limit), "--", table];
+  },
+
+  paperEquityTable(limit = 300): string[] {
+    return ["paper", "table", "--limit", String(limit), "--", "equity"];
+  },
+
+  paperPause(): string[] {
+    return ["paper", "pause"];
+  },
+
+  paperResume(): string[] {
+    return ["paper", "resume"];
+  },
+
+  paperStop(flatten = false): string[] {
+    return flatten ? ["paper", "stop", "--flatten"] : ["paper", "stop"];
+  },
+
+  // Chat
+  chatHarnessesList(): string[] {
+    return ["chat", "harnesses", "list"];
+  },
+
+  chatModels(harness: string, refresh = false): string[] {
+    return refresh
+      ? ["chat", "models", "--refresh", "--", harness]
+      : ["chat", "models", "--", harness];
+  },
+
+  chatReasoning(harness: string, model?: string): string[] {
+    const args = ["chat", "reasoning"];
+    if (model) {
+      args.push("--model", model);
+    }
+    args.push("--", harness);
+    return args;
+  },
+
+  chatSessionsList(limit = 100): string[] {
+    return ["chat", "sessions", "list", "--limit", String(limit)];
+  },
+
+  chatSearch(query: string, limit = 50): string[] {
+    return ["chat", "search", "--limit", String(limit), "--", query];
+  },
+
+  chatSessionsShow(id: string): string[] {
+    return ["chat", "sessions", "show", "--", id];
+  },
+
+  chatSessionsRename(id: string, title: string): string[] {
+    return ["chat", "sessions", "rename", "--", id, title];
+  },
+
+  chatSessionsDelete(id: string): string[] {
+    return ["chat", "sessions", "delete", "--", id];
+  },
+
+  chatSendNew(
+    text: string,
+    options?: { harness?: string; model?: string; reasoning?: string }
+  ): string[] {
+    const args = ["chat", "send", "--ndjson", "--new"];
+    if (options?.harness) {
+      args.push("--harness", options.harness);
+    }
+    if (options?.model) {
+      args.push("--model", options.model);
+    }
+    if (options?.reasoning) {
+      args.push("--reasoning", options.reasoning);
+    }
+    args.push("--", "new", text);
+    return args;
+  },
+
+  chatSendExisting(
+    id: string,
+    text: string,
+    options?: { harness?: string; model?: string; reasoning?: string }
+  ): string[] {
+    const args = ["chat", "send", "--ndjson"];
+    if (options?.harness) {
+      args.push("--harness", options.harness);
+    }
+    if (options?.model) {
+      args.push("--model", options.model);
+    }
+    if (options?.reasoning) {
+      args.push("--reasoning", options.reasoning);
+    }
+    args.push("--", id, text);
+    return args;
+  },
+
+  // Version
+  version(): string[] {
+    return ["version"];
+  },
+};

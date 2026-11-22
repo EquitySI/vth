@@ -1,0 +1,312 @@
+import { fetch as expoFetch } from "expo/fetch";
+import type { CliEvent, Envelope, RunOptions, StreamHandle, Transport } from "./transport";
+import { RemoteError } from "./errors";
+import { parseNdjsonStream } from "./ndjson";
+
+export interface HttpTransportOptions {
+  baseUrl: string;
+  getToken?: () => Promise<string | null> | string | null;
+  onUnauthorized?: () => void | Promise<void>;
+  timeoutMs?: number;
+  fetchFn?: typeof fetch;
+}
+
+export function formatBaseUrl(
+  scheme: "http" | "https",
+  host: string,
+  port: number
+): string {
+  const formattedHost =
+    host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  return `${scheme}://${formattedHost}:${port}`;
+}
+
+async function mapErrorResponse(
+  response: Response,
+  onUnauthorized?: () => void | Promise<void>
+): Promise<RemoteError> {
+  const status = response.status;
+  let body: any = null;
+  try {
+    body = await response.json();
+  } catch {
+    // Non-JSON or empty response body
+  }
+
+  const errObj = body?.error;
+  const msg =
+    errObj?.message ||
+    (status === 422
+      ? "Invalid request"
+      : status === 401
+      ? "Unauthorized"
+      : status === 403
+      ? "Forbidden command"
+      : `Server returned status ${status}`);
+
+  const details = (errObj?.details as Record<string, string>) || {};
+  const retryHeader = response.headers.get("retry-after");
+  const retryAfterS = retryHeader
+    ? parseInt(retryHeader, 10) || 0
+    : parseInt(details.retry_after || "0", 10) || 0;
+
+  if (status === 401) {
+    if (onUnauthorized) {
+      void onUnauthorized();
+    }
+    return new RemoteError("UNAUTHORIZED", msg, status, details, retryAfterS);
+  }
+
+  if (status === 403) {
+    return new RemoteError("FORBIDDEN_COMMAND", msg, status, details, retryAfterS);
+  }
+
+  if (status === 422) {
+    return new RemoteError("INVALID_REQUEST", msg, status, details, retryAfterS);
+  }
+
+  if (status === 429) {
+    const kind = errObj?.kind === "TOO_MANY_CALLS" ? "TOO_MANY_CALLS" : "PAIR_RATE_LIMITED";
+    return new RemoteError(kind, msg, status, details, retryAfterS);
+  }
+
+  if (status === 404) {
+    return new RemoteError("NOT_FOUND", msg, status, details, retryAfterS);
+  }
+
+  if (errObj?.kind) {
+    const validKinds = [
+      "UNAUTHORIZED",
+      "FORBIDDEN_COMMAND",
+      "PAIR_CODE_INVALID",
+      "PAIR_RATE_LIMITED",
+      "TOO_MANY_CALLS",
+      "NOT_FOUND",
+      "INVALID_REQUEST",
+      "SERVER",
+      "BAD_RESPONSE",
+      "TIMEOUT",
+      "NETWORK",
+      "ABORTED",
+    ];
+    if (validKinds.includes(errObj.kind)) {
+      return new RemoteError(errObj.kind, msg, status, details, retryAfterS);
+    }
+  }
+
+  return new RemoteError("SERVER", msg, status, details, retryAfterS);
+}
+
+export function createHttpTransport(options: HttpTransportOptions): Transport {
+  const { baseUrl, getToken, onUnauthorized } = options;
+  const fetchFn = options.fetchFn || expoFetch;
+  const base = baseUrl.replace(/\/+$/, "");
+
+  const getHeaders = async (): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+    };
+    if (getToken) {
+      const token = await getToken();
+      if (token) {
+        headers.authorization = `Bearer ${token}`;
+      }
+    }
+    return headers;
+  };
+
+  return {
+    async run(argv: string[], runOpts?: RunOptions): Promise<Envelope> {
+      const isLongRun =
+        (argv[0] === "runs" && argv[1] === "compare") ||
+        (argv[0] === "data" && argv[1] === "stats");
+      const timeoutMs = runOpts?.timeoutMs ?? options.timeoutMs ?? (isLongRun ? 30000 : 15000);
+
+      const controller = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+
+      const externalSignal = runOpts?.signal;
+      const abortHandler = () => {
+        controller.abort();
+      };
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          clearTimeout(timer);
+          throw new RemoteError("ABORTED", "Request aborted by caller");
+        }
+        externalSignal.addEventListener("abort", abortHandler);
+      }
+
+      try {
+        const headers = await getHeaders();
+        const response = await fetchFn(`${base}/api/v1/cli`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ argv }),
+          signal: controller.signal,
+          redirect: "error",
+        });
+
+        clearTimeout(timer);
+
+        if (!response.ok) {
+          throw await mapErrorResponse(response, onUnauthorized);
+        }
+
+        try {
+          return (await response.json()) as Envelope;
+        } catch {
+          throw new RemoteError("BAD_RESPONSE", "Invalid JSON response from server", response.status);
+        }
+      } catch (err: any) {
+        clearTimeout(timer);
+        if (err instanceof RemoteError) {
+          throw err;
+        }
+        if (timedOut) {
+          throw new RemoteError("TIMEOUT", `Request timed out after ${timeoutMs}ms`);
+        }
+        if (externalSignal?.aborted || err.name === "AbortError") {
+          throw new RemoteError("ABORTED", "Request aborted");
+        }
+        throw new RemoteError("NETWORK", err.message || "Network request failed");
+      } finally {
+        if (externalSignal) {
+          externalSignal.removeEventListener("abort", abortHandler);
+        }
+      }
+    },
+
+    stream(
+      argv: string[],
+      onEvent: (event: CliEvent) => void,
+      runOpts?: RunOptions
+    ): StreamHandle {
+      const initialTimeoutMs = runOpts?.timeoutMs ?? options.timeoutMs ?? 15000;
+      const controller = new AbortController();
+      let firstEventReceived = false;
+      let timedOut = false;
+
+      let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+        if (!firstEventReceived) {
+          timedOut = true;
+          controller.abort();
+        }
+      }, initialTimeoutMs);
+
+      const externalSignal = runOpts?.signal;
+      const abortHandler = () => {
+        controller.abort();
+      };
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          if (timer) clearTimeout(timer);
+          throw new RemoteError("ABORTED", "Stream aborted by caller");
+        }
+        externalSignal.addEventListener("abort", abortHandler);
+      }
+
+      let resolveCallId!: (id: string | null) => void;
+      const callIdPromise = new Promise<string | null>((resolve) => {
+        resolveCallId = resolve;
+      });
+
+      let knownCallId: string | null = null;
+      let isCancelled = false;
+
+      const handleEvent = (event: CliEvent) => {
+        if (!firstEventReceived) {
+          firstEventReceived = true;
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+        }
+        onEvent(event);
+      };
+
+      const handleCallId = (callId: string) => {
+        knownCallId = callId;
+        resolveCallId(callId);
+      };
+
+      const donePromise = (async (): Promise<Envelope> => {
+        try {
+          const headers = await getHeaders();
+          const response = await fetchFn(`${base}/api/v1/cli/stream`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ argv }),
+            signal: controller.signal,
+            redirect: "error",
+          });
+
+          if (!response.ok) {
+            resolveCallId(null);
+            throw await mapErrorResponse(response, onUnauthorized);
+          }
+
+          if (!response.body) {
+            resolveCallId(null);
+            throw new RemoteError("BAD_RESPONSE", "Response body is missing from stream", response.status);
+          }
+
+          return await parseNdjsonStream(
+            response.body as unknown as ReadableStream<Uint8Array>,
+            handleEvent,
+            handleCallId
+          );
+        } catch (err: any) {
+          resolveCallId(null);
+          if (err instanceof RemoteError) {
+            throw err;
+          }
+          if (timedOut) {
+            throw new RemoteError(
+              "TIMEOUT",
+              `Stream timed out waiting for initial event (${initialTimeoutMs}ms)`
+            );
+          }
+          if (isCancelled || externalSignal?.aborted || err.name === "AbortError") {
+            throw new RemoteError("ABORTED", "Stream aborted");
+          }
+          throw new RemoteError("NETWORK", err.message || "Stream network connection failed");
+        } finally {
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          if (externalSignal) {
+            externalSignal.removeEventListener("abort", abortHandler);
+          }
+        }
+      })();
+
+      return {
+        callId: callIdPromise,
+        async cancel(): Promise<void> {
+          isCancelled = true;
+          if (knownCallId) {
+            try {
+              const headers = await getHeaders();
+              await fetchFn(`${base}/api/v1/cli/${knownCallId}/cancel`, {
+                method: "POST",
+                headers,
+                body: "{}",
+                redirect: "error",
+              });
+            } catch {
+              // Ignore failure on server cancel call; abort client connection
+            }
+          }
+          controller.abort();
+        },
+        done: donePromise,
+      };
+    },
+  };
+}
