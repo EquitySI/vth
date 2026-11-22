@@ -94,13 +94,10 @@ def create_app(
         ctx = Context(cfg, Store(cfg.db_path), JobManager(cfg.max_jobs), http_factory)
         app.state.ctx = ctx
         discover_alphas(cfg.alphas_dir)
-        # Jedi is slow on its first request; warm it up off the request path.
-        threading.Thread(
-            target=lambda: completion.complete(
-                cfg, "import vector_trading\nvector_trading.", 2, 15
-            ),
-            daemon=True,
-        ).start()
+        # Jedi is slow on its first request; warm it up off the request path. It takes the
+        # completion lock with a short timeout, so it never delays a request that is already
+        # running.
+        threading.Thread(target=completion.warm_up, daemon=True).start()
         try:
             yield
         finally:
