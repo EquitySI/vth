@@ -205,7 +205,10 @@ async function main(): Promise<void> {
   await delay(250);
   const auditAfter = checkAudit(home, pairing.token, code, [chatText, slowText]);
   check(auditAfter.tokenAbsent, "the audit log holds the token after revoke");
+  check(auditAfter.codeAbsent, "the audit log holds the pairing code after revoke");
   check(auditAfter.chatTextAbsent, "the audit log holds chat text after revoke");
+  check(auditAfter.bearerAbsent, "the audit log holds an authorization header after revoke");
+  check(auditAfter.storeTokenAbsent, "the remote store holds the token after revoke");
   check(auditAfter.lines > auditBefore.lines, "the 401 request was not audited");
   milestone("revoked", { status: unauthorized.status, kind: unauthorized.kind });
 
