@@ -14,6 +14,7 @@ mod dataframe;
 mod errors;
 mod rolling;
 mod runtime;
+mod schedule;
 mod series;
 mod series_blocked;
 mod simulator;
@@ -63,5 +64,9 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(runtime::_alpha_eval, m)?)?;
     m.add_function(wrap_pyfunction!(dataframe::_panel_from_columns, m)?)?;
     m.add_function(wrap_pyfunction!(store::panel_seconds, m)?)?;
+    m.add_function(wrap_pyfunction!(schedule::schedule_next, m)?)?;
+    m.add_function(wrap_pyfunction!(schedule::schedule_check, m)?)?;
+    m.add_function(wrap_pyfunction!(schedule::schedule_local_to_utc, m)?)?;
+    m.add_function(wrap_pyfunction!(schedule::schedule_utc_to_local, m)?)?;
     Ok(())
 }

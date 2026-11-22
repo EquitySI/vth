@@ -2162,7 +2162,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
 - Done when: `cargo fmt --all --check`, `cargo clippy --offline --workspace --all-targets -- -D
   warnings`, `cargo test --offline -p vt-core schedule`, the extension rebuilt with maturin, and
   `pytest -q tests/python/test_schedule_core.py` pass; lint and types clean.
-- [ ] ORG-01
+- [x] ORG-01
 
 ### ORG-02 Roles, authority, errors, ids, paths, file locks (backend, medium)
 

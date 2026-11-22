@@ -61,6 +61,10 @@ __all__ = [
     "errors",
     "metrics_catalog",
     "panel_seconds",
+    "schedule_check",
+    "schedule_local_to_utc",
+    "schedule_next",
+    "schedule_utc_to_local",
     "simulate",
     "target_context",
     "version",
@@ -786,3 +790,23 @@ class _Ta:
     def __getattr__(self, name: str) -> Callable[..., Any]: ...
 
 ta: _Ta
+
+# ---------------------------------------------------------------- schedules (Spec 32, section 8.1)
+
+def schedule_next(
+    kind: str, spec: str, timezone: str, anchor: str, after: str, count: int
+) -> list[str]:
+    """The next fire times strictly after ``after``, as UTC strings."""
+    ...
+
+def schedule_check(kind: str, spec: str, timezone: str) -> int:
+    """Fire times per day of a trigger; raises ``ConfigError`` when it is invalid."""
+    ...
+
+def schedule_local_to_utc(local: str, timezone: str) -> str:
+    """Convert a local wall-clock time to UTC."""
+    ...
+
+def schedule_utc_to_local(utc: str, timezone: str) -> str:
+    """Convert a UTC time to the wall clock of a time zone."""
+    ...

@@ -17,6 +17,7 @@ pub mod progress;
 pub mod reconciler;
 pub mod risk;
 pub mod rules;
+pub mod schedule;
 pub mod schema;
 pub mod sim;
 pub mod sim_account;
