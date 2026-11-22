@@ -1,4 +1,5 @@
-"""Path confinement and bot directory discovery (Spec 31 sections 4.1 and 4.4)."""
+"""Path confinement, bot directory discovery, and the schedules layout (Spec 31 sections 4.1 and
+4.4, Spec 32 section 7.1)."""
 
 from __future__ import annotations
 

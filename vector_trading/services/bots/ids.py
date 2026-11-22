@@ -1,4 +1,5 @@
-"""Bot id, department id, and skill name validation rules (Spec 31 section 2.2)."""
+"""Bot id, department id, schedule id, and skill name validation rules (Spec 31 section 2.2,
+Spec 32 section 5.9)."""
 
 from __future__ import annotations
 

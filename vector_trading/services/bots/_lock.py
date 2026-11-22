@@ -1,4 +1,5 @@
-"""Cross-process write lock for the bots directory (Spec 31 section 2.6)."""
+"""Cross-process write lock for the bots directory (Spec 31 section 2.6) and the non-blocking
+single-instance file locks of schedules (Spec 32 section 8.2)."""
 
 from __future__ import annotations
 

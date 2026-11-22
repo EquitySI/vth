@@ -1,4 +1,5 @@
-"""Exception classes for bot and department operations (Spec 31 section 7.5)."""
+"""Exception classes for bot, department, and schedule operations (Spec 31 section 7.5, Spec 32
+section 10.14)."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""The bots audit log writer and reader (Spec 31 section 12.3)."""
+"""The bots audit log writer and reader (Spec 31 section 12.3, Spec 32 section 13.4)."""
 
 from __future__ import annotations
 

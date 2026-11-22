@@ -1,4 +1,5 @@
-"""Tests for bot ids, errors, atomic writes, lock, and path confinement (Spec 31 section 13.1)."""
+"""Tests for bot ids, errors, atomic writes, lock, path confinement, and the schedules layout
+(Spec 31 section 13.1, Spec 32 sections 7.1 and 13.4)."""
 
 from __future__ import annotations
 
