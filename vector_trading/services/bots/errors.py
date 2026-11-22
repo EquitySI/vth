@@ -120,6 +120,42 @@ class DepartmentNotEmpty(BotError):
     code: str = "DEPARTMENT_NOT_EMPTY"
 
 
+class ScheduleNotFound(BotError):
+    """Raised when a bot has no schedule with the requested id."""
+
+    code: str = "SCHEDULE_NOT_FOUND"
+
+    def __init__(self, schedule_id: str, bot_id: str) -> None:
+        super().__init__(f"schedule '{schedule_id}' of bot '{bot_id}' not found")
+
+
+class ScheduleExists(BotError):
+    """Raised when creating a schedule whose id already exists for the bot."""
+
+    code: str = "SCHEDULE_EXISTS"
+
+    def __init__(self, schedule_id: str, bot_id: str) -> None:
+        super().__init__(f"schedule '{schedule_id}' of bot '{bot_id}' already exists")
+
+
+class ScheduleInvalid(BotError):
+    """Raised when a schedule id, name, prompt, trigger, option, file or version is invalid."""
+
+    code: str = "SCHEDULE_INVALID"
+
+
+class ScheduleLimit(BotError):
+    """Raised when a per-bot or total schedule limit is exceeded (``details.limit``)."""
+
+    code: str = "SCHEDULE_LIMIT"
+
+
+class ScheduleBusy(BotError):
+    """Raised when a run overlaps, every run slot is busy, or another scheduler holds the home."""
+
+    code: str = "SCHEDULE_BUSY"
+
+
 __all__ = [
     "BotBusy",
     "BotConfirmRequired",
@@ -133,4 +169,9 @@ __all__ = [
     "DepartmentExists",
     "DepartmentNotEmpty",
     "DepartmentNotFound",
+    "ScheduleBusy",
+    "ScheduleExists",
+    "ScheduleInvalid",
+    "ScheduleLimit",
+    "ScheduleNotFound",
 ]

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import multiprocessing
+import os
+import subprocess
+import sys
 import threading
 import time
 from contextlib import AbstractContextManager
@@ -17,7 +20,7 @@ from vector_trading.cli.main import app
 from vector_trading.services.bots import _lock as lock_module
 from vector_trading.services.bots import departments as departments_module
 from vector_trading.services.bots import store as store_module
-from vector_trading.services.bots._lock import bots_lock
+from vector_trading.services.bots._lock import FileLock, bots_lock, is_locked
 from vector_trading.services.bots.errors import BotBusy
 from vector_trading.services.bots.paths import bots_root
 

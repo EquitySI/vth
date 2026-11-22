@@ -100,4 +100,65 @@ def bots_lock(root: Path, timeout: float = 5.0) -> Iterator[None]:
             os.close(fd)
 
 
-__all__ = ["bots_lock"]
+class FileLock:
+    """A non-blocking, non-re-entrant exclusive lock on one file (Spec 32 section 8.2).
+
+    Each instance keeps its own open file descriptor, so two instances on the same path
+    conflict inside one process exactly as they do across processes. Acquiring creates the
+    parent directories (``0700``) and the file (``0600``); release is idempotent.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._fd: int | None = None
+
+    @property
+    def held(self) -> bool:
+        """Whether this instance currently holds the lock."""
+        return self._fd is not None
+
+    def try_acquire(self) -> bool:
+        """Try to take the lock without waiting; return whether this instance holds it."""
+        if self._fd is not None:
+            return True
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if os.name == "posix":
+            with contextlib.suppress(OSError):
+                self.path.parent.chmod(0o700)
+        fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
+        if os.name == "posix":
+            with contextlib.suppress(OSError):
+                os.chmod(self.path, 0o600)
+        try:
+            _try_lock(fd)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            return False
+        self._fd = fd
+        return True
+
+    def release(self) -> None:
+        """Release the lock; doing nothing when this instance does not hold it."""
+        fd = self._fd
+        if fd is None:
+            return
+        self._fd = None
+        with contextlib.suppress(OSError):
+            _unlock(fd)
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
+def is_locked(path: Path) -> bool:
+    """Whether another holder has the file lock; ``False`` when the file does not exist."""
+    if not path.exists():
+        return False
+    lock = FileLock(path)
+    if lock.try_acquire():
+        lock.release()
+        return False
+    return True
+
+
+__all__ = ["FileLock", "bots_lock", "is_locked"]

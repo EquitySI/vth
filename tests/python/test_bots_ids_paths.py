@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+from datetime import UTC, datetime
 from multiprocessing.synchronize import Event as MpEvent
 from pathlib import Path
 
@@ -37,6 +38,16 @@ from vector_trading.services.bots import (
     confine,
     default_name,
     list_bot_ids,
+)
+from vector_trading.services.bots.audit import AUDIT_KINDS, BotAudit
+from vector_trading.services.bots.paths import (
+    builtin_skills_dir,
+    lock_path,
+    runs_file,
+    schedule_file,
+    scheduler_file,
+    schedules_root,
+    settings_file,
 )
 
 
@@ -406,6 +417,92 @@ def test_confine_property_2000_random_strings(tmp_path: Path) -> None:
             assert resolved == area_base
         else:
             assert area_base in resolved.parents
+
+
+def test_schedule_path_helpers(tmp_path: Path) -> None:
+    root = bots_root(tmp_path)
+    schedules = root / ".schedules"
+
+    assert schedules_root(root) == schedules
+    assert schedule_file(root, "analyst") == schedules / "bots" / "analyst.json"
+    assert runs_file(root, "analyst") == schedules / "runs" / "analyst.jsonl"
+    assert settings_file(root) == schedules / "settings.json"
+    assert scheduler_file(root) == schedules / "scheduler.json"
+    assert lock_path(root, "scheduler") == schedules / "locks" / "scheduler.lock"
+    assert lock_path(root, "run-analyst") == schedules / "locks" / "run-analyst.lock"
+    for slot in range(4):
+        assert lock_path(root, f"slot-{slot}") == schedules / "locks" / f"slot-{slot}.lock"
+    assert builtin_skills_dir(root, "analyst") == root / "analyst" / ".vt" / "skills"
+
+    assert not schedules.exists(), "the path helpers must not create anything"
+    assert not (root / "analyst").exists()
+
+
+def test_schedule_path_helpers_apply_the_id_rule(tmp_path: Path) -> None:
+    root = bots_root(tmp_path)
+
+    for bad in ("a", "A", "../x", "a--b", "a_b"):
+        for helper in (schedule_file, runs_file, builtin_skills_dir):
+            with pytest.raises(BotInvalid) as exc:
+                helper(root, bad)
+            assert exc.value.details["reason"] == "id"
+
+    # Newly reserved ids stay reachable for existing bots.
+    assert schedule_file(root, "schedules") == root / ".schedules" / "bots" / "schedules.json"
+    assert lock_path(root, "run-schedules") == root / ".schedules" / "locks" / "run-schedules.lock"
+    assert schedule_file(root, "analyst") == root / ".schedules" / "bots" / "analyst.json"
+    assert runs_file(root, "analyst") == root / ".schedules" / "runs" / "analyst.jsonl"
+    assert builtin_skills_dir(root, "analyst") == root / "analyst" / ".vt" / "skills"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", "scheduler.lock", "slot-4", "slot-", "../scheduler", "locks"],
+)
+def test_invalid_lock_names(tmp_path: Path, name: str) -> None:
+    with pytest.raises(ValueError, match="invalid lock name"):
+        lock_path(bots_root(tmp_path), name)
+
+
+def test_a_run_lock_name_carries_a_valid_bot_id(tmp_path: Path) -> None:
+    root = bots_root(tmp_path)
+    for name in ("run-", "run-Analyst", "run-a--b"):
+        with pytest.raises(BotInvalid) as exc:
+            lock_path(root, name)
+        assert exc.value.details["reason"] == "id"
+    assert lock_path(root, "run-father") == root / ".schedules" / "locks" / "run-father.lock"
+
+
+def test_the_audit_log_writes_the_run_kind(tmp_path: Path) -> None:
+    assert frozenset({"mutation", "command", "refused", "run"}) == AUDIT_KINDS
+    root = bots_root(tmp_path)
+    audit = BotAudit(root, lambda: datetime(2026, 11, 22, 5, 0, tzinfo=UTC))
+
+    audit.write(
+        kind="run",
+        actor="scheduler",
+        origin="schedule",
+        command="bots schedules run",
+        target="analyst",
+        ok=False,
+        code="SCHEDULE_SKIPPED",
+        duration_ms=1200,
+    )
+
+    assert audit.read(limit=5) == [
+        {
+            "ts": "2026-11-22T05:00:00.000Z",
+            "kind": "run",
+            "actor": "scheduler",
+            "origin": "schedule",
+            "command": "bots schedules run",
+            "target": "analyst",
+            "ok": False,
+            "code": "SCHEDULE_SKIPPED",
+            "exit": None,
+            "duration_ms": 1200,
+        }
+    ]
 
 
 def test_atomic_write_leaves_no_temp_file_on_failure(

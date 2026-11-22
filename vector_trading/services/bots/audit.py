@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Final
 
 MAX_AUDIT_LOG_BYTES: Final = 5 * 1024 * 1024
-AUDIT_KINDS: Final = frozenset({"mutation", "command", "refused"})
+AUDIT_KINDS: Final = frozenset({"mutation", "command", "refused", "run"})
 _WRITE_LOCK: Final = threading.Lock()
 
 
