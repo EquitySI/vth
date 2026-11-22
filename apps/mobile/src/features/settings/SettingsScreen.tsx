@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { View, Text, ScrollView, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
 import * as Application from "expo-application";
@@ -15,10 +15,51 @@ import { buildDiagnostics } from "./diagnostics";
 export function SettingsScreen() {
   const router = useRouter();
   const { colors, typography, spacing, mode, setMode } = useTheme();
-  const { pairing, server, state, unpair } = useConnection();
+  const { pairing, server, meResponse, state, recentErrors, transport, unpair } =
+    useConnection();
 
   const [showUnpairConfirm, setShowUnpairConfirm] = useState(false);
   const [copiedDiagnostics, setCopiedDiagnostics] = useState(false);
+  const [serverVersionDetails, setServerVersionDetails] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    if (transport && state === "connected") {
+      transport
+        .run(["version"])
+        .then((res) => {
+          if (!mounted) return;
+          if (res.ok && res.data) {
+            const d = res.data as {
+              version?: string;
+              engine?: string;
+              python?: string;
+            };
+            if (d.version) {
+              const fullStr = `v${d.version}${
+                d.engine ? ` (engine ${d.engine}, python ${d.python || ""})` : ""
+              }`;
+              setServerVersionDetails(fullStr);
+            }
+          }
+        })
+        .catch(() => {
+          // Fall back to server?.version or pairing.serverVersion
+        });
+    }
+    return () => {
+      mounted = false;
+    };
+  }, [transport, state]);
 
   const badgeInfo = pairing
     ? getEncryptionBadge(pairing.host, pairing.scheme, pairing.fp)
@@ -30,10 +71,13 @@ export function SettingsScreen() {
       connectionState: state,
       pairing,
       server,
+      serverVersion: serverVersionDetails,
+      recentErrors,
     });
     await Clipboard.setStringAsync(diagText);
     setCopiedDiagnostics(true);
-    setTimeout(() => setCopiedDiagnostics(false), 2000);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedDiagnostics(false), 2000);
   };
 
   const handleConfirmUnpair = async () => {
@@ -41,6 +85,11 @@ export function SettingsScreen() {
     await unpair();
     router.replace("/pair");
   };
+
+  const pairedDateStr = meResponse?.created || pairing?.pairedAt;
+  const formattedPairedDate = pairedDateStr
+    ? new Date(pairedDateStr).toLocaleString()
+    : "—";
 
   return (
     <ScrollView
@@ -64,7 +113,10 @@ export function SettingsScreen() {
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
                 Server Name:
               </Text>
-              <Text style={[typography.body, { color: colors.text, fontWeight: "600" }]}>
+              <Text
+                style={[typography.body, { color: colors.text, fontWeight: "600" }]}
+                testID="settings-server-name"
+              >
                 {server?.name || pairing.serverName}
               </Text>
             </View>
@@ -73,8 +125,11 @@ export function SettingsScreen() {
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
                 Address:
               </Text>
-              <Text style={[typography.body, { color: colors.text, fontWeight: "600" }]}>
-                {pairing.host}:{pairing.port}
+              <Text
+                style={[typography.body, { color: colors.text, fontWeight: "600" }]}
+                testID="settings-endpoint"
+              >
+                {`${pairing.host}:${pairing.port}`}
               </Text>
             </View>
 
@@ -95,8 +150,23 @@ export function SettingsScreen() {
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
                 Server Version:
               </Text>
-              <Text style={[typography.body, { color: colors.text, fontWeight: "600" }]}>
-                {server?.version || pairing.serverVersion}
+              <Text
+                style={[typography.body, { color: colors.text, fontWeight: "600" }]}
+                testID="settings-server-version"
+              >
+                {serverVersionDetails || server?.version || pairing.serverVersion}
+              </Text>
+            </View>
+
+            <View style={styles.row}>
+              <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                Device Name:
+              </Text>
+              <Text
+                style={[typography.body, { color: colors.text, fontWeight: "600" }]}
+                testID="settings-device-name"
+              >
+                {pairing.deviceName}
               </Text>
             </View>
 
@@ -104,8 +174,35 @@ export function SettingsScreen() {
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
                 Device ID:
               </Text>
-              <Text style={[typography.body, { color: colors.text, fontWeight: "600" }]}>
+              <Text
+                style={[typography.body, { color: colors.text, fontWeight: "600" }]}
+                testID="settings-device-id"
+              >
                 {pairing.deviceId}
+              </Text>
+            </View>
+
+            <View style={styles.row}>
+              <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                Scope:
+              </Text>
+              <Text
+                style={[typography.body, { color: colors.text, fontWeight: "600" }]}
+                testID="settings-scope"
+              >
+                {meResponse?.scope || "mobile"}
+              </Text>
+            </View>
+
+            <View style={styles.row}>
+              <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                Paired Date:
+              </Text>
+              <Text
+                style={[typography.body, { color: colors.text, fontWeight: "600" }]}
+                testID="settings-paired-date"
+              >
+                {formattedPairedDate}
               </Text>
             </View>
           </>
@@ -135,6 +232,7 @@ export function SettingsScreen() {
               variant={mode === t ? "primary" : "secondary"}
               onPress={() => setMode(t)}
               style={{ flex: 1, marginHorizontal: 4 }}
+              testID={`theme-button-${t}`}
             />
           ))}
         </View>
@@ -157,6 +255,7 @@ export function SettingsScreen() {
           variant="outline"
           onPress={handleCopyDiagnostics}
           style={{ marginBottom: spacing.sm }}
+          testID="copy-diagnostics-button"
         />
 
         <Button
@@ -164,18 +263,26 @@ export function SettingsScreen() {
           variant="secondary"
           onPress={() => router.push("/pair")}
           style={{ marginBottom: spacing.sm }}
+          testID="pair-another-button"
         />
 
         <Button
           title="Unpair this phone"
           variant="danger"
           onPress={() => setShowUnpairConfirm(true)}
+          testID="unpair-phone-button"
         />
       </Card>
 
       {/* App Version */}
       <View style={styles.versionContainer}>
-        <Text style={[typography.caption, { color: colors.textSecondary, textAlign: "center" }]}>
+        <Text
+          style={[
+            typography.caption,
+            { color: colors.textSecondary, textAlign: "center" },
+          ]}
+          testID="settings-app-version"
+        >
           VectorTrading Mobile v{Application.nativeApplicationVersion || "0.1.0"}
         </Text>
       </View>
