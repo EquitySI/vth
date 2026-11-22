@@ -1,0 +1,198 @@
+"""Path confinement and bot directory discovery (Spec 31 sections 4.1 and 4.4)."""
+
+from __future__ import annotations
+
+import enum
+import os
+import re
+import stat
+from pathlib import Path
+
+from vector_trading.services.bots.errors import BotForbidden, BotInvalid, BotNotFound
+from vector_trading.services.bots.ids import SKILL_RE, check_bot_id
+
+_DRIVE_RE: re.Pattern[str] = re.compile(r"\A[A-Za-z]:", re.ASCII)
+_MEMORY_FILE_RE: re.Pattern[str] = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\.md\Z", re.ASCII)
+_FILES_PART_RE: re.Pattern[str] = re.compile(r"\A[A-Za-z0-9 ._-]{1,128}\Z", re.ASCII)
+_MAX_REL_LEN = 1024
+_MAX_FILES_COMPONENTS = 8
+
+
+class Area(enum.Enum):
+    """One of the four addressable areas inside a bot directory (Spec 31 section 4.4)."""
+
+    AGENT = "agent"
+    SKILLS = "skills"
+    MEMORY = "memory"
+    FILES = "files"
+
+
+def bots_root(home: Path) -> Path:
+    """Return ``<home>/bots`` without resolving symbolic links."""
+    return home / "bots"
+
+
+def bot_dir(root: Path, bot_id: str) -> Path:
+    """Validate ``bot_id`` (with ``creating=False``) and return ``<root>/<bot_id>``."""
+    check_bot_id(bot_id, creating=False)
+    return root / bot_id
+
+
+def list_bot_ids(root: Path) -> list[str]:
+    """Return ids of subdirectories under ``root`` that contain ``bot.json``.
+
+    ``"father"`` comes first when present, followed by the remaining ids in sorted order.
+    Names starting with ``"."`` are skipped.
+    """
+    if not root.is_dir():
+        return []
+    found: list[str] = []
+    try:
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if entry.name.startswith("."):
+                    continue
+                if entry.is_dir() and (Path(entry.path) / "bot.json").is_file():
+                    found.append(entry.name)
+    except OSError:
+        return []
+    others = sorted(name for name in found if name != "father")
+    if "father" in found:
+        return ["father", *others]
+    return others
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    if os.path.islink(path):
+        return True
+    isjunction = getattr(os.path, "isjunction", None)
+    return bool(isjunction is not None and isjunction(path))
+
+
+def confine(root: Path, bot_id: str, area: Area, rel: str, *, for_write: bool) -> Path:
+    """Confine ``rel`` to ``area`` inside ``<root>/<bot_id>`` (Spec 31 section 4.4).
+
+    Returns the confined absolute :class:`Path`, or raises :class:`BotNotFound`,
+    :class:`BotInvalid`, or :class:`BotForbidden`.
+    """
+    # Step 1: validate bot_id and ensure the bot directory exists with bot.json.
+    check_bot_id(bot_id, creating=False)
+    abs_root = root if root.is_absolute() else Path(os.path.abspath(root))
+    bdir = abs_root / bot_id
+    if not _is_link_or_junction(bdir) and (not bdir.is_dir() or not (bdir / "bot.json").is_file()):
+        raise BotNotFound(f"bot '{bot_id}' not found")
+
+    # Step 2: validate rel text syntax.
+    if not isinstance(rel, str):
+        raise BotForbidden(
+            f"invalid path in bot '{bot_id}': path must be text",
+            reason="path",
+        )
+    if area is Area.AGENT:
+        if rel != "":
+            raise BotForbidden(
+                f"invalid path '{rel}' for AGENT.md in bot '{bot_id}'",
+                reason="path",
+            )
+        parts: list[str] = []
+    else:
+        if (
+            not (1 <= len(rel) <= _MAX_REL_LEN)
+            or "\x00" in rel
+            or "\\" in rel
+            or rel.startswith("/")
+            or _DRIVE_RE.match(rel) is not None
+        ):
+            raise BotForbidden(
+                f"invalid relative path '{rel}' in bot '{bot_id}'",
+                reason="path",
+            )
+        parts = rel.split("/")
+        if any(part in ("", ".", "..") for part in parts):
+            raise BotForbidden(
+                f"invalid relative path '{rel}' in bot '{bot_id}'",
+                reason="path",
+            )
+
+    # Step 3 & Step 4: validate area-specific name rules and build target path.
+    if area is Area.AGENT:
+        sub_parts = ["AGENT.md"]
+    elif area is Area.SKILLS:
+        if len(parts) != 1 or SKILL_RE.match(rel) is None:
+            raise BotInvalid(
+                f"invalid skill name '{rel}' in bot '{bot_id}'",
+                reason="name",
+            )
+        sub_parts = ["skills", rel, "SKILL.md"]
+    elif area is Area.MEMORY:
+        if len(parts) != 1 or (rel != "MEMORY.md" and _MEMORY_FILE_RE.match(rel) is None):
+            raise BotInvalid(
+                f"invalid memory file name '{rel}' in bot '{bot_id}'",
+                reason="name",
+            )
+        sub_parts = ["memory", rel]
+    elif area is Area.FILES:
+        if len(parts) > _MAX_FILES_COMPONENTS:
+            raise BotInvalid(
+                f"file path '{rel}' in bot '{bot_id}' exceeds {_MAX_FILES_COMPONENTS} components",
+                reason="name",
+            )
+        for part in parts:
+            if part.startswith(".") or _FILES_PART_RE.match(part) is None:
+                raise BotInvalid(
+                    f"invalid file name component '{part}' in bot '{bot_id}'",
+                    reason="name",
+                )
+        sub_parts = ["files", *parts]
+    else:
+        raise BotForbidden(f"unknown area in bot '{bot_id}'", reason="path")
+
+    target = bdir.joinpath(*sub_parts)
+
+    # Step 5: walk from root (excluded) through bdir and every component of target.
+    current = bdir
+    if _is_link_or_junction(current):
+        raise BotForbidden(
+            f"symbolic link refused in bot '{bot_id}'",
+            reason="symlink",
+        )
+    for part in sub_parts:
+        current = current / part
+        if _is_link_or_junction(current):
+            raise BotForbidden(
+                f"symbolic link refused at '{rel}' in bot '{bot_id}'",
+                reason="symlink",
+            )
+
+    # Step 6: verify resolved path remains inside the resolved bot directory.
+    resolved = target.resolve(strict=False)
+    base = bdir.resolve(strict=True)
+    if resolved != base and base not in resolved.parents:
+        raise BotForbidden(
+            f"path '{rel}' escapes bot '{bot_id}'",
+            reason="escape",
+        )
+
+    # Step 7: for reads only, reject regular files with more than one hard link.
+    if not for_write:
+        try:
+            st = os.lstat(target)
+        except FileNotFoundError:
+            st = None
+        if st is not None and stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+            raise BotForbidden(
+                f"file '{rel}' in bot '{bot_id}' has multiple hard links",
+                reason="hardlink",
+            )
+
+    # Step 8: return target.
+    return target
+
+
+__all__ = [
+    "Area",
+    "bot_dir",
+    "bots_root",
+    "confine",
+    "list_bot_ids",
+]
