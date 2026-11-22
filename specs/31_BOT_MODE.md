@@ -1427,4 +1427,4 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
   `FORBIDDEN_COMMAND` and prints `bots: create refused (403)`), `docs/bots.md`,
   `docs/release-notes/bots.md`, `README.md` (a "Bots" section), this spec's checklist boxes.
 - Done when: `make mobile-e2e` exit 0 with the three lines; `cd web && npx playwright test e2e/bots.spec.ts` passes against `pbt serve`; `cd web && npx vitest run` and `cd apps/mobile && npm run check` exit 0.
-- [ ] BOT-14
+- [x] BOT-14
