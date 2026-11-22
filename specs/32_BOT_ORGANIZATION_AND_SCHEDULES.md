@@ -2212,7 +2212,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
 - Spec: 8.2 to 8.5, 8.9, 8.10. Tests use a fake `RunExecutor`; ORG-06 provides the real one.
 - Done when: `pytest -q tests/python/test_scheduler.py tests/python/test_scheduler_processes.py`
   passes; lint and types clean.
-- [ ] ORG-05
+- [x] ORG-05
 
 ### ORG-06 Run execution and chat integration (backend, medium)
 
