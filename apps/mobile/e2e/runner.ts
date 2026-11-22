@@ -4,15 +4,14 @@
 // It talks to a real remote server through the app's own API modules, prints one JSON milestone
 // per step on stdout, and waits on stdin for the orchestrator to revoke the device. The token and
 // the pairing code never appear in a milestone or in the runner's stderr.
-import { createInterface } from "node:readline";
-
 import { createHttpTransport } from "../src/api/http";
 import { RemoteError } from "../src/api/errors";
 import type { Transport } from "../src/api/transport";
-import { parsePairLink } from "../src/features/pair/link";
+import { normalizeCrockfordCode, parsePairLink } from "../src/features/pair/link";
 import {
   cancelCall,
   checkAudit,
+  delay,
   expectForbidden,
   listRuns,
   milestone,
@@ -21,6 +20,7 @@ import {
   sendChat,
   startSlowChat,
   targetFromArgs,
+  waitForRevokeSignal,
   whoAmI,
 } from "./client";
 
@@ -36,22 +36,6 @@ function argValue(name: string): string {
     throw new Error(`missing ${name}`);
   }
   return process.argv[index + 1];
-}
-
-function waitForRevokeSignal(): Promise<string> {
-  const reader = createInterface({ input: process.stdin });
-  return new Promise((resolve, reject) => {
-    reader.once("line", (line) => {
-      reader.removeAllListeners("close");
-      reader.close();
-      resolve(line.trim());
-    });
-    reader.once("close", () => reject(new Error("stdin closed before the revoke signal")));
-  });
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function main(): Promise<void> {
@@ -79,19 +63,17 @@ async function main(): Promise<void> {
 
   if (process.env.VT_E2E_WITH_LINK === "1") {
     const link = requiredEnv("VT_E2E_PAIR_LINK");
-    const parsed = parsePairLink(link) as unknown as {
-      host: string;
-      port: number;
-      code: string;
-    } | null;
-    if (parsed === null) {
-      milestone("skip", { feature: "pair-link", reason: "the app link parser is a placeholder" });
-    } else {
-      check(parsed.host === target.host, "the pairing link has another host");
-      check(parsed.port === target.port, "the pairing link has another port");
-      check(parsed.code === code, "the pairing link has another code");
-      milestone("pair_link", { host: parsed.host, port: parsed.port });
-    }
+    const serverName = requiredEnv("VT_E2E_SERVER_NAME");
+    const normalizedCode = normalizeCrockfordCode(code);
+    check(normalizedCode !== null, "the pairing code does not normalize");
+    const parsed = parsePairLink(link);
+    check(parsed !== null, "the app link parser refused the pairing link");
+    check(parsed.host === target.host, "the pairing link has another host");
+    check(parsed.port === target.port, "the pairing link has another port");
+    check(parsed.code === normalizedCode, "the pairing link has another code");
+    check(parsed.name === serverName, "the pairing link has another server name");
+    check(parsed.fp === undefined, "a plain HTTP pairing link must not carry a fingerprint");
+    milestone("pair_link", { host: parsed.host, port: parsed.port, name: parsed.name });
   }
 
   const transport: Transport = createHttpTransport({
@@ -150,9 +132,12 @@ async function main(): Promise<void> {
   } catch (error) {
     handledOutcome = error instanceof RemoteError ? error.kind : "error";
   }
+  // Spec 30 §6.3: cancel() posts the cancel route once the call id is known and then aborts the
+  // local response, so the app's own handle ends with ABORTED. The server's cancelled and
+  // CANCELLED events are observed above through the same route without aborting the response.
   check(
-    handledOutcome === "ABORTED" || handledOutcome === "CANCELLED",
-    `StreamHandle.cancel() ended with ${handledOutcome}`
+    handledOutcome === "ABORTED",
+    `StreamHandle.cancel() ended with ${handledOutcome}, expected ABORTED`
   );
   milestone("chat_cancel_handle", { outcome: handledOutcome });
 
