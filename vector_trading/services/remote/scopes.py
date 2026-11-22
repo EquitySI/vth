@@ -218,8 +218,18 @@ MOBILE: Mapping[str, Rule] = {
         },
     ),
     "bots schedules show": Rule("bots schedules show", 2, 2, {}),
+    "bots schedules runs": Rule(
+        "bots schedules runs",
+        1,
+        2,
+        {
+            "--limit": "int",
+            "--status": "str",
+        },
+    ),
     "bots schedules pause": Rule("bots schedules pause", 2, 2, {}),
     "bots schedules resume": Rule("bots schedules resume", 2, 2, {}),
+    "bots schedules run": Rule("bots schedules run", 2, 2, {"--ndjson": "flag"}),
     "bots schedules status": Rule("bots schedules status", 0, 0, {}),
 }
 
@@ -312,6 +322,8 @@ REFUSED: frozenset[str] = frozenset(
         "bots schedules delete",
         "bots schedules edit",
         "bots schedules preview",
+        "bots schedules run-due",
+        "bots schedules daemon",
     ]
 )
 

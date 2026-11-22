@@ -125,8 +125,8 @@ exists, has its text and JSON form and a test.
 | bots | `bots list`, `show`, `create`, `edit`, `enable`, `disable`, `delete`, `move`, `audit`; `bots agent show`, `set`, `reset`; `bots skills list`, `show`, `set`, `delete`; `bots memory list`, `show`, `set`, `append`, `delete`; `bots files list`, `read`, `write`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.3) | G | | [x] |
 | departments | `departments list`, `show`, `create`, `edit`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.4) | G | | [x] |
 | bots schedules | `bots schedules list`, `show`, `add`, `edit`, `pause`, `resume`, `delete`, `preview`, `status`, `config` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10) | G | | [x] |
-| bots schedules | `bots schedules run`, `runs` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.10; `run` streams) | G | S | [ ] |
-| bots schedules | `bots schedules run-due`, `daemon` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.12; not gateway commands) | | | [ ] |
+| bots schedules | `bots schedules run`, `runs` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.10; `run` streams) | G | S | [x] |
+| bots schedules | `bots schedules run-due`, `daemon` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.12; not gateway commands) | | | [x] |
 | clients | `serve`, `ui` (serve and open the browser), `tui` (start the terminal UI) | | | [x] |
 
 ### 4.3 Engine features the commands expose

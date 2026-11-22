@@ -2255,7 +2255,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
   tests/cli/test_commands.py tests/cli/test_allowlist.py tests/python/test_remote_scopes.py
   tests/python/test_bots_scopes.py tests/api/test_remote_gateway.py` passes; the allow-list check
   exits 0; lint and types clean.
-- [ ] ORG-08
+- [x] ORG-08
 
 ### ORG-09 Head scope, worker and chief schedule rules, origins (backend, medium)
 

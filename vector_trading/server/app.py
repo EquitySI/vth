@@ -39,6 +39,7 @@ from vector_trading.server.routes import (
 )
 from vector_trading.server.schemas import ErrorResponse
 from vector_trading.services import completion
+from vector_trading.services.bots.scheduler import SchedulerThread
 from vector_trading.services.jobs import JobManager
 from vector_trading.services.remote import remote_dir
 from vector_trading.services.remote.audit import AuditLog
@@ -57,8 +58,13 @@ def create_app(
     web_dist: Path | None = None,
     http_factory: Callable[[Any, Callable[[str], None] | None], Http] | None = None,
     remote: RemoteConfig | None = None,
+    scheduler: bool | None = None,
 ) -> FastAPI:
-    """Build the application (Spec 30 §3.1). ``settings`` default to the ``VT_*`` environment."""
+    """Build the application (Spec 30 §3.1). ``settings`` default to the ``VT_*`` environment.
+
+    ``scheduler`` starts the scheduler loop of Spec 32 section 8.2: ``True`` always, ``False``
+    never, and ``None`` only when the environment sets ``VT_SCHEDULER=1`` (``pbt serve`` does).
+    """
     cfg = (settings or load_settings()).ensure()
 
     # Determine remote configuration (Spec 30 §3.1)
@@ -98,9 +104,18 @@ def create_app(
         # completion lock with a short timeout, so it never delays a request that is already
         # running.
         threading.Thread(target=completion.warm_up, daemon=True).start()
+        start_scheduler = scheduler
+        if start_scheduler is None:
+            start_scheduler = os.environ.get("VT_SCHEDULER") == "1"
+        scheduler_thread: SchedulerThread | None = None
+        if start_scheduler:
+            scheduler_thread = SchedulerThread(cfg.home, host="serve")
+            scheduler_thread.start()
         try:
             yield
         finally:
+            if scheduler_thread is not None:
+                scheduler_thread.stop()
             ctx.jobs.shutdown()
 
     # In remote mode: docs_url, redoc_url, openapi_url are None (Spec 30 §3.1)

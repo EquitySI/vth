@@ -160,6 +160,14 @@
     "stream": false
   },
   {
+    "name": "bots schedules run",
+    "stream": true
+  },
+  {
+    "name": "bots schedules runs",
+    "stream": false
+  },
+  {
     "name": "bots schedules show",
     "stream": false
   },

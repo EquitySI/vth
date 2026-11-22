@@ -136,11 +136,25 @@ def add(app: typer.Typer) -> None:
                 help="Serve HTTPS with a self-signed pinned certificate (with --remote).",
             ),
         ] = False,
+        no_scheduler: Annotated[
+            bool,
+            typer.Option(
+                "--no-scheduler",
+                help="Do not start the scheduler loop that fires due schedules.",
+            ),
+        ] = False,
     ) -> Result:
         """Start the gateway and the web UI (one process)."""
         import ipaddress
 
         import uvicorn
+
+        # The app factory starts the scheduler from this variable (Spec 32 section 8.2); the
+        # explicit flag wins over an inherited value.
+        if no_scheduler:
+            os.environ.pop("VT_SCHEDULER", None)
+        else:
+            os.environ["VT_SCHEDULER"] = "1"
 
         if not remote:
             if host == "auto":
