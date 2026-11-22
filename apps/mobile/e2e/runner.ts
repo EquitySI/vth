@@ -1,4 +1,227 @@
-// E2E test runner placeholder (Issue #57)
-export async function runE2E() {
-  return true;
+// Mobile E2E runner (Spec 30 section 8.3).
+//
+// Started by `scripts/mobile_e2e.py` with `node --import ./e2e/register.mjs ./e2e/runner.ts`.
+// It talks to a real remote server through the app's own API modules, prints one JSON milestone
+// per step on stdout, and waits on stdin for the orchestrator to revoke the device. The token and
+// the pairing code never appear in a milestone or in the runner's stderr.
+import { createInterface } from "node:readline";
+
+import { createHttpTransport } from "../src/api/http";
+import { RemoteError } from "../src/api/errors";
+import type { Transport } from "../src/api/transport";
+import { parsePairLink } from "../src/features/pair/link";
+import {
+  cancelCall,
+  checkAudit,
+  expectForbidden,
+  listRuns,
+  milestone,
+  pairDevice,
+  requiredEnv,
+  sendChat,
+  startSlowChat,
+  targetFromArgs,
+  whoAmI,
+} from "./client";
+
+function check(condition: unknown, message: string): asserts condition {
+  if (!condition) {
+    throw new Error(message);
+  }
 }
+
+function argValue(name: string): string {
+  const index = process.argv.indexOf(name);
+  if (index < 0 || index + 1 >= process.argv.length) {
+    throw new Error(`missing ${name}`);
+  }
+  return process.argv[index + 1];
+}
+
+function waitForRevokeSignal(): Promise<string> {
+  const reader = createInterface({ input: process.stdin });
+  return new Promise((resolve, reject) => {
+    reader.once("line", (line) => {
+      reader.removeAllListeners("close");
+      reader.close();
+      resolve(line.trim());
+    });
+    reader.once("close", () => reject(new Error("stdin closed before the revoke signal")));
+  });
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function main(): Promise<void> {
+  const home = argValue("--home");
+  const target = targetFromArgs(argValue("--host"), argValue("--port"));
+  const code = requiredEnv("VT_E2E_PAIR_CODE");
+  const chatText = requiredEnv("VT_E2E_CHAT_TEXT");
+  const slowText = requiredEnv("VT_E2E_SLOW_TEXT");
+  const deviceName = requiredEnv("VT_E2E_DEVICE_NAME");
+  const platform = requiredEnv("VT_E2E_PLATFORM") === "ios" ? "ios" : "android";
+
+  const { pairing, response } = await pairDevice(target, code, deviceName, platform);
+  milestone("paired", {
+    device_id: response.device_id,
+    server: response.server.name,
+    version: response.server.version,
+    home_label: response.server.home_label,
+  });
+
+  const me = await whoAmI(pairing);
+  check(me.device_id === pairing.deviceId, "me returned another device");
+  check(me.scope === "mobile", "me returned another scope");
+  check(me.name === deviceName, "me returned another device name");
+  milestone("me", { device_id: me.device_id, platform: me.platform, scope: me.scope });
+
+  if (process.env.VT_E2E_WITH_LINK === "1") {
+    const link = requiredEnv("VT_E2E_PAIR_LINK");
+    const parsed = parsePairLink(link) as unknown as {
+      host: string;
+      port: number;
+      code: string;
+    } | null;
+    if (parsed === null) {
+      milestone("skip", { feature: "pair-link", reason: "the app link parser is a placeholder" });
+    } else {
+      check(parsed.host === target.host, "the pairing link has another host");
+      check(parsed.port === target.port, "the pairing link has another port");
+      check(parsed.code === code, "the pairing link has another code");
+      milestone("pair_link", { host: parsed.host, port: parsed.port });
+    }
+  }
+
+  const transport: Transport = createHttpTransport({
+    baseUrl: `${target.scheme}://${target.host}:${target.port}`,
+    getToken: () => pairing.token,
+  });
+
+  const page = await listRuns(transport);
+  check(page.total >= 1, "runs list is empty; the backtest step did not store a run");
+  check(page.items.length >= 1, "runs list returned no items");
+  milestone("runs", { total: page.total, items: page.items.length, first: page.items[0].id });
+
+  const chat = await sendChat(transport, chatText, "claude");
+  check(chat.callId !== null, "chat send had no call id");
+  check(chat.envelope.ok, "chat send failed");
+  check(chat.envelope.schema === "vt.chat.send.v1", "chat send returned another schema");
+  check(chat.deltas.length >= 1, "chat send streamed no delta");
+  check(
+    chat.events.some((event) => event.event === "result"),
+    "chat send streamed no result event"
+  );
+  milestone("chat", {
+    call_id: chat.callId,
+    deltas: chat.deltas.length,
+    schema: chat.envelope.schema,
+  });
+
+  const slow = startSlowChat(transport, slowText, "claude");
+  await slow.waitForFirstDelta();
+  const slowCallId = await slow.callId;
+  check(slowCallId !== null, "the slow stream had no call id");
+  const cancelled = await cancelCall(target, pairing.token, slowCallId);
+  check(cancelled.call_id === slowCallId, "cancel answered for another call");
+  check(cancelled.cancelled, "the owning device could not cancel its call");
+  const slowEnvelope = await slow.done;
+  const slowEvents = slow.events.map((event) => event.event);
+  check(slowEvents.includes("cancelled"), "the cancelled stream has no cancelled event");
+  check(slowEvents[slowEvents.length - 1] === "error", "the cancelled stream did not end with error");
+  check(
+    !slowEnvelope.ok && slowEnvelope.error?.code === "CANCELLED",
+    "the cancelled stream returned another final envelope"
+  );
+  milestone("chat_cancel", {
+    call_id: slowCallId,
+    events: slowEvents,
+    code: slowEnvelope.error?.code ?? null,
+  });
+
+  const handled = startSlowChat(transport, `${slowText} handled`, "claude");
+  await handled.waitForFirstDelta();
+  await handled.cancel();
+  let handledOutcome = "resolved";
+  try {
+    const envelope = await handled.done;
+    handledOutcome = envelope.ok ? "ok" : String(envelope.error?.code ?? "error");
+  } catch (error) {
+    handledOutcome = error instanceof RemoteError ? error.kind : "error";
+  }
+  check(
+    handledOutcome === "ABORTED" || handledOutcome === "CANCELLED",
+    `StreamHandle.cancel() ended with ${handledOutcome}`
+  );
+  milestone("chat_cancel_handle", { outcome: handledOutcome });
+
+  const forbidden = await expectForbidden(transport);
+  check(forbidden.kind === "FORBIDDEN_COMMAND", "a forbidden command returned another error");
+  check(forbidden.status === 403, "a forbidden command returned another status");
+  check(forbidden.details.command === "backtest", "the refused command is wrong");
+  check(forbidden.details.reason === "command", "the refusal reason is wrong");
+  milestone("forbidden", {
+    status: forbidden.status,
+    kind: forbidden.kind,
+    command: forbidden.details.command,
+    reason: forbidden.details.reason,
+  });
+
+  const auditBefore = checkAudit(home, pairing.token, code, [chatText, slowText]);
+  check(auditBefore.tokenAbsent, "the audit log holds the token");
+  check(auditBefore.codeAbsent, "the audit log holds the pairing code");
+  check(auditBefore.chatTextAbsent, "the audit log holds chat text");
+  check(auditBefore.bearerAbsent, "the audit log holds an authorization header");
+  check(auditBefore.storeTokenAbsent, "the remote store holds the token");
+  check(auditBefore.lines >= 6, "the audit log has too few lines");
+  milestone("audit", {
+    lines: auditBefore.lines,
+    token_absent: auditBefore.tokenAbsent,
+    code_absent: auditBefore.codeAbsent,
+    chat_text_absent: auditBefore.chatTextAbsent,
+    bearer_absent: auditBefore.bearerAbsent,
+    store_token_absent: auditBefore.storeTokenAbsent,
+  });
+
+  milestone("ready", { device_id: pairing.deviceId });
+  const signal = await waitForRevokeSignal();
+  check(signal === "revoked", `unexpected revoke signal: ${signal}`);
+
+  let unauthorized: RemoteError | null = null;
+  try {
+    await whoAmI(pairing);
+  } catch (error) {
+    if (error instanceof RemoteError) {
+      unauthorized = error;
+    } else {
+      throw error;
+    }
+  }
+  check(unauthorized !== null, "a revoked token was still accepted");
+  check(unauthorized.kind === "UNAUTHORIZED", "a revoked token returned another error");
+  check(unauthorized.status === 401, "a revoked token returned another status");
+
+  await delay(250);
+  const auditAfter = checkAudit(home, pairing.token, code, [chatText, slowText]);
+  check(auditAfter.tokenAbsent, "the audit log holds the token after revoke");
+  check(auditAfter.chatTextAbsent, "the audit log holds chat text after revoke");
+  check(auditAfter.lines > auditBefore.lines, "the 401 request was not audited");
+  milestone("revoked", { status: unauthorized.status, kind: unauthorized.kind });
+
+  milestone("ok", { device_id: pairing.deviceId });
+}
+
+void main().then(
+  () => {
+    process.stdin.pause();
+    process.stdin.destroy();
+  },
+  (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    milestone("failed", { error: message });
+    process.exitCode = 1;
+    process.stdin.pause();
+    process.stdin.destroy();
+  }
+);
