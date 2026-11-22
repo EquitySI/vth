@@ -1416,7 +1416,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
   `<home>/bots/analyst/CLAUDE.md` starts with the marker and that `<home>/bots/audit.log` holds no
   chat text. The runner ignores the variable until BOT-14.
 - Done when: `pytest -q tests/cli/test_bots_e2e.py` passes and `make mobile-e2e` exit 0.
-- [ ] BOT-13
+- [x] BOT-13
 
 ### BOT-14 Client integration, end-to-end runner, docs and release notes (C, frontend, medium)
 
