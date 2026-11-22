@@ -1,4 +1,4 @@
-"""Tests for bot and Father scopes (Spec 31 sections 5.2, 5.3, 13.1)."""
+"""Tests for bot, head and chief scopes (Spec 31 5.2-5.3, Spec 32 5.2-5.5, 14.2)."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from vector_trading.services.bots.scopes import (
     FATHER_ALLOWED,
     FATHER_CONFIRM,
     FATHER_DENY,
+    HEAD,
     PLATFORM_READ,
     REMOTE_ALLOWED,
     bot_rules,
@@ -425,6 +426,15 @@ def test_father_sets_partition_registry_and_remote_allowed_is_subset() -> None:
         "bots files read",
         "departments show",
         "bots audit",
+        "bots schedules list",
+        "bots schedules show",
+        "bots schedules runs",
+        "bots schedules pause",
+        "bots schedules resume",
+        "bots schedules run",
+        "bots schedules status",
+        "bots schedules preview",
+        "bots schedules config",
     }
     assert expected_remote == set(REMOTE_ALLOWED)
 
@@ -582,35 +592,35 @@ def test_father_scope_allowed_commands(
             "chat send",
             "option",
             "--bot",
-            'the Father delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+            'the chief of staff delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
         ),
         (
             ["chat", "send", "--bot", "father", "--new", "--", "new", "hi"],
             "chat send",
             "option",
             "--bot",
-            'the Father delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+            'the chief of staff delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
         ),
         (
             ["chat", "send", "--bot=father", "--new", "--", "new", "hi"],
             "chat send",
             "option",
             "--bot",
-            'the Father delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+            'the chief of staff delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
         ),
         (
             ["chat", "send", "--bot"],
             "chat send",
             "option",
             "--bot",
-            'the Father delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+            'the chief of staff delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
         ),
         (
             ["chat", "send", "--bot", "--new"],
             "chat send",
             "option",
             "--bot",
-            'the Father delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+            'the chief of staff delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
         ),
         # Step 6: FATHER_DENY
         (["serve"], "serve", "command", None, "'serve' is not allowed for bot 'father' (command)"),
@@ -769,3 +779,405 @@ def test_father_scope_remote_origin_refuses_non_remote_allowed(
         f"'{expected_cmd}' is not available while the user chats from a phone; "
         "ask the user to run it at the PC"
     )
+
+
+def test_head_rules_reflection_against_cli_registry() -> None:
+    """Every HEAD row is a real command with real options and valid positional counts."""
+    root = root_command()
+    reg = set(runner.REGISTRY.keys())
+    assert set(HEAD.keys()) <= reg
+
+    for path, head in HEAD.items():
+        assert head.rule.path == path
+        assert 0 <= head.rule.min_positionals <= head.rule.max_positionals
+        cmd = _find_command(root, path)
+
+        real_options: dict[str, bool] = {}
+        for param in getattr(cmd, "params", []):
+            opts = getattr(param, "opts", None)
+            if opts:
+                is_flag = bool(getattr(param, "is_flag", False))
+                for opt in opts:
+                    if opt.startswith("--"):
+                        real_options[opt] = is_flag
+
+        for opt_name, opt_kind in head.rule.options.items():
+            assert opt_name in real_options, f"Option {opt_name} not found in real command {path}"
+            assert real_options[opt_name] == (opt_kind == "flag"), (
+                f"Flag mismatch for {opt_name} in {path}"
+            )
+
+        for opt_name, _relation in head.option_binds:
+            assert opt_name in head.rule.options
+        for opt_name in head.required:
+            assert opt_name in head.rule.options
+        if head.exactly_one:
+            assert head.positional is not None
+            assert len(head.option_binds) == 1
+
+        args = [
+            p for p in getattr(cmd, "params", []) if getattr(p, "param_type_name", "") == "argument"
+        ]
+        if not args:
+            assert head.rule.min_positionals == 0
+        total_min = sum(
+            1 for a in args if getattr(a, "required", False) and getattr(a, "nargs", 1) == 1
+        )
+        assert head.rule.min_positionals >= total_min
+        if head.positional is not None and not head.exactly_one:
+            assert head.rule.min_positionals >= 1
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_path"),
+    [
+        (["bots", "schedules", "list", "analyst"], "bots schedules list"),
+        (["bots", "schedules", "show", "analyst", "daily"], "bots schedules show"),
+        (
+            [
+                "bots",
+                "schedules",
+                "add",
+                "analyst",
+                "daily",
+                "--every",
+                "2h",
+                "--prompt-file",
+                "p.md",
+            ],
+            "bots schedules add",
+        ),
+        (
+            [
+                "bots",
+                "schedules",
+                "add",
+                "--at",
+                "2026-11-23 09:00",
+                "--tz",
+                "UTC",
+                "--name",
+                "Daily",
+                "--paused",
+                "--",
+                "analyst",
+                "daily",
+            ],
+            "bots schedules add",
+        ),
+        (
+            [
+                "bots",
+                "schedules",
+                "edit",
+                "analyst",
+                "daily",
+                "--every",
+                "1h",
+                "--clear-model",
+            ],
+            "bots schedules edit",
+        ),
+        (["bots", "schedules", "pause", "analyst", "daily"], "bots schedules pause"),
+        (["bots", "schedules", "resume", "analyst", "daily"], "bots schedules resume"),
+        (["bots", "schedules", "delete", "analyst", "daily"], "bots schedules delete"),
+        (["bots", "schedules", "run", "analyst", "daily", "--ndjson"], "bots schedules run"),
+        (["bots", "schedules", "runs", "analyst"], "bots schedules runs"),
+        (
+            ["bots", "schedules", "runs", "analyst", "daily", "--limit", "10", "--status", "ok"],
+            "bots schedules runs",
+        ),
+        (
+            ["bots", "schedules", "preview", "--every", "2h", "--count", "3"],
+            "bots schedules preview",
+        ),
+        (["bots", "schedules", "status"], "bots schedules status"),
+        (["bots", "schedules", "config"], "bots schedules config"),
+    ],
+)
+def test_worker_scope_allows_its_own_schedules(argv: list[str], expected_path: str) -> None:
+    """A worker runs every schedules management row of Spec 32 5.3 on its own bot id."""
+    bot = _make_bot("analyst", platform_access="read")
+    assert parse_bot(argv, bot).path == expected_path
+    assert check_bot(argv, bot) == expected_path
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["bots", "schedules", "list", "other"],
+        ["bots", "schedules", "show", "other", "daily"],
+        ["bots", "schedules", "add", "other", "daily", "--every", "2h"],
+        ["bots", "schedules", "edit", "other", "daily", "--every", "2h"],
+        ["bots", "schedules", "pause", "other", "daily"],
+        ["bots", "schedules", "resume", "other", "daily"],
+        ["bots", "schedules", "delete", "other", "daily"],
+        ["bots", "schedules", "run", "other", "daily"],
+        ["bots", "schedules", "runs", "other"],
+    ],
+)
+def test_worker_scope_schedule_rows_are_bound_to_its_own_id(argv: list[str]) -> None:
+    """Every worker schedule row that names a bot refuses another bot id with reason 'bound'."""
+    bot = _make_bot("analyst", platform_access="read")
+    with pytest.raises(BotForbidden) as exc:
+        check_bot(argv, bot)
+    assert exc.value.code == "BOT_FORBIDDEN"
+    assert exc.value.reason == "bound"
+    assert exc.value.details["bot"] == "analyst"
+
+
+@pytest.mark.parametrize(
+    ("argv", "origin", "expected_code", "expected_reason"),
+    [
+        (["bots", "schedules", "run", "analyst", "daily"], "schedule", "BOT_FORBIDDEN", "schedule"),
+        (
+            ["bots", "schedules", "add", "analyst", "daily", "--every", "2h"],
+            "schedule",
+            "BOT_CONFIRM_REQUIRED",
+            "schedule",
+        ),
+        (
+            ["bots", "schedules", "edit", "analyst", "daily", "--every", "2h"],
+            "schedule",
+            "BOT_CONFIRM_REQUIRED",
+            "schedule",
+        ),
+        (
+            ["bots", "schedules", "delete", "analyst", "daily"],
+            "schedule",
+            "BOT_CONFIRM_REQUIRED",
+            "schedule",
+        ),
+        (
+            ["bots", "schedules", "resume", "analyst", "daily"],
+            "schedule",
+            "BOT_CONFIRM_REQUIRED",
+            "schedule",
+        ),
+        (
+            ["bots", "schedules", "add", "analyst", "daily", "--every", "2h"],
+            "remote",
+            "BOT_CONFIRM_REQUIRED",
+            "remote",
+        ),
+        (
+            ["bots", "schedules", "edit", "analyst", "daily", "--every", "2h"],
+            "remote",
+            "BOT_CONFIRM_REQUIRED",
+            "remote",
+        ),
+        (
+            ["bots", "schedules", "delete", "analyst", "daily"],
+            "remote",
+            "BOT_CONFIRM_REQUIRED",
+            "remote",
+        ),
+    ],
+)
+def test_worker_scope_origin_rules(
+    argv: list[str],
+    origin: str,
+    expected_code: str,
+    expected_reason: str,
+) -> None:
+    """Origin 'schedule' and 'remote' refuse the schedule rows of Spec 32 5.3."""
+    bot = _make_bot("analyst", platform_access="read")
+    with pytest.raises((BotForbidden, BotConfirmRequired)) as exc:
+        check_bot(argv, bot, origin=origin)
+    assert exc.value.code == expected_code
+    assert exc.value.reason == expected_reason
+    assert exc.value.details["command"] == " ".join(argv[:3])
+
+
+@pytest.mark.parametrize(
+    ("argv", "origin", "expected_path"),
+    [
+        (["bots", "schedules", "list", "analyst"], "schedule", "bots schedules list"),
+        (
+            ["bots", "schedules", "show", "analyst", "daily"],
+            "schedule",
+            "bots schedules show",
+        ),
+        (
+            ["bots", "schedules", "pause", "analyst", "daily"],
+            "schedule",
+            "bots schedules pause",
+        ),
+        (["bots", "schedules", "runs", "analyst"], "schedule", "bots schedules runs"),
+        (
+            ["bots", "schedules", "preview", "--every", "2h"],
+            "schedule",
+            "bots schedules preview",
+        ),
+        (["bots", "schedules", "status"], "schedule", "bots schedules status"),
+        (["bots", "schedules", "config"], "schedule", "bots schedules config"),
+        (
+            ["bots", "schedules", "run", "analyst", "daily"],
+            "remote",
+            "bots schedules run",
+        ),
+        (
+            ["bots", "schedules", "resume", "analyst", "daily"],
+            "remote",
+            "bots schedules resume",
+        ),
+        (
+            ["bots", "schedules", "pause", "analyst", "daily"],
+            "remote",
+            "bots schedules pause",
+        ),
+        (["bots", "schedules", "preview"], "remote", "bots schedules preview"),
+    ],
+)
+def test_worker_scope_origins_allow_reads_and_stops(
+    argv: list[str],
+    origin: str,
+    expected_path: str,
+) -> None:
+    """Scheduled runs may read and pause; a phone may run, resume and pause a schedule."""
+    bot = _make_bot("analyst", platform_access="read")
+    assert check_bot(argv, bot, origin=origin) == expected_path
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_code", "expected_reason", "expected_option"),
+    [
+        (
+            ["chat", "send", "--bot", "scout", "--new", "--schedule", "s_1", "--", "new", "hi"],
+            "BOT_FORBIDDEN",
+            "option",
+            "--schedule",
+        ),
+        (
+            ["chat", "send", "--bot", "scout", "--new", "--schedule=s_1", "--", "new", "hi"],
+            "BOT_FORBIDDEN",
+            "option",
+            "--schedule",
+        ),
+    ],
+)
+def test_father_scope_step_5a_refuses_chat_send_schedule(
+    argv: list[str],
+    expected_code: str,
+    expected_reason: str,
+    expected_option: str,
+) -> None:
+    """Step 5a: the chief never starts a scheduled turn."""
+    with pytest.raises(BotForbidden) as exc:
+        check_father(argv, "local")
+    assert exc.value.code == expected_code
+    assert exc.value.reason == expected_reason
+    assert exc.value.details["option"] == expected_option
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["bots", "schedules", "config", "--max-concurrent", "4"],
+        ["bots", "schedules", "config", "--max-concurrent=4"],
+        ["bots", "schedules", "config", "--timezone", "UTC"],
+        ["bots", "schedules", "config", "--timezone=UTC"],
+        ["bots", "schedules", "resume", "--all"],
+    ],
+)
+def test_father_scope_steps_5b_and_5c_require_confirmation(argv: list[str]) -> None:
+    """Steps 5b and 5c: changing the scheduler or resuming everything needs the user."""
+    with pytest.raises(BotConfirmRequired) as exc:
+        check_father(argv, "local")
+    assert exc.value.code == "BOT_CONFIRM_REQUIRED"
+    assert exc.value.details == {
+        "command": " ".join(argv[:3]),
+        "reason": "confirm",
+    }
+    assert str(exc.value) == confirm_message(" ".join(argv[:3]), argv)
+
+
+def test_father_scope_schedule_commands_without_options_are_allowed() -> None:
+    """The read-only scheduler commands and a single resume stay allowed for the chief."""
+    assert check_father(["bots", "schedules", "config"], "local") == "bots schedules config"
+    assert check_father(["bots", "schedules", "status"], "local") == "bots schedules status"
+    assert (
+        check_father(["bots", "schedules", "resume", "analyst", "daily"], "local")
+        == "bots schedules resume"
+    )
+    assert check_father(["bots", "schedules", "pause", "--all"], "local") == "bots schedules pause"
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_path"),
+    [
+        (["bots", "schedules", "pause", "--all"], "bots schedules pause"),
+        (["bots", "schedules", "pause", "analyst", "daily"], "bots schedules pause"),
+        (["bots", "schedules", "preview", "--every", "2h"], "bots schedules preview"),
+        (["bots", "schedules", "status"], "bots schedules status"),
+        (["bots", "schedules", "config"], "bots schedules config"),
+        (["runs", "list"], "runs list"),
+    ],
+)
+def test_father_scope_schedule_origin_allows_safe_commands(
+    argv: list[str],
+    expected_path: str,
+) -> None:
+    """Step 6a only refuses chaining and schedule changes; stopping stays safe."""
+    assert check_father(argv, "schedule") == expected_path
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_code", "expected_reason", "expected_message"),
+    [
+        (
+            ["chat", "send", "--bot", "scout", "--new", "--", "new", "t"],
+            "BOT_FORBIDDEN",
+            "schedule",
+            "'chat send' is not allowed in a scheduled run (schedule)",
+        ),
+        (
+            ["bots", "schedules", "run", "analyst", "daily"],
+            "BOT_FORBIDDEN",
+            "schedule",
+            "'bots schedules run' is not allowed in a scheduled run (schedule)",
+        ),
+        (
+            ["bots", "schedules", "add", "analyst", "daily", "--every", "2h"],
+            "BOT_CONFIRM_REQUIRED",
+            "schedule",
+            "'bots schedules add' is not available in a scheduled run; "
+            "ask the user to run: pbt bots schedules add analyst daily --every 2h",
+        ),
+        (
+            ["bots", "schedules", "edit", "analyst", "daily", "--every", "2h"],
+            "BOT_CONFIRM_REQUIRED",
+            "schedule",
+            "'bots schedules edit' is not available in a scheduled run; "
+            "ask the user to run: pbt bots schedules edit analyst daily --every 2h",
+        ),
+        (
+            ["bots", "schedules", "delete", "analyst", "daily"],
+            "BOT_CONFIRM_REQUIRED",
+            "schedule",
+            "'bots schedules delete' is not available in a scheduled run; "
+            "ask the user to run: pbt bots schedules delete analyst daily",
+        ),
+        (
+            ["bots", "schedules", "resume", "analyst", "daily"],
+            "BOT_CONFIRM_REQUIRED",
+            "schedule",
+            "'bots schedules resume' is not available in a scheduled run; "
+            "ask the user to run: pbt bots schedules resume analyst daily",
+        ),
+    ],
+)
+def test_father_scope_step_6a_schedule_origin(
+    argv: list[str],
+    expected_code: str,
+    expected_reason: str,
+    expected_message: str,
+) -> None:
+    """Step 6a: a scheduled run cannot chain or change schedules without the user."""
+    with pytest.raises((BotForbidden, BotConfirmRequired)) as exc:
+        check_father(argv, "schedule")
+    assert exc.value.code == expected_code
+    assert exc.value.reason == expected_reason
+    assert str(exc.value) == expected_message
+    resolved = " ".join(argv[:2]) if argv[0] == "chat" else " ".join(argv[:3])
+    assert exc.value.details["command"] == resolved
