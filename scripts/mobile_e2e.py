@@ -11,6 +11,11 @@ It also parses the pairing link with the app's own parser, starts a second remot
 `--tls`, and checks the served certificate fingerprint from the pairing link in the Node runner.
 That TLS check is the Node runner pinning the peer certificate; it is not a phone check.
 
+It prepares the bots of the home for the bot steps of the Node runner: the department `research`
+and the bot `analyst` with the fake `claude` harness. The runner receives the bot id in
+`VT_E2E_BOT`. After the runner the instruction file of the bot must start with the generated
+marker and the bots audit log must hold no chat text.
+
 Run from the repository root with the project venv: `make mobile-e2e`.
 """
 
@@ -36,11 +41,17 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from vector_trading.services.bots.instructions import MARKER
+
 __all__ = ["main"]
 
 ROOT = Path(__file__).resolve().parents[1]
 PAIR_RE = re.compile(r"^[0-9A-Z]{4}-[0-9A-Z]{4}$")
 DEVICE_RE = re.compile(r"^d_[0-9a-f]{10}$")
+
+#: The department and the bot the Node runner gets in ``VT_E2E_BOT``.
+E2E_DEPARTMENT_ID = "research"
+E2E_BOT_ID = "analyst"
 
 FAKE_HARNESS = '''#!@PYTHON@
 """Fake claude CLI for the mobile E2E check (stream-json, Spec 29 section 6.1)."""
@@ -152,6 +163,23 @@ def _prepare_home(home: Path) -> None:
     if harness.get("status") != "ready":
         raise E2EFailure("the fake claude harness is not ready")
     print("  fake claude harness configured")
+
+    print(f"  department {E2E_DEPARTMENT_ID}")
+    _cli(home, "departments", "create", E2E_DEPARTMENT_ID)
+    print(f"  bot {E2E_BOT_ID}")
+    bot = _cli(
+        home,
+        "bots",
+        "create",
+        E2E_BOT_ID,
+        "--department",
+        E2E_DEPARTMENT_ID,
+        "--harness",
+        "claude",
+    )["data"]
+    if bot.get("id") != E2E_BOT_ID or bot.get("department") != E2E_DEPARTMENT_ID:
+        raise E2EFailure(f"the bot {E2E_BOT_ID} was not created in {E2E_DEPARTMENT_ID}")
+    print(f"  bot {E2E_BOT_ID} in {E2E_DEPARTMENT_ID} with the claude harness")
 
 
 def _wait_health(
@@ -285,6 +313,7 @@ def _node_env(
             "VT_E2E_DEVICE_NAME": "Mobile E2E phone",
             "VT_E2E_PLATFORM": "android",
             "VT_E2E_SERVER_NAME": server_name,
+            "VT_E2E_BOT": E2E_BOT_ID,
         }
     )
     return env
@@ -471,6 +500,28 @@ def _check_server_json_gone(home: Path) -> None:
         raise E2EFailure("server.json was not removed when the server stopped")
 
 
+def _check_bots(home: Path, texts: list[str]) -> None:
+    """Check the bots of the home: the instruction file of the bot and the bots audit log."""
+    instruction = home / "bots" / E2E_BOT_ID / "CLAUDE.md"
+    if instruction.exists():
+        content = instruction.read_text(encoding="utf-8", errors="replace")
+        if not content.startswith(MARKER):
+            raise E2EFailure(f"{instruction.name} of bot '{E2E_BOT_ID}' has no generated marker")
+        print(f"  {instruction.name} of bot '{E2E_BOT_ID}' starts with the marker")
+    else:
+        print(f"  no {instruction.name} yet: the runner did not chat with the bot")
+
+    audit_path = home / "bots" / "audit.log"
+    if not audit_path.exists():
+        raise E2EFailure("the bots audit log was not written")
+    audit = audit_path.read_text(encoding="utf-8", errors="replace")
+    for text in texts:
+        if text in audit:
+            raise E2EFailure("the bots audit log holds chat text")
+    lines = [line for line in audit.splitlines() if line.strip()]
+    print(f"  bots audit log {len(lines)} lines, no chat text")
+
+
 def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
     home = Path(tempfile.mkdtemp(prefix="vt-mobile-e2e-")).resolve()
     port = _free_port()
@@ -510,6 +561,9 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
             node_err,
             with_link_check,
         )
+
+        print("  checking the bot of the home")
+        _check_bots(home, [chat_text, slow_text])
 
         print("  stopping the server")
         _stop_server(server)
