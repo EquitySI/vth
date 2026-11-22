@@ -147,6 +147,10 @@ def test_unlisted_options_are_refused() -> None:
         (["chat", "harnesses"], None, "command", None),
         (["runs", "--json", "list"], None, "command", None),
         (["nonsense"], None, "command", None),
+        # a command word is exactly one word: no joined spellings
+        (["runs list"], None, "command", None),
+        (["runs", "list show"], None, "command", None),
+        (["runs\tlist"], None, "command", None),
         # 403 option
         (["paper", "status", "--db", "/nonexistent/x.sqlite3"], None, "option", "--db"),
         (["runs", "show", "r_1", "--home", "/nonexistent"], None, "option", "--home"),

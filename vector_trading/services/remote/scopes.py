@@ -274,6 +274,10 @@ def check(argv: list[str], scope: str = "mobile") -> str:
     for elem in argv:
         if elem.startswith("-"):
             break
+        if any(ch.isspace() for ch in elem):
+            # A command word is exactly one registry word; a word with a space would only match
+            # because the words are joined below, and the command parser would read it differently.
+            raise CommandForbidden(elem, "command")
         words.append(elem)
         if len(words) == 3:
             break
