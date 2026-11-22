@@ -5,7 +5,8 @@ from __future__ import annotations
 import platform
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 
 from vector_trading import _core
 from vector_trading.server.context import Context, get_context
@@ -25,7 +26,9 @@ api = APIRouter()
 
 
 @root.get("/healthz", response_model=Health, tags=["service"])
-def healthz() -> Health:
+def healthz(request: Request) -> Any:
+    if getattr(request.app.state, "remote", False):
+        return JSONResponse({"status": "ok", "version": __version__})
     return Health(
         status="ok",
         service="vector-trading",

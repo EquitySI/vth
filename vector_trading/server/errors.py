@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from vector_trading import errors as vt_errors
+from vector_trading.services.remote.errors import RemoteError
 
 log = logging.getLogger("vector_trading.server")
 
@@ -27,10 +28,12 @@ def _body(
     request_id: str,
     problems: list[str] | None = None,
     details: dict[str, str] | None = None,
+    code: str | None = None,
 ) -> dict[str, object]:
     return {
         "error": {
             "kind": kind,
+            "code": code or kind,
             "message": message,
             "details": details or {},
             "problems": problems or [],
@@ -41,6 +44,15 @@ def _body(
 
 def install(app: FastAPI) -> None:
     """Register the exception handlers."""
+
+    @app.exception_handler(RemoteError)
+    async def _remote(_: Request, exc: RemoteError) -> JSONResponse:
+        request_id = "q_" + uuid.uuid4().hex[:10]
+        details = {str(k): str(v) for k, v in exc.details.items()}
+        return JSONResponse(
+            _body(exc.kind, exc.message, request_id, details=details, code=exc.kind),
+            status_code=exc.status_code,
+        )
 
     @app.exception_handler(vt_errors.VectorTradingError)
     async def _vt(_: Request, exc: Exception) -> JSONResponse:
