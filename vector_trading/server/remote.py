@@ -1,0 +1,503 @@
+"""Remote mode configuration, state, auth middleware, and endpoints (Spec 30 §3)."""
+
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import threading
+import time
+import unicodedata
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, field_validator
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from vector_trading.services.remote import audit, pairing, store
+from vector_trading.version import __version__
+
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+
+UNAUTH_MSG = "a valid device token is required; pair this phone again with: pbt remote pair"
+PAIR_INVALID_MSG = (
+    "the pairing code is wrong, used or expired; create a new one on the PC with: pbt remote pair"
+)
+
+
+@dataclass(frozen=True)
+class RemoteConfig:
+    """Configuration for remote companion mode (Spec 30 §3.1)."""
+
+    name: str  # server name shown on the phone
+    host: str  # advertised address
+    port: int  # advertised port
+
+
+class RemoteState:
+    """Process-wide state held on app.state.remote in remote mode."""
+
+    def __init__(
+        self,
+        config: RemoteConfig,
+        store_instance: store.RemoteStore,
+        rate_limiter: pairing.RateLimiter,
+        audit_log: audit.AuditLog,
+        home_label: str = "trading",
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self.config = config
+        self.store = store_instance
+        self.rate_limiter = rate_limiter
+        self.audit_log = audit_log
+        self.home_label = home_label
+        self.clock = clock or (lambda: datetime.now(UTC))
+        # Active streaming calls: call_id -> (cancel_token, device_id)
+        self.call_owners: dict[str, str] = {}
+        self.call_tokens: dict[str, Any] = {}
+        # Concurrency tracking: device_id -> set of active call_ids
+        self.active_device_streams: dict[str, set[str]] = {}
+        self.lock = threading.Lock()
+
+
+def make_error_body(
+    kind: str,
+    message: str,
+    details: dict[str, str] | None = None,
+    request_id: str | None = None,
+) -> dict[str, Any]:
+    """Build the Spec 26 / Spec 30 error body (Spec 30 §3.3)."""
+    req_id = request_id or ("q_" + secrets.token_hex(5))
+    return {
+        "error": {
+            "kind": kind,
+            "message": message,
+            "details": details or {},
+            "problems": [],
+            "request_id": req_id,
+        }
+    }
+
+
+def error_response(
+    kind: str,
+    message: str,
+    status_code: int,
+    details: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    """Build a JSONResponse with the Spec 30 error body."""
+    body = make_error_body(kind, message, details)
+    return JSONResponse(content=body, status_code=status_code, headers=headers)
+
+
+# Table 3.2 route matching
+def _is_public_route(method: str, path: str) -> bool:
+    if method == "GET" and path == "/healthz":
+        return True
+    return bool(method == "POST" and path == "/api/v1/remote/pair")
+
+
+def _is_table_route(method: str, path: str) -> bool:
+    if _is_public_route(method, path):
+        return True
+    if method == "GET" and path == "/api/v1/remote/me":
+        return True
+    if method == "POST" and path == "/api/v1/remote/unpair":
+        return True
+    if method == "GET" and path == "/api/v1/cli/commands":
+        return True
+    if method == "POST" and path == "/api/v1/cli":
+        return True
+    if method == "POST" and path == "/api/v1/cli/stream":
+        return True
+    return bool(method == "POST" and path.startswith("/api/v1/cli/") and path.endswith("/cancel"))
+
+
+UNAUTH_MSG = "a valid device token is required; pair this phone again with: pbt remote pair"
+PAIR_INVALID_MSG = (
+    "the pairing code is wrong, used or expired; create a new one on the PC with: pbt remote pair"
+)
+
+
+class RemoteAuthMiddleware:
+    """Enforces M-4 in remote mode: strict Bearer token authentication (Spec 30 §3.2)."""
+
+    def __init__(self, app: ASGIApp, remote_state: RemoteState) -> None:
+        self.app = app
+        self.state = remote_state
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = scope.get("method", "GET")
+        path = scope.get("path", "")
+        client_tuple = scope.get("client")
+        client_ip = client_tuple[0] if client_tuple else "127.0.0.1"
+        t0 = time.monotonic()
+
+        # 1. Public route check
+        if _is_public_route(method, path):
+            await self.app(scope, receive, send)
+            return
+
+        # 2. Extract Authorization header
+        headers = dict(scope.get("headers", []))
+        auth_raw = headers.get(b"authorization", b"").decode("latin-1").strip()
+
+        token: str | None = None
+        if auth_raw:
+            parts = auth_raw.split(" ", 1)
+            if len(parts) == 2 and parts[0].lower() == "bearer":
+                candidate = parts[1].strip()
+                if TOKEN_RE.match(candidate):
+                    token = candidate
+
+        # No token or malformed token: 401 UNAUTHORIZED
+        if token is None:
+            await self._reject(
+                send,
+                status=401,
+                kind="UNAUTHORIZED",
+                message=UNAUTH_MSG,
+                headers=[(b"www-authenticate", b"Bearer")],
+            )
+            dur = int((time.monotonic() - t0) * 1000)
+            self.state.audit_log.write(
+                device_id=None,
+                route="other",
+                command=None,
+                status=401,
+                ok=False,
+                code="UNAUTHORIZED",
+                reason=None,
+                duration_ms=dur,
+                client=client_ip,
+            )
+            return
+
+        # Lookup device in store
+        device = self.state.store.device_for_token(token)
+        if device is None or device.revoked:
+            await self._reject(
+                send,
+                status=401,
+                kind="UNAUTHORIZED",
+                message=UNAUTH_MSG,
+                headers=[(b"www-authenticate", b"Bearer")],
+            )
+            dur = int((time.monotonic() - t0) * 1000)
+            self.state.audit_log.write(
+                device_id=None,
+                route="other",
+                command=None,
+                status=401,
+                ok=False,
+                code="UNAUTHORIZED",
+                reason=None,
+                duration_ms=dur,
+                client=client_ip,
+            )
+            return
+
+        # 3. Authenticated request to a route outside Table 3.2 gets 404 NOT_FOUND
+        if not _is_table_route(method, path):
+            await self._reject(
+                send,
+                status=404,
+                kind="NOT_FOUND",
+                message="not found",
+            )
+            dur = int((time.monotonic() - t0) * 1000)
+            self.state.audit_log.write(
+                device_id=device.id,
+                route="other",
+                command=None,
+                status=404,
+                ok=False,
+                code="NOT_FOUND",
+                reason=None,
+                duration_ms=dur,
+                client=client_ip,
+            )
+            return
+
+        # 4. Touch device & attach to request state
+        self.state.store.touch(device.id, client_ip)
+        scope.setdefault("state", {})["device"] = device
+
+        await self.app(scope, receive, send)
+
+    async def _reject(
+        self,
+        send: Send,
+        status: int,
+        kind: str,
+        message: str,
+        details: dict[str, str] | None = None,
+        headers: list[tuple[bytes, bytes]] | None = None,
+    ) -> None:
+        body_dict = make_error_body(kind, message, details)
+        payload = json.dumps(body_dict).encode("utf-8")
+        out_headers: list[tuple[bytes, bytes]] = [
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(payload)).encode("ascii")),
+        ]
+        if headers:
+            out_headers.extend(headers)
+        await send(
+            {
+                "type": "http.response.start",
+                "status": status,
+                "headers": out_headers,
+            }
+        )
+        await send({"type": "http.response.body", "body": payload})
+
+
+# Pydantic Schemas for Remote Endpoints
+class ServerInfo(BaseModel):
+    name: str
+    version: str
+    home_label: str
+
+
+class PairRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=32)
+    device_name: str
+    platform: str
+
+    @field_validator("device_name")
+    @classmethod
+    def validate_device_name(cls, v: str) -> str:
+        trimmed = v.strip()
+        if not (1 <= len(trimmed) <= 64):
+            raise ValueError("device_name must be 1 to 64 characters after trimming whitespace")
+        if any(unicodedata.category(c) == "Cc" for c in trimmed):
+            raise ValueError("device_name must not contain Unicode control characters (Cc)")
+        return trimmed
+
+    @field_validator("platform")
+    @classmethod
+    def validate_platform(cls, v: str) -> str:
+        if v not in ("ios", "android"):
+            raise ValueError("platform must be 'ios' or 'android'")
+        return v
+
+
+class PairResponse(BaseModel):
+    device_id: str
+    token: str
+    scope: str
+    server: ServerInfo
+
+
+class MeResponse(BaseModel):
+    device_id: str
+    name: str
+    platform: str
+    scope: str
+    created: str
+    last_seen: str
+    server: ServerInfo
+
+
+class UnpairResponse(BaseModel):
+    device_id: str
+    revoked: bool
+
+
+router = APIRouter(prefix="/remote", tags=["remote"])
+
+
+def _get_remote_state(request: Request) -> RemoteState:
+    state = getattr(request.app.state, "remote", None)
+    if state is None or not isinstance(state, RemoteState):
+        raise HTTPException(status_code=500, detail="remote mode state not initialized")
+    return state
+
+
+@router.post("/pair", response_model=PairResponse)
+def pair(body: PairRequest, request: Request) -> Any:
+    """Redeem a pairing code and issue a device token (Spec 30 §3.4)."""
+    t0 = time.monotonic()
+    st = _get_remote_state(request)
+    client_tuple = request.client
+    client_ip = client_tuple.host if client_tuple else "127.0.0.1"
+
+    # 1. Rate limiter check
+    retry_after = st.rate_limiter.retry_after(client_ip)
+    if retry_after > 0:
+        dur = int((time.monotonic() - t0) * 1000)
+        st.audit_log.write(
+            device_id=None,
+            route="pair",
+            command=None,
+            status=429,
+            ok=False,
+            code="PAIR_RATE_LIMITED",
+            reason=None,
+            duration_ms=dur,
+            client=client_ip,
+        )
+        return error_response(
+            kind="PAIR_RATE_LIMITED",
+            message=f"too many wrong pairing codes; try again in {retry_after} s",
+            status_code=429,
+            details={"retry_after": str(retry_after)},
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    # 2. Normalize code
+    norm = pairing.normalize_code(body.code)
+    if norm is None:
+        st.rate_limiter.failure(client_ip)
+        dur = int((time.monotonic() - t0) * 1000)
+        st.audit_log.write(
+            device_id=None,
+            route="pair",
+            command=None,
+            status=401,
+            ok=False,
+            code="PAIR_CODE_INVALID",
+            reason=None,
+            duration_ms=dur,
+            client=client_ip,
+        )
+        return error_response(
+            kind="PAIR_CODE_INVALID",
+            message=PAIR_INVALID_MSG,
+            status_code=401,
+        )
+
+    # 3. Redeem in one transaction
+    redeem_result = st.store.redeem(
+        code=norm,
+        device_name=body.device_name,
+        platform=body.platform,
+        client=client_ip,
+    )
+    if redeem_result is None:
+        st.rate_limiter.failure(client_ip)
+        dur = int((time.monotonic() - t0) * 1000)
+        st.audit_log.write(
+            device_id=None,
+            route="pair",
+            command=None,
+            status=401,
+            ok=False,
+            code="PAIR_CODE_INVALID",
+            reason=None,
+            duration_ms=dur,
+            client=client_ip,
+        )
+        return error_response(
+            kind="PAIR_CODE_INVALID",
+            message=PAIR_INVALID_MSG,
+            status_code=401,
+        )
+
+    # 4. Success
+    st.rate_limiter.success(client_ip)
+    device, token = redeem_result
+    server_info = ServerInfo(
+        name=st.config.name,
+        version=__version__,
+        home_label=st.home_label,
+    )
+    dur = int((time.monotonic() - t0) * 1000)
+    st.audit_log.write(
+        device_id=device.id,
+        route="pair",
+        command=None,
+        status=200,
+        ok=True,
+        code=None,
+        reason=None,
+        duration_ms=dur,
+        client=client_ip,
+    )
+    return PairResponse(
+        device_id=device.id,
+        token=token,
+        scope=device.scope,
+        server=server_info,
+    )
+
+
+@router.get("/me", response_model=MeResponse)
+def me(request: Request) -> Any:
+    """Return caller's device status and server info (Spec 30 §3.6)."""
+    t0 = time.monotonic()
+    st = _get_remote_state(request)
+    device: store.Device = request.state.device
+    client_tuple = request.client
+    client_ip = client_tuple.host if client_tuple else "127.0.0.1"
+
+    server_info = ServerInfo(
+        name=st.config.name,
+        version=__version__,
+        home_label=st.home_label,
+    )
+    dur = int((time.monotonic() - t0) * 1000)
+    st.audit_log.write(
+        device_id=device.id,
+        route="me",
+        command=None,
+        status=200,
+        ok=True,
+        code=None,
+        reason=None,
+        duration_ms=dur,
+        client=client_ip,
+    )
+    return MeResponse(
+        device_id=device.id,
+        name=device.name,
+        platform=device.platform,
+        scope=device.scope,
+        created=device.created,
+        last_seen=device.last_seen,
+        server=server_info,
+    )
+
+
+@router.post("/unpair", response_model=UnpairResponse)
+def unpair(request: Request) -> Any:
+    """Revoke caller's device pairing (Spec 30 §3.6)."""
+    t0 = time.monotonic()
+    st = _get_remote_state(request)
+    device: store.Device = request.state.device
+    client_tuple = request.client
+    client_ip = client_tuple.host if client_tuple else "127.0.0.1"
+
+    st.store.revoke(device.id)
+    dur = int((time.monotonic() - t0) * 1000)
+    st.audit_log.write(
+        device_id=device.id,
+        route="unpair",
+        command=None,
+        status=200,
+        ok=True,
+        code=None,
+        reason=None,
+        duration_ms=dur,
+        client=client_ip,
+    )
+    return UnpairResponse(device_id=device.id, revoked=True)
+
+
+__all__ = [
+    "RemoteAuthMiddleware",
+    "RemoteConfig",
+    "RemoteState",
+    "error_response",
+    "make_error_body",
+    "router",
+]

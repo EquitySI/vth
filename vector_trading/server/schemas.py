@@ -597,3 +597,37 @@ class PoolResult(Out):
     members: list[PoolMember]
     suggestions: list[PoolSuggestion]
     candidates: int = 0
+
+
+class ServerInfo(Out):
+    name: str
+    version: str
+    home_label: str
+
+
+class PairRequest(BaseModel):
+    code: str
+    device_name: str
+    platform: str
+
+
+class PairResponse(Out):
+    device_id: str
+    token: str
+    scope: str
+    server: ServerInfo
+
+
+class MeResponse(Out):
+    device_id: str
+    name: str
+    platform: str
+    scope: str
+    created: str
+    last_seen: str
+    server: ServerInfo
+
+
+class UnpairResponse(Out):
+    device_id: str
+    revoked: bool

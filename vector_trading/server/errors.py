@@ -1,8 +1,9 @@
-"""One error shape for every failure (Spec 26 section 7)."""
+"""One error shape for every failure (Spec 26 section 7, Spec 30 section 3.3)."""
 
 from __future__ import annotations
 
 import logging
+import secrets
 import uuid
 
 from fastapi import FastAPI, Request
@@ -10,6 +11,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from vector_trading import errors as vt_errors
+from vector_trading.services.remote.errors import (
+    CommandForbidden,
+    PairCodeInvalid,
+    PairRateLimited,
+)
 
 log = logging.getLogger("vector_trading.server")
 
@@ -42,6 +48,49 @@ def _body(
 def install(app: FastAPI) -> None:
     """Register the exception handlers."""
 
+    @app.exception_handler(CommandForbidden)
+    async def _forbidden(_: Request, exc: CommandForbidden) -> JSONResponse:
+        request_id = "q_" + secrets.token_hex(5)
+        details = {"command": exc.command, "reason": exc.reason}
+        if exc.option is not None:
+            details["option"] = exc.option
+        return JSONResponse(
+            _body("FORBIDDEN_COMMAND", str(exc), request_id, details=details),
+            status_code=403,
+        )
+
+    @app.exception_handler(PairCodeInvalid)
+    async def _pair_code_invalid(_: Request, exc: PairCodeInvalid) -> JSONResponse:
+        request_id = "q_" + secrets.token_hex(5)
+        msg = (
+            "the pairing code is wrong, used or expired; "
+            "create a new one on the PC with: pbt remote pair"
+        )
+        return JSONResponse(
+            _body(
+                "PAIR_CODE_INVALID",
+                msg,
+                request_id,
+            ),
+            status_code=401,
+        )
+
+    @app.exception_handler(PairRateLimited)
+    async def _pair_rate_limited(_: Request, exc: PairRateLimited) -> JSONResponse:
+        request_id = "q_" + secrets.token_hex(5)
+        headers = {"Retry-After": str(exc.retry_after)}
+        details = {"retry_after": str(exc.retry_after)}
+        return JSONResponse(
+            _body(
+                "PAIR_RATE_LIMITED",
+                f"too many wrong pairing codes; try again in {exc.retry_after} s",
+                request_id,
+                details=details,
+            ),
+            status_code=429,
+            headers=headers,
+        )
+
     @app.exception_handler(vt_errors.VectorTradingError)
     async def _vt(_: Request, exc: Exception) -> JSONResponse:
         kind = type(exc).__name__
@@ -70,3 +119,6 @@ def install(app: FastAPI) -> None:
         request_id = "q_" + uuid.uuid4().hex[:10]
         log.exception("request %s failed", request_id, exc_info=exc)
         return JSONResponse(_body("InternalError", "internal error", request_id), status_code=500)
+
+
+__all__ = ["install"]

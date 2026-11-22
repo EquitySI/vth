@@ -1,9 +1,10 @@
-"""The FastAPI application: one process serving the API and the built UI (Spec 26)."""
+"""The FastAPI application: one process serving the API and the built UI (Spec 26, Spec 30)."""
 
 from __future__ import annotations
 
 import os
 import threading
+import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,9 +15,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from vector_trading.errors import ConfigError
 from vector_trading.host import discover_alphas
 from vector_trading.server import errors
 from vector_trading.server.context import Context
+from vector_trading.server.remote import (
+    RemoteAuthMiddleware,
+    RemoteConfig,
+    RemoteState,
+)
+from vector_trading.server.remote import (
+    router as remote_router,
+)
 from vector_trading.server.routes import (
     alphas,
     cli,
@@ -30,6 +40,10 @@ from vector_trading.server.routes import (
 from vector_trading.server.schemas import ErrorResponse
 from vector_trading.services import completion
 from vector_trading.services.jobs import JobManager
+from vector_trading.services.remote import remote_dir
+from vector_trading.services.remote.audit import AuditLog
+from vector_trading.services.remote.pairing import RateLimiter
+from vector_trading.services.remote.store import RemoteStore
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources import Http
 from vector_trading.services.store import Store
@@ -42,9 +56,38 @@ def create_app(
     settings: Settings | None = None,
     web_dist: Path | None = None,
     http_factory: Callable[[Any, Callable[[str], None] | None], Http] | None = None,
+    remote: RemoteConfig | None = None,
 ) -> FastAPI:
-    """Build the application. ``settings`` default to the ``VT_*`` environment."""
+    """Build the application (Spec 30 §3.1). ``settings`` default to the ``VT_*`` environment."""
     cfg = (settings or load_settings()).ensure()
+
+    # Determine remote configuration (Spec 30 §3.1)
+    if remote is None:
+        vt_remote = os.environ.get("VT_REMOTE")
+        if vt_remote == "1":
+            try:
+                remote_name = os.environ["VT_REMOTE_NAME"]
+                remote_host = os.environ["VT_REMOTE_HOST"]
+                remote_port = int(os.environ["VT_REMOTE_PORT"])
+                remote = RemoteConfig(name=remote_name, host=remote_host, port=remote_port)
+            except (KeyError, ValueError) as err:
+                raise ConfigError(
+                    f"invalid or missing remote configuration in environment: {err}"
+                ) from err
+
+    remote_state: RemoteState | None = None
+    if remote is not None:
+        r_dir = remote_dir(cfg.home)
+        r_store = RemoteStore(r_dir / "remote.sqlite3")
+        r_limiter = RateLimiter(clock=time.monotonic)
+        r_audit = AuditLog(r_dir / "audit.log")
+        remote_state = RemoteState(
+            config=remote,
+            store_instance=r_store,
+            rate_limiter=r_limiter,
+            audit_log=r_audit,
+            home_label=cfg.home.name,
+        )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -63,59 +106,79 @@ def create_app(
         finally:
             ctx.jobs.shutdown()
 
+    # In remote mode: docs_url, redoc_url, openapi_url are None (Spec 30 §3.1)
+    docs_url = None if remote_state is not None else "/docs"
+    redoc_url = None if remote_state is not None else "/redoc"
+    openapi_url = None if remote_state is not None else "/openapi.json"
+
     app = FastAPI(
         title="VectorTrading API",
         version=__version__,
         description="Research API: alphas, datasets, backtests, runs and editor intelligence.",
         lifespan=lifespan,
+        docs_url=docs_url,
+        redoc_url=redoc_url,
+        openapi_url=openapi_url,
         responses={
             404: {"model": ErrorResponse},
             409: {"model": ErrorResponse},
             422: {"model": ErrorResponse},
         },
     )
-    app.add_middleware(
-        CORSMiddleware, allow_origins=DEV_ORIGINS, allow_methods=["*"], allow_headers=["*"]
-    )
-    errors.install(app)
-    app.include_router(service.root)
-    v1 = APIRouter(prefix="/api/v1")
-    v1.include_router(cli.router)
-    # The REST routes below are deprecated: no client uses them any more (Spec 28). The gateway
-    # above is the one way in; these stay only while the service tests exercise them.
-    for router in (
-        service.api,
-        alphas.router,
-        sources.router,
-        data.router,
-        ohlcv.router,
-        runs.router,
-        optimizations.router,
-    ):
-        v1.include_router(router, deprecated=True)
-    app.include_router(v1)
+    app.state.remote = remote_state
 
-    if web_dist is not None:
-        dist = web_dist
-    elif os.environ.get("WEB_DIST"):  # the container image sets it
-        dist = Path(os.environ["WEB_DIST"])
+    if remote_state is not None:
+        # Remote mode wiring (Spec 30 §3.1, §3.2)
+        app.add_middleware(RemoteAuthMiddleware, remote_state=remote_state)
+        errors.install(app)
+        app.include_router(service.root)  # GET /healthz
+        v1 = APIRouter(prefix="/api/v1")
+        v1.include_router(cli.router)  # gateway /api/v1/cli/*
+        v1.include_router(remote_router)  # /api/v1/remote/*
+        app.include_router(v1)
+        # Note: no CORS middleware, no deprecated REST routes, no static files in remote mode
     else:
-        # An installed wheel carries the built UI inside the package (release.yml copies it
-        # there); a source checkout has it in web/dist.
-        packaged = Path(__file__).resolve().parents[1] / "webui"
-        dist = (
-            packaged
-            if (packaged / "index.html").is_file()
-            else (Path(__file__).resolve().parents[2] / "web" / "dist")
+        # Normal mode wiring
+        app.add_middleware(
+            CORSMiddleware, allow_origins=DEV_ORIGINS, allow_methods=["*"], allow_headers=["*"]
         )
-    if (dist / "index.html").is_file():
-        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+        errors.install(app)
+        app.include_router(service.root)
+        v1 = APIRouter(prefix="/api/v1")
+        v1.include_router(cli.router)
+        for router in (
+            service.api,
+            alphas.router,
+            sources.router,
+            data.router,
+            ohlcv.router,
+            runs.router,
+            optimizations.router,
+        ):
+            v1.include_router(router, deprecated=True)
+        app.include_router(v1)
 
-        @app.get("/{path:path}", include_in_schema=False)
-        def spa(path: str) -> FileResponse:  # client-side routes fall back to index.html
-            target = (dist / path).resolve()
-            if path and dist.resolve() in target.parents and target.is_file():
-                return FileResponse(target)
-            return FileResponse(dist / "index.html")
+        if web_dist is not None:
+            dist = web_dist
+        elif os.environ.get("WEB_DIST"):  # the container image sets it
+            dist = Path(os.environ["WEB_DIST"])
+        else:
+            # An installed wheel carries the built UI inside the package (release.yml copies it
+            # there); a source checkout has it in web/dist.
+            packaged = Path(__file__).resolve().parents[1] / "webui"
+            dist = (
+                packaged
+                if (packaged / "index.html").is_file()
+                else (Path(__file__).resolve().parents[2] / "web" / "dist")
+            )
+        if (dist / "index.html").is_file():
+            app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+            @app.get("/{path:path}", include_in_schema=False)
+            def spa(path: str) -> FileResponse:  # client-side routes fall back to index.html
+                target = (dist / path).resolve()
+                if path and dist.resolve() in target.parents and target.is_file():
+                    return FileResponse(target)
+                return FileResponse(dist / "index.html")
 
     return app

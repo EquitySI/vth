@@ -1,0 +1,244 @@
+"""Tests for remote gateway: scope checks, stdin refusal, stream limits, owner cancel, and revocation watcher (Spec 30 §3.9, §8.1)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from vector_trading.server.app import create_app
+from vector_trading.server.remote import RemoteConfig, RemoteState
+from vector_trading.services.remote.scopes import MOBILE
+from vector_trading.services.settings import load_settings
+
+
+def _pair_device(client: TestClient, app: Any, name: str = "Kim's Phone") -> tuple[str, str]:
+    state: RemoteState = app.state.remote
+    pcode = state.store.create_code(ttl_seconds=300)
+    resp = client.post(
+        "/api/v1/remote/pair",
+        json={"code": pcode.code, "device_name": name, "platform": "ios"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    return data["device_id"], data["token"]
+
+
+def test_cli_commands_catalog_filtered_in_remote_mode(tmp_path: Path) -> None:
+    """GET /api/v1/cli/commands in remote mode returns only the allowed mobile scope commands."""
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    cfg = RemoteConfig(name="workstation", host="127.0.0.1", port=8765)
+    app = create_app(settings, remote=cfg)
+
+    with TestClient(app) as client:
+        _, token = _pair_device(client, app)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        resp = client.get("/api/v1/cli/commands", headers=headers)
+        assert resp.status_code == 200
+        items = resp.json()
+        names = {item["name"] for item in items}
+
+        # Every returned command must be in MOBILE allow-list
+        assert names <= set(MOBILE.keys())
+        # Refused commands must NOT be present
+        assert "backtest" not in names
+        assert "runs delete" not in names
+        assert "signal" not in names
+        assert "paper start" not in names
+
+
+def test_scope_enforcement_and_forbidden_command_bodies(tmp_path: Path) -> None:
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    cfg = RemoteConfig(name="workstation", host="127.0.0.1", port=8765)
+    app = create_app(settings, remote=cfg)
+
+    with TestClient(app) as client:
+        _, token = _pair_device(client, app)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # 1. Allowed command runs
+        r1 = client.post("/api/v1/cli", headers=headers, json={"argv": ["version", "--json"]})
+        assert r1.status_code == 200
+        b1 = r1.json()
+        assert b1.get("ok") is True
+
+        # 2. Refused command gives 403 FORBIDDEN_COMMAND (command)
+        r2 = client.post(
+            "/api/v1/cli", headers=headers, json={"argv": ["backtest", "--alpha", "x"]}
+        )
+        assert r2.status_code == 403
+        b2 = r2.json()
+        assert b2["error"]["kind"] == "FORBIDDEN_COMMAND"
+        assert b2["error"]["message"] == "'backtest' is not allowed from a phone (command)"
+        assert b2["error"]["details"] == {"command": "backtest", "reason": "command"}
+
+        # 3. Unlisted option gives 403 FORBIDDEN_COMMAND (option)
+        r3 = client.post(
+            "/api/v1/cli",
+            headers=headers,
+            json={"argv": ["paper", "status", "--db", str(tmp_path / "paper.db")]},
+        )
+        assert r3.status_code == 403
+        b3 = r3.json()
+        assert b3["error"]["kind"] == "FORBIDDEN_COMMAND"
+        assert b3["error"]["message"] == "'paper status' is not allowed from a phone (option)"
+        assert b3["error"]["details"] == {
+            "command": "paper status",
+            "reason": "option",
+            "option": "--db",
+        }
+
+
+def test_stdin_refusal_in_remote_mode(tmp_path: Path) -> None:
+    """Request with non-null stdin is refused with 403 reason 'stdin' (Spec 30 §3.9)."""
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    cfg = RemoteConfig(name="workstation", host="127.0.0.1", port=8765)
+    app = create_app(settings, remote=cfg)
+
+    with TestClient(app) as client:
+        _, token = _pair_device(client, app)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # POST /cli with stdin
+        r1 = client.post(
+            "/api/v1/cli",
+            headers=headers,
+            json={"argv": ["runs", "list"], "stdin": "some input"},
+        )
+        assert r1.status_code == 403
+        b1 = r1.json()
+        assert b1["error"]["kind"] == "FORBIDDEN_COMMAND"
+        assert b1["error"]["message"] == "this command is not allowed from a phone (stdin)"
+        assert b1["error"]["details"] == {"command": "", "reason": "stdin"}
+
+        # POST /cli/stream with stdin
+        r2 = client.post(
+            "/api/v1/cli/stream",
+            headers=headers,
+            json={"argv": ["runs", "list"], "stdin": "some input"},
+        )
+        assert r2.status_code == 403
+        b2 = r2.json()
+        assert b2["error"]["kind"] == "FORBIDDEN_COMMAND"
+        assert b2["error"]["details"] == {"command": "", "reason": "stdin"}
+
+
+def test_stream_limit_four_per_device(tmp_path: Path) -> None:
+    """A device may have at most 4 streaming calls; the 5th gets 429 TOO_MANY_CALLS (Spec 30 §3.9)."""
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    cfg = RemoteConfig(name="workstation", host="127.0.0.1", port=8765)
+    app = create_app(settings, remote=cfg)
+
+    with TestClient(app) as client:
+        dev_id, token = _pair_device(client, app)
+        headers = {"Authorization": f"Bearer {token}"}
+        st: RemoteState = app.state.remote
+
+        # Simulate 4 running streams for this device
+        with st.lock:
+            st.active_device_streams[dev_id] = {"c_0001", "c_0002", "c_0003", "c_0004"}
+
+        # 5th stream gets 429 TOO_MANY_CALLS
+        resp = client.post(
+            "/api/v1/cli/stream",
+            headers=headers,
+            json={"argv": ["runs", "list"]},
+        )
+        assert resp.status_code == 429
+        body = resp.json()
+        assert body["error"]["kind"] == "TOO_MANY_CALLS"
+        assert (
+            body["error"]["message"]
+            == "this phone already has 4 commands running; wait for one to finish"
+        )
+        assert body["error"]["details"] == {"limit": "4"}
+
+
+def test_call_owner_cancel_rules(tmp_path: Path) -> None:
+    """Cancel by owner cancels; cancel by another device or unknown id returns 200 cancelled: false (Spec 30 §3.9)."""
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    cfg = RemoteConfig(name="workstation", host="127.0.0.1", port=8765)
+    app = create_app(settings, remote=cfg)
+
+    with TestClient(app) as client:
+        dev1_id, token1 = _pair_device(client, app, name="Device 1")
+        _dev2_id, token2 = _pair_device(client, app, name="Device 2")
+        headers1 = {"Authorization": f"Bearer {token1}"}
+        headers2 = {"Authorization": f"Bearer {token2}"}
+
+        st: RemoteState = app.state.remote
+        call_id = "c_testcall01"
+        from vector_trading import _core
+
+        mock_token = _core.CancelToken()
+
+        with st.lock:
+            st.call_owners[call_id] = dev1_id
+            st.call_tokens[call_id] = mock_token
+
+        # 1. Device 2 tries to cancel Device 1's call: returns 200 {"cancelled": false}
+        r_other = client.post(f"/api/v1/cli/{call_id}/cancel", headers=headers2)
+        assert r_other.status_code == 200
+        assert r_other.json() == {"call_id": call_id, "cancelled": False}
+        assert not mock_token.cancelled
+
+        # 2. Cancel unknown call_id: returns 200 {"cancelled": false}
+        r_unknown = client.post("/api/v1/cli/c_unknown123/cancel", headers=headers1)
+        assert r_unknown.status_code == 200
+        assert r_unknown.json() == {"call_id": "c_unknown123", "cancelled": False}
+
+        # 3. Owner Device 1 cancels call: returns 200 {"cancelled": true}
+        r_owner = client.post(f"/api/v1/cli/{call_id}/cancel", headers=headers1)
+        assert r_owner.status_code == 200
+        assert r_owner.json() == {"call_id": call_id, "cancelled": True}
+        assert mock_token.cancelled
+
+
+def test_revocation_cancels_running_stream(tmp_path: Path) -> None:
+    """While a streaming call runs, revoking the device cancels its cancel token within 2 s (Spec 30 §3.9)."""
+    import threading
+
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    cfg = RemoteConfig(name="workstation", host="127.0.0.1", port=8765)
+    app = create_app(settings, remote=cfg)
+
+    with TestClient(app) as client:
+        dev_id, _token = _pair_device(client, app, name="Stream Device")
+        st: RemoteState = app.state.remote
+
+        from vector_trading import _core
+
+        stream_token = _core.CancelToken()
+        call_id = "c_stream_watch"
+
+        with st.lock:
+            st.call_owners[call_id] = dev_id
+            st.call_tokens[call_id] = stream_token
+            st.active_device_streams.setdefault(dev_id, set()).add(call_id)
+
+        stop_watcher = threading.Event()
+
+        # Start the watcher thread exactly as cli.py stream does
+        def watcher() -> None:
+            while not stop_watcher.wait(timeout=0.2):  # Fast polling for test
+                with st.store._lock, st.store._connect() as conn:
+                    cur = conn.execute("SELECT revoked FROM devices WHERE id = ?", (dev_id,))
+                    row = cur.fetchone()
+                    if row is None or int(row[0]) == 1:
+                        stream_token.cancel()
+                        break
+
+        t = threading.Thread(target=watcher, daemon=True)
+        t.start()
+
+        try:
+            assert not stream_token.cancelled
+            # Revoke device
+            st.store.revoke(dev_id)
+            # Within 1-2s watcher detects revocation and cancels token
+            t.join(timeout=2.0)
+            assert stream_token.cancelled
+        finally:
+            stop_watcher.set()

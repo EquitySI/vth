@@ -1,0 +1,222 @@
+"""Tests for RemoteStore: pair codes, devices, hashing, and token storage (Spec 30 §8.1)."""
+
+from __future__ import annotations
+
+import concurrent.futures
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from vector_trading.errors import ConfigError
+from vector_trading.services.remote.store import Device, PairCode, RemoteStore
+
+
+def test_remote_store_create_and_pending(tmp_path: Path) -> None:
+    db_path = tmp_path / "remote" / "remote.sqlite3"
+    fake_time = datetime(2026, 11, 22, 10, 0, 0, tzinfo=UTC)
+    store = RemoteStore(db_path, clock=lambda: fake_time)
+
+    assert store.pending_codes() == 0
+    pcode = store.create_code(ttl_seconds=300, label="mobile-phone")
+    assert isinstance(pcode, PairCode)
+    assert pcode.id.startswith("pc_")
+    assert len(pcode.id) == 13  # pc_ + 10 hex
+    assert len(pcode.code) == 8
+    assert pcode.created == "2026-11-22T10:00:00Z"
+    assert pcode.expires == "2026-11-22T10:05:00Z"
+    assert pcode.label == "mobile-phone"
+    assert store.pending_codes() == 1
+
+
+def test_remote_store_redeem_once_and_expiry(tmp_path: Path) -> None:
+    db_path = tmp_path / "remote" / "remote.sqlite3"
+    fake_time = datetime(2026, 11, 22, 10, 0, 0, tzinfo=UTC)
+    store = RemoteStore(db_path, clock=lambda: fake_time)
+
+    pcode = store.create_code(ttl_seconds=300, label="test-device")
+
+    # Redeem once succeeds
+    res = store.redeem(
+        code=pcode.code,
+        device_name="Kim's Phone",
+        platform="ios",
+        client="192.168.1.50",
+    )
+    assert res is not None
+    dev, tok = res
+    assert isinstance(dev, Device)
+    assert dev.id.startswith("d_")
+    assert len(dev.id) == 12  # d_ + 10 hex
+    assert len(tok) == 43
+    assert dev.name == "Kim's Phone"
+    assert dev.platform == "ios"
+    assert dev.scope == "mobile"
+    assert dev.label == "test-device"
+    assert dev.last_ip == "192.168.1.50"
+    assert dev.revoked == 0
+    assert store.pending_codes() == 0
+
+    # Device found by token
+    active = store.device_for_token(tok)
+    assert active is not None
+    assert active.id == dev.id
+
+    # Second redemption of same code fails (single-use)
+    res2 = store.redeem(
+        code=pcode.code,
+        device_name="Second Phone",
+        platform="android",
+        client="192.168.1.51",
+    )
+    assert res2 is None
+
+    # Expired code cannot be redeemed
+    pcode_exp = store.create_code(ttl_seconds=60)
+    fake_time += timedelta(seconds=61)
+    res_exp = store.redeem(
+        code=pcode_exp.code,
+        device_name="Late Phone",
+        platform="ios",
+        client="192.168.1.52",
+    )
+    assert res_exp is None
+
+
+def test_concurrent_redeem_two_threads_one_wins(tmp_path: Path) -> None:
+    db_path = tmp_path / "remote" / "remote.sqlite3"
+    store = RemoteStore(db_path)
+    pcode = store.create_code(ttl_seconds=300)
+
+    def try_redeem(name: str) -> tuple[Device, str] | None:
+        return store.redeem(
+            code=pcode.code,
+            device_name=name,
+            platform="ios",
+            client="127.0.0.1",
+        )
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        f1 = executor.submit(try_redeem, "Phone 1")
+        f2 = executor.submit(try_redeem, "Phone 2")
+        r1 = f1.result()
+        r2 = f2.result()
+
+    # Exactly one succeeded and one failed
+    successes = [r for r in (r1, r2) if r is not None]
+    assert len(successes) == 1
+    failures = [r for r in (r1, r2) if r is None]
+    assert len(failures) == 1
+
+
+def test_hashes_only_in_sqlite_file(tmp_path: Path) -> None:
+    """Read the SQLite file bytes and assert neither code nor token occurs (Spec 30 §8.1)."""
+    db_path = tmp_path / "remote" / "remote.sqlite3"
+    store = RemoteStore(db_path)
+
+    pcode = store.create_code(ttl_seconds=300)
+    res = store.redeem(
+        code=pcode.code,
+        device_name="Audit Device",
+        platform="android",
+        client="10.0.0.1",
+    )
+    assert res is not None
+    _, tok = res
+
+    # Force SQLite to checkpoint WAL into the main database file
+    with store._lock, store._connect() as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+
+    # Read both db file and wal file if any
+    raw_bytes = db_path.read_bytes()
+    wal_path = Path(str(db_path) + "-wal")
+    if wal_path.is_file():
+        raw_bytes += wal_path.read_bytes()
+
+    assert pcode.code.encode("ascii") not in raw_bytes
+    assert tok.encode("ascii") not in raw_bytes
+
+
+def test_touch_sixty_second_rule(tmp_path: Path) -> None:
+    """Touch updates last_seen only after 60s or if client IP changes (Spec 30 §3.9, §8.1)."""
+    db_path = tmp_path / "remote" / "remote.sqlite3"
+    curr_time = datetime(2026, 11, 22, 10, 0, 0, tzinfo=UTC)
+    store = RemoteStore(db_path, clock=lambda: curr_time)
+
+    pcode = store.create_code(ttl_seconds=300)
+    res = store.redeem(
+        code=pcode.code,
+        device_name="Test Device",
+        platform="ios",
+        client="192.168.1.10",
+    )
+    assert res is not None
+    dev, tok = res
+    t0 = dev.last_seen
+
+    # 1. Calling touch after 30s with same IP: no update
+    curr_time += timedelta(seconds=30)
+    store.touch(dev.id, "192.168.1.10")
+    d1 = store.device_for_token(tok)
+    assert d1 is not None
+    assert d1.last_seen == t0
+    assert d1.last_ip == "192.168.1.10"
+
+    # 2. Calling touch with different IP: updates immediately
+    store.touch(dev.id, "192.168.1.20")
+    d2 = store.device_for_token(tok)
+    assert d2 is not None
+    assert d2.last_seen == "2026-11-22T10:00:30Z"
+    assert d2.last_ip == "192.168.1.20"
+
+    # 3. Calling touch after >= 60s with same IP: updates last_seen
+    curr_time += timedelta(seconds=65)
+    store.touch(dev.id, "192.168.1.20")
+    d3 = store.device_for_token(tok)
+    assert d3 is not None
+    assert d3.last_seen == "2026-11-22T10:01:35Z"
+
+
+def test_revoke_and_revoke_all(tmp_path: Path) -> None:
+    db_path = tmp_path / "remote" / "remote.sqlite3"
+    current_time = datetime(2026, 11, 22, 10, 0, 0, tzinfo=UTC)
+    store = RemoteStore(db_path, clock=lambda: current_time)
+
+    pc1 = store.create_code()
+    res1 = store.redeem(pc1.code, "Dev1", "ios", "1.1.1.1")
+    assert res1 is not None
+    d1, tok1 = res1
+
+    current_time += timedelta(seconds=1)
+    pc2 = store.create_code()
+    res2 = store.redeem(pc2.code, "Dev2", "android", "2.2.2.2")
+    assert res2 is not None
+    d2, tok2 = res2
+
+    # Revoking unknown raises ConfigError
+    with pytest.raises(ConfigError):
+        store.revoke("d_unknown")
+
+    # Revoke d1
+    revoked1 = store.revoke(d1.id)
+    assert revoked1.revoked == 1
+    assert revoked1.revoked_at is not None
+    assert store.device_for_token(tok1) is None
+    assert store.device_for_token(tok2) is not None
+
+    # Revoking already revoked returns device without error
+    revoked_again = store.revoke(d1.id)
+    assert revoked_again.revoked == 1
+
+    # Revoke all
+    revoked_all = store.revoke_all()
+    assert len(revoked_all) == 1  # Only d2 was active
+    assert revoked_all[0].id == d2.id
+    assert store.device_for_token(tok2) is None
+
+    # devices() lists newest first
+    all_devs = store.devices()
+    assert len(all_devs) == 2
+    assert all_devs[0].id == d2.id
+    assert all_devs[1].id == d1.id

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.cli.test_chat import _make_fake_agy
 from vector_trading.server.app import create_app
 from vector_trading.services.settings import load_settings
 
@@ -51,3 +52,53 @@ def test_the_command_list_matches_the_registry(client: TestClient) -> None:
     names = {r["name"] for r in rows}
     assert {"backtest", "runs list", "alphas list", "data download", "ohlcv catalog"} <= names
     assert "serve" not in names
+
+
+def test_chat_harnesses_through_gateway(client: TestClient) -> None:
+    """Regression test: 'chat harnesses' and 'chat harnesses list' work through gateway."""
+    res = client.post("/api/v1/cli", json={"argv": ["chat", "harnesses"]})
+    assert res.status_code == 200
+    out = res.json()
+    assert out["ok"] is True
+    assert out["schema"] == "vt.chat.harnesses.v1"
+    assert "items" in out["data"]
+    assert any(h["name"] == "agy" for h in out["data"]["items"])
+
+    res_list = client.post("/api/v1/cli", json={"argv": ["chat", "harnesses", "list"]})
+    assert res_list.status_code == 200
+    out_list = res_list.json()
+    assert out_list["ok"] is True
+    assert out_list["schema"] == "vt.chat.harnesses.v1"
+    assert out_list["data"] == out["data"]
+
+
+def test_chat_send_stream_deltas_through_gateway(client: TestClient) -> None:
+    """Regression test: chat send --ndjson streams delta events through the gateway."""
+    home: Path = client.app.state.ctx.settings.home
+    fake_bin = _make_fake_agy(home)
+
+    set_res = client.post(
+        "/api/v1/cli",
+        json={"argv": ["chat", "harnesses", "set", "agy", "--path", str(fake_bin)]},
+    )
+    assert set_res.status_code == 200
+    assert set_res.json()["ok"] is True
+
+    stream_res = client.post(
+        "/api/v1/cli/stream",
+        json={"argv": ["chat", "send", "--ndjson", "--new", "stream prompt"]},
+    )
+    assert stream_res.status_code == 200
+    events = [json.loads(line) for line in stream_res.text.splitlines() if line]
+    event_names = [e["event"] for e in events]
+    assert "start" in event_names
+    assert "delta" in event_names
+    assert "result" in event_names
+
+    deltas = [e["text"] for e in events if e.get("event") == "delta"]
+    assert "".join(deltas) == "hello world"
+
+    res_ev = next(e for e in events if e.get("event") == "result")
+    assert res_ev["ok"] is True
+    assert res_ev["schema"] == "vt.chat.send.v1"
+    assert res_ev["data"]["message"]["content"] == "hello world"
