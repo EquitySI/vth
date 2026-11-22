@@ -1,6 +1,7 @@
 """``chat`` commands: chat with coding agent CLI harnesses (Spec 29, Spec 28)."""
 
 import dataclasses
+import os
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -523,11 +524,22 @@ def add(app: typer.Typer) -> None:
             str | None, typer.Option("--reasoning", "-r", help="Reasoning / effort level.")
         ] = None,
         bot: Annotated[str | None, typer.Option("--bot", help="Bot ID.")] = None,
+        schedule: Annotated[
+            str | None,
+            typer.Option("--schedule", help="Schedule ID that owns this turn."),
+        ] = None,
     ) -> Result:
         """Send a prompt to an agent harness and stream the response."""
+        from datetime import UTC, datetime
+
+        from vector_trading.services.bots.authority import origin_of
+        from vector_trading.services.bots.errors import BotForbidden, ScheduleInvalid
+        from vector_trading.services.bots.schedule_store import ScheduleStore
+        from vector_trading.services.bots.triggers import local_text
         from vector_trading.services.chat import (
             ChatStore,
             SendRequest,
+            Session,
             get_config_path,
             get_db_path,
             get_driver,
@@ -539,25 +551,61 @@ def add(app: typer.Typer) -> None:
         store = ChatStore(get_db_path(home))
         cfg = load_config(get_config_path(home))
 
+        existing: Session | None = None
+        if not is_new and session_id is not None:
+            existing = store.get_session(session_id)
+            if existing is None:
+                raise ConfigError(f"Chat session '{session_id}' not found.")
+
+        schedule_obj: dict[str, Any] | None = None
+        schedule_zone = "UTC"
+        if schedule is not None:
+            if is_new or session_id is None:
+                if bot is None:
+                    raise ScheduleInvalid(
+                        "a new scheduled session needs a bot; add --bot <id>", reason="options"
+                    )
+                schedule_bot = bot
+            else:
+                if existing is None or existing.bot_id is None:
+                    raise ScheduleInvalid("a scheduled session needs a bot", reason="options")
+                schedule_bot = existing.bot_id
+            schedule_store = ScheduleStore(home, lambda: datetime.now(UTC))
+            schedule_obj = schedule_store.get(schedule_bot, schedule)
+            trigger = schedule_obj["trigger"]
+            schedule_zone = (
+                str(trigger["timezone"])
+                if trigger["kind"] in ("once", "cron")
+                else str(schedule_store.settings()["default_timezone"])
+            )
+            if existing is not None and existing.schedule_id != schedule:
+                raise BotForbidden(
+                    f"session '{existing.id}' belongs to another schedule", reason="session"
+                )
+
         if is_new or session_id is None:
             bot_obj = _load_bot_for_new(home, bot) if bot is not None else None
             h_name, driver, h_cfg, selected_model, selected_reasoning = _resolve_new_session_params(
                 cfg, harness, model, reasoning, bot_obj
             )
-            words = prompt_text.split()
-            title = " ".join(words[:6]) if words else "New chat"
+            if schedule_obj is not None:
+                stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+                title = f"{schedule_obj['name']} · {local_text(stamp, schedule_zone)}"
+            else:
+                words = prompt_text.split()
+                title = " ".join(words[:6]) if words else "New chat"
             sess = store.create_session(
                 harness=h_name,
                 model=selected_model,
                 title=title,
                 reasoning=selected_reasoning,
                 bot_id=bot,
+                schedule_id=schedule,
             )
         else:
-            sess_obj = store.get_session(session_id)
-            if sess_obj is None:
+            if existing is None:
                 raise ConfigError(f"Chat session '{session_id}' not found.")
-            sess = sess_obj
+            sess = existing
             bot_obj = _load_bot_for_session(home, sess, bot)
             h_name = harness or sess.harness
             driver = get_driver(h_name)
@@ -590,9 +638,13 @@ def add(app: typer.Typer) -> None:
             root = bots_root(home)
             b_dir = bot_dir(root, bot_obj.id)
             notice = materialize(root, bot_obj.id, driver.instruction_file)
-            origin = (
-                str(env.shared.extra.get("origin", "local")) if env.shared is not None else "local"
-            )
+            origin: str | None = None
+            if env.shared is not None:
+                shared_origin = env.shared.extra.get("origin")
+                if shared_origin is not None:
+                    origin = str(shared_origin)
+            if origin is None:
+                origin = origin_of(os.environ)
             req_cwd = b_dir
             req_env = {
                 "VT_HOME": str(home.resolve()),
