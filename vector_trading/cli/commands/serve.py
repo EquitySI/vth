@@ -1,15 +1,34 @@
-"""``serve``, ``ui`` and ``tui``: start a client (Spec 28 section 4.2, group clients)."""
+"""``serve``, ``ui`` and ``tui``: start a client (Spec 28 §4.2, Spec 30 §5)."""
 
+import os
 import shutil
+import socket
 import subprocess
 import threading
+import unicodedata
 import webbrowser
+from datetime import UTC, datetime
 from typing import Annotated
 
 import typer
 
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
+from vector_trading.services.remote import pairing, qr, remote_dir
+from vector_trading.services.remote.address import (
+    BANNER_NETWORK_LINES,
+    auto_select_address,
+    classify,
+)
+from vector_trading.services.remote.link import build_link
+from vector_trading.services.remote.server_json import (
+    is_server_live,
+    read_server_json,
+    remove_server_json,
+    write_server_json,
+)
+from vector_trading.services.remote.store import PairCode, RemoteStore
+from vector_trading.version import __version__
 
 
 def _local(host: str, allow_remote: bool) -> None:
@@ -21,8 +40,6 @@ def _local(host: str, allow_remote: bool) -> None:
 
 
 def _run_server(env: Env, host: str, port: int, reload: bool) -> None:
-    import os
-
     import uvicorn
 
     if env.settings.home:
@@ -32,22 +49,228 @@ def _run_server(env: Env, host: str, port: int, reload: bool) -> None:
     )
 
 
+def _format_banner(
+    name: str,
+    advertised_host: str,
+    port: int,
+    active_devices_count: int,
+    candidates: list[tuple[str, str]],
+    pair_code: PairCode | None = None,
+) -> str:
+    host_disp = f"[{advertised_host}]" if ":" in advertised_host else advertised_host
+    url = f"http://{host_disp}:{port}"
+    net_cls = classify(advertised_host)
+    net_line = BANNER_NETWORK_LINES.get(net_cls, "traffic is NOT encrypted")
+
+    addr_parts: list[str] = []
+    for c_ip, c_cls in candidates:
+        if c_ip == advertised_host:
+            addr_parts.append(f"{c_ip} {c_cls} (chosen)")
+        else:
+            addr_parts.append(f"{c_ip} {c_cls}")
+    addr_line = ", ".join(addr_parts)
+
+    lines = [
+        f'VectorTrading remote server "{name}" on {url}',
+        f"  network    {net_line}",
+        f"  devices    {active_devices_count} paired (list them with: pbt remote devices)",
+        (
+            "  phone      watch runs, datasets and paper trading, control paper trading, chat; "
+            "nothing else"
+        ),
+        f"  addresses  {addr_line}",
+    ]
+
+    if pair_code is not None:
+        code_disp = pairing.format_code(pair_code.code)
+        link = build_link(advertised_host, port, pair_code.code, name)
+        qr_block = qr.render(link)
+        lines.append(f"pair a phone: code {code_disp}, expires {pair_code.expires} (in 5 min)")
+        lines.append(f"  {link}")
+        lines.append(qr_block)
+
+    return "\n".join(lines)
+
+
 def add(app: typer.Typer) -> None:
     @cmd(app, "serve", "vt.serve.v1", gateway=False)
     def serve(
         env: Env,
-        host: Annotated[str, typer.Option(help="Address to bind.")] = "127.0.0.1",
-        port: Annotated[int, typer.Option(help="Port.")] = 8000,
+        host: Annotated[
+            str | None,
+            typer.Option(
+                help="Address to bind (default 127.0.0.1 without --remote, auto with --remote)."
+            ),
+        ] = None,
+        port: Annotated[
+            int | None,
+            typer.Option(help="Port (default 8000 without --remote, 8765 with --remote)."),
+        ] = None,
         allow_remote: Annotated[bool, typer.Option(help="Allow a non-local address.")] = False,
         reload: Annotated[bool, typer.Option(help="Reload on code changes (development).")] = False,
+        remote: Annotated[
+            bool, typer.Option("--remote", help="Start in remote companion mode.")
+        ] = False,
+        name: Annotated[
+            str | None, typer.Option(help="Server name shown on phone (with --remote).")
+        ] = None,
+        allow_public: Annotated[
+            bool, typer.Option(help="Allow binding public and any addresses.")
+        ] = False,
+        pair: Annotated[
+            bool, typer.Option(help="Create pairing code at startup (with --remote).")
+        ] = False,
     ) -> Result:
         """Start the gateway and the web UI (one process)."""
-        _local(host, allow_remote)
-        typer.echo(
-            f"VectorTrading on http://{host}:{port}  (gateway: /api/v1/cli, docs: /docs)", err=True
+        import ipaddress
+
+        import uvicorn
+
+        if not remote:
+            if host == "auto":
+                raise ConfigError("--host auto is only allowed with --remote")
+            if name is not None:
+                raise ConfigError("--name is only allowed with --remote")
+            if allow_public:
+                raise ConfigError("--allow-public is only allowed with --remote")
+            if pair:
+                raise ConfigError("--pair is only allowed with --remote")
+
+            final_host = host if host is not None else "127.0.0.1"
+            final_port = port if port is not None else 8000
+            _local(final_host, allow_remote)
+            typer.echo(
+                f"VectorTrading on http://{final_host}:{final_port} "
+                "(gateway: /api/v1/cli, docs: /docs)",
+                err=True,
+            )
+            _run_server(env, final_host, final_port, reload)
+            return Result("vt.serve.v1", {"host": final_host, "port": final_port}, "")
+
+        # --remote mode (Spec 30 §5.1)
+        if allow_remote:
+            raise ConfigError("use --allow-public with --remote")
+        if reload:
+            raise ConfigError("--reload is not allowed with --remote")
+
+        final_port = port if port is not None else 8765
+        if not (1 <= final_port <= 65535):
+            raise ConfigError("--port must be between 1 and 65535")
+
+        if name is None:
+            server_name = socket.gethostname()[:64]
+        else:
+            if len(name) < 1 or len(name) > 64:
+                raise ConfigError("--name must be between 1 and 64 characters")
+            if any(unicodedata.category(c).startswith("C") for c in name):
+                raise ConfigError("--name must not contain control characters")
+            server_name = name
+
+        is_auto = host is None or host == "auto"
+        if not is_auto and host is not None:
+            host_clean = host.strip()
+            try:
+                ipaddress.ip_address(host_clean)
+            except ValueError:
+                raise ConfigError(
+                    f"'{host_clean}' is not a valid IP literal. "
+                    "With --remote pass an IP literal or 'auto'; host names are refused."
+                ) from None
+            cls = classify(host_clean)
+            if cls == "invalid":
+                raise ConfigError(f"refusing to bind {host_clean}: invalid address")
+            if cls in ("public", "any") and not allow_public:
+                label = "all interfaces" if cls == "any" else "public address"
+                raise ConfigError(
+                    f"refusing to bind {host_clean} ({label}) without --allow-public. "
+                    "Use a VPN or LAN address, or pass --allow-public if you mean it."
+                )
+        else:
+            cls = "auto"
+            host_clean = "auto"
+
+        # Step 2: Check server.json
+        server_info = read_server_json(env.settings.home)
+        if server_info is not None and is_server_live(server_info):
+            existing_host = server_info.get("host")
+            existing_port = server_info.get("port")
+            existing_scheme = server_info.get("scheme", "http")
+            h_str = f"[{existing_host}]" if ":" in str(existing_host) else str(existing_host)
+            raise ConfigError(
+                f"a remote server already runs for this home at {existing_scheme}://{h_str}:{existing_port}"
+            )
+
+        # Step 3: Choose advertised address
+        if is_auto:
+            chosen_ip, candidates = auto_select_address()
+            bind_host = chosen_ip
+            advertised_host = chosen_ip
+        elif cls == "any":
+            chosen_ip, candidates = auto_select_address()
+            bind_host = host_clean
+            advertised_host = chosen_ip
+        else:
+            bind_host = host_clean
+            advertised_host = host_clean
+            _chosen, candidates = auto_select_address()
+            if not any(c[0] == advertised_host for c in candidates):
+                candidates.insert(0, (advertised_host, cls))
+
+        # Step 4: Write server.json and set env vars
+        now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        server_data = {
+            "pid": os.getpid(),
+            "host": advertised_host,
+            "port": final_port,
+            "bind": bind_host,
+            "name": server_name,
+            "started": now_iso,
+            "scheme": "http",
+            "version": __version__,
+        }
+        write_server_json(env.settings.home, server_data)
+
+        os.environ["VT_REMOTE"] = "1"
+        os.environ["VT_REMOTE_NAME"] = server_name
+        os.environ["VT_REMOTE_HOST"] = advertised_host
+        os.environ["VT_REMOTE_PORT"] = str(final_port)
+        if env.settings.home:
+            os.environ["VT_HOME"] = str(env.settings.home)
+
+        # Step 5: Check device count and create code if needed
+        r_dir = remote_dir(env.settings.home)
+        store = RemoteStore(r_dir / "remote.sqlite3")
+        active_devs = [d for d in store.devices() if d.revoked == 0]
+        pair_code: PairCode | None = None
+        if pair or not active_devs:
+            pair_code = store.create_code(ttl_seconds=300, label=None)
+
+        # Step 6: Print banner
+        banner_text = _format_banner(
+            name=server_name,
+            advertised_host=advertised_host,
+            port=final_port,
+            active_devices_count=len(active_devs),
+            candidates=candidates,
+            pair_code=pair_code,
         )
-        _run_server(env, host, port, reload)
-        return Result("vt.serve.v1", {"host": host, "port": port}, "")
+        typer.echo(banner_text, err=True)
+
+        # Step 7: Run uvicorn
+        try:
+            uvicorn.run(
+                "vector_trading.server.app:create_app",
+                host=bind_host,
+                port=final_port,
+                factory=True,
+                reload=False,
+                proxy_headers=False,
+                server_header=False,
+            )
+        finally:
+            remove_server_json(env.settings.home)
+
+        return Result("vt.serve.v1", {"host": bind_host, "port": final_port}, "")
 
     @cmd(app, "ui", "vt.ui.v1", gateway=False)
     def ui(

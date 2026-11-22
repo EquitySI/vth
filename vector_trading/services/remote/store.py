@@ -367,7 +367,7 @@ class RemoteStore:
         with self._lock, self._connect() as conn:
             cur = conn.execute(
                 "SELECT id, name, platform, scope, label, created, last_seen, last_ip, "
-                "revoked, revoked_at FROM devices ORDER BY created DESC"
+                "revoked, revoked_at FROM devices ORDER BY created DESC, rowid DESC"
             )
             return [
                 Device(

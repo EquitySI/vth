@@ -1,0 +1,273 @@
+"""``remote`` commands: manage pairing, devices and status (Spec 30 §5.6, Spec 28)."""
+
+import socket
+from typing import Annotated, Any
+
+import typer
+
+from vector_trading.cli import render
+from vector_trading.cli.runner import Env, Result, cmd
+from vector_trading.errors import ConfigError
+from vector_trading.services.remote import pairing, qr, remote_dir
+from vector_trading.services.remote.address import classify
+from vector_trading.services.remote.link import build_link
+from vector_trading.services.remote.server_json import is_server_live, read_server_json
+from vector_trading.services.remote.store import RemoteStore
+
+remote_app = typer.Typer(help="Manage remote companion devices and pairing.", no_args_is_help=True)
+
+__all__ = ["add"]
+
+
+def add(app: typer.Typer) -> None:
+    app.add_typer(remote_app, name="remote")
+
+    # -- pair -------------------------------------------------------------------------------------
+
+    @cmd(remote_app, "pair", "vt.remote.pair.v1", group="remote", gateway=False)
+    def pair_cmd(
+        env: Env,
+        ttl: Annotated[int, typer.Option(help="TTL in seconds (60..3600).")] = 300,
+        label: Annotated[str | None, typer.Option(help="Label for device (max 64 chars).")] = None,
+        host: Annotated[
+            str | None, typer.Option(help="Advertised host if server not running.")
+        ] = None,
+        port: Annotated[
+            int | None, typer.Option(help="Advertised port if server not running.")
+        ] = None,
+    ) -> Result:
+        """Create a pairing code and link for a phone."""
+        if ttl < 60 or ttl > 3600:
+            raise ConfigError("--ttl must be between 60 and 3600 seconds")
+        if label is not None and len(label) > 64:
+            raise ConfigError("--label must be at most 64 characters")
+
+        server_info = read_server_json(env.settings.home)
+        server_running = False
+        name: str
+        adv_host: str
+        adv_port: int
+
+        if server_info is not None and is_server_live(server_info):
+            server_running = True
+            adv_host = str(server_info["host"])
+            adv_port = int(server_info["port"])
+            name = str(server_info.get("name") or socket.gethostname()[:64])
+        else:
+            if host is not None and port is not None:
+                adv_host = host
+                adv_port = port
+                name = socket.gethostname()[:64]
+                server_running = False
+            else:
+                raise ConfigError(
+                    "no remote server is running for this home; start one with: "
+                    "pbt serve --remote (or pass --host and --port)"
+                )
+
+        r_dir = remote_dir(env.settings.home)
+        store = RemoteStore(r_dir / "remote.sqlite3")
+        code_rec = store.create_code(ttl_seconds=ttl, label=label)
+        code_display = pairing.format_code(code_rec.code)
+        link = build_link(adv_host, adv_port, code_rec.code, name)
+        network = classify(adv_host)
+        qr_text = qr.render(link)
+
+        data = {
+            "code": code_display,
+            "link": link,
+            "host": adv_host,
+            "port": adv_port,
+            "name": name,
+            "network": network,
+            "created": code_rec.created,
+            "expires": code_rec.expires,
+            "ttl_seconds": ttl,
+            "label": label,
+            "server_running": server_running,
+        }
+
+        host_disp = f"[{adv_host}]" if ":" in adv_host else adv_host
+        server_desc = f"{name} (http://{host_disp}:{adv_port})"
+        rec_text = render.record(
+            [
+                ("Code", code_display),
+                ("Expires", code_rec.expires),
+                ("Server", server_desc),
+                ("Link", link),
+            ]
+        )
+        body_parts = [
+            rec_text,
+            qr_text,
+            'On the phone: open VectorTrading, tap "Pair with a PC" and scan this code.',
+        ]
+        if not server_running:
+            body_parts.insert(0, render.warning("no remote server is running for this home yet"))
+        text_out = "\n\n".join(body_parts)
+
+        return Result("vt.remote.pair.v1", data, text_out)
+
+    # -- devices ----------------------------------------------------------------------------------
+
+    @cmd(remote_app, "devices", "vt.remote.devices.v1", group="remote", gateway=False)
+    def devices_cmd(env: Env) -> Result:
+        """List all paired devices, newest first."""
+        r_dir = remote_dir(env.settings.home)
+        store = RemoteStore(r_dir / "remote.sqlite3")
+        dev_list = store.devices()
+
+        items = [
+            {
+                "id": d.id,
+                "name": d.name,
+                "platform": d.platform,
+                "scope": d.scope,
+                "label": d.label,
+                "created": d.created,
+                "last_seen": d.last_seen,
+                "last_ip": d.last_ip,
+                "revoked": bool(d.revoked == 1),
+                "revoked_at": d.revoked_at,
+            }
+            for d in dev_list
+        ]
+
+        if not dev_list:
+            text_out = "No paired devices. Pair one with: pbt remote pair"
+        else:
+            rows = [
+                {
+                    "id": d.id,
+                    "name": d.name,
+                    "platform": d.platform,
+                    "label": d.label or "-",
+                    "created": d.created,
+                    "last_seen": d.last_seen,
+                    "last_ip": d.last_ip,
+                    "state": "revoked" if d.revoked == 1 else "active",
+                }
+                for d in dev_list
+            ]
+            text_out = render.table(
+                rows,
+                [
+                    ("id", "ID", "l"),
+                    ("name", "Name", "l"),
+                    ("platform", "Platform", "l"),
+                    ("label", "Label", "l"),
+                    ("created", "Created", "l"),
+                    ("last_seen", "Last seen", "l"),
+                    ("last_ip", "Last address", "l"),
+                    ("state", "State", "l"),
+                ],
+            )
+
+        return Result("vt.remote.devices.v1", {"items": items}, text_out)
+
+    # -- revoke -----------------------------------------------------------------------------------
+
+    @cmd(remote_app, "revoke", "vt.remote.revoke.v1", group="remote", gateway=False)
+    def revoke_cmd(
+        env: Env,
+        device_id: Annotated[str | None, typer.Argument(help="Device ID to revoke.")] = None,
+        all: Annotated[bool, typer.Option("--all", help="Revoke all active devices.")] = False,
+    ) -> Result:
+        """Revoke a paired device by ID or all active devices."""
+        if (device_id is None and not all) or (device_id is not None and all):
+            raise ConfigError("pass a device id or --all")
+
+        r_dir = remote_dir(env.settings.home)
+        store = RemoteStore(r_dir / "remote.sqlite3")
+
+        if all:
+            revoked_devs = store.revoke_all()
+            revoked_ids = [d.id for d in revoked_devs]
+            data = {"revoked": revoked_ids, "already_revoked": []}
+            if not revoked_ids:
+                text = "No active devices."
+            elif len(revoked_ids) == 1:
+                text = f"Revoked {revoked_ids[0]} ({revoked_devs[0].name})."
+            else:
+                text = f"Revoked {len(revoked_ids)} devices."
+            return Result("vt.remote.revoke.v1", data, text)
+
+        if device_id is None:
+            raise ConfigError("pass a device id or --all")
+        target_id = device_id
+        # Check if already revoked
+        with store._lock, store._connect() as conn:
+            cur = conn.execute("SELECT name, revoked FROM devices WHERE id = ?", (target_id,))
+            row = cur.fetchone()
+            if row is None:
+                raise ConfigError(f"device '{target_id}' not found")
+            dev_name = str(row["name"])
+            was_revoked = int(row["revoked"]) == 1
+
+        if was_revoked:
+            data = {"revoked": [], "already_revoked": [target_id]}
+            text = f"{target_id} was already revoked."
+        else:
+            store.revoke(target_id)
+            data = {"revoked": [target_id], "already_revoked": []}
+            text = f"Revoked {target_id} ({dev_name})."
+
+        return Result("vt.remote.revoke.v1", data, text)
+
+    # -- status -----------------------------------------------------------------------------------
+
+    @cmd(remote_app, "status", "vt.remote.status.v1", group="remote", gateway=False)
+    def status_cmd(env: Env) -> Result:
+        """Show status of the remote server and paired devices."""
+        server_info = read_server_json(env.settings.home)
+        is_live = server_info is not None and is_server_live(server_info)
+
+        server_dict: dict[str, Any] | None = None
+        if is_live and server_info is not None:
+            host_val = str(server_info["host"])
+            port_val = int(server_info["port"])
+            scheme_val = str(server_info.get("scheme", "http"))
+            host_disp = f"[{host_val}]" if ":" in host_val else host_val
+            url = f"{scheme_val}://{host_disp}:{port_val}"
+            net = classify(host_val)
+            server_dict = {
+                "pid": int(server_info["pid"]),
+                "host": host_val,
+                "port": port_val,
+                "bind": str(server_info["bind"]),
+                "name": str(server_info["name"]),
+                "started": str(server_info["started"]),
+                "url": url,
+                "network": net,
+            }
+
+        r_dir = remote_dir(env.settings.home)
+        store = RemoteStore(r_dir / "remote.sqlite3")
+        all_devs = store.devices()
+        active_cnt = sum(1 for d in all_devs if d.revoked == 0)
+        revoked_cnt = sum(1 for d in all_devs if d.revoked == 1)
+        pending_cnt = store.pending_codes()
+
+        data = {
+            "running": is_live,
+            "server": server_dict,
+            "devices": {
+                "active": active_cnt,
+                "revoked": revoked_cnt,
+            },
+            "pending_codes": pending_cnt,
+        }
+
+        rec_pairs = [
+            ("Server", "running" if is_live else "not running"),
+            ("Name", server_dict["name"] if server_dict else "-"),
+            ("URL", server_dict["url"] if server_dict else "-"),
+            ("Network", server_dict["network"] if server_dict else "-"),
+            ("Started", server_dict["started"] if server_dict else "-"),
+            ("PID", str(server_dict["pid"]) if server_dict else "-"),
+            ("Devices", f"{active_cnt} active, {revoked_cnt} revoked"),
+            ("Pending codes", str(pending_cnt)),
+        ]
+        text_out = render.record(rec_pairs)
+
+        return Result("vt.remote.status.v1", data, text_out)

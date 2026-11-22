@@ -19,6 +19,7 @@ from vector_trading.cli.commands import (
     data,
     paper,
     profiles,
+    remote,
     runs,
     serve,
 )
@@ -39,6 +40,7 @@ data.add(app)
 serve.add(app)
 paper.add(app)
 chat.add(app)
+remote.add(app)
 
 
 def root_command() -> Any:

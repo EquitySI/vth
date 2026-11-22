@@ -121,7 +121,7 @@ exists, has its text and JSON form and a test.
 | chat | `chat sessions list`, `chat sessions show`, `chat sessions new`, `chat sessions rename`, `chat sessions delete` | G | | [ ] |
 | chat | `chat search` | G | | [ ] |
 | chat | `chat send` | G | S | [ ] |
-| remote | `remote pair`, `remote devices`, `remote revoke`, `remote status`; `serve --remote` ([Spec 30](30_MOBILE_REMOTE.md) section 5) | | | [ ] |
+| remote | `remote pair`, `remote devices`, `remote revoke`, `remote status`; `serve --remote` ([Spec 30](30_MOBILE_REMOTE.md) section 5) | | | [x] |
 | clients | `serve`, `ui` (serve and open the browser), `tui` (start the terminal UI) | | | [x] |
 
 ### 4.3 Engine features the commands expose
