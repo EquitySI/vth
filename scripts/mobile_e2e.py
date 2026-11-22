@@ -7,18 +7,24 @@ under Node against it: pair, `me`, `runs list`, a streamed and a cancelled `chat
 command, revoke and 401. Finally it stops the server, checks that `server.json` is gone and that the
 audit log holds neither the token nor the chat text.
 
+It also parses the pairing link with the app's own parser, starts a second remote server with
+`--tls`, and checks the served certificate fingerprint from the pairing link in the Node runner.
+That TLS check is the Node runner pinning the peer certificate; it is not a phone check.
+
 Run from the repository root with the project venv: `make mobile-e2e`.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import queue
 import re
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -148,15 +154,36 @@ def _prepare_home(home: Path) -> None:
     print("  fake claude harness configured")
 
 
-def _wait_health(port: int, proc: subprocess.Popen[bytes], timeout: float = 20.0) -> dict[str, Any]:
-    url = f"http://127.0.0.1:{port}/healthz"
+def _wait_health(
+    port: int,
+    proc: subprocess.Popen[bytes],
+    *,
+    scheme: str = "http",
+    cafile: Path | None = None,
+    timeout: float = 20.0,
+) -> dict[str, Any]:
+    url = f"{scheme}://127.0.0.1:{port}/healthz"
     deadline = time.monotonic() + timeout
     last_error = ""
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise E2EFailure(f"the remote server exited early with code {proc.returncode}")
+        context: ssl.SSLContext | None = None
+        if scheme == "https":
+            if cafile is None or not cafile.is_file():
+                last_error = "the TLS certificate has not been written yet"
+                time.sleep(0.1)
+                continue
+            try:
+                context = ssl.create_default_context(cafile=str(cafile))
+            except (OSError, ssl.SSLError) as exc:
+                last_error = f"cannot load {cafile}: {exc}"
+                time.sleep(0.1)
+                continue
         try:
-            with urllib.request.urlopen(url, timeout=1.0) as response:
+            with urllib.request.urlopen(  # noqa: S310 - http(s) URL built here
+                url, timeout=1.0, context=context
+            ) as response:
                 body = json.load(response)
             if body.get("status") == "ok" and body.get("remote") is True:
                 return dict(body)
@@ -169,7 +196,14 @@ def _wait_health(port: int, proc: subprocess.Popen[bytes], timeout: float = 20.0
     )
 
 
-def _start_server(home: Path, port: int, out_path: Path, err_path: Path) -> subprocess.Popen[bytes]:
+def _start_server(
+    home: Path,
+    port: int,
+    out_path: Path,
+    err_path: Path,
+    *,
+    tls: bool = False,
+) -> subprocess.Popen[bytes]:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT)
     env["PYTHONUNBUFFERED"] = "1"
@@ -183,10 +217,11 @@ def _start_server(home: Path, port: int, out_path: Path, err_path: Path) -> subp
         "127.0.0.1",
         "--port",
         str(port),
+        *(["--tls"] if tls else []),
         "--home",
         str(home),
         "--name",
-        "mobile-e2e-pc",
+        "mobile-e2e-tls-pc" if tls else "mobile-e2e-pc",
     ]
     with out_path.open("wb") as out, err_path.open("wb") as err:
         return subprocess.Popen(  # noqa: S603 - argv and file handles are built here
@@ -237,7 +272,9 @@ def _revoke(home: Path, device_id: str) -> None:
         raise E2EFailure(f"revoke did not report {device_id}")
 
 
-def _node_env(home: Path, code: str, link: str, chat_text: str, slow_text: str) -> dict[str, str]:
+def _node_env(
+    code: str, link: str, chat_text: str, slow_text: str, server_name: str
+) -> dict[str, str]:
     env = os.environ.copy()
     env.update(
         {
@@ -247,23 +284,40 @@ def _node_env(home: Path, code: str, link: str, chat_text: str, slow_text: str) 
             "VT_E2E_SLOW_TEXT": slow_text,
             "VT_E2E_DEVICE_NAME": "Mobile E2E phone",
             "VT_E2E_PLATFORM": "android",
+            "VT_E2E_SERVER_NAME": server_name,
         }
     )
     return env
 
 
-def _run_node(
+def _tls_node_env(
+    link: str, code: str, cert_path: Path, fingerprint: str, server_name: str
+) -> dict[str, str]:
+    env = os.environ.copy()
+    env.update(
+        {
+            "VT_E2E_TLS_LINK": link,
+            "VT_E2E_TLS_CODE": code,
+            "VT_E2E_TLS_CERT": str(cert_path),
+            "VT_E2E_TLS_FP": fingerprint,
+            "VT_E2E_DEVICE_NAME": "Mobile E2E TLS phone",
+            "VT_E2E_PLATFORM": "android",
+            "VT_E2E_SERVER_NAME": server_name,
+        }
+    )
+    return env
+
+
+def _run_node_runner(
+    runner: Path,
     home: Path,
     port: int,
-    code: str,
-    link: str,
-    chat_text: str,
-    slow_text: str,
+    env: dict[str, str],
     err_path: Path,
-    with_link_check: bool,
+    *,
+    label: str = "node",
 ) -> dict[str, Any]:
     node = _node_binary()
-    runner = ROOT / "apps" / "mobile" / "e2e" / "runner.ts"
     register = ROOT / "apps" / "mobile" / "e2e" / "register.mjs"
     argv = [
         node,
@@ -277,9 +331,6 @@ def _run_node(
         "--port",
         str(port),
     ]
-    env = _node_env(home, code, link, chat_text, slow_text)
-    if with_link_check:
-        env["VT_E2E_WITH_LINK"] = "1"
 
     milestones: dict[str, dict[str, Any]] = {}
     with err_path.open("wb") as err:
@@ -293,7 +344,7 @@ def _run_node(
             text=True,
         )
         if proc.stdout is None or proc.stdin is None:
-            raise E2EFailure("the Node runner has no stdin or stdout pipe")
+            raise E2EFailure(f"the {label} runner has no stdin or stdout pipe")
         stdout = proc.stdout
         stdin = proc.stdin
         lines: queue.Queue[str | None] = queue.Queue()
@@ -303,54 +354,100 @@ def _run_node(
                 lines.put(line)
             lines.put(None)
 
-        threading.Thread(target=pump, name="node-e2e-output", daemon=True).start()
+        threading.Thread(target=pump, name=f"{label}-e2e-output", daemon=True).start()
         deadline = time.monotonic() + 180.0
         revoked = False
         try:
             while True:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise E2EFailure("the Node runner timed out")
+                    raise E2EFailure(f"the {label} runner timed out")
                 try:
                     line = lines.get(timeout=remaining)
                 except queue.Empty:
-                    raise E2EFailure("the Node runner timed out") from None
+                    raise E2EFailure(f"the {label} runner timed out") from None
                 if line is None:
                     break
                 try:
                     event = json.loads(line)
                 except json.JSONDecodeError:
                     raise E2EFailure(
-                        f"the Node runner printed a non-JSON line: {line.strip()!r}"
+                        f"the {label} runner printed a non-JSON line: {line.strip()!r}"
                     ) from None
                 name = str(event.get("event", ""))
-                print(f"  node {json.dumps(event, sort_keys=True)}")
+                print(f"  {label} {json.dumps(event, sort_keys=True)}")
                 milestones[name] = event
                 if name == "ready":
                     device_id = str(event.get("device_id", ""))
                     if not DEVICE_RE.match(device_id):
-                        raise E2EFailure(f"the runner reported a bad device id: {device_id}")
+                        raise E2EFailure(
+                            f"the {label} runner reported a bad device id: {device_id}"
+                        )
                     _revoke(home, device_id)
                     revoked = True
                     stdin.write("revoked\n")
                     stdin.flush()
                 if name == "failed":
-                    raise E2EFailure(f"the Node runner failed: {event.get('error')}")
+                    raise E2EFailure(f"the {label} runner failed: {event.get('error')}")
             proc.wait(timeout=20.0)
         finally:
             if proc.poll() is None:
                 proc.kill()
                 proc.wait(timeout=5.0)
     if proc.returncode != 0:
-        raise E2EFailure(f"the Node runner exited with code {proc.returncode}: {_tail(err_path)}")
+        raise E2EFailure(
+            f"the {label} runner exited with code {proc.returncode}: {_tail(err_path)}"
+        )
     if not revoked:
-        raise E2EFailure("the Node runner never reached the revoke step")
+        raise E2EFailure(f"the {label} runner never reached the revoke step")
     if "ok" not in milestones:
-        raise E2EFailure("the Node runner did not report success")
+        raise E2EFailure(f"the {label} runner did not report success")
     return milestones
 
 
-def _check_audit(home: Path, code: str, texts: list[str]) -> int:
+def _run_node(
+    home: Path,
+    port: int,
+    code: str,
+    link: str,
+    chat_text: str,
+    slow_text: str,
+    server_name: str,
+    err_path: Path,
+    with_link_check: bool,
+) -> dict[str, Any]:
+    env = _node_env(code, link, chat_text, slow_text, server_name)
+    if with_link_check:
+        env["VT_E2E_WITH_LINK"] = "1"
+    runner = ROOT / "apps" / "mobile" / "e2e" / "runner.ts"
+    return _run_node_runner(runner, home, port, env, err_path)
+
+
+def _run_tls_node(
+    home: Path,
+    port: int,
+    link: str,
+    code: str,
+    cert_path: Path,
+    fingerprint: str,
+    server_name: str,
+    err_path: Path,
+    with_link_check: bool,
+) -> dict[str, Any]:
+    env = _tls_node_env(link, code, cert_path, fingerprint, server_name)
+    if with_link_check:
+        env["VT_E2E_WITH_LINK"] = "1"
+    runner = ROOT / "apps" / "mobile" / "e2e" / "tls.ts"
+    return _run_node_runner(runner, home, port, env, err_path, label="node tls")
+
+
+def _certificate_fingerprint(cert_path: Path) -> str:
+    pem = cert_path.read_text(encoding="ascii")
+    der = ssl.PEM_cert_to_DER_cert(pem)
+    return hashlib.sha256(der).hexdigest()
+
+
+def _check_audit(home: Path, code: str, texts: list[str], *, min_lines: int = 6) -> int:
     audit_path = home / "remote" / "audit.log"
     if not audit_path.exists():
         raise E2EFailure("the audit log was not written")
@@ -363,7 +460,7 @@ def _check_audit(home: Path, code: str, texts: list[str]) -> int:
     if re.search(r"authorization|bearer", audit, re.IGNORECASE):
         raise E2EFailure("the audit log holds an authorization header")
     lines = [line for line in audit.splitlines() if line.strip()]
-    if len(lines) < 6:
+    if len(lines) < min_lines:
         raise E2EFailure(f"the audit log has only {len(lines)} lines")
     return len(lines)
 
@@ -403,7 +500,15 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
         chat_text = f"mobile e2e hello {suffix}"
         slow_text = f"mobile e2e slow {suffix}"
         milestones = _run_node(
-            home, port, code, link, chat_text, slow_text, node_err, with_link_check
+            home,
+            port,
+            code,
+            link,
+            chat_text,
+            slow_text,
+            str(pair.get("name", "")),
+            node_err,
+            with_link_check,
         )
 
         print("  stopping the server")
@@ -414,11 +519,82 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
 
         lines = _check_audit(home, code, [chat_text, slow_text])
         print(f"  audit log {lines} lines, no code, no chat text, no authorization header")
+
+        tls_milestones: dict[str, Any] = {}
         if with_tls_check:
-            print("  SKIP TLS check: serve --remote --tls is not on this main yet (issue #56)")
+            tls_port = _free_port()
+            tls_out_path = home / "tls-server.out"
+            tls_err_path = home / "tls-server.err"
+            tls_node_err = home / "tls-node.err"
+            cert_path = home / "remote" / "tls" / "cert.pem"
+
+            print(f"  serve --remote --tls on 127.0.0.1:{tls_port}")
+            server = _start_server(home, tls_port, tls_out_path, tls_err_path, tls=True)
+            tls_health = _wait_health(tls_port, server, scheme="https", cafile=cert_path)
+            print(f"  /healthz https {json.dumps(tls_health, sort_keys=True)}")
+
+            info_path = home / "remote" / "server.json"
+            try:
+                info = json.loads(info_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise E2EFailure(f"cannot read the TLS server.json: {exc}") from exc
+            if info.get("scheme") != "https":
+                raise E2EFailure("the TLS server.json does not say scheme=https")
+            fingerprint = info.get("fp")
+            if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+                raise E2EFailure("the TLS server.json has no valid certificate fingerprint")
+            actual_fingerprint = _certificate_fingerprint(cert_path)
+            if actual_fingerprint != fingerprint:
+                raise E2EFailure("server.json fp is not the SHA-256 of the certificate on disk")
+            print(f"  certificate sha256 {fingerprint}")
+
+            tls_pair = _cli(home, "remote", "pair")["data"]
+            tls_code = str(tls_pair["code"])
+            tls_link = str(tls_pair["link"])
+            if not PAIR_RE.match(tls_code):
+                raise E2EFailure(f"pbt remote pair returned a bad TLS code: {tls_code}")
+            if (
+                tls_pair.get("server_running") is not True
+                or int(tls_pair.get("port", 0)) != tls_port
+            ):
+                raise E2EFailure("pbt remote pair did not read the live TLS server.json")
+            if not tls_link.endswith(f"&fp={fingerprint}"):
+                raise E2EFailure("the TLS pairing link does not carry the fingerprint")
+            print(f"  TLS pairing code {tls_code} (link carries fp)")
+
+            tls_milestones = _run_tls_node(
+                home,
+                tls_port,
+                tls_link,
+                tls_code,
+                cert_path,
+                fingerprint,
+                str(tls_pair.get("name", "")),
+                tls_node_err,
+                with_link_check,
+            )
+
+            print("  stopping the TLS server")
+            _stop_server(server)
+            server = None
+            _check_server_json_gone(home)
+            print("  server.json removed (TLS)")
+
+            tls_lines = _check_audit(home, tls_code, [], min_lines=4)
+            if tls_lines <= lines:
+                raise E2EFailure("the TLS requests were not written to the audit log")
+            print(
+                f"  TLS audit log {tls_lines} lines, no code, no authorization header "
+                "(Node runner certificate check, not a phone)"
+            )
         else:
-            print("  SKIP TLS check: pass --with-tls-check after issue #56 merges")
+            print("  SKIP TLS check: disabled with --no-tls-check")
+        if not with_link_check:
+            print("  SKIP link parser check: disabled with --no-link-check")
+
         print(f"  node steps: {', '.join(sorted(milestones))}")
+        if tls_milestones:
+            print(f"  TLS node steps: {', '.join(sorted(tls_milestones))}")
 
         print("E2E PASSED")
         return 0
@@ -426,10 +602,9 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
         print(f"E2E FAILED: {exc}", file=sys.stderr)
         if server is not None:
             _stop_server(server)
-        if err_path.exists() and _tail(err_path):
-            print(f"server stderr:\n{_tail(err_path)}", file=sys.stderr)
-        if node_err.exists() and _tail(node_err):
-            print(f"node stderr:\n{_tail(node_err)}", file=sys.stderr)
+        for path in (err_path, node_err, home / "tls-server.err", home / "tls-node.err"):
+            if path.exists() and _tail(path):
+                print(f"{path.name}:\n{_tail(path)}", file=sys.stderr)
         return 1
     finally:
         if server is not None:
@@ -449,13 +624,29 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--with-link-check",
+        dest="with_link_check",
         action="store_true",
-        help="Also parse the pairing link with the app parser (issue #51).",
+        default=True,
+        help="Parse the pairing link with the app parser (default: on).",
+    )
+    parser.add_argument(
+        "--no-link-check",
+        dest="with_link_check",
+        action="store_false",
+        help="Skip the pairing link parser check.",
     )
     parser.add_argument(
         "--with-tls-check",
+        dest="with_tls_check",
         action="store_true",
-        help="Also verify the TLS scheme and fingerprint once issue #56 merges.",
+        default=True,
+        help="Run the HTTPS server and certificate fingerprint check (default: on).",
+    )
+    parser.add_argument(
+        "--no-tls-check",
+        dest="with_tls_check",
+        action="store_false",
+        help="Skip the TLS server and certificate fingerprint check.",
     )
     args = parser.parse_args(argv)
     return run(

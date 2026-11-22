@@ -5,12 +5,20 @@
 // this file only adds the orchestration and the few assertions the scenario needs.
 import { argv } from "../src/api/argv";
 import { RemoteError, unwrap } from "../src/api/errors";
-import { me, pair, type MeResponse, type PairResponse, type Target } from "../src/api/pairing";
+import {
+  me,
+  pair,
+  type MeResponse,
+  type PairResponse,
+  type PairingOptions,
+  type Target,
+} from "../src/api/pairing";
 import type { Envelope, CliEvent, Transport } from "../src/api/transport";
 import type { RunsPage } from "../src/api/types";
 import type { Pairing } from "../src/connection/store";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 
 export interface ChatStreamResult {
   envelope: Envelope;
@@ -29,7 +37,12 @@ export type RequiredEnvName =
   | "VT_E2E_CHAT_TEXT"
   | "VT_E2E_SLOW_TEXT"
   | "VT_E2E_DEVICE_NAME"
-  | "VT_E2E_PLATFORM";
+  | "VT_E2E_PLATFORM"
+  | "VT_E2E_SERVER_NAME"
+  | "VT_E2E_TLS_LINK"
+  | "VT_E2E_TLS_CODE"
+  | "VT_E2E_TLS_CERT"
+  | "VT_E2E_TLS_FP";
 
 // Static reads keep the Expo env-var lint rule satisfied; the values are test-only settings.
 const E2E_ENV: Record<RequiredEnvName, string | undefined> = {
@@ -39,6 +52,11 @@ const E2E_ENV: Record<RequiredEnvName, string | undefined> = {
   VT_E2E_SLOW_TEXT: process.env.VT_E2E_SLOW_TEXT,
   VT_E2E_DEVICE_NAME: process.env.VT_E2E_DEVICE_NAME,
   VT_E2E_PLATFORM: process.env.VT_E2E_PLATFORM,
+  VT_E2E_SERVER_NAME: process.env.VT_E2E_SERVER_NAME,
+  VT_E2E_TLS_LINK: process.env.VT_E2E_TLS_LINK,
+  VT_E2E_TLS_CODE: process.env.VT_E2E_TLS_CODE,
+  VT_E2E_TLS_CERT: process.env.VT_E2E_TLS_CERT,
+  VT_E2E_TLS_FP: process.env.VT_E2E_TLS_FP,
 };
 
 export function requiredEnv(name: RequiredEnvName): string {
@@ -47,6 +65,23 @@ export function requiredEnv(name: RequiredEnvName): string {
     throw new Error(`missing environment variable ${name}`);
   }
   return value;
+}
+
+export function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Waits on stdin for the orchestrator's revoke signal, then closes the reader. */
+export function waitForRevokeSignal(): Promise<string> {
+  const reader = createInterface({ input: process.stdin });
+  return new Promise((resolve, reject) => {
+    reader.once("line", (line) => {
+      reader.removeAllListeners("close");
+      reader.close();
+      resolve(line.trim());
+    });
+    reader.once("close", () => reject(new Error("stdin closed before the revoke signal")));
+  });
 }
 
 export function targetFromArgs(host: string, port: string): Target {
@@ -61,9 +96,10 @@ export async function pairDevice(
   target: Target,
   code: string,
   deviceName: string,
-  platform: "ios" | "android"
+  platform: "ios" | "android",
+  options?: PairingOptions
 ): Promise<{ pairing: Pairing; response: PairResponse }> {
-  const response = await pair(target, code, deviceName, platform);
+  const response = await pair(target, code, deviceName, platform, options);
   if (response.scope !== "mobile") {
     throw new Error(`unexpected scope: ${response.scope}`);
   }
@@ -77,6 +113,7 @@ export async function pairDevice(
     scheme: target.scheme,
     host: target.host,
     port: target.port,
+    ...(target.fp ? { fp: target.fp } : {}),
     token: response.token,
     deviceId: response.device_id,
     deviceName,
@@ -88,8 +125,11 @@ export async function pairDevice(
   return { pairing, response };
 }
 
-export async function whoAmI(pairing: Pairing): Promise<MeResponse> {
-  return me(pairing);
+export async function whoAmI(
+  pairing: Pairing,
+  options?: PairingOptions
+): Promise<MeResponse> {
+  return me(pairing, options);
 }
 
 export async function listRuns(transport: Transport): Promise<RunsPage> {

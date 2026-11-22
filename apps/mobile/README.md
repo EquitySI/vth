@@ -175,15 +175,22 @@ make mobile-e2e
 The script starts a real `pbt serve --remote` on loopback with a temporary home, writes a fake
 `claude` harness (stream-json, with a slow mode), creates a code with `pbt remote pair --json`, and
 runs `apps/mobile/e2e/runner.ts` under Node with the app's own `src/api` modules. The runner pairs,
-calls `me`, lists runs, streams a chat reply, cancels a slow reply, checks the 403 for
-`backtest`, then waits while the script revokes the device and checks the 401. Finally the script
-stops the server, checks `server.json` is gone and checks the audit log holds neither the token nor
-the chat text.
+calls `me`, parses the pairing link, lists runs, streams a chat reply, cancels a slow reply, checks
+the 403 for `backtest`, then waits while the script revokes the device and checks the 401. Finally
+the script stops the server, checks `server.json` is gone and checks the audit log holds neither the
+token nor the chat text.
+
+The script then starts a second server with `--tls`. `apps/mobile/e2e/tls.ts` reads the fingerprint
+from the pairing link, verifies that the served certificate has that SHA-256, refuses a wrong pin
+and drives the app's pairing, `me` and `runs list` code over HTTPS. This is the Node runner pinning
+the peer certificate, not a phone check: managed Expo cannot pin a certificate, as the TLS section
+above says.
+
+The link and TLS steps run by default. `scripts/mobile_e2e.py --no-link-check` and
+`--no-tls-check` skip them for a quicker run.
 
 `apps/mobile/e2e/register.mjs` is the small Node loader: it maps `expo/fetch` to the global fetch
-and runs `src/api` through Babel's TypeScript preset, so no app code is duplicated. The link parser
-check can be included with `scripts/mobile_e2e.py --with-link-check`. The TLS pairing path is not
-part of this end-to-end run yet.
+and runs `src/api` through Babel's TypeScript preset, so no app code is duplicated.
 
 ## Release builds
 
