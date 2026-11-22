@@ -13,6 +13,7 @@ export interface ConfirmPairProps {
   target: Target;
   code: string;
   deviceName: string;
+  serverName?: string | null;
   existingServerName?: string | null;
   onConfirm: () => void;
   onBack: () => void;
@@ -24,6 +25,7 @@ export function ConfirmPair({
   target,
   code: _code,
   deviceName,
+  serverName,
   existingServerName,
   onConfirm,
   onBack,
@@ -73,15 +75,31 @@ export function ConfirmPair({
 
       <View style={styles.row}>
         <Text style={[typography.caption, { color: colors.textSecondary }]}>
-          Host & Port:
+          Server Name:
         </Text>
         <Text
           style={[
             typography.body,
             { color: colors.text, fontWeight: "600", marginTop: 2 },
           ]}
+          testID="confirm-server-name"
         >
-          {target.host}:{target.port}
+          {serverName || target.host}
+        </Text>
+      </View>
+
+      <View style={[styles.row, { marginTop: spacing.sm }]}>
+        <Text style={[typography.caption, { color: colors.textSecondary }]}>
+          Server Address:
+        </Text>
+        <Text
+          style={[
+            typography.body,
+            { color: colors.text, fontWeight: "600", marginTop: 2 },
+          ]}
+          testID="confirm-address"
+        >
+          {`${target.host}:${target.port}`}
         </Text>
       </View>
 
@@ -94,6 +112,7 @@ export function ConfirmPair({
             typography.body,
             { color: colors.text, fontWeight: "600", marginTop: 2 },
           ]}
+          testID="confirm-device-name"
         >
           {deviceName}
         </Text>
@@ -188,6 +207,7 @@ export function ConfirmPair({
             typography.caption,
             { color: colors.danger, marginTop: spacing.md },
           ]}
+          testID="confirm-error"
         >
           {error}
         </Text>
@@ -200,6 +220,7 @@ export function ConfirmPair({
           variant="secondary"
           disabled={isLoading}
           style={{ flex: 1, marginRight: spacing.sm }}
+          testID="btn-confirm-back"
         />
         <Button
           title="Confirm & Pair"
@@ -209,6 +230,7 @@ export function ConfirmPair({
           disabled={!canConfirm}
           testID="btn-confirm-pair"
           style={{ flex: 1, marginLeft: spacing.sm }}
+          testID="btn-confirm-pair"
         />
       </View>
     </Card>
