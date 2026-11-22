@@ -42,7 +42,7 @@ describe("ConfirmPair TLS fingerprint (Spec 30 Section 6.7/6.10.1)", () => {
       fp: FP,
     });
 
-    expect(getByText("Encrypted, pinned")).toBeTruthy();
+    expect(getByText("Encrypted, not pinned")).toBeTruthy();
     expect(getByTestId("tls-fingerprint").props.children).toBe(
       FP.match(/.{1,8}/g)!.join(" ")
     );

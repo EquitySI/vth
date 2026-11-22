@@ -232,7 +232,7 @@ describe("PairScreen QR Scanning and Deep Link Flow (Issue #51)", () => {
       expect(getByText("Confirm Pairing")).toBeTruthy();
     });
 
-    expect(getByText("Encrypted, pinned")).toBeTruthy();
+    expect(getByText("Encrypted, not pinned")).toBeTruthy();
     expect(getByTestId("tls-fingerprint")).toBeTruthy();
     expect(mockPair).not.toHaveBeenCalled();
 

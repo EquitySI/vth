@@ -86,9 +86,11 @@ export function getEncryptionBadge(
 ): EncryptionBadge {
   if (hasPinnedFingerprint(scheme, fp)) {
     return {
-      badge: "Encrypted, pinned",
-      subtitle: "TLS certificate fingerprint confirmed on this phone",
-      color: "green",
+      // The app keeps the fingerprint but cannot check it against the certificate yet (managed
+      // Expo has no pinning API), so it must not claim the certificate is pinned.
+      badge: "Encrypted, not pinned",
+      subtitle: "This phone keeps the fingerprint but cannot check it yet; prefer a VPN",
+      color: "amber",
       requiresConfirm: false,
     };
   }

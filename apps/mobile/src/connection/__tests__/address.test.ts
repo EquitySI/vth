@@ -28,10 +28,10 @@ describe("Address Classification and Encryption Badge (Spec 30 Section 6.7 & 6.1
     });
   });
 
-  it("classifies HTTPS with pinned fingerprint as Encrypted, pinned regardless of host class", () => {
+  it("classifies HTTPS with a saved fingerprint as Encrypted, not pinned regardless of host class", () => {
     const badgeInfo = getEncryptionBadge("8.8.8.8", "https", "ab".repeat(32));
-    expect(badgeInfo.badge).toBe("Encrypted, pinned");
-    expect(badgeInfo.color).toBe("green");
+    expect(badgeInfo.badge).toBe("Encrypted, not pinned");
+    expect(badgeInfo.color).toBe("amber");
     expect(badgeInfo.requiresConfirm).toBe(false);
   });
 
