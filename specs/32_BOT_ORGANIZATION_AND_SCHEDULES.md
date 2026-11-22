@@ -2300,7 +2300,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
   (Scheduled badge in its session list), `web/src/pages/Chat.tsx` (Scheduled badge), `web/tests/schedules-tab.test.tsx`.
 - Spec: 12.4, 12.6, 12.7.
 - Done when: `cd web && npx tsc --noEmit && npx vitest run && npx vite build` exit 0.
-- [ ] ORG-12
+- [x] ORG-12
 
 ### ORG-13 Web: Schedules page, settings, pause and resume all (frontend, medium)
 

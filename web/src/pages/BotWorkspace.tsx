@@ -14,6 +14,7 @@ const TAB_LABELS: Record<string, string> = {
   skills: "Skills",
   memory: "Memory",
   files: "Files",
+  schedules: "Schedules",
   settings: "Settings",
   activity: "Activity",
 };
@@ -81,8 +82,8 @@ export function BotWorkspace() {
 
   // Tab definitions: Activity only for Father
   const availableTabs = isFather
-    ? ["chat", "instructions", "skills", "memory", "files", "settings", "activity"]
-    : ["chat", "instructions", "skills", "memory", "files", "settings"];
+    ? ["chat", "instructions", "skills", "memory", "files", "schedules", "settings", "activity"]
+    : ["chat", "instructions", "skills", "memory", "files", "schedules", "settings"];
 
   const currentTab = searchParams.get("tab") ?? "chat";
   const activeTab = availableTabs.includes(currentTab) ? currentTab : "chat";

@@ -5,6 +5,7 @@ import { ChatTab } from "./ChatTab";
 import { FilesTab } from "./FilesTab";
 import { InstructionsTab } from "./InstructionsTab";
 import { MemoryTab } from "./MemoryTab";
+import { SchedulesTab } from "./SchedulesTab";
 import { SettingsTab } from "./SettingsTab";
 import { SkillsTab } from "./SkillsTab";
 
@@ -18,6 +19,7 @@ export const BOT_TABS: Record<string, React.ComponentType<BotTabProps>> = {
   skills: SkillsTab,
   memory: MemoryTab,
   files: FilesTab,
+  schedules: SchedulesTab,
   settings: SettingsTab,
   activity: ActivityTab,
 };
@@ -28,6 +30,7 @@ export {
   FilesTab,
   InstructionsTab,
   MemoryTab,
+  SchedulesTab,
   SettingsTab,
   SkillsTab,
 };

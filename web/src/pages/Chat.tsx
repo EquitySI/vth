@@ -29,6 +29,7 @@ import {
 import { stream } from "../api/cli";
 import { type StreamHandle } from "../api/transport";
 import { Page } from "../components/Layout";
+import { Badge } from "../components/ui";
 
 export function Chat() {
   const qc = useQueryClient();
@@ -377,6 +378,11 @@ export function Chat() {
                             </Link>
                           );
                         })()}
+                        {s.schedule_id && (
+                          <Badge kind="accent" title={s.schedule_id}>
+                            Scheduled
+                          </Badge>
+                        )}
                       </div>
                       <div className="text-[10px] text-muted flex items-center gap-1.5 mt-0.5">
                         <span>{s.harness}</span>
