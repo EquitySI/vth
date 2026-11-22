@@ -4,9 +4,11 @@
 // It talks to a real remote server through the app's own API modules, prints one JSON milestone
 // per step on stdout, and waits on stdin for the orchestrator to revoke the device. The token and
 // the pairing code never appear in a milestone or in the runner's stderr.
+import { argv } from "../src/api/argv";
 import { createHttpTransport } from "../src/api/http";
-import { RemoteError } from "../src/api/errors";
-import type { Transport } from "../src/api/transport";
+import { RemoteError, unwrap } from "../src/api/errors";
+import type { CliEvent, Envelope, Transport } from "../src/api/transport";
+import type { BotsList, SendResult } from "../src/api/types";
 import { normalizeCrockfordCode, parsePairLink } from "../src/features/pair/link";
 import {
   cancelCall,
@@ -152,6 +154,62 @@ async function main(): Promise<void> {
     command: forbidden.details.command,
     reason: forbidden.details.reason,
   });
+
+  const e2eBot = process.env.VT_E2E_BOT;
+  if (e2eBot) {
+    const botsEnvelope = (await transport.run(argv.botsList())) as Envelope<BotsList>;
+    const botsData = unwrap(botsEnvelope);
+    check(
+      botsData.items.some((b) => b.id === e2eBot),
+      `bots list does not contain ${e2eBot}`
+    );
+    milestone("bots: list ok", { bot: e2eBot });
+
+    const botChatEvents: CliEvent[] = [];
+    const botHandle = transport.stream(
+      argv.chatSendBotNew(e2eBot, `${chatText} to ${e2eBot}`),
+      (event) => {
+        botChatEvents.push(event);
+      }
+    );
+    const botCallId = await botHandle.callId;
+    check(botCallId !== null, "bot chat send had no call id");
+    const botEnvelope = await botHandle.done;
+    check(botEnvelope.ok, "bot chat send failed");
+    const resultEvent = botChatEvents.find((event) => event.event === "result");
+    check(resultEvent !== undefined, "bot chat send streamed no result event");
+    const botSendResult = unwrap(botEnvelope) as SendResult;
+    check(
+      botSendResult.session?.bot_id === e2eBot,
+      `expected session.bot_id to be ${e2eBot}, got ${botSendResult.session?.bot_id}`
+    );
+    milestone(`bots: chat with ${e2eBot} ok`, {
+      bot: e2eBot,
+      call_id: botCallId,
+      session_id: botSendResult.session?.id,
+    });
+
+    let createForbidden: RemoteError | null = null;
+    try {
+      await transport.run(["bots", "create", "x"]);
+    } catch (error) {
+      if (error instanceof RemoteError) {
+        createForbidden = error;
+      } else {
+        throw error;
+      }
+    }
+    check(createForbidden !== null, "bots create was not refused");
+    check(createForbidden.status === 403, `bots create returned status ${createForbidden.status}`);
+    check(
+      createForbidden.kind === "FORBIDDEN_COMMAND",
+      `bots create returned kind ${createForbidden.kind}`
+    );
+    milestone("bots: create refused (403)", {
+      status: createForbidden.status,
+      kind: createForbidden.kind,
+    });
+  }
 
   const auditBefore = checkAudit(home, pairing.token, code, [chatText, slowText]);
   check(auditBefore.tokenAbsent, "the audit log holds the token");

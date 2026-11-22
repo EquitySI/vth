@@ -142,6 +142,20 @@ it needs the `EXPO_TOKEN` repository secret and the iOS credentials configured i
 (no secret is stored in this repository). See [apps/mobile/README.md](apps/mobile/README.md) for
 what cannot be checked without a device.
 
+### Bots (Bot Mode)
+
+VectorTrading supports persistent, named AI agents ("bots") organized into departments under the coordinator bot **the Father**. Each bot works in its own directory under `<home>/bots/<id>/` with dedicated instructions (`AGENT.md`), skills, memory notes, and workspace files.
+
+```bash
+pbt bots list                                       # Father, departments, and unassigned bots
+pbt bots create analyst --name "Analyst" --department research --harness claude
+pbt bots memory append analyst "Reviewed VN30F trend signals"
+pbt chat send --bot analyst --new -- new "What do the latest run metrics indicate?"
+pbt departments list / create ops --name "Operations"
+```
+
+Bots operate under strict path confinement and authorization scopes (`VT_BOT_ID`), with all mutations and command runs recorded in `<home>/bots/audit.log`. See [`docs/bots.md`](docs/bots.md) for architecture, configuration, and security limits, and [`docs/release-notes/bots.md`](docs/release-notes/bots.md) for release notes.
+
 ```bash
 pytest                                              # Python tests, including tests/cli
 cargo test --workspace                              # Rust core; apps/tui and apps/desktop/src-tauri have their own
