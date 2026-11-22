@@ -116,7 +116,12 @@ export function ConfirmPair({
       </View>
 
       {needsFingerprintConfirmation ? (
-        <View style={[styles.fingerprintBox, { backgroundColor: colors.surfaceSubtle, marginTop: spacing.md }]}>
+        <View
+          style={[
+            styles.fingerprintBox,
+            { backgroundColor: colors.surfaceSubtle, marginTop: spacing.md },
+          ]}
+        >
           <Text style={[typography.caption, { color: colors.textSecondary }]}>
             Certificate fingerprint (SHA-256)
           </Text>
