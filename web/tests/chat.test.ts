@@ -208,12 +208,15 @@ describe("chat command wrappers", () => {
       model: "m1",
       reasoning: "high",
       title: "New Chat",
+      bot: "analyst",
     });
     expect(newSess.id).toBe("s_100");
     expect(seen[seen.length - 1]).toEqual([
       "chat",
       "sessions",
       "new",
+      "--bot",
+      "analyst",
       "--harness",
       "agy",
       "--model",
@@ -224,7 +227,12 @@ describe("chat command wrappers", () => {
       "New Chat",
     ]);
 
-    // List
+    // List with bot
+    const listWithBot = await chatSessionsList(20, "analyst");
+    expect(listWithBot).toHaveLength(1);
+    expect(seen[seen.length - 1]).toEqual(["chat", "sessions", "list", "--limit", "20", "--bot", "analyst"]);
+
+    // List without bot
     const list = await chatSessionsList(20);
     expect(list).toHaveLength(1);
     expect(seen[seen.length - 1]).toEqual(["chat", "sessions", "list", "--limit", "20"]);
@@ -285,8 +293,68 @@ describe("chat command wrappers", () => {
 
     expect(
       chatSendArgv({
+        prompt: "hello",
+        isNew: true,
+        bot: "analyst",
+      }),
+    ).toEqual([
+      "chat",
+      "send",
+      "--ndjson",
+      "--new",
+      "--bot",
+      "analyst",
+      "--",
+      "new",
+      "hello",
+    ]);
+
+    expect(
+      chatSendArgv({
+        prompt: "hello",
+        isNew: true,
+        bot: "analyst",
+        harness: "claude",
+        model: "sonnet",
+        reasoning: "high",
+      }),
+    ).toEqual([
+      "chat",
+      "send",
+      "--ndjson",
+      "--new",
+      "--bot",
+      "analyst",
+      "--harness",
+      "claude",
+      "--model",
+      "sonnet",
+      "--reasoning",
+      "high",
+      "--",
+      "new",
+      "hello",
+    ]);
+
+    expect(
+      chatSendArgv({
         sessionId: "s_123",
         prompt: "continue conversation",
+      }),
+    ).toEqual([
+      "chat",
+      "send",
+      "--ndjson",
+      "s_123",
+      "continue conversation",
+    ]);
+
+    // Existing session never adds --bot
+    expect(
+      chatSendArgv({
+        sessionId: "s_123",
+        prompt: "continue conversation",
+        bot: "analyst",
       }),
     ).toEqual([
       "chat",

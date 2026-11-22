@@ -11,6 +11,8 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { botsList } from "../api/bots";
 import {
   type ChatSession,
   type HarnessInfo,
@@ -30,6 +32,18 @@ import { Page } from "../components/Layout";
 
 export function Chat() {
   const qc = useQueryClient();
+
+  // Bots
+  const botsQuery = useQuery({
+    queryKey: ["bots"],
+    queryFn: () => botsList(),
+    staleTime: 30_000,
+  });
+  const bots = botsQuery.data?.items ?? [];
+  const otherEnabledBots = bots
+    .filter((b) => b.id !== "father" && b.enabled)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const [selectedBot, setSelectedBot] = useState<string>("father");
 
   // Harnesses & Models
   const harnessesQuery = useQuery({
@@ -130,6 +144,7 @@ export function Chat() {
   // Active send state
   const [inputPrompt, setInputPrompt] = useState("");
   const [streamingText, setStreamingText] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
   const streamHandleRef = useRef<StreamHandle | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -176,8 +191,10 @@ export function Chat() {
 
   const handleNewSession = () => {
     setSelectedSessionId(null);
+    setSelectedBot("father");
     setStreamingText("");
     setInputPrompt("");
+    setNotice(null);
   };
 
   const handleDeleteSession = async (e: React.MouseEvent, id: string) => {
@@ -223,8 +240,10 @@ export function Chat() {
     setIsSending(true);
     setStreamingText("");
     setInputPrompt("");
+    setNotice(null);
 
     const isNew = !selectedSessionId;
+    const botToSend = isNew && selectedBot ? selectedBot : undefined;
     const argv = chatSendArgv({
       sessionId: selectedSessionId,
       prompt: text,
@@ -232,11 +251,14 @@ export function Chat() {
       model: modelToUse,
       reasoning: reasoningToUse,
       isNew,
+      bot: botToSend,
     });
 
     try {
       const handle = await stream(argv, (ev) => {
-        if (ev.event === "delta" && typeof ev.text === "string") {
+        if (ev.event === "notice" && typeof ev.message === "string") {
+          setNotice(ev.message);
+        } else if (ev.event === "delta" && typeof ev.text === "string") {
           setStreamingText((prev) => prev + ev.text);
         } else if (ev.event === "start" && ev.session && typeof ev.session.id === "string") {
           if (!selectedSessionId) {
@@ -339,7 +361,23 @@ export function Chat() {
                     }`}
                   >
                     <div className="min-w-0 flex-1 truncate pr-2">
-                      <div className="truncate">{s.title || "Untitled Chat"}</div>
+                      <div className="truncate flex items-center gap-1.5">
+                        <span className="truncate">{s.title || "Untitled Chat"}</span>
+                        {s.bot_id && (() => {
+                          const b = bots.find((item) => item.id === s.bot_id);
+                          const botName = b ? b.name : "deleted bot";
+                          return (
+                            <Link
+                              to={`/bots/${s.bot_id}?tab=chat&session=${s.id}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="chip !py-0 text-[10px] text-accent hover:underline shrink-0"
+                              title={`Open bot workspace for ${botName}`}
+                            >
+                              {botName}
+                            </Link>
+                          );
+                        })()}
+                      </div>
                       <div className="text-[10px] text-muted flex items-center gap-1.5 mt-0.5">
                         <span>{s.harness}</span>
                         <span>·</span>
@@ -367,9 +405,29 @@ export function Chat() {
 
         {/* Right Area: Chat Conversation */}
         <div className="flex flex-1 flex-col rounded-xl border border-line bg-panel overflow-hidden">
-          {/* Top Controls: Harness, Model, Settings */}
+          {/* Top Controls: Bot, Harness, Model, Settings */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-bg/50 px-4 py-2.5">
             <div className="flex flex-wrap items-center gap-3">
+              {/* Bot Picker */}
+              <div className="flex items-center gap-1.5 text-xs">
+                <span className="text-muted">Bot:</span>
+                <select
+                  aria-label="Bot"
+                  value={selectedBot}
+                  onChange={(e) => setSelectedBot(e.target.value)}
+                  disabled={!!selectedSessionId}
+                  className="input py-1 text-xs font-medium"
+                >
+                  <option value="father">Father</option>
+                  {otherEnabledBots.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                  <option value="">No bot (plain chat)</option>
+                </select>
+              </div>
+
               {/* Harness Picker */}
               <div className="flex items-center gap-1.5 text-xs">
                 <span className="text-muted">Harness:</span>
@@ -547,6 +605,18 @@ export function Chat() {
                 </div>
               </div>
             ))}
+
+            {/* Notice warning line above reply */}
+            {notice && (
+              <div className="flex flex-col items-start">
+                <div
+                  role="alert"
+                  className="mb-2 max-w-[85%] rounded-lg border border-warn bg-warn-bg px-3 py-2 text-xs text-warn"
+                >
+                  {notice}
+                </div>
+              </div>
+            )}
 
             {/* In-Flight Streaming Message */}
             {streamingText && (

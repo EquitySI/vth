@@ -284,6 +284,7 @@ export interface ChatSession {
   created_at: string;
   updated_at: string;
   message_count: number;
+  bot_id: string | null;
 }
 
 export interface ChatMessage {
@@ -341,8 +342,8 @@ export const chatReasoning = (harness: string, model?: string, refresh = false) 
     ...flag("refresh", refresh),
   ]);
 
-export const chatSessionsList = async (limit = 100) =>
-  (await run<{ items: ChatSession[] }>(["chat", "sessions", "list", ...opt("limit", limit)])).items;
+export const chatSessionsList = async (limit = 100, bot?: string) =>
+  (await run<{ items: ChatSession[] }>(["chat", "sessions", "list", ...opt("limit", limit), ...opt("bot", bot)])).items;
 
 export const chatSessionShow = (sessionId: string) =>
   run<{ session: ChatSession; messages: ChatMessage[] }>(["chat", "sessions", "show", sessionId]);
@@ -352,11 +353,13 @@ export const chatSessionNew = (b?: {
   model?: string;
   reasoning?: string;
   title?: string;
+  bot?: string;
 }) =>
   run<ChatSession>([
     "chat",
     "sessions",
     "new",
+    ...opt("bot", b?.bot),
     ...opt("harness", b?.harness),
     ...opt("model", b?.model),
     ...opt("reasoning", b?.reasoning),
@@ -379,9 +382,26 @@ export interface ChatSendBody {
   model?: string;
   reasoning?: string;
   isNew?: boolean;
+  bot?: string;
 }
 
 export function chatSendArgv(b: ChatSendBody): string[] {
+  if (b.bot && (b.isNew || !b.sessionId)) {
+    return [
+      "chat",
+      "send",
+      "--ndjson",
+      "--new",
+      "--bot",
+      b.bot,
+      ...opt("harness", b.harness),
+      ...opt("model", b.model),
+      ...opt("reasoning", b.reasoning),
+      "--",
+      "new",
+      b.prompt,
+    ];
+  }
   return [
     "chat",
     "send",
