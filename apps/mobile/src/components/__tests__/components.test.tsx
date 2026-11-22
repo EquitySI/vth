@@ -21,8 +21,6 @@ import { AlphasScreen } from "../../features/alphas/AlphasScreen";
 import { AlphaDetailScreen } from "../../features/alphas/AlphaDetailScreen";
 import { DatasetsScreen } from "../../features/data/DatasetsScreen";
 import { DatasetDetailScreen } from "../../features/data/DatasetDetailScreen";
-import { ChatScreen } from "../../features/chat/ChatScreen";
-import { SessionScreen } from "../../features/chat/SessionScreen";
 
 async function withTheme(component: React.ReactElement) {
   return await render(<ThemeProvider>{component}</ThemeProvider>);
@@ -174,8 +172,6 @@ describe("UI Components (Spec 30 Section 6.2 & 6.12)", () => {
       { name: "AlphaDetailScreen", component: <AlphaDetailScreen /> },
       { name: "DatasetsScreen", component: <DatasetsScreen /> },
       { name: "DatasetDetailScreen", component: <DatasetDetailScreen /> },
-      { name: "ChatScreen", component: <ChatScreen /> },
-      { name: "SessionScreen", component: <SessionScreen /> },
     ];
 
     placeholders.forEach(({ name, component }) => {

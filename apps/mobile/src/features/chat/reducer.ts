@@ -30,12 +30,12 @@ export function reduce(turn: Turn, event: CliEvent): Turn {
   }
 
   if (event.event === "start") {
-    let next = { ...turn };
+    const next = { ...turn };
     if (typeof event.call_id === "string") {
       next.callId = event.call_id;
     }
     if (typeof event.session === "object" && event.session !== null) {
-      next.sessionId = (event.session as any).id || next.sessionId;
+      next.sessionId = (event.session as { id?: string }).id || next.sessionId;
       next.phase = "streaming";
     }
     return next;
@@ -50,7 +50,7 @@ export function reduce(turn: Turn, event: CliEvent): Turn {
   }
 
   if (event.event === "result" && event.ok === true) {
-    const data = event.data as any;
+    const data = event.data as { message?: ChatMessage; session?: { id?: string } } | undefined;
     return {
       ...turn,
       phase: "done",
@@ -67,7 +67,7 @@ export function reduce(turn: Turn, event: CliEvent): Turn {
   }
 
   if (event.event === "error") {
-    const err = event.error as any;
+    const err = event.error as { code?: string; message?: string } | undefined;
     if (err?.code === "CANCELLED") {
       return {
         ...turn,
@@ -77,14 +77,17 @@ export function reduce(turn: Turn, event: CliEvent): Turn {
     return {
       ...turn,
       phase: "failed",
-      error: err?.message || "Unknown error",
+      error: err?.message || (typeof event.message === "string" ? event.message : "Unknown error"),
     };
   }
 
   return turn;
 }
 
-export function failTransport(turn: Turn, _error: RemoteError): Turn {
+export function failTransport(turn: Turn, _error?: RemoteError): Turn {
+  if (turn.phase === "done" || turn.phase === "failed" || turn.phase === "cancelled") {
+    return turn;
+  }
   return {
     ...turn,
     phase: "failed",
