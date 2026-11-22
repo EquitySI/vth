@@ -1357,7 +1357,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
 - `instructions.materialize` takes the instruction file name as an argument (`file: str`), so it
   does not need BOT-02's attribute.
 - Done when: `pytest -q tests/python/test_bots_content.py tests/python/test_bots_instructions.py` passes; lint and types clean.
-- [ ] BOT-07
+- [x] BOT-07
 
 ### BOT-08 `pbt bots` commands (B, backend, medium)
 
