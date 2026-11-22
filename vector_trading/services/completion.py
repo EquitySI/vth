@@ -20,8 +20,15 @@ from vector_trading.services import catalog
 from vector_trading.services.settings import Settings
 
 log = logging.getLogger("vector_trading.completion")
-#: Jedi keeps parser state that is not thread-safe; one analysis at a time.
+#: Jedi has one compiled subprocess per environment and its results are lazy: reading an item's
+#: name, type or description can still send a request over the same pipe. Every Jedi call,
+#: including reading its results, therefore happens while this lock is held.
 _JEDI_LOCK = threading.Lock()
+#: The start-up warm-up gives up when a request already owns the lock for this long.
+_JEDI_WARMUP_TIMEOUT_S = 5.0
+_JEDI_WARMUP_SOURCE = "import vector_trading\nvector_trading."
+_JEDI_WARMUP_LINE = 2
+_JEDI_WARMUP_COLUMN = 15
 _COLUMN = re.compile(r"""\bdf\s*\[\s*(["'])(\w*)$""")
 _TA_ATTR = re.compile(r"\bta\.(\w*)$")
 _REGISTER = re.compile(r"@register_alpha\([^)]*$")
@@ -84,17 +91,14 @@ def _prepare(source: str, line: int, column: int) -> tuple[str, int, int]:
     return _PRELUDE + source, line + 1, column
 
 
-def _jedi_items(
-    source: str, line: int, column: int, budget_ms: int
-) -> tuple[list[dict[str, Any]], bool]:
-    started = time.monotonic()
-    try:
-        prepared, ln, col = _prepare(source, line, column)
-        with _JEDI_LOCK:
-            completions = jedi.Script(prepared).complete(ln, col)
-    except Exception:
-        log.exception("jedi completion failed")
-        return [], True
+def _completion_items(prepared: str, line: int, column: int) -> list[dict[str, Any]]:
+    """Complete one prepared buffer and read every lazy Jedi attribute.
+
+    The caller holds :data:`_JEDI_LOCK`; Jedi may talk to its compiled subprocess while a
+    completion item's attributes are read, so materialising the items is part of the locked
+    section.
+    """
+    completions = jedi.Script(prepared).complete(line, column)
     items = []
     for c in completions[:200]:
         if c.name.startswith("_") and not c.name.startswith("__"):
@@ -111,7 +115,43 @@ def _jedi_items(
                 "deprecated": False,
             }
         )
+    return items
+
+
+def _jedi_items(
+    source: str, line: int, column: int, budget_ms: int
+) -> tuple[list[dict[str, Any]], bool]:
+    started = time.monotonic()
+    try:
+        prepared, ln, col = _prepare(source, line, column)
+        with _JEDI_LOCK:
+            items = _completion_items(prepared, ln, col)
+    except Exception:
+        log.exception("jedi completion failed")
+        return [], True
     return items, (time.monotonic() - started) * 1000 > budget_ms
+
+
+def warm_up() -> None:
+    """Pay the first Jedi call off the request path (called in a start-up thread).
+
+    The lock is acquired with a short timeout so a request that is already running is never
+    blocked by the warm-up. Once the warm-up owns the lock, a concurrent request waits for it
+    and then reuses the caches it filled.
+    """
+    try:
+        prepared, line, column = _prepare(
+            _JEDI_WARMUP_SOURCE, _JEDI_WARMUP_LINE, _JEDI_WARMUP_COLUMN
+        )
+        if not _JEDI_LOCK.acquire(timeout=_JEDI_WARMUP_TIMEOUT_S):
+            log.debug("jedi warm-up skipped: a completion is already running")
+            return
+        try:
+            _completion_items(prepared, line, column)
+        finally:
+            _JEDI_LOCK.release()
+    except Exception:
+        log.exception("jedi warm-up failed")
 
 
 def complete(
@@ -203,12 +243,13 @@ def hover(source: str, line: int, column: int) -> dict[str, Any]:
         prepared, ln, col = _prepare(source, line, column)
         with _JEDI_LOCK:
             names = jedi.Script(prepared).help(ln, col)
+            if not names:
+                return {"contents": ""}
+            description = names[0].description
+            doc = names[0].docstring(raw=True)
     except Exception:
         return {"contents": ""}
-    if names:
-        doc = names[0].docstring(raw=True)
-        return {"contents": f"```python\n{names[0].description}\n```\n\n{doc}".strip()}
-    return {"contents": ""}
+    return {"contents": f"```python\n{description}\n```\n\n{doc}".strip()}
 
 
 def signature(source: str, line: int, column: int) -> dict[str, Any]:
@@ -217,16 +258,15 @@ def signature(source: str, line: int, column: int) -> dict[str, Any]:
         prepared, ln, col = _prepare(source, line, column)
         with _JEDI_LOCK:
             sigs = jedi.Script(prepared).get_signatures(ln, col)
+            signatures = [
+                {
+                    "label": s.to_string(),
+                    "documentation": "",
+                    "parameters": [p.to_string() for p in s.params],
+                }
+                for s in sigs
+            ]
+            active_parameter = (sigs[0].index or 0) if sigs else 0
     except Exception:
         return {"signatures": [], "active_parameter": 0}
-    return {
-        "signatures": [
-            {
-                "label": s.to_string(),
-                "documentation": "",
-                "parameters": [p.to_string() for p in s.params],
-            }
-            for s in sigs
-        ],
-        "active_parameter": sigs[0].index or 0 if sigs else 0,
-    }
+    return {"signatures": signatures, "active_parameter": active_parameter}
