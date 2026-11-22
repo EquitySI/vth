@@ -77,6 +77,20 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="bots/[id]/schedules"
+        options={{
+          href: null,
+          title: "Schedules",
+        }}
+      />
+      <Tabs.Screen
+        name="bots/[id]/schedule/[sid]"
+        options={{
+          href: null,
+          title: "Schedule",
+        }}
+      />
+      <Tabs.Screen
         name="bots/[id]/chat"
         options={{
           href: null,

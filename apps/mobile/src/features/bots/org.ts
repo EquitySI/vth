@@ -16,7 +16,7 @@ export interface OrgResult {
 
 /**
  * Builds sections for SectionList following Spec 31 Section 9.2:
- * 1. Section "Father" with the Father bot (if present)
+ * 1. Section "Chief of staff" with the chief of staff bot (if present)
  * 2. One section per department in array order:
  *    - title = department.name
  *    - subtitle = department.description
@@ -43,11 +43,11 @@ export function buildOrgSections(
 
   const sections: BotSection[] = [];
 
-  // 1. Father section
+  // 1. Chief of staff section
   if (fatherBot) {
     sections.push({
       type: "father",
-      title: "Father",
+      title: "Chief of staff",
       data: [fatherBot],
     });
   }

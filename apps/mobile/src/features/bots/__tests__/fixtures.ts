@@ -6,12 +6,15 @@ import type {
   MemoryList,
   MemoryFile,
   ChatSession,
+  SchedulesList,
+  ScheduleDetail,
+  SchedulesRuns,
 } from "../../../api/types";
 
 export const mockFatherBot: BotInfo = {
   id: "father",
-  name: "Father",
-  description: "Manages every bot and department and can run the platform.",
+  name: "Chief of staff",
+  description: "Manages every bot, department and schedule and can run the platform.",
   kind: "father",
   enabled: true,
   department: null,
@@ -173,4 +176,153 @@ export const mockBotSession: ChatSession = {
   updated_at: "2026-11-22T05:01:57.165271+00:00",
   message_count: 4,
   bot_id: "analyst",
+  schedule_id: null,
+};
+
+export const mockScheduledSession: ChatSession = {
+  id: "s_8f2a1c3d",
+  harness: "claude",
+  model: "sonnet",
+  reasoning: null,
+  conversation_id: "3f7f2b9e-2c41-4a0e-9d8b-6a1d4f3e2c11",
+  title: "Morning report",
+  created_at: "2026-11-22T02:00:04Z",
+  updated_at: "2026-11-22T02:02:41Z",
+  message_count: 2,
+  bot_id: "analyst",
+  schedule_id: "morning-report",
+};
+
+// Spec 32 Section 10.3 (ScheduleInfo) and 10.13 (list and runs envelopes).
+export const mockMorningSchedule: ScheduleDetail = {
+  bot_id: "analyst",
+  id: "morning-report",
+  name: "Morning report",
+  prompt: "Write the morning report of yesterday's runs into files/reports/.",
+  trigger: { kind: "cron", cron: "0 9 * * 1-5", timezone: "Asia/Ho_Chi_Minh" },
+  trigger_text: "cron 0 9 * * 1-5 (Asia/Ho_Chi_Minh)",
+  enabled: true,
+  status: "active",
+  session: "new",
+  harness: null,
+  model: null,
+  reasoning: null,
+  misfire: "run-once",
+  catchup_minutes: 360,
+  timeout_minutes: 30,
+  fires_per_day: 1,
+  next_run_at: "2026-11-23T02:00:00Z",
+  last_run: {
+    run_id: "morning-report.20261122T020003Z",
+    status: "ok",
+    started_at: "2026-11-22T02:00:03Z",
+    finished_at: "2026-11-22T02:02:41Z",
+  },
+  session_id: null,
+  created_at: "2026-11-21T05:00:00Z",
+  updated_at: "2026-11-21T05:00:00Z",
+  created_by: "user",
+  next_runs: [
+    "2026-11-23T02:00:00Z",
+    "2026-11-24T02:00:00Z",
+    "2026-11-25T02:00:00Z",
+    "2026-11-26T02:00:00Z",
+    "2026-11-27T02:00:00Z",
+  ],
+};
+
+export const mockHourlySchedule: ScheduleDetail = {
+  bot_id: "scout",
+  id: "hourly-scan",
+  name: "Hourly scan",
+  prompt: "Scan the new runs.",
+  trigger: {
+    kind: "interval",
+    minutes: 60,
+    anchor: "2026-11-22T05:00:00Z",
+  },
+  trigger_text: "every 1h",
+  enabled: false,
+  status: "paused",
+  session: "reuse",
+  harness: "claude",
+  model: "sonnet",
+  reasoning: null,
+  misfire: "skip",
+  catchup_minutes: 360,
+  timeout_minutes: 10,
+  fires_per_day: 24,
+  next_run_at: null,
+  last_run: {
+    run_id: "hourly-scan.20261122T060002Z",
+    status: "failed",
+    started_at: "2026-11-22T06:00:02Z",
+    finished_at: "2026-11-22T06:00:09Z",
+  },
+  session_id: "s_1b2c3d4e",
+  created_at: "2026-11-22T05:00:00Z",
+  updated_at: "2026-11-22T06:30:00Z",
+  created_by: "user",
+  next_runs: [],
+};
+
+export const mockSchedulesList: SchedulesList = {
+  items: [mockMorningSchedule, mockHourlySchedule],
+  total: 2,
+  scheduler: { enabled: true, running: false },
+};
+
+export const mockMorningRuns: SchedulesRuns = {
+  bot_id: "analyst",
+  schedule_id: "morning-report",
+  items: [
+    {
+      run_id: "morning-report.20261122T020003Z",
+      bot_id: "analyst",
+      schedule_id: "morning-report",
+      trigger: "schedule",
+      actor: "scheduler",
+      due_at: "2026-11-22T02:00:00Z",
+      started_at: "2026-11-22T02:00:03Z",
+      finished_at: "2026-11-22T02:02:41Z",
+      status: "ok",
+      reason: null,
+      late_seconds: 3,
+      missed_count: 0,
+      session_id: "s_8f2a1c3d",
+      message_id: "m_51c0aa27",
+      error: null,
+      duration_ms: 158000,
+    },
+  ],
+  total: 1,
+};
+
+export const mockSchedulesRuns: SchedulesRuns = {
+  bot_id: "scout",
+  schedule_id: "hourly-scan",
+  items: [
+    {
+      run_id: "hourly-scan.20261122T060002Z",
+      bot_id: "scout",
+      schedule_id: "hourly-scan",
+      trigger: "schedule",
+      actor: "scheduler",
+      due_at: "2026-11-22T06:00:00Z",
+      started_at: "2026-11-22T06:00:02Z",
+      finished_at: "2026-11-22T06:00:09Z",
+      status: "failed",
+      reason: null,
+      late_seconds: 2,
+      missed_count: 0,
+      session_id: "s_1b2c3d4e",
+      message_id: null,
+      error: {
+        code: "CONFIG_ERROR",
+        message: "Harness 'claude' is disabled in configuration.",
+      },
+      duration_ms: 7000,
+    },
+  ],
+  total: 1,
 };

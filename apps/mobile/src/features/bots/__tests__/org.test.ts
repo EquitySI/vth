@@ -23,7 +23,7 @@ describe("buildOrgSections (Spec 31 Section 9.2)", () => {
     // Section 1: Father
     expect(result.sections[0]).toEqual({
       type: "father",
-      title: "Father",
+      title: "Chief of staff",
       data: [mockFatherBot],
     });
 

@@ -86,9 +86,9 @@ describe("BotsScreen (Spec 31 Section 9.2)", () => {
     const { getByTestId, getByText } = await renderWithTheme(<BotsScreen />);
 
     await waitFor(() => {
-      // Father card
+      // Chief of staff card
       expect(getByTestId("father-card")).toBeTruthy();
-      expect(getByText("Manages every bot")).toBeTruthy();
+      expect(getByText("Manages every bot, department and schedule")).toBeTruthy();
 
       // Department headers
       expect(getByTestId("section-header-research")).toBeTruthy();

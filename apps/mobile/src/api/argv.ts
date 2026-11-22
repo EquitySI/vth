@@ -237,6 +237,35 @@ export const argv = {
     return args;
   },
 
+  // Schedules (Spec 32 Section 11.2)
+  schedulesList(botId: string): string[] {
+    return ["bots", "schedules", "list", "--", botId];
+  },
+
+  scheduleShow(botId: string, id: string): string[] {
+    return ["bots", "schedules", "show", "--", botId, id];
+  },
+
+  scheduleRuns(botId: string, id: string): string[] {
+    return ["bots", "schedules", "runs", "--limit", "20", "--", botId, id];
+  },
+
+  schedulePause(botId: string, id: string): string[] {
+    return ["bots", "schedules", "pause", "--", botId, id];
+  },
+
+  scheduleResume(botId: string, id: string): string[] {
+    return ["bots", "schedules", "resume", "--", botId, id];
+  },
+
+  scheduleRun(botId: string, id: string): string[] {
+    return ["bots", "schedules", "run", "--ndjson", "--", botId, id];
+  },
+
+  schedulerStatus(): string[] {
+    return ["bots", "schedules", "status"];
+  },
+
   // Version
   version(): string[] {
     return ["version"];

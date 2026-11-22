@@ -26,7 +26,7 @@ export function FatherCard({ bot, onPress, testID = "father-card" }: FatherCardP
       onPress={onPress}
       activeOpacity={0.7}
       accessibilityRole="button"
-      accessibilityLabel="Father: Manages every bot"
+      accessibilityLabel="Chief of staff: manages every bot, department and schedule"
       testID={testID}
       style={[styles.touchable, { minHeight: minTouchTarget }]}
     >
@@ -55,7 +55,7 @@ export function FatherCard({ bot, onPress, testID = "father-card" }: FatherCardP
                   { color: colors.text, fontWeight: "700" },
                 ]}
               >
-                Father
+                Chief of staff
               </Text>
               <Text
                 style={[
@@ -63,11 +63,11 @@ export function FatherCard({ bot, onPress, testID = "father-card" }: FatherCardP
                   { color: colors.textSecondary, marginTop: 2 },
                 ]}
               >
-                Manages every bot
+                Manages every bot, department and schedule
               </Text>
             </View>
           </View>
-          <Badge label="Father" color="amber" testID="father-badge" />
+          <Badge label="Chief of staff" color="amber" testID="father-badge" />
         </View>
 
         <View style={[styles.footerRow, { marginTop: spacing.sm }]}>
