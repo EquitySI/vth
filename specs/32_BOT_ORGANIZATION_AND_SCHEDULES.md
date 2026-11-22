@@ -2188,7 +2188,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
   `set_state`, `append_run`, `runs`, `new_run_id`; no authorization (the CLI does it).
 - Done when: `pytest -q tests/python/test_schedules_triggers.py tests/python/test_schedules_store.py`
   passes; lint and types clean.
-- [ ] ORG-03
+- [x] ORG-03
 
 ### ORG-04 Built-in skills, role instructions, chief of staff bootstrap (backend, medium)
 
