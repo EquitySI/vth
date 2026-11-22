@@ -2318,7 +2318,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
 - Spec: 11.
 - Done when: `cd apps/mobile && npm run check` exit 0 and `cd apps/mobile && npx expo export
   --platform android --output-dir /tmp/vt-export-android` exit 0.
-- [ ] ORG-14
+- [x] ORG-14
 
 ### ORG-15 End-to-end, mobile e2e lines, Playwright, docs, release notes (backend, medium)
 

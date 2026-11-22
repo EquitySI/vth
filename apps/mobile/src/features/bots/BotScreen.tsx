@@ -96,6 +96,14 @@ export function BotScreen() {
     });
   };
 
+  const handleSchedules = () => {
+    if (!bot) return;
+    router.push({
+      pathname: "/(tabs)/bots/[id]/schedules",
+      params: { id: bot.id },
+    });
+  };
+
   const handleOpenSession = (sessionId: string) => {
     if (!bot) return;
     router.push({
@@ -154,7 +162,7 @@ export function BotScreen() {
           </Text>
           <View style={styles.badgeRow}>
             {isFather ? (
-              <Badge label="Father" color="amber" testID="badge-father" />
+              <Badge label="Chief of staff" color="amber" testID="badge-father" />
             ) : null}
             {bot.is_head ? (
               <Badge label="Head" color="amber" testID="badge-head" />
@@ -216,7 +224,7 @@ export function BotScreen() {
           </View>
         </View>
 
-        {/* Action Buttons: New Chat & Memory */}
+        {/* Action Buttons: New Chat, Memory and Schedules */}
         <View style={[styles.actionButtons, { marginTop: spacing.lg }]}>
           <View style={{ flex: 1, marginRight: spacing.sm }}>
             <Button
@@ -238,12 +246,21 @@ export function BotScreen() {
             ) : null}
           </View>
 
-          <View style={{ flex: 1, marginLeft: spacing.sm }}>
+          <View style={{ flex: 1, marginHorizontal: spacing.xs }}>
             <Button
               title="Memory"
               variant="secondary"
               onPress={handleMemory}
               testID="memory-button"
+            />
+          </View>
+
+          <View style={{ flex: 1, marginLeft: spacing.sm }}>
+            <Button
+              title="Schedules"
+              variant="secondary"
+              onPress={handleSchedules}
+              testID="schedules-button"
             />
           </View>
         </View>
@@ -292,14 +309,29 @@ export function BotScreen() {
                   >
                     {sess.title}
                   </Text>
-                  <Text
-                    style={[
-                      typography.caption,
-                      { color: colors.textSecondary, marginLeft: spacing.sm },
-                    ]}
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      marginLeft: spacing.sm,
+                    }}
                   >
-                    {sess.message_count} msg
-                  </Text>
+                    {sess.schedule_id ? (
+                      <Badge
+                        label="Scheduled"
+                        color="amber"
+                        testID={`badge-scheduled-${sess.id}`}
+                      />
+                    ) : null}
+                    <Text
+                      style={[
+                        typography.caption,
+                        { color: colors.textSecondary, marginLeft: spacing.xs },
+                      ]}
+                    >
+                      {sess.message_count} msg
+                    </Text>
+                  </View>
                 </View>
                 <View style={[styles.sessionFooter, { marginTop: 4 }]}>
                   <Text style={[typography.caption, { color: colors.textSecondary }]}>

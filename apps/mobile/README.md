@@ -141,7 +141,7 @@ The server enforces a `mobile` scope; the app never decides what is allowed.
 | Profiles | `profiles list`, `profiles show` |
 | Data | `data list`, `data show`, `data preview`, `data stats` |
 | Paper | `paper status`, `paper table`, `paper pause`, `paper resume`, `paper stop [--flatten]` |
-| Bots | `bots list`, `bots show`, `bots memory list`, `bots memory show`, `departments list`; chat with a bot (`chat send --bot`, `chat sessions new --bot`, `chat sessions list --bot`) |
+| Bots | `bots list`, `bots show`, `bots memory list`, `bots memory show`, `departments list`; `bots schedules list`, `show`, `runs`, `pause`, `resume`, `run`, `status`; chat with a bot (`chat send --bot`, `chat sessions new --bot`, `chat sessions list --bot`) |
 | Chat | `chat harnesses list`, `chat models`, `chat reasoning`, sessions list/show/new/rename/delete, `chat search`, `chat send` |
 | Meta | `version` |
 
@@ -149,7 +149,7 @@ Refused by the server: everything else, including `backtest`, `optimize`, `signa
 `runs delete`, dataset changes and downloads, `chat harnesses set` (harness `extra_args` would run
 code on the PC), path options such as `--db`/`--home`/`--out`, short options and `--opt=value`.
 There is no request `stdin` in remote mode. A device can run at most four streaming calls at once.
-The phone cannot create, edit, move or delete bots or departments, and cannot read a bot's instructions, skills or files. While you chat with the Father from the phone, the Father can run only the commands the phone can run.
+The phone cannot create, edit, move or delete bots or departments, and cannot read a bot's instructions, skills or files. While you chat with the Father from the phone, the Father can run only the commands the phone can run. The phone can pause, resume and run a schedule but cannot create, change or delete one.
 
 There are no push notifications and no cloud relay: the app refreshes while it is open.
 

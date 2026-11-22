@@ -7,6 +7,7 @@ import {
   mockAnalystBot,
   mockHelperBot,
   mockBotSession,
+  mockScheduledSession,
 } from "./fixtures";
 
 const mockRouter = {
@@ -81,12 +82,12 @@ describe("BotScreen (Spec 31 Section 9.2)", () => {
         return Promise.resolve({ ok: true, data: mockAnalystBot });
       }
       if (args[0] === "chat" && args[1] === "sessions" && args[2] === "list") {
-        return Promise.resolve({ ok: true, data: [mockBotSession] });
+        return Promise.resolve({ ok: true, data: [mockBotSession, mockScheduledSession] });
       }
       return Promise.resolve({ ok: false });
     });
 
-    const { getByTestId, getByText } = await renderWithTheme(<BotScreen />);
+    const { getByTestId, getByText, queryByTestId } = await renderWithTheme(<BotScreen />);
 
     await waitFor(() => {
       expect(getByTestId("bot-name")).toBeTruthy();
@@ -105,6 +106,11 @@ describe("BotScreen (Spec 31 Section 9.2)", () => {
       expect(getByTestId("session-row-s_bot_1")).toBeTruthy();
       expect(getByText("Weekly Alpha review")).toBeTruthy();
       expect(getByText("4 msg")).toBeTruthy();
+
+      // A session started by a schedule carries the Scheduled badge
+      expect(getByTestId("session-row-s_8f2a1c3d")).toBeTruthy();
+      expect(getByTestId("badge-scheduled-s_8f2a1c3d")).toBeTruthy();
+      expect(queryByTestId("badge-scheduled-s_bot_1")).toBeNull();
     });
 
     // Tap New chat button
@@ -118,6 +124,13 @@ describe("BotScreen (Spec 31 Section 9.2)", () => {
     fireEvent.press(getByTestId("memory-button"));
     expect(mockRouter.push).toHaveBeenCalledWith({
       pathname: "/(tabs)/bots/[id]/memory",
+      params: { id: "analyst" },
+    });
+
+    // Tap Schedules button
+    fireEvent.press(getByTestId("schedules-button"));
+    expect(mockRouter.push).toHaveBeenCalledWith({
+      pathname: "/(tabs)/bots/[id]/schedules",
       params: { id: "analyst" },
     });
 
