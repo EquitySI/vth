@@ -1,3 +1,5 @@
+import { hasPinnedFingerprint } from "../api/tls";
+
 export type HostClass = "loopback" | "vpn" | "lan" | "name" | "public";
 
 export interface EncryptionBadge {
@@ -82,9 +84,10 @@ export function getEncryptionBadge(
   scheme: "http" | "https" = "http",
   fp?: string
 ): EncryptionBadge {
-  if (scheme === "https" && fp) {
+  if (hasPinnedFingerprint(scheme, fp)) {
     return {
       badge: "Encrypted, pinned",
+      subtitle: "TLS certificate fingerprint confirmed on this phone",
       color: "green",
       requiresConfirm: false,
     };

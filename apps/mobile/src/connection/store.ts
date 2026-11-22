@@ -1,5 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import { RemoteError } from "../api/errors";
+import { normalizeFingerprint } from "../api/tls";
 
 export interface Pairing {
   scheme: "http" | "https";
@@ -24,8 +25,12 @@ const SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
 function isValidPairing(obj: unknown): obj is Pairing {
   if (typeof obj !== "object" || obj === null) return false;
   const p = obj as Record<string, unknown>;
+  const validFingerprint =
+    p.scheme !== "https" ||
+    (typeof p.fp === "string" && normalizeFingerprint(p.fp) !== null);
   return (
     (p.scheme === "http" || p.scheme === "https") &&
+    validFingerprint &&
     typeof p.host === "string" &&
     p.host.length > 0 &&
     typeof p.port === "number" &&

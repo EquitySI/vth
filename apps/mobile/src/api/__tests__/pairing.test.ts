@@ -293,4 +293,49 @@ describe("Pairing API", () => {
       ).resolves.toBeUndefined();
     });
   });
+
+  describe("TLS target", () => {
+    it("refuses an HTTPS target without a valid certificate fingerprint", async () => {
+      const fetchFn = jest.fn();
+
+      await expect(
+        pair(
+          { scheme: "https", host: "127.0.0.1", port: 8765 },
+          "abcd-efgh",
+          "Phone",
+          "ios",
+          { fetchFn: fetchFn as unknown as typeof fetch }
+        )
+      ).rejects.toMatchObject({ kind: "BAD_RESPONSE" });
+      expect(fetchFn).not.toHaveBeenCalled();
+    });
+
+    it("sends the pairing request to the HTTPS target and never follows redirects", async () => {
+      const fetchFn = jest.fn().mockResolvedValue({
+        status: 200,
+        ok: true,
+        headers: { get: () => null },
+        json: async () => ({
+          device_id: "d_tls",
+          token: "token",
+          scope: "mobile",
+          server: { name: "workstation", version: "0.1.0", home_label: "trading" },
+        }),
+      });
+      const fp = "ab".repeat(32);
+
+      await pair(
+        { scheme: "https", host: "127.0.0.1", port: 8765, fp },
+        "abcd-efgh",
+        "Phone",
+        "ios",
+        { fetchFn: fetchFn as unknown as typeof fetch }
+      );
+
+      expect(fetchFn).toHaveBeenCalledWith(
+        "https://127.0.0.1:8765/api/v1/remote/pair",
+        expect.objectContaining({ method: "POST", redirect: "error" })
+      );
+    });
+  });
 });
