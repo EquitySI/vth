@@ -1,6 +1,6 @@
-import { Empty } from "../../ui";
+import { BotChatPane } from "../BotChatPane";
 import type { BotTabProps } from "./index";
 
-export function ChatTab(_props: BotTabProps) {
-  return <Empty>Coming soon</Empty>;
+export function ChatTab({ bot }: BotTabProps) {
+  return <BotChatPane bot={bot} />;
 }

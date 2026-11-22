@@ -1394,7 +1394,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
   `web/tests/chat.test.ts`.
 - Spec: 10.4 (Chat tab), 10.5.
 - Done when: `cd web && npx tsc --noEmit && npx vitest run && npx vite build` exit 0.
-- [ ] BOT-11
+- [x] BOT-11
 
 ### BOT-12 Bot and Father scopes, mobile rules, the guard (A, backend, hard)
 
