@@ -182,6 +182,18 @@ MOBILE: Mapping[str, Rule] = {
         },
     ),
     "departments list": Rule("departments list", 0, 0, {}),
+    "bots list": Rule(
+        "bots list",
+        0,
+        0,
+        {
+            "--department": "str",
+            "--unassigned": "flag",
+        },
+    ),
+    "bots show": Rule("bots show", 1, 1, {}),
+    "bots memory list": Rule("bots memory list", 1, 1, {}),
+    "bots memory show": Rule("bots memory show", 1, 2, {}),
 }
 
 # Exactly the refused command paths from Spec 30 section 4.2
@@ -247,6 +259,27 @@ REFUSED: frozenset[str] = frozenset(
         "departments create",
         "departments edit",
         "departments delete",
+        "bots create",
+        "bots edit",
+        "bots enable",
+        "bots disable",
+        "bots delete",
+        "bots move",
+        "bots agent show",
+        "bots agent set",
+        "bots agent reset",
+        "bots skills list",
+        "bots skills show",
+        "bots skills set",
+        "bots skills delete",
+        "bots memory set",
+        "bots memory append",
+        "bots memory delete",
+        "bots files list",
+        "bots files read",
+        "bots files write",
+        "bots files delete",
+        "bots audit",
     ]
 )
 
