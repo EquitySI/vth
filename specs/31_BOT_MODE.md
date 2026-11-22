@@ -1385,7 +1385,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
   `web/tests/bots-tabs.test.tsx`.
 - Spec: 10.4 (all tabs but Chat), 10.6, 10.7.
 - Done when: `cd web && npx tsc --noEmit && npx vitest run && npx vite build` exit 0.
-- [ ] BOT-10
+- [x] BOT-10
 
 ### BOT-11 Web bot chat and Chat page bot select (C, frontend, medium)
 

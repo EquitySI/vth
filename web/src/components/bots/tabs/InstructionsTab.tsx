@@ -1,6 +1,256 @@
-import { Empty } from "../../ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, Check, RotateCcw } from "lucide-react";
+import { useEffect, useState } from "react";
+import { agentReset, agentSet, agentShow } from "../../../api/bots";
+import { ApiError, errorText } from "../../../api/cli";
+import { Loading, Modal } from "../../ui";
 import type { BotTabProps } from "./index";
 
-export function InstructionsTab(_props: BotTabProps) {
-  return <Empty>Coming soon</Empty>;
+export function InstructionsTab({ bot }: BotTabProps) {
+  const qc = useQueryClient();
+  const query = useQuery({
+    queryKey: ["bots", bot.id, "agent"],
+    queryFn: () => agentShow(bot.id),
+  });
+
+  const [text, setText] = useState("");
+  const [sha256, setSha256] = useState("");
+  const [originalText, setOriginalText] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [savedSuccess, setSavedSuccess] = useState(false);
+
+  useEffect(() => {
+    if (query.data) {
+      setText(query.data.text);
+      setOriginalText(query.data.text);
+      setSha256(query.data.sha256);
+      setConflict(false);
+      setSaveError(null);
+    }
+  }, [query.data]);
+
+  if (query.isLoading) {
+    return <Loading label="Loading instructions..." />;
+  }
+
+  if (query.isError) {
+    return (
+      <div className="card p-6 border-line bg-panel flex flex-col items-center justify-center gap-3 text-center">
+        <p className="text-bad text-sm font-medium whitespace-pre-wrap">
+          {errorText(query.error)}
+        </p>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => void query.refetch()}
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  const byteCount = new TextEncoder().encode(text).length;
+  const isOverLimit = byteCount > 65536;
+  const isDirty = text !== originalText;
+
+  const handleSave = async (forceOverwrite = false) => {
+    setSaving(true);
+    setSaveError(null);
+    setSavedSuccess(false);
+    try {
+      const ifMatch = forceOverwrite ? undefined : sha256;
+      const res = await agentSet(bot.id, text, ifMatch);
+      setSha256(res.sha256);
+      setOriginalText(text);
+      setConflict(false);
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 2000);
+      qc.invalidateQueries({ queryKey: ["bots", bot.id, "agent"] });
+    } catch (err: unknown) {
+      if (
+        (err instanceof ApiError && err.kind === "BOT_CONFLICT") ||
+        (err as { kind?: string })?.kind === "BOT_CONFLICT"
+      ) {
+        setConflict(true);
+      } else {
+        setSaveError(errorText(err));
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReload = async () => {
+    setConflict(false);
+    setSaveError(null);
+    const res = await query.refetch();
+    if (res.data) {
+      setText(res.data.text);
+      setOriginalText(res.data.text);
+      setSha256(res.data.sha256);
+    }
+  };
+
+  const handleRevert = () => {
+    setText(originalText);
+    setConflict(false);
+    setSaveError(null);
+  };
+
+  const handleReset = async () => {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const res = await agentReset(bot.id);
+      setSha256(res.sha256);
+      const updated = await query.refetch();
+      if (updated.data) {
+        setText(updated.data.text);
+        setOriginalText(updated.data.text);
+        setSha256(updated.data.sha256);
+      }
+      setConflict(false);
+      setConfirmReset(false);
+    } catch (err: unknown) {
+      setSaveError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4 min-h-[500px]">
+      {conflict && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl border border-warn bg-warn-bg text-warn flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={16} className="shrink-0" />
+            <span>
+              AGENT.md changed since you opened it (maybe the bot edited it). Reload or overwrite.
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleReload}
+              disabled={saving}
+            >
+              Reload
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm bg-warn text-white border-warn hover:bg-warn/90"
+              onClick={() => void handleSave(true)}
+              disabled={saving}
+            >
+              Overwrite
+            </button>
+          </div>
+        </div>
+      )}
+
+      {saveError && (
+        <div className="text-bad text-xs bg-bad-bg p-3 rounded-lg border border-bad">
+          {saveError}
+        </div>
+      )}
+
+      <div className="flex flex-col flex-1">
+        <textarea
+          aria-label="AGENT.md instructions"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          className="w-full flex-1 min-h-[420px] font-mono text-xs sm:text-sm bg-panel border border-line rounded-xl p-4 resize-y outline-none focus:border-accent"
+          placeholder="# Agent instructions..."
+          spellCheck={false}
+        />
+      </div>
+
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-t border-line">
+        <div className="flex items-center gap-2 text-xs">
+          <span
+            className={`font-mono ${isOverLimit ? "text-bad font-semibold" : "text-muted"}`}
+          >
+            {`${byteCount} / 65 536 bytes`}
+          </span>
+          {isOverLimit && (
+            <span className="text-bad text-xs">
+              (Exceeds 64 KiB limit)
+            </span>
+          )}
+          {savedSuccess && (
+            <span className="text-good flex items-center gap-1 font-medium">
+              <Check size={13} /> Saved
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            className="btn text-bad hover:border-bad"
+            onClick={() => setConfirmReset(true)}
+            disabled={saving}
+          >
+            <RotateCcw size={13} /> Reset to default
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={handleRevert}
+            disabled={!isDirty || saving}
+          >
+            Revert
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void handleSave(false)}
+            disabled={saving || !isDirty || isOverLimit}
+          >
+            {saving ? "Saving…" : "Save"}
+          </button>
+        </div>
+      </div>
+
+      {confirmReset && (
+        <Modal
+          title="Reset to default"
+          onClose={() => setConfirmReset(false)}
+          width={420}
+          footer={
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setConfirmReset(false)}
+                disabled={saving}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn bg-bad text-white border-bad hover:bg-bad/90"
+                onClick={() => void handleReset()}
+                disabled={saving}
+              >
+                {saving ? "Resetting…" : "Reset to default"}
+              </button>
+            </div>
+          }
+        >
+          <p className="text-sm text-fg">
+            Reset <code className="code">AGENT.md</code> to default? Your current instructions will be overwritten.
+          </p>
+        </Modal>
+      )}
+    </div>
+  );
 }
