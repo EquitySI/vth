@@ -1323,7 +1323,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
 - Spec: 9.
 - Done when: `cd apps/mobile && npm run check` exit 0 and
   `cd apps/mobile && npx expo export --platform android --output-dir /tmp/vt-export-android` exit 0.
-- [ ] BOT-04
+- [x] BOT-04
 
 ### BOT-05 Bot store, the Father, defaults and audit log (A, backend, medium)
 

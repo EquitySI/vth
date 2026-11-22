@@ -138,8 +138,12 @@ export const argv = {
     return args;
   },
 
-  chatSessionsList(limit = 100): string[] {
-    return ["chat", "sessions", "list", "--limit", String(limit)];
+  chatSessionsList(limit = 100, bot?: string): string[] {
+    const args = ["chat", "sessions", "list", "--limit", String(limit)];
+    if (bot) {
+      args.push("--bot", bot);
+    }
+    return args;
   },
 
   chatSearch(query: string, limit = 50): string[] {
@@ -160,9 +164,12 @@ export const argv = {
 
   chatSendNew(
     text: string,
-    options?: { harness?: string; model?: string; reasoning?: string }
+    options?: { harness?: string; model?: string; reasoning?: string; bot?: string }
   ): string[] {
     const args = ["chat", "send", "--ndjson", "--new"];
+    if (options?.bot) {
+      args.push("--bot", options.bot);
+    }
     if (options?.harness) {
       args.push("--harness", options.harness);
     }
@@ -192,6 +199,41 @@ export const argv = {
       args.push("--reasoning", options.reasoning);
     }
     args.push("--", id, text);
+    return args;
+  },
+
+  chatSendBotNew(id: string, text: string): string[] {
+    return ["chat", "send", "--ndjson", "--new", "--bot", id, "--", "new", text];
+  },
+
+  // Bots & Departments (Spec 31 Sections 7 and 9.1 - 9.2)
+  botsList(options?: { department?: string; unassigned?: boolean }): string[] {
+    const args = ["bots", "list"];
+    if (options?.department) {
+      args.push("--department", options.department);
+    } else if (options?.unassigned) {
+      args.push("--unassigned");
+    }
+    return args;
+  },
+
+  botsShow(id: string): string[] {
+    return ["bots", "show", "--", id];
+  },
+
+  departmentsList(): string[] {
+    return ["departments", "list"];
+  },
+
+  botsMemoryList(id: string): string[] {
+    return ["bots", "memory", "list", "--", id];
+  },
+
+  botsMemoryShow(id: string, file?: string): string[] {
+    const args = ["bots", "memory", "show", "--", id];
+    if (file) {
+      args.push(file);
+    }
     return args;
   },
 

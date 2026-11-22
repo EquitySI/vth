@@ -42,6 +42,7 @@ describe("Argv Builders (Spec 30 Section 6.4)", () => {
     expect(argv.chatModels("claude", true)).toEqual(["chat", "models", "--refresh", "--", "claude"]);
     expect(argv.chatReasoning("claude", "opus")).toEqual(["chat", "reasoning", "--model", "opus", "--", "claude"]);
     expect(argv.chatSessionsList(100)).toEqual(["chat", "sessions", "list", "--limit", "100"]);
+    expect(argv.chatSessionsList(50, "analyst")).toEqual(["chat", "sessions", "list", "--limit", "50", "--bot", "analyst"]);
     expect(argv.chatSearch("query", 50)).toEqual(["chat", "search", "--limit", "50", "--", "query"]);
     expect(argv.chatSessionsShow("s_1")).toEqual(["chat", "sessions", "show", "--", "s_1"]);
     expect(argv.chatSessionsRename("s_1", "new title")).toEqual(["chat", "sessions", "rename", "--", "s_1", "new title"]);
@@ -62,6 +63,30 @@ describe("Argv Builders (Spec 30 Section 6.4)", () => {
       "hello",
     ]);
 
+    expect(argv.chatSendNew("hello", { bot: "analyst" })).toEqual([
+      "chat",
+      "send",
+      "--ndjson",
+      "--new",
+      "--bot",
+      "analyst",
+      "--",
+      "new",
+      "hello",
+    ]);
+
+    expect(argv.chatSendBotNew("analyst", "hello")).toEqual([
+      "chat",
+      "send",
+      "--ndjson",
+      "--new",
+      "--bot",
+      "analyst",
+      "--",
+      "new",
+      "hello",
+    ]);
+
     // Chat send existing
     expect(argv.chatSendExisting("s_1", "hello", { harness: "claude" })).toEqual([
       "chat",
@@ -73,6 +98,19 @@ describe("Argv Builders (Spec 30 Section 6.4)", () => {
       "s_1",
       "hello",
     ]);
+  });
+
+  it("builds bots and departments commands (Spec 31 Section 9.1 - 9.2)", () => {
+    expect(argv.botsList()).toEqual(["bots", "list"]);
+    expect(argv.botsList({ department: "research" })).toEqual(["bots", "list", "--department", "research"]);
+    expect(argv.botsList({ unassigned: true })).toEqual(["bots", "list", "--unassigned"]);
+
+    expect(argv.botsShow("analyst")).toEqual(["bots", "show", "--", "analyst"]);
+    expect(argv.departmentsList()).toEqual(["departments", "list"]);
+
+    expect(argv.botsMemoryList("analyst")).toEqual(["bots", "memory", "list", "--", "analyst"]);
+    expect(argv.botsMemoryShow("analyst")).toEqual(["bots", "memory", "show", "--", "analyst"]);
+    expect(argv.botsMemoryShow("analyst", "weekly.md")).toEqual(["bots", "memory", "show", "--", "analyst", "weekly.md"]);
   });
 
   it("builds version command", () => {

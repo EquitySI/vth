@@ -279,6 +279,7 @@ export interface ChatSession {
   created_at: string;
   updated_at: string;
   message_count: number;
+  bot_id: string | null;
 }
 
 export interface ChatMessage {
@@ -306,4 +307,82 @@ export interface SendResult {
   message: ChatMessage;
   conversation_id: string | null;
   usage: Record<string, unknown> | null;
+}
+
+// Bots and Departments Types (Spec 31 Sections 7 and 9.2)
+export interface BotHarness {
+  name: string | null;
+  model: string | null;
+  reasoning: string | null;
+  extra_args: string[];
+}
+
+export interface BotStats {
+  skills: number;
+  memory_files: number;
+  memory_bytes: number;
+  files: number;
+  files_bytes: number;
+  over_limit: boolean;
+}
+
+export interface BotInfo {
+  id: string;
+  name: string;
+  description: string;
+  kind: "bot" | "father";
+  enabled: boolean;
+  department: string | null;
+  is_head: boolean;
+  harness: BotHarness;
+  platform_access: "read" | "none";
+  dir: string;
+  created_at: string;
+  updated_at: string;
+  stats: BotStats;
+}
+
+export interface BotsList {
+  items: BotInfo[];
+  total: number;
+}
+
+export interface Department {
+  id: string;
+  name: string;
+  description: string;
+  head: string | null;
+  members: string[];
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DepartmentsList {
+  items: Department[];
+  unassigned: string[];
+}
+
+export interface MemoryListItem {
+  file: string;
+  bytes: number;
+  sha256: string;
+  updated_at: string;
+}
+
+export interface MemoryList {
+  bot_id: string;
+  items: MemoryListItem[];
+  total_bytes: number;
+  limit_bytes: number;
+  over_limit: boolean;
+}
+
+export interface MemoryFile {
+  bot_id: string;
+  file: string;
+  text: string;
+  bytes: number;
+  sha256: string;
+  updated_at: string;
 }
