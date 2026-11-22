@@ -108,7 +108,7 @@ pbt remote status                       # is it running, and how many devices ar
 
 On the phone, open **Pair**, scan the QR code (once the QR screen lands) or type the host, port
 (default `8765`) and the eight-character code. Each code is single use and expires after 300 seconds
-by default (`pbt remote pair --ttl 60..3600`).
+by default (`pbt remote pair --ttl SECONDS`, 60 to 3600).
 
 **Network advice.** Use a VPN address (`100.64.0.0/10`, a mesh-VPN IPv6 prefix, or your VPN's
 address range) when the phone is not on the same trusted network: the app marks VPN and loopback as

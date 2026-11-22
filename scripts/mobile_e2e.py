@@ -294,10 +294,12 @@ def _run_node(
         )
         if proc.stdout is None or proc.stdin is None:
             raise E2EFailure("the Node runner has no stdin or stdout pipe")
+        stdout = proc.stdout
+        stdin = proc.stdin
         lines: queue.Queue[str | None] = queue.Queue()
 
         def pump() -> None:
-            for line in proc.stdout:
+            for line in stdout:
                 lines.put(line)
             lines.put(None)
 
@@ -330,8 +332,8 @@ def _run_node(
                         raise E2EFailure(f"the runner reported a bad device id: {device_id}")
                     _revoke(home, device_id)
                     revoked = True
-                    proc.stdin.write("revoked\n")
-                    proc.stdin.flush()
+                    stdin.write("revoked\n")
+                    stdin.flush()
                 if name == "failed":
                     raise E2EFailure(f"the Node runner failed: {event.get('error')}")
             proc.wait(timeout=20.0)
