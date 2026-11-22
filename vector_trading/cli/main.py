@@ -54,7 +54,11 @@ def root_command() -> Any:
 
 def main() -> None:
     """Console entry point: install the cancel handlers, then run."""
+    import os
     import signal
+    import time
+
+    from vector_trading.services.bots import guard
 
     # Names and messages are not always ASCII (Vietnamese symbols); the default console encoding
     # on Windows would fail on them.
@@ -71,7 +75,25 @@ def main() -> None:
 
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
-    app()
+    argv = sys.argv[1:]
+    started_at = time.perf_counter()
+    guard.enforce(argv, os.environ)
+    exit_code = 0
+    try:
+        app()
+    except SystemExit as exc:
+        if exc.code is None:
+            exit_code = 0
+        elif isinstance(exc.code, int):
+            exit_code = exc.code
+        else:
+            exit_code = 1
+        raise
+    except BaseException:
+        exit_code = 1
+        raise
+    finally:
+        guard.record_command(argv, os.environ, exit_code, started_at)
 
 
 if __name__ == "__main__":

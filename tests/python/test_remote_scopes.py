@@ -10,7 +10,15 @@ import pytest
 from vector_trading.cli import runner
 from vector_trading.cli.main import root_command
 from vector_trading.services.remote.errors import CommandForbidden
-from vector_trading.services.remote.scopes import GLOBAL_FLAGS, MOBILE, REFUSED, check
+from vector_trading.services.remote.scopes import (
+    GLOBAL_FLAGS,
+    MOBILE,
+    REFUSED,
+    Parsed,
+    Rule,
+    check,
+    parse,
+)
 from vector_trading.services.store import Store
 
 
@@ -141,6 +149,49 @@ def test_unlisted_options_are_refused() -> None:
             None,
             None,
         ),
+        (
+            [
+                "chat",
+                "send",
+                "--ndjson",
+                "--new",
+                "--bot",
+                "analyst",
+                "--",
+                "new",
+                "hello bot",
+            ],
+            "chat send",
+            None,
+            None,
+        ),
+        (
+            ["chat", "sessions", "new", "--bot", "analyst", "--title", "Weekly"],
+            "chat sessions new",
+            None,
+            None,
+        ),
+        (
+            ["chat", "sessions", "list", "--limit", "50", "--bot", "analyst"],
+            "chat sessions list",
+            None,
+            None,
+        ),
+        (
+            ["bots", "list", "--department", "research", "--unassigned"],
+            "bots list",
+            None,
+            None,
+        ),
+        (["bots", "show", "--", "analyst"], "bots show", None, None),
+        (["bots", "memory", "list", "--", "analyst"], "bots memory list", None, None),
+        (
+            ["bots", "memory", "show", "--", "analyst", "MEMORY.md"],
+            "bots memory show",
+            None,
+            None,
+        ),
+        (["departments", "list"], "departments list", None, None),
         # 403 command
         (["runs", "delete", "r_1"], None, "command", None),
         (["chat", "harnesses", "set", "agy", "--arg", "--yolo"], None, "command", None),
@@ -152,6 +203,15 @@ def test_unlisted_options_are_refused() -> None:
         (["runs", "list show"], None, "command", None),
         (["runs\tlist"], None, "command", None),
         # 403 option
+        (["bots", "create", "analyst"], None, "command", None),
+        (["bots", "edit", "analyst", "--name", "A"], None, "command", None),
+        (["bots", "delete", "analyst"], None, "command", None),
+        (["bots", "agent", "show", "analyst"], None, "command", None),
+        (["bots", "skills", "list", "analyst"], None, "command", None),
+        (["bots", "files", "list", "analyst"], None, "command", None),
+        (["bots", "audit"], None, "command", None),
+        (["departments", "create", "research"], None, "command", None),
+        (["departments", "show", "research"], None, "command", None),
         (["paper", "status", "--db", "/nonexistent/x.sqlite3"], None, "option", "--db"),
         (["runs", "show", "r_1", "--home", "/nonexistent"], None, "option", "--home"),
         (["runs", "list", "--pa", "1"], None, "option", "--pa"),
@@ -202,8 +262,10 @@ def test_subset_property_no_click_usage_errors(tmp_path: Path) -> None:
         ["data", "list"],
         ["paper", "status"],
         ["chat", "harnesses", "list"],
+        ["bots", "list", "--json"],
+        ["departments", "list", "--json"],
+        ["chat", "sessions", "list", "--limit", "10", "--bot", "father"],
     ]
-
     for argv in test_cases:
         # 1. Must pass check
         path = check(argv)
@@ -216,3 +278,37 @@ def test_subset_property_no_click_usage_errors(tmp_path: Path) -> None:
             msg = res.get("error", {}).get("message", "")
             assert "No such option" not in msg
             assert "requires an argument" not in msg
+
+
+def test_parse_returns_parsed_positionals_and_options() -> None:
+    """parse() returns Parsed with canonical path, positionals tuple, and options mapping."""
+    rule = Rule(
+        "bots files write",
+        3,
+        3,
+        {"--base64": "flag", "--if-match": "str"},
+        bound_positional=0,
+    )
+    assert rule.bound_positional == 0
+    assert rule.bound_option is None
+
+    parsed = parse(
+        [
+            "bots",
+            "files",
+            "write",
+            "--base64",
+            "--if-match",
+            "deadbeef",
+            "--json",
+            "--",
+            "analyst",
+            "notes/a.txt",
+            "-",
+        ],
+        {"bots files write": rule},
+    )
+    assert isinstance(parsed, Parsed)
+    assert parsed.path == "bots files write"
+    assert parsed.positionals == ("analyst", "notes/a.txt", "-")
+    assert parsed.options == {"--base64": True, "--if-match": "deadbeef", "--json": True}
