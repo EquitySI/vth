@@ -60,67 +60,27 @@ def _origin(env: Env) -> str:
     return "local"
 
 
-class _DepartmentsPort:
-    """The departments the store reads and changes (Spec 31 section 8).
-
-    ``BotStore`` calls ``add_member`` and ``remove_bot`` while it holds the bots lock, and
-    ``Departments`` takes that same lock for its own writes. The port therefore collects the
-    change and the command applies it once the store has released the lock.
-    """
-
-    def __init__(self, departments: Departments) -> None:
-        self.departments = departments
-        self._pending: list[tuple[str, str, str | None]] = []
-
-    def exists(self, department_id: str) -> bool:
-        """Whether a department with that id exists."""
-        return self.departments.exists(department_id)
-
-    def department_of(self, bot_id: str) -> tuple[str | None, bool]:
-        """The department of a bot and whether the bot is its head."""
-        return self.departments.department_of(bot_id)
-
-    def add_member(self, department_id: str, bot_id: str) -> None:
-        """Collect the change; it is applied when the store released the lock."""
-        self._pending.append(("add", department_id, bot_id))
-
-    def remove_bot(self, bot_id: str) -> None:
-        """Collect the change; it is applied when the store released the lock."""
-        self._pending.append(("remove", bot_id, None))
-
-    def apply(self) -> None:
-        """Apply the collected changes; the bots lock is free now."""
-        pending, self._pending = self._pending, []
-        for kind, first, second in pending:
-            if kind == "add" and second is not None:
-                self.departments.add_member(first, second)
-            else:
-                self.departments.remove_bot(first)
-
-
 @dataclass
 class _Services:
-    """The store, the departments and the port of one home."""
+    """The store and the departments of one home."""
 
     store: BotStore
     departments: Departments
-    port: _DepartmentsPort
 
 
 def _services(env: Env) -> _Services:
     """The services of the home of this call, with the Father in place."""
     home = env.settings.home
     departments = Departments(bots_root(home), _clock)
-    port = _DepartmentsPort(departments)
     store = BotStore(
         home,
         _clock,
-        departments=port,
+        departments=departments,
         actor=_actor(),
         origin=_origin(env),
     )
     store.ensure_father()
-    return _Services(store=store, departments=departments, port=port)
+    return _Services(store=store, departments=departments)
 
 
 def _content(env: Env) -> BotContent:
@@ -192,8 +152,7 @@ def add(app: typer.Typer) -> None:
         services = _services(env)
         infos = {info["id"]: info for info in services.store.list()}
         content = services.departments.load()
-        members = {member for dept in content.departments for member in dept.members}
-        rest = [bot_id for bot_id in sorted(infos) if bot_id != "father" and bot_id not in members]
+        rest = content.unassigned
         if department is not None:
             target = next((d for d in content.departments if d.id == department), None)
             if target is None:
@@ -287,8 +246,6 @@ def add(app: typer.Typer) -> None:
             platform_access=platform_access,
             extra_args=extra_args,
         )
-        # The store asked for the membership while it held the lock; apply it now.
-        services.port.apply()
         info = services.store.info(services.store.get(bot_id))
         return Result("vt.bots.create.v1", info, _bot_record(info))
 
@@ -368,10 +325,8 @@ def add(app: typer.Typer) -> None:
     ) -> Result:
         """Delete a bot; the directory goes to the trash unless ``--purge`` is given."""
         services = _services(env)
-        # The bot leaves its department first, then its directory goes to the trash.
-        services.departments.remove_bot(bot_id)
+        # The store takes the bot out of its department and moves its directory in one lock.
         outcome = services.store.delete(bot_id, purge=purge)
-        services.port.apply()
         text = (
             f"Deleted bot {outcome['id']} (kept in {outcome['trash']})"
             if outcome["trash"]

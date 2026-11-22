@@ -408,3 +408,17 @@ def test_a_missing_file_means_no_departments(service: Departments) -> None:
     assert content.departments == []
     assert content.unassigned == []
     assert content.warnings == []
+
+
+def test_a_missing_file_lists_every_bot_but_the_father_as_unassigned(
+    service: Departments, root: Path
+) -> None:
+    make_bot(root, "father")
+    make_bot(root, "scout")
+    make_bot(root, "analyst")
+
+    content = service.load()
+
+    assert content.departments == []
+    assert content.unassigned == ["analyst", "scout"]
+    assert content.warnings == []
