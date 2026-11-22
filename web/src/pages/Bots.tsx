@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { CalendarClock, Plus } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import {
   botCreate,
   botDelete,
@@ -235,6 +236,10 @@ export function Bots() {
             <Plus size={14} />
             New bot
           </button>
+          <Link className="btn" to="/bots/schedules" aria-label="Schedules">
+            <CalendarClock size={14} />
+            Schedules
+          </Link>
         </>
       }
     >
