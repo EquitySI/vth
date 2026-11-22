@@ -1,162 +1,345 @@
-# Bot Mode
+# Bot Organization and Schedules
 
-Bot Mode gives VectorTrading a persistent team of named AI agents ("bots") working in dedicated workspaces under `<home>/bots/<id>/`. Each bot has its own instructions (`AGENT.md`), skills, memory notes, and workspace files, and can be organized into departments managed by a special coordinator bot called the **Father**.
+Bot mode gives VectorTrading a persistent team of named agents ("bots"). Each bot has its own
+workspace under `<home>/bots/<id>/`, its own instructions, skills, memory and files, and chats with
+an agent CLI. Bots are organized into departments; each department may have a head with authority
+over its own members. The bot with the id `father` is the **chief of staff** and manages every bot,
+department and schedule.
 
----
-
-## 1. Concepts
-
-### The Father
-The Father is the coordinator bot created automatically on first use.
-- **Role:** Manages all other bots and departments, plans assignments, and can execute platform commands.
-- **Protection:** The Father cannot be deleted, disabled, moved into a department, or assigned arbitrary extra arguments.
-- **Confirmation Gate:** Dangerous or irreversible operations (such as `paper start`, downloads, or data deletions) require explicit user confirmation. When the Father attempts these commands, `pbt` returns `BOT_CONFIRM_REQUIRED` and displays the exact command for the user to approve and run.
-
-### Bots
-Each bot is a named agent assigned to a role (e.g., `analyst`, `scout`, `risk-officer`).
-- **Identity:** A 2-to-32 character lowercase identifier (letters, digits, single hyphens).
-- **Harness:** Driven by any configured agent CLI (`claude`, `codex`, `agy`, `omp`, `opencode`, `grok`, `qwen` or `devin`; see `pbt chat harnesses`).
-- **Platform Access:** Bots can have `"read"` access (allowing read-only platform commands like `runs list`, `alphas show`, `data preview`) or `"none"` access (strictly limited to their own workspace).
-
-### Departments
-Departments organize bots into an organizational structure (e.g., `research`, `operations`, `risk`).
-- Each department has an ID, name, description, and list of members.
-- A department can designate one member as its **head**.
-- A bot belongs to at most one department at a time, or remains unassigned.
+Every human-readable surface calls that bot "Chief of staff"; the id `father`, the kind `father`,
+the audit actor `father` and the route `/bots/father` never change.
 
 ---
 
-## 2. Bot Workspace Layout
+## 1. Roles
 
-Every bot works within its confined directory under `<home>/bots/<id>/`:
+| Role | Who | What it may do |
+|---|---|---|
+| Chief of staff | The bot `father` (always exists) | Every bot, department and schedule; most platform commands; hands tasks to any bot. |
+| Head | The bot named as a department's `head` in `departments.json` | Its own bot and the bots of its own department: their instructions, skills, memory, files, settings and schedules. It cannot touch another department, an unassigned bot or the chief of staff. |
+| Worker | Every other bot | Its own bot, its own schedules and, with `platform_access: read`, read-only platform commands. |
+
+A head may create a bot inside its department, enable or disable a member, take a member out of
+the department, hand a member a task and manage its schedules. Deleting a bot always needs the
+person: `pbt` refuses it with `BOT_CONFIRM_REQUIRED` and prints the command for the user to run.
+
+Authority is computed from `departments.json` each time a command is enforced, so demoting a head
+(clearing the department head) takes effect on its next turn and its next command.
+
+### Built-in skills
+
+Before every turn the platform regenerates role skills into `<bot>/.vt/skills/`:
+
+| Role | Skills |
+|---|---|
+| Chief of staff | `manage-bots`, `platform`, `schedules` |
+| Head | `manage-department`, `schedules` |
+| Worker | `schedules` |
+
+A user skill with the same name in `skills/` replaces the built-in for that bot. The instruction
+file (for example `CLAUDE.md`) is regenerated before each turn and lists the department of a head.
+
+---
+
+## 2. Workspace layout
 
 | Area | Path | Purpose |
 |---|---|---|
 | Instructions | `AGENT.md` | Persona and operational rules (Markdown, up to 64 KiB). |
-| Configuration | `bot.json` | Bot metadata, harness options, and platform access settings. |
-| Skills | `skills/<skill>/SKILL.md` | Reusable skills with YAML frontmatter (`name`, `description`). Up to 50 skills per bot. |
-| Memory | `memory/` | Structured memory files (up to 100 files, 1 MiB total). `MEMORY.md` serves as the primary log. |
-| Files | `files/` | Working files, datasets, and generated reports (up to 200 MiB total). |
+| Configuration | `bot.json` | Bot metadata, harness options and platform access. |
+| Skills | `skills/<skill>/SKILL.md` | User skills with YAML frontmatter. Up to 50 per bot. |
+| Built-in skills | `.vt/skills/<skill>/SKILL.md` | Platform-owned role skills, regenerated before each turn. |
+| Memory | `memory/` | Notes and files (up to 100 files, 1 MiB). `MEMORY.md` is the index. |
+| Files | `files/` | Working files and reports (up to 200 MiB). |
 
-When chatting with a bot (`pbt chat send --bot <id> ...`), VectorTrading generates a unified instruction file for the driver (e.g. `CLAUDE.md`, `AGENTS.md`) combining `AGENT.md`, the skill directory, and recent memory entries.
+Schedules and their history live outside the bot directory, in `<home>/bots/.schedules/`:
+
+```text
+.schedules/
+  settings.json          scheduler settings (kill switch, concurrency, default time zone)
+  scheduler.json         heartbeat of the running scheduler
+  bots/<bot_id>.json     the schedules of one bot
+  runs/<bot_id>.jsonl    one JSON line per run
+  locks/                 scheduler, per-bot and concurrency locks
+```
 
 ---
 
-## 3. Isolation Model & Security
+## 3. Authority and guard rails
 
-### Path Confinement
-All file operations performed via `pbt bots ...` strictly enforce path confinement within the bot's directory:
-- Path traversal (`..`), absolute paths, hidden files/directories, and backslashes are rejected (`BOT_FORBIDDEN`).
-- Symlinks, Windows junctions, and hard links on read are refused.
-- Atomic writes with process-safe locking ensure data integrity without partial writes.
+When a harness runs for a bot, `VT_BOT_ID` is set. Every `pbt` process checks it before running:
 
-### Scopes and Guard Rails
-When an agent harness runs for a bot, `VT_BOT_ID` is set in the environment:
-- **Bot Scope:** The bot's `pbt` commands can only inspect or modify its *own* workspace directory. Any command targeting another bot is rejected with `BOT_FORBIDDEN` reason `bound`.
-- **Father Scope:** The Father can manage bots and departments and query platform data, but cannot run internal services or destructive commands without confirmation.
-- **Mobile Scope:** Remote devices connected via `pbt serve --remote` have read-only access to bots, departments, and memory, and can chat with bots, but cannot create, modify, or delete bots.
+- **Chief of staff scope:** the chief manages every bot, department and schedule. Commands that
+  need the user's confirmation (`paper start`, data downloads, deletions) are refused with
+  `BOT_CONFIRM_REQUIRED` and the exact command is printed for the user.
+- **Head scope:** bound to the head's id and department. A command that names a bot outside the
+  department is refused with `BOT_FORBIDDEN` reason `department`; a command that needs the head
+  itself where a member is required is refused with reason `self`.
+- **Worker scope:** only the caller's own bot. A command that names another bot is refused with
+  `BOT_FORBIDDEN` reason `bound`.
+
+Options are parsed strictly: long options only, with the value as a separate word, and positionals
+after `--` when a value could be mistaken for an option.
+
+### Origin
+
+`VT_BOT_ORIGIN` records where a turn came from:
+
+| Origin | Meaning |
+|---|---|
+| `local` | A person on the computer, or a chain of delegated turns that began locally. |
+| `remote` | The phone through `pbt serve --remote`. |
+| `schedule` | A scheduled run. Nobody is present. |
+
+A scheduled turn cannot start another turn: `chat send` and `bots schedules run` are refused with
+`BOT_FORBIDDEN` reason `schedule`. Creating, changing, deleting or resuming a schedule in that turn
+needs the user (`BOT_CONFIRM_REQUIRED` reason `schedule`); pausing is always allowed. Delegated
+`chat send` turns pass the origin of the turn that started them on to the harness they start.
 
 ### What is not enforceable, said plainly
 
-A harness is an agent CLI running **as the user**, with the user's files, network and shell. The platform starts it in the bot directory and sets `VT_BOT_ID`, but it cannot stop the harness from:
+A harness is an agent CLI running as the user, with the user's files, network and shell. The
+platform starts it in the bot directory and sets `VT_BOT_ID`, but it cannot stop the harness from:
 
-- reading or writing any file the user can, including other bots' directories, `chat.sqlite3`, `harnesses.json` and alpha files;
+- reading or writing any file the user can, including other bots' directories, `chat.sqlite3`,
+  `harnesses.json` and alpha files;
 - running any program, including `pbt` with `VT_BOT_ID` unset or set to `father`;
 - calling the local gateway (`pbt serve` on `127.0.0.1` has no login) with any argv;
-- reading instruction files in parent directories of the bot directory (for example Claude Code reads `CLAUDE.md` files of the parent directories; a home inside a repository leaks that repository's instructions into every bot).
+- reading instruction files in parent directories of the bot directory.
 
-So the bot and Father scopes are **guard rails**: they stop mistakes and instructions injected through content from reaching the platform through `pbt`, and they make every attempt visible in the audit log. They are not a security boundary between bots. Bots that must not see each other's data need separate homes or separate operating-system users.
+The scopes are guard rails: they stop mistakes and prompt-injected content from reaching the
+platform through `pbt`, and they record attempts in the audit log. They are not a security boundary
+between bots. Bots that must not see each other's data need separate homes or operating-system
+users.
 
-> **Advisory:** Always place your VectorTrading home directory (`VT_HOME`, default `~/.vector-trading`) outside of any git repository checkout. This prevents agent tools from discovering and reading parent instruction files (such as repo-level `CLAUDE.md` or `AGENTS.md`).
+Place the VectorTrading home outside any repository checkout so that harnesses do not discover
+parent instruction files.
 
 ---
 
-## 4. CLI Reference
+## 4. Schedules
 
-### Managing Bots
+A schedule stores a prompt and a trigger, and runs the prompt as a non-interactive chat turn of one
+bot. The prompt is copied into the schedule when it is created; later changes to a prompt file do
+not change it.
+
+### Triggers
+
+| Trigger | Example | Meaning |
+|---|---|---|
+| Once | `--at "2026-12-01 09:00" --tz Asia/Ho_Chi_Minh` | One instant. |
+| Interval | `--every 30m` | Every N minutes (5 minutes to 30 days), anchored at the minute it was set. |
+| Cron | `--cron "0 9 * * 1-5" --tz Asia/Ho_Chi_Minh` | Five fields: minute, hour, day of month, month, day of week. |
+
+Cron supports `*`, `N`, `A-B`, `*/S` and `A-B/S`; no names, no seconds and no macros. Consecutive
+fire times must be at least five minutes apart. When both day of month and day of week are
+restricted, a day matches when either matches. Time zones are IANA names (for example
+`Asia/Ho_Chi_Minh`, `America/New_York`, `UTC`). A missing local time in a spring-forward gap fires
+at the shifted time; an ambiguous time in a fall-back gap fires once, at the earlier instant.
+
+### Run behavior
+
+- A run is one `chat send` turn with `VT_BOT_ORIGIN=schedule`. Its reply is stored in a chat session
+  with `schedule_id`, and the run record carries that session id.
+- A new chat session per run is the default (`--session new`); `--session reuse` continues one
+  rolling session.
+- One run per bot at a time. A second fire while the bot is running is recorded as `skipped`
+  reason `overlap`. The home runs at most `max_concurrent_runs` turns at once (1 to 4, default 2);
+  a fire with no free slot waits for the next pass.
+- A machine that was off or asleep makes a fire time late. Within 5 minutes the run starts. Later,
+  `--misfire run-once` (default) starts one run when the computer is back within the catch-up window
+  (default 6 hours), and `--misfire skip` records one `skipped` reason `missed`.
+- A run has a timeout (default 30 minutes, `--timeout 30m`). A stopped scheduler marks an
+  interrupted run `failed` with `SCHEDULE_INTERRUPTED` on the next start.
+- Statuses: `active`, `paused`, `done` (a one-time schedule that fired), `bot-disabled` and
+  `scheduler-paused` (the home's kill switch is on). Run statuses: `running`, `ok`, `failed`,
+  `timeout`, `skipped`.
+- Limits: 20 schedules per bot and 200 per home. A bot that creates or changes a schedule firing
+  more than 24 times a day needs the user's confirmation (`BOT_CONFIRM_REQUIRED` reason
+  `frequency`).
+- Run history keeps the newest 500 run ids per bot. The reply itself lives in the chat session.
+
+### Managing schedules
+
 ```bash
-# List all bots (Father, by department, and unassigned)
+# List, inspect
+pbt bots schedules list [<bot> | --department <id>] [--status <status>] [--json]
+pbt bots schedules show <bot> <schedule> [--json]
+
+# Add: the prompt comes from standard input ('-') or from a file below the bot's files/
+pbt bots files write analyst prompts/daily.md - < prompt.md
+pbt bots schedules add analyst daily --name "Daily report" --cron "0 9 * * 1-5" \
+  --tz Asia/Ho_Chi_Minh --prompt-file prompts/daily.md --json
+
+# Dry run: show the next fire times without saving
+pbt bots schedules add analyst daily --every 1h --prompt-file prompts/daily.md --dry-run --json
+pbt bots schedules preview --cron "0 9 * * 1-5" --tz Asia/Ho_Chi_Minh --json
+
+# Change, pause, resume, delete
+pbt bots schedules edit analyst daily --every 2h
+pbt bots schedules pause analyst daily
+pbt bots schedules resume analyst daily
+pbt bots schedules delete analyst daily
+
+# Run once now and read the history
+pbt bots schedules run analyst daily --json
+pbt bots schedules runs analyst daily --json
+
+# The whole home: scheduler state and settings
+pbt bots schedules status --json
+pbt bots schedules config --json
+pbt bots schedules config --max-concurrent 3 --timezone Asia/Ho_Chi_Minh
+pbt bots schedules pause --all
+pbt bots schedules resume --all
+```
+
+`bots schedules run` works for a paused schedule, a finished one-time schedule and while the kill
+switch is on; it does not change the next fire time. A disabled bot is refused with
+`BOT_FORBIDDEN` reason `disabled`.
+
+The chief of staff manages every schedule. A head manages the schedules of its own department;
+a worker manages its own. The web app, the desktop app and the CLI act as the user and see every
+schedule. The phone can list, show, watch, pause, resume and run schedules, but cannot create,
+change or delete them.
+
+---
+
+## 5. Scheduler hosts
+
+Exactly one process at a time evaluates schedules for a home; a lock file guarantees it. Three
+hosts are available:
+
+| Host | Command | Use |
+|---|---|---|
+| The web server | `pbt serve` (default) | The usual choice. It also serves the API and web UI. `--no-scheduler` disables the loop. |
+| A foreground loop | `pbt bots schedules daemon` | A terminal or a service manager runs it until Ctrl-C or SIGTERM. |
+| One pass | `pbt bots schedules run-due` | The operating system's scheduler calls it, for example every minute. |
+
+The loop ticks every 30 seconds. A second scheduler for the same home reports
+`SCHEDULE_BUSY` reason `scheduler` and does not start. The desktop app never starts a scheduler by
+itself: a desktop-only user needs one of the hosts above.
+
+### Example: the operating system's scheduler calls one pass every minute
+
+POSIX entry (one line; replace both paths):
+
+```cron
+* * * * * cd /home/user/vector-trading && /home/user/vector-trading/.venv/bin/pbt bots schedules run-due --home /home/user/.vector-trading --quiet
+```
+
+On Windows, a scheduled task that runs every minute executes:
+
+```bat
+C:\vector-trading\.venv\Scripts\pbt.exe bots schedules run-due --home C:\Users\user\.vector-trading --quiet
+```
+
+`run-due` exits 0 for `done`, `busy`, `paused` and `idle`; it prints what it started and skipped.
+If `pbt serve` or the daemon already holds the lock, the pass reports `busy` and changes nothing.
+A pass takes the current time; `--now "2026-11-23T02:00:10Z"` evaluates as if that instant were now
+(drills and tests).
+
+---
+
+## 6. CLI reference
+
+### Bots
+
+```bash
 pbt bots list [--department <id> | --unassigned] [--json]
-
-# Show details of a bot
 pbt bots show <id> [--json]
-
-# Create a new bot
-pbt bots create <id> --name "Analyst" --department research --harness claude --model sonnet
-
-# Edit bot configuration
+pbt bots create <id> --name "Analyst" --department research --harness claude
 pbt bots edit <id> --name "Senior Analyst" --model opus
-
-# Enable or disable a bot
-pbt bots enable <id>
-pbt bots disable <id>
-
-# Move a bot to a department or unassign it
+pbt bots enable|disable <id>
 pbt bots move <id> --department ops [--position 0]
 pbt bots move <id> --unassigned
-
-# Delete a bot (moves to bots/.trash; use --purge to permanently delete)
 pbt bots delete <id> [--purge]
 ```
 
-### Instructions, Skills, Memory, Files
+### Instructions, skills, memory and files
+
 ```bash
-# View or update instructions (reads from stdin)
 pbt bots agent show <id>
 pbt bots agent set <id> - < instructions.md
 pbt bots agent reset <id>
-
-# Skills
-pbt bots skills list <id>
-pbt bots skills show <id> <skill>
+pbt bots skills list|show|delete <id> [<skill>]
 pbt bots skills set <id> <skill> - < SKILL.md
-pbt bots skills delete <id> <skill>
-
-# Memory
-pbt bots memory list <id>
-pbt bots memory show <id> [file]
-pbt bots memory append <id> "Observed trend change in VN30F"
+pbt bots memory list|show|delete <id> [<file>]
+pbt bots memory append <id> -- "Observed trend change in VN30F"
 pbt bots memory set <id> <file> - < notes.md
-pbt bots memory delete <id> <file>
-
-# Files
 pbt bots files list <id> [--path subfolder]
 pbt bots files read <id> <path> [--base64]
 pbt bots files write <id> <path> - < data.csv
 pbt bots files delete <id> <path> [--recursive]
 ```
 
+`bots skills list` includes the role's built-in skills with `builtin: true`. Writing a skill with a
+built-in name replaces the built-in for that bot; deleting a name that is only built in is refused
+with `BOT_INVALID` reason `builtin`.
+
 ### Departments
+
 ```bash
 pbt departments list [--json]
 pbt departments show <id> [--json]
 pbt departments create <id> --name "Research" --description "Strategy research"
-pbt departments edit <id> --head analyst --name "Quantitative Research"
+pbt departments edit <id> --head analyst
+pbt departments edit <id> --clear-head
 pbt departments delete <id> [--move-to <other_dept> | --force]
 ```
 
-### Chatting with Bots
+### Chat
+
 ```bash
-# Start a new chat session with a bot
 pbt chat send --bot analyst --new -- new "Analyze the latest momentum run"
-
-# Continue an existing session
 pbt chat send <session_id> "What was the Sharpe ratio?"
-
-# List sessions filtered by bot
 pbt chat sessions list --bot analyst
+pbt chat sessions show <session_id>
 ```
 
-### Audit Log
-Every mutation, bot command execution, and guarded refusal is recorded in `<home>/bots/audit.log` (JSON-lines format):
+A session started by a schedule shows its `schedule_id` in `chat sessions list --json` and a
+"Scheduled" badge in the web and mobile chat lists.
+
+### Audit
+
+Every mutation, guarded command, refusal and scheduled run is recorded in
+`<home>/bots/audit.log` as JSON lines. Run lines use kind `run`, actor `scheduler` and origin
+`schedule`.
+
 ```bash
 pbt bots audit [--limit 50] [--actor <actor>] [--target <id>] [--json]
 ```
 
 ---
 
-## 5. Web, Desktop, and Mobile UI
+## 7. Web, desktop and mobile
 
-- **Web UI (`/bots`):** Visual organizational chart displaying the Father, department cards, and unassigned bots. Menu actions to move bots, designate department heads, create departments and bots, or delete bots.
-- **Bot Workspace (`/bots/<id>`):** Tabbed interface providing direct access to Chat, Instructions editor with conflict detection, Skills manager, Memory note logger and file editor, Files browser with upload/download, and Settings.
-- **Mobile Remote:** The mobile companion app includes a dedicated **Bots** tab showing the org chart, bot profiles, memory lists, and chat interface for communicating with bots on your workstation while away from your desk.
+- **Org view (`/bots`):** the chief of staff card, department cards with their heads, and unassigned
+  bots. Department dialogs create and order departments and choose or clear a head; "Manage" opens
+  the department drawer with a head select and links to the head's chat and the department's
+  schedules.
+- **Bot workspace (`/bots/<id>`):** Chat, Instructions, Skills, Memory, Files, **Schedules** and
+  Settings. The Schedules tab lists the bot's schedules, opens a detail pane with the prompt, next
+  runs and run history, and can run now, pause, resume, edit and delete.
+- **Schedules page (`/bots/schedules`):** every schedule in the home, filtered by department, bot
+  and status, with "Pause all", "Resume all" and scheduler settings. A banner appears when all
+  schedules are paused or no scheduler is running.
+- **Mobile:** a "Schedules" button on a bot lists its schedules; a schedule opens its prompt, next
+  run, run history and Pause/Resume/Run now. A scheduled chat session carries a "Scheduled" badge.
+  The phone cannot create, change or delete schedules.
+
+---
+
+## 8. Error codes
+
+| Code | When |
+|---|---|
+| `BOT_FORBIDDEN` | A command outside the caller's scope (`bound`, `department`, `self`, `schedule`, `session`, `disabled`). |
+| `BOT_CONFIRM_REQUIRED` | The user must run the command (`confirm`, `remote`, `schedule`, `frequency`). |
+| `SCHEDULE_NOT_FOUND` | No such schedule for that bot. |
+| `SCHEDULE_EXISTS` | The schedule id is already used by that bot. |
+| `SCHEDULE_INVALID` | An invalid id, prompt, trigger, time zone, cron expression, time, session mode, option set, file or schema version. |
+| `SCHEDULE_LIMIT` | 20 schedules per bot or 200 per home. |
+| `SCHEDULE_BUSY` | Another run holds the bot (`overlap`), every concurrency slot is taken (`capacity`), or another scheduler runs for the home (`scheduler`). |
+| `BOT_INVALID` | Invalid configuration or a built-in skill name that has no user skill. |
+
+Run records can also report `SCHEDULE_TIMEOUT`, `SCHEDULE_INTERRUPTED` and `SCHEDULE_FAILED`.

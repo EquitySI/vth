@@ -8,7 +8,7 @@ import { argv } from "../src/api/argv";
 import { createHttpTransport } from "../src/api/http";
 import { RemoteError, unwrap } from "../src/api/errors";
 import type { CliEvent, Envelope, Transport } from "../src/api/transport";
-import type { BotsList, SendResult } from "../src/api/types";
+import type { BotsList, SchedulesList, SendResult } from "../src/api/types";
 import { normalizeCrockfordCode, parsePairLink } from "../src/features/pair/link";
 import {
   cancelCall,
@@ -208,6 +208,40 @@ async function main(): Promise<void> {
     milestone("bots: create refused (403)", {
       status: createForbidden.status,
       kind: createForbidden.kind,
+    });
+
+    const schedulesEnvelope = (await transport.run(
+      argv.schedulesList(e2eBot)
+    )) as Envelope<SchedulesList>;
+    const schedulesData = unwrap(schedulesEnvelope);
+    check(
+      Array.isArray(schedulesData.items),
+      "bots schedules list returned an unexpected shape"
+    );
+    milestone("schedules: list ok", { bot: e2eBot, total: schedulesData.total });
+
+    let schedulesAddForbidden: RemoteError | null = null;
+    try {
+      await transport.run(["bots", "schedules", "add", "--", e2eBot, "phone-scan"]);
+    } catch (error) {
+      if (error instanceof RemoteError) {
+        schedulesAddForbidden = error;
+      } else {
+        throw error;
+      }
+    }
+    check(schedulesAddForbidden !== null, "bots schedules add was not refused");
+    check(
+      schedulesAddForbidden.status === 403,
+      `bots schedules add returned status ${schedulesAddForbidden.status}`
+    );
+    check(
+      schedulesAddForbidden.kind === "FORBIDDEN_COMMAND",
+      `bots schedules add returned kind ${schedulesAddForbidden.kind}`
+    );
+    milestone("schedules: add refused (403)", {
+      status: schedulesAddForbidden.status,
+      kind: schedulesAddForbidden.kind,
     });
   }
 
