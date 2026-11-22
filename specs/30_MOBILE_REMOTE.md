@@ -491,6 +491,8 @@ only where listed.
 | `chat search` | 1 (`query`) | `--limit int` | `vt.chat.search.v1` |
 | `chat send` | exactly 2 (`target`, `text`, section 6.12) | `--new flag`, `--harness str`, `--model str`, `--reasoning str`, `--ndjson flag` | `vt.chat.send.v1` |
 
+> Amended by [Spec 31](31_BOT_MODE.md) section 9.1 (bots and departments rows) and by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1 (`bots schedules list`, `show`, `runs`, `pause`, `resume`, `run`, `status`).
+
 ### 4.2 Refused commands
 
 Every other registered command is refused **by name** in `REFUSED` (a command added to the CLI
@@ -520,6 +522,8 @@ later is refused until someone adds it to one of the two lists on purpose; a tes
 | `doctor`, `config show` | show local paths and configuration |
 | `serve`, `ui`, `tui` | start servers or programs (already not gateway commands) |
 | `remote pair`, `remote devices`, `remote revoke`, `remote status` | PC-only management (also `gateway=False`) |
+
+> Amended by [Spec 31](31_BOT_MODE.md) section 9.1 and by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1 (`bots schedules add`, `edit`, `delete`, `preview`, `config`, `run-due`, `daemon` are refused).
 
 ### 4.3 Questions the epic left open
 

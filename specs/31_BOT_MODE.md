@@ -7,6 +7,7 @@
 | **Decisions** | D-76 to D-81 in [Spec 24](24_DECISIONS_AND_OPEN_QUESTIONS.md); builds on D-69 (the CLI is the one interface), D-74 (chat harnesses), D-75 (mobile remote), D-57 (orchestration in Python) |
 | **Code** | `vector_trading/services/bots/`, `vector_trading/cli/commands/bots.py`, `vector_trading/cli/commands/departments.py`, `vector_trading/services/chat/` (small changes), `vector_trading/services/remote/scopes.py` (rules), `vector_trading/cli/main.py` (guard hook), `web/src/pages/Bots.tsx`, `web/src/pages/BotWorkspace.tsx`, `web/src/components/bots/`, `apps/mobile/src/features/bots/`, `scripts/mobile_e2e.py` |
 | **Amends** | [Spec 29](29_CHAT_HARNESSES.md) sections 5 and 7 (a `bot_id` per session, `--bot` options, a working directory and environment per send); [Spec 30](30_MOBILE_REMOTE.md) sections 4.1 and 4.2 (new allowed and refused commands); [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2 (two command groups) |
+| **Amended by** | [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md): chief of staff naming, department heads with authority, schedules (the places marked "amended by Spec 32") |
 | **Related** | [13 CLI](13_CLI.md) section 3, [19 Coding rules](19_CODING_RULES.md), [20 Testing](20_TESTING_AND_QUALITY.md), [21 Team workflow](21_TEAM_WORKFLOW.md) |
 
 ---
@@ -14,6 +15,8 @@
 ## 1. Goal, non-goals, glossary
 
 ### 1.1 Goal
+
+> Amended by Spec 32: the Father is shown as "Chief of staff" (id `father` unchanged), department heads may manage their own department, and bots have schedules ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 1, 4, 5).
 
 A **bot** is a named agent identity that lives in its own directory under the data home. The
 directory holds the bot's configuration, its instructions, its skills, its files and its memory.
@@ -30,6 +33,8 @@ D-69), the web UI and the desktop app (same React build), and the mobile app (wa
 
 ### 1.2 Non-goals (v1)
 
+> Amended by Spec 32: schedules exist and heads have authority over their department; the remaining non-goals of [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 1.2 apply.
+
 - No operating-system sandbox. A harness is a process of the user; section 4 says exactly what is
   and is not enforced.
 - No shared department folder, no bot-to-bot messaging other than the Father delegating one chat
@@ -39,6 +44,8 @@ D-69), the web UI and the desktop app (same React build), and the mobile app (wa
 - No secrets in any bot file the platform writes (section 12).
 
 ### 1.3 Glossary
+
+> Amended by Spec 32: "Head" is no longer display only; new terms role, worker, schedule, run, scheduler and origin `schedule` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 1.3).
 
 | Term | Meaning |
 |---|---|
@@ -60,6 +67,8 @@ D-69), the web UI and the desktop app (same React build), and the mobile app (wa
 ## 2. Directory layout and file formats
 
 ### 2.1 Layout
+
+> Amended by Spec 32: new platform-owned paths `<home>/bots/.schedules/` and `<bot>/.vt/skills/` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 6.1 and 7.1).
 
 ```text
 <home>/bots/
@@ -87,6 +96,8 @@ Directories are created with mode `0700` and files written by the platform with 
 on Windows the mode is not set), like `<home>/remote` in Spec 30 section 3.8.
 
 ### 2.2 Id rules
+
+> Amended by Spec 32: `chief`, `head`, `schedules` and `scheduler` are refused for new bots and departments only ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5.9).
 
 Bot ids, department ids and skill names share one rule:
 
@@ -264,6 +275,8 @@ description: Write the weekly report of the research runs into files/reports/.
 
 ### 3.1 The Father
 
+> Amended by Spec 32: new homes get the chief of staff texts, unchanged v1 texts are upgraded, and the two Father skills are built-in skills instead of files in `skills/` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 4.2, 4.3 and 6).
+
 `ensure_father(root: Path, clock) -> None` runs at the start of every `bots ...` command and of
 `chat send --bot` / `chat sessions new --bot` (`departments` commands do not need the Father). Under the lock it
 creates, **only when missing**: the bots root, `father/`, `father/bot.json`, `father/AGENT.md`,
@@ -361,6 +374,8 @@ and the empty directories `skills/` and `files/`. Default `AGENT.md` (exact temp
 ## 4. Isolation model
 
 ### 4.1 What is enforced
+
+> Amended by Spec 32: rules E3 to E5 gain the head scope and the origin rules ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5).
 
 | # | Rule | Where |
 |---|---|---|
@@ -460,6 +475,8 @@ covers the last component.
 
 ### 5.1 Selection
 
+> Amended by Spec 32: a bot that heads a department runs in the head scope ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5.2).
+
 | Caller | Rules |
 |---|---|
 | A person at a terminal, the web UI, the desktop app (no `VT_BOT_ID`) | no scope (as today) |
@@ -472,6 +489,8 @@ call of that harness runs under X's scope. The `chat send` command itself runs u
 scope (person or phone), not the bot's.
 
 ### 5.2 The bot scope (`services/bots/scopes.py: BOT`)
+
+> Amended by Spec 32: schedule commands on the bot's own id and origin rules ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5.3).
 
 Same representation and parsing as the `mobile` scope (Spec 30 sections 4.4 and 4.5): long options
 only, values as separate elements, no `--opt=value`, no short options, positionals counted. Two
@@ -538,6 +557,8 @@ the bound option is missing), `access` (platform rule with `platform_access: "no
 
 ### 5.3 The Father scope (`services/bots/scopes.py`)
 
+> Amended by Spec 32: schedule commands, option rules and the `schedule` origin ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5.5).
+
 The Father runs most commands. Its rules are three explicit sets over the whole registry and a few
 option rules; options are otherwise left to the command parser (no strict grammar).
 
@@ -578,6 +599,8 @@ pbt <argv joined with spaces, each element quoted with shlex.quote>`; `details` 
 v1 has no approve button (open point 14.5).
 
 ### 5.4 The guard (`services/bots/guard.py` and `cli/main.py`)
+
+> Amended by Spec 32: role resolution from `departments.json`, origin `schedule`, fix texts by role ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5.6).
 
 ```python
 def enforce(argv: list[str], environ: Mapping[str, str]) -> None
@@ -634,6 +657,8 @@ def list_sessions(self, limit: int = 100, bot_id: str | None = None) -> list[Ses
 ```
 
 ### 6.2 Instructions reach the harness through its own instruction file
+
+> Amended by Spec 32: rendering by role, a Department section for heads, built-in skills and new platform texts ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 6).
 
 The user's text is passed **unchanged** to the harness (Spec 29 section 6): no prefix, no
 template, no system prompt. Instead, before each turn, the platform writes the harness's
@@ -704,6 +729,8 @@ instruction file name.
 
 ### 6.3 The send
 
+> Amended by Spec 32: origin propagation in step 6, `chat send --schedule` and the session column `schedule_id` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 9).
+
 `chat send` and `chat sessions new` gain `--bot str`. `chat sessions list` gains `--bot str`
 (filter). Rules of `chat send` with a bot, in order:
 
@@ -739,11 +766,15 @@ The gateway marks remote calls: `server/routes/cli.py: _shared(request)` sets
 
 ### 6.4 Delegation by the Father
 
+> Amended by Spec 32: a head may also hand a task to a member of its department ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5.4).
+
 The Father may run `pbt chat send --bot X --new -- new "<task>"` (5.3 step 4). The harness of X
 starts with `VT_BOT_ID=X`, so X cannot send to anyone (the bot scope refuses `chat send`): the depth
 is one. The Father's own turn waits for the nested turn like any other command.
 
 ### 6.5 Session privacy for bots
+
+> Amended by Spec 32: a head may read the sessions of its members ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5.7).
 
 `chat sessions show <s>`: when `os.environ.get("VT_BOT_ID")` is set, is not `father`, and the
 session's `bot_id` differs from it, the command raises `BOT_FORBIDDEN` reason `session` (message
@@ -798,6 +829,8 @@ the file does not exist), the write is refused with `BOT_CONFLICT` (`details.cur
 hash or `""`). Writes read the content from standard input (`-` positional), up to the area limit.
 
 ### 7.3 `pbt bots`
+
+> Amended by Spec 32: `bots skills list/show` report built-in skills; messages say "chief of staff"; new group `pbt bots schedules` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 4.1, 6.4 and 10).
 
 | Argv | Schema | `data` | Text |
 |---|---|---|---|
@@ -863,6 +896,8 @@ members: without options `DEPARTMENT_NOT_EMPTY` (`details.members` = comma-separ
 become unassigned. `--move-to` and `--force` together: `BOT_INVALID` reason `options`.
 
 ### 7.5 Error codes
+
+> Amended by Spec 32: new codes `SCHEDULE_NOT_FOUND`, `SCHEDULE_EXISTS`, `SCHEDULE_INVALID`, `SCHEDULE_LIMIT`, `SCHEDULE_BUSY` and new reasons ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.14).
 
 The classes live in `services/bots/errors.py`, all subclass `ConfigError` (exit 1), and are added by
 name to `runner.ERROR_CODES`:
@@ -953,6 +988,8 @@ With `departments=None` the store reports `department: null`, `is_head: false` a
 ## 9. Mobile
 
 ### 9.1 Changes to the `mobile` scope (amends Spec 30 sections 4.1 and 4.2)
+
+> Amended by Spec 32: rows for `bots schedules` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1).
 
 Added to `MOBILE` (Spec 30 rule syntax):
 
@@ -1048,6 +1085,8 @@ the last positional. Example: `skillSet("analyst", "weekly", text, sha)` runs
 
 ### 10.3 Bots page (`/bots`, the org view)
 
+> Amended by Spec 32: chief of staff texts, the Make head dialog, Manage department and a Schedules button ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 12.1 and 12.3).
+
 - Header: title "Bots", buttons "New bot" and "New department".
 - The Father card first, full width, with a crown icon, the label "Father", the text "Manages every
   bot and department", the harness and model, and the button "Chat" (opens `/bots/father`). No
@@ -1073,6 +1112,8 @@ the last positional. Example: `skillSet("analyst", "weekly", text, sha)` runs
 
 ### 10.4 Bot workspace (`/bots/:id`)
 
+> Amended by Spec 32: a Schedules tab between Files and Settings ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 12.4).
+
 Header: avatar, name, id, badges (Father, Head of <department>, Disabled), department, and the
 `Tabs` component of `ui.tsx` with the tabs below. Father: the tabs "Settings" shows only name and
 description and no Delete, Disable or Move; the "Activity" tab exists only for the Father.
@@ -1092,6 +1133,8 @@ with this bot yet."). A `BOT_NOT_FOUND` on the workspace shows "This bot does no
 been deleted)." and a link back to `/bots`.
 
 ### 10.5 Chat page changes (`web/src/pages/Chat.tsx`)
+
+> Amended by Spec 32: the Bot select shows "Chief of staff"; scheduled sessions carry a badge ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 12.1 and 12.6).
 
 - The new-chat form gets a "Bot" select, first and default option "Father", then the other enabled
   bots by name, last "No bot (plain chat)". Choosing a bot sends `--bot <id>`; choosing "No bot"
@@ -1150,6 +1193,8 @@ under `<home>/bots/`.
   contains only `AGENT.md`, the skill list, the memory index and the fixed texts.
 
 ### 12.3 Audit log (`<home>/bots/audit.log`)
+
+> Amended by Spec 32: kind `run`, actor `scheduler`, origin `schedule` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 13.4).
 
 Same style as Spec 30 section 3.10: one JSON object per line, UTF-8, appended under a process-wide
 `threading.Lock` with `open(path, "a")` (each line is shorter than 4 096 bytes, so appends from
