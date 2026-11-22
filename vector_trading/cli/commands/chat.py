@@ -358,12 +358,20 @@ def add(app: typer.Typer) -> None:
 
         caller_bot = os.environ.get("VT_BOT_ID")
         if caller_bot and caller_bot != "father" and session.bot_id != caller_bot:
+            from vector_trading.services.bots.authority import role_of
             from vector_trading.services.bots.errors import BotForbidden
+            from vector_trading.services.bots.paths import bots_root
 
-            raise BotForbidden(
-                f"session '{session_id}' belongs to another bot",
-                reason="session",
-            )
+            members: tuple[str, ...] = ()
+            if session.bot_id is not None:
+                info = role_of(bots_root(env.settings.home), caller_bot)
+                if info.role == "head":
+                    members = info.members
+            if session.bot_id is None or session.bot_id not in members:
+                raise BotForbidden(
+                    f"session '{session_id}' belongs to another bot",
+                    reason="session",
+                )
         messages = store.get_messages(session_id)
         msg_rows = [m.to_dict() for m in messages]
 
@@ -548,6 +556,11 @@ def add(app: typer.Typer) -> None:
 
         is_new, session_id, prompt_text = _resolve_send_args(env, new, target, text)
         home = env.settings.home
+        if bot is not None:
+            from vector_trading.services.bots.authority import require_target
+            from vector_trading.services.bots.paths import bots_root
+
+            require_target(bots_root(home), os.environ, "chat send", bot, "member")
         store = ChatStore(get_db_path(home))
         cfg = load_config(get_config_path(home))
 

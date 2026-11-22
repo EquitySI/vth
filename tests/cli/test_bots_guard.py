@@ -68,7 +68,7 @@ def _setup_home(tmp_path: Path) -> tuple[Path, BotStore]:
 
 
 def test_guard_module_imports_nothing_heavy() -> None:
-    """guard.py imports only stdlib, cli.runner, remote.scopes, and bots.{scopes,errors,audit}."""
+    """guard.py imports only stdlib, cli.runner, remote.scopes, and light bots modules."""
     guard_path = REPO_ROOT / "vector_trading" / "services" / "bots" / "guard.py"
     tree = ast.parse(guard_path.read_text(encoding="utf-8"))
     allowed_vt = {
@@ -76,6 +76,8 @@ def test_guard_module_imports_nothing_heavy() -> None:
         "vector_trading.cli.runner",
         "vector_trading.services.remote",
         "vector_trading.services.remote.scopes",
+        "vector_trading.services.bots.authority",
+        "vector_trading.services.bots.departments",
         "vector_trading.services.bots.scopes",
         "vector_trading.services.bots.errors",
         "vector_trading.services.bots.audit",
@@ -335,3 +337,79 @@ def test_pbt_help_with_vt_bot_id_starts_under_budget(tmp_path: Path) -> None:
 
     median = statistics.median(durations)
     assert median < 0.25, f"median start-up time {median:.4f}s exceeded 0.25s (runs={durations})"
+
+
+def test_guard_schedule_origin_refuses_and_audits(tmp_path: Path) -> None:
+    """Origin ``schedule`` refuses runs and changes, and the audit line keeps the origin (5.6)."""
+    home, _ = _setup_home(tmp_path)
+    audit = BotAudit(bots_root(home), _clock)
+
+    allowed = _run_pbt(
+        "bots",
+        "memory",
+        "append",
+        "analyst",
+        "scheduled note",
+        "--json",
+        home=home,
+        bot_id="analyst",
+        origin="schedule",
+    )
+    assert allowed.returncode == 0, allowed.stderr
+
+    run = _run_pbt(
+        "bots",
+        "schedules",
+        "run",
+        "analyst",
+        "daily",
+        "--json",
+        home=home,
+        bot_id="analyst",
+        origin="schedule",
+    )
+    assert run.returncode == 1
+    run_error = json.loads(run.stdout)["error"]
+    assert run_error["code"] == "BOT_FORBIDDEN"
+    assert run_error["details"] == {
+        "command": "bots schedules run",
+        "reason": "schedule",
+        "bot": "analyst",
+    }
+
+    add = _run_pbt(
+        "bots",
+        "schedules",
+        "add",
+        "analyst",
+        "daily",
+        "--every",
+        "1h",
+        "-",
+        "--json",
+        home=home,
+        bot_id="analyst",
+        origin="schedule",
+        stdin="Write the daily note.",
+    )
+    assert add.returncode == 1
+    add_error = json.loads(add.stdout)["error"]
+    assert add_error["code"] == "BOT_CONFIRM_REQUIRED"
+    assert add_error["details"] == {"command": "bots schedules add", "reason": "schedule"}
+
+    entries = audit.read(limit=20, actor="bot:analyst")
+    command = next(
+        entry
+        for entry in entries
+        if entry["kind"] == "command" and entry["command"] == "bots memory append"
+    )
+    assert command["origin"] == "schedule"
+    assert command["target"] == "analyst"
+
+    refused = [
+        entry for entry in entries if entry["kind"] == "refused" and entry["origin"] == "schedule"
+    ]
+    assert {entry["command"] for entry in refused} >= {"bots schedules run"}
+    run_line = next(entry for entry in refused if entry["command"] == "bots schedules run")
+    assert run_line["target"] == "analyst"
+    assert run_line["code"] == "BOT_FORBIDDEN"

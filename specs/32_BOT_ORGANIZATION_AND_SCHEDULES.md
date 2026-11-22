@@ -2278,7 +2278,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
 - Done when: `pytest -q tests/cli/test_bots_guard.py tests/cli/test_head_guard.py
   tests/python/test_chief_naming.py tests/cli/test_bots_cmd.py tests/cli/test_chat_bots.py
   tests/cli/test_bots_e2e.py` and the whole suite pass; lint and types clean.
-- [ ] ORG-10
+- [x] ORG-10
 
 ### ORG-11 Web: schedules API module, chief of staff texts, head dialogs (frontend, medium)
 

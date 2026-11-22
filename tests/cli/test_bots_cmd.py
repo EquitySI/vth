@@ -464,6 +464,7 @@ def test_bots_cannot_move_the_father(pbt: Callable[..., Out]) -> None:
 
     assert got["code"] == "BOT_FORBIDDEN"
     assert got["details"]["reason"] == "father"
+    assert got["message"] == "the chief of staff cannot be moved"
 
 
 # -- agent ----------------------------------------------------------------------------------------

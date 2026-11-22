@@ -1,14 +1,17 @@
 """``bots`` commands: the bots of a home, their content and their audit log (Spec 31 section 7.3).
 
-Every command builds the store of the home, creates the Father when it is missing and then
-works on the bot directories. Writes read their content from standard input (the positional
+Every command builds the store of the home, creates the chief of staff when it is missing and
+then works on the bot directories. Writes read their content from standard input (the positional
 ``-``), so the shell never carries the text of an instruction, a note or a file in the argv.
+Every mutating command re-checks its target bot or department inside the bots lock (Spec 32
+section 5.8).
 
 This module does not use ``from __future__ import annotations``: Typer reads the real
 annotation objects, so an optional positional stays a positional.
 """
 
 import os
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -17,6 +20,7 @@ import typer
 
 from vector_trading.cli import render
 from vector_trading.cli.runner import Env, Result, cmd
+from vector_trading.services.bots.authority import authorized
 from vector_trading.services.bots.content import BotContent
 from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.errors import BotForbidden, BotInvalid, DepartmentNotFound
@@ -235,17 +239,23 @@ def add(app: typer.Typer) -> None:
     ) -> Result:
         """Create a bot with its directory, its instructions and its memory index."""
         services = _services(env)
-        info = services.store.create(
-            bot_id,
-            name=name,
-            description=description,
-            department=department,
-            harness=harness,
-            model=model,
-            reasoning=reasoning,
-            platform_access=platform_access,
-            extra_args=extra_args,
+        guard = (
+            authorized(env.settings.home, "bots create", department, "department")
+            if department is not None
+            else nullcontext()
         )
+        with guard:
+            info = services.store.create(
+                bot_id,
+                name=name,
+                description=description,
+                department=department,
+                harness=harness,
+                model=model,
+                reasoning=reasoning,
+                platform_access=platform_access,
+                extra_args=extra_args,
+            )
         info = services.store.info(services.store.get(bot_id))
         return Result("vt.bots.create.v1", info, _bot_record(info))
 
@@ -284,19 +294,20 @@ def add(app: typer.Typer) -> None:
     ) -> Result:
         """Change the configuration of a bot."""
         store = _services(env).store
-        info = store.edit(
-            bot_id,
-            name=name,
-            description=description,
-            harness=UNSET if harness is None else harness,
-            model=UNSET if model is None else model,
-            reasoning=UNSET if reasoning is None else reasoning,
-            platform_access=UNSET if platform_access is None else platform_access,
-            extra_args=UNSET if extra_args is None else extra_args,
-            clear_model=clear_model,
-            clear_reasoning=clear_reasoning,
-            clear_args=clear_args,
-        )
+        with authorized(env.settings.home, "bots edit", bot_id, "member"):
+            info = store.edit(
+                bot_id,
+                name=name,
+                description=description,
+                harness=UNSET if harness is None else harness,
+                model=UNSET if model is None else model,
+                reasoning=UNSET if reasoning is None else reasoning,
+                platform_access=UNSET if platform_access is None else platform_access,
+                extra_args=UNSET if extra_args is None else extra_args,
+                clear_model=clear_model,
+                clear_reasoning=clear_reasoning,
+                clear_args=clear_args,
+            )
         return Result("vt.bots.edit.v1", info, _bot_record(info))
 
     # -- enable and disable -------------------------------------------------------------------
@@ -304,13 +315,17 @@ def add(app: typer.Typer) -> None:
     @cmd(bots_app, "enable", "vt.bots.state.v1", group="bots")
     def bots_enable(env: Env, bot_id: Annotated[str, typer.Argument(help="Bot id.")]) -> Result:
         """Enable a bot."""
-        info = _services(env).store.set_enabled(bot_id, True)
+        store = _services(env).store
+        with authorized(env.settings.home, "bots enable", bot_id, "member"):
+            info = store.set_enabled(bot_id, True)
         return Result("vt.bots.state.v1", info, f"Bot {info['id']} is enabled")
 
     @cmd(bots_app, "disable", "vt.bots.state.v1", group="bots")
     def bots_disable(env: Env, bot_id: Annotated[str, typer.Argument(help="Bot id.")]) -> Result:
         """Disable a bot."""
-        info = _services(env).store.set_enabled(bot_id, False)
+        store = _services(env).store
+        with authorized(env.settings.home, "bots disable", bot_id, "member"):
+            info = store.set_enabled(bot_id, False)
         return Result("vt.bots.state.v1", info, f"Bot {info['id']} is disabled")
 
     # -- delete -------------------------------------------------------------------------------
@@ -326,7 +341,8 @@ def add(app: typer.Typer) -> None:
         """Delete a bot; the directory goes to the trash unless ``--purge`` is given."""
         services = _services(env)
         # The store takes the bot out of its department and moves its directory in one lock.
-        outcome = services.store.delete(bot_id, purge=purge)
+        with authorized(env.settings.home, "bots delete", bot_id, "member"):
+            outcome = services.store.delete(bot_id, purge=purge)
         text = (
             f"Deleted bot {outcome['id']} (kept in {outcome['trash']})"
             if outcome["trash"]
@@ -359,23 +375,26 @@ def add(app: typer.Typer) -> None:
             raise BotInvalid("--position needs --department", reason="options")
         services = _services(env)
         store = services.store
-        bot = store.get(bot_id)
-        if bot.kind == "father":
-            raise BotForbidden("the Father cannot be moved", reason="father")
-        outcome = services.departments.move_bot(
-            bot_id, None if unassigned else department, position
-        )
-        store.audit.write(
-            kind="mutation",
-            actor=store.actor,
-            origin=store.origin,
-            command="bots move",
-            target=bot_id,
-            ok=True,
-            code=None,
-            exit=None,
-            duration_ms=0,
-        )
+        with authorized(env.settings.home, "bots move", bot_id, "member"):
+            bot = store.get(bot_id)
+            if bot.kind == "father":
+                raise BotForbidden("the chief of staff cannot be moved", reason="father")
+            if department is not None:
+                with authorized(env.settings.home, "bots move", department, "department"):
+                    outcome = services.departments.move_bot(bot_id, department, position)
+            else:
+                outcome = services.departments.move_bot(bot_id, None, position)
+            store.audit.write(
+                kind="mutation",
+                actor=store.actor,
+                origin=store.origin,
+                command="bots move",
+                target=bot_id,
+                ok=True,
+                code=None,
+                exit=None,
+                duration_ms=0,
+            )
         info = store.info(store.get(bot_id))
         data = {
             "bot": info,
@@ -414,7 +433,9 @@ def add(app: typer.Typer) -> None:
     ) -> Result:
         """Write the instructions of a bot from standard input."""
         text = _stdin(env, source)
-        data = _content(env).agent_set(bot_id, text, if_match=if_match)
+        content = _content(env)
+        with authorized(env.settings.home, "bots agent set", bot_id, "member"):
+            data = content.agent_set(bot_id, text, if_match=if_match)
         return Result(
             "vt.bots.agent.set.v1", data, f"Saved AGENT.md of {bot_id} ({data['bytes']} bytes)"
         )
@@ -424,7 +445,9 @@ def add(app: typer.Typer) -> None:
         env: Env, bot_id: Annotated[str, typer.Argument(help="Bot id.")]
     ) -> Result:
         """Write the default instructions of a bot."""
-        data = _content(env).agent_reset(bot_id)
+        content = _content(env)
+        with authorized(env.settings.home, "bots agent reset", bot_id, "member"):
+            data = content.agent_reset(bot_id)
         return Result(
             "vt.bots.agent.set.v1", data, f"Saved AGENT.md of {bot_id} ({data['bytes']} bytes)"
         )
@@ -479,7 +502,9 @@ def add(app: typer.Typer) -> None:
     ) -> Result:
         """Write one skill of a bot from standard input."""
         text = _stdin(env, source)
-        data = _content(env).skills_set(bot_id, skill, text, if_match=if_match)
+        content = _content(env)
+        with authorized(env.settings.home, "bots skills set", bot_id, "self-or-member"):
+            data = content.skills_set(bot_id, skill, text, if_match=if_match)
         return Result("vt.bots.skills.set.v1", data, f"Saved skill {skill} of {bot_id}")
 
     @cmd(skills_app, "delete", "vt.bots.skills.delete.v1", group="bots skills")
@@ -489,7 +514,9 @@ def add(app: typer.Typer) -> None:
         skill: Annotated[str, typer.Argument(help="Skill name.")],
     ) -> Result:
         """Delete one skill of a bot."""
-        data = _content(env).skills_delete(bot_id, skill)
+        content = _content(env)
+        with authorized(env.settings.home, "bots skills delete", bot_id, "self-or-member"):
+            data = content.skills_delete(bot_id, skill)
         return Result("vt.bots.skills.delete.v1", data, f"Deleted skill {skill} of {bot_id}")
 
     # -- memory -------------------------------------------------------------------------------
@@ -542,7 +569,9 @@ def add(app: typer.Typer) -> None:
     ) -> Result:
         """Write one memory file of a bot from standard input."""
         text = _stdin(env, source)
-        data = _content(env).memory_set(bot_id, file, text, if_match=if_match)
+        content = _content(env)
+        with authorized(env.settings.home, "bots memory set", bot_id, "self-or-member"):
+            data = content.memory_set(bot_id, file, text, if_match=if_match)
         return Result("vt.bots.memory.set.v1", data, f"Saved memory/{file} of {bot_id}")
 
     @cmd(memory_app, "append", "vt.bots.memory.append.v1", group="bots memory")
@@ -555,7 +584,9 @@ def add(app: typer.Typer) -> None:
         ] = "MEMORY.md",
     ) -> Result:
         """Append one dated note to a memory file of a bot."""
-        data = _content(env).memory_append(bot_id, text, file=file)
+        content = _content(env)
+        with authorized(env.settings.home, "bots memory append", bot_id, "self-or-member"):
+            data = content.memory_append(bot_id, text, file=file)
         return Result("vt.bots.memory.append.v1", data, data["line"])
 
     @cmd(memory_app, "delete", "vt.bots.memory.delete.v1", group="bots memory")
@@ -565,7 +596,9 @@ def add(app: typer.Typer) -> None:
         file: Annotated[str, typer.Argument(help="Memory file name.")],
     ) -> Result:
         """Delete one memory file of a bot."""
-        data = _content(env).memory_delete(bot_id, file)
+        content = _content(env)
+        with authorized(env.settings.home, "bots memory delete", bot_id, "self-or-member"):
+            data = content.memory_delete(bot_id, file)
         return Result("vt.bots.memory.delete.v1", data, f"Deleted memory/{file}")
 
     # -- files --------------------------------------------------------------------------------
@@ -624,7 +657,9 @@ def add(app: typer.Typer) -> None:
     ) -> Result:
         """Write one file of a bot from standard input."""
         content = _stdin(env, source)
-        data = _content(env).files_write(bot_id, path, content, base64=base64, if_match=if_match)
+        service = _content(env)
+        with authorized(env.settings.home, "bots files write", bot_id, "self-or-member"):
+            data = service.files_write(bot_id, path, content, base64=base64, if_match=if_match)
         return Result("vt.bots.files.write.v1", data, f"Saved files/{path} of {bot_id}")
 
     @cmd(files_app, "delete", "vt.bots.files.delete.v1", group="bots files")
@@ -637,7 +672,9 @@ def add(app: typer.Typer) -> None:
         ] = False,
     ) -> Result:
         """Delete one file or directory of a bot."""
-        data = _content(env).files_delete(bot_id, path, recursive=recursive)
+        content = _content(env)
+        with authorized(env.settings.home, "bots files delete", bot_id, "self-or-member"):
+            data = content.files_delete(bot_id, path, recursive=recursive)
         return Result("vt.bots.files.delete.v1", data, f"Deleted files/{path}")
 
     # -- audit --------------------------------------------------------------------------------

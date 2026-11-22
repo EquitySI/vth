@@ -1,8 +1,9 @@
-"""The ``pbt`` entry-point guard for bot and Father scopes (Spec 31 section 5.4).
+"""The ``pbt`` entry-point guard for the worker, head and chief scopes (Spec 32 section 5.6).
 
-This module imports only the standard library, ``cli.runner``, ``services.remote.scopes``,
-``services.bots.scopes``, ``services.bots.errors`` and ``services.bots.audit`` so CLI start-up
-stays fast.
+The guard resolves the caller's role from ``departments.json`` on every call, so a changed head
+or a demoted head takes effect on the next command. This module imports only the standard
+library, ``cli.runner``, ``services.remote.scopes``, ``services.bots.{authority,scopes,errors,
+audit}`` and ``services.bots.departments`` so CLI start-up stays fast.
 """
 
 from __future__ import annotations
@@ -19,16 +20,24 @@ from typing import Any, Final
 
 from vector_trading.cli import runner
 from vector_trading.services.bots.audit import BotAudit
+from vector_trading.services.bots.authority import origin_of, role_of
 from vector_trading.services.bots.errors import BotConfirmRequired, BotError, BotForbidden
 from vector_trading.services.bots.scopes import (
+    BOT_SELF,
+    HEAD,
+    PLATFORM_READ,
     bot_forbidden,
+    check_bot,
     check_father,
-    parse_bot,
+    check_head,
     resolve_command_path,
 )
 from vector_trading.services.remote import scopes as _remote_scopes  # noqa: F401
 
-FIX_FORBIDDEN: Final = "bots work only on their own directory; ask the Father or the user"
+FIX_FORBIDDEN: Final = "bots work only on their own directory; ask the chief of staff or the user"
+FIX_FORBIDDEN_HEAD: Final = (
+    "a head works only on its own department; ask the chief of staff or the user"
+)
 FIX_CONFIRM: Final = "ask the user to run the command shown above"
 
 _ID_RE: Final = re.compile(r"\A(?!.*--)[a-z][a-z0-9-]{0,30}[a-z0-9]\Z", re.ASCII)
@@ -104,6 +113,15 @@ _TARGET_POS0_COMMANDS: Final = frozenset(
         "bots files read",
         "bots files write",
         "bots files delete",
+        "bots schedules list",
+        "bots schedules show",
+        "bots schedules add",
+        "bots schedules edit",
+        "bots schedules pause",
+        "bots schedules resume",
+        "bots schedules delete",
+        "bots schedules run",
+        "bots schedules runs",
         "departments show",
         "departments create",
         "departments edit",
@@ -113,6 +131,12 @@ _TARGET_POS0_COMMANDS: Final = frozenset(
 _TARGET_BOT_OPT_COMMANDS: Final = frozenset(
     {"chat send", "chat sessions new", "chat sessions list"}
 )
+#: Commands whose target is the value of one option (Spec 32 section 5.6).
+_TARGET_OPTION_COMMANDS: Final = {
+    "bots audit": "--target",
+    "bots list": "--department",
+    "bots schedules list": "--department",
+}
 
 
 def _clock() -> datetime:
@@ -218,53 +242,77 @@ def _load_bot_record(home: Path, bot_id: str) -> dict[str, str] | None:
     return {"id": bot_id, "platform_access": access}
 
 
+def _option_value(tail: list[str], name: str) -> str | None:
+    """The value of ``--name value`` or ``--name=value`` before ``--``, when it is a valid id."""
+    i = 0
+    while i < len(tail):
+        elem = tail[i]
+        if elem == "--":
+            break
+        if elem == name and i + 1 < len(tail):
+            candidate = tail[i + 1]
+            return candidate if _ID_RE.match(candidate) else None
+        if elem.startswith(f"{name}="):
+            candidate = elem[len(name) + 1 :]
+            return candidate if _ID_RE.match(candidate) else None
+        i += 1
+    return None
+
+
+def _option_kinds(command: str) -> dict[str, str]:
+    """The option kinds a target command takes, so values are not read as positionals."""
+    kinds: dict[str, str] = {"--json": "flag", "--quiet": "flag", "--home": "str"}
+    for table in (BOT_SELF, PLATFORM_READ):
+        rule = table.get(command)
+        if rule is not None:
+            kinds.update(rule.options)
+    row = HEAD.get(command)
+    if row is not None:
+        kinds.update(row.rule.options)
+    return kinds
+
+
+def _first_positional(tail: list[str], kinds: Mapping[str, str]) -> str | None:
+    """The first positional argument of ``tail`` that is a valid id (options skipped)."""
+    i = 0
+    while i < len(tail):
+        elem = tail[i]
+        if elem == "--":
+            candidate = tail[i + 1] if i + 1 < len(tail) else None
+            return candidate if candidate is not None and _ID_RE.match(candidate) else None
+        if elem.startswith("--"):
+            i += 2 if kinds.get(elem) in ("str", "int") else 1
+            continue
+        if elem.startswith("-") and len(elem) > 1:
+            i += 1
+            continue
+        return elem if _ID_RE.match(elem) else None
+    return None
+
+
 def _extract_target(command: str | None, argv: list[str]) -> str | None:
-    """Extract the target bot or department id named by ``argv`` (Spec 31 section 12.3)."""
+    """Extract the target bot or department id named by ``argv`` (Spec 32 section 5.6)."""
     if not command:
         return None
     k = len(command.split())
     tail = argv[k:]
 
     if command in _TARGET_BOT_OPT_COMMANDS:
-        i = 0
-        while i < len(tail):
-            elem = tail[i]
-            if elem == "--":
-                break
-            if elem == "--bot" and i + 1 < len(tail):
-                candidate = tail[i + 1]
-                return candidate if _ID_RE.match(candidate) else None
-            if elem.startswith("--bot="):
-                candidate = elem[len("--bot=") :]
-                return candidate if _ID_RE.match(candidate) else None
-            i += 1
-        return None
+        return _option_value(tail, "--bot")
 
     if command in _TARGET_POS0_COMMANDS:
-        after_dd = False
-        i = 0
-        while i < len(tail):
-            elem = tail[i]
-            if after_dd:
-                return elem if _ID_RE.match(elem) else None
-            if elem == "--":
-                after_dd = True
-                i += 1
-                continue
-            if elem.startswith("-"):
-                i += 1
-                continue
-            return elem if _ID_RE.match(elem) else None
-    return None
+        candidate = _first_positional(tail, _option_kinds(command))
+        if candidate is not None:
+            return candidate
+        option = _TARGET_OPTION_COMMANDS.get(command)
+        return None if option is None else _option_value(tail, option)
+
+    option = _TARGET_OPTION_COMMANDS.get(command)
+    return None if option is None else _option_value(tail, option)
 
 
 def _actor_of(bot_id: str) -> str:
     return "father" if bot_id == "father" else f"bot:{bot_id}"
-
-
-def _origin_of(environ: Mapping[str, str]) -> str:
-    origin = environ.get("VT_BOT_ORIGIN", "local")
-    return "remote" if origin == "remote" else "local"
 
 
 def _write_refused_audit(
@@ -292,7 +340,18 @@ def _write_refused_audit(
     )
 
 
-def _print_refusal_and_exit(argv: list[str], exc: BotError) -> None:
+def _fix_text(role: str, exc: BotError) -> str:
+    """The ``Fix:`` line of a refusal by the caller's role (Spec 32 section 4.1)."""
+    if isinstance(exc, BotConfirmRequired):
+        return FIX_CONFIRM
+    if role == "head":
+        return FIX_FORBIDDEN_HEAD
+    if role == "chief":
+        return FIX_CONFIRM
+    return FIX_FORBIDDEN
+
+
+def _print_refusal_and_exit(argv: list[str], exc: BotError, role: str) -> None:
     error: dict[str, Any] = {
         "code": exc.code,
         "message": str(exc),
@@ -306,22 +365,23 @@ def _print_refusal_and_exit(argv: list[str], exc: BotError) -> None:
         sys.stdout.write(runner.dumps(envelope) + "\n")
         sys.stdout.flush()
     else:
-        fix = FIX_CONFIRM if isinstance(exc, BotConfirmRequired) else FIX_FORBIDDEN
+        fix = _fix_text(role, exc)
         sys.stderr.write(f"Error [{error['code']}]: {error['message']}\nFix: {fix}\n")
         sys.stderr.flush()
     raise SystemExit(1)
 
 
 def enforce(argv: list[str], environ: Mapping[str, str]) -> None:
-    """Enforce the bot or Father scope when ``VT_BOT_ID`` is set (Spec 31 section 5.4)."""
+    """Enforce the resolved role's scope when ``VT_BOT_ID`` is set (Spec 32 section 5.6)."""
     bot_id = environ.get("VT_BOT_ID", "")
     if not bot_id:
         return
 
     t0 = time.perf_counter()
-    origin = _origin_of(environ)
+    origin = origin_of(environ)
     home_raw = environ.get("VT_HOME", "").strip()
     resolved_cmd, _ = resolve_command_path(argv)
+    role = "chief" if bot_id == "father" else "worker"
 
     try:
         if not home_raw:
@@ -334,13 +394,18 @@ def enforce(argv: list[str], environ: Mapping[str, str]) -> None:
         if bot_id == "father":
             check_father(argv, origin)
         else:
-            parse_bot(argv, bot)
+            info = role_of(Path(home_raw) / "bots", bot_id)
+            role = info.role
+            if info.role == "head":
+                check_head(argv, bot, info.department or "", info.members, origin=origin)
+            else:
+                check_bot(argv, bot, origin=origin)
     except (BotForbidden, BotConfirmRequired) as exc:
         cmd_name = exc.details.get("command") or resolved_cmd or None
         target = _extract_target(cmd_name, argv)
         duration_ms = int((time.perf_counter() - t0) * 1000)
         _write_refused_audit(home_raw, bot_id, origin, cmd_name, target, exc.code, duration_ms)
-        _print_refusal_and_exit(argv, exc)
+        _print_refusal_and_exit(argv, exc, role)
 
 
 def record_command(
@@ -349,7 +414,7 @@ def record_command(
     exit_code: int,
     started_at: float,
 ) -> None:
-    """Write one ``kind='command'`` audit line after a bot's ``pbt`` call finishes (Spec 31 5.4)."""
+    """Write one ``kind='command'`` audit line after a bot's ``pbt`` call finishes (Spec 32 5.6)."""
     bot_id = environ.get("VT_BOT_ID", "")
     if not bot_id:
         return
@@ -363,7 +428,7 @@ def record_command(
     audit.write(
         kind="command",
         actor=_actor_of(bot_id),
-        origin=_origin_of(environ),
+        origin=origin_of(environ),
         command=resolved_cmd,
         target=target,
         ok=exit_code == 0,
@@ -373,4 +438,10 @@ def record_command(
     )
 
 
-__all__ = ["FIX_CONFIRM", "FIX_FORBIDDEN", "enforce", "record_command"]
+__all__ = [
+    "FIX_CONFIRM",
+    "FIX_FORBIDDEN",
+    "FIX_FORBIDDEN_HEAD",
+    "enforce",
+    "record_command",
+]
