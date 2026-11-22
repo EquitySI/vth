@@ -37,7 +37,8 @@ A phone app (iOS and Android) that **watches** and **asks**; the PC does all the
 - No offline cache of server data on the phone (a screen shows what it fetched while open).
 - No multi-server switching: one paired PC at a time.
 - No biometric lock of the app.
-- No TLS in the first wave (it is MOB-09, issue #56, section 5.9).
+- No certificate pinning in the app. TLS mode exists on the server only (MOB-09a, section 5.9); the
+  supported way to encrypt phone traffic is a VPN address. Pinning in the app is MOB-09b, issue #78.
 
 ### 1.3 Glossary
 
@@ -71,7 +72,7 @@ These are the decisions M-1 to M-9 of the epic (issue #46), with the corrections
 | M-4 | In remote mode **every** route needs `Authorization: Bearer <device token>`, except `GET /healthz` (reduced body) and `POST /api/v1/remote/pair`. No loopback exemption (reverse proxies and VPN serve tools make loopback untrustworthy). **Corrected:** in remote mode the server mounts **only** the routes of section 3.2: the deprecated REST routes, the web UI, `/docs` and `/openapi.json` are not mounted, because a valid token on a REST route would bypass the scope. |
 | M-5 | A device token has a **scope**. v1 issues only `mobile`. The scope is an allow-list **enforced on the server** (section 4), never only in the app. |
 | M-6 | The server never binds a public address unless `--allow-public` is given. Allowed by default: loopback, RFC 1918, CGNAT 100.64.0.0/10, link-local, IPv6 ULA fc00::/7 and link-local fe80::/10. `0.0.0.0` and `::` need `--allow-public`. **Corrected:** `--host` takes an IP literal or `auto`, never a host name (section 5.2). |
-| M-7 | Transport encryption: v1 relies on the private network (a VPN encrypts; a plain LAN does not). The app shows a "not encrypted" badge for every address that is not loopback or VPN. Optional TLS with a pinned certificate comes in issue #56. The pairing code and the token are sent only to the paired host and port; the app never follows a redirect. |
+| M-7 | Transport encryption: v1 relies on the private network (a VPN encrypts; a plain LAN does not). A VPN address is the supported secure path. The app shows a "not encrypted" badge for every address that is not loopback or VPN. **Corrected:** optional TLS (`pbt serve --remote --tls`, issue #56) is server-side only in v1: the app stores and shows the certificate fingerprint but cannot compare it with the certificate the server presents, and a phone does not trust the self-signed certificate by default, so its badge is "Encrypted, not pinned" (section 5.9). Real pinning needs a development build with a native module (issue #78, not v1). The pairing code and the token are sent only to the paired host and port; the app never follows a redirect. |
 | M-8 | No push notifications and no cloud relay in v1. The app refreshes while open. |
 | M-9 | Mobile never changes harness configuration (`extra_args` run code on the PC): `chat harnesses set` is refused by the scope. |
 
@@ -639,7 +640,7 @@ SCOPES: Mapping[str, Mapping[str, Rule]] = {"mobile": MOBILE}
 
 ```
 pbt serve [--host ADDR|auto] [--port N] [--allow-remote] [--reload]
-          [--remote] [--name NAME] [--allow-public] [--pair]
+          [--remote] [--name NAME] [--allow-public] [--pair] [--tls]
 ```
 
 | Option | Without `--remote` | With `--remote` |
@@ -651,6 +652,7 @@ pbt serve [--host ADDR|auto] [--port N] [--allow-remote] [--reload]
 | `--name` | refused | 1 to 64 characters, no control characters; default `socket.gethostname()` cut to 64 |
 | `--allow-public` | refused | allows the `public` and `any` classes |
 | `--pair` | refused | creates a code (TTL 300 s) at startup and prints it with the link and QR code |
+| `--tls` | refused: "--tls is only allowed with --remote" | serves HTTPS with a self-signed certificate (5.9) |
 
 The `--host` option becomes `str | None = None` so the default can depend on `--remote`; `--port`
 the same. Without `--remote` the command behaves exactly as today.
@@ -661,7 +663,7 @@ With `--remote`, in this order:
 2. If `server.json` exists and is live (5.6): refuse with "a remote server already runs for this
    home at http://HOST:PORT".
 3. Choose the advertised address: the bound address, or for `auto` and for `any` the `auto` choice
-   (5.3).
+   (5.3). With `--tls`, create or reuse the certificate for the advertised addresses (5.9).
 4. Write `server.json`; set `VT_REMOTE=1`, `VT_REMOTE_NAME`, `VT_REMOTE_HOST` (advertised),
    `VT_REMOTE_PORT`, `VT_HOME`.
 5. With `--pair`, or when the store has no active device: create a code (TTL 300 s, no label).
@@ -720,6 +722,12 @@ pair a phone: code ABCD-EFGH, expires 2026-11-22T04:35:00Z (in 5 min)
 
 An IPv6 address is written in brackets in the URL lines.
 
+With `--tls` the first line says `https://`, the network line is `TLS with a self-signed
+certificate: encrypted; the phone app does not pin it (5.9)` whatever the address class, a line
+`  fingerprint <64 hex characters>` follows the addresses line, and the link ends with
+`&fp=<fingerprint>`. (The merged code still prints the network line "TLS with a pinned certificate:
+traffic is encrypted"; issue #78 changes it to the text above.)
+
 ### 5.5 `server.json`
 
 `<home>/remote/server.json`, written atomically (temporary file, then `os.replace`), mode `0600`:
@@ -729,9 +737,12 @@ An IPv6 address is written in brackets in the URL lines.
  "name": "workstation", "started": "2026-11-22T04:25:00Z", "scheme": "http", "version": "0.1.0"}
 ```
 
+With `--tls`, `"scheme"` is `"https"` and the file also has `"fp"`, the fingerprint of 5.9.
+
 **Live** means: `GET <scheme>://<host>:<port>/healthz` answers 200 within 1.0 s with
-`"remote": true`. The PID is informational only (no process signalling: on Windows `os.kill` would
-terminate the process). A file that is not live is stale: `pbt remote status` reports "not
+`"remote": true`. For `https` the check trusts `<home>/remote/tls/cert.pem` and nothing else.
+The PID is informational only (no process signalling: on Windows `os.kill` would terminate the
+process). A file that is not live is stale: `pbt remote status` reports "not
 running" and `pbt remote pair` ignores it.
 
 ### 5.6 `pbt remote` commands
@@ -759,6 +770,10 @@ All four are registered with `gateway=False` (they never run from a phone), take
   "created": "2026-11-22T04:30:00Z", "expires": "2026-11-22T04:35:00Z", "ttl_seconds": 300,
   "label": null, "server_running": true}}
 ```
+
+For a live HTTPS server the link ends with `&fp=<fingerprint>`. A live HTTPS server whose
+`server.json` has no valid `fp` is an error: "the remote server did not publish a certificate
+fingerprint; restart it with: pbt serve --remote --tls".
 
 **`pbt remote devices`** (`vt.remote.devices.v1`): every device, newest first. Text: a table with
 columns `ID`, `Name`, `Platform`, `Label`, `Created`, `Last seen`, `Last address`, `State`
@@ -794,9 +809,10 @@ revoked.` or `No active devices.`
   "pending_codes": 0}}
 ```
 
-`server` is `null` when not running. Text: a `render.record` block `Server` (`running` or `not
-running`), `Name`, `URL`, `Network`, `Started`, `PID`, `Devices` (`1 active, 1 revoked`), `Pending
-codes`.
+`server` is `null` when not running. For an HTTPS server `url` starts with `https://` and `server`
+has `"fp"`. Text: a `render.record` block `Server` (`running` or `not running`), `Name`, `URL`,
+`Network`, `Fingerprint` (`-` without TLS), `Started`, `PID`, `Devices` (`1 active, 1 revoked`),
+`Pending codes`.
 
 ### 5.7 The pairing link `vtpair://`
 
@@ -814,7 +830,7 @@ value       = *( unreserved / pct-encoded )              ; RFC 3986
 |---|---|---|
 | `code` | yes | the 8 code characters; the parser normalizes it like the server (3.4 step 2) |
 | `name` | no | server name, UTF-8 percent-encoded, at most 64 characters after decoding; default: the host |
-| `fp` | no, reserved | 64 lowercase hex characters, the SHA-256 of the server certificate (DER). Its presence means HTTPS (issue #56). An app without TLS support refuses such a link with "This PC uses an encrypted connection this app version does not support; update the app." |
+| `fp` | no | 64 lowercase hex characters, the SHA-256 of the server certificate (DER). Its presence means HTTPS (5.9): the app makes an HTTPS target and shows the fingerprint on the confirm step. It does not mean the app checks the certificate (5.9). An app version without HTTPS support refuses such a link with "This PC uses an encrypted connection this app version does not support; update the app." |
 | other | no | ignored |
 
 Invalid (the app shows "This is not a VectorTrading pairing link" and pairs nothing): another
@@ -832,14 +848,131 @@ dependencies of its own). It draws two module rows per text line with `â–ˆ`, `â–
 quiet zone of 2 modules, light modules as ink (so the code reads dark-on-light on a dark terminal).
 A golden test fixes the output for the link of 5.7.
 
-### 5.9 TLS (issue #56, after the first wave)
+### 5.9 TLS mode (server, issue #56) and certificate pinning (app, issue #78)
 
-`pbt serve --remote --tls` creates a self-signed ECDSA P-256 certificate valid 365 days with every
-advertised address in the SAN under `<home>/remote/tls/` (key mode 0600), serves HTTPS, sets
-`"scheme": "https"` and `"fp"` in `server.json`, adds `fp=` to the link and the fingerprint to
-`pbt remote status`. The app pins the fingerprint: a connection presenting another certificate
-fails. If managed Expo cannot pin, the fallback is trust-on-first-use with the fingerprint shown to
-confirm; the PR states exactly what was verified. The badge becomes "Encrypted, pinned".
+**What v1 offers.** The supported way to encrypt the traffic between the phone and the PC is a VPN
+address (class `vpn`, 5.2). TLS mode exists, but on the server side only: the app cannot check the
+certificate it receives, and a phone does not trust the generated certificate by default. Nothing
+in v1 claims that the app pins a certificate.
+
+#### 5.9.1 Server (done, MOB-09a)
+
+`pbt serve --remote --tls`:
+
+- Writes `<home>/remote/tls/cert.pem` and `key.pem` (directory mode 0700, key mode 0600 on POSIX):
+  a self-signed ECDSA P-256 certificate, valid 365 days from 5 minutes before the start, with every
+  advertised address in the subject alternative names (an IP literal as an IP entry, a name as a
+  DNS entry), `CA:false`, key usage digital signature, extended key usage server authentication.
+- Reuses the two files on the next start when the key is P-256 and matches the certificate, the
+  certificate is valid now and its SAN covers every advertised address. Otherwise it writes a new
+  key and certificate, which has a new fingerprint.
+- Serves HTTPS only on the port: a plain HTTP request to it gets no HTTP answer.
+- Publishes the fingerprint `fp`: the SHA-256 of the DER certificate as 64 lower-case hex
+  characters, computed over the same certificate the server presents in the TLS handshake. It is
+  in `server.json` (5.5),
+  in the link (`&fp=`, 5.7), in the banner (5.4) and in `pbt remote status` (5.6).
+- `pbt remote pair` and the "already running" check use the liveness check of 5.5, which trusts
+  `cert.pem` only.
+
+#### 5.9.2 App today (MOB-09a)
+
+- HTTPS targets come only from a link or QR code with `fp`; the manual form always makes an HTTP
+  target.
+- A target or a stored pairing with `scheme: "https"` and no valid `fp` is refused before any
+  request is sent (a stored one is deleted, 6.5).
+- The confirm step shows the fingerprint in blocks of eight characters, and "Confirm & Pair" stays
+  disabled until the user ticks "I compared this fingerprint with the one shown on the PC."
+- The fingerprint is stored in the `Pairing` (6.5) and shown. It is **never compared with the
+  certificate the server presents**: managed Expo and React Native networking (`expo/fetch`
+  included) give JavaScript no access to the peer certificate and no pinning hook.
+- The HTTPS connection is checked by the platform trust store only. The generated certificate is
+  self-signed, so the trust store rejects it and every request fails with `NETWORK`, unless the
+  phone trusts that certificate. On Android an app ignores user-installed certificates unless it
+  opts in, and this app does not, so HTTPS to the generated certificate fails on Android.
+- The badge is "Encrypted, not pinned" (amber, 6.7).
+
+#### 5.9.3 What an operator can do with TLS mode in v1
+
+- For the phone, use a VPN address. TLS mode adds nothing the app itself can verify.
+- Make the phone trust the generated certificate: copy `cert.pem` to the phone and install it as a
+  trusted certificate where the platform allows it. HTTPS then works and the trust store refuses a
+  certificate that does not chain to an authority the phone trusts. This is trust, not pinning: the
+  phone also accepts another certificate for the same address from any authority it trusts. Whether
+  iOS accepts this self-signed `CA:false` certificate as trusted has not been verified (8.4); on
+  Android it does not help with this app (5.9.2). The fingerprint lets the user check that the
+  installed file is the server's certificate.
+- Reach the server from a client that can trust exactly one certificate (for example a script on
+  another computer that trusts `cert.pem` only, as the tests do).
+- Not supported in v1: a certificate from another authority. The server reuses files in
+  `<home>/remote/tls/` only under the conditions of 5.9.1 and replaces them otherwise; serving a
+  certificate issued by an authority has not been tested.
+
+#### 5.9.4 What real pinning needs (issue #78, MOB-09b, not v1)
+
+1. A development build: `expo-dev-client` and native projects generated by `npx expo prebuild`
+   (not committed, not edited by hand). Expo Go cannot load the module of point 2.
+2. A native module that sends the app's HTTPS requests and accepts the server only when the SHA-256
+   of the DER leaf certificate it presents equals the saved `fp`, **without** requiring the platform
+   trust store to accept the chain (the certificate is self-signed). A library that checks a pin
+   only after the trust store accepted the chain does not work with this certificate and is not
+   enough. The module supports everything the transport uses (6.4): method, headers, JSON body,
+   timeouts, abort, no redirects, and a streaming response body (NDJSON for `chat send`). Use a
+   maintained module (a release in the last 12 months, support for the pinned Expo SDK on iOS and
+   Android) or write a small one in `apps/mobile/modules/` with the Expo Modules API; the PR
+   justifies the choice. Trusting user-installed certificates on Android is not this design: it
+   widens trust to every user-installed authority and still is not a pin.
+3. A config plugin listed in `app.json` that adds the module's native setup, so `prebuild`
+   produces it.
+4. `src/api/http.ts` sends `https` targets through the module and `http` targets through
+   `expo/fetch`; the module is injected like `fetch`, so jest passes a fake.
+5. A certificate that does not match fails in the TLS handshake, before any request header or body
+   (and so before the code or the token) is sent. `RemoteErrorKind` gains `CERTIFICATE` with the
+   text "The PC presented a different certificate. If its addresses changed or its certificate was
+   renewed, pair again." The connection machine (6.6) moves to `unreachable` with that text and
+   does not retry on its own; Retry tries once.
+6. Because `fp` is the hash of the certificate, a new certificate (5.9.1: changed addresses, expiry
+   after 365 days, a damaged key) needs a new pairing.
+7. The badge "Encrypted, pinned" (green) is shown only when the build contains the module and the
+   target has a valid `fp`; otherwise the badge stays "Encrypted, not pinned" (6.7).
+8. Wording on the PC changes with it: the banner network line of 5.4, and the `--tls` help text
+   becomes "Serve HTTPS with a self-signed certificate (with --remote)." (the merged text says
+   "pinned certificate").
+9. MOB-09b is ticked only when a development build on a device or an emulator showed both: pairing
+   and a `chat send` stream over HTTPS with the generated certificate, and a server presenting
+   another certificate failing with `CERTIFICATE` while the server receives no request. Without a
+   device or emulator the PR delivers the code, lists what did not run, and leaves MOB-09b open.
+
+#### 5.9.5 Tests and what they prove
+
+Server (pytest):
+
+| Test | Proves |
+|---|---|
+| `tests/python/test_remote_tls.py` | P-256 key, SAN with IP and DNS entries, 365-day validity, key mode 0600, reuse of a valid certificate, a new one for changed addresses, expiry or a key that does not match, refusal of an empty address list, an address with a control character and a validity under one day |
+| `tests/python/test_remote_link.py` | `fp` is written to and read from the link; a bad `fp` is refused |
+| `tests/cli/test_remote_cmd.py::test_remote_pair_reads_the_fingerprint_of_a_live_https_server`, `::test_remote_pair_refuses_https_without_a_fingerprint`, `::test_remote_status_shows_the_tls_fingerprint` | the CLI side of 5.6 |
+| `tests/cli/test_remote_cmd.py::test_serve_remote_tls_real_session` | a real `pbt serve --remote --tls`: HTTPS `/healthz`; the SHA-256 of the DER certificate the server presents equals `fp` in `server.json` and in the link; pairing and `me` over HTTPS from a Python client that trusts only `cert.pem`; a Python client that trusts a different certificate is refused |
+
+"A connection presenting another certificate fails" is proven **only on the Python side**, by a
+Python client that trusts one certificate. No test proves it for the app. "Plain HTTP on the TLS
+port gets no HTTP answer" was checked by hand and has no test yet; issue #78 adds one to
+`tests/cli/test_remote_cmd.py`.
+
+App (jest):
+
+| Test | Proves |
+|---|---|
+| `src/api/__tests__/tls.test.ts` | fingerprint normalization (case, spaces, colons), length and alphabet check, blocks of eight, comparison |
+| `src/features/pair/__tests__/link.test.ts` | a link with `fp` is parsed and kept; a bad `fp` makes the link invalid |
+| `src/features/pair/__tests__/PairFlow.test.tsx` | a link with `fp` opens the confirm step with an HTTPS target and the "Encrypted, not pinned" badge; nothing is sent before the fingerprint is confirmed; the pairing call carries the `fp` |
+| `src/features/pair/__tests__/ConfirmPairTls.test.tsx`, `src/api/__tests__/pairing.test.ts` | the confirm step shows the fingerprint and needs the tick; an HTTPS target without a valid `fp` cannot be confirmed and is refused before any request; an HTTPS pairing call does not follow redirects |
+| `src/connection/__tests__/store.test.ts` | a stored HTTPS pairing without a valid `fp` is deleted |
+| `src/connection/__tests__/address.test.ts` | HTTPS with a valid `fp` gives "Encrypted, not pinned" for every host class; nothing is called pinned without a valid `fp` |
+
+The app tests prove what the app stores and shows. They do not prove that the app checks a
+certificate, because it does not. Issue #78 adds jest tests with a fake pinning module (a mismatch
+gives `CERTIFICATE` and no request; the badge rule of 5.9.4 point 7) and the device evidence of
+point 9.
 
 ---
 
@@ -861,6 +994,7 @@ confirm; the PR states exactly what was verified. The badge becomes "Encrypted, 
 | Clipboard | `expo-clipboard` |
 | Charts | `react-native-svg` (own chart component, no chart library) |
 | Streaming | `fetch` from `expo/fetch` (readable response body) |
+| Certificate pinning | none in v1 (managed Expo has no pinning API); issue #78 adds `expo-dev-client`, a native module and a config plugin (5.9.4) |
 | Cleartext HTTP | `expo-build-properties` with `android.usesCleartextTraffic: true`; iOS `infoPlist.NSAppTransportSecurity.NSAllowsLocalNetworking: true` and `NSLocalNetworkUsageDescription` |
 | Tests | `jest-expo`, `@testing-library/react-native` |
 | Lint | `eslint-config-expo`, Prettier |
@@ -1070,7 +1204,12 @@ a host name.
 | `lan` | "LAN, not encrypted" (subtitle "Anyone on this network can read the traffic. Use a VPN address.") | amber | normal |
 | `name` | "Host name, not encrypted" | amber | normal |
 | `public` | "Public address, not encrypted" | red | an extra checkbox "I understand the traffic is not encrypted" must be ticked |
-| any class with `scheme === "https"` and a pinned `fp` (issue #56) | "Encrypted, pinned" | green | normal |
+| any class with `scheme === "https"` and a valid `fp` (v1) | "Encrypted, not pinned" (subtitle "This phone keeps the fingerprint but cannot check it yet; prefer a VPN") | amber | normal, plus the fingerprint tick of 5.9.2 |
+| any class with `scheme === "https"`, a valid `fp` and the pinning module in the build (issue #78, not v1) | "Encrypted, pinned" | green | normal, plus the fingerprint tick of 5.9.2 |
+
+The HTTPS rows win over the host class, so an HTTPS target on a public address has no "not
+encrypted" checkbox. "Valid `fp`" means 64 hex characters after normalization; an HTTPS target
+without one never reaches a badge (it is refused, 5.9.2). No v1 build shows "Encrypted, pinned".
 
 The same badge is shown on the confirm step, on the Home connection card and in Settings.
 
@@ -1677,11 +1816,12 @@ work from 320-point-wide phones to tablets (lists become two columns at 700 poin
 | Threat | Mitigation | Test that proves it |
 |---|---|---|
 | Stolen token (lost phone, copied storage) | secure store, this device only; `pbt remote revoke` takes effect on the next request (no cache); running streams of the device are cancelled within 2 s; the scope limits what a token can do; audit log | `tests/api/test_remote_auth.py::test_revoke_takes_effect_on_next_request`, `::test_revoke_cancels_running_stream`; mobile `store.test.ts` (keychain option) |
-| Plain-LAN sniffing (token and data readable) | VPN advice and the amber badge; public addresses refused without `--allow-public` and red badge with an explicit tick; TLS with pinning in issue #56 | `tests/python/test_remote_address.py` (class table); mobile `address.test.ts` (badge table) |
+| Plain-LAN sniffing (token and data readable) | VPN address as the supported secure path, VPN advice and the amber badge; public addresses refused without `--allow-public` and red badge with an explicit tick. TLS mode (5.9) encrypts only when the phone trusts the generated certificate (not by default; not on Android with this app), and the app does not pin it: badge "Encrypted, not pinned". Pinning is issue #78 | `tests/python/test_remote_address.py` (class table); mobile `address.test.ts` (badge table, including "Encrypted, not pinned") |
+| Active attacker on the LAN presenting its own certificate in TLS mode | the platform trust store refuses a certificate the phone does not trust, so the request fails before it is sent; the app does not compare `fp` with the certificate (5.9.2); pinning is issue #78 | Python side only: `tests/cli/test_remote_cmd.py::test_serve_remote_tls_real_session` (a Python client trusting another certificate is refused). No app test; not run on a phone (8.4) |
 | Pairing code brute force | 2^40 codes; TTL 300 s (max 3600); single use; 5 failures per address per minute then a 60 s lock; 30 failures server-wide per minute then a 60 s lock; one error for wrong, used and expired | `tests/python/test_remote_pairing.py::test_rate_limit_locks_after_five_failures`, `::test_server_wide_lock`, `tests/api/test_remote_pair.py::test_wrong_used_expired_give_the_same_error` |
 | Malicious paired phone (run arbitrary commands) | server-side allow-list over the registry; REST routes, web UI and docs not mounted; no `stdin`; at most 4 streams; audit | `tests/python/test_remote_scopes.py` (whole registry), `tests/api/test_remote_auth.py::test_rest_routes_are_not_mounted`, `::test_stdin_is_refused`, `::test_stream_limit` |
 | Replay of a pairing request | a code is redeemed once in a transaction | `tests/python/test_remote_store.py::test_code_is_single_use`, `::test_concurrent_redeem_gives_one_device` |
-| Replay of API requests with a sniffed token | same as a stolen token; VPN or TLS prevents the sniffing | as above |
+| Replay of API requests with a sniffed token | same as a stolen token; a VPN prevents the sniffing (TLS mode only when the phone trusts the certificate, 5.9.3) | as above |
 | Reverse proxy or VPN serve tool making requests look local | no loopback exemption; uvicorn `proxy_headers=False`, so `X-Forwarded-For` is ignored for the rate limit and the audit | `tests/api/test_remote_auth.py::test_loopback_needs_a_token`, `::test_forwarded_for_is_ignored` |
 | Phone passing path options (`--db`, `--home`, `--out`, `--path`, `--config @file`) | not in any allow-list entry; `--opt=value` and short options refused | `tests/python/test_remote_scopes.py::test_unlisted_options_are_refused` (every real option of every allowed command) |
 | Harness `extra_args` write (code execution) | `chat harnesses set` refused (M-9); `--model` and other values cannot start with `-` | `tests/api/test_remote_gateway.py::test_harness_set_is_refused_and_config_unchanged` |
@@ -1707,7 +1847,8 @@ work from 320-point-wide phones to tablets (lists become two columns at 700 poin
 | #53 paper | polling lifecycle (focus, background, no overlap), controls with confirm, states (no session, stale, waiting, stopping), derived mark and P&L | jest with fake timers, mocked `AppState` |
 | #54 chat | reducer table, argv table, cancel, reload after final event, picker filtering, error display, retry | jest, mocked transport and stream |
 | #55 settings and connection | machine transitions and backoff schedule (fake timers, jitter 1.0), foreground and NetInfo reconnect, 401 clears storage, unpair, diagnostics redaction, theme persistence | jest |
-| #56 TLS | certificate (P-256, SAN, 365 days, key mode), fingerprint in link and status, HTTPS pairing with a pinned client, mismatch refused | pytest with an HTTPS uvicorn on loopback; jest for the app side; the PR states what ran on a device and what did not |
+| #56 TLS, server side | the server and app tables of 5.9.5: certificate (P-256, SAN, 365 days, key mode, reuse), fingerprint in `server.json`, link and status, HTTPS pairing with a Python client trusting only `cert.pem`, a Python client trusting another certificate refused; the app stores, shows and requires confirming `fp` and says "Encrypted, not pinned" | pytest with a real `pbt serve --remote --tls` on loopback; jest. The certificate mismatch is proven on the Python side only |
+| #78 app pinning | 5.9.4: jest with a fake pinning module (mismatch gives `CERTIFICATE` and sends no request; badge rule); a test that plain HTTP on the TLS port gets no HTTP answer; on a device or emulator: pairing and a `chat send` stream over HTTPS, a server with another certificate refused | jest; pytest; a development build. The PR states what ran on a device and what did not |
 | #57 E2E, release, docs | the scenario of 8.3; YAML of the release workflow validates | `make mobile-e2e`; a YAML test like `tests/cli/test_allowlist.py::test_the_desktop_workflow_validates_without_bundling` |
 
 ### 8.2 Commands (run from the repository root unless said otherwise)
@@ -1749,7 +1890,12 @@ There is no Java, Android SDK, Xcode, simulator or phone here. Not verifiable: n
 AAB, IPA), camera scanning, the OS opening `vtpair://` links, the secure store on real hardware, iOS
 local-network permission and ATS behaviour with `NSAllowsLocalNetworking` (in particular for
 CGNAT addresses and host names), Android cleartext traffic, behaviour on a real VPN, and the
-release workflow. Verifiable: TypeScript, lint, jest, both `expo export` bundles, the Python
+release workflow. For TLS mode (5.9) also not verifiable: an HTTPS request from the app to the
+generated certificate on iOS or Android (expected to fail while the phone does not trust the
+certificate), whether iOS or Android accepts that self-signed `CA:false` certificate when it is
+installed as trusted, and any certificate pinning in the app (none exists in v1; issue #78 needs a
+native build). That a client trusting another certificate is refused is verified only with a
+Python client. Verifiable: TypeScript, lint, jest, both `expo export` bundles, the Python
 suite and the end-to-end run of the API client under Node. Each PR lists what it could not verify.
 
 ---
@@ -1782,7 +1928,8 @@ Implementers tick a box in the PR that completes it; nothing else in this file c
 - [x] **MOB-06** Paper screen and Home paper card (sections 6.10.2, 6.10.8) - issue #53
 - [x] **MOB-07** Chat screens and reducer (sections 6.10.9, 6.11) - issue #54
 - [x] **MOB-08** Settings, connection machine, health, reconnect, banners, diagnostics (sections 6.6, 6.10.10) - issue #55
-- [ ] **MOB-09** Optional TLS with a pinned certificate (section 5.9) - issue #56
+- [x] **MOB-09a** Server TLS mode: `serve --remote --tls`, certificate, fingerprint in `server.json`, link, banner and `pbt remote status`; the app stores, shows and confirms the fingerprint and says "Encrypted, not pinned" (sections 5.9.1, 5.9.2, 6.7) - issue #56
+- [ ] **MOB-09b** Certificate pinning in the app: development build, native module, config plugin, `CERTIFICATE` error, "Encrypted, pinned" badge, device evidence (section 5.9.4) - issue #78
 - [x] **MOB-10** End-to-end script, release workflow, documentation (sections 8.3, 8.4) - issue #57
 
 ### 10.2 Per screen
