@@ -1347,7 +1347,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
   `tests/cli/test_departments_cmd.py`.
 - Spec: 2.4, 7.1, 7.4, 7.5, 9.1 (departments rows), 11.
 - Done when: `pytest -q tests/python/test_bots_departments.py tests/cli/test_departments_cmd.py tests/cli/test_commands.py tests/cli/test_allowlist.py tests/python/test_remote_scopes.py` passes; lint and types clean.
-- [ ] BOT-06
+- [x] BOT-06
 
 ### BOT-07 Content and instruction rendering (A, backend, medium)
 

@@ -168,6 +168,26 @@
     "stream": false
   },
   {
+    "name": "departments create",
+    "stream": false
+  },
+  {
+    "name": "departments delete",
+    "stream": false
+  },
+  {
+    "name": "departments edit",
+    "stream": false
+  },
+  {
+    "name": "departments list",
+    "stream": false
+  },
+  {
+    "name": "departments show",
+    "stream": false
+  },
+  {
     "name": "doctor",
     "stream": false
   },
