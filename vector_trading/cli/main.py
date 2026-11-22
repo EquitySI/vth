@@ -23,6 +23,7 @@ from vector_trading.cli.commands import (
     profiles,
     remote,
     runs,
+    schedule_runs,
     schedules,
     serve,
 )
@@ -46,6 +47,7 @@ chat.add(app)
 remote.add(app)
 bots.add(app)
 schedules.add(bots.bots_app)
+schedule_runs.add(schedules.schedules_app)
 departments.add(app)
 
 

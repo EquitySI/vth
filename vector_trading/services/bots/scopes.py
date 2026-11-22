@@ -125,6 +125,8 @@ FATHER_DENY: frozenset[str] = frozenset(
         "chat harnesses set",
         "data inspect",
         "data validate",
+        "bots schedules daemon",
+        "bots schedules run-due",
     }
 )
 
@@ -187,6 +189,8 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "bots schedules pause",
         "bots schedules preview",
         "bots schedules resume",
+        "bots schedules run",
+        "bots schedules runs",
         "bots schedules show",
         "bots schedules status",
         "bots show",
@@ -271,6 +275,8 @@ REMOTE_ALLOWED: frozenset[str] = frozenset(
         "bots schedules list",
         "bots schedules pause",
         "bots schedules resume",
+        "bots schedules run",
+        "bots schedules runs",
         "bots schedules show",
         "bots schedules status",
     }
