@@ -166,10 +166,13 @@ Configure these outside the repository:
 - The iOS signing credentials (distribution certificate and provisioning profile) in the EAS
   project. They are not in this repository, and no app-store password belongs in a workflow file.
 
-`eas.json` holds the three profiles; the app version comes from `app.json`
-(`appVersionSource: "local"`). The native builds have **not** been run on the development machine:
-there is no Android SDK or Xcode here, and the release workflow itself has only been checked as
-YAML.
+Before the first release, create the EAS project once (`cd apps/mobile && npx eas-cli init`) and
+commit the `extra.eas.projectId` it writes into `app.json`; that id is not a secret. Configure the
+iOS credentials in the EAS project (`npx eas-cli credentials`). `eas.json` holds the three
+profiles; the app version comes from `app.json` (`appVersionSource: "local"`). The native builds
+have **not** been run on the development machine: there is no Android SDK or Xcode here, the EAS
+project is not initialized in this repository, and the release workflow itself has only been
+checked as YAML.
 
 ## What cannot be checked without a device
 
