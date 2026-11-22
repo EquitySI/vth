@@ -144,17 +144,22 @@ what cannot be checked without a device.
 
 ### Bots (Bot Mode)
 
-VectorTrading supports persistent, named AI agents ("bots") organized into departments under the coordinator bot **the Father**. Each bot works in its own directory under `<home>/bots/<id>/` with dedicated instructions (`AGENT.md`), skills, memory notes, and workspace files.
+VectorTrading supports persistent, named AI agents ("bots") organized into departments. The bot `father` is the **chief of staff** and manages every bot, department and schedule; a department may have a **head** that manages the bots of its own department. Each bot works in its own directory under `<home>/bots/<id>/` with dedicated instructions (`AGENT.md`), skills, memory notes, and workspace files.
 
 ```bash
-pbt bots list                                       # Father, departments, and unassigned bots
+pbt bots list                                       # Chief of staff, departments, and unassigned bots
 pbt bots create analyst --name "Analyst" --department research --harness claude
+pbt departments edit research --head analyst        # the head manages the department's bots
 pbt bots memory append analyst "Reviewed VN30F trend signals"
 pbt chat send --bot analyst --new -- new "What do the latest run metrics indicate?"
-pbt departments list / create ops --name "Operations"
+pbt bots schedules add analyst daily --name "Daily report" --cron "0 9 * * 1-5" \
+  --tz Asia/Ho_Chi_Minh --prompt-file prompts/daily.md --json
+pbt bots schedules list --json                      # next runs, statuses and scheduler state
 ```
 
-Bots operate under strict path confinement and authorization scopes (`VT_BOT_ID`), with all mutations and command runs recorded in `<home>/bots/audit.log`. See [`docs/bots.md`](docs/bots.md) for architecture, configuration, and security limits, and [`docs/release-notes/bots.md`](docs/release-notes/bots.md) for release notes.
+Schedules run a stored prompt as a chat turn at set times (once, every N minutes, or a cron expression in a time zone). They fire while `pbt serve`, `pbt bots schedules daemon`, or an operating-system entry calling `pbt bots schedules run-due` holds the home's scheduler lock.
+
+Bots operate under path confinement and authorization scopes (`VT_BOT_ID`): the chief of staff manages everything, a head its own department, a worker itself. All mutations, guarded commands, refusals and scheduled runs are recorded in `<home>/bots/audit.log`. See [`docs/bots.md`](docs/bots.md) for architecture, roles, schedules, scheduler hosts and security limits, and [`docs/release-notes/bot-organization.md`](docs/release-notes/bot-organization.md) for the changes in this release.
 
 ```bash
 pytest                                              # Python tests, including tests/cli

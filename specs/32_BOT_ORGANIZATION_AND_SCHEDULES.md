@@ -2333,4 +2333,4 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
 - Done when: `pytest -q tests/cli/test_org_e2e.py` and the whole suite pass; `make mobile-e2e` exit 0
   with the two lines; `cd web && npx playwright test e2e/schedules.spec.ts` passes against
   `pbt serve`; `cd web && npx vitest run` and `cd apps/mobile && npm run check` exit 0.
-- [ ] ORG-15
+- [x] ORG-15
