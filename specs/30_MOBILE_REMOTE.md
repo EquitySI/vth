@@ -1935,7 +1935,7 @@ Implementers tick a box in the PR that completes it; nothing else in this file c
 ### 10.2 Per screen
 
 - [x] **MOB-11** Pair screen: manual entry, confirm, badge, errors (#49); QR and links (#51)
-- [ ] **MOB-12** Home: connection and library cards (#49), latest runs card (#52), paper card (#53)
+- [x] **MOB-12** Home: connection and library cards (#49), latest runs card (#52), paper card (#53)
 - [x] **MOB-13** Runs list (#52)
 - [x] **MOB-14** Run detail and compare (#52)
 - [x] **MOB-15** Alphas list and detail (#52)
