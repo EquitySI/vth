@@ -34,6 +34,7 @@ class Session:
     updated_at: str
     message_count: int = 0
     reasoning: str | None = None
+    bot_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -46,6 +47,7 @@ class Session:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "message_count": self.message_count,
+            "bot_id": self.bot_id,
         }
 
 
@@ -98,16 +100,21 @@ class ChatStore:
                     title TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
-                    reasoning TEXT
+                    reasoning TEXT,
+                    bot_id TEXT
                 );
                 """
             )
-            # Safe schema migration for pre-existing databases lacking reasoning column
+            # Safe schema migration for pre-existing databases lacking reasoning or bot_id column
             cursor = conn.execute("PRAGMA table_info(sessions);")
             columns = {row["name"] for row in cursor.fetchall()}
             if "reasoning" not in columns:
                 conn.execute("ALTER TABLE sessions ADD COLUMN reasoning TEXT;")
-
+            if "bot_id" not in columns:
+                conn.execute("ALTER TABLE sessions ADD COLUMN bot_id TEXT;")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sessions_bot ON sessions(bot_id, updated_at);"
+            )
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS messages (
@@ -146,6 +153,7 @@ class ChatStore:
         title: str = "New chat",
         conversation_id: str | None = None,
         reasoning: str | None = None,
+        bot_id: str | None = None,
     ) -> Session:
         """Create a new chat session."""
         session_id = f"s_{uuid.uuid4().hex[:12]}"
@@ -154,10 +162,11 @@ class ChatStore:
             conn.execute(
                 """
                 INSERT INTO sessions
-                    (id, harness, model, conversation_id, title, created_at, updated_at, reasoning)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                    (id, harness, model, conversation_id, title,
+                     created_at, updated_at, reasoning, bot_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
-                (session_id, harness, model, conversation_id, title, now, now, reasoning),
+                (session_id, harness, model, conversation_id, title, now, now, reasoning, bot_id),
             )
         return Session(
             id=session_id,
@@ -169,6 +178,7 @@ class ChatStore:
             updated_at=now,
             message_count=0,
             reasoning=reasoning,
+            bot_id=bot_id,
         )
 
     def get_session(self, session_id: str) -> Session | None:
@@ -177,7 +187,7 @@ class ChatStore:
             row = conn.execute(
                 """
                 SELECT s.id, s.harness, s.model, s.conversation_id, s.title,
-                       s.created_at, s.updated_at, s.reasoning,
+                       s.created_at, s.updated_at, s.reasoning, s.bot_id,
                        COUNT(m.id) as message_count
                 FROM sessions s
                 LEFT JOIN messages m ON s.id = m.session_id
@@ -198,24 +208,41 @@ class ChatStore:
                 updated_at=row["updated_at"],
                 message_count=row["message_count"],
                 reasoning=row["reasoning"],
+                bot_id=row["bot_id"],
             )
 
-    def list_sessions(self, limit: int = 100) -> list[Session]:
+    def list_sessions(self, limit: int = 100, bot_id: str | None = None) -> list[Session]:
         """List sessions ordered by most recently updated."""
         with self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT s.id, s.harness, s.model, s.conversation_id, s.title,
-                       s.created_at, s.updated_at, s.reasoning,
-                       COUNT(m.id) as message_count
-                FROM sessions s
-                LEFT JOIN messages m ON s.id = m.session_id
-                GROUP BY s.id
-                ORDER BY s.updated_at DESC
-                LIMIT ?;
-                """,
-                (limit,),
-            ).fetchall()
+            if bot_id is not None:
+                rows = conn.execute(
+                    """
+                    SELECT s.id, s.harness, s.model, s.conversation_id, s.title,
+                           s.created_at, s.updated_at, s.reasoning, s.bot_id,
+                           COUNT(m.id) as message_count
+                    FROM sessions s
+                    LEFT JOIN messages m ON s.id = m.session_id
+                    WHERE s.bot_id = ?
+                    GROUP BY s.id
+                    ORDER BY s.updated_at DESC
+                    LIMIT ?;
+                    """,
+                    (bot_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT s.id, s.harness, s.model, s.conversation_id, s.title,
+                           s.created_at, s.updated_at, s.reasoning, s.bot_id,
+                           COUNT(m.id) as message_count
+                    FROM sessions s
+                    LEFT JOIN messages m ON s.id = m.session_id
+                    GROUP BY s.id
+                    ORDER BY s.updated_at DESC
+                    LIMIT ?;
+                    """,
+                    (limit,),
+                ).fetchall()
             return [
                 Session(
                     id=row["id"],
@@ -227,6 +254,7 @@ class ChatStore:
                     updated_at=row["updated_at"],
                     message_count=row["message_count"],
                     reasoning=row["reasoning"],
+                    bot_id=row["bot_id"],
                 )
                 for row in rows
             ]
@@ -379,7 +407,7 @@ class ChatStore:
                     rows = conn.execute(
                         """
                         SELECT m.id, m.session_id, m.role, m.content, m.created_at,
-                               s.title as session_title, s.harness, s.model
+                               s.title as session_title, s.harness, s.model, s.bot_id
                         FROM messages_fts f
                         JOIN messages m ON f.message_id = m.id
                         JOIN sessions s ON m.session_id = s.id
@@ -400,6 +428,7 @@ class ChatStore:
                                 "role": r["role"],
                                 "content": r["content"],
                                 "created_at": r["created_at"],
+                                "bot_id": r["bot_id"],
                             }
                         )
                     if results:
@@ -411,7 +440,7 @@ class ChatStore:
             rows = conn.execute(
                 """
                 SELECT m.id, m.session_id, m.role, m.content, m.created_at,
-                       s.title as session_title, s.harness, s.model
+                       s.title as session_title, s.harness, s.model, s.bot_id
                 FROM messages m
                 JOIN sessions s ON m.session_id = s.id
                 WHERE m.content LIKE ? OR s.title LIKE ?
@@ -431,6 +460,7 @@ class ChatStore:
                         "role": r["role"],
                         "content": r["content"],
                         "created_at": r["created_at"],
+                        "bot_id": r["bot_id"],
                     }
                 )
         return results

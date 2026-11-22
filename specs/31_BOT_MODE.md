@@ -1377,7 +1377,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
   `tests/cli/test_chat_bots.py`.
 - Spec: 6.
 - Done when: `pytest -q tests/cli/test_chat_bots.py tests/cli/test_chat.py tests/api/test_remote_gateway.py tests/python/test_chat_service.py` passes; lint and types clean.
-- [ ] BOT-09
+- [x] BOT-09
 
 ### BOT-10 Web bot workspace tabs (C, frontend, medium)
 

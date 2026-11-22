@@ -53,7 +53,15 @@ def _root() -> Any:
 
 def _shared(request: Request) -> runner.Shared:
     ctx = request.app.state.ctx
-    return runner.Shared(ctx.settings, ctx.store, ctx.http_factory, extra={"jobs": ctx.jobs})
+    origin = (
+        "remote" if isinstance(getattr(request.app.state, "remote", None), RemoteState) else "local"
+    )
+    return runner.Shared(
+        ctx.settings,
+        ctx.store,
+        ctx.http_factory,
+        extra={"jobs": ctx.jobs, "origin": origin},
+    )
 
 
 @router.get("/commands", response_model=list[CommandRow])
