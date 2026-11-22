@@ -2203,7 +2203,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
   tests/python/test_bots_store.py tests/python/test_bots_content.py
   tests/python/test_bots_departments.py tests/cli/test_bots_cmd.py tests/cli/test_chat_bots.py` and
   the whole suite pass; lint and types clean.
-- [ ] ORG-04
+- [x] ORG-04
 
 ### ORG-05 Scheduler core (backend, medium)
 

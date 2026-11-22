@@ -1,0 +1,193 @@
+"""Tests for the built-in role skills (Spec 32 sections 6.1, 6.2 and 6.4)."""
+
+from __future__ import annotations
+
+import os
+import re
+import stat
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from vector_trading.services.bots.builtin import (
+    BUILTIN_NAMES,
+    MANAGE_BOTS_SKILL,
+    MANAGE_DEPARTMENT_SKILL,
+    PLATFORM_SKILL,
+    SCHEDULES_SKILL,
+    builtins_for,
+    effective_builtins,
+    sync,
+)
+from vector_trading.services.bots.defaults import LEGACY_FATHER_SKILLS
+from vector_trading.services.bots.errors import BotForbidden
+from vector_trading.services.bots.store import BotStore
+
+FIXED = datetime(2026, 11, 22, 5, 0, 0, tzinfo=UTC)
+
+
+class Clock:
+    """An injected aware UTC clock."""
+
+    def __call__(self) -> datetime:
+        return FIXED
+
+
+def _store(tmp_path: Path) -> BotStore:
+    store = BotStore(tmp_path, Clock())
+    store.ensure_father()
+    store.create("analyst", name="Analyst")
+    return store
+
+
+def _skill_blocks() -> list[str]:
+    spec = Path(__file__).resolve().parents[2] / "specs" / "32_BOT_ORGANIZATION_AND_SCHEDULES.md"
+    text = spec.read_text(encoding="utf-8")
+    section = text.split("### 6.2 Built-in texts", 1)[1]
+    section = section.split("### 6.3 Rendering", 1)[0]
+    return re.findall(r"```markdown\n(.*?)```", section, re.S)
+
+
+def test_skill_texts_match_the_specification_byte_for_byte() -> None:
+    assert _skill_blocks() == [
+        SCHEDULES_SKILL,
+        MANAGE_DEPARTMENT_SKILL,
+        MANAGE_BOTS_SKILL,
+    ]
+    assert LEGACY_FATHER_SKILLS["platform"] == PLATFORM_SKILL
+    assert sorted(BUILTIN_NAMES) == [
+        "manage-bots",
+        "manage-department",
+        "platform",
+        "schedules",
+    ]
+
+
+def test_builtins_for_each_role_replaces_the_placeholders() -> None:
+    chief = builtins_for("chief", "father", None)
+    assert [skill.name for skill in chief] == ["manage-bots", "platform", "schedules"]
+    assert chief[0].text == MANAGE_BOTS_SKILL
+    assert "pbt bots schedules list father" in chief[2].text
+    for skill in chief:
+        assert "{" not in skill.text
+        assert skill.description
+
+    head = builtins_for("head", "lead", "research")
+    assert [skill.name for skill in head] == ["manage-department", "schedules"]
+    assert "`research`" in head[0].text
+    assert head[0].description == (
+        "Manage the bots and schedules of the department research as its head."
+    )
+    assert "pbt chat sessions list --bot <bot> --json" in head[0].text
+    for skill in head:
+        assert "{" not in skill.text
+
+    worker = builtins_for("worker", "analyst", "research")
+    assert [skill.name for skill in worker] == ["schedules"]
+    assert "pbt bots schedules list analyst" in worker[0].text
+    assert "{" not in worker[0].text
+
+
+def test_a_user_skill_replaces_a_builtin(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    skills = store.root / "analyst" / "skills"
+    assert [
+        skill.name
+        for skill in effective_builtins(
+            store.root, "analyst", builtins_for("chief", "analyst", None)
+        )
+    ] == ["manage-bots", "platform", "schedules"]
+
+    (skills / "platform").mkdir()
+    (skills / "schedules").mkdir()
+    (skills / "schedules" / "SKILL.md").write_text("not a valid skill\n", encoding="utf-8")
+
+    effective = effective_builtins(store.root, "analyst", builtins_for("chief", "analyst", None))
+    assert [skill.name for skill in effective] == ["manage-bots"]
+
+
+def test_sync_writes_the_role_skills_and_removes_every_other_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = _store(tmp_path)
+    directory = store.root / "analyst" / ".vt"
+    base = directory / "skills"
+
+    written = sync(store.root, "analyst", builtins_for("chief", "analyst", None))
+    assert [skill.name for skill in written] == ["manage-bots", "platform", "schedules"]
+    for skill in written:
+        assert (base / skill.name / "SKILL.md").read_text(encoding="utf-8") == skill.text
+    assert (base / "platform" / "SKILL.md").read_text(encoding="utf-8") == PLATFORM_SKILL
+    if os.name == "posix":
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+        assert stat.S_IMODE(base.stat().st_mode) == 0o700
+        assert stat.S_IMODE((base / "platform" / "SKILL.md").stat().st_mode) == 0o600
+
+    (base / "old").mkdir()
+    (base / "old" / "SKILL.md").write_text("old\n", encoding="utf-8")
+    (base / "stray.txt").write_text("stray\n", encoding="utf-8")
+    (base / "platform" / "notes.txt").write_text("kept\n", encoding="utf-8")
+
+    written = sync(store.root, "analyst", builtins_for("worker", "analyst", None))
+    assert [skill.name for skill in written] == ["schedules"]
+    assert not (base / "manage-bots").exists()
+    assert not (base / "platform").exists()
+    assert not (base / "old").exists()
+    assert not (base / "stray.txt").exists()
+    assert (base / "schedules" / "SKILL.md").read_text(encoding="utf-8") == (
+        SCHEDULES_SKILL.replace("{id}", "analyst")
+    )
+
+    calls: list[Path] = []
+    monkeypatch.setattr(
+        "vector_trading.services.bots.builtin.atomic_write",
+        lambda path, data: calls.append(path),
+    )
+    sync(store.root, "analyst", builtins_for("worker", "analyst", None))
+    assert calls == []
+
+
+def test_sync_replaces_a_non_directory_entry_of_a_builtin_name(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    base = store.root / "analyst" / ".vt" / "skills"
+    sync(store.root, "analyst", builtins_for("worker", "analyst", None))
+
+    directory = base / "schedules"
+    for entry in directory.iterdir():
+        entry.unlink()
+    directory.rmdir()
+    directory.write_text("junk\n", encoding="utf-8")
+
+    sync(store.root, "analyst", builtins_for("worker", "analyst", None))
+    assert (base / "schedules").is_dir()
+    assert (base / "schedules" / "SKILL.md").is_file()
+
+
+def test_sync_refuses_a_linked_or_non_directory_vt(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    bot_dir = store.root / "analyst"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    link = bot_dir / ".vt"
+    link.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(BotForbidden) as caught:
+        sync(store.root, "analyst", builtins_for("worker", "analyst", None))
+    assert caught.value.reason == "symlink"
+    assert list(outside.iterdir()) == []
+
+    link.unlink()
+    link.write_text("a file, not a directory\n", encoding="utf-8")
+    with pytest.raises(BotForbidden) as caught:
+        sync(store.root, "analyst", builtins_for("worker", "analyst", None))
+    assert caught.value.reason == "symlink"
+
+    link.unlink()
+    link.mkdir()
+    skills = link / "skills"
+    skills.symlink_to(outside, target_is_directory=True)
+    with pytest.raises(BotForbidden) as caught:
+        sync(store.root, "analyst", builtins_for("worker", "analyst", None))
+    assert caught.value.reason == "symlink"
+    assert list(outside.iterdir()) == []

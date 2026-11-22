@@ -194,7 +194,7 @@ class Departments:
         return self.load().departments
 
     def unassigned(self) -> builtins.list[str]:
-        """The bot ids in no department, sorted, without the Father."""
+        """The bot ids in no department, sorted, without the chief of staff."""
         return self.load().unassigned
 
     def get(self, department_id: str) -> Department:
@@ -324,7 +324,9 @@ class Departments:
     def add_member(self, department_id: str, bot_id: str) -> None:
         """Append a bot to a department; the bot leaves any other department."""
         if bot_id == "father":
-            raise BotInvalid("the Father is never a member of a department", reason="father")
+            raise BotInvalid(
+                "the chief of staff is never a member of a department", reason="father"
+            )
         with bots_lock(self.root):
             departments = self.load().departments
             target = self._find(departments, department_id)
@@ -455,7 +457,7 @@ class Departments:
             for member in dept.members:
                 if member == "father":
                     raise BotInvalid(
-                        "the Father is never a member of a department",
+                        "the chief of staff is never a member of a department",
                         reason="departments",
                     )
                 if member in seen_members:

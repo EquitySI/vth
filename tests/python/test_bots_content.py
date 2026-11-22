@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from vector_trading.services.bots.builtin import builtins_for
 from vector_trading.services.bots.content import (
     MAX_AGENT_BYTES,
     MAX_FILE_BYTES,
@@ -22,7 +23,8 @@ from vector_trading.services.bots.content import (
     MAX_SKILLS,
     BotContent,
 )
-from vector_trading.services.bots.defaults import BOT_AGENT_MD, FATHER_AGENT_MD
+from vector_trading.services.bots.defaults import BOT_AGENT_MD, CHIEF_AGENT_MD
+from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.errors import (
     BotConflict,
     BotForbidden,
@@ -50,6 +52,18 @@ def _content(tmp_path: Path) -> BotContent:
     store = BotStore(tmp_path, Clock())
     store.ensure_father()
     store.create("analyst", name="Analyst", description="Reads runs.")
+    return BotContent(store)
+
+
+def _content_org(tmp_path: Path) -> BotContent:
+    root = tmp_path / "bots"
+    departments = Departments(root, Clock())
+    store = BotStore(tmp_path, Clock(), departments)
+    store.ensure_father()
+    departments.create("research")
+    store.create("lead", department="research")
+    store.create("scout", department="research")
+    departments.edit("research", head="lead")
     return BotContent(store)
 
 
@@ -146,9 +160,9 @@ def test_agent_show_set_reset_and_if_match(tmp_path: Path) -> None:
         name="Analyst", description="Reads runs."
     )
 
-    assert content.agent_reset("father")["sha256"] == _digest(FATHER_AGENT_MD)
+    assert content.agent_reset("father")["sha256"] == _digest(CHIEF_AGENT_MD)
     father_agent = tmp_path / "bots" / "father" / "AGENT.md"
-    assert father_agent.read_text(encoding="utf-8") == FATHER_AGENT_MD
+    assert father_agent.read_text(encoding="utf-8") == CHIEF_AGENT_MD
 
 
 def test_skills_set_list_show_delete_and_frontmatter_rules(tmp_path: Path) -> None:
@@ -175,7 +189,11 @@ def test_skills_set_list_show_delete_and_frontmatter_rules(tmp_path: Path) -> No
 
     content.skills_set("analyst", "alpha", _skill_text("alpha", "First."))
     listed = content.skills_list("analyst")
-    assert [item["name"] for item in listed["items"]] == ["alpha", "weekly-report"]
+    assert [item["name"] for item in listed["items"]] == [
+        "alpha",
+        "schedules",
+        "weekly-report",
+    ]
     assert all(item["valid"] for item in listed["items"])
 
     assert (
@@ -212,10 +230,10 @@ def test_skills_set_list_show_delete_and_frontmatter_rules(tmp_path: Path) -> No
     broken.mkdir()
     (broken / "SKILL.md").write_text("# no front-matter\n", encoding="utf-8")
     items = content.skills_list("analyst")["items"]
-    assert [item["name"] for item in items] == ["alpha", "broken", "weekly-report"]
+    assert [item["name"] for item in items] == ["alpha", "broken", "schedules", "weekly-report"]
     assert items[1]["valid"] is False
     assert items[1]["problem"]
-    assert items[2]["valid"] is True
+    assert items[3]["valid"] is True
     with pytest.raises(BotInvalid):
         content.skills_show("analyst", "broken")
 
@@ -229,6 +247,80 @@ def test_skills_set_list_show_delete_and_frontmatter_rules(tmp_path: Path) -> No
     assert not (tmp_path / "bots" / "analyst" / "skills" / "alpha").exists()
     with pytest.raises(BotInvalid):
         content.skills_delete("analyst", "alpha")
+
+
+def test_skills_list_and_show_report_the_builtins_of_the_role(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    builtin = builtins_for("worker", "analyst", None)[0]
+
+    items = content.skills_list("analyst")["items"]
+    assert items == [
+        {
+            "name": "schedules",
+            "description": builtin.description,
+            "bytes": len(builtin.text.encode("utf-8")),
+            "sha256": _digest(builtin.text),
+            "updated_at": None,
+            "valid": True,
+            "problem": None,
+            "builtin": True,
+            "replaces_builtin": False,
+        }
+    ]
+
+    shown = content.skills_show("analyst", "schedules")
+    assert shown == {
+        "bot_id": "analyst",
+        "name": "schedules",
+        "description": builtin.description,
+        "text": builtin.text,
+        "bytes": len(builtin.text.encode("utf-8")),
+        "sha256": _digest(builtin.text),
+        "updated_at": None,
+        "builtin": True,
+    }
+
+    org = _content_org(tmp_path / "org")
+    assert [item["name"] for item in org.skills_list("lead")["items"]] == [
+        "manage-department",
+        "schedules",
+    ]
+    assert [item["name"] for item in org.skills_list("scout")["items"]] == ["schedules"]
+    assert [item["name"] for item in org.skills_list("father")["items"]] == [
+        "manage-bots",
+        "platform",
+        "schedules",
+    ]
+    head_skill = org.skills_show("lead", "manage-department")
+    assert head_skill["description"] == (
+        "Manage the bots and schedules of the department research as its head."
+    )
+    assert "You are the head of `research`." in head_skill["text"]
+
+
+def test_a_user_skill_replaces_a_builtin_and_delete_refuses_the_builtin(
+    tmp_path: Path,
+) -> None:
+    content = _content(tmp_path)
+    text = _skill_text("schedules", "Mine.")
+
+    content.skills_set("analyst", "schedules", text)
+    items = content.skills_list("analyst")["items"]
+    assert len(items) == 1
+    assert items[0]["name"] == "schedules"
+    assert items[0]["builtin"] is False
+    assert items[0]["replaces_builtin"] == "schedules"
+    shown = content.skills_show("analyst", "schedules")
+    assert shown["builtin"] is False
+    assert shown["text"] == text
+
+    content.skills_delete("analyst", "schedules")
+    with pytest.raises(BotInvalid) as caught:
+        content.skills_delete("analyst", "schedules")
+    assert caught.value.reason == "builtin"
+    assert str(caught.value) == (
+        "skill 'schedules' is built in; write a skill with the same name to replace it"
+    )
 
 
 def test_skills_limits(tmp_path: Path) -> None:
