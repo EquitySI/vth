@@ -74,7 +74,7 @@ def test_bots_list_on_an_empty_home_has_only_the_father(pbt: Callable[..., Out])
     assert father["is_head"] is False
     assert father["platform_access"] == "read"
     assert father["dir"] == "bots/father"
-    assert father["stats"]["skills"] == 2
+    assert father["stats"]["skills"] == 0
     assert set(father) == BOT_INFO_FIELDS
 
 
@@ -546,9 +546,10 @@ def test_bots_skills_set_show_list_and_delete(pbt: Callable[..., Out]) -> None:
     assert shown["sha256"] == written["sha256"]
 
     listed = ok(pbt("bots", "skills", "list", "analyst", "--json"))
-    assert [item["name"] for item in listed["items"]] == ["weekly"]
-    assert listed["items"][0]["valid"] is True
-    assert listed["items"][0]["problem"] is None
+    assert [item["name"] for item in listed["items"]] == ["schedules", "weekly"]
+    weekly = next(item for item in listed["items"] if item["name"] == "weekly")
+    assert weekly["valid"] is True
+    assert weekly["problem"] is None
 
     text = pbt("bots", "skills", "show", "analyst", "weekly")
     assert text.code == 0

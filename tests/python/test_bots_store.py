@@ -11,12 +11,18 @@ from pathlib import Path
 
 import pytest
 
+from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.audit import BotAudit, format_audit_timestamp
 from vector_trading.services.bots.defaults import (
     BOT_AGENT_MD,
+    CHIEF_AGENT_MD,
+    CHIEF_DESCRIPTION,
+    CHIEF_NAME,
     DEFAULT_DESCRIPTION,
-    FATHER_AGENT_MD,
-    FATHER_SKILLS,
+    FATHER_AGENT_MD_V1,
+    FATHER_DESCRIPTION_V1,
+    FATHER_NAME_V1,
+    LEGACY_FATHER_SKILLS,
     MEMORY_INDEX,
 )
 from vector_trading.services.bots.errors import (
@@ -25,6 +31,7 @@ from vector_trading.services.bots.errors import (
     BotInvalid,
     BotLimit,
     BotNotFound,
+    ScheduleBusy,
 )
 from vector_trading.services.bots.model import (
     MAX_EXTRA_ARGS,
@@ -33,6 +40,7 @@ from vector_trading.services.bots.model import (
     HarnessSettings,
     load_bot,
 )
+from vector_trading.services.bots.paths import lock_path, runs_file, schedule_file
 from vector_trading.services.bots.store import BotStore
 
 FIXED = datetime(2026, 11, 22, 5, 0, 0, tzinfo=UTC)
@@ -135,6 +143,16 @@ def _spec_section_three_blocks() -> list[str]:
     return re.findall(r"```markdown\n(.*?)```", section, re.S)
 
 
+def _spec_section_four_two_block() -> str:
+    spec = Path(__file__).resolve().parents[2] / "specs" / "32_BOT_ORGANIZATION_AND_SCHEDULES.md"
+    text = spec.read_text(encoding="utf-8")
+    section = text.split("### 4.2 `CHIEF_AGENT_MD`", 1)[1]
+    section = section.split("### 4.3 Bootstrap", 1)[0]
+    blocks = re.findall(r"```markdown\n(.*?)```", section, re.S)
+    assert len(blocks) == 1
+    return blocks[0]
+
+
 def _read_json(path: Path) -> dict[str, object]:
     data = json.loads(path.read_text(encoding="utf-8"))
     assert isinstance(data, dict)
@@ -154,13 +172,20 @@ def _locate(payload: dict[str, object], key: str) -> dict[str, object]:
 def test_defaults_match_the_specification_byte_for_byte() -> None:
     blocks = _spec_section_three_blocks()
     assert blocks == [
-        FATHER_AGENT_MD,
-        FATHER_SKILLS["manage-bots"],
-        FATHER_SKILLS["platform"],
+        FATHER_AGENT_MD_V1,
+        LEGACY_FATHER_SKILLS["manage-bots"],
+        LEGACY_FATHER_SKILLS["platform"],
         BOT_AGENT_MD,
     ]
+    assert _spec_section_four_two_block() == CHIEF_AGENT_MD
     assert MEMORY_INDEX == "# Memory\n"
-    assert set(FATHER_SKILLS) == {"manage-bots", "platform"}
+    assert set(LEGACY_FATHER_SKILLS) == {"manage-bots", "platform"}
+    assert CHIEF_NAME == "Chief of staff"
+    assert CHIEF_DESCRIPTION == (
+        "Manages every bot, department and schedule and can run the platform."
+    )
+    assert FATHER_NAME_V1 == "Father"
+    assert FATHER_DESCRIPTION_V1 == ("Manages every bot and department and can run the platform.")
     assert "{name}" in BOT_AGENT_MD
     assert "{description}" in BOT_AGENT_MD
     assert DEFAULT_DESCRIPTION == (
@@ -173,20 +198,20 @@ def test_ensure_father_creates_the_exact_default_files(tmp_path: Path) -> None:
     store.ensure_father()
     father = _father(tmp_path)
 
-    assert (father / "AGENT.md").read_text(encoding="utf-8") == FATHER_AGENT_MD
-    for skill_name, skill_text in FATHER_SKILLS.items():
-        skill_file = father / "skills" / skill_name / "SKILL.md"
-        assert skill_file.read_text(encoding="utf-8") == skill_text
+    assert (father / "AGENT.md").read_text(encoding="utf-8") == CHIEF_AGENT_MD
+    assert not (father / "skills" / "manage-bots").exists()
+    assert not (father / "skills" / "platform").exists()
     assert (father / "memory" / "MEMORY.md").read_text(encoding="utf-8") == MEMORY_INDEX
     assert (father / "files").is_dir()
     assert (father / "skills").is_dir()
+    assert list((father / "skills").iterdir()) == []
 
     payload = _read_json(father / "bot.json")
     assert list(payload) == BOT_JSON_FIELDS
     assert payload["schema"] == SCHEMA
     assert payload["id"] == "father"
-    assert payload["name"] == "Father"
-    assert payload["description"] == ("Manages every bot and department and can run the platform.")
+    assert payload["name"] == CHIEF_NAME
+    assert payload["description"] == CHIEF_DESCRIPTION
     assert payload["kind"] == "father"
     assert payload["enabled"] is True
     assert payload["harness"] == {
@@ -206,8 +231,8 @@ def test_ensure_father_creates_the_exact_default_files(tmp_path: Path) -> None:
     info = store.info(store.get("father"))
     assert info == {
         "id": "father",
-        "name": "Father",
-        "description": "Manages every bot and department and can run the platform.",
+        "name": CHIEF_NAME,
+        "description": CHIEF_DESCRIPTION,
         "kind": "father",
         "enabled": True,
         "department": None,
@@ -218,7 +243,7 @@ def test_ensure_father_creates_the_exact_default_files(tmp_path: Path) -> None:
         "created_at": "2026-11-22T05:00:00Z",
         "updated_at": "2026-11-22T05:00:00Z",
         "stats": {
-            "skills": 2,
+            "skills": 0,
             "memory_files": 1,
             "memory_bytes": 9,
             "files": 0,
@@ -235,6 +260,7 @@ def test_ensure_father_never_overwrites_existing_files(tmp_path: Path) -> None:
     father = _father(tmp_path)
     (father / "AGENT.md").write_text("my instructions\n", encoding="utf-8")
     skill = father / "skills" / "platform" / "SKILL.md"
+    skill.parent.mkdir()
     skill.write_text("my platform skill\n", encoding="utf-8")
     clock.moment = FIXED.replace(minute=10)
     store.edit("father", description="My father")
@@ -261,6 +287,101 @@ def test_ensure_father_is_silent_in_the_audit_log(tmp_path: Path) -> None:
     store = _store(tmp_path)
     store.ensure_father()
     assert not (tmp_path / "bots" / "audit.log").exists()
+
+
+def _make_version_one_father(father: Path) -> None:
+    payload = _read_json(father / "bot.json")
+    payload["name"] = FATHER_NAME_V1
+    payload["description"] = FATHER_DESCRIPTION_V1
+    payload["harness"] = {
+        "name": "claude",
+        "model": "sonnet",
+        "reasoning": "high",
+        "extra_args": ["--x"],
+    }
+    payload["created_at"] = "2026-01-02T03:04:05Z"
+    payload["updated_at"] = "2026-01-02T03:04:05Z"
+    _write_json(father / "bot.json", payload)
+    (father / "AGENT.md").write_text(FATHER_AGENT_MD_V1, encoding="utf-8")
+    for name, text in LEGACY_FATHER_SKILLS.items():
+        directory = father / "skills" / name
+        directory.mkdir()
+        (directory / "SKILL.md").write_text(text, encoding="utf-8")
+
+
+def test_ensure_father_upgrades_the_unchanged_version_1_texts(tmp_path: Path) -> None:
+    clock = Clock()
+    store = _store(tmp_path, clock)
+    store.ensure_father()
+    father = _father(tmp_path)
+    _make_version_one_father(father)
+    clock.moment = FIXED.replace(minute=10)
+
+    store.ensure_father()
+
+    upgraded = _read_json(father / "bot.json")
+    assert upgraded["name"] == CHIEF_NAME
+    assert upgraded["description"] == CHIEF_DESCRIPTION
+    assert upgraded["created_at"] == "2026-01-02T03:04:05Z"
+    assert upgraded["updated_at"] == "2026-11-22T05:10:00Z"
+    assert upgraded["harness"] == {
+        "name": "claude",
+        "model": "sonnet",
+        "reasoning": "high",
+        "extra_args": ["--x"],
+    }
+    assert (father / "AGENT.md").read_text(encoding="utf-8") == CHIEF_AGENT_MD
+    assert not (father / "skills" / "manage-bots").exists()
+    assert not (father / "skills" / "platform").exists()
+    assert list((father / "skills").iterdir()) == []
+
+
+def test_ensure_father_upgrades_each_step_independently(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.ensure_father()
+    father = _father(tmp_path)
+    payload = _read_json(father / "bot.json")
+    payload["name"] = FATHER_NAME_V1
+    payload["description"] = FATHER_DESCRIPTION_V1
+    _write_json(father / "bot.json", payload)
+    (father / "AGENT.md").write_text("my own instructions\n", encoding="utf-8")
+
+    store.ensure_father()
+
+    upgraded = _read_json(father / "bot.json")
+    assert upgraded["name"] == CHIEF_NAME
+    assert upgraded["description"] == CHIEF_DESCRIPTION
+    assert (father / "AGENT.md").read_text(encoding="utf-8") == "my own instructions\n"
+
+
+def test_ensure_father_keeps_the_changed_version_1_content(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.ensure_father()
+    father = _father(tmp_path)
+    payload = _read_json(father / "bot.json")
+    payload["name"] = FATHER_NAME_V1
+    payload["description"] = "Written by the user."
+    _write_json(father / "bot.json", payload)
+    (father / "AGENT.md").write_text(FATHER_AGENT_MD_V1 + "\nextra\n", encoding="utf-8")
+    edited = father / "skills" / "platform"
+    edited.mkdir()
+    (edited / "SKILL.md").write_text(
+        LEGACY_FATHER_SKILLS["platform"] + "\nextra\n", encoding="utf-8"
+    )
+    extended = father / "skills" / "manage-bots"
+    extended.mkdir()
+    (extended / "SKILL.md").write_text(LEGACY_FATHER_SKILLS["manage-bots"], encoding="utf-8")
+    (extended / "notes.txt").write_text("kept\n", encoding="utf-8")
+
+    store.ensure_father()
+
+    kept = _read_json(father / "bot.json")
+    assert kept["name"] == FATHER_NAME_V1
+    assert kept["description"] == "Written by the user."
+    assert (father / "AGENT.md").read_text(encoding="utf-8").startswith(FATHER_AGENT_MD_V1)
+    assert (edited / "SKILL.md").read_text(encoding="utf-8").endswith("\nextra\n")
+    assert extended.is_dir()
+    assert (extended / "notes.txt").read_text(encoding="utf-8") == "kept\n"
 
 
 def test_create_writes_bot_json_agent_memory_and_stats(tmp_path: Path) -> None:
@@ -351,8 +472,9 @@ def test_create_refuses_more_than_one_hundred_bots_besides_father(tmp_path: Path
         other = bots / f"bot-{index:03d}"
         other.mkdir()
         (other / "bot.json").write_text("{}\n", encoding="utf-8")
-    with pytest.raises(BotLimit):
+    with pytest.raises(BotLimit) as error:
         store.create("one-more")
+    assert str(error.value) == "at most 100 bots are allowed besides the chief of staff"
 
 
 def test_create_refuses_an_unknown_harness(tmp_path: Path) -> None:
@@ -476,6 +598,16 @@ def test_bot_json_is_a_closed_schema_and_checks_its_id_and_father_rules(
         store.get("father")
     assert disabled_father.value.reason == "field"
     assert disabled_father.value.details["field"] == "enabled"
+    assert str(disabled_father.value) == "the chief of staff is always enabled"
+
+    father_payload["enabled"] = True
+    father_payload["platform_access"] = "none"
+    _write_json(_father(tmp_path) / "bot.json", father_payload)
+    with pytest.raises(BotInvalid) as access_father:
+        store.get("father")
+    assert access_father.value.reason == "field"
+    assert access_father.value.details["field"] == "platform_access"
+    assert str(access_father.value) == ("the chief of staff always has platform access 'read'")
 
 
 def test_load_bot_reads_the_harness_settings(tmp_path: Path) -> None:
@@ -574,6 +706,9 @@ def test_edit_protects_the_father(tmp_path: Path) -> None:
         with pytest.raises(BotForbidden) as error:
             store.edit("father", **changes)
         assert error.value.reason == "father"
+        assert str(error.value) == (
+            "the chief of staff cannot be given platform access or extra arguments"
+        )
     info = store.edit("father", name="Dad", description="Still the Father.")
     assert info["name"] == "Dad"
     assert info["platform_access"] == "read"
@@ -591,7 +726,7 @@ def test_enable_disable_and_father_protection(tmp_path: Path) -> None:
     with pytest.raises(BotForbidden) as disabled:
         store.set_enabled("father", False)
     assert disabled.value.reason == "father"
-    assert str(disabled.value) == "the Father cannot be disabled"
+    assert str(disabled.value) == "the chief of staff cannot be disabled"
     with pytest.raises(BotForbidden) as enabled:
         store.set_enabled("father", True)
     assert enabled.value.reason == "father"
@@ -630,8 +765,80 @@ def test_delete_protects_the_father(tmp_path: Path) -> None:
     with pytest.raises(BotForbidden) as error:
         store.delete("father")
     assert error.value.reason == "father"
-    assert str(error.value) == "the Father cannot be deleted"
+    assert str(error.value) == "the chief of staff cannot be deleted"
     assert _father(tmp_path).is_dir()
+
+
+def _write_schedule_files(root: Path, bot_id: str) -> tuple[Path, Path, Path]:
+    schedules = schedule_file(root, bot_id)
+    runs = runs_file(root, bot_id)
+    run_lock = lock_path(root, f"run-{bot_id}")
+    for path, text in (
+        (schedules, '{"schema": "vt.schedules.v1"}\n'),
+        (runs, '{"kind": "run"}\n'),
+        (run_lock, ""),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return schedules, runs, run_lock
+
+
+def test_create_removes_leftover_schedule_files(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    leftover = _write_schedule_files(store.root, "analyst")
+    assert all(path.exists() for path in leftover)
+
+    store.create("analyst")
+
+    assert not any(path.exists() for path in leftover)
+
+
+def test_delete_moves_the_schedule_files_into_the_trash(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.create("analyst")
+    schedules, runs, run_lock = _write_schedule_files(store.root, "analyst")
+
+    store.delete("analyst")
+
+    trash = tmp_path / "bots" / ".trash" / "analyst.20261122T050000Z"
+    assert (trash / ".vt" / "schedules.json").read_text(encoding="utf-8") == (
+        '{"schema": "vt.schedules.v1"}\n'
+    )
+    assert (trash / ".vt" / "schedule-runs.jsonl").read_text(encoding="utf-8") == (
+        '{"kind": "run"}\n'
+    )
+    assert not schedules.exists()
+    assert not runs.exists()
+    assert not run_lock.exists()
+
+
+def test_purge_removes_the_schedule_files(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.create("analyst")
+    leftovers = _write_schedule_files(store.root, "analyst")
+
+    store.delete("analyst", purge=True)
+
+    assert not any(path.exists() for path in leftovers)
+    assert not (tmp_path / "bots" / ".trash").exists()
+
+
+def test_delete_refuses_while_the_run_lock_is_held(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.create("analyst")
+    lock = FileLock(lock_path(store.root, "run-analyst"))
+    assert lock.try_acquire()
+    try:
+        with pytest.raises(ScheduleBusy) as caught:
+            store.delete("analyst")
+    finally:
+        lock.release()
+
+    assert caught.value.reason == "overlap"
+    assert str(caught.value) == (
+        "bot 'analyst' is running a scheduled turn; try again when it ends"
+    )
+    assert _bot(tmp_path).is_dir()
 
 
 def test_stats_counts_skills_memory_and_files_and_reports_over_limit(tmp_path: Path) -> None:

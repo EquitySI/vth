@@ -178,6 +178,7 @@ def test_the_father_is_never_a_member(service: Departments) -> None:
     with pytest.raises(BotInvalid) as exc:
         service.add_member("research", "father")
     assert exc.value.reason == "father"
+    assert str(exc.value) == "the chief of staff is never a member of a department"
 
 
 def test_a_missing_department_is_refused(service: Departments) -> None:
@@ -370,6 +371,7 @@ def test_the_father_in_a_member_list_is_refused(service: Departments, root: Path
     with pytest.raises(BotInvalid) as exc:
         service.list()
     assert exc.value.reason == "departments"
+    assert str(exc.value) == "the chief of staff is never a member of a department"
 
 
 def test_a_file_with_another_schema_is_refused(service: Departments, root: Path) -> None:

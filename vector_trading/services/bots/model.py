@@ -243,11 +243,13 @@ def _bot_from_payload(bot_id: str, payload: dict[str, Any]) -> Bot:
     if not isinstance(enabled, bool):
         raise _field_error(f"bot '{bot_id}' must have a true or false 'enabled' field", "enabled")
     if bot_id == FATHER_ID and not enabled:
-        raise _field_error("the Father is always enabled", "enabled")
+        raise _field_error("the chief of staff is always enabled", "enabled")
     harness = _parse_harness(bot_id, _require(payload, "harness", bot_id))
     platform_access = check_platform_access(payload.get("platform_access", "read"))
     if bot_id == FATHER_ID and platform_access != "read":
-        raise _field_error("the Father always has platform access 'read'", "platform_access")
+        raise _field_error(
+            "the chief of staff always has platform access 'read'", "platform_access"
+        )
     created_at = check_timestamp(_require(payload, "created_at", bot_id), "created_at")
     updated_at = check_timestamp(_require(payload, "updated_at", bot_id), "updated_at")
     return Bot(

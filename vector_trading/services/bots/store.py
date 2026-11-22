@@ -13,14 +13,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Protocol
 
-from vector_trading.services.bots._lock import bots_lock
+from vector_trading.services.bots._lock import bots_lock, is_locked
 from vector_trading.services.bots.atomic import atomic_write
 from vector_trading.services.bots.audit import BotAudit
 from vector_trading.services.bots.defaults import (
     BOT_AGENT_MD,
+    CHIEF_AGENT_MD,
+    CHIEF_DESCRIPTION,
+    CHIEF_NAME,
     DEFAULT_DESCRIPTION,
-    FATHER_AGENT_MD,
-    FATHER_SKILLS,
+    FATHER_AGENT_MD_V1,
+    FATHER_DESCRIPTION_V1,
+    FATHER_NAME_V1,
+    LEGACY_FATHER_SKILLS,
     MEMORY_INDEX,
 )
 from vector_trading.services.bots.errors import (
@@ -30,6 +35,7 @@ from vector_trading.services.bots.errors import (
     BotLimit,
     BotNotFound,
     DepartmentNotFound,
+    ScheduleBusy,
 )
 from vector_trading.services.bots.ids import check_bot_id, default_name
 from vector_trading.services.bots.model import (
@@ -46,7 +52,13 @@ from vector_trading.services.bots.model import (
     dump_bot,
     load_bot,
 )
-from vector_trading.services.bots.paths import bots_root, list_bot_ids
+from vector_trading.services.bots.paths import (
+    bots_root,
+    list_bot_ids,
+    lock_path,
+    runs_file,
+    schedule_file,
+)
 
 MAX_BOTS_BESIDES_FATHER: Final = 100
 MAX_MEMORY_FILES: Final = 100
@@ -84,6 +96,21 @@ UNSET: Final = _Unset()
 
 def _path_exists(path: Path) -> bool:
     return os.path.lexists(path)
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    if os.path.islink(path):
+        return True
+    isjunction = getattr(os.path, "isjunction", None)
+    return bool(isjunction is not None and isjunction(path))
+
+
+def _is_regular_file(path: Path) -> bool:
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode)
 
 
 def _entries(path: Path) -> list[os.DirEntry[str]]:
@@ -148,7 +175,7 @@ def _files_stats(path: Path) -> tuple[int, int, bool]:
 
 
 class BotStore:
-    """Bots below one home: the Father bootstrap, reads, mutations and audit lines."""
+    """Bots below one home: the chief of staff bootstrap, reads, mutations and audit lines."""
 
     def __init__(
         self,
@@ -222,7 +249,7 @@ class BotStore:
             atomic_write(directory / "bot.json", dump_bot(bot))
 
     def ensure_father(self) -> None:
-        """Create the Father and its default files when missing (Spec 31 section 3.1)."""
+        """Create the chief of staff and its default files when missing (Spec 32 section 4.3)."""
         with bots_lock(self.root):
             self._ensure_dir(self.root)
             father = self.root / FATHER_ID
@@ -232,8 +259,8 @@ class BotStore:
                 now = self._now_ts()
                 created = Bot(
                     id=FATHER_ID,
-                    name="Father",
-                    description="Manages every bot and department and can run the platform.",
+                    name=CHIEF_NAME,
+                    description=CHIEF_DESCRIPTION,
                     kind="father",
                     enabled=True,
                     harness=HarnessSettings(),
@@ -242,18 +269,73 @@ class BotStore:
                     updated_at=now,
                 )
                 atomic_write(bot_json, dump_bot(created))
-            self._ensure_file(father / "AGENT.md", FATHER_AGENT_MD)
-            for skill_name, skill_text in FATHER_SKILLS.items():
-                skill_dir = father / "skills" / skill_name
-                self._ensure_dir(skill_dir)
-                self._ensure_file(skill_dir / "SKILL.md", skill_text)
+            self._ensure_file(father / "AGENT.md", CHIEF_AGENT_MD)
+            self._ensure_dir(father / "skills")
             self._ensure_dir(father / "memory")
             self._ensure_file(father / "memory" / "MEMORY.md", MEMORY_INDEX)
             self._ensure_dir(father / "files")
+            self._upgrade_father(father)
             load_bot(father)
 
+    def _upgrade_father(self, father: Path) -> None:
+        """Upgrade unchanged version 1 content of the chief of staff (Spec 32 section 4.3).
+
+        Every step is independent and idempotent, writes no audit line, and keeps content the
+        user changed.
+        """
+        bot_json = father / "bot.json"
+        bot = load_bot(father)
+        if (
+            _is_regular_file(bot_json)
+            and bot.name == FATHER_NAME_V1
+            and bot.description == FATHER_DESCRIPTION_V1
+        ):
+            atomic_write(
+                bot_json,
+                dump_bot(
+                    replace(
+                        bot,
+                        name=CHIEF_NAME,
+                        description=CHIEF_DESCRIPTION,
+                        updated_at=self._now_ts(),
+                    )
+                ),
+            )
+        agent = father / "AGENT.md"
+        if _is_regular_file(agent):
+            try:
+                agent_bytes = agent.read_bytes()
+            except OSError:
+                agent_bytes = b""
+            if agent_bytes == FATHER_AGENT_MD_V1.encode("utf-8"):
+                atomic_write(agent, CHIEF_AGENT_MD.encode("utf-8"))
+        for name, text in LEGACY_FATHER_SKILLS.items():
+            directory = father / "skills" / name
+            if self._is_legacy_skill_directory(directory, text):
+                shutil.rmtree(directory)
+
+    @staticmethod
+    def _is_legacy_skill_directory(directory: Path, text: str) -> bool:
+        """Whether ``directory`` holds exactly one regular ``SKILL.md`` of the version 1 text."""
+        if _is_link_or_junction(directory) or not directory.is_dir():
+            return False
+        try:
+            with os.scandir(directory) as scan:
+                entries = list(scan)
+        except OSError:
+            return False
+        if len(entries) != 1 or entries[0].name != "SKILL.md":
+            return False
+        skill_file = directory / "SKILL.md"
+        if not _is_regular_file(skill_file):
+            return False
+        try:
+            return skill_file.read_bytes() == text.encode("utf-8")
+        except OSError:
+            return False
+
     def list(self) -> list[dict[str, Any]]:
-        """Return the BotInfo of every bot, the Father first then the ids sorted."""
+        """Return the BotInfo of every bot, the chief of staff first then the ids sorted."""
         return [self.info(self.get(bot_id)) for bot_id in list_bot_ids(self.root)]
 
     def get(self, bot_id: str) -> Bot:
@@ -355,12 +437,16 @@ class BotStore:
             others = len(existing) - (1 if FATHER_ID in existing else 0)
             if others >= MAX_BOTS_BESIDES_FATHER:
                 raise BotLimit(
-                    f"at most {MAX_BOTS_BESIDES_FATHER} bots are allowed besides the Father",
+                    f"at most {MAX_BOTS_BESIDES_FATHER} bots are allowed "
+                    "besides the chief of staff",
                     reason="limit",
                     limit="bots",
                 )
             temporary = self.root / f".{bot_id}.creating.{os.getpid()}"
             self._remove_path(temporary)
+            self._remove_path(schedule_file(self.root, bot_id))
+            self._remove_path(runs_file(self.root, bot_id))
+            self._remove_path(lock_path(self.root, f"run-{bot_id}"))
             try:
                 self._write_new_bot(temporary, bot)
                 try:
@@ -440,7 +526,7 @@ class BotStore:
             or clear_args
         ):
             raise BotForbidden(
-                "the Father cannot be given platform access or extra arguments",
+                "the chief of staff cannot be given platform access or extra arguments",
                 reason="father",
             )
 
@@ -495,7 +581,11 @@ class BotStore:
         """Enable or disable a bot (Spec 31 section 7.3)."""
         bot = self.get(bot_id)
         if bot.kind == "father":
-            message = "the Father cannot be enabled" if enabled else "the Father cannot be disabled"
+            message = (
+                "the chief of staff cannot be enabled"
+                if enabled
+                else "the chief of staff cannot be disabled"
+            )
             raise BotForbidden(message, reason="father")
         updated = replace(bot, enabled=enabled, updated_at=self._now_ts())
         self._write_model(updated)
@@ -503,26 +593,51 @@ class BotStore:
         return self.info(updated)
 
     def delete(self, bot_id: str, *, purge: bool = False) -> dict[str, Any]:
-        """Delete a bot to ``.trash`` or permanently with ``purge`` (Spec 31 section 7.3)."""
+        """Delete a bot to ``.trash`` or permanently with ``purge`` (Spec 32 section 7.7)."""
         bot = self.get(bot_id)
         if bot.kind == "father":
-            raise BotForbidden("the Father cannot be deleted", reason="father")
+            raise BotForbidden("the chief of staff cannot be deleted", reason="father")
         stamp = self._now().strftime("%Y%m%dT%H%M%SZ")
         trash = None if purge else self._trash_path(bot_id, stamp)
         departments = self._departments
+        schedules = schedule_file(self.root, bot_id)
+        runs = runs_file(self.root, bot_id)
+        run_lock = lock_path(self.root, f"run-{bot_id}")
         with bots_lock(self.root):
             directory = self._existing_dir(bot_id)
+            if is_locked(run_lock):
+                raise ScheduleBusy(
+                    f"bot '{bot_id}' is running a scheduled turn; try again when it ends",
+                    reason="overlap",
+                )
             if departments is not None:
                 departments.remove_bot(bot_id)
+            trash_field: str | None = None
             if trash is None:
                 self._remove_path(directory)
-                trash_field: str | None = None
             else:
                 self._ensure_dir(self.root / ".trash")
                 os.rename(directory, trash)
                 trash_field = f"bots/.trash/{trash.name}"
+            if trash is None:
+                self._remove_path(schedules)
+                self._remove_path(runs)
+            else:
+                self._move_schedule_files(schedules, runs, trash)
+            self._remove_path(run_lock)
         self._audit("bots delete", bot_id)
         return {"id": bot_id, "deleted": True, "purged": purge, "trash": trash_field}
+
+    def _move_schedule_files(self, schedules: Path, runs: Path, trash: Path) -> None:
+        """Move the schedule files of a deleted bot into its trashed directory."""
+        directory = trash / ".vt"
+        for source, name in ((schedules, "schedules.json"), (runs, "schedule-runs.jsonl")):
+            if not _path_exists(source):
+                continue
+            self._ensure_dir(directory)
+            target = directory / name
+            self._remove_path(target)
+            os.replace(source, target)
 
     def _trash_path(self, bot_id: str, stamp: str) -> Path:
         trash_dir = self.root / ".trash"
