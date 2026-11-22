@@ -58,6 +58,11 @@ ERROR_CODES: dict[str, tuple[str, int]] = {
     "DepartmentNotFound": ("DEPARTMENT_NOT_FOUND", EXIT_USER),
     "DepartmentExists": ("DEPARTMENT_EXISTS", EXIT_USER),
     "DepartmentNotEmpty": ("DEPARTMENT_NOT_EMPTY", EXIT_USER),
+    "ScheduleNotFound": ("SCHEDULE_NOT_FOUND", EXIT_USER),
+    "ScheduleExists": ("SCHEDULE_EXISTS", EXIT_USER),
+    "ScheduleInvalid": ("SCHEDULE_INVALID", EXIT_USER),
+    "ScheduleLimit": ("SCHEDULE_LIMIT", EXIT_USER),
+    "ScheduleBusy": ("SCHEDULE_BUSY", EXIT_USER),
     "LookaheadBiasError": ("LOOKAHEAD", EXIT_CHECK),
     "CancelledError": ("CANCELLED", EXIT_CANCELLED),
 }

@@ -1,4 +1,4 @@
-"""The bots audit log writer and reader (Spec 31 section 12.3)."""
+"""The bots audit log writer and reader (Spec 31 section 12.3, Spec 32 section 13.4)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Final
 
 MAX_AUDIT_LOG_BYTES: Final = 5 * 1024 * 1024
-AUDIT_KINDS: Final = frozenset({"mutation", "command", "refused"})
+AUDIT_KINDS: Final = frozenset({"mutation", "command", "refused", "run"})
 _WRITE_LOCK: Final = threading.Lock()
 
 

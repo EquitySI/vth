@@ -2174,7 +2174,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
 - Done when: `pytest -q tests/python/test_bots_authority.py tests/python/test_bots_lock.py
   tests/python/test_bots_ids_paths.py tests/cli/test_error_codes.py` and the whole suite pass; lint
   and types clean.
-- [ ] ORG-02
+- [x] ORG-02
 
 ### ORG-03 Schedule model, store and trigger parsing (backend, medium)
 

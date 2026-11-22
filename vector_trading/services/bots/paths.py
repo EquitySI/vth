@@ -1,4 +1,5 @@
-"""Path confinement and bot directory discovery (Spec 31 sections 4.1 and 4.4)."""
+"""Path confinement, bot directory discovery, and the schedules layout (Spec 31 sections 4.1 and
+4.4, Spec 32 section 7.1)."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from vector_trading.services.bots.ids import SKILL_RE, check_bot_id
 _DRIVE_RE: re.Pattern[str] = re.compile(r"\A[A-Za-z]:", re.ASCII)
 _MEMORY_FILE_RE: re.Pattern[str] = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\.md\Z", re.ASCII)
 _FILES_PART_RE: re.Pattern[str] = re.compile(r"\A[A-Za-z0-9 ._-]{1,128}\Z", re.ASCII)
+_SLOT_LOCK_RE: re.Pattern[str] = re.compile(r"\Aslot-[0-3]\Z", re.ASCII)
 _MAX_REL_LEN = 1024
 _MAX_FILES_COMPONENTS = 8
 
@@ -36,6 +38,51 @@ def bot_dir(root: Path, bot_id: str) -> Path:
     """Validate ``bot_id`` (with ``creating=False``) and return ``<root>/<bot_id>``."""
     check_bot_id(bot_id, creating=False)
     return root / bot_id
+
+
+def schedules_root(root: Path) -> Path:
+    """Return ``<root>/.schedules``, the schedules of every bot (Spec 32 section 7.1)."""
+    return root / ".schedules"
+
+
+def schedule_file(root: Path, bot_id: str) -> Path:
+    """Return ``<root>/.schedules/bots/<bot_id>.json``."""
+    check_bot_id(bot_id, creating=False)
+    return schedules_root(root) / "bots" / f"{bot_id}.json"
+
+
+def runs_file(root: Path, bot_id: str) -> Path:
+    """Return ``<root>/.schedules/runs/<bot_id>.jsonl``."""
+    check_bot_id(bot_id, creating=False)
+    return schedules_root(root) / "runs" / f"{bot_id}.jsonl"
+
+
+def settings_file(root: Path) -> Path:
+    """Return ``<root>/.schedules/settings.json``."""
+    return schedules_root(root) / "settings.json"
+
+
+def scheduler_file(root: Path) -> Path:
+    """Return ``<root>/.schedules/scheduler.json``, the heartbeat of the running scheduler."""
+    return schedules_root(root) / "scheduler.json"
+
+
+def lock_path(root: Path, name: str) -> Path:
+    """Return ``<root>/.schedules/locks/<name>.lock`` (Spec 32 sections 7.1 and 8.2).
+
+    ``name`` is ``"scheduler"``, ``"run-<bot_id>"`` or ``"slot-<k>"`` with ``k`` in 0 to 3.
+    """
+    if name.startswith("run-"):
+        check_bot_id(name[4:], creating=False)
+    elif name != "scheduler" and _SLOT_LOCK_RE.match(name) is None:
+        raise ValueError(f"invalid lock name '{name}'")
+    return schedules_root(root) / "locks" / f"{name}.lock"
+
+
+def builtin_skills_dir(root: Path, bot_id: str) -> Path:
+    """Return ``<root>/<bot_id>/.vt/skills``, the platform-owned skills of one bot."""
+    check_bot_id(bot_id, creating=False)
+    return root / bot_id / ".vt" / "skills"
 
 
 def list_bot_ids(root: Path) -> list[str]:
@@ -193,6 +240,13 @@ __all__ = [
     "Area",
     "bot_dir",
     "bots_root",
+    "builtin_skills_dir",
     "confine",
     "list_bot_ids",
+    "lock_path",
+    "runs_file",
+    "schedule_file",
+    "scheduler_file",
+    "schedules_root",
+    "settings_file",
 ]
