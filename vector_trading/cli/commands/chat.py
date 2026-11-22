@@ -65,7 +65,7 @@ def add(app: typer.Typer) -> None:
         ndjson_out: Annotated[bool, typer.Option("--ndjson", help="Print NDJSON events.")] = False,
         home: Annotated[Path | None, typer.Option("--home", help="Home directory.")] = None,
         quiet: Annotated[bool, typer.Option("--quiet", help="Quiet output.")] = False,
-    ) -> None:
+    ) -> Any:
         """List agent harnesses when invoked without a subcommand."""
         if ctx.invoked_subcommand is None:
             from vector_trading.cli import runner
@@ -74,7 +74,8 @@ def add(app: typer.Typer) -> None:
             mode = "ndjson" if ndjson_out else "json" if json_out else call.mode
             call = dataclasses.replace(call, mode=mode, quiet=quiet or call.quiet)
             env = runner.Env(call, home, "chat harnesses")
-            runner._execute(lambda e: _harnesses_list_impl(e), env, "chat harnesses", (), {})
+            return runner._execute(lambda e: _harnesses_list_impl(e), env, "chat harnesses", (), {})
+        return None
 
     # Register "chat harnesses" in registry for gateway and CLI resolution
     from vector_trading.cli.runner import REGISTRY, CommandSpec

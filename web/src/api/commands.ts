@@ -372,26 +372,29 @@ export const chatSessionDelete = (sessionId: string) =>
 export const chatSearch = async (query: string, limit = 50) =>
   (await run<{ query: string; items: ChatSearchResult[] }>(["chat", "search", query, ...opt("limit", limit)])).items;
 
-export const startChatSend = (
-  b: {
-    sessionId?: string | null;
-    prompt: string;
-    harness?: string;
-    model?: string;
-    reasoning?: string;
-    isNew?: boolean;
-  },
-  onDone?: DoneHook,
-) => {
-  const argv = [
+export interface ChatSendBody {
+  sessionId?: string | null;
+  prompt: string;
+  harness?: string;
+  model?: string;
+  reasoning?: string;
+  isNew?: boolean;
+}
+
+export function chatSendArgv(b: ChatSendBody): string[] {
+  return [
     "chat",
     "send",
+    "--ndjson",
     ...(b.isNew ? ["--new"] : b.sessionId ? [b.sessionId] : []),
     ...opt("harness", b.harness),
     ...opt("model", b.model),
     ...opt("reasoning", b.reasoning),
     b.prompt,
   ];
-  return startJob("chat", `Chat: ${b.prompt.slice(0, 30)}`, argv, { onDone });
+}
+
+export const startChatSend = (b: ChatSendBody, onDone?: DoneHook) => {
+  return startJob("chat", `Chat: ${b.prompt.slice(0, 30)}`, chatSendArgv(b), { onDone });
 };
 
