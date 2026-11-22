@@ -96,6 +96,26 @@ describe("ConnectionStore (Spec 30 Section 6.5)", () => {
     );
   });
 
+  it("returns null and deletes an HTTPS pairing without a valid fingerprint", async () => {
+    const httpsPairing = { ...validPairing, scheme: "https" as const };
+    mockStorage[STORAGE_KEY] = JSON.stringify(httpsPairing);
+
+    expect(await store.load()).toBeNull();
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(
+      STORAGE_KEY,
+      expect.anything()
+    );
+
+    mockStorage[STORAGE_KEY] = JSON.stringify({
+      ...httpsPairing,
+      fp: "ab".repeat(32),
+    });
+    expect(await store.load()).toEqual({
+      ...httpsPairing,
+      fp: "ab".repeat(32),
+    });
+  });
+
   it("clears pairing and deletes key", async () => {
     await store.save(validPairing);
     expect(mockStorage[STORAGE_KEY]).toBeDefined();

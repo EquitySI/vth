@@ -13,6 +13,7 @@ describe("Argv Builders (Spec 30 Section 6.4)", () => {
   });
 
   it("builds alphas commands", () => {
+    expect(argv.alphasList()).toEqual(["alphas", "list"]);
     expect(argv.alphasLibrary()).toEqual(["alphas", "library"]);
     expect(argv.alphasShow("mom_demo")).toEqual(["alphas", "show", "--", "mom_demo"]);
     expect(argv.alphasSource("mom_demo")).toEqual(["alphas", "source", "--", "mom_demo"]);

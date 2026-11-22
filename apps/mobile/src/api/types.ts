@@ -60,6 +60,14 @@ export interface StepsPage {
   steps: Step[];
 }
 
+export interface RunCompare {
+  equity: {
+    datetime: string[];
+    [key: string]: (number | null)[] | string[];
+  };
+  metrics: Record<string, Record<string, number | null>>;
+}
+
 // Alphas Types (Spec 30 Section 6.10.6)
 export interface AlphaParam {
   name: string;

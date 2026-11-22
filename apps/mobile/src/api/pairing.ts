@@ -1,6 +1,7 @@
 import { fetch as expoFetch } from "expo/fetch";
 import { RemoteError } from "./errors";
 import { formatBaseUrl } from "./http";
+import { normalizeFingerprint } from "./tls";
 import type { Pairing } from "../connection/store";
 
 export interface ServerInfo {
@@ -51,6 +52,15 @@ export async function pair(
 ): Promise<PairResponse> {
   const fetchFn = options?.fetchFn || expoFetch;
   const timeoutMs = options?.timeoutMs ?? 10000;
+  if (target.scheme === "https") {
+    const fp = target.fp ? normalizeFingerprint(target.fp) : null;
+    if (fp === null) {
+      throw new RemoteError(
+        "BAD_RESPONSE",
+        "The encrypted pairing target has no valid certificate fingerprint."
+      );
+    }
+  }
   const base = formatBaseUrl(target.scheme, target.host, target.port);
   const normalizedCode = normalizePairCode(code);
 
