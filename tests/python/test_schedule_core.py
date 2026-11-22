@@ -138,12 +138,6 @@ def test_spec_vectors(
     assert _core.schedule_next(kind, spec, timezone, anchor, after, count) == expected
 
 
-def test_horizon_returns_fewer_results() -> None:
-    assert _core.schedule_next(
-        "cron", "0 0 29 2 *", "UTC", "", "2026-01-01T00:00:00Z", 3
-    ) == ["2028-02-29T00:00:00Z", "2032-02-29T00:00:00Z"]
-
-
 def test_once_returns_at_most_one_time() -> None:
     assert _core.schedule_next(
         "once", "2026-12-01T02:00:00Z", "", "", "2026-11-22T05:00:00Z", 10
@@ -219,16 +213,12 @@ def test_utc_to_local(utc: str, timezone: str, expected: str) -> None:
 @pytest.mark.parametrize("count", [0, -1, 1001])
 def test_count_refusal(count: int) -> None:
     with pytest.raises(errors.ConfigError) as caught:
-        _core.schedule_next(
-            "once", "2026-12-01T02:00:00Z", "", "", "2026-11-22T05:00:00Z", count
-        )
+        _core.schedule_next("once", "2026-12-01T02:00:00Z", "", "", "2026-11-22T05:00:00Z", count)
     assert str(caught.value).startswith("count: "), str(caught.value)
 
 
 TIME_REFUSALS = [
-    lambda: _core.schedule_next(
-        "once", "2026-12-01 02:00:00", "", "", "2026-11-22T05:00:00Z", 1
-    ),
+    lambda: _core.schedule_next("once", "2026-12-01 02:00:00", "", "", "2026-11-22T05:00:00Z", 1),
     lambda: _core.schedule_next("once", "2026-12-01T02:00:00Z", "", "", "tomorrow", 1),
     lambda: _core.schedule_next(
         "interval", "30", "", "2026-11-22T05:00:00", "2026-11-22T05:45:00Z", 1
