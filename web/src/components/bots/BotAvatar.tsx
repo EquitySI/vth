@@ -20,7 +20,7 @@ export function BotAvatar({ bot, size = 32, className = "" }: BotAvatarProps) {
         className={`inline-flex items-center justify-center rounded-full bg-accent text-white shadow-sm font-semibold shrink-0 ${className}`}
         style={{ width: size, height: size }}
         aria-hidden="true"
-        title="Father"
+        title="Chief of staff"
       >
         <Crown size={Math.round(size * 0.55)} />
       </div>

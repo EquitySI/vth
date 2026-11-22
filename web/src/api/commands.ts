@@ -285,6 +285,7 @@ export interface ChatSession {
   updated_at: string;
   message_count: number;
   bot_id: string | null;
+  schedule_id: string | null;
 }
 
 export interface ChatMessage {

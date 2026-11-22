@@ -6,6 +6,7 @@ export interface DepartmentCardProps {
   bots: BotInfo[];
   canMoveUp?: boolean;
   canMoveDown?: boolean;
+  onManage?: (dept: Department) => void;
   onEdit?: (dept: Department) => void;
   onMoveUp?: (dept: Department) => void;
   onMoveDown?: (dept: Department) => void;
@@ -23,6 +24,7 @@ export function DepartmentCard({
   bots,
   canMoveUp = false,
   canMoveDown = false,
+  onManage,
   onEdit,
   onMoveUp,
   onMoveDown,
@@ -35,6 +37,14 @@ export function DepartmentCard({
   onDeleteBot,
 }: DepartmentCardProps) {
   const deptMenu: MenuItem[] = [
+    ...(onManage
+      ? [
+          {
+            label: "Manage",
+            onClick: () => onManage(department),
+          },
+        ]
+      : []),
     ...(onEdit
       ? [
           {
