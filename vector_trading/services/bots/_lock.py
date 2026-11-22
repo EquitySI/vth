@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -12,6 +13,17 @@ from pathlib import Path
 from vector_trading.services.bots.errors import BotBusy
 
 _POLL_INTERVAL_SECONDS = 0.05
+
+
+class _ThreadDepths(threading.local):
+    """Per-thread lock depths, keyed by the resolved bots root."""
+
+    def __init__(self) -> None:
+        self.depths: dict[str, int] = {}
+
+
+_thread_depths = _ThreadDepths()
+
 
 if sys.platform == "win32":
     import msvcrt
@@ -38,8 +50,21 @@ else:
 def bots_lock(root: Path, timeout: float = 5.0) -> Iterator[None]:
     """Acquire an exclusive lock on ``<root>/.lock``, polling every 50 ms.
 
-    Raises :class:`BotBusy` if the lock cannot be acquired within ``timeout`` seconds.
+    The lock is re-entrant per thread and per resolved root: a nested ``with bots_lock(root)``
+    in the same thread only raises a depth counter, and the outermost call takes the file lock
+    and releases it when the depth returns to zero. Another thread or process still waits for
+    the lock and raises :class:`BotBusy` after ``timeout`` seconds.
     """
+    key = str(root.resolve())
+    depth = _thread_depths.depths.get(key, 0)
+    if depth:
+        _thread_depths.depths[key] = depth + 1
+        try:
+            yield
+        finally:
+            _thread_depths.depths[key] = depth
+        return
+
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if os.name == "posix":
         with contextlib.suppress(OSError):
@@ -53,6 +78,7 @@ def bots_lock(root: Path, timeout: float = 5.0) -> Iterator[None]:
 
     deadline = time.monotonic() + max(0.0, timeout)
     acquired = False
+    _thread_depths.depths[key] = 1
     try:
         while True:
             try:
@@ -66,6 +92,7 @@ def bots_lock(root: Path, timeout: float = 5.0) -> Iterator[None]:
                 time.sleep(min(_POLL_INTERVAL_SECONDS, deadline - now))
         yield
     finally:
+        _thread_depths.depths.pop(key, None)
         if acquired:
             with contextlib.suppress(OSError):
                 _unlock(fd)

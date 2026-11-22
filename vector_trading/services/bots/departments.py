@@ -150,7 +150,8 @@ class Departments:
         """
         path = self.path
         if not path.is_file():
-            return DepartmentFile(departments=[], unassigned=[], warnings=[])
+            unassigned = sorted(bot_id for bot_id in list_bot_ids(self.root) if bot_id != "father")
+            return DepartmentFile(departments=[], unassigned=unassigned, warnings=[])
         try:
             raw = path.read_bytes()
         except OSError as exc:
