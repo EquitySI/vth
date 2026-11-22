@@ -26,7 +26,7 @@ VectorTrading introduces **Bot Mode**, adding persistent, autonomous AI agent pe
 
 ### User Interfaces
 - **Web UI & Desktop App:**
-  - Dedicated `/bots` page with interactive organizational cards, drag-and-drop or menu-based bot movement, department creation, and head assignment.
+  - Dedicated `/bots` page with interactive organizational cards, menu-based bot movement, department creation, and head assignment.
   - Full-featured Bot Workspace (`/bots/<id>`) containing tabs for Chat, Instructions (with optimistic concurrency and conflict detection), Skills, Memory, Files, Settings, and Activity audit log.
 - **Mobile Remote App:**
   - Dedicated **Bots** tab showing the org chart, bot profiles, and memory logs.
@@ -50,17 +50,15 @@ VectorTrading introduces **Bot Mode**, adding persistent, autonomous AI agent pe
 |---|---|
 | `BOT_NOT_FOUND` | Named bot does not exist. |
 | `BOT_EXISTS` | A bot with this ID already exists. |
-| `BOT_DISABLED` | The bot is currently disabled and cannot receive messages. |
 | `BOT_INVALID` | Bot configuration, frontmatter, name, ID, or schema is invalid. |
 | `BOT_CONFLICT` | An `--if-match` hash check failed (the file changed since it was opened). |
-| `BOT_LIMIT` | Storage or count limit reached (e.g. 64 KiB per skill, 1 MiB memory, 200 MiB files). |
+| `BOT_LIMIT` | A count or size limit was reached (for example 100 bots, 50 departments, 64 KiB per skill, 1 MiB of memory, 200 MiB of files). |
 | `BOT_BUSY` | Lock timeout on `<home>/bots/.lock` while another process is modifying bot state. |
-| `BOT_FORBIDDEN` | Path traversal attempt, symlink/hardlink violation, or unauthorized bot command. |
+| `BOT_FORBIDDEN` | Path traversal, a symlink or hard link, a Father protection, a command outside the bot's scope, a disabled bot, or another bot's session. |
 | `BOT_CONFIRM_REQUIRED` | Command requires human approval; the exact command line is returned for the user to run. |
 | `DEPARTMENT_EXISTS` | A department with this ID already exists. |
 | `DEPARTMENT_NOT_FOUND` | Named department does not exist. |
 | `DEPARTMENT_NOT_EMPTY` | Cannot delete department containing members without `--force` or `--move-to`. |
-| `DEPARTMENT_LIMIT` | Maximum limit of 50 departments reached. |
 
 ---
 

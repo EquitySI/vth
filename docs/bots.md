@@ -15,7 +15,7 @@ The Father is the coordinator bot created automatically on first use.
 ### Bots
 Each bot is a named agent assigned to a role (e.g., `analyst`, `scout`, `risk-officer`).
 - **Identity:** A 2-to-32 character lowercase identifier (letters, digits, single hyphens).
-- **Harness:** Driven by any configured agent CLI (e.g., `claude`, `agy`, `codex`, `cursor`, `gemini`, `openai`).
+- **Harness:** Driven by any configured agent CLI (`claude`, `codex`, `agy`, `omp`, `opencode`, `grok`, `qwen` or `devin`; see `pbt chat harnesses`).
 - **Platform Access:** Bots can have `"read"` access (allowing read-only platform commands like `runs list`, `alphas show`, `data preview`) or `"none"` access (strictly limited to their own workspace).
 
 ### Departments
@@ -150,13 +150,13 @@ pbt chat sessions list --bot analyst
 ### Audit Log
 Every mutation, bot command execution, and guarded refusal is recorded in `<home>/bots/audit.log` (JSON-lines format):
 ```bash
-pbt bots audit [--limit 50] [--bot <id>] [--json]
+pbt bots audit [--limit 50] [--actor <actor>] [--target <id>] [--json]
 ```
 
 ---
 
 ## 5. Web, Desktop, and Mobile UI
 
-- **Web UI (`/bots`):** Visual organizational chart displaying the Father, department cards, and unassigned bots. Drag-or-menu actions to move bots, designate department heads, create departments and bots, or delete bots.
+- **Web UI (`/bots`):** Visual organizational chart displaying the Father, department cards, and unassigned bots. Menu actions to move bots, designate department heads, create departments and bots, or delete bots.
 - **Bot Workspace (`/bots/<id>`):** Tabbed interface providing direct access to Chat, Instructions editor with conflict detection, Skills manager, Memory note logger and file editor, Files browser with upload/download, and Settings.
 - **Mobile Remote:** The mobile companion app includes a dedicated **Bots** tab showing the org chart, bot profiles, memory lists, and chat interface for communicating with bots on your workstation while away from your desk.
