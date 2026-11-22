@@ -1334,7 +1334,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
 - `store.py` calls `Departments` only through a small protocol argument
   (`departments: DepartmentsPort | None`) so it does not wait for BOT-06; BOT-08 wires the real one.
 - Done when: `pytest -q tests/python/test_bots_store.py` passes; lint and types clean.
-- [ ] BOT-05
+- [x] BOT-05
 
 ### BOT-06 Departments service and `pbt departments` commands (B, backend, medium)
 
