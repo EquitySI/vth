@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -20,8 +22,9 @@ from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
 from vector_trading.cli import runner
-from vector_trading.cli.main import app
-from vector_trading.services.bots._lock import FileLock
+from vector_trading.cli.main import app, root_command
+from vector_trading.services.bots._lock import FileLock, bots_lock
+from vector_trading.services.bots.errors import BotBusy
 from vector_trading.services.bots.paths import (
     bots_root,
     lock_path,
@@ -31,6 +34,7 @@ from vector_trading.services.bots.paths import (
 )
 from vector_trading.services.chat.harnesses import get_db_path
 from vector_trading.services.chat.store import ChatStore
+from vector_trading.services.settings import load_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASE = "2026-11-22T16:00:00Z"
@@ -43,6 +47,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 
 args = sys.argv[1:]
 if "--version" in args:
@@ -63,7 +68,16 @@ record = {
         for name in ("VT_HOME", "VT_BOT_ID", "VT_BOT_ORIGIN", "VT_BOT_DIR")
     },
 }
-pathlib.Path(@RECORD@).write_text(json.dumps(record), encoding="utf-8")
+record_path = pathlib.Path(@RECORD@)
+record_path.write_text(json.dumps(record), encoding="utf-8")
+
+if "BLOCK" in prompt:
+    record_path.with_suffix(".started").write_text("started", encoding="utf-8")
+    go = record_path.with_suffix(".go")
+    for _ in range(400):
+        if go.exists():
+            break
+        time.sleep(0.05)
 
 if "FAIL" in prompt:
     sys.stderr.write("the fake harness exploded\\n")
@@ -325,6 +339,133 @@ def test_run_errors_before_the_run(pbt: Callable[..., Out], home: Path, tmp_path
     assert capacity["message"] == "2 scheduled turns are already running; try again later"
 
     assert _lines(home) == []
+
+
+# -- the command-level re-check (Spec 32 section 5.8) ---------------------------------------------
+
+
+def _organization(pbt: Callable[..., Out]) -> None:
+    """Departments ``research`` (headed by ``lead``) and ``ops`` on the test home."""
+    ok(pbt("departments", "create", "research", "--json"))
+    ok(pbt("departments", "create", "ops", "--json"))
+    ok(pbt("bots", "create", "lead", "--harness", "claude", "--json"))
+    ok(pbt("bots", "move", "lead", "--department", "research", "--json"))
+    ok(pbt("departments", "edit", "research", "--head", "lead", "--json"))
+
+
+def test_run_rechecks_a_head_target_before_claiming(
+    pbt: Callable[..., Out], home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A head whose target left its department after the guard is refused before the claim."""
+    _setup(pbt, tmp_path)
+    _organization(pbt)
+    ok(pbt("bots", "move", "analyst", "--department", "research", "--json"))
+    _add(pbt, "daily", "--every", "1h")
+    ok(pbt("bots", "move", "analyst", "--department", "ops", "--json"))
+    # The guard is bypassed by the in-process call; the department changed after it would have run.
+    monkeypatch.setenv("VT_BOT_ID", "lead")
+
+    refused = error(pbt("bots", "schedules", "run", "analyst", "daily", "--json"))
+
+    assert refused["code"] == "BOT_FORBIDDEN"
+    assert refused["details"]["reason"] == "department"
+    assert refused["message"] == "'bots schedules run' is not allowed for bot 'lead' (department)"
+    assert not runs_file(bots_root(home), "analyst").exists()
+    assert not lock_path(bots_root(home), "run-analyst").exists()
+    assert not lock_path(bots_root(home), "slot-0").exists()
+    assert ChatStore(get_db_path(home)).list_sessions(bot_id="analyst") == []
+
+
+def test_run_by_a_worker_of_its_own_schedule(
+    pbt: Callable[..., Out], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker still runs its own schedule, recorded with the bot actor."""
+    _setup(pbt, tmp_path)
+    ok(pbt("bots", "create", "worker", "--harness", "claude", "--json"))
+    _add(pbt, "daily", "--every", "1h", bot_id="worker")
+    monkeypatch.setenv("VT_BOT_ID", "worker")
+
+    data = ok(pbt("bots", "schedules", "run", "worker", "daily", "--json"))
+
+    assert data["status"] == "ok"
+    assert data["actor"] == "bot:worker"
+    assert data["session_id"].startswith("s_")
+
+
+def test_run_by_a_worker_of_another_bot_is_refused(
+    pbt: Callable[..., Out], home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker may not start a run of another bot's schedule."""
+    _setup(pbt, tmp_path)
+    ok(pbt("bots", "create", "worker", "--harness", "claude", "--json"))
+    _add(pbt, "daily", "--every", "1h")
+    monkeypatch.setenv("VT_BOT_ID", "worker")
+
+    refused = error(pbt("bots", "schedules", "run", "analyst", "daily", "--json"))
+
+    assert refused["code"] == "BOT_FORBIDDEN"
+    assert refused["details"]["reason"] == "bound"
+    assert refused["message"] == "'bots schedules run' is not allowed for bot 'worker' (bound)"
+    assert not runs_file(bots_root(home), "analyst").exists()
+    assert not lock_path(bots_root(home), "run-analyst").exists()
+    assert ChatStore(get_db_path(home)).list_sessions(bot_id="analyst") == []
+
+
+def test_run_by_the_user_is_unchanged(pbt: Callable[..., Out], tmp_path: Path) -> None:
+    """Without ``VT_BOT_ID`` the re-check returns and the run behaves as before."""
+    _setup(pbt, tmp_path)
+    _organization(pbt)
+    ok(pbt("bots", "move", "analyst", "--department", "research", "--json"))
+    _add(pbt, "daily", "--every", "1h")
+
+    data = ok(pbt("bots", "schedules", "run", "analyst", "daily", "--json"))
+
+    assert data["status"] == "ok"
+    assert data["actor"] == "user"
+    assert data["session_id"].startswith("s_")
+
+
+def test_run_releases_bots_lock_during_the_turn(
+    pbt: Callable[..., Out], home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``bots_lock`` is free while the fake harness runs the turn."""
+    _, record = _setup(pbt, tmp_path)
+    _add(pbt, "daily", "--every", "1h", prompt="BLOCK report.")
+    started_marker = record.with_suffix(".started")
+    go = record.with_suffix(".go")
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    shared = runner.Shared(settings, None, None, extra={})
+    outcome: dict[str, Any] = {}
+
+    def command() -> None:
+        outcome["envelope"] = runner.run_in_process(
+            root_command(),
+            ["bots", "schedules", "run", "analyst", "daily", "--json"],
+            shared=shared,
+        )
+
+    thread = threading.Thread(target=command, name="vt-schedule-run")
+    thread.start()
+    acquired = False
+    try:
+        deadline = time.monotonic() + 20.0
+        while not started_marker.exists() and thread.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert started_marker.exists(), "the fake harness never started"
+        try:
+            with bots_lock(bots_root(home), timeout=2.0):
+                acquired = True
+        except BotBusy:
+            acquired = False
+    finally:
+        go.write_text("go", encoding="utf-8")
+        thread.join(timeout=30.0)
+
+    assert not thread.is_alive()
+    assert acquired, "bots_lock was held while the harness ran"
+    envelope = outcome["envelope"]
+    assert envelope["ok"] is True, envelope
+    assert envelope["data"]["status"] == "ok"
 
 
 # -- runs -----------------------------------------------------------------------------------------
