@@ -16,7 +16,6 @@ class Out(BaseModel):
 
 class ErrorBody(Out):
     kind: str
-    code: str | None = None
     message: str
     details: dict[str, Any] = Field(default_factory=dict)
     problems: list[str] = Field(default_factory=list)
@@ -625,6 +624,7 @@ class MeResponse(Out):
     platform: str
     scope: str
     created: str
+    last_seen: str
     server: ServerInfo
 
 

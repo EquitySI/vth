@@ -27,8 +27,8 @@ api = APIRouter()
 
 @root.get("/healthz", response_model=Health, tags=["service"])
 def healthz(request: Request) -> Any:
-    if getattr(request.app.state, "remote", False):
-        return JSONResponse({"status": "ok", "version": __version__})
+    if getattr(request.app.state, "remote", None) is not None:
+        return JSONResponse({"status": "ok", "version": __version__, "remote": True})
     return Health(
         status="ok",
         service="vector-trading",
