@@ -55,6 +55,10 @@ export const argv = {
   },
 
   // Alphas
+  alphasList(): string[] {
+    return ["alphas", "list"];
+  },
+
   alphasLibrary(): string[] {
     return ["alphas", "library"];
   },

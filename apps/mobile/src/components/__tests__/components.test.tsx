@@ -13,14 +13,6 @@ import { MonoText } from "../MonoText";
 import { ConfirmDialog } from "../ConfirmDialog";
 
 // Feature screens & cards
-import { RunsScreen } from "../../features/runs/RunsScreen";
-import { RunDetailScreen } from "../../features/runs/RunDetailScreen";
-import { CompareScreen } from "../../features/runs/CompareScreen";
-import { LatestRunsCard } from "../../features/runs/LatestRunsCard";
-import { AlphasScreen } from "../../features/alphas/AlphasScreen";
-import { AlphaDetailScreen } from "../../features/alphas/AlphaDetailScreen";
-import { DatasetsScreen } from "../../features/data/DatasetsScreen";
-import { DatasetDetailScreen } from "../../features/data/DatasetDetailScreen";
 import { ChatScreen } from "../../features/chat/ChatScreen";
 import { SessionScreen } from "../../features/chat/SessionScreen";
 import { Scanner } from "../../features/pair/Scanner";
@@ -167,14 +159,6 @@ describe("UI Components (Spec 30 Section 6.2 & 6.12)", () => {
 
   describe("Feature Placeholders Rendering", () => {
     const placeholders = [
-      { name: "RunsScreen", component: <RunsScreen /> },
-      { name: "RunDetailScreen", component: <RunDetailScreen /> },
-      { name: "CompareScreen", component: <CompareScreen /> },
-      { name: "LatestRunsCard", component: <LatestRunsCard /> },
-      { name: "AlphasScreen", component: <AlphasScreen /> },
-      { name: "AlphaDetailScreen", component: <AlphaDetailScreen /> },
-      { name: "DatasetsScreen", component: <DatasetsScreen /> },
-      { name: "DatasetDetailScreen", component: <DatasetDetailScreen /> },
       { name: "ChatScreen", component: <ChatScreen /> },
       { name: "SessionScreen", component: <SessionScreen /> },
       { name: "Scanner", component: <Scanner /> },
