@@ -1300,7 +1300,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
 - Done when: `pytest -q tests/python/test_chat_drivers_cwd_env.py tests/python/test_chat_*.py`
   passes; lint and types clean; the PR states for `agy`, `grok`, `omp`, `devin` which instruction
   file each reads and how it was checked.
-- [ ] BOT-02
+- [x] BOT-02
 
 ### BOT-03 Web API module, org view, routes and navigation (C, frontend, medium)
 

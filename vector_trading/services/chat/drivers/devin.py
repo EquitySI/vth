@@ -27,6 +27,7 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    spawn_options,
     terminate_process_tree,
 )
 from vector_trading.services.chat.modelcache import (
@@ -392,7 +393,9 @@ class DevinDriver(Driver):
                     terminate_process_tree(proc)
                     return
 
-        cwd = self._resolve_cwd()
+        cwd = request.cwd or self._resolve_cwd()
+        options = spawn_options(request)
+        options["cwd"] = str(cwd)
 
         try:
             proc = subprocess.Popen(  # noqa: S603
@@ -402,8 +405,8 @@ class DevinDriver(Driver):
                 stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
-                cwd=str(cwd),
                 start_new_session=(sys.platform != "win32"),
+                **options,
             )
         except Exception as exc:
             raise ConfigError(f"Failed to start harness '{binary_path}': {exc}") from exc
