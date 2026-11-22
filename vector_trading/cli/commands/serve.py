@@ -28,6 +28,7 @@ from vector_trading.services.remote.server_json import (
     write_server_json,
 )
 from vector_trading.services.remote.store import PairCode, RemoteStore
+from vector_trading.services.remote.tls import TlsCertificate, ensure_tls
 from vector_trading.version import __version__
 
 
@@ -56,11 +57,17 @@ def _format_banner(
     active_devices_count: int,
     candidates: list[tuple[str, str]],
     pair_code: PairCode | None = None,
+    *,
+    scheme: str = "http",
+    fingerprint: str | None = None,
 ) -> str:
     host_disp = f"[{advertised_host}]" if ":" in advertised_host else advertised_host
-    url = f"http://{host_disp}:{port}"
+    url = f"{scheme}://{host_disp}:{port}"
     net_cls = classify(advertised_host)
-    net_line = BANNER_NETWORK_LINES.get(net_cls, "traffic is NOT encrypted")
+    if scheme == "https" and fingerprint is not None:
+        net_line = "TLS with a pinned certificate: traffic is encrypted"
+    else:
+        net_line = BANNER_NETWORK_LINES.get(net_cls, "traffic is NOT encrypted")
 
     addr_parts: list[str] = []
     for c_ip, c_cls in candidates:
@@ -80,10 +87,12 @@ def _format_banner(
         ),
         f"  addresses  {addr_line}",
     ]
+    if fingerprint is not None:
+        lines.append(f"  fingerprint {fingerprint}")
 
     if pair_code is not None:
         code_disp = pairing.format_code(pair_code.code)
-        link = build_link(advertised_host, port, pair_code.code, name)
+        link = build_link(advertised_host, port, pair_code.code, name, fp=fingerprint)
         qr_block = qr.render(link)
         lines.append(f"pair a phone: code {code_disp}, expires {pair_code.expires} (in 5 min)")
         lines.append(f"  {link}")
@@ -120,6 +129,13 @@ def add(app: typer.Typer) -> None:
         pair: Annotated[
             bool, typer.Option(help="Create pairing code at startup (with --remote).")
         ] = False,
+        tls: Annotated[
+            bool,
+            typer.Option(
+                "--tls",
+                help="Serve HTTPS with a self-signed pinned certificate (with --remote).",
+            ),
+        ] = False,
     ) -> Result:
         """Start the gateway and the web UI (one process)."""
         import ipaddress
@@ -135,6 +151,8 @@ def add(app: typer.Typer) -> None:
                 raise ConfigError("--allow-public is only allowed with --remote")
             if pair:
                 raise ConfigError("--pair is only allowed with --remote")
+            if tls:
+                raise ConfigError("--tls is only allowed with --remote")
 
             final_host = host if host is not None else "127.0.0.1"
             final_port = port if port is not None else 8000
@@ -191,7 +209,7 @@ def add(app: typer.Typer) -> None:
 
         # Step 2: Check server.json
         server_info = read_server_json(env.settings.home)
-        if server_info is not None and is_server_live(server_info):
+        if server_info is not None and is_server_live(server_info, home=env.settings.home):
             existing_host = server_info.get("host")
             existing_port = server_info.get("port")
             existing_scheme = server_info.get("scheme", "http")
@@ -216,6 +234,12 @@ def add(app: typer.Typer) -> None:
             if not any(c[0] == advertised_host for c in candidates):
                 candidates.insert(0, (advertised_host, cls))
 
+        # Step 3b: TLS certificate for every advertised address (Spec 30 §5.9)
+        tls_cert: TlsCertificate | None = None
+        if tls:
+            san_addresses = [advertised_host, *(candidate[0] for candidate in candidates)]
+            tls_cert = ensure_tls(env.settings.home, san_addresses)
+
         # Step 4: Write server.json and set env vars
         now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         server_data = {
@@ -225,9 +249,11 @@ def add(app: typer.Typer) -> None:
             "bind": bind_host,
             "name": server_name,
             "started": now_iso,
-            "scheme": "http",
+            "scheme": "https" if tls_cert is not None else "http",
             "version": __version__,
         }
+        if tls_cert is not None:
+            server_data["fp"] = tls_cert.fingerprint
         write_server_json(env.settings.home, server_data)
 
         os.environ["VT_REMOTE"] = "1"
@@ -253,6 +279,8 @@ def add(app: typer.Typer) -> None:
             active_devices_count=len(active_devs),
             candidates=candidates,
             pair_code=pair_code,
+            scheme="https" if tls_cert is not None else "http",
+            fingerprint=tls_cert.fingerprint if tls_cert is not None else None,
         )
         typer.echo(banner_text, err=True)
 
@@ -266,6 +294,8 @@ def add(app: typer.Typer) -> None:
                 reload=False,
                 proxy_headers=False,
                 server_header=False,
+                ssl_certfile=str(tls_cert.cert_path) if tls_cert is not None else None,
+                ssl_keyfile=str(tls_cert.key_path) if tls_cert is not None else None,
             )
         finally:
             remove_server_json(env.settings.home)

@@ -47,12 +47,27 @@ def add(app: typer.Typer) -> None:
         name: str
         adv_host: str
         adv_port: int
+        scheme = "http"
+        fp: str | None = None
 
-        if server_info is not None and is_server_live(server_info):
+        if server_info is not None and is_server_live(server_info, home=env.settings.home):
             server_running = True
             adv_host = str(server_info["host"])
             adv_port = int(server_info["port"])
             name = str(server_info.get("name") or socket.gethostname()[:64])
+            scheme = str(server_info.get("scheme", "http"))
+            raw_fp = server_info.get("fp")
+            if scheme == "https":
+                if (
+                    not isinstance(raw_fp, str)
+                    or len(raw_fp) != 64
+                    or any(char not in "0123456789abcdef" for char in raw_fp)
+                ):
+                    raise ConfigError(
+                        "the remote server did not publish a certificate fingerprint; "
+                        "restart it with: pbt serve --remote --tls"
+                    )
+                fp = raw_fp
         else:
             if host is not None and port is not None:
                 adv_host = host
@@ -69,7 +84,7 @@ def add(app: typer.Typer) -> None:
         store = RemoteStore(r_dir / "remote.sqlite3")
         code_rec = store.create_code(ttl_seconds=ttl, label=label)
         code_display = pairing.format_code(code_rec.code)
-        link = build_link(adv_host, adv_port, code_rec.code, name)
+        link = build_link(adv_host, adv_port, code_rec.code, name, fp=fp)
         network = classify(adv_host)
         qr_text = qr.render(link)
 
@@ -88,7 +103,7 @@ def add(app: typer.Typer) -> None:
         }
 
         host_disp = f"[{adv_host}]" if ":" in adv_host else adv_host
-        server_desc = f"{name} (http://{host_disp}:{adv_port})"
+        server_desc = f"{name} ({scheme}://{host_disp}:{adv_port})"
         rec_text = render.record(
             [
                 ("Code", code_display),
@@ -220,7 +235,7 @@ def add(app: typer.Typer) -> None:
     def status_cmd(env: Env) -> Result:
         """Show status of the remote server and paired devices."""
         server_info = read_server_json(env.settings.home)
-        is_live = server_info is not None and is_server_live(server_info)
+        is_live = server_info is not None and is_server_live(server_info, home=env.settings.home)
 
         server_dict: dict[str, Any] | None = None
         if is_live and server_info is not None:
@@ -230,6 +245,7 @@ def add(app: typer.Typer) -> None:
             host_disp = f"[{host_val}]" if ":" in host_val else host_val
             url = f"{scheme_val}://{host_disp}:{port_val}"
             net = classify(host_val)
+            fp_val = server_info.get("fp")
             server_dict = {
                 "pid": int(server_info["pid"]),
                 "host": host_val,
@@ -239,6 +255,7 @@ def add(app: typer.Typer) -> None:
                 "started": str(server_info["started"]),
                 "url": url,
                 "network": net,
+                "fp": str(fp_val) if isinstance(fp_val, str) else None,
             }
 
         r_dir = remote_dir(env.settings.home)
@@ -263,6 +280,10 @@ def add(app: typer.Typer) -> None:
             ("Name", server_dict["name"] if server_dict else "-"),
             ("URL", server_dict["url"] if server_dict else "-"),
             ("Network", server_dict["network"] if server_dict else "-"),
+            (
+                "Fingerprint",
+                str(server_dict["fp"]) if server_dict and server_dict["fp"] else "-",
+            ),
             ("Started", server_dict["started"] if server_dict else "-"),
             ("PID", str(server_dict["pid"]) if server_dict else "-"),
             ("Devices", f"{active_cnt} active, {revoked_cnt} revoked"),

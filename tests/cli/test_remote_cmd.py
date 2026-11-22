@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -18,6 +21,7 @@ from tests.cli.conftest import Out
 from vector_trading.services.remote import remote_dir
 from vector_trading.services.remote.server_json import write_server_json
 from vector_trading.services.remote.store import RemoteStore
+from vector_trading.services.remote.tls import ensure_tls
 
 
 def ok(out: Out) -> dict[str, Any]:
@@ -83,6 +87,62 @@ def test_remote_pair_reads_live_server_json(pbt: Callable[..., Out], home: Path)
         assert data["server_running"] is True
         assert data["network"] == "vpn"
         assert "mock-pc" in data["link"]
+
+
+def test_remote_pair_reads_the_fingerprint_of_a_live_https_server(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    fingerprint = "0123456789abcdef" * 4
+    write_server_json(
+        home,
+        {
+            "pid": os.getpid(),
+            "host": "100.101.102.103",
+            "port": 8765,
+            "bind": "100.101.102.103",
+            "name": "mock-pc",
+            "started": "2026-11-22T00:00:00Z",
+            "scheme": "https",
+            "fp": fingerprint,
+            "version": "0.1.0",
+        },
+    )
+
+    from unittest.mock import patch
+
+    with patch("vector_trading.cli.commands.remote.is_server_live", return_value=True):
+        text = pbt("remote", "pair")
+        assert text.code == 0
+        assert f"&fp={fingerprint}" in text.stdout
+        assert "mock-pc (https://100.101.102.103:8765)" in text.stdout
+
+        data = ok(pbt("remote", "pair", "--json"))
+        assert data["link"].endswith(f"&fp={fingerprint}")
+
+
+def test_remote_pair_refuses_https_without_a_fingerprint(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    write_server_json(
+        home,
+        {
+            "pid": os.getpid(),
+            "host": "192.168.1.20",
+            "port": 8765,
+            "bind": "192.168.1.20",
+            "name": "mock-pc",
+            "started": "2026-11-22T00:00:00Z",
+            "scheme": "https",
+            "version": "0.1.0",
+        },
+    )
+
+    from unittest.mock import patch
+
+    with patch("vector_trading.cli.commands.remote.is_server_live", return_value=True):
+        res = pbt("remote", "pair")
+        assert res.code == 1
+        assert "did not publish a certificate fingerprint" in (res.stderr + res.stdout)
 
 
 def test_remote_pair_validation(pbt: Callable[..., Out]) -> None:
@@ -219,6 +279,36 @@ def test_remote_status_not_running_and_running(pbt: Callable[..., Out], home: Pa
         assert running_data["server"]["pid"] == 12345
         assert running_data["server"]["network"] == "vpn"
         assert running_data["server"]["url"] == "http://100.100.1.1:8765"
+        assert running_data["server"]["fp"] is None
+
+
+def test_remote_status_shows_the_tls_fingerprint(pbt: Callable[..., Out], home: Path) -> None:
+    fingerprint = "fedcba9876543210" * 4
+    write_server_json(
+        home,
+        {
+            "pid": 12345,
+            "host": "192.168.1.20",
+            "port": 8765,
+            "bind": "192.168.1.20",
+            "name": "rig",
+            "started": "2026-11-22T04:25:00Z",
+            "scheme": "https",
+            "fp": fingerprint,
+            "version": "0.1.0",
+        },
+    )
+
+    from unittest.mock import patch
+
+    with patch("vector_trading.cli.commands.remote.is_server_live", return_value=True):
+        data = ok(pbt("remote", "status", "--json"))
+        assert data["server"]["url"] == "https://192.168.1.20:8765"
+        assert data["server"]["fp"] == fingerprint
+
+        text = pbt("remote", "status")
+        assert text.code == 0
+        assert fingerprint in text.stdout
 
 
 def test_remote_commands_reject_ndjson(pbt: Callable[..., Out]) -> None:
@@ -244,6 +334,10 @@ def test_serve_options_validation_without_remote(pbt: Callable[..., Out]) -> Non
     res_pair = pbt("serve", "--pair")
     assert res_pair.code == 1
     assert "--pair is only allowed with --remote" in (res_pair.stderr + res_pair.stdout)
+
+    res_tls = pbt("serve", "--tls")
+    assert res_tls.code == 1
+    assert "--tls is only allowed with --remote" in (res_tls.stderr + res_tls.stdout)
 
     res_auto = pbt("serve", "--host", "auto")
     assert res_auto.code == 1
@@ -446,4 +540,141 @@ def test_serve_remote_real_session(home: Path) -> None:
             proc.wait()
 
     # 9. Verify server.json was removed in finally block
+    assert not (remote_dir(home) / "server.json").exists()
+
+
+@pytest.mark.integration
+def test_serve_remote_tls_real_session(home: Path) -> None:
+    """Real HTTPS session: pinned client pairs, a different certificate is refused."""
+    port = _get_free_port()
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
+    base_url = f"https://127.0.0.1:{port}"
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "vector_trading.cli.main",
+        "serve",
+        "--remote",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--tls",
+        "--pair",
+        "--home",
+        str(home),
+    ]
+
+    proc = subprocess.Popen(
+        cmd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+    try:
+        server_json_path = remote_dir(home) / "server.json"
+        cert_path = remote_dir(home) / "tls" / "cert.pem"
+        pinned: ssl.SSLContext | None = None
+        deadline = time.time() + 15.0
+        live = False
+        while time.time() < deadline:
+            if cert_path.is_file():
+                if pinned is None:
+                    pinned = ssl.create_default_context(cafile=str(cert_path))
+                try:
+                    resp = httpx.get(f"{base_url}/healthz", verify=pinned, timeout=1.0)
+                    if resp.status_code == 200 and resp.json().get("remote") is True:
+                        live = True
+                        break
+                except (httpx.HTTPError, ValueError):
+                    live = False
+            time.sleep(0.2)
+        assert live, "HTTPS server failed to start and report remote: true within 15s"
+        assert pinned is not None
+
+        info = json.loads(server_json_path.read_text(encoding="utf-8"))
+        fingerprint = info["fp"]
+        assert info["scheme"] == "https"
+        assert len(fingerprint) == 64
+        assert fingerprint == fingerprint.lower()
+        if os.name == "posix":
+            assert oct((remote_dir(home) / "tls" / "key.pem").stat().st_mode & 0o777) == "0o600"
+
+        # The fingerprint in server.json is the SHA-256 of the DER certificate the
+        # server presents, so a client that trusts the certificate can pin it.
+        context = ssl.create_default_context(cafile=str(cert_path))
+        with (
+            socket.create_connection(("127.0.0.1", port), timeout=2.0) as raw,
+            context.wrap_socket(raw, server_hostname="127.0.0.1") as tls_socket,
+        ):
+            peer_der = tls_socket.getpeercert(binary_form=True)
+        assert hashlib.sha256(peer_der).hexdigest() == fingerprint
+
+        # pbt remote pair reads the live HTTPS server and puts fp in the link.
+        pair_cmd = [
+            sys.executable,
+            "-m",
+            "vector_trading.cli.main",
+            "remote",
+            "pair",
+            "--home",
+            str(home),
+            "--json",
+        ]
+        pair_res = subprocess.run(pair_cmd, env=env, capture_output=True, text=True, check=True)
+        pair_data = json.loads(pair_res.stdout)["data"]
+        code = pair_data["code"]
+        assert pair_data["server_running"] is True
+        assert pair_data["link"].endswith(f"&fp={fingerprint}")
+
+        # A client that trusts only this certificate pairs over HTTPS.
+        with httpx.Client(verify=pinned) as client:
+            pair_resp = client.post(
+                f"{base_url}/api/v1/remote/pair",
+                json={"code": code, "device_name": "TLS Phone", "platform": "android"},
+            )
+            assert pair_resp.status_code == 200
+            auth_data = pair_resp.json()
+            token = auth_data["token"]
+            me_resp = client.get(
+                f"{base_url}/api/v1/remote/me",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert me_resp.status_code == 200
+            assert me_resp.json()["device_id"] == auth_data["device_id"]
+
+        # A client that trusts a different certificate refuses the connection.
+        other = ensure_tls(home.parent / f"{home.name}-other", ["127.0.0.1"])
+        other_context = ssl.create_default_context(cafile=str(other.cert_path))
+        with pytest.raises(httpx.ConnectError):
+            httpx.get(f"{base_url}/healthz", verify=other_context, timeout=2.0)
+
+        status_cmd = [
+            sys.executable,
+            "-m",
+            "vector_trading.cli.main",
+            "remote",
+            "status",
+            "--home",
+            str(home),
+            "--json",
+        ]
+        status_res = subprocess.run(status_cmd, env=env, capture_output=True, text=True, check=True)
+        status_data = json.loads(status_res.stdout)["data"]
+        assert status_data["running"] is True
+        assert status_data["server"]["url"] == base_url
+        assert status_data["server"]["fp"] == fingerprint
+
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
     assert not (remote_dir(home) / "server.json").exists()
