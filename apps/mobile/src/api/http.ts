@@ -7,6 +7,8 @@ export interface HttpTransportOptions {
   baseUrl: string;
   getToken?: () => Promise<string | null> | string | null;
   onUnauthorized?: () => void | Promise<void>;
+  onCommandSuccess?: () => void;
+  onTransportFailure?: (err: RemoteError, argv?: string[]) => void;
   timeoutMs?: number;
   fetchFn?: typeof fetch;
 }
@@ -158,22 +160,32 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
         }
 
         try {
-          return (await response.json()) as Envelope;
+          const env = (await response.json()) as Envelope;
+          options.onCommandSuccess?.();
+          return env;
         } catch {
           throw new RemoteError("BAD_RESPONSE", "Invalid JSON response from server", response.status);
         }
       } catch (err: any) {
         clearTimeout(timer);
+        let remoteErr: RemoteError;
         if (err instanceof RemoteError) {
-          throw err;
+          remoteErr = err;
+        } else if (timedOut) {
+          remoteErr = new RemoteError("TIMEOUT", `Request timed out after ${timeoutMs}ms`);
+        } else if (externalSignal?.aborted || err.name === "AbortError") {
+          remoteErr = new RemoteError("ABORTED", "Request aborted");
+        } else {
+          remoteErr = new RemoteError("NETWORK", err.message || "Network request failed");
         }
-        if (timedOut) {
-          throw new RemoteError("TIMEOUT", `Request timed out after ${timeoutMs}ms`);
+        if (
+          remoteErr.kind === "NETWORK" ||
+          remoteErr.kind === "TIMEOUT" ||
+          (remoteErr.kind === "SERVER" && (remoteErr.status ?? 500) >= 500)
+        ) {
+          options.onTransportFailure?.(remoteErr, argv);
         }
-        if (externalSignal?.aborted || err.name === "AbortError") {
-          throw new RemoteError("ABORTED", "Request aborted");
-        }
-        throw new RemoteError("NETWORK", err.message || "Network request failed");
+        throw remoteErr;
       } finally {
         if (externalSignal) {
           externalSignal.removeEventListener("abort", abortHandler);
@@ -255,26 +267,36 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
             throw new RemoteError("BAD_RESPONSE", "Response body is missing from stream", response.status);
           }
 
-          return await parseNdjsonStream(
+          const env = await parseNdjsonStream(
             response.body as unknown as ReadableStream<Uint8Array>,
             handleEvent,
             handleCallId
           );
+          options.onCommandSuccess?.();
+          return env;
         } catch (err: any) {
           resolveCallId(null);
+          let remoteErr: RemoteError;
           if (err instanceof RemoteError) {
-            throw err;
-          }
-          if (timedOut) {
-            throw new RemoteError(
+            remoteErr = err;
+          } else if (timedOut) {
+            remoteErr = new RemoteError(
               "TIMEOUT",
               `Stream timed out waiting for initial event (${initialTimeoutMs}ms)`
             );
+          } else if (isCancelled || externalSignal?.aborted || err.name === "AbortError") {
+            remoteErr = new RemoteError("ABORTED", "Stream aborted");
+          } else {
+            remoteErr = new RemoteError("NETWORK", err.message || "Stream network connection failed");
           }
-          if (isCancelled || externalSignal?.aborted || err.name === "AbortError") {
-            throw new RemoteError("ABORTED", "Stream aborted");
+          if (
+            remoteErr.kind === "NETWORK" ||
+            remoteErr.kind === "TIMEOUT" ||
+            (remoteErr.kind === "SERVER" && (remoteErr.status ?? 500) >= 500)
+          ) {
+            options.onTransportFailure?.(remoteErr, argv);
           }
-          throw new RemoteError("NETWORK", err.message || "Stream network connection failed");
+          throw remoteErr;
         } finally {
           if (timer) {
             clearTimeout(timer);

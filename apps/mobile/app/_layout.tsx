@@ -1,8 +1,10 @@
 import React from "react";
+import { View } from "react-native";
 import { Stack, Redirect, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider";
 import { ConnectionProvider, useConnection } from "../src/connection/provider";
+import { ConnectionBanner } from "../src/connection/ConnectionBanner";
 import { Loading } from "../src/components/Loading";
 
 function RootNavigation() {
@@ -20,8 +22,9 @@ function RootNavigation() {
   }
 
   return (
-    <>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
       <StatusBar style={isDark ? "light" : "dark"} />
+      <ConnectionBanner />
       <Stack
         screenOptions={{
           headerStyle: {
@@ -70,7 +73,7 @@ function RootNavigation() {
           }}
         />
       </Stack>
-    </>
+    </View>
   );
 }
 

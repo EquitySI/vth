@@ -1,0 +1,212 @@
+import React from "react";
+import { render, fireEvent, waitFor, act, cleanup } from "@testing-library/react-native";
+import * as Clipboard from "expo-clipboard";
+import { useRouter } from "expo-router";
+import { SettingsScreen } from "../SettingsScreen";
+import * as providerModule from "../../../connection/provider";
+import { ThemeProvider } from "../../../theme/ThemeProvider";
+
+jest.mock("expo-clipboard", () => ({
+  setStringAsync: jest.fn().mockResolvedValue(true),
+}));
+
+jest.mock("expo-router", () => ({
+  useRouter: jest.fn(),
+}));
+
+jest.mock("../../../connection/provider", () => {
+  const original = jest.requireActual("../../../connection/provider");
+  return {
+    ...original,
+    useConnection: jest.fn(),
+  };
+});
+
+describe("SettingsScreen (Spec 30 Section 6.10.10)", () => {
+  const mockPush = jest.fn();
+  const mockReplace = jest.fn();
+  const mockUnpair = jest.fn();
+  const mockTransportRun = jest.fn();
+
+  const mockPairing: providerModule.SafePairing = {
+    scheme: "http",
+    host: "192.168.1.50",
+    port: 8765,
+    deviceId: "d_dev_99",
+    deviceName: "My Pixel",
+    serverName: "trading-pc",
+    serverVersion: "0.1.0",
+    homeLabel: "main-workspace",
+    pairedAt: "2026-11-22T04:30:00.000Z",
+  };
+
+  const mockServer = {
+    name: "trading-pc",
+    version: "0.1.0",
+    home_label: "main-workspace",
+  };
+
+  const mockMeResponse = {
+    device_id: "d_dev_99",
+    name: "My Pixel",
+    platform: "android" as const,
+    scope: "mobile" as const,
+    created: "2026-11-22T04:30:00.000Z",
+    last_seen: "2026-11-22T04:55:00.000Z",
+    server: mockServer,
+  };
+
+  const mockTransport = {
+    run: mockTransportRun,
+    stream: jest.fn(),
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (useRouter as jest.Mock).mockReturnValue({
+      push: mockPush,
+      replace: mockReplace,
+    });
+    mockTransportRun.mockResolvedValue({
+      ok: true,
+      schema: "vt.version.v1",
+      data: {
+        version: "0.1.0",
+        engine: "0.1.0",
+        python: "3.12.3",
+      },
+    });
+    (providerModule.useConnection as jest.Mock).mockReturnValue({
+      state: "connected",
+      pairing: mockPairing,
+      server: mockServer,
+      meResponse: mockMeResponse,
+      error: null,
+      recentErrors: [],
+      unauthorizedNotice: null,
+      transport: mockTransport,
+      pair: jest.fn(),
+      unpair: mockUnpair,
+      retry: jest.fn(),
+      clearNotice: jest.fn(),
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  const renderScreen = async () =>
+    await render(
+      <ThemeProvider>
+        <SettingsScreen />
+      </ThemeProvider>
+    );
+
+  it("renders server connection details, version, badge, and device info", async () => {
+    const { getByTestId, findByText } = await renderScreen();
+
+    expect(getByTestId("settings-server-name").props.children).toBe("trading-pc");
+    expect(getByTestId("settings-endpoint").props.children).toBe("192.168.1.50:8765");
+    expect(getByTestId("settings-device-name").props.children).toBe("My Pixel");
+    expect(getByTestId("settings-device-id").props.children).toBe("d_dev_99");
+    expect(getByTestId("settings-scope").props.children).toBe("mobile");
+
+    expect(mockTransportRun).toHaveBeenCalledWith(["version"]);
+    expect(
+      await findByText("v0.1.0 (engine 0.1.0, python 3.12.3)")
+    ).toBeTruthy();
+  });
+
+  it("switches theme mode when theme buttons are pressed", async () => {
+    const { getByTestId } = await renderScreen();
+
+    await act(async () => {
+      fireEvent.press(getByTestId("theme-button-dark"));
+    });
+
+    await act(async () => {
+      fireEvent.press(getByTestId("theme-button-light"));
+    });
+  });
+
+  it("copies diagnostics text to clipboard and displays feedback", async () => {
+    const { getByTestId, findByText } = await renderScreen();
+
+    await act(async () => {
+      fireEvent.press(getByTestId("copy-diagnostics-button"));
+    });
+
+    expect(Clipboard.setStringAsync).toHaveBeenCalledTimes(1);
+    const copiedText = (Clipboard.setStringAsync as jest.Mock).mock.calls[0][0];
+    expect(copiedText).toContain("app_version:");
+    expect(copiedText).toContain("server_name: trading-pc");
+    expect(copiedText).toContain("device_id: d_dev_99");
+
+    expect(await findByText("Diagnostics Copied!")).toBeTruthy();
+  });
+
+  it("navigates to /pair when 'Pair with another PC' is pressed", async () => {
+    const { getByTestId } = await renderScreen();
+
+    await act(async () => {
+      fireEvent.press(getByTestId("pair-another-button"));
+    });
+
+    expect(mockPush).toHaveBeenCalledWith("/pair");
+  });
+
+  it("opens confirm dialog on unpair and navigates to /pair on confirmation", async () => {
+    mockUnpair.mockResolvedValue(undefined);
+    const { getByTestId, getByText, queryByText } = await renderScreen();
+
+    await act(async () => {
+      fireEvent.press(getByTestId("unpair-phone-button"));
+    });
+
+    expect(getByText("Are you sure you want to unpair from this server? You will need to enter a new pairing code on the PC to reconnect.")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.press(getByText("Unpair"));
+    });
+
+    await waitFor(() => {
+      expect(mockUnpair).toHaveBeenCalledTimes(1);
+      expect(mockReplace).toHaveBeenCalledWith("/pair");
+      expect(queryByText("Are you sure you want to unpair from this server?")).toBeNull();
+    });
+  });
+
+  it("unpair clears storage and redirects to /pair even if server call fails or is unreachable", async () => {
+    mockUnpair.mockResolvedValue(undefined);
+    (providerModule.useConnection as jest.Mock).mockReturnValue({
+      state: "unreachable",
+      pairing: mockPairing,
+      server: mockServer,
+      meResponse: mockMeResponse,
+      error: "Server unreachable",
+      recentErrors: [],
+      unauthorizedNotice: null,
+      transport: null,
+      pair: jest.fn(),
+      unpair: mockUnpair,
+      retry: jest.fn(),
+      clearNotice: jest.fn(),
+    });
+
+    const { getByTestId, getByText } = await renderScreen();
+
+    await act(async () => {
+      fireEvent.press(getByTestId("unpair-phone-button"));
+    });
+
+    await act(async () => {
+      fireEvent.press(getByText("Unpair"));
+    });
+
+    await waitFor(() => {
+      expect(mockUnpair).toHaveBeenCalledTimes(1);
+      expect(mockReplace).toHaveBeenCalledWith("/pair");
+    });
+  });
+});

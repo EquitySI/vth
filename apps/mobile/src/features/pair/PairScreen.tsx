@@ -18,7 +18,7 @@ import { RemoteError } from "../../api/errors";
 export function PairScreen() {
   const router = useRouter();
   const { colors, typography, spacing } = useTheme();
-  const { pair, pairing, state } = useConnection();
+  const { pair, pairing, state, unauthorizedNotice, clearNotice } = useConnection();
 
   const [confirmTarget, setConfirmTarget] = useState<Target | null>(null);
   const [confirmCode, setConfirmCode] = useState("");
@@ -28,6 +28,7 @@ export function PairScreen() {
   const [retryAfterS, setRetryAfterS] = useState(0);
 
   const handleProceed = (target: Target, code: string, deviceName: string) => {
+    clearNotice();
     setError(null);
     setConfirmTarget(target);
     setConfirmCode(code);
@@ -88,7 +89,7 @@ export function PairScreen() {
           </Text>
         </View>
 
-        {state === "unauthorized" ? (
+        {state === "unauthorized" || unauthorizedNotice ? (
           <View
             style={[
               styles.notice,
@@ -101,7 +102,7 @@ export function PairScreen() {
                 { color: colors.danger, fontWeight: "600" },
               ]}
             >
-              This phone was unpaired on the PC. Pair it again.
+              {unauthorizedNotice || "This phone was unpaired on the PC. Pair it again."}
             </Text>
           </View>
         ) : null}
