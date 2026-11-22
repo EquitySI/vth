@@ -19,6 +19,7 @@ export interface ManualFormProps {
   isLoading: boolean;
   error: string | null;
   rateLimitRetryAfterS?: number;
+  onScanPress?: () => void;
 }
 
 export function ManualForm({
@@ -26,6 +27,7 @@ export function ManualForm({
   isLoading,
   error,
   rateLimitRetryAfterS = 0,
+  onScanPress,
 }: ManualFormProps) {
   const { colors, typography, spacing, minTouchTarget } = useTheme();
 
@@ -91,6 +93,17 @@ export function ManualForm({
       >
         Manual Pairing
       </Text>
+
+      {onScanPress ? (
+        <View style={{ marginBottom: spacing.md }}>
+          <Button
+            title="Scan QR Code"
+            onPress={onScanPress}
+            variant="secondary"
+            testID="btn-switch-scan"
+          />
+        </View>
+      ) : null}
 
       {/* Host */}
       <View style={styles.inputGroup}>
