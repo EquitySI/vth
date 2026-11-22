@@ -1780,7 +1780,7 @@ Implementers tick a box in the PR that completes it; nothing else in this file c
 - [x] **MOB-04** QR scanning and `vtpair://` links (sections 5.7, 6.10.1) - issue #51
 - [x] **MOB-05** Runs, run detail, compare, alphas and datasets screens, chart (sections 6.10.3 to 6.10.7) - issue #52
 - [x] **MOB-06** Paper screen and Home paper card (sections 6.10.2, 6.10.8) - issue #53
-- [ ] **MOB-07** Chat screens and reducer (sections 6.10.9, 6.11) - issue #54
+- [x] **MOB-07** Chat screens and reducer (sections 6.10.9, 6.11) - issue #54
 - [x] **MOB-08** Settings, connection machine, health, reconnect, banners, diagnostics (sections 6.6, 6.10.10) - issue #55
 - [ ] **MOB-09** Optional TLS with a pinned certificate (section 5.9) - issue #56
 - [x] **MOB-10** End-to-end script, release workflow, documentation (sections 8.3, 8.4) - issue #57
@@ -1794,5 +1794,5 @@ Implementers tick a box in the PR that completes it; nothing else in this file c
 - [x] **MOB-15** Alphas list and detail (#52)
 - [x] **MOB-16** Datasets list and detail (#52)
 - [x] **MOB-17** Paper (#53)
-- [ ] **MOB-18** Chat sessions and conversation (#54)
+- [x] **MOB-18** Chat sessions and conversation (#54)
 - [x] **MOB-19** Settings (#55)
