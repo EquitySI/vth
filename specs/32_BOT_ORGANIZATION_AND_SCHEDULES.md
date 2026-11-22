@@ -2238,7 +2238,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
 - Done when: `pytest -q tests/cli/test_schedules_cmd.py tests/cli/test_commands.py
   tests/cli/test_allowlist.py tests/python/test_remote_scopes.py tests/python/test_bots_scopes.py`
   passes; the allow-list check exits 0; lint and types clean.
-- [ ] ORG-07
+- [x] ORG-07
 
 ### ORG-08 Run commands, `run-due`, `daemon`, the server host (backend, medium)
 
