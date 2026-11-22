@@ -2308,7 +2308,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
   `web/src/main.tsx`, `web/src/pages/Bots.tsx` (the header button), `web/tests/schedules-page.test.tsx`.
 - Spec: 12.3 (header button), 12.5.
 - Done when: `cd web && npx tsc --noEmit && npx vitest run && npx vite build` exit 0.
-- [ ] ORG-13
+- [x] ORG-13
 
 ### ORG-14 Mobile: schedules screens, argv, types, chief of staff texts (frontend, medium)
 

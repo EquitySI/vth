@@ -19,6 +19,7 @@ import { Overview } from "./pages/Overview";
 import { Profiles } from "./pages/Profiles";
 import { RunDetail } from "./pages/RunDetail";
 import { Runs } from "./pages/Runs";
+import { Schedules } from "./pages/Schedules";
 import { Setup } from "./pages/Setup";
 import { Studio } from "./pages/Studio";
 import "./styles.css";
@@ -56,6 +57,7 @@ const router = createBrowserRouter([
       { path: "/datasets/:id", element: <DatasetView /> },
       { path: "/profiles", element: <Profiles /> },
       { path: "/bots", element: <Bots /> },
+      { path: "/bots/schedules", element: <Schedules /> },
       { path: "/bots/:id", element: <BotWorkspace /> },
       { path: "/chat", element: <Chat /> },
       { path: "/setup", element: <Setup /> },
