@@ -1290,7 +1290,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
 - Spec: 2.2, 2.6, 4.1, 4.4, 7.5, 8.
 - Done when: `PYTHONPATH=$PWD .venv/bin/python -m pytest -q tests/python/test_bots_ids_paths.py`
   passes; `ruff check`, `ruff format --check`, `mypy vector_trading` clean.
-- [ ] BOT-01
+- [x] BOT-01
 
 ### BOT-02 Driver working directory, environment and instruction file (B, backend, medium)
 

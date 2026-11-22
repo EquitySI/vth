@@ -1,0 +1,462 @@
+"""Tests for bot ids, errors, atomic writes, lock, and path confinement (Spec 31 section 13.1)."""
+
+from __future__ import annotations
+
+import multiprocessing
+import os
+from multiprocessing.synchronize import Event as MpEvent
+from pathlib import Path
+
+import pytest
+
+from vector_trading.errors import ConfigError
+from vector_trading.services.bots import (
+    ID_RE,
+    RESERVED,
+    SKILL_RE,
+    Area,
+    BotBusy,
+    BotConfirmRequired,
+    BotConflict,
+    BotError,
+    BotExists,
+    BotForbidden,
+    BotInvalid,
+    BotLimit,
+    BotNotFound,
+    DepartmentExists,
+    DepartmentNotEmpty,
+    DepartmentNotFound,
+    atomic_write,
+    bot_dir,
+    bots_lock,
+    bots_root,
+    check_bot_id,
+    check_department_id,
+    check_skill_name,
+    confine,
+    default_name,
+    list_bot_ids,
+)
+
+
+def _make_bot(root: Path, bot_id: str = "analyst") -> Path:
+    bdir = root / bot_id
+    (bdir / "skills").mkdir(parents=True, exist_ok=True)
+    (bdir / "memory").mkdir(parents=True, exist_ok=True)
+    (bdir / "files").mkdir(parents=True, exist_ok=True)
+    (bdir / "bot.json").write_text('{"schema": "vt.bot.v1"}\n', encoding="utf-8")
+    (bdir / "AGENT.md").write_text("# Analyst\n", encoding="utf-8")
+    (bdir / "memory" / "MEMORY.md").write_text("# Memory\n", encoding="utf-8")
+    return bdir
+
+
+def test_error_classes_subclass_config_error_and_carry_details() -> None:
+    classes = [
+        (BotNotFound, "BOT_NOT_FOUND"),
+        (BotExists, "BOT_EXISTS"),
+        (BotInvalid, "BOT_INVALID"),
+        (BotLimit, "BOT_LIMIT"),
+        (BotForbidden, "BOT_FORBIDDEN"),
+        (BotConfirmRequired, "BOT_CONFIRM_REQUIRED"),
+        (BotConflict, "BOT_CONFLICT"),
+        (BotBusy, "BOT_BUSY"),
+        (DepartmentNotFound, "DEPARTMENT_NOT_FOUND"),
+        (DepartmentExists, "DEPARTMENT_EXISTS"),
+        (DepartmentNotEmpty, "DEPARTMENT_NOT_EMPTY"),
+    ]
+    for cls, expected_code in classes:
+        assert issubclass(cls, ConfigError)
+        assert issubclass(cls, BotError)
+        err = cls("sample error", reason="sample", target="analyst")
+        assert err.code == expected_code
+        assert err.details == {"reason": "sample", "target": "analyst"}
+        assert err.reason == "sample"
+
+    busy = BotBusy()
+    assert str(busy) == "another pbt process is changing bots; try again"
+    assert busy.details == {}
+
+
+@pytest.mark.parametrize(
+    "valid_id",
+    [
+        "ab",
+        "a1",
+        "risk-desk",
+        "a" * 32,
+        "alpha-1-beta-2",
+    ],
+)
+def test_valid_bot_and_department_ids(valid_id: str) -> None:
+    assert ID_RE.match(valid_id) is not None
+    assert check_bot_id(valid_id, creating=True) == valid_id
+    assert check_bot_id(valid_id, creating=False) == valid_id
+    assert check_department_id(valid_id, creating=True) == valid_id
+    assert check_department_id(valid_id, creating=False) == valid_id
+
+
+@pytest.mark.parametrize(
+    "invalid_id",
+    [
+        "",
+        "a",
+        "A",
+        "1a",
+        "a-",
+        "a--b",
+        "a_b",
+        "a b",
+        " a",
+        "ab ",
+        "ạ",
+        "a" * 33,
+        "Analyst",
+        "-ab",
+        "ab\n",
+    ],
+)
+def test_invalid_bot_and_department_ids(invalid_id: str) -> None:
+    assert ID_RE.match(invalid_id) is None
+    for creating in (False, True):
+        with pytest.raises(BotInvalid) as exc_bot:
+            check_bot_id(invalid_id, creating=creating)
+        assert exc_bot.value.details["reason"] == "id"
+
+        with pytest.raises(BotInvalid) as exc_dept:
+            check_department_id(invalid_id, creating=creating)
+        assert exc_dept.value.details["reason"] == "id"
+
+
+@pytest.mark.parametrize("reserved_id", sorted(RESERVED))
+def test_reserved_ids_refused_on_create(reserved_id: str) -> None:
+    with pytest.raises(BotInvalid) as exc_bot:
+        check_bot_id(reserved_id, creating=True)
+    assert exc_bot.value.details["reason"] == "reserved"
+
+    with pytest.raises(BotInvalid) as exc_dept:
+        check_department_id(reserved_id, creating=True)
+    assert exc_dept.value.details["reason"] == "reserved"
+
+
+def test_father_accepted_for_bot_when_not_creating() -> None:
+    assert check_bot_id("father", creating=False) == "father"
+    with pytest.raises(BotInvalid) as exc_dept:
+        check_department_id("father", creating=False)
+    assert exc_dept.value.details["reason"] == "reserved"
+
+
+def test_skill_names_and_default_name() -> None:
+    assert check_skill_name("weekly-report") == "weekly-report"
+    assert check_skill_name("a" * 64) == "a" * 64
+    assert SKILL_RE.match("a" * 64) is not None
+    assert SKILL_RE.match("a" * 65) is None
+
+    for bad_skill in ("", "a", "A", "1a", "a-", "a--b", "a_b", "a" * 65):
+        with pytest.raises(BotInvalid) as exc:
+            check_skill_name(bad_skill)
+        assert exc.value.details["reason"] == "name"
+
+    assert default_name("risk-desk") == "Risk desk"
+    assert default_name("analyst") == "Analyst"
+
+
+def test_bots_root_bot_dir_and_list_bot_ids(tmp_path: Path) -> None:
+    root = bots_root(tmp_path)
+    assert root == tmp_path / "bots"
+    assert list_bot_ids(root) == []
+
+    assert bot_dir(root, "father") == root / "father"
+    assert bot_dir(root, "analyst") == root / "analyst"
+
+    _make_bot(root, "scout")
+    _make_bot(root, "analyst")
+    _make_bot(root, "father")
+    # Hidden directories and directories without bot.json are skipped.
+    _make_bot(root, ".trash")
+    (root / "incomplete").mkdir(parents=True)
+
+    assert list_bot_ids(root) == ["father", "analyst", "scout"]
+
+
+def test_confine_valid_paths_and_not_found(tmp_path: Path) -> None:
+    root = bots_root(tmp_path)
+    bdir = _make_bot(root, "analyst")
+
+    with pytest.raises(BotNotFound):
+        confine(root, "missing", Area.AGENT, "", for_write=False)
+
+    assert confine(root, "analyst", Area.AGENT, "", for_write=False) == bdir / "AGENT.md"
+    assert (
+        confine(root, "analyst", Area.SKILLS, "weekly-report", for_write=True)
+        == bdir / "skills" / "weekly-report" / "SKILL.md"
+    )
+    assert (
+        confine(root, "analyst", Area.MEMORY, "MEMORY.md", for_write=False)
+        == bdir / "memory" / "MEMORY.md"
+    )
+    assert (
+        confine(root, "analyst", Area.MEMORY, "notes-2026_11.md", for_write=True)
+        == bdir / "memory" / "notes-2026_11.md"
+    )
+    assert (
+        confine(root, "analyst", Area.FILES, "reports/2026/weekly report.md", for_write=True)
+        == bdir / "files" / "reports" / "2026" / "weekly report.md"
+    )
+
+
+@pytest.mark.parametrize(
+    ("rel", "expected_cls", "expected_reason"),
+    [
+        ("../a", BotForbidden, "path"),
+        ("a/../../b", BotForbidden, "path"),
+        ("/etc/passwd", BotForbidden, "path"),
+        (r"C:\x", BotForbidden, "path"),
+        (r"a\..\b", BotForbidden, "path"),
+        ("a/./b", BotForbidden, "path"),
+        ("a//b", BotForbidden, "path"),
+        ("", BotForbidden, "path"),
+        (".", BotForbidden, "path"),
+        ("..", BotForbidden, "path"),
+        (".hidden", BotInvalid, "name"),
+        ("a/.x", BotInvalid, "name"),
+        ("a/\x00", BotForbidden, "path"),
+        ("a" * 1025, BotForbidden, "path"),
+        ("a/b/c/d/e/f/g/h/i", BotInvalid, "name"),
+        ("files/../bot.json", BotForbidden, "path"),
+    ],
+)
+def test_confine_hostile_table(
+    tmp_path: Path,
+    rel: str,
+    expected_cls: type[BotError],
+    expected_reason: str,
+) -> None:
+    root = bots_root(tmp_path)
+    _make_bot(root, "analyst")
+
+    for for_write in (False, True):
+        with pytest.raises(expected_cls) as exc:
+            confine(root, "analyst", Area.FILES, rel, for_write=for_write)
+        assert exc.value.details["reason"] == expected_reason
+
+
+def test_confine_area_specific_rejections(tmp_path: Path) -> None:
+    root = bots_root(tmp_path)
+    _make_bot(root, "analyst")
+
+    with pytest.raises(BotForbidden) as exc_agent:
+        confine(root, "analyst", Area.AGENT, "AGENT.md", for_write=False)
+    assert exc_agent.value.details["reason"] == "path"
+
+    with pytest.raises(BotInvalid) as exc_skill:
+        confine(root, "analyst", Area.SKILLS, "Bad_Skill", for_write=True)
+    assert exc_skill.value.details["reason"] == "name"
+
+    with pytest.raises(BotInvalid) as exc_mem_sub:
+        confine(root, "analyst", Area.MEMORY, "sub/note.md", for_write=True)
+    assert exc_mem_sub.value.details["reason"] == "name"
+
+    with pytest.raises(BotInvalid) as exc_mem_ext:
+        confine(root, "analyst", Area.MEMORY, "note.txt", for_write=True)
+    assert exc_mem_ext.value.details["reason"] == "name"
+
+
+def test_confine_symlink_cases(tmp_path: Path) -> None:
+    root = bots_root(tmp_path)
+    bdir = _make_bot(root, "analyst")
+
+    # 1. files/link -> /etc
+    os.symlink("/etc", bdir / "files" / "link")
+    for for_write in (False, True):
+        with pytest.raises(BotForbidden) as exc:
+            confine(root, "analyst", Area.FILES, "link", for_write=for_write)
+        assert exc.value.details["reason"] == "symlink"
+        with pytest.raises(BotForbidden) as exc_nested:
+            confine(root, "analyst", Area.FILES, "link/passwd", for_write=for_write)
+        assert exc_nested.value.details["reason"] == "symlink"
+
+    # 2. files/dir -> ../memory (inside the bot but a link)
+    os.symlink("../memory", bdir / "files" / "dir")
+    for for_write in (False, True):
+        with pytest.raises(BotForbidden) as exc:
+            confine(root, "analyst", Area.FILES, "dir/MEMORY.md", for_write=for_write)
+        assert exc.value.details["reason"] == "symlink"
+
+    # 3. memory/MEMORY.md a link (read and write refused)
+    mem_index = bdir / "memory" / "MEMORY.md"
+    mem_index.unlink()
+    outside = tmp_path / "outside.md"
+    outside.write_text("secret\n", encoding="utf-8")
+    os.symlink(outside, mem_index)
+    for for_write in (False, True):
+        with pytest.raises(BotForbidden) as exc:
+            confine(root, "analyst", Area.MEMORY, "MEMORY.md", for_write=for_write)
+        assert exc.value.details["reason"] == "symlink"
+
+    # 4. the bot directory itself a link
+    other_bot = _make_bot(tmp_path / "external", "linked")
+    os.symlink(other_bot, root / "linked")
+    for for_write in (False, True):
+        with pytest.raises(BotForbidden) as exc:
+            confine(root, "linked", Area.FILES, "report.txt", for_write=for_write)
+        assert exc.value.details["reason"] == "symlink"
+
+    # 5. root itself being a link IS allowed (Spec 31 section 4.4 step 5).
+    linked_root = tmp_path / "linked-bots-root"
+    os.symlink(root, linked_root)
+    assert (
+        confine(linked_root, "analyst", Area.AGENT, "", for_write=False)
+        == linked_root / "analyst" / "AGENT.md"
+    )
+
+
+@pytest.mark.skipif(
+    os.name == "posix",
+    reason="Windows directory junctions are not supported on POSIX",
+)
+def test_confine_junction_refused_on_windows(tmp_path: Path) -> None:
+    import _winapi
+
+    root = bots_root(tmp_path)
+    bdir = _make_bot(root, "analyst")
+    target_dir = tmp_path / "junction_target"
+    target_dir.mkdir()
+    junction_path = bdir / "files" / "junc"
+    create_junction = getattr(_winapi, "CreateJunction")  # noqa: B009
+    create_junction(str(target_dir), str(junction_path))
+    with pytest.raises(BotForbidden) as exc:
+        confine(root, "analyst", Area.FILES, "junc/file.txt", for_write=False)
+    assert exc.value.details["reason"] == "symlink"
+
+
+def test_confine_isjunction_hook(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = bots_root(tmp_path)
+    bdir = _make_bot(root, "analyst")
+    junc = bdir / "files" / "junc"
+    junc.mkdir()
+    monkeypatch.setattr(
+        os.path,
+        "isjunction",
+        lambda p: Path(p) == junc,
+        raising=False,
+    )
+    with pytest.raises(BotForbidden) as exc:
+        confine(root, "analyst", Area.FILES, "junc/file.txt", for_write=False)
+    assert exc.value.details["reason"] == "symlink"
+
+
+def test_confine_hardlink_refused_on_read_allowed_on_write(tmp_path: Path) -> None:
+    root = bots_root(tmp_path)
+    bdir = _make_bot(root, "analyst")
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    hardlinked = bdir / "files" / "hard.txt"
+    os.link(outside, hardlinked)
+
+    with pytest.raises(BotForbidden) as exc:
+        confine(root, "analyst", Area.FILES, "hard.txt", for_write=False)
+    assert exc.value.details["reason"] == "hardlink"
+
+    # Writes go through atomic_write (new inode replaces the target), so for_write=True is allowed.
+    assert confine(root, "analyst", Area.FILES, "hard.txt", for_write=True) == hardlinked
+
+
+def test_confine_property_2000_random_strings(tmp_path: Path) -> None:
+    root = bots_root(tmp_path)
+    bdir = _make_bot(root, "analyst")
+    alphabet = "./\\:~abcdefghijklmnopqrstuvwxyz\x00"
+    state = 20261122
+
+    def _next_int(bound: int) -> int:
+        nonlocal state
+        state = (state * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+        return (state >> 32) % bound
+
+    area_bases = {
+        Area.AGENT: (bdir / "AGENT.md").resolve(strict=False),
+        Area.SKILLS: (bdir / "skills").resolve(strict=False),
+        Area.MEMORY: (bdir / "memory").resolve(strict=False),
+        Area.FILES: (bdir / "files").resolve(strict=False),
+    }
+    areas = (Area.FILES, Area.MEMORY, Area.SKILLS, Area.AGENT)
+
+    for i in range(2000):
+        length = _next_int(25)
+        candidate = "".join(alphabet[_next_int(len(alphabet))] for _ in range(length))
+        area = areas[i % len(areas)]
+        target: Path | None = None
+        reason: str | None = None
+        try:
+            target = confine(root, "analyst", area, candidate, for_write=True)
+        except (BotForbidden, BotInvalid) as exc:
+            reason = exc.details.get("reason")
+
+        if target is None:
+            assert reason in ("path", "name", "symlink", "escape", "hardlink")
+            continue
+
+        resolved = target.resolve(strict=False)
+        area_base = area_bases[area]
+        if area is Area.AGENT:
+            assert resolved == area_base
+        else:
+            assert area_base in resolved.parents
+
+
+def test_atomic_write_leaves_no_temp_file_on_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target = tmp_path / "bot.json"
+    atomic_write(target, b'{"ok": true}\n')
+    assert target.read_bytes() == b'{"ok": true}\n'
+    if os.name == "posix":
+        assert (target.stat().st_mode & 0o777) == 0o600
+
+    def _boom(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        raise OSError("simulated replace failure")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    with pytest.raises(OSError, match="simulated replace failure"):
+        atomic_write(target, b'{"ok": false}\n')
+
+    # Original file is intact and no dot-temporary files remain.
+    assert target.read_bytes() == b'{"ok": true}\n'
+    leftovers = [p.name for p in tmp_path.iterdir() if p.name != "bot.json"]
+    assert leftovers == []
+
+
+def _hold_lock_worker(root_str: str, ready: MpEvent, release: MpEvent) -> None:
+    with bots_lock(Path(root_str), timeout=5.0):
+        ready.set()
+        release.wait(timeout=10.0)
+
+
+def test_bots_lock_times_out_with_bot_busy_across_processes(tmp_path: Path) -> None:
+    root = bots_root(tmp_path)
+    ctx = multiprocessing.get_context("spawn")
+    ready = ctx.Event()
+    release = ctx.Event()
+    proc = ctx.Process(target=_hold_lock_worker, args=(str(root), ready, release))
+    proc.start()
+    try:
+        assert ready.wait(timeout=5.0), "worker process did not acquire lock in time"
+        with pytest.raises(BotBusy) as exc, bots_lock(root, timeout=0.15):
+            pass
+        assert exc.value.code == "BOT_BUSY"
+        assert str(exc.value) == "another pbt process is changing bots; try again"
+    finally:
+        release.set()
+        proc.join(timeout=5.0)
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(timeout=2.0)
+
+    # Once released by the child process, the lock can be acquired normally.
+    with bots_lock(root, timeout=1.0):
+        assert (root / ".lock").is_file()
