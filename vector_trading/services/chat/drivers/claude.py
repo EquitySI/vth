@@ -24,6 +24,7 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    spawn_options,
     terminate_process_tree,
 )
 
@@ -81,6 +82,8 @@ def _family_of(model: str | None) -> str | None:
 
 class ClaudeDriver(Driver):
     """Driver for the Claude Code (claude) agent CLI."""
+
+    instruction_file = "CLAUDE.md"
 
     def __init__(self) -> None:
         self.name = "claude"
@@ -252,6 +255,7 @@ class ClaudeDriver(Driver):
                 text=True,
                 bufsize=1,
                 start_new_session=(sys.platform != "win32"),
+                **spawn_options(request),
             )
         except Exception as exc:
             raise ConfigError(f"Failed to start harness '{binary_path}': {exc}") from exc

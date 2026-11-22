@@ -24,6 +24,7 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    spawn_options,
     terminate_process_tree,
 )
 from vector_trading.services.chat.modelcache import (
@@ -74,6 +75,8 @@ DEFAULT_QWEN_MODELS: list[ModelInfo] = [
 
 class QwenDriver(Driver):
     """Driver for the Qwen Code (qwen) agent CLI."""
+
+    instruction_file = "QWEN.md"
 
     def __init__(self) -> None:
         self.name = "qwen"
@@ -374,6 +377,7 @@ class QwenDriver(Driver):
                 text=True,
                 bufsize=1,
                 start_new_session=(sys.platform != "win32"),
+                **spawn_options(request),
             )
         except Exception as exc:
             raise ConfigError(f"Failed to start harness '{binary_path}': {exc}") from exc

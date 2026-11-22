@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,6 +27,7 @@ __all__ = [
     "ModelInfo",
     "PlannedDriver",
     "SendRequest",
+    "spawn_options",
     "terminate_process_tree",
 ]
 
@@ -78,6 +79,8 @@ class SendRequest:
     conversation_id: str | None = None
     extra_args: list[str] = field(default_factory=list)
     cancel_token: Any = None
+    cwd: Path | None = None
+    env: Mapping[str, str] | None = None
 
 
 @dataclass
@@ -98,6 +101,20 @@ class DriverResult:
             "duration_seconds": self.duration_seconds,
             "usage": self.usage,
         }
+
+
+def spawn_options(request: SendRequest) -> dict[str, Any]:
+    """The ``cwd`` and ``env`` arguments a send passes to its child process, when set.
+
+    An unset field is left out so the child inherits the parent's working directory and
+    environment exactly as before these fields existed.
+    """
+    options: dict[str, Any] = {}
+    if request.cwd is not None:
+        options["cwd"] = str(request.cwd)
+    if request.env is not None:
+        options["env"] = {**os.environ, **request.env}
+    return options
 
 
 def terminate_process_tree(proc: subprocess.Popen[Any]) -> None:
@@ -145,6 +162,10 @@ class Driver(ABC):
     display_name: str
     binary_names: list[str]
     default_model: str
+
+    # The file the harness reads from its working directory by its own rules; generated from
+    # AGENT.md before each turn. Claude Code and Qwen Code name it after themselves.
+    instruction_file: str = "AGENTS.md"
 
     @abstractmethod
     def detect(self, configured_path: str | None = None) -> tuple[str | None, str | None]:
