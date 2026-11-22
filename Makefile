@@ -1,4 +1,4 @@
-.PHONY: install format lint types test check check-rust check-web check-apps check-all clean
+.PHONY: install format lint types test check check-rust check-web check-apps check-all mobile-e2e clean
 
 VENV_DIR ?= .venv
 VENV_BIN := $(if $(wildcard $(VENV_DIR)/bin),$(VENV_DIR)/bin/,)
@@ -63,3 +63,9 @@ check-apps:
 	cd apps/desktop/src-tauri && cargo test --lib
 
 check-all: check check-rust check-web check-apps
+
+# The mobile remote end-to-end scenario (Spec 30 section 8.3). Needs Node.js 22+; no phone,
+# Android SDK or Xcode. It starts and stops its own server on loopback with a temporary home.
+mobile-e2e:
+	@echo "Running: $(PYTHON) scripts/mobile_e2e.py"
+	@PYTHONPATH=$(CURDIR) $(PYTHON) scripts/mobile_e2e.py

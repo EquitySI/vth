@@ -85,6 +85,62 @@ each with a bundled `pbt`) and the `pbt-tui` binaries, and attaches them to the 
 | Web UI | `pbt ui` (or `pbt serve`) | Vite + React; talks to the gateway `POST /api/v1/cli`; `cd web && npm run dev` for development |
 | Desktop app | `cd apps/desktop && npm install && npm run dev` | Tauri 2 around the same UI; runs `pbt` as a child process ([apps/desktop/README.md](apps/desktop/README.md)) |
 | Terminal UI | `cd apps/tui && cargo install --path . && pbt tui` | Rust, `ratatui`; one static binary `pbt-tui` |
+| Mobile app | `cd apps/mobile && npm ci && npm start` | Expo (iOS and Android) as a remote for the PC ([apps/mobile/README.md](apps/mobile/README.md)) |
+
+### Mobile app
+
+The mobile app (iOS and Android) is a **remote** for the PC: it watches runs, alphas, datasets and
+paper trading, controls paper trading, and chats with the agent CLIs installed on the PC. All work
+stays on the PC. The app holds one revocable device token in the platform secure store and can do
+only what the server-side `mobile` scope allows: no alpha or dataset editing, no downloads, no
+backtest or optimize launch, no harness configuration and no push notifications. The app id
+`com.vectortrading.remote` and the name `VectorTrading` are placeholders.
+
+**Start the server and pair.** The server binds a private address only; `--host auto` prefers a VPN
+address, then the LAN address, then loopback.
+
+```bash
+pbt serve --remote                      # loopback/LAN/VPN address, prints a pairing code
+pbt serve --remote --name workstation --pair
+pbt remote pair                         # a fresh code and link for a running server
+pbt remote status                       # is it running, and how many devices are paired
+```
+
+On the phone, open **Pair**, scan the QR code (once the QR screen lands) or type the host, port
+(default `8765`) and the eight-character code. Each code is single use and expires after 300 seconds
+by default (`pbt remote pair --ttl SECONDS`, 60 to 3600).
+
+**Network advice.** Use a VPN address (`100.64.0.0/10`, a mesh-VPN IPv6 prefix, or your VPN's
+address range) when the phone is not on the same trusted network: the app marks VPN and loopback as
+encrypted and every LAN or host-name address as **not encrypted**. Public addresses are refused
+without `--allow-public`, and the app asks for an explicit confirmation before pairing with one.
+Version 1 has no TLS of its own; the VPN is what protects the token and the data.
+
+**Limits.** The phone can list and read runs, alphas, profiles and datasets; pause, resume, stop and
+stop-and-flatten paper trading; and use the chat commands (harnesses, models, reasoning, sessions,
+search, send, cancel). It cannot start paper trading, change harness `extra_args`, read arbitrary
+paths, pass `--db`/`--home`/`--out`, or read standard input.
+
+**Revoking.** `pbt remote devices` lists devices (id, name, platform, created, last seen, state);
+`pbt remote revoke d_8f9a2b1c3d` revokes one, `pbt remote revoke --all` revokes every active device.
+A revoked token fails on the next request, and a reply streaming to that device stops. The app also
+has **Settings -> Unpair this phone**, which revokes the calling device and clears the local pairing.
+
+```bash
+cd apps/mobile && npm ci && npm run check    # TypeScript, ESLint and Jest (no device needed)
+cd apps/mobile && npx expo export --platform android --output-dir /tmp/vt-export-android
+cd apps/mobile && npx expo export --platform ios --output-dir /tmp/vt-export-ios
+make mobile-e2e                              # real remote server + fake harness + Node API client
+```
+
+`make mobile-e2e` needs Node.js 22 or newer but no phone, Android SDK or Xcode. It starts
+`pbt serve --remote` on loopback with a temporary home, pairs, streams chat, cancels a turn, checks
+the 403 scope refusal and the 401 after revoke, and verifies that `server.json` is removed and the
+audit log holds neither the token nor the chat text. Native builds are made only by
+`.github/workflows/mobile-release.yml` on a published release or a `mobile-v*` tag, with EAS Build;
+it needs the `EXPO_TOKEN` repository secret and the iOS credentials configured in the EAS project
+(no secret is stored in this repository). See [apps/mobile/README.md](apps/mobile/README.md) for
+what cannot be checked without a device.
 
 ```bash
 pytest                                              # Python tests, including tests/cli

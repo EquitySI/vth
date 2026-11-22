@@ -1,77 +1,209 @@
-# VectorTrading Mobile Companion App
+# VectorTrading Mobile
 
-A lightweight mobile remote for the VectorTrading desktop workspace (iOS and Android).
-The PC runs the trading and backtesting engine; the mobile app connects to watch runs, monitor paper trading, view alphas and datasets, and communicate with agent CLIs.
+A companion app for iOS and Android that **watches and asks**: the PC runs the engine, the data,
+the runs, the paper session and the coding-agent chat harnesses, and the phone is a remote for
+them. One Expo (React Native) + TypeScript code base, `expo-router` navigation, one revocable
+device token in the platform secure store.
 
-## Architecture
+The app id `com.vectortrading.remote` and the name `VectorTrading` are **placeholders** until the
+owner confirms them.
 
-- Built with Expo SDK, TypeScript (strict), and `expo-router`.
-- Connects to the VectorTrading gateway via authenticated HTTP and NDJSON streaming.
-- Secure credential storage in platform keychain/Keystore via `expo-secure-store`.
-- Transport encryption awareness (Loopback, VPN, LAN, Host name, Public address, or TLS pinned).
+## Current status
 
-## Getting Started
+| Area | State |
+|---|---|
+| Pair by typing host, port and code; confirm step with encryption badge | available |
+| QR scan and `vtpair://` links | in progress (link parser is a placeholder) |
+| Home: connection card, server info, library links | available |
+| Runs list/detail/compare, alphas, datasets | in progress (screens are placeholders) |
+| Paper trading: live status, positions, tables, pause/resume/stop with confirm | available |
+| Chat: session list, model/reasoning pickers, streaming reply, stop | screens in progress; the API client and NDJSON streaming are available and covered by the end-to-end check |
+| Settings: server, encryption, theme, diagnostics, unpair | available |
+| TLS with a pinned certificate | not in this version |
 
-### Prerequisites
+The transport, argv builders, pairing functions, error mapping, connection store, connection state
+machine and diagnostics are the app's API layer. The end-to-end check runs that same layer under
+Node against a real server, so a screen that is still a placeholder does not hide a broken client.
 
-- Node.js 20+ and npm
-- Expo Go app on iOS or Android, or an Expo development client
+## Requirements
 
-### Installation
+- Node.js 22 or newer and npm.
+- Expo Go (for the JS-only parts) or a development build on a phone.
+- On the PC: a `pbt` build with the remote server, and a private address (loopback, LAN or VPN).
+
+No Java, Android SDK or Xcode is needed for the type check, lint, Jest or `expo export` checks.
+
+## Install and run
+
+```bash
+cd apps/mobile
+npm ci
+npm start            # Expo development server; press a or i, or scan the QR code
+```
+
+Useful scripts:
+
+```bash
+npm run typecheck    # tsc --noEmit
+npm run lint         # eslint . --max-warnings 0
+npm run test         # jest (jest-expo + @testing-library/react-native)
+npm run check        # typecheck, lint and tests
+npm run export:android
+npm run export:ios
+```
+
+## Pair with the PC
+
+1. On the PC, start remote mode on a private address:
+
+   ```bash
+   pbt serve --remote
+   pbt serve --remote --host 100.64.0.10 --port 8765 --name workstation
+   ```
+
+   `--host auto` (the default) prefers a VPN address, then the default-route LAN address, then
+   another LAN address, then `127.0.0.1`. The banner shows every candidate, the chosen address and
+   its network class. `--name` is what the phone shows; it defaults to the PC host name.
+
+2. Create a pairing code (the server also prints one at startup when `--pair` is given or no device
+   is paired yet):
+
+   ```bash
+   pbt remote pair                 # text and QR code
+   pbt remote pair --json          # envelope for scripts
+   pbt remote pair --ttl 120       # 60 to 3600 seconds
+   ```
+
+3. In the app, open **Pair**, scan the QR code (when the QR screen lands) or type the host, port
+   (default `8765`) and the code. Check the server name and the encryption badge, then confirm.
+   The app stores `{host, port, token, device id, server name}` in `expo-secure-store`; the token
+   is never written to AsyncStorage and never logged.
+
+The pairing endpoint accepts each code once and answers one error for a wrong, used or expired
+code. Five failures per client address in a minute, or thirty server-wide, lock pairing for a
+minute; the app shows the countdown.
+
+## Network and encryption
+
+| Address | Badge | Meaning |
+|---|---|---|
+| `127.0.0.1`, `::1` | Loopback | only the PC itself |
+| `100.64.0.0/10`, the mesh-VPN IPv6 prefix | VPN | encrypted by the VPN |
+| RFC 1918, ULA, link-local | LAN, not encrypted | anyone on the network can read the traffic |
+| host name | Host name, not encrypted | same risk as LAN |
+| public address | Public address, not encrypted | extra confirmation required |
+
+Use a VPN when the phone is not on a trusted network. Version 1 relies on the private network and
+does not add TLS; do not expose the port to the internet. The server refuses public and wildcard
+bind addresses unless `--allow-public` is passed, and the app refuses a public pairing until the
+"traffic is not encrypted" checkbox is ticked.
+
+## What the phone can do
+
+The server enforces a `mobile` scope; the app never decides what is allowed.
+
+| Area | Commands |
+|---|---|
+| Runs | `runs list`, `runs show`, `runs series`, `runs steps`, `runs compare` |
+| Alphas | `alphas list`, `alphas library`, `alphas show`, `alphas source` |
+| Profiles | `profiles list`, `profiles show` |
+| Data | `data list`, `data show`, `data preview`, `data stats` |
+| Paper | `paper status`, `paper table`, `paper pause`, `paper resume`, `paper stop [--flatten]` |
+| Chat | `chat harnesses list`, `chat models`, `chat reasoning`, sessions list/show/new/rename/delete, `chat search`, `chat send` |
+| Meta | `version` |
+
+Refused by the server: everything else, including `backtest`, `optimize`, `signal`, `paper start`,
+`runs delete`, dataset changes and downloads, `chat harnesses set` (harness `extra_args` would run
+code on the PC), path options such as `--db`/`--home`/`--out`, short options and `--opt=value`.
+There is no request `stdin` in remote mode. A device can run at most four streaming calls at once.
+
+There are no push notifications and no cloud relay: the app refreshes while it is open.
+
+## Revoke and unpair
+
+```bash
+pbt remote devices
+pbt remote revoke d_8f9a2b1c3d
+pbt remote revoke --all
+```
+
+A revoked token fails on the next request (there is no server cache) and a running stream of that
+device is cancelled within two seconds. **Settings -> Unpair this phone** calls the unpair route and
+clears the local pairing even if the server cannot be reached. Pairing another PC replaces the
+stored pairing after calling `unpair` on the old one.
+
+## End-to-end check
 
 From the repository root:
 
 ```bash
-cd apps/mobile
-npm install
+make mobile-e2e
 ```
 
-### Running the App
+The script starts a real `pbt serve --remote` on loopback with a temporary home, writes a fake
+`claude` harness (stream-json, with a slow mode), creates a code with `pbt remote pair --json`, and
+runs `apps/mobile/e2e/runner.ts` under Node with the app's own `src/api` modules. The runner pairs,
+calls `me`, lists runs, streams a chat reply, cancels a slow reply, checks the 403 for
+`backtest`, then waits while the script revokes the device and checks the 401. Finally the script
+stops the server, checks `server.json` is gone and checks the audit log holds neither the token nor
+the chat text.
 
-Start the Expo development server:
+`apps/mobile/e2e/register.mjs` is the small Node loader: it maps `expo/fetch` to the global fetch
+and runs `src/api` through Babel's TypeScript preset, so no app code is duplicated. The placeholder
+link parser can be included with `scripts/mobile_e2e.py --with-link-check`; it reports a skip until
+the QR/link work lands. TLS is reported as skipped until it lands.
 
-```bash
-npm run start
+## Release builds
+
+`.github/workflows/mobile-release.yml` builds the app with **EAS Build** only when a GitHub release
+is published or a `mobile-v*` tag is pushed. It never runs on a branch push or a pull request. It
+builds an Android APK (`android-apk` profile), an Android AAB (`android-aab`) and an iOS app
+(`ios`), keeps each as a workflow artifact and attaches the files to the GitHub release.
+
+Configure these outside the repository:
+
+- Repository secret `EXPO_TOKEN`: an Expo access token that can build the project.
+- The iOS signing credentials (distribution certificate and provisioning profile) in the EAS
+  project. They are not in this repository, and no app-store password belongs in a workflow file.
+
+Before the first release, create the EAS project once (`cd apps/mobile && npx eas-cli init`) and
+commit the `extra.eas.projectId` it writes into `app.json`; that id is not a secret. Configure the
+iOS credentials in the EAS project (`npx eas-cli credentials`). `eas.json` holds the three
+profiles; the app version comes from `app.json` (`appVersionSource: "local"`). The native builds
+have **not** been run on the development machine: there is no Android SDK or Xcode here, the EAS
+project is not initialized in this repository, and the release workflow itself has only been
+checked as YAML.
+
+## What cannot be checked without a device
+
+- Native builds (APK, AAB, IPA) and the EAS release workflow.
+- Camera QR scanning, the operating system opening a `vtpair://` link, and the secure store on real
+  hardware.
+- iOS local-network permission and App Transport Security with `NSAllowsLocalNetworking`,
+  especially for CGNAT addresses and host names.
+- Android cleartext HTTP traffic and real VPN behaviour.
+
+TypeScript, ESLint, Jest, both `expo export` bundles, the Python tests and the end-to-end API run
+under Node are checked locally.
+
+## Security notes
+
+- The token lives only in `expo-secure-store` (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`); the pairing
+  code and token are never logged, shown in diagnostics or sent to another host.
+- Every request uses `redirect: "error"` and only the paired host and port.
+- Diagnostics contain the app version, platform, connection state, server name and address class,
+  device id, server version and the last ten error kinds/codes/commands; never a token, a code,
+  argv values or chat text.
+- A 401 clears the pairing and returns to the Pair screen with "This phone was unpaired on the PC."
+
+## Layout
+
+```text
+app/                  routes (expo-router): pair, tabs (Home, Runs, Paper, Chat, Settings)
+src/api/              transport, HTTP, NDJSON, errors, pairing, argv, types
+src/connection/       secure store, address badge, state machine, provider, health
+src/components/       buttons, cards, badges, states, dialogs, charts
+src/features/         pair, home, runs, alphas, data, paper, chat, settings
+src/theme/            tokens and theme provider
+e2e/                  Node runner, API client and the Node loader for the E2E check
 ```
-
-- Press `a` to open in an Android emulator, or scan the QR code with the Expo Go app on Android.
-- Press `i` to open in the iOS simulator, or scan the QR code with the Camera app on iOS.
-
-## Pairing with the PC Server
-
-1. On your PC, start VectorTrading in remote mode:
-   ```bash
-   pbt serve --remote
-   ```
-2. Generate a one-time pairing code on the PC:
-   ```bash
-   pbt remote pair
-   ```
-   This displays a one-time 8-character Crockford base32 code (e.g. `ABCD-EFGH`).
-3. In the mobile app, navigate to the **Pair** screen.
-4. Enter the PC IP address (e.g. your VPN address like `100.64.x.y` or LAN address), the port (default `8765`), and the pairing code.
-5. Review the **Encryption Badge**:
-   - `VPN` (Encrypted by your VPN): Private mesh network (`100.64.0.0/10` or `fd7a:115c:a1e0::/48`).
-   - `Loopback`: Local machine (`127.0.0.0/8` or `::1`).
-   - `LAN, not encrypted`: Local network without transport encryption.
-   - `Host name, not encrypted`: Host name without transport encryption.
-   - `Public address, not encrypted`: Public IP requiring explicit confirmation checkbox.
-   - `Encrypted, pinned`: HTTPS with pinned certificate fingerprint.
-6. Tap **Pair Device**. Once confirmed, a revocable device session token is stored securely on the device.
-
-## Commands and Verification
-
-```bash
-npm run typecheck       # TypeScript type checking (tsc --noEmit)
-npm run lint            # ESLint static code analysis (eslint . --max-warnings 0)
-npm run test            # Jest test suite
-npm run check           # Full validation (typecheck + lint + test)
-npm run export:android  # Bundle check for Android platform
-npm run export:ios      # Bundle check for iOS platform
-```
-
-## Security
-
-- Device tokens and connection details are stored strictly in `expo-secure-store` with `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`.
-- Tokens and sensitive payload values are never written to standard logs or diagnostics.
-- If a token is revoked or invalidated (HTTP 401), the connection store is automatically cleared and the app returns to the pairing screen.

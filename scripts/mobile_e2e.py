@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+"""End-to-end check of the mobile remote (Spec 30 section 8.3).
+
+Starts a real `pbt serve --remote` on loopback with a temporary home and a fake `claude` chat
+harness, creates a pairing code with `pbt remote pair --json`, then runs the app's own API client
+under Node against it: pair, `me`, `runs list`, a streamed and a cancelled `chat send`, a forbidden
+command, revoke and 401. Finally it stops the server, checks that `server.json` is gone and that the
+audit log holds neither the token nor the chat text.
+
+Run from the repository root with the project venv: `make mobile-e2e`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import queue
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+from typing import Any
+
+__all__ = ["main"]
+
+ROOT = Path(__file__).resolve().parents[1]
+PAIR_RE = re.compile(r"^[0-9A-Z]{4}-[0-9A-Z]{4}$")
+DEVICE_RE = re.compile(r"^d_[0-9a-f]{10}$")
+
+FAKE_HARNESS = '''#!@PYTHON@
+"""Fake claude CLI for the mobile E2E check (stream-json, Spec 29 section 6.1)."""
+
+import json
+import sys
+import time
+
+args = sys.argv[1:]
+if "--version" in args:
+    print("9.9.9 (mobile e2e)")
+    raise SystemExit(0)
+
+prompt = ""
+if "-p" in args:
+    index = args.index("-p")
+    if index + 1 < len(args):
+        prompt = args[index + 1]
+
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "sess-mobile-e2e"}), flush=True)
+if "slow" in prompt:
+    print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
+        "delta": {"type": "text_delta", "text": "slow "}}}), flush=True)
+    time.sleep(600)
+
+print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
+    "delta": {"type": "text_delta", "text": "hello "}}}), flush=True)
+print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
+    "delta": {"type": "text_delta", "text": prompt}}}), flush=True)
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
+    "result": "hello " + prompt, "session_id": "sess-mobile-e2e"}), flush=True)
+'''
+
+
+class E2EFailure(RuntimeError):
+    """A step of the end-to-end scenario failed."""
+
+
+def _tail(path: Path, lines: int = 20) -> str:
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    return "\n".join(content[-lines:])
+
+
+def _run(
+    argv: list[str],
+    *,
+    cwd: Path = ROOT,
+    timeout: float = 120.0,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 - argv is built here, not user input
+        argv,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        env=env,
+        check=False,
+    )
+
+
+def _cli(home: Path, *args: str, timeout: float = 180.0) -> dict[str, Any]:
+    argv = [sys.executable, "-m", "vector_trading.cli.main", *args, "--home", str(home), "--json"]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT)
+    result = _run(argv, timeout=timeout, env=env)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        raise E2EFailure(
+            f"pbt {' '.join(args)} failed with code {result.returncode}: "
+            f"{detail[-1] if detail else 'no output'}"
+        )
+    try:
+        envelope = json.loads(result.stdout.strip().splitlines()[-1])
+    except (json.JSONDecodeError, IndexError) as exc:
+        raise E2EFailure(f"pbt {' '.join(args)} did not print a JSON envelope: {exc}") from exc
+    if not isinstance(envelope, dict) or envelope.get("ok") is not True:
+        raise E2EFailure(f"pbt {' '.join(args)} returned an error envelope")
+    return dict(envelope)
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _write_fake_harness(home: Path) -> Path:
+    path = home / "fake_claude.py"
+    path.write_text(FAKE_HARNESS.replace("@PYTHON@", sys.executable), encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def _prepare_home(home: Path) -> None:
+    (home / "alphas").mkdir()
+    shutil.copyfile(ROOT / "alphas" / "sample_momentum.py", home / "alphas" / "sample_momentum.py")
+
+    print("  data sample")
+    _cli(home, "data", "sample")
+    print("  backtest sample_momentum")
+    _cli(home, "backtest", "--alpha", "sample_momentum", "--dataset", "sample_panel")
+
+    fake = _write_fake_harness(home)
+    harness = _cli(home, "chat", "harnesses", "set", "claude", "--path", str(fake))["data"]
+    if harness.get("status") != "ready":
+        raise E2EFailure("the fake claude harness is not ready")
+    print("  fake claude harness configured")
+
+
+def _wait_health(port: int, proc: subprocess.Popen[bytes], timeout: float = 20.0) -> dict[str, Any]:
+    url = f"http://127.0.0.1:{port}/healthz"
+    deadline = time.monotonic() + timeout
+    last_error = ""
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise E2EFailure(f"the remote server exited early with code {proc.returncode}")
+        try:
+            with urllib.request.urlopen(url, timeout=1.0) as response:
+                body = json.load(response)
+            if body.get("status") == "ok" and body.get("remote") is True:
+                return dict(body)
+            last_error = f"unexpected health body: {body}"
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+            last_error = str(exc)
+        time.sleep(0.1)
+    raise E2EFailure(
+        f"/healthz did not answer with remote=true within {timeout:.0f} s: {last_error}"
+    )
+
+
+def _start_server(home: Path, port: int, out_path: Path, err_path: Path) -> subprocess.Popen[bytes]:
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT)
+    env["PYTHONUNBUFFERED"] = "1"
+    argv = [
+        sys.executable,
+        "-m",
+        "vector_trading.cli.main",
+        "serve",
+        "--remote",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--home",
+        str(home),
+        "--name",
+        "mobile-e2e-pc",
+    ]
+    with out_path.open("wb") as out, err_path.open("wb") as err:
+        return subprocess.Popen(  # noqa: S603 - argv and file handles are built here
+            argv,
+            cwd=ROOT,
+            env=env,
+            stdout=out,
+            stderr=err,
+            start_new_session=True,
+        )
+
+
+def _stop_server(proc: subprocess.Popen[bytes]) -> None:
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=10.0)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5.0)
+
+
+def _node_binary() -> str:
+    node = shutil.which("node")
+    if node is None:
+        raise E2EFailure("node is not on PATH; install Node.js 22.15 or newer")
+    result = _run([node, "--version"], timeout=10.0)
+    version = result.stdout.strip().lstrip("v")
+    try:
+        major_s, minor_s, *_ = version.split(".")
+        major, minor = int(major_s), int(minor_s)
+    except ValueError as exc:
+        raise E2EFailure(f"could not read the Node.js version: {version!r}") from exc
+    supported = major >= 24 or (major == 23 and minor >= 5) or (major == 22 and minor >= 15)
+    if not supported:
+        raise E2EFailure(f"Node.js {version} is too old; the runner needs 22.15 or newer")
+    if not (
+        ROOT / "apps" / "mobile" / "node_modules" / "@babel" / "core" / "package.json"
+    ).exists():
+        raise E2EFailure("apps/mobile/node_modules is missing; run: cd apps/mobile && npm ci")
+    return node
+
+
+def _revoke(home: Path, device_id: str) -> None:
+    data = _cli(home, "remote", "revoke", device_id)["data"]
+    if data.get("revoked") != [device_id]:
+        raise E2EFailure(f"revoke did not report {device_id}")
+
+
+def _node_env(home: Path, code: str, link: str, chat_text: str, slow_text: str) -> dict[str, str]:
+    env = os.environ.copy()
+    env.update(
+        {
+            "VT_E2E_PAIR_CODE": code,
+            "VT_E2E_PAIR_LINK": link,
+            "VT_E2E_CHAT_TEXT": chat_text,
+            "VT_E2E_SLOW_TEXT": slow_text,
+            "VT_E2E_DEVICE_NAME": "Mobile E2E phone",
+            "VT_E2E_PLATFORM": "android",
+        }
+    )
+    return env
+
+
+def _run_node(
+    home: Path,
+    port: int,
+    code: str,
+    link: str,
+    chat_text: str,
+    slow_text: str,
+    err_path: Path,
+    with_link_check: bool,
+) -> dict[str, Any]:
+    node = _node_binary()
+    runner = ROOT / "apps" / "mobile" / "e2e" / "runner.ts"
+    register = ROOT / "apps" / "mobile" / "e2e" / "register.mjs"
+    argv = [
+        node,
+        "--import",
+        str(register),
+        str(runner),
+        "--home",
+        str(home),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+    ]
+    env = _node_env(home, code, link, chat_text, slow_text)
+    if with_link_check:
+        env["VT_E2E_WITH_LINK"] = "1"
+
+    milestones: dict[str, dict[str, Any]] = {}
+    with err_path.open("wb") as err:
+        proc = subprocess.Popen(  # noqa: S603 - argv is built here, not user input
+            argv,
+            cwd=ROOT,
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=err,
+            text=True,
+        )
+        if proc.stdout is None or proc.stdin is None:
+            raise E2EFailure("the Node runner has no stdin or stdout pipe")
+        stdout = proc.stdout
+        stdin = proc.stdin
+        lines: queue.Queue[str | None] = queue.Queue()
+
+        def pump() -> None:
+            for line in stdout:
+                lines.put(line)
+            lines.put(None)
+
+        threading.Thread(target=pump, name="node-e2e-output", daemon=True).start()
+        deadline = time.monotonic() + 180.0
+        revoked = False
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise E2EFailure("the Node runner timed out")
+                try:
+                    line = lines.get(timeout=remaining)
+                except queue.Empty:
+                    raise E2EFailure("the Node runner timed out") from None
+                if line is None:
+                    break
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    raise E2EFailure(
+                        f"the Node runner printed a non-JSON line: {line.strip()!r}"
+                    ) from None
+                name = str(event.get("event", ""))
+                print(f"  node {json.dumps(event, sort_keys=True)}")
+                milestones[name] = event
+                if name == "ready":
+                    device_id = str(event.get("device_id", ""))
+                    if not DEVICE_RE.match(device_id):
+                        raise E2EFailure(f"the runner reported a bad device id: {device_id}")
+                    _revoke(home, device_id)
+                    revoked = True
+                    stdin.write("revoked\n")
+                    stdin.flush()
+                if name == "failed":
+                    raise E2EFailure(f"the Node runner failed: {event.get('error')}")
+            proc.wait(timeout=20.0)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5.0)
+    if proc.returncode != 0:
+        raise E2EFailure(f"the Node runner exited with code {proc.returncode}: {_tail(err_path)}")
+    if not revoked:
+        raise E2EFailure("the Node runner never reached the revoke step")
+    if "ok" not in milestones:
+        raise E2EFailure("the Node runner did not report success")
+    return milestones
+
+
+def _check_audit(home: Path, code: str, texts: list[str]) -> int:
+    audit_path = home / "remote" / "audit.log"
+    if not audit_path.exists():
+        raise E2EFailure("the audit log was not written")
+    audit = audit_path.read_text(encoding="utf-8", errors="replace")
+    if code in audit or code.replace("-", "") in audit:
+        raise E2EFailure("the audit log holds the pairing code")
+    for text in texts:
+        if text in audit:
+            raise E2EFailure("the audit log holds chat text")
+    if re.search(r"authorization|bearer", audit, re.IGNORECASE):
+        raise E2EFailure("the audit log holds an authorization header")
+    lines = [line for line in audit.splitlines() if line.strip()]
+    if len(lines) < 6:
+        raise E2EFailure(f"the audit log has only {len(lines)} lines")
+    return len(lines)
+
+
+def _check_server_json_gone(home: Path) -> None:
+    path = home / "remote" / "server.json"
+    if path.exists():
+        raise E2EFailure("server.json was not removed when the server stopped")
+
+
+def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
+    home = Path(tempfile.mkdtemp(prefix="vt-mobile-e2e-")).resolve()
+    port = _free_port()
+    out_path = home / "server.out"
+    err_path = home / "server.err"
+    node_err = home / "node.err"
+    server: subprocess.Popen[bytes] | None = None
+    try:
+        print(f"remote E2E in {home}")
+        _prepare_home(home)
+
+        print(f"  serve --remote on 127.0.0.1:{port}")
+        server = _start_server(home, port, out_path, err_path)
+        health = _wait_health(port, server)
+        print(f"  /healthz {json.dumps(health, sort_keys=True)}")
+
+        pair = _cli(home, "remote", "pair")["data"]
+        code = str(pair["code"])
+        link = str(pair["link"])
+        if not PAIR_RE.match(code):
+            raise E2EFailure(f"pbt remote pair returned a bad code: {code}")
+        if pair.get("server_running") is not True or int(pair.get("port", 0)) != port:
+            raise E2EFailure("pbt remote pair did not read the live server.json")
+        print(f"  pairing code {code} (valid {pair['ttl_seconds']} s)")
+
+        suffix = uuid.uuid4().hex[:12]
+        chat_text = f"mobile e2e hello {suffix}"
+        slow_text = f"mobile e2e slow {suffix}"
+        milestones = _run_node(
+            home, port, code, link, chat_text, slow_text, node_err, with_link_check
+        )
+
+        print("  stopping the server")
+        _stop_server(server)
+        server = None
+        _check_server_json_gone(home)
+        print("  server.json removed")
+
+        lines = _check_audit(home, code, [chat_text, slow_text])
+        print(f"  audit log {lines} lines, no code, no chat text, no authorization header")
+        if with_tls_check:
+            print("  SKIP TLS check: serve --remote --tls is not on this main yet (issue #56)")
+        else:
+            print("  SKIP TLS check: pass --with-tls-check after issue #56 merges")
+        print(f"  node steps: {', '.join(sorted(milestones))}")
+
+        print("E2E PASSED")
+        return 0
+    except E2EFailure as exc:
+        print(f"E2E FAILED: {exc}", file=sys.stderr)
+        if server is not None:
+            _stop_server(server)
+        if err_path.exists() and _tail(err_path):
+            print(f"server stderr:\n{_tail(err_path)}", file=sys.stderr)
+        if node_err.exists() and _tail(node_err):
+            print(f"node stderr:\n{_tail(node_err)}", file=sys.stderr)
+        return 1
+    finally:
+        if server is not None:
+            _stop_server(server)
+        if keep:
+            print(f"kept {home}")
+        else:
+            shutil.rmtree(home, ignore_errors=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Mobile remote end-to-end check (Spec 30 section 8.3)"
+    )
+    parser.add_argument(
+        "--keep", action="store_true", help="Keep the temporary home for inspection."
+    )
+    parser.add_argument(
+        "--with-link-check",
+        action="store_true",
+        help="Also parse the pairing link with the app parser (issue #51).",
+    )
+    parser.add_argument(
+        "--with-tls-check",
+        action="store_true",
+        help="Also verify the TLS scheme and fingerprint once issue #56 merges.",
+    )
+    args = parser.parse_args(argv)
+    return run(
+        keep=args.keep, with_link_check=args.with_link_check, with_tls_check=args.with_tls_check
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
