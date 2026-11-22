@@ -1313,7 +1313,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
   `web/tests/bots-org.test.tsx`.
 - Spec: 7, 10.1 to 10.4 (shell only), 10.7.
 - Done when: `cd web && npx tsc --noEmit && npx vitest run && npx vite build` exit 0.
-- [ ] BOT-03
+- [x] BOT-03
 
 ### BOT-04 Mobile Bots tab, screens, argv and limits text (C, frontend, medium)
 
