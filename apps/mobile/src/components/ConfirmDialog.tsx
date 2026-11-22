@@ -73,12 +73,14 @@ export function ConfirmDialog({
               onPress={onCancel}
               variant="secondary"
               style={{ flex: 1, marginRight: spacing.sm }}
+              testID={testID ? `${testID}-cancel` : undefined}
             />
             <Button
               title={confirmText}
               onPress={onConfirm}
               variant={isDestructive ? "danger" : "primary"}
               style={{ flex: 1, marginLeft: spacing.sm }}
+              testID={testID ? `${testID}-confirm` : undefined}
             />
           </View>
         </View>
