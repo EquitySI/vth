@@ -12,7 +12,7 @@ import {
   chatSessionsList,
 } from "../../api/commands";
 import { type StreamHandle } from "../../api/transport";
-import { Loading } from "../ui";
+import { Badge, Loading } from "../ui";
 
 export interface BotChatPaneProps {
   bot: BotInfo;
@@ -200,7 +200,14 @@ export function BotChatPane({ bot }: BotChatPaneProps) {
                   }`}
                 >
                   <div className="min-w-0 flex-1 truncate pr-2">
-                    <div className="truncate">{s.title || "Untitled Chat"}</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate">{s.title || "Untitled Chat"}</span>
+                      {s.schedule_id && (
+                        <Badge kind="accent" title={s.schedule_id}>
+                          Scheduled
+                        </Badge>
+                      )}
+                    </div>
                     <div className="text-[10px] text-muted flex items-center gap-1.5 mt-0.5">
                       <span>{s.message_count} msgs</span>
                       <span>·</span>
