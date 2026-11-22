@@ -219,24 +219,49 @@ describe("PairScreen QR Scanning and Deep Link Flow (Issue #51)", () => {
     expect(mockPair).not.toHaveBeenCalled();
   });
 
-  it("refuses a link with fp and shows the unsupported TLS message", async () => {
+  it("accepts a link with fp and pairs over HTTPS after the fingerprint is confirmed", async () => {
     const hash =
       "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     (useLocalSearchParams as jest.Mock).mockReturnValue({
       link: `vtpair://host:8765?code=ABCDEFGH&fp=${hash}`,
     });
 
-    const { queryByText, getByTestId } = await renderScreen();
+    const { getByText, getByTestId } = await renderScreen();
 
     await waitFor(() => {
-      expect(getByTestId("pair-error").props.children).toBe(
-        "This PC uses an encrypted connection this app version does not support; update the app."
-      );
+      expect(getByText("Confirm Pairing")).toBeTruthy();
     });
 
-    // Does NOT land on confirm step
-    expect(queryByText("Confirm Pairing")).toBeNull();
+    expect(getByText("Encrypted, pinned")).toBeTruthy();
+    expect(getByTestId("tls-fingerprint")).toBeTruthy();
     expect(mockPair).not.toHaveBeenCalled();
+
+    // The pin must be confirmed before the pairing request is sent.
+    await act(async () => {
+      fireEvent.press(getByTestId("btn-confirm-pair"));
+    });
+    expect(mockPair).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.press(getByTestId("tls-fingerprint-confirm"));
+    });
+    await act(async () => {
+      fireEvent.press(getByTestId("btn-confirm-pair"));
+    });
+
+    await waitFor(() => {
+      expect(mockPair).toHaveBeenCalledWith(
+        {
+          scheme: "https",
+          host: "host",
+          port: 8765,
+          fp: hash,
+        },
+        "ABCDEFGH",
+        expect.any(String),
+        expect.any(String)
+      );
+    });
   });
 
   it("refuses an invalid link and shows invalid link message", async () => {

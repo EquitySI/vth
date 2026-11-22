@@ -13,7 +13,7 @@ owner confirms them.
 | Area | State |
 |---|---|
 | Pair by typing host, port and code; confirm step with encryption badge | available |
-| QR scan and `vtpair://` links | in progress (link parser is a placeholder) |
+| QR scan and `vtpair://` links | available; a link with `fp=` uses HTTPS |
 | Home: connection card, server info, library links | available |
 | Runs list/detail/compare, alphas, datasets | in progress (screens are placeholders) |
 | Paper trading: live status, positions, tables, pause/resume/stop with confirm | available |
@@ -181,9 +181,9 @@ stops the server, checks `server.json` is gone and checks the audit log holds ne
 the chat text.
 
 `apps/mobile/e2e/register.mjs` is the small Node loader: it maps `expo/fetch` to the global fetch
-and runs `src/api` through Babel's TypeScript preset, so no app code is duplicated. The placeholder
-link parser can be included with `scripts/mobile_e2e.py --with-link-check`; it reports a skip until
-the QR/link work lands. The TLS pairing path is not part of this end-to-end run yet.
+and runs `src/api` through Babel's TypeScript preset, so no app code is duplicated. The link parser
+check can be included with `scripts/mobile_e2e.py --with-link-check`. The TLS pairing path is not
+part of this end-to-end run yet.
 
 ## Release builds
 
