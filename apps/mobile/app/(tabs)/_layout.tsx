@@ -56,6 +56,34 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen
+        name="bots/index"
+        options={{
+          title: "Bots",
+          tabBarLabel: "Bots",
+        }}
+      />
+      <Tabs.Screen
+        name="bots/[id]/index"
+        options={{
+          href: null,
+          title: "Bot",
+        }}
+      />
+      <Tabs.Screen
+        name="bots/[id]/memory"
+        options={{
+          href: null,
+          title: "Memory",
+        }}
+      />
+      <Tabs.Screen
+        name="bots/[id]/chat"
+        options={{
+          href: null,
+          title: "Bot Chat",
+        }}
+      />
+      <Tabs.Screen
         name="chat/index"
         options={{
           title: "Chat",
