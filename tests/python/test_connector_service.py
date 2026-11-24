@@ -522,6 +522,47 @@ async def test_a_market_order_needs_a_price_to_be_valued(
 
 
 @sync
+async def test_a_market_order_below_min_notional_is_refused_before_the_venue(
+    svc: ConnectorService,
+) -> None:
+    await ready(svc, max_order_value="1000")
+    order = {**BUY, "qty": "0.001", "reference_price": "1"}
+    with pytest.raises(ConstraintViolation) as caught:
+        await svc.submit("fake:main", order, dry_run=False)
+    assert caught.value.details["guard"] == "constraints"
+    assert caught.value.problems == [
+        {"field": "qty", "message": "notional 0.001 is below min_notional 10."}
+    ]
+    assert await writes(svc) == 0
+
+
+@sync
+async def test_a_market_order_without_a_price_reports_the_notional_not_applicable(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = make(tmp_path, store, clock, {"fake": NoPositions})
+    await ready(svc, max_order_value="1000")
+    result = await svc.submit("fake:main", BUY)
+    checks = {item["name"]: item for item in result["risk"]["checks"]}
+    assert checks["reference_price"]["ok"] is False
+    assert checks["constraints"]["ok"] is True
+    assert "not applicable: min_notional" in checks["constraints"]["detail"]
+    assert await writes(svc) == 0
+
+
+@sync
+async def test_the_order_may_carry_its_reference_price(svc: ConnectorService) -> None:
+    await ready(svc, max_order_value="1000")
+    with pytest.raises(ConnectorConfigError) as caught:
+        await svc.submit("fake:main", {**BUY, "reference_price": 20000.0})
+    assert caught.value.details["field"] == "reference_price"
+    result = await svc.submit("fake:main", {**BUY, "reference_price": "20000"}, dry_run=False)
+    assert result["risk"]["order_value"] == "200.00"
+    assert audit_rows(svc)[0]["risk"]["order_value"] == "200.00"
+    assert await writes(svc) == 1
+
+
+@sync
 async def test_a_limit_order_is_valued_at_its_limit(svc: ConnectorService) -> None:
     await ready(svc, max_order_value="200")
     order = {**BUY, "type": "LIMIT", "qty": "0.01", "limit_price": "20000.00"}

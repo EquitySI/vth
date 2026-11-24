@@ -386,13 +386,16 @@ document holds a credential or session value.
 | `AccountView` | `{key: str, connector: str, account: str, environment: enum(SANDBOX,LIVE), version: int, fields: list[{name: str, present: bool, secret: bool, required: bool, fingerprint: str?, source: enum(store,env)?}], session: {present: bool, expires_at: dt?}, pending: {step_id: str, started_at: dt, expires_at: dt?}?, authenticated_at: dt?, live_enabled: bool, max_order_value: str?, max_orders_per_day: int?, max_notional_per_day: str?, created_at: dt, updated_at: dt, halted: bool}`. `fingerprint` is `***` plus the last four characters of a non-secret value, `null` for a secret. |
 | `Check` | `{name: str, ok: bool, detail: str, fix: str}` |
 | `Instrument` | `{symbol: str, base: str, quote: str, kind: str, market: str, tick_size: str, step_size: str, min_qty: str, max_qty: str, min_notional: str}` |
-| `Position` | `{symbol: str, qty: str, avg_price: str, market_price: str, market_value: str}` |
+| `Position` | `{symbol: str, qty: str, avg_price: str, market_price: str?, market_value: str?}` |
 | `OrderRequest` | `{client_order_id: str, symbol: str, side: enum(BUY,SELL), type: enum(MARKET,LIMIT), qty: str, limit_price: str?, tif: enum(DAY,IOC,FOK,GTC), reduce_only: bool, note: str}` |
 | `OrderAck` | `{client_order_id: str, venue_order_id: str?, status: OrderStatus, submitted_at: dt, warnings: list[str], duplicate: bool}` |
 | `OrderState` | `{client_order_id: str, venue_order_id: str?, symbol: str, side: enum(BUY,SELL), type: enum(MARKET,LIMIT), qty: str, filled_qty: str, avg_fill_price: str?, limit_price: str?, status: OrderStatus, updated_at: dt, reject_reason: str?}` |
 | `OrderStatus` | `enum(PENDING,NEW,PARTIALLY_FILLED,FILLED,CANCELED,REJECTED,EXPIRED,UNKNOWN)` |
 | `Fill` | `{fill_id: str, client_order_id: str, symbol: str, side: enum(BUY,SELL), qty: str, price: str, fee: str, fee_currency: str, at: dt}` |
 | `AuditRow` | `{at: dt, action: enum(submit,cancel), account: str, environment: enum(SANDBOX,LIVE), dry_run: bool, client_order_id: str, request: OrderRequest?, risk: {ok: bool, cap: str?, order_value: str?, checks: list[{name: str, ok: bool, detail: str}]}, sent: bool, latency_ms: int}` plus `result: obj?` on success or `error: {code: str, message: str}` on failure |
+
+A null `Position.market_price` or `market_value` means the venue had no mark for the base asset; it is
+never `0` and never a number.
 
 ### 4.34 `vt.connectors.list.v1`
 

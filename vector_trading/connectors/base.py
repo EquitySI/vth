@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, final
 from urllib.parse import urlparse
 
@@ -57,15 +58,30 @@ def hostname(url: str | None) -> str | None:
     return host.lower() if host else None
 
 
-def check_constraints(instrument: Instrument, request: OrderRequest) -> None:
+def check_constraints(
+    instrument: Instrument,
+    request: OrderRequest,
+    reference_price: Decimal | None = None,
+) -> tuple[str, ...]:
     """Raise ``ConstraintViolation`` if the request breaks any normalized instrument rule.
 
     This is the only local order check a connector performs. Risk limits stay in the Rust core;
     a connector never owns one (Spec 33, D2/D10).
+
+    ``reference_price`` values a ``MARKET`` order's ``min_notional`` check because a market
+    order has no limit price. It is a ``Decimal`` or ``None``; a float is refused. Without it
+    the notional check is *not applicable*: it is named in the returned tuple (for example
+    ``("min_notional",)``) and is never reported as satisfied.
     """
-    problems = Constraints.from_instrument(instrument).ok(request)
+    if reference_price is not None and not isinstance(reference_price, Decimal):
+        raise TypeError(
+            "reference_price must be a Decimal or None, got "
+            f"{type(reference_price).__name__}; floats are rejected."
+        )
+    constraints = Constraints.from_instrument(instrument)
+    problems = constraints.ok(request, market_price=reference_price)
     if not problems:
-        return
+        return constraints.not_applicable(request, market_price=reference_price)
     listed = [item for problem in problems for item in problem.problems]
     summary = "; ".join(item["message"] for item in listed)
     raise ConstraintViolation(

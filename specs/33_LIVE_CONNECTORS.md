@@ -35,7 +35,7 @@ order routing across venues; no order entry or credential entry on mobile.
 | D7 | **Secrets never leave the machine unencrypted.** Credentials and session tokens are stored encrypted by the connector service; the API returns `present: true` and a masked fingerprint only. No secret appears in logs, events, audit rows, errors or `repr`. |
 | D8 | **Dry run by default; reaching a venue is an explicit state.** The service sends nothing unless the call carries `dry_run=false`. A `SANDBOX` account may send with a `max_order_value` cap and no `live_enabled`; a `LIVE` account needs `live_enabled` **and** `max_order_value`. A per-account `halt` file stops submits. Every submit writes an append-only audit row. The guard lives **only in the connector service**, never in a connector (C7, C12). |
 | D9 | **Idempotency is mandatory.** `client_order_id` is required and chosen by the caller. A repeat with the same content returns the existing `OrderAck` with `duplicate: true`; the same id with different content is `ORDER_DUPLICATE`. `open_orders` plus `fills_since` is the only reconciliation path; `UNKNOWN` is a legal status and is never guessed into `FILLED`. |
-| D10 | **Constraints are normalized and enforced locally.** Each `Instrument` carries `tick_size`, `step_size`, `min_qty`, `max_qty`, `min_notional`. A violating request fails as `ORDER_CONSTRAINT` with `problems`, before any network call. |
+| D10 | **Constraints are normalized and enforced locally.** Each `Instrument` carries `tick_size`, `step_size`, `min_qty`, `max_qty`, `min_notional`. A violating request fails as `ORDER_CONSTRAINT` with `problems`, before any network call. A `MARKET` order has no limit price, so its `min_notional` is checked against `qty x reference_price` when the caller supplies one (a `Decimal`, never a float); without one the check is reported not-applicable, never silently satisfied. |
 | D11 | **CLI first.** `pbt connectors ...` is the agent surface; the API wraps the same service; the TUI, web and desktop clients read it; mobile is read-only. |
 | D12 | **Live trading stays a one-shot call per bar** (`pbt live run`). The autonomous loop is a later card. |
 
@@ -68,8 +68,8 @@ AuthStep(id, kind, title, description, fields, expires_at, hint)
 Capabilities(markets, order_types, tifs, environments, supports_cancel,
              supports_partial_fill, supports_stream, instrument_source, notes)
 Instrument(symbol, base, quote, kind, market, tick_size, step_size, min_qty, max_qty, min_notional)
-Constraints            # derived from Instrument; ok(request) -> [ConstraintViolation]
-Position(symbol, qty, avg_price, market_price, market_value)
+Constraints            # from Instrument; ok(request, market_price?); not_applicable(...)
+Position(symbol, qty, avg_price, market_price?, market_value?)  # null when the venue has no mark
 AccountSnapshot(account_id, environment, currency, cash, equity, buying_power, positions, at)
 OrderRequest(client_order_id, symbol, side, type, qty, limit_price, tif, reduce_only, note)
 OrderAck(client_order_id, venue_order_id, status, submitted_at, warnings, duplicate=False)
@@ -89,6 +89,9 @@ Rules:
   `repr` lists names only. `options` is for **venue knobs only**; the live guard is not an option (C12).
 - `open_orders` returns `PENDING`, `NEW`, `PARTIALLY_FILLED` and `UNKNOWN` orders, so an unresolved order
   stays visible for reconciliation.
+- `Position.market_price` and `Position.market_value` are `null` when the venue has no mark for the base
+  asset; `null` never becomes `0` and never a float. `AccountSnapshot.equity` stays required: a venue that
+  cannot value the account says so with a warning, not a zero.
 
 ## 4. The `Connector` class (`base.py`)
 
@@ -142,11 +145,16 @@ class Connector(ABC):
   `hosts={LIVE: ("openapi.okx.com",), SANDBOX: ("openapi.okx.com",)}` and
   `sandbox_headers={"x-simulated-trading": "1"}`. Binance declares distinct hosts
   (`api.binance.com` / `testnet.binance.vision`) and an empty `sandbox_headers`.
-- `check_constraints(instrument, request)` raises `ConstraintViolation` for off-step quantity, below
-  `min_qty`, above `max_qty`, off-tick limit price and a notional below `min_notional`. It is the only
-  local order check in a connector.
+- `check_constraints(instrument, request, reference_price=None)` raises `ConstraintViolation` for off-step
+  quantity, below `min_qty`, above `max_qty`, off-tick limit price and a notional below `min_notional`.
+  A `MARKET` order is valued at `qty x reference_price` (`Decimal` or `None`; a float is refused). Without
+  a reference price the notional check is not applicable, and the returned tuple names it
+  (`("min_notional",)`) instead of reporting a pass. It is the only local order check in a connector.
 
 ## 5. Behaviour
+
+A position whose venue mark is unavailable carries `market_price` and `market_value` as `null`;
+`account()` never substitutes `0`.
 
 ### 5.1 Authentication
 
@@ -240,6 +248,9 @@ mechanism without a venue; it never appears in a production account.
 8. A wrong secret is `AUTH_FAILED`; no marker string in `str`, `repr`, `details` or logs.
 9. `instruments()`: unique symbols, `Decimal` fields, `step_size > 0`, `tick_size > 0`.
 10. `constraints(symbol)` matches the instrument; an unknown symbol is `CONNECTOR_CONFIG`, `field: symbol`.
+    A `MARKET` order below `min_notional` at its reference price is `ORDER_CONSTRAINT` with zero writes;
+    without a reference price the notional check is reported not-applicable. A position with a null mark
+    serializes to `null`, never to `0` or a float.
 11. Constraint violations raise `ORDER_CONSTRAINT` with `problems` and **zero venue writes**.
 12. Same id and content: equal ack, `duplicate is True`, one write.
 13. Same id, different content: `ORDER_DUPLICATE`, nothing sent.

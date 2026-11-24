@@ -245,6 +245,22 @@ def _count_arg(name: str, value: Any) -> int | None:
     return value
 
 
+def _order_and_reference(
+    order: OrderRequest | Mapping[str, Any],
+) -> tuple[OrderRequest, Any]:
+    """Split an optional ``reference_price`` out of a JSON order.
+
+    The key is a submit hint, not an ``OrderRequest`` field: it lets the ``--order`` file carry
+    the price that values a ``MARKET`` order for the notional check. The explicit
+    ``submit(..., reference_price=...)`` argument still wins.
+    """
+    if isinstance(order, Mapping) and "reference_price" in order:
+        values = dict(order)
+        hint = values.pop("reference_price")
+        return _order_request(values), hint
+    return _order_request(order), None
+
+
 def _order_request(order: OrderRequest | Mapping[str, Any]) -> OrderRequest:
     """Coerce a JSON order into ``OrderRequest``; a float or an unknown key is refused."""
     if isinstance(order, OrderRequest):
@@ -779,14 +795,16 @@ class ConnectorService:
     ) -> dict[str, Any]:
         """Check the live guard and, only with ``dry_run=False``, send the order.
 
-        ``reference_price`` values a ``MARKET`` order against the caps; without it the
-        account's position mark is used, and with neither the order cannot be valued, which a
-        real submit refuses. The result carries ``dry_run``, ``would_submit``, ``risk``,
-        ``problems`` and, after a send, ``ack``.
+        ``reference_price`` values a ``MARKET`` order against the caps and its ``min_notional``
+        check; the same decimal string may travel in the order mapping as ``reference_price``,
+        and the explicit argument wins. Without either, the account's position mark is used, and
+        with neither the order cannot be valued, which a real submit refuses. The result
+        carries ``dry_run``, ``would_submit``, ``risk``, ``problems`` and, after a send, ``ack``.
         """
         ref = AccountRef.parse(target)
-        request = _order_request(order)
-        price_hint = _decimal_arg("reference_price", reference_price)
+        request, order_price = _order_and_reference(order)
+        hint = reference_price if reference_price is not None else order_price
+        price_hint = _decimal_arg("reference_price", hint)
         async with self._lock(ref.key):
             started = self._monotonic()
             document = self._document(ref)
@@ -919,14 +937,23 @@ class ConnectorService:
                 ),
             )
 
+        not_applicable = constraints.not_applicable(request, market_price=price)
         violations = constraints.ok(request, market_price=price)
         problems = [item for violation in violations for item in violation.problems]
+        detail = (
+            "the request meets the instrument constraints"
+            if not problems
+            else "; ".join(item["message"] for item in problems)
+        )
+        if not_applicable:
+            detail += (
+                f" (not applicable: {', '.join(not_applicable)}; "
+                "a MARKET order needs a reference price to value it)"
+            )
         check(
             "constraints",
             not problems,
-            "the request meets the instrument constraints"
-            if not problems
-            else "; ".join(item["message"] for item in problems),
+            detail,
             ConstraintViolation(
                 f"order {request.client_order_id} for {request.symbol} is rejected locally. "
                 "Fix the request or fetch the instrument constraints again.",
