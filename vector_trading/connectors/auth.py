@@ -1,0 +1,267 @@
+"""The persisted authentication step machine of the connector service (Spec 33 D4, C4, C8).
+
+A connector instance lives for one process; the account document outlives it. ``AuthMachine``
+joins the two: it restores the pending step into a fresh connector, validates the inputs against
+that step, calls ``connector.auth``, and stores the result (the next pending step with its
+expiry, or ``authenticated_at``) in the encrypted document. A client may start a plan on one
+surface and finish it on another.
+
+``ensure_authenticated`` never prompts. It uses a live stored session, calls ``refresh()``, or
+raises ``AuthRequired`` with the step to render; it never replays an interactive step (C8).
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import replace
+from datetime import datetime
+from typing import Any
+
+from vector_trading.connectors.base import Connector
+from vector_trading.connectors.credentials import AccountDocument, CredentialStore, PendingStep
+from vector_trading.connectors.errors import (
+    AuthFailed,
+    AuthRequired,
+    ChallengeExpired,
+    ConnectorConfigError,
+)
+from vector_trading.connectors.models import AuthKind, AuthStep, FieldKind
+
+__all__ = ["AuthMachine", "credential_only_plan"]
+
+logger = logging.getLogger(__name__)
+
+
+def credential_only_plan(connector: Connector) -> bool:
+    """Whether the plan is one ``credentials`` step (plus an optional ``complete`` marker).
+
+    For such a venue the stored credentials *are* the session: presenting them again prompts no
+    human and sends no challenge, so it is how a stored session is restored in a new process.
+    """
+    steps = [step for step in connector.auth_steps if step.kind is not AuthKind.COMPLETE]
+    return len(steps) == 1 and steps[0].kind is AuthKind.CREDENTIALS
+
+
+def _descriptor(connector: Connector, step_id: str) -> AuthStep | None:
+    for step in connector.auth_steps:
+        if step.id == step_id:
+            return step
+    return None
+
+
+def validate_inputs(step: AuthStep, inputs: Mapping[str, str]) -> dict[str, str]:
+    """Exactly the step's fields: an extra key, a missing required field, a select value outside
+    ``options`` or a value off ``pattern`` is ``CONNECTOR_CONFIG`` naming the field.
+
+    Messages name fields only, never a value.
+    """
+    known = {spec.name for spec in step.fields}
+    for key in sorted(inputs):
+        if key not in known:
+            raise ConnectorConfigError(
+                f"auth step '{step.id}' has no field '{key}'. "
+                f"Send only: {', '.join(sorted(known)) or 'nothing'}.",
+                field=key,
+            )
+    values: dict[str, str] = {}
+    for spec in step.fields:
+        raw = inputs.get(spec.name)
+        if raw is not None and not isinstance(raw, str):
+            raise ConnectorConfigError(
+                f"field '{spec.name}' of step '{step.id}' must be a string.", field=spec.name
+            )
+        if not raw:
+            if spec.required:
+                raise ConnectorConfigError(
+                    f"auth step '{step.id}' needs the field '{spec.name}'. "
+                    "Provide it from a fields file or stdin.",
+                    field=spec.name,
+                )
+            continue
+        if spec.kind is FieldKind.SELECT and raw not in spec.options:
+            raise ConnectorConfigError(
+                f"field '{spec.name}' must be one of {', '.join(spec.options)}.",
+                field=spec.name,
+            )
+        if spec.pattern is not None and re.fullmatch(spec.pattern, raw) is None:
+            raise ConnectorConfigError(
+                f"field '{spec.name}' does not match the pattern of step '{step.id}'.",
+                field=spec.name,
+            )
+        values[spec.name] = raw
+    return values
+
+
+class AuthMachine:
+    """Advances and restores the authentication of one account document.
+
+    It writes every state change to ``store`` itself, including the cleared ``pending`` before
+    ``ChallengeExpired`` is raised, so the caller never persists half a transition.
+    """
+
+    def __init__(self, store: CredentialStore, clock: Callable[[], datetime]) -> None:
+        self._store = store
+        self._clock = clock
+
+    def _save(self, document: AccountDocument, **changes: Any) -> AccountDocument:
+        updated = replace(document, updated_at=self._clock(), **changes)
+        self._store.save(updated)
+        return updated
+
+    def _restore_pending(self, connector: Connector, pending: PendingStep) -> AuthStep | None:
+        """Put the stored pending step into a fresh connector; ``None`` if the plan changed."""
+        descriptor = _descriptor(connector, pending.step_id)
+        if descriptor is None:
+            return None
+        current = connector.next_step()
+        if current is None or current.id != pending.step_id:
+            connector.set_pending(replace(descriptor, expires_at=pending.expires_at))
+        return replace(descriptor, expires_at=pending.expires_at)
+
+    def pending_step(self, connector: Connector, document: AccountDocument) -> AuthStep | None:
+        """The step to render for ``document``: the stored pending one, else the connector's."""
+        if document.pending is not None:
+            descriptor = _descriptor(connector, document.pending.step_id)
+            if descriptor is not None:
+                return replace(descriptor, expires_at=document.pending.expires_at)
+        return connector.next_step()
+
+    async def advance(
+        self,
+        connector: Connector,
+        document: AccountDocument,
+        inputs: Mapping[str, str],
+        *,
+        overrides: Mapping[str, str] | None = None,
+    ) -> tuple[AuthStep | None, AccountDocument]:
+        """Complete the pending step with ``inputs``; return ``(next_step | None, document)``.
+
+        A ``credentials`` step falls back on the stored fields and the caller's ``overrides``
+        (``inputs`` win, then overrides, then the store), so a stored account authenticates with
+        no input at all. Values that the venue accepted on a ``credentials`` step are stored;
+        override values and challenge answers are never stored.
+        """
+        now = self._clock()
+        step: AuthStep | None = None
+        if document.pending is not None:
+            if document.pending.expired(now):
+                connector.reset_pending()
+                self._save(document, pending=None)
+                raise ChallengeExpired(
+                    f"the '{document.pending.step_id}' step of account '{document.key}' "
+                    "expired. Start the authentication again."
+                )
+            step = self._restore_pending(connector, document.pending)
+            if step is None:
+                connector.reset_pending()
+                document = self._save(document, pending=None)
+        if step is None:
+            if connector.authenticated:
+                if not inputs:
+                    return None, document
+                # New inputs on an authenticated session mean "authenticate again".
+                connector.reset_pending()
+            step = connector.next_step()
+        if step is None:
+            return None, document
+
+        env_values = dict(overrides or {})
+        merged: dict[str, str] = {}
+        if step.kind is AuthKind.CREDENTIALS:
+            names = {spec.name for spec in step.fields}
+            merged.update({k: v for k, v in document.fields.items() if k in names})
+            merged.update({k: v for k, v in env_values.items() if k in names})
+        merged.update(inputs)
+        values = validate_inputs(step, merged)
+
+        try:
+            next_step = await connector.auth(values)
+        except ChallengeExpired:
+            connector.reset_pending()
+            self._save(document, pending=None)
+            raise
+        except AuthFailed:
+            logger.info("account %s: step '%s' was rejected", document.key, step.id)
+            raise
+
+        changes: dict[str, Any] = {}
+        if step.kind is AuthKind.CREDENTIALS:
+            stored = dict(document.fields)
+            for name, value in values.items():
+                if name in inputs or name not in env_values:
+                    stored[name] = value
+            changes["fields"] = stored
+
+        finished = next_step is None or (
+            next_step.kind is AuthKind.COMPLETE and connector.authenticated
+        )
+        if finished:
+            changes.update(
+                pending=None,
+                authenticated_at=now,
+                session={"expires_at": None, "method": step.kind.value, "step_id": step.id},
+            )
+            logger.info("account %s authenticated", document.key)
+            return None, self._save(document, **changes)
+        assert next_step is not None  # noqa: S101 - finished covers None
+        changes.update(
+            pending=PendingStep(
+                step_id=next_step.id, started_at=now, expires_at=next_step.expires_at
+            ),
+            authenticated_at=None,
+            session={},
+        )
+        logger.info("account %s waits on step '%s'", document.key, next_step.id)
+        return next_step, self._save(document, **changes)
+
+    async def ensure_authenticated(
+        self,
+        connector: Connector,
+        document: AccountDocument,
+        *,
+        overrides: Mapping[str, str] | None = None,
+    ) -> AccountDocument:
+        """Make ``connector`` authenticated without a human, or raise ``AuthRequired``.
+
+        1. Already authenticated: nothing to do.
+        2. A live stored session on a credentials-only plan: present the stored credentials.
+        3. Otherwise ``refresh()``; ``True`` records a new ``authenticated_at``.
+        4. Otherwise ``AuthRequired`` with the pending step (or the first step).
+        """
+        if connector.authenticated:
+            return document
+        now = self._clock()
+        if document.has_live_session(now) and credential_only_plan(connector):
+            step = connector.next_step()
+            if step is not None and step.kind is AuthKind.CREDENTIALS:
+                names = {spec.name for spec in step.fields}
+                values = {k: v for k, v in document.fields.items() if k in names}
+                values.update({k: v for k, v in (overrides or {}).items() if k in names})
+                try:
+                    values = validate_inputs(step, values)
+                except ConnectorConfigError:
+                    values = {}
+                if values:
+                    try:
+                        await connector.auth(values)
+                    except AuthFailed:
+                        self._save(document, authenticated_at=None, session={})
+                        raise
+                    if connector.authenticated:
+                        return document
+        if await connector.refresh() and connector.authenticated:
+            logger.info("account %s session refreshed", document.key)
+            return self._save(
+                document,
+                pending=None,
+                authenticated_at=now,
+                session={**document.session, "expires_at": None, "method": "refresh"},
+            )
+        if document.pending is not None:
+            if not document.pending.expired(now):
+                raise AuthRequired(self.pending_step(connector, document))
+            self._save(document, pending=None)
+        connector.reset_pending()
+        raise AuthRequired(connector.next_step())
