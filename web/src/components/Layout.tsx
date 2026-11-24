@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Bot,
   Code2, Database, FlaskConical, History, Home, Layers, Monitor, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw,
-  Radio, SlidersHorizontal, Sun,
+  Plug, Radio, SlidersHorizontal, Sun,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
@@ -18,6 +18,7 @@ const NAV = [
   { to: "/optimize", label: "Optimize", icon: FlaskConical },
   { to: "/runs", label: "Runs", icon: History },
   { to: "/paper", label: "Paper", icon: Radio },
+  { to: "/connectors", label: "Connectors", icon: Plug },
   { to: "/ohlcv", label: "OHLCV store", icon: Layers },
   { to: "/datasets", label: "Datasets", icon: Database },
   { to: "/profiles", label: "Profiles", icon: SlidersHorizontal },
