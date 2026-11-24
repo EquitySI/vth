@@ -18,10 +18,10 @@ import re
 from dataclasses import replace
 from decimal import ROUND_CEILING, Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, ParamSpec, Protocol, TypeVar
-from urllib.parse import urlparse
 
 import pytest
 
+from vector_trading.connectors.base import hostname
 from vector_trading.connectors.errors import (
     AccountHalted,
     AuthFailed,
@@ -78,6 +78,8 @@ class ContractTransport(Protocol):
     writes: int
     #: The host of every request sent, in order.
     hosts: list[str]
+    #: The header set of every request sent, in order (Spec 33, C13).
+    headers: list[dict[str, str]]
 
     def inject(self, kind: str) -> None:
         """Fail the next operation: ``rate_limited``, ``unavailable``, ``rejected``, ``halted``."""
@@ -637,33 +639,110 @@ class ConnectorContract:
         documents.extend(item.to_dict() for item in await connector.doctor())
         return documents
 
-    # ------------------------------------------------------------------ 22: sandbox host
+    # ------------------------------------------------------------------ 22: hosts and markers
 
-    def test_22_sandbox_never_resolves_to_a_production_host(
-        self, connector: Connector, config: ConnectorConfig
-    ) -> None:
-        cls = type(connector)
-        if not cls.production_hosts:
-            pytest.skip("the connector declares no production host")
-        assert Environment.LIVE in cls.capabilities.environments
-        assert config.environment is Environment.SANDBOX
-        host = urlparse(connector.resolve_base_url(Environment.SANDBOX) or "").hostname
-        assert host not in cls.production_hosts
-        bad = replace(config, base_url=f"https://{cls.production_hosts[0]}")
-        with pytest.raises(ConnectorConfigError) as caught:
-            cls(bad)
-        assert caught.value.code == "CONNECTOR_CONFIG"
+    @staticmethod
+    def _host_set(connector: Connector, environment: Environment) -> set[str]:
+        """The hosts ``connector`` declares for ``environment``, lower case."""
+        return {item.lower() for item in type(connector).hosts.get(environment, ())}
 
-    @_sync
-    async def test_22b_sandbox_requests_avoid_production_hosts(
-        self, connector: Connector, transport: ContractTransport
-    ) -> None:
-        instrument = await self._ready(connector)
+    @classmethod
+    def _sandbox_host(cls, connector: Connector) -> str | None:
+        """The host a ``SANDBOX`` account of ``connector`` talks to."""
+        return hostname(connector.resolve_base_url(Environment.SANDBOX))
+
+    @classmethod
+    def _shares_live_host(cls, connector: Connector) -> bool:
+        """Whether the sandbox host is also a declared ``LIVE`` host (C13)."""
+        host = cls._sandbox_host(connector)
+        return host is not None and host in cls._host_set(connector, Environment.LIVE)
+
+    async def _exercise_every_request(self, connector: Connector) -> None:
+        """Send one request through every operation that reaches the venue."""
+        await self._login(connector)
+        instrument = await self._first(connector)
+        await connector.instruments()
+        await connector.account()
         await connector.submit(self.sample_order(instrument, "host-1"))
         await connector.cancel("host-1")
         await connector.open_orders()
+        await connector.fills_since(None)
+
+    @_sync
+    async def test_22_sandbox_on_a_distinct_host_carries_no_marker(
+        self, connector: Connector, config: ConnectorConfig, transport: ContractTransport
+    ) -> None:
+        cls = type(connector)
+        if not cls.hosts:
+            pytest.skip("the connector declares no hosts")
+        if self._shares_live_host(connector):
+            pytest.skip("the sandbox host is shared with the live host")
+        assert Environment.LIVE in cls.capabilities.environments
+        assert config.environment is Environment.SANDBOX
+        assert self._sandbox_host(connector) in self._host_set(connector, Environment.SANDBOX)
+        foreign = replace(config, base_url="https://not-a-declared-host.invalid")
+        with pytest.raises(ConnectorConfigError) as caught:
+            cls(foreign)
+        assert caught.value.code == "CONNECTOR_CONFIG"
+        assert caught.value.details["field"] == "base_url"
+        await self._exercise_every_request(connector)
+        assert transport.headers, "the transport records no request headers"
+        marker_names = {name.lower() for name in cls.sandbox_headers}
+        for headers in transport.headers:
+            assert not marker_names & {name.lower() for name in headers}
         assert transport.hosts
-        assert not set(transport.hosts) & set(type(connector).production_hosts)
+        assert not set(transport.hosts) & self._host_set(connector, Environment.LIVE)
+
+    @_sync
+    async def test_22b_sandbox_on_a_shared_host_carries_every_marker(
+        self, connector: Connector, config: ConnectorConfig, transport: ContractTransport
+    ) -> None:
+        cls = type(connector)
+        if not cls.hosts or not self._shares_live_host(connector):
+            pytest.skip("the sandbox host is distinct from the live host")
+        host = self._sandbox_host(connector)
+        assert cls.sandbox_headers, f"the shared host '{host}' needs sandbox headers"
+        for name, value in cls.sandbox_headers.items():
+            assert name.strip() and value, "a sandbox marker needs a name and a value"
+        await self._exercise_every_request(connector)
+        assert transport.headers, "the transport records no request headers"
+        for headers in transport.headers:
+            for name, value in cls.sandbox_headers.items():
+                assert headers.get(name) == value, f"request without sandbox marker {name}"
+        assert transport.hosts
+        assert host in set(transport.hosts)
+
+        undeclared = type(f"{cls.__name__}NoMarker", (cls,), {"sandbox_headers": {}})
+        with pytest.raises(ConnectorConfigError) as caught:
+            undeclared(replace(config, connector_id=cls.id))
+        assert caught.value.code == "CONNECTOR_CONFIG"
+
+        def forgetful(self: Connector, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+            return dict(extra or {})
+
+        dropped = type(f"{cls.__name__}Dropped", (cls,), {"request_headers": forgetful})
+        with pytest.raises(ConnectorConfigError) as caught:
+            dropped(replace(config, connector_id=cls.id))
+        assert caught.value.code == "CONNECTOR_CONFIG"
+
+    def test_22c_live_with_a_sandbox_marker_is_refused(
+        self, connector: Connector, config: ConnectorConfig
+    ) -> None:
+        cls = type(connector)
+        if not cls.sandbox_headers:
+            pytest.skip("the connector declares no sandbox marker")
+        if Environment.LIVE not in cls.capabilities.environments:
+            pytest.skip("the connector has no LIVE environment")
+
+        def leaky(self: Connector, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+            headers = cls.request_headers(self, extra)
+            headers.update(type(self).sandbox_headers)
+            return headers
+
+        variant = type(f"{cls.__name__}Leaky", (cls,), {"request_headers": leaky})
+        with pytest.raises(ConnectorConfigError) as caught:
+            variant(replace(config, environment=Environment.LIVE))
+        assert caught.value.code == "CONNECTOR_CONFIG"
 
     # ------------------------------------------------------------------ 23: doctor
 

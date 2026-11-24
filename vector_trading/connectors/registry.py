@@ -158,6 +158,7 @@ def _load_builtins() -> None:
 
     register(fake.FakeConnector)
     register(fake.FakeOtpConnector)
+    register(fake.FakeSharedHostConnector)
 
 
 def _entry_points() -> list[metadata.EntryPoint]:

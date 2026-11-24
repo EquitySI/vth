@@ -1,14 +1,16 @@
 # 11. Connectors: `pbt connectors`
 
-Sources: [Spec 33](../../specs/33_LIVE_CONNECTORS.md) (the contract, decisions D1-D12, deltas C1-C12).
+Sources: [Spec 33](../../specs/33_LIVE_CONNECTORS.md) (the contract, decisions D1-D12, deltas C1-C13).
 Conventions (flags, envelope, exit codes) are in [01_conventions.md](01_conventions.md); the JSON fields
 are in [07_json_schemas.md](07_json_schemas.md) sections 4.33-4.44.
 
 A **connector** is the adapter to one venue. An **account** is the addressable unit, written
 `<connector>:<account>` (`fake:main`), with an environment `SANDBOX` (the venue's test host) or `LIVE`.
-Core ships two in-memory connectors, `fake` (one credentials step) and `fake-otp` (credentials, then a
-one-time code); real venues are installed packages. Every command calls the connector service; the CLI
-holds no guard of its own.
+Core ships three in-memory connectors, `fake` (one credentials step), `fake-otp` (credentials, then a
+one-time code) and `fake-shared` (a sandbox that shares the production host); real venues are installed
+packages. A venue may run its demo trading on the production host behind a marker header (OKX sends
+`x-simulated-trading: 1`), and the connector owns that marker: the CLI never sets it. Every command
+calls the connector service; the CLI holds no guard of its own.
 
 ## 1. Commands
 

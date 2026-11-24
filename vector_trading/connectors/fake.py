@@ -65,7 +65,7 @@ from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.atomic import atomic_write
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Mapping
 
     import httpx
 
@@ -75,6 +75,7 @@ __all__ = [
     "SANDBOX_HOST",
     "FakeConnector",
     "FakeOtpConnector",
+    "FakeSharedHostConnector",
     "FakeTransport",
 ]
 
@@ -83,12 +84,16 @@ logger = logging.getLogger(__name__)
 #: The only accepted one-time code. Deterministic on purpose: no clock race, no randomness.
 OTP_CODE = "123456"
 
-#: The host a live fake account would use; the sandbox base URL must differ from it.
+#: The host a live fake account would use; the sandbox base URL of the plain fakes differs.
 PRODUCTION_HOST = "production.fake.invalid"
 
 SANDBOX_HOST = "sandbox.fake.invalid"
 SANDBOX_BASE_URL = f"https://{SANDBOX_HOST}"
 PRODUCTION_BASE_URL = f"https://{PRODUCTION_HOST}"
+
+#: The marker the shared-host fake sends on every sandbox request (the OKX shape).
+SHARED_MARKER_HEADER = "x-fake-sandbox"
+SHARED_MARKER_VALUE = "1"
 
 #: Venue status words the fake speaks, and what each normalizes to. Anything else is UNKNOWN.
 VENUE_STATUSES: dict[str, OrderStatus] = {
@@ -344,6 +349,7 @@ class FakeTransport:
         self._owner = owner
         self.writes = 0
         self.hosts: list[str] = []
+        self.headers: list[dict[str, str]] = []
         self._failure: ConnectorError | None = None
 
     def inject(self, kind: str) -> None:
@@ -384,7 +390,14 @@ class FakeTransport:
 class _FakeBase(Connector):
     """Shared account, order book and fill log (memory, or a file store); subclasses add auth."""
 
-    production_hosts: ClassVar[tuple[str, ...]] = (PRODUCTION_HOST,)
+    hosts: ClassVar[Mapping[Environment, tuple[str, ...]]] = {
+        Environment.SANDBOX: (SANDBOX_HOST,),
+        Environment.LIVE: (PRODUCTION_HOST,),
+    }
+    base_urls: ClassVar[Mapping[Environment, str]] = {
+        Environment.SANDBOX: SANDBOX_BASE_URL,
+        Environment.LIVE: PRODUCTION_BASE_URL,
+    }
 
     def __init__(
         self,
@@ -423,16 +436,11 @@ class _FakeBase(Connector):
         """The JSON order book of this account, or ``None`` when the fake is in memory."""
         return self._store_path
 
-    def resolve_base_url(self, environment: Environment) -> str | None:
-        """Sandbox and live talk to different (fake) hosts; an explicit ``base_url`` wins."""
-        if self.config.base_url:
-            return self.config.base_url
-        return PRODUCTION_BASE_URL if environment is Environment.LIVE else SANDBOX_BASE_URL
-
     def _request(self, method: str, path: str) -> None:
         """Record the request this operation would send; writes are the non-GET ones."""
         base = self.resolve_base_url(self.config.environment) or ""
         self.transport.hosts.append(urlparse(base).hostname or "")
+        self.transport.headers.append(self.request_headers())
         if method != "GET":
             self.transport.writes += 1
         logger.debug("fake venue %s %s", method, path)
@@ -676,6 +684,7 @@ class _FakeBase(Connector):
         if self._authenticated:
             return None
         self._check_credentials(inputs)
+        self._request("GET", "/session")
         self._mark_authenticated()
         logger.debug("connector %s account %s authenticated", self.id, self.config.account)
         return None
@@ -684,6 +693,7 @@ class _FakeBase(Connector):
         """Return the fixed instrument list; no authentication is needed."""
         self._maybe_fail()
         self.require_connected()
+        self._request("GET", "/instruments")
         return list(_INSTRUMENTS)
 
     async def constraints(self, symbol: str) -> Constraints:
@@ -906,7 +916,31 @@ class FakeConnector(_FakeBase):
     fields: ClassVar[tuple[FieldSpec, ...]] = _CREDENTIAL_FIELDS
     auth_steps: ClassVar[tuple[AuthStep, ...]] = (_CREDENTIAL_STEP,)
     capabilities: ClassVar[Capabilities] = _CAPABILITIES
-    production_hosts: ClassVar[tuple[str, ...]] = (PRODUCTION_HOST,)
+
+
+@register
+class FakeSharedHostConnector(FakeConnector):
+    """A demo venue that runs its sandbox on the production host behind a marker header.
+
+    This is the OKX shape of Spec 33 C13: ``SANDBOX`` and ``LIVE`` share one host, so every
+    sandbox request must carry ``x-fake-sandbox: 1`` and every live request must not.
+    """
+
+    id = "fake-shared"
+    name = "Fake shared-host connector"
+    version = "1.0.0"
+    description = "In-memory venue whose demo trading shares the production host; no network."
+    hosts: ClassVar[Mapping[Environment, tuple[str, ...]]] = {
+        Environment.SANDBOX: (PRODUCTION_HOST,),
+        Environment.LIVE: (PRODUCTION_HOST,),
+    }
+    sandbox_headers: ClassVar[Mapping[str, str]] = {
+        SHARED_MARKER_HEADER: SHARED_MARKER_VALUE,
+    }
+    base_urls: ClassVar[Mapping[Environment, str]] = {
+        Environment.SANDBOX: PRODUCTION_BASE_URL,
+        Environment.LIVE: PRODUCTION_BASE_URL,
+    }
 
 
 @register
@@ -920,7 +954,6 @@ class FakeOtpConnector(_FakeBase):
     fields: ClassVar[tuple[FieldSpec, ...]] = _CREDENTIAL_FIELDS
     auth_steps: ClassVar[tuple[AuthStep, ...]] = (_CREDENTIAL_STEP, _OTP_STEP, _COMPLETE_STEP)
     capabilities: ClassVar[Capabilities] = _CAPABILITIES
-    production_hosts: ClassVar[tuple[str, ...]] = (PRODUCTION_HOST,)
 
     async def auth(self, inputs: dict[str, str]) -> AuthStep | None:
         """Ask for credentials, then the fixed OTP, then return None."""
