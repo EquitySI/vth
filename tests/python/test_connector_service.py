@@ -455,13 +455,22 @@ async def test_a_live_account_with_live_enabled_and_a_cap_sends(svc: ConnectorSe
 
 
 @sync
-async def test_an_order_above_the_cap_is_halted_before_the_venue(svc: ConnectorService) -> None:
+async def test_an_order_above_the_cap_is_a_constraint_before_the_venue(
+    svc: ConnectorService,
+) -> None:
     await ready(svc, max_order_value="100")
-    with pytest.raises(AccountHalted) as caught:
+    with pytest.raises(ConstraintViolation) as caught:
         await svc.submit("fake:main", BUY, dry_run=False)
-    assert caught.value.details == {"reason": "max_order_value", "guard": "order_value"}
+    assert caught.value.code == "ORDER_CONSTRAINT"
+    assert caught.value.details["guard"] == "order_value"
+    assert caught.value.problems[0]["field"] == "max_order_value"
+    assert caught.value.problems[0]["message"] == (
+        "order c1 is worth 310.00, above max_order_value 100 by 210.00"
+    )
     assert await writes(svc) == 0
     (row,) = audit_rows(svc)
+    assert row["error"]["code"] == "ORDER_CONSTRAINT"
+    assert row["sent"] is False
     assert row["risk"]["cap"] == "100"
     assert row["risk"]["order_value"] == "310.00"
     assert row["risk"]["ok"] is False
@@ -475,8 +484,13 @@ async def test_the_halt_file_stops_submits_until_resume(svc: ConnectorService) -
     assert svc.get_account("fake:main")["halted"] is True
     with pytest.raises(AccountHalted) as caught:
         await svc.submit("fake:main", BUY, dry_run=False)
+    assert caught.value.code == "CONNECTOR_HALTED"
     assert caught.value.details["reason"] == "halt"
+    assert caught.value.details["guard"] == "halt"
     assert await writes(svc) == 0
+    (row,) = audit_rows(svc)
+    assert row["error"]["code"] == "CONNECTOR_HALTED"
+    assert row["sent"] is False
     svc.resume("fake:main")
     await svc.submit("fake:main", BUY, dry_run=False)
     assert await writes(svc) == 1
@@ -488,10 +502,15 @@ async def test_daily_order_cap_counts_new_ids_only(svc: ConnectorService, clock:
     await svc.submit("fake:main", BUY, dry_run=False)
     repeat = await svc.submit("fake:main", BUY, dry_run=False)
     assert repeat["ack"]["duplicate"] is True
-    with pytest.raises(AccountHalted) as caught:
+    with pytest.raises(ConstraintViolation) as caught:
         await svc.submit("fake:main", {**BUY, "client_order_id": "c2"}, dry_run=False)
-    assert caught.value.details["reason"] == "max_orders_per_day"
+    assert caught.value.code == "ORDER_CONSTRAINT"
+    assert caught.value.problems[0]["field"] == "max_orders_per_day"
+    assert caught.value.problems[0]["message"] == (
+        "2 orders today, above max_orders_per_day 1 by 1"
+    )
     assert await writes(svc) == 1
+    assert audit_rows(svc)[-1]["error"]["code"] == "ORDER_CONSTRAINT"
     clock.advance(days=1)
     await svc.submit("fake:main", {**BUY, "client_order_id": "c2"}, dry_run=False)
     assert await writes(svc) == 2
@@ -501,9 +520,15 @@ async def test_daily_order_cap_counts_new_ids_only(svc: ConnectorService, clock:
 async def test_daily_notional_cap(svc: ConnectorService) -> None:
     await ready(svc, max_order_value="1000", max_notional_per_day="500")
     await svc.submit("fake:main", BUY, dry_run=False)
-    with pytest.raises(AccountHalted) as caught:
+    with pytest.raises(ConstraintViolation) as caught:
         await svc.submit("fake:main", {**BUY, "client_order_id": "c2"}, dry_run=False)
-    assert caught.value.details["reason"] == "max_notional_per_day"
+    assert caught.value.code == "ORDER_CONSTRAINT"
+    assert caught.value.problems[0]["field"] == "max_notional_per_day"
+    assert caught.value.problems[0]["message"] == (
+        "today's notional would be 620.00, above max_notional_per_day 500 by 120.00"
+    )
+    assert await writes(svc) == 1
+    assert audit_rows(svc)[-1]["error"]["code"] == "ORDER_CONSTRAINT"
 
 
 @sync
@@ -823,9 +848,10 @@ async def test_a_submit_cancelled_after_the_send_is_audited_and_counted(
     assert row["sent"] is True
     assert row["client_order_id"] == "c1"
     # The interrupted order counts against the daily cap: a second id is refused.
-    with pytest.raises(AccountHalted) as caught:
+    with pytest.raises(ConstraintViolation) as caught:
         await svc.submit("fake:main", {**BUY, "client_order_id": "c2"}, dry_run=False)
-    assert caught.value.details["reason"] == "max_orders_per_day"
+    assert caught.value.code == "ORDER_CONSTRAINT"
+    assert caught.value.problems[0]["field"] == "max_orders_per_day"
     assert await writes(svc) == 1
 
 
@@ -918,7 +944,12 @@ async def test_a_cap_lowered_during_the_guard_stops_the_send(
         store.save(replace(document, max_order_value=Decimal("100")))
 
     venue(svc).during = lower
-    with pytest.raises(AccountHalted) as caught:
+    with pytest.raises(ConstraintViolation) as caught:
         await svc.submit("fake:main", BUY, dry_run=False)
-    assert caught.value.details == {"reason": "max_order_value", "guard": "order_value"}
+    assert caught.value.code == "ORDER_CONSTRAINT"
+    assert caught.value.details["guard"] == "order_value"
+    assert caught.value.problems[0]["field"] == "max_order_value"
+    assert caught.value.problems[0]["message"] == (
+        "order c1 is worth 310.00, above max_order_value 100 by 210.00"
+    )
     assert await writes(svc) == 0
