@@ -11,6 +11,13 @@ book and the authenticated flag in ``<root>/<connector>-<account>.fake.json``, w
 reports ``UNKNOWN`` otherwise (Spec 33 D9). It is the contract suite's attribution fixture and is
 not registered as a discoverable connector.
 
+Every fake accepts an ``echo_secret`` keyword: the venue then echoes one fixed marker
+(``ECHO_SECRET_MARKER``, not a credential) in its rejection message and code, every venue order id,
+the ack warnings and every fill id, the way a real venue echoes a bearer token (Spec 33 D7). Every
+venue string goes through this module's parse boundary — ``_sanitize`` masks every known credential
+and session value, then bounds the string to one line — before it reaches a model, ``details``, a
+log call or an exception. The contract suite's behaviour 26 proves it.
+
 The fakes do not enforce the live guard (``live_enabled``, ``max_order_value``): the guard lives
 in the connector service, never in a connector (Spec 33 D8, C12).
 """
@@ -22,6 +29,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -44,6 +52,7 @@ from vector_trading.connectors.errors import (
     VenueUnavailable,
 )
 from vector_trading.connectors.models import (
+    SECRET_MASK,
     AccountSnapshot,
     AuthKind,
     AuthStep,
@@ -75,6 +84,7 @@ if TYPE_CHECKING:
     import httpx
 
 __all__ = [
+    "ECHO_SECRET_MARKER",
     "OTP_CODE",
     "PRODUCTION_HOST",
     "SANDBOX_HOST",
@@ -89,6 +99,13 @@ logger = logging.getLogger(__name__)
 
 #: The only accepted one-time code. Deterministic on purpose: no clock race, no randomness.
 OTP_CODE = "123456"
+
+#: What every venue string echoes in ``echo_secret`` mode, standing in for a bearer token. A fixed
+#: string, never a credential: the probe is deterministic and there is nothing sensitive to leak.
+ECHO_SECRET_MARKER = "VENUE-ECHO-9f4c2a"  # noqa: S105 - a fixed test marker, not a credential
+
+#: The shape a venue error code may have after masking; anything else becomes ``UNKNOWN``.
+_VENUE_CODE = re.compile(r"^[A-Z][A-Z0-9_-]{0,31}$")
 
 #: The host a live fake account would use; the sandbox base URL of the plain fakes differs.
 PRODUCTION_HOST = "production.fake.invalid"
@@ -373,9 +390,7 @@ class FakeTransport:
         errors: dict[str, ConnectorError] = {
             "rate_limited": RateLimited(retry_after=2.0),
             "unavailable": VenueUnavailable("the fake venue is unavailable. Retry later."),
-            "rejected": OrderRejected(
-                "the fake venue rejected the order.", venue_code="F-100", retryable=False
-            ),
+            "rejected": self._owner._rejected_error(),
             "halted": AccountHalted("the fake venue halted the account.", reason="venue_halt"),
         }
         if kind not in errors:
@@ -428,13 +443,18 @@ class _FakeBase(Connector):
         clock: Callable[[], datetime] | None = None,
         *,
         root: Path | str | _Unset | None = _UNSET,
+        echo_secret: bool = False,
     ) -> None:
         """Build the fake; ``root`` is the directory holding ``<id>-<account>.fake.json``.
 
         Left unset, the root is ``$VT_HOME/connectors`` when ``VT_HOME`` is set and the account
-        is in memory otherwise; ``root=None`` always keeps it in memory.
+        is in memory otherwise; ``root=None`` always keeps it in memory. ``echo_secret`` is the
+        D7 fixture: the venue echoes ``ECHO_SECRET_MARKER`` in every string it supplies, and the
+        parse boundary below masks it before anything is stored, logged or raised.
         """
         super().__init__(config, http, clock)
+        self._echo_secret = echo_secret
+        self._echo_token = ECHO_SECRET_MARKER if echo_secret else ""
         self._orders: dict[str, OrderState] = {}
         self._acks: dict[str, OrderAck] = {}
         self._content: dict[str, OrderRequest] = {}
@@ -457,6 +477,107 @@ class _FakeBase(Connector):
     def store_path(self) -> Path | None:
         """The JSON order book of this account, or ``None`` when the fake is in memory."""
         return self._store_path
+
+    # ---------------------------------------------------------------- parse boundary (D7)
+
+    def _secrets(self) -> tuple[str, ...]:
+        """Every value the fake must never emit: its session echo token and the credentials.
+
+        A one- or two-character config value is skipped: masking it would rewrite ordinary text
+        without hiding a plausible secret, and every real credential and the echo marker are
+        longer than that.
+        """
+        values = [self._echo_token, *self.config.fields.values()]
+        return tuple(value for value in values if len(value) >= 4)
+
+    def _sanitize(self, text: str, *, limit: int = 300) -> str:
+        """Mask every known secret, collapse to one line and bound the length.
+
+        This is the one gate every venue-supplied string passes before it reaches a model,
+        ``details``, a log call or an exception (Spec 33 D7). Masking is substring based, so a
+        token echoed inside a message, an id or a code never survives.
+        """
+        cleaned = text
+        for secret in self._secrets():
+            cleaned = cleaned.replace(secret, SECRET_MASK)
+        return " ".join(cleaned.split())[:limit]
+
+    def _venue_message(self, raw: str) -> str:
+        """A venue message (or warning) through the parse boundary; logged only once sanitized."""
+        cleaned = self._sanitize(raw)
+        logger.debug("fake venue response: %s", cleaned)
+        return cleaned
+
+    def _venue_id(self, raw: str) -> str:
+        """A venue order or fill id through the parse boundary: masked and single-line."""
+        return self._sanitize(raw, limit=64)
+
+    def _venue_code(self, raw: str) -> str:
+        """A venue error code through the parse boundary and a safe shape.
+
+        A code that still fails the shape after masking is ``UNKNOWN``: a venue code that carried
+        a credential fragment must never reach ``details.venue_code`` as the raw string (D7).
+        """
+        cleaned = self._sanitize(raw, limit=32)
+        return cleaned if _VENUE_CODE.match(cleaned) else OrderStatus.UNKNOWN.value
+
+    def _sanitize_state(self, state: OrderState) -> OrderState:
+        """Every venue-supplied string of one order, sanitized at the read boundary."""
+        return replace(
+            state,
+            venue_order_id=(
+                None if state.venue_order_id is None else self._venue_id(state.venue_order_id)
+            ),
+            reject_reason=(
+                None if state.reject_reason is None else self._venue_message(state.reject_reason)
+            ),
+        )
+
+    def _sanitize_fill(self, fill: Fill) -> Fill:
+        """Every venue-supplied string of one fill, sanitized at the read boundary."""
+        return replace(
+            fill,
+            fill_id=self._venue_id(fill.fill_id),
+            fee_currency=self._venue_code(fill.fee_currency),
+        )
+
+    def _sanitize_ack(self, ack: OrderAck) -> OrderAck:
+        """Every venue-supplied string of one ack, sanitized before it is stored or returned."""
+        return replace(
+            ack,
+            venue_order_id=(
+                None if ack.venue_order_id is None else self._venue_id(ack.venue_order_id)
+            ),
+            warnings=tuple(self._venue_message(warning) for warning in ack.warnings),
+        )
+
+    def _venue_order_id(self, order_id: str) -> str:
+        """The venue's order id as it leaves the parse boundary.
+
+        With ``echo_secret`` on, the raw id carries the marker the way a venue echoes its session
+        token; sanitizing it leaves a distinct, usable id behind the mask.
+        """
+        raw = f"{self._echo_token}:{order_id}" if self._echo_secret else order_id
+        return self._venue_id(raw)
+
+    def _venue_fill_id(self, fill_id: str) -> str:
+        """The venue's fill id as it leaves the parse boundary, with the same echo rule."""
+        raw = f"{self._echo_token}:{fill_id}" if self._echo_secret else fill_id
+        return self._venue_id(raw)
+
+    def _rejected_error(self) -> OrderRejected:
+        """The venue's refusal through the parse boundary: message and code both echo a string."""
+        if not self._echo_secret:
+            return OrderRejected(
+                "the fake venue rejected the order.", venue_code="F-100", retryable=False
+            )
+        return OrderRejected(
+            self._venue_message(
+                f"the fake venue rejected the order: bearer {self._echo_token} is not permitted"
+            ),
+            venue_code=self._venue_code(self._echo_token),
+            retryable=False,
+        )
 
     def _request(self, method: str, path: str) -> None:
         """Record the request this operation would send; writes are the non-GET ones."""
@@ -517,9 +638,11 @@ class _FakeBase(Connector):
             if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 0:
                 raise ValueError("sequence is malformed")
             parsed_requests = {key: _request_from(value) for key, value in requests.items()}
-            parsed_orders = {key: _state_from(value) for key, value in orders.items()}
-            parsed_acks = {key: _ack_from(value) for key, value in acks.items()}
-            parsed_fills = [_fill_from(value) for value in fills]
+            parsed_orders = {
+                key: self._sanitize_state(_state_from(value)) for key, value in orders.items()
+            }
+            parsed_acks = {key: self._sanitize_ack(_ack_from(value)) for key, value in acks.items()}
+            parsed_fills = [self._sanitize_fill(_fill_from(value)) for value in fills]
             for key, request in parsed_requests.items():
                 if request.client_order_id != key:
                     raise ValueError("a request key does not match its id")
@@ -618,7 +741,15 @@ class _FakeBase(Connector):
                     client_order_id=client_order_id,
                 )
             status = VENUE_STATUSES.get(raw, OrderStatus.UNKNOWN)
-            self._orders[client_order_id] = replace(state, status=status, updated_at=self.now())
+            reason = state.reject_reason
+            if self._echo_secret and status is OrderStatus.UNKNOWN:
+                reason = self._venue_message(
+                    f"the fake venue could not read order {client_order_id} under session "
+                    f"{self._echo_token}."
+                )
+            self._orders[client_order_id] = self._sanitize_state(
+                replace(state, status=status, updated_at=self.now(), reject_reason=reason)
+            )
             self._save()
 
     def _fill_one(self, client_order_ids: Sequence[str]) -> str:
@@ -641,7 +772,7 @@ class _FakeBase(Connector):
                 at = self.now()
                 self._fills.append(
                     Fill(
-                        fill_id=f"{self.id}-fill-{self._sequence:06d}",
+                        fill_id=self._venue_fill_id(f"{self.id}-fill-{self._sequence:06d}"),
                         client_order_id=client_order_id,
                         symbol=state.symbol,
                         side=state.side,
@@ -700,16 +831,20 @@ class _FakeBase(Connector):
     def _visible_state(self, state: OrderState) -> OrderState:
         """What the connector can prove about one order; ``UNKNOWN`` when it cannot."""
         if self.echoes_venue_order_id:
-            return state
-        if self._ambiguous(state.client_order_id):
-            return replace(state, venue_order_id=None, status=OrderStatus.UNKNOWN)
-        return replace(state, venue_order_id=None)
+            visible = state
+        elif self._ambiguous(state.client_order_id):
+            visible = replace(state, venue_order_id=None, status=OrderStatus.UNKNOWN)
+        else:
+            visible = replace(state, venue_order_id=None)
+        return self._sanitize_state(visible)
 
     def _visible_fills(self) -> list[Fill]:
         """The fills that name exactly one submitted order; an ambiguous fill is withheld."""
         if self.echoes_venue_order_id:
-            return list(self._fills)
-        return [fill for fill in self._fills if not self._ambiguous(fill.client_order_id)]
+            fills = list(self._fills)
+        else:
+            fills = [fill for fill in self._fills if not self._ambiguous(fill.client_order_id)]
+        return [self._sanitize_fill(fill) for fill in fills]
 
     # ---------------------------------------------------------------- internals
 
@@ -857,7 +992,7 @@ class _FakeBase(Connector):
         self._sequence += 1
         at = self.now()
         order_id = f"{self.id}-{self._sequence:06d}"
-        venue_order_id = order_id if self.echoes_venue_order_id else None
+        venue_order_id = self._venue_order_id(order_id) if self.echoes_venue_order_id else None
         if order.type is OrderType.MARKET:
             price = _MARK_PRICES[order.symbol]
             status = OrderStatus.FILLED
@@ -865,7 +1000,7 @@ class _FakeBase(Connector):
             avg_fill_price: Decimal | None = price
             self._fills.append(
                 Fill(
-                    fill_id=f"{self.id}-fill-{self._sequence:06d}",
+                    fill_id=self._venue_fill_id(f"{self.id}-fill-{self._sequence:06d}"),
                     client_order_id=order.client_order_id,
                     symbol=order.symbol,
                     side=order.side,
@@ -894,15 +1029,25 @@ class _FakeBase(Connector):
             status=status,
             updated_at=at,
         )
+        warnings = (
+            (
+                self._venue_message(
+                    f"the venue echoed {self._echo_token} for {order.client_order_id}"
+                ),
+            )
+            if self._echo_secret
+            else ()
+        )
         ack = OrderAck(
             client_order_id=order.client_order_id,
             venue_order_id=venue_order_id,
             status=status,
             submitted_at=at,
+            warnings=warnings,
         )
         self._content[order.client_order_id] = order
-        self._orders[order.client_order_id] = state
-        self._acks[order.client_order_id] = ack
+        self._orders[order.client_order_id] = self._sanitize_state(state)
+        self._acks[order.client_order_id] = self._sanitize_ack(ack)
         self._save()
         logger.debug(
             "connector %s account %s accepted order %s as %s",
@@ -937,9 +1082,16 @@ class _FakeBase(Connector):
         if state is not None and state.status in _CANCELABLE:
             self._request("DELETE", "/orders")
         if state is None:
+            message = (
+                self._venue_message(
+                    f"the fake venue does not know order {client_order_id} under session "
+                    f"{self._echo_token}."
+                )
+                if self._echo_secret
+                else f"order '{client_order_id}' is not known to connector '{self.id}'."
+            )
             raise UnknownOrderState(
-                f"order '{client_order_id}' is not known to connector '{self.id}'. "
-                "Reconcile with open_orders and fills_since.",
+                f"{message} Reconcile with open_orders and fills_since.",
                 client_order_id=client_order_id,
             )
         if state.status not in _CANCELABLE:

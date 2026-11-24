@@ -20,6 +20,7 @@ from vector_trading.connectors.errors import (
     ConstraintViolation,
 )
 from vector_trading.connectors.fake import (
+    ECHO_SECRET_MARKER,
     FakeConnector,
     FakeNoIdEchoConnector,
     FakeOtpConnector,
@@ -44,8 +45,9 @@ MARKER = ConnectorContract.secret_marker
 
 
 class _FakeContract(ConnectorContract):
-    connector_class: type[Connector]
+    connector_class: type[FakeConnector]
     connector_id: str
+    echo_secret: bool = False
 
     def credentials(self) -> dict[str, str]:
         return {"api_key": f"key-{MARKER}", "api_secret": f"secret-{MARKER}"}
@@ -64,7 +66,7 @@ class _FakeContract(ConnectorContract):
 
     @pytest.fixture
     def connector(self, config: ConnectorConfig) -> Connector:
-        return self.connector_class(config, root=None)
+        return self.connector_class(config, root=None, echo_secret=self.echo_secret)
 
     @pytest.fixture
     def transport(self, connector: Connector) -> ContractTransport:
@@ -93,6 +95,45 @@ class TestFakeSharedHostContract(_FakeContract):
 class TestFakeNoIdEchoContract(_FakeContract):
     connector_class = FakeNoIdEchoConnector
     connector_id = "fake-no-echo"
+
+
+class _EchoSecretContract(_FakeContract):
+    """The fake with its venue-echo mode on: every venue string carries the fixed marker."""
+
+    connector_class = FakeConnector
+    connector_id = "fake"
+    echo_secret = True
+    echo_marker = ECHO_SECRET_MARKER
+
+
+class TestFakeEchoSecretContract(_EchoSecretContract):
+    """Behaviour 26 passes for a connector that sanitizes every venue string."""
+
+
+class _LeakyCodeConnector(FakeConnector):
+    """The DNSE bug in miniature: the venue's raw ``code`` reaches ``details`` and the message."""
+
+    id = "fake-leaky-code"
+
+    def _venue_code(self, raw: str) -> str:
+        return raw
+
+
+def test_the_sanitization_probe_fails_for_a_connector_that_forwards_code() -> None:
+    """Behaviour 26 must fail when only the message is scrubbed and the code is forwarded."""
+    contract = _EchoSecretContract()
+    connector = _LeakyCodeConnector(
+        ConnectorConfig(
+            connector_id="fake-leaky-code",
+            account="main",
+            environment=Environment.SANDBOX,
+            fields=contract.credentials(),
+        ),
+        root=None,
+        echo_secret=True,
+    )
+    with pytest.raises(AssertionError, match="venue_code"):
+        contract.test_26_venue_strings_are_sanitized(connector, connector.transport)
 
 
 class _GuessingConnector(FakeNoIdEchoConnector):

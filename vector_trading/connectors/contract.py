@@ -11,11 +11,12 @@ records the venue's requests (an in-memory fake or an HTTP mock).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import logging
 import re
-from dataclasses import replace
+from dataclasses import fields, is_dataclass, replace
 from decimal import ROUND_CEILING, Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, ParamSpec, Protocol, TypeVar
 
@@ -51,7 +52,7 @@ from vector_trading.connectors.models import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping, Sequence
+    from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 
     from vector_trading.connectors.base import Connector
 
@@ -134,11 +135,68 @@ def _ceil_to(value: Decimal, step: Decimal) -> Decimal:
     return (value / step).to_integral_value(rounding=ROUND_CEILING) * step
 
 
+def _marker_paths(value: Any, marker: str, path: str) -> list[str]:
+    """Every path inside ``value`` whose text contains ``marker``.
+
+    Models are walked field by field, so a leak names the exact field
+    (``OrderState.venue_order_id``) instead of only the object. Strings, dict keys and every
+    sequence element are checked, which covers ``details``, ``warnings`` and the JSON view of a
+    model.
+    """
+    if isinstance(value, str):
+        return [path] if marker in value else []
+    if isinstance(value, dict):
+        found: list[str] = []
+        for key, item in value.items():
+            if isinstance(key, str) and marker in key:
+                found.append(f"{path}.<key>")
+            found.extend(_marker_paths(item, marker, f"{path}.{key}"))
+        return found
+    if isinstance(value, (list, tuple, set, frozenset)):
+        found = []
+        for index, item in enumerate(value):
+            found.extend(_marker_paths(item, marker, f"{path}[{index}]"))
+        return found
+    if is_dataclass(value) and not isinstance(value, type):
+        found = []
+        for item in fields(value):
+            found.extend(_marker_paths(getattr(value, item.name), marker, f"{path}.{item.name}"))
+        return found
+    return [path] if marker in str(value) else []
+
+
+@contextlib.contextmanager
+def _capture_records() -> Iterator[list[logging.LogRecord]]:
+    """Collect every log record of the connector package, including child loggers."""
+    records: list[logging.LogRecord] = []
+
+    class _Collector(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    handler = _Collector()
+    logger = logging.getLogger("vector_trading.connectors")
+    previous_level = logger.level
+    # The fake logs venue responses at DEBUG; force the package level so a raw log call is caught.
+    logger.setLevel(logging.DEBUG)
+    logger.addHandler(handler)
+    try:
+        yield records
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+
+
 class ConnectorContract:
     """Subclass in a test module; provide ``config``, ``connector`` and ``transport``."""
 
     #: Appears in every credential value and must never appear in any output.
     secret_marker: ClassVar[str] = "MARKER-7f3a9c-do-not-print"  # noqa: S105 - a test marker
+
+    #: The fixed marker a connector's venue-echo fixture returns in every venue-supplied string,
+    #: or ``None`` when the connector has no such fixture. Behaviour 26 runs for every connector;
+    #: one that never echoes a secret has no marker and passes trivially (Spec 33 D7).
+    echo_marker: ClassVar[str | None] = None
 
     # ------------------------------------------------------------------ fixtures to provide
 
@@ -875,3 +933,77 @@ class ConnectorContract:
         self, connector: Connector, transport: ContractTransport
     ) -> None:
         await self._probe_attribution(connector, transport)
+
+    # ------------------------------------------------------------------ 26: venue strings (D7)
+
+    @staticmethod
+    def _assert_no_marker(marker: str, value: Any, label: str) -> None:
+        """Fail when ``marker`` survives in any field or in the model's JSON view."""
+        leaked = _marker_paths(value, marker, label)
+        document = getattr(value, "to_dict", None)
+        if callable(document):
+            leaked.extend(_marker_paths(document(), marker, f"{label}.to_dict()"))
+        assert not leaked, (
+            f"a venue-supplied string leaked the echo marker at {', '.join(leaked)}; sanitize "
+            "every venue string at the parse boundary before it reaches a model, details, a log "
+            "call, an audit row or an exception (Spec 33 D7)."
+        )
+
+    def _assert_error_without_marker(self, marker: str, error: ConnectorError, label: str) -> None:
+        """Fail when ``marker`` survives in ``str``, ``repr``, ``details`` or ``to_dict()``."""
+        view = {"str": str(error), "repr": repr(error), "details": error.details}
+        self._assert_no_marker(marker, view, label)
+
+    @_sync
+    async def test_26_venue_strings_are_sanitized(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        """Every venue-supplied string is sanitized before it reaches the caller (D7).
+
+        The sink list is deliberately redundant: the rejection message, the venue code, the
+        venue order id, an ack warning and every fill id. A connector that scrubs only the
+        message — the bug this behaviour exists for — fails on one of the others.
+        """
+        marker = self.echo_marker
+        if marker is None:
+            return
+        await self._login(connector)
+        instrument = await self._first(connector)
+        with _capture_records() as records:
+            ack = await connector.submit(self.sample_order(instrument, "echo-1"))
+            self._assert_no_marker(marker, ack, "OrderAck")
+            assert ack.warnings, "the venue-echo fixture must put the marker in a warning"
+
+            transport.inject("rejected")
+            rejected = await self._raises(
+                connector.submit(self.sample_order(instrument, "echo-2")), OrderRejected
+            )
+            self._assert_error_without_marker(marker, rejected, "OrderRejected")
+            assert rejected.details.get("venue_code"), "a venue rejection carries its code"
+
+            await connector.submit(self.sample_order(instrument, "echo-cancel"))
+            await connector.cancel("echo-cancel")
+            unknown = await self._raises(connector.cancel("echo-never"), UnknownOrderState)
+            self._assert_error_without_marker(marker, unknown, "UnknownOrderState")
+
+            transport.force_venue_status("echo-1", "???")
+            states = await connector.open_orders()
+            assert states, "the venue-echo fixture must leave an open order"
+            assert any(state.reject_reason for state in states), (
+                "the venue-echo fixture must put the marker in an order field too"
+            )
+            for state in states:
+                self._assert_no_marker(marker, state, f"OrderState[{state.client_order_id}]")
+
+            await self._fill_orders(connector, instrument, 1)
+            page = await connector.fills_since(None)
+            assert page.fills, "the venue-echo fixture must produce a fill"
+            for fill in page.fills:
+                self._assert_no_marker(marker, fill, f"Fill[{fill.fill_id}]")
+
+        for record in records:
+            text = record.getMessage()
+            assert marker not in text, (
+                f"a log record leaked the venue echo marker in {record.name}: {text!r}; "
+                "sanitize venue strings before the log call (Spec 33 D7)."
+            )
