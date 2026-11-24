@@ -538,3 +538,210 @@ export interface SchedulerStatus {
   active_runs: SchedulerActiveRun[];
   counts: SchedulerCounts;
 }
+
+// Connector types (Spec 33, docs/cli/07_json_schemas.md 4.33-4.43).
+// Money and quantities stay decimal strings; the screen formats them through formatMoney.
+export type ConnectorEnvironment = "SANDBOX" | "LIVE";
+export type ConnectorSide = "BUY" | "SELL";
+export type ConnectorOrderType = "MARKET" | "LIMIT";
+export type ConnectorFieldKind = "text" | "password" | "secret" | "otp" | "select";
+export type ConnectorAuthKind = "credentials" | "challenge" | "complete";
+export type ConnectorOrderStatus =
+  | "PENDING"
+  | "NEW"
+  | "PARTIALLY_FILLED"
+  | "FILLED"
+  | "CANCELED"
+  | "REJECTED"
+  | "EXPIRED"
+  | "UNKNOWN";
+
+export interface ConnectorFieldSpec {
+  name: string;
+  label: string;
+  kind: ConnectorFieldKind;
+  required: boolean;
+  secret: boolean;
+  pattern: string | null;
+  help: string;
+  placeholder: string;
+  default: string | null;
+  options: string[];
+}
+
+export interface ConnectorAuthStep {
+  id: string;
+  kind: ConnectorAuthKind;
+  title: string;
+  description: string;
+  fields: ConnectorFieldSpec[];
+  expires_at: string | null;
+  hint: string | null;
+}
+
+export interface ConnectorCapabilities {
+  markets: string[];
+  order_types: ConnectorOrderType[];
+  tifs: ("DAY" | "IOC" | "FOK" | "GTC")[];
+  environments: ConnectorEnvironment[];
+  supports_cancel: boolean;
+  supports_partial_fill: boolean;
+  supports_stream: boolean;
+  instrument_source: string;
+  notes: string;
+}
+
+export interface ConnectorDescriptor {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  fields: ConnectorFieldSpec[];
+  auth_steps: ConnectorAuthStep[];
+  capabilities: ConnectorCapabilities;
+}
+
+export interface ConnectorAccountField {
+  name: string;
+  present: boolean;
+  secret: boolean;
+  required: boolean;
+  fingerprint: string | null;
+  source: "store" | "env" | null;
+}
+
+export interface ConnectorAccountSession {
+  present: boolean;
+  expires_at: string | null;
+}
+
+export interface ConnectorPendingStep {
+  step_id: string;
+  started_at: string;
+  expires_at: string | null;
+}
+
+export interface ConnectorAccount {
+  key: string;
+  connector: string;
+  account: string;
+  environment: ConnectorEnvironment;
+  version: number;
+  fields: ConnectorAccountField[];
+  session: ConnectorAccountSession;
+  pending: ConnectorPendingStep | null;
+  authenticated_at: string | null;
+  live_enabled: boolean;
+  max_order_value: string | null;
+  max_orders_per_day: number | null;
+  max_notional_per_day: string | null;
+  created_at: string;
+  updated_at: string;
+  halted: boolean;
+}
+
+export interface ConnectorAccounts {
+  accounts: ConnectorAccount[];
+}
+
+export interface ConnectorPosition {
+  symbol: string;
+  qty: string;
+  avg_price: string;
+  market_price: string;
+  market_value: string;
+}
+
+export interface ConnectorSnapshot {
+  key: string;
+  account_id: string;
+  environment: ConnectorEnvironment;
+  currency: string;
+  cash: string;
+  equity: string;
+  buying_power: string;
+  positions: ConnectorPosition[];
+  at: string;
+}
+
+export interface ConnectorInstrument {
+  symbol: string;
+  base: string;
+  quote: string;
+  kind: string;
+  market: string;
+  tick_size: string;
+  step_size: string;
+  min_qty: string;
+  max_qty: string;
+  min_notional: string;
+}
+
+export interface ConnectorInstruments {
+  connector: string;
+  account: string | null;
+  instruments: ConnectorInstrument[];
+}
+
+export interface ConnectorOrderState {
+  client_order_id: string;
+  venue_order_id: string | null;
+  symbol: string;
+  side: ConnectorSide;
+  type: ConnectorOrderType;
+  qty: string;
+  filled_qty: string;
+  avg_fill_price: string | null;
+  limit_price: string | null;
+  status: ConnectorOrderStatus;
+  updated_at: string;
+  reject_reason: string | null;
+}
+
+export interface ConnectorAuditRow {
+  at: string;
+  action: "submit" | "cancel";
+  account: string;
+  environment: ConnectorEnvironment;
+  dry_run: boolean;
+  client_order_id: string;
+  sent: boolean;
+  latency_ms: number;
+}
+
+export interface ConnectorOrders {
+  key: string;
+  open_orders: ConnectorOrderState[];
+  history: ConnectorAuditRow[];
+}
+
+export interface ConnectorFill {
+  fill_id: string;
+  client_order_id: string;
+  symbol: string;
+  side: ConnectorSide;
+  qty: string;
+  price: string;
+  fee: string;
+  fee_currency: string;
+  at: string;
+}
+
+export interface ConnectorFillsPage {
+  key: string;
+  fills: ConnectorFill[];
+  cursor: string | null;
+}
+
+export interface ConnectorCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+  fix: string;
+}
+
+export interface ConnectorDoctor {
+  key: string;
+  ok: boolean;
+  checks: ConnectorCheck[];
+}
