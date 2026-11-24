@@ -1,0 +1,280 @@
+# Spec 33: Live Connectors
+
+| | |
+|---|---|
+| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). |
+| **Milestone** | M6 |
+| **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`), `tests/python/test_connector_contract.py` |
+| **Amends** | [Spec 15](15_PAPER_TRADING.md) section 10 (the "custom broker" is this `Connector`), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (one Python carve-out) |
+| **Related** | [03 Data model](03_DATA_MODEL_AND_CONTRACTS.md) sections 9 and 10, [13 CLI](13_CLI.md), [15 Paper trading](15_PAPER_TRADING.md) sections 4.3 and 7, [20 Testing](20_TESTING_AND_QUALITY.md) |
+
+---
+
+## 1. Goal and non-goals
+
+Paper trading ([Spec 15](15_PAPER_TRADING.md)) never sends an order anywhere. This spec adds **live and
+sandbox execution** through one normalized adapter, the `Connector`, so that the paper engine, the
+one-shot live run and the CLI share one contract and one test suite. Core ships the contract, the
+registry and two fake connectors; every real venue is a separate package discovered through an entry
+point.
+
+Non-goals: no venue in core; no autonomous in-engine trading loop (a later card, D12); no order type
+beyond `MARKET` and `LIMIT`; no venue streams or webhooks (polling with `fills_since` reconciles); no
+order routing across venues; no order entry or credential entry on mobile.
+
+## 2. Decisions (frozen; a change needs a CCR)
+
+| ID | Decision |
+|---|---|
+| D1 | **One protocol.** `Connector` carries the [Spec 15](15_PAPER_TRADING.md) section 4.3 `Broker` methods with identical semantics (`connect`, `close`, `account`, `submit`, `cancel`, `open_orders`, `fills_since`) plus `instruments`, `constraints`, `capabilities`, `fields`, `auth_steps`. The Spec 15 "custom broker" is this object. |
+| D2 | **Connectors are Python; money rules stay in Rust.** A venue needs signed HTTP, token refresh and multi-step one-time codes, written by people outside this repository. Order checks and risk limits stay in `crates/vt-core` and are reached through `_core` (the `Simulator` limits `max_order_value` and `max_orders_per_bar`). A connector never owns a risk rule. |
+| D3 | **No venue in core.** Core has the contract, the registry, the credential and auth machinery and the `fake` connectors. A venue is a package that declares an entry point in the group `vector_trading.connectors`. `make check` stays network-free. |
+| D4 | **Auth is a declarative step machine.** A connector declares an ordered tuple of `AuthStep` descriptors; each names its inputs (`FieldSpec`), never its rendering. Every client renders the same descriptors. The pending step is persisted server-side so a wizard resumes after a reload or from another client. |
+| D5 | **One vocabulary, `Decimal` everywhere.** Money and quantity are `Decimal` in Python and **strings** in JSON; a `float` is rejected at construction. Datetimes are aware UTC, written `...Z`. Documents use the envelope `{"ok", "schema", "data"}` of [Spec 13](13_CLI.md). |
+| D6 | **The account is the addressable unit**, written `<connector>:<account>`. It stores an `environment` (`SANDBOX` or `LIVE`) from `capabilities.environments`; the venue maps it to its own test host. |
+| D7 | **Secrets never leave the machine unencrypted.** Credentials and session tokens are stored encrypted by the connector service; the API returns `present: true` and a masked fingerprint only. No secret appears in logs, events, audit rows, errors or `repr`. |
+| D8 | **Dry run by default; reaching a venue is an explicit state.** The service sends nothing unless the call carries `dry_run=false`. A `SANDBOX` account may send with a `max_order_value` cap and no `live_enabled`; a `LIVE` account needs `live_enabled` **and** `max_order_value`. A per-account `halt` file stops submits. Every submit writes an append-only audit row. The guard lives **only in the connector service**, never in a connector (C7, C12). |
+| D9 | **Idempotency is mandatory.** `client_order_id` is required and chosen by the caller. A repeat with the same content returns the existing `OrderAck` with `duplicate: true`; the same id with different content is `ORDER_DUPLICATE`. `open_orders` plus `fills_since` is the only reconciliation path; `UNKNOWN` is a legal status and is never guessed into `FILLED`. |
+| D10 | **Constraints are normalized and enforced locally.** Each `Instrument` carries `tick_size`, `step_size`, `min_qty`, `max_qty`, `min_notional`. A violating request fails as `ORDER_CONSTRAINT` with `problems`, before any network call. |
+| D11 | **CLI first.** `pbt connectors ...` is the agent surface; the API wraps the same service; the TUI, web and desktop clients read it; mobile is read-only. |
+| D12 | **Live trading stays a one-shot call per bar** (`pbt live run`). The autonomous loop is a later card. |
+
+Contract deltas accepted with the plan: **C1** an entry point may resolve to a class or to a zero-argument
+callable (or collection) returning classes, and `register_all` accepts either; **C2** `OrderAck.duplicate`;
+**C3** the `FillsPage.cursor` resume token (section 5.4); **C4** the base class tracks the pending step;
+**C5** `problems` is `list[{"field","message"}]`; **C6** exit code 5 for retryable errors; **C7** the
+dry-run gate above; **C8** optional `refresh()`; **C9** `production_hosts` and `resolve_base_url`; **C10**
+API paths and status map; **C11** the carve-outs in Specs 19 and 25; **C12** `options` holds venue knobs
+only.
+
+## 3. Models (`vector_trading/connectors/models.py`)
+
+All models are frozen dataclasses with `to_dict()`. `Decimal` fields reject `float`; `to_dict()` writes
+money as strings and datetimes as `YYYY-MM-DDTHH:MM:SSZ`.
+
+```
+FieldKind   = text | password | secret | otp | select
+AuthKind    = credentials | challenge | complete
+Environment = SANDBOX | LIVE
+Side        = BUY | SELL
+OrderType   = MARKET | LIMIT
+TimeInForce = DAY | IOC | FOK | GTC
+OrderStatus = PENDING | NEW | PARTIALLY_FILLED | FILLED | CANCELED | REJECTED | EXPIRED | UNKNOWN
+
+FieldSpec(name, label, kind, required=True, secret, pattern, help, placeholder, default, options)
+AuthStep(id, kind, title, description, fields, expires_at, hint)
+Capabilities(markets, order_types, tifs, environments, supports_cancel,
+             supports_partial_fill, supports_stream, instrument_source, notes)
+Instrument(symbol, base, quote, kind, market, tick_size, step_size, min_qty, max_qty, min_notional)
+Constraints            # derived from Instrument; ok(request) -> [ConstraintViolation]
+Position(symbol, qty, avg_price, market_price, market_value)
+AccountSnapshot(account_id, environment, currency, cash, equity, buying_power, positions, at)
+OrderRequest(client_order_id, symbol, side, type, qty, limit_price, tif, reduce_only, note)
+OrderAck(client_order_id, venue_order_id, status, submitted_at, warnings, duplicate=False)
+OrderState(client_order_id, venue_order_id, symbol, side, type, qty, filled_qty,
+           avg_fill_price, limit_price, status, updated_at, reject_reason)
+Fill(fill_id, client_order_id, symbol, side, qty, price, fee, fee_currency, at)
+FillsPage(fills, cursor)
+Check(name, ok, detail, fix)
+ConnectorConfig(connector_id, account, environment, fields, options, base_url)
+```
+
+Rules:
+
+- `FieldKind.select` needs a non-empty `options` tuple (for example a second-factor method); no other kind
+  may carry `options`. `password`, `secret` and `otp` fields are always `secret`.
+- `ConnectorConfig.fields` holds credential values and is never serialized: `to_dict()` writes a mask and
+  `repr` lists names only. `options` is for **venue knobs only**; the live guard is not an option (C12).
+- `open_orders` returns `PENDING`, `NEW`, `PARTIALLY_FILLED` and `UNKNOWN` orders, so an unresolved order
+  stays visible for reconciliation.
+
+## 4. The `Connector` class (`base.py`)
+
+```python
+class Connector(ABC):
+    id, name, version, description          # id matches [a-z0-9-]+
+    fields: tuple[FieldSpec, ...]
+    auth_steps: tuple[AuthStep, ...]        # auth_steps[0].kind == credentials
+    capabilities: Capabilities
+    production_hosts: tuple[str, ...] = ()  # hosts that move real money (C9)
+    def __init__(config, http=None, clock=None)
+
+    connected / authenticated               # read-only properties
+    def resolve_base_url(environment) -> str | None
+    def next_step() -> AuthStep | None      # the pending step, None once authenticated (C4)
+    def set_pending(step) / reset_pending() # tracked by the base class, called by auth()
+
+    async def connect() / close()           # idempotent
+    async def auth(inputs) -> AuthStep | None
+    async def refresh() -> bool             # optional, default False (C8)
+    async def instruments() / constraints(symbol) / account()
+    async def submit(order) -> OrderAck
+    async def cancel(client_order_id) -> None
+    async def open_orders() -> list[OrderState]
+    async def fills_since(cursor) -> FillsPage
+    async def doctor() -> list[Check]       # credentials, permissions, clock_skew, ip_allowlist
+```
+
+- Every method is `async`. Venue-specific methods are abstract.
+- `_mark_connected`, `_mark_disconnected` and `_mark_authenticated` are protected: only the subclass
+  records state; callers read `connected` and `authenticated`.
+- **Pending step (C4).** The base class starts with `auth_steps[0]` pending. A subclass calls
+  `set_pending(step)` when it issues a challenge and `_mark_authenticated()` when the plan ends;
+  `reset_pending()` restarts at the first step (an expired challenge). An unauthenticated operation
+  raises `AuthRequired` whose `details.step` is `next_step()`, the real pending step, never a fallback.
+- **Base URL (C9).** `resolve_base_url(environment)` returns the config's `base_url` or the venue default.
+  The constructor refuses a `SANDBOX` config that resolves to a host in `production_hosts`
+  (`CONNECTOR_CONFIG`, `field: "base_url"`), whether the URL was explicit or a default.
+- `check_constraints(instrument, request)` raises `ConstraintViolation` for off-step quantity, below
+  `min_qty`, above `max_qty`, off-tick limit price and a notional below `min_notional`. It is the only
+  local order check in a connector.
+
+## 5. Behaviour
+
+### 5.1 Authentication
+
+`auth(inputs)` completes the pending step and returns the next `AuthStep` (a challenge carries
+`expires_at`) or `None` when authenticated. A missing required field, an extra key or a `select` value
+outside `options` is `CONNECTOR_CONFIG` naming the field, and changes no state. A wrong secret or code is
+`CONNECTOR_AUTH_FAILED`. An expired challenge is `CONNECTOR_CHALLENGE_EXPIRED` and restarts the plan at
+the first step. `refresh()` renews a stored session without a human; it never replays an interactive step.
+
+### 5.2 Submit
+
+`submit` checks constraints first, then sends. Same id and same content: the stored ack with
+`duplicate: true` and **no** second venue write. Same id, different content: `ORDER_DUPLICATE`, nothing
+sent. A first submit returns `duplicate: false` and echoes `client_order_id`.
+
+### 5.3 Cancel and open orders
+
+`cancel` of an open order removes it from `open_orders()`. A cancel of a terminal or unknown id is
+`ORDER_UNKNOWN`. `open_orders()` order is deterministic.
+
+### 5.4 Fills cursor (C3)
+
+`fills_since(cursor)` returns the fills **strictly after** `cursor`; `None` starts at the oldest. The
+page cursor is the resume token: a page with fills carries the position after its last fill and differs
+from the input; a page with no fills returns the input cursor unchanged. A cursor never goes backwards.
+A cursor the venue did not issue is `CONNECTOR_CONFIG` with `field: "cursor"`.
+
+### 5.5 Status mapping
+
+Every venue status maps into the eight `OrderStatus` values. An unmapped or ambiguous status is
+`UNKNOWN` and is never turned into `FILLED` or `CANCELED`.
+
+## 6. Errors (`errors.py`)
+
+All subclass `ConnectorError`, which subclasses `VectorTradingError`. `details` is JSON-native. The CLI
+and API report `error.code`, not the class name.
+
+| Class | `error.code` | Exit | API status | `details` |
+|---|---|---|---|---|
+| `ConnectorNotFound` | `CONNECTOR_NOT_FOUND` | 1 | 422 | `connector_id`, `known` |
+| `ConnectorConfigError` | `CONNECTOR_CONFIG` | 1 | 422 | `field` |
+| `AuthRequired` | `CONNECTOR_AUTH_REQUIRED` | 1 | 401 | `step` = the pending `AuthStep` |
+| `AuthFailed` | `CONNECTOR_AUTH_FAILED` | 1 | 422 | secret-free message |
+| `ChallengeExpired` | `CONNECTOR_CHALLENGE_EXPIRED` | 1 | 422 | - |
+| `RateLimited` | `CONNECTOR_RATE_LIMITED` | 5 | 429 + `Retry-After` | `retry_after` seconds |
+| `OrderRejected` | `ORDER_REJECTED` | 1 | 422 | `venue_code`, `retryable` |
+| `DuplicateOrder` | `ORDER_DUPLICATE` | 1 | 422 | `client_order_id` |
+| `ConstraintViolation` | `ORDER_CONSTRAINT` | 1 | 422 | `problems`: `[{"field","message"}]` |
+| `AccountHalted` | `CONNECTOR_HALTED` | 1 | 422 | `reason` |
+| `VenueUnavailable` | `VENUE_UNAVAILABLE` | 5 | 503 | `retry_after` |
+| `UnknownOrderState` | `ORDER_UNKNOWN` | 5 | 422 | `client_order_id`; reconcile with `open_orders` / `fills_since` |
+
+Exit code 5 means "retryable": exit 3 keeps meaning "a check failed" and 4 "cancelled"
+([docs/cli/01_conventions.md](../docs/cli/01_conventions.md) section 5). A message says what is wrong and
+what to do, and never contains a credential value.
+
+## 7. Registry (`registry.py`)
+
+| Function | Rule |
+|---|---|
+| `register(cls)` | Decorator; validates the class (id, descriptors, non-abstract). A different class on an existing id is `CONNECTOR_CONFIG`. |
+| `register_all(obj)` | `obj` is a class, a zero-argument callable returning classes, or a collection of classes (C1). |
+| `discover()` | Built-ins, then entry points of group `vector_trading.connectors`, then `VT_CONNECTORS` (comma list of `module:Class` or `module:factory`). Idempotent. A broken entry point raises `ConnectorConfigError` naming the package, never `ImportError`. |
+| `get(id, config)` | Builds the connector; an unknown id raises `ConnectorNotFound` listing the known ids. |
+| `describe_all()` | JSON-ready descriptors sorted by id, with `fields` and `auth_steps`; drives `pbt connectors list`. No value appears. |
+
+## 8. Fake connectors (`fake.py`)
+
+`fake` has one `credentials` step (`api_key`, `api_secret`). `fake-otp` runs `credentials`, then a
+`challenge` step `otp` (the fixed code `123456`, five-minute expiry), then `complete`. Both keep an
+account, orders and fills in memory, make no network call, sleep only with `asyncio.sleep(0)`, and expose
+a `FakeTransport` (writes, hosts, failure and status hooks) and `fail_next(error)` for error-mapping
+tests. They do **not** enforce the live guard. A `SANDBOX` account resolves to `sandbox.fake.invalid`,
+`LIVE` to `production.fake.invalid`.
+
+## 9. The contract suite (`contract.py`)
+
+`ConnectorContract` is a pytest base class. A connector's test module subclasses it, provides the
+`config`, `connector` and `transport` fixtures and the credential hooks. It asserts:
+
+1. Descriptor completeness (id pattern, names, tuples, first step `credentials`, capabilities).
+2. A `select` field has options; a `pattern` compiles; every field has a label and kind.
+3. Descriptors, `to_dict()` and `repr` hold no field value.
+4. `connect()` twice is a no-op; an operation before it is `VENUE_UNAVAILABLE`; `close()` twice is a no-op.
+5. An unauthenticated operation is `AUTH_REQUIRED` with `details.step` equal to the pending step.
+6. Step input validation (missing, extra, out-of-options) is `CONNECTOR_CONFIG` naming the field.
+7. An expired challenge raises `CHALLENGE_EXPIRED` and the plan restarts.
+8. A wrong secret is `AUTH_FAILED`; no marker string in `str`, `repr`, `details` or logs.
+9. `instruments()`: unique symbols, `Decimal` fields, `step_size > 0`, `tick_size > 0`.
+10. `constraints(symbol)` matches the instrument; an unknown symbol is `CONNECTOR_CONFIG`, `field: symbol`.
+11. Constraint violations raise `ORDER_CONSTRAINT` with `problems` and **zero venue writes**.
+12. Same id and content: equal ack, `duplicate is True`, one write.
+13. Same id, different content: `ORDER_DUPLICATE`, nothing sent.
+14. A first submit has `duplicate is False` and echoes the id.
+15. `open_orders()` holds only open statuses, deterministically ordered.
+16. `cancel` removes an open order; a terminal or unknown id is `ORDER_UNKNOWN`.
+17. Fills paging: strictly after the cursor, advancing, echo on an empty page, foreign cursor refused.
+18. Status mapping into the eight statuses; `UNKNOWN` stays `UNKNOWN`.
+19. `RATE_LIMITED`, `VENUE_UNAVAILABLE`, `ORDER_REJECTED` and `ACCOUNT_HALTED` are reachable with code and exit code.
+20. No `float` in any `to_dict()`; every datetime ends in `Z`.
+21. Every `to_dict()` survives `json.dumps(..., allow_nan=False)`.
+22. A `SANDBOX` config resolved to a production host is `CONNECTOR_CONFIG`; sandbox requests never touch one.
+23. `doctor()` returns `credentials`, `permissions`, `clock_skew`, `ip_allowlist` as `{name, ok, detail, fix}`.
+24. `discover()` is idempotent; a broken entry point names its package; an entry point returning several
+    classes registers all of them (`tests/python/test_connector_contract.py`, `TestRegistry`).
+
+## 10. CLI and API surfaces (built by later cards)
+
+```
+pbt connectors list | show <id> | add | accounts | auth | enable | disable | halt | resume
+pbt connectors doctor | account | instruments | submit | cancel | orders | fills
+pbt live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N [--dry-run]
+```
+
+Schemas: `vt.connectors.list.v1`, `.show.v1`, `.accounts.v1`, `.auth.v1`, `.account.v1`,
+`.instruments.v1`, `.order.v1`, `.orders.v1`, `.fills.v1`, `.doctor.v1`, `vt.live.run.v1`.
+Secret steps read their fields from a file or stdin (`--fields-file`), never from `ps`-visible flags.
+API paths live under `/api/v1/connectors/...` and use the status map of section 6. Mobile is read-only.
+
+## 11. Waves, review rule
+
+| Wave | Cards | Gate |
+|---|---|---|
+| 1 | CON-01 | Contract and fakes green |
+| 2 | CON-02 (credentials, auth machine, service), venue package scaffolding | `fake` authenticates through the service |
+| 3 | CON-03 (CLI), CON-04 (API) | `pbt connectors list/add/auth` work on `fake` |
+| 4 | CON-05 web, CON-06 TUI, CON-07 mobile (read-only), venue packages | Clients render descriptors; venues pass the suite |
+| 5 | CON-08 (one-shot live run), docs and release | Sandbox run and its duplicate re-run |
+
+Review rule: the author never merges. `hard` cards (CON-02, CON-03, CON-08 and the venues that can reach
+`LIVE`) need an independent PASS at the full commit; `medium` and `simple` cards merge on green checks and
+the done-when command. A connector that can reach a `LIVE` venue is reviewed whatever its size, with a
+money-path checklist: dry run default, live guard, cap, halt file, audit row, idempotency, no secret in
+output.
+
+## 12. CCR record
+
+| CCR | Change | Where |
+|---|---|---|
+| CCR-33-1 | [Spec 15](15_PAPER_TRADING.md) section 10: the "custom broker" protocol is the `Connector` protocol of this spec; the planned `register_broker` registry is the connector registry (section 7). | Spec 15 section 10 |
+| CCR-33-2 | [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7: `vector_trading/connectors/` is the one Python package that holds logic (D2). | Specs 19 and 25 |
+
+## 13. Checklist
+
+- [ ] `pytest tests/python/test_connector_contract.py -q` passes for `fake` and `fake-otp`.
+- [ ] `describe_all()` ids are exactly `fake` and `fake-otp` with no venue installed.
+- [ ] No `float` in a model; no value of a credential field in any output.
+- [ ] A `SANDBOX` config never resolves to a production host.

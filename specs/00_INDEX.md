@@ -71,6 +71,7 @@ everything else (README, code comments, the skill file).
 | 29 | [Chat harnesses and agent CLI drivers](29_CHAT_HARNESSES.md) | Chat with coding agent CLIs (Antigravity first, others planned); detection, config, sessions SQLite, streaming send, CLI commands, web and TUI clients | Ready | M3, M4, M5 |
 | 30 | [Mobile remote companion app](30_MOBILE_REMOTE.md) | Mobile companion app (iOS, Android) as a remote for the PC server: pairing, device tokens, `pbt serve --remote`, the `mobile` command scope, watching runs, alphas, datasets and paper trading, paper pause, resume and stop, chat | Ready | M4, M5 |
 | 31 | [Bot mode](31_BOT_MODE.md) | Bots as directories under the home (config, instructions, skills, memory, files), departments, the Father bot, path confinement, the bot and Father command scopes, chatting with a bot through the harnesses, `pbt bots` and `pbt departments`, web, desktop and mobile screens, work packages | Ready | M4 |
+| 33 | [Live connectors](33_LIVE_CONNECTORS.md) | The `Connector` protocol shared by every venue (models, errors, step-machine authentication, idempotent orders, fills cursor), the registry and entry-point discovery, the `fake` connectors, the contract suite, the live-guard and review rules | Ready | M6 |
 | 32 | [Bot organization and schedules](32_BOT_ORGANIZATION_AND_SCHEDULES.md) | The chief of staff (the bot `father` renamed for people), department heads that manage their own department, the head scope and origin rules, built-in role skills, schedules of a bot (once, interval, cron in a time zone) run as chat turns by one scheduler per home, `pbt bots schedules`, web, desktop and mobile screens, work packages | Ready | M4 |
 
 ### How the team works
@@ -122,6 +123,7 @@ Every feature spec has the same parts, so readers know where to look:
 | CLI | Command line | 13 | 14 |
 | DAT | Data and datasets | 14 | 11 |
 | LIV | Paper trading and feeds | 15 | 13 |
+| CON | Live connectors | 33 | 8 |
 | WEB | Web UI | 16 | 14 |
 | TUI | Terminal UI | 17 | 3 |
 | DOC | Docs and setup | 18 | 6 |

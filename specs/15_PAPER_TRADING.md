@@ -245,21 +245,18 @@ pbt paper start --alpha trend_atr --profile binance_spot --feed binance:BTCUSDT,
 - a lookback is known (measured or declared) and the feed can supply that much history,
 - `--max-order-value` is given.
 
-## 10. Custom feeds and brokers (design note, later)
+## 10. Custom feeds and brokers
 
-The user asked for "Binance or custom". Binance comes first. A custom venue means a user writes one
-or two small classes:
+> Changed by CCR-33-1 ([Spec 33](33_LIVE_CONNECTORS.md) section 12).
 
-| To add | Write | Where |
-|---|---|---|
-| A new data source | A class implementing `BarFeed` | `vector_trading/paper/feeds/<name>.py` |
-| A real or exchange-simulated execution venue | A class implementing `Broker` | `vector_trading/paper/brokers/<name>.py` |
+A custom **broker** is a `Connector` as defined in [Spec 33](33_LIVE_CONNECTORS.md): the `Broker` methods
+of section 4.3 keep their semantics and the connector adds instruments, constraints and a declarative
+authentication plan. Venues register through the connector registry (entry-point group
+`vector_trading.connectors`), and the contract suite `ConnectorContract` replaces the planned broker
+contract test for Python venues. Rules that stay: no credentials in the state file, logs or events; a
+real-money connector needs its own design review before it is merged.
 
-Planned in `LIV-13`: a small registry (`register_feed`, `register_broker`) so
-`--feed <name>:<args>` and `--broker <name>` find them, a contract test suite
-(`tests/integration/broker_contract.py`) that any `Broker` must pass (the `PaperBroker` passes it in
-CI), and one worked example. Rules that stay: no credentials in the state file, logs or events; a
-real-money broker needs its own design review before it is merged.
+A new data source is still a class implementing `BarFeed` in `vector_trading/paper/feeds/<name>.py`.
 
 ## 11. Promotion review (operator, not developer)
 
