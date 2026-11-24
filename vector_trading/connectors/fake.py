@@ -6,6 +6,11 @@ network call, and sleep only with ``asyncio.sleep(0)``. With a store root they a
 book and the authenticated flag in ``<root>/<connector>-<account>.fake.json``, written with
 ``atomic_write`` under a per-account lock; credential values never go there.
 
+``FakeNoIdEchoConnector`` is the same venue without a venue order id: it binds a submitted
+``client_order_id`` to an order only when the attributes it echoes identify exactly one, and it
+reports ``UNKNOWN`` otherwise (Spec 33 D9). It is the contract suite's attribution fixture and is
+not registered as a discoverable connector.
+
 The fakes do not enforce the live guard (``live_enabled``, ``max_order_value``): the guard lives
 in the connector service, never in a connector (Spec 33 D8, C12).
 """
@@ -65,7 +70,7 @@ from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.atomic import atomic_write
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
     import httpx
 
@@ -74,6 +79,7 @@ __all__ = [
     "PRODUCTION_HOST",
     "SANDBOX_HOST",
     "FakeConnector",
+    "FakeNoIdEchoConnector",
     "FakeOtpConnector",
     "FakeSharedHostConnector",
     "FakeTransport",
@@ -395,6 +401,10 @@ class FakeTransport:
         """Set the venue's own status word for one order; the connector must normalize it."""
         self._owner._force_status(client_order_id, raw)
 
+    def fill_one(self, client_order_ids: Sequence[str]) -> str:
+        """Fill one of these orders at the venue and return which; the connector is not told."""
+        return self._owner._fill_one(client_order_ids)
+
 
 class _FakeBase(Connector):
     """Shared account, order book and fill log (memory, or a file store); subclasses add auth."""
@@ -407,6 +417,9 @@ class _FakeBase(Connector):
         Environment.SANDBOX: SANDBOX_BASE_URL,
         Environment.LIVE: PRODUCTION_BASE_URL,
     }
+    #: Whether the venue echoes its own order id in the ack and in every order read (D9). A venue
+    #: that does not is bound by the attributes it does echo, and only when that match is unique.
+    echoes_venue_order_id: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -608,6 +621,96 @@ class _FakeBase(Connector):
             self._orders[client_order_id] = replace(state, status=status, updated_at=self.now())
             self._save()
 
+    def _fill_one(self, client_order_ids: Sequence[str]) -> str:
+        """Fill one of these orders at the venue and return it; an id-less venue hides which.
+
+        The venue's own book knows the rows; the connector only ever reads attributes back, so
+        the probe can fill one of two indistinguishable orders without telling it which.
+        """
+        with self._store_lock():
+            self._restore()
+            self.require_authenticated()
+            for client_order_id in client_order_ids:
+                state = self._orders.get(client_order_id)
+                if state is None or state.status not in _CANCELABLE:
+                    continue
+                price = state.limit_price
+                if price is None:
+                    price = _MARK_PRICES[state.symbol]
+                self._sequence += 1
+                at = self.now()
+                self._fills.append(
+                    Fill(
+                        fill_id=f"{self.id}-fill-{self._sequence:06d}",
+                        client_order_id=client_order_id,
+                        symbol=state.symbol,
+                        side=state.side,
+                        qty=state.qty,
+                        price=price,
+                        fee=state.qty * price * _FEE_RATE,
+                        fee_currency=self._instrument(state.symbol).quote,
+                        at=at,
+                    )
+                )
+                self._orders[client_order_id] = replace(
+                    state,
+                    filled_qty=state.qty,
+                    avg_fill_price=price,
+                    status=OrderStatus.FILLED,
+                    updated_at=at,
+                )
+                self._save()
+                return client_order_id
+        raise UnknownOrderState(
+            f"none of {', '.join(client_order_ids)} is open at connector '{self.id}'. "
+            "Reconcile with open_orders before the next call."
+        )
+
+    # ---------------------------------------------------------------- attribution (D9)
+
+    @staticmethod
+    def _attribute_key(request: OrderRequest) -> tuple[Any, ...]:
+        """Every attribute the venue repeats back: the only key an id-less venue can match on."""
+        return (
+            request.symbol,
+            request.side,
+            request.type,
+            request.qty,
+            request.limit_price,
+            request.tif,
+            request.reduce_only,
+        )
+
+    def _candidates(self, client_order_id: str) -> list[str]:
+        """The client ids whose submitted orders this venue cannot tell apart, sorted."""
+        request = self._content.get(client_order_id)
+        if request is None:
+            return []
+        key = self._attribute_key(request)
+        return sorted(
+            other
+            for other, submitted in self._content.items()
+            if self._attribute_key(submitted) == key
+        )
+
+    def _ambiguous(self, client_order_id: str) -> bool:
+        """Whether the venue's evidence matches several orders, so it can bind none (D9)."""
+        return not self.echoes_venue_order_id and len(self._candidates(client_order_id)) > 1
+
+    def _visible_state(self, state: OrderState) -> OrderState:
+        """What the connector can prove about one order; ``UNKNOWN`` when it cannot."""
+        if self.echoes_venue_order_id:
+            return state
+        if self._ambiguous(state.client_order_id):
+            return replace(state, venue_order_id=None, status=OrderStatus.UNKNOWN)
+        return replace(state, venue_order_id=None)
+
+    def _visible_fills(self) -> list[Fill]:
+        """The fills that name exactly one submitted order; an ambiguous fill is withheld."""
+        if self.echoes_venue_order_id:
+            return list(self._fills)
+        return [fill for fill in self._fills if not self._ambiguous(fill.client_order_id)]
+
     # ---------------------------------------------------------------- internals
 
     def _maybe_fail(self) -> None:
@@ -754,6 +857,7 @@ class _FakeBase(Connector):
         self._sequence += 1
         at = self.now()
         order_id = f"{self.id}-{self._sequence:06d}"
+        venue_order_id = order_id if self.echoes_venue_order_id else None
         if order.type is OrderType.MARKET:
             price = _MARK_PRICES[order.symbol]
             status = OrderStatus.FILLED
@@ -779,7 +883,7 @@ class _FakeBase(Connector):
 
         state = OrderState(
             client_order_id=order.client_order_id,
-            venue_order_id=order_id,
+            venue_order_id=venue_order_id,
             symbol=order.symbol,
             side=order.side,
             type=order.type,
@@ -792,7 +896,7 @@ class _FakeBase(Connector):
         )
         ack = OrderAck(
             client_order_id=order.client_order_id,
-            venue_order_id=order_id,
+            venue_order_id=venue_order_id,
             status=status,
             submitted_at=at,
         )
@@ -820,6 +924,16 @@ class _FakeBase(Connector):
         """Cancel one stored order; the caller holds the store lock."""
         self.require_authenticated()
         state = self._orders.get(client_order_id)
+        if state is not None and self._ambiguous(client_order_id):
+            candidates = self._candidates(client_order_id)
+            error = UnknownOrderState(
+                f"client_order_id '{client_order_id}' matches {len(candidates)} submitted orders "
+                "and the venue echoes no id to tell them apart. Reconcile with open_orders and "
+                "fills_since; no cancel was sent.",
+                client_order_id=client_order_id,
+            )
+            error.details["candidates"] = candidates
+            raise error
         if state is not None and state.status in _CANCELABLE:
             self._request("DELETE", "/orders")
         if state is None:
@@ -845,18 +959,22 @@ class _FakeBase(Connector):
         self._restore()
         self.require_authenticated()
         self._request("GET", "/orders")
-        open_states = [state for state in self._orders.values() if state.status in _OPEN_STATUSES]
+        visible = [self._visible_state(state) for state in self._orders.values()]
+        open_states = [state for state in visible if state.status in _OPEN_STATUSES]
         return sorted(open_states, key=lambda state: (state.updated_at, state.client_order_id))
 
     async def fills_since(self, cursor: str | None) -> FillsPage:
         """Fills strictly after ``cursor``; the cursor is the count of fills already consumed.
 
         A page with fills carries the new position; a page without fills echoes ``cursor``.
+        A fill whose attributes match several submitted orders is withheld: the connector
+        cannot name the ``client_order_id`` it belongs to, so it never guesses one (D9).
         """
         self._maybe_fail()
         self._restore()
         self.require_authenticated()
         self._request("GET", "/fills")
+        fills = self._visible_fills()
         start = 0
         if cursor is not None:
             try:
@@ -867,16 +985,16 @@ class _FakeBase(Connector):
                     "Pass the cursor from the previous page.",
                     field="cursor",
                 ) from exc
-            if start < 0 or start > len(self._fills) or str(start) != cursor:
+            if start < 0 or start > len(fills) or str(start) != cursor:
                 raise ConnectorConfigError(
                     f"fills cursor '{cursor}' is not one connector '{self.id}' issued. "
                     "Pass the cursor from the previous page.",
                     field="cursor",
                 )
-        end = min(start + _FILLS_PAGE_SIZE, len(self._fills))
+        end = min(start + _FILLS_PAGE_SIZE, len(fills))
         if end == start:
             return FillsPage((), cursor)
-        return FillsPage(tuple(self._fills[start:end]), str(end))
+        return FillsPage(tuple(fills[start:end]), str(end))
 
     async def doctor(self) -> list[Check]:
         """Return the four Spec 33 checks without touching the network."""
@@ -950,6 +1068,22 @@ class FakeSharedHostConnector(FakeConnector):
         Environment.SANDBOX: PRODUCTION_BASE_URL,
         Environment.LIVE: PRODUCTION_BASE_URL,
     }
+
+
+class FakeNoIdEchoConnector(FakeConnector):
+    """A venue that never echoes its own order id: the shape Spec 33 D9 must handle.
+
+    It binds a ``client_order_id`` to an order only when the attributes it echoes identify
+    exactly one submitted order; two indistinguishable orders stay ``UNKNOWN`` and cannot be
+    cancelled or guessed. It is the contract suite's attribution fixture and is not registered:
+    it exists to exercise the ambiguous path without a venue.
+    """
+
+    id = "fake-no-echo"
+    name = "Fake no-echo connector"
+    version = "1.0.0"
+    description = "In-memory venue that echoes no order id, for the attribution contract."
+    echoes_venue_order_id: ClassVar[bool] = False
 
 
 @register

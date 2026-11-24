@@ -21,6 +21,7 @@ from vector_trading.connectors.errors import (
 )
 from vector_trading.connectors.fake import (
     FakeConnector,
+    FakeNoIdEchoConnector,
     FakeOtpConnector,
     FakeSharedHostConnector,
 )
@@ -87,6 +88,32 @@ class TestFakeOtpContract(_FakeContract):
 class TestFakeSharedHostContract(_FakeContract):
     connector_class = FakeSharedHostConnector
     connector_id = "fake-shared"
+
+
+class TestFakeNoIdEchoContract(_FakeContract):
+    connector_class = FakeNoIdEchoConnector
+    connector_id = "fake-no-echo"
+
+
+class _GuessingConnector(FakeNoIdEchoConnector):
+    """The SSI bug in miniature: it treats one attribute match as proof when two orders tie."""
+
+    id = "fake-guessing"
+
+    def _candidates(self, client_order_id: str) -> list[str]:
+        return [client_order_id]
+
+
+class _GuessingContract(_FakeContract):
+    connector_class = _GuessingConnector
+    connector_id = "fake-guessing"
+
+
+def test_the_attribution_probe_fails_for_a_connector_that_guesses() -> None:
+    """Behaviour 25 must fail for a connector that guesses instead of proving."""
+    connector = _GuessingConnector(_config("fake-guessing"), root=None)
+    with pytest.raises(AssertionError, match="must stay visible as UNKNOWN"):
+        _GuessingContract().test_25_attribution_is_proven_or_unknown(connector, connector.transport)
 
 
 @pytest.fixture(autouse=True)

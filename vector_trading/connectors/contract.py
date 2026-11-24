@@ -3,7 +3,7 @@
 
 A venue package (or a fake) subclasses ``ConnectorContract`` in its own test module, provides the
 ``config``, ``connector`` and ``transport`` fixtures, and overrides the small hooks for its
-credentials. The tests below are the 24 behaviours of Spec 33 section 9; they are the only thing
+credentials. The tests below are the 25 behaviours of Spec 33 section 9; they are the only thing
 that makes two venues comparable. Nothing here touches a network: the ``transport`` is whatever
 records the venue's requests (an in-memory fake or an HTTP mock).
 """
@@ -51,7 +51,7 @@ from vector_trading.connectors.models import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping
+    from collections.abc import Awaitable, Callable, Mapping, Sequence
 
     from vector_trading.connectors.base import Connector
 
@@ -90,6 +90,13 @@ class ContractTransport(Protocol):
 
     def force_venue_status(self, client_order_id: str, raw: str) -> None:
         """Set the venue's own status word for one order."""
+
+    def fill_one(self, client_order_ids: Sequence[str]) -> str:
+        """Fill exactly one of these submitted orders at the venue; return which one it was.
+
+        The venue chooses deterministically and the connector is never told: this is the
+        attribution probe of behaviour 25. It must work when the venue echoes no order id.
+        """
 
 
 def _sync(func: Callable[P, Awaitable[None]]) -> Callable[P, None]:
@@ -214,10 +221,14 @@ class ConnectorContract:
         return await self._first(connector)
 
     async def _fill_orders(self, connector: Connector, instrument: Instrument, count: int) -> None:
-        """Make ``count`` orders fill; venues whose sandbox needs another way override this."""
+        """Make ``count`` orders fill; venues whose sandbox needs another way override this.
+
+        Each order's quantity differs by one lot, so a venue that echoes no order id can still
+        attribute every fill to exactly one submission (behaviour 25).
+        """
         for index in range(count):
             order = self.sample_order(instrument, f"fill-{index}", kind=OrderType.MARKET)
-            await connector.submit(order)
+            await connector.submit(replace(order, qty=order.qty + instrument.step_size * index))
 
     @staticmethod
     async def _raises(awaitable: Awaitable[Any], error: type[ConnectorError]) -> ConnectorError:
@@ -525,9 +536,9 @@ class ConnectorContract:
     @_sync
     async def test_15_open_orders_hold_only_open_statuses(self, connector: Connector) -> None:
         instrument = await self._ready(connector)
-        await connector.submit(self.sample_order(instrument, "open-1"))
-        await connector.submit(self.sample_order(instrument, "open-2"))
-        await connector.submit(self.sample_order(instrument, "gone-1"))
+        for index, order_id in enumerate(("open-1", "open-2", "gone-1")):
+            order = self.sample_order(instrument, order_id)
+            await connector.submit(replace(order, qty=order.qty + instrument.step_size * index))
         await connector.cancel("gone-1")
         await self._fill_orders(connector, instrument, 1)
         orders = await connector.open_orders()
@@ -598,7 +609,8 @@ class ConnectorContract:
         assert set(transport.venue_statuses.values()) <= set(OrderStatus)
         for index, (raw, expected) in enumerate(sorted(transport.venue_statuses.items())):
             order_id = f"status-{index}"
-            await connector.submit(self.sample_order(instrument, order_id))
+            order = self.sample_order(instrument, order_id)
+            await connector.submit(replace(order, qty=order.qty + instrument.step_size * index))
             transport.force_venue_status(order_id, raw)
             found: list[OrderState] = [
                 item for item in await connector.open_orders() if item.client_order_id == order_id
@@ -794,3 +806,72 @@ class ConnectorContract:
             document = check.to_dict()
             assert set(document) == {"name", "ok", "detail", "fix"}
             assert self.secret_marker not in json.dumps(document)
+
+    # ------------------------------------------------------------------ 25: attribution
+
+    async def _probe_attribution(self, connector: Connector, transport: ContractTransport) -> None:
+        """Submit two indistinguishable orders, fill one, and require proof or ``UNKNOWN`` (D9)."""
+        instrument = await self._ready(connector)
+        ids = ("attribute-a", "attribute-b")
+        first = self.sample_order(instrument, ids[0])
+        acks = [
+            await connector.submit(first),
+            await connector.submit(replace(first, client_order_id=ids[1])),
+        ]
+        before = {item.client_order_id: item for item in await connector.open_orders()}
+        venue_ids: list[str | None] = [
+            ack.venue_order_id or (before[order_id].venue_order_id if order_id in before else None)
+            for ack, order_id in zip(acks, ids, strict=True)
+        ]
+        echoed = all(venue_ids) and len(set(venue_ids)) == len(ids)
+        filled = transport.fill_one(ids)
+        assert filled in ids, f"the transport filled {filled!r}, not one of {ids}"
+        other = ids[1] if filled == ids[0] else ids[0]
+
+        if echoed:
+            page = await connector.fills_since(None)
+            assert [fill.client_order_id for fill in page.fills] == [filled], (
+                f"the venue filled '{filled}'; an echoed order id must bind that fill to "
+                f"'{filled}', never to its indistinguishable twin."
+            )
+            states = {item.client_order_id: item for item in await connector.open_orders()}
+            assert filled not in states, f"'{filled}' is filled, so it is not an open order"
+            assert other in states, f"'{other}' did not fill, so it must stay open"
+            assert states[other].status in _OPEN - {OrderStatus.UNKNOWN}, (
+                f"'{other}' is provably open; its status is not UNKNOWN"
+            )
+            await connector.cancel(other)
+            terminal = await self._raises(connector.cancel(filled), UnknownOrderState)
+            assert terminal.code == "ORDER_UNKNOWN"
+            return
+
+        writes = transport.writes
+        states = {item.client_order_id: item for item in await connector.open_orders()}
+        missing = [order_id for order_id in ids if order_id not in states]
+        assert not missing, (
+            "the venue filled one of two orders identical in every attribute it echoes; neither "
+            f"can be bound, so both must stay visible as UNKNOWN, but {missing} disappeared "
+            "(a guess, not proof)"
+        )
+        for order_id in ids:
+            assert states[order_id].status is OrderStatus.UNKNOWN, (
+                f"order '{order_id}' cannot be proven from the venue's evidence; its state is "
+                "UNKNOWN, never the status of its indistinguishable twin"
+            )
+        for order_id in ids:
+            error = await self._raises(connector.cancel(order_id), UnknownOrderState)
+            assert error.code == "ORDER_UNKNOWN"
+            assert error.exit_code == 5
+            assert error.details["client_order_id"] == order_id
+            candidates = error.details.get("candidates")
+            assert candidates == list(ids), (
+                "an unattributable cancel raises ORDER_UNKNOWN with details.candidates naming "
+                f"every client order id the venue cannot tell apart; got {candidates!r}"
+            )
+        assert transport.writes == writes, "a cancel whose target is not proven must send nothing"
+
+    @_sync
+    async def test_25_attribution_is_proven_or_unknown(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        await self._probe_attribution(connector, transport)
