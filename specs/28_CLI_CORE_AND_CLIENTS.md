@@ -127,6 +127,7 @@ exists, has its text and JSON form and a test.
 | bots schedules | `bots schedules list`, `show`, `add`, `edit`, `pause`, `resume`, `delete`, `preview`, `status`, `config` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10) | G | | [x] |
 | bots schedules | `bots schedules run`, `runs` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.10; `run` streams) | G | S | [x] |
 | bots schedules | `bots schedules run-due`, `daemon` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.12; not gateway commands) | | | [x] |
+| connectors | `connectors list`, `show`, `add`, `accounts`, `auth`, `enable`, `disable`, `halt`, `resume`, `remove`, `doctor`, `account`, `instruments`, `submit`, `cancel`, `orders`, `fills` ([Spec 33](33_LIVE_CONNECTORS.md) section 10) | G | | [x] |
 | clients | `serve`, `ui` (serve and open the browser), `tui` (start the terminal UI) | | | [x] |
 
 ### 4.3 Engine features the commands expose
