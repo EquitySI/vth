@@ -172,14 +172,16 @@ async def submit_order(
 async def list_orders(
     connector: str,
     account: str,
-    open_only: bool = Query(default=True, alias="open"),
+    open_only: bool = Query(default=False, alias="open"),
     service: ConnectorService = Depends(get_service),
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
+    """The CLI shape: ``{key, open_orders, history}``; ``open=true`` leaves ``history`` empty."""
     target = _target(connector, account)
-    if open_only:
-        return await service.open_orders(target)
-    # The audit is the record of everything this machine sent; the venue lists only open orders.
-    return await run_in_threadpool(service.audit(target).read)
+    open_orders = await service.open_orders(target)
+    history: list[dict[str, Any]] = (
+        [] if open_only else await run_in_threadpool(service.audit(target).read)
+    )
+    return {"key": target, "open_orders": open_orders, "history": history}
 
 
 @router.delete("/accounts/{connector}/{account}/orders/{client_order_id}")

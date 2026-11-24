@@ -179,7 +179,10 @@ def test_dry_run_is_the_default_and_sends_nothing(
     assert body["dry_run"] is True and body["would_submit"] is True
     assert "ack" not in body or body["ack"] is None
     assert venue(service).transport.writes == 0
-    assert client.get(f"{acct()}/orders").json() == []
+    listed = client.get(f"{acct()}/orders").json()
+    assert listed["key"] == "fake:a" and listed["open_orders"] == []
+    assert [row["action"] for row in listed["history"]] == ["submit"]
+    assert listed["history"][0]["dry_run"] is True
 
 
 def test_real_send_list_cancel_and_fills(client: TestClient, service: ConnectorService) -> None:
@@ -191,12 +194,17 @@ def test_real_send_list_cancel_and_fills(client: TestClient, service: ConnectorS
     )
     assert sent.status_code == 200, sent.text
     assert sent.json()["ack"]["client_order_id"] == "c-1"
-    assert [row["client_order_id"] for row in client.get(f"{acct()}/orders").json()] == ["c-1"]
-    history = client.get(f"{acct()}/orders", params={"open": "false"}).json()
-    assert history and history[0]["action"] == "submit"
+    both = client.get(f"{acct()}/orders").json()
+    assert set(both) == {"key", "open_orders", "history"} and both["key"] == "fake:a"
+    assert [row["client_order_id"] for row in both["open_orders"]] == ["c-1"]
+    assert both["history"] and both["history"][-1]["action"] == "submit"
+    only_open = client.get(f"{acct()}/orders", params={"open": "true"}).json()
+    assert [row["client_order_id"] for row in only_open["open_orders"]] == ["c-1"]
+    assert only_open["history"] == []
     cancelled = client.delete(f"{acct()}/orders/c-1")
     assert cancelled.status_code == 200, cancelled.text
-    assert client.get(f"{acct()}/orders").json() == []
+    after = client.get(f"{acct()}/orders", params={"open": "true"}).json()
+    assert after["open_orders"] == [] and after["history"] == []
     page = client.get(f"{acct()}/fills").json()
     assert "fills" in page and "cursor" in page
     again = client.get(f"{acct()}/fills", params={"since": page["cursor"]})
