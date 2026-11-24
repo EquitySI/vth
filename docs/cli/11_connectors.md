@@ -137,9 +137,9 @@ appends one row to `$VT_HOME/connectors/<connector>-<account>.orders.jsonl`; `or
 
 A repeated `client_order_id` with the same content returns the venue's existing acknowledgement with
 `duplicate: true` and places nothing new; the same id with different content is `ORDER_DUPLICATE`.
-Idempotency is the venue's (Spec 33 D9): the bundled `fake` keeps its order book in memory for one
-process, so two separate `pbt` calls with the same id both send. Proving the duplicate across processes
-needs a venue that keeps its state, which the live-run card (CON-08) covers.
+Idempotency is the venue's (Spec 33 D9): the bundled `fake`, a test double not for real money,
+persists orders, fills and the authenticated flag under `$VT_HOME`, so two CLI invocations with the
+same `client_order_id` show `duplicate: true`.
 
 With the fake values below (safe on the command line only because they are fake):
 

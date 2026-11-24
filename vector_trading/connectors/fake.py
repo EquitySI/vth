@@ -2,7 +2,9 @@
 
 ``FakeConnector`` authenticates with one credentials step. ``FakeOtpConnector`` adds an ``otp``
 challenge step with a fixed code. Both keep their account, orders and fills in memory, make no
-network call, and never sleep longer than ``asyncio.sleep(0)``.
+network call, and sleep only with ``asyncio.sleep(0)``. With a store root they also keep the order
+book and the authenticated flag in ``<root>/<connector>-<account>.fake.json``, written with
+``atomic_write`` under a per-account lock; credential values never go there.
 
 The fakes do not enforce the live guard (``live_enabled``, ``max_order_value``): the guard lives
 in the connector service, never in a connector (Spec 33 D8, C12).
@@ -11,10 +13,15 @@ in the connector service, never in a connector (Spec 33 D8, C12).
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import logging
+import os
+import time
 from dataclasses import replace
-from datetime import timedelta
-from decimal import Decimal
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 from urllib.parse import urlparse
 
@@ -54,10 +61,11 @@ from vector_trading.connectors.models import (
     TimeInForce,
 )
 from vector_trading.connectors.registry import register
+from vector_trading.services.bots._lock import FileLock
+from vector_trading.services.bots.atomic import atomic_write
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from datetime import datetime
+    from collections.abc import Callable, Iterator
 
     import httpx
 
@@ -219,6 +227,109 @@ _OPEN_STATUSES = (
 )
 _CANCELABLE = (OrderStatus.PENDING, OrderStatus.NEW, OrderStatus.PARTIALLY_FILLED)
 
+#: The fake order-book document version; a file with another version is refused, never guessed.
+_STORE_VERSION = 1
+_STORE_SUFFIX = ".fake.json"
+_STORE_LOCK_TIMEOUT_SECONDS = 5.0
+_STORE_LOCK_POLL_SECONDS = 0.01
+
+
+class _Unset:
+    """Marker type: the caller did not choose a root, so ``$VT_HOME`` decides."""
+
+
+_UNSET = _Unset()
+
+
+def _store_root() -> Path | None:
+    """``$VT_HOME/connectors`` (matching the credential store), or ``None`` when unset.
+
+    ``ConnectorService`` builds a connector from its ``ConnectorConfig`` alone, so the fake
+    resolves the application home itself. An explicit ``root`` argument wins over this.
+    """
+    # Test-only connector and no service ``state_dir`` seam yet (CON-09), so this one lookup bends
+    # Spec 19's "environment is read only in the CLI" rule; the explicit ``root`` argument is the
+    # clean path when a caller has one.
+    home = os.environ.get("VT_HOME", "").strip()
+    return None if not home else Path(home).resolve() / "connectors"
+
+
+def _decimal_from(value: Any) -> Decimal:
+    """Parse a persisted decimal string; the store never writes a JSON float."""
+    if not isinstance(value, str):
+        raise ValueError("a persisted decimal must be a string")
+    return Decimal(value)
+
+
+def _optional_decimal_from(value: Any) -> Decimal | None:
+    return None if value is None else _decimal_from(value)
+
+
+def _time_from(value: Any) -> datetime:
+    """Parse the persisted ``...Z`` timestamp as an aware UTC datetime."""
+    if not isinstance(value, str):
+        raise ValueError("a persisted timestamp must be a string")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("a persisted timestamp must carry a timezone")
+    return parsed.astimezone(UTC)
+
+
+def _request_from(raw: dict[str, Any]) -> OrderRequest:
+    return OrderRequest(
+        client_order_id=raw["client_order_id"],
+        symbol=raw["symbol"],
+        side=raw["side"],
+        type=raw["type"],
+        qty=_decimal_from(raw["qty"]),
+        limit_price=_optional_decimal_from(raw["limit_price"]),
+        tif=raw["tif"],
+        reduce_only=bool(raw["reduce_only"]),
+        note=raw.get("note", ""),
+    )
+
+
+def _state_from(raw: dict[str, Any]) -> OrderState:
+    return OrderState(
+        client_order_id=raw["client_order_id"],
+        venue_order_id=raw["venue_order_id"],
+        symbol=raw["symbol"],
+        side=raw["side"],
+        type=raw["type"],
+        qty=_decimal_from(raw["qty"]),
+        filled_qty=_decimal_from(raw["filled_qty"]),
+        avg_fill_price=_optional_decimal_from(raw["avg_fill_price"]),
+        limit_price=_optional_decimal_from(raw["limit_price"]),
+        status=raw["status"],
+        updated_at=_time_from(raw["updated_at"]),
+        reject_reason=raw.get("reject_reason"),
+    )
+
+
+def _ack_from(raw: dict[str, Any]) -> OrderAck:
+    return OrderAck(
+        client_order_id=raw["client_order_id"],
+        venue_order_id=raw["venue_order_id"],
+        status=raw["status"],
+        submitted_at=_time_from(raw["submitted_at"]),
+        warnings=tuple(raw.get("warnings", ())),
+        duplicate=bool(raw.get("duplicate", False)),
+    )
+
+
+def _fill_from(raw: dict[str, Any]) -> Fill:
+    return Fill(
+        fill_id=raw["fill_id"],
+        client_order_id=raw["client_order_id"],
+        symbol=raw["symbol"],
+        side=raw["side"],
+        qty=_decimal_from(raw["qty"]),
+        price=_decimal_from(raw["price"]),
+        fee=_decimal_from(raw["fee"]),
+        fee_currency=raw["fee_currency"],
+        at=_time_from(raw["at"]),
+    )
+
 
 class FakeTransport:
     """The recording in-memory "wire" of a fake connector, as the contract suite sees it.
@@ -271,7 +382,7 @@ class FakeTransport:
 
 
 class _FakeBase(Connector):
-    """Shared in-memory account, order book and fill log; subclasses supply the auth plan."""
+    """Shared account, order book and fill log (memory, or a file store); subclasses add auth."""
 
     production_hosts: ClassVar[tuple[str, ...]] = (PRODUCTION_HOST,)
 
@@ -280,14 +391,37 @@ class _FakeBase(Connector):
         config: ConnectorConfig,
         http: httpx.AsyncClient | None = None,
         clock: Callable[[], datetime] | None = None,
+        *,
+        root: Path | str | _Unset | None = _UNSET,
     ) -> None:
+        """Build the fake; ``root`` is the directory holding ``<id>-<account>.fake.json``.
+
+        Left unset, the root is ``$VT_HOME/connectors`` when ``VT_HOME`` is set and the account
+        is in memory otherwise; ``root=None`` always keeps it in memory.
+        """
         super().__init__(config, http, clock)
         self._orders: dict[str, OrderState] = {}
         self._acks: dict[str, OrderAck] = {}
-        self._content: dict[str, tuple[Any, ...]] = {}
+        self._content: dict[str, OrderRequest] = {}
         self._fills: list[Fill] = []
         self._sequence = 0
+        if isinstance(root, _Unset):
+            root = _store_root()
+        self._store_path = (
+            None if root is None else Path(root) / f"{self.id}-{self.config.account}{_STORE_SUFFIX}"
+        )
+        self._lock_path = (
+            None
+            if self._store_path is None
+            else self._store_path.with_name(f"{self._store_path.name}.lock")
+        )
         self.transport = FakeTransport(self)
+        self._restore()
+
+    @property
+    def store_path(self) -> Path | None:
+        """The JSON order book of this account, or ``None`` when the fake is in memory."""
+        return self._store_path
 
     def resolve_base_url(self, environment: Environment) -> str | None:
         """Sandbox and live talk to different (fake) hosts; an explicit ``base_url`` wins."""
@@ -303,6 +437,125 @@ class _FakeBase(Connector):
             self.transport.writes += 1
         logger.debug("fake venue %s %s", method, path)
 
+    # ---------------------------------------------------------------- store
+
+    def _document(self) -> dict[str, Any]:
+        """The order-book document; it holds no credential, session token or secret."""
+        return {
+            "version": _STORE_VERSION,
+            "connector": self.id,
+            "account": self.config.account,
+            "authenticated": self._authenticated,
+            "sequence": self._sequence,
+            "requests": {key: request.to_dict() for key, request in sorted(self._content.items())},
+            "orders": {key: state.to_dict() for key, state in sorted(self._orders.items())},
+            "acks": {key: ack.to_dict() for key, ack in sorted(self._acks.items())},
+            "fills": [fill.to_dict() for fill in self._fills],
+        }
+
+    def _restore(self) -> None:
+        """Reload the order book and the session flag from disk; no-op without a root."""
+        path = self._store_path
+        if path is None or not path.exists():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except OSError as exc:
+            raise VenueUnavailable(
+                f"the fake venue store '{path}' cannot be read. Retry later."
+            ) from exc
+        except ValueError as exc:
+            raise ConnectorConfigError(
+                f"the fake venue store '{path}' is not JSON. Delete it to start over.",
+                field="store",
+            ) from exc
+        try:
+            if not isinstance(raw, dict) or raw.get("version") != _STORE_VERSION:
+                raise ValueError("the version is not supported")
+            if raw.get("connector") != self.id or raw.get("account") != self.config.account:
+                raise ValueError("the file belongs to another account")
+            requests = raw["requests"]
+            orders = raw["orders"]
+            acks = raw["acks"]
+            fills = raw["fills"]
+            authenticated = raw["authenticated"]
+            sequence = raw["sequence"]
+            if not all(isinstance(item, dict) for item in (requests, orders, acks)):
+                raise ValueError("a map is not an object")
+            if not isinstance(fills, list) or not isinstance(authenticated, bool):
+                raise ValueError("fills or authenticated is malformed")
+            if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 0:
+                raise ValueError("sequence is malformed")
+            parsed_requests = {key: _request_from(value) for key, value in requests.items()}
+            parsed_orders = {key: _state_from(value) for key, value in orders.items()}
+            parsed_acks = {key: _ack_from(value) for key, value in acks.items()}
+            parsed_fills = [_fill_from(value) for value in fills]
+            for key, request in parsed_requests.items():
+                if request.client_order_id != key:
+                    raise ValueError("a request key does not match its id")
+            for key, state in parsed_orders.items():
+                if state.client_order_id != key:
+                    raise ValueError("an order key does not match its id")
+            for key, ack in parsed_acks.items():
+                if ack.client_order_id != key:
+                    raise ValueError("an ack key does not match its id")
+        except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+            raise ConnectorConfigError(
+                f"the fake venue store '{path}' is malformed. Delete it to start over.",
+                field="store",
+            ) from exc
+        self._content = parsed_requests
+        self._orders = parsed_orders
+        self._acks = parsed_acks
+        self._fills = parsed_fills
+        self._sequence = sequence
+        self._authenticated = authenticated
+        self._pending = None if authenticated else (self.auth_steps[0] if self.auth_steps else None)
+
+    def _save(self) -> None:
+        """Atomically replace the order book; no-op without a root."""
+        path = self._store_path
+        if path is None:
+            return
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if os.name == "posix":
+            with contextlib.suppress(OSError):
+                path.parent.chmod(0o700)
+        document = json.dumps(self._document(), sort_keys=True, separators=(",", ":"))
+        atomic_write(path, (document + "\n").encode("utf-8"))
+
+    @contextlib.contextmanager
+    def _store_lock(self) -> Iterator[None]:
+        """Serialize one account's read-modify-write across processes; no-op without a root."""
+        path = self._lock_path
+        if path is None:
+            yield
+            return
+        lock = FileLock(path)
+        deadline = time.monotonic() + _STORE_LOCK_TIMEOUT_SECONDS
+        while not lock.try_acquire():
+            if time.monotonic() >= deadline:
+                raise VenueUnavailable(
+                    f"the fake venue store of '{self.id}:{self.config.account}' is busy. "
+                    "Retry later."
+                )
+            time.sleep(_STORE_LOCK_POLL_SECONDS)
+        try:
+            yield
+        finally:
+            lock.release()
+
+    def _mark_authenticated(self) -> None:
+        """Record the session in memory and, under the store lock, on disk."""
+        super()._mark_authenticated()
+        if self._store_path is None:
+            return
+        with self._store_lock():
+            self._restore()
+            self._authenticated = True
+            self._pending = None
+            self._save()
+
     # ---------------------------------------------------------------- test hooks
 
     def reset(self) -> None:
@@ -314,6 +567,7 @@ class _FakeBase(Connector):
         self._sequence = 0
         self.transport = FakeTransport(self)
         self._mark_disconnected()
+        self._restore()
 
     def fail_next(self, error: ConnectorError) -> None:
         """Raise ``error`` from the next public operation; for error-mapping tests."""
@@ -325,14 +579,17 @@ class _FakeBase(Connector):
             self.set_pending(replace(pending, expires_at=self.now() - timedelta(seconds=1)))
 
     def _force_status(self, client_order_id: str, raw: str) -> None:
-        state = self._orders.get(client_order_id)
-        if state is None:
-            raise UnknownOrderState(
-                f"order '{client_order_id}' is not known to connector '{self.id}'.",
-                client_order_id=client_order_id,
-            )
-        status = VENUE_STATUSES.get(raw, OrderStatus.UNKNOWN)
-        self._orders[client_order_id] = replace(state, status=status, updated_at=self.now())
+        with self._store_lock():
+            self._restore()
+            state = self._orders.get(client_order_id)
+            if state is None:
+                raise UnknownOrderState(
+                    f"order '{client_order_id}' is not known to connector '{self.id}'.",
+                    client_order_id=client_order_id,
+                )
+            status = VENUE_STATUSES.get(raw, OrderStatus.UNKNOWN)
+            self._orders[client_order_id] = replace(state, status=status, updated_at=self.now())
+            self._save()
 
     # ---------------------------------------------------------------- internals
 
@@ -438,6 +695,7 @@ class _FakeBase(Connector):
     async def account(self) -> AccountSnapshot:
         """Return the deterministic snapshot; authentication is required."""
         self._maybe_fail()
+        self._restore()
         self.require_authenticated()
         self._request("GET", "/account")
         return AccountSnapshot(
@@ -454,10 +712,16 @@ class _FakeBase(Connector):
     async def submit(self, order: OrderRequest) -> OrderAck:
         """Submit idempotently; market orders fill immediately and limit orders stay open."""
         self._maybe_fail()
+        with self._store_lock():
+            self._restore()
+            return self._submit_locked(order)
+
+    def _submit_locked(self, order: OrderRequest) -> OrderAck:
+        """Check the stored id and append the order; the caller holds the store lock."""
         self.require_authenticated()
         existing = self._content.get(order.client_order_id)
         if existing is not None:
-            if existing == order.content_key():
+            if existing.content_key() == order.content_key():
                 return replace(self._acks[order.client_order_id], duplicate=True)
             raise DuplicateOrder(
                 f"client_order_id '{order.client_order_id}' was already used with different "
@@ -513,9 +777,10 @@ class _FakeBase(Connector):
             status=status,
             submitted_at=at,
         )
-        self._content[order.client_order_id] = order.content_key()
+        self._content[order.client_order_id] = order
         self._orders[order.client_order_id] = state
         self._acks[order.client_order_id] = ack
+        self._save()
         logger.debug(
             "connector %s account %s accepted order %s as %s",
             self.id,
@@ -528,6 +793,12 @@ class _FakeBase(Connector):
     async def cancel(self, client_order_id: str) -> None:
         """Cancel one open order; a terminal or unknown id is ``UnknownOrderState``."""
         self._maybe_fail()
+        with self._store_lock():
+            self._restore()
+            self._cancel_locked(client_order_id)
+
+    def _cancel_locked(self, client_order_id: str) -> None:
+        """Cancel one stored order; the caller holds the store lock."""
         self.require_authenticated()
         state = self._orders.get(client_order_id)
         if state is not None and state.status in _CANCELABLE:
@@ -547,10 +818,12 @@ class _FakeBase(Connector):
         self._orders[client_order_id] = replace(
             state, status=OrderStatus.CANCELED, updated_at=self.now()
         )
+        self._save()
 
     async def open_orders(self) -> list[OrderState]:
         """Return the open orders ordered by update time and client order id."""
         self._maybe_fail()
+        self._restore()
         self.require_authenticated()
         self._request("GET", "/orders")
         open_states = [state for state in self._orders.values() if state.status in _OPEN_STATUSES]
@@ -562,6 +835,7 @@ class _FakeBase(Connector):
         A page with fills carries the new position; a page without fills echoes ``cursor``.
         """
         self._maybe_fail()
+        self._restore()
         self.require_authenticated()
         self._request("GET", "/fills")
         start = 0
@@ -588,6 +862,7 @@ class _FakeBase(Connector):
     async def doctor(self) -> list[Check]:
         """Return the four Spec 33 checks without touching the network."""
         self._maybe_fail()
+        self._restore()
         self.require_connected()
         authed = self._authenticated
         return [
