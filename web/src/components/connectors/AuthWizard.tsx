@@ -6,7 +6,7 @@ import { errorText } from "../../api/cli";
 const OTP_PATTERN = "^[0-9]{6}$";
 
 /** Whether `value` satisfies the field: required, `select` options and `pattern` (the server checks again). */
-export function fieldProblem(f: FieldSpec, value: string): string | null {
+function fieldProblem(f: FieldSpec, value: string): string | null {
   if (!value) return f.required ? `${f.label} is required` : null;
   if (f.kind === "select" && !f.options.includes(value)) return `${f.label} must be one of: ${f.options.join(", ")}`;
   const pattern = f.pattern || (f.kind === "otp" ? OTP_PATTERN : null);
@@ -21,7 +21,7 @@ export function fieldProblem(f: FieldSpec, value: string): string | null {
 }
 
 /** "in 4m 59s" for the seconds left; "expired" at zero. */
-export function countdown(seconds: number): string {
+function countdown(seconds: number): string {
   if (seconds <= 0) return "expired";
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
