@@ -32,6 +32,7 @@ from vector_trading.connectors.models import (
     OrderAck,
     OrderRequest,
     OrderType,
+    Position,
     Side,
 )
 
@@ -268,6 +269,15 @@ class TestModels:
         )
         assert request.to_dict()["qty"] == "0.10"
         assert request.to_dict()["limit_price"] == "1.50"
+
+    def test_a_null_position_mark_is_json_null_not_zero(self) -> None:
+        position = Position("BTCUSDT", Decimal("1"), Decimal("1"), None, None)
+        document = position.to_dict()
+        assert document["market_price"] is None
+        assert document["market_value"] is None
+        assert json.loads(json.dumps(document))["market_value"] is None
+        with pytest.raises(TypeError):
+            Position("BTCUSDT", Decimal("1"), Decimal("1"), 1.5, None)  # type: ignore[arg-type]
 
     def test_select_field_needs_options(self) -> None:
         with pytest.raises(ValueError, match="options"):

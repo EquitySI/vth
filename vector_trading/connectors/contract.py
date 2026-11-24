@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, ParamSpec, Protocol, TypeVar
 
 import pytest
 
-from vector_trading.connectors.base import hostname
+from vector_trading.connectors.base import check_constraints, hostname
 from vector_trading.connectors.errors import (
     AccountHalted,
     AuthFailed,
@@ -46,6 +46,7 @@ from vector_trading.connectors.models import (
     OrderState,
     OrderStatus,
     OrderType,
+    Position,
     Side,
 )
 
@@ -405,7 +406,9 @@ class ConnectorContract:
             assert item.tick_size > 0
 
     @_sync
-    async def test_10_constraints_match_instrument(self, connector: Connector) -> None:
+    async def test_10_constraints_match_instrument(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
         instrument = await self._ready(connector)
         constraints = await connector.constraints(instrument.symbol)
         assert constraints.symbol == instrument.symbol
@@ -413,6 +416,41 @@ class ConnectorContract:
             assert getattr(constraints, name) == getattr(instrument, name), name
         error = await self._raises(connector.constraints("NO-SUCH-SYMBOL"), ConnectorConfigError)
         assert error.details["field"] == "symbol"
+
+        # A MARKET order has no limit price. With a reference price its notional is decided
+        # locally; without one the check is reported as not applicable, never passed.
+        if instrument.min_notional > 0:
+            market = self.sample_order(instrument, "c-market", kind=OrderType.MARKET)
+            reference = instrument.min_notional / (market.qty * 2)
+            assert reference > 0
+            writes = transport.writes
+            with pytest.raises(TypeError):
+                check_constraints(
+                    instrument,
+                    market,
+                    reference_price=float(reference),  # type: ignore[arg-type]
+                )
+            with pytest.raises(ConstraintViolation) as caught:
+                check_constraints(instrument, market, reference_price=reference)
+            assert caught.value.code == "ORDER_CONSTRAINT"
+            assert caught.value.problems
+            assert {problem["field"] for problem in caught.value.problems} == {"qty"}
+            assert transport.writes == writes
+            assert check_constraints(instrument, market) == ("min_notional",)
+
+        # An unmarked position is null in JSON, never zero and never a float.
+        position = Position(
+            symbol=instrument.symbol,
+            qty=Decimal("1"),
+            avg_price=Decimal("1"),
+            market_price=None,
+            market_value=None,
+        )
+        document = position.to_dict()
+        assert document["market_price"] is None
+        assert document["market_value"] is None
+        _walk(document, "position")
+        json.dumps(document, allow_nan=False)
 
     # ------------------------------------------------------------------ 11: constraints
 

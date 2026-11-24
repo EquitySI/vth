@@ -406,10 +406,32 @@ class Constraints:
             "min_notional": _money(self.min_notional),
         }
 
+    def not_applicable(
+        self, request: OrderRequest, market_price: Decimal | None = None
+    ) -> tuple[str, ...]:
+        """Checks that cannot be decided locally; empty when every applicable check ran.
+
+        A ``MARKET`` order has no limit price. Without a positive reference price its notional
+        cannot be compared with ``min_notional``, so the check is skipped and named here rather
+        than counted as satisfied.
+        """
+        if (
+            request.type is OrderType.MARKET
+            and self.min_notional > 0
+            and (market_price is None or market_price <= 0)
+        ):
+            return ("min_notional",)
+        return ()
+
     def ok(
         self, request: OrderRequest, market_price: Decimal | None = None
     ) -> list[ConstraintViolation]:
-        """Return every violated constraint; an empty list means the request is locally valid."""
+        """Return every violated constraint; an empty list means the request is locally valid.
+
+        A check in ``not_applicable`` is skipped, not passed: the empty list alone does not mean
+        every normalized rule was decided for a ``MARKET`` order without a reference price.
+        """
+        not_applicable = self.not_applicable(request, market_price)
         problems: list[ConstraintViolation] = []
 
         def problem(field_name: str, message: str) -> None:
@@ -450,7 +472,12 @@ class Constraints:
             problem("limit_price", "limit_price must be null for a MARKET order.")
 
         reference = market_price if request.type is OrderType.MARKET else price
-        if self.min_notional > 0 and reference is not None and reference > 0:
+        if (
+            "min_notional" not in not_applicable
+            and self.min_notional > 0
+            and reference is not None
+            and reference > 0
+        ):
             notional = qty * reference
             if notional < self.min_notional:
                 problem(
@@ -462,13 +489,18 @@ class Constraints:
 
 @dataclass(frozen=True)
 class Position:
-    """One position in an account snapshot."""
+    """One position in an account snapshot.
+
+    ``market_price`` and ``market_value`` are ``None`` when the venue has no mark for the base
+    asset: the honest "unknown", never ``0`` and never a float. ``AccountSnapshot.equity`` stays
+    required, so a venue that cannot value the whole account must say so with a warning.
+    """
 
     symbol: str
     qty: Decimal
     avg_price: Decimal
-    market_price: Decimal
-    market_value: Decimal
+    market_price: Decimal | None
+    market_value: Decimal | None
 
     def __post_init__(self) -> None:
         for name in ("symbol", "qty", "avg_price", "market_price", "market_value"):
@@ -476,10 +508,14 @@ class Position:
             if name == "symbol":
                 _text(name, value)
             else:
-                object.__setattr__(self, name, _decimal(name, value))
+                object.__setattr__(
+                    self,
+                    name,
+                    _decimal(name, value, optional=name in ("market_price", "market_value")),
+                )
 
     def to_dict(self) -> dict[str, Any]:
-        """The position document with money as strings."""
+        """The position document with money as strings; an unknown mark is JSON null."""
         return {
             "symbol": self.symbol,
             "qty": _money(self.qty),

@@ -136,6 +136,8 @@ So a `SANDBOX` account sends with a cap and without `live_enabled`, and a `LIVE`
 `live_enabled` **and** the cap. Enabling a `LIVE` account also needs `--live --i-understand-live-risk`.
 The halt file, `live_enabled` and the cap are read again right before the send. Every submit and cancel
 appends one row to `$VT_HOME/connectors/<connector>-<account>.orders.jsonl`; `orders` shows it.
+A `MARKET` `--order` may also carry `reference_price` (a decimal string) so the local `min_notional`
+check runs before any network call; the explicit `--reference-price` wins when both are given.
 
 A repeated `client_order_id` with the same content returns the venue's existing acknowledgement with
 `duplicate: true` and places nothing new; the same id with different content is `ORDER_DUPLICATE`.

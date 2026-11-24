@@ -220,7 +220,16 @@ _POSITIONS = (
 )
 
 _CASH = Decimal("100000")
-_EQUITY = _CASH + sum((position.market_value for position in _POSITIONS), Decimal("0"))
+
+
+def _marked_value(position: Position) -> Decimal:
+    """The fake's positions are always marked; equity never guesses a null mark as zero."""
+    if position.market_value is None:
+        raise ValueError(f"the fake position '{position.symbol}' has no market_value.")
+    return position.market_value
+
+
+_EQUITY = _CASH + sum((_marked_value(position) for position in _POSITIONS), Decimal("0"))
 _FEE_RATE = Decimal("0.001")
 _FILLS_PAGE_SIZE = 2
 #: ``UNKNOWN`` stays visible in ``open_orders`` so a caller can reconcile it, never guess it.
