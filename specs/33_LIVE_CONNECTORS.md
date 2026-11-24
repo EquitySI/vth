@@ -15,8 +15,8 @@
 Paper trading ([Spec 15](15_PAPER_TRADING.md)) never sends an order anywhere. This spec adds **live and
 sandbox execution** through one normalized adapter, the `Connector`, so that the paper engine, the
 one-shot live run and the CLI share one contract and one test suite. Core ships the contract, the
-registry and three fake connectors; every real venue is a separate package discovered through an entry
-point.
+registry and four fake connectors (three registered); every real venue is a separate package discovered
+through an entry point.
 
 Non-goals: no venue in core; no autonomous in-engine trading loop (a later card, D12); no order type
 beyond `MARKET` and `LIMIT`; no venue streams or webhooks (polling with `fills_since` reconciles); no
@@ -34,7 +34,7 @@ order routing across venues; no order entry or credential entry on mobile.
 | D6 | **The account is the addressable unit**, written `<connector>:<account>`. It stores an `environment` (`SANDBOX` or `LIVE`) from `capabilities.environments`; the venue maps it to its own test host. |
 | D7 | **Secrets never leave the machine unencrypted.** Credentials and session tokens are stored encrypted by the connector service; the API returns `present: true` and a masked fingerprint only. No secret appears in logs, events, audit rows, errors or `repr`. |
 | D8 | **Dry run by default; reaching a venue is an explicit state.** The service sends nothing unless the call carries `dry_run=false`. A `SANDBOX` account may send with a `max_order_value` cap and no `live_enabled`; a `LIVE` account needs `live_enabled` **and** `max_order_value`. A per-account `halt` file stops submits. Every submit writes an append-only audit row. The guard lives **only in the connector service**, never in a connector (C7, C12). |
-| D9 | **Idempotency is mandatory.** `client_order_id` is required and chosen by the caller. A repeat with the same content returns the existing `OrderAck` with `duplicate: true`; the same id with different content is `ORDER_DUPLICATE`. `open_orders` plus `fills_since` is the only reconciliation path; `UNKNOWN` is a legal status and is never guessed into `FILLED`. |
+| D9 | **Idempotency and attribution are mandatory.** `client_order_id` is required and chosen by the caller. A repeat with the same content returns the existing `OrderAck` with `duplicate: true`; the same id with different content is `ORDER_DUPLICATE`. `open_orders` plus `fills_since` is the only reconciliation path; `UNKNOWN` is a legal status and is never guessed into `FILLED`. A connector binds a submitted `client_order_id` to a venue order only when its own evidence — an echoed venue order id, or exactly one order matching every attribute the venue echoes — identifies exactly one order. When zero or several match, the state is `UNKNOWN` and `cancel` raises `ORDER_UNKNOWN` whose `details.candidates` lists every `client_order_id` the venue cannot tell apart. A command whose target is not proven is never sent. |
 | D10 | **Constraints are normalized and enforced locally.** Each `Instrument` carries `tick_size`, `step_size`, `min_qty`, `max_qty`, `min_notional`. A violating request fails as `ORDER_CONSTRAINT` with `problems`, before any network call. A `MARKET` order has no limit price, so its `min_notional` is checked against `qty x reference_price` when the caller supplies one (a `Decimal`, never a float); without one the check is reported not-applicable, never silently satisfied. |
 | D11 | **CLI first.** `pbt connectors ...` is the agent surface; the API wraps the same service; the TUI, web and desktop clients read it; mobile is read-only. |
 | D12 | **Live trading stays a one-shot call per bar** (`pbt live run`). The autonomous loop is a later card. |
@@ -173,7 +173,9 @@ sent. A first submit returns `duplicate: false` and echoes `client_order_id`.
 ### 5.3 Cancel and open orders
 
 `cancel` of an open order removes it from `open_orders()`. A cancel of a terminal or unknown id is
-`ORDER_UNKNOWN`. `open_orders()` order is deterministic.
+`ORDER_UNKNOWN`. A cancel whose target the connector cannot prove is also `ORDER_UNKNOWN`, with
+`details.candidates` naming the `client_order_id`s that share every attribute the venue echoes, and it
+sends nothing to the venue. `open_orders()` order is deterministic.
 
 ### 5.4 Fills cursor (C3)
 
@@ -232,6 +234,10 @@ error-mapping tests. They do **not** enforce the live guard. A `SANDBOX` account
 `fake-shared` is the shared-host shape of C13: both environments resolve to `production.fake.invalid`,
 and every sandbox request carries `x-fake-sandbox: 1`. The contract suite uses it to prove the marker
 mechanism without a venue; it never appears in a production account.
+`FakeNoIdEchoConnector` (`fake-no-echo`) is the venue shape D9 must survive: it never echoes its own
+order id and binds an order only by the attributes it repeats back. Two orders that tie on every one of
+those attributes stay `UNKNOWN`, and a cancel for either is `ORDER_UNKNOWN` with `details.candidates`.
+It is the contract suite's attribution fixture and is deliberately not registered.
 
 ## 9. The contract suite (`contract.py`)
 
@@ -256,7 +262,8 @@ mechanism without a venue; it never appears in a production account.
 13. Same id, different content: `ORDER_DUPLICATE`, nothing sent.
 14. A first submit has `duplicate is False` and echoes the id.
 15. `open_orders()` holds only open statuses, deterministically ordered.
-16. `cancel` removes an open order; a terminal or unknown id is `ORDER_UNKNOWN`.
+16. `cancel` removes an open order; a terminal or unknown id is `ORDER_UNKNOWN`; an unattributable id
+    is `ORDER_UNKNOWN` (25).
 17. Fills paging: strictly after the cursor, advancing, echo on an empty page, foreign cursor refused.
 18. Status mapping into the eight statuses; `UNKNOWN` stays `UNKNOWN`.
 19. `RATE_LIMITED`, `VENUE_UNAVAILABLE`, `ORDER_REJECTED` and `ACCOUNT_HALTED` are reachable with code and exit code.
@@ -273,6 +280,14 @@ mechanism without a venue; it never appears in a production account.
 23. `doctor()` returns `credentials`, `permissions`, `clock_skew`, `ip_allowlist` as `{name, ok, detail, fix}`.
 24. `discover()` is idempotent; a broken entry point names its package; an entry point returning several
     classes registers all of them (`tests/python/test_connector_contract.py`, `TestRegistry`).
+25. Attribution (D9). Two orders identical in every attribute the venue echoes are submitted with
+    different `client_order_id`s and the transport fills one (`fill_one`). A connector that echoes a venue
+    order id (`venue_order_id` in the ack or the open order, distinct for the two) binds that fill to the
+    order the venue filled, keeps the other open and cancelable, and refuses the filled one as
+    `ORDER_UNKNOWN`. A connector that echoes no id reports both orders `UNKNOWN` and visible, and
+    `cancel` of either is `ORDER_UNKNOWN` with `details.candidates` naming both and **zero venue
+    writes**. A connector that guesses fails the probe. Every connector runs behaviour 25; no connector
+    may skip it.
 
 ## 10. CLI and API surfaces (built by later cards)
 
@@ -312,9 +327,12 @@ output.
 
 ## 13. Checklist
 
-- [ ] `pytest tests/python/test_connector_contract.py -q` passes for `fake`, `fake-otp` and
-  `fake-shared`.
+- [ ] `pytest tests/python/test_connector_contract.py -q` passes for `fake`, `fake-otp`,
+  `fake-shared` and `fake-no-echo`.
 - [ ] `describe_all()` ids are exactly `fake`, `fake-otp` and `fake-shared` with no venue installed.
+- [ ] Behaviour 25 fails a connector that binds an ambiguous order: `fake` proves the echoed-id happy
+  path, `fake-no-echo` proves `UNKNOWN` and `ORDER_UNKNOWN` with `details.candidates`, and a local
+  guessing class fails the probe.
 - [ ] No `float` in a model; no value of a credential field in any output.
 - [ ] A `SANDBOX` config resolves inside `hosts[SANDBOX]`; a shared host carries every declared marker
   on every request, and a `LIVE` request carries none.
