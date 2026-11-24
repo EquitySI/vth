@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, final
 from urllib.parse import urlparse
 
 from vector_trading.connectors.errors import (
@@ -51,6 +51,12 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def hostname(url: str | None) -> str | None:
+    """The lower-case host of ``url``, or ``None``; the one normalization the host checks use."""
+    host = urlparse(url or "").hostname
+    return host.lower() if host else None
+
+
 def check_constraints(instrument: Instrument, request: OrderRequest) -> None:
     """Raise ``ConstraintViolation`` if the request breaks any normalized instrument rule.
 
@@ -85,9 +91,15 @@ class Connector(ABC):
     auth_steps: ClassVar[tuple[AuthStep, ...]]
     capabilities: ClassVar[Capabilities]
 
-    #: Hostnames the venue uses for real money. A connector declaring ``LIVE`` lists them; a
-    #: ``SANDBOX`` config that resolves to one is ``CONNECTOR_CONFIG`` (Spec 33, C9).
-    production_hosts: ClassVar[tuple[str, ...]] = ()
+    #: Hosts each environment talks to, lower case (Spec 33, C9/C13). The same host in both
+    #: tuples means the venue runs its sandbox on the production host: a ``SANDBOX`` account is
+    #: then told apart only by ``sandbox_headers``.
+    hosts: ClassVar[Mapping[Environment, tuple[str, ...]]] = {}
+
+    #: Exact request headers that make a ``SANDBOX`` request distinct when its host is also a
+    #: production host (OKX: ``{"x-simulated-trading": "1"}``). Empty for a distinct sandbox
+    #: host (Spec 33, C13).
+    sandbox_headers: ClassVar[Mapping[str, str]] = {}
 
     #: Default base URL per environment, used by ``resolve_base_url`` when the config has none.
     base_urls: ClassVar[Mapping[Environment, str]] = {}
@@ -118,18 +130,9 @@ class Connector(ABC):
                 field="environment",
             )
         self.config = config
-        resolved = self.resolve_base_url(config.environment)
-        host = urlparse(resolved).hostname if resolved else None
-        if (
-            config.environment is Environment.SANDBOX
-            and host is not None
-            and host.lower() in {item.lower() for item in self.production_hosts}
-        ):
-            raise ConnectorConfigError(
-                f"account '{self.id}:{config.account}' is SANDBOX but resolves to the production "
-                f"host '{host}'. Use the venue test host or a LIVE account.",
-                field="base_url",
-            )
+        host = hostname(self.resolve_base_url(config.environment))
+        self._sandbox_markers = self._markers_for(config.environment, host)
+        self._check_host(config, host)
         self._http = http
         self._clock = clock or utc_now
         self._connected = False
@@ -168,9 +171,80 @@ class Connector(ABC):
         """The base URL used for ``environment``: the config's own, else the class default.
 
         A venue with several hosts overrides this; the constructor checks the result against
-        ``production_hosts`` for a ``SANDBOX`` account.
+        ``hosts`` and, for a sandbox on a shared host, against ``sandbox_headers`` (C13).
         """
         return self.config.base_url or self.base_urls.get(environment)
+
+    @final
+    def request_headers(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+        """The headers of one request: ``extra`` plus the active sandbox markers, last.
+
+        Every request the connector sends — auth, instruments, account, submit, cancel, open
+        orders, fills — must be built through this function so no endpoint can forget the markers
+        of a sandbox that shares the production host (Spec 33, C13). Connectors pass their own
+        per-request and authentication headers as ``extra``; they never override this method.
+        """
+        headers = dict(extra or {})
+        headers.update(self._sandbox_markers)
+        return headers
+
+    @classmethod
+    def _hosts_for(cls, environment: Environment) -> frozenset[str]:
+        """The declared hosts of ``environment``, lower case."""
+        return frozenset(item.lower() for item in cls.hosts.get(environment, ()))
+
+    @classmethod
+    def _markers_for(cls, environment: Environment, host: str | None) -> dict[str, str]:
+        """The marker headers a request to ``host`` must carry: only a SANDBOX request on a
+        host that also serves ``LIVE`` (C13)."""
+        if environment is not Environment.SANDBOX or host is None:
+            return {}
+        if host not in cls._hosts_for(Environment.LIVE):
+            return {}
+        return dict(cls.sandbox_headers)
+
+    def _check_host(self, config: ConnectorConfig, host: str | None) -> None:
+        """Refuse a base URL outside its environment, and any marker violation (C9, C13)."""
+        environment = config.environment
+        allowed = type(self)._hosts_for(environment)
+        if host is not None and allowed and host not in allowed:
+            raise ConnectorConfigError(
+                f"account '{self.id}:{config.account}' is {environment.value} but resolves to "
+                f"'{host}', which is not a {environment.value} host of connector '{self.id}'. "
+                f"Use one of: {', '.join(sorted(allowed))}.",
+                field="base_url",
+            )
+        if environment is Environment.SANDBOX:
+            shared = host is not None and host in type(self)._hosts_for(Environment.LIVE)
+            if not shared:
+                return
+            if not self.sandbox_headers:
+                raise ConnectorConfigError(
+                    f"connector '{self.id}' runs its sandbox on the production host '{host}' but "
+                    "declares no sandbox marker headers. Declare sandbox_headers so the venue can "
+                    "tell a SANDBOX request from a LIVE one (Spec 33, C13)."
+                )
+            sent = self.request_headers()
+            missing = [
+                name for name, value in self.sandbox_headers.items() if sent.get(name) != value
+            ]
+            if missing:
+                raise ConnectorConfigError(
+                    f"connector '{self.id}' does not send the sandbox marker header(s) "
+                    f"{', '.join(sorted(missing))} to the shared host '{host}'. Build every "
+                    "request through request_headers() (Spec 33, C13)."
+                )
+            return
+        if not self.sandbox_headers:
+            return
+        present = {name.lower() for name in self.request_headers()}
+        leaked = sorted(name for name in self.sandbox_headers if name.lower() in present)
+        if leaked:
+            raise ConnectorConfigError(
+                f"a LIVE request of connector '{self.id}' carries the sandbox marker header(s) "
+                f"{', '.join(leaked)}. A sandbox marker must never reach a live request "
+                "(Spec 33, C13)."
+            )
 
     def _mark_connected(self) -> None:
         """Record a successful ``connect()``; for subclasses only."""

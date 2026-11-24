@@ -15,7 +15,7 @@
 Paper trading ([Spec 15](15_PAPER_TRADING.md)) never sends an order anywhere. This spec adds **live and
 sandbox execution** through one normalized adapter, the `Connector`, so that the paper engine, the
 one-shot live run and the CLI share one contract and one test suite. Core ships the contract, the
-registry and two fake connectors; every real venue is a separate package discovered through an entry
+registry and three fake connectors; every real venue is a separate package discovered through an entry
 point.
 
 Non-goals: no venue in core; no autonomous in-engine trading loop (a later card, D12); no order type
@@ -43,9 +43,11 @@ Contract deltas accepted with the plan: **C1** an entry point may resolve to a c
 callable (or collection) returning classes, and `register_all` accepts either; **C2** `OrderAck.duplicate`;
 **C3** the `FillsPage.cursor` resume token (section 5.4); **C4** the base class tracks the pending step;
 **C5** `problems` is `list[{"field","message"}]`; **C6** exit code 5 for retryable errors; **C7** the
-dry-run gate above; **C8** optional `refresh()`; **C9** `production_hosts` and `resolve_base_url`; **C10**
-API paths and status map; **C11** the carve-outs in Specs 19 and 25; **C12** `options` holds venue knobs
-only.
+dry-run gate above; **C8** optional `refresh()`; **C9** hosts per environment and `resolve_base_url`;
+**C10** API paths and status map; **C11** the carve-outs in Specs 19 and 25; **C12** `options` holds venue
+knobs only; **C13** `hosts` and `sandbox_headers`: a venue whose sandbox runs on the production host
+declares its marker header(s) there, every request is built through `request_headers()`, and the base
+class refuses a missing sandbox marker or one on a live request (amends C9).
 
 ## 3. Models (`vector_trading/connectors/models.py`)
 
@@ -96,11 +98,13 @@ class Connector(ABC):
     fields: tuple[FieldSpec, ...]
     auth_steps: tuple[AuthStep, ...]        # auth_steps[0].kind == credentials
     capabilities: Capabilities
-    production_hosts: tuple[str, ...] = ()  # hosts that move real money (C9)
+    hosts: Mapping[Environment, tuple[str, ...]] = {}  # hosts per environment (C9, C13)
+    sandbox_headers: Mapping[str, str] = {}            # markers of a shared sandbox host (C13)
     def __init__(config, http=None, clock=None)
 
     connected / authenticated               # read-only properties
     def resolve_base_url(environment) -> str | None
+    def request_headers(extra=None) -> dict[str, str]  # the one request-header builder (C13)
     def next_step() -> AuthStep | None      # the pending step, None once authenticated (C4)
     def set_pending(step) / reset_pending() # tracked by the base class, called by auth()
 
@@ -122,9 +126,22 @@ class Connector(ABC):
   `set_pending(step)` when it issues a challenge and `_mark_authenticated()` when the plan ends;
   `reset_pending()` restarts at the first step (an expired challenge). An unauthenticated operation
   raises `AuthRequired` whose `details.step` is `next_step()`, the real pending step, never a fallback.
-- **Base URL (C9).** `resolve_base_url(environment)` returns the config's `base_url` or the venue default.
-  The constructor refuses a `SANDBOX` config that resolves to a host in `production_hosts`
-  (`CONNECTOR_CONFIG`, `field: "base_url"`), whether the URL was explicit or a default.
+- **Hosts, base URL and sandbox markers (C9, C13).** `resolve_base_url(environment)` returns the
+  config's `base_url` or the venue default from `base_urls`. The constructor refuses a URL whose host is
+  not in `hosts[environment]` when that tuple is non-empty (`CONNECTOR_CONFIG`, `field: "base_url"`).
+  A host listed for both `LIVE` and `SANDBOX` is a **shared host**: the venue runs its demo trading on the
+  production host. A `SANDBOX` account on a shared host must have a connector that declares non-empty
+  `sandbox_headers`; the constructor refuses the account when the connector declares none, and when
+  `request_headers()` would not carry every declared marker. A `LIVE` account must never carry a declared
+  marker: any such header in the live header set is `CONNECTOR_CONFIG`. Every request the connector
+  sends — auth, instruments, account, submit, cancel, open orders, fills — is built with
+  `request_headers(extra)`, which merges `extra` (auth and per-request headers) and then writes the
+  markers last, so no endpoint can forget them and no endpoint can override them.
+  Example: OKX runs demo trading at `https://openapi.okx.com`, the production host, and separates it with
+  `x-simulated-trading: 1`; it declares
+  `hosts={LIVE: ("openapi.okx.com",), SANDBOX: ("openapi.okx.com",)}` and
+  `sandbox_headers={"x-simulated-trading": "1"}`. Binance declares distinct hosts
+  (`api.binance.com` / `testnet.binance.vision`) and an empty `sandbox_headers`.
 - `check_constraints(instrument, request)` raises `ConstraintViolation` for off-step quantity, below
   `min_qty`, above `max_qty`, off-tick limit price and a notional below `min_notional`. It is the only
   local order check in a connector.
@@ -201,9 +218,12 @@ what to do, and never contains a credential value.
 `fake` has one `credentials` step (`api_key`, `api_secret`). `fake-otp` runs `credentials`, then a
 `challenge` step `otp` (the fixed code `123456`, five-minute expiry), then `complete`. Both keep an
 account, orders and fills in memory, make no network call, sleep only with `asyncio.sleep(0)`, and expose
-a `FakeTransport` (writes, hosts, failure and status hooks) and `fail_next(error)` for error-mapping
-tests. They do **not** enforce the live guard. A `SANDBOX` account resolves to `sandbox.fake.invalid`,
-`LIVE` to `production.fake.invalid`.
+a `FakeTransport` (writes, hosts, headers, failure and status hooks) and `fail_next(error)` for
+error-mapping tests. They do **not** enforce the live guard. A `SANDBOX` account resolves to
+`sandbox.fake.invalid`, `LIVE` to `production.fake.invalid`.
+`fake-shared` is the shared-host shape of C13: both environments resolve to `production.fake.invalid`,
+and every sandbox request carries `x-fake-sandbox: 1`. The contract suite uses it to prove the marker
+mechanism without a venue; it never appears in a production account.
 
 ## 9. The contract suite (`contract.py`)
 
@@ -231,7 +251,14 @@ tests. They do **not** enforce the live guard. A `SANDBOX` account resolves to `
 19. `RATE_LIMITED`, `VENUE_UNAVAILABLE`, `ORDER_REJECTED` and `ACCOUNT_HALTED` are reachable with code and exit code.
 20. No `float` in any `to_dict()`; every datetime ends in `Z`.
 21. Every `to_dict()` survives `json.dumps(..., allow_nan=False)`.
-22. A `SANDBOX` config resolved to a production host is `CONNECTOR_CONFIG`; sandbox requests never touch one.
+22. Hosts and sandbox markers (C13), in three probes. (a) A `SANDBOX` on a **distinct** host resolves
+    to `hosts[SANDBOX]`, a config pointed outside that set is `CONNECTOR_CONFIG`, and no recorded request
+    carries a declared marker or reaches a `LIVE` host. (b) A `SANDBOX` on a **shared** host (the same
+    entry in `hosts[LIVE]`) passes only when `sandbox_headers` is non-empty and every recorded request —
+    auth, instruments, account, submit, cancel, open orders, fills — carries every declared marker and
+    reaches that host; a shared-host connector that declares no marker, or whose `request_headers()`
+    drops one, is `CONNECTOR_CONFIG` at construction, before any request. (c) A `LIVE` config whose
+    `request_headers()` adds a declared sandbox marker is `CONNECTOR_CONFIG` at construction.
 23. `doctor()` returns `credentials`, `permissions`, `clock_skew`, `ip_allowlist` as `{name, ok, detail, fix}`.
 24. `discover()` is idempotent; a broken entry point names its package; an entry point returning several
     classes registers all of them (`tests/python/test_connector_contract.py`, `TestRegistry`).
@@ -274,7 +301,9 @@ output.
 
 ## 13. Checklist
 
-- [ ] `pytest tests/python/test_connector_contract.py -q` passes for `fake` and `fake-otp`.
-- [ ] `describe_all()` ids are exactly `fake` and `fake-otp` with no venue installed.
+- [ ] `pytest tests/python/test_connector_contract.py -q` passes for `fake`, `fake-otp` and
+  `fake-shared`.
+- [ ] `describe_all()` ids are exactly `fake`, `fake-otp` and `fake-shared` with no venue installed.
 - [ ] No `float` in a model; no value of a credential field in any output.
-- [ ] A `SANDBOX` config never resolves to a production host.
+- [ ] A `SANDBOX` config resolves inside `hosts[SANDBOX]`; a shared host carries every declared marker
+  on every request, and a `LIVE` request carries none.
