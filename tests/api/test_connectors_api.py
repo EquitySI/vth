@@ -114,22 +114,42 @@ def test_account_body_has_no_base_url(client: TestClient) -> None:
 
 
 def test_two_step_auth_for_fake_otp(client: TestClient) -> None:
-    add(client, "fake-otp")
+    created = client.post(f"{BASE}/accounts", json={"connector": "fake-otp", "account": "a"})
+    assert created.status_code == 200
     path = acct("fake-otp")
+
+    # 1. No stored credential: the first step is the credentials form.
     blocked = client.get(f"{path}/account")
     assert blocked.status_code == 401
     error = blocked.json()["error"]
     assert error["kind"] == "CONNECTOR_AUTH_REQUIRED"
-    assert (
-        error["details"]["step"]["id"] == "otp" or error["details"]["step"]["id"] == "credentials"
+    assert error["details"]["step"]["id"] == "credentials"
+
+    # 2. Submitting the credentials moves the machine to the OTP challenge.
+    first = client.post(
+        f"{path}/auth",
+        json={
+            "step_id": "credentials",
+            "fields": {"api_key": "KEY-public-1", "api_secret": SECRET},
+        },
     )
-    first = client.post(f"{path}/auth", json={"fields": {}}).json()
-    assert first["authenticated"] is False and first["step"]["id"] == "otp"
+    assert first.status_code == 200, first.text
+    assert first.json()["authenticated"] is False
+    assert first.json()["step"]["id"] == "otp"
+
+    # 3. C4 probe: with the OTP pending, an operation reports otp, never credentials.
+    pending = client.get(f"{path}/account")
+    assert pending.status_code == 401
+    assert pending.json()["error"]["kind"] == "CONNECTOR_AUTH_REQUIRED"
+    assert pending.json()["error"]["details"]["step"]["id"] == "otp"
+
+    # 4. The code finishes the sign-in.
     done = client.post(f"{path}/auth", json={"step_id": "otp", "fields": {"otp": OTP_CODE}})
     assert done.status_code == 200 and done.json()["authenticated"] is True
     snap = client.get(f"{path}/account")
     assert snap.status_code == 200 and "equity" in snap.json()
-    assert SECRET not in snap.text and SECRET not in done.text
+    for resp in (blocked, first, pending, done, snap):
+        assert SECRET not in resp.text
 
 
 def test_reads(client: TestClient) -> None:
