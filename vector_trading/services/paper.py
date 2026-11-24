@@ -8,6 +8,9 @@ everything in one SQLite file. The file is also the control channel: ``pause``, 
 Restart works by replay: the file keeps every processed bar and every decision, so a new
 process steps a fresh simulator through them (no alpha calls) and arrives at the same account,
 risk state and order ids. A bar that was already processed is never decided twice.
+
+The one-shot signal path (:func:`signal_bar`) is the same alpha and ``Simulator.step`` call for a
+single bar; ``pbt signal`` and ``pbt live run`` both use it.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ import sqlite3
 import time as _time
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -282,6 +285,142 @@ class PaperOptions:
     new_session: bool = False
     db: Path | None = None
     realtime: bool = False
+
+
+@dataclass(frozen=True)
+class SignalBar:
+    """One closed bar of the signal path: the targets, the intents and the prices behind them."""
+
+    bar_end: datetime
+    alpha: str
+    profile: str
+    targets: list[dict[str, Any]]
+    intents: list[dict[str, Any]]
+    rejections: list[dict[str, Any]]
+    closes: dict[str, float]
+    interval: str
+    latest: datetime
+
+    def to_dict(self) -> dict[str, Any]:
+        """The ``vt.signal.v1`` data: exactly the keys ``pbt signal`` has always written."""
+        return {
+            "datetime": _iso(self.bar_end),
+            "alpha": self.alpha,
+            "profile": self.profile,
+            "targets": self.targets,
+            "intents": self.intents,
+            "rejections": self.rejections,
+        }
+
+
+def signal_bar(
+    settings: Settings,
+    *,
+    alpha: str | None,
+    dataset: str | None,
+    profile: str = "binance_spot",
+    params: Mapping[str, Any] | None = None,
+    cash: float = 10_000.0,
+    holdings: Mapping[str, tuple[float, float | None]] | None = None,
+    risk: Mapping[str, Any] | None = None,
+    bar: datetime | None = None,
+    max_order_value: float | None = None,
+    max_orders_per_bar: int | None = None,
+) -> SignalBar:
+    """Targets and order intents for one closed bar; shared by ``signal`` and ``live run``.
+
+    ``holdings`` maps a symbol to ``(signed qty, average price or None)``; a missing price is the
+    bar's close. ``bar`` defaults to the newest bar and must name an existing bar end. The order
+    limits are the Rust ``Simulator`` checks: ``pbt signal`` passes neither and is unchanged,
+    ``pbt live run`` passes both.
+    """
+    if not alpha:
+        raise ConfigError("name an alpha with --alpha.")
+    request: dict[str, Any] = {
+        "alpha": alpha,
+        "dataset": dataset,
+        "profile": profile,
+        "params": dict(params or {}),
+        "config": {},
+        "risk": dict(risk or {}),
+    }
+    spec = backtest_service.resolve_alpha(settings, request)
+    dataset_id = backtest_service.dataset_for(settings, spec, request)
+    panel = data_service.load_panel(settings, dataset_id)
+    latest = panel.end
+    if latest is None:
+        raise ConfigError(f"dataset '{dataset_id}' has no bars.")
+    if bar is not None:
+        if bar.tzinfo is None:
+            bar = bar.replace(tzinfo=UTC)
+        bar = bar.astimezone(UTC)
+        if bar > latest:
+            raise ConfigError(
+                f"bar {_iso(bar)} is after the newest bar {_iso(latest)} of '{dataset_id}'."
+            )
+        panel = panel.slice_time(None, bar)
+        if panel.end != bar:
+            raise ConfigError(
+                f"bar {_iso(bar)} is not a bar end in '{dataset_id}'. "
+                f"The dataset ends at {_iso(latest)}."
+            )
+    last = panel.end
+    if last is None:
+        shown = _iso(bar) if bar is not None else "the newest bar"
+        raise ConfigError(f"bar {shown} is before the first bar of '{dataset_id}'.")
+    weights = evaluate(spec, panel, request["params"]).to_list()
+    times = panel["datetime"].to_list()
+    symbols = panel["symbol"].to_list()
+    raw = {
+        symbol: float(weight)
+        for when, symbol, weight in zip(times, symbols, weights, strict=True)
+        if when == last and weight is not None and weight == weight
+    }
+    bars: dict[str, tuple[float, float, float, float, float]] = {}
+    for when, symbol, open_, high, low, close, volume in zip(
+        times,
+        symbols,
+        panel["open"].to_list(),
+        panel["high"].to_list(),
+        panel["low"].to_list(),
+        panel["close"].to_list(),
+        panel["volume"].to_list(),
+        strict=True,
+    ):
+        if when == last:
+            bars[symbol] = (open_, high, low, close, volume)
+    held: dict[str, tuple[float, float]] = {}
+    for symbol, (qty, price) in (holdings or {}).items():
+        if price is None:
+            if symbol not in bars:
+                raise ConfigError(
+                    f"holding '{symbol}' has no average price and no bar at {_iso(last)}. "
+                    "Pass symbol,qty,avg_price."
+                )
+            price = bars[symbol][3]
+        held[symbol] = (float(qty), float(price))
+    cost = sum(q * p for q, p in held.values())
+    sim = _core.Simulator(
+        profile_service.get_profile(settings, profile),
+        {"initial_cash": cash + cost},
+        request["risk"],
+        max_order_value=max_order_value,
+        max_orders_per_bar=max_orders_per_bar,
+    )
+    if held:
+        sim.seed_positions(held)
+    out = sim.step(last, bars, raw)
+    return SignalBar(
+        bar_end=last,
+        alpha=spec.name,
+        profile=profile,
+        targets=out["positions"],
+        intents=sim.pending(),
+        rejections=out["rejections"],
+        closes={symbol: row[3] for symbol, row in bars.items()},
+        interval=panel.interval,
+        latest=latest,
+    )
 
 
 def _bar_map(
