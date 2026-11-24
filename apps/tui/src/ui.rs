@@ -9,7 +9,7 @@ use ratatui::widgets::{
 use ratatui::Frame;
 use serde_json::Value;
 
-use crate::app::{App, JobState, Screen, SCREENS};
+use crate::app::{App, ConnectorPane, JobState, Screen, SCREENS};
 
 const ACCENT: Color = Color::Cyan;
 
@@ -68,6 +68,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         Screen::Runs => runs(frame, body, app),
         Screen::Datasets => datasets(frame, body, app),
         Screen::Paper => paper(frame, body, app),
+        Screen::Connectors => connectors(frame, body, app),
         Screen::Download => download(frame, body, app),
         Screen::Jobs => jobs(frame, body, app),
         Screen::Chat => chat(frame, body, app),
@@ -75,11 +76,16 @@ pub fn draw(frame: &mut Frame, app: &App) {
 
     let hint = if app.filtering {
         format!("filter: {}_   (Enter or Esc to finish)", app.filter)
+    } else if app.screen() == Screen::Connectors && app.connector.auth.is_some() {
+        "Auth form: Tab/Up/Down field  Left/Right choose  Enter posts  Esc cancels".to_owned()
     } else if !app.status.is_empty() {
         app.status.clone()
     } else {
         match app.screen() {
             Screen::Paper => "p pause  u resume  s stop  S stop+flatten  R refresh  Tab screens  ? help  q quit",
+            Screen::Connectors => {
+                "j/k account  o orders  c cancel  a auth  d doctor  h halt/resume  l list  r refresh  ? help  q quit"
+            }
             Screen::Download => "j/k field  h/l choose  Enter edit text  g start download  Tab screens  ? help",
             Screen::Chat => {
                 if app.chat.typing {
@@ -493,6 +499,456 @@ fn paper(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
+fn connectors(frame: &mut Frame, area: Rect, app: &App) {
+    let [list, detail] = Layout::vertical([Constraint::Length(8), Constraint::Min(5)]).areas(area);
+    let state = &app.connector;
+    if state.accounts.is_empty() {
+        let message = state.list_error.clone().unwrap_or_else(|| {
+            "No connector accounts.\n\nAdd one with:\n  pbt connectors add <connector> --account main --env sandbox --fields-file creds.json\n\nIf 'pbt connectors list' is empty, install a connector package or set VT_CONNECTORS=module:Class."
+                .to_owned()
+        });
+        frame.render_widget(
+            Paragraph::new(message)
+                .block(Block::bordered().title("Connectors  (r refreshes)"))
+                .wrap(Wrap { trim: false }),
+            list,
+        );
+    } else {
+        let rows = state
+            .accounts
+            .iter()
+            .map(|row| {
+                Row::new(vec![
+                    Cell::from(row.key.clone()),
+                    Cell::from(row.environment.clone()),
+                    Cell::from(row.status.clone()),
+                    Cell::from(if row.live_enabled { "yes" } else { "no" }),
+                    Cell::from(row.cap.clone()),
+                    Cell::from(if row.halted { "HALTED" } else { "no" }).style(if row.halted {
+                        Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::new()
+                    }),
+                ])
+            })
+            .collect();
+        table(
+            frame,
+            list,
+            &format!(
+                "Accounts ({})  l list  a auth  d doctor  h halt/resume",
+                state.accounts.len()
+            ),
+            &["Account", "Env", "Auth", "Live", "Cap", "Halted"],
+            &[
+                Constraint::Min(18),
+                Constraint::Length(8),
+                Constraint::Min(16),
+                Constraint::Length(5),
+                Constraint::Length(12),
+                Constraint::Length(7),
+            ],
+            rows,
+            state.selected,
+        );
+    }
+
+    if let Some(form) = &state.auth {
+        auth_form(frame, detail, form);
+        return;
+    }
+    if let Some(doctor) = &state.doctor {
+        doctor_pane(frame, detail, doctor);
+        return;
+    }
+    connector_detail(frame, detail, app);
+}
+
+fn auth_form(frame: &mut Frame, area: Rect, form: &crate::app::AuthForm) {
+    let mut lines = Vec::new();
+    if !form.description.is_empty() {
+        lines.push(Line::from(form.description.clone()));
+    }
+    if !form.hint.is_empty() {
+        lines.push(Line::from(Span::styled(
+            form.hint.clone(),
+            Style::new().fg(Color::DarkGray),
+        )));
+    }
+    if let Some(expires) = &form.expires_at {
+        lines.push(Line::from(Span::styled(
+            format!("expires_at {expires}"),
+            Style::new().fg(Color::DarkGray),
+        )));
+    }
+    lines.push(Line::raw(""));
+    for (index, entry) in form.fields.iter().enumerate() {
+        let focused = index == form.focus;
+        let marker = if focused { "> " } else { "  " };
+        let label_style = if focused {
+            Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new()
+        };
+        let required = if entry.spec.required { "*" } else { "" };
+        let name = if entry.spec.label.is_empty() {
+            &entry.spec.name
+        } else {
+            &entry.spec.label
+        };
+        let secret =
+            entry.spec.secret || matches!(entry.spec.kind.as_str(), "password" | "secret" | "otp");
+        let value = if secret {
+            if entry.value.is_empty() {
+                String::new()
+            } else {
+                "********".to_owned()
+            }
+        } else {
+            entry.value.clone()
+        };
+        let stored = if entry.value.is_empty() && form.stored.contains(&entry.spec.name) {
+            "  (saved value is present)"
+        } else {
+            ""
+        };
+        let hint = if !entry.spec.options.is_empty() {
+            format!("  [{}]", entry.spec.options.join(" | "))
+        } else if !entry.spec.help.is_empty() {
+            format!("  {}", entry.spec.help)
+        } else if !entry.spec.placeholder.is_empty() && entry.value.is_empty() {
+            format!("  {}", entry.spec.placeholder)
+        } else if entry.spec.kind == "otp" {
+            "  one-time code".to_owned()
+        } else {
+            String::new()
+        };
+        let hint = match &entry.spec.pattern {
+            Some(pattern) => format!("{hint}  pattern {pattern}"),
+            None => hint,
+        };
+        lines.push(Line::from(vec![
+            Span::styled(format!("{marker}{name:<18}{required}"), label_style),
+            Span::raw(value),
+            Span::styled(format!("{stored}{hint}"), Style::new().fg(Color::DarkGray)),
+        ]));
+    }
+    if let Some(error) = &form.error {
+        lines.push(Line::raw(""));
+        lines.push(Line::from(Span::styled(
+            error.clone(),
+            Style::new().fg(Color::Red),
+        )));
+    }
+    let title = if form.title.is_empty() {
+        format!(" Auth  {}  step {} ", form.key, form.step_id)
+    } else {
+        format!(" Auth  {}  {} ({}) ", form.key, form.title, form.step_id)
+    };
+    frame.render_widget(
+        Paragraph::new(lines)
+            .block(Block::bordered().title(title))
+            .wrap(Wrap { trim: false }),
+        area,
+    );
+}
+
+fn doctor_pane(frame: &mut Frame, area: Rect, doctor: &crate::app::DoctorView) {
+    let mut lines = Vec::new();
+    if let Some(error) = &doctor.error {
+        lines.push(Line::from(Span::styled(
+            error.clone(),
+            Style::new().fg(Color::Red),
+        )));
+    } else {
+        lines.push(Line::from(if doctor.ok {
+            "all checks pass"
+        } else {
+            "a check failed; every failing check carries its Fix line"
+        }));
+        for check in &doctor.checks {
+            let (mark, style) = if check.ok {
+                ("ok  ", Style::new().fg(Color::Green))
+            } else {
+                (
+                    "FAIL",
+                    Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+                )
+            };
+            lines.push(Line::from(vec![
+                Span::styled(mark, style),
+                Span::raw(format!("  {:<14}{}", check.name, check.detail)),
+            ]));
+            if !check.ok {
+                let fix = if check.fix.is_empty() {
+                    "check the detail above"
+                } else {
+                    &check.fix
+                };
+                lines.push(Line::from(Span::styled(
+                    format!("      Fix: {fix}"),
+                    Style::new().fg(Color::Yellow),
+                )));
+            }
+        }
+    }
+    let title = if doctor.key.is_empty() {
+        " Doctor  (l back, r refresh) ".to_owned()
+    } else {
+        format!(" Doctor  {}  (l back, r refresh) ", doctor.key)
+    };
+    frame.render_widget(
+        Paragraph::new(lines)
+            .block(Block::bordered().title(title))
+            .wrap(Wrap { trim: false }),
+        area,
+    );
+}
+
+fn connector_detail(frame: &mut Frame, area: Rect, app: &App) {
+    let state = &app.connector;
+    let [head, middle, fills_area] = Layout::vertical([
+        Constraint::Length(5),
+        Constraint::Min(5),
+        Constraint::Length(7),
+    ])
+    .areas(area);
+    let [positions_area, orders_area] =
+        Layout::horizontal([Constraint::Ratio(2, 5), Constraint::Ratio(3, 5)]).areas(middle);
+
+    let row = state.selected();
+    if let Some(error) = &state.command_error {
+        frame.render_widget(
+            Paragraph::new(error.clone())
+                .block(Block::bordered().title("Last command failed"))
+                .wrap(Wrap { trim: false })
+                .style(Style::new().fg(Color::Red)),
+            head,
+        );
+    } else if let Some(error) = &state.view.snapshot_error {
+        frame.render_widget(
+            Paragraph::new(error.clone())
+                .block(Block::bordered().title("Account"))
+                .wrap(Wrap { trim: false })
+                .style(Style::new().fg(Color::Red)),
+            head,
+        );
+    } else if let Some(snapshot) = &state.view.snapshot {
+        let session = row
+            .map(|row| {
+                if row.session_present {
+                    row.session_expires_at
+                        .as_deref()
+                        .map_or("present".to_owned(), |at| format!("present until {at}"))
+                } else {
+                    "none".to_owned()
+                }
+            })
+            .unwrap_or_else(|| "-".to_owned());
+        let pending = row
+            .and_then(|row| {
+                row.pending_step
+                    .as_deref()
+                    .map(|step| match &row.pending_expires_at {
+                        Some(expires) => format!("{step} until {expires}"),
+                        None => step.to_owned(),
+                    })
+            })
+            .unwrap_or_else(|| "-".to_owned());
+        let guard = row.map_or_else(
+            || "-".to_owned(),
+            |row| {
+                format!(
+                    "live {}  cap {}  halted {}",
+                    if row.live_enabled { "enabled" } else { "no" },
+                    row.cap,
+                    if row.halted { "yes" } else { "no" }
+                )
+            },
+        );
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::from(format!(
+                    "{}  {}  {}   at {}",
+                    snapshot.key, snapshot.environment, snapshot.currency, snapshot.at
+                )),
+                Line::from(vec![
+                    Span::styled("cash ", Style::new().fg(Color::DarkGray)),
+                    Span::raw(snapshot.cash.clone()),
+                    Span::styled("   equity ", Style::new().fg(Color::DarkGray)),
+                    Span::raw(snapshot.equity.clone()),
+                    Span::styled("   buying power ", Style::new().fg(Color::DarkGray)),
+                    Span::raw(snapshot.buying_power.clone()),
+                ]),
+                Line::from(format!("session {session}   pending {pending}   {guard}")),
+            ])
+            .block(Block::bordered().title(format!("Account  {}", snapshot.account_id))),
+            head,
+        );
+    } else {
+        frame.render_widget(
+            Paragraph::new("Select an account with j/k; Enter reloads it.")
+                .block(Block::bordered().title("Account")),
+            head,
+        );
+    }
+
+    if let Some(error) = &state.view.orders_error {
+        frame.render_widget(
+            Paragraph::new(error.clone())
+                .block(Block::bordered().title("Open orders"))
+                .wrap(Wrap { trim: false })
+                .style(Style::new().fg(Color::Red)),
+            orders_area,
+        );
+    } else {
+        let rows = state
+            .view
+            .orders
+            .iter()
+            .map(|order| {
+                Row::new(vec![
+                    Cell::from(order.client_order_id.clone()),
+                    Cell::from(order.symbol.clone()),
+                    Cell::from(order.side.clone()),
+                    Cell::from(order.order_type.clone()),
+                    Cell::from(order.qty.clone()),
+                    Cell::from(order.filled_qty.clone()),
+                    Cell::from(order.status.clone()),
+                ])
+            })
+            .collect();
+        let selected = if state.pane == ConnectorPane::Orders {
+            state.order_selected
+        } else {
+            usize::MAX
+        };
+        let title = if state.pane == ConnectorPane::Orders {
+            format!(
+                "Open orders ({})  c cancels the selected order",
+                state.view.orders.len()
+            )
+        } else {
+            format!("Open orders ({})  o selects", state.view.orders.len())
+        };
+        table(
+            frame,
+            orders_area,
+            &title,
+            &[
+                "Client id",
+                "Symbol",
+                "Side",
+                "Type",
+                "Qty",
+                "Filled",
+                "Status",
+            ],
+            &[
+                Constraint::Min(12),
+                Constraint::Min(8),
+                Constraint::Length(5),
+                Constraint::Length(6),
+                Constraint::Length(9),
+                Constraint::Length(9),
+                Constraint::Length(12),
+            ],
+            rows,
+            selected,
+        );
+    }
+
+    let positions = state
+        .view
+        .snapshot
+        .as_ref()
+        .map(|snapshot| snapshot.positions.as_slice())
+        .unwrap_or(&[]);
+    let rows = positions
+        .iter()
+        .map(|position| {
+            Row::new(vec![
+                Cell::from(position.symbol.clone()),
+                Cell::from(position.qty.clone()),
+                Cell::from(position.avg_price.clone()),
+                Cell::from(position.market_price.clone()),
+                Cell::from(position.market_value.clone()),
+            ])
+        })
+        .collect();
+    table(
+        frame,
+        positions_area,
+        &format!("Positions ({})", positions.len()),
+        &["Symbol", "Qty", "Avg price", "Price", "Value"],
+        &[
+            Constraint::Min(10),
+            Constraint::Length(9),
+            Constraint::Length(11),
+            Constraint::Length(10),
+            Constraint::Length(11),
+        ],
+        rows,
+        usize::MAX,
+    );
+
+    let title = match &state.view.fills_cursor {
+        Some(cursor) => format!(
+            "Recent fills ({})  cursor {}",
+            state.view.fills.len(),
+            cursor
+        ),
+        None => format!("Recent fills ({})", state.view.fills.len()),
+    };
+    if let Some(error) = &state.view.fills_error {
+        frame.render_widget(
+            Paragraph::new(error.clone())
+                .block(Block::bordered().title(title))
+                .wrap(Wrap { trim: false })
+                .style(Style::new().fg(Color::Red)),
+            fills_area,
+        );
+    } else {
+        let rows = state
+            .view
+            .fills
+            .iter()
+            .map(|fill| {
+                Row::new(vec![
+                    Cell::from(fill.at.clone()),
+                    Cell::from(fill.client_order_id.clone()),
+                    Cell::from(fill.symbol.clone()),
+                    Cell::from(fill.side.clone()),
+                    Cell::from(fill.qty.clone()),
+                    Cell::from(fill.price.clone()),
+                    Cell::from(if fill.fee_currency.is_empty() {
+                        fill.fee.clone()
+                    } else {
+                        format!("{} {}", fill.fee, fill.fee_currency)
+                    }),
+                ])
+            })
+            .collect();
+        table(
+            frame,
+            fills_area,
+            &title,
+            &["At", "Client id", "Symbol", "Side", "Qty", "Price", "Fee"],
+            &[
+                Constraint::Length(20),
+                Constraint::Min(10),
+                Constraint::Min(8),
+                Constraint::Length(5),
+                Constraint::Length(9),
+                Constraint::Length(10),
+                Constraint::Length(8),
+            ],
+            rows,
+            usize::MAX,
+        );
+    }
+}
+
 fn download(frame: &mut Frame, area: Rect, app: &App) {
     let dl = &app.dl;
     let markets = dl.markets().join(", ");
@@ -615,6 +1071,7 @@ fn help(frame: &mut Frame) {
         "c                      stop job or cancel chat stream",
         "R                      reload the screen",
         "Paper: p u s S         pause, resume, stop, stop and flatten",
+        "Connectors: l o a d h r c  list, orders, auth, doctor, halt, refresh, cancel",
         "Download: g            start the download as a job",
         "Chat: i n m r R / c   type, new, model, reasoning, refresh, search, cancel",
         "?                      this help",
