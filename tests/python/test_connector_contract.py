@@ -58,7 +58,7 @@ class _FakeContract(ConnectorContract):
 
     @pytest.fixture
     def connector(self, config: ConnectorConfig) -> Connector:
-        return self.connector_class(config)
+        return self.connector_class(config, root=None)
 
     @pytest.fixture
     def transport(self, connector: Connector) -> ContractTransport:
@@ -82,6 +82,7 @@ class TestFakeOtpContract(_FakeContract):
 @pytest.fixture(autouse=True)
 def _clean_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.delenv("VT_CONNECTORS", raising=False)
+    monkeypatch.delenv("VT_HOME", raising=False)
     monkeypatch.setattr(registry, "_entry_points", lambda: [])
     yield
     registry.clear()
