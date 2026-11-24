@@ -82,22 +82,29 @@ def test_list_and_show(client: TestClient) -> None:
     assert client.get(f"{BASE}/accounts").json() == []
 
 
-def test_add_and_existing_account_is_refused(client: TestClient) -> None:
-    first = add(client)
-    assert first.status_code == 200
-    assert first.json()["created"] is True
-    again = add(client, max_order_value="500")
+def test_account_create_refuses_existing(client: TestClient, service: ConnectorService) -> None:
+    first = add(client, max_order_value="500")
+    assert first.status_code == 200 and first.json()["created"] is True
+    # State a remove+add would wipe: the live guard, the caps and the creation time.
+    service.enable_live("fake:a", max_order_value="500", max_orders_per_day=3)
+    before = client.get(f"{BASE}/accounts").json()
+    assert before[0]["live_enabled"] is True
+
+    again = add(client, max_order_value="9")
     assert again.status_code == 422
-    assert again.json()["error"]["kind"] == "CONNECTOR_CONFIG"
-    assert "Remove it first" in again.json()["error"]["message"]
-    listed = client.get(f"{BASE}/accounts")
-    assert len(listed.json()) == 1
-    assert listed.json()[0]["max_order_value"] is None
-    fields = {f["name"]: f for f in listed.json()[0]["fields"]}
-    assert fields["api_secret"]["present"] is True
-    assert fields["api_secret"]["fingerprint"] is None
-    for resp in (first, again, listed):
+    error = again.json()["error"]
+    assert error["kind"] == "CONNECTOR_CONFIG"
+    assert "Remove it first" in error["message"]
+
+    after = client.get(f"{BASE}/accounts").json()
+    assert len(after) == 1
+    assert after == before
+    assert after[0]["created_at"] == first.json()["account"]["created_at"]
+    assert after[0]["live_enabled"] is True
+    assert after[0]["max_order_value"] == "500" and after[0]["max_orders_per_day"] == 3
+    for resp in (first, again):
         assert SECRET not in resp.text
+    assert SECRET not in str(after)
 
 
 def test_account_body_has_no_base_url(client: TestClient) -> None:
