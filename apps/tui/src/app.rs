@@ -10,7 +10,9 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::json;
 use serde_json::Value;
 
-use crate::backend::{cancel, Backend, Pid};
+use crate::backend::{
+    self, cancel, AccountRow, AuthField, Backend, CheckRow, FillRow, OrderRow, Pid, SnapshotRow,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
@@ -19,17 +21,19 @@ pub enum Screen {
     Runs,
     Datasets,
     Paper,
+    Connectors,
     Download,
     Jobs,
     Chat,
 }
 
-pub const SCREENS: [(Screen, &str); 8] = [
+pub const SCREENS: [(Screen, &str); 9] = [
     (Screen::Overview, "Overview"),
     (Screen::Alphas, "Alphas"),
     (Screen::Runs, "Runs"),
     (Screen::Datasets, "Datasets"),
     (Screen::Paper, "Paper"),
+    (Screen::Connectors, "Connectors"),
     (Screen::Download, "Download"),
     (Screen::Jobs, "Jobs"),
     (Screen::Chat, "Chat"),
@@ -88,6 +92,42 @@ pub enum Loaded {
         source: String,
     },
     ChatSearchResults(Vec<Value>),
+    ConnectorAccounts(Result<Vec<AccountRow>, String>),
+    ConnectorList(Result<Vec<Value>, String>),
+    ConnectorDescriptor {
+        connector: String,
+        result: Result<Value, String>,
+    },
+    ConnectorAccount {
+        seq: u64,
+        key: String,
+        result: Result<Box<SnapshotRow>, String>,
+    },
+    ConnectorOrders {
+        seq: u64,
+        key: String,
+        result: Result<Vec<OrderRow>, String>,
+    },
+    ConnectorFills {
+        seq: u64,
+        key: String,
+        result: Result<Vec<FillRow>, String>,
+        cursor: Option<String>,
+    },
+    ConnectorDoctor {
+        key: String,
+        result: Result<Vec<CheckRow>, String>,
+        ok: bool,
+    },
+    ConnectorAuth {
+        key: String,
+        result: Result<Value, String>,
+    },
+    ConnectorChange {
+        key: String,
+        action: String,
+        result: Result<Value, String>,
+    },
     Failed(String),
 }
 
@@ -214,6 +254,157 @@ impl DownloadForm {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ConnectorPane {
+    #[default]
+    Accounts,
+    Orders,
+}
+
+/// The three views of the selected account; each keeps its own error so one failing command does
+/// not hide the others.
+#[derive(Clone, Debug, Default)]
+pub struct ConnectorView {
+    pub snapshot: Option<SnapshotRow>,
+    pub snapshot_error: Option<String>,
+    pub orders: Vec<OrderRow>,
+    pub orders_error: Option<String>,
+    pub fills: Vec<FillRow>,
+    pub fills_error: Option<String>,
+    pub fills_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DoctorView {
+    pub key: String,
+    pub ok: bool,
+    /// `Some` only when the command itself failed; exit 3 still returns a check list.
+    pub error: Option<String>,
+    pub checks: Vec<CheckRow>,
+}
+
+#[derive(Clone, Default)]
+pub struct AuthEntry {
+    pub spec: AuthField,
+    pub value: String,
+}
+
+/// The form of one `AuthStep`. A secret value lives only here until it is written to the child's
+/// stdin; it is never put in argv, `status` or a log line.
+#[derive(Clone, Default)]
+pub struct AuthForm {
+    pub key: String,
+    pub step_id: String,
+    pub title: String,
+    pub description: String,
+    pub hint: String,
+    pub expires_at: Option<String>,
+    pub fields: Vec<AuthEntry>,
+    pub focus: usize,
+    pub error: Option<String>,
+    pub stored: Vec<String>,
+}
+
+impl AuthForm {
+    pub fn from_step(key: String, step: &Value, stored: Vec<String>) -> AuthForm {
+        let fields = backend::step_fields(step)
+            .into_iter()
+            .map(|spec| {
+                let value = if spec.secret {
+                    String::new()
+                } else if !spec.options.is_empty() {
+                    if spec.options.contains(&spec.default) {
+                        spec.default.clone()
+                    } else {
+                        spec.options.first().cloned().unwrap_or_default()
+                    }
+                } else {
+                    spec.default.clone()
+                };
+                AuthEntry { spec, value }
+            })
+            .collect();
+        AuthForm {
+            key,
+            step_id: backend::step_id(step),
+            title: backend::step_title(step),
+            description: backend::step_description(step),
+            hint: backend::step_hint(step),
+            expires_at: backend::step_expires_at(step),
+            fields,
+            focus: 0,
+            error: None,
+            stored,
+        }
+    }
+
+    /// The `--fields-file -` object: only filled fields; an empty object is valid when the stored
+    /// fields already satisfy the step.
+    pub fn body(&self) -> Result<String, String> {
+        let mut filled = Vec::new();
+        for entry in &self.fields {
+            if entry.value.is_empty() {
+                if entry.spec.required && !self.stored.contains(&entry.spec.name) {
+                    let name = if entry.spec.label.is_empty() {
+                        &entry.spec.name
+                    } else {
+                        &entry.spec.label
+                    };
+                    return Err(format!("{name} is required."));
+                }
+                continue;
+            }
+            if !entry.spec.options.is_empty() && !entry.spec.options.contains(&entry.value) {
+                return Err(format!(
+                    "{} must be one of {}.",
+                    entry.spec.name,
+                    entry.spec.options.join(", ")
+                ));
+            }
+            filled.push((entry.spec.name.clone(), entry.value.clone()));
+        }
+        Ok(backend::fields_json(&filled))
+    }
+}
+
+#[derive(Default)]
+pub struct ConnectorState {
+    pub accounts: Vec<AccountRow>,
+    pub descriptors: Vec<Value>,
+    pub selected: usize,
+    pub pane: ConnectorPane,
+    pub order_selected: usize,
+    pub view: ConnectorView,
+    pub doctor: Option<DoctorView>,
+    pub auth: Option<AuthForm>,
+    pub list_error: Option<String>,
+    pub command_error: Option<String>,
+    pub note: String,
+    /// Guards a slow detail load that arrives after the selection moved on.
+    detail_seq: u64,
+    detail_key: String,
+}
+
+impl ConnectorState {
+    pub fn selected(&self) -> Option<&AccountRow> {
+        self.accounts
+            .get(self.selected.min(self.accounts.len().saturating_sub(1)))
+    }
+
+    pub fn selected_order(&self) -> Option<&OrderRow> {
+        self.view.orders.get(
+            self.order_selected
+                .min(self.view.orders.len().saturating_sub(1)),
+        )
+    }
+
+    pub fn clear_detail(&mut self) {
+        self.detail_seq += 1;
+        self.detail_key.clear();
+        self.view = ConnectorView::default();
+    }
+}
+
 #[derive(Default)]
 pub struct App {
     pub screen: Option<Screen>,
@@ -225,7 +416,7 @@ pub struct App {
     pub runs: Vec<Value>,
     pub datasets: Vec<Value>,
     pub paper: Option<Value>,
-    pub selected: [usize; 8],
+    pub selected: [usize; 9],
     pub source_view: Option<(String, String)>,
     pub source_scroll: u16,
     pub dl: DownloadForm,
@@ -235,6 +426,7 @@ pub struct App {
     pub jobs: Vec<Job>,
     pub status: String,
     pub quit: bool,
+    pub connector: ConnectorState,
     next_job: usize,
     pub chat: ChatState,
     pub chat_pid: Pid,
@@ -316,6 +508,26 @@ impl App {
             }),
             Screen::Datasets => call(vec!["data", "list"], |v| Loaded::Datasets(rows_of(&v))),
             Screen::Paper => call(vec!["paper", "status"], |v| Loaded::Paper(Some(v))),
+            Screen::Connectors => {
+                let accounts = Arc::clone(backend);
+                let accounts_tx = tx.clone();
+                thread::spawn(move || {
+                    let loaded = match accounts.run(&["connectors".into(), "accounts".into()]) {
+                        Ok(data) => Loaded::ConnectorAccounts(Ok(backend::accounts_of(&data))),
+                        Err(error) => Loaded::ConnectorAccounts(Err(error)),
+                    };
+                    let _ = accounts_tx.send(Msg::Loaded(loaded));
+                });
+                let descriptors = Arc::clone(backend);
+                let descriptors_tx = tx.clone();
+                thread::spawn(move || {
+                    let loaded = match descriptors.run(&["connectors".into(), "list".into()]) {
+                        Ok(data) => Loaded::ConnectorList(Ok(backend::descriptors_of(&data))),
+                        Err(error) => Loaded::ConnectorList(Err(error)),
+                    };
+                    let _ = descriptors_tx.send(Msg::Loaded(loaded));
+                });
+            }
             Screen::Download => call(vec!["sources", "list"], |v| Loaded::Sources(rows_of(&v))),
             Screen::Jobs => {}
             Screen::Chat => {
@@ -334,7 +546,20 @@ impl App {
             Msg::Key(key) => self.key(key, backend, tx),
             Msg::Tick => {}
             Msg::Quit => self.quit = true,
-            Msg::Loaded(loaded) => self.loaded(loaded),
+            Msg::Loaded(loaded) => {
+                let accounts_reloaded = matches!(&loaded, Loaded::ConnectorAccounts(Ok(_)));
+                let connector_changed = matches!(
+                    &loaded,
+                    Loaded::ConnectorAuth { .. } | Loaded::ConnectorChange { .. }
+                );
+                self.loaded(loaded);
+                if accounts_reloaded {
+                    self.load_connector_detail(backend, tx);
+                }
+                if connector_changed {
+                    self.refresh(backend, tx);
+                }
+            }
             Msg::JobEvent { id, event } => {
                 if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
                     if event.get("event").and_then(Value::as_str) == Some("progress") {
@@ -526,6 +751,187 @@ impl App {
                 self.chat.sessions = rows;
                 self.chat.selected_session = 0;
             }
+            Loaded::ConnectorAccounts(result) => match result {
+                Ok(rows) => {
+                    self.connector.accounts = rows;
+                    self.connector.list_error = None;
+                    if self.connector.accounts.is_empty() {
+                        self.connector.selected = 0;
+                        self.connector.clear_detail();
+                    } else {
+                        self.connector.selected = self
+                            .connector
+                            .selected
+                            .min(self.connector.accounts.len() - 1);
+                    }
+                }
+                Err(error) => {
+                    self.connector.list_error = Some(error.clone());
+                    self.status = error;
+                }
+            },
+            Loaded::ConnectorList(result) => match result {
+                Ok(rows) => self.connector.descriptors = rows,
+                Err(error) => self.status = error,
+            },
+            Loaded::ConnectorDescriptor { connector, result } => match result {
+                Ok(descriptor) => {
+                    let id = text(&descriptor, "id").to_owned();
+                    let id = if id.is_empty() { connector } else { id };
+                    self.connector
+                        .descriptors
+                        .retain(|item| text(item, "id") != id);
+                    self.connector.descriptors.push(descriptor);
+                    let selected = self.connector.selected().map(|row| row.connector.clone());
+                    if self.screen() == Screen::Connectors
+                        && selected.as_deref() == Some(id.as_str())
+                    {
+                        self.open_auth_form();
+                    }
+                }
+                Err(error) => self.status = error,
+            },
+            Loaded::ConnectorAccount { seq, key, result } => {
+                if seq == self.connector.detail_seq && key == self.connector.detail_key {
+                    match result {
+                        Ok(snapshot) => self.connector.view.snapshot = Some(*snapshot),
+                        Err(error) => {
+                            self.connector.view.snapshot_error = Some(error.clone());
+                            self.status = error;
+                        }
+                    }
+                }
+            }
+            Loaded::ConnectorOrders { seq, key, result } => {
+                if seq == self.connector.detail_seq && key == self.connector.detail_key {
+                    match result {
+                        Ok(orders) => {
+                            self.connector.order_selected = self
+                                .connector
+                                .order_selected
+                                .min(orders.len().saturating_sub(1));
+                            self.connector.view.orders = orders;
+                            self.connector.view.orders_error = None;
+                        }
+                        Err(error) => {
+                            self.connector.view.orders_error = Some(error.clone());
+                            self.status = error;
+                        }
+                    }
+                }
+            }
+            Loaded::ConnectorFills {
+                seq,
+                key,
+                result,
+                cursor,
+            } => {
+                if seq == self.connector.detail_seq && key == self.connector.detail_key {
+                    match result {
+                        Ok(fills) => {
+                            self.connector.view.fills = fills;
+                            self.connector.view.fills_error = None;
+                            self.connector.view.fills_cursor = cursor;
+                        }
+                        Err(error) => {
+                            self.connector.view.fills_error = Some(error.clone());
+                            self.status = error;
+                        }
+                    }
+                }
+            }
+            Loaded::ConnectorDoctor { key, result, ok } => {
+                let current = self
+                    .connector
+                    .selected()
+                    .map(|row| row.key == key)
+                    .unwrap_or(false);
+                if !current {
+                    return;
+                }
+                let doctor = match result {
+                    Ok(checks) => DoctorView {
+                        key,
+                        ok,
+                        error: None,
+                        checks,
+                    },
+                    Err(error) => DoctorView {
+                        key,
+                        ok: false,
+                        error: Some(error.clone()),
+                        checks: Vec::new(),
+                    },
+                };
+                self.status = match &doctor.error {
+                    Some(error) => error.clone(),
+                    None if doctor.ok => format!("{}: all checks pass", doctor.key),
+                    None => format!("{}: a check failed; see Fix", doctor.key),
+                };
+                self.connector.doctor = Some(doctor);
+            }
+            Loaded::ConnectorAuth { key, result } => match result {
+                Ok(data) => {
+                    if backend::auth_authenticated(&data) {
+                        self.connector.note = format!("{key}: authenticated");
+                        self.status = self.connector.note.clone();
+                        self.connector.auth = None;
+                    } else if let Some(step) = backend::next_step(&data) {
+                        let stored = self
+                            .connector
+                            .selected()
+                            .filter(|row| row.key == key)
+                            .map(|row| row.stored_fields.clone())
+                            .unwrap_or_default();
+                        let next = AuthForm::from_step(key.clone(), step, stored);
+                        self.connector.note =
+                            format!("{key}: next step {} ({})", next.step_id, next.title);
+                        self.status = self.connector.note.clone();
+                        self.connector.auth = Some(next);
+                    } else {
+                        self.connector.note = format!("{key}: not authenticated");
+                        self.status = self.connector.note.clone();
+                        self.connector.auth = None;
+                    }
+                }
+                Err(error) => {
+                    if let Some(form) = self.connector.auth.as_mut() {
+                        form.error = Some(error);
+                    } else {
+                        self.status = error;
+                    }
+                }
+            },
+            Loaded::ConnectorChange {
+                key,
+                action,
+                result,
+            } => match result {
+                Ok(data) => {
+                    self.connector.command_error = None;
+                    self.connector.note = match action.as_str() {
+                        "cancel" => {
+                            let canceled = data
+                                .get("canceled")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            if canceled {
+                                format!("{key}: cancel requested")
+                            } else {
+                                format!("{key}: the venue did not cancel the order")
+                            }
+                        }
+                        "halt" => format!("{key}: halted; submits are refused until resume"),
+                        "resume" => format!("{key}: resumed"),
+                        other => format!("{key}: {other} done"),
+                    };
+                    self.status = self.connector.note.clone();
+                }
+                Err(error) => {
+                    self.connector.command_error = Some(error.clone());
+                    self.status = error;
+                }
+            },
             Loaded::Failed(message) => self.status = message,
         }
     }
@@ -536,6 +942,8 @@ impl App {
         self.run_detail = None;
         self.preview = None;
         self.source_view = None;
+        self.connector.auth = None;
+        self.connector.doctor = None;
         self.refresh(backend, tx);
     }
 
@@ -573,6 +981,12 @@ impl App {
             self.help = false;
             return;
         }
+        if self.screen() == Screen::Connectors
+            && self.connector.auth.is_some()
+            && self.auth_key(key, backend, tx)
+        {
+            return;
+        }
         if self.screen() == Screen::Chat && self.chat_key(key, backend, tx) {
             return;
         }
@@ -580,6 +994,9 @@ impl App {
             return;
         }
         if self.screen() == Screen::Paper && self.paper_key(key.code, backend, tx) {
+            return;
+        }
+        if self.screen() == Screen::Connectors && self.connector_key(key.code, backend, tx) {
             return;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -595,7 +1012,7 @@ impl App {
                 let prev = SCREENS[(self.index() + SCREENS.len() - 1) % SCREENS.len()].0;
                 self.goto(prev, backend, tx);
             }
-            KeyCode::Char(d @ '1'..='8') => {
+            KeyCode::Char(d @ '1'..='9') => {
                 let i = (d as usize) - ('1' as usize);
                 self.goto(SCREENS[i].0, backend, tx);
             }
@@ -625,6 +1042,7 @@ impl App {
         }
         let len = match self.screen() {
             Screen::Jobs => self.jobs.len(),
+            Screen::Connectors => self.connector.accounts.len(),
             _ => self.visible().len(),
         };
         let i = self.index();
@@ -691,6 +1109,406 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Loads the snapshot, open orders and fills of the selected account. The sequence number
+    /// makes a late answer from a previous selection harmless.
+    fn load_connector_detail(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) {
+        if self.screen() != Screen::Connectors {
+            return;
+        }
+        let Some(row) = self.connector.selected().cloned() else {
+            self.connector.clear_detail();
+            return;
+        };
+        if self.connector.detail_key != row.key {
+            self.connector.pane = ConnectorPane::Accounts;
+            self.connector.order_selected = 0;
+            self.connector.doctor = None;
+        }
+        self.connector.detail_seq += 1;
+        let seq = self.connector.detail_seq;
+        self.connector.detail_key = row.key.clone();
+        self.connector.view = ConnectorView::default();
+        self.connector.command_error = None;
+        let key = row.key;
+        let backend = Arc::clone(backend);
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let account = backend.run(&["connectors".into(), "account".into(), key.clone()]);
+            let loaded = match account {
+                Ok(data) => Loaded::ConnectorAccount {
+                    seq,
+                    key: key.clone(),
+                    result: Ok(Box::new(backend::snapshot_of(&data))),
+                },
+                Err(error) => Loaded::ConnectorAccount {
+                    seq,
+                    key: key.clone(),
+                    result: Err(error),
+                },
+            };
+            let _ = tx.send(Msg::Loaded(loaded));
+
+            let orders = backend.run(&["connectors".into(), "orders".into(), key.clone()]);
+            let loaded = match orders {
+                Ok(data) => Loaded::ConnectorOrders {
+                    seq,
+                    key: key.clone(),
+                    result: Ok(backend::orders_of(&data)),
+                },
+                Err(error) => Loaded::ConnectorOrders {
+                    seq,
+                    key: key.clone(),
+                    result: Err(error),
+                },
+            };
+            let _ = tx.send(Msg::Loaded(loaded));
+
+            let fills = backend.run(&["connectors".into(), "fills".into(), key.clone()]);
+            let loaded = match fills {
+                Ok(data) => Loaded::ConnectorFills {
+                    seq,
+                    key: key.clone(),
+                    result: Ok(backend::fills_of(&data)),
+                    cursor: backend::cursor_of(&data),
+                },
+                Err(error) => Loaded::ConnectorFills {
+                    seq,
+                    key,
+                    result: Err(error),
+                    cursor: None,
+                },
+            };
+            let _ = tx.send(Msg::Loaded(loaded));
+        });
+    }
+
+    /// `a`: open the form of the pending step, else the first credentials step (a re-auth).
+    fn open_auth(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) {
+        let Some(row) = self.connector.selected().cloned() else {
+            self.status = "select an account first".to_owned();
+            return;
+        };
+        let known = self
+            .connector
+            .descriptors
+            .iter()
+            .any(|descriptor| text(descriptor, "id") == row.connector.as_str());
+        if !known {
+            let connector = row.connector.clone();
+            let argv = vec![
+                "connectors".to_owned(),
+                "show".to_owned(),
+                connector.clone(),
+            ];
+            let backend = Arc::clone(backend);
+            let tx = tx.clone();
+            self.status = format!("loading the {connector} descriptor...");
+            thread::spawn(move || {
+                let result = backend.run(&argv);
+                let _ = tx.send(Msg::Loaded(Loaded::ConnectorDescriptor {
+                    connector,
+                    result,
+                }));
+            });
+            return;
+        }
+        self.open_auth_form();
+    }
+
+    fn open_auth_form(&mut self) {
+        let Some(row) = self.connector.selected().cloned() else {
+            self.status = "select an account first".to_owned();
+            return;
+        };
+        let pending = row.pending_step.as_deref();
+        let Some(step) = backend::find_step(&self.connector.descriptors, &row.connector, pending)
+        else {
+            self.status = match pending {
+                Some(step) => format!(
+                    "{}: the pending step '{step}' is not in the connector descriptor; refresh with r",
+                    row.key
+                ),
+                None => format!("{} declares no auth steps", row.connector),
+            };
+            return;
+        };
+        let title = backend::step_title(step);
+        let step_id = backend::step_id(step);
+        let mut form = AuthForm::from_step(row.key.clone(), step, row.stored_fields.clone());
+        if form.expires_at.is_none() {
+            form.expires_at = row.pending_expires_at.clone();
+        }
+        self.connector.doctor = None;
+        self.connector.pane = ConnectorPane::Accounts;
+        self.connector.auth = Some(form);
+        self.status = format!("auth {}: step {step_id} ({title})", row.key);
+    }
+
+    fn submit_auth(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) {
+        let (key, body) = {
+            let Some(form) = self.connector.auth.as_mut() else {
+                return;
+            };
+            match form.body() {
+                Ok(body) => {
+                    form.error = None;
+                    (form.key.clone(), body)
+                }
+                Err(error) => {
+                    form.error = Some(error);
+                    return;
+                }
+            }
+        };
+        let argv = vec![
+            "connectors".to_owned(),
+            "auth".to_owned(),
+            key.clone(),
+            "--fields-file".to_owned(),
+            "-".to_owned(),
+        ];
+        self.status = format!("posting the auth step for {key}...");
+        let backend = Arc::clone(backend);
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let result = backend.run_with_input(&argv, Some(&body));
+            let _ = tx.send(Msg::Loaded(Loaded::ConnectorAuth { key, result }));
+        });
+    }
+
+    /// Keys of the auth form: every printable key belongs to the form, not the screen below.
+    fn auth_key(&mut self, key: KeyEvent, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            return false;
+        }
+        match key.code {
+            KeyCode::Esc => {
+                self.connector.auth = None;
+                self.connector.note = "auth cancelled".to_owned();
+                self.status = self.connector.note.clone();
+                return true;
+            }
+            KeyCode::Enter => {
+                self.submit_auth(backend, tx);
+                return true;
+            }
+            _ => {}
+        }
+        let Some(form) = self.connector.auth.as_mut() else {
+            return false;
+        };
+        if form.fields.is_empty() {
+            return true;
+        }
+        let count = form.fields.len();
+        match key.code {
+            KeyCode::Tab | KeyCode::Down => {
+                form.focus = (form.focus + 1) % count;
+                form.error = None;
+            }
+            KeyCode::BackTab | KeyCode::Up => {
+                form.focus = (form.focus + count - 1) % count;
+                form.error = None;
+            }
+            KeyCode::Left | KeyCode::Right => {
+                let focus = form.focus;
+                if let Some(entry) = form.fields.get_mut(focus) {
+                    if !entry.spec.options.is_empty() {
+                        let n = entry.spec.options.len();
+                        let index = entry
+                            .spec
+                            .options
+                            .iter()
+                            .position(|option| *option == entry.value)
+                            .unwrap_or(0);
+                        let next = if key.code == KeyCode::Right {
+                            (index + 1) % n
+                        } else {
+                            (index + n - 1) % n
+                        };
+                        entry.value = entry.spec.options[next].clone();
+                        form.error = None;
+                    }
+                }
+            }
+            KeyCode::Backspace => {
+                let focus = form.focus;
+                if let Some(entry) = form.fields.get_mut(focus) {
+                    if entry.spec.options.is_empty() {
+                        entry.value.pop();
+                        form.error = None;
+                    }
+                }
+            }
+            KeyCode::Char(c) => {
+                let focus = form.focus;
+                if let Some(entry) = form.fields.get_mut(focus) {
+                    if entry.spec.options.is_empty() {
+                        entry.value.push(c);
+                        form.error = None;
+                    }
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn doctor_selected(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) {
+        let Some(row) = self.connector.selected().cloned() else {
+            self.status = "select an account first".to_owned();
+            return;
+        };
+        let key = row.key;
+        let argv = vec!["connectors".to_owned(), "doctor".to_owned(), key.clone()];
+        self.connector.doctor = None;
+        self.connector.auth = None;
+        self.status = format!("checking {key}...");
+        let backend = Arc::clone(backend);
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let loaded = match backend.run(&argv) {
+                Ok(data) => Loaded::ConnectorDoctor {
+                    key,
+                    ok: data.get("ok").and_then(Value::as_bool).unwrap_or(false),
+                    result: Ok(backend::checks_of(&data)),
+                },
+                Err(error) => Loaded::ConnectorDoctor {
+                    key,
+                    ok: false,
+                    result: Err(error),
+                },
+            };
+            let _ = tx.send(Msg::Loaded(loaded));
+        });
+    }
+
+    /// `h`: halt the account, or resume it when the halt file is present.
+    fn toggle_halt(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) {
+        let Some(row) = self.connector.selected().cloned() else {
+            self.status = "select an account first".to_owned();
+            return;
+        };
+        let action = if row.halted { "resume" } else { "halt" };
+        let key = row.key;
+        let argv = vec!["connectors".to_owned(), action.to_owned(), key.clone()];
+        self.connector.doctor = None;
+        self.connector.auth = None;
+        self.status = format!("{action} {key}...");
+        let backend = Arc::clone(backend);
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let result = backend.run(&argv);
+            let _ = tx.send(Msg::Loaded(Loaded::ConnectorChange {
+                key,
+                action: action.to_owned(),
+                result,
+            }));
+        });
+    }
+
+    /// `c` on the orders pane: cancel the selected open order. No order is ever submitted here.
+    fn cancel_selected_order(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) {
+        let Some(account) = self.connector.selected().cloned() else {
+            self.status = "select an account first".to_owned();
+            return;
+        };
+        if self.connector.pane != ConnectorPane::Orders {
+            self.status = "press o to select an open order, then c cancels it".to_owned();
+            return;
+        }
+        let Some(order) = self.connector.selected_order().cloned() else {
+            self.status = "no open order is selected".to_owned();
+            return;
+        };
+        let key = account.key;
+        let argv = vec![
+            "connectors".to_owned(),
+            "cancel".to_owned(),
+            key.clone(),
+            "--client-order-id".to_owned(),
+            order.client_order_id.clone(),
+        ];
+        self.status = format!("cancelling {} on {key}...", order.client_order_id);
+        let backend = Arc::clone(backend);
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let result = backend.run(&argv);
+            let _ = tx.send(Msg::Loaded(Loaded::ConnectorChange {
+                key,
+                action: "cancel".to_owned(),
+                result,
+            }));
+        });
+    }
+
+    /// Keys of the Connectors screen; true when the key was used.
+    fn connector_key(
+        &mut self,
+        code: KeyCode,
+        backend: &Arc<dyn Backend>,
+        tx: &Sender<Msg>,
+    ) -> bool {
+        match code {
+            KeyCode::Char('j') | KeyCode::Down => {
+                if self.connector.pane == ConnectorPane::Orders {
+                    let count = self.connector.view.orders.len();
+                    if count > 0 {
+                        self.connector.order_selected =
+                            (self.connector.order_selected + 1).min(count - 1);
+                    }
+                } else {
+                    let count = self.connector.accounts.len();
+                    if count > 0 {
+                        self.connector.selected = (self.connector.selected + 1).min(count - 1);
+                        self.load_connector_detail(backend, tx);
+                    }
+                }
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                if self.connector.pane == ConnectorPane::Orders {
+                    self.connector.order_selected = self.connector.order_selected.saturating_sub(1);
+                } else {
+                    self.connector.selected = self.connector.selected.saturating_sub(1);
+                    self.load_connector_detail(backend, tx);
+                }
+            }
+            KeyCode::Char('l') => {
+                self.connector.pane = ConnectorPane::Accounts;
+                self.connector.doctor = None;
+                self.status = "refreshing connector accounts".to_owned();
+                self.refresh(backend, tx);
+            }
+            KeyCode::Char('o') => {
+                self.connector.pane = ConnectorPane::Orders;
+                if self.connector.view.orders.is_empty() {
+                    self.status = "no open orders; fills are below".to_owned();
+                }
+            }
+            KeyCode::Char('a') => self.open_auth(backend, tx),
+            KeyCode::Char('d') => self.doctor_selected(backend, tx),
+            KeyCode::Char('h') => self.toggle_halt(backend, tx),
+            KeyCode::Char('r') => {
+                self.connector.doctor = None;
+                self.connector.auth = None;
+                self.status = "refreshing connectors".to_owned();
+                self.refresh(backend, tx);
+            }
+            KeyCode::Char('c') => self.cancel_selected_order(backend, tx),
+            KeyCode::Esc => {
+                self.connector.doctor = None;
+                self.connector.auth = None;
+            }
+            KeyCode::Enter => {
+                if self.connector.pane == ConnectorPane::Accounts {
+                    self.load_connector_detail(backend, tx);
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// Keys of the Download screen; true when the key was used.
@@ -815,7 +1633,7 @@ impl App {
     }
 
     fn cancel_latest(&mut self) {
-        let index = self.selected[6].min(self.jobs.len().saturating_sub(1));
+        let index = self.selected[7].min(self.jobs.len().saturating_sub(1));
         let job = if self.screen() == Screen::Jobs {
             self.jobs.get(index)
         } else {
@@ -1195,11 +2013,75 @@ mod tests {
     use ratatui::Terminal;
     use std::sync::mpsc;
 
+    fn fake_account_view() -> Value {
+        json!({
+            "key": "fake:main",
+            "connector": "fake",
+            "account": "main",
+            "environment": "SANDBOX",
+            "version": 1,
+            "fields": [
+                {"name": "api_key", "present": true, "secret": true, "required": true, "fingerprint": null, "source": "store"},
+                {"name": "api_secret", "present": false, "secret": true, "required": true, "fingerprint": null, "source": null}
+            ],
+            "session": {"present": true, "expires_at": "2026-12-24T10:00:00Z"},
+            "pending": null,
+            "authenticated_at": null,
+            "live_enabled": false,
+            "max_order_value": "1000.00",
+            "max_orders_per_day": null,
+            "max_notional_per_day": null,
+            "created_at": "2026-11-24T10:00:00Z",
+            "updated_at": "2026-11-24T10:00:00Z",
+            "halted": false
+        })
+    }
+
+    fn fake_descriptor() -> Value {
+        json!({
+            "id": "fake",
+            "name": "Fake",
+            "version": "1.0",
+            "description": "An in-memory connector for tests.",
+            "fields": [
+                {"name": "api_key", "label": "API key", "kind": "password", "required": true,
+                 "secret": true, "help": "", "placeholder": "key", "default": null, "options": []},
+                {"name": "api_secret", "label": "API secret", "kind": "password", "required": true,
+                 "secret": true, "help": "", "placeholder": "secret", "default": null, "options": []}
+            ],
+            "auth_steps": [{
+                "id": "credentials",
+                "kind": "credentials",
+                "title": "Credentials",
+                "description": "The venue's API key and secret.",
+                "fields": [
+                    {"name": "api_key", "label": "API key", "kind": "password", "required": true,
+                     "secret": true, "help": "", "placeholder": "key", "default": null, "options": []},
+                    {"name": "api_secret", "label": "API secret", "kind": "password", "required": true,
+                     "secret": true, "help": "", "placeholder": "secret", "default": null, "options": []}
+                ],
+                "expires_at": null,
+                "hint": "Create a read-trade key at the venue."
+            }],
+            "capabilities": {
+                "markets": ["spot"],
+                "order_types": ["MARKET", "LIMIT"],
+                "tifs": ["DAY"],
+                "environments": ["SANDBOX"],
+                "supports_cancel": true,
+                "supports_partial_fill": true,
+                "supports_stream": false,
+                "instrument_source": "static",
+                "notes": ""
+            }
+        })
+    }
+
     /// A backend that answers from fixed JSON, so the screens are tested without pbt.
     struct Fake;
 
     impl Backend for Fake {
-        fn run(&self, argv: &[String]) -> Result<Value, String> {
+        fn run_with_input(&self, argv: &[String], input: Option<&str>) -> Result<Value, String> {
             let words: Vec<&str> = argv.iter().map(String::as_str).collect();
             Ok(match words.as_slice() {
                 ["version"] => json!({"version": "9.9"}),
@@ -1300,6 +2182,97 @@ mod tests {
                         }
                     ]
                 }),
+                ["connectors", "accounts"] => json!({"accounts": [fake_account_view()]}),
+                ["connectors", "list"] => json!({"connectors": [fake_descriptor()]}),
+                ["connectors", "show", _] => fake_descriptor(),
+                ["connectors", "account", _] => json!({
+                    "key": "fake:main",
+                    "account_id": "main",
+                    "environment": "SANDBOX",
+                    "currency": "USDT",
+                    "cash": "1000.00",
+                    "equity": "1100.00",
+                    "buying_power": "900.00",
+                    "at": "2026-11-24T10:00:00Z",
+                    "positions": [{
+                        "symbol": "BTCUSDT",
+                        "qty": "0.01",
+                        "avg_price": "30000.00",
+                        "market_price": null,
+                        "market_value": null
+                    }]
+                }),
+                ["connectors", "orders", _] => json!({
+                    "key": "fake:main",
+                    "open_orders": [{
+                        "client_order_id": "c1",
+                        "venue_order_id": "v1",
+                        "symbol": "BTCUSDT",
+                        "side": "BUY",
+                        "type": "LIMIT",
+                        "qty": "0.01",
+                        "filled_qty": "0",
+                        "avg_fill_price": null,
+                        "limit_price": "30000.00",
+                        "status": "NEW",
+                        "updated_at": "2026-11-24T10:00:00Z",
+                        "reject_reason": null
+                    }],
+                    "history": []
+                }),
+                ["connectors", "fills", _] => json!({
+                    "key": "fake:main",
+                    "fills": [{
+                        "fill_id": "f1",
+                        "client_order_id": "c1",
+                        "symbol": "BTCUSDT",
+                        "side": "BUY",
+                        "qty": "0.01",
+                        "price": "30000.00",
+                        "fee": "0.10",
+                        "fee_currency": "USDT",
+                        "at": "2026-11-24T10:00:01Z"
+                    }],
+                    "cursor": "next-page"
+                }),
+                ["connectors", "doctor", _] => json!({
+                    "key": "fake:main",
+                    "ok": false,
+                    "checks": [
+                        {
+                            "name": "fields",
+                            "ok": true,
+                            "detail": "every required field is present",
+                            "fix": ""
+                        },
+                        {
+                            "name": "live_guard",
+                            "ok": false,
+                            "detail": "max_order_value is missing",
+                            "fix": "pbt connectors enable fake:main --max-order-value 1000"
+                        }
+                    ]
+                }),
+                ["connectors", "auth", ..] => {
+                    if input.is_none() || !words.contains(&"--fields-file") || !words.contains(&"-")
+                    {
+                        return Err("auth must pass --fields-file - and write stdin".to_owned());
+                    }
+                    json!({
+                        "key": "fake:main",
+                        "authenticated": true,
+                        "step": null,
+                        "account": fake_account_view()
+                    })
+                }
+                ["connectors", action @ ("halt" | "resume" | "cancel"), ..] => json!({
+                    "action": action,
+                    "key": "fake:main",
+                    "account": fake_account_view(),
+                    "removed": false,
+                    "canceled": *action == "cancel",
+                    "client_order_id": if *action == "cancel" { "c1" } else { "" }
+                }),
                 _ => return Err(format!("unexpected {words:?}")),
             })
         }
@@ -1312,7 +2285,7 @@ mod tests {
         ) -> Result<Value, String> {
             let words: Vec<&str> = argv.iter().map(String::as_str).collect();
             if words.len() >= 2 && words[0] == "chat" && words[1] == "send" {
-                let text = if words.iter().any(|w| *w == "--reasoning") {
+                let text = if words.contains(&"--reasoning") {
                     "Hello world with reasoning!"
                 } else {
                     "Hello world!"
@@ -1343,8 +2316,7 @@ mod tests {
         app.refresh(&backend, &tx);
         let settle = |app: &mut App| {
             while let Ok(msg) = rx.recv_timeout(std::time::Duration::from_millis(150)) {
-                let (tx2, _rx2) = mpsc::channel();
-                app.update(msg, &backend, &tx2);
+                app.update(msg, &backend, &tx);
             }
         };
         settle(&mut app);
@@ -1453,8 +2425,86 @@ mod tests {
     }
 
     #[test]
+    fn the_connectors_screen_lists_accounts_and_shows_the_snapshot() {
+        let app = session(&[KeyCode::Char('6')]);
+        assert_eq!(app.screen(), Screen::Connectors);
+        assert_eq!(app.connector.accounts.len(), 1);
+        let screen = screen_text(&app);
+        assert!(screen.contains("fake:main"), "{screen}");
+        assert!(screen.contains("1000.00"), "{screen}");
+        assert!(screen.contains("BTCUSDT"), "{screen}");
+        assert!(screen.contains("Open orders"), "{screen}");
+        assert!(screen.contains("c1"), "{screen}");
+        assert!(screen.contains("Recent fills"), "{screen}");
+    }
+
+    #[test]
+    fn a_opens_the_auth_step_form_and_never_shows_the_typed_secret() {
+        let keys = [
+            KeyCode::Char('6'),
+            KeyCode::Char('a'),
+            KeyCode::Char('h'),
+            KeyCode::Char('u'),
+            KeyCode::Char('n'),
+            KeyCode::Char('t'),
+            KeyCode::Char('e'),
+            KeyCode::Char('r'),
+            KeyCode::Char('2'),
+        ];
+        let app = session(&keys);
+        let form = app.connector.auth.as_ref().expect("the auth form is open");
+        assert_eq!(form.step_id, "credentials");
+        assert_eq!(form.fields[0].value, "hunter2");
+        let screen = screen_text(&app);
+        assert!(screen.contains("API key"), "{screen}");
+        assert!(
+            !screen.contains("hunter2"),
+            "the secret is masked: {screen}"
+        );
+    }
+
+    #[test]
+    fn the_auth_form_posts_one_step_and_closes_on_success() {
+        let keys = [
+            KeyCode::Char('6'),
+            KeyCode::Char('a'),
+            KeyCode::Char('k'),
+            KeyCode::Tab,
+            KeyCode::Char('s'),
+            KeyCode::Enter,
+        ];
+        let app = session(&keys);
+        assert!(app.connector.auth.is_none());
+        assert!(
+            app.connector.note.contains("authenticated"),
+            "{}",
+            app.connector.note
+        );
+    }
+
+    #[test]
+    fn d_shows_the_doctor_checks_with_their_fix_line() {
+        let app = session(&[KeyCode::Char('6'), KeyCode::Char('d')]);
+        let screen = screen_text(&app);
+        assert!(screen.contains("Doctor"), "{screen}");
+        assert!(screen.contains("live_guard"), "{screen}");
+        assert!(screen.contains("Fix: pbt connectors enable"), "{screen}");
+    }
+
+    #[test]
+    fn c_on_the_orders_pane_cancels_the_selected_order() {
+        let app = session(&[KeyCode::Char('6'), KeyCode::Char('o'), KeyCode::Char('c')]);
+        assert_eq!(app.connector.pane, ConnectorPane::Orders);
+        assert!(
+            app.connector.note.contains("cancel requested"),
+            "{}",
+            app.connector.note
+        );
+    }
+
+    #[test]
     fn r_on_an_alpha_starts_a_job_that_finishes() {
-        let app = session(&[KeyCode::Char('2'), KeyCode::Char('r'), KeyCode::Char('7')]);
+        let app = session(&[KeyCode::Char('2'), KeyCode::Char('r'), KeyCode::Char('8')]);
         assert_eq!(app.jobs.len(), 1);
         assert_eq!(app.jobs[0].state, JobState::Done);
         assert!(screen_text(&app).contains("backtest momo"));
@@ -1489,10 +2539,10 @@ mod tests {
 
     #[test]
     fn the_download_form_builds_the_command_and_starts_a_job() {
-        let app = session(&[KeyCode::Char('6')]);
+        let app = session(&[KeyCode::Char('7')]);
         assert_eq!(app.dl.source_id(), "dnse");
         let keys = [
-            KeyCode::Char('6'),
+            KeyCode::Char('7'),
             KeyCode::Char('l'), // source: binance
             KeyCode::Char('j'), // market field
             KeyCode::Char('j'), // symbols
@@ -1527,7 +2577,7 @@ mod tests {
 
     #[test]
     fn an_incomplete_download_form_says_what_is_missing() {
-        let app = session(&[KeyCode::Char('6'), KeyCode::Char('g')]);
+        let app = session(&[KeyCode::Char('7'), KeyCode::Char('g')]);
         assert!(app.status.contains("symbol"), "{}", app.status);
         assert!(app.jobs.is_empty());
     }
@@ -1543,7 +2593,7 @@ mod tests {
 
     #[test]
     fn chat_screen_loads_harnesses_and_sessions() {
-        let app = session(&[KeyCode::Char('8')]);
+        let app = session(&[KeyCode::Char('9')]);
         assert_eq!(app.screen(), Screen::Chat);
         let screen = screen_text(&app);
         assert!(
@@ -1556,16 +2606,16 @@ mod tests {
 
     #[test]
     fn chat_tab_cycles_focus_between_panes() {
-        let app = session(&[KeyCode::Char('8')]);
+        let app = session(&[KeyCode::Char('9')]);
         assert_eq!(app.chat.pane, ChatPane::Sessions);
-        let app = session(&[KeyCode::Char('8'), KeyCode::Tab]);
+        let app = session(&[KeyCode::Char('9'), KeyCode::Tab]);
         assert_eq!(app.chat.pane, ChatPane::Messages);
-        let app = session(&[KeyCode::Char('8'), KeyCode::Tab, KeyCode::Tab]);
+        let app = session(&[KeyCode::Char('9'), KeyCode::Tab, KeyCode::Tab]);
         assert_eq!(app.chat.pane, ChatPane::Input);
-        let app = session(&[KeyCode::Char('8'), KeyCode::Tab, KeyCode::Tab, KeyCode::Tab]);
+        let app = session(&[KeyCode::Char('9'), KeyCode::Tab, KeyCode::Tab, KeyCode::Tab]);
         assert_eq!(app.chat.pane, ChatPane::Harnesses);
         let app = session(&[
-            KeyCode::Char('8'),
+            KeyCode::Char('9'),
             KeyCode::Tab,
             KeyCode::Tab,
             KeyCode::Tab,
@@ -1576,7 +2626,7 @@ mod tests {
 
     #[test]
     fn chat_enter_on_session_opens_history() {
-        let app = session(&[KeyCode::Char('8'), KeyCode::Enter]);
+        let app = session(&[KeyCode::Char('9'), KeyCode::Enter]);
         let screen = screen_text(&app);
         assert!(
             screen.contains("How to create momentum alpha?") && screen.contains("ta operators"),
@@ -1588,7 +2638,7 @@ mod tests {
     #[test]
     fn chat_typing_and_sending_dispatches_chat_send_and_accumulates_stream() {
         let keys = [
-            KeyCode::Char('8'),
+            KeyCode::Char('9'),
             KeyCode::Char('i'),
             KeyCode::Char('h'),
             KeyCode::Char('i'),
@@ -1625,7 +2675,7 @@ mod tests {
 
     #[test]
     fn chat_cycle_model_shows_source() {
-        let app = session(&[KeyCode::Char('8'), KeyCode::Char('m')]);
+        let app = session(&[KeyCode::Char('9'), KeyCode::Char('m')]);
         assert_eq!(app.screen(), Screen::Chat);
         assert_eq!(
             app.chat.active_model.as_deref(),
@@ -1639,7 +2689,7 @@ mod tests {
 
     #[test]
     fn chat_cycle_reasoning_shows_source() {
-        let app = session(&[KeyCode::Char('8'), KeyCode::Char('r')]);
+        let app = session(&[KeyCode::Char('9'), KeyCode::Char('r')]);
         assert_eq!(app.screen(), Screen::Chat);
         assert_eq!(app.chat.active_reasoning.as_deref(), Some("low"));
         assert_eq!(app.chat.active_reasoning_source.as_deref(), Some("live"));
@@ -1650,7 +2700,7 @@ mod tests {
 
     #[test]
     fn chat_refresh_models_and_reasoning() {
-        let app = session(&[KeyCode::Char('8'), KeyCode::Char('R')]);
+        let app = session(&[KeyCode::Char('9'), KeyCode::Char('R')]);
         assert_eq!(app.screen(), Screen::Chat);
         assert_eq!(app.chat.active_model_source.as_deref(), Some("live"));
         assert_eq!(app.chat.active_reasoning_source.as_deref(), Some("live"));
@@ -1659,7 +2709,7 @@ mod tests {
     #[test]
     fn chat_send_passes_reasoning_when_set() {
         let keys = [
-            KeyCode::Char('8'),
+            KeyCode::Char('9'),
             KeyCode::Char('r'),
             KeyCode::Char('i'),
             KeyCode::Char('h'),
