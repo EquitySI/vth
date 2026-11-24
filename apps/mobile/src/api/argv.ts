@@ -266,6 +266,54 @@ export const argv = {
     return ["bots", "schedules", "status"];
   },
 
+  // Connectors (read surface only, Spec 33 D11). A write path never gets a builder here.
+  connectorsList(): string[] {
+    return ["connectors", "list", "--json"];
+  },
+
+  connectorsShow(id: string): string[] {
+    return ["connectors", "show", "--json", "--", id];
+  },
+
+  connectorsAccounts(): string[] {
+    return ["connectors", "accounts", "--json"];
+  },
+
+  connectorsDoctor(key: string): string[] {
+    return ["connectors", "doctor", "--json", "--", key];
+  },
+
+  connectorsAccount(key: string): string[] {
+    return ["connectors", "account", "--json", "--", key];
+  },
+
+  connectorsInstruments(target: string, search?: string): string[] {
+    const args = ["connectors", "instruments"];
+    if (search) {
+      args.push("--search", search);
+    }
+    args.push("--json", "--", target);
+    return args;
+  },
+
+  connectorsOrders(key: string, openOnly = false): string[] {
+    const args = ["connectors", "orders"];
+    if (openOnly) {
+      args.push("--open");
+    }
+    args.push("--json", "--", key);
+    return args;
+  },
+
+  connectorsFills(key: string, since?: string | null): string[] {
+    const args = ["connectors", "fills"];
+    if (since) {
+      args.push("--since", since);
+    }
+    args.push("--json", "--", key);
+    return args;
+  },
+
   // Version
   version(): string[] {
     return ["version"];

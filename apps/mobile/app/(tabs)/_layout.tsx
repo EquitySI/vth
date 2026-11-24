@@ -1,9 +1,36 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Tabs } from "expo-router";
 import { useTheme } from "../../src/theme/ThemeProvider";
+import { useConnection } from "../../src/connection/provider";
+import { listAccounts } from "../../src/features/connectors/api";
 
 export default function TabsLayout() {
   const { colors } = useTheme();
+  const { transport } = useConnection();
+  const [hasConnectorAccounts, setHasConnectorAccounts] = useState(false);
+
+  // The tab exists only when the paired server reports connector accounts (Spec 33 D11).
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      if (!transport) {
+        setHasConnectorAccounts(false);
+        return;
+      }
+      listAccounts(transport)
+        .then((accounts) => {
+          if (!cancelled) setHasConnectorAccounts(accounts.length > 0);
+        })
+        .catch(() => {
+          // An error is not "no accounts": show the tab so the screen can name the code.
+          if (!cancelled) setHasConnectorAccounts(true);
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [transport]);
 
   return (
     <Tabs
@@ -53,6 +80,14 @@ export default function TabsLayout() {
         options={{
           title: "Paper",
           tabBarLabel: "Paper",
+        }}
+      />
+      <Tabs.Screen
+        name="connectors"
+        options={{
+          href: hasConnectorAccounts ? undefined : null,
+          title: "Connectors",
+          tabBarLabel: "Connectors",
         }}
       />
       <Tabs.Screen
