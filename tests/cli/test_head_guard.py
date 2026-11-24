@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-import statistics
+import resource
 import subprocess
 import sys
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -464,15 +463,78 @@ def test_head_delegates_rechecks_the_member_before_creating_a_session(
     assert ChatStore(get_db_path(home)).list_sessions(bot_id="runner") == []
 
 
-def test_pbt_help_with_a_head_starts_under_budget(tmp_path: Path) -> None:
-    """``pbt --help`` with ``VT_BOT_ID`` of a head starts in under 0.25 s (median of 5)."""
-    home, _store, _departments = _setup_org(tmp_path)
-    durations: list[float] = []
-    for _ in range(5):
-        t0 = time.perf_counter()
-        result = _run_pbt("--help", home=home, bot_id="lead")
-        durations.append(time.perf_counter() - t0)
-        assert result.returncode == 1
+_CALIBRATION = "sum(i * i for i in range(1_500_000))"
+# On a quiet host the calibration costs about 0.12 s of CPU and ``pbt --help`` about 0.18 s (ratio
+# 1.5); an added ``import polars`` lifts the ratio to about 2.5. The limit sits between the two.
+MAX_HELP_TO_CALIBRATION = 2.0
 
-    median = statistics.median(durations)
-    assert median < 0.25, f"median start-up time {median:.4f}s exceeded 0.25s (runs={durations})"
+
+def _child_cpu_seconds(argv: list[str], env: dict[str, str]) -> float:
+    """CPU time (user + system) spent by one child process."""
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    subprocess.run(argv, env=env, capture_output=True, check=False)
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
+
+
+HEAVY_MODULES = ("polars", "fastapi", "httpx", "uvicorn")
+
+_IMPORT_PROBE = """
+import json, runpy, sys
+sys.argv = ["pbt", "--help"]
+try:
+    runpy.run_module("vector_trading.cli.main", run_name="__main__")
+except SystemExit:
+    pass
+heavy = {heavy!r}
+sys.stderr.write("\\nHEAVY=" + json.dumps(sorted(m for m in heavy if m in sys.modules)))
+"""
+
+
+def test_pbt_help_with_a_head_imports_no_heavy_modules(tmp_path: Path) -> None:
+    """Deterministic guard: ``pbt --help`` must not import polars, fastapi, httpx or uvicorn."""
+    home, _store, _departments = _setup_org(tmp_path)
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["VT_HOME"] = str(home)
+    env["VT_BOT_ID"] = "lead"
+    env.pop("VT_BOT_ORIGIN", None)
+    res = subprocess.run(
+        [sys.executable, "-c", _IMPORT_PROBE.format(heavy=HEAVY_MODULES)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    marker = [line for line in res.stderr.splitlines() if line.startswith("HEAVY=")]
+    assert marker, f"probe did not report its imports: {res.stderr!r}"
+    loaded = json.loads(marker[-1].removeprefix("HEAVY="))
+    assert loaded == [], f"pbt --help imported heavy modules at start-up: {loaded}"
+
+
+def test_pbt_help_with_a_head_starts_under_budget(tmp_path: Path) -> None:
+    """``pbt --help`` with ``VT_BOT_ID`` of a head stays within the start-up CPU budget (best of 7).
+
+    Wall-clock time and absolute CPU time both swell when other workers compile on the same host
+    (shared cores, caches and clocks). So the child's CPU time is compared with the CPU time of a
+    fixed pure-Python workload measured in the same run, taking the best of several runs of each:
+    host load scales both sides and cancels. The import test above is the deterministic guard;
+    this one catches expensive set-up work.
+    """
+    home, _store, _departments = _setup_org(tmp_path)
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["VT_HOME"] = str(home)
+    env["VT_BOT_ID"] = "lead"
+    env.pop("VT_BOT_ORIGIN", None)
+    calibration = min(
+        _child_cpu_seconds([sys.executable, "-c", _CALIBRATION], env) for _ in range(5)
+    )
+    help_argv = [sys.executable, "-m", "vector_trading.cli.main", "--help"]
+    best = min(_child_cpu_seconds(help_argv, env) for _ in range(7))
+
+    ratio = best / calibration
+    assert ratio < MAX_HELP_TO_CALIBRATION, (
+        f"pbt --help start-up costs {ratio:.2f}x the calibration workload "
+        f"({best:.3f}s vs {calibration:.3f}s of CPU), limit {MAX_HELP_TO_CALIBRATION}x"
+    )
