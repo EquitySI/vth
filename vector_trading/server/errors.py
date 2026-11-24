@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import logging
+import math
 import secrets
 import uuid
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from vector_trading import errors as vt_errors
+from vector_trading.connectors.errors import ConnectorError
 from vector_trading.services.remote.errors import (
     CommandForbidden,
     PairCodeInvalid,
@@ -27,12 +30,29 @@ _STATUS = {
 }
 
 
+#: Connector error code -> HTTP status (Spec 33); every other connector code is a 422.
+_CONNECTOR_STATUS = {
+    "CONNECTOR_AUTH_REQUIRED": 401,
+    "CONNECTOR_CHALLENGE_EXPIRED": 401,
+    "CONNECTOR_RATE_LIMITED": 429,
+    "VENUE_UNAVAILABLE": 503,
+}
+
+
+def _retry_after(details: dict[str, Any]) -> str | None:
+    """Whole seconds for the ``Retry-After`` header, from ``details.retry_after`` when numeric."""
+    raw = details.get("retry_after")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw < 0:
+        return None
+    return str(max(1, math.ceil(raw)))
+
+
 def _body(
     kind: str,
     message: str,
     request_id: str,
     problems: list[str] | None = None,
-    details: dict[str, str] | None = None,
+    details: dict[str, Any] | None = None,
 ) -> dict[str, object]:
     return {
         "error": {
@@ -93,8 +113,22 @@ def install(app: FastAPI) -> None:
 
     @app.exception_handler(vt_errors.VectorTradingError)
     async def _vt(_: Request, exc: Exception) -> JSONResponse:
-        kind = type(exc).__name__
         request_id = "q_" + uuid.uuid4().hex[:10]
+        if isinstance(exc, ConnectorError):
+            # kind is the stable code and details stay JSON-native (Spec 33 section 6).
+            code_status = _CONNECTOR_STATUS.get(exc.code, 422)
+            headers: dict[str, str] = {}
+            wait = _retry_after(exc.details)
+            if wait is not None and code_status in (429, 503):
+                headers["Retry-After"] = wait
+            elif code_status == 429:
+                headers["Retry-After"] = "1"
+            return JSONResponse(
+                _body(exc.code, str(exc), request_id, details=exc.details),
+                status_code=code_status,
+                headers=headers,
+            )
+        kind = type(exc).__name__
         status = _STATUS.get(kind, 422)
         if status >= 500:
             log.exception("request %s failed", request_id, exc_info=exc)

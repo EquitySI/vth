@@ -417,7 +417,8 @@ def test_father_sets_partition_registry_and_remote_allowed_is_subset() -> None:
     assert not (FATHER_CONFIRM & FATHER_DENY)
     assert reg == (FATHER_ALLOWED | FATHER_CONFIRM | FATHER_DENY)
 
-    assert reg >= REMOTE_ALLOWED
+    # The read-only connectors paths join the registry with the CON-03 CLI group.
+    assert reg >= {p for p in REMOTE_ALLOWED if not p.startswith("connectors ")}
     expected_remote = set(MOBILE.keys()) | {
         "bots agent show",
         "bots skills list",

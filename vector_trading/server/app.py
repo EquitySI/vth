@@ -30,6 +30,7 @@ from vector_trading.server.remote import (
 from vector_trading.server.routes import (
     alphas,
     cli,
+    connectors,
     data,
     ohlcv,
     optimizations,
@@ -158,6 +159,7 @@ def create_app(
         app.include_router(service.root)
         v1 = APIRouter(prefix="/api/v1")
         v1.include_router(cli.router)
+        v1.include_router(connectors.router)
         for router in (
             service.api,
             alphas.router,
