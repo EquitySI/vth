@@ -29,8 +29,15 @@ test:
 	@echo "Running: $(PYTEST)"
 	@$(PYTEST)
 
+# The full gate (AGENTS.md): the Rust core first, then the Python gate. Every step runs and any failure fails the target.
 check:
 	@status=0; \
+	echo "Running: cargo fmt --all --check"; \
+	cargo fmt --all --check || status=1; \
+	echo "Running: cargo clippy --workspace --all-targets -- -D warnings"; \
+	cargo clippy --workspace --all-targets -- -D warnings || status=1; \
+	echo "Running: cargo test --workspace"; \
+	cargo test --workspace || status=1; \
 	echo "Running: $(RUFF) format --check ."; \
 	$(RUFF) format --check . || status=1; \
 	echo "Running: $(RUFF) check ."; \
