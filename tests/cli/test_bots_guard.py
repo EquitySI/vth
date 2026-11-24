@@ -324,6 +324,20 @@ def test_guard_father_scope_confirm_deny_remote_and_allowed(tmp_path: Path) -> N
     )
 
 
+_CALIBRATION = "sum(i * i for i in range(1_500_000))"
+# On a quiet host the calibration costs about 0.12 s of CPU and ``pbt --help`` about 0.18 s (ratio
+# 1.5); an added ``import polars`` lifts the ratio to about 2.5. The limit sits between the two.
+MAX_HELP_TO_CALIBRATION = 2.0
+
+
+def _child_cpu_seconds(argv: list[str], env: dict[str, str]) -> float:
+    """CPU time (user + system) spent by one child process."""
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    subprocess.run(argv, env=env, capture_output=True, check=False)
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
+
+
 HEAVY_MODULES = ("polars", "fastapi", "httpx", "uvicorn")
 
 _IMPORT_PROBE = """
@@ -360,23 +374,31 @@ def test_pbt_help_with_vt_bot_id_imports_no_heavy_modules(tmp_path: Path) -> Non
 
 
 def test_pbt_help_with_vt_bot_id_starts_under_budget(tmp_path: Path) -> None:
-    """pbt --help with VT_BOT_ID set costs under 0.25 s of CPU (best of 7 runs).
+    """pbt --help with VT_BOT_ID set stays within the start-up CPU budget (best of 7 runs).
 
-    The child's CPU time (user + system) is measured instead of wall-clock time, so another worker
-    compiling on the same host cannot inflate it, and the best run drops scheduler noise. The
-    import test above is the deterministic guard; this one catches expensive set-up work.
+    Wall-clock time and absolute CPU time both swell when other workers compile on the same host
+    (shared cores, caches and clocks). So the child's CPU time is compared with the CPU time of a
+    fixed pure-Python workload measured in the same run, taking the best of several runs of each:
+    host load scales both sides and cancels. The import test above is the deterministic guard;
+    this one catches expensive set-up work.
     """
     home, _ = _setup_home(tmp_path)
-    cpu_times: list[float] = []
-    for _ in range(7):
-        before = resource.getrusage(resource.RUSAGE_CHILDREN)
-        res = _run_pbt("--help", home=home, bot_id="analyst")
-        after = resource.getrusage(resource.RUSAGE_CHILDREN)
-        cpu_times.append((after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime))
-        assert res.returncode == 1
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["VT_HOME"] = str(home)
+    env["VT_BOT_ID"] = "analyst"
+    env.pop("VT_BOT_ORIGIN", None)
+    calibration = min(
+        _child_cpu_seconds([sys.executable, "-c", _CALIBRATION], env) for _ in range(5)
+    )
+    help_argv = [sys.executable, "-m", "vector_trading.cli.main", "--help"]
+    best = min(_child_cpu_seconds(help_argv, env) for _ in range(7))
 
-    best = min(cpu_times)
-    assert best < 0.25, f"best start-up CPU time {best:.4f}s exceeded 0.25s (runs={cpu_times})"
+    ratio = best / calibration
+    assert ratio < MAX_HELP_TO_CALIBRATION, (
+        f"pbt --help start-up costs {ratio:.2f}x the calibration workload "
+        f"({best:.3f}s vs {calibration:.3f}s of CPU), limit {MAX_HELP_TO_CALIBRATION}x"
+    )
 
 
 def test_guard_schedule_origin_refuses_and_audits(tmp_path: Path) -> None:
