@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, final
 from urllib.parse import urlparse
 
 from vector_trading.connectors.errors import (
@@ -175,6 +175,7 @@ class Connector(ABC):
         """
         return self.config.base_url or self.base_urls.get(environment)
 
+    @final
     def request_headers(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
         """The headers of one request: ``extra`` plus the active sandbox markers, last.
 
