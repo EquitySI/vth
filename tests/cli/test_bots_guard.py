@@ -5,10 +5,9 @@ from __future__ import annotations
 import ast
 import json
 import os
-import statistics
+import resource
 import subprocess
 import sys
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -325,18 +324,59 @@ def test_guard_father_scope_confirm_deny_remote_and_allowed(tmp_path: Path) -> N
     )
 
 
-def test_pbt_help_with_vt_bot_id_starts_under_budget(tmp_path: Path) -> None:
-    """pbt --help with VT_BOT_ID set starts in under 0.25 s (median of 5 runs)."""
+HEAVY_MODULES = ("polars", "fastapi", "httpx", "uvicorn")
+
+_IMPORT_PROBE = """
+import json, runpy, sys
+sys.argv = ["pbt", "--help"]
+try:
+    runpy.run_module("vector_trading.cli.main", run_name="__main__")
+except SystemExit:
+    pass
+heavy = {heavy!r}
+sys.stderr.write("\\nHEAVY=" + json.dumps(sorted(m for m in heavy if m in sys.modules)))
+"""
+
+
+def test_pbt_help_with_vt_bot_id_imports_no_heavy_modules(tmp_path: Path) -> None:
+    """Deterministic guard: ``pbt --help`` must not import polars, fastapi, httpx or uvicorn."""
     home, _ = _setup_home(tmp_path)
-    durations: list[float] = []
-    for _ in range(5):
-        t0 = time.perf_counter()
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["VT_HOME"] = str(home)
+    env["VT_BOT_ID"] = "analyst"
+    env.pop("VT_BOT_ORIGIN", None)
+    res = subprocess.run(
+        [sys.executable, "-c", _IMPORT_PROBE.format(heavy=HEAVY_MODULES)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    marker = [line for line in res.stderr.splitlines() if line.startswith("HEAVY=")]
+    assert marker, f"probe did not report its imports: {res.stderr!r}"
+    loaded = json.loads(marker[-1].removeprefix("HEAVY="))
+    assert loaded == [], f"pbt --help imported heavy modules at start-up: {loaded}"
+
+
+def test_pbt_help_with_vt_bot_id_starts_under_budget(tmp_path: Path) -> None:
+    """pbt --help with VT_BOT_ID set costs under 0.25 s of CPU (best of 7 runs).
+
+    The child's CPU time (user + system) is measured instead of wall-clock time, so another worker
+    compiling on the same host cannot inflate it, and the best run drops scheduler noise. The
+    import test above is the deterministic guard; this one catches expensive set-up work.
+    """
+    home, _ = _setup_home(tmp_path)
+    cpu_times: list[float] = []
+    for _ in range(7):
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
         res = _run_pbt("--help", home=home, bot_id="analyst")
-        durations.append(time.perf_counter() - t0)
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        cpu_times.append((after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime))
         assert res.returncode == 1
 
-    median = statistics.median(durations)
-    assert median < 0.25, f"median start-up time {median:.4f}s exceeded 0.25s (runs={durations})"
+    best = min(cpu_times)
+    assert best < 0.25, f"best start-up CPU time {best:.4f}s exceeded 0.25s (runs={cpu_times})"
 
 
 def test_guard_schedule_origin_refuses_and_audits(tmp_path: Path) -> None:
