@@ -464,6 +464,11 @@ _HEAD_DELEGATE_MESSAGE = (
 #: Commands the Father is never allowed to run (Spec 31 section 5.3).
 FATHER_DENY: frozenset[str] = frozenset(
     {
+        "connectors add",
+        "connectors auth",
+        "connectors enable",
+        "connectors remove",
+        "connectors submit",
         "serve",
         "ui",
         "tui",
@@ -482,6 +487,10 @@ FATHER_DENY: frozenset[str] = frozenset(
 #: Commands the Father must ask the user to run (Spec 31 section 5.3).
 FATHER_CONFIRM: frozenset[str] = frozenset(
     {
+        "connectors halt",
+        "connectors resume",
+        "connectors disable",
+        "connectors cancel",
         "paper start",
         "data download",
         "data refresh",
@@ -499,6 +508,14 @@ FATHER_CONFIRM: frozenset[str] = frozenset(
 #: Explicit set of every registered command path allowed for the Father (Spec 31 section 5.3).
 FATHER_ALLOWED: frozenset[str] = frozenset(
     {
+        "connectors list",
+        "connectors show",
+        "connectors accounts",
+        "connectors doctor",
+        "connectors account",
+        "connectors instruments",
+        "connectors orders",
+        "connectors fills",
         "alphas library",
         "alphas lint",
         "alphas list",

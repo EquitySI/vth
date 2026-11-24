@@ -372,6 +372,86 @@ One `DatasetItem` plus `columns: list[{name: str, dtype: str}]`, `recipe: obj?`,
 
 `{version: str, python: str, polars: str}`.
 
+### 4.33 Connector shapes ([Spec 33](../../specs/33_LIVE_CONNECTORS.md), [11_connectors.md](11_connectors.md))
+
+Money and quantities are **decimal strings** (`"0.01"`, never a number); datetimes end in `Z`. No
+document holds a credential or session value.
+
+| Shape | Fields |
+|---|---|
+| `FieldSpec` | `{name: str, label: str, kind: enum(text,password,secret,otp,select), required: bool, secret: bool, pattern: str?, help: str, placeholder: str, default: str?, options: list[str]}` (`options` is non-empty only for `select`) |
+| `AuthStep` | `{id: str, kind: enum(credentials,challenge,complete), title: str, description: str, fields: list[FieldSpec], expires_at: dt?, hint: str?}` |
+| `Capabilities` | `{markets: list[str], order_types: list[enum(MARKET,LIMIT)], tifs: list[enum(DAY,IOC,FOK,GTC)], environments: list[enum(SANDBOX,LIVE)], supports_cancel: bool, supports_partial_fill: bool, supports_stream: bool, instrument_source: str, notes: str}` |
+| `Descriptor` | `{id: str, name: str, version: str, description: str, fields: list[FieldSpec], auth_steps: list[AuthStep], capabilities: Capabilities}` |
+| `AccountView` | `{key: str, connector: str, account: str, environment: enum(SANDBOX,LIVE), version: int, fields: list[{name: str, present: bool, secret: bool, required: bool, fingerprint: str?, source: enum(store,env)?}], session: {present: bool, expires_at: dt?}, pending: {step_id: str, started_at: dt, expires_at: dt?}?, authenticated_at: dt?, live_enabled: bool, max_order_value: str?, max_orders_per_day: int?, max_notional_per_day: str?, created_at: dt, updated_at: dt, halted: bool}`. `fingerprint` is `***` plus the last four characters of a non-secret value, `null` for a secret. |
+| `Check` | `{name: str, ok: bool, detail: str, fix: str}` |
+| `Instrument` | `{symbol: str, base: str, quote: str, kind: str, market: str, tick_size: str, step_size: str, min_qty: str, max_qty: str, min_notional: str}` |
+| `Position` | `{symbol: str, qty: str, avg_price: str, market_price: str, market_value: str}` |
+| `OrderRequest` | `{client_order_id: str, symbol: str, side: enum(BUY,SELL), type: enum(MARKET,LIMIT), qty: str, limit_price: str?, tif: enum(DAY,IOC,FOK,GTC), reduce_only: bool, note: str}` |
+| `OrderAck` | `{client_order_id: str, venue_order_id: str?, status: OrderStatus, submitted_at: dt, warnings: list[str], duplicate: bool}` |
+| `OrderState` | `{client_order_id: str, venue_order_id: str?, symbol: str, side: enum(BUY,SELL), type: enum(MARKET,LIMIT), qty: str, filled_qty: str, avg_fill_price: str?, limit_price: str?, status: OrderStatus, updated_at: dt, reject_reason: str?}` |
+| `OrderStatus` | `enum(PENDING,NEW,PARTIALLY_FILLED,FILLED,CANCELED,REJECTED,EXPIRED,UNKNOWN)` |
+| `Fill` | `{fill_id: str, client_order_id: str, symbol: str, side: enum(BUY,SELL), qty: str, price: str, fee: str, fee_currency: str, at: dt}` |
+| `AuditRow` | `{at: dt, action: enum(submit,cancel), account: str, environment: enum(SANDBOX,LIVE), dry_run: bool, client_order_id: str, request: OrderRequest?, risk: {ok: bool, cap: str?, order_value: str?, checks: list[{name: str, ok: bool, detail: str}]}, sent: bool, latency_ms: int}` plus `result: obj?` on success or `error: {code: str, message: str}` on failure |
+
+### 4.34 `vt.connectors.list.v1`
+
+`{connectors: list[Descriptor]}`, sorted by `id`. Needs no account and creates no file.
+
+### 4.35 `vt.connectors.show.v1`
+
+One `Descriptor`.
+
+### 4.36 `vt.connectors.accounts.v1`
+
+`{accounts: list[AccountView]}`, sorted by `key`.
+
+### 4.37 `vt.connectors.change.v1`
+
+The result of `add`, `enable`, `disable`, `halt`, `resume`, `remove` and `cancel`:
+`{action: enum(add,enable,disable,halt,resume,remove,cancel), key: str, account: AccountView?, removed: bool, canceled: bool, client_order_id: str?, reason: str?}`.
+`account` is the view after the change (`null` for `remove` and `cancel`); `reason` is the `halt` reason.
+
+### 4.38 `vt.connectors.auth.v1`
+
+`{key: str, authenticated: bool, step: AuthStep?, account: AccountView}`. `step` is the next step to
+complete (a challenge carries `expires_at`), `null` once authenticated. With `--ndjson` a `step` event
+`{event: "step", key: str, step: AuthStep}` comes before the `result` event when a step is pending.
+
+### 4.39 `vt.connectors.account.v1`
+
+`{key: str, account_id: str, environment: enum(SANDBOX,LIVE), currency: str, cash: str, equity: str, buying_power: str, positions: list[Position], at: dt}`.
+
+### 4.40 `vt.connectors.instruments.v1`
+
+`{connector: str, account: str?, instruments: list[Instrument]}`, sorted by `symbol`. `account` is
+`null` for a static instrument source.
+
+### 4.41 `vt.connectors.order.v1`
+
+`{key: str, environment: enum(SANDBOX,LIVE), dry_run: bool, would_submit: bool, request: OrderRequest, risk: {ok: bool, cap: str?, order_value: str?, checks: list[{name: str, ok: bool, detail: str}]}, problems: list[Problem], ack: OrderAck?, duplicate: bool}`.
+`ack` is set only when the order reached the venue; `duplicate` is `ack.duplicate` (the venue already had
+this `client_order_id` with the same content, so nothing new was placed), `false` without an ack.
+Check names: `halt`, `live_enabled`, `max_order_value`, `authenticated`, `reference_price` (MARKET),
+`constraints`, `order_value`, `max_orders_per_day`, `max_notional_per_day`.
+
+### 4.42 `vt.connectors.orders.v1`
+
+`{key: str, open_orders: list[OrderState], history: list[AuditRow]}`. `open_orders` is what the venue
+reports as open (`PENDING`, `NEW`, `PARTIALLY_FILLED`, `UNKNOWN`); `history` is the account's order
+audit, oldest first, and is empty with `--open`.
+
+### 4.43 `vt.connectors.fills.v1`
+
+`{key: str, fills: list[Fill], cursor: str?}`. `cursor` is the resume token: pass it to `--since` for
+the next page; a page without fills echoes the cursor it was given.
+
+### 4.44 `vt.connectors.doctor.v1`
+
+`{key: str, ok: bool, checks: list[Check]}`. Checks: `fields`, `session`, the connector's own
+(`credentials`, `permissions`, `clock_skew`, `ip_allowlist`), `halt`, `live_guard`. `ok` is false when
+any check fails, and the command then exits 3 with this document (like `vt.check.v1`).
+
 ## 5. The dataset sidecar `vt.dataset.v1`
 
 Not a CLI output. The file `<name>.meta.json` next to a dataset ([05 §1.2](05_data.md#12-datasets-and-sidecars)):

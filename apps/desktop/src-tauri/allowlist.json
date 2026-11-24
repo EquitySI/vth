@@ -256,6 +256,74 @@
     "stream": false
   },
   {
+    "name": "connectors account",
+    "stream": false
+  },
+  {
+    "name": "connectors accounts",
+    "stream": false
+  },
+  {
+    "name": "connectors add",
+    "stream": false
+  },
+  {
+    "name": "connectors auth",
+    "stream": true
+  },
+  {
+    "name": "connectors cancel",
+    "stream": false
+  },
+  {
+    "name": "connectors disable",
+    "stream": false
+  },
+  {
+    "name": "connectors doctor",
+    "stream": false
+  },
+  {
+    "name": "connectors enable",
+    "stream": false
+  },
+  {
+    "name": "connectors fills",
+    "stream": false
+  },
+  {
+    "name": "connectors halt",
+    "stream": false
+  },
+  {
+    "name": "connectors instruments",
+    "stream": false
+  },
+  {
+    "name": "connectors list",
+    "stream": false
+  },
+  {
+    "name": "connectors orders",
+    "stream": false
+  },
+  {
+    "name": "connectors remove",
+    "stream": false
+  },
+  {
+    "name": "connectors resume",
+    "stream": false
+  },
+  {
+    "name": "connectors show",
+    "stream": false
+  },
+  {
+    "name": "connectors submit",
+    "stream": false
+  },
+  {
     "name": "data bars",
     "stream": false
   },

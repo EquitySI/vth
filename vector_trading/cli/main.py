@@ -16,6 +16,7 @@ from vector_trading.cli.commands import (
     backtests,
     bots,
     chat,
+    connectors,
     core,
     data,
     departments,
@@ -49,6 +50,7 @@ bots.add(app)
 schedules.add(bots.bots_app)
 schedule_runs.add(schedules.schedules_app)
 departments.add(app)
+connectors.add(app)
 
 
 def root_command() -> Any:
