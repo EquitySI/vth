@@ -66,7 +66,7 @@ Success (exit code 0):
 {"ok": true, "schema": "vt.backtest.v1", "data": {}}
 ```
 
-Failure (exit code 1 to 4):
+Failure (exit code 1 to 5):
 
 ```json
 {"ok": false, "schema": "vt.error.v1",
@@ -121,6 +121,9 @@ The CLI maps the class to an exit code and an `error.code`:
 | 3 | A check failed | `LookaheadBiasError` | `LOOKAHEAD` | first mismatch: `{"datetime", "symbol", "full_value", "prefix_value"}` |
 | 3 | | `pbt check` report not ok | `CHECK_FAILED` | the whole `vt.check.v1` data |
 | 4 | Cancelled by the user | `CancelledError` | `CANCELLED` | `{}` |
+| 5 | A retryable connector or venue failure: wait, reconcile, retry ([Spec 33](../../specs/33_LIVE_CONNECTORS.md) section 6, C6) | `RateLimited` | `CONNECTOR_RATE_LIMITED` | `{"retry_after"}` (seconds) |
+| 5 | | `VenueUnavailable` | `VENUE_UNAVAILABLE` | `{"retry_after"}` or `{"cause"}` (the exception class name only) |
+| 5 | | `UnknownOrderState` | `ORDER_UNKNOWN` | `{"client_order_id"}`; reconcile with `pbt connectors orders` and `fills` before retrying |
 
 Mapping rules:
 
@@ -129,6 +132,14 @@ Mapping rules:
 - The argument parser (`clap`) exits with code 2 on a usage error by default. That would
   collide with `INTERNAL`, so usage errors are converted to `CONFIG_ERROR`, exit 1 **[proposed]**.
 - Every message says what was wrong **and** what to do about it ([Spec 03](../../specs/03_DATA_MODEL_AND_CONTRACTS.md) §9).
+- A connector error (a subclass of `ConnectorError`) carries its own `code` and `exit_code`; the CLI
+  reports those, so the whole connector table of [Spec 33](../../specs/33_LIVE_CONNECTORS.md) section 6
+  applies as written (`CONNECTOR_CONFIG`, `CONNECTOR_AUTH_REQUIRED`, `ORDER_CONSTRAINT`, ... exit 1; the
+  three rows above exit 5).
+- `error.details` keeps JSON-native values: numbers stay numbers and `problems` stays a list of
+  `{"field", "message"}` objects (Spec 33 C5). Only a value JSON cannot hold becomes a string.
+- Exit 5 never means "a check failed" (3) or "cancelled" (4): an agent may retry it, after
+  `details.retry_after` seconds when present.
 
 ### 5.1 Error rendering
 
@@ -162,6 +173,9 @@ Fix: correct the fields above, then run `pbt profiles validate x.yaml`.
 | `LOOKAHEAD` | `fix the alpha so it uses only past data; never pass --no-check to hide this.` |
 | `CHECK_FAILED` | `fix the alpha or raise its declared lookback, then re-run 'pbt check'.` |
 | `CANCELLED` | `(no fix line; the stderr text is just 'Cancelled.')` |
+| `CONNECTOR_RATE_LIMITED` | `wait details.retry_after seconds, then retry.` |
+| `VENUE_UNAVAILABLE` | `retry later; run 'pbt connectors doctor <connector>:<account>' if it keeps failing.` |
+| `ORDER_UNKNOWN` | `reconcile with 'pbt connectors orders' and 'pbt connectors fills' before sending again.` |
 | `INTERNAL` | `this is a bug; re-run with --debug and report the traceback.` |
 
 JSON mode: the error envelope is printed on **stdout** and nothing is written to stderr except

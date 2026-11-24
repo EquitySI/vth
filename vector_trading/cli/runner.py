@@ -31,8 +31,8 @@ import typer
 
 from vector_trading.cli import render
 
-#: Exit codes (Spec 13 section 3.4).
-EXIT_OK, EXIT_USER, EXIT_BUG, EXIT_CHECK, EXIT_CANCELLED = 0, 1, 2, 3, 4
+#: Exit codes (Spec 13 section 3.4); 5 is a retryable connector or venue failure (Spec 33 C6).
+EXIT_OK, EXIT_USER, EXIT_BUG, EXIT_CHECK, EXIT_CANCELLED, EXIT_RETRY = 0, 1, 2, 3, 4, 5
 
 #: Error class name -> (error code, exit code).
 ERROR_CODES: dict[str, tuple[str, int]] = {
@@ -273,20 +273,57 @@ def _write_line(payload: Any) -> None:
     sys.stdout.flush()
 
 
+def _native(value: Any) -> Any:
+    """A JSON-native copy of an error detail: containers are kept, other objects become text."""
+    if value is None or isinstance(value, bool | int | str):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(k): _native(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_native(v) for v in value]
+    return str(value)
+
+
+def _connector_code(exc: BaseException) -> tuple[str, int] | None:
+    """The ``code`` and ``exit_code`` a connector error declares (Spec 33 section 6).
+
+    Matched by class name so that ``pbt --help`` does not import the connector package.
+    """
+    if not any(base.__name__ == "ConnectorError" for base in type(exc).__mro__):
+        return None
+    code = getattr(exc, "code", None)
+    exit_code = getattr(exc, "exit_code", None)
+    if isinstance(code, str) and isinstance(exit_code, int) and not isinstance(exit_code, bool):
+        return code, exit_code
+    return None
+
+
 def error_info(exc: BaseException) -> tuple[dict[str, Any], int]:
-    """The ``error`` object of an exception and the exit code it maps to."""
+    """The ``error`` object of an exception and the exit code it maps to.
+
+    ``details`` keeps JSON-native values (numbers, lists, objects) as they are (Spec 33 C5).
+    """
     name = type(exc).__name__
     code, exit_code = ERROR_CODES.get(name, ("INTERNAL", EXIT_BUG))
-    if name not in ERROR_CODES:
+    declared = _connector_code(exc)
+    if declared is not None:
+        code, exit_code = declared
+    elif name not in ERROR_CODES:
         for base in type(exc).__mro__[1:]:
             if base.__name__ in ERROR_CODES:
                 code, exit_code = ERROR_CODES[base.__name__]
                 break
-    details = {str(k): str(v) for k, v in (getattr(exc, "details", {}) or {}).items()}
-    problems = [str(p) for p in getattr(exc, "problems", []) or []]
+    details = {str(k): _native(v) for k, v in (getattr(exc, "details", {}) or {}).items()}
     error: dict[str, Any] = {"code": code, "message": str(exc), "details": details}
-    if problems:
-        error["details"] = {**details, "problems": problems}
+    if "problems" not in details:
+        problems = [
+            _native(p) if isinstance(p, dict) else str(p)
+            for p in getattr(exc, "problems", []) or []
+        ]
+        if problems:
+            error["details"] = {**details, "problems": problems}
     return error, exit_code
 
 
@@ -297,7 +334,12 @@ def error_envelope(error: dict[str, Any]) -> dict[str, Any]:
 def _text_error(error: dict[str, Any]) -> str:
     lines = [f"Error [{error['code']}]: {error['message']}"]
     for problem in error.get("details", {}).get("problems", []):
-        lines.append(f"  - {problem}")
+        if isinstance(problem, dict) and "message" in problem:
+            field_name = problem.get("field")
+            prefix = f"{field_name}: " if field_name else ""
+            lines.append(f"  - {prefix}{problem['message']}")
+        else:
+            lines.append(f"  - {problem}")
     return "\n".join(lines)
 
 
