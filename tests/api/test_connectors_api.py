@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from vector_trading.cli import runner
 from vector_trading.connectors.errors import (
     AuthRequired,
     ChallengeExpired,
@@ -20,8 +19,6 @@ from vector_trading.connectors.errors import (
 from vector_trading.connectors.fake import OTP_CODE, FakeConnector, FakeOtpConnector
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.server.app import create_app
-from vector_trading.services.remote.errors import CommandForbidden
-from vector_trading.services.remote.scopes import MOBILE, check
 from vector_trading.services.settings import load_settings
 
 SECRET = "MARKER-s3cret-9f2c71"  # noqa: S105  (a test marker)
@@ -85,28 +82,28 @@ def test_list_and_show(client: TestClient) -> None:
     assert client.get(f"{BASE}/accounts").json() == []
 
 
-def test_add_is_an_upsert_and_secrets_are_write_only(client: TestClient) -> None:
+def test_add_and_existing_account_is_refused(client: TestClient) -> None:
     first = add(client)
     assert first.status_code == 200
     assert first.json()["created"] is True
-    second = add(client, max_order_value="500")
-    assert second.json()["created"] is False
-    assert second.json()["account"]["max_order_value"] == "500"
+    again = add(client, max_order_value="500")
+    assert again.status_code == 422
+    assert again.json()["error"]["kind"] == "CONNECTOR_CONFIG"
+    assert "Remove it first" in again.json()["error"]["message"]
     listed = client.get(f"{BASE}/accounts")
     assert len(listed.json()) == 1
+    assert listed.json()[0]["max_order_value"] is None
     fields = {f["name"]: f for f in listed.json()[0]["fields"]}
     assert fields["api_secret"]["present"] is True
     assert fields["api_secret"]["fingerprint"] is None
-    for resp in (first, second, listed):
+    for resp in (first, again, listed):
         assert SECRET not in resp.text
 
 
-def test_failed_update_keeps_the_account(client: TestClient) -> None:
-    add(client)
-    bad = add(client, environment="MOON")
-    assert bad.status_code == 422
-    assert bad.json()["error"]["kind"] == "CONNECTOR_CONFIG"
-    assert len(client.get(f"{BASE}/accounts").json()) == 1
+def test_account_body_has_no_base_url(client: TestClient) -> None:
+    resp = add(client, base_url="https://evil.example")
+    assert resp.status_code == 422
+    assert client.get(f"{BASE}/accounts").json() == []
 
 
 def test_two_step_auth_for_fake_otp(client: TestClient) -> None:
@@ -256,15 +253,3 @@ def test_no_response_ever_carries_the_secret(client: TestClient) -> None:
     texts.append(client.post(f"{acct()}/orders", json={"order": {"bogus": SECRET}}).text)
     texts.append(client.post(f"{acct()}/auth", json={"extra": SECRET}).text)
     assert all(SECRET not in text for text in texts)
-
-
-def test_remote_scope_refuses_connectors_submit() -> None:
-    for path in ("connectors submit", "connectors cancel", "connectors add", "connectors auth"):
-        assert path not in MOBILE
-    runner.REGISTRY.setdefault("connectors submit", object())  # type: ignore[arg-type]
-    try:
-        with pytest.raises(CommandForbidden):
-            check(["connectors", "submit", "fake:a"])
-    finally:
-        runner.REGISTRY.pop("connectors submit", None)
-    assert {"connectors list", "connectors orders", "connectors fills"} <= set(MOBILE)

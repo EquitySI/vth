@@ -35,7 +35,7 @@ class Parsed:
 
 GLOBAL_FLAGS: Mapping[str, OptionKind] = {"--json": "flag", "--quiet": "flag"}
 
-# The allowed command paths from Spec 30 section 4.1
+# Exactly the 31 allowed command paths from Spec 30 section 4.1
 MOBILE: Mapping[str, Rule] = {
     "version": Rule("version", 0, 0, {}),
     "runs list": Rule(
@@ -231,16 +231,6 @@ MOBILE: Mapping[str, Rule] = {
     "bots schedules resume": Rule("bots schedules resume", 2, 2, {}),
     "bots schedules run": Rule("bots schedules run", 2, 2, {"--ndjson": "flag"}),
     "bots schedules status": Rule("bots schedules status", 0, 0, {}),
-    # Connectors: read-only paths only. submit, cancel, add, auth, enable, disable, halt and
-    # resume stay off the phone (Spec 33 D11).
-    "connectors list": Rule("connectors list", 0, 0, {}),
-    "connectors show": Rule("connectors show", 1, 1, {}),
-    "connectors accounts": Rule("connectors accounts", 0, 0, {}),
-    "connectors account": Rule("connectors account", 1, 1, {}),
-    "connectors instruments": Rule("connectors instruments", 1, 1, {"--search": "str"}),
-    "connectors orders": Rule("connectors orders", 1, 1, {}),
-    "connectors fills": Rule("connectors fills", 1, 1, {"--since": "str"}),
-    "connectors doctor": Rule("connectors doctor", 1, 1, {}),
 }
 
 # Exactly the refused command paths from Spec 30 section 4.2

@@ -22,14 +22,6 @@ from vector_trading.services.remote.scopes import (
 from vector_trading.services.store import Store
 
 
-def _unbuilt(root: Any) -> set[str]:
-    """MOBILE paths whose CLI command does not exist yet (the CON-03 ``connectors`` group).
-
-    Delete this helper when ``pbt connectors`` lands: the coverage tests then check them too.
-    """
-    return {p for p in MOBILE if p.startswith("connectors ") and "connectors" not in root.commands}
-
-
 def _find_command(root: Any, path: str) -> Any:
     cmd = root
     for part in path.split():
@@ -44,7 +36,7 @@ def test_registry_coverage_and_disjointness() -> None:
     """
     root_command()
     reg = set(runner.REGISTRY.keys())
-    mob = set(MOBILE.keys()) - _unbuilt(root_command())
+    mob = set(MOBILE.keys())
     ref = set(REFUSED)
 
     # All registered commands are either in MOBILE or REFUSED
@@ -60,8 +52,6 @@ def test_rule_options_and_positionals_reflection() -> None:
     root = root_command()
 
     for path, rule in MOBILE.items():
-        if path in _unbuilt(root):
-            continue
         cmd = _find_command(root, path)
 
         # Map option name to (is_flag) using duck typing (Spec 30 §4.6)
@@ -100,8 +90,6 @@ def test_unlisted_options_are_refused() -> None:
     root = root_command()
 
     for path, rule in MOBILE.items():
-        if path in _unbuilt(root):
-            continue
         cmd = _find_command(root, path)
         # Dummy positionals if required
         pos = [

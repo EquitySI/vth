@@ -7,7 +7,6 @@ service; no route re-checks it. Secrets are write-only: a response never carries
 
 from __future__ import annotations
 
-import asyncio
 from functools import partial
 from typing import Any
 
@@ -21,8 +20,6 @@ from vector_trading.connectors.service import AccountRef, ConnectorService
 from vector_trading.server.context import Context, get_context
 
 router = APIRouter(prefix="/connectors", tags=["connectors"])
-
-_create_lock = asyncio.Lock()
 
 
 def get_service(request: Request, ctx: Context = Depends(get_context)) -> ConnectorService:
@@ -87,53 +84,19 @@ async def list_accounts(
 async def put_account(
     body: AccountBody, service: ConnectorService = Depends(get_service)
 ) -> dict[str, Any]:
-    """Create an account, or update the fields and caps of an existing one."""
-    target = _target(body.connector, body.account)
-    # One writer at a time keeps the remove-then-add of an update atomic.
-    async with _create_lock:
-        ref = AccountRef.parse(target)
-        existing = await run_in_threadpool(service.store.load, ref.connector, ref.account)
-        caps: dict[str, Any] = {
-            "max_order_value": body.max_order_value,
-            "max_orders_per_day": body.max_orders_per_day,
-            "max_notional_per_day": body.max_notional_per_day,
-        }
-        if existing is None:
-            view = await run_in_threadpool(
-                partial(
-                    service.add_account,
-                    target,
-                    environment=body.environment,
-                    fields=body.fields,
-                    **caps,
-                )
-            )
-            return {"created": True, "account": view}
-        for name, kept in (
-            ("max_order_value", existing.max_order_value),
-            ("max_orders_per_day", existing.max_orders_per_day),
-            ("max_notional_per_day", existing.max_notional_per_day),
-        ):
-            if caps[name] is None:
-                caps[name] = kept
-        merged = {**existing.fields, **body.fields}
-        # The service has no in-place update: replace the account, and put the original back if
-        # the new one is refused, so an update never loses an account.
-        await service.remove_account(target)
-        try:
-            view = await run_in_threadpool(
-                partial(
-                    service.add_account,
-                    target,
-                    environment=body.environment,
-                    fields=merged,
-                    **caps,
-                )
-            )
-        except BaseException:
-            await run_in_threadpool(service.store.save, existing)
-            raise
-        return {"created": False, "account": view}
+    """Create an account; an existing one is refused by the service ("remove it first")."""
+    view = await run_in_threadpool(
+        partial(
+            service.add_account,
+            _target(body.connector, body.account),
+            environment=body.environment,
+            fields=body.fields,
+            max_order_value=body.max_order_value,
+            max_orders_per_day=body.max_orders_per_day,
+            max_notional_per_day=body.max_notional_per_day,
+        )
+    )
+    return {"created": True, "account": view}
 
 
 @router.delete("/accounts/{connector}/{account}")
