@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import pytest
 
 from vector_trading.connectors import registry
-from vector_trading.connectors.base import Connector
+from vector_trading.connectors.base import Connector, normalize_base_url
 from vector_trading.connectors.contract import ConnectorContract, ContractTransport
 from vector_trading.connectors.errors import (
     AuthRequired,
@@ -21,6 +21,7 @@ from vector_trading.connectors.errors import (
 )
 from vector_trading.connectors.fake import (
     ECHO_SECRET_MARKER,
+    SANDBOX_BASE_URL,
     FakeConnector,
     FakeNoIdEchoConnector,
     FakeOtpConnector,
@@ -294,6 +295,33 @@ class TestBase:
         config = replace(_config(), environment=Environment.LIVE)
         connector = FakeConnector(config)
         assert connector.resolve_base_url(Environment.LIVE) == "https://production.fake.invalid"
+
+    def test_base_url_trailing_slashes_are_normalized(self) -> None:
+        """C9: the value a connector receives has no trailing slash, whatever the config says."""
+        assert normalize_base_url(None) is None
+        assert normalize_base_url("https://host/") == "https://host"
+        assert normalize_base_url("https://host///") == "https://host"
+        assert normalize_base_url("https://host/api/v2//") == "https://host/api/v2"
+        assert normalize_base_url("HTTPS://Host/") == "HTTPS://Host"
+        assert normalize_base_url("https://") == "https://"
+
+        dirty = FakeConnector(_config(base_url="https://sandbox.fake.invalid///"))
+        assert dirty.resolve_base_url(Environment.SANDBOX) == SANDBOX_BASE_URL
+
+        prefixed = FakeConnector(_config(base_url="https://sandbox.fake.invalid/api/v2/"))
+        assert prefixed.resolve_base_url(Environment.SANDBOX) == (
+            "https://sandbox.fake.invalid/api/v2"
+        )
+
+        class SlashedDefault(FakeConnector):
+            id = "fake-slashed"
+            base_urls: ClassVar[Mapping[Environment, str]] = {
+                Environment.SANDBOX: f"{SANDBOX_BASE_URL}//"
+            }
+
+        assert SlashedDefault(_config("fake-slashed")).resolve_base_url(Environment.SANDBOX) == (
+            SANDBOX_BASE_URL
+        )
 
     def test_fake_does_not_enforce_the_live_guard(self) -> None:
         import asyncio

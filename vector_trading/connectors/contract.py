@@ -852,6 +852,37 @@ class ConnectorContract:
             variant(replace(config, environment=Environment.LIVE))
         assert caught.value.code == "CONNECTOR_CONFIG"
 
+    @_sync
+    async def test_22d_base_url_is_normalized(
+        self, connector: Connector, config: ConnectorConfig
+    ) -> None:
+        """C9: core removes a base URL's trailing slashes before any connector joins a path.
+
+        Every connector builds its request paths as the resolved base plus ``/...``. A config
+        ending in ``/`` therefore sent ``//api/v3/time`` — and a signature over that path failed
+        with the venue's authentication error. The probe builds the connector from that config,
+        exercises every request and requires the value the connector receives to be the clean
+        base, so no venue has to remember a normalization rule of its own.
+        """
+        environment = config.environment
+        canonical = connector.resolve_base_url(environment)
+        if canonical is None:
+            pytest.skip("the connector resolves no base URL")
+        assert not canonical.endswith("/"), (
+            f"the base URL of connector '{type(connector).id}' for {environment.value} ends in "
+            "'/'; core must normalize it so the connector joins one slash, never '//' (C9)"
+        )
+        for suffix in ("/", "//"):
+            dirty = replace(config, base_url=f"{canonical}{suffix}")
+            variant = type(connector)(dirty)
+            resolved = variant.resolve_base_url(environment)
+            assert resolved == canonical, (
+                f"base_url '{dirty.base_url}' reaches the connector as '{resolved}'; core must "
+                f"strip trailing slashes so the joined request path is '{canonical}/...' and "
+                "never '...//...' (C9)"
+            )
+            await self._exercise_every_request(variant)
+
     # ------------------------------------------------------------------ 23: doctor
 
     @_sync

@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
     import httpx
 
-__all__ = ["Connector", "check_constraints"]
+__all__ = ["Connector", "check_constraints", "normalize_base_url"]
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,23 @@ def hostname(url: str | None) -> str | None:
     """The lower-case host of ``url``, or ``None``; the one normalization the host checks use."""
     host = urlparse(url or "").hostname
     return host.lower() if host else None
+
+
+def normalize_base_url(url: str | None) -> str | None:
+    """``url`` without trailing slashes; ``None`` stays ``None`` (Spec 33, C9).
+
+    Every connector joins the base URL with a path that starts with ``/``, so a base ending in
+    ``/`` produced ``//api/v3/time`` and a signature over that path failed. Only trailing
+    slashes are removed: the scheme, the host's case, the port and any base path keep their
+    exact text, and a scheme-only value (``https://``) keeps its separator.
+    """
+    if url is None:
+        return None
+    scheme, separator, rest = url.partition("://")
+    if not separator:
+        return url.rstrip("/") or url
+    trimmed = rest.rstrip("/")
+    return f"{scheme}://{trimmed}" if trimmed else f"{scheme}://"
 
 
 def check_constraints(
@@ -186,10 +203,12 @@ class Connector(ABC):
     def resolve_base_url(self, environment: Environment) -> str | None:
         """The base URL used for ``environment``: the config's own, else the class default.
 
-        A venue with several hosts overrides this; the constructor checks the result against
-        ``hosts`` and, for a sandbox on a shared host, against ``sandbox_headers`` (C13).
+        The value is normalized by core (trailing slashes removed) so a connector joins request
+        paths with one slash, never ``//`` (Spec 33, C9). A venue with several hosts overrides
+        this; the constructor checks the result against ``hosts`` and, for a sandbox on a shared
+        host, against ``sandbox_headers`` (C13).
         """
-        return self.config.base_url or self.base_urls.get(environment)
+        return normalize_base_url(self.config.base_url or self.base_urls.get(environment))
 
     @final
     def request_headers(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:

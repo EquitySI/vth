@@ -130,8 +130,10 @@ class Connector(ABC):
   `reset_pending()` restarts at the first step (an expired challenge). An unauthenticated operation
   raises `AuthRequired` whose `details.step` is `next_step()`, the real pending step, never a fallback.
 - **Hosts, base URL and sandbox markers (C9, C13).** `resolve_base_url(environment)` returns the
-  config's `base_url` or the venue default from `base_urls`. The constructor refuses a URL whose host is
-  not in `hosts[environment]` when that tuple is non-empty (`CONNECTOR_CONFIG`, `field: "base_url"`).
+  config's `base_url` or the venue default from `base_urls`. Core normalizes `base_url`: trailing
+  slashes are removed, so a config that ends in `/` still joins single-slash request paths. The
+  constructor refuses a URL whose host is not in `hosts[environment]` when that tuple is non-empty
+  (`CONNECTOR_CONFIG`, `field: "base_url"`).
   A host listed for both `LIVE` and `SANDBOX` is a **shared host**: the venue runs its demo trading on the
   production host. A `SANDBOX` account on a shared host must have a connector that declares non-empty
   `sandbox_headers`; the constructor refuses the account when the connector declares none, and when
