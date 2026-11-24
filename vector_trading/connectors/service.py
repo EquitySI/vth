@@ -1,0 +1,1048 @@
+"""The connector service: the single module the CLI and the API call (Spec 33 D7, D8, D9).
+
+It owns the account documents (through a ``CredentialStore``), the persisted auth machine, the
+live guard and the order audit. A connector never sees a guard: it only receives the orders the
+guard let through (C7, C12).
+
+Live guard (C7). ``submit`` is a dry run unless the caller passes ``dry_run=False``. A real
+submit needs: no halt file, ``max_order_value`` set and not exceeded, ``live_enabled`` when the
+account is ``LIVE`` (a ``SANDBOX`` account needs only the cap), an authenticated session, a
+locally valid request and the optional daily caps. A dry run evaluates the same checks and
+returns ``would_submit``; a real submit raises the first failing guard, naming it in
+``details``, before any venue write.
+
+Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<connector>-<account>
+.orders.jsonl`` (0600). One ``asyncio.Lock`` per account serializes ``submit`` and ``cancel``,
+so two calls with one ``client_order_id`` never both reach the venue.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import re
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from types import TracebackType
+from typing import Any, Final, TypeVar
+
+from vector_trading.connectors import registry
+from vector_trading.connectors.auth import AuthMachine
+from vector_trading.connectors.base import Connector
+from vector_trading.connectors.credentials import (
+    AccountDocument,
+    CredentialStore,
+    FileStore,
+    check_names,
+)
+from vector_trading.connectors.errors import (
+    AccountHalted,
+    AuthRequired,
+    ConnectorConfigError,
+    ConnectorError,
+    ConnectorNotFound,
+    ConstraintViolation,
+    VenueUnavailable,
+)
+from vector_trading.connectors.models import (
+    ConnectorConfig,
+    Environment,
+    FieldKind,
+    OrderRequest,
+    OrderType,
+)
+from vector_trading.services.bots.atomic import atomic_write
+from vector_trading.services.bots.audit import format_audit_timestamp
+
+__all__ = ["AccountRef", "ConnectorService", "OrderAudit", "utc_now"]
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+AUDIT_ACTIONS: Final = frozenset({"submit", "cancel"})
+_ORDER_KEYS: Final = frozenset(
+    {
+        "client_order_id",
+        "symbol",
+        "side",
+        "type",
+        "qty",
+        "limit_price",
+        "tif",
+        "reduce_only",
+        "note",
+    }
+)
+
+
+def utc_now() -> datetime:
+    """Wall-clock UTC; the CLI and the API pass it, tests pass a fake clock."""
+    return datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class AccountRef:
+    """A parsed ``<connector>:<account>`` target."""
+
+    connector: str
+    account: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.connector}:{self.account}"
+
+    @classmethod
+    def parse(cls, target: str) -> AccountRef:
+        connector, sep, account = target.partition(":")
+        if not sep or not connector or not account:
+            raise ConnectorConfigError(
+                f"account '{target}' must be written <connector>:<account>, for example fake:main.",
+                field="account",
+            )
+        check_names(connector, account)
+        return cls(connector, account)
+
+
+class OrderAudit:
+    """The append-only order log of one account, with explicitly selected fields.
+
+    Like ``BotAudit``, the writer builds the row itself from named arguments, so a caller cannot
+    persist a credential, a header or a raw venue response by passing a bigger dict.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def write(
+        self,
+        *,
+        at: datetime,
+        action: str,
+        account: str,
+        environment: Environment,
+        dry_run: bool,
+        client_order_id: str,
+        request: OrderRequest | None,
+        risk: Mapping[str, Any],
+        sent: bool,
+        result: Mapping[str, Any] | None,
+        error: ConnectorError | None,
+        latency_ms: int,
+    ) -> None:
+        """Append one row; ``result`` and ``error`` are exclusive."""
+        if action not in AUDIT_ACTIONS:
+            raise ValueError(f"invalid order audit action '{action}'")
+        entry: dict[str, Any] = {
+            "at": format_audit_timestamp(at),
+            "action": action,
+            "account": account,
+            "environment": environment.value,
+            "dry_run": bool(dry_run),
+            "client_order_id": client_order_id,
+            "request": None if request is None else request.to_dict(),
+            "risk": {
+                "ok": bool(risk.get("ok", False)),
+                "cap": risk.get("cap"),
+                "order_value": risk.get("order_value"),
+                "checks": [
+                    {
+                        "name": str(item["name"]),
+                        "ok": bool(item["ok"]),
+                        "detail": str(item["detail"]),
+                    }
+                    for item in risk.get("checks", ())
+                ],
+            },
+            "sent": bool(sent),
+            "latency_ms": int(latency_ms),
+        }
+        if error is not None:
+            entry["error"] = {"code": error.code, "message": str(error)}
+        else:
+            entry["result"] = None if result is None else dict(result)
+        line = json.dumps(entry, separators=(",", ":"), ensure_ascii=False) + "\n"
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        descriptor = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
+            handle.write(line)
+        if os.name == "posix":
+            with contextlib.suppress(OSError):
+                self.path.chmod(0o600)
+
+    def read(self) -> list[dict[str, Any]]:
+        """Every row, oldest first; a malformed line is skipped."""
+        if not self.path.is_file():
+            return []
+        rows: list[dict[str, Any]] = []
+        for raw in self.path.read_text(encoding="utf-8", errors="replace").splitlines():
+            with contextlib.suppress(json.JSONDecodeError):
+                row = json.loads(raw)
+                if isinstance(row, dict):
+                    rows.append(row)
+        return rows
+
+
+@dataclass
+class _Attempt:
+    """What a submit has learned so far, for the audit row of a failure."""
+
+    risk: dict[str, Any] = field(
+        default_factory=lambda: {"ok": False, "cap": None, "order_value": None, "checks": []}
+    )
+    sent: bool = False
+
+
+class _GuardFailed(Exception):
+    """Internal: a real submit stops at its first failing guard."""
+
+    def __init__(self, error: ConnectorError) -> None:
+        super().__init__(error.code)
+        self.error = error
+
+
+def _decimal_arg(name: str, value: Any) -> Decimal | None:
+    if value is None:
+        return None
+    if isinstance(value, (bool, float)):
+        raise ConnectorConfigError(
+            f"{name} must be a decimal string such as '1000', never a float.", field=name
+        )
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation:
+        raise ConnectorConfigError(f"{name} must be a decimal number.", field=name) from None
+    if not number.is_finite() or number <= 0:
+        raise ConnectorConfigError(f"{name} must be greater than zero.", field=name)
+    return number
+
+
+def _count_arg(name: str, value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ConnectorConfigError(f"{name} must be a positive integer.", field=name)
+    return value
+
+
+def _order_request(order: OrderRequest | Mapping[str, Any]) -> OrderRequest:
+    """Coerce a JSON order into ``OrderRequest``; a float or an unknown key is refused."""
+    if isinstance(order, OrderRequest):
+        return order
+    if not isinstance(order, Mapping):
+        raise ConnectorConfigError("an order must be a JSON object.", field="order")
+    unknown = sorted(set(order) - _ORDER_KEYS)
+    if unknown:
+        raise ConnectorConfigError(
+            f"order has no field '{unknown[0]}'. Fields: {', '.join(sorted(_ORDER_KEYS))}.",
+            field=unknown[0],
+        )
+    values = dict(order)
+    for name in ("qty", "limit_price"):
+        raw = values.get(name)
+        if raw is None:
+            continue
+        if isinstance(raw, (bool, float)):
+            raise ConnectorConfigError(
+                f"order {name} must be a decimal string such as '0.01', never a float.",
+                field=name,
+            )
+        try:
+            values[name] = Decimal(str(raw))
+        except InvalidOperation:
+            raise ConnectorConfigError(f"order {name} is not a number.", field=name) from None
+    try:
+        return OrderRequest(**values)
+    except (TypeError, ValueError) as exc:
+        raise ConnectorConfigError(
+            f"the order is invalid: {exc}. Send client_order_id, symbol, side, type and qty.",
+            field="order",
+        ) from None
+
+
+class ConnectorService:
+    """Accounts, auth, guard and audit over every registered connector.
+
+    ``home`` is the application home (``Settings.home``); files live in ``home/connectors``.
+    ``overrides`` maps a connector id to field values the caller resolved (the CLI reads
+    ``VT_CONNECTORS_<ID>_<FIELD>``); they win over stored values and are never written. Use the
+    service as an async context manager, or call ``aclose()``, to close the connectors it opened.
+    """
+
+    def __init__(
+        self,
+        home: Path,
+        *,
+        store: CredentialStore | None = None,
+        clock: Callable[[], datetime] = utc_now,
+        monotonic: Callable[[], float] = time.monotonic,
+        overrides: Mapping[str, Mapping[str, str]] | None = None,
+        connectors: Mapping[str, type[Connector]] | None = None,
+    ) -> None:
+        self.root = Path(home) / "connectors"
+        self.store = store if store is not None else FileStore(self.root)
+        self._clock = clock
+        self._monotonic = monotonic
+        self._overrides = {key: dict(value) for key, value in (overrides or {}).items()}
+        self._classes = dict(connectors) if connectors is not None else None
+        self._machine = AuthMachine(self.store, clock)
+        self._open: dict[str, Connector] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    async def __aenter__(self) -> ConnectorService:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        """Close every connector this service opened; errors on close are logged, not raised."""
+        opened, self._open = self._open, {}
+        for key in sorted(opened):
+            try:
+                await opened[key].close()
+            except Exception as exc:
+                logger.warning("closing %s failed: %s", key, type(exc).__name__)
+
+    # ------------------------------------------------------------------ helpers
+
+    def _connector_class(self, connector_id: str) -> type[Connector]:
+        classes = self._classes if self._classes is not None else registry.discover()
+        cls = classes.get(connector_id)
+        if cls is None:
+            raise ConnectorNotFound(connector_id, tuple(classes))
+        return cls
+
+    def _env_fields(self, cls: type[Connector]) -> dict[str, str]:
+        declared = {spec.name for spec in cls.fields}
+        values = self._overrides.get(cls.id, {})
+        return {name: values[name] for name in sorted(values) if name in declared}
+
+    def _document(self, ref: AccountRef) -> AccountDocument:
+        self._connector_class(ref.connector)
+        document = self.store.load(ref.connector, ref.account)
+        if document is None:
+            raise ConnectorConfigError(
+                f"account '{ref.key}' does not exist. Add it with "
+                f"'pbt connectors add {ref.connector} --account {ref.account}'.",
+                field="account",
+            )
+        return document
+
+    def _save(self, document: AccountDocument, **changes: Any) -> AccountDocument:
+        updated = replace(document, updated_at=self._clock(), **changes)
+        self.store.save(updated)
+        return updated
+
+    def halt_path(self, ref: AccountRef) -> Path:
+        """``<home>/connectors/<connector>-<account>.halt``; its presence stops every submit."""
+        return self.root / f"{ref.connector}-{ref.account}.halt"
+
+    def audit(self, target: str) -> OrderAudit:
+        """The order audit of one account."""
+        ref = AccountRef.parse(target)
+        return OrderAudit(self.root / f"{ref.connector}-{ref.account}.orders.jsonl")
+
+    def _lock(self, key: str) -> asyncio.Lock:
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = self._locks[key] = asyncio.Lock()
+        return lock
+
+    def _view(self, document: AccountDocument) -> dict[str, Any]:
+        cls = self._connector_class(document.connector)
+        view = document.redacted(cls.fields, self._env_fields(cls))
+        view["halted"] = self.halt_path(AccountRef(document.connector, document.account)).exists()
+        return view
+
+    @staticmethod
+    async def _venue(call: Awaitable[T]) -> T:
+        """Await a connector call; a non-connector exception becomes ``VenueUnavailable``.
+
+        Only the exception class name is kept (``details.cause``): its text may carry a URL,
+        a header or a token, so it never reaches a message, a log line or the audit.
+        """
+        try:
+            return await call
+        except ConnectorError:
+            raise
+        except Exception as exc:
+            cause = type(exc).__name__
+            logger.warning("connector call failed with %s", cause)
+            error = VenueUnavailable(
+                f"the venue call failed ({cause}). Retry later; run 'pbt connectors doctor' "
+                "if it keeps failing."
+            )
+            error.details["cause"] = cause
+            raise error from None
+
+    def _config(self, document: AccountDocument, cls: type[Connector]) -> ConnectorConfig:
+        fields = dict(document.fields)
+        fields.update(self._env_fields(cls))
+        return ConnectorConfig(
+            connector_id=document.connector,
+            account=document.account,
+            environment=document.environment,
+            fields=fields,
+        )
+
+    async def _connector(self, document: AccountDocument) -> Connector:
+        cached = self._open.get(document.key)
+        if cached is not None and cached.environment is document.environment:
+            return cached
+        if cached is not None:
+            await self._drop(document.key)
+        cls = self._connector_class(document.connector)
+        connector = cls(self._config(document, cls), clock=self._clock)
+        await self._venue(connector.connect())
+        self._open[document.key] = connector
+        return connector
+
+    async def _drop(self, key: str) -> None:
+        connector = self._open.pop(key, None)
+        if connector is not None:
+            with contextlib.suppress(Exception):
+                await connector.close()
+
+    async def _authenticated(self, ref: AccountRef) -> tuple[Connector, AccountDocument]:
+        document = self._document(ref)
+        connector = await self._connector(document)
+        cls = self._connector_class(ref.connector)
+        document = await self._venue(
+            self._machine.ensure_authenticated(connector, document, overrides=self._env_fields(cls))
+        )
+        return connector, document
+
+    async def open(self, target: str) -> Connector:
+        """The connected (not necessarily authenticated) connector of an account."""
+        return await self._connector(self._document(AccountRef.parse(target)))
+
+    # ------------------------------------------------------------------ accounts
+
+    def accounts(self) -> list[dict[str, Any]]:
+        """Every account, redacted, sorted by ``<connector>:<account>``."""
+        return [self._view(document) for document in self.store.list()]
+
+    def get_account(self, target: str) -> dict[str, Any]:
+        """One account, redacted."""
+        return self._view(self._document(AccountRef.parse(target)))
+
+    def add_account(
+        self,
+        target: str,
+        *,
+        environment: Environment | str,
+        fields: Mapping[str, str] | None = None,
+        max_order_value: Decimal | str | None = None,
+        max_orders_per_day: int | None = None,
+        max_notional_per_day: Decimal | str | None = None,
+    ) -> dict[str, Any]:
+        """Create an account; every given field and limit validates before anything is written.
+
+        Fields may be left out and entered at the credentials step instead.
+        """
+        ref = AccountRef.parse(target)
+        cls = self._connector_class(ref.connector)
+        try:
+            env = Environment(str(environment).upper())
+        except ValueError:
+            raise ConnectorConfigError(
+                f"environment '{environment}' must be SANDBOX or LIVE.", field="environment"
+            ) from None
+        values = self._validate_fields(cls, dict(fields or {}))
+        cap = _decimal_arg("max_order_value", max_order_value)
+        per_day = _count_arg("max_orders_per_day", max_orders_per_day)
+        notional = _decimal_arg("max_notional_per_day", max_notional_per_day)
+        if self.store.load(ref.connector, ref.account) is not None:
+            raise ConnectorConfigError(
+                f"account '{ref.key}' already exists. Remove it first or pick another name.",
+                field="account",
+            )
+        now = self._clock()
+        document = AccountDocument(
+            connector=ref.connector,
+            account=ref.account,
+            environment=env,
+            created_at=now,
+            updated_at=now,
+            fields=values,
+            max_order_value=cap,
+            max_orders_per_day=per_day,
+            max_notional_per_day=notional,
+        )
+        # The constructor applies the environment and production-host checks (C9).
+        cls(self._config(document, cls), clock=self._clock)
+        self.store.save(document)
+        logger.info("added connector account %s (%s)", ref.key, env.value)
+        return self._view(document)
+
+    @staticmethod
+    def _validate_fields(cls: type[Connector], fields: dict[str, str]) -> dict[str, str]:
+        specs = {spec.name: spec for spec in cls.fields}
+        for name in sorted(fields):
+            spec = specs.get(name)
+            if spec is None:
+                raise ConnectorConfigError(
+                    f"connector '{cls.id}' has no field '{name}'. "
+                    f"Fields: {', '.join(sorted(specs)) or 'none'}.",
+                    field=name,
+                )
+            value = fields[name]
+            if not isinstance(value, str) or not value:
+                raise ConnectorConfigError(
+                    f"field '{name}' must be a non-empty string.", field=name
+                )
+            if spec.kind is FieldKind.SELECT and value not in spec.options:
+                raise ConnectorConfigError(
+                    f"field '{name}' must be one of {', '.join(spec.options)}.", field=name
+                )
+            if spec.pattern is not None and re.fullmatch(spec.pattern, value) is None:
+                raise ConnectorConfigError(
+                    f"field '{name}' does not match its pattern.", field=name
+                )
+        return dict(sorted(fields.items()))
+
+    async def remove_account(self, target: str) -> dict[str, Any]:
+        """Delete the credential document. The order audit and a halt file stay."""
+        ref = AccountRef.parse(target)
+        self._connector_class(ref.connector)
+        await self._drop(ref.key)
+        removed = self.store.delete(ref.connector, ref.account)
+        if not removed:
+            raise ConnectorConfigError(f"account '{ref.key}' does not exist.", field="account")
+        logger.info("removed connector account %s", ref.key)
+        return {"key": ref.key, "removed": True}
+
+    def enable_live(
+        self,
+        target: str,
+        *,
+        max_order_value: Decimal | str,
+        max_orders_per_day: int | None = None,
+        max_notional_per_day: Decimal | str | None = None,
+    ) -> dict[str, Any]:
+        """Allow real submits: sets ``live_enabled`` and the caps. The per-order cap is required."""
+        cap = _decimal_arg("max_order_value", max_order_value)
+        if cap is None:
+            raise ConnectorConfigError(
+                "enabling an account needs max_order_value.", field="max_order_value"
+            )
+        document = self._document(AccountRef.parse(target))
+        document = self._save(
+            document,
+            live_enabled=True,
+            max_order_value=cap,
+            max_orders_per_day=_count_arg("max_orders_per_day", max_orders_per_day),
+            max_notional_per_day=_decimal_arg("max_notional_per_day", max_notional_per_day),
+        )
+        logger.warning("account %s: live submits enabled, cap %s", document.key, cap)
+        return self._view(document)
+
+    def disable(self, target: str) -> dict[str, Any]:
+        """Clear ``live_enabled``; caps are kept. A ``SANDBOX`` account with a cap still sends."""
+        document = self._save(self._document(AccountRef.parse(target)), live_enabled=False)
+        logger.info("account %s: live submits disabled", document.key)
+        return self._view(document)
+
+    def halt(self, target: str, reason: str = "") -> dict[str, Any]:
+        """Write the halt file; every submit is refused until ``resume``."""
+        ref = AccountRef.parse(target)
+        self._document(ref)
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        body = {"at": format_audit_timestamp(self._clock()), "reason": reason}
+        atomic_write(self.halt_path(ref), (json.dumps(body) + "\n").encode())
+        logger.warning("account %s halted", ref.key)
+        return {"key": ref.key, "halted": True, "reason": reason}
+
+    def resume(self, target: str) -> dict[str, Any]:
+        """Remove the halt file."""
+        ref = AccountRef.parse(target)
+        self._document(ref)
+        with contextlib.suppress(FileNotFoundError):
+            self.halt_path(ref).unlink()
+        logger.info("account %s resumed", ref.key)
+        return {"key": ref.key, "halted": False}
+
+    # ------------------------------------------------------------------ auth
+
+    async def auth(self, target: str, inputs: Mapping[str, str] | None = None) -> dict[str, Any]:
+        """Advance the auth plan; ``step`` is the next descriptor, ``None`` once authenticated."""
+        ref = AccountRef.parse(target)
+        cls = self._connector_class(ref.connector)
+        document = self._document(ref)
+        connector = await self._connector(document)
+        step, document = await self._venue(
+            self._machine.advance(
+                connector, document, dict(inputs or {}), overrides=self._env_fields(cls)
+            )
+        )
+        return {
+            "key": ref.key,
+            "authenticated": step is None and connector.authenticated,
+            "step": None if step is None else step.to_dict(),
+            "account": self._view(document),
+        }
+
+    # ------------------------------------------------------------------ reads
+
+    async def account_snapshot(self, target: str) -> dict[str, Any]:
+        """Cash, equity and positions of the account."""
+        connector, _ = await self._authenticated(AccountRef.parse(target))
+        snapshot = await self._venue(connector.account())
+        return snapshot.to_dict()
+
+    async def instruments(self, target: str) -> list[dict[str, Any]]:
+        """Instruments of ``<connector>:<account>``, or of ``<connector>`` when the source is
+        static (no account needed)."""
+        if ":" not in target:
+            cls = self._connector_class(target)
+            if cls.capabilities.instrument_source != "static":
+                raise ConnectorConfigError(
+                    f"connector '{target}' lists instruments per account. Pass "
+                    f"'{target}:<account>'.",
+                    field="account",
+                )
+            environment = (
+                Environment.SANDBOX
+                if Environment.SANDBOX in cls.capabilities.environments
+                else cls.capabilities.environments[0]
+            )
+            probe = cls(
+                ConnectorConfig(connector_id=target, account="default", environment=environment),
+                clock=self._clock,
+            )
+            await self._venue(probe.connect())
+            try:
+                listed = await self._venue(probe.instruments())
+            finally:
+                with contextlib.suppress(Exception):
+                    await probe.close()
+        else:
+            connector = await self.open(target)
+            listed = await self._venue(connector.instruments())
+        return [item.to_dict() for item in sorted(listed, key=lambda item: item.symbol)]
+
+    async def open_orders(self, target: str) -> list[dict[str, Any]]:
+        """Orders still open at the venue, in the connector's deterministic order."""
+        connector, _ = await self._authenticated(AccountRef.parse(target))
+        return [state.to_dict() for state in await self._venue(connector.open_orders())]
+
+    async def fills(self, target: str, cursor: str | None = None) -> dict[str, Any]:
+        """The next page of fills after ``cursor`` (the resume token, C3)."""
+        connector, _ = await self._authenticated(AccountRef.parse(target))
+        return (await self._venue(connector.fills_since(cursor))).to_dict()
+
+    # ------------------------------------------------------------------ doctor
+
+    async def doctor(self, target: str) -> list[dict[str, Any]]:
+        """``{name, ok, detail, fix}`` checks; never a field value, never raises for a check."""
+        ref = AccountRef.parse(target)
+        cls = self._connector_class(ref.connector)
+        document = self._document(ref)
+        env_values = self._env_fields(cls)
+        checks: list[dict[str, Any]] = []
+
+        def add(name: str, ok: bool, detail: str, fix: str = "") -> None:
+            checks.append({"name": name, "ok": ok, "detail": detail, "fix": "" if ok else fix})
+
+        missing = [
+            spec.name
+            for spec in cls.fields
+            if spec.required and not (document.fields.get(spec.name) or env_values.get(spec.name))
+        ]
+        add(
+            "fields",
+            not missing,
+            "every required field is present"
+            if not missing
+            else f"missing field(s): {', '.join(missing)}",
+            f"Run 'pbt connectors auth {ref.key}' and provide the missing fields.",
+        )
+
+        now = self._clock()
+        expires = document.session_expires_at()
+        if document.pending is not None:
+            state = "expired" if document.pending.expired(now) else "waiting for the user"
+            add(
+                "session",
+                False,
+                f"step '{document.pending.step_id}' is {state}",
+                f"Run 'pbt connectors auth {ref.key}' to finish the step.",
+            )
+        elif document.authenticated_at is None:
+            add("session", False, "never authenticated", f"Run 'pbt connectors auth {ref.key}'.")
+        elif expires is not None and now >= expires:
+            add(
+                "session",
+                False,
+                "the stored session expired",
+                f"Run 'pbt connectors auth {ref.key}'.",
+            )
+        else:
+            add("session", True, "a stored session is present")
+
+        try:
+            connector = await self._connector(document)
+            with contextlib.suppress(AuthRequired):
+                await self._venue(
+                    self._machine.ensure_authenticated(connector, document, overrides=env_values)
+                )
+            for item in await self._venue(connector.doctor()):
+                checks.append(item.to_dict())
+        except ConnectorError as error:
+            add(
+                "connector",
+                False,
+                f"{error.code}: {error}",
+                f"Run 'pbt connectors doctor {ref.key}' again after fixing the cause.",
+            )
+
+        halted = self.halt_path(ref).exists()
+        add(
+            "halt",
+            not halted,
+            "no halt file" if not halted else "the account is halted; submits are refused",
+            f"Run 'pbt connectors resume {ref.key}'.",
+        )
+        add(*self._guard_summary(document, ref))
+        return checks
+
+    @staticmethod
+    def _guard_summary(document: AccountDocument, ref: AccountRef) -> tuple[str, bool, str, str]:
+        """The doctor's live-guard row. A dry-run-only account is healthy, so ``ok`` is true;
+        it is false only for an inconsistent state."""
+        cap = document.max_order_value
+        if document.live_enabled and cap is None:
+            return (
+                "live_guard",
+                False,
+                "live_enabled is set without max_order_value",
+                f"Run 'pbt connectors enable {ref.key} --max-order-value N'.",
+            )
+        if cap is None:
+            detail = "dry run only: no max_order_value is set"
+        elif document.environment is Environment.LIVE and not document.live_enabled:
+            detail = f"dry run only: LIVE account without live_enabled (cap {cap})"
+        else:
+            detail = f"real submits allowed up to {cap} per order"
+        return ("live_guard", True, detail, "")
+
+    # ------------------------------------------------------------------ orders
+
+    def _sent_today(self, target: str, now: datetime) -> tuple[set[str], Decimal]:
+        """Client order ids that reached the venue today (UTC) and their summed order value."""
+        day = format_audit_timestamp(now)[:10]
+        ids: set[str] = set()
+        total = Decimal("0")
+        for row in self.audit(target).read():
+            if row.get("action") != "submit" or not row.get("sent"):
+                continue
+            if not str(row.get("at", "")).startswith(day):
+                continue
+            order_id = str(row.get("client_order_id"))
+            if order_id in ids:
+                continue
+            ids.add(order_id)
+            value = (row.get("risk") or {}).get("order_value")
+            with contextlib.suppress(InvalidOperation, TypeError):
+                total += Decimal(str(value)) if value is not None else Decimal("0")
+        return ids, total
+
+    async def submit(
+        self,
+        target: str,
+        order: OrderRequest | Mapping[str, Any],
+        *,
+        dry_run: bool = True,
+        reference_price: Decimal | str | None = None,
+    ) -> dict[str, Any]:
+        """Check the live guard and, only with ``dry_run=False``, send the order.
+
+        ``reference_price`` values a ``MARKET`` order against the caps; without it the
+        account's position mark is used, and with neither the order cannot be valued, which a
+        real submit refuses. The result carries ``dry_run``, ``would_submit``, ``risk``,
+        ``problems`` and, after a send, ``ack``.
+        """
+        ref = AccountRef.parse(target)
+        request = _order_request(order)
+        price_hint = _decimal_arg("reference_price", reference_price)
+        async with self._lock(ref.key):
+            started = self._monotonic()
+            document = self._document(ref)
+            attempt = _Attempt()
+            try:
+                result = await self._submit_locked(
+                    ref, document, request, dry_run, price_hint, attempt
+                )
+            except _GuardFailed as stop:
+                self._audit_row(
+                    ref, document, "submit", dry_run, request, attempt, started, error=stop.error
+                )
+                raise stop.error from None
+            except ConnectorError as error:
+                self._audit_row(
+                    ref, document, "submit", dry_run, request, attempt, started, error=error
+                )
+                raise
+            outcome = {"would_submit": result["would_submit"]} if dry_run else result["ack"]
+            self._audit_row(
+                ref, document, "submit", dry_run, request, attempt, started, result=outcome
+            )
+            return result
+
+    async def _submit_locked(
+        self,
+        ref: AccountRef,
+        document: AccountDocument,
+        request: OrderRequest,
+        dry_run: bool,
+        price_hint: Decimal | None,
+        attempt: _Attempt,
+    ) -> dict[str, Any]:
+        checks: list[dict[str, Any]] = attempt.risk["checks"]
+        cap = document.max_order_value
+        attempt.risk["cap"] = None if cap is None else str(cap)
+
+        def check(name: str, ok: bool, detail: str, error: ConnectorError | None = None) -> None:
+            checks.append({"name": name, "ok": ok, "detail": detail})
+            if not ok and not dry_run and error is not None:
+                if "guard" not in error.details and not isinstance(error, AuthRequired):
+                    error.details["guard"] = name
+                raise _GuardFailed(error)
+
+        halted = self.halt_path(ref).exists()
+        check(
+            "halt",
+            not halted,
+            "no halt file" if not halted else "the halt file is present",
+            AccountHalted(
+                f"account '{ref.key}' is halted. Run 'pbt connectors resume {ref.key}'.",
+                reason="halt",
+            ),
+        )
+        if document.environment is Environment.LIVE:
+            check(
+                "live_enabled",
+                document.live_enabled,
+                "live_enabled is set" if document.live_enabled else "live_enabled is not set",
+                ConnectorConfigError(
+                    f"account '{ref.key}' is LIVE and not enabled. Run 'pbt connectors enable "
+                    f"{ref.key} --max-order-value N' to allow real orders.",
+                    field="live_enabled",
+                ),
+            )
+        else:
+            check("live_enabled", True, "not required for a SANDBOX account")
+        check(
+            "max_order_value",
+            cap is not None,
+            f"cap {cap}" if cap is not None else "no max_order_value is set",
+            ConnectorConfigError(
+                f"account '{ref.key}' has no max_order_value; a real order needs a cap. Run "
+                f"'pbt connectors enable {ref.key} --max-order-value N'.",
+                field="max_order_value",
+            ),
+        )
+
+        connector = await self._connector(document)
+        cls = self._connector_class(ref.connector)
+        authenticated = True
+        try:
+            document = await self._venue(
+                self._machine.ensure_authenticated(
+                    connector, document, overrides=self._env_fields(cls)
+                )
+            )
+        except AuthRequired as error:
+            authenticated = False
+            check("authenticated", False, "authentication is required", error)
+        else:
+            check("authenticated", True, "the session is authenticated")
+
+        constraints = await self._venue(connector.constraints(request.symbol))
+        price: Decimal | None
+        if request.type is OrderType.LIMIT:
+            price = request.limit_price
+        elif price_hint is not None:
+            price = price_hint
+        elif authenticated:
+            snapshot = await self._venue(connector.account())
+            marks = {item.symbol: item.market_price for item in snapshot.positions}
+            price = marks.get(request.symbol)
+        else:
+            price = None
+        if request.type is OrderType.MARKET:
+            check(
+                "reference_price",
+                price is not None,
+                f"valued at {price}" if price is not None else "no price to value the order",
+                ConnectorConfigError(
+                    f"the MARKET order for {request.symbol} cannot be valued against the cap. "
+                    "Pass a reference price.",
+                    field="reference_price",
+                ),
+            )
+
+        violations = constraints.ok(request, market_price=price)
+        problems = [item for violation in violations for item in violation.problems]
+        check(
+            "constraints",
+            not problems,
+            "the request meets the instrument constraints"
+            if not problems
+            else "; ".join(item["message"] for item in problems),
+            ConstraintViolation(
+                f"order {request.client_order_id} for {request.symbol} is rejected locally. "
+                "Fix the request or fetch the instrument constraints again.",
+                problems=problems,
+            ),
+        )
+
+        order_value = None if price is None else request.qty * price
+        attempt.risk["order_value"] = None if order_value is None else str(order_value)
+        if order_value is not None and cap is not None:
+            check(
+                "order_value",
+                order_value <= cap,
+                f"order value {order_value} against cap {cap}",
+                AccountHalted(
+                    f"order {request.client_order_id} is worth {order_value}, above the "
+                    f"max_order_value {cap} of '{ref.key}'. Reduce the quantity.",
+                    reason="max_order_value",
+                ),
+            )
+
+        now = self._clock()
+        sent_ids, sent_value = self._sent_today(ref.key, now)
+        repeat = request.client_order_id in sent_ids
+        if document.max_orders_per_day is not None:
+            count = len(sent_ids) + (0 if repeat else 1)
+            check(
+                "max_orders_per_day",
+                count <= document.max_orders_per_day,
+                f"{count} of {document.max_orders_per_day} orders today",
+                AccountHalted(
+                    f"account '{ref.key}' reached max_orders_per_day "
+                    f"{document.max_orders_per_day}. Wait for the next UTC day.",
+                    reason="max_orders_per_day",
+                ),
+            )
+        if document.max_notional_per_day is not None and order_value is not None:
+            total = sent_value + (Decimal("0") if repeat else order_value)
+            check(
+                "max_notional_per_day",
+                total <= document.max_notional_per_day,
+                f"{total} of {document.max_notional_per_day} today",
+                AccountHalted(
+                    f"account '{ref.key}' would exceed max_notional_per_day "
+                    f"{document.max_notional_per_day}. Wait for the next UTC day.",
+                    reason="max_notional_per_day",
+                ),
+            )
+
+        ok = all(item["ok"] for item in checks)
+        attempt.risk["ok"] = ok
+        result: dict[str, Any] = {
+            "key": ref.key,
+            "environment": document.environment.value,
+            "dry_run": dry_run,
+            "would_submit": ok,
+            "request": request.to_dict(),
+            "risk": dict(attempt.risk),
+            "problems": problems,
+        }
+        if dry_run:
+            return result
+        attempt.sent = True
+        ack = await self._venue(connector.submit(request))
+        logger.info(
+            "account %s order %s sent: %s%s",
+            ref.key,
+            request.client_order_id,
+            ack.status.value,
+            " (duplicate)" if ack.duplicate else "",
+        )
+        result["ack"] = ack.to_dict()
+        return result
+
+    async def cancel(self, target: str, client_order_id: str) -> dict[str, Any]:
+        """Cancel one open order. A halted account may still cancel: it only reduces risk."""
+        ref = AccountRef.parse(target)
+        async with self._lock(ref.key):
+            started = self._monotonic()
+            document = self._document(ref)
+            attempt = _Attempt()
+            cap = document.max_order_value
+            attempt.risk.update(ok=True, cap=None if cap is None else str(cap))
+            try:
+                connector, document = await self._authenticated(ref)
+                attempt.sent = True
+                await self._venue(connector.cancel(client_order_id))
+            except ConnectorError as error:
+                self._audit_row(
+                    ref,
+                    document,
+                    "cancel",
+                    False,
+                    None,
+                    attempt,
+                    started,
+                    error=error,
+                    client_order_id=client_order_id,
+                )
+                raise
+            result = {"key": ref.key, "client_order_id": client_order_id, "canceled": True}
+            self._audit_row(
+                ref,
+                document,
+                "cancel",
+                False,
+                None,
+                attempt,
+                started,
+                result=result,
+                client_order_id=client_order_id,
+            )
+            return result
+
+    def _audit_row(
+        self,
+        ref: AccountRef,
+        document: AccountDocument,
+        action: str,
+        dry_run: bool,
+        request: OrderRequest | None,
+        attempt: _Attempt,
+        started: float,
+        *,
+        result: Mapping[str, Any] | None = None,
+        error: ConnectorError | None = None,
+        client_order_id: str | None = None,
+    ) -> None:
+        latency = max(0, round((self._monotonic() - started) * 1000))
+        self.audit(ref.key).write(
+            at=self._clock(),
+            action=action,
+            account=ref.key,
+            environment=document.environment,
+            dry_run=dry_run,
+            client_order_id=client_order_id or (request.client_order_id if request else ""),
+            request=request,
+            risk=attempt.risk,
+            sent=attempt.sent,
+            result=result,
+            error=error,
+            latency_ms=latency,
+        )
