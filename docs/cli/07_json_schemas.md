@@ -452,11 +452,6 @@ the next page; a page without fills echoes the cursor it was given.
 (`credentials`, `permissions`, `clock_skew`, `ip_allowlist`), `halt`, `live_guard`. `ok` is false when
 any check fails, and the command then exits 3 with this document (like `vt.check.v1`).
 
-### 4.45 `vt.live.run.v1` **[proposed]**
-
-Placeholder for `pbt live run` (Spec 33 section 10, a later card). Its fields are defined with that
-command.
-
 ## 5. The dataset sidecar `vt.dataset.v1`
 
 Not a CLI output. The file `<name>.meta.json` next to a dataset ([05 §1.2](05_data.md#12-datasets-and-sidecars)):

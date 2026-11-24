@@ -85,18 +85,24 @@ step  verify (challenge)          fields: otp_method (select: email, sms), otp_c
 step  complete (complete)
 ```
 
-An agent drives it with stdin only:
+An agent drives it with files and stdin only. Keep real values in a file only you can read, never on
+the command line: a value typed into the command, even in a `<<<'...'` here-string, lands in the shell
+history.
 
 ```bash
-pbt connectors add examplebroker --account main --env sandbox --fields-file - --json \
-  <<<'{"login_id":"u-1001","login_password":"..."}'
+# creds.json holds {"login_id": "...", "login_password": "..."}, written by an editor or a secret tool
+chmod 600 creds.json
+pbt connectors add examplebroker --account main --env sandbox --fields-file creds.json --json
 pbt connectors auth examplebroker:main --json
 # -> data.step.id == "verify", data.step.expires_at == "2026-11-24T10:05:00Z"
-pbt connectors auth examplebroker:main --fields-file - --json <<<'{"otp_method":"email","otp_code":"123456"}'
+# code.json holds {"otp_method": "email", "otp_code": "<the code you received>"}
+chmod 600 code.json
+pbt connectors auth examplebroker:main --fields-file - --json < code.json
 # -> data.authenticated == true, data.step == null
 ```
 
-The same flow runs offline with the bundled `fake-otp` connector, whose code is always `123456`:
+The same flow runs offline with the bundled `fake-otp` connector, whose code is always `123456`. The
+`<<<` here-strings below are safe only because these values are fake; never use them for real ones.
 
 ```bash
 export VT_HOME=$(mktemp -d)
@@ -131,10 +137,19 @@ appends one row to `$VT_HOME/connectors/<connector>-<account>.orders.jsonl`; `or
 
 A repeated `client_order_id` with the same content returns the venue's existing acknowledgement with
 `duplicate: true` and places nothing new; the same id with different content is `ORDER_DUPLICATE`.
+Idempotency is the venue's (Spec 33 D9): the bundled `fake` keeps its order book in memory for one
+process, so two separate `pbt` calls with the same id both send. Proving the duplicate across processes
+needs a venue that keeps its state, which the live-run card (CON-08) covers.
+
+With the fake values below (safe on the command line only because they are fake):
 
 ```bash
+export VT_HOME=$(mktemp -d)
+pbt connectors add fake --account main --env sandbox --fields-file - --json <<<'{"api_key":"k","api_secret":"s"}'
+pbt connectors auth fake:main --json
+# -> data.authenticated true
 pbt connectors submit fake:main --order - --json <<<'{"client_order_id":"c1","symbol":"BTCUSDT","side":"BUY","type":"MARKET","qty":"0.01"}'
-# dry run: data.dry_run true, data.would_submit false (no cap yet)
+# dry run: data.dry_run true, data.would_submit false; the one failing check is max_order_value
 pbt connectors enable fake:main --max-order-value 1000 --json
 pbt connectors submit fake:main --order - --live --json <<<'{"client_order_id":"c1","symbol":"BTCUSDT","side":"BUY","type":"MARKET","qty":"0.01"}'
 # sent: data.ack.status "FILLED", data.duplicate false

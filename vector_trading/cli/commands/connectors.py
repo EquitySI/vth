@@ -960,8 +960,12 @@ def add(app: typer.Typer) -> None:
         from vector_trading.connectors.service import AccountRef
 
         key = AccountRef.parse(target).key
-        open_orders = _run(env, lambda s: s.open_orders(key))
-        history = [] if open_only else _service(env).audit(key).read()
+
+        async def read(service: "ConnectorService") -> tuple[Any, list[dict[str, Any]]]:
+            listed = await service.open_orders(key)
+            return listed, [] if open_only else service.audit(key).read()
+
+        open_orders, history = _run(env, read)
         data = {"key": key, "open_orders": open_orders, "history": history}
 
         def text() -> str:
