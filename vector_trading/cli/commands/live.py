@@ -11,12 +11,7 @@ from typing import Annotated, Any
 
 import typer
 
-from vector_trading.cli import render
 from vector_trading.cli.commands import common as c
-
-# The connectors CLI owns the one service construction and cancel loop (it is the only place
-# that reads VT_CONNECTORS_*); reusing them keeps this command free of a second convention.
-from vector_trading.cli.commands.connectors import _run
 from vector_trading.cli.runner import (
     EXIT_OK,
     EXIT_RETRY,
@@ -25,13 +20,14 @@ from vector_trading.cli.runner import (
     Result,
     cmd,
 )
-from vector_trading.errors import ConfigError
 
 live_app = typer.Typer(help="One-shot live execution: one bar, one decision.", no_args_is_help=True)
 
 
 def _bar(text: str | None) -> datetime | None:
     """``--bar`` as an aware UTC datetime; naive input is UTC."""
+    from vector_trading.errors import ConfigError
+
     if not text:
         return None
     try:
@@ -44,6 +40,8 @@ def _bar(text: str | None) -> datetime | None:
 
 
 def _text(data: dict[str, Any]) -> str:
+    from vector_trading.cli import render
+
     limits = data["limits"]
     head = render.record(
         [
@@ -129,6 +127,10 @@ def add(app: typer.Typer) -> None:
         ] = True,
     ) -> Result:
         """Decide one bar through the signal path and send it through the connector."""
+        # The connectors CLI owns the one service construction and cancel loop (it is the only
+        # place that reads VT_CONNECTORS_*); the import is inside the call so ``pbt --help``
+        # does not load it. ``services.live`` pulls ``services.paper``/``_core`` the same way.
+        from vector_trading.cli.commands.connectors import _run
         from vector_trading.services import live
 
         data = _run(
