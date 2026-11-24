@@ -1,0 +1,679 @@
+# ruff: noqa: S101, PT018  # a pytest suite shipped inside the package: its checks are asserts
+"""The connector contract suite: a pytest base class every connector subclasses.
+
+A venue package (or a fake) subclasses ``ConnectorContract`` in its own test module, provides the
+``config``, ``connector`` and ``transport`` fixtures, and overrides the small hooks for its
+credentials. The tests below are the 24 behaviours of Spec 33 section 9; they are the only thing
+that makes two venues comparable. Nothing here touches a network: the ``transport`` is whatever
+records the venue's requests (an in-memory fake or an HTTP mock).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import json
+import logging
+import re
+from dataclasses import replace
+from decimal import ROUND_CEILING, Decimal
+from typing import TYPE_CHECKING, Any, ClassVar, ParamSpec, Protocol, TypeVar
+from urllib.parse import urlparse
+
+import pytest
+
+from vector_trading.connectors.errors import (
+    AccountHalted,
+    AuthFailed,
+    AuthRequired,
+    ChallengeExpired,
+    ConnectorConfigError,
+    ConnectorError,
+    ConstraintViolation,
+    DuplicateOrder,
+    OrderRejected,
+    RateLimited,
+    UnknownOrderState,
+    VenueUnavailable,
+)
+from vector_trading.connectors.models import (
+    AuthKind,
+    ConnectorConfig,
+    Environment,
+    FieldKind,
+    Instrument,
+    OrderRequest,
+    OrderState,
+    OrderStatus,
+    OrderType,
+    Side,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Mapping
+
+    from vector_trading.connectors.base import Connector
+
+__all__ = ["ConnectorContract", "ContractTransport"]
+
+P = ParamSpec("P")
+T = TypeVar("T")
+
+_OPEN = {
+    OrderStatus.PENDING,
+    OrderStatus.NEW,
+    OrderStatus.PARTIALLY_FILLED,
+    OrderStatus.UNKNOWN,
+}
+_ID = re.compile(r"^[a-z0-9-]+$")
+
+
+class ContractTransport(Protocol):
+    """What the suite needs from a connector's recording transport (a fake or an HTTP mock)."""
+
+    #: Raw venue status word -> the ``OrderStatus`` it must normalize to; ``"???"``-style words
+    #: that the venue does not define must be listed as ``UNKNOWN``.
+    venue_statuses: Mapping[str, OrderStatus]
+    #: Number of requests that changed venue state (submit, cancel).
+    writes: int
+    #: The host of every request sent, in order.
+    hosts: list[str]
+
+    def inject(self, kind: str) -> None:
+        """Fail the next operation: ``rate_limited``, ``unavailable``, ``rejected``, ``halted``."""
+
+    def expire_challenge(self) -> None:
+        """Make the pending challenge expired."""
+
+    def force_venue_status(self, client_order_id: str, raw: str) -> None:
+        """Set the venue's own status word for one order."""
+
+
+def _sync(func: Callable[P, Awaitable[None]]) -> Callable[P, None]:
+    """Run an async test body on its own event loop; keeps the pytest fixture signature."""
+
+    @functools.wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> None:
+        asyncio.run(func(*args, **kwargs))  # type: ignore[arg-type]
+
+    return wrapper
+
+
+def _walk(value: Any, path: str, *, allow_float: bool = False) -> None:
+    """Assert ``value`` is JSON-native: str, int, bool, None, list, dict (float only if allowed)."""
+    if value is None or isinstance(value, (str, bool, int)):
+        return
+    if isinstance(value, float):
+        assert allow_float, f"float at {path}: money and quantity are strings in JSON"
+        return
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            _walk(item, f"{path}[{index}]", allow_float=allow_float)
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            assert isinstance(key, str), f"non-string key at {path}"
+            if key == "at" or key.endswith("_at"):
+                assert item is None or str(item).endswith("Z"), f"{path}.{key} must end in Z"
+            _walk(item, f"{path}.{key}", allow_float=allow_float)
+        return
+    raise AssertionError(f"{type(value).__name__} at {path} is not JSON-native")
+
+
+def _ceil_to(value: Decimal, step: Decimal) -> Decimal:
+    return (value / step).to_integral_value(rounding=ROUND_CEILING) * step
+
+
+class ConnectorContract:
+    """Subclass in a test module; provide ``config``, ``connector`` and ``transport``."""
+
+    #: Appears in every credential value and must never appear in any output.
+    secret_marker: ClassVar[str] = "MARKER-7f3a9c-do-not-print"  # noqa: S105 - a test marker
+
+    # ------------------------------------------------------------------ fixtures to provide
+
+    @pytest.fixture
+    def config(self) -> ConnectorConfig:
+        """A ``SANDBOX`` config whose ``fields`` are ``self.credentials()``."""
+        raise NotImplementedError
+
+    @pytest.fixture
+    def connector(self, config: ConnectorConfig) -> Connector:
+        """A fresh, unconnected connector built from ``config``."""
+        raise NotImplementedError
+
+    @pytest.fixture
+    def transport(self, connector: Connector) -> ContractTransport:
+        """The recording transport of ``connector``."""
+        raise NotImplementedError
+
+    # ------------------------------------------------------------------ hooks to override
+
+    def credentials(self) -> dict[str, str]:
+        """Valid inputs of the first step; every value contains ``secret_marker``."""
+        raise NotImplementedError
+
+    def bad_credentials(self) -> dict[str, str]:
+        """Inputs of the first step the venue refuses (still containing the marker)."""
+        raise NotImplementedError
+
+    def answers(self) -> dict[str, dict[str, str]]:
+        """Valid inputs for every later step, keyed by step id."""
+        return {}
+
+    def foreign_cursor(self) -> str:
+        """A cursor this venue never issued."""
+        return "not-a-cursor"
+
+    def sample_order(
+        self,
+        instrument: Instrument,
+        client_order_id: str,
+        *,
+        kind: OrderType = OrderType.LIMIT,
+    ) -> OrderRequest:
+        """A valid order on ``instrument``: on the lot step and the tick, above the minimums."""
+        price = instrument.tick_size * 10000
+        qty = max(
+            _ceil_to(instrument.min_qty, instrument.step_size),
+            _ceil_to(instrument.min_notional / price, instrument.step_size),
+            instrument.step_size,
+        )
+        return OrderRequest(
+            client_order_id=client_order_id,
+            symbol=instrument.symbol,
+            side=Side.BUY,
+            type=kind,
+            qty=qty,
+            limit_price=price if kind is OrderType.LIMIT else None,
+        )
+
+    # ------------------------------------------------------------------ helpers
+
+    async def _login(self, connector: Connector) -> None:
+        """Connect and walk the whole auth plan."""
+        await connector.connect()
+        step = await connector.auth(self.credentials())
+        guard = 0
+        while step is not None:
+            guard += 1
+            assert guard < 10, "the auth plan does not terminate"
+            step = await connector.auth(self.answers()[step.id])
+        assert connector.authenticated
+
+    async def _first(self, connector: Connector) -> Instrument:
+        instruments = await connector.instruments()
+        assert instruments, "the connector lists no instrument"
+        return instruments[0]
+
+    async def _ready(self, connector: Connector) -> Instrument:
+        await self._login(connector)
+        return await self._first(connector)
+
+    async def _fill_orders(self, connector: Connector, instrument: Instrument, count: int) -> None:
+        """Make ``count`` orders fill; venues whose sandbox needs another way override this."""
+        for index in range(count):
+            order = self.sample_order(instrument, f"fill-{index}", kind=OrderType.MARKET)
+            await connector.submit(order)
+
+    @staticmethod
+    async def _raises(awaitable: Awaitable[Any], error: type[ConnectorError]) -> ConnectorError:
+        try:
+            await awaitable
+        except error as exc:
+            return exc
+        raise AssertionError(f"expected {error.__name__}")
+
+    # ------------------------------------------------------------------ 1, 2: descriptor
+
+    def test_01_descriptor_is_complete(self, connector: Connector) -> None:
+        cls = type(connector)
+        assert _ID.match(cls.id)
+        for name in ("name", "version", "description"):
+            assert getattr(cls, name).strip(), name
+        assert isinstance(cls.fields, tuple)
+        assert isinstance(cls.auth_steps, tuple)
+        assert cls.auth_steps[0].kind is AuthKind.CREDENTIALS
+        caps = cls.capabilities
+        assert caps.markets
+        assert caps.order_types
+        assert caps.tifs
+        assert caps.environments
+        assert Environment.SANDBOX in caps.environments
+
+    def test_02_fields_are_well_formed(self, connector: Connector) -> None:
+        specs = list(type(connector).fields)
+        for step in type(connector).auth_steps:
+            specs.extend(step.fields)
+        for spec in specs:
+            assert spec.label.strip()
+            assert isinstance(spec.kind, FieldKind)
+            if spec.kind is FieldKind.SELECT:
+                assert spec.options, f"select field {spec.name} has no options"
+            if spec.pattern is not None:
+                re.compile(spec.pattern)
+
+    # ------------------------------------------------------------------ 3: no value in output
+
+    def test_03_descriptors_and_reprs_hold_no_value(
+        self, connector: Connector, config: ConnectorConfig
+    ) -> None:
+        marker = self.secret_marker
+        assert any(marker in value for value in config.fields.values()), "config must carry it"
+        outputs = [
+            json.dumps(type(connector).describe_class()),
+            json.dumps(connector.describe()),
+            json.dumps(config.to_dict()),
+            repr(config),
+            repr(connector),
+            str(config),
+            str(connector),
+        ]
+        for text in outputs:
+            assert marker not in text
+
+    # ------------------------------------------------------------------ 4: lifecycle
+
+    @_sync
+    async def test_04_lifecycle(self, connector: Connector) -> None:
+        for operation in (connector.account, connector.instruments, connector.open_orders):
+            await self._raises(operation(), VenueUnavailable)
+        await connector.connect()
+        await connector.connect()
+        assert connector.connected
+        await connector.close()
+        await connector.close()
+        assert not connector.connected
+        error = await self._raises(connector.instruments(), VenueUnavailable)
+        assert error.code == "VENUE_UNAVAILABLE"
+
+    # ------------------------------------------------------------------ 5, 6, 7, 8: auth
+
+    @_sync
+    async def test_05_unauthenticated_operations_name_the_pending_step(
+        self, connector: Connector
+    ) -> None:
+        await connector.connect()
+        probe = OrderRequest("probe-1", "ZZZ", Side.BUY, OrderType.MARKET, Decimal("1"))
+
+        async def check() -> None:
+            pending = connector.next_step()
+            assert pending is not None
+            for operation in (
+                connector.account(),
+                connector.submit(probe),
+                connector.cancel("probe-1"),
+                connector.open_orders(),
+                connector.fills_since(None),
+            ):
+                error = await self._raises(operation, AuthRequired)
+                assert error.code == "CONNECTOR_AUTH_REQUIRED"
+                assert error.details["step"]["id"] == pending.id
+
+        await check()
+        returned = await connector.auth(self.credentials())
+        if returned is not None:
+            assert connector.next_step() == returned
+            await check()
+
+    @_sync
+    async def test_06_steps_validate_input(self, connector: Connector) -> None:
+        await connector.connect()
+        first = type(connector).auth_steps[0]
+        error = await self._raises(connector.auth({}), ConnectorConfigError)
+        required = [spec.name for spec in first.fields if spec.required]
+        assert error.details["field"] in required
+        extra = {**self.credentials(), "no_such_field": "x"}
+        error = await self._raises(connector.auth(extra), ConnectorConfigError)
+        assert error.details["field"] == "no_such_field"
+        for spec in first.fields:
+            if spec.kind is FieldKind.SELECT:
+                bad = {**self.credentials(), spec.name: "not-an-option"}
+                error = await self._raises(connector.auth(bad), ConnectorConfigError)
+                assert error.details["field"] == spec.name
+        plan = {step.id for step in type(connector).auth_steps}
+        step = await connector.auth(self.credentials())
+        while step is not None:
+            assert step.id in plan
+            for spec in step.fields:
+                if spec.kind is FieldKind.SELECT:
+                    bad = {**self.answers()[step.id], spec.name: "not-an-option"}
+                    error = await self._raises(connector.auth(bad), ConnectorConfigError)
+                    assert error.details["field"] == spec.name
+            step = await connector.auth(self.answers()[step.id])
+        assert connector.authenticated
+        assert connector.next_step() is None
+
+    @_sync
+    async def test_07_expired_challenge_restarts(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        challenge_ids = [
+            step.id for step in type(connector).auth_steps if step.kind is AuthKind.CHALLENGE
+        ]
+        if not challenge_ids:
+            pytest.skip("the connector has no challenge step")
+        await connector.connect()
+        step = await connector.auth(self.credentials())
+        assert step is not None
+        assert step.kind is AuthKind.CHALLENGE
+        transport.expire_challenge()
+        error = await self._raises(connector.auth(self.answers()[step.id]), ChallengeExpired)
+        assert error.code == "CONNECTOR_CHALLENGE_EXPIRED"
+        pending = connector.next_step()
+        assert pending is not None
+        assert pending.id == type(connector).auth_steps[0].id
+        again = await connector.auth(self.credentials())
+        assert again is not None
+        assert again.id == step.id
+
+    @_sync
+    async def test_08_wrong_secret_fails_without_leaking(
+        self, connector: Connector, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        marker = self.secret_marker
+        caplog.set_level(logging.DEBUG)
+        await connector.connect()
+        error = await self._raises(connector.auth(self.bad_credentials()), AuthFailed)
+        assert error.code == "CONNECTOR_AUTH_FAILED"
+        for text in (
+            str(error),
+            repr(error),
+            json.dumps(error.details),
+            json.dumps(error.to_dict()),
+        ):
+            assert marker not in text
+        assert not connector.authenticated
+        await self._login(connector)
+        assert marker not in caplog.text
+
+    # ------------------------------------------------------------------ 9, 10: instruments
+
+    @_sync
+    async def test_09_instruments(self, connector: Connector) -> None:
+        await self._login(connector)
+        instruments = await connector.instruments()
+        symbols = [item.symbol for item in instruments]
+        assert symbols
+        assert len(symbols) == len(set(symbols))
+        for item in instruments:
+            for name in ("tick_size", "step_size", "min_qty", "max_qty", "min_notional"):
+                assert isinstance(getattr(item, name), Decimal), name
+            assert item.step_size > 0
+            assert item.tick_size > 0
+
+    @_sync
+    async def test_10_constraints_match_instrument(self, connector: Connector) -> None:
+        instrument = await self._ready(connector)
+        constraints = await connector.constraints(instrument.symbol)
+        assert constraints.symbol == instrument.symbol
+        for name in ("tick_size", "step_size", "min_qty", "max_qty", "min_notional"):
+            assert getattr(constraints, name) == getattr(instrument, name), name
+        error = await self._raises(connector.constraints("NO-SUCH-SYMBOL"), ConnectorConfigError)
+        assert error.details["field"] == "symbol"
+
+    # ------------------------------------------------------------------ 11: constraints
+
+    @_sync
+    async def test_11_constraint_violations_never_reach_the_venue(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        instrument = await self._ready(connector)
+        good = self.sample_order(instrument, "c-good")
+        step, tick = instrument.step_size, instrument.tick_size
+        bad: dict[str, OrderRequest] = {
+            "off_step": replace(good, client_order_id="c-1", qty=good.qty + step / 2),
+            "above_max": replace(good, client_order_id="c-3", qty=instrument.max_qty + step),
+            "off_tick": replace(
+                good, client_order_id="c-4", limit_price=good.qty * 0 + tick * 7 + tick / 2
+            ),
+        }
+        if instrument.min_qty - step > 0:
+            bad["below_min"] = replace(good, client_order_id="c-2", qty=instrument.min_qty - step)
+        writes = transport.writes
+        for name, order in bad.items():
+            error = await self._raises(connector.submit(order), ConstraintViolation)
+            assert error.code == "ORDER_CONSTRAINT", name
+            problems = error.details["problems"]
+            assert isinstance(problems, list), name
+            assert problems, name
+            for problem in problems:
+                assert set(problem) == {"field", "message"}, name
+                assert problem["field"] and problem["message"]
+            _walk(error.to_dict(), name, allow_float=True)
+            json.dumps(error.to_dict(), allow_nan=False)
+        assert transport.writes == writes
+
+    # ------------------------------------------------------------------ 12, 13, 14: idempotency
+
+    @_sync
+    async def test_12_submit_is_idempotent(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        instrument = await self._ready(connector)
+        order = self.sample_order(instrument, "idem-1")
+        writes = transport.writes
+        first = await connector.submit(order)
+        second = await connector.submit(order)
+        assert first.duplicate is False
+        assert second.duplicate is True
+        assert replace(second, duplicate=False) == first
+        assert transport.writes == writes + 1
+
+    @_sync
+    async def test_13_same_id_other_content_is_duplicate_order(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        instrument = await self._ready(connector)
+        order = self.sample_order(instrument, "dup-1")
+        await connector.submit(order)
+        writes = transport.writes
+        other = replace(order, qty=order.qty + instrument.step_size)
+        error = await self._raises(connector.submit(other), DuplicateOrder)
+        assert error.code == "ORDER_DUPLICATE"
+        assert transport.writes == writes
+
+    @_sync
+    async def test_14_first_submit_echoes_the_id(self, connector: Connector) -> None:
+        instrument = await self._ready(connector)
+        ack = await connector.submit(self.sample_order(instrument, "echo-1"))
+        assert ack.client_order_id == "echo-1"
+        assert ack.duplicate is False
+
+    # ------------------------------------------------------------------ 15, 16: open orders
+
+    @_sync
+    async def test_15_open_orders_hold_only_open_statuses(self, connector: Connector) -> None:
+        instrument = await self._ready(connector)
+        await connector.submit(self.sample_order(instrument, "open-1"))
+        await connector.submit(self.sample_order(instrument, "open-2"))
+        await connector.submit(self.sample_order(instrument, "gone-1"))
+        await connector.cancel("gone-1")
+        await self._fill_orders(connector, instrument, 1)
+        orders = await connector.open_orders()
+        ids = [item.client_order_id for item in orders]
+        assert "open-1" in ids
+        assert "open-2" in ids
+        assert "gone-1" not in ids
+        assert "fill-0" not in ids
+        assert all(item.status in _OPEN for item in orders)
+        assert orders == await connector.open_orders()
+
+    @_sync
+    async def test_16_cancel(self, connector: Connector) -> None:
+        instrument = await self._ready(connector)
+        await connector.submit(self.sample_order(instrument, "cancel-1"))
+        await connector.cancel("cancel-1")
+        assert "cancel-1" not in [item.client_order_id for item in await connector.open_orders()]
+        for order_id in ("cancel-1", "never-sent"):
+            error = await self._raises(connector.cancel(order_id), UnknownOrderState)
+            assert error.code == "ORDER_UNKNOWN"
+            assert error.exit_code == 5
+
+    # ------------------------------------------------------------------ 17: fills cursor
+
+    @_sync
+    async def test_17_fills_cursor_is_a_resume_token(self, connector: Connector) -> None:
+        instrument = await self._ready(connector)
+        empty = await connector.fills_since(None)
+        assert empty.fills == ()
+        assert empty.cursor is None
+        await self._fill_orders(connector, instrument, 3)
+        seen: list[str] = []
+        cursors: list[str | None] = [None]
+        for _ in range(50):
+            page = await connector.fills_since(cursors[-1])
+            if not page.fills:
+                assert page.cursor == cursors[-1]
+                break
+            assert page.cursor is not None
+            assert page.cursor != cursors[-1]
+            seen.extend(fill.fill_id for fill in page.fills)
+            cursors.append(page.cursor)
+        else:
+            raise AssertionError("fills paging did not finish")
+        assert len(seen) >= 3
+        assert len(seen) == len(set(seen))
+        assert len(cursors) >= 3, "a full page must be followed by another page"
+        resumed = await connector.fills_since(cursors[1])
+        assert [fill.fill_id for fill in resumed.fills] == seen[len(seen) - len(resumed.fills) :]
+        assert not set(fill.fill_id for fill in resumed.fills) & set(
+            seen[: len(seen) - len(resumed.fills)]
+        )
+        again = await connector.fills_since(cursors[-1])
+        assert again.fills == ()
+        assert again.cursor == cursors[-1]
+        error = await self._raises(
+            connector.fills_since(self.foreign_cursor()), ConnectorConfigError
+        )
+        assert error.code == "CONNECTOR_CONFIG"
+
+    # ------------------------------------------------------------------ 18: status mapping
+
+    @_sync
+    async def test_18_status_mapping(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        instrument = await self._ready(connector)
+        assert set(transport.venue_statuses.values()) <= set(OrderStatus)
+        for index, (raw, expected) in enumerate(sorted(transport.venue_statuses.items())):
+            order_id = f"status-{index}"
+            await connector.submit(self.sample_order(instrument, order_id))
+            transport.force_venue_status(order_id, raw)
+            found: list[OrderState] = [
+                item for item in await connector.open_orders() if item.client_order_id == order_id
+            ]
+            if expected in _OPEN:
+                assert [item.status for item in found] == [expected], raw
+            else:
+                assert found == [], raw
+        assert OrderStatus.UNKNOWN in transport.venue_statuses.values()
+
+    # ------------------------------------------------------------------ 19: error mapping
+
+    @_sync
+    async def test_19_error_mapping(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        instrument = await self._ready(connector)
+        order = self.sample_order(instrument, "err-1")
+        transport.inject("rate_limited")
+        limited = await self._raises(connector.account(), RateLimited)
+        assert limited.details["retry_after"] > 0
+        assert (limited.code, limited.exit_code) == ("CONNECTOR_RATE_LIMITED", 5)
+        transport.inject("unavailable")
+        down = await self._raises(connector.account(), VenueUnavailable)
+        assert (down.code, down.exit_code) == ("VENUE_UNAVAILABLE", 5)
+        transport.inject("rejected")
+        rejected = await self._raises(connector.submit(order), OrderRejected)
+        assert rejected.code == "ORDER_REJECTED"
+        assert "venue_code" in rejected.details
+        assert isinstance(rejected.details["retryable"], bool)
+        transport.inject("halted")
+        halted = await self._raises(connector.submit(order), AccountHalted)
+        assert halted.code == "CONNECTOR_HALTED"
+        for error in (limited, down, rejected, halted):
+            _walk(error.to_dict(), error.code, allow_float=True)
+            assert isinstance(error.exit_code, int)
+
+    # ------------------------------------------------------------------ 20, 21: JSON
+
+    @_sync
+    async def test_20_no_float_and_utc_z(
+        self, connector: Connector, config: ConnectorConfig
+    ) -> None:
+        instrument = await self._ready(connector)
+        await connector.submit(self.sample_order(instrument, "json-1"))
+        await self._fill_orders(connector, instrument, 1)
+        for document in await self._documents(connector, config):
+            _walk(document, "doc")
+
+    @_sync
+    async def test_21_documents_round_trip_through_json(
+        self, connector: Connector, config: ConnectorConfig
+    ) -> None:
+        instrument = await self._ready(connector)
+        await connector.submit(self.sample_order(instrument, "json-2"))
+        await self._fill_orders(connector, instrument, 1)
+        for document in await self._documents(connector, config):
+            text = json.dumps(document, allow_nan=False)
+            assert json.loads(text) == document
+
+    async def _documents(
+        self, connector: Connector, config: ConnectorConfig
+    ) -> list[dict[str, Any]]:
+        instrument = await self._first(connector)
+        ack = await connector.submit(self.sample_order(instrument, "doc-1"))
+        documents: list[dict[str, Any]] = [
+            type(connector).describe_class(),
+            config.to_dict(),
+            ack.to_dict(),
+            (await connector.constraints(instrument.symbol)).to_dict(),
+            (await connector.account()).to_dict(),
+            (await connector.fills_since(None)).to_dict(),
+        ]
+        documents.extend(item.to_dict() for item in await connector.instruments())
+        documents.extend(item.to_dict() for item in await connector.open_orders())
+        documents.extend(item.to_dict() for item in await connector.doctor())
+        return documents
+
+    # ------------------------------------------------------------------ 22: sandbox host
+
+    def test_22_sandbox_never_resolves_to_a_production_host(
+        self, connector: Connector, config: ConnectorConfig
+    ) -> None:
+        cls = type(connector)
+        if not cls.production_hosts:
+            pytest.skip("the connector declares no production host")
+        assert Environment.LIVE in cls.capabilities.environments
+        assert config.environment is Environment.SANDBOX
+        host = urlparse(connector.resolve_base_url(Environment.SANDBOX) or "").hostname
+        assert host not in cls.production_hosts
+        bad = replace(config, base_url=f"https://{cls.production_hosts[0]}")
+        with pytest.raises(ConnectorConfigError) as caught:
+            cls(bad)
+        assert caught.value.code == "CONNECTOR_CONFIG"
+
+    @_sync
+    async def test_22b_sandbox_requests_avoid_production_hosts(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        instrument = await self._ready(connector)
+        await connector.submit(self.sample_order(instrument, "host-1"))
+        await connector.cancel("host-1")
+        await connector.open_orders()
+        assert transport.hosts
+        assert not set(transport.hosts) & set(type(connector).production_hosts)
+
+    # ------------------------------------------------------------------ 23: doctor
+
+    @_sync
+    async def test_23_doctor(self, connector: Connector) -> None:
+        await self._login(connector)
+        checks = await connector.doctor()
+        names = {check.name for check in checks}
+        assert {"credentials", "permissions", "clock_skew", "ip_allowlist"} <= names
+        for check in checks:
+            document = check.to_dict()
+            assert set(document) == {"name", "ok", "detail", "fix"}
+            assert self.secret_marker not in json.dumps(document)

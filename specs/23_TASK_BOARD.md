@@ -303,6 +303,21 @@ by `LIV-12` only.
 | [ ] | LIV-12 | `BinanceFeed`: history through `BinanceClient`, closed-bar WebSocket stream, reconnect with backfill, recorded-message tests, grep test for order endpoints. **A person verifies the stream design against current public docs.** | M5 | L | LIV-02, DAT-08 | `crates/vt-io/src/binance/stream.rs`, `tests/fixtures/binance/ws/` | Spec 15 §5; §12 item 8 |
 | [ ] | LIV-13 | Backlog: custom feed and broker registry (Rust traits and Python classes through the host), one worked example, design note | M6 | M | LIV-11 | `crates/vt-app/src/paper/`, `crates/vt-py/src/host.rs` | Spec 15 §10 |
 
+### Lane CON: Live connectors
+
+Spec: [33](33_LIVE_CONNECTORS.md). Wave order in Spec 33 section 11.
+
+| | ID | Task | MS | Size | Depends on | Files | Done when |
+|---|---|---|---|---|---|---|---|
+| [x] | CON-01 | Connector contract, Spec 33 and the `fake` connectors | M6 | M | - | `vector_trading/connectors/`, `tests/python/test_connector_contract.py` | Spec 33 section 13 |
+| [ ] | CON-02 | Credentials, auth machine and connector service | M6 | L | CON-01 | `vector_trading/connectors/{credentials,auth,service}.py` | `fake` authenticates through the service |
+| [ ] | CON-03 | `pbt connectors` commands | M6 | L | CON-02 | `vector_trading/cli/commands/connectors.py` | Spec 33 section 10 |
+| [ ] | CON-04 | HTTP API and remote scopes | M6 | M | CON-01 | `vector_trading/server/routes/connectors.py` | Spec 33 section 6 status map |
+| [ ] | CON-05 | Web connectors page | M6 | M | CON-03 | `web/src/pages/Connectors.tsx` | Wizard renders descriptors |
+| [ ] | CON-06 | Terminal UI connectors screen | M6 | M | CON-03 | `apps/tui/src/` | Screen reads the CLI JSON |
+| [ ] | CON-07 | Mobile read-only connectors | M6 | M | CON-03, CON-04 | `apps/mobile/src/features/connectors/` | Submit refused in remote mode |
+| [ ] | CON-08 | One-shot `pbt live run` | M6 | L | CON-02, CON-03 | `vector_trading/services/live.py` | Re-run shows `duplicate: true` |
+
 ## 14. Lane WEB: Web UI
 
 Spec: [16](16_WEB_UI.md). Starts after `CLI-09` (schemas frozen). After `WEB-01` to `WEB-07`, the

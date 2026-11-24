@@ -1,0 +1,286 @@
+"""The connector contract suite over both fake connectors, plus registry and model checks."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any, ClassVar
+
+import pytest
+
+from vector_trading.connectors import registry
+from vector_trading.connectors.base import Connector
+from vector_trading.connectors.contract import ConnectorContract, ContractTransport
+from vector_trading.connectors.errors import (
+    AuthRequired,
+    ConnectorConfigError,
+    ConnectorNotFound,
+    ConstraintViolation,
+)
+from vector_trading.connectors.fake import FakeConnector, FakeOtpConnector
+from vector_trading.connectors.models import (
+    ConnectorConfig,
+    Environment,
+    FieldKind,
+    FieldSpec,
+    OrderAck,
+    OrderRequest,
+    OrderType,
+    Side,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Mapping
+
+MARKER = ConnectorContract.secret_marker
+
+
+class _FakeContract(ConnectorContract):
+    connector_class: type[Connector]
+    connector_id: str
+
+    def credentials(self) -> dict[str, str]:
+        return {"api_key": f"key-{MARKER}", "api_secret": f"secret-{MARKER}"}
+
+    def bad_credentials(self) -> dict[str, str]:
+        return {"api_key": f"key-{MARKER}", "api_secret": "wrong"}
+
+    @pytest.fixture
+    def config(self) -> ConnectorConfig:
+        return ConnectorConfig(
+            connector_id=self.connector_id,
+            account="main",
+            environment=Environment.SANDBOX,
+            fields=self.credentials(),
+        )
+
+    @pytest.fixture
+    def connector(self, config: ConnectorConfig) -> Connector:
+        return self.connector_class(config)
+
+    @pytest.fixture
+    def transport(self, connector: Connector) -> ContractTransport:
+        transport: ContractTransport = connector.transport  # type: ignore[attr-defined]
+        return transport
+
+
+class TestFakeContract(_FakeContract):
+    connector_class = FakeConnector
+    connector_id = "fake"
+
+
+class TestFakeOtpContract(_FakeContract):
+    connector_class = FakeOtpConnector
+    connector_id = "fake-otp"
+
+    def answers(self) -> dict[str, dict[str, str]]:
+        return {"otp": {"otp": "123456"}}
+
+
+@pytest.fixture(autouse=True)
+def _clean_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.delenv("VT_CONNECTORS", raising=False)
+    monkeypatch.setattr(registry, "_entry_points", lambda: [])
+    yield
+    registry.clear()
+
+
+def _config(connector_id: str = "fake", **extra: Any) -> ConnectorConfig:
+    return ConnectorConfig(
+        connector_id=connector_id, account="main", environment=Environment.SANDBOX, **extra
+    )
+
+
+class _Entry:
+    """A stand-in entry point."""
+
+    def __init__(self, name: str, loaded: Any = None, error: Exception | None = None) -> None:
+        self.name = name
+        self.value = f"{name}_pkg:thing"
+        self.dist = None
+        self._loaded = loaded
+        self._error = error
+
+    def load(self) -> Any:
+        if self._error is not None:
+            raise self._error
+        return self._loaded
+
+
+class TestRegistry:
+    """Behaviour 24 and the registry rules of Spec 33 section 8."""
+
+    def test_describe_all_lists_both_fakes(self) -> None:
+        documents = registry.describe_all()
+        assert [item["id"] for item in documents] == ["fake", "fake-otp"]
+        for document in documents:
+            assert document["fields"]
+            assert document["auth_steps"]
+            json.dumps(document, allow_nan=False)
+
+    def test_discover_is_idempotent(self) -> None:
+        assert registry.discover() == registry.discover()
+
+    def test_broken_entry_point_names_the_package(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        entry = _Entry("brokenvenue", error=ImportError("no module"))
+        monkeypatch.setattr(registry, "_entry_points", lambda: [entry])
+        with pytest.raises(ConnectorConfigError) as caught:
+            registry.discover()
+        assert "brokenvenue_pkg" in str(caught.value)
+        assert caught.value.code == "CONNECTOR_CONFIG"
+
+    def test_entry_point_may_be_a_class_a_factory_or_a_collection(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class One(FakeConnector):
+            id = "one"
+
+        class Two(FakeConnector):
+            id = "two"
+
+        class Three(FakeConnector):
+            id = "three"
+
+        entries = [
+            _Entry("a", loaded=One),
+            _Entry("b", loaded=lambda: [Two, Three]),
+        ]
+        monkeypatch.setattr(registry, "_entry_points", lambda: entries)
+        assert {"one", "two", "three"} <= set(registry.discover())
+        assert registry.register_all(lambda: Two) == [Two]
+
+    def test_entry_point_returning_junk_is_a_config_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(registry, "_entry_points", lambda: [_Entry("junk", loaded=42)])
+        with pytest.raises(ConnectorConfigError):
+            registry.discover()
+
+    def test_vt_connectors_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("VT_CONNECTORS", "vector_trading.connectors.fake:FakeConnector")
+        assert "fake" in registry.discover()
+        monkeypatch.setenv("VT_CONNECTORS", "no_such_module_xyz:Thing")
+        with pytest.raises(ConnectorConfigError):
+            registry.discover()
+
+    def test_get_unknown_lists_known_ids(self) -> None:
+        with pytest.raises(ConnectorNotFound) as caught:
+            registry.get("nope")
+        assert caught.value.details["known"] == ["fake", "fake-otp"]
+        assert registry.get("fake", _config()).id == "fake"
+
+    def test_ids_are_lowercase(self) -> None:
+        class Bad(FakeConnector):
+            id = "Bad_ID"
+
+        with pytest.raises(ConnectorConfigError):
+            registry.register(Bad)
+
+    def test_duplicate_id_is_refused(self) -> None:
+        class Shadow(FakeConnector):
+            id = "fake"
+
+        registry.discover()
+        with pytest.raises(ConnectorConfigError):
+            registry.register(Shadow)
+
+
+class TestBase:
+    def test_state_flags_are_read_only_and_marks_are_protected(self) -> None:
+        connector = FakeConnector(_config())
+        with pytest.raises(AttributeError):
+            connector.connected = True  # type: ignore[misc]
+        with pytest.raises(AttributeError):
+            connector.authenticated = True  # type: ignore[misc]
+        assert not hasattr(connector, "mark_connected")
+        assert not hasattr(connector, "mark_authenticated")
+
+    def test_sandbox_default_url_cannot_be_a_production_host(self) -> None:
+        class Sloppy(FakeConnector):
+            id = "sloppy"
+            base_urls: ClassVar[Mapping[Environment, str]] = {
+                Environment.SANDBOX: "https://production.fake.invalid"
+            }
+
+            def resolve_base_url(self, environment: Environment) -> str | None:
+                return self.base_urls[environment]
+
+        with pytest.raises(ConnectorConfigError) as caught:
+            Sloppy(_config("sloppy"))
+        assert caught.value.details["field"] == "base_url"
+
+    def test_live_account_may_use_the_production_host(self) -> None:
+        config = replace(_config(), environment=Environment.LIVE)
+        connector = FakeConnector(config)
+        assert connector.resolve_base_url(Environment.LIVE) == "https://production.fake.invalid"
+
+    def test_fake_does_not_enforce_the_live_guard(self) -> None:
+        import asyncio
+
+        async def run() -> OrderAck:
+            connector = FakeConnector(replace(_config(), environment=Environment.LIVE))
+            await connector.connect()
+            await connector.auth({"api_key": "k", "api_secret": "s"})
+            return await connector.submit(
+                OrderRequest("live-1", "BTCUSDT", Side.BUY, OrderType.MARKET, Decimal("0.5"))
+            )
+
+        assert asyncio.run(run()).duplicate is False
+
+    def test_fail_next_hook(self) -> None:
+        import asyncio
+
+        async def run() -> None:
+            connector = FakeConnector(_config())
+            await connector.connect()
+            connector.fail_next(AuthRequired())
+            with pytest.raises(AuthRequired):
+                await connector.instruments()
+            await connector.instruments()
+
+        asyncio.run(run())
+
+
+class TestModels:
+    def test_float_money_is_rejected(self) -> None:
+        with pytest.raises(TypeError):
+            OrderRequest("c1", "BTCUSDT", Side.BUY, OrderType.MARKET, 0.5)  # type: ignore[arg-type]
+
+    def test_money_is_a_string_and_datetime_ends_in_z(self) -> None:
+        ack = OrderAck("c1", "v1", "NEW", datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC))  # type: ignore[arg-type]
+        document = ack.to_dict()
+        assert document["submitted_at"] == "2026-01-02T03:04:05Z"
+        assert document["duplicate"] is False
+        request = OrderRequest(
+            "c1", "BTCUSDT", Side.BUY, OrderType.LIMIT, Decimal("0.10"), Decimal("1.50")
+        )
+        assert request.to_dict()["qty"] == "0.10"
+        assert request.to_dict()["limit_price"] == "1.50"
+
+    def test_select_field_needs_options(self) -> None:
+        with pytest.raises(ValueError, match="options"):
+            FieldSpec(name="method", label="Method", kind=FieldKind.SELECT)
+        spec = FieldSpec(
+            name="method", label="Method", kind=FieldKind.SELECT, options=("pin", "sms")
+        )
+        assert spec.to_dict()["options"] == ["pin", "sms"]
+
+    def test_naive_datetime_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="UTC"):
+            OrderAck("c1", None, "NEW", datetime(2026, 1, 1))  # type: ignore[arg-type]  # noqa: DTZ001
+
+    def test_constraint_violation_problems_are_json_native(self) -> None:
+        error = ConstraintViolation("bad", problems=[{"field": "qty", "message": "too small"}])
+        assert error.problems == [{"field": "qty", "message": "too small"}]
+        assert error.details == {"problems": [{"field": "qty", "message": "too small"}]}
+        assert json.loads(json.dumps(error.to_dict()))["details"]["problems"][0]["field"] == "qty"
+
+    def test_error_exit_codes(self) -> None:
+        from vector_trading.connectors import errors
+
+        assert errors.RateLimited().exit_code == 5
+        assert errors.VenueUnavailable("x").exit_code == 5
+        assert errors.UnknownOrderState("x").exit_code == 5
+        assert errors.OrderRejected("x").exit_code == 1
