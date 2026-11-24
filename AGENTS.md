@@ -15,6 +15,7 @@ Before modifying code, read in this exact order:
 
 ## Setup and Commands
 - Needs a Rust toolchain (`rustup`, version pinned in `rust-toolchain.toml`) and `maturin`.
+- rustup installs to `$HOME/.cargo/bin`, which need not be on `PATH`: the `Makefile` resolves `cargo` there, so `make check` needs no `PATH` export.
 - Set up venv: `python3 -m venv .venv && source .venv/bin/activate && pip install -e ".[dev]"` (builds the Rust workspace through maturin and installs `pbt`), or `setup.sh`. After changing `vt-py` or a crate it uses, run `maturin develop` before `pytest`.
 - Run all CI checks: `make check` (Rust: `cargo fmt`, `clippy`, `cargo test`, `cargo deny`; then the extension build; Python: `ruff`, `mypy`/stubtest, `pytest`).
 - Run Rust tests: `cargo test` (all crates) or `cargo test -p vt-core`. They need no Python except `vt-py`.

@@ -9,6 +9,9 @@ RUFF := $(VENV_BIN)ruff
 MYPY := $(VENV_BIN)mypy
 PYTEST := $(VENV_BIN)pytest
 
+# rustup installs cargo to $(HOME)/.cargo/bin, which is on no shell's PATH on this host, so resolve it once here.
+CARGO ?= $(shell command -v cargo 2>/dev/null || echo $(HOME)/.cargo/bin/cargo)
+
 install:
 	@echo "Running: $(PIP) install -e '.[dev]'"
 	@$(PIP) install -e '.[dev]'
@@ -32,12 +35,12 @@ test:
 # The full gate (AGENTS.md): the Rust core first, then the Python gate. Every step runs and any failure fails the target.
 check:
 	@status=0; \
-	echo "Running: cargo fmt --all --check"; \
-	cargo fmt --all --check || status=1; \
-	echo "Running: cargo clippy --workspace --all-targets -- -D warnings"; \
-	cargo clippy --workspace --all-targets -- -D warnings || status=1; \
-	echo "Running: cargo test --workspace"; \
-	cargo test --workspace || status=1; \
+	echo "Running: $(CARGO) fmt --all --check"; \
+	$(CARGO) fmt --all --check || status=1; \
+	echo "Running: $(CARGO) clippy --workspace --all-targets -- -D warnings"; \
+	$(CARGO) clippy --workspace --all-targets -- -D warnings || status=1; \
+	echo "Running: $(CARGO) test --workspace"; \
+	$(CARGO) test --workspace || status=1; \
 	echo "Running: $(RUFF) format --check ."; \
 	$(RUFF) format --check . || status=1; \
 	echo "Running: $(RUFF) check ."; \
@@ -56,9 +59,9 @@ clean:
 
 # The Rust core (Spec 25): format, lint, test.
 check-rust:
-	cargo fmt --all --check
-	cargo clippy --workspace --all-targets -- -D warnings
-	cargo test --workspace
+	$(CARGO) fmt --all --check
+	$(CARGO) clippy --workspace --all-targets -- -D warnings
+	$(CARGO) test --workspace
 
 # The web UI (Spec 28 WEB-*): types, unit tests, build.
 check-web:
