@@ -4,13 +4,14 @@ import json
 import os
 import shutil
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from vector_trading.services import live as live_service
 from vector_trading.services import paper
 from vector_trading.services.settings import load_settings
 
@@ -18,6 +19,8 @@ ALPHAS = Path(__file__).resolve().parents[2] / "alphas"
 BARS = "240"
 MARKER = "MARKER-live-s3cr3t-91c2"
 CREDENTIALS = json.dumps({"api_key": "key-live-0123456789", "api_secret": MARKER})
+#: The sample panel's newest bar is 2024-01-11T00:00Z; one interval later is still current.
+NOW = datetime(2024, 1, 11, 1, 0, tzinfo=UTC)
 KEYS = {
     "bar",
     "alpha",
@@ -38,11 +41,16 @@ Pbt = Callable[..., Out]
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
-    """The fake keeps its order book under ``$VT_HOME``; the CLI home must be the same one."""
+    """The fake keeps its order book under ``$VT_HOME``; the CLI home must be the same one.
+
+    The sample panel ends in 2024, so the live service's clock is pinned one interval after its
+    newest bar. The staleness regression replaces this with the real clock.
+    """
     for name in list(os.environ):
         if name.startswith("VT_CONNECTORS") or name == "VT_CANCEL_FILE":
             monkeypatch.delenv(name)
     monkeypatch.setenv("VT_HOME", str(home))
+    monkeypatch.setattr(live_service, "utc_now", lambda: NOW)
 
 
 @pytest.fixture
@@ -84,6 +92,14 @@ def data_of(out: Out) -> dict[str, Any]:
     return document["data"]
 
 
+def refused_run(out: Out, exit_code: int) -> dict[str, Any]:
+    """A run that reached the service and reported a submit failure in ``errors``."""
+    document = json.loads(out.stdout)
+    assert out.code == exit_code, out.stdout + out.stderr
+    assert document["ok"] is True and document["schema"] == "vt.live.run.v1"
+    return document["data"]
+
+
 def failed(out: Out, code: str) -> dict[str, Any]:
     document = json.loads(out.stdout)
     assert document["ok"] is False, out.stdout + out.stderr
@@ -91,8 +107,16 @@ def failed(out: Out, code: str) -> dict[str, Any]:
     return document["error"]
 
 
-def fake_orders(home: Path) -> dict[str, Any]:
-    return json.loads((home / "connectors" / "fake-main.fake.json").read_text(encoding="utf-8"))
+def fake_orders(home: Path, connector: str = "fake", account: str = "main") -> dict[str, Any]:
+    path = home / "connectors" / f"{connector}-{account}.fake.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def audit_rows(home: Path, connector: str = "fake", account: str = "main") -> list[dict[str, Any]]:
+    path = home / "connectors" / f"{connector}-{account}.orders.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
 
 # -- the dry run ----------------------------------------------------------------------------------
@@ -111,14 +135,14 @@ def test_a_dry_run_reports_every_key_and_sends_nothing(ready: Pbt, home: Path) -
     assert data["limits"]["environment"] == "SANDBOX"
     assert data["orders"] and all(row["would_submit"] for row in data["orders"])
     assert all(all(check["ok"] for check in row["checks"]) for row in data["orders"])
+    assert all(row["reference_price"] and row["order_value"] for row in data["orders"])
     assert all(row["duplicate"] is None for row in data["orders"])
     assert all(row["dry_run"] is True for row in data["orders"])
     assert MARKER not in out.stdout and MARKER not in out.stderr
     assert not fake_orders(home)["orders"]
-    audit = (home / "connectors" / "fake-main.orders.jsonl").read_text(encoding="utf-8")
-    rows = [json.loads(line) for line in audit.splitlines()]
+    rows = audit_rows(home)
     assert rows and all(row["sent"] is False and row["dry_run"] is True for row in rows)
-    assert MARKER not in audit
+    assert MARKER not in json.dumps(rows)
 
 
 def test_the_connector_account_is_the_seed_not_a_cash_flag(ready: Pbt) -> None:
@@ -132,12 +156,46 @@ def test_the_connector_account_is_the_seed_not_a_cash_flag(ready: Pbt) -> None:
     assert ("BTCUSDT", "SELL") in accepted
 
 
-def test_the_flag_is_required_and_zero_is_refused(ready: Pbt) -> None:
+def test_the_flag_is_required_finite_and_positive(ready: Pbt) -> None:
     add_account(ready, enable=True)
-    error = failed(live(ready), "CONFIG_ERROR")
-    assert "--max-order-value" in error["message"]
-    error = failed(live(ready, "--max-order-value", "0"), "CONFIG_ERROR")
-    assert "--max-order-value" in error["message"]
+    for value in (None, "0", "-1", "inf", "-inf", "nan"):
+        extra = () if value is None else ("--max-order-value", value)
+        error = failed(live(ready, *extra), "CONFIG_ERROR")
+        assert "--max-order-value" in error["message"]
+
+
+# -- the clock and the decision bar ---------------------------------------------------------------
+
+
+def test_a_two_year_old_dataset_is_refused_at_the_default_bar(
+    ready: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default (newest) bar is not exempt: age is measured against the clock."""
+    add_account(ready, enable=True)
+    monkeypatch.setattr(live_service, "utc_now", lambda: datetime.now(UTC))
+    error = failed(live(ready, "--max-order-value", "1000"), "CONFIG_ERROR")
+    assert "older than now" in error["message"]
+    assert "more than 2 x 60m" in error["message"]
+    assert not fake_orders(home)["orders"]
+    assert not audit_rows(home)
+
+
+def test_a_bar_older_than_two_intervals_is_refused(ready: Pbt) -> None:
+    add_account(ready, enable=True)
+    error = failed(
+        live(ready, "--max-order-value", "1000", "--bar", "2024-01-01T01:00:00Z"),
+        "CONFIG_ERROR",
+    )
+    assert "more than 2 x 60m" in error["message"]
+
+
+def test_a_bar_that_is_not_a_bar_end_is_refused(ready: Pbt) -> None:
+    add_account(ready, enable=True)
+    error = failed(
+        live(ready, "--max-order-value", "1000", "--bar", "2024-01-10T23:30:00Z"),
+        "CONFIG_ERROR",
+    )
+    assert "not a bar end" in error["message"]
 
 
 # -- the Rust limits ------------------------------------------------------------------------------
@@ -176,6 +234,54 @@ def test_max_order_value_reduces_an_intent(ready: Pbt, home: Path) -> None:
     for row in data["intents"]:
         value = abs(row["delta_qty"]) * closes[row["symbol"]]
         assert value <= 1000.0 * 1.000001, (row, value)
+
+
+# -- the reference price and the cap --------------------------------------------------------------
+
+
+def test_the_cap_uses_the_decision_close_not_the_venue_fill(ready: Pbt) -> None:
+    """The sample close is ~139; the fake fills BTCUSDT at 31000. The cap follows the close."""
+    add_account(ready, enable=True)
+    run = data_of(live(ready, "--max-order-value", "1000", send=True))
+    order = next(row for row in run["orders"] if row["symbol"] == "BTCUSDT")
+    intent = next(row for row in run["intents"] if row["symbol"] == "BTCUSDT")
+    assert order["reference_price"] == intent["reference_price"]
+    reference = Decimal(order["reference_price"])
+    order_value = Decimal(order["order_value"])
+    assert reference < Decimal("1000")
+    assert order_value == Decimal(order["qty"]) * reference
+    assert order_value <= Decimal("1000")
+    checks = {check["name"]: check for check in order["checks"]}
+    assert checks["order_value"]["ok"] is True
+    assert str(order_value) in checks["order_value"]["detail"]
+
+    fills = data_of(ready("connectors", "fills", "fake:main", "--json"))["fills"]
+    fill = next(row for row in fills if row["symbol"] == "BTCUSDT")
+    assert Decimal(fill["price"]) == Decimal("31000")
+    assert Decimal(fill["qty"]) * Decimal(fill["price"]) == Decimal("15500")
+    assert order_value < Decimal("15500")
+
+
+def test_the_reference_price_comes_from_the_requested_bar(ready: Pbt, home: Path) -> None:
+    """An explicit bar uses that bar's close, not the newest dataset close."""
+    add_account(ready, enable=True)
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    chosen = datetime(2024, 1, 10, 23, 0, tzinfo=UTC)
+    expected = paper.signal_bar(
+        settings,
+        alpha="sample_momentum",
+        dataset="sample_panel",
+        cash=100_000.0,
+        holdings={"BTCUSDT": (0.5, 30_000.0), "ETHUSDT": (2.0, 1_900.0)},
+        bar=chosen,
+        max_order_value=1e9,
+        max_orders_per_bar=50,
+    )
+    data = data_of(live(ready, "--max-order-value", "1000", "--bar", "2024-01-10T23:00:00Z"))
+    assert data["bar"] == "2024-01-10T23:00:00Z"
+    assert data["intents"]
+    for row in data["intents"]:
+        assert Decimal(row["reference_price"]) == Decimal(str(expected.closes[row["symbol"]]))
 
 
 # -- parity with the signal path ------------------------------------------------------------------
@@ -221,6 +327,10 @@ def test_signal_and_dry_run_agree_on_weights_and_quantities(ready: Pbt, home: Pa
     assert [(row["symbol"], row["delta_qty"]) for row in run["intents"]] == [
         (row["symbol"], row["delta_qty"]) for row in signal["intents"]
     ]
+    assert all(
+        Decimal(row["reference_price"]) == Decimal(str(seeded.closes[row["symbol"]]))
+        for row in run["intents"]
+    )
     by_id = {row["client_order_id"]: row for row in run["intents"]}
     for order in run["accepted"]:
         assert Decimal(order["qty"]) == Decimal(
@@ -273,54 +383,69 @@ def test_an_unauthenticated_account_is_refused(ready: Pbt) -> None:
     failed(live(ready, "--max-order-value", "1000"), "CONNECTOR_AUTH_REQUIRED")
 
 
-def test_a_halt_file_refuses_even_a_dry_run(ready: Pbt) -> None:
+def test_the_halt_file_is_decided_by_the_service(ready: Pbt, home: Path) -> None:
     add_account(ready, enable=True)
     assert ready("connectors", "halt", "fake:main", "--json").code == 0
-    error = failed(live(ready, "--max-order-value", "1000"), "CONNECTOR_HALTED")
-    assert error["details"]["reason"] == "halt"
+    dry = data_of(live(ready, "--max-order-value", "1000"))
+    assert dry["orders"] and not any(row["would_submit"] for row in dry["orders"])
+    halt = next(
+        check for row in dry["orders"] for check in row["checks"] if check["name"] == "halt"
+    )
+    assert halt["ok"] is False and "halt" in halt["detail"]
+
+    run = refused_run(live(ready, "--max-order-value", "1000", send=True), 1)
+    assert [error["code"] for error in run["errors"]] == ["CONNECTOR_HALTED"]
+    assert run["errors"][0]["details"]["reason"] == "halt"
+    assert run["orders"] == []
+    assert not fake_orders(home)["orders"]
+    rows = audit_rows(home)
+    assert [row["dry_run"] for row in rows] == [True, False]
+    assert all(row["sent"] is False for row in rows)
+    assert rows[1]["error"]["code"] == "CONNECTOR_HALTED"
 
 
-def test_live_without_a_cap_is_refused_but_the_dry_run_works(ready: Pbt) -> None:
+def test_the_missing_account_cap_is_decided_by_the_service(ready: Pbt, home: Path) -> None:
     add_account(ready, enable=False)
-    data = data_of(live(ready, "--max-order-value", "1000"))
-    assert data["limits"]["account_max_order_value"] is None
-    error = failed(live(ready, "--max-order-value", "1000", send=True), "CONNECTOR_CONFIG")
+    dry = data_of(live(ready, "--max-order-value", "1000"))
+    assert dry["limits"]["account_max_order_value"] is None
+    assert dry["orders"] and not any(row["would_submit"] for row in dry["orders"])
+    cap = next(
+        check
+        for row in dry["orders"]
+        for check in row["checks"]
+        if check["name"] == "max_order_value"
+    )
+    assert cap["ok"] is False
+
+    run = refused_run(live(ready, "--max-order-value", "1000", send=True), 1)
+    error = run["errors"][0]
+    assert error["code"] == "CONNECTOR_CONFIG"
     assert error["details"]["field"] == "max_order_value"
+    assert not fake_orders(home)["orders"]
 
 
-def test_a_live_account_without_live_enabled_is_refused(ready: Pbt) -> None:
+def test_a_live_account_without_live_enabled_is_decided_by_the_service(
+    ready: Pbt, home: Path
+) -> None:
     out = ready(
         "connectors", "add", "fake", "--account", "live", "--env", "live",
         "--fields-file", "-", "--json", input=CREDENTIALS,
     )  # fmt: skip
     assert out.code == 0, out.stdout + out.stderr
     assert ready("connectors", "auth", "fake:live", "--json").code == 0
-    error = failed(
+    run = refused_run(
         ready(
             "live", "run", "--connector", "fake:live", "--alpha", "sample_momentum",
             "--dataset", "sample_panel", "--max-order-value", "1000", "--live", "--json",
         ),
-        "CONNECTOR_CONFIG",
+        1,
     )  # fmt: skip
-    assert error["details"]["field"] == "live_enabled"
-
-
-def test_a_bar_older_than_two_intervals_is_refused(ready: Pbt) -> None:
-    add_account(ready, enable=True)
-    error = failed(
-        live(ready, "--max-order-value", "1000", "--bar", "2024-01-01T01:00:00Z"),
-        "CONFIG_ERROR",
+    error = run["errors"][0]
+    assert error["code"] == "CONNECTOR_CONFIG"
+    assert error["details"].get("guard") == "live_enabled" or (
+        error["details"].get("field") == "live_enabled"
     )
-    assert "more than 2 x 60m" in error["message"]
-
-
-def test_a_bar_that_is_not_a_bar_end_is_refused(ready: Pbt) -> None:
-    add_account(ready, enable=True)
-    error = failed(
-        live(ready, "--max-order-value", "1000", "--bar", "2024-01-10T23:30:00Z"),
-        "CONFIG_ERROR",
-    )
-    assert "not a bar end" in error["message"]
+    assert not fake_orders(home, "fake", "live")["orders"]
 
 
 def test_a_symbol_absent_from_instruments_is_rejected_not_sent(pbt: Pbt, home: Path) -> None:

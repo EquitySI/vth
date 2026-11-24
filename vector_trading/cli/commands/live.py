@@ -117,7 +117,8 @@ def add(app: typer.Typer) -> None:
         param: c.Param = None,
         risk: c.RiskArg = None,
         max_order_value: Annotated[
-            float | None, typer.Option(help="Largest value of one order (required).")
+            float | None,
+            typer.Option(help="Largest value of one order: finite and > 0 (required)."),
         ] = None,
         max_orders_per_bar: Annotated[
             int, typer.Option(help="Most orders to send on this bar.")

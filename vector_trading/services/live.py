@@ -8,6 +8,13 @@ checks, not a Python copy. Every ``Simulator.pending()`` intent is then re-check
 connector's normalized instrument constraints (D10) and submitted through
 ``ConnectorService.submit``, which owns the live guard, the caps and the audit (D8).
 
+This module does not repeat the D8 guard: the halt file, ``live_enabled``, the account caps and
+the daily caps are decided by the service at submit time, and a refused submit is reported in
+``errors``. The only checks here are the command's own. A run acts on a bar within
+``2 x interval`` of the clock; the cap and the local notional checks are valued at the decision
+bar's close, which the report records as ``reference_price`` and ``order_value``. A venue fill can
+differ from that local estimate.
+
 There is no loop and no scheduler. ``client_order_id`` is
 ``<connector>-<account>-<bar_epoch>-<symbol>-<n>``, so a second run on one bar repeats the same
 ids and the venue (or the persistent fake) answers ``duplicate: true``. A real run stops sending
@@ -16,17 +23,14 @@ after the first connector error; the error stays in the report and in the audit.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from vector_trading import _core
-from vector_trading.connectors.errors import (
-    AccountHalted,
-    ConnectorConfigError,
-    ConnectorError,
-)
+from vector_trading.connectors.errors import ConnectorError
 from vector_trading.connectors.models import Constraints, OrderRequest, OrderType, Side
 from vector_trading.connectors.service import AccountRef, ConnectorService, utc_now
 from vector_trading.errors import ConfigError
@@ -89,33 +93,6 @@ def _account(
     return cash, holdings
 
 
-def _guard_view(view: Mapping[str, Any], target: str, dry_run: bool) -> None:
-    """Refuse before deciding targets when a real submit cannot pass the service guard.
-
-    The service checks all of this again at send time; this early refusal only turns a
-    guaranteed per-order failure into one clear error. It adds no switch of its own.
-    """
-    if view.get("halted"):
-        raise AccountHalted(
-            f"account '{target}' is halted. Run 'pbt connectors resume {target}' first.",
-            reason="halt",
-        )
-    if dry_run:
-        return
-    if view.get("environment") == "LIVE" and not view.get("live_enabled"):
-        raise ConnectorConfigError(
-            f"account '{target}' is LIVE and not enabled. Run 'pbt connectors enable {target} "
-            "--max-order-value N' to allow real orders.",
-            field="live_enabled",
-        )
-    if view.get("max_order_value") is None:
-        raise ConnectorConfigError(
-            f"account '{target}' has no max_order_value; a real order needs a cap. Run "
-            f"'pbt connectors enable {target} --max-order-value N'.",
-            field="max_order_value",
-        )
-
-
 async def run_live(
     settings: Settings,
     *,
@@ -130,19 +107,19 @@ async def run_live(
     bar: datetime | None = None,
     max_orders_per_bar: int = DEFAULT_MAX_ORDERS_PER_BAR,
     dry_run: bool = True,
-    clock: Callable[[], datetime] = utc_now,
+    clock: Callable[[], datetime] | None = None,
 ) -> dict[str, Any]:
     """Decide one bar and send it through the connector service; return ``vt.live.run.v1``."""
-    if max_order_value is None or max_order_value <= 0:
+    if max_order_value is None or not math.isfinite(max_order_value) or max_order_value <= 0:
         raise ConfigError(
-            "live run needs --max-order-value: the largest value of one order. "
-            "Example: --max-order-value 1000."
+            "live run needs --max-order-value: a finite number greater than zero, the largest "
+            "value of one order. Example: --max-order-value 1000."
         )
     if max_orders_per_bar < 1:
         raise ConfigError("--max-orders-per-bar must be at least 1.")
+    now = utc_now() if clock is None else clock()
     reference = AccountRef.parse(target)
     view = service.get_account(reference.key)
-    _guard_view(view, reference.key, dry_run)
     snapshot = await service.account_snapshot(reference.key)
     cash, holdings = _account(snapshot)
     signal = signal_bar(
@@ -158,28 +135,29 @@ async def run_live(
         max_order_value=max_order_value,
         max_orders_per_bar=max_orders_per_bar,
     )
-    if bar is not None:
-        interval = int(_core.panel_seconds(signal.interval))
-        age = signal.latest - signal.bar_end
-        if age > timedelta(seconds=2 * interval):
-            raise ConfigError(
-                f"bar {_iso(signal.bar_end)} is older than the newest bar {_iso(signal.latest)} "
-                f"by more than 2 x {signal.interval}. A live run acts on the newest bar; "
-                "refresh the dataset instead of replaying it."
-            )
+    interval = int(_core.panel_seconds(signal.interval))
+    age = now - signal.bar_end
+    if age > timedelta(seconds=2 * interval):
+        raise ConfigError(
+            f"bar {_iso(signal.bar_end)} is older than now ({_iso(now)}) by {age}, more than "
+            f"2 x {signal.interval}; a live run acts only on a current bar. Refresh the dataset."
+        )
     constraints = _constraints(await service.instruments(reference.key))
     intents: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
-    accepted: list[tuple[OrderRequest, Decimal | None]] = []
+    accepted: list[tuple[OrderRequest, Decimal]] = []
     for index, intent in enumerate(signal.intents, start=1):
         symbol = str(intent["symbol"])
         delta = float(intent["delta_qty"])
+        close = signal.closes.get(symbol)
+        price = None if close is None else Decimal(str(close))
         order_id = client_order_id(reference, signal.bar_end, symbol, index)
         row = {
             "client_order_id": order_id,
             "symbol": symbol,
             "delta_qty": delta,
             "reason": str(intent.get("reason", "")),
+            "reference_price": None if price is None else str(price),
         }
         intents.append(row)
         if symbol not in constraints:
@@ -197,7 +175,22 @@ async def run_live(
                 }
             )
             continue
-        close = signal.closes.get(symbol)
+        if price is None or not price.is_finite() or price <= 0:
+            rejected.append(
+                {
+                    **row,
+                    "problems": [
+                        {
+                            "field": "reference_price",
+                            "message": (
+                                f"'{symbol}' has no positive finite close at the decision bar; "
+                                "the run cannot value it at the documented reference price."
+                            ),
+                        }
+                    ],
+                }
+            )
+            continue
         request = OrderRequest(
             client_order_id=order_id,
             symbol=symbol,
@@ -208,15 +201,13 @@ async def run_live(
         )
         problems = [
             problem
-            for violation in constraints[symbol].ok(
-                request, market_price=None if close is None else Decimal(str(close))
-            )
+            for violation in constraints[symbol].ok(request, market_price=price)
             for problem in violation.problems
         ]
         if problems:
             rejected.append({**row, "problems": problems})
             continue
-        accepted.append((request, None if close is None else Decimal(str(close))))
+        accepted.append((request, price))
     orders: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
     for request, price in accepted:
@@ -237,6 +228,8 @@ async def run_live(
                 break
             continue
         row = request.to_dict()
+        row["reference_price"] = str(price)
+        row["order_value"] = outcome["risk"].get("order_value")
         row["checks"] = outcome["risk"]["checks"]
         if dry_run:
             row.update(
@@ -278,5 +271,5 @@ async def run_live(
         "rejected": rejected,
         "orders": orders,
         "errors": errors,
-        "at": _iso(clock()),
+        "at": _iso(now),
     }

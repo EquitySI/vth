@@ -279,7 +279,7 @@ mechanism without a venue; it never appears in a production account.
 ```
 pbt connectors list | show <id> | add | accounts | auth | enable | disable | halt | resume
 pbt connectors doctor | account | instruments | submit | cancel | orders | fills
-pbt live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N [--dry-run]
+pbt live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N [--max-orders-per-bar N] [--bar ISO8601] [--dry-run|--live]
 ```
 
 Schemas: `vt.connectors.list.v1`, `.show.v1`, `.accounts.v1`, `.auth.v1`, `.account.v1`,
@@ -289,7 +289,7 @@ API paths live under `/api/v1/connectors/...` and use the status map of section 
 
 ### 10.1 `pbt live run` (one shot, D12)
 
-`pbt live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N [--max-orders-per-bar N] [--bar ISO8601] [--profile ID] [--dry-run|--live]` decides exactly one closed bar through the same `signal_bar` path as `pbt signal`, seeds `_core.Simulator` with the connector's `account()` cash and positions, lets that simulator apply `max_order_value`/`max_orders_per_bar` (section 7 of [Spec 15](15_PAPER_TRADING.md)), re-checks every `pending()` intent against the connector's normalized instrument constraints (D10) and submits it through `ConnectorService.submit` with `dry_run` unless `--live` is given. There is no loop and no scheduler; `client_order_id` is `<connector>-<account>-<bar_epoch>-<symbol>-<n>`, so a repeat on the same bar returns `duplicate: true` (D9). It refuses a missing account, an unauthenticated session, a halt file, an incomplete live guard when `--live` is given, a missing `--max-order-value` and a `--bar` older than `2 x interval`, and writes `vt.live.run.v1` with `{bar, alpha, account, dry_run, limits, intents, accepted, rejected, orders, errors, at}`; the guard remains the connector service's (D8, C7).
+`pbt live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N [--max-orders-per-bar N] [--bar ISO8601] [--profile ID] [--dry-run|--live]` decides exactly one closed bar through the same `signal_bar` path as `pbt signal`, seeds `_core.Simulator` with the connector's `account()` cash and positions, lets that simulator apply `max_order_value`/`max_orders_per_bar` (section 7 of [Spec 15](15_PAPER_TRADING.md)), re-checks every `pending()` intent against the connector's normalized instrument constraints (D10) and submits it through `ConnectorService.submit` with `dry_run` unless `--live` is given. The decision bar, including the default newest one, must be within `2 x interval` of `clock()`; the cap and the local order-value/notional checks use that bar's close as the reference price, which the report records on every intent and order, and a venue fill may differ. There is no loop and no scheduler; `client_order_id` is `<connector>-<account>-<bar_epoch>-<symbol>-<n>`, so a repeat on the same bar returns `duplicate: true` (D9). It refuses a missing account, an unauthenticated session, a missing or non-finite/not-positive `--max-order-value`, and a decision bar older than `2 x interval`; the connector service remains the only live guard (D8, C7), so a refused halt, `live_enabled` or account cap is reported in `errors` at submit, never by a second command check. It writes `vt.live.run.v1` with `{bar, alpha, account, dry_run, limits, intents, accepted, rejected, orders, errors, at}`.
 
 ## 11. Waves, review rule
 
