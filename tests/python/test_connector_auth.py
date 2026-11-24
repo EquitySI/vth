@@ -221,14 +221,17 @@ def test_a_rejected_secret_is_not_stored(
 ) -> None:
     original = _document(fields=CREDS)
     store.save(original)
+    # The fake rejects the secret 'wrong'; the marker rides in the rejected input's key.
+    rejected_marker = "REJECTED-MARKER-5e2b"
+    rejected = {"api_key": f"key-{rejected_marker}", "api_secret": "wrong"}
     with pytest.raises(AuthFailed) as caught:
-        run(
-            machine.advance(
-                _connect(FakeConnector, clock), original, {"api_key": "k", "api_secret": "wrong"}
-            )
-        )
-    assert store.load("fake", "main") == original
+        run(machine.advance(_connect(FakeConnector, clock), original, rejected))
+    stored = store.load("fake", "main")
+    assert stored == original
+    assert stored is not None
+    assert rejected_marker not in json.dumps(stored.to_storage())
     for text in (str(caught.value), repr(caught.value), json.dumps(caught.value.details)):
+        assert rejected_marker not in text
         assert MARKER not in text
 
 

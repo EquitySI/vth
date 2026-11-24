@@ -2,18 +2,21 @@
 
 It owns the account documents (through a ``CredentialStore``), the persisted auth machine, the
 live guard and the order audit. A connector never sees a guard: it only receives the orders the
-guard let through (C7, C12).
+guard let through (C7, C12). The service never hands its connectors to a caller, so there is no
+path to a venue write around the guard.
 
 Live guard (C7). ``submit`` is a dry run unless the caller passes ``dry_run=False``. A real
 submit needs: no halt file, ``max_order_value`` set and not exceeded, ``live_enabled`` when the
 account is ``LIVE`` (a ``SANDBOX`` account needs only the cap), an authenticated session, a
 locally valid request and the optional daily caps. A dry run evaluates the same checks and
 returns ``would_submit``; a real submit raises the first failing guard, naming it in
-``details``, before any venue write.
+``details``, before any venue write. The halt file, ``live_enabled`` and the cap are read again
+right before the write, after the venue round trips of the guard.
 
 Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<connector>-<account>
 .orders.jsonl`` (0600). One ``asyncio.Lock`` per account serializes ``submit`` and ``cancel``,
-so two calls with one ``client_order_id`` never both reach the venue.
+so two calls with one ``client_order_id`` never both reach the venue. A call cancelled or
+interrupted mid-way still writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was.
 """
 
 from __future__ import annotations
@@ -49,6 +52,7 @@ from vector_trading.connectors.errors import (
     ConnectorError,
     ConnectorNotFound,
     ConstraintViolation,
+    UnknownOrderState,
     VenueUnavailable,
 )
 from vector_trading.connectors.models import (
@@ -206,6 +210,15 @@ class _GuardFailed(Exception):
     def __init__(self, error: ConnectorError) -> None:
         super().__init__(error.code)
         self.error = error
+
+
+def _interrupted(action: str, client_order_id: str) -> UnknownOrderState:
+    """The audit error of a submit or cancel that was cancelled or interrupted mid-call."""
+    return UnknownOrderState(
+        f"the {action} of order '{client_order_id}' was interrupted; its venue state is "
+        "unknown. Reconcile with open_orders and fills_since before retrying.",
+        client_order_id=client_order_id,
+    )
 
 
 def _decimal_arg(name: str, value: Any) -> Decimal | None:
@@ -425,10 +438,6 @@ class ConnectorService:
         )
         return connector, document
 
-    async def open(self, target: str) -> Connector:
-        """The connected (not necessarily authenticated) connector of an account."""
-        return await self._connector(self._document(AccountRef.parse(target)))
-
     # ------------------------------------------------------------------ accounts
 
     def accounts(self) -> list[dict[str, Any]]:
@@ -630,7 +639,7 @@ class ConnectorService:
                 with contextlib.suppress(Exception):
                     await probe.close()
         else:
-            connector = await self.open(target)
+            connector = await self._connector(self._document(AccountRef.parse(target)))
             listed = await self._venue(connector.instruments())
         return [item.to_dict() for item in sorted(listed, key=lambda item: item.symbol)]
 
@@ -796,6 +805,20 @@ class ConnectorService:
                     ref, document, "submit", dry_run, request, attempt, started, error=error
                 )
                 raise
+            except BaseException:
+                # Cancelled or interrupted, possibly after the venue write: the row must land
+                # (it feeds the daily caps) and the order must be reconciled, never assumed.
+                self._audit_row(
+                    ref,
+                    document,
+                    "submit",
+                    dry_run,
+                    request,
+                    attempt,
+                    started,
+                    error=_interrupted("submit", request.client_order_id),
+                )
+                raise
             outcome = {"would_submit": result["would_submit"]} if dry_run else result["ack"]
             self._audit_row(
                 ref, document, "submit", dry_run, request, attempt, started, result=outcome
@@ -820,6 +843,7 @@ class ConnectorService:
             if not ok and not dry_run and error is not None:
                 if "guard" not in error.details and not isinstance(error, AuthRequired):
                     error.details["guard"] = name
+                attempt.risk["ok"] = False
                 raise _GuardFailed(error)
 
         halted = self.halt_path(ref).exists()
@@ -965,6 +989,7 @@ class ConnectorService:
         }
         if dry_run:
             return result
+        self._recheck_at_send(ref, request, order_value, check)
         attempt.sent = True
         ack = await self._venue(connector.submit(request))
         logger.info(
@@ -977,6 +1002,66 @@ class ConnectorService:
         result["ack"] = ack.to_dict()
         return result
 
+    def _recheck_at_send(
+        self,
+        ref: AccountRef,
+        request: OrderRequest,
+        order_value: Decimal | None,
+        check: Callable[[str, bool, str, ConnectorError | None], None],
+    ) -> None:
+        """Read the kill switch and the guard limits again right before the venue write.
+
+        The early checks ran before the auth, constraints and account round trips; a halt or
+        ``disable`` written meanwhile (from another process) must still stop the order. Only a
+        failure is recorded, so the risk checks are not listed twice.
+        """
+        if self.halt_path(ref).exists():
+            check(
+                "halt",
+                False,
+                "the halt file appeared before the send",
+                AccountHalted(
+                    f"account '{ref.key}' was halted before order {request.client_order_id} "
+                    f"was sent. Run 'pbt connectors resume {ref.key}'.",
+                    reason="halt",
+                ),
+            )
+        latest = self._document(ref)
+        if latest.environment is Environment.LIVE and not latest.live_enabled:
+            check(
+                "live_enabled",
+                False,
+                "live_enabled was cleared before the send",
+                ConnectorConfigError(
+                    f"account '{ref.key}' was disabled before order {request.client_order_id} "
+                    f"was sent. Run 'pbt connectors enable {ref.key} --max-order-value N'.",
+                    field="live_enabled",
+                ),
+            )
+        cap = latest.max_order_value
+        if cap is None:
+            check(
+                "max_order_value",
+                False,
+                "max_order_value was removed before the send",
+                ConnectorConfigError(
+                    f"account '{ref.key}' has no max_order_value any more; a real order needs "
+                    "a cap.",
+                    field="max_order_value",
+                ),
+            )
+        elif order_value is not None and order_value > cap:
+            check(
+                "order_value",
+                False,
+                f"order value {order_value} is above the new cap {cap}",
+                AccountHalted(
+                    f"order {request.client_order_id} is worth {order_value}, above the "
+                    f"max_order_value {cap} of '{ref.key}'. Reduce the quantity.",
+                    reason="max_order_value",
+                ),
+            )
+
     async def cancel(self, target: str, client_order_id: str) -> dict[str, Any]:
         """Cancel one open order. A halted account may still cancel: it only reduces risk."""
         ref = AccountRef.parse(target)
@@ -988,6 +1073,8 @@ class ConnectorService:
             attempt.risk.update(ok=True, cap=None if cap is None else str(cap))
             try:
                 connector, document = await self._authenticated(ref)
+                # The account may have been removed during the venue round trips.
+                document = self._document(ref)
                 attempt.sent = True
                 await self._venue(connector.cancel(client_order_id))
             except ConnectorError as error:
@@ -1000,6 +1087,19 @@ class ConnectorService:
                     attempt,
                     started,
                     error=error,
+                    client_order_id=client_order_id,
+                )
+                raise
+            except BaseException:
+                self._audit_row(
+                    ref,
+                    document,
+                    "cancel",
+                    False,
+                    None,
+                    attempt,
+                    started,
+                    error=_interrupted("cancel", client_order_id),
                     client_order_id=client_order_id,
                 )
                 raise

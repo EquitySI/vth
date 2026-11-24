@@ -29,7 +29,14 @@ from vector_trading.connectors.errors import (
     VenueUnavailable,
 )
 from vector_trading.connectors.fake import OTP_CODE, FakeConnector, FakeOtpConnector
-from vector_trading.connectors.models import AccountSnapshot, OrderAck, OrderRequest
+from vector_trading.connectors.models import (
+    AccountSnapshot,
+    ConnectorConfig,
+    Constraints,
+    Environment,
+    OrderAck,
+    OrderRequest,
+)
 from vector_trading.connectors.service import ConnectorService
 
 MARKER = "S3CR3T-MARKER-c0de"
@@ -113,6 +120,31 @@ class LeakyVenue(FakeConnector):
         raise KeyError(f"Authorization: Bearer {MARKER}")
 
 
+class HangingVenue(FakeConnector):
+    """Accepts the write, then never answers: the caller's task gets cancelled mid-call."""
+
+    async def submit(self, order: OrderRequest) -> OrderAck:
+        ack = await super().submit(order)
+        await asyncio.Event().wait()
+        return ack
+
+    async def cancel(self, client_order_id: str) -> None:
+        await super().cancel(client_order_id)
+        await asyncio.Event().wait()
+
+
+class GatedVenue(FakeConnector):
+    """Runs ``during`` inside ``constraints()``, i.e. during the guard's venue round trips."""
+
+    during: Callable[[], object] | None = None
+
+    async def constraints(self, symbol: str) -> Constraints:
+        if self.during is not None:
+            self.during()
+        await asyncio.sleep(0)
+        return await super().constraints(symbol)
+
+
 @pytest.fixture
 def clock() -> Clock:
     return Clock()
@@ -145,9 +177,13 @@ def svc(tmp_path: Path, store: MemoryStore, clock: Clock) -> ConnectorService:
     return make(tmp_path, store, clock)
 
 
+def venue(svc: ConnectorService, target: str = "fake:main") -> Any:
+    """The connector the service opened; tests reach it, callers of the service cannot."""
+    return svc._open[target]
+
+
 async def writes(svc: ConnectorService, target: str = "fake:main") -> int:
-    connector = await svc.open(target)
-    count: int = connector.transport.writes  # type: ignore[attr-defined]
+    count: int = venue(svc, target).transport.writes
     return count
 
 
@@ -555,24 +591,21 @@ async def test_two_parallel_submits_with_one_id_reach_the_venue_once(
         svc.submit("fake:main", BUY, dry_run=False),
         svc.submit("fake:main", BUY, dry_run=False),
     )
-    venue = await svc.open("fake:main")
-    assert venue.sent == 1  # type: ignore[attr-defined]
+    assert venue(svc).sent == 1
     assert sorted([first["ack"]["duplicate"], second["ack"]["duplicate"]]) == [False, True]
     assert first["ack"]["venue_order_id"] == second["ack"]["venue_order_id"]
 
 
 @sync
 async def test_without_the_lock_the_slow_venue_double_sends(clock: Clock) -> None:
-    from vector_trading.connectors.models import ConnectorConfig, Environment
-
-    venue = SlowVenue(
+    slow = SlowVenue(
         ConnectorConfig("fake", "main", Environment.SANDBOX, fields=CREDS), clock=clock
     )
-    await venue.connect()
-    await venue.auth(CREDS)
+    await slow.connect()
+    await slow.auth(CREDS)
     request = OrderRequest(**{**BUY, "qty": Decimal("0.01")})
-    await asyncio.gather(venue.submit(request), venue.submit(request))
-    assert venue.sent == 2  # the control: the service lock is what makes it one
+    await asyncio.gather(slow.submit(request), slow.submit(request))
+    assert slow.sent == 2  # the control: the service lock is what makes it one
 
 
 # ---------------------------------------------------------------------- errors and audit
@@ -581,8 +614,7 @@ async def test_without_the_lock_the_slow_venue_double_sends(clock: Clock) -> Non
 @sync
 async def test_connector_errors_pass_through(svc: ConnectorService) -> None:
     await ready(svc, max_order_value="1000")
-    connector = await svc.open("fake:main")
-    connector.fail_next(RateLimited(retry_after=3.0))  # type: ignore[attr-defined]
+    venue(svc).fail_next(RateLimited(retry_after=3.0))
     with pytest.raises(RateLimited) as caught:
         await svc.account_snapshot("fake:main")
     assert caught.value.details == {"retry_after": 3.0}
@@ -713,3 +745,139 @@ def test_the_service_reads_no_process_environment() -> None:
     source = Path(service_module.__file__).read_text(encoding="utf-8")
     assert "os.environ" not in source
     assert "getenv" not in source
+
+
+# ---------------------------------------------------------------------- review findings
+
+
+def test_the_service_hands_out_no_connector() -> None:
+    public = [name for name in dir(ConnectorService) if not name.startswith("_")]
+    assert "open" not in public
+    for name in public:
+        annotation = getattr(ConnectorService, name).__annotations__.get("return", "")
+        assert "Connector" not in str(annotation).replace("ConnectorService", ""), name
+
+
+async def _cancel_when(task: asyncio.Task[Any], ready_now: Callable[[], bool]) -> None:
+    for _ in range(200):
+        if ready_now():
+            break
+        await asyncio.sleep(0)
+    assert ready_now()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@sync
+async def test_a_submit_cancelled_after_the_send_is_audited_and_counted(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = make(tmp_path, store, clock, {"fake": HangingVenue})
+    await ready(svc, max_order_value="1000", max_orders_per_day=1)
+    task = asyncio.create_task(svc.submit("fake:main", BUY, dry_run=False))
+    await _cancel_when(task, lambda: "fake:main" in svc._open and venue(svc).transport.writes == 1)
+    (row,) = audit_rows(svc)
+    assert row["error"]["code"] == "ORDER_UNKNOWN"
+    assert row["sent"] is True
+    assert row["client_order_id"] == "c1"
+    # The interrupted order counts against the daily cap: a second id is refused.
+    with pytest.raises(AccountHalted) as caught:
+        await svc.submit("fake:main", {**BUY, "client_order_id": "c2"}, dry_run=False)
+    assert caught.value.details["reason"] == "max_orders_per_day"
+    assert await writes(svc) == 1
+
+
+@sync
+async def test_a_submit_cancelled_before_the_send_is_audited_as_not_sent(
+    svc: ConnectorService,
+) -> None:
+    await ready(svc, max_order_value="1000")
+    entered = asyncio.Event()
+    target = venue(svc)
+
+    async def stuck(symbol: str) -> Constraints:
+        entered.set()
+        await asyncio.Event().wait()
+        return await FakeConnector.constraints(target, symbol)
+
+    target.constraints = stuck
+    task = asyncio.create_task(svc.submit("fake:main", BUY, dry_run=False))
+    await _cancel_when(task, entered.is_set)
+    (row,) = audit_rows(svc)
+    assert row["error"]["code"] == "ORDER_UNKNOWN"
+    assert row["sent"] is False
+    assert await writes(svc) == 0
+
+
+@sync
+async def test_a_cancel_interrupted_mid_call_is_audited(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = make(tmp_path, store, clock, {"fake": HangingVenue})
+    await ready(svc, max_order_value="1000")
+    order = {**BUY, "client_order_id": "lim", "type": "LIMIT", "limit_price": "20000.00"}
+    venue(svc).transport.writes = 0
+    task = asyncio.create_task(svc.submit("fake:main", order, dry_run=False))
+    await _cancel_when(task, lambda: venue(svc).transport.writes == 1)
+    task = asyncio.create_task(svc.cancel("fake:main", "lim"))
+    await _cancel_when(task, lambda: venue(svc).transport.writes == 2)
+    row = audit_rows(svc)[-1]
+    assert row["action"] == "cancel"
+    assert row["error"]["code"] == "ORDER_UNKNOWN"
+    assert row["sent"] is True
+
+
+@sync
+async def test_a_halt_written_during_the_guard_stops_the_send(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = make(tmp_path, store, clock, {"fake": GatedVenue})
+    await ready(svc, max_order_value="1000")
+    venue(svc).during = lambda: svc.halt("fake:main", reason="other process")
+    with pytest.raises(AccountHalted) as caught:
+        await svc.submit("fake:main", BUY, dry_run=False)
+    assert caught.value.details == {"reason": "halt", "guard": "halt"}
+    assert await writes(svc) == 0
+    (row,) = audit_rows(svc)
+    assert row["sent"] is False
+    assert row["risk"]["ok"] is False
+    assert row["risk"]["checks"][-1] == {
+        "name": "halt",
+        "ok": False,
+        "detail": "the halt file appeared before the send",
+    }
+
+
+@sync
+async def test_disable_during_the_guard_stops_a_live_send(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = make(tmp_path, store, clock, {"fake": GatedVenue})
+    svc.add_account("fake:main", environment="live", fields=CREDS)
+    svc.enable_live("fake:main", max_order_value="1000")
+    await svc.auth("fake:main")
+    venue(svc).during = lambda: svc.disable("fake:main")
+    with pytest.raises(ConnectorConfigError) as caught:
+        await svc.submit("fake:main", BUY, dry_run=False)
+    assert caught.value.details["guard"] == "live_enabled"
+    assert await writes(svc) == 0
+
+
+@sync
+async def test_a_cap_lowered_during_the_guard_stops_the_send(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = make(tmp_path, store, clock, {"fake": GatedVenue})
+    await ready(svc, max_order_value="1000")
+
+    def lower() -> None:
+        document = store.load("fake", "main")
+        assert document is not None
+        store.save(replace(document, max_order_value=Decimal("100")))
+
+    venue(svc).during = lower
+    with pytest.raises(AccountHalted) as caught:
+        await svc.submit("fake:main", BUY, dry_run=False)
+    assert caught.value.details == {"reason": "max_order_value", "guard": "order_value"}
+    assert await writes(svc) == 0

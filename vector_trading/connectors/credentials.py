@@ -513,6 +513,10 @@ class FileStore(CredentialStore):
 
         ``os.link`` fails when another process created the key first; its key then wins and
         this temporary file is removed. A reader never sees a half-written key.
+
+        Not ``atomic_write``: it ends in ``os.replace``, so two first-time processes would each
+        overwrite the other's key and the loser's ``.enc`` would become undecryptable. Creating
+        the key must be exclusive, which ``link`` is.
         """
         tmp = self.root / f".key.tmp.{os.getpid()}.{id(self)}"
         try:

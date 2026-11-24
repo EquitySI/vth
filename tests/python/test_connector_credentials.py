@@ -320,3 +320,25 @@ def test_file_store_refuses_unsafe_names(tmp_path: Path) -> None:
         store.load("fake", "../outside")
     with pytest.raises(ConnectorConfigError):
         store.save(_document(account="a/b"))
+
+
+def test_a_key_linked_first_by_another_process_wins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    winner = base64.b64encode(b"\x07" * 32) + b"\n"
+    real_link = os.link
+
+    def racing_link(src: object, dst: object) -> None:
+        # Another process creates the key between our temporary write and our link.
+        Path(str(dst)).write_bytes(winner)
+        real_link(src, dst)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "link", racing_link)
+    store = FileStore(tmp_path)
+    store.save(_document())
+    monkeypatch.undo()
+
+    assert store.key_path.read_bytes() == winner
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".key")]
+    env_key = winner.decode().strip()
+    assert FileStore(tmp_path, env={KEY_ENV: env_key}).load("fake", "main") == _document()
