@@ -1,0 +1,1036 @@
+"""``connectors`` commands: accounts, auth steps, the live guard and orders (Spec 33 section 10).
+
+Every command calls ``vector_trading.connectors.service.ConnectorService``; the guard, the auth
+machine and the order audit live there, never here. This module only collects inputs, picks the
+output form and reads the process environment, which no connector module does (Spec 19 section 3):
+``VT_CONNECTORS_KEY`` reaches the credential store and ``VT_CONNECTORS_<ID>_<FIELD>`` the service.
+
+Secrets come from ``--fields-file PATH`` (a 0600 JSON object) or ``--fields-file -`` (stdin), so
+they stay out of the process list and the shell history; ``--field name=value`` is for tests and
+non-secret values. A missing field is prompted for only when stdin is a terminal; otherwise the
+command fails with ``CONNECTOR_CONFIG`` naming the missing fields. No value is ever printed.
+
+This module does not use ``from __future__ import annotations``: Typer reads the real
+annotation objects.
+"""
+
+import json
+import os
+import re
+import sys
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Annotated, Any, TypeVar
+
+import typer
+
+from vector_trading.cli import render
+from vector_trading.cli.runner import EXIT_CHECK, Env, Result, cmd
+
+if TYPE_CHECKING:
+    from vector_trading.connectors.base import Connector
+    from vector_trading.connectors.models import AuthStep, FieldSpec
+    from vector_trading.connectors.service import ConnectorService
+
+__all__ = ["add"]
+
+T = TypeVar("T")
+
+connectors_app = typer.Typer(
+    help="Live connectors: accounts, authentication, the live guard and orders.",
+    no_args_is_help=True,
+)
+
+#: Seconds between two looks at the cancel token while a venue call runs.
+_CANCEL_POLL = 0.05
+
+Target = Annotated[str, typer.Argument(help="The account, written <connector>:<account>.")]
+FieldOpt = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--field",
+        help="A field as name=value (repeat). For tests and non-secret values; "
+        "use --fields-file for secrets.",
+    ),
+]
+FieldsFile = Annotated[
+    str | None,
+    typer.Option(
+        "--fields-file",
+        help="A JSON object of field values: a 0600 file, or - for stdin.",
+    ),
+]
+
+
+# -- the service -----------------------------------------------------------------------------------
+
+
+def _classes() -> dict[str, type["Connector"]]:
+    from vector_trading.connectors import registry
+
+    return registry.discover()
+
+
+def _connector_class(connector_id: str) -> type["Connector"]:
+    from vector_trading.connectors.errors import ConnectorNotFound
+
+    classes = _classes()
+    cls = classes.get(connector_id)
+    if cls is None:
+        raise ConnectorNotFound(connector_id, tuple(classes))
+    return cls
+
+
+def _overrides() -> dict[str, dict[str, str]]:
+    """``VT_CONNECTORS_<ID>_<FIELD>`` values per connector; the CLI is the one env reader."""
+    from vector_trading.connectors.credentials import env_field_overrides
+
+    return {
+        connector_id: env_field_overrides(
+            os.environ, connector_id, [spec.name for spec in cls.fields]
+        )
+        for connector_id, cls in sorted(_classes().items())
+    }
+
+
+def _service(env: Env) -> "ConnectorService":
+    """The service of the home, with the key and field overrides of the process environment."""
+    from vector_trading.connectors.credentials import FileStore
+    from vector_trading.connectors.service import ConnectorService
+
+    home = Path(env.settings.home)
+    store = FileStore(home / "connectors", env=os.environ)
+    return ConnectorService(home, store=store, overrides=_overrides())
+
+
+def _cancelled() -> Exception:
+    from vector_trading.errors import CancelledError
+
+    return CancelledError(  # type: ignore[no-any-return]
+        "cancelled. A submit or cancel cut short is recorded as ORDER_UNKNOWN in the order "
+        "audit; reconcile with 'pbt connectors orders' before retrying."
+    )
+
+
+def _run(env: Env, work: Callable[["ConnectorService"], Awaitable[T]]) -> T:
+    """Run one service coroutine; the cancel token (Ctrl-C, ``VT_CANCEL_FILE``) stops it."""
+    import asyncio  # not at module level: ``pbt --help`` imports this module
+
+    token = env.cancel
+
+    async def main() -> T:
+        async with _service(env) as service:
+            task = asyncio.ensure_future(work(service))
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=_CANCEL_POLL)
+                if done:
+                    return task.result()
+                if token.cancelled:
+                    task.cancel()
+                    try:
+                        # A call that finished before the cancel landed keeps its result.
+                        return await task
+                    except asyncio.CancelledError:
+                        raise _cancelled() from None
+
+    try:
+        return asyncio.run(main())
+    except asyncio.CancelledError:
+        raise _cancelled() from None
+
+
+# -- inputs ----------------------------------------------------------------------------------------
+
+
+def _config_error(message: str, field: str, **details: Any) -> Exception:
+    from vector_trading.connectors.errors import ConnectorConfigError
+
+    return ConnectorConfigError(message, field=field, details=details or None)
+
+
+def _can_prompt(env: Env) -> bool:
+    """A prompt needs a person: a terminal on stdin and no gateway or piped input."""
+    if env.call.capture or env.call.stdin is not None:
+        return False
+    stream = sys.stdin
+    return stream is not None and stream.isatty()
+
+
+def _parse_field_items(items: Sequence[str] | None) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for item in items or []:
+        name, sep, value = item.partition("=")
+        name = name.strip()
+        if not sep or not name:
+            # The item is not echoed: it may be a secret typed without its name.
+            raise _config_error(
+                "--field must be written name=value, for example --field api_key=KEY.",
+                "field",
+            )
+        values[name] = value
+    return values
+
+
+def _read_fields_file(env: Env, path: str) -> dict[str, str]:
+    """The JSON object of ``--fields-file``; a file must not be readable by other users."""
+    if path == "-":
+        origin = "stdin"
+        text = env.stdin_text()
+    else:
+        origin = path
+        file = Path(path)
+        try:
+            mode = file.stat().st_mode
+            if os.name == "posix" and mode & 0o077:
+                raise _config_error(
+                    f"the fields file {path} can be read by other users. Run 'chmod 600 "
+                    f"{path}' and retry.",
+                    "fields_file",
+                )
+            text = file.read_text(encoding="utf-8")
+        except OSError:
+            raise _config_error(
+                f"cannot read the fields file {path}. Check the path.", "fields_file"
+            ) from None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        # Dropped, not chained: the decode error holds the document, which holds secrets.
+        data = None
+    if not isinstance(data, dict):
+        raise _config_error(
+            f'the fields file ({origin}) must be a JSON object such as {{"api_key": "..."}}.',
+            "fields_file",
+        )
+    values: dict[str, str] = {}
+    for name, value in data.items():
+        if not isinstance(value, str):
+            raise _config_error(f"field '{name}' in the fields file must be a string.", str(name))
+        values[str(name)] = value
+    return values
+
+
+def _secret_names(cls: type["Connector"]) -> set[str]:
+    names = {spec.name for spec in cls.fields if spec.secret}
+    for step in cls.auth_steps:
+        names.update(spec.name for spec in step.fields if spec.secret)
+    return names
+
+
+def _inputs(
+    env: Env, cls: type["Connector"], items: Sequence[str] | None, fields_file: str | None
+) -> dict[str, str]:
+    """``--fields-file`` values, then ``--field`` values on top."""
+    values = _read_fields_file(env, fields_file) if fields_file is not None else {}
+    flagged = _parse_field_items(items)
+    secret = _secret_names(cls)
+    for name in sorted(flagged):
+        if name in secret:
+            env.notice(
+                f"field '{name}' is secret and was passed with --field, so it is visible in the "
+                "process list and the shell history; prefer --fields-file."
+            )
+    values.update(flagged)
+    return values
+
+
+def _prompt_field(spec: "FieldSpec") -> str:
+    """Ask for one field on stderr until the value fits its options and pattern."""
+    label = spec.label
+    if spec.options:
+        label = f"{label} ({'/'.join(spec.options)})"
+    while True:
+        value = str(
+            typer.prompt(
+                label,
+                default=spec.default,
+                hide_input=spec.secret,
+                err=True,
+                show_default=not spec.secret,
+            )
+        )
+        if spec.options and value not in spec.options:
+            typer.echo(f"{spec.name} must be one of {', '.join(spec.options)}.", err=True)
+            continue
+        if spec.pattern is not None and re.fullmatch(spec.pattern, value) is None:
+            typer.echo(f"{spec.name} does not match the pattern {spec.pattern}.", err=True)
+            continue
+        return value
+
+
+def _complete(
+    env: Env,
+    specs: Sequence["FieldSpec"],
+    present: set[str],
+    *,
+    what: str,
+    step: Mapping[str, Any] | None = None,
+) -> dict[str, str]:
+    """Prompt for the required fields not in ``present``, or fail naming them on a pipe."""
+    missing = [spec for spec in specs if spec.required and spec.name not in present]
+    if not missing:
+        return {}
+    if not _can_prompt(env):
+        names = [spec.name for spec in missing]
+        details: dict[str, Any] = {"missing": names}
+        if step is not None:
+            details["step"] = dict(step)
+        raise _config_error(
+            f"{what} needs the field(s) {', '.join(names)}. Stdin is not a terminal, so nothing "
+            "is prompted: pass them with --fields-file PATH (a 0600 JSON object) or "
+            "--fields-file - on stdin.",
+            names[0],
+            **details,
+        )
+    return {spec.name: _prompt_field(spec) for spec in missing}
+
+
+def _read_order(env: Env, value: str) -> Any:
+    try:
+        text = env.stdin_text() if value == "-" else Path(value).read_text(encoding="utf-8")
+    except OSError:
+        raise _config_error(
+            f"cannot read the order file {value}. Pass a JSON file or - for stdin.", "order"
+        ) from None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise _config_error(
+            f"the order is not valid JSON (line {exc.lineno}, column {exc.colno}).", "order"
+        ) from None
+
+
+# -- text ------------------------------------------------------------------------------------------
+
+
+def _expiry(value: str | None, now: datetime | None = None) -> str:
+    """An expiry with its countdown: ``2026-11-24T10:05:00Z (in 4m 59s)``."""
+    if not value:
+        return "-"
+    try:
+        at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return value
+    left = int((at - (now or datetime.now(UTC))).total_seconds())
+    if left <= 0:
+        return f"{value} (expired)"
+    return f"{value} (in {left // 60}m {left % 60:02d}s)"
+
+
+def _fields_table(fields: Sequence[Mapping[str, Any]]) -> str:
+    rows = [
+        {
+            "name": item["name"],
+            "label": item.get("label"),
+            "kind": item.get("kind"),
+            "required": item.get("required"),
+            "secret": item.get("secret"),
+            "options": item.get("options") or None,
+            "pattern": item.get("pattern"),
+        }
+        for item in fields
+    ]
+    return render.table(
+        rows,
+        [
+            ("name", "Field", "l"),
+            ("label", "Label", "l"),
+            ("kind", "Kind", "l"),
+            ("required", "Required", "l"),
+            ("secret", "Secret", "l"),
+            ("options", "Options", "l"),
+            ("pattern", "Pattern", "l"),
+        ],
+    )
+
+
+def _step_text(step: Mapping[str, Any]) -> str:
+    """Any ``AuthStep`` descriptor, rendered from its fields only."""
+    head = render.record(
+        [
+            ("step", f"{step['id']} ({step['kind']})"),
+            ("title", step.get("title")),
+            ("description", step.get("description") or None),
+            ("hint", step.get("hint")),
+            ("expires_at", _expiry(step.get("expires_at"))),
+        ]
+    )
+    blocks = [head]
+    if step.get("fields"):
+        blocks.append("Fields\n" + _fields_table(step["fields"]))
+    return render.join(*blocks)
+
+
+def _account_text(view: Mapping[str, Any]) -> str:
+    pending = view.get("pending")
+    session = view.get("session") or {}
+    head = render.record(
+        [
+            ("account", view["key"]),
+            ("environment", view["environment"]),
+            ("authenticated_at", view.get("authenticated_at")),
+            ("session expires", _expiry(session.get("expires_at"))),
+            (
+                "pending step",
+                None
+                if not pending
+                else f"{pending['step_id']}, expires {_expiry(pending.get('expires_at'))}",
+            ),
+            ("live_enabled", view.get("live_enabled")),
+            ("max_order_value", view.get("max_order_value")),
+            ("max_orders_per_day", view.get("max_orders_per_day")),
+            ("max_notional_per_day", view.get("max_notional_per_day")),
+            ("halted", view.get("halted")),
+        ]
+    )
+    fields = render.table(
+        list(view.get("fields") or []),
+        [
+            ("name", "Field", "l"),
+            ("present", "Present", "l"),
+            ("secret", "Secret", "l"),
+            ("required", "Required", "l"),
+            ("fingerprint", "Fingerprint", "l"),
+            ("source", "Source", "l"),
+        ],
+    )
+    return render.join(head, "Fields\n" + fields)
+
+
+def _descriptor_text(item: Mapping[str, Any]) -> str:
+    caps = item.get("capabilities") or {}
+    head = render.record(
+        [
+            ("id", item["id"]),
+            ("name", item.get("name")),
+            ("version", item.get("version")),
+            ("description", item.get("description")),
+            ("environments", caps.get("environments")),
+            ("markets", caps.get("markets")),
+            ("order types", caps.get("order_types")),
+            ("time in force", caps.get("tifs")),
+            ("instruments", caps.get("instrument_source")),
+        ]
+    )
+    steps = render.table(
+        [
+            {
+                "id": step["id"],
+                "kind": step["kind"],
+                "title": step.get("title"),
+                "fields": [f["name"] for f in step.get("fields") or []] or None,
+            }
+            for step in item.get("auth_steps") or []
+        ],
+        [
+            ("id", "Step", "l"),
+            ("kind", "Kind", "l"),
+            ("title", "Title", "l"),
+            ("fields", "Fields", "l"),
+        ],
+    )
+    details = [_step_text(step) for step in item.get("auth_steps") or [] if step.get("fields")]
+    return render.join(
+        head,
+        "Fields\n" + _fields_table(item.get("fields") or []),
+        "Auth steps\n" + steps,
+        *details,
+    )
+
+
+def _checks_table(checks: Sequence[Mapping[str, Any]]) -> str:
+    return render.table(
+        list(checks),
+        [("name", "Check", "l"), ("ok", "OK", "l"), ("detail", "Detail", "l"), ("fix", "Fix", "l")],
+    )
+
+
+def _order_text(data: Mapping[str, Any]) -> str:
+    request = data.get("request") or {}
+    risk = data.get("risk") or {}
+    head = render.record(
+        [
+            ("account", data.get("key")),
+            ("environment", data.get("environment")),
+            ("dry_run", data.get("dry_run")),
+            ("would_submit", data.get("would_submit")),
+            ("client_order_id", request.get("client_order_id")),
+            ("order", f"{request.get('side')} {request.get('qty')} {request.get('symbol')}"),
+            ("type", request.get("type")),
+            ("limit_price", request.get("limit_price")),
+            ("order value", risk.get("order_value")),
+            ("cap", risk.get("cap")),
+        ]
+    )
+    blocks = [head, "Live guard\n" + _checks_table(risk.get("checks") or [])]
+    problems = data.get("problems") or []
+    if problems:
+        blocks.append(
+            "Problems\n" + "\n".join(f"  - {p.get('field')}: {p.get('message')}" for p in problems)
+        )
+    ack = data.get("ack")
+    if ack:
+        blocks.append(
+            "Acknowledgement\n"
+            + render.record(
+                [
+                    ("venue_order_id", ack.get("venue_order_id")),
+                    ("status", ack.get("status")),
+                    ("submitted_at", ack.get("submitted_at")),
+                    ("duplicate", ack.get("duplicate")),
+                    ("warnings", ack.get("warnings") or None),
+                ]
+            )
+        )
+    elif data.get("dry_run"):
+        blocks.append("Dry run: nothing was sent. Add --live to send the order.")
+    return render.join(*blocks)
+
+
+def _order_states_table(rows: Sequence[Mapping[str, Any]]) -> str:
+    return render.table(
+        list(rows),
+        [
+            ("client_order_id", "Client id", "l"),
+            ("symbol", "Symbol", "l"),
+            ("side", "Side", "l"),
+            ("type", "Type", "l"),
+            ("qty", "Qty", "r"),
+            ("filled_qty", "Filled", "r"),
+            ("limit_price", "Limit", "r"),
+            ("status", "Status", "l"),
+            ("updated_at", "Updated", "l"),
+        ],
+    )
+
+
+def _history_table(rows: Sequence[Mapping[str, Any]]) -> str:
+    flat = [
+        {
+            "at": row.get("at"),
+            "action": row.get("action"),
+            "client_order_id": row.get("client_order_id"),
+            "dry_run": row.get("dry_run"),
+            "sent": row.get("sent"),
+            "outcome": (row.get("error") or {}).get("code")
+            or (row.get("result") or {}).get("status")
+            or ("ok" if row.get("result") is not None else None),
+        }
+        for row in rows
+    ]
+    return render.table(
+        flat,
+        [
+            ("at", "At", "l"),
+            ("action", "Action", "l"),
+            ("client_order_id", "Client id", "l"),
+            ("dry_run", "Dry run", "l"),
+            ("sent", "Sent", "l"),
+            ("outcome", "Outcome", "l"),
+        ],
+    )
+
+
+def _change(
+    action: str,
+    key: str,
+    *,
+    account: Mapping[str, Any] | None = None,
+    removed: bool = False,
+    canceled: bool = False,
+    client_order_id: str | None = None,
+    reason: str | None = None,
+) -> Result:
+    data = {
+        "action": action,
+        "key": key,
+        "account": None if account is None else dict(account),
+        "removed": removed,
+        "canceled": canceled,
+        "client_order_id": client_order_id,
+        "reason": reason,
+    }
+
+    def text() -> str:
+        line = f"{action}: {key}"
+        if client_order_id:
+            line += f" order {client_order_id}"
+        if reason:
+            line += f" ({reason})"
+        return render.join(line, _account_text(account) if account else "")
+
+    return Result("vt.connectors.change.v1", data, text)
+
+
+# -- commands --------------------------------------------------------------------------------------
+
+
+def add(app: typer.Typer) -> None:
+    app.add_typer(connectors_app, name="connectors")
+
+    @cmd(connectors_app, "list", "vt.connectors.list.v1", group="connectors")
+    def connectors_list(env: Env) -> Result:
+        """List the registered connectors with their fields, auth steps and capabilities."""
+        from vector_trading.connectors.registry import describe_all
+
+        items = describe_all()
+
+        def text() -> str:
+            rows = [
+                {
+                    "id": item["id"],
+                    "name": item["name"],
+                    "version": item["version"],
+                    "environments": item["capabilities"]["environments"],
+                    "steps": [step["id"] for step in item["auth_steps"]],
+                }
+                for item in items
+            ]
+            return render.table(
+                rows,
+                [
+                    ("id", "Id", "l"),
+                    ("name", "Name", "l"),
+                    ("version", "Version", "l"),
+                    ("environments", "Environments", "l"),
+                    ("steps", "Auth steps", "l"),
+                ],
+            )
+
+        return Result("vt.connectors.list.v1", {"connectors": items}, text)
+
+    @cmd(connectors_app, "show", "vt.connectors.show.v1", group="connectors")
+    def connectors_show(
+        env: Env, connector_id: Annotated[str, typer.Argument(help="The connector id.")]
+    ) -> Result:
+        """Show one connector: its fields, auth steps and capabilities."""
+        item = _connector_class(connector_id).describe_class()
+        return Result("vt.connectors.show.v1", item, lambda: _descriptor_text(item))
+
+    @cmd(connectors_app, "add", "vt.connectors.change.v1", group="connectors")
+    def connectors_add(
+        env: Env,
+        connector_id: Annotated[str, typer.Argument(help="The connector id.")],
+        account: Annotated[str, typer.Option("--account", help="The account name.")],
+        environment: Annotated[
+            str, typer.Option("--env", help="sandbox or live (the venue's test or real host).")
+        ],
+        field: FieldOpt = None,
+        fields_file: FieldsFile = None,
+    ) -> Result:
+        """Add an account; secrets come from --fields-file, never a prompt on a pipe."""
+        cls = _connector_class(connector_id)
+        values = _inputs(env, cls, field, fields_file)
+        from_env = _overrides().get(connector_id, {})
+        present = {name for name, value in {**from_env, **values}.items() if value}
+        values.update(_complete(env, cls.fields, present, what=f"connector '{connector_id}'"))
+        target = f"{connector_id}:{account}"
+        service = _service(env)
+        view = service.add_account(target, environment=environment, fields=values)
+        return _change("add", view["key"], account=view)
+
+    @cmd(connectors_app, "accounts", "vt.connectors.accounts.v1", group="connectors")
+    def connectors_accounts(env: Env) -> Result:
+        """List the accounts of this home (no field value is ever shown)."""
+        views = _service(env).accounts()
+
+        def text() -> str:
+            rows = [
+                {
+                    "key": view["key"],
+                    "environment": view["environment"],
+                    "authenticated": view["authenticated_at"] is not None,
+                    "pending": (view.get("pending") or {}).get("step_id"),
+                    "live_enabled": view["live_enabled"],
+                    "max_order_value": view["max_order_value"],
+                    "halted": view["halted"],
+                }
+                for view in views
+            ]
+            return render.table(
+                rows,
+                [
+                    ("key", "Account", "l"),
+                    ("environment", "Env", "l"),
+                    ("authenticated", "Authenticated", "l"),
+                    ("pending", "Pending step", "l"),
+                    ("live_enabled", "Live enabled", "l"),
+                    ("max_order_value", "Cap", "r"),
+                    ("halted", "Halted", "l"),
+                ],
+            )
+
+        return Result("vt.connectors.accounts.v1", {"accounts": views}, text)
+
+    @cmd(connectors_app, "auth", "vt.connectors.auth.v1", group="connectors", stream=True)
+    def connectors_auth(
+        env: Env, target: Target, field: FieldOpt = None, fields_file: FieldsFile = None
+    ) -> Result:
+        """Complete the pending auth step and print the next one (none once authenticated)."""
+        from vector_trading.connectors.service import AccountRef
+
+        ref = AccountRef.parse(target)
+        cls = _connector_class(ref.connector)
+        inputs = _inputs(env, cls, field, fields_file)
+        service = _service(env)
+        view = service.get_account(ref.key)
+        step = _step_to_complete(cls, view)
+        if step is not None:
+            present = set(inputs)
+            if step.kind.value == "credentials":
+                present |= {row["name"] for row in view["fields"] if row["present"]}
+            inputs.update(
+                _complete(
+                    env,
+                    step.fields,
+                    present,
+                    what=f"auth step '{step.id}' of '{ref.key}'",
+                    step=step.to_dict(),
+                )
+            )
+        result = _auth(env, ref.key, inputs)
+        # At a terminal, keep going through the challenge steps the venue sends back.
+        while result["step"] is not None and _can_prompt(env):
+            nxt = result["step"]
+            typer.echo(_step_text(nxt), err=True)
+            specs = _step_specs(cls, nxt["id"])
+            answers = _complete(env, specs, set(), what=f"auth step '{nxt['id']}'")
+            if not answers:
+                break
+            result = _auth(env, ref.key, answers)
+        if result["step"] is not None:
+            env.event("step", key=ref.key, step=result["step"])
+
+        def text() -> str:
+            if result["authenticated"]:
+                head = f"{ref.key}: authenticated."
+            elif result["step"] is not None:
+                head = f"{ref.key}: next step. Run 'pbt connectors auth {ref.key}' with its fields."
+            else:
+                head = f"{ref.key}: not authenticated."
+            blocks = [head]
+            if result["step"] is not None:
+                blocks.append(_step_text(result["step"]))
+            blocks.append(_account_text(result["account"]))
+            return render.join(*blocks)
+
+        return Result("vt.connectors.auth.v1", result, text)
+
+    @cmd(connectors_app, "enable", "vt.connectors.change.v1", group="connectors")
+    def connectors_enable(
+        env: Env,
+        target: Target,
+        max_order_value: Annotated[
+            str | None,
+            typer.Option("--max-order-value", help="The largest value of one order (required)."),
+        ] = None,
+        max_orders_per_day: Annotated[
+            int | None, typer.Option("--max-orders-per-day", help="Orders sent per UTC day.")
+        ] = None,
+        max_notional_per_day: Annotated[
+            str | None,
+            typer.Option("--max-notional-per-day", help="Summed order value per UTC day."),
+        ] = None,
+        live: Annotated[
+            bool, typer.Option("--live", help="Required for a LIVE account: real money.")
+        ] = False,
+        understood: Annotated[
+            bool,
+            typer.Option(
+                "--i-understand-live-risk", help="Required for a LIVE account: real money."
+            ),
+        ] = False,
+    ) -> Result:
+        """Allow real submits up to --max-order-value (C7: the service enforces the cap)."""
+        service = _service(env)
+        current = service.get_account(target)
+        if max_order_value is None:
+            raise _config_error(
+                f"enabling '{current['key']}' needs --max-order-value N, the cap of one order.",
+                "max_order_value",
+            )
+        if current["environment"] == "LIVE" and not (live and understood):
+            raise _config_error(
+                f"'{current['key']}' is a LIVE account: enabling it lets orders move real money. "
+                "Pass --live --i-understand-live-risk with --max-order-value N.",
+                "live_enabled",
+            )
+        view = service.enable_live(
+            target,
+            max_order_value=max_order_value,
+            max_orders_per_day=max_orders_per_day,
+            max_notional_per_day=max_notional_per_day,
+        )
+        return _change("enable", view["key"], account=view)
+
+    @cmd(connectors_app, "disable", "vt.connectors.change.v1", group="connectors")
+    def connectors_disable(env: Env, target: Target) -> Result:
+        """Clear live_enabled; the caps stay (a SANDBOX account with a cap still sends)."""
+        view = _service(env).disable(target)
+        return _change("disable", view["key"], account=view)
+
+    @cmd(connectors_app, "halt", "vt.connectors.change.v1", group="connectors")
+    def connectors_halt(
+        env: Env,
+        target: Target,
+        reason: Annotated[str, typer.Option("--reason", help="Why; kept in the halt file.")] = "",
+    ) -> Result:
+        """Write the halt file: every submit is refused until resume (cancel still works)."""
+        service = _service(env)
+        done = service.halt(target, reason)
+        return _change(
+            "halt", done["key"], account=service.get_account(target), reason=reason or None
+        )
+
+    @cmd(connectors_app, "resume", "vt.connectors.change.v1", group="connectors")
+    def connectors_resume(env: Env, target: Target) -> Result:
+        """Remove the halt file."""
+        service = _service(env)
+        done = service.resume(target)
+        return _change("resume", done["key"], account=service.get_account(target))
+
+    @cmd(connectors_app, "remove", "vt.connectors.change.v1", group="connectors")
+    def connectors_remove(
+        env: Env,
+        target: Target,
+        yes: Annotated[bool, typer.Option("--yes", help="Remove without a prompt.")] = False,
+    ) -> Result:
+        """Delete an account's credentials; its order audit and halt file stay."""
+        if not yes:
+            if not _can_prompt(env):
+                raise _config_error(f"pass --yes to remove '{target}' without a prompt.", "yes")
+            if not typer.confirm(f"Remove the credentials of {target}?", err=True):
+                from vector_trading.errors import CancelledError
+
+                raise CancelledError("nothing was removed.")
+        done = _run(env, lambda s: s.remove_account(target))
+        return _change("remove", done["key"], removed=bool(done["removed"]))
+
+    @cmd(connectors_app, "doctor", "vt.connectors.doctor.v1", group="connectors")
+    def connectors_doctor(env: Env, target: Target) -> Result:
+        """Check fields, session, the venue's own checks, the halt file and the live guard."""
+        from vector_trading.connectors.service import AccountRef
+
+        key = AccountRef.parse(target).key
+        checks = _run(env, lambda s: s.doctor(key))
+        ok = all(item["ok"] for item in checks)
+        data = {"key": key, "ok": ok, "checks": checks}
+        verdict = "all checks pass" if ok else "a check failed; see Fix"
+        result = Result(
+            "vt.connectors.doctor.v1",
+            data,
+            lambda: render.join(f"{key}: {verdict}", _checks_table(checks)),
+        )
+        if not ok:
+            result.exit_code = EXIT_CHECK
+        return result
+
+    @cmd(connectors_app, "account", "vt.connectors.account.v1", group="connectors")
+    def connectors_account(env: Env, target: Target) -> Result:
+        """Cash, equity, buying power and positions at the venue."""
+        from vector_trading.connectors.service import AccountRef
+
+        key = AccountRef.parse(target).key
+        snapshot = _run(env, lambda s: s.account_snapshot(key))
+        data = {"key": key, **snapshot}
+
+        def text() -> str:
+            head = render.record(
+                [
+                    ("account", key),
+                    ("environment", snapshot.get("environment")),
+                    ("currency", snapshot.get("currency")),
+                    ("cash", snapshot.get("cash")),
+                    ("equity", snapshot.get("equity")),
+                    ("buying_power", snapshot.get("buying_power")),
+                    ("at", snapshot.get("at")),
+                ]
+            )
+            positions = render.table(
+                snapshot.get("positions") or [],
+                [
+                    ("symbol", "Symbol", "l"),
+                    ("qty", "Qty", "r"),
+                    ("avg_price", "Avg price", "r"),
+                    ("market_price", "Price", "r"),
+                    ("market_value", "Value", "r"),
+                ],
+            )
+            return render.join(head, "Positions\n" + positions)
+
+        return Result("vt.connectors.account.v1", data, text)
+
+    @cmd(connectors_app, "instruments", "vt.connectors.instruments.v1", group="connectors")
+    def connectors_instruments(
+        env: Env,
+        target: Annotated[
+            str,
+            typer.Argument(
+                help="<connector> for a static instrument list, else <connector>:<account>."
+            ),
+        ],
+        search: Annotated[
+            str | None,
+            typer.Option("--search", help="Keep symbols whose symbol, base or quote has TEXT."),
+        ] = None,
+    ) -> Result:
+        """List instruments and their constraints; a static source needs no account."""
+        listed = _run(env, lambda s: s.instruments(target))
+        if search:
+            needle = search.casefold()
+            listed = [
+                item
+                for item in listed
+                if any(
+                    needle in str(item.get(k, "")).casefold() for k in ("symbol", "base", "quote")
+                )
+            ]
+        connector, _, account = target.partition(":")
+        data = {"connector": connector, "account": account or None, "instruments": listed}
+        return Result(
+            "vt.connectors.instruments.v1",
+            data,
+            lambda: render.table(
+                listed,
+                [
+                    ("symbol", "Symbol", "l"),
+                    ("market", "Market", "l"),
+                    ("tick_size", "Tick", "r"),
+                    ("step_size", "Step", "r"),
+                    ("min_qty", "Min qty", "r"),
+                    ("max_qty", "Max qty", "r"),
+                    ("min_notional", "Min notional", "r"),
+                ],
+            ),
+        )
+
+    @cmd(connectors_app, "submit", "vt.connectors.order.v1", group="connectors")
+    def connectors_submit(
+        env: Env,
+        target: Target,
+        order: Annotated[
+            str, typer.Option("--order", help="The order as a JSON file, or - for stdin.")
+        ],
+        live: Annotated[
+            bool,
+            typer.Option("--live", help="Send the order. Without it the call is a dry run."),
+        ] = False,
+        reference_price: Annotated[
+            str | None,
+            typer.Option("--reference-price", help="Price that values a MARKET order."),
+        ] = None,
+    ) -> Result:
+        """Check the live guard and, only with --live, send the order (dry run by default)."""
+        request = _read_order(env, order)
+        outcome = _run(
+            env,
+            lambda s: s.submit(target, request, dry_run=not live, reference_price=reference_price),
+        )
+        ack = outcome.get("ack")
+        data = {**outcome, "ack": ack, "duplicate": bool(ack and ack.get("duplicate"))}
+        return Result("vt.connectors.order.v1", data, lambda: _order_text(data))
+
+    @cmd(connectors_app, "cancel", "vt.connectors.change.v1", group="connectors")
+    def connectors_cancel(
+        env: Env,
+        target: Target,
+        client_order_id: Annotated[
+            str, typer.Option("--client-order-id", help="The id the order was sent with.")
+        ],
+    ) -> Result:
+        """Cancel one open order; allowed while the account is halted."""
+        done = _run(env, lambda s: s.cancel(target, client_order_id))
+        return _change(
+            "cancel",
+            done["key"],
+            canceled=bool(done["canceled"]),
+            client_order_id=done["client_order_id"],
+        )
+
+    @cmd(connectors_app, "orders", "vt.connectors.orders.v1", group="connectors")
+    def connectors_orders(
+        env: Env,
+        target: Target,
+        open_only: Annotated[
+            bool, typer.Option("--open", help="Only the orders still open at the venue.")
+        ] = False,
+    ) -> Result:
+        """Open orders at the venue and, without --open, this account's order audit."""
+        from vector_trading.connectors.service import AccountRef
+
+        key = AccountRef.parse(target).key
+        open_orders = _run(env, lambda s: s.open_orders(key))
+        history = [] if open_only else _service(env).audit(key).read()
+        data = {"key": key, "open_orders": open_orders, "history": history}
+
+        def text() -> str:
+            blocks = [f"{key}", "Open orders\n" + _order_states_table(open_orders)]
+            if not open_only:
+                blocks.append("Order audit\n" + _history_table(history))
+            return render.join(*blocks)
+
+        return Result("vt.connectors.orders.v1", data, text)
+
+    @cmd(connectors_app, "fills", "vt.connectors.fills.v1", group="connectors")
+    def connectors_fills(
+        env: Env,
+        target: Target,
+        since: Annotated[
+            str | None,
+            typer.Option("--since", help="The cursor of the previous page (resume token)."),
+        ] = None,
+    ) -> Result:
+        """The next page of fills after --since; pass the returned cursor to continue."""
+        from vector_trading.connectors.service import AccountRef
+
+        key = AccountRef.parse(target).key
+        page = _run(env, lambda s: s.fills(key, since))
+        data = {"key": key, **page}
+
+        def text() -> str:
+            fills = render.table(
+                page["fills"],
+                [
+                    ("at", "At", "l"),
+                    ("client_order_id", "Client id", "l"),
+                    ("symbol", "Symbol", "l"),
+                    ("side", "Side", "l"),
+                    ("qty", "Qty", "r"),
+                    ("price", "Price", "r"),
+                    ("fee", "Fee", "r"),
+                ],
+            )
+            return render.join(fills, f"cursor  {render.cell(page['cursor'])}")
+
+        return Result("vt.connectors.fills.v1", data, text)
+
+
+def _auth(env: Env, key: str, inputs: Mapping[str, str]) -> dict[str, Any]:
+    return _run(env, lambda service: service.auth(key, inputs))
+
+
+def _step_specs(cls: type["Connector"], step_id: str) -> tuple["FieldSpec", ...]:
+    for step in cls.auth_steps:
+        if step.id == step_id:
+            return step.fields
+    return ()
+
+
+def _step_to_complete(cls: type["Connector"], view: Mapping[str, Any]) -> "AuthStep | None":
+    """The step the next ``auth`` call completes, for input collection only.
+
+    The service decides the real transition; an expired or unknown pending step returns
+    ``None`` so the service reports it (``CONNECTOR_CHALLENGE_EXPIRED``).
+    """
+    pending = view.get("pending")
+    if pending is None:
+        first = cls.auth_steps[0]
+        return first if first.fields else None
+    expires = pending.get("expires_at")
+    if expires and _expiry(expires).endswith("(expired)"):
+        return None
+    for step in cls.auth_steps:
+        if step.id == pending["step_id"]:
+            return step
+    return None
