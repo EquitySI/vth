@@ -968,10 +968,18 @@ class ConnectorService:
                 "order_value",
                 order_value <= cap,
                 f"order value {order_value} against cap {cap}",
-                AccountHalted(
+                ConstraintViolation(
                     f"order {request.client_order_id} is worth {order_value}, above the "
                     f"max_order_value {cap} of '{ref.key}'. Reduce the quantity.",
-                    reason="max_order_value",
+                    problems=[
+                        {
+                            "field": "max_order_value",
+                            "message": (
+                                f"order {request.client_order_id} is worth {order_value}, above "
+                                f"max_order_value {cap} by {order_value - cap}"
+                            ),
+                        }
+                    ],
                 ),
             )
 
@@ -984,10 +992,19 @@ class ConnectorService:
                 "max_orders_per_day",
                 count <= document.max_orders_per_day,
                 f"{count} of {document.max_orders_per_day} orders today",
-                AccountHalted(
+                ConstraintViolation(
                     f"account '{ref.key}' reached max_orders_per_day "
                     f"{document.max_orders_per_day}. Wait for the next UTC day.",
-                    reason="max_orders_per_day",
+                    problems=[
+                        {
+                            "field": "max_orders_per_day",
+                            "message": (
+                                f"{count} orders today, above max_orders_per_day "
+                                f"{document.max_orders_per_day} by "
+                                f"{count - document.max_orders_per_day}"
+                            ),
+                        }
+                    ],
                 ),
             )
         if document.max_notional_per_day is not None and order_value is not None:
@@ -996,10 +1013,19 @@ class ConnectorService:
                 "max_notional_per_day",
                 total <= document.max_notional_per_day,
                 f"{total} of {document.max_notional_per_day} today",
-                AccountHalted(
+                ConstraintViolation(
                     f"account '{ref.key}' would exceed max_notional_per_day "
                     f"{document.max_notional_per_day}. Wait for the next UTC day.",
-                    reason="max_notional_per_day",
+                    problems=[
+                        {
+                            "field": "max_notional_per_day",
+                            "message": (
+                                f"today's notional would be {total}, above "
+                                f"max_notional_per_day {document.max_notional_per_day} by "
+                                f"{total - document.max_notional_per_day}"
+                            ),
+                        }
+                    ],
                 ),
             )
 
@@ -1082,10 +1108,18 @@ class ConnectorService:
                 "order_value",
                 False,
                 f"order value {order_value} is above the new cap {cap}",
-                AccountHalted(
+                ConstraintViolation(
                     f"order {request.client_order_id} is worth {order_value}, above the "
                     f"max_order_value {cap} of '{ref.key}'. Reduce the quantity.",
-                    reason="max_order_value",
+                    problems=[
+                        {
+                            "field": "max_order_value",
+                            "message": (
+                                f"order {request.client_order_id} is worth {order_value}, above "
+                                f"max_order_value {cap} by {order_value - cap}"
+                            ),
+                        }
+                    ],
                 ),
             )
 
