@@ -32,7 +32,7 @@ order routing across venues; no order entry or credential entry on mobile.
 | D4 | **Auth is a declarative step machine.** A connector declares an ordered tuple of `AuthStep` descriptors; each names its inputs (`FieldSpec`), never its rendering. Every client renders the same descriptors. The pending step is persisted server-side so a wizard resumes after a reload or from another client. |
 | D5 | **One vocabulary, `Decimal` everywhere.** Money and quantity are `Decimal` in Python and **strings** in JSON; a `float` is rejected at construction. Datetimes are aware UTC, written `...Z`. Documents use the envelope `{"ok", "schema", "data"}` of [Spec 13](13_CLI.md). |
 | D6 | **The account is the addressable unit**, written `<connector>:<account>`. It stores an `environment` (`SANDBOX` or `LIVE`) from `capabilities.environments`; the venue maps it to its own test host. |
-| D7 | **Secrets never leave the machine unencrypted.** Credentials and session tokens are stored encrypted by the connector service; the API returns `present: true` and a masked fingerprint only. No secret appears in logs, events, audit rows, errors or `repr`. |
+| D7 | **Secrets never leave the machine unencrypted.** Credentials and session tokens are stored encrypted by the connector service; the API returns `present: true` and a masked fingerprint only. No secret appears in logs, events, audit rows, errors or `repr`. Every string that originates at the venue — an error `message`, a venue `code`, an order or request id, an echoed header or any fragment of a request or response payload — is sanitized at the parse boundary before it reaches `details`, a log call, an audit row or an exception; a connector never relies on the message being the only echo. Sanitizing masks every known credential and session value in the string, bounds it and keeps it on one line; a venue `code` that fails its safe shape after masking is `UNKNOWN`, never the raw string. |
 | D8 | **Dry run by default; reaching a venue is an explicit state.** The service sends nothing unless the call carries `dry_run=false`. A `SANDBOX` account may send with a `max_order_value` cap and no `live_enabled`; a `LIVE` account needs `live_enabled` **and** `max_order_value`. A per-account `halt` file stops submits. Every submit writes an append-only audit row. The guard lives **only in the connector service**, never in a connector (C7, C12). |
 | D9 | **Idempotency and attribution are mandatory.** `client_order_id` is required and chosen by the caller. A repeat with the same content returns the existing `OrderAck` with `duplicate: true`; the same id with different content is `ORDER_DUPLICATE`. `open_orders` plus `fills_since` is the only reconciliation path; `UNKNOWN` is a legal status and is never guessed into `FILLED`. A connector binds a submitted `client_order_id` to a venue order only when its own evidence — an echoed venue order id, or exactly one order matching every attribute the venue echoes — identifies exactly one order. When zero or several match, the state is `UNKNOWN` and `cancel` raises `ORDER_UNKNOWN` whose `details.candidates` lists every `client_order_id` the venue cannot tell apart. A command whose target is not proven is never sent. |
 | D10 | **Constraints are normalized and enforced locally.** Each `Instrument` carries `tick_size`, `step_size`, `min_qty`, `max_qty`, `min_notional`. A violating request fails as `ORDER_CONSTRAINT` with `problems`, before any network call. A `MARKET` order has no limit price, so its `min_notional` is checked against `qty x reference_price` when the caller supplies one (a `Decimal`, never a float); without one the check is reported not-applicable, never silently satisfied. |
@@ -239,10 +239,17 @@ order id and binds an order only by the attributes it repeats back. Two orders t
 those attributes stay `UNKNOWN`, and a cancel for either is `ORDER_UNKNOWN` with `details.candidates`.
 It is the contract suite's attribution fixture and is deliberately not registered.
 
+Every fake also accepts an `echo_secret` constructor keyword. With it on, the venue behaves like the
+venues of D7: its rejection `message`, its error `code`, every venue order id, the ack `warnings`,
+the free-text order note (`reject_reason`) and every fill id echo one fixed marker
+(`ECHO_SECRET_MARKER`, a constant, not a credential or session token). The fake's parse boundary masks
+the marker before anything is stored, logged or raised, and the contract suite's behaviour 26 proves it
+(section 9).
+
 ## 9. The contract suite (`contract.py`)
 
 `ConnectorContract` is a pytest base class. A connector's test module subclasses it, provides the
-`config`, `connector` and `transport` fixtures and the credential hooks. It asserts:
+`config`, `connector` and `transport` fixtures and the credential hooks. It asserts 26 behaviours:
 
 1. Descriptor completeness (id pattern, names, tuples, first step `credentials`, capabilities).
 2. A `select` field has options; a `pattern` compiles; every field has a label and kind.
@@ -288,6 +295,13 @@ It is the contract suite's attribution fixture and is deliberately not registere
     `cancel` of either is `ORDER_UNKNOWN` with `details.candidates` naming both and **zero venue
     writes**. A connector that guesses fails the probe. Every connector runs behaviour 25; no connector
     may skip it.
+26. Venue strings are sanitized (D7). When the connector's venue-echo fixture returns a marker
+    (`echo_marker`), the suite checks it after `submit`, `cancel`, `open_orders` and `fills_since`: it
+    appears in no raised exception (`str`, `repr`, `details`), in no `OrderState`, `Fill` or `OrderAck`
+    field or `to_dict()`, and in no captured log record. A connector that never echoes a secret has no
+    marker and passes trivially — that is the point, not an opt-out. The fake's `echo_secret` mode
+    exercises every sink, and a local class that forwards the venue `code` raw fails the probe
+    (`tests/python/test_connector_contract.py`).
 
 ## 10. CLI and API surfaces (built by later cards)
 
@@ -333,6 +347,8 @@ output.
 - [ ] Behaviour 25 fails a connector that binds an ambiguous order: `fake` proves the echoed-id happy
   path, `fake-no-echo` proves `UNKNOWN` and `ORDER_UNKNOWN` with `details.candidates`, and a local
   guessing class fails the probe.
+- [ ] Behaviour 26: the `echo_secret` fake leaks its marker nowhere, and a local class forwarding the
+  venue `code` raw fails the probe.
 - [ ] No `float` in a model; no value of a credential field in any output.
 - [ ] A `SANDBOX` config resolves inside `hosts[SANDBOX]`; a shared host carries every declared marker
   on every request, and a `LIVE` request carries none.
