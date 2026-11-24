@@ -247,6 +247,9 @@ def _store_root() -> Path | None:
     ``ConnectorService`` builds a connector from its ``ConnectorConfig`` alone, so the fake
     resolves the application home itself. An explicit ``root`` argument wins over this.
     """
+    # Test-only connector and no service ``state_dir`` seam yet (CON-09), so this one lookup bends
+    # Spec 19's "environment is read only in the CLI" rule; the explicit ``root`` argument is the
+    # clean path when a caller has one.
     home = os.environ.get("VT_HOME", "").strip()
     return None if not home else Path(home).resolve() / "connectors"
 
