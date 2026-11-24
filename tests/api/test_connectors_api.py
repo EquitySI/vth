@@ -19,6 +19,8 @@ from vector_trading.connectors.errors import (
 from vector_trading.connectors.fake import OTP_CODE, FakeConnector, FakeOtpConnector
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.server.app import create_app
+from vector_trading.services.remote.errors import CommandForbidden
+from vector_trading.services.remote.scopes import MOBILE, REFUSED, check
 from vector_trading.services.settings import load_settings
 
 SECRET = "MARKER-s3cret-9f2c71"  # noqa: S105  (a test marker)
@@ -280,3 +282,43 @@ def test_no_response_ever_carries_the_secret(client: TestClient) -> None:
     texts.append(client.post(f"{acct()}/orders", json={"order": {"bogus": SECRET}}).text)
     texts.append(client.post(f"{acct()}/auth", json={"extra": SECRET}).text)
     assert all(SECRET not in text for text in texts)
+
+
+READ_PATHS = (
+    "connectors list",
+    "connectors show",
+    "connectors accounts",
+    "connectors doctor",
+    "connectors account",
+    "connectors instruments",
+    "connectors orders",
+    "connectors fills",
+)
+WRITE_PATHS = (
+    "connectors add",
+    "connectors auth",
+    "connectors enable",
+    "connectors disable",
+    "connectors halt",
+    "connectors resume",
+    "connectors remove",
+    "connectors submit",
+    "connectors cancel",
+)
+
+
+def test_remote_allow_list_has_the_read_surface_only() -> None:
+    assert set(READ_PATHS) <= set(MOBILE)
+    for path in WRITE_PATHS:
+        assert path in REFUSED
+        assert path not in MOBILE
+    no_target = {"connectors list", "connectors accounts"}
+    for path in READ_PATHS:
+        argv = path.split() if path in no_target else [*path.split(), "fake:a"]
+        assert check(argv) == path
+
+
+@pytest.mark.parametrize("path", ["submit", "cancel", "add", "auth"])
+def test_remote_mode_refuses_connectors_writes(path: str) -> None:
+    with pytest.raises(CommandForbidden):
+        check(["connectors", path, "fake:a"])
