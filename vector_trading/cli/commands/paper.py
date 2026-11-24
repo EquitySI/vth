@@ -255,71 +255,21 @@ def add(app: typer.Typer) -> None:
         risk: c.RiskArg = None,
     ) -> Result:
         """Target weights and order intents for the latest bar of a dataset."""
-        from vector_trading import _core
-        from vector_trading.host import evaluate
-        from vector_trading.services import backtest as backtest_service
-        from vector_trading.services import data as data_service
-        from vector_trading.services import profiles as profile_service
+        from vector_trading.services import paper
 
-        request = c.run_request(
-            env,
+        result = paper.signal_bar(
+            env.settings,
             alpha=alpha,
-            source=None,
             dataset=dataset,
             profile=profile,
-            param=param,
-            start=None,
-            end=None,
-            symbols=None,
-            config=None,
-            risk=risk,
-            sectors=None,
+            params=c.parse_params(param),
+            cash=cash,
+            holdings=_read_holdings(env, holdings),
+            risk=c.read_mapping(env, risk, "--risk"),
         )
-        spec = backtest_service.resolve_alpha(env.settings, request)
-        dataset_id = backtest_service.dataset_for(env.settings, spec, request)
-        panel = data_service.load_panel(env.settings, dataset_id)
-        weights = evaluate(spec, panel, request["params"]).to_list()
-        times = panel["datetime"].to_list()
-        symbols = panel["symbol"].to_list()
-        last = max(times)
-        raw = {
-            s: float(w)
-            for t, s, w in zip(times, symbols, weights, strict=True)
-            if t == last and w is not None and w == w
-        }
-        bars: dict[str, tuple[float, float, float, float, float]] = {}
-        for t, s, o, h, lo, cl, v in zip(
-            times,
-            symbols,
-            panel["open"].to_list(),
-            panel["high"].to_list(),
-            panel["low"].to_list(),
-            panel["close"].to_list(),
-            panel["volume"].to_list(),
-            strict=True,
-        ):
-            if t == last:
-                bars[s] = (o, h, lo, cl, v)
-        held = _read_holdings(env, holdings, bars)
-        cost = sum(q * p for q, p in held.values())
-        sim = _core.Simulator(
-            profile_service.get_profile(env.settings, profile),
-            {"initial_cash": cash + cost},
-            request["risk"],
-        )
-        if held:
-            sim.seed_positions(held)
-        out = sim.step(last, bars, raw)
-        data = {
-            "datetime": out["equity"]["datetime"],
-            "alpha": spec.name,
-            "profile": profile,
-            "targets": out["positions"],
-            "intents": sim.pending(),
-            "rejections": out["rejections"],
-        }
+        data = result.to_dict()
         text = render.join(
-            f"{spec.name} at {data['datetime']}",
+            f"{result.alpha} at {data['datetime']}",
             render.table(
                 data["targets"],
                 [
@@ -342,27 +292,24 @@ def add(app: typer.Typer) -> None:
         return Result("vt.signal.v1", data, text)
 
 
-def _read_holdings(
-    env: Env, source: str | None, bars: dict[str, tuple[float, float, float, float, float]]
-) -> dict[str, tuple[float, float]]:
-    """``symbol,qty[,avg_price]`` rows; the average price defaults to the last close."""
+def _read_holdings(env: Env, source: str | None) -> dict[str, tuple[float, float | None]]:
+    """``symbol,qty[,avg_price]`` rows; a missing average price uses the bar's close."""
     if source is None:
         return {}
     import csv
     import io
 
     text = c.text_arg(env, source if source == "-" or source.startswith("@") else f"@{source}")
-    held: dict[str, tuple[float, float]] = {}
+    held: dict[str, tuple[float, float | None]] = {}
     for row in csv.reader(io.StringIO(text)):
         if not row or row[0].strip().lower() in ("symbol", ""):
             continue
         try:
             symbol, qty = row[0].strip(), float(row[1])
-            price = float(row[2]) if len(row) > 2 and row[2].strip() else bars[symbol][3]
-        except (ValueError, IndexError, KeyError) as exc:
+            price = float(row[2]) if len(row) > 2 and row[2].strip() else None
+        except (ValueError, IndexError) as exc:
             raise ConfigError(
-                f"holdings row {row} must be symbol,qty[,avg_price] with a symbol in the data "
-                f"({exc})."
+                f"holdings row {row} must be symbol,qty[,avg_price] ({exc})."
             ) from exc
         held[symbol] = (qty, price)
     return held

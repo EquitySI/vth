@@ -287,6 +287,10 @@ Schemas: `vt.connectors.list.v1`, `.show.v1`, `.accounts.v1`, `.auth.v1`, `.acco
 Secret steps read their fields from a file or stdin (`--fields-file`), never from `ps`-visible flags.
 API paths live under `/api/v1/connectors/...` and use the status map of section 6. Mobile is read-only.
 
+### 10.1 `pbt live run` (one shot, D12)
+
+`pbt live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N [--max-orders-per-bar N] [--bar ISO8601] [--profile ID] [--dry-run|--live]` decides exactly one closed bar through the same `signal_bar` path as `pbt signal`, seeds `_core.Simulator` with the connector's `account()` cash and positions, lets that simulator apply `max_order_value`/`max_orders_per_bar` (section 7 of [Spec 15](15_PAPER_TRADING.md)), re-checks every `pending()` intent against the connector's normalized instrument constraints (D10) and submits it through `ConnectorService.submit` with `dry_run` unless `--live` is given. There is no loop and no scheduler; `client_order_id` is `<connector>-<account>-<bar_epoch>-<symbol>-<n>`, so a repeat on the same bar returns `duplicate: true` (D9). It refuses a missing account, an unauthenticated session, a halt file, an incomplete live guard when `--live` is given, a missing `--max-order-value` and a `--bar` older than `2 x interval`, and writes `vt.live.run.v1` with `{bar, alpha, account, dry_run, limits, intents, accepted, rejected, orders, errors, at}`; the guard remains the connector service's (D8, C7).
+
 ## 11. Waves, review rule
 
 | Wave | Cards | Gate |
