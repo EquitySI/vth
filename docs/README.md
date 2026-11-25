@@ -4,6 +4,8 @@
 |---|---|---|
 | [`database.md`](database.md) | UI and backend developers | The snapshot database schema, how to apply it, and the synthetic smoke data |
 | [`cli/`](cli/README.md) | Developers and AI agents who **implement** or **drive** the `pbt` command line | Every command, flag, input, output (Markdown and JSON), exit code, schema and build rule |
+| [`ADD_A_CONNECTOR.md`](ADD_A_CONNECTOR.md) | Developers adding a venue | The three venue modes, the renderer command, what a half may override, and the review checklist |
+| [`venue-template/`](venue-template/REQUIREMENTS.md) | Developers adding a venue | The one-input template, its requirement tags and the mutation matrix that proves them |
 
 The authoritative design lives in [`../specs/`](../specs/00_INDEX.md). The documents here restate the
 CLI parts of the specs in a form that can be implemented command by command, and they add worked

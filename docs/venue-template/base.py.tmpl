@@ -1,0 +1,493 @@
+"""The {{name}} flow every half inherits: connect, auth, read, submit, cancel, fills, doctor.
+
+Spec 34, section 6: this class holds the **flow**. The mapping — ``sign``, every ``parse_*``,
+``map_status``, ``map_error`` / ``ERROR_TABLE`` and the fills cursor — lives in ``wire.py`` and is
+never redefined here; a half overrides one of these methods only where the venue genuinely
+differs, and every such override runs the whole contract suite.
+
+The flow speaks the documented JSON protocol of the rendered skeleton (see ``NOTES.md``). Replace
+the paths, field names and body shapes with this venue's documented ones; leave the layering
+alone. It does not round, cap, halt or decide whether an order is allowed: core owns that, and the
+one local check is ``check_constraints`` before a write.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import replace
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any, ClassVar
+
+import httpx
+
+from vector_trading.connectors import (
+    AccountSnapshot,
+    AuthFailed,
+    AuthStep,
+    Check,
+    Connector,
+    ConnectorConfigError,
+    Constraints,
+    DuplicateOrder,
+    Environment,
+    FieldKind,
+    FillsPage,
+    Instrument,
+    OrderAck,
+    OrderRequest,
+    OrderState,
+    OrderStatus,
+    Position,
+    UnknownOrderState,
+    VenueUnavailable,
+    check_constraints,
+)
+
+# IF:core
+from vector_trading.connectors.venues import VenueBase
+# ENDIF
+
+# IF:core
+from .wire import (
+    HOSTS,
+    MARKERS,
+    dec,
+    fills_cursor,
+    map_error,
+    ms_to_dt,
+    parse_cursor,
+    parse_fill,
+    parse_instrument,
+    parse_order,
+    plain,
+    sign,
+)
+# ENDIF
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+__all__ = ["{{flow_class}}"]
+
+logger = logging.getLogger(__name__)
+
+_OPEN = {
+    OrderStatus.PENDING,
+    OrderStatus.NEW,
+    OrderStatus.PARTIALLY_FILLED,
+    OrderStatus.UNKNOWN,
+}
+_TIMEOUT_SECONDS = 15.0
+_MAX_PAGE = 1000
+
+
+def _body_text(body: Mapping[str, Any] | None) -> str:
+    """The exact bytes sent, and the exact bytes signed: canonical JSON with exact decimals."""
+    if body is None:
+        return ""
+    return json.dumps(body, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _json(text: str) -> dict[str, Any]:
+    """A response body with exact decimals; a JSON number never becomes a ``float``."""
+    parsed = json.loads(text or "{}", parse_float=Decimal)
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    """``Retry-After`` in seconds, or ``None`` when the header is absent or malformed."""
+    raw = response.headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+class {{flow_class}}({{base_parent}}):
+    """The {{name}} flow; never registered, inherited by each half (Spec 34, section 6)."""
+
+    #: C14: the complete host table and the marker data describe the venue, not this half.
+    hosts: ClassVar[Mapping[Environment, tuple[str, ...]]] = HOSTS
+    sandbox_headers: ClassVar[Mapping[str, str]] = {{base_markers}}
+
+    def __init__(
+        self,
+        config: Any,
+        http: httpx.AsyncClient | None = None,
+        clock: Any = None,
+    ) -> None:
+        super().__init__(config, http=http, clock=clock)
+        self._owns_http = False
+        self._api_key = ""
+        self._api_secret = ""
+        self._instruments: list[Instrument] | None = None
+        self._submitted: dict[str, tuple[tuple[Any, ...], OrderAck]] = {}
+        self._venue_ids: dict[str, str] = {}
+
+    # ------------------------------------------------------------------ transport
+
+    async def connect(self) -> None:
+        """Open the HTTP client once; a second call is a no-op (behaviour 4)."""
+        if self._connected:
+            return
+        if self._http is None:
+            self._http = httpx.AsyncClient(timeout=_TIMEOUT_SECONDS)
+            self._owns_http = True
+        self._mark_connected()
+
+    async def close(self) -> None:
+        """Close a client this connector opened; an injected one belongs to the caller."""
+        if self._owns_http and self._http is not None:
+            await self._http.aclose()
+            self._http = None
+        self._owns_http = False
+        self._mark_disconnected()
+
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: Mapping[str, Any] | None = None,
+        query: Mapping[str, str] | None = None,
+        signed: bool = True,
+    ) -> dict[str, Any]:
+        """One request: sign, add the sandbox markers, decode, map the venue's error envelope."""
+        self.require_connected()
+        if self._http is None:
+            raise VenueUnavailable(f"connector '{{id}}' has no HTTP client; call connect() first.")
+        text = _body_text(body)
+        headers: dict[str, str] = {"Accept": "application/json"}
+        if text:
+            headers["Content-Type"] = "application/json"
+        if signed:
+            timestamp = str(int(self.now().timestamp() * 1000))
+            headers["X-API-Key"] = self._api_key
+            headers["X-Timestamp"] = timestamp
+            headers["X-Signature"] = sign(
+                self._api_secret, f"{timestamp}\n{method.upper()}\n{path}\n{text}"
+            )
+        headers = self.request_headers(headers)  # REQ:request-headers
+        base = self.resolve_base_url(self.environment)
+        if base is None:
+            raise ConnectorConfigError(
+                f"connector '{{id}}' has no base URL for {self.environment.value}. "
+                "Set base_urls for the environment this half serves.",
+                field="base_url",
+            )
+        try:
+            response = await self._http.request(
+                method,
+                f"{base}{path}",
+                params=dict(query or {}),
+                content=text or None,
+                headers=headers,
+            )
+        except httpx.HTTPError:
+            raise VenueUnavailable(
+                f"the venue request failed before a response ('{{id}}' {method.upper()} {path}). "
+                "Check the network and retry."
+            ) from None
+        logger.debug("%s %s -> %s", method.upper(), path, response.status_code)
+        try:
+            payload = _json(response.text)
+        except ValueError:
+            payload = {}
+        envelope = payload.get("error")
+        if response.status_code >= 400 or isinstance(envelope, dict):
+            error: Mapping[str, Any] = envelope if isinstance(envelope, dict) else {}
+            raise map_error(
+                response.status_code,
+                str(error.get("code") or f"HTTP_{response.status_code}"),
+                str(error.get("message") or ""),
+                _retry_after(response),
+            )
+        return payload
+
+    # ------------------------------------------------------------------ authentication
+
+    def _validate(self, step: AuthStep, inputs: Mapping[str, str]) -> dict[str, str]:
+        """Reject an unknown field and every missing required one before a request (behaviour 6)."""
+        known = {spec.name for spec in step.fields}
+        for name in inputs:
+            if name not in known:
+                raise ConnectorConfigError(
+                    f"'{name}' is not a field of auth step '{step.id}'. "
+                    f"Use one of: {', '.join(sorted(known))}.",
+                    field=name,
+                )
+        values: dict[str, str] = {}
+        for spec in step.fields:
+            value = inputs.get(spec.name, "")
+            if spec.required and not value.strip():
+                raise ConnectorConfigError(
+                    f"auth step '{step.id}' needs '{spec.name}'.", field=spec.name
+                )
+            if spec.kind is FieldKind.SELECT and value not in spec.options:
+                raise ConnectorConfigError(
+                    f"'{spec.name}' must be one of: {', '.join(spec.options)}.", field=spec.name
+                )
+            values[spec.name] = value
+        return values
+
+    async def auth(self, inputs: dict[str, str]) -> AuthStep | None:
+        """Check the credentials with one signed read; the plan has a single step."""
+        self.require_connected()
+        step = self.next_step()
+        if step is None:
+            self._mark_authenticated()
+            return None
+        values = self._validate(step, inputs)
+        self._api_key = values["api_key"]
+        self._api_secret = values["api_secret"]
+        try:
+            await self._send("GET", "/v1/account")
+        except AuthFailed:
+            self._api_key = ""
+            self._api_secret = ""
+            raise
+        self._mark_authenticated()
+        return None
+
+    # ------------------------------------------------------------------ reads
+
+    async def instruments(self) -> list[Instrument]:
+        """Every tradable instrument, deterministic order, cached for the session (behaviour 9)."""
+        self.require_authenticated()
+        if self._instruments is None:
+            payload = await self._send("GET", "/v1/instruments")
+            rows = payload.get("instruments")
+            if not isinstance(rows, list):
+                raise ConnectorConfigError(
+                    "the instruments response has no 'instruments' list.", field="instruments"
+                )
+            self._instruments = sorted(
+                (parse_instrument(row) for row in rows), key=lambda item: item.symbol
+            )
+        return list(self._instruments)
+
+    async def _instrument(self, symbol: str) -> Instrument:
+        """One instrument by symbol; an unknown symbol is ``CONNECTOR_CONFIG``."""
+        for instrument in await self.instruments():
+            if instrument.symbol == symbol:
+                return instrument
+        raise ConnectorConfigError(
+            f"'{symbol}' is not an instrument of '{{id}}'. "
+            "Fetch the instrument list and use one of its symbols.",
+            field="symbol",
+        )
+
+    async def constraints(self, symbol: str) -> Constraints:
+        """The normalized constraints of one symbol (behaviour 10)."""
+        self.require_authenticated()
+        return Constraints.from_instrument(await self._instrument(symbol))
+
+    async def account(self) -> AccountSnapshot:
+        """Cash, equity, buying power and positions (behaviours 20 and 21 keep it JSON-native)."""
+        self.require_authenticated()
+        payload = await self._send("GET", "/v1/account")
+        positions: list[Position] = []
+        rows = payload.get("positions")
+        for row in rows if isinstance(rows, list) else []:
+            mark = row.get("mark_price")
+            qty = dec(row.get("qty"), "qty")
+            market_price = dec(mark, "mark_price") if mark else None
+            positions.append(
+                Position(
+                    symbol=str(row.get("symbol")),
+                    qty=qty,
+                    avg_price=dec(row.get("avg_price"), "avg_price"),
+                    market_price=market_price,
+                    market_value=qty * market_price if market_price is not None else None,
+                )
+            )
+        return AccountSnapshot(
+            account_id=self.config.account,
+            environment=self.environment,
+            currency="USDT",
+            cash=dec(payload.get("cash"), "cash"),
+            equity=dec(payload.get("equity"), "equity"),
+            buying_power=dec(payload.get("buying_power"), "buying_power"),
+            positions=tuple(sorted(positions, key=lambda item: item.symbol)),
+            at=self.now(),
+        )
+
+    # ------------------------------------------------------------------ orders
+
+    async def submit(self, order: OrderRequest) -> OrderAck:
+        """Submit idempotently on ``client_order_id`` (behaviours 11 to 14)."""
+        self.require_authenticated()
+        instrument = await self._instrument(order.symbol)
+        check_constraints(instrument, order)
+        content = (
+            order.symbol,
+            order.side,
+            order.type,
+            order.qty,
+            order.limit_price,
+            order.tif,
+            order.reduce_only,
+        )
+        remembered = self._submitted.get(order.client_order_id)
+        if remembered is not None:
+            previous, ack = remembered
+            if previous != content:
+                raise DuplicateOrder(
+                    f"client order id '{order.client_order_id}' was already used for different "
+                    "content. Choose a new id per intent.",
+                    client_order_id=order.client_order_id,
+                )
+            return replace(ack, duplicate=True)
+        body: dict[str, Any] = {
+            "client_order_id": order.client_order_id,
+            "symbol": order.symbol,
+            "side": order.side.value,
+            "type": order.type.value,
+            "qty": plain(order.qty),
+            "tif": order.tif.value,
+        }
+        if order.limit_price is not None:
+            body["limit_price"] = plain(order.limit_price)
+        payload = await self._send("POST", "/v1/orders", body=body)
+        row = payload.get("order")
+        if not isinstance(row, dict):
+            raise ConnectorConfigError("the submit response has no 'order'.", field="order")
+        state = parse_order(row, order.client_order_id)
+        ack = OrderAck(
+            client_order_id=state.client_order_id,
+            venue_order_id=state.venue_order_id,
+            status=state.status,
+            submitted_at=state.updated_at,
+        )
+        self._submitted[order.client_order_id] = (content, ack)
+        if state.venue_order_id is not None:
+            self._venue_ids[state.venue_order_id] = state.client_order_id
+        return ack
+
+    async def cancel(self, client_order_id: str) -> None:
+        """Cancel one open order; an order that is not open is ``ORDER_UNKNOWN`` (behaviour 16)."""
+        self.require_authenticated()
+        try:
+            await self._send("DELETE", f"/v1/orders/{client_order_id}")
+        except UnknownOrderState:
+            raise UnknownOrderState(
+                f"order '{client_order_id}' is not open at '{{id}}'; reconcile with open_orders "
+                "and fills_since before retrying.",
+                client_order_id=client_order_id,
+            ) from None
+
+    async def open_orders(self) -> list[OrderState]:
+        """The orders still open, one deterministic order (behaviour 15)."""
+        self.require_authenticated()
+        payload = await self._send("GET", "/v1/orders")
+        rows = payload.get("orders")
+        states: list[OrderState] = []
+        for row in rows if isinstance(rows, list) else []:
+            client_order_id = str(row.get("client_order_id") or "")
+            state = parse_order(row, client_order_id)
+            if state.venue_order_id is not None:
+                self._venue_ids[state.venue_order_id] = state.client_order_id
+            if state.status in _OPEN:
+                states.append(state)
+        return sorted(states, key=lambda item: item.client_order_id)
+
+    def _page_size(self) -> int:
+        """The fills page size option, bounded; a bad option is ``CONNECTOR_CONFIG``."""
+        raw = self.config.options.get("fills_page_size", "100")
+        try:
+            value = int(raw)
+        except ValueError:
+            raise ConnectorConfigError(
+                f"option fills_page_size must be an integer, got {raw!r}.",
+                field="fills_page_size",
+            ) from None
+        if not 1 <= value <= _MAX_PAGE:
+            raise ConnectorConfigError(
+                f"option fills_page_size must be 1..{_MAX_PAGE}, got {value}.",
+                field="fills_page_size",
+            )
+        return value
+
+    async def fills_since(self, cursor: str | None) -> FillsPage:
+        """The next page of fills after ``cursor``; a fill is bound only by an echoed id."""
+        self.require_authenticated()
+        after = parse_cursor(cursor)
+        payload = await self._send(
+            "GET",
+            "/v1/fills",
+            query={"cursor": fills_cursor(after), "limit": str(self._page_size())},
+        )
+        fills = []
+        rows = payload.get("fills")
+        for row in rows if isinstance(rows, list) else []:
+            venue_order_id = str(row.get("order_id") or "")
+            client_order_id = self._venue_ids.get(venue_order_id)
+            if client_order_id is None:
+                raise UnknownOrderState(
+                    f"the venue sent a fill for order {venue_order_id!r}, which this session "
+                    "never submitted. Reconcile with open_orders before booking it."
+                )
+            fills.append(parse_fill(row, client_order_id))
+        if not fills:
+            # An empty page echoes the cursor it was given; never a new token (behaviour 17).
+            return FillsPage((), cursor)
+        next_cursor = payload.get("next_cursor")
+        if not isinstance(next_cursor, str) or not next_cursor:
+            raise ConnectorConfigError(
+                "the fills response has fills but no next_cursor; the page cannot be resumed.",
+                field="cursor",
+            )
+        return FillsPage(tuple(fills), next_cursor)
+
+    # ------------------------------------------------------------------ doctor
+
+    async def doctor(self) -> list[Check]:
+        """Credentials, permissions, clock skew and IP allowlist, each with a fix (behaviour 23)."""
+        self.require_authenticated()
+        payload = await self._send("GET", "/v1/account")
+        checks = [
+            Check(
+                name="credentials",
+                ok=True,
+                detail="the signed account call succeeded.",
+                fix="",
+            )
+        ]
+        raw_permissions = payload.get("permissions")
+        permissions = [str(item) for item in raw_permissions] if isinstance(raw_permissions, list) else []
+        can_trade = "trade" in permissions
+        checks.append(
+            Check(
+                name="permissions",
+                ok=can_trade,
+                detail=f"the key reports: {', '.join(permissions) or 'no permissions'}.",
+                fix="" if can_trade else "Enable the Trade permission on the API key.",
+            )
+        )
+        time_payload = await self._send("GET", "/v1/time", signed=False)
+        skew = int(time_payload.get("server_ms", 0)) - int(self.now().timestamp() * 1000)
+        checks.append(
+            Check(
+                name="clock_skew",
+                ok=abs(skew) <= 5000,
+                detail=f"the local clock differs from the venue by {skew} ms.",
+                fix="" if abs(skew) <= 5000 else "Synchronize the host clock (NTP).",
+            )
+        )
+        allowed = bool(payload.get("ip_allowlisted"))
+        checks.append(
+            Check(
+                name="ip_allowlist",
+                ok=allowed,
+                detail=(
+                    "the venue lists this address as allowed."
+                    if allowed
+                    else "the venue does not list this address."
+                ),
+                fix="" if allowed else "Add this host's address to the API key's allowlist.",
+            )
+        )
+        return checks
