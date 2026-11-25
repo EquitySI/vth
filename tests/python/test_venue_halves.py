@@ -105,6 +105,35 @@ def test_two_venue_packages_do_not_collide(tmp_path: Path, monkeypatch: pytest.M
     assert_single_source(AlphaHalf)  # type: ignore[arg-type]
 
 
+def test_two_definitions_in_one_file_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A second ``def sign`` in the same wire.py is a copy, exactly like one in another file."""
+    package = tmp_path / "same_file_venue"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    wire = package / "wire.py"
+    wire.write_text(
+        "def sign(secret: str, payload: str) -> str:\n"
+        "    return 'first'\n"
+        "\n"
+        "def sign(secret: str, payload: str) -> str:\n"
+        "    return 'copy'\n",
+        encoding="utf-8",
+    )
+    (package / "half.py").write_text(
+        "from .wire import sign\n\n\nclass Half:\n    pass\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    module = importlib.import_module("same_file_venue.half")
+    with pytest.raises(AssertionError) as caught:
+        assert_single_source(module.Half)  # type: ignore[arg-type]
+    message = str(caught.value)
+    resolved = wire.resolve()
+    assert "sign" in message
+    assert f"{resolved}:1" in message, message
+    assert f"{resolved}:4" in message, message
+
+
 def test_an_external_half_redefining_sign_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

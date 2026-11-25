@@ -234,22 +234,25 @@ def _module_source(module_name: str) -> Path | None:
     return Path(source) if source else None
 
 
-def _defined_sealed_names(path: Path) -> set[str]:
-    """Sealed names defined at a module's top level or directly in one of its classes.
+def _sealed_definitions(path: Path) -> list[tuple[str, int]]:
+    """Sealed names defined in one module, with the line of each definition.
 
-    Imports are not definitions: a half that imports ``sign`` from ``wire.py`` is the intended
-    shape. A method that redefines a sealed name inside a class body is a definition and fails.
+    A definition is a top-level function/class, a method directly in a class body, or a
+    module/class-level assignment of a sealed name. Imports are not definitions: a half that
+    imports ``sign`` from ``wire.py`` is the intended shape. A second ``def sign`` in the same
+    file is a definition too, so the list keeps every occurrence rather than collapsing them
+    into one name.
     """
     tree = _parse(path)
     if tree is None:
-        return set()
-    found: set[str] = set()
+        return []
+    found: list[tuple[str, int]] = []
 
     def visit(body: list[ast.stmt]) -> None:
         for node in body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 if _is_sealed(node.name):
-                    found.add(node.name)
+                    found.append((node.name, node.lineno))
                 if isinstance(node, ast.ClassDef):
                     visit(node.body)
                 continue
@@ -258,7 +261,7 @@ def _defined_sealed_names(path: Path) -> set[str]:
                 targets = [item for item in node.targets if isinstance(item, ast.Name)]
             elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
                 targets = [node.target]
-            found.update(item.id for item in targets if _is_sealed(item.id))
+            found.extend((item.id, node.lineno) for item in targets if _is_sealed(item.id))
 
     visit(tree.body)
     return found
@@ -387,18 +390,19 @@ def assert_single_source(cls: type[Connector]) -> None:
     belong to ``wire.py``; a half that redefines one fails here, not at import (Spec 34,
     section 6). An external package calls this from its own suite.
     """
-    defined: dict[str, dict[Path, str]] = {}
+    defined: dict[str, list[tuple[Path, str, int]]] = {}
     for module, path in _sources_for(cls).items():
-        for name in _defined_sealed_names(path):
-            defined.setdefault(name, {}).setdefault(path.resolve(), module)
-    duplicated = {
-        name: sorted(modules.values()) for name, modules in defined.items() if len(modules) > 1
-    }
+        resolved = path.resolve()
+        for name, line in _sealed_definitions(path):
+            defined.setdefault(name, []).append((resolved, module, line))
+    duplicated = {name: sorted(entries) for name, entries in defined.items() if len(entries) > 1}
     assert not duplicated, (
-        "the venue mapping is written once, in wire.py, but a sealed name is defined in more "
-        f"than one module of {cls.__module__}'s import graph: "
+        "the venue mapping is written once, in wire.py, but a sealed name is defined more than "
+        f"once in {cls.__module__}'s import graph: "
         + "; ".join(
-            f"{name} in {', '.join(modules)}" for name, modules in sorted(duplicated.items())
+            f"{name} at "
+            + " and ".join(f"{path}:{line} ({module})" for path, module, line in entries)
+            for name, entries in sorted(duplicated.items())
         )
         + " (Spec 34, behaviour 27)"
     )
