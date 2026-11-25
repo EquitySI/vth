@@ -1,0 +1,309 @@
+# DNSE OpenAPI notes
+
+No secrets, no account numbers, no real email. Every placeholder here is obvious on purpose.
+
+## Base URLs
+
+| Environment | Host | Source |
+|---|---|---|
+| SANDBOX (UAT) | `https://openapi-uat.dnse.com.vn` | `servers[0].url` in the pinned document |
+| LIVE | `https://openapi.dnse.com.vn` | the vendor SDK's `DNSEClient` default and the examples |
+
+`hosts` declares both host sets (`SANDBOX: (openapi-uat.dnse.com.vn,)`,
+`LIVE: (openapi.dnse.com.vn,)`) and `base_urls` supplies the two defaults. The hosts are
+distinct, so `sandbox_headers` is empty: DNSE needs no marker. The constructor refuses a
+`base_url` outside `hosts[environment]` (`CONNECTOR_CONFIG`, `field: base_url`); a `SANDBOX`
+config resolving to `openapi.dnse.com.vn` and a `LIVE` config resolving to the UAT host are both
+refused. Every request header is built through `Connector.request_headers()`, which also writes
+the markers last for a venue that shares its hosts (Spec 33 C13). There is no separate
+production path prefix.
+
+## Pinned source
+
+| Item | Value |
+|---|---|
+| Repository | `https://github.com/dnse-tech/openapi-sdk` |
+| Commit | `aa55a5117de2534707bca6165b6738e1cc6fc6a4` (2026-10-05) |
+| OpenAPI document | `spec/dnse-openapi-2026-09-15.yaml` |
+| OpenAPI SHA-256 | `95f697391537ab01cb5850dc9c3c63951e29b1867d98a3b72ccd6e788df5b82a` |
+| Python SDK client | `python/dnse/api/client.py`, SHA-256 `5d17f502b98619b434f9d7d49f86f56978b1f6d54a79439147717aef14159769` |
+| Python signing helper | `python/dnse/api/common.py`, SHA-256 `0af0e3767c8fe3ec7b572da9f0d9fc3eda2bdd370e2475d13356c13179a09314` |
+| `version` header | `2026-07-23` (the document's example and the SDK's `DEFAULT_API_VERSION`) |
+
+The SDK is **not** vendored: the two rules below were read from it and reimplemented with
+`hmac`, `hashlib` and `httpx`.
+
+## Signing scheme
+
+Every request carries `X-API-Key`, `X-Aux-Date`, `X-Signature` and `version`. Order writes add
+`trading-token`.
+
+1. `X-Aux-Date` is an RFC 1123 GMT date: `Wed, 18 Mar 2026 16:14:37 GMT`. The clock is the
+   injected connector clock, so a skewed machine is visible in `doctor()`.
+2. `nonce` is 32 lowercase hex characters from `uuid.uuid4().hex`.
+3. The signing string is exactly:
+
+   ```
+   (request-target): <method lowercase> <path without query string>
+   x-aux-date: <the same date value>
+   nonce: <the nonce>
+   ```
+
+   The query string, the body and `X-API-Key` are not signed. The SDK's `build_signature` uses
+   the lowercase date header name in the second line and appends the nonce line only when a
+   nonce is sent.
+4. `signature = urlquote(base64(hmac_sha256(api_secret, signing_string)), safe="")` — the base64
+   is percent-encoded, so `+`, `/` and `=` become `%2B`, `%2F`, `%3D`.
+5. The header is assembled without spaces inside the fields:
+
+   ```
+   Signature keyId="<api_key>",algorithm="hmac-sha256",headers="(request-target) x-aux-date",signature="<encoded>",nonce="<nonce>"
+   ```
+
+The pinned document requires `X-Aux-Date`. The SDK's `get_date_header_name()` defaults to `Date`
+unless `DATE_HEADER` is set; the document is authoritative here, and the signature rule is
+identical with `x-aux-date` in both the header name and the signing string.
+
+## Auth steps
+
+1. `credentials` — `api_key` (text), `api_secret` (secret). The connector signs
+   `GET /accounts`; a 401/403 is `AuthFailed`. It reads the sub-account id (`accounts[].id`)
+   and uses the `account_no` option when set.
+2. `otp` — `otp_type` (select: `email_otp`, `smart_otp`) and `passcode` (optional six-digit
+   `otp`). This is the only place the second-factor requests happen:
+   - `otp_type=email_otp` with no `passcode` is the explicit send action:
+     `POST /registration/send-email-otp`. The same step is returned with a hint.
+   - A submitted `passcode` calls `POST /registration/trading-token` with
+     `{"otpType": "email_otp" | "smart_otp", "passcode": "..."}`.
+   - `smart_otp` without a passcode is `CONNECTOR_CONFIG` (`field: passcode`); no OTP is sent.
+   - The response's `tradingToken` is held as a **session** value with `expires_at = now + 8 h`.
+3. `complete` — the token is live. There is no human-free renewal: `refresh()` returns `False`.
+
+Expiry: the next `account`, `submit`, `cancel`, `open_orders` or `fills_since` raises
+`AuthRequired` whose `details.step` is the `otp` descriptor (a challenge with a five-minute
+local window). The connector never sends an email OTP on its own, and `connect()`, `account()`,
+`instruments()`, `constraints()` and `doctor()` never call either registration endpoint.
+
+`send-email-otp` works only for accounts whose second factor is Email OTP. `POST
+/registration/trading-token` answers HTTP 400 with code `OA-100` and the message `Invalid input:
+otpType is not registered for this account`; that becomes `AuthFailed` with
+`details.field = "otp_type"`, and `doctor()` reports it. `doctor()` reports `otp_method` and
+`clock_skew` as not checked (`ok: false`, detail starting `not checked:`) until a token has been
+minted or a DNSE `Date` header has been seen; green always has evidence behind it.
+
+## Endpoints used
+
+| Operation | Request |
+|---|---|
+| Accounts | `GET /accounts` |
+| Cash | `GET /accounts/{accountNo}/balances` |
+| Positions | `GET /accounts/{accountNo}/positions?marketType=STOCK` |
+| Buying power | `GET /accounts/{accountNo}/ppse?marketType=STOCK&symbol=…&price=…&loanPackageId=…` |
+| Loan packages | `GET /accounts/{accountNo}/loan-packages?marketType=STOCK&symbol=…` |
+| Instruments | `GET /market/instruments?securityGroupId=ST&limit=100&page=N` |
+| Trading rules | `GET /price/{symbol}/secdef?boardId=G1` |
+| Order book | `GET /accounts/{accountNo}/orders?marketType=STOCK&orderCategory=NORMAL&pageIndex=N&pageSize=…` |
+| Order detail | `GET /accounts/{accountNo}/orders/{orderId}?marketType=STOCK&orderCategory=NORMAL` |
+| Executions | `GET /accounts/{accountNo}/executions/{orderId}?marketType=STOCK&orderCategory=NORMAL` |
+| Send email OTP | `POST /registration/send-email-otp` |
+| Trading token | `POST /registration/trading-token` |
+| Submit | `POST /accounts/{accountNo}/orders?marketType=STOCK&orderCategory=NORMAL` |
+| Cancel | `DELETE /accounts/{accountNo}/orders/{orderId}?marketType=STOCK&orderCategory=NORMAL` |
+
+This card ships the `STOCK` market type only. `DERIVATIVE` (VN30 futures) and `BOND` are a later
+card; no endpoint or field for them is used here.
+
+## Order types
+
+`capabilities.order_types` is `("LIMIT",)` and `tifs` is `("DAY",)`. The document also accepts
+`MOK/MAK/MTL` (market), `ATO/ATC` (session) and `PLO` (after-hours). Those are not a plain core
+`MARKET` order: their remainder, price protection and auction rules differ by board and session,
+so mapping one of them to `MARKET` would promise semantics the venue does not give. This
+connector therefore sends `orderType: "LO"` only and refuses another type locally with
+`ORDER_CONSTRAINT` before any write.
+
+Submit body (the document's `NORMAL - STOCK` example):
+
+```json
+{"symbol": "ACB", "side": "NB", "orderType": "LO", "quantity": 100,
+ "price": 1000000, "loanPackageId": 5757}
+```
+
+`side` is `NB` (buy) / `NS` (sell). `loanPackageId` is mandatory; the connector takes the
+symbol's cash package (`initialRate == 1`) or the account option `loan_package_id`, and refuses
+with `CONNECTOR_CONFIG` (`field: loan_package_id`) when neither exists.
+
+## Constraints and the price band
+
+The pinned document publishes **no** tick, lot, minimum or maximum per instrument:
+`/market/instruments` carries identity only and `/price/{symbol}/secdef` carries the band. So:
+
+| Rule | Value | Basis |
+|---|---|---|
+| Round lot / `step_size` | 100 shares | exchange round-lot board (`G1`) |
+| `min_qty` | 100 shares | one round lot |
+| `tick_size` | 100 VND | coarsest step; a multiple is valid at every HOSE/HNX/UPCoM price |
+| HOSE `max_qty` | 500,000 shares | HOSE per-order cap |
+| HNX/UPCoM `max_qty` | 0 (no local cap) | not in the pinned document; the venue enforces it |
+| `min_notional` | 0 | no documented minimum value |
+
+Consequence, recorded as a delta: the local tick check is **conservative**. A HOSE price below
+50,000 VND is valid at a 10 or 50 VND step but is refused locally unless it is a multiple of
+100 VND. That never sends an off-tick price; the venue would accept some prices we refuse.
+
+The band comes from the `G1` row of `secdef`:
+
+- `basicPrice` → reference, `ceilingPrice` → ceiling, `floorPrice` → floor; all three are in
+  **thousands of VND** and are multiplied by 1000. Example: `basicPrice: 94.1` → 94,100 VND.
+- A limit price outside `[floor, ceiling]` is `ORDER_REJECTED` with `details.floor`,
+  `details.ceiling` and `details.reference` (VND strings), **before** the POST. Nothing is sent.
+- `securityStatus: HALT` or `symbolTradingSanctionStatusCode` in `{SUS, DTL}` is `AccountHalted`
+  (`reason: symbol_halted`) before the POST.
+- No `G1` row or a row without the three prices means the band is unavailable: the connector
+  does not guess one and lets the venue decide.
+
+## Units
+
+| Endpoint group | Unit |
+|---|---|
+| `/price/{symbol}/secdef` | thousands of VND (`94.1` = 94,100 VND) |
+| orders, executions, `ppse`, balances, positions | VND |
+| `/market/instruments` | no prices |
+
+The `/positions/{positionId}` STOCK example in the pinned document shows `costPrice: 28000`,
+`marketPrice: 25200`, confirming positions speak VND while `secdef` speaks thousands.
+
+## Field mapping
+
+| Venue field | Normalized field |
+|---|---|
+| `accounts[].id` | sub-account (`account_no` option, else the first) |
+| `stock.availableCash` | `AccountSnapshot.cash` |
+| `stock.totalCash` | equity part: `totalCash + Σ market_value - totalDebt` |
+| `stock.totalDebt` | subtracted from equity |
+| `ppse.pp0Buy` | `AccountSnapshot.buying_power` |
+| `positions[].openQuantity` (negative for `side: NS`) | `Position.qty` |
+| `positions[].costPrice` | `Position.avg_price` |
+| `positions[].marketPrice` | `Position.market_price` (null when 0/absent) |
+| `openQuantity × marketPrice` | `Position.market_value` (null when the mark is unknown) |
+| `symbol`, `marketId` (`STO`/`STX`/`UPX`) | `Instrument.symbol`, `.market` (`hose`/`hnx`/`upcom`) |
+| `securityGroupId == "ST"` | only cash stocks are accepted |
+| order `side` `NB`/`NS` | `BUY`/`SELL` |
+| order `quantity`, `price` | `OrderRequest.qty`, `.limit_price` (integers in VND) |
+| `orderStatus` | `OrderStatus` (see below) |
+| `orderType` | `LO`/`PLO` → `LIMIT`; `MOK`/`MAK`/`MTL` → `MARKET`; anything else keeps `LIMIT` and puts the raw word in `reject_reason` |
+| `executions[].reports[].lastQuantity/lastPrice/fillQuantity/feeRate` | `Fill` |
+| `executions[].reports[].modifiedDate` | `Fill.at` (UTC) |
+
+An unknown `orderType` is not silently treated as a member of the closed core vocabulary: it
+keeps `LIMIT` as the safe normalized value and the raw word is visible in `reject_reason`.
+
+Status words: `Pending`/`PendingNew` → `PENDING`, `New` → `NEW`, `PartiallyFilled` →
+`PARTIALLY_FILLED`, `Filled` → `FILLED`, `Canceled`/`Cancelled` → `CANCELED`, `Rejected` →
+`REJECTED`, `Expired`/`DoneForDay` → `EXPIRED`. `PendingReplace` and `PendingCancel` are
+`UNKNOWN` and stay visible in `open_orders` for reconciliation; an unrecognized word is
+`UNKNOWN` too, never guessed into `FILLED` or `CANCELED`.
+
+A fill id is `<venue order id>-<cumulative fillQuantity>`, because the execution reports identify
+a fill only by the cumulative quantity it brought the order to. The fills cursor is
+`dnse1|<UTC timestamp with microseconds>Z|<fill id>`; it is strictly-after and echoed unchanged
+on an empty page. It is not a venue cursor.
+
+## Buying power
+
+`/ppse` requires a symbol, a price and a `loanPackageId`, so `account()` asks for the configured
+`buying_power_symbol` (default `HPG`) at that symbol's reference price with its cash package. The
+number is the account's `pp0Buy`; this is a documented simplification, not a per-symbol maximum.
+Override it with the account options `buying_power_symbol` and `loan_package_id`.
+
+## Errors
+
+The error body is `{"status", "code", "message"}`. Mapping:
+
+| Venue signal | Core error |
+|---|---|
+| 401/403, or a refused signature/key | `AuthFailed` |
+| `OA-003` / other 4xx on submit | `OrderRejected`, `details.venue_code` kept, `retryable: false` |
+| `OA-009` or 5xx | `VenueUnavailable` |
+| 429 with `Retry-After`, else `X-Ratelimit-Reset` epoch | `RateLimited`, `details.retry_after` |
+| `OA-100` on `trading-token` | `AuthFailed`, `details.field = otp_type` |
+| 404 on a read | `ConnectorConfigError` |
+| cancel refused or an unknown/terminal order | `UnknownOrderState` |
+
+Both venue-controlled strings (`code` and `message`) are scrubbed by one `_clean` at the response
+boundary, before the log line, `map_error()` or `details` can see them. A value is copied only
+when it contains no configured field value and no live trading token; otherwise it is dropped.
+No signature, key, secret or token is ever in a message, log line, repr or `details`.
+
+## Rate limits
+
+The document shows `X-Ratelimit-Limit`, `X-Ratelimit-Remaining` and `X-Ratelimit-Reset` and
+examples with different limits per endpoint group (300 for account calls, 1,000–100,000 for
+market data). No fixed per-second policy is published, so the connector reacts to HTTP 429:
+`Retry-After` first, else the epoch `X-Ratelimit-Reset`, else one second. It does not invent a
+local rate limiter.
+
+## Permission requirements
+
+- An OpenAPI key and secret per environment (UAT and production keys differ).
+- The account's second factor must be registered and must match the submission:
+  `email_otp` or `smart_otp`. `OA-100` means it is not registered.
+- Order entry (`POST`/`DELETE`) needs the 8-hour `trading-token`; reads do not.
+- The pinned document documents no IP allowlist for API keys; `doctor()` says so instead of
+  guessing.
+
+## Fixtures
+
+These are sanitized response shapes from the pinned document's examples, not live recordings.
+Account numbers are `0000000001`/`0000000000`, names are `PLACEHOLDER …`, the trading token is
+`TOKEN-PLACEHOLDER-NOT-A-SECRET`, and no signature is stored. The mock in `testing.py` verifies
+the signature of every request it receives.
+
+| File | Shape |
+|---|---|
+| `accounts.json` | `GET /accounts` 200 |
+| `balances.json` | `GET …/balances` 200 |
+| `positions.json` | `GET …/positions` 200, STOCK + DERIVATIVE + CLOSED rows |
+| `ppse.json` | `GET …/ppse` 200 |
+| `loan_packages.json` | `GET …/loan-packages` 200, margin + cash packages |
+| `instruments.json` | `GET /market/instruments` 200, stocks + a future + an ETF |
+| `secdef.json` | `GET /price/{symbol}/secdef` 200, G1 + G4 boards |
+| `order.json` | `POST …/orders` 200 and the detail row |
+| `execution.json` | `GET …/executions/{orderId}` 200 with one report |
+| `errors.json` | 401/429/503/400/404 bodies, including `OA-100` |
+
+## Known limitations
+
+- **In-memory client-id maps.** `_venue_ids`/`_client_ids` live on one connector instance. A
+  fresh process reports a venue order as `dnse-<venue id>` in `open_orders`/`fills_since` instead
+  of the original `client_order_id`; DNSE's order body has no client-supplied id to recover it.
+  The caller reconciles by venue id, symbol, side and quantity; no order is lost or resent.
+- **Hardcoded tick/lot/cap.** The pinned document publishes no per-instrument tick, lot or cap;
+  the 100 VND tick, 100-share lot and 500,000-share HOSE cap are exchange-wide constants. A valid
+  HOSE price below 50,000 VND on the finer 10/50 VND tick can be refused locally. Nothing off-tick
+  reaches the venue, so this is a usability limit, not a money-safety one.
+- **Fixture venue signs with the connector's own `sign`.** A regression that changed both sides
+  identically would not be caught by the mock. `test_signing_known_answers` in
+  `tests/python/test_venue_halves.py` is the independent oracle for the signing rule, and the
+  fixture venue never reaches a real host.
+
+## Documented deltas
+
+1. `otp_type` is the descriptor field name; the request body key is the venue's `otpType`.
+   Core field names must match `[a-z][a-z0-9_]*`, so the camelCase spelling cannot be the
+   `FieldSpec.name`.
+2. `account()`, `open_orders()` and `fills_since()` require a live trading token. The venue
+   accepts those signed reads without one; this connector asks for the token first so an expired
+   session surfaces as `AuthRequired` with the OTP step on the next operation, as the card
+   requires. `instruments()`/`constraints()` (market data) and `doctor()` only need the key;
+   `doctor()` reports token expiry as a check.
+3. `refresh()` is `False`: the pinned document offers no non-interactive renewal, and an OTP is
+   not a refresh.
+4. The local tick/lot/max rules are the conservative exchange-wide values above, because the
+   document publishes none per instrument.
+5. `MARKET` is not offered (see "Order types").
+6. DNSE's order body has no client-supplied id, so idempotency is local: a repeat of the same
+   `client_order_id` with the same content returns the stored ack with `duplicate: true` and
+   sends nothing, and a different content is `ORDER_DUPLICATE`. If the network drops a `POST`
+   after the venue accepted it, the connector raises `VENUE_UNAVAILABLE` and stores no ack; the
+   caller reconciles with `open_orders` and `fills_since` (Spec 33 D9) and does not resend blindly.

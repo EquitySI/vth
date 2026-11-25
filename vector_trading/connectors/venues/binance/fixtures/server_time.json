@@ -1,0 +1,4 @@
+{
+  "request": {"method": "GET", "path": "/api/v3/time", "signed": false},
+  "response": {"status": 200, "headers": {}, "body": {"serverTime": 1767225600000}}
+}

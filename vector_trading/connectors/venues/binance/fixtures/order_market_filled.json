@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "POST", "path": "/api/v3/order", "signed": true,
+    "query": {"symbol": "BTCUSDT", "side": "SELL", "type": "MARKET", "quantity": "0.2", "newClientOrderId": "order-2", "newOrderRespType": "FULL"}
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "symbol": "BTCUSDT", "orderId": 1002, "orderListId": -1, "clientOrderId": "order-2",
+      "transactTime": 1767225601000, "price": "0.00000000", "origQty": "0.20000000",
+      "executedQty": "0.20000000", "origQuoteOrderQty": "0.00000000", "cummulativeQuoteQty": "11999.00000000",
+      "status": "FILLED", "timeInForce": "GTC", "type": "MARKET", "side": "SELL",
+      "workingTime": 1767225601000, "selfTradePreventionMode": "NONE",
+      "fills": [
+        {"price": "59990.00000000", "qty": "0.10000000", "commission": "5.99900000", "commissionAsset": "USDT", "tradeId": 501},
+        {"price": "60010.00000000", "qty": "0.10000000", "commission": "6.00100000", "commissionAsset": "USDT", "tradeId": 502}
+      ]
+    }
+  }
+}

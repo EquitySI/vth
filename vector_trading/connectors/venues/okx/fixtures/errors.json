@@ -1,0 +1,130 @@
+{
+  "rate_limited": {
+    "status": 429,
+    "headers": {"Retry-After": "1"},
+    "body": {"code": "50011", "msg": "Rate limit reached. Please refer to API documentation and throttle requests accordingly."}
+  },
+  "unavailable": {
+    "status": 503,
+    "headers": {},
+    "body": {"code": "50001", "msg": "Service temporarily unavailable. Please try again later."}
+  },
+  "timeout": {
+    "status": 500,
+    "headers": {},
+    "body": {"code": "50004", "msg": "API endpoint request timeout."}
+  },
+  "halted": {
+    "status": 200,
+    "headers": {},
+    "body": {"code": "50027", "msg": "This account is restricted from trading."}
+  },
+  "insufficient": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "0",
+      "msg": "",
+      "data": [
+        {
+          "clOrdId": "order-1",
+          "ordId": "",
+          "ts": "1767225600000",
+          "sCode": "51008",
+          "sMsg": "Order failed. Insufficient USDT balance in account"
+        }
+      ]
+    }
+  },
+  "instrument_paused": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "0",
+      "msg": "",
+      "data": [
+        {
+          "clOrdId": "order-1",
+          "ordId": "",
+          "ts": "1767225600000",
+          "sCode": "51022",
+          "sMsg": "Contract suspended."
+        }
+      ]
+    }
+  },
+  "duplicate": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "0",
+      "msg": "",
+      "data": [
+        {
+          "clOrdId": "order-1",
+          "ordId": "",
+          "ts": "1767225600000",
+          "sCode": "51016",
+          "sMsg": "Client order ID already exists."
+        }
+      ]
+    }
+  },
+  "order_not_found": {
+    "status": 200,
+    "headers": {},
+    "body": {"code": "51603", "msg": "Order does not exist.", "data": []}
+  },
+  "cancel_gone": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "0",
+      "msg": "",
+      "data": [
+        {
+          "clOrdId": "order-1",
+          "ordId": "680800019749904384",
+          "ts": "1767225601000",
+          "sCode": "51400",
+          "sMsg": "Order cancellation failed as the order has been filled, canceled or does not exist."
+        }
+      ]
+    }
+  },
+  "bad_passphrase": {
+    "status": 401,
+    "headers": {},
+    "body": {"code": "50105", "msg": "OK-ACCESS-PASSPHRASE incorrect."}
+  },
+  "bad_key": {
+    "status": 401,
+    "headers": {},
+    "body": {"code": "50111", "msg": "Invalid OK-ACCESS-KEY."}
+  },
+  "bad_signature": {
+    "status": 401,
+    "headers": {},
+    "body": {"code": "50113", "msg": "Invalid signature."}
+  },
+  "timestamp": {
+    "status": 401,
+    "headers": {},
+    "body": {"code": "50102", "msg": "Timestamp request expired."}
+  },
+  "ip_blocked": {
+    "status": 401,
+    "headers": {},
+    "body": {"code": "50110", "msg": "Your IP is not included in your API key's IP whitelist."}
+  },
+  "wrong_environment": {
+    "status": 401,
+    "headers": {},
+    "body": {"code": "50101", "msg": "APIKey does not match current environment."}
+  },
+  "no_permission": {
+    "status": 200,
+    "headers": {},
+    "body": {"code": "50120", "msg": "This API key doesn't have permission to use this function."}
+  }
+}

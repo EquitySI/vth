@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/accounts/0000000001/ppse",
+    "query": "marketType=STOCK&symbol=HPG&price=1000000&loanPackageId=5757"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "qmaxBuy": 13264,
+      "qmaxSell": 6190,
+      "price": 1000000,
+      "pp0Buy": 305167154
+    }
+  }
+}

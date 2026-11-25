@@ -1,0 +1,27 @@
+{
+  "request": {"method": "GET", "path": "/api/v3/openOrders", "signed": true},
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": [
+      {
+        "symbol": "BTCUSDT", "orderId": 1003, "orderListId": -1, "clientOrderId": "order-3",
+        "price": "99.50000000", "origQty": "0.40000000", "executedQty": "0.10000000",
+        "cummulativeQuoteQty": "9.95000000", "status": "PARTIALLY_FILLED", "timeInForce": "GTC",
+        "type": "LIMIT", "side": "BUY", "time": 1767225602000, "updateTime": 1767225603000, "isWorking": true
+      },
+      {
+        "symbol": "BTCUSDT", "orderId": 1001, "orderListId": -1, "clientOrderId": "order-1",
+        "price": "100.00000000", "origQty": "0.10000000", "executedQty": "0.00000000",
+        "cummulativeQuoteQty": "0.00000000", "status": "NEW", "timeInForce": "GTC",
+        "type": "LIMIT", "side": "BUY", "time": 1767225600123, "updateTime": 1767225600123, "isWorking": true
+      },
+      {
+        "symbol": "ETHUSDT", "orderId": 77, "orderListId": -1, "clientOrderId": "order-4",
+        "price": "0.00000000", "origQty": "1.00000000", "executedQty": "0.00000000",
+        "cummulativeQuoteQty": "0.00000000", "status": "FILLED", "timeInForce": "GTC",
+        "type": "MARKET", "side": "SELL", "time": 1767225604000, "updateTime": 1767225604000, "isWorking": true
+      }
+    ]
+  }
+}

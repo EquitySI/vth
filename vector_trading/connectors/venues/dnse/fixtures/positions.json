@@ -1,0 +1,94 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/accounts/0000000001/positions",
+    "query": "marketType=STOCK"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "positions": [
+        {
+          "id": 100001,
+          "symbol": "ACB",
+          "accountNo": "0000000001",
+          "marketType": "STOCK",
+          "status": "OPEN",
+          "loanPackageId": 5757,
+          "side": "NB",
+          "accumulateQuantity": 1000,
+          "tradeQuantity": 1000,
+          "closedQuantity": 0,
+          "openQuantity": 1000,
+          "overNightQuantity": 0,
+          "costPrice": 28000,
+          "marketPrice": 25200,
+          "breakEvenPrice": 28043.4752,
+          "createdDate": "2026-03-20T04:22:38.904283Z",
+          "modifiedDate": "2026-03-24T03:00:00.000000Z"
+        },
+        {
+          "id": 100002,
+          "symbol": "HPG",
+          "accountNo": "0000000001",
+          "marketType": "STOCK",
+          "status": "OPEN",
+          "loanPackageId": 5757,
+          "side": "NB",
+          "accumulateQuantity": 500,
+          "tradeQuantity": 500,
+          "closedQuantity": 0,
+          "openQuantity": 500,
+          "overNightQuantity": 0,
+          "costPrice": 24000,
+          "marketPrice": 24500,
+          "breakEvenPrice": 24036.75,
+          "createdDate": "2026-03-21T04:22:38.904283Z",
+          "modifiedDate": "2026-03-24T03:00:00.000000Z"
+        },
+        {
+          "id": 100003,
+          "symbol": "SHS",
+          "accountNo": "0000000001",
+          "marketType": "STOCK",
+          "status": "CLOSED",
+          "loanPackageId": 5757,
+          "side": "NB",
+          "accumulateQuantity": 300,
+          "tradeQuantity": 0,
+          "closedQuantity": 300,
+          "openQuantity": 0,
+          "overNightQuantity": 0,
+          "costPrice": 15600,
+          "marketPrice": 16000,
+          "breakEvenPrice": 15623.4,
+          "createdDate": "2026-03-10T04:22:38.904283Z",
+          "modifiedDate": "2026-03-20T03:00:00.000000Z"
+        },
+        {
+          "id": 178488852178882,
+          "symbol": "41I1G9000",
+          "accountNo": "0000000001",
+          "marketType": "DERIVATIVE",
+          "status": "OPEN",
+          "loanPackageId": 2279,
+          "side": "NS",
+          "accumulateQuantity": 12,
+          "tradeQuantity": 10,
+          "closedQuantity": 2,
+          "openQuantity": 10,
+          "overNightQuantity": 10,
+          "costPrice": 1855.4,
+          "marketPrice": 1931.5,
+          "breakEvenPrice": 1854.93962,
+          "createdDate": "2026-03-23T07:27:30.375891Z",
+          "modifiedDate": "2026-03-24T03:00:00.000000Z"
+        }
+      ],
+      "pageIndex": 0,
+      "pageSize": 20,
+      "pageNumber": 1,
+      "total": 4
+    }
+  }
+}

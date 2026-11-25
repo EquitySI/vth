@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). |
 | **Milestone** | M6 |
-| **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`), `tests/python/test_connector_contract.py` |
+| **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`), `vector_trading/connectors/venues/**` (the core sandbox halves), `tests/python/test_connector_contract.py`, `tests/python/test_venue_halves.py` |
 | **Amends** | [Spec 15](15_PAPER_TRADING.md) section 10 (the "custom broker" is this `Connector`), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (one Python carve-out) |
 | **Related** | [03 Data model](03_DATA_MODEL_AND_CONTRACTS.md) sections 9 and 10, [13 CLI](13_CLI.md), [15 Paper trading](15_PAPER_TRADING.md) sections 4.3 and 7, [20 Testing](20_TESTING_AND_QUALITY.md), [34 Sandbox and live halves](34_SANDBOX_LIVE_SPLIT.md) (D13 replaces D3), [35 Execution model](35_EXECUTION_MODEL.md) (D14 amends D12) |
 
@@ -373,11 +373,13 @@ output.
 ## 13. Checklist
 
 - [ ] `pytest tests/python/test_connector_contract.py -q` passes for `fake`, `fake-otp`,
-  `fake-shared` and `fake-no-echo`.
-- [ ] **With no venue installed**, `describe_all()` ids are exactly `fake`, `fake-otp` and
-  `fake-shared`, each with two `halves` entries (`SANDBOX` and `LIVE`), both `side: "core"`. After
-  CNX-02b they also include `binance`, `okx` and `dnse` (SANDBOX only); after CNX-04 each of them
-  serves LIVE from the external package ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 9).
+  `fake-shared` and `fake-no-echo`, and `pytest tests/python/test_venue_halves.py -q` passes each
+  core sandbox half.
+- [ ] With the core halves, `describe_all()` ids are exactly `binance`, `dnse`, `fake`, `fake-otp`,
+  `fake-shared` and `okx`: the three fakes serve both environments (`side: "core"` for each half);
+  `binance`, `okx` and `dnse` are SANDBOX-only until CNX-04 installs their LIVE half from the
+  external package ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 9). With no venue installed the ids
+  are exactly `fake`, `fake-otp` and `fake-shared`, each with two `halves` entries.
 - [ ] `resolve(id, env)` never returns a class that does not serve `env`; two classes on one
   `(id, env)` key fail `discover()` naming both modules (C15).
 - [ ] Behaviour 27: a half that redefines `sign` fails, and a half that overrides `submit` passes all

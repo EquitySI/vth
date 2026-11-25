@@ -1,0 +1,46 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v5/trade/order",
+    "query": {"instId": "BTC-USDT", "clOrdId": "order-m"},
+    "signed": true
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "0",
+      "msg": "",
+      "data": [
+        {
+          "instType": "SPOT",
+          "instId": "BTC-USDT",
+          "tgtCcy": "base_ccy",
+          "ordId": "680800019749904385",
+          "clOrdId": "order-m",
+          "tag": "",
+          "px": "",
+          "sz": "0.00001",
+          "ordType": "market",
+          "side": "buy",
+          "posSide": "net",
+          "tdMode": "cash",
+          "accFillSz": "0.00001",
+          "fillPx": "50000",
+          "tradeId": "744876981",
+          "fillSz": "0.00001",
+          "fillTime": "1767225601000",
+          "avgPx": "50000",
+          "state": "filled",
+          "fee": "-0.0005",
+          "feeCcy": "USDT",
+          "rebate": "0",
+          "rebateCcy": "USDT",
+          "reduceOnly": "false",
+          "cTime": "1767225600000",
+          "uTime": "1767225601000"
+        }
+      ]
+    }
+  }
+}

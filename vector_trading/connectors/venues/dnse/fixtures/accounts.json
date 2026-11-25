@@ -1,0 +1,24 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/accounts"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "name": "PLACEHOLDER CUSTOMER",
+      "custodyCode": "000C000000",
+      "investorId": "0000000000",
+      "accounts": [
+        {
+          "id": "0000000001",
+          "dealAccount": false,
+          "derivativeAccount": false,
+          "derivative": {
+            "status": "INACTIVE"
+          }
+        }
+      ]
+    }
+  }
+}

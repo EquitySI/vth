@@ -1,0 +1,16 @@
+{
+  "rate_limited": {"status": 429, "headers": {"Retry-After": "7"}, "body": {"code": -1003, "msg": "Too many requests; current limit is placeholder."}},
+  "ip_banned": {"status": 418, "headers": {"Retry-After": "300"}, "body": {"code": -1003, "msg": "Way too much request weight used; IP banned."}},
+  "timestamp": {"status": 400, "headers": {}, "body": {"code": -1021, "msg": "Timestamp for this request is outside of the recvWindow."}},
+  "bad_signature": {"status": 400, "headers": {}, "body": {"code": -1022, "msg": "Signature for this request is not valid."}},
+  "bad_key": {"status": 401, "headers": {}, "body": {"code": -2015, "msg": "Invalid API-key, IP, or permissions for action."}},
+  "filter_failure": {"status": 400, "headers": {}, "body": {"code": -1013, "msg": "Filter failure: NOTIONAL"}},
+  "rejected": {"status": 400, "headers": {}, "body": {"code": -2010, "msg": "Account has insufficient balance for requested action."}},
+  "trading_disabled": {"status": 400, "headers": {}, "body": {"code": -2010, "msg": "This account may not place or cancel orders."}},
+  "duplicate": {"status": 400, "headers": {}, "body": {"code": -2010, "msg": "Duplicate order sent."}},
+  "cancel_unknown": {"status": 400, "headers": {}, "body": {"code": -2011, "msg": "Unknown order sent."}},
+  "no_such_order": {"status": 400, "headers": {}, "body": {"code": -2013, "msg": "Order does not exist."}},
+  "unavailable": {"status": 503, "headers": {}, "body": {"code": -1008, "msg": "Server is currently overloaded with other requests."}},
+  "timeout": {"status": 504, "headers": {}, "body": {"code": -1007, "msg": "Timeout waiting for response from backend server. Send status unknown; execution status unknown."}},
+  "bad_symbol": {"status": 400, "headers": {}, "body": {"code": -1121, "msg": "Invalid symbol."}}
+}

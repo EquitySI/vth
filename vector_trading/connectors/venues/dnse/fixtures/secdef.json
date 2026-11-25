@@ -1,0 +1,86 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/price/ACB/secdef",
+    "query": "boardId=G1"
+  },
+  "response": {
+    "status": 200,
+    "body": [
+      {
+        "marketId": "STO",
+        "boardId": "G1",
+        "isin": "VN000000PLACEHOLDER",
+        "symbol": "ACB",
+        "productGrpId": "STO",
+        "securityGroupId": "ST",
+        "basicPrice": 1000,
+        "ceilingPrice": 1200,
+        "floorPrice": 800,
+        "securityStatus": "NO_HALT",
+        "symbolAdminStatusCode": "NRM",
+        "symbolTradingMethodStatusCode": "NRM",
+        "symbolTradingSanctionStatusCode": "NRM",
+        "finalTradeDate": null,
+        "listingDate": "2020-12-09T00:00:00Z",
+        "time": "2026-03-24 10:00:00.000"
+      },
+      {
+        "marketId": "STO",
+        "boardId": "G4",
+        "isin": "VN000000PLACEHOLDER",
+        "symbol": "ACB",
+        "productGrpId": "STO",
+        "securityGroupId": "ST",
+        "basicPrice": 1000,
+        "ceilingPrice": 1200,
+        "floorPrice": 800,
+        "securityStatus": "NO_HALT",
+        "symbolAdminStatusCode": "NRM",
+        "symbolTradingMethodStatusCode": "NRM",
+        "symbolTradingSanctionStatusCode": "NRM",
+        "finalTradeDate": null,
+        "listingDate": "2020-12-09T00:00:00Z",
+        "time": "2026-03-24 10:00:00.000"
+      }
+    ]
+  },
+  "symbols": {
+    "HPG": {
+      "marketId": "STO",
+      "boardId": "G1",
+      "isin": "VN000000PLACEHOLDER",
+      "symbol": "HPG",
+      "productGrpId": "STO",
+      "securityGroupId": "ST",
+      "basicPrice": 1000,
+      "ceilingPrice": 1200,
+      "floorPrice": 800,
+      "securityStatus": "NO_HALT",
+      "symbolAdminStatusCode": "NRM",
+      "symbolTradingMethodStatusCode": "NRM",
+      "symbolTradingSanctionStatusCode": "NRM",
+      "finalTradeDate": null,
+      "listingDate": "2007-11-15T00:00:00Z",
+      "time": "2026-03-24 10:00:00.000"
+    },
+    "SHS": {
+      "marketId": "STX",
+      "boardId": "G1",
+      "isin": "VN000000PLACEHOLDER",
+      "symbol": "SHS",
+      "productGrpId": "STX",
+      "securityGroupId": "ST",
+      "basicPrice": 1000,
+      "ceilingPrice": 1200,
+      "floorPrice": 800,
+      "securityStatus": "NO_HALT",
+      "symbolAdminStatusCode": "NRM",
+      "symbolTradingMethodStatusCode": "NRM",
+      "symbolTradingSanctionStatusCode": "NRM",
+      "finalTradeDate": null,
+      "listingDate": "2009-06-25T00:00:00Z",
+      "time": "2026-03-24 10:00:00.000"
+    }
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/accounts/0000000001/executions/1001",
+    "query": "marketType=STOCK&orderCategory=NORMAL"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "id": 1001,
+      "side": "NB",
+      "accountNo": "0000000001",
+      "symbol": "ACB",
+      "price": 1000000,
+      "quantity": 100,
+      "orderType": "LO",
+      "loanPackageId": 5757,
+      "orderCategory": "NORMAL",
+      "orderStatus": "Filled",
+      "fillQuantity": 100,
+      "lastQuantity": 100,
+      "lastPrice": 1000000,
+      "averagePrice": 1000000,
+      "transDate": "2026-03-24",
+      "taxRate": 0,
+      "exchangeFeeRate": 0.00027,
+      "feeRate": 0.00027,
+      "leaveQuantity": 0,
+      "canceledQuantity": 0,
+      "error": "",
+      "marketType": "STOCK",
+      "priceSecure": 1000000,
+      "createdDate": "2026-03-24T03:00:00.000000Z",
+      "modifiedDate": "2026-03-24T03:00:00.000001Z",
+      "reports": [
+        {
+          "id": 1001,
+          "side": "NB",
+          "accountNo": "0000000001",
+          "symbol": "ACB",
+          "price": 1000000,
+          "quantity": 100,
+          "orderType": "LO",
+          "orderStatus": "Filled",
+          "fillQuantity": 100,
+          "lastQuantity": 100,
+          "lastPrice": 1000000,
+          "averagePrice": 1000000,
+          "transDate": "2026-03-24",
+          "createdDate": "2026-03-24T03:00:00.000000Z",
+          "modifiedDate": "2026-03-24T03:00:00.000001Z",
+          "taxRate": 0,
+          "exchangeFeeRate": 0,
+          "feeRate": 0.00027,
+          "leaveQuantity": 0,
+          "canceledQuantity": 0,
+          "error": "",
+          "priceSecure": 1000000,
+          "loanPackageId": 5757
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v5/trade/fills-history",
+    "query": {"instType": "SPOT"},
+    "signed": true
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "0",
+      "msg": "",
+      "data": [
+        {
+          "instType": "SPOT",
+          "instId": "BTC-USDT",
+          "tradeId": "744876981",
+          "ordId": "680800019749904384",
+          "clOrdId": "order-1",
+          "billId": "744876980",
+          "subType": "1",
+          "tag": "",
+          "fillPx": "50000",
+          "fillSz": "0.0005",
+          "fillPnl": "0",
+          "side": "buy",
+          "posSide": "net",
+          "execType": "T",
+          "feeCcy": "USDT",
+          "fee": "-0.025",
+          "ts": "1767225601000",
+          "fillTime": "1767225601000",
+          "feeRate": "-0.001",
+          "tradeQuoteCcy": "USDT"
+        },
+        {
+          "instType": "SPOT",
+          "instId": "BTC-USDT",
+          "tradeId": "744876983",
+          "ordId": "680800019749904386",
+          "clOrdId": "order-2",
+          "billId": "744876982",
+          "subType": "2",
+          "tag": "",
+          "fillPx": "51000",
+          "fillSz": "0.0003",
+          "fillPnl": "0",
+          "side": "sell",
+          "posSide": "net",
+          "execType": "M",
+          "feeCcy": "USDT",
+          "fee": "-0.0153",
+          "ts": "1767225602000",
+          "fillTime": "1767225602000",
+          "feeRate": "-0.001",
+          "tradeQuoteCcy": "USDT"
+        }
+      ]
+    }
+  }
+}
