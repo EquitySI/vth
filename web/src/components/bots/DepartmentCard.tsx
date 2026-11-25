@@ -1,4 +1,5 @@
 import type { BotInfo, Department } from "../../api/bots-types";
+import { useI18n } from "../../lib/i18n";
 import { ActionMenu, BotRow, type MenuItem } from "./BotRow";
 
 export interface DepartmentCardProps {
@@ -36,11 +37,12 @@ export function DepartmentCard({
   onToggleBotEnabled,
   onDeleteBot,
 }: DepartmentCardProps) {
+  const { t } = useI18n();
   const deptMenu: MenuItem[] = [
     ...(onManage
       ? [
           {
-            label: "Manage",
+            label: t("bots.menuManage"),
             onClick: () => onManage(department),
           },
         ]
@@ -48,7 +50,7 @@ export function DepartmentCard({
     ...(onEdit
       ? [
           {
-            label: "Edit",
+            label: t("bots.menuEdit"),
             onClick: () => onEdit(department),
           },
         ]
@@ -56,7 +58,7 @@ export function DepartmentCard({
     ...(onMoveUp
       ? [
           {
-            label: "Move up",
+            label: t("bots.menuMoveUp"),
             disabled: !canMoveUp,
             onClick: () => onMoveUp(department),
           },
@@ -65,7 +67,7 @@ export function DepartmentCard({
     ...(onMoveDown
       ? [
           {
-            label: "Move down",
+            label: t("bots.menuMoveDown"),
             disabled: !canMoveDown,
             onClick: () => onMoveDown(department),
           },
@@ -74,7 +76,7 @@ export function DepartmentCard({
     ...(onDelete
       ? [
           {
-            label: "Delete",
+            label: t("bots.delete"),
             danger: true,
             onClick: () => onDelete(department),
           },
@@ -114,12 +116,12 @@ export function DepartmentCard({
               <p className="mt-1 text-xs text-muted line-clamp-2">{department.description}</p>
             )}
           </div>
-          <ActionMenu items={deptMenu} label={`Actions for ${department.name}`} />
+          <ActionMenu items={deptMenu} label={t("bots.actionsFor", { name: department.name })} />
         </div>
 
-        <ul className="mt-3 flex flex-col divide-y divide-line/30" aria-label={`Members of ${department.name}`}>
+        <ul className="mt-3 flex flex-col divide-y divide-line/30" aria-label={t("bots.membersOf", { name: department.name })}>
           {orderedBots.length === 0 ? (
-            <li className="p-3 text-xs text-muted text-center italic">No bots in this department</li>
+            <li className="p-3 text-xs text-muted text-center italic">{t("bots.emptyDepartment")}</li>
           ) : (
             orderedBots.map((bot) => {
               const isHead = department.head === bot.id;

@@ -2,6 +2,7 @@ import { MoreVertical } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { BotInfo, Department } from "../../api/bots-types";
+import { useI18n } from "../../lib/i18n";
 import { Badge } from "../ui";
 import { BotAvatar } from "./BotAvatar";
 
@@ -14,11 +15,13 @@ export interface MenuItem {
 
 export function ActionMenu({
   items,
-  label = "Actions",
+  label: given,
 }: {
   items: MenuItem[];
   label?: string;
 }) {
+  const { t } = useI18n();
+  const label = given ?? t("bots.actions");
   const [open, setOpen] = useState(false);
   const [focusIndex, setFocusIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -155,18 +158,19 @@ export function BotRow({
   onToggleEnabled,
   onDelete,
 }: BotRowProps) {
+  const { t } = useI18n();
   const navigate = useNavigate();
-  const harnessText = `${bot.harness.name ?? "default"} · ${bot.harness.model ?? "default"}`;
+  const harnessText = `${bot.harness.name ?? t("bots.default")} · ${bot.harness.model ?? t("bots.default")}`;
 
   const menuItems: MenuItem[] = [
     {
-      label: "Open",
+      label: t("bots.menuOpen"),
       onClick: () => navigate(`/bots/${bot.id}`),
     },
     ...(onMoveTo
       ? [
           {
-            label: "Move to...",
+            label: t("bots.menuMoveTo"),
             onClick: () => onMoveTo(bot),
           },
         ]
@@ -174,7 +178,7 @@ export function BotRow({
     ...(department && onMoveUp
       ? [
           {
-            label: "Move up",
+            label: t("bots.menuMoveUp"),
             disabled: !canMoveUp,
             onClick: () => onMoveUp(bot),
           },
@@ -183,7 +187,7 @@ export function BotRow({
     ...(department && onMoveDown
       ? [
           {
-            label: "Move down",
+            label: t("bots.menuMoveDown"),
             disabled: !canMoveDown,
             onClick: () => onMoveDown(bot),
           },
@@ -192,7 +196,7 @@ export function BotRow({
     ...(department && onMakeHead
       ? [
           {
-            label: isHead ? "Clear head" : "Make head",
+            label: t(isHead ? "bots.clearHead" : "bots.makeHead"),
             onClick: () => onMakeHead(bot),
           },
         ]
@@ -200,7 +204,7 @@ export function BotRow({
     ...(onToggleEnabled
       ? [
           {
-            label: bot.enabled ? "Disable" : "Enable",
+            label: t(bot.enabled ? "bots.menuDisable" : "bots.menuEnable"),
             onClick: () => onToggleEnabled(bot),
           },
         ]
@@ -208,7 +212,7 @@ export function BotRow({
     ...(onDelete
       ? [
           {
-            label: "Delete",
+            label: t("bots.delete"),
             danger: true,
             onClick: () => onDelete(bot),
           },
@@ -228,15 +232,15 @@ export function BotRow({
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-medium text-sm text-fg truncate">{bot.name}</span>
             <span className="font-mono text-xs text-muted">@{bot.id}</span>
-            {isHead && <Badge kind="accent" title="Manages this department">Head</Badge>}
-            {!bot.enabled && <Badge kind="warn">Disabled</Badge>}
+            {isHead && <Badge kind="accent" title={t("bots.headTitle")}>{t("bots.head")}</Badge>}
+            {!bot.enabled && <Badge kind="warn">{t("bots.disabled")}</Badge>}
           </div>
           <span className="text-xs text-muted truncate">{harnessText}</span>
         </div>
       </div>
 
       <div className="flex items-center shrink-0">
-        <ActionMenu items={menuItems} label={`Actions for ${bot.name}`} />
+        <ActionMenu items={menuItems} label={t("bots.actionsFor", { name: bot.name })} />
       </div>
     </li>
   );

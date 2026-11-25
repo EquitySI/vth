@@ -12,6 +12,7 @@ import {
   chatSessionsList,
 } from "../../api/commands";
 import { type StreamHandle } from "../../api/transport";
+import { useI18n } from "../../lib/i18n";
 import { Badge, Loading } from "../ui";
 
 export interface BotChatPaneProps {
@@ -19,6 +20,7 @@ export interface BotChatPaneProps {
 }
 
 export function BotChatPane({ bot }: BotChatPaneProps) {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -135,7 +137,7 @@ export function BotChatPane({ bot }: BotChatPaneProps) {
         }
       }
     } catch (err) {
-      setStreamingText((prev) => prev + `\n\n[Error: ${String(err)}]`);
+      setStreamingText((prev) => prev + `\n\n${t("botChat.errorLine", { error: String(err) })}`);
     } finally {
       setIsSending(false);
       streamHandleRef.current = null;
@@ -163,30 +165,30 @@ export function BotChatPane({ bot }: BotChatPaneProps) {
             className="btn btn-primary flex w-full items-center justify-center gap-2"
             onClick={handleNewChat}
             disabled={!bot.enabled}
-            title={!bot.enabled ? "This bot is disabled on the PC." : undefined}
+            title={!bot.enabled ? t("botChat.disabled") : undefined}
           >
-            <Plus size={16} /> New chat
+            <Plus size={16} /> {t("botChat.newChat")}
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-2">
           {sessionsQuery.isLoading ? (
-            <Loading label="Loading chats..." />
+            <Loading label={t("botChat.loadingChats")} />
           ) : sessionsQuery.isError ? (
             <div className="p-3 text-center">
               <p className="text-bad text-xs">
-                {sessionsQuery.error instanceof Error ? sessionsQuery.error.message : "Error loading chats"}
+                {sessionsQuery.error instanceof Error ? sessionsQuery.error.message : t("botChat.errorChats")}
               </p>
               <button
                 type="button"
                 onClick={() => void sessionsQuery.refetch()}
                 className="btn btn-sm mt-2 text-xs"
               >
-                Retry
+                {t("bots.retry")}
               </button>
             </div>
           ) : sessions.length === 0 ? (
-            <div className="p-4 text-center text-xs text-muted">No chats with this bot yet.</div>
+            <div className="p-4 text-center text-xs text-muted">{t("botChat.noChats")}</div>
           ) : (
             <div className="space-y-1">
               {sessions.map((s) => (
@@ -201,15 +203,15 @@ export function BotChatPane({ bot }: BotChatPaneProps) {
                 >
                   <div className="min-w-0 flex-1 truncate pr-2">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate">{s.title || "Untitled Chat"}</span>
+                      <span className="truncate">{s.title || t("botChat.untitled")}</span>
                       {s.schedule_id && (
                         <Badge kind="accent" title={s.schedule_id}>
-                          Scheduled
+                          {t("botChat.scheduled")}
                         </Badge>
                       )}
                     </div>
                     <div className="text-[10px] text-muted flex items-center gap-1.5 mt-0.5">
-                      <span>{s.message_count} msgs</span>
+                      <span>{t("botChat.msgs", { n: s.message_count })}</span>
                       <span>·</span>
                       <span>{new Date(s.updated_at).toLocaleTimeString()}</span>
                     </div>
@@ -218,7 +220,7 @@ export function BotChatPane({ bot }: BotChatPaneProps) {
                     type="button"
                     onClick={(e) => void handleDeleteSession(e, s.id)}
                     className="opacity-0 group-hover:opacity-100 hover:text-bad p-1"
-                    title="Delete session"
+                    title={t("botChat.deleteSession")}
                   >
                     <Trash2 size={13} />
                   </button>
@@ -238,12 +240,12 @@ export function BotChatPane({ bot }: BotChatPaneProps) {
             <span className="font-mono text-muted text-[11px]">@{bot.id}</span>
             <span className="text-muted">·</span>
             <span className="text-muted text-[11px]">
-              {bot.harness.name ?? "default"} · {bot.harness.model ?? "default"}
+              {bot.harness.name ?? t("bots.default")} · {bot.harness.model ?? t("bots.default")}
             </span>
           </div>
           {selectedSessionId && (
             <div className="text-xs text-muted">
-              <span>Session: {selectedSessionId}</span>
+              <span>{t("botChat.session", { id: selectedSessionId })}</span>
             </div>
           )}
         </div>
@@ -251,16 +253,16 @@ export function BotChatPane({ bot }: BotChatPaneProps) {
         {/* Messages View */}
         <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4">
           {sessionDetailQuery.isLoading && selectedSessionId ? (
-            <Loading label="Loading messages..." />
+            <Loading label={t("botChat.loadingMessages")} />
           ) : messages.length === 0 && !streamingText ? (
             <div className="flex h-full flex-col items-center justify-center text-center text-muted">
               <BotIcon size={40} className="mb-2 text-line" />
-              <div className="text-sm font-medium">Ready to chat with {bot.name}</div>
+              <div className="text-sm font-medium">{t("botChat.ready", { name: bot.name })}</div>
               <div className="text-xs text-muted max-w-sm mt-1">
-                {bot.description || "Ask quantitative questions, request code reviews, or iterate on alpha strategies."}
+                {bot.description || t("botChat.readyAbout")}
               </div>
               {!bot.enabled && (
-                <div className="mt-2 text-xs text-warn">This bot is disabled on the PC.</div>
+                <div className="mt-2 text-xs text-warn">{t("botChat.disabled")}</div>
               )}
             </div>
           ) : (
@@ -304,7 +306,7 @@ export function BotChatPane({ bot }: BotChatPaneProps) {
           {streamingText && (
             <div className="flex flex-col items-start">
               <div className="mb-1 flex items-center gap-1.5 text-[10px] text-muted">
-                <span className="font-semibold uppercase text-accent">ASSISTANT (streaming)</span>
+                <span className="font-semibold uppercase text-accent">{t("botChat.streaming")}</span>
               </div>
               <div className="max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap bg-hover text-fg rounded-bl-none border border-line">
                 {streamingText}
@@ -318,7 +320,7 @@ export function BotChatPane({ bot }: BotChatPaneProps) {
         <div className="border-t border-line bg-bg/40 p-3">
           <div className="flex gap-2">
             <textarea
-              aria-label={`Prompt for ${bot.name}`}
+              aria-label={t("botChat.promptFor", { name: bot.name })}
               value={inputPrompt}
               onChange={(e) => setInputPrompt(e.target.value)}
               onKeyDown={(e) => {
@@ -329,8 +331,8 @@ export function BotChatPane({ bot }: BotChatPaneProps) {
               }}
               placeholder={
                 !bot.enabled
-                  ? "This bot is disabled on the PC."
-                  : "Type a message (Enter to send, Shift+Enter for newline)..."
+                  ? t("botChat.disabled")
+                  : t("botChat.placeholder")
               }
               rows={2}
               disabled={isSending || !bot.enabled}
@@ -342,9 +344,9 @@ export function BotChatPane({ bot }: BotChatPaneProps) {
                   type="button"
                   onClick={handleStop}
                   className="btn bg-bad hover:bg-bad/80 text-white flex items-center gap-1 px-3 py-2 text-xs"
-                  title="Stop generation"
+                  title={t("botChat.stopGeneration")}
                 >
-                  <Square size={14} /> Stop
+                  <Square size={14} /> {t("botChat.stop")}
                 </button>
               ) : (
                 <button
@@ -352,9 +354,9 @@ export function BotChatPane({ bot }: BotChatPaneProps) {
                   onClick={() => void handleSend()}
                   disabled={!inputPrompt.trim() || isSending || !bot.enabled}
                   className="btn btn-primary flex items-center gap-1 px-3 py-2 text-xs"
-                  title="Send message"
+                  title={t("botChat.sendMessage")}
                 >
-                  <Send size={14} /> Send
+                  <Send size={14} /> {t("botChat.send")}
                 </button>
               )}
             </div>

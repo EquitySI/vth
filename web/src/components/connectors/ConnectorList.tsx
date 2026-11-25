@@ -1,26 +1,26 @@
 import type { Descriptor } from "../../api/connectors";
+import { useI18n } from "../../lib/i18n";
+import { markup } from "../RichText";
 import { Badge, Empty } from "../ui";
 
 /** The installed connectors: name, description, environments and capability chips. */
 export function ConnectorList({ connectors, selected, onSelect }: { connectors: Descriptor[]; selected: string | null; onSelect: (id: string) => void }) {
+  const { t } = useI18n();
   if (connectors.length === 0) {
     return (
-      <Empty>
-        No connectors are installed. Install a connector package that registers itself in the
-        {" "}<code>vector_trading.connectors</code> entry-point group, then reload this page.
-      </Empty>
+      <Empty>{markup(t("connectors.noneInstalled"))}</Empty>
     );
   }
   return (
-    <ul className="flex flex-col gap-2" aria-label="Connectors">
+    <ul className="flex flex-col gap-2" aria-label={t("connectors.title")}>
       {connectors.map((c) => {
         const caps = c.capabilities;
         const chips = [
           ...caps.markets,
           ...caps.order_types,
-          ...(caps.supports_cancel ? ["cancel"] : []),
-          ...(caps.supports_partial_fill ? ["partial fills"] : []),
-          ...(caps.supports_stream ? ["stream"] : []),
+          ...(caps.supports_cancel ? [t("connectors.chipCancel")] : []),
+          ...(caps.supports_partial_fill ? [t("connectors.chipPartialFills")] : []),
+          ...(caps.supports_stream ? [t("connectors.chipStream")] : []),
         ];
         return (
           <li key={c.id}>

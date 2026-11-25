@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import type { BotInfo, Department, DepartmentEditInput } from "../../api/bots-types";
+import { useI18n } from "../../lib/i18n";
 import { Modal } from "../ui";
 
 export interface MakeHeadDialogProps {
@@ -19,6 +20,7 @@ export function MakeHeadDialog({
   onClose,
   onSubmit,
 }: MakeHeadDialogProps) {
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,16 +45,14 @@ export function MakeHeadDialog({
   return (
     <Modal
       title={
-        mode === "make"
-          ? `Make ${bot.name} the head of ${department.name}?`
-          : `Stop ${bot.name} being the head of ${department.name}?`
+        t(mode === "make" ? "bots.makeHeadTitle" : "bots.stopHeadTitle", { bot: bot.name, dept: department.name })
       }
       onClose={onClose}
       width={520}
       footer={
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("bots.cancel")}
           </button>
           <button
             type="submit"
@@ -60,7 +60,7 @@ export function MakeHeadDialog({
             className="btn btn-primary"
             disabled={busy}
           >
-            {busy ? "Saving…" : mode === "make" ? "Make head" : "Clear head"}
+            {t(busy ? "bots.saving" : mode === "make" ? "bots.makeHead" : "bots.clearHead")}
           </button>
         </div>
       }
@@ -76,24 +76,18 @@ export function MakeHeadDialog({
         {mode === "make" ? (
           <>
             <p className="text-sm text-fg">
-              {bot.name} will manage the bots of {department.name}: read and change their
-              instructions, skills, memory, files and settings, enable and disable them, create new
-              bots in {department.name}, take bots out of it, hand them tasks and manage their
-              schedules.
+              {t("bots.headPowers", { bot: bot.name, dept: department.name })}
             </p>
             <p className="text-sm text-fg">
-              A head cannot touch other departments or the chief of staff, cannot change who is
-              head, cannot give a bot platform access or extra arguments, and cannot delete a bot
-              without your confirmation.
+              {t("bots.headLimits")}
             </p>
             {currentHead && (
-              <p className="text-sm text-fg">{currentHead} stops being the head.</p>
+              <p className="text-sm text-fg">{t("bots.stopsBeingHead", { name: currentHead })}</p>
             )}
           </>
         ) : (
           <p className="text-sm text-fg">
-            {bot.name} keeps its own data and chats but can no longer manage the other bots of{" "}
-            {department.name}.
+            {t("bots.keepsData", { bot: bot.name, dept: department.name })}
           </p>
         )}
       </form>

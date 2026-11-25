@@ -2,12 +2,16 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { errorText } from "../../api/cli";
 import { checkOrder, keys, type OrderRequest, type OrderResult, type OrderType, type Side, submitOrder, useInstruments } from "../../api/connectors";
+import { useI18n } from "../../lib/i18n";
+import { markup } from "../RichText";
 import { Badge, Modal } from "../ui";
+import { orderProblem } from "./orderProblem";
 
 const newId = () => `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 /** An order ticket: a dry run first, then a separate "Send live" that needs the typed account name. */
 export function OrderTicket({ accountKey, account, orderTypes }: { accountKey: string; account: string; orderTypes: OrderType[] }) {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const instruments = useInstruments(accountKey);
   const [symbol, setSymbol] = useState("");
@@ -56,60 +60,60 @@ export function OrderTicket({ accountKey, account, orderTypes }: { accountKey: s
   };
 
   return (
-    <section className="card flex flex-col gap-3 p-4" aria-label="Order ticket">
-      <h3 className="font-semibold">Order ticket</h3>
-      <form onSubmit={dryRun} className="grid grid-cols-2 gap-3" aria-label="Order">
-        <label className="flex flex-col gap-1">Symbol
+    <section className="card flex flex-col gap-3 p-4" aria-label={t("connectors.orderTicket")}>
+      <h3 className="font-semibold">{t("connectors.orderTicket")}</h3>
+      <form onSubmit={dryRun} className="grid grid-cols-2 gap-3" aria-label={t("connectors.orderForm")}>
+        <label className="flex flex-col gap-1">{t("connectors.symbol")}
           <select className="input" value={symbol} onChange={(e) => changed(setSymbol)(e.target.value)}>
-            <option value="">Choose…</option>
+            <option value="">{t("connectors.choose")}</option>
             {instruments.data?.map((i) => <option key={i.symbol} value={i.symbol}>{i.symbol}</option>)}
           </select>
         </label>
-        <label className="flex flex-col gap-1">Side
+        <label className="flex flex-col gap-1">{t("connectors.side")}
           <select className="input" value={side} onChange={(e) => changed(setSide)(e.target.value as Side)}><option>BUY</option><option>SELL</option></select>
         </label>
-        <label className="flex flex-col gap-1">Type
+        <label className="flex flex-col gap-1">{t("connectors.type")}
           <select className="input" value={type} onChange={(e) => changed(setType)(e.target.value as OrderType)}>{orderTypes.map((t) => <option key={t}>{t}</option>)}</select>
         </label>
-        <label className="flex flex-col gap-1">Quantity
+        <label className="flex flex-col gap-1">{t("connectors.quantity")}
           <input className="input" inputMode="decimal" autoComplete="off" value={qty} onChange={(e) => changed(setQty)(e.target.value)} />
         </label>
         {type === "LIMIT" ? (
-          <label className="flex flex-col gap-1">Limit price
+          <label className="flex flex-col gap-1">{t("connectors.limitPrice")}
             <input className="input" inputMode="decimal" autoComplete="off" value={price} onChange={(e) => changed(setPrice)(e.target.value)} />
           </label>
         ) : (
-          <label className="flex flex-col gap-1">Reference price
+          <label className="flex flex-col gap-1">{t("connectors.referencePrice")}
             <input className="input" inputMode="decimal" autoComplete="off" value={ref} onChange={(e) => changed(setRef)(e.target.value)} />
           </label>
         )}
         {instrument && (
           <p className="col-span-2 text-xs text-muted">
-            Tick {instrument.tick_size} · step {instrument.step_size} · min qty {instrument.min_qty} · max qty {instrument.max_qty} · min notional {instrument.min_notional}
+            {t("connectors.instrumentLimits", { tick: instrument.tick_size, step: instrument.step_size, min: instrument.min_qty, max: instrument.max_qty, notional: instrument.min_notional })}
           </p>
         )}
         <div className="col-span-2" aria-live="polite">
-          {qty && local.map((p) => <p key={p.message} className="text-warn">{p.message}</p>)}
+          {qty && local.map((p) => <p key={p.message} className="text-warn">{orderProblem(t, p.message)}</p>)}
         </div>
         <div className="col-span-2 flex gap-2">
-          <button className="btn" type="submit" disabled={busy || !instrument || !qty || local.length > 0}>Dry run</button>
-          <button className="btn btn-primary" type="button" disabled={busy || !dry?.would_submit} onClick={() => setConfirming(true)}>Send live…</button>
+          <button className="btn" type="submit" disabled={busy || !instrument || !qty || local.length > 0}>{t("connectors.dryRun")}</button>
+          <button className="btn btn-primary" type="button" disabled={busy || !dry?.would_submit} onClick={() => setConfirming(true)}>{t("connectors.sendLiveMore")}</button>
         </div>
       </form>
       <div aria-live="polite" className="text-bad whitespace-pre-wrap">{error}</div>
       {dry && (
         <div role="status" className="flex flex-col gap-1">
-          <p>Dry run: <Badge kind={dry.would_submit ? "up" : "down"}>would_submit: {String(dry.would_submit)}</Badge></p>
-          <ul>{dry.risk.checks.map((c) => <li key={c.name}><Badge kind={c.ok ? "up" : "down"}>{c.ok ? "ok" : "fail"}</Badge> {c.name} <span className="text-muted">{c.detail}</span></li>)}</ul>
+          <p>{t("connectors.dryRunResult")} <Badge kind={dry.would_submit ? "up" : "down"}>would_submit: {String(dry.would_submit)}</Badge></p>
+          <ul>{dry.risk.checks.map((c) => <li key={c.name}><Badge kind={c.ok ? "up" : "down"}>{t(c.ok ? "connectors.ok" : "connectors.fail")}</Badge> {c.name} <span className="text-muted">{c.detail}</span></li>)}</ul>
           {dry.problems.map((p) => <p key={p.field + p.message} className="text-warn">{p.field}: {p.message}</p>)}
         </div>
       )}
-      {sent?.ack && <p role="status">Sent: <Badge kind="up">{sent.ack.status}</Badge> {sent.ack.client_order_id}</p>}
+      {sent?.ack && <p role="status">{t("connectors.sent")} <Badge kind="up">{sent.ack.status}</Badge> {sent.ack.client_order_id}</p>}
       {confirming && (
-        <Modal title="Send live order" onClose={() => { setConfirming(false); setTyped(""); }} width={480}
-          footer={<button className="btn btn-primary" disabled={busy || typed !== account} onClick={() => void sendLive()}>Send live</button>}>
-          <p>This sends {side} {qty} {symbol} ({type}) to <b>{accountKey}</b>. Type the account name <code>{account}</code> to confirm.</p>
-          <label className="mt-2 flex flex-col gap-1">Account name
+        <Modal title={t("connectors.sendLiveTitle")} onClose={() => { setConfirming(false); setTyped(""); }} width={480}
+          footer={<button className="btn btn-primary" disabled={busy || typed !== account} onClick={() => void sendLive()}>{t("connectors.sendLive")}</button>}>
+          <p>{markup(t("connectors.sendAbout", { side, qty, symbol, type, key: accountKey, account }))}</p>
+          <label className="mt-2 flex flex-col gap-1">{t("connectors.accountName")}
             <input className="input" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
           </label>
         </Modal>

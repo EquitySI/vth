@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import type { ScheduleInfo } from "../../api/schedules-types";
+import { useI18n } from "../../lib/i18n";
 import { ActionMenu, type MenuItem } from "../bots/BotRow";
 import { Badge } from "../ui";
 import { formatLocalTime } from "./TriggerPicker";
@@ -34,19 +35,20 @@ export function ScheduleList({
   onEdit,
   onDelete,
 }: ScheduleListProps) {
+  const { t } = useI18n();
   return (
     <div data-testid="schedule-list" className="overflow-x-auto rounded-xl border border-line bg-panel">
       <table className="grid">
         <thead>
           <tr>
-            {showBot && <th scope="col">Bot</th>}
-            <th scope="col">Name</th>
-            <th scope="col">Trigger</th>
-            <th scope="col">Status</th>
-            <th scope="col">Next run</th>
-            <th scope="col">Last run</th>
+            {showBot && <th scope="col">{t("schedules.bot")}</th>}
+            <th scope="col">{t("bots.name")}</th>
+            <th scope="col">{t("schedules.trigger")}</th>
+            <th scope="col">{t("schedules.statusLabel")}</th>
+            <th scope="col">{t("schedules.nextRun")}</th>
+            <th scope="col">{t("schedules.lastRun")}</th>
             <th scope="col" className="r">
-              Actions
+              {t("bots.actions")}
             </th>
           </tr>
         </thead>
@@ -55,13 +57,13 @@ export function ScheduleList({
             const key = scheduleKey(item);
             const running = runningKeys?.has(key) ?? false;
             const menu: MenuItem[] = [
-              { label: "Run now", disabled: running, onClick: () => onRun(item) },
+              { label: t("schedules.runNow"), disabled: running, onClick: () => onRun(item) },
               {
-                label: item.enabled ? "Pause" : "Resume",
+                label: t(item.enabled ? "schedules.pause" : "schedules.resume"),
                 onClick: () => onTogglePause(item),
               },
-              { label: "Edit", onClick: () => onEdit(item) },
-              { label: "Delete", danger: true, onClick: () => onDelete(item) },
+              { label: t("bots.menuEdit"), onClick: () => onEdit(item) },
+              { label: t("bots.delete"), danger: true, onClick: () => onDelete(item) },
             ];
 
             return (
@@ -94,7 +96,7 @@ export function ScheduleList({
                   <div className="font-mono text-xs text-muted">{item.id}</div>
                   {running && (
                     <div className="mt-1 text-[11px] text-muted">
-                      Keep this page open until the run finishes; leaving stops it.
+                      {t("schedules.keepOpen")}
                     </div>
                   )}
                 </td>
@@ -102,7 +104,7 @@ export function ScheduleList({
                 <td className="whitespace-nowrap">
                   <div className="flex items-center gap-1.5">
                     <ScheduleStatusBadge status={item.status} />
-                    {running && <Badge kind="accent">Running…</Badge>}
+                    {running && <Badge kind="accent">{t("schedules.running")}</Badge>}
                   </div>
                 </td>
                 <td className="whitespace-nowrap font-mono text-xs">
@@ -121,7 +123,7 @@ export function ScheduleList({
                   )}
                 </td>
                 <td className="r">
-                  <ActionMenu items={menu} label={`Actions for ${item.name}`} />
+                  <ActionMenu items={menu} label={t("bots.actionsFor", { name: item.name })} />
                 </td>
               </tr>
             );

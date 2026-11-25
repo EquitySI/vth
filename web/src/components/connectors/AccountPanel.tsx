@@ -5,13 +5,16 @@ import {
   type AccountView, accountStatus, disableAccount, enableAccount, haltAccount, keys, removeAccount, resumeAccount,
   type Descriptor, STATUS_KIND, useAccountDoctor, useAccountFills, useAccountOrders, useAccountSnapshot,
 } from "../../api/connectors";
+import { useI18n } from "../../lib/i18n";
 import { DataTable } from "../DataTable";
+import { markup } from "../RichText";
 import { Badge, Loading, Modal, Stat } from "../ui";
 import { DoctorList } from "./DoctorList";
 import { OrderTicket } from "./OrderTicket";
 
 /** One account: state, controls, snapshot, positions, orders, fills, doctor and the order ticket. */
 export function AccountPanel({ account, connector, onAuthenticate, onRemoved }: { account: AccountView; connector: Descriptor; onAuthenticate: () => void; onRemoved: () => void }) {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const status = accountStatus(account);
   const ready = account.session.present;
@@ -30,7 +33,7 @@ export function AccountPanel({ account, connector, onAuthenticate, onRemoved }: 
     try { await fn(); setDialog(null); setTyped(""); setCap(""); setReason(""); await qc.invalidateQueries({ queryKey: keys.all }); } catch (e) { setError(errorText(e)); }
   };
   const remove = async () => {
-    if (!confirm(`Remove the credentials of ${account.key}? Its order audit and halt file stay.`)) return;
+    if (!confirm(t("connectors.removeConfirm", { key: account.key }))) return;
     await act(async () => { await removeAccount(account.key); onRemoved(); });
   };
   const isLive = account.environment === "LIVE";
@@ -41,14 +44,14 @@ export function AccountPanel({ account, connector, onAuthenticate, onRemoved }: 
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-base font-semibold">{account.key}</h2>
         <Badge kind={isLive ? "warn" : "accent"}>{account.environment.toLowerCase()}</Badge>
-        <Badge kind={STATUS_KIND[status]}>{status}</Badge>
-        <span className="text-muted">cap {account.max_order_value ?? "none"}</span>
+        <Badge kind={STATUS_KIND[status]}>{t(`connectors.status.${status}`)}</Badge>
+        <span className="text-muted">{t("connectors.cap", { cap: account.max_order_value ?? t("connectors.capNone") })}</span>
         <div className="ml-auto flex gap-2">
-          {(!ready || snapshot.isError) && <button className="btn" onClick={onAuthenticate}>Authenticate</button>}
-          {account.halted ? <button className="btn" onClick={() => void act(() => resumeAccount(account.key))}>Resume</button> : <button className="btn" onClick={() => setDialog("halt")}>Halt</button>}
-          <button className="btn" onClick={() => setDialog("enable")}>Enable live…</button>
-          {account.live_enabled && <button className="btn" onClick={() => void act(() => disableAccount(account.key))}>Disable live</button>}
-          <button className="btn" onClick={() => void remove()}>Remove</button>
+          {(!ready || snapshot.isError) && <button className="btn" onClick={onAuthenticate}>{t("connectors.authenticate")}</button>}
+          {account.halted ? <button className="btn" onClick={() => void act(() => resumeAccount(account.key))}>{t("connectors.resume")}</button> : <button className="btn" onClick={() => setDialog("halt")}>{t("connectors.halt")}</button>}
+          <button className="btn" onClick={() => setDialog("enable")}>{t("connectors.enableLive")}</button>
+          {account.live_enabled && <button className="btn" onClick={() => void act(() => disableAccount(account.key))}>{t("connectors.disableLive")}</button>}
+          <button className="btn" onClick={() => void remove()}>{t("connectors.remove")}</button>
         </div>
       </div>
       <div aria-live="polite" className="text-bad whitespace-pre-wrap">{error}</div>
@@ -56,46 +59,46 @@ export function AccountPanel({ account, connector, onAuthenticate, onRemoved }: 
       {ready && (snapshot.isLoading ? <Loading /> : snapshot.isError ? <p className="text-bad">{errorText(snapshot.error)}</p> : snap && (
         <>
           <div className="grid grid-cols-3 gap-3">
-            <Stat label="Cash">{snap.cash} {snap.currency}</Stat>
-            <Stat label="Equity">{snap.equity} {snap.currency}</Stat>
-            <Stat label="Buying power">{snap.buying_power} {snap.currency}</Stat>
+            <Stat label={t("paper.cash")}>{snap.cash} {snap.currency}</Stat>
+            <Stat label={t("paper.equity")}>{snap.equity} {snap.currency}</Stat>
+            <Stat label={t("connectors.buyingPower")}>{snap.buying_power} {snap.currency}</Stat>
           </div>
-          <h3 className="font-semibold">Positions</h3>
-          <DataTable columns={["symbol", "qty", "avg price", "market price", "market value"]} rows={snap.positions.map((p) => [p.symbol, p.qty, p.avg_price, p.market_price, p.market_value])} />
+          <h3 className="font-semibold">{t("connectors.positions")}</h3>
+          <DataTable columns={[t("connectors.colSymbol"), t("connectors.colQty"), t("connectors.colAvgPrice"), t("connectors.colMarketPrice"), t("connectors.colMarketValue")]} rows={snap.positions.map((p) => [p.symbol, p.qty, p.avg_price, p.market_price, p.market_value])} />
         </>
       ))}
-      {!ready && <p className="text-muted">Authenticate this account to see its balances and send orders.</p>}
+      {!ready && <p className="text-muted">{t("connectors.authToSee")}</p>}
 
       {ready && (
         <>
-          <h3 className="font-semibold">Open orders</h3>
+          <h3 className="font-semibold">{t("connectors.openOrders")}</h3>
           {orders.isLoading ? <Loading /> : orders.isError ? <p className="text-bad">{errorText(orders.error)}</p> : (
-            <DataTable columns={["client order", "symbol", "side", "type", "qty", "filled", "status"]} rows={(orders.data?.open_orders ?? []).map((o) => [o.client_order_id, o.symbol, o.side, o.type, o.qty, o.filled_qty, o.status])} />
+            <DataTable columns={[t("connectors.colClientOrder"), t("connectors.colSymbol"), t("connectors.colSide"), t("connectors.colType"), t("connectors.colQty"), t("connectors.colFilled"), t("connectors.colStatus")]} rows={(orders.data?.open_orders ?? []).map((o) => [o.client_order_id, o.symbol, o.side, o.type, o.qty, o.filled_qty, o.status])} />
           )}
-          <h3 className="font-semibold">Recent fills</h3>
+          <h3 className="font-semibold">{t("connectors.recentFills")}</h3>
           {fills.isLoading ? <Loading /> : fills.isError ? <p className="text-bad">{errorText(fills.error)}</p> : (
-            <DataTable columns={["time", "symbol", "side", "qty", "price", "fee"]} rows={(fills.data?.fills ?? []).slice(-10).map((f) => [f.at, f.symbol, f.side, f.qty, f.price, `${f.fee} ${f.fee_currency}`])} />
+            <DataTable columns={[t("connectors.colTime"), t("connectors.colSymbol"), t("connectors.colSide"), t("connectors.colQty"), t("connectors.colPrice"), t("connectors.colFee")]} rows={(fills.data?.fills ?? []).slice(-10).map((f) => [f.at, f.symbol, f.side, f.qty, f.price, `${f.fee} ${f.fee_currency}`])} />
           )}
           <OrderTicket accountKey={account.key} account={account.account} orderTypes={connector.capabilities.order_types} />
         </>
       )}
 
-      <h3 className="font-semibold">Doctor</h3>
+      <h3 className="font-semibold">{t("connectors.doctor")}</h3>
       {doctor.isLoading ? <Loading /> : doctor.isError ? <p className="text-bad">{errorText(doctor.error)}</p> : <DoctorList checks={doctor.data?.checks ?? []} />}
 
       {dialog === "halt" && (
-        <Modal title={`Halt ${account.key}`} onClose={() => setDialog(null)} width={460}
-          footer={<button className="btn btn-primary" onClick={() => void act(() => haltAccount(account.key, reason))}>Halt</button>}>
-          <p>Every submit is refused until you resume.</p>
-          <label className="mt-2 flex flex-col gap-1">Reason<input className="input" value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+        <Modal title={t("connectors.haltTitle", { key: account.key })} onClose={() => setDialog(null)} width={460}
+          footer={<button className="btn btn-primary" onClick={() => void act(() => haltAccount(account.key, reason))}>{t("connectors.halt")}</button>}>
+          <p>{t("connectors.haltAbout")}</p>
+          <label className="mt-2 flex flex-col gap-1">{t("connectors.reason")}<input className="input" value={reason} onChange={(e) => setReason(e.target.value)} /></label>
         </Modal>
       )}
       {dialog === "enable" && (
-        <Modal title={`Enable live sending for ${account.key}`} onClose={() => setDialog(null)} width={480}
-          footer={<button className="btn btn-primary" disabled={typed !== account.account || !/^\d+(\.\d+)?$/.test(cap)} onClick={() => void act(() => enableAccount(account.key, cap, isLive))}>Enable</button>}>
-          <p>Orders over the cap are refused. Type the account name <code>{account.account}</code> and the largest order value to confirm.</p>
-          <label className="mt-2 flex flex-col gap-1">Account name<input className="input" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
-          <label className="mt-2 flex flex-col gap-1">Max order value<input className="input" inputMode="decimal" autoComplete="off" value={cap} onChange={(e) => setCap(e.target.value)} /></label>
+        <Modal title={t("connectors.enableTitle", { key: account.key })} onClose={() => setDialog(null)} width={480}
+          footer={<button className="btn btn-primary" disabled={typed !== account.account || !/^\d+(\.\d+)?$/.test(cap)} onClick={() => void act(() => enableAccount(account.key, cap, isLive))}>{t("connectors.enable")}</button>}>
+          <p>{markup(t("connectors.enableAbout", { account: account.account }))}</p>
+          <label className="mt-2 flex flex-col gap-1">{t("connectors.accountName")}<input className="input" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} /></label>
+          <label className="mt-2 flex flex-col gap-1">{t("connectors.maxOrderValue")}<input className="input" inputMode="decimal" autoComplete="off" value={cap} onChange={(e) => setCap(e.target.value)} /></label>
           <div aria-live="polite" className="mt-2 text-bad whitespace-pre-wrap">{error}</div>
         </Modal>
       )}

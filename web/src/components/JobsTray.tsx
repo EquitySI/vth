@@ -3,12 +3,14 @@ import { CheckCircle2, Loader2, X, XCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { cancelJob, dismissJob, useJobs } from "../api/jobs";
+import { useI18n } from "../lib/i18n";
 
 const DONE = ["succeeded", "failed", "cancelled"];
 
 /** Running jobs on every page: percent, the current item, Stop; finished ones stay until dismissed.
  *  A download keeps running on the server when you leave its page; this is where you see it. */
 export function JobsTray() {
+  const { t } = useI18n();
   const jobs = { data: useJobs() };
   const qc = useQueryClient();
   const [dismissed, setDismissed] = useState<string[]>([]);
@@ -35,7 +37,7 @@ export function JobsTray() {
 
   return (
     <div className="mt-3 space-y-2 border-t border-line pt-3">
-      <div className="px-1 text-xs font-medium uppercase text-muted">Jobs</div>
+      <div className="px-1 text-xs font-medium uppercase text-muted">{t("jobsTray.title")}</div>
       {visible.map((j) => {
         const running = !DONE.includes(j.state);
         const dataset = (j.result as { dataset_id?: string } | null)?.dataset_id;
@@ -52,16 +54,16 @@ export function JobsTray() {
                 )}
               </span>
               {running ? (
-                <button className="text-muted hover:text-bad" title="Stop" onClick={() => cancelJob(j.id)}>
+                <button className="text-muted hover:text-bad" title={t("jobsTray.stop")} onClick={() => cancelJob(j.id)}>
                   <X size={12} />
                 </button>
               ) : (
-                <button className="text-muted hover:text-fg" title="Dismiss" onClick={() => { setDismissed([...dismissed, j.id]); dismissJob(j.id); }}>
+                <button className="text-muted hover:text-fg" title={t("jobsTray.dismiss")} onClick={() => { setDismissed([...dismissed, j.id]); dismissJob(j.id); }}>
                   <X size={12} />
                 </button>
               )}
             </div>
-            {running && j.kind === "live" && <div className="mt-1 text-good">● realtime feed</div>}
+            {running && j.kind === "live" && <div className="mt-1 text-good">{t("jobsTray.realtimeFeed")}</div>}
             {running && j.kind !== "live" && (
               <div className="mt-1.5 flex items-center gap-2">
                 <div className="h-1.5 flex-1 overflow-hidden rounded bg-panel"><div className="h-full bg-accent transition-all" style={{ width: `${j.progress}%` }} /></div>
