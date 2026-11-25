@@ -12,12 +12,13 @@ import logging
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, ClassVar, final
+from typing import TYPE_CHECKING, Any, ClassVar
 from urllib.parse import urlparse
 
 from vector_trading.connectors.errors import (
     AuthRequired,
     ConnectorConfigError,
+    ConnectorEnvironmentUnavailable,
     ConstraintViolation,
     VenueUnavailable,
 )
@@ -42,7 +43,21 @@ if TYPE_CHECKING:
 
     import httpx
 
-__all__ = ["Connector", "check_constraints", "normalize_base_url"]
+__all__ = [
+    "CONTRACT_REVISION",
+    "MIN_CONTRACT_REVISION",
+    "Connector",
+    "check_constraints",
+    "normalize_base_url",
+]
+
+#: The connector contract this core implements (Spec 34, C18). A class declares the revision it
+#: was written against; ``1`` is a whole connector (one class per id), ``2`` is the half model
+#: with the ``(id, Environment)`` registry key and the named environment fence.
+CONTRACT_REVISION = 2
+
+#: The oldest revision this core still accepts; raising it needs a CCR.
+MIN_CONTRACT_REVISION = 1
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +139,12 @@ class Connector(ABC):
     auth_steps: ClassVar[tuple[AuthStep, ...]]
     capabilities: ClassVar[Capabilities]
 
+    #: The connector contract the class was written against (Spec 34, C18); omitted means 1.
+    #: The registry refuses a class above ``CONTRACT_REVISION`` or below
+    #: ``MIN_CONTRACT_REVISION`` at registration, using this integer only: core never imports
+    #: the distribution to learn a version.
+    contract_revision: ClassVar[int] = 1
+
     #: Hosts each environment talks to, lower case (Spec 33, C9/C13). The same host in both
     #: tuples means the venue runs its sandbox on the production host: a ``SANDBOX`` account is
     #: then told apart only by ``sandbox_headers``.
@@ -156,11 +177,15 @@ class Connector(ABC):
                 "Build the config with the connector id you are opening."
             )
         if config.environment not in self.capabilities.environments:
-            allowed = ", ".join(item.value for item in self.capabilities.environments)
-            raise ConnectorConfigError(
-                f"environment {config.environment.value} is not supported by connector "
-                f"'{self.id}'. Choose one of {allowed}.",
-                field="environment",
+            served = [item.value for item in self.capabilities.environments]
+            raise ConnectorEnvironmentUnavailable(
+                self.id,
+                config.environment.value,
+                served=served,
+                first_clause=(
+                    f"connector '{self.id}' class {type(self).__module__}."
+                    f"{type(self).__qualname__} has no {config.environment.value} half"
+                ),
             )
         self.config = config
         host = hostname(self.resolve_base_url(config.environment))
@@ -210,14 +235,16 @@ class Connector(ABC):
         """
         return normalize_base_url(self.config.base_url or self.base_urls.get(environment))
 
-    @final
     def request_headers(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
         """The headers of one request: ``extra`` plus the active sandbox markers, last.
 
         Every request the connector sends — auth, instruments, account, submit, cancel, open
         orders, fills — must be built through this function so no endpoint can forget the markers
         of a sandbox that shares the production host (Spec 33, C13). Connectors pass their own
-        per-request and authentication headers as ``extra``; they never override this method.
+        per-request and authentication headers as ``extra``; a half may override this method when
+        the venue needs more (Spec 34, section 6), but C13 still applies: an override that drops a
+        declared marker fails behaviour 22, and the constructor's marker check is no substitute
+        for that test.
         """
         headers = dict(extra or {})
         headers.update(self._sandbox_markers)

@@ -49,6 +49,7 @@ from vector_trading.connectors.errors import (
     AccountHalted,
     AuthRequired,
     ConnectorConfigError,
+    ConnectorEnvironmentUnavailable,
     ConnectorError,
     ConnectorNotFound,
     ConstraintViolation,
@@ -347,12 +348,38 @@ class ConnectorService:
 
     # ------------------------------------------------------------------ helpers
 
-    def _connector_class(self, connector_id: str) -> type[Connector]:
-        classes = self._classes if self._classes is not None else registry.discover()
-        cls = classes.get(connector_id)
-        if cls is None:
-            raise ConnectorNotFound(connector_id, tuple(classes))
-        return cls
+    def _source(self) -> dict[tuple[str, Environment], type[Connector]]:
+        """The registry, or the injected classes expanded to one key per environment.
+
+        ``connectors=`` is the test seam: a class map keyed by id is turned into the same
+        ``(id, Environment)`` shape the registry uses, so both paths resolve identically.
+        """
+        if self._classes is None:
+            return registry.discover()
+        return {
+            (cls.id, environment): cls
+            for cls in self._classes.values()
+            for environment in cls.capabilities.environments
+        }
+
+    def _connector_class(self, connector_id: str, environment: Environment) -> type[Connector]:
+        """The class serving ``(connector_id, environment)``; never the other half (C15)."""
+        available = self._source()
+        cls = available.get((connector_id, environment))
+        if cls is not None:
+            return cls
+        served = sorted(item.value for (known, item) in available if known == connector_id)
+        if served:
+            raise ConnectorEnvironmentUnavailable(connector_id, environment.value, served=served)
+        raise ConnectorNotFound(connector_id, sorted({known for known, _ in available}))
+
+    def _environments(self, connector_id: str) -> list[Environment]:
+        """The environments ``connector_id`` serves; ``ConnectorNotFound`` when it serves none."""
+        available = self._source()
+        served = [environment for (known, environment) in available if known == connector_id]
+        if not served:
+            raise ConnectorNotFound(connector_id, sorted({known for known, _ in available}))
+        return served
 
     def _env_fields(self, cls: type[Connector]) -> dict[str, str]:
         declared = {spec.name for spec in cls.fields}
@@ -360,14 +387,17 @@ class ConnectorService:
         return {name: values[name] for name in sorted(values) if name in declared}
 
     def _document(self, ref: AccountRef) -> AccountDocument:
-        self._connector_class(ref.connector)
         document = self.store.load(ref.connector, ref.account)
         if document is None:
+            # An unknown connector id is CONNECTOR_NOT_FOUND, ahead of "account does not exist".
+            self._environments(ref.connector)
             raise ConnectorConfigError(
                 f"account '{ref.key}' does not exist. Add it with "
                 f"'pbt connectors add {ref.connector} --account {ref.account}'.",
                 field="account",
             )
+        # The class chosen here is the one the whole read path must use.
+        self._connector_class(document.connector, document.environment)
         return document
 
     def _save(self, document: AccountDocument, **changes: Any) -> AccountDocument:
@@ -391,7 +421,7 @@ class ConnectorService:
         return lock
 
     def _view(self, document: AccountDocument) -> dict[str, Any]:
-        cls = self._connector_class(document.connector)
+        cls = self._connector_class(document.connector, document.environment)
         view = document.redacted(cls.fields, self._env_fields(cls))
         view["halted"] = self.halt_path(AccountRef(document.connector, document.account)).exists()
         return view
@@ -433,7 +463,7 @@ class ConnectorService:
             return cached
         if cached is not None:
             await self._drop(document.key)
-        cls = self._connector_class(document.connector)
+        cls = self._connector_class(document.connector, document.environment)
         connector = cls(self._config(document, cls), clock=self._clock)
         await self._venue(connector.connect())
         self._open[document.key] = connector
@@ -448,7 +478,7 @@ class ConnectorService:
     async def _authenticated(self, ref: AccountRef) -> tuple[Connector, AccountDocument]:
         document = self._document(ref)
         connector = await self._connector(document)
-        cls = self._connector_class(ref.connector)
+        cls = self._connector_class(document.connector, document.environment)
         document = await self._venue(
             self._machine.ensure_authenticated(connector, document, overrides=self._env_fields(cls))
         )
@@ -479,13 +509,15 @@ class ConnectorService:
         Fields may be left out and entered at the credentials step instead.
         """
         ref = AccountRef.parse(target)
-        cls = self._connector_class(ref.connector)
         try:
             env = Environment(str(environment).upper())
         except ValueError:
             raise ConnectorConfigError(
                 f"environment '{environment}' must be SANDBOX or LIVE.", field="environment"
             ) from None
+        # The half is chosen before any field is validated and before anything is written, so a
+        # missing half is refused with zero network (Spec 34, section 2.1).
+        cls = self._connector_class(ref.connector, env)
         values = self._validate_fields(cls, dict(fields or {}))
         cap = _decimal_arg("max_order_value", max_order_value)
         per_day = _count_arg("max_orders_per_day", max_orders_per_day)
@@ -542,7 +574,7 @@ class ConnectorService:
     async def remove_account(self, target: str) -> dict[str, Any]:
         """Delete the credential document. The order audit and a halt file stay."""
         ref = AccountRef.parse(target)
-        self._connector_class(ref.connector)
+        self._document(ref)
         await self._drop(ref.key)
         removed = self.store.delete(ref.connector, ref.account)
         if not removed:
@@ -605,8 +637,8 @@ class ConnectorService:
     async def auth(self, target: str, inputs: Mapping[str, str] | None = None) -> dict[str, Any]:
         """Advance the auth plan; ``step`` is the next descriptor, ``None`` once authenticated."""
         ref = AccountRef.parse(target)
-        cls = self._connector_class(ref.connector)
         document = self._document(ref)
+        cls = self._connector_class(document.connector, document.environment)
         connector = await self._connector(document)
         step, document = await self._venue(
             self._machine.advance(
@@ -632,18 +664,15 @@ class ConnectorService:
         """Instruments of ``<connector>:<account>``, or of ``<connector>`` when the source is
         static (no account needed)."""
         if ":" not in target:
-            cls = self._connector_class(target)
+            served = self._environments(target)
+            environment = Environment.SANDBOX if Environment.SANDBOX in served else served[0]
+            cls = self._connector_class(target, environment)
             if cls.capabilities.instrument_source != "static":
                 raise ConnectorConfigError(
                     f"connector '{target}' lists instruments per account. Pass "
                     f"'{target}:<account>'.",
                     field="account",
                 )
-            environment = (
-                Environment.SANDBOX
-                if Environment.SANDBOX in cls.capabilities.environments
-                else cls.capabilities.environments[0]
-            )
             probe = cls(
                 ConnectorConfig(connector_id=target, account="default", environment=environment),
                 clock=self._clock,
@@ -674,8 +703,8 @@ class ConnectorService:
     async def doctor(self, target: str) -> list[dict[str, Any]]:
         """``{name, ok, detail, fix}`` checks; never a field value, never raises for a check."""
         ref = AccountRef.parse(target)
-        cls = self._connector_class(ref.connector)
         document = self._document(ref)
+        cls = self._connector_class(document.connector, document.environment)
         env_values = self._env_fields(cls)
         checks: list[dict[str, Any]] = []
 
@@ -899,7 +928,7 @@ class ConnectorService:
         )
 
         connector = await self._connector(document)
-        cls = self._connector_class(ref.connector)
+        cls = self._connector_class(document.connector, document.environment)
         authenticated = True
         try:
             document = await self._venue(

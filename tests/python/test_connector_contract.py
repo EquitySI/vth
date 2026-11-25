@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
 
 from vector_trading.connectors import registry
 from vector_trading.connectors.base import Connector, normalize_base_url
-from vector_trading.connectors.contract import ConnectorContract, ContractTransport
+from vector_trading.connectors.contract import (
+    ConnectorContract,
+    ContractTransport,
+    assert_single_source,
+)
 from vector_trading.connectors.errors import (
     AuthRequired,
     ConnectorConfigError,
@@ -158,6 +164,37 @@ def test_the_attribution_probe_fails_for_a_connector_that_guesses() -> None:
         _GuessingContract().test_25_attribution_is_proven_or_unknown(connector, connector.transport)
 
 
+def test_the_single_source_probe_fails_for_a_half_that_redefines_sign(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Behaviour 27 must fail when a half copies a sealed name instead of importing it."""
+    package = tmp_path / "halves_fixture"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "wire.py").write_text(
+        "def sign(**kwargs: str) -> str:\n    return 'wire'\n", encoding="utf-8"
+    )
+    (package / "half.py").write_text(
+        "from .wire import sign\n"
+        "\n"
+        "\n"
+        "class Half:\n"
+        "    def sign(self, **kwargs: str) -> str:\n"
+        "        return 'half'\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    importlib.import_module("halves_fixture.half")
+    probe = type(
+        "HalfProbe",
+        (FakeConnector,),
+        {"id": "half-probe", "__module__": "halves_fixture.half"},
+    )
+    with pytest.raises(AssertionError, match="sign"):
+        assert_single_source(probe)
+
+
 @pytest.fixture(autouse=True)
 def _clean_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.delenv("VT_CONNECTORS", raising=False)
@@ -228,7 +265,7 @@ class TestRegistry:
             _Entry("b", loaded=lambda: [Two, Three]),
         ]
         monkeypatch.setattr(registry, "_entry_points", lambda: entries)
-        assert {"one", "two", "three"} <= set(registry.discover())
+        assert {"one", "two", "three"} <= {key[0] for key in registry.discover()}
         assert registry.register_all(lambda: Two) == [Two]
 
     def test_entry_point_returning_junk_is_a_config_error(
@@ -240,7 +277,7 @@ class TestRegistry:
 
     def test_vt_connectors_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("VT_CONNECTORS", "vector_trading.connectors.fake:FakeConnector")
-        assert "fake" in registry.discover()
+        assert "fake" in {key[0] for key in registry.discover()}
         monkeypatch.setenv("VT_CONNECTORS", "no_such_module_xyz:Thing")
         with pytest.raises(ConnectorConfigError):
             registry.discover()
