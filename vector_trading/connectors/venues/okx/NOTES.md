@@ -49,8 +49,9 @@ carries `x-simulated-trading: 1` on the shared host (C13).
 `ts` is the venue's millisecond stamp and becomes `Quote.at`, not the caller's reading, so the
 executor's `max_quote_age_seconds` can refuse a stale or cached ticker. An empty `bidPx`, `askPx`
 or size means OKX published no book and is `None`; a published zero or inverted price is returned
-unchanged and refused by the executor as `EXEC_NO_QUOTE`. This endpoint is a published touch, so
-`Capabilities.supports_quote` is true.
+unchanged and refused by the executor as `EXEC_NO_QUOTE`. The core `SANDBOX` half declares
+`Capabilities.supports_quote = true` for this published touch; the external `LIVE` half declares it
+in its own card (CNX-05), and until then a LIVE account refuses with `EXEC_NO_QUOTE`.
 
 ## Signing scheme
 

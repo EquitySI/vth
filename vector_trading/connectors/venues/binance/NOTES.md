@@ -64,7 +64,9 @@ refuse a stale reading.
 
 An empty or missing side is `None` ("no book"); a published zero or inverted price/size is returned
 unchanged, because repairing it would hide a venue fault the executor refuses as `EXEC_NO_QUOTE`.
-This endpoint is a published touch, so `Capabilities.supports_quote` is true.
+The core `SANDBOX` half declares `Capabilities.supports_quote = true` for this published touch; the
+external `LIVE` half declares it in its own card (CNX-05), and until then a LIVE account refuses
+with `EXEC_NO_QUOTE`.
 
 ## Signing
 

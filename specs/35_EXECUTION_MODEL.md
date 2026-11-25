@@ -275,13 +275,17 @@ ConnectorService.quote(target, symbol, *, at=None) -> Quote | None  # C21
   `max_quote_age_seconds` (runtime option, default 5, on the injected clock), or `bid >= ask` / a
   non-positive price. Each is `Refuse("EXEC_NO_QUOTE")`: the run is `STOPPED`, exit 1, and **nothing is
   submitted**. Never a market order, never a last-price fallback.
-- **Every venue that publishes a touch serves one.** The fake answers a deterministic touch, and
-  each core half reads its venue's public top-of-book: Binance `GET /api/v3/ticker/bookTicker`
+- **Every published touch is served by its half.** The fake answers a deterministic touch, and each
+  core `SANDBOX` half reads its venue's public top-of-book: Binance `GET /api/v3/ticker/bookTicker`
   (no venue timestamp, so the caller's reading is `at`), OKX `GET /api/v5/market/ticker`
   (level-one `bidPx`/`askPx`/sizes, `ts` is `at`) and DNSE `GET /price/{symbol}/quotes/latest`
   (G1 depth: highest bid, lowest offer; thousands of VND scaled to VND; GMT+7 `time` is `at`).
-  Each declares `supports_quote = true` and answers behaviour 29. A venue that publishes no touch
-  keeps `supports_quote = false`; best-bid-ask on it is `EXEC_NO_QUOTE`, never a market order.
+  Each core sandbox half declares `supports_quote = true` and answers behaviour 29. The flag is per
+  **half**, not per venue: the touch comes from the half serving the account's environment. A
+  `LIVE` half that does not declare it is refused with `EXEC_NO_QUOTE`, even when the core `SANDBOX`
+  half of the same venue serves a touch; the external live halves declare it in their own card
+  (CNX-05). A venue that publishes no touch keeps `supports_quote = false`; best-bid-ask on it is
+  `EXEC_NO_QUOTE`, never a market order.
 
 ## 10. Failure semantics
 
@@ -416,9 +420,11 @@ pbt exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
 
 `--dry-run` is the default; `--live` is the only switch that sends, and the service guard applies with
 no second switch. The report schema is `vt.exec.run.v1`, documented in `docs/cli/13_exec.md` with the
-schema row in `docs/cli/07_json_schemas.md`. **`--algo best-bid-ask` needs a connector whose
-`supports_quote` is true**: the fake, Binance, OKX and DNSE each read their published touch, and a
-connector without one refuses with `EXEC_NO_QUOTE`.
+schema row in `docs/cli/07_json_schemas.md`. **`--algo best-bid-ask` needs the half serving the
+account's environment to declare `supports_quote`**: the core `SANDBOX` halves of the fake, Binance,
+OKX and DNSE read their published touch; a `LIVE` half that does not declare it refuses with
+`EXEC_NO_QUOTE`, even when the other half of the same venue serves a touch. The command's help says
+so, and every best-bid-ask run's warning names the environment that answered.
 
 **Exit codes.** 0 for a `DONE` run and for every dry run; 1 for every `EXEC_*` code and for the
 connector/venue error that stopped the run (5 when that error is retryable); 4 for cancel; 2 for
@@ -448,9 +454,10 @@ All subclass `ExecutionError`, which subclasses `VectorTradingError`, in
 | CCR-35-1 | The Rust order checks stay authoritative for `pbt live run`; executor children are guarded by the connector service only, with no second copy of the Spec 15 checks. | [Spec 15](15_PAPER_TRADING.md) sections 7 and 10 |
 | CCR-35-2 | `services/execution/` is a Python carve-out for scheduling: it holds no market, risk or accounting rule, and every money decision stays in the service or the Rust core. | [Spec 19](19_CODING_RULES.md) section 3, [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 |
 
-**Closed gap.** EXE-05 gives each core venue its published touch (section 9). A venue whose API
-publishes no touch still declares `supports_quote = false`, so best-bid-ask refuses with
-`EXEC_NO_QUOTE`; the flag is a data statement, not a connector limitation.
+**Closed gap.** EXE-05 gives each core venue's `SANDBOX` half its published touch (section 9); the
+external `LIVE` halves declare the flag in their own card (CNX-05). A venue whose API publishes no
+touch still declares `supports_quote = false`, so best-bid-ask refuses with `EXEC_NO_QUOTE`; the flag
+is a data statement, not a connector limitation.
 
 ## 14. Tests and checklist
 
@@ -475,7 +482,7 @@ Checklist:
   `EXEC_UNFILLED` when short.
 - [ ] Every `EXEC_UNFILLED` is exit 1, `ok: false`, with the full report in `error.details`; no new exit
   code exists in `docs/cli/01_conventions.md`.
-- [ ] Best-bid-ask is proven per venue: the fake and every core venue whose API publishes a touch
-  answer behaviour 29, and a connector without one refuses with `EXEC_NO_QUOTE`.
+- [ ] Best-bid-ask is proven per half: the fake and every core `SANDBOX` half whose API publishes a
+  touch answer behaviour 29, and a half without the flag refuses with `EXEC_NO_QUOTE`.
 - [ ] `lint_algo` is described and used as a review gate; the spec claims no isolation.
 - [ ] `make check` stays network-free.

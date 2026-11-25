@@ -134,7 +134,9 @@ whole side unusable (`None`) rather than letting a skipped level hide the true b
   last-trade price is invented: `/price/{symbol}/trades/latest` is a trade, not a touch.
 
 This endpoint is in the pinned document but was not used by CNX-02b, so its table above and this
-section are the record of the touch source. `Capabilities.supports_quote` is true.
+section are the record of the touch source. The core `SANDBOX` half declares
+`Capabilities.supports_quote = true` for it; the external `LIVE` half declares it in its own card
+(CNX-05), and until then a LIVE account refuses with `EXEC_NO_QUOTE`.
 
 ## Order types
 

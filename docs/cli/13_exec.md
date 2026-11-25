@@ -256,19 +256,25 @@ The audit file `$VT_HOME/connectors/fake-main.orders.jsonl` holds two rows for t
 the venue: the service refuses with `CONNECTOR_CONFIG` (details `field: "max_order_value"`), the
 report is `STOPPED` with that error, one audit row has `sent: false`, and the command exits `1`.
 
-## 8. The touch source per connector
+## 8. The touch source per connector and half
 
-`best-bid-ask` needs a venue touch. A connector declares one with
-`Capabilities.supports_quote`; the command reads the touch through `ConnectorService.quote` and the
-report's `profile` is `touch`. The command's help and every `best-bid-ask` report name the support
-rule; this is the matrix:
+`best-bid-ask` needs a venue touch. The touch comes from the **half serving the account's
+environment**: a connector declares one with `Capabilities.supports_quote`, and the command reads it
+through `ConnectorService.quote`; the report's `profile` is `touch`. The command's help names the
+rule, and every `best-bid-ask` run names the environment that answered in its warning:
 
-| Connector | Touch endpoint | `supports_quote` |
+| Connector | Touch endpoint (core `SANDBOX` half) | `supports_quote` |
 |---|---|---|
-| `fake` | in-memory, five ticks either side of the mark | true |
-| `binance` | `GET /api/v3/ticker/bookTicker` (public; no venue timestamp, stamped at the caller's reading) | true |
-| `okx` | `GET /api/v5/market/ticker` (public; `ts` is the quote's `at`) | true |
-| `dnse` | `GET /price/{symbol}/quotes/latest` (signed market data; G1 depth, thousands of VND scaled to VND, GMT+7 `time` is `at`) | true |
+| `fake` | in-memory, five ticks either side of the mark | true on both environments (one class) |
+| `binance` | `GET /api/v3/ticker/bookTicker` (public; no venue timestamp, stamped at the caller's reading) | `true` on `SANDBOX`; `false` on `LIVE` until `EquitySI/connector-contrib#22` (CNX-05) |
+| `okx` | `GET /api/v5/market/ticker` (public; `ts` is the quote's `at`) | `true` on `SANDBOX`; `false` on `LIVE` until `EquitySI/connector-contrib#22` (CNX-05) |
+| `dnse` | `GET /price/{symbol}/quotes/latest` (signed market data; G1 depth, thousands of VND scaled to VND, GMT+7 `time` is `at`) | `true` on `SANDBOX`; `false` on `LIVE` until `EquitySI/connector-contrib#22` (CNX-05) |
+
+The core `SANDBOX` halves ship here. The `LIVE` halves live in the external
+`vector-trading-connectors` distribution and do not declare the flag yet, so a `LIVE` `best-bid-ask`
+run against those venues refuses with `EXEC_NO_QUOTE` (`details.reason: "unsupported"`, the
+environment named in the CLI warning) and sends nothing; the core half's touch does not cross the
+environment fence. The refusal is correct, and the promise is about the half.
 
 A connector whose `supports_quote` is false is never asked: the run refuses with `EXEC_NO_QUOTE`
 (`details.reason: "unsupported"`), `STOPPED`, exit `1`, and nothing is submitted. A declared touch

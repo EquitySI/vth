@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -27,6 +27,7 @@ from vector_trading.connectors.models import (
     TimeInForce,
 )
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
 from vector_trading.services.execution import (
     CoreSource,
     ExecutionRuntime,
@@ -195,6 +196,37 @@ async def test_a_connector_without_the_flag_is_never_asked(tmp_path: Path) -> No
     assert await service.quote(TARGET, "BTCUSDT") is None
     assert service.supports_quote(TARGET) is False
     assert Probe.called is False
+
+
+@sync
+async def test_a_live_shaped_core_half_without_the_flag_is_never_asked(tmp_path: Path) -> None:
+    """Spec 35 §9: the flag is per half; a LIVE half without it is refused, even for binance.
+
+    The external LIVE half inherits the core flow but declares no ``supports_quote``. The service
+    must answer ``None`` without asking it, so best-bid-ask refuses ``EXEC_NO_QUOTE``; the core
+    SANDBOX half's touch does not leak across the environment fence.
+    """
+
+    class BinanceLiveShape(BinanceSandbox):
+        capabilities = replace(
+            BinanceSandbox.capabilities,
+            environments=(Environment.LIVE,),
+            supports_quote=False,
+        )
+        base_urls: ClassVar[dict[Environment, str]] = {Environment.LIVE: "https://api.binance.com"}
+
+    target = "binance:main"
+    service = ConnectorService(
+        tmp_path,
+        store=MemoryStore(),
+        clock=lambda: T0,
+        monotonic=lambda: 0.0,
+        connectors={"binance": BinanceLiveShape},
+    )
+    service.add_account(target, environment="live", fields=CREDS, max_order_value=Decimal("10000"))
+    assert service.supports_quote(target) is False
+    assert await service.quote(target, "BTCUSDT") is None
+    await service.aclose()
 
 
 @sync
