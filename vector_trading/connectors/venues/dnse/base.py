@@ -63,6 +63,7 @@ from vector_trading.connectors.models import (
     OrderState,
     OrderStatus,
     OrderType,
+    Quote,
     TimeInForce,
 )
 from vector_trading.connectors.venues import VenueBase
@@ -585,6 +586,27 @@ class DnseBase(VenueBase):
         """Tick, lot and quantity limits of one stock (NOTES.md "Constraints")."""
         self.require_connected()
         return Constraints.from_instrument(await self._instrument(symbol))
+
+    # ---------------------------------------------------------------- touch
+
+    async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
+        """The latest bid/ask depth from ``GET /price/{symbol}/quotes/latest`` (Spec 35 C20).
+
+        A signed market-data read on the round-lot (G1) board: it needs the API key but not the
+        trading token, so it is allowed while the OTP step is pending, like ``instruments()``.
+        The venue's ``time`` is GMT+7 and becomes ``Quote.at``; ``at`` is the fallback when the
+        row carries none. ``bid``/``offer`` prices are thousands of VND and
+        :func:`wire.parse_quote` scales them to VND. A missing side is ``None``; an inverted or
+        non-positive touch is returned unchanged and refused by the executor.
+        """
+        self.require_connected()
+        stamp = at if at is not None else self.now()
+        payload = await self._call(
+            "GET",
+            f"/price/{quote(symbol, safe='')}/quotes/latest",
+            params={"boardId": "G1"},
+        )
+        return wire.parse_quote(symbol, payload, at=stamp)
 
     async def _band(self, symbol: str) -> wire.Band | None:
         payload = await self._call(

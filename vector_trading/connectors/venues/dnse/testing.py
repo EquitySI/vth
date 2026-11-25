@@ -304,6 +304,8 @@ class DnseMock:
                     return self._executions_reply(parts[3])
             if len(parts) == 3 and parts[0] == "price" and parts[2] == "secdef":
                 return self._secdef_reply(parts[1])
+            if len(parts) == 4 and parts[0] == "price" and parts[2:] == ["quotes", "latest"]:
+                return self._quotes_latest_reply(parts[1])
 
         if request.method == "POST":
             if path == "/registration/send-email-otp":
@@ -421,6 +423,13 @@ class DnseMock:
             self._injected = None
             rows[0]["securityStatus"] = "HALT"
         return self._reply(200, rows)
+
+    def _quotes_latest_reply(self, symbol: str) -> httpx.Response:
+        body = fixture("quotes_latest")["response"]["body"]
+        rows = body.get("quotes")
+        if not isinstance(rows, list) or not rows or rows[0].get("symbol") != symbol:
+            return self._error("not_found")
+        return self._reply(200, body)
 
     # ------------------------------------------------------------------ account
 

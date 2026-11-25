@@ -49,6 +49,7 @@ from vector_trading.connectors.models import (
     OrderStatus,
     OrderType,
     Position,
+    Quote,
     TimeInForce,
 )
 from vector_trading.connectors.venues import VenueBase
@@ -68,6 +69,7 @@ from .wire import (
     parse_fills_cursor,
     parse_instrument,
     parse_order_state,
+    parse_quote,
     plain,
     sign,
     to_ms,
@@ -460,6 +462,23 @@ class BinanceBase(VenueBase):
             positions=tuple(positions),
             at=self.now(),
         )
+
+    # ------------------------------------------------------------------ touch
+
+    async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
+        """The best bid and ask from ``GET /api/v3/ticker/bookTicker`` (Spec 35 C20).
+
+        A public read, so it needs no key and never writes. ``bookTicker`` carries no timestamp:
+        a fresh touch is stamped at the caller's snapshot reading ``at``, or at the connector
+        clock when it read for no instant. A missing or empty side is ``None``; a published zero
+        or inverted touch is returned unchanged and refused by the executor.
+        """
+        self.require_connected()
+        instrument = await self._instrument(symbol)
+        data = await self._send("GET", "/api/v3/ticker/bookTicker", {"symbol": instrument.symbol})
+        if not isinstance(data, dict):
+            return None
+        return parse_quote(data, at=at if at is not None else self.now())
 
     # ------------------------------------------------------------------ orders
 

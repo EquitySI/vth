@@ -275,8 +275,17 @@ ConnectorService.quote(target, symbol, *, at=None) -> Quote | None  # C21
   `max_quote_age_seconds` (runtime option, default 5, on the injected clock), or `bid >= ask` / a
   non-positive price. Each is `Refuse("EXEC_NO_QUOTE")`: the run is `STOPPED`, exit 1, and **nothing is
   submitted**. Never a market order, never a last-price fallback.
-- **Proven on the fake only.** Until EXE-05 implements `quote` on the core venues, best-bid-ask is
-  proven on the fake connector only; a real order must not be sold on it.
+- **Every published touch is served by its half.** The fake answers a deterministic touch, and each
+  core `SANDBOX` half reads its venue's public top-of-book: Binance `GET /api/v3/ticker/bookTicker`
+  (no venue timestamp, so the caller's reading is `at`), OKX `GET /api/v5/market/ticker`
+  (level-one `bidPx`/`askPx`/sizes, `ts` is `at`) and DNSE `GET /price/{symbol}/quotes/latest`
+  (G1 depth: highest bid, lowest offer; thousands of VND scaled to VND; GMT+7 `time` is `at`).
+  Each core sandbox half declares `supports_quote = true` and answers behaviour 29. The flag is per
+  **half**, not per venue: the touch comes from the half serving the account's environment. A
+  `LIVE` half that does not declare it is refused with `EXEC_NO_QUOTE`, even when the core `SANDBOX`
+  half of the same venue serves a touch; the external live halves declare it in their own card
+  (CNX-05). A venue that publishes no touch keeps `supports_quote = false`; best-bid-ask on it is
+  `EXEC_NO_QUOTE`, never a market order.
 
 ## 10. Failure semantics
 
@@ -411,8 +420,11 @@ pbt exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
 
 `--dry-run` is the default; `--live` is the only switch that sends, and the service guard applies with
 no second switch. The report schema is `vt.exec.run.v1`, documented in `docs/cli/13_exec.md` with the
-schema row in `docs/cli/07_json_schemas.md`. **`--algo best-bid-ask` is proven on the fake connector
-only until EXE-05; do not run it against a real venue**, and the command's help says so.
+schema row in `docs/cli/07_json_schemas.md`. **`--algo best-bid-ask` needs the half serving the
+account's environment to declare `supports_quote`**: the core `SANDBOX` halves of the fake, Binance,
+OKX and DNSE read their published touch; a `LIVE` half that does not declare it refuses with
+`EXEC_NO_QUOTE`, even when the other half of the same venue serves a touch. The command's help says
+so, and every best-bid-ask run's warning names the environment that answered.
 
 **Exit codes.** 0 for a `DONE` run and for every dry run; 1 for every `EXEC_*` code and for the
 connector/venue error that stopped the run (5 when that error is retryable); 4 for cancel; 2 for
@@ -442,9 +454,10 @@ All subclass `ExecutionError`, which subclasses `VectorTradingError`, in
 | CCR-35-1 | The Rust order checks stay authoritative for `pbt live run`; executor children are guarded by the connector service only, with no second copy of the Spec 15 checks. | [Spec 15](15_PAPER_TRADING.md) sections 7 and 10 |
 | CCR-35-2 | `services/execution/` is a Python carve-out for scheduling: it holds no market, risk or accounting rule, and every money decision stays in the service or the Rust core. | [Spec 19](19_CODING_RULES.md) section 3, [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 |
 
-**Named gap.** Binance, OKX and DNSE implement no `quote` yet; EXE-05 (filed, blocked by CNX-02b)
-closes it for the venues whose API exposes a touch and sets `supports_quote` honestly. Until then the
-fake is the only proof of best-bid-ask, and the CLI sentence above is binding.
+**Closed gap.** EXE-05 gives each core venue's `SANDBOX` half its published touch (section 9); the
+external `LIVE` halves declare the flag in their own card (CNX-05). A venue whose API publishes no
+touch still declares `supports_quote = false`, so best-bid-ask refuses with `EXEC_NO_QUOTE`; the flag
+is a data statement, not a connector limitation.
 
 ## 14. Tests and checklist
 
@@ -454,7 +467,7 @@ fake is the only proof of best-bid-ask, and the CLI sentence above is binding.
 | `tests/python/test_execution_algos.py` | Table-driven plans on `ScriptedSource`: TWAP sum equals `qty` with the remainder on the last slice; VWAP reads only bars with `end <= window.start`, refuses fewer than 3 sessions, honours `fallback=twap`; best-bid-ask join/take/clamp and tick rounding; `EXEC_SLICE_TOO_SMALL` names the largest workable `n`; `Wait` is never in the past. |
 | `tests/python/test_execution_runtime.py` | `test_execution_runtime_only_calls_service` (removing the call turns it red); a dry run sends nothing and exits 0; a halt mid-window leaves zero writes after it; a cap refusal skips one slice and keeps the later ones; a duplicate with the same content continues and with different content stops; a rerun repeats ids; the truncated plan row test (zero sends, `EXEC_PARENT_CONFLICT`, `plan_unreadable`); `reference_price` is recorded per child. |
 | `tests/python/test_exec_plugins.py` | A fixture algorithm package loads; a broken package, a collision and a reserved name are `EXEC_PLUGIN`; each `lint_algo` refusal is red; a direct-submit attempt has no service in scope. |
-| `tests/cli/test_exec.py` | A TWAP dry run against the fake asserts the report; a live run of the same parent differs only in `plan_status`/`duplicate`; `--live` without a cap refuses and sends nothing; `EXEC_UNFILLED` is exit 1 with `ok: false` and the report in `error.details`; `--algo best-bid-ask` on a venue without a touch is `EXEC_NO_QUOTE` with zero sends. |
+| `tests/cli/test_exec.py` | A TWAP dry run against the fake asserts the report; a live run of the same parent differs only in `plan_status`/`duplicate`; `--live` without a cap refuses and sends nothing; `EXEC_UNFILLED` is exit 1 with `ok: false` and the report in `error.details`; a best-bid-ask warning names the environment that answered and refuses `EXEC_NO_QUOTE` when that half does not declare the flag. |
 | `tests/python/test_connector_contract.py` | Behaviour 29 (C22) for every connector whose `supports_quote` is true, and the `False` flag plus the `None` quote for the others. |
 
 Checklist:
@@ -469,6 +482,7 @@ Checklist:
   `EXEC_UNFILLED` when short.
 - [ ] Every `EXEC_UNFILLED` is exit 1, `ok: false`, with the full report in `error.details`; no new exit
   code exists in `docs/cli/01_conventions.md`.
-- [ ] Best-bid-ask is proven on the fake only; the spec and the CLI help both say so until EXE-05.
+- [ ] Best-bid-ask is proven per half: the fake and every core `SANDBOX` half whose API publishes a
+  touch answer behaviour 29, and a half without the flag refuses with `EXEC_NO_QUOTE`.
 - [ ] `lint_algo` is described and used as a review gate; the spec claims no isolation.
 - [ ] `make check` stays network-free.

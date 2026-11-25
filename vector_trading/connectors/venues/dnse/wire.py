@@ -9,8 +9,9 @@ of ``sign``, every ``parse_*``, ``map_error``, the fills cursor and the host dat
 section 6, behaviour 27).
 
 Units (NOTES.md "Field mapping"): trading endpoints (orders, executions, ppse, balances,
-positions) speak VND; market-data endpoints (``/price/{symbol}/secdef``) speak thousands of VND,
-so a secdef price is multiplied by ``MARKET_DATA_PRICE_SCALE``.
+positions) speak VND; market-data endpoints (``/price/{symbol}/secdef`` and
+``/price/{symbol}/quotes/latest``) speak thousands of VND, so a market-data price is multiplied by
+``MARKET_DATA_PRICE_SCALE``.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from enum import Enum
 from typing import Any
@@ -45,6 +46,7 @@ from vector_trading.connectors.models import (
     OrderStatus,
     OrderType,
     Position,
+    Quote,
     Side,
 )
 
@@ -73,6 +75,7 @@ __all__ = [
     "order_state",
     "parse_cursor",
     "parse_fills",
+    "parse_quote",
     "parse_time",
     "position",
     "sign",
@@ -309,6 +312,84 @@ def position(row: Any) -> Position | None:
         avg_price=dec(row.get("costPrice", 0), "costPrice"),
         market_price=mark,
         market_value=None if mark is None else qty * mark,
+    )
+
+
+#: DNSE market-data timestamps (``quotes/latest``, ``secdef``) are GMT+7 without an offset.
+_VENUE_ZONE = timezone(timedelta(hours=7))
+
+
+def _quote_time(value: Any) -> datetime | None:
+    """``2026-05-27 09:49:01.001`` (GMT+7) as aware UTC, or ``None`` when it is unusable."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=_VENUE_ZONE)
+    return parsed.astimezone(UTC)
+
+
+def _best_level(levels: Any, *, highest: bool) -> tuple[Decimal, Decimal] | None:
+    """The best price of one depth side and the quantity at that level.
+
+    The venue's array order is not trusted: a bid side's best price is its highest and an offer
+    side's is its lowest. A malformed level makes the whole side unusable (``None``) rather than
+    letting a skipped level hide the true best.
+    """
+    if not isinstance(levels, list) or not levels:
+        return None
+    best: tuple[Decimal, Decimal] | None = None
+    for row in levels:
+        if not isinstance(row, dict):
+            return None
+        try:
+            price = dec(row.get("price"), "price")
+            quantity = dec(row.get("quantity"), "quantity")
+        except ValueError:
+            return None
+        if best is None or (price > best[0] if highest else price < best[0]):
+            best = (price, quantity)
+    return best
+
+
+def parse_quote(symbol: str, payload: Any, *, at: datetime) -> Quote | None:
+    """One G1 ``quotes/latest`` depth row as a ``Quote``, or ``None`` when it has no book.
+
+    ``bid`` and ``offer`` are price levels; the touch is the highest bid and the lowest offer
+    with the quantity at that level. Prices are thousands of VND like every DNSE market-data
+    price and are scaled to VND here; ``time`` is GMT+7 and becomes ``Quote.at``, with ``at``
+    only the fallback for a row without one. Nothing is repaired: an inverted or non-positive
+    touch is returned as the venue reported it and refused by the executor.
+    """
+    rows = payload.get("quotes") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return None
+    row = next(
+        (
+            item
+            for item in rows
+            if isinstance(item, dict)
+            and item.get("symbol") == symbol
+            and item.get("boardId") in (None, "G1")
+        ),
+        None,
+    )
+    if row is None:
+        return None
+    bid = _best_level(row.get("bid"), highest=True)
+    ask = _best_level(row.get("offer"), highest=False)
+    if bid is None or ask is None:
+        return None
+    return Quote(
+        symbol=symbol,
+        bid=bid[0] * MARKET_DATA_PRICE_SCALE,
+        ask=ask[0] * MARKET_DATA_PRICE_SCALE,
+        bid_size=bid[1],
+        ask_size=ask[1],
+        at=_quote_time(row.get("time")) or at,
     )
 
 

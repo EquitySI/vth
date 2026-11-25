@@ -28,10 +28,13 @@ exec_app = typer.Typer(
     no_args_is_help=True,
 )
 
-#: The binding sentence Spec 35 section 13 requires in the help and on every best-bid-ask run.
-_FAKE_ONLY = (
-    "The algorithm 'best-bid-ask' is proven on the fake connector only until EXE-05; "
-    "do not run it against a real venue."
+#: The binding support sentence Spec 35 section 13 requires in the help and on every
+#: best-bid-ask run. It names the half, not the venue: the flag is per environment.
+_TOUCH_SOURCES = (
+    "The algorithm 'best-bid-ask' needs the half serving the account's environment to declare "
+    "capabilities.supports_quote. The core SANDBOX halves of fake, binance, okx and dnse serve a "
+    "published touch; a LIVE half serves it once it declares the flag (CNX-05), and a half "
+    "without one refuses with EXEC_NO_QUOTE and submits nothing."
 )
 
 _PARENT_ID = re.compile(r"^[a-z0-9-]{1,32}$")
@@ -149,6 +152,30 @@ def _market_source(service: Any, settings: Any, max_quote_age_seconds: int) -> A
     return CoreSource(service, settings, max_quote_age_seconds=max_quote_age_seconds)
 
 
+def _touch_warning(service: Any, parent: Any) -> str | None:
+    """The best-bid-ask support sentence for the environment the service resolved (Spec 35 §9).
+
+    The flag is per half, not per venue: a LIVE account whose half does not set
+    ``supports_quote`` is refused with ``EXEC_NO_QUOTE`` even when the venue's core SANDBOX half
+    serves a touch. The warning names that environment so the refusal is not blamed on the venue.
+    """
+    if parent.algo != "best-bid-ask":
+        return None
+    document = service.get_account(parent.account)
+    environment = str(document.get("environment") or "?")
+    if service.supports_quote(parent.account):
+        return (
+            f"The {environment} half serving '{parent.account}' declares supports_quote; "
+            "best-bid-ask reads that half's published touch."
+        )
+    return (
+        f"The {environment} half serving '{parent.account}' does not declare supports_quote, so "
+        "best-bid-ask refuses with EXEC_NO_QUOTE and submits nothing. The core SANDBOX halves of "
+        "fake, binance, okx and dnse serve a published touch; a LIVE half serves it once it "
+        "declares the flag (CNX-05)."
+    )
+
+
 async def _advance(
     env: Env,
     service: Any,
@@ -156,8 +183,8 @@ async def _advance(
     *,
     dry_run: bool,
     max_quote_age_seconds: int,
-) -> dict[str, Any]:
-    """Build the runtime over this service and advance one parent."""
+) -> tuple[dict[str, Any], str | None]:
+    """Build the runtime over this service and advance one parent; return the support warning."""
     from vector_trading.services.execution import ExecutionRuntime
 
     market = _market_source(service, env.settings, max_quote_age_seconds)
@@ -169,7 +196,8 @@ async def _advance(
         env.settings.home,
         max_quote_age_seconds=max_quote_age_seconds,
     )
-    return await runtime.run(parent, dry_run=dry_run)
+    data = await runtime.run(parent, dry_run=dry_run)
+    return data, _touch_warning(service, parent)
 
 
 def _exit_code(data: dict[str, Any]) -> int:
@@ -244,7 +272,7 @@ def add(app: typer.Typer) -> None:
         group="exec",
         help=(
             "Slice one parent order and send it through the connector service. --dry-run is "
-            "the default; --live is the only switch that sends. " + _FAKE_ONLY
+            "the default; --live is the only switch that sends. " + _TOUCH_SOURCES
         ),
     )
     def exec_run(
@@ -367,7 +395,7 @@ def add(app: typer.Typer) -> None:
 
         # ``_run`` is the one service construction (the connectors CLI owns it); the clock is
         # passed so the service, the journal and the report read the same instant.
-        data = _run(
+        data, touch_warning = _run(
             env,
             lambda service: _advance(
                 env,
@@ -378,7 +406,7 @@ def add(app: typer.Typer) -> None:
             ),
             clock=_clock,
         )
-        warnings = [_FAKE_ONLY] if algo_name == "best-bid-ask" else []
+        warnings = [touch_warning] if touch_warning else []
         return Result(
             "vt.exec.run.v1",
             data,

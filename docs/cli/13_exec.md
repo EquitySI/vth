@@ -256,13 +256,31 @@ The audit file `$VT_HOME/connectors/fake-main.orders.jsonl` holds two rows for t
 the venue: the service refuses with `CONNECTOR_CONFIG` (details `field: "max_order_value"`), the
 report is `STOPPED` with that error, one audit row has `sent: false`, and the command exits `1`.
 
-## 8. `best-bid-ask` is proven on the fake only until EXE-05
+## 8. The touch source per connector and half
 
-`best-bid-ask` needs a venue touch. The bundled `fake` connector implements `quote`; the core venues
-do not yet. **Until EXE-05 gives a core venue a touch, `best-bid-ask` is proven on the fake connector
-only; do not run it against a real venue.** The command's help and every `best-bid-ask` report carry
-that sentence as a warning. A venue whose `supports_quote` is false refuses with `EXEC_NO_QUOTE` and
-nothing is submitted (`details.reason` is `unsupported`, `missing`, `stale` or `inverted`).
+`best-bid-ask` needs a venue touch. The touch comes from the **half serving the account's
+environment**: a connector declares one with `Capabilities.supports_quote`, and the command reads it
+through `ConnectorService.quote`; the report's `profile` is `touch`. The command's help names the
+rule, and every `best-bid-ask` run names the environment that answered in its warning:
+
+| Connector | Touch endpoint (core `SANDBOX` half) | `supports_quote` |
+|---|---|---|
+| `fake` | in-memory, five ticks either side of the mark | true on both environments (one class) |
+| `binance` | `GET /api/v3/ticker/bookTicker` (public; no venue timestamp, stamped at the caller's reading) | `true` on `SANDBOX`; `false` on `LIVE` until `EquitySI/connector-contrib#22` (CNX-05) |
+| `okx` | `GET /api/v5/market/ticker` (public; `ts` is the quote's `at`) | `true` on `SANDBOX`; `false` on `LIVE` until `EquitySI/connector-contrib#22` (CNX-05) |
+| `dnse` | `GET /price/{symbol}/quotes/latest` (signed market data; G1 depth, thousands of VND scaled to VND, GMT+7 `time` is `at`) | `true` on `SANDBOX`; `false` on `LIVE` until `EquitySI/connector-contrib#22` (CNX-05) |
+
+The core `SANDBOX` halves ship here. The `LIVE` halves live in the external
+`vector-trading-connectors` distribution and do not declare the flag yet, so a `LIVE` `best-bid-ask`
+run against those venues refuses with `EXEC_NO_QUOTE` (`details.reason: "unsupported"`, the
+environment named in the CLI warning) and sends nothing; the core half's touch does not cross the
+environment fence. The refusal is correct, and the promise is about the half.
+
+A half whose `supports_quote` is false is never asked: the run refuses with `EXEC_NO_QUOTE`
+(`details.reason: "unsupported"`), `STOPPED`, exit `1`, and nothing is submitted. A declared touch
+that answers `None` for the symbol is `missing`, a touch older than `--max-quote-age-seconds` is
+`stale`, and an inverted or non-positive touch is `inverted`. None of these falls back to a market
+order or a last-trade price.
 
 ## 9. The journal
 

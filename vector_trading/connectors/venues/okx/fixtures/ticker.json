@@ -1,0 +1,36 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v5/market/ticker",
+    "query": "instId=BTC-USDT",
+    "signed": false
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "0",
+      "msg": "",
+      "data": [
+        {
+          "instType": "SPOT",
+          "instId": "BTC-USDT",
+          "last": "50000",
+          "lastSz": "0.1",
+          "askPx": "50000.1",
+          "askSz": "2.5",
+          "bidPx": "49999.9",
+          "bidSz": "1.5",
+          "open24h": "49000",
+          "high24h": "50500",
+          "low24h": "48900",
+          "volCcy24h": "1000",
+          "vol24h": "20000",
+          "sodUtc0": "49200",
+          "sodUtc8": "49300",
+          "ts": "1767225599500"
+        }
+      ]
+    }
+  }
+}

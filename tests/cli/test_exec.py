@@ -8,6 +8,7 @@ import json
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -325,13 +326,13 @@ def test_reference_price_is_not_a_flag(pbt: Pbt) -> None:
     assert "No such option" in out.stderr
 
 
-def test_best_bid_ask_names_the_fake_only_limit(pbt: Pbt) -> None:
+def test_best_bid_ask_names_the_touch_sources(pbt: Pbt) -> None:
     add_account(pbt, cap="100000")
     out = run(pbt, algo="best-bid-ask")
     assert out.code == 0, out.stdout + out.stderr
     document = envelope(out)
     assert any(
-        "best-bid-ask" in warning and "fake" in warning and "EXE-05" in warning
+        "SANDBOX" in warning and "fake:main" in warning and "declares supports_quote" in warning
         for warning in document["warnings"]
     )
     data = document["data"]
@@ -344,7 +345,38 @@ def test_best_bid_ask_names_the_fake_only_limit(pbt: Pbt) -> None:
     help_out = pbt("exec", "run", "--help")
     assert help_out.code == 0
     assert "best-bid-ask" in help_out.stdout
-    assert "fake" in help_out.stdout and "EXE-05" in help_out.stdout
+    assert all(name in help_out.stdout for name in ("SANDBOX", "LIVE", "CNX-05"))
+    assert all(name in help_out.stdout for name in ("fake", "binance", "okx", "dnse"))
+    assert "EXEC_NO_QUOTE" in help_out.stdout
+
+
+def test_the_best_bid_ask_warning_names_a_live_half_that_refuses() -> None:
+    """Spec 35 §9: the flag is per half; a LIVE half without it refuses and the warning says so."""
+
+    class _Service:
+        def __init__(self, environment: str, supported: bool) -> None:
+            self.environment = environment
+            self.supported = supported
+
+        def get_account(self, target: str) -> dict[str, str]:
+            return {"environment": self.environment}
+
+        def supports_quote(self, target: str) -> bool:
+            return self.supported
+
+    parent = SimpleNamespace(account="binance:main", algo="best-bid-ask")
+    refused = exec_cmd._touch_warning(_Service("LIVE", False), parent)
+    assert refused is not None
+    assert "LIVE half serving 'binance:main'" in refused
+    assert "does not declare supports_quote" in refused
+    assert "EXEC_NO_QUOTE" in refused
+    assert "CNX-05" in refused
+
+    served = exec_cmd._touch_warning(_Service("SANDBOX", True), parent)
+    assert served is not None
+    assert "SANDBOX half serving 'binance:main'" in served
+    assert "declares supports_quote" in served
+    assert "EXEC_NO_QUOTE" not in served
 
 
 def test_an_unknown_algo_is_refused_with_the_valid_names(pbt: Pbt) -> None:

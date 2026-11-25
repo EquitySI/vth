@@ -44,12 +44,14 @@ class DnseSandbox(DnseBase):
         supports_cancel=True,
         supports_partial_fill=True,
         supports_stream=False,
+        supports_quote=True,
         instrument_source="venue",
         notes="DNSE OpenAPI, STOCK market type only. LIMIT (LO) day orders on the round-lot "
         "board: DNSE also takes MOK/MAK/MTL/ATO/ATC market orders, but their remainder and "
         "auction semantics do not map onto the core MARKET order, so this connector offers "
         "LIMIT only. SANDBOX is the UAT host. Order entry needs the 8-hour trading token from "
-        "the otp step.",
+        "the otp step. The touch is GET /price/{symbol}/quotes/latest (G1 depth: highest bid, "
+        "lowest offer, thousands of VND scaled to VND, GMT+7 time used as Quote.at).",
     )
     #: The UAT host, from the complete table the base inherits (C14); no marker (C13).
     base_urls: ClassVar[dict[Environment, str]] = {

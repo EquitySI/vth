@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -27,6 +27,7 @@ from vector_trading.connectors.models import (
     TimeInForce,
 )
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
 from vector_trading.services.execution import (
     CoreSource,
     ExecutionRuntime,
@@ -198,6 +199,37 @@ async def test_a_connector_without_the_flag_is_never_asked(tmp_path: Path) -> No
 
 
 @sync
+async def test_a_live_shaped_core_half_without_the_flag_is_never_asked(tmp_path: Path) -> None:
+    """Spec 35 §9: the flag is per half; a LIVE half without it is refused, even for binance.
+
+    The external LIVE half inherits the core flow but declares no ``supports_quote``. The service
+    must answer ``None`` without asking it, so best-bid-ask refuses ``EXEC_NO_QUOTE``; the core
+    SANDBOX half's touch does not leak across the environment fence.
+    """
+
+    class BinanceLiveShape(BinanceSandbox):
+        capabilities = replace(
+            BinanceSandbox.capabilities,
+            environments=(Environment.LIVE,),
+            supports_quote=False,
+        )
+        base_urls: ClassVar[dict[Environment, str]] = {Environment.LIVE: "https://api.binance.com"}
+
+    target = "binance:main"
+    service = ConnectorService(
+        tmp_path,
+        store=MemoryStore(),
+        clock=lambda: T0,
+        monotonic=lambda: 0.0,
+        connectors={"binance": BinanceLiveShape},
+    )
+    service.add_account(target, environment="live", fields=CREDS, max_order_value=Decimal("10000"))
+    assert service.supports_quote(target) is False
+    assert await service.quote(target, "BTCUSDT") is None
+    await service.aclose()
+
+
+@sync
 async def test_a_venue_error_keeps_its_code_and_a_non_quote_is_a_config_error(
     tmp_path: Path,
 ) -> None:
@@ -277,6 +309,16 @@ def test_behaviour_29_fails_an_inverted_or_non_quote_answer() -> None:
     non_quote = NonQuote(config())
     with pytest.raises(AssertionError, match="not Quote"):
         contract.test_29_quote_matches_the_flag(non_quote, non_quote.transport)
+
+    class DeclaredButNone(MemoryFake):
+        """True flag, no touch: must fail rather than silently degrade the executor."""
+
+        async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
+            return None
+
+    missing = DeclaredButNone(config())
+    with pytest.raises(AssertionError, match="not Quote"):
+        contract.test_29_quote_matches_the_flag(missing, missing.transport)
 
     class LyingNoQuote(NoQuoteFake):
         async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
