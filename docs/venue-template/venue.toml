@@ -1,0 +1,43 @@
+# The one input of a venue skeleton (Spec 34, section 7).
+#
+# Both halves of one venue read this file: there is no second copy for the external package.
+# `scripts/render_venue_template.py --mode sandbox|live|both --venue example --out DIR` turns it
+# into the file set for one mode. Fill every `# FILL:` line from the venue's API documentation and
+# quote the host table in review; a false empty `hosts.LIVE` is the OKX failure no local check can
+# see (Spec 34, section 3).
+id = "example"
+name = "Example Exchange"
+version = "0.1.0"
+description = "Example spot venue: market and limit orders over REST with an HMAC-SHA256 key."
+environments = ["SANDBOX", "LIVE"]
+
+# FILL: one host per environment, copied from the venue's documentation. The same host in both
+# lists is the shared-host shape (OKX); a distinct sandbox host carries no marker.
+[hosts]
+SANDBOX = ["api.example.invalid"]
+LIVE = ["api.example.invalid"]
+
+# FILL: the base URL of each environment. A half may declare only its own environment.
+[base_urls]
+SANDBOX = "https://api.example.invalid"
+LIVE = "https://api.example.invalid"
+
+# FILL: the exact headers that tell a SANDBOX request from a LIVE one when the host is shared.
+# Empty is correct only for a distinct sandbox host; the renderer refuses the shared-host case.
+[markers]
+"x-example-sandbox" = "1"
+
+[capabilities]
+markets = ["spot"]
+order_types = ["MARKET", "LIMIT"]
+tifs = ["GTC", "IOC", "FOK"]
+supports_cancel = true
+supports_partial_fill = true
+supports_stream = false
+instrument_source = "venue"
+notes = "SPOT only. Fill the capability notes from the venue's documentation."
+
+# FILL: where wire.py lands inside the core package. The template keeps signing, parsing, the
+# status and error tables and the fills cursor in this one module (Spec 34, section 6).
+[wire]
+path = "example/wire.py"

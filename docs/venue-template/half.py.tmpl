@@ -1,0 +1,83 @@
+"""The {{name}} {{environment}} half: the class the registry keys as ``({{id}}, {{environment}})``.
+
+Spec 34, sections 3 and 7: a half declares **only** what differs by environment — ``id``,
+``version``, ``capabilities`` (with its one environment) and ``base_urls`` for that environment.
+``hosts`` and ``sandbox_headers`` are inherited from ``{{flow_class}}`` and are never narrowed
+(C14); the mapping stays in ``wire.py`` and is never redefined here (behaviour 27).
+"""
+
+from __future__ import annotations
+
+from typing import ClassVar
+
+from vector_trading.connectors import (
+    CONTRACT_REVISION,
+    AuthKind,
+    AuthStep,
+    Capabilities,
+    Environment,
+    FieldKind,
+    FieldSpec,
+    OrderType,
+    TimeInForce,
+)
+{{half_base_import}}
+
+__all__ = ["{{half_class}}"]
+
+_CREDENTIAL_FIELDS = (
+    FieldSpec(
+        name="api_key",
+        label="API key",
+        kind=FieldKind.TEXT,
+        required=True,
+        help=(
+            "The {{environment}} API key. Create it with Read and Trade permissions; a key from "
+            "the other environment does not work here."
+        ),
+    ),
+    FieldSpec(
+        name="api_secret",
+        label="API secret",
+        kind=FieldKind.SECRET,
+        required=True,
+        help="The secret of that key. It signs every request and is never stored in the account.",
+    ),
+)
+
+
+class {{half_class}}({{flow_class}}):
+    """The {{name}} {{environment}} half; see ``NOTES.md`` for what to fill."""
+
+    id: ClassVar[str] = "{{id}}"
+    name: ClassVar[str] = "{{name}}"
+    description: ClassVar[str] = {{description}}
+    version: ClassVar[str] = "{{version}}"
+    contract_revision: ClassVar[int] = CONTRACT_REVISION  # REQ:contract-revision
+    fields: ClassVar[tuple[FieldSpec, ...]] = _CREDENTIAL_FIELDS
+    auth_steps: ClassVar[tuple[AuthStep, ...]] = (
+        AuthStep(
+            id="credentials",
+            kind=AuthKind.CREDENTIALS,
+            title="API key and secret",
+            description=(
+                "Enter the {{environment}} key and secret. They are checked with one signed "
+                "read before the account is marked authenticated."
+            ),
+            fields=_CREDENTIAL_FIELDS,
+        ),
+    )
+    capabilities: ClassVar[Capabilities] = Capabilities(
+        markets=({{markets}},),
+        order_types=({{order_types}},),
+        tifs=({{tifs}},),
+        environments=(Environment.{{environment}},),  # REQ:environment
+        supports_cancel={{supports_cancel}},
+        supports_partial_fill={{supports_partial_fill}},
+        supports_stream={{supports_stream}},
+        instrument_source="{{instrument_source}}",
+        notes="{{capability_notes}}",
+    )
+    base_urls: ClassVar[dict[Environment, str]] = {
+        Environment.{{environment}}: "{{base_url}}",
+    }

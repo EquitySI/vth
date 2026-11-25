@@ -1,0 +1,409 @@
+"""The {{half_class}} stand-in and its contract case.
+
+``Mock`` is a stateful venue behind ``httpx.MockTransport``: it verifies the API key, the HMAC
+signature and the timestamp window, applies nothing locally (core does that), fills ``MARKET``
+orders at the fixture mark, keeps ``LIMIT`` orders open and pages fills. It never opens a socket
+and it implements the ``ContractTransport`` surface the suite needs.
+
+Replace the fixture rows with the venue's documented response shapes and kept placeholder values
+(``fixtures/`` in a real venue); keep the probe rows (an unknown status word, an unknown order)
+that the contract suite's behaviours 15, 18 and 25 need.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+import importlib
+import json
+from dataclasses import replace
+from datetime import datetime
+from decimal import Decimal
+from typing import Any, cast
+
+import httpx
+import pytest
+
+from vector_trading.connectors import (
+    CONTRACT_REVISION,
+    Connector,
+    ConnectorConfig,
+    Environment,
+    OrderStatus,
+    register,
+    resolve,
+)
+# IF:live
+from vector_trading.connectors import AuthKind
+# ENDIF
+from vector_trading.connectors.contract import ConnectorContract, ContractTransport
+
+__all__ = ["API_KEY", "API_SECRET", "ContractCase", "Mock"]
+
+MARKER = ConnectorContract.secret_marker
+API_KEY = f"key-{MARKER}"
+API_SECRET = f"secret-{MARKER}"
+
+#: The venue's fixed clock: every response timestamp and the connector's clock use it.
+SERVER_MS = 1767225600000
+_MARK = Decimal("50000")
+_TERMINAL = {"filled", "cancelled", "rejected", "expired"}
+_PAGE = "2"
+
+#: The expected normalization of every word the venue may send; written out, not imported.
+VENUE_STATUSES: dict[str, OrderStatus] = {
+    "open": OrderStatus.NEW,
+    "partial": OrderStatus.PARTIALLY_FILLED,
+    "filled": OrderStatus.FILLED,
+    "cancelled": OrderStatus.CANCELED,
+    "rejected": OrderStatus.REJECTED,
+    "expired": OrderStatus.EXPIRED,
+    "A_WORD_THE_VENUE_NEVER_SENT": OrderStatus.UNKNOWN,
+}
+
+#: One instrument with constraints wide enough for the suite's probes and tight enough to catch
+#: an off-step, off-tick, below-minimum or above-maximum order.
+INSTRUMENTS: list[dict[str, Any]] = [
+    {
+        "symbol": "BTC-USDT",
+        "base": "BTC",
+        "quote": "USDT",
+        "tick_size": "0.01",
+        "step_size": "0.0001",
+        "min_qty": "0.001",
+        "max_qty": "10",
+        "min_notional": "0.5",
+    }
+]
+
+_ACCOUNT: dict[str, Any] = {
+    "cash": "10000",
+    "equity": "60000",
+    "buying_power": "9000",
+    "permissions": ["read", "trade"],
+    "ip_allowlisted": True,
+    "positions": [
+        {"symbol": "BTC-USDT", "qty": "1", "avg_price": "45000", "mark_price": "50000"}
+    ],
+}
+
+
+def _reply(status: int, body: Any, headers: dict[str, str] | None = None) -> httpx.Response:
+    return httpx.Response(status, json=body, headers=headers or {})
+
+
+def _half() -> type[Connector]:
+    """Import the half at run time so a broken render fails every behaviour by name.
+
+    A half that cannot import must still be reported against behaviour 27 (the mapping lives in
+    one module) rather than as a collection error that names no behaviour.
+    """
+    module = importlib.import_module(f"{__package__}.{{half_module}}")
+    return cast(type[Connector], module.{{half_class}})
+
+
+def _mapping() -> Any:
+    """The module that owns ``sign`` and the cursor: ``wire`` in core, the client when one module.
+
+    Imported here, not at module import: a template whose sealed line is deleted must fail the
+    behaviour that names the rule, not the whole file at collection.
+    """
+    return importlib.import_module("{{mapping_target}}")
+
+
+class Mock:
+    """The venue behind ``httpx.MockTransport(mock.handler)``."""
+
+    def __init__(self) -> None:
+        self.writes = 0
+        self.hosts: list[str] = []
+        self.headers: list[dict[str, str]] = []
+        self.requests: list[tuple[str, str]] = []
+        self.venue_statuses: dict[str, OrderStatus] = dict(VENUE_STATUSES)
+        self._orders: dict[str, dict[str, Any]] = {}
+        self._trades: list[dict[str, Any]] = []
+        self._next_order = 1000
+        self._next_trade = 500
+        self._injected: str | None = None
+
+    # ------------------------------------------------------------------ ContractTransport
+
+    def client_clock(self) -> datetime:
+        """The connector's clock: the venue's time, exactly."""
+        return cast(datetime, _mapping().ms_to_dt(SERVER_MS))
+
+    def inject(self, kind: str) -> None:
+        """Fail the next operation: ``rate_limited``, ``unavailable``, ``rejected``, ``halted``."""
+        if kind not in {"rate_limited", "unavailable", "rejected", "halted"}:
+            raise ValueError(kind)
+        self._injected = kind
+
+    def expire_challenge(self) -> None:
+        """This venue has no challenge step."""
+
+    def force_venue_status(self, client_order_id: str, raw: str) -> None:
+        """Set the venue's own status word for one order."""
+        if client_order_id not in self._orders:
+            raise KeyError(client_order_id)
+        self._orders[client_order_id]["status"] = raw
+
+    def fill_one(self, client_order_ids: Any) -> str:
+        """Fill exactly one open order among these ids, in submission order; return its id."""
+        for client_order_id in client_order_ids:
+            row = self._orders.get(str(client_order_id))
+            if row is None or row["status"] in _TERMINAL:
+                continue
+            self._fill(row, _MARK)
+            return str(client_order_id)
+        raise KeyError(f"no open order among {client_order_ids!r}")
+
+    # ------------------------------------------------------------------ routing
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        method = request.method
+        path = request.url.path
+        body = request.content.decode() if request.content else ""
+        self.hosts.append(request.url.host)
+        self.headers.append(dict(request.headers))
+        self.requests.append((method, path))
+        if path == "/v1/time":
+            return _reply(200, {"server_ms": SERVER_MS})
+        if self._injected in {"rate_limited", "unavailable"}:
+            kind, self._injected = self._injected, None
+            if kind == "rate_limited":
+                return self._error(429, "RATE_LIMITED", "slow down", {"Retry-After": "1"})
+            return self._error(503, "UNAVAILABLE", "the venue is under maintenance")
+        denied = self._authorize(request, body)
+        if denied is not None:
+            return denied
+        if path == "/v1/instruments":
+            return _reply(200, {"instruments": INSTRUMENTS})
+        if path == "/v1/account":
+            return _reply(200, _ACCOUNT)
+        if path == "/v1/orders" and method == "POST":
+            return self._post(body)
+        if path == "/v1/orders" and method == "GET":
+            return _reply(200, {"orders": list(self._orders.values())})
+        if path.startswith("/v1/orders/") and method == "DELETE":
+            return self._delete(path.rsplit("/", 1)[-1])
+        if path == "/v1/fills":
+            return self._fills(request)
+        return self._error(404, "UNKNOWN_ROUTE", "unknown route")
+
+    def _error(
+        self, status: int, code: str, message: str, headers: dict[str, str] | None = None
+    ) -> httpx.Response:
+        return _reply(status, {"error": {"code": code, "message": message}}, headers)
+
+    def _authorize(self, request: httpx.Request, body: str) -> httpx.Response | None:
+        """The venue's own check: key, HMAC over the canonical payload, timestamp window."""
+        if request.headers.get("X-API-Key") != API_KEY:
+            return self._error(401, "AUTH_FAILED", "the API key is unknown")
+        stamp = request.headers.get("X-Timestamp", "")
+        payload = f"{stamp}\n{request.method}\n{request.url.path}\n{body}"
+        expected = _mapping().sign(API_SECRET, payload)
+        if not hmac.compare_digest(request.headers.get("X-Signature", ""), expected):
+            return self._error(401, "AUTH_FAILED", "the signature does not match")
+        if not stamp.isdigit() or abs(int(stamp) - SERVER_MS) > 300_000:
+            return self._error(401, "AUTH_FAILED", "the timestamp is outside the window")
+        return None
+
+    # ------------------------------------------------------------------ orders
+
+    def _post(self, body: str) -> httpx.Response:
+        self.writes += 1
+        if self._injected in {"rejected", "halted"}:
+            kind, self._injected = self._injected, None
+            if kind == "rejected":
+                return self._error(400, "VENUE_REJECTED", "the order was refused by the venue")
+            return self._error(403, "ACCOUNT_HALTED", "trading is disabled on this account")
+        payload = json.loads(body)
+        client_order_id = str(payload["client_order_id"])
+        if client_order_id in self._orders:
+            return self._error(409, "DUPLICATE_ORDER", "the client order id is already used")
+        order_id = str(self._next_order)
+        self._next_order += 1
+        row: dict[str, Any] = {
+            "client_order_id": client_order_id,
+            "order_id": order_id,
+            "symbol": payload["symbol"],
+            "side": payload["side"],
+            "type": payload["type"],
+            "qty": payload["qty"],
+            "limit_price": payload.get("limit_price"),
+            "tif": payload.get("tif", "day"),
+            "filled_qty": "0",
+            "avg_fill_price": None,
+            "status": "open",
+            "updated_ms": SERVER_MS,
+            "reject_reason": None,
+        }
+        if str(payload["type"]).lower() == "market":
+            self._fill(row, _MARK)
+        self._orders[client_order_id] = row
+        return _reply(200, {"order": row})
+
+    def _fill(self, row: dict[str, Any], price: Decimal) -> None:
+        """Fill ``row`` at ``price`` and record the trade the fills endpoint will page."""
+        self._trades.append(
+            {
+                "trade_id": str(self._next_trade),
+                "seq": self._next_trade,
+                "order_id": row["order_id"],
+                "symbol": row["symbol"],
+                "side": row["side"],
+                "qty": row["qty"],
+                "price": _mapping().plain(price),
+                "fee": "0",
+                "fee_currency": "USDT",
+                "ts": SERVER_MS + self._next_trade,
+            }
+        )
+        self._next_trade += 1
+        row.update(
+            filled_qty=row["qty"],
+            avg_fill_price=_mapping().plain(price),
+            status="filled",
+            updated_ms=SERVER_MS,
+        )
+
+    def _delete(self, client_order_id: str) -> httpx.Response:
+        self.writes += 1
+        row = self._orders.get(client_order_id)
+        if row is None or row["status"] in _TERMINAL:
+            return self._error(404, "ORDER_NOT_FOUND", "the order is not open")
+        row["status"] = "cancelled"
+        return _reply(200, {"order": row})
+
+    # ------------------------------------------------------------------ fills
+
+    def _fills(self, request: httpx.Request) -> httpx.Response:
+        raw = request.url.params.get("cursor", "")
+        after = int(raw.removeprefix("f1-")) if raw.removeprefix("f1-").isdigit() else 0
+        limit = int(request.url.params.get("limit", "100"))
+        rows = [trade for trade in self._trades if int(trade["seq"]) > after][:limit]
+        next_cursor = _mapping().fills_cursor(int(rows[-1]["seq"])) if rows else raw
+        return _reply(200, {"fills": rows, "next_cursor": next_cursor})
+
+
+class ContractCase(ConnectorContract):
+    """The generated half over ``Mock``; the contract suite's 28 behaviours."""
+
+    def credentials(self) -> dict[str, str]:
+        return {"api_key": API_KEY, "api_secret": API_SECRET}
+
+    def bad_credentials(self) -> dict[str, str]:
+        return {"api_key": API_KEY, "api_secret": f"wrong-{MARKER}"}
+
+    def foreign_cursor(self) -> str:
+        return "f1-not-a-number"
+
+    @pytest.fixture
+    def mock(self) -> Mock:
+        return Mock()
+
+    @pytest.fixture
+    def config(self) -> ConnectorConfig:
+        return ConnectorConfig(
+            connector_id="{{id}}",
+            account="main",
+            environment=Environment.{{config_environment}},
+            fields=self.credentials(),
+            options={"fills_page_size": _PAGE},
+        )
+
+    @pytest.fixture
+    def connector(self, config: ConnectorConfig, mock: Mock) -> Connector:
+        cls = _half()
+        http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
+        return cls(config, http=http, clock=mock.client_clock)
+
+    @pytest.fixture
+    def transport(self, mock: Mock) -> ContractTransport:
+        return cast(ContractTransport, mock)
+
+    def test_22d_base_url_is_normalized(  # type: ignore[override]
+        self, connector: Connector, config: ConnectorConfig
+    ) -> None:
+        """C9 with the mock: the dirty base URL never reaches the venue as ``//``."""
+        cls = type(connector)
+        canonical = connector.resolve_base_url(config.environment)
+        assert canonical and not canonical.endswith("/")
+        for suffix in ("/", "//"):
+            dirty = replace(config, base_url=f"{canonical}{suffix}")
+            probe = Mock()
+            http = httpx.AsyncClient(transport=httpx.MockTransport(probe.handler))
+            variant = cls(dirty, http=http, clock=probe.client_clock)
+            try:
+                assert variant.resolve_base_url(config.environment) == canonical
+                asyncio.run(self._exercise_every_request(variant))
+            finally:
+                asyncio.run(http.aclose())
+
+    # IF:live
+    def test_01_descriptor_is_complete(self, connector: Connector) -> None:  # type: ignore[override]
+        """The LIVE-only shape: one environment, complete descriptors, no SANDBOX claim.
+
+        The core suite's behaviour 1 requires ``SANDBOX`` in ``capabilities.environments``; a
+        half that serves LIVE only (the SSI shape, Spec 34 section 3) cannot satisfy that line.
+        Until core can express a LIVE-only contract case, this is the same descriptor check with
+        the environment the class actually serves — and it fails if the class claims SANDBOX.
+        """
+        cls = type(connector)
+        assert cls.id == "{{id}}"
+        for name in ("name", "version", "description"):
+            assert getattr(cls, name).strip(), name
+        assert isinstance(cls.fields, tuple)
+        assert isinstance(cls.auth_steps, tuple)
+        assert cls.auth_steps[0].kind is AuthKind.CREDENTIALS
+        caps = cls.capabilities
+        assert caps.markets
+        assert caps.order_types
+        assert caps.tifs
+        assert Environment.LIVE in caps.environments
+        assert Environment.SANDBOX not in caps.environments, (
+            "a LIVE-only class declares environments=(LIVE,); the sandbox half is a different "
+            "class in a different distribution (Spec 34, section 3)"
+        )
+
+    def test_22_sandbox_on_a_distinct_host_carries_no_marker(  # type: ignore[override]
+        self, connector: Connector, config: ConnectorConfig, transport: ContractTransport
+    ) -> None:
+        """The LIVE half's host shape: complete table, the venue's host, no sandbox marker."""
+        cls = type(connector)
+        assert cls.hosts.get(Environment.LIVE), "C14: the host table names every venue host"
+        assert config.environment is Environment.LIVE
+        inherits_core = any(
+            base.__module__.startswith("vector_trading.connectors.venues.") for base in cls.__mro__
+        )
+        if not inherits_core:
+            assert not cls.sandbox_headers, (
+                "a LIVE-only whole connector has no sandbox request to mark: sandbox_headers "
+                "stays empty (Spec 34, sections 3 and 7)"
+            )
+        asyncio.run(self._exercise_every_request(connector))
+        assert transport.hosts
+        allowed = {item.lower() for item in cls.hosts.get(Environment.LIVE, ())}
+        assert set(transport.hosts) <= allowed
+        markers = {name.lower() for name in cls.sandbox_headers}
+        for headers in transport.headers:
+            assert not markers & {name.lower() for name in headers}, (
+                "a LIVE request carries no sandbox marker; the inherited table is venue data, "
+                "but only a SANDBOX request on a shared host sends it (Spec 33, C13)"
+            )
+    # ENDIF
+
+
+class Test{{class}}{{test_suffix}}(ContractCase):
+    """The whole contract suite over the generated {{environment}} half."""
+
+
+def test_registry_gate_contract_revision() -> None:
+    """The registry gate: this half declares the revision it was written against (C18)."""
+    cls = _half()
+    assert cls.contract_revision == CONTRACT_REVISION, (
+        "the template is written against the current contract revision; without the declaration "
+        "the registry reads revision 1 and cannot refuse an old or newer package (Spec 34, C18)"
+    )
+    register(cls)
+    assert resolve("{{id}}", Environment.{{config_environment}}) is cls

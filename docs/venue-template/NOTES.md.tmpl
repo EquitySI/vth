@@ -1,0 +1,78 @@
+# {{name}} connector notes
+
+Rendered from `docs/venue-template/` with `--mode {{mode}}`; the venue input is `venue.toml` in
+the render root. Spec 34 is the authority: section 6 for what is sealed and what a half may
+override, section 7 for the modes, section 3 for the host and marker rules.
+
+## What the renderer wrote
+
+```
+{{file_list}}
+```
+
+## Fill in before opening a PR
+
+1. `venue.toml`: every `# FILL:` line, and the host table quoted from the venue's documentation.
+   A shared host with no marker is blocking: no local check can see a false empty `hosts.LIVE`.
+# IF:core
+2. `wire.py`: the signing canonical string, the response field names in every `parse_*`, the
+   status words in `_STATUS`, the venue error codes in `ERROR_TABLE`, and the fills-cursor shape.
+   These are sealed; the half never redefines one.
+3. `base.py`: the request paths, bodies and query names, and the error envelope shape. The flow —
+   connect, auth, instruments, constraints, account, submit, cancel, open orders, fills, doctor,
+   `request_headers` — stays inherited unless this venue genuinely differs; an override that is
+   not exercised by a test is not done.
+4. `testing.py`: the fixture rows and the venue's documented error table. Keep the probe rows
+   the suite's behaviours 15, 18 and 25 need (an unknown status word, an unknown order).
+5. `{{wire_path}}` is the wire path in core; the half imports it and defines no sealed name.
+# ENDIF
+# IF:whole
+2. `client.py`: the signing canonical string, every `parse_*`, the status words, the venue error
+   codes in `ERROR_TABLE`, the fills-cursor shape, the request paths and bodies. The file is one
+   self-contained whole connector and imports only the public `vector_trading.connectors` API.
+3. `testing.py`: the fixture rows and the venue's documented error table. Keep the probe rows
+   the suite's behaviours 15, 18 and 25 need (an unknown status word, an unknown order).
+# ENDIF
+# IF:extern
+2. Core (a separate change): `{{wire_path}}` holds the signing, the parsers, the status and error
+   tables and the cursor rule, and `base.py` the flow. Fill those there; this file must not
+   redefine one of them.
+3. `client.py`: the half declaration only — environment, version, capabilities, `base_urls` and
+   the core base it imports. Add no request path here.
+4. `testing.py`: the fixture rows and the venue's documented error table. Keep the probe rows
+   the suite's behaviours 15, 18 and 25 need (an unknown status word, an unknown order).
+# ENDIF
+
+## What this mode declares
+
+# IF:core
+- `environments=(SANDBOX,)`: this class serves exactly the sandbox environment.
+- `hosts` and `sandbox_headers` are inherited from `{{flow_class}}` (C14); a half that narrows
+  either is a `CONNECTOR_CONFIG` failure at registration.
+- Both host tables are declared even though this half serves one environment: the marker rule
+  reads the LIVE table to decide whether a SANDBOX request must carry the marker (C13).
+# ENDIF
+# IF:whole
+- `environments=(LIVE,)`: this is the LIVE-only shape (the SSI shape). There is no sandbox half
+  for this venue, so `sandbox_headers` is empty and `hosts.LIVE` is the complete table.
+- The file imports only the public `vector_trading.connectors` API. In the external package it
+  is copied next to the other live halves; `contract_revision = 2` is what the registry reads.
+# ENDIF
+# IF:extern
+- `environments=(LIVE,)`: the external half of the core sandbox half. It inherits the complete
+  `hosts` and `sandbox_headers` from the core base (C14); a LIVE request never sends a marker
+  (C13), so the table is data, not a behaviour of this file.
+- The file imports the core base by its published path. It is copied into the external
+  distribution next to the other live halves; `contract_revision = 2` is what the registry reads.
+# ENDIF
+
+## What not to do
+
+- Do not add a second copy of `sign`, a parser, the status or error table, or the cursor rule in
+  a half: behaviour 27 fails the suite.
+- Do not print or log a URL, a header, a body or a venue message. Log the method, the path and
+  the status only; every venue string goes through `bounded` before it reaches a model, an
+  error's `details`, an audit row or a log call (Spec 33 D7).
+- Do not derive a fill's order from its side or quantity. A fill is bound only by the venue's own
+  order id; without it the state stays `UNKNOWN` (D9, behaviour 25).
+- Do not round, cap or halt. `check_constraints` runs before a write; risk limits stay in core.
