@@ -33,9 +33,6 @@ from vector_trading.connectors import (
     register,
     resolve,
 )
-# IF:live
-from vector_trading.connectors import AuthKind
-# ENDIF
 from vector_trading.connectors.contract import ConnectorContract, ContractTransport
 
 __all__ = ["API_KEY", "API_SECRET", "ContractCase", "Mock"]
@@ -339,59 +336,6 @@ class ContractCase(ConnectorContract):
                 asyncio.run(self._exercise_every_request(variant))
             finally:
                 asyncio.run(http.aclose())
-
-    # IF:live
-    def test_01_descriptor_is_complete(self, connector: Connector) -> None:  # type: ignore[override]
-        """The LIVE-only shape: one environment, complete descriptors, no SANDBOX claim.
-
-        The core suite's behaviour 1 requires ``SANDBOX`` in ``capabilities.environments``; a
-        half that serves LIVE only (the SSI shape, Spec 34 section 3) cannot satisfy that line.
-        Until core can express a LIVE-only contract case, this is the same descriptor check with
-        the environment the class actually serves — and it fails if the class claims SANDBOX.
-        """
-        cls = type(connector)
-        assert cls.id == "{{id}}"
-        for name in ("name", "version", "description"):
-            assert getattr(cls, name).strip(), name
-        assert isinstance(cls.fields, tuple)
-        assert isinstance(cls.auth_steps, tuple)
-        assert cls.auth_steps[0].kind is AuthKind.CREDENTIALS
-        caps = cls.capabilities
-        assert caps.markets
-        assert caps.order_types
-        assert caps.tifs
-        assert Environment.LIVE in caps.environments
-        assert Environment.SANDBOX not in caps.environments, (
-            "a LIVE-only class declares environments=(LIVE,); the sandbox half is a different "
-            "class in a different distribution (Spec 34, section 3)"
-        )
-
-    def test_22_sandbox_on_a_distinct_host_carries_no_marker(  # type: ignore[override]
-        self, connector: Connector, config: ConnectorConfig, transport: ContractTransport
-    ) -> None:
-        """The LIVE half's host shape: complete table, the venue's host, no sandbox marker."""
-        cls = type(connector)
-        assert cls.hosts.get(Environment.LIVE), "C14: the host table names every venue host"
-        assert config.environment is Environment.LIVE
-        inherits_core = any(
-            base.__module__.startswith("vector_trading.connectors.venues.") for base in cls.__mro__
-        )
-        if not inherits_core:
-            assert not cls.sandbox_headers, (
-                "a LIVE-only whole connector has no sandbox request to mark: sandbox_headers "
-                "stays empty (Spec 34, sections 3 and 7)"
-            )
-        asyncio.run(self._exercise_every_request(connector))
-        assert transport.hosts
-        allowed = {item.lower() for item in cls.hosts.get(Environment.LIVE, ())}
-        assert set(transport.hosts) <= allowed
-        markers = {name.lower() for name in cls.sandbox_headers}
-        for headers in transport.headers:
-            assert not markers & {name.lower() for name in headers}, (
-                "a LIVE request carries no sandbox marker; the inherited table is venue data, "
-                "but only a SANDBOX request on a shared host sends it (Spec 33, C13)"
-            )
-    # ENDIF
 
 
 class Test{{class}}{{test_suffix}}(ContractCase):
