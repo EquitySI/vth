@@ -128,7 +128,7 @@ async def run(parent: ParentOrder, *, dry_run: bool = True) -> dict[str, Any]
   `FakeClock` and never sleep.
 - `MarketSource.snapshot(target, symbol, at) -> Snapshot` is a protocol. The core source reads the
   instrument constraints from `service.instruments(target)` through the one derivation helper that
-  `services/live.py` also uses, the touch through `service.quote(target, symbol)` (C21), and closed bars
+  `services/live.py` also uses, the touch through `service.quote(target, symbol, at=at)` (C21), and closed bars
   through `services/ohlcv.bars`. Bars become `Decimal(repr(x))` at that boundary and nowhere else; no
   float reaches a model.
 - A source that returns a future or out-of-order bar, a non-`Decimal` money field or a `Quote` at or
@@ -246,24 +246,29 @@ Five built-ins live in `algos/`, one small class each, registered by name. Each 
 
 ```python
 Quote(symbol, bid, ask, bid_size, ask_size, at)         # models.py, Decimals, aware UTC at
-Connector.quote(symbol) -> Quote | None                 # optional on the connector
+Connector.quote(symbol, *, at=None) -> Quote | None      # optional on the connector
 Capabilities.supports_quote: bool = False                # C20
-ConnectorService.quote(target, symbol) -> Quote | None   # C21
+ConnectorService.quote(target, symbol, *, at=None) -> Quote | None  # C21
 ```
 
 - **C20.** `Quote` is a frozen dataclass with `Decimal` prices and sizes and an aware UTC `at`; a float
   is refused. `Connector.quote` is part of the protocol but not abstract: the base implementation
   returns `None`, and a venue that has no touch leaves `supports_quote` false. A connector whose
-  `supports_quote` is true but whose `quote` returns a non-`Quote` fails behaviour 29.
-- **C21.** `ConnectorService.quote(target, symbol)` is authenticated, read-only and **writes no audit
+  `supports_quote` is true but whose `quote` returns a non-`Quote` fails behaviour 29. `at` is the
+  snapshot reading the caller is building: a fresh touch is stamped at it, while a cached or
+  venue-timestamped touch keeps its own older `at` so the runtime can refuse it as stale. A quote
+  after `at` is refused by `Snapshot`.
+- **C21.** `ConnectorService.quote(target, symbol, *, at=None)` is authenticated, read-only and **writes no audit
   row**; it is allowed while the account is halted, because the halt file stops submits, not reads. It
   never asks a connector whose `supports_quote` is false (it returns `None`), shares the session and
-  credential path of the other reads, and a venue error keeps its code. It never opens an order path.
+  credential path of the other reads, and a venue error keeps its code. It passes `at` to the
+  connector, so a fresh touch is stamped at the snapshot's reading and a second clock read never
+  makes it future. It never opens an order path.
 - **C22.** Contract behaviour 29 runs for every connector whose `supports_quote` is true and asserts:
   `Decimal` fields, `bid < ask`, positive prices and sizes, an aware `at`, the symbol sanitized per D7,
   and **zero venue writes**. A connector whose `supports_quote` is false asserts the flag is `False`
   and that `quote` returns `None`; the runtime's `EXEC_NO_QUOTE` is the refusal that follows.
-- **Snapshot.** The core source sets `Snapshot.quote` from `service.quote` and `reference_price` from
+- **Snapshot.** The core source sets `Snapshot.quote` from `service.quote(target, symbol, at=at)` and `reference_price` from
   the touch mid — `(bid + ask) / 2` quantized to `tick_size` with `ROUND_HALF_UP` — when the touch is
   valid, else the last closed bar's close. One value, recorded, never recomputed.
 - **No touch** means any of: `supports_quote` false, no quote (`None`), a quote older than

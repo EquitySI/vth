@@ -434,12 +434,17 @@ class Connector(ABC):
     async def fills_since(self, cursor: str | None) -> FillsPage:
         """Return the next page of fills after ``cursor``; None starts at the oldest."""
 
-    async def quote(self, symbol: str) -> Quote | None:
+    async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
         """Return the venue's touch (Spec 35 C20), or ``None`` when it has none.
 
         This is not abstract: a venue with no touch leaves ``Capabilities.supports_quote``
         false and inherits this ``None``. A venue whose flag is true implements it and returns
         a ``Quote``; the contract suite's behaviour 29 proves the shape.
+
+        ``at`` is the snapshot reading the caller is building. A venue that reads a fresh
+        touch stamps it at ``at``; a cached or venue-timestamped touch keeps its own older
+        ``at`` so the executor's ``max_quote_age`` can refuse it as stale. A quote after ``at``
+        is refused by ``Snapshot``.
         """
         return None
 
