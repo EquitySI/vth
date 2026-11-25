@@ -1,4 +1,5 @@
 import type { Schemas } from "../api/client";
+import { useI18n } from "../lib/i18n";
 
 type Param = Schemas["ParamModel"];
 
@@ -12,7 +13,8 @@ export function ParamForm({
   values: Record<string, unknown>;
   onChange: (next: Record<string, unknown>) => void;
 }) {
-  if (!params.length) return <div className="text-sm text-muted">No parameters.</div>;
+  const { t } = useI18n();
+  if (!params.length) return <div className="text-sm text-muted">{t("paramForm.none")}</div>;
   const set = (name: string, value: unknown) => onChange({ ...values, [name]: value });
   return (
     <div className="space-y-2">

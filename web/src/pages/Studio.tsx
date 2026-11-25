@@ -16,6 +16,7 @@ import {
   useProfiles,
   useRun,
 } from "../api/hooks";
+import { rich, useI18n, type MessageKey } from "../lib/i18n";
 import { recipeLine, recipeOf } from "../lib/recipe";
 import { useResolvedTheme } from "../lib/theme";
 import { useJobStream } from "../api/sse";
@@ -28,8 +29,10 @@ import { monaco } from "../editor/monaco";
 import { type Diagnostic, registerProviders, setMarkers } from "../editor/providers";
 
 type Tab = "problems" | "output" | "result";
+const TAB_KEY: Record<Tab, MessageKey> = { problems: "studio.tabProblems", output: "studio.tabOutput", result: "studio.tabResult" };
 
 export function Studio() {
+  const { t } = useI18n();
   const { name } = useParams();
   const nav = useNavigate();
   const qc = useQueryClient();
@@ -116,14 +119,14 @@ export function Studio() {
       const r = await saveAlpha(name, editor.current?.getValue() ?? text, etag);
       setEtag(r.etag);
       setDiagnostics(r.diagnostics as unknown as Diagnostic[]);
-      setNotice(r.import_error ? `Saved, but it does not import: ${r.import_error}` : "Saved.");
+      setNotice(r.import_error ? t("studio.savedImportError", { error: r.import_error }) : t("studio.saved"));
       await qc.invalidateQueries({ queryKey: ["alphas"] });
       await qc.invalidateQueries({ queryKey: ["alpha-source", name] });
     } catch (e) {
       setNotice(errorText(e));
       setTab("output");
     }
-  }, [name, etag, text, qc]);
+  }, [name, etag, text, qc, t]);
 
   const job = useJobStream(jobId, (v) => {
     if (v.state === "succeeded") setTab("result");
@@ -190,7 +193,7 @@ export function Studio() {
       equity.data
         ? [
             {
-              name: "Equity",
+              name: t("shared.equity"),
               color: "#4c8dff",
               area: true,
               times: equity.data.datetime as string[],
@@ -198,14 +201,14 @@ export function Studio() {
             },
           ]
         : [],
-    [equity.data],
+    [equity.data, t],
   );
   const drawdown = useMemo(
     () =>
       equity.data
         ? [
             {
-              name: "Drawdown",
+              name: t("shared.drawdown"),
               color: "#ff6b6b",
               area: true,
               times: equity.data.datetime as string[],
@@ -213,7 +216,7 @@ export function Studio() {
             },
           ]
         : [],
-    [equity.data],
+    [equity.data, t],
   );
 
   if (!name) return <AlphaPicker onPick={(n) => nav(`/alphas/${n}`)} />;
@@ -223,17 +226,17 @@ export function Studio() {
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center justify-between border-b border-line px-4 py-2">
           <div className="flex items-center gap-2">
-            <Link to="/alphas" className="text-muted hover:text-fg">Alphas</Link>
+            <Link to="/alphas" className="text-muted hover:text-fg">{t("nav.alphas")}</Link>
             <span className="text-muted">/</span>
             <span className="font-medium">{name}.py</span>
             <span className={`text-xs ${dirty ? "text-warn" : "text-good"}`}>
-              {dirty ? "● unsaved" : "● saved"}
+              {dirty ? t("studio.unsaved") : t("studio.savedState")}
             </span>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-xs text-muted">{notice}</span>
             <button className="btn" onClick={() => void save()} disabled={!dirty} title="Ctrl+S">
-              <Save size={14} /> Save
+              <Save size={14} /> {t("studio.save")}
             </button>
           </div>
         </div>
@@ -261,14 +264,14 @@ export function Studio() {
 
         <div className="h-64 shrink-0 border-t border-line">
           <div className="flex border-b border-line text-sm">
-            {(["problems", "output", "result"] as Tab[]).map((t) => (
+            {(["problems", "output", "result"] as Tab[]).map((tabId) => (
               <button
-                key={t}
-                className={`px-4 py-1.5 capitalize ${tab === t ? "border-b-2 border-accent text-fg" : "text-muted"}`}
-                onClick={() => setTab(t)}
+                key={tabId}
+                className={`px-4 py-1.5 capitalize ${tab === tabId ? "border-b-2 border-accent text-fg" : "text-muted"}`}
+                onClick={() => setTab(tabId)}
               >
-                {t}
-                {t === "problems" && diagnostics.length > 0 && (
+                {t(TAB_KEY[tabId])}
+                {tabId === "problems" && diagnostics.length > 0 && (
                   <span className={`ml-1.5 rounded px-1 text-xs ${errors ? "bg-bad/20 text-bad" : "bg-warn/20 text-warn"}`}>
                     {diagnostics.length}
                   </span>
@@ -296,7 +299,7 @@ export function Studio() {
                   </button>
                 ))
               ) : (
-                <div className="text-muted">No problems.</div>
+                <div className="text-muted">{t("studio.noProblems")}</div>
               ))}
             {tab === "output" && (
               <div className="space-y-2 font-mono text-xs">
@@ -304,11 +307,11 @@ export function Studio() {
                 {job.error && <pre className="whitespace-pre-wrap text-bad">{job.error.kind}: {job.error.message}</pre>}
                 {check.result && (
                   <div className={check.result.causal ? "text-good" : "text-bad"}>
-                    {String(check.result.message)} ({String(check.result.rows_checked)} rows checked)
+                    {String(check.result.message)} ({t("studio.rowsChecked", { n: String(check.result.rows_checked) })})
                   </div>
                 )}
                 {check.error && <pre className="whitespace-pre-wrap text-bad">{check.error.message}</pre>}
-                {!job.log.length && !job.error && !check.result && <div className="text-muted">Nothing yet. Run the alpha with Ctrl+Enter.</div>}
+                {!job.log.length && !job.error && !check.result && <div className="text-muted">{t("studio.nothingYet")}</div>}
               </div>
             )}
             {tab === "result" &&
@@ -317,15 +320,15 @@ export function Studio() {
               ) : run.data ? (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-muted">Run {run.data.id} · {run.data.duration_ms} ms</span>
-                    <Link className="text-accent" to={`/runs/${run.data.id}`}>Open run →</Link>
+                    <span className="text-muted">{t("studio.runLine", { id: run.data.id, ms: run.data.duration_ms ?? "–" })}</span>
+                    <Link className="text-accent" to={`/runs/${run.data.id}`}>{t("studio.openRun")}</Link>
                   </div>
                   <MetricsGrid metrics={run.data.metrics} />
                   <Chart lines={lines} height={200} />
                   <Chart lines={drawdown} height={140} />
                 </div>
               ) : (
-                <div className="text-muted">Run the alpha to see the result.</div>
+                <div className="text-muted">{t("studio.runToSee")}</div>
               ))}
           </div>
         </div>
@@ -333,14 +336,14 @@ export function Studio() {
 
       <aside className="w-72 shrink-0 space-y-4 overflow-auto border-l border-line bg-panel p-4">
         <div>
-          <div className="mb-1 text-xs font-medium uppercase text-muted">Data</div>
+          <div className="mb-1 text-xs font-medium uppercase text-muted">{t("studio.data")}</div>
           {datasets.data?.length || recipe ? (
             <>
-              <select className="input" aria-label="Dataset" value={dataset} onChange={(e) => setDataset(e.target.value)}>
-                {recipe && <option value="">Alpha's own data (recipe)</option>}
+              <select className="input" aria-label={t("shared.dataset")} value={dataset} onChange={(e) => setDataset(e.target.value)}>
+                {recipe && <option value="">{t("studio.ownData")}</option>}
                 {(datasets.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.id}</option>)}
               </select>
-              {recipe && !dataset && <p className="mt-1.5 text-xs text-muted">df is built from the OHLCV store: {recipeLine(recipe)}. Edit the <code>data=</code> block in the code to change it.</p>}
+              {recipe && !dataset && <p className="mt-1.5 text-xs text-muted">{rich(t("studio.recipeNote", { recipe: recipeLine(recipe) }))}</p>}
             </>
           ) : (
             <button
@@ -350,30 +353,30 @@ export function Studio() {
                 await qc.invalidateQueries({ queryKey: ["datasets"] });
               }}
             >
-              Load sample data
+              {t("studio.loadSample")}
             </button>
           )}
           <select className="input mt-2" value={profile} onChange={(e) => { setProfile(e.target.value); setCash(""); }}>
             {(profiles.data ?? []).filter((p) => p.valid).map((p) => <option key={p.id}>{p.id}</option>)}
           </select>
-          <label className="mt-2 block text-xs text-muted">Capital{currency ? ` (${currency})` : ""}
-            <input className="input mt-1" inputMode="decimal" aria-label="Capital" value={capital} onChange={(e) => setCash(e.target.value.replace(/[^0-9.]/g, ""))} />
+          <label className="mt-2 block text-xs text-muted">{t("studio.capital")}{currency ? ` (${currency})` : ""}
+            <input className="input mt-1" inputMode="decimal" aria-label={t("studio.capital")} value={capital} onChange={(e) => setCash(e.target.value.replace(/[^0-9.]/g, ""))} />
           </label>
         </div>
         <div>
-          <div className="mb-1 text-xs font-medium uppercase text-muted">Parameters</div>
+          <div className="mb-1 text-xs font-medium uppercase text-muted">{t("studio.parameters")}</div>
           <ParamForm params={spec?.params ?? []} values={params} onChange={setParams} />
         </div>
         <RiskPanel value={risk} onChange={setRisk} />
         <div className="space-y-2">
           <button className="btn btn-primary w-full justify-center" onClick={() => void start()} disabled={!canRun || errors > 0} title="Ctrl+Enter">
-            <Play size={14} /> Run backtest
+            <Play size={14} /> {t("studio.runBacktest")}
           </button>
           <button className="btn w-full justify-center" onClick={() => void startCheck()} disabled={!canRun}>
-            <ShieldCheck size={14} /> Check causality
+            <ShieldCheck size={14} /> {t("studio.checkCausality")}
           </button>
-          <button className="btn w-full justify-center" onClick={startCompareRun} disabled={!canRun || Object.keys(riskBody(risk)).length === 0} title="Raw, with the risk controls, and a benchmark">
-            Compare with risk controls
+          <button className="btn w-full justify-center" onClick={startCompareRun} disabled={!canRun || Object.keys(riskBody(risk)).length === 0} title={t("studio.compareTitle")}>
+            {t("studio.compareRisk")}
           </button>
           <JobProgress view={job} onCancel={() => void cancel()} />
         </div>
@@ -383,32 +386,34 @@ export function Studio() {
 }
 
 function AlphaPicker({ onPick }: { onPick: (name: string) => void }) {
+  const { t } = useI18n();
   const alphas = useAlphas();
   const first = useQuery({ queryKey: ["first"], queryFn: async () => alphas.data?.[0]?.name ?? null, enabled: !!alphas.data });
   useEffect(() => {
     if (first.data) onPick(first.data);
   }, [first.data, onPick]);
-  return <div className="p-5 text-muted">Pick an alpha from the list.</div>;
+  return <div className="p-5 text-muted">{t("studio.pick")}</div>;
 }
 
 const COMPARE_KEYS = ["total_return", "cagr", "sharpe_ratio", "max_drawdown", "trades"];
 const PERCENT = new Set(["total_return", "cagr", "max_drawdown"]);
 
 function CompareTable({ result }: { result: Record<string, unknown> }) {
+  const { t } = useI18n();
   const variants = (result.variants ?? {}) as Record<string, { metrics: Record<string, number | null>; events: { type: string }[] }>;
   const names = Object.keys(variants);
   const show = (key: string, v: number | null | undefined) =>
     v === null || v === undefined ? "–" : PERCENT.has(key) ? `${(v * 100).toFixed(2)}%` : Number(v).toLocaleString(undefined, { maximumFractionDigits: 3 });
   return (
     <div className="space-y-2">
-      <div className="text-muted">Same data and alpha: raw, with the risk controls, and the {String(result.benchmark)} benchmark. Risk controls do not improve returns as a rule.</div>
+      <div className="text-muted">{t("studio.compareAbout", { benchmark: String(result.benchmark) })}</div>
       <table className="grid">
-        <thead><tr><th>Metric</th>{names.map((n) => <th key={n}>{n}</th>)}</tr></thead>
+        <thead><tr><th>{t("studio.metric")}</th>{names.map((n) => <th key={n}>{n}</th>)}</tr></thead>
         <tbody>
           {COMPARE_KEYS.map((k) => (
             <tr key={k}><td>{k}</td>{names.map((n) => <td key={n}>{show(k, variants[n]!.metrics[k])}</td>)}</tr>
           ))}
-          <tr><td>risk events</td>{names.map((n) => <td key={n}>{variants[n]!.events.length}</td>)}</tr>
+          <tr><td>{t("studio.riskEvents")}</td>{names.map((n) => <td key={n}>{variants[n]!.events.length}</td>)}</tr>
         </tbody>
       </table>
     </div>

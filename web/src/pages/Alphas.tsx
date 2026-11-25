@@ -8,12 +8,14 @@ import { Library } from "../components/alphas/Library";
 import { PoolPanel } from "../components/alphas/PoolPanel";
 import { Page } from "../components/Layout";
 import { Loading, Tabs } from "../components/ui";
+import { useI18n } from "../lib/i18n";
 import { useQs } from "../lib/query";
 
 type Tab = "library" | "pool";
 const KEY = "vt-pool";
 
 export function Alphas() {
+  const { t } = useI18n();
   const lib = useLibrary();
   const q = useQs();
   const tab = (q.get("tab") || "library") as Tab;
@@ -39,17 +41,17 @@ export function Alphas() {
 
   return (
     <Page
-      title="Alphas"
-      sub="Every alpha with its latest backtest. Tick alphas to compare them as a pool; click one for its dialog."
-      actions={<Link className="btn btn-primary" to="/alphas/new"><Plus size={14} /> New alpha</Link>}
+      title={t("nav.alphas")}
+      sub={t("alphas.sub")}
+      actions={<Link className="btn btn-primary" to="/alphas/new"><Plus size={14} /> {t("alphas.new")}</Link>}
     >
       <div className="flex flex-wrap items-center gap-3">
-        <Tabs<Tab> value={tab} onChange={(v) => q.set({ tab: v === "library" ? null : v })} options={[{ id: "library", label: "Library", n: rows.length }, { id: "pool", label: "Pool", n: pool.length }]} />
+        <Tabs<Tab> value={tab} onChange={(v) => q.set({ tab: v === "library" ? null : v })} options={[{ id: "library", label: t("alphas.tabLibrary"), n: rows.length }, { id: "pool", label: t("alphas.tabPool"), n: pool.length }]} />
         {pool.length > 0 && tab === "library" && (
-          <span className="flex items-center gap-2 text-muted">{pool.length} in the pool<button className="chip on" onClick={() => q.set({ tab: "pool" })}>Compare them →</button><button className="chip" onClick={() => setPool([])}>Clear</button></span>
+          <span className="flex items-center gap-2 text-muted">{t("alphas.inPool", { n: pool.length })}<button className="chip on" onClick={() => q.set({ tab: "pool" })}>{t("alphas.compare")}</button><button className="chip" onClick={() => setPool([])}>{t("shared.clear")}</button></span>
         )}
       </div>
-      {lib.isLoading && <Loading />}
+      {lib.isLoading && <Loading label={t("shared.loading")} />}
       {lib.isError && <pre className="whitespace-pre-wrap text-bad">{errorText(lib.error)}</pre>}
       {lib.data && tab === "library" && <Library rows={rows} pool={pool} onPool={setPool} onOpen={(n) => q.set({ open: n })} />}
       {lib.data && tab === "pool" && <PoolPanel pool={pool} onPool={setPool} onOpen={(n) => q.set({ open: n })} />}
