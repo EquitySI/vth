@@ -7,8 +7,10 @@ import { ohlcvCatalog, ohlcvPanel, ohlcvQuery, ohlcvSync } from "../api/commands
 import { Candles } from "../components/Candles";
 import { DataTable } from "../components/DataTable";
 import { Page } from "../components/Layout";
+import { markup } from "../components/RichText";
 import { Badge, Modal, Tabs } from "../components/ui";
 import { day } from "../lib/format";
+import { useI18n } from "../lib/i18n";
 
 type Series = Schemas["OhlcvSeries"];
 interface Filter { column: string; op: string; value: string }
@@ -20,6 +22,7 @@ const TABS = ["bars", "chart", "panel"] as const;
 const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
 function Chips({ label, items, picked, onToggle }: { label: string; items: { value: string; instruments: number; rows: number }[]; picked: string[]; onToggle: (v: string) => void }) {
+  const { t } = useI18n();
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="w-16 text-xs text-muted">{label}</span>
@@ -28,7 +31,7 @@ function Chips({ label, items, picked, onToggle }: { label: string; items: { val
           key={m.value}
           onClick={() => onToggle(m.value)}
           className={`rounded-full border px-2.5 py-0.5 text-xs ${picked.includes(m.value) ? "border-accent bg-accent/15 text-accent" : "border-line text-muted hover:text-fg"}`}
-          title={`${m.rows.toLocaleString()} bars`}
+          title={t("ohlcv.barsTitle", { n: m.rows.toLocaleString() })}
         >
           {m.value} <span className="opacity-60">{m.instruments}</span>
         </button>
@@ -38,6 +41,7 @@ function Chips({ label, items, picked, onToggle }: { label: string; items: { val
 }
 
 export function Ohlcv() {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const catalog = useQuery({ queryKey: ["ohlcv-catalog"], queryFn: ohlcvCatalog });
   const [markets, setMarkets] = useState<string[]>([]);
@@ -82,7 +86,7 @@ export function Ohlcv() {
   const sync = async () => {
     try {
       const r = await ohlcvSync();
-      setNote(`Synced ${r.datasets.length} datasets, ${r.rows_added.toLocaleString()} bars added.`);
+      setNote(t("ohlcv.synced", { datasets: r.datasets.length, rows: r.rows_added.toLocaleString() }));
       await qc.invalidateQueries({ queryKey: ["ohlcv-catalog"] });
     } catch (e) {
       setNote(errorText(e));
@@ -91,58 +95,57 @@ export function Ohlcv() {
 
   return (
     <Page
-      title="OHLCV store"
+      title={t("nav.ohlcv")}
       actions={
         <>
-          <Link className="btn" to="/datasets/download">Download data</Link>
-          <button className="btn" onClick={() => void sync()} title="Put every downloaded dataset into the store"><RefreshCw size={14} /> Sync datasets</button>
+          <Link className="btn" to="/datasets/download">{t("shared.downloadData")}</Link>
+          <button className="btn" onClick={() => void sync()} title={t("ohlcv.syncTitle")}><RefreshCw size={14} /> {t("ohlcv.sync")}</button>
         </>
       }
     >
       <p className="mb-3 text-sm text-muted">
-        Every downloaded bar of every market in one table. Filter it by market, symbol, interval or any column, tick the
-        instruments you want, and save them as one aligned panel an alpha can trade.
-        {catalog.data && <> <b className="text-fg">{catalog.data.rows.toLocaleString()}</b> bars in <b className="text-fg">{catalog.data.series.length}</b> series.</>}
+        {t("ohlcv.intro")}
+        {catalog.data && <> {markup(t("ohlcv.catalogLine", { rows: catalog.data.rows.toLocaleString(), n: catalog.data.series.length }))}</>}
         {note && <span className="ml-2 text-accent">{note}</span>}
       </p>
       <div className="card mb-3 space-y-2 p-3">
-        <Chips label="Market" items={catalog.data?.markets ?? []} picked={markets} onToggle={(v) => setMarkets(toggle(markets, v))} />
-        <Chips label="Source" items={catalog.data?.sources ?? []} picked={sources} onToggle={(v) => setSources(toggle(sources, v))} />
+        <Chips label={t("shared.market")} items={catalog.data?.markets ?? []} picked={markets} onToggle={(v) => setMarkets(toggle(markets, v))} />
+        <Chips label={t("shared.source")} items={catalog.data?.sources ?? []} picked={sources} onToggle={(v) => setSources(toggle(sources, v))} />
         <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-sm"><span className="w-16 text-xs text-muted">Interval</span>
+          <label className="flex items-center gap-2 text-sm"><span className="w-16 text-xs text-muted">{t("shared.interval")}</span>
             <select className="input w-24" value={interval} onChange={(e) => { setInterval_(e.target.value); setPicked([]); setOffset(0); }}>
               {(catalog.data?.intervals ?? []).map((i) => <option key={i.value}>{i.value}</option>)}
             </select>
           </label>
-          <input className="input w-56" placeholder="Search symbol…" value={search} onChange={(e) => setSearch(e.target.value)} />
-          <button className="btn" onClick={() => setFilters([...filters, { column: "close", op: "gt", value: "" }])}><Plus size={14} /> Add filter</button>
+          <input className="input w-56" placeholder={t("shared.searchSymbol")} value={search} onChange={(e) => setSearch(e.target.value)} />
+          <button className="btn" onClick={() => setFilters([...filters, { column: "close", op: "gt", value: "" }])}><Plus size={14} /> {t("shared.addFilter")}</button>
         </div>
         {filters.map((f, i) => (
           <div key={i} className="flex flex-wrap items-center gap-2">
             <select className="input w-36" value={f.column} onChange={(e) => setFilters(filters.map((x, k) => (k === i ? { ...x, column: e.target.value } : x)))}>{COLUMNS.map((c) => <option key={c}>{c}</option>)}</select>
             <select className="input w-32" value={f.op} onChange={(e) => setFilters(filters.map((x, k) => (k === i ? { ...x, op: e.target.value } : x)))}>{OPS.map((o) => <option key={o}>{o}</option>)}</select>
-            <input className="input w-56" placeholder="value" value={f.value} onChange={(e) => setFilters(filters.map((x, k) => (k === i ? { ...x, value: e.target.value } : x)))} />
-            <button className="text-muted hover:text-bad" aria-label="remove filter" onClick={() => setFilters(filters.filter((_, k) => k !== i))}><X size={14} /></button>
+            <input className="input w-56" placeholder={t("shared.value")} value={f.value} onChange={(e) => setFilters(filters.map((x, k) => (k === i ? { ...x, value: e.target.value } : x)))} />
+            <button className="text-muted hover:text-bad" aria-label={t("shared.removeFilter")} onClick={() => setFilters(filters.filter((_, k) => k !== i))}><X size={14} /></button>
           </div>
         ))}
       </div>
 
       <div className="card mb-3 overflow-hidden">
         <div className="flex items-center justify-between border-b border-line px-3 py-1.5 text-xs text-muted">
-          <span>{shown.length} series at {interval}; {chosen.length ? `${chosen.length} ticked` : "none ticked: all shown are used"}</span>
+          <span>{t("ohlcv.seriesAt", { n: shown.length, interval })}; {chosen.length ? t("ohlcv.nTicked", { n: chosen.length }) : t("ohlcv.noneTicked")}</span>
           <span className="flex gap-3">
-            <button className="hover:text-accent" onClick={() => setPicked(shown.map((s) => s.instrument))}>Tick all shown</button>
-            <button className="hover:text-accent" onClick={() => setPicked([])}>Clear</button>
+            <button className="hover:text-accent" onClick={() => setPicked(shown.map((s) => s.instrument))}>{t("ohlcv.tickAll")}</button>
+            <button className="hover:text-accent" onClick={() => setPicked([])}>{t("shared.clear")}</button>
           </span>
         </div>
         <div className="max-h-72 overflow-auto">
           <table className="grid">
-            <thead><tr><th /><th>Instrument</th><th>Symbol</th><th>Market</th><th>Source</th><th>Bars</th><th>Period</th><th>Last close</th></tr></thead>
+            <thead><tr><th /><th>{t("shared.instrument")}</th><th>{t("datasetView.colSymbol")}</th><th>{t("shared.market")}</th><th>{t("shared.source")}</th><th>{t("shared.bars")}</th><th>{t("shared.period")}</th><th>{t("ohlcv.lastClose")}</th></tr></thead>
             <tbody>
               {shown.map((s: Series) => (
                 <tr key={s.instrument + s.market} className="cursor-pointer hover:bg-panel2" onClick={() => setPicked(toggle(picked, s.instrument))}>
                   <td><input type="checkbox" aria-label={s.instrument} checked={picked.includes(s.instrument)} onChange={() => setPicked(toggle(picked, s.instrument))} onClick={(e) => e.stopPropagation()} /></td>
-                  <td><button className="font-medium hover:text-accent" title="Open the instrument" onClick={(e) => { e.stopPropagation(); setDetail(s); }}>{s.instrument}</button></td>
+                  <td><button className="font-medium hover:text-accent" title={t("ohlcv.openInstrument")} onClick={(e) => { e.stopPropagation(); setDetail(s); }}>{s.instrument}</button></td>
                   <td className="text-muted">{s.symbol}</td>
                   <td>{s.market}</td>
                   <td className="text-muted">{s.source}</td>
@@ -151,28 +154,28 @@ export function Ohlcv() {
                   <td className="text-right tabular-nums">{s.last_close?.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td>
                 </tr>
               ))}
-              {shown.length === 0 && <tr><td colSpan={8} className="text-muted">Nothing matches. {catalog.data?.rows === 0 && <>The store is empty: <Link className="text-accent" to="/datasets/download">download data</Link>.</>}</td></tr>}
+              {shown.length === 0 && <tr><td colSpan={8} className="text-muted">{t("ohlcv.nothingMatches")} {catalog.data?.rows === 0 && <>{t("ohlcv.storeEmpty")} <Link className="text-accent" to="/datasets/download">{t("ohlcv.downloadLower")}</Link>.</>}</td></tr>}
             </tbody>
           </table>
         </div>
       </div>
 
-      <div><Tabs<(typeof TABS)[number]> value={tab} onChange={setTab} options={[{ id: "bars", label: "Bars" }, { id: "chart", label: "Chart" }, { id: "panel", label: "Panel for backtests" }]} /></div>
+      <div><Tabs<(typeof TABS)[number]> value={tab} onChange={setTab} options={[{ id: "bars", label: t("shared.bars") }, { id: "chart", label: t("ohlcv.tabChart") }, { id: "panel", label: t("ohlcv.tabPanel") }]} /></div>
 
       {tab === "bars" && (
         <div className="card p-3">
           {rows.error && <pre className="whitespace-pre-wrap text-sm text-bad">{errorText(rows.error)}</pre>}
           {rows.data && <DataTable columns={rows.data.columns} rows={rows.data.rows} max="26rem" />}
           <div className="mt-2 flex items-center gap-3 text-xs text-muted">
-            <span>{total.toLocaleString()} rows, newest first</span>
-            <button className="btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>Prev</button>
-            <button className="btn" disabled={offset + 100 >= total} onClick={() => setOffset(offset + 100)}>Next</button>
+            <span>{t("ohlcv.rowsNewest", { n: total.toLocaleString() })}</span>
+            <button className="btn" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>{t("shared.prev")}</button>
+            <button className="btn" disabled={offset + 100 >= total} onClick={() => setOffset(offset + 100)}>{t("shared.next")}</button>
           </div>
         </div>
       )}
       {tab === "chart" && (
         <div className="card p-3">
-          {first ? <><div className="mb-2 text-sm text-muted">{first} · {interval}{chosen.length > 1 ? " (first ticked)" : ""}</div><Candles symbol={first} interval={interval} height={380} /></> : <span className="text-muted">Tick an instrument.</span>}
+          {first ? <><div className="mb-2 text-sm text-muted">{first} · {interval}{chosen.length > 1 ? ` ${t("ohlcv.firstTicked")}` : ""}</div><Candles symbol={first} interval={interval} height={380} /></> : <span className="text-muted">{t("ohlcv.tickOne")}</span>}
         </div>
       )}
       {tab === "panel" && <PanelBuilder instruments={chosen.length ? chosen : shown.map((s) => s.instrument)} interval={interval} />}
@@ -182,6 +185,7 @@ export function Ohlcv() {
 }
 
 function InstrumentDialog({ s, picked, onTick, onClose }: { s: Series; picked: boolean; onTick: () => void; onClose: () => void }) {
+  const { t } = useI18n();
   const recent = useQuery({
     queryKey: ["ohlcv-recent", s.instrument, s.interval],
     queryFn: () => ohlcvQuery({ instruments: [s.instrument], interval: s.interval, columns: ["datetime", "open", "high", "low", "close", "volume"], sort: "datetime", descending: true, limit: 12 }),
@@ -191,13 +195,13 @@ function InstrumentDialog({ s, picked, onTick, onClose }: { s: Series; picked: b
       width={980}
       onClose={onClose}
       title={<span className="flex flex-wrap items-center gap-2">{s.instrument}<Badge kind="accent">{s.market}</Badge><Badge>{s.source}</Badge><Badge>{s.interval}</Badge></span>}
-      footer={<><button className={`btn ${picked ? "" : "btn-primary"}`} onClick={onTick}>{picked ? "Untick for the panel" : "Tick for the panel"}</button><button className="btn" onClick={onClose}>Close</button></>}
+      footer={<><button className={`btn ${picked ? "" : "btn-primary"}`} onClick={onTick}>{picked ? t("ohlcv.untickPanel") : t("ohlcv.tickPanel")}</button><button className="btn" onClick={onClose}>{t("shared.close")}</button></>}
     >
       <div className="mb-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <div className="stat"><div className="k">Bars</div><div className="v">{s.rows.toLocaleString()}</div></div>
-        <div className="stat"><div className="k">Last close</div><div className="v">{s.last_close?.toLocaleString("en-US", { maximumFractionDigits: 4 })}</div></div>
-        <div className="stat"><div className="k">Period</div><div className="v whitespace-nowrap text-sm">{day(s.first)} → {day(s.last)}</div></div>
-        <div className="stat"><div className="k">Scale</div><div className="v">{s.scale ?? 1}</div></div>
+        <div className="stat"><div className="k">{t("shared.bars")}</div><div className="v">{s.rows.toLocaleString()}</div></div>
+        <div className="stat"><div className="k">{t("ohlcv.lastClose")}</div><div className="v">{s.last_close?.toLocaleString("en-US", { maximumFractionDigits: 4 })}</div></div>
+        <div className="stat"><div className="k">{t("shared.period")}</div><div className="v whitespace-nowrap text-sm">{day(s.first)} → {day(s.last)}</div></div>
+        <div className="stat"><div className="k">{t("ohlcv.scale")}</div><div className="v">{s.scale ?? 1}</div></div>
       </div>
       <div className="card mb-3 p-3"><Candles symbol={s.instrument} interval={s.interval} height={320} /></div>
       {recent.data && <div className="card overflow-x-auto"><DataTable columns={recent.data.columns} rows={recent.data.rows} max="16rem" /></div>}
@@ -206,6 +210,7 @@ function InstrumentDialog({ s, picked, onTick, onClose }: { s: Series; picked: b
 }
 
 function PanelBuilder({ instruments, interval }: { instruments: string[]; interval: string }) {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const [clock, setClock] = useState("");
   const [tolerance, setTolerance] = useState("");
@@ -233,33 +238,31 @@ function PanelBuilder({ instruments, interval }: { instruments: string[]; interv
   return (
     <div className="card space-y-3 p-3">
       <p className="text-sm text-muted">
-        Turn the {instruments.length} instruments into one panel. Markets close at different times (Hanoi 08:00 UTC, Bitcoin 00:00 UTC), so
-        pick a <b className="text-fg">clock</b>: its bar ends become the panel's, and every other instrument is stamped on them with its latest
-        bar that had already closed, never a later one. <code>age_s</code> says how old each stamped bar is.
+        {markup(t("ohlcv.panelIntro", { n: instruments.length }))}
       </p>
       <div className="flex flex-wrap items-end gap-3">
-        <label className="text-sm"><span className="mb-0.5 block text-xs text-muted">Clock (align to)</span>
+        <label className="text-sm"><span className="mb-0.5 block text-xs text-muted">{t("ohlcv.clockAlign")}</span>
           <select className="input w-52" value={clock} onChange={(e) => setClock(e.target.value)}>
-            <option value="">none: keep each bar's own time</option>
+            <option value="">{t("newAlpha.clockNone")}</option>
             {instruments.map((i) => <option key={i}>{i}</option>)}
           </select>
         </label>
-        <label className="text-sm"><span className="mb-0.5 block text-xs text-muted">Max age (hours)</span>
-          <input className="input w-28" placeholder="auto" value={tolerance} onChange={(e) => setTolerance(e.target.value)} />
+        <label className="text-sm"><span className="mb-0.5 block text-xs text-muted">{t("ohlcv.maxAgeHours")}</span>
+          <input className="input w-28" placeholder={t("newAlpha.auto")} value={tolerance} onChange={(e) => setTolerance(e.target.value)} />
         </label>
-        <button className="btn" onClick={() => void run(false)}>Preview</button>
-        <input className="input w-48" placeholder="save as…" value={saveAs} onChange={(e) => setSaveAs(e.target.value)} />
-        <button className="btn btn-primary" disabled={!saveAs} onClick={() => void run(true)}>Save as dataset</button>
+        <button className="btn" onClick={() => void run(false)}>{t("shared.preview")}</button>
+        <input className="input w-48" placeholder={t("shared.saveAs")} value={saveAs} onChange={(e) => setSaveAs(e.target.value)} />
+        <button className="btn btn-primary" disabled={!saveAs} onClick={() => void run(true)}>{t("shared.saveAsDataset")}</button>
       </div>
       {error && <pre className="whitespace-pre-wrap text-sm text-bad">{error}</pre>}
       {result && (
         <>
-          {result.saved && <div className="text-sm text-good">Saved <Link className="text-accent" to={`/datasets/${result.saved.id}`}>{result.saved.id}</Link> ({result.total.toLocaleString()} rows). Pick it as the dataset in <Link className="text-accent" to="/alphas">Alpha Studio</Link>.</div>}
+          {result.saved && <div className="text-sm text-good">{t("datasetView.savedBefore")} <Link className="text-accent" to={`/datasets/${result.saved.id}`}>{result.saved.id}</Link> {t("ohlcv.savedMid", { n: result.total.toLocaleString() })} <Link className="text-accent" to="/alphas">Alpha Studio</Link>.</div>}
           <table className="grid">
-            <thead><tr><th>Instrument</th><th>Market</th><th>Source</th><th>Stored bars</th><th>Panel rows</th><th>Period</th></tr></thead>
+            <thead><tr><th>{t("shared.instrument")}</th><th>{t("shared.market")}</th><th>{t("shared.source")}</th><th>{t("newAlpha.storedBars")}</th><th>{t("newAlpha.panelRows")}</th><th>{t("shared.period")}</th></tr></thead>
             <tbody>
               {result.instruments.map((i) => (
-                <tr key={i.instrument}><td className="font-medium">{i.instrument}{i.clock && <span className="ml-2 rounded bg-accent/20 px-1 text-[10px] text-accent">clock</span>}</td><td>{i.market}</td><td className="text-muted">{i.source}</td><td>{i.rows.toLocaleString()}</td><td>{i.panel_rows?.toLocaleString()}</td><td className="text-muted">{i.first.slice(0, 10)} → {i.last.slice(0, 10)}</td></tr>
+                <tr key={i.instrument}><td className="font-medium">{i.instrument}{i.clock && <span className="ml-2 rounded bg-accent/20 px-1 text-[10px] text-accent">{t("shared.clock")}</span>}</td><td>{i.market}</td><td className="text-muted">{i.source}</td><td>{i.rows.toLocaleString()}</td><td>{i.panel_rows?.toLocaleString()}</td><td className="text-muted">{i.first.slice(0, 10)} → {i.last.slice(0, 10)}</td></tr>
               ))}
             </tbody>
           </table>

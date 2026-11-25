@@ -11,9 +11,10 @@ import { useJobStream } from "../api/sse";
 import { Heatmap } from "../components/Heatmap";
 import { JobProgress } from "../components/JobProgress";
 import { Page } from "../components/Layout";
+import { rich, useI18n } from "../lib/i18n";
 
 const OBJECTIVES = ["sharpe_ratio", "sortino_ratio", "calmar_ratio", "total_return", "cagr", "profit_factor", "win_rate"];
-const fmt = (v: unknown, digits = 3) => (typeof v === "number" ? v.toFixed(digits) : "n/a");
+const fmt = (v: unknown, na: string, digits = 3) => (typeof v === "number" ? v.toFixed(digits) : na);
 
 interface Step {
   index: number;
@@ -26,6 +27,8 @@ interface Step {
 }
 
 export function Optimize() {
+  const { t } = useI18n();
+  const na = t("shared.na");
   const { id } = useParams();
   const nav = useNavigate();
   const qc = useQueryClient();
@@ -131,68 +134,68 @@ export function Optimize() {
   };
 
   return (
-    <Page title="Optimize">
+    <Page title={t("nav.optimize")}>
       <div className="grid gap-4 xl:grid-cols-[22rem_1fr]">
         <div className="card space-y-3 p-4">
-          <Field label="Alpha">
+          <Field label={t("shared.alpha")}>
             <select className="input" value={alpha} onChange={(e) => setAlpha(e.target.value)}>
               {(alphas.data ?? []).filter((a) => !a.error).map((a) => <option key={a.name}>{a.name}</option>)}
             </select>
           </Field>
           <div className="grid grid-cols-2 gap-2">
-            <Field label="Dataset">
+            <Field label={t("shared.dataset")}>
               <select className="input" value={dataset} onChange={(e) => setDataset(e.target.value)}>
                 {(datasets.data ?? []).map((d) => <option key={d.id}>{d.id}</option>)}
               </select>
             </Field>
-            <Field label="Profile">
+            <Field label={t("shared.profile")}>
               <select className="input" value={profile} onChange={(e) => setProfile(e.target.value)}>
                 {(profiles.data ?? []).filter((p) => p.valid).map((p) => <option key={p.id}>{p.id}</option>)}
               </select>
             </Field>
           </div>
           <div>
-            <div className="mb-1 text-xs font-medium uppercase text-muted">Grid</div>
+            <div className="mb-1 text-xs font-medium uppercase text-muted">{t("optimize.grid")}</div>
             <div className="space-y-1.5">
               {(spec?.params ?? []).filter((p) => p.type === "int" || p.type === "float" || p.type === "bool").map((p) => (
                 <label key={p.name} className="flex items-center gap-2 text-sm">
                   <span className="w-24 shrink-0 truncate" title={p.name}>{p.name}</span>
                   <input
                     className="input"
-                    placeholder={p.type === "bool" ? "[true,false]" : `${p.default}  or  8..16:2`}
+                    placeholder={p.type === "bool" ? "[true,false]" : t("optimize.gridPlaceholder", { default: String(p.default) })}
                     value={grid[p.name] ?? ""}
                     onChange={(e) => setGrid({ ...grid, [p.name]: e.target.value })}
                   />
                 </label>
               ))}
             </div>
-            <div className="mt-1 text-xs text-muted">List <code>[8,10,12]</code>, range <code>8..16:2</code>, or one value. Empty = keep the default.</div>
+            <div className="mt-1 text-xs text-muted">{rich(t("optimize.gridHint"))}</div>
           </div>
-          <Field label="Constraint">
+          <Field label={t("optimize.constraint")}>
             <input className="input" placeholder="fast_span < slow_span" value={constraint} onChange={(e) => setConstraint(e.target.value)} />
           </Field>
           <div className="grid grid-cols-2 gap-2">
-            <Field label="Objective">
+            <Field label={t("optimize.objective")}>
               <select className="input" value={objective} onChange={(e) => setObjective(e.target.value)}>
                 {OBJECTIVES.map((o) => <option key={o}>{o}</option>)}
               </select>
             </Field>
-            <Field label="Min trades">
+            <Field label={t("optimize.minTrades")}>
               <input className="input" type="number" min={0} value={minTrades} onChange={(e) => setMinTrades(Number(e.target.value))} />
             </Field>
           </div>
           <div className="grid grid-cols-2 items-end gap-2">
-            <Field label="Test fraction">
+            <Field label={t("optimize.testFraction")}>
               <input className="input" type="number" step={0.05} min={0.05} max={0.7} disabled={noSplit} value={testFrac} onChange={(e) => setTestFrac(Number(e.target.value))} />
             </Field>
-            <label className="flex items-center gap-2 pb-1.5 text-sm"><input type="checkbox" checked={noSplit} onChange={(e) => setNoSplit(e.target.checked)} /> in-sample only</label>
+            <label className="flex items-center gap-2 pb-1.5 text-sm"><input type="checkbox" checked={noSplit} onChange={(e) => setNoSplit(e.target.checked)} /> {t("optimize.inSampleOnly")}</label>
           </div>
           <RiskPanel value={risk} onChange={setRisk} />
           <div className={`text-sm ${preview.data?.problem ? "text-bad" : "text-muted"}`}>
-            {preview.data ? (preview.data.problem ?? `${preview.data.combinations} combinations`) : "Add a range to a parameter."}
+            {preview.data ? (preview.data.problem ?? t("optimize.combinations", { n: preview.data.combinations })) : t("optimize.addRange")}
           </div>
           <button className="btn btn-primary w-full justify-center" disabled={!preview.data || !!preview.data.problem || preview.data.combinations === 0} onClick={() => void start()}>
-            <Play size={14} /> Run optimization
+            <Play size={14} /> {t("optimize.run")}
           </button>
           <JobProgress
             view={job}
@@ -200,7 +203,7 @@ export function Optimize() {
           />
           {(error || job.error) && <pre className="whitespace-pre-wrap text-sm text-bad">{error || job.error?.message}</pre>}
           {past.data && past.data.runs.length > 0 && (
-            <Field label="Previous optimizations">
+            <Field label={t("optimize.previous")}>
               <select className="input" value={id ?? ""} onChange={(e) => nav(e.target.value ? `/optimize/${e.target.value}` : "/optimize")}>
                 <option value="">—</option>
                 {past.data.runs.map((r) => <option key={r.id} value={r.id}>{r.alpha} · {r.created}</option>)}
@@ -210,19 +213,19 @@ export function Optimize() {
         </div>
 
         <div className="min-w-0 space-y-4">
-          {!id && <div className="card p-6 text-sm text-muted">Pick a grid and run it. Combinations are ranked by their <b>training</b> objective; the test period is only reported.</div>}
+          {!id && <div className="card p-6 text-sm text-muted">{t("optimize.introA")} <b>{t("optimize.introTraining")}</b> {t("optimize.introB")}</div>}
           {id && summary && (
             <div className="card p-4">
               <div className="mb-2 text-sm font-medium">
-                {run.data?.alpha} on {run.data?.dataset} · objective {String(summary.objective)} {summary.in_sample_only ? "· in-sample only" : `· test period from ${String(summary.split_time).slice(0, 16)}`}
+                {t("optimize.summaryHead", { alpha: String(run.data?.alpha ?? ""), dataset: String(run.data?.dataset ?? ""), objective: String(summary.objective) })} {summary.in_sample_only ? t("optimize.summaryInSample") : t("optimize.summaryTestFrom", { time: String(summary.split_time).slice(0, 16) })}
               </div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                 {[
-                  ["Combinations", String(summary.combinations)],
-                  ["Rank correlation", fmt(summary.rank_correlation, 2)],
-                  ["Best (train)", fmt(summary.best_train)],
-                  ["Best (test)", fmt(summary.best_test)],
-                  ["Test percentile", summary.test_percentile_of_best == null ? "n/a" : `${(Number(summary.test_percentile_of_best) * 100).toFixed(0)}%`],
+                  [t("optimize.statCombinations"), String(summary.combinations)],
+                  [t("optimize.statRankCorr"), fmt(summary.rank_correlation, na, 2)],
+                  [t("optimize.statBestTrain"), fmt(summary.best_train, na)],
+                  [t("optimize.statBestTest"), fmt(summary.best_test, na)],
+                  [t("optimize.statTestPercentile"), summary.test_percentile_of_best == null ? na : `${(Number(summary.test_percentile_of_best) * 100).toFixed(0)}%`],
                 ].map(([label, value]) => (
                   <div key={label} className="rounded-md bg-panel2 px-3 py-2"><div className="text-xs text-muted">{label}</div><div className="text-lg font-semibold">{value}</div></div>
                 ))}
@@ -232,28 +235,28 @@ export function Optimize() {
           )}
           {cells.length > 0 && (
             <div className="card p-4">
-              <div className="mb-2 text-xs text-muted">Training objective over {swept[0]} × {swept[1]}</div>
+              <div className="mb-2 text-xs text-muted">{t("optimize.heatCaption", { x: swept[0]!, y: swept[1]! })}</div>
               <Heatmap cells={cells} xLabel={swept[0]!} yLabel={swept[1]!} />
             </div>
           )}
           {id && (
             <div className="card overflow-hidden">
               <div className="flex items-center justify-between px-3 py-2 text-xs text-muted">
-                <span>{results.data?.total ?? 0} combinations</span>
-                <label>sort by <select className="input inline-block w-28" value={sort} onChange={(e) => setSort(e.target.value)}>{["rank", "train", "test", "trades"].map((s) => <option key={s}>{s}</option>)}</select></label>
+                <span>{t("optimize.combinations", { n: results.data?.total ?? 0 })}</span>
+                <label>{t("optimize.sortBy")} <select className="input inline-block w-28" value={sort} onChange={(e) => setSort(e.target.value)}>{["rank", "train", "test", "trades"].map((s) => <option key={s}>{s}</option>)}</select></label>
               </div>
               <div className="max-h-[32rem] overflow-auto">
                 <table className="grid">
-                  <thead><tr><th>#</th><th>Parameters</th><th>Train</th><th>Test</th><th>Trades</th><th /></tr></thead>
+                  <thead><tr><th>#</th><th>{t("optimize.colParams")}</th><th>{t("optimize.colTrain")}</th><th>{t("optimize.colTest")}</th><th>{t("shared.trades")}</th><th /></tr></thead>
                   <tbody>
                     {steps.map((s) => (
                       <tr key={s.index} className={s.eligible ? "" : "opacity-50"}>
                         <td>{s.rank ?? "–"}</td>
                         <td className="font-mono text-xs">{Object.entries(s.params).map(([k, v]) => `${k}=${String(v)}`).join("  ")}</td>
-                        <td>{fmt(s.train)}</td>
-                        <td className={s.test != null && s.test < 0 ? "text-bad" : ""}>{fmt(s.test)}</td>
+                        <td>{fmt(s.train, na)}</td>
+                        <td className={s.test != null && s.test < 0 ? "text-bad" : ""}>{fmt(s.test, na)}</td>
                         <td>{s.trades}</td>
-                        <td className="text-right"><button className="text-accent" onClick={() => void backtest(s.params)}>backtest</button></td>
+                        <td className="text-right"><button className="text-accent" onClick={() => void backtest(s.params)}>{t("optimize.backtest")}</button></td>
                       </tr>
                     ))}
                   </tbody>

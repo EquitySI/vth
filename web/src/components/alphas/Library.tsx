@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import type { Schemas } from "../../api/client";
 import { ago, DASH, metric, metricTone } from "../../lib/format";
+import { useI18n, type MessageKey } from "../../lib/i18n";
 import { useQs } from "../../lib/query";
 import { recipeLine, recipeOf } from "../../lib/recipe";
 import { Badge, Empty, MultiSelect, Segmented } from "../ui";
@@ -10,21 +11,21 @@ import { Badge, Empty, MultiSelect, Segmented } from "../ui";
 type Row = Schemas["LibraryRow"];
 type RunsMode = "all" | "with" | "none";
 
-const COLS: { key: string; label: string; metric?: string; about?: string }[] = [
-  { key: "sharpe_ratio", label: "Sharpe", metric: "sharpe_ratio", about: "Annualised return per unit of volatility" },
-  { key: "sortino_ratio", label: "Sortino", metric: "sortino_ratio", about: "Like Sharpe, penalising only downside" },
-  { key: "total_return", label: "Return", metric: "total_return" },
-  { key: "cagr", label: "CAGR", metric: "cagr" },
-  { key: "max_drawdown", label: "Max DD", metric: "max_drawdown", about: "Worst fall from a peak" },
-  { key: "calmar_ratio", label: "Calmar", metric: "calmar_ratio", about: "CAGR divided by max drawdown" },
-  { key: "turnover", label: "Turnover", metric: "turnover" },
-  { key: "trades", label: "Trades", metric: "trades" },
+const COLS: { key: string; label: MessageKey; metric?: string; about?: MessageKey }[] = [
+  { key: "sharpe_ratio", label: "shared.sharpe", metric: "sharpe_ratio", about: "library.aboutSharpe" },
+  { key: "sortino_ratio", label: "library.colSortino", metric: "sortino_ratio", about: "library.aboutSortino" },
+  { key: "total_return", label: "shared.return", metric: "total_return" },
+  { key: "cagr", label: "library.colCagr", metric: "cagr" },
+  { key: "max_drawdown", label: "shared.maxDd", metric: "max_drawdown", about: "library.aboutMaxDd" },
+  { key: "calmar_ratio", label: "library.colCalmar", metric: "calmar_ratio", about: "library.aboutCalmar" },
+  { key: "turnover", label: "library.colTurnover", metric: "turnover" },
+  { key: "trades", label: "shared.trades", metric: "trades" },
 ];
-const NUMBER_FILTERS = [
-  { id: "min_sharpe", label: "Sharpe ≥", hint: "any" },
-  { id: "min_return", label: "Return % ≥", hint: "any" },
-  { id: "min_dd", label: "Max DD % ≥", hint: "e.g. -30" },
-  { id: "max_turnover", label: "Turnover ≤", hint: "any" },
+const NUMBER_FILTERS: { id: string; label: MessageKey; hint: MessageKey }[] = [
+  { id: "min_sharpe", label: "library.minSharpe", hint: "library.hintAny" },
+  { id: "min_return", label: "library.minReturn", hint: "library.hintAny" },
+  { id: "min_dd", label: "library.minDd", hint: "library.hintDd" },
+  { id: "max_turnover", label: "library.maxTurnover", hint: "library.hintAny" },
 ];
 
 const val = (r: Row, key: string): number | null => (r.metrics ? (r.metrics[key] ?? null) : null);
@@ -37,6 +38,7 @@ export const shortName = (n: string) => n;
  * Everything is in the address (a filtered view is a link). A click on a row opens its dialog; a tick puts it in the pool.
  */
 export function Library({ rows, pool, onPool, onOpen }: { rows: Row[]; pool: string[]; onPool: (ids: string[]) => void; onOpen: (name: string) => void }) {
+  const { t } = useI18n();
   const q = useQs();
   const profiles = useMemo(() => [...new Set(rows.flatMap((r) => r.profiles))].sort(), [rows]);
   const datasets = useMemo(() => [...new Set(rows.flatMap((r) => r.datasets))].sort(), [rows]);
@@ -91,20 +93,20 @@ export function Library({ rows, pool, onPool, onOpen }: { rows: Row[]; pool: str
     <div className="flex flex-col gap-3">
       <div className="card flex flex-col gap-2.5 p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <input className="input !w-64" type="search" placeholder="Search name, idea or file" aria-label="Search" value={q.get("q")} onChange={(e) => q.set({ q: e.target.value })} />
-          <Segmented<RunsMode> label="Runs" value={mode} onChange={(v) => q.set({ runs: v === "all" ? null : v })} options={[{ id: "all", label: "All" }, { id: "with", label: "With runs" }, { id: "none", label: "No runs" }]} />
-          <MultiSelect label="Profile" options={profiles} value={wantProfiles} onChange={(v) => q.set({ profile: v.join(",") })} />
-          <MultiSelect label="Dataset" options={datasets} value={wantDatasets} onChange={(v) => q.set({ dataset: v.join(",") })} />
+          <input className="input !w-64" type="search" placeholder={t("library.searchPlaceholder")} aria-label={t("library.search")} value={q.get("q")} onChange={(e) => q.set({ q: e.target.value })} />
+          <Segmented<RunsMode> label={t("library.runsLabel")} value={mode} onChange={(v) => q.set({ runs: v === "all" ? null : v })} options={[{ id: "all", label: t("library.runsAll") }, { id: "with", label: t("library.runsWith") }, { id: "none", label: t("library.runsNone") }]} />
+          <MultiSelect label={t("shared.profile")} options={profiles} value={wantProfiles} onChange={(v) => q.set({ profile: v.join(",") })} />
+          <MultiSelect label={t("shared.dataset")} options={datasets} value={wantDatasets} onChange={(v) => q.set({ dataset: v.join(",") })} />
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {NUMBER_FILTERS.map((f) => (
             <label key={f.id} className="flex items-center gap-1.5 text-muted">
-              {f.label}
-              <input className="input !w-[74px]" inputMode="decimal" placeholder={f.hint} aria-label={f.label} value={q.get(f.id)} onChange={(e) => q.set({ [f.id]: e.target.value })} />
+              {t(f.label)}
+              <input className="input !w-[74px]" inputMode="decimal" placeholder={t(f.hint)} aria-label={t(f.label)} value={q.get(f.id)} onChange={(e) => q.set({ [f.id]: e.target.value })} />
             </label>
           ))}
-          <button className="chip" disabled={!active} onClick={() => q.set({ q: null, runs: null, profile: null, dataset: null, min_sharpe: null, min_return: null, min_dd: null, max_turnover: null })}>Reset</button>
-          <span className="ml-auto text-muted">{shown.length} of {rows.length} alphas · {rows.filter((r) => r.succeeded > 0).length} with runs</span>
+          <button className="chip" disabled={!active} onClick={() => q.set({ q: null, runs: null, profile: null, dataset: null, min_sharpe: null, min_return: null, min_dd: null, max_turnover: null })}>{t("shared.reset")}</button>
+          <span className="ml-auto text-muted">{t("library.count", { shown: shown.length, total: rows.length, withRuns: rows.filter((r) => r.succeeded > 0).length })}</span>
         </div>
       </div>
 
@@ -112,38 +114,38 @@ export function Library({ rows, pool, onPool, onOpen }: { rows: Row[]; pool: str
         <table className="grid">
           <thead>
             <tr>
-              <th className="c" style={{ width: 34 }}><input type="checkbox" aria-label="Add every alpha shown to the pool" checked={allShown} onChange={() => onPool(allShown ? pool.filter((n) => !shown.some((r) => r.name === n)) : [...new Set([...pool, ...shown.map((r) => r.name)])])} /></th>
-              <Th k="name" text>Alpha</Th>
-              <th>Last run on</th>
-              <Th k="last_run" title="When the latest backtest ran">Last run</Th>
-              {COLS.map((c) => <Th key={c.key} k={c.key} title={c.about} cls="r">{c.label}</Th>)}
-              <Th k="runs" cls="r">Runs</Th>
+              <th className="c" style={{ width: 34 }}><input type="checkbox" aria-label={t("library.addAllShown")} checked={allShown} onChange={() => onPool(allShown ? pool.filter((n) => !shown.some((r) => r.name === n)) : [...new Set([...pool, ...shown.map((r) => r.name)])])} /></th>
+              <Th k="name" text>{t("shared.alpha")}</Th>
+              <th>{t("library.lastRunOn")}</th>
+              <Th k="last_run" title={t("library.lastRunTitle")}>{t("library.lastRun")}</Th>
+              {COLS.map((c) => <Th key={c.key} k={c.key} title={c.about ? t(c.about) : undefined} cls="r">{t(c.label)}</Th>)}
+              <Th k="runs" cls="r">{t("nav.runs")}</Th>
               <th />
             </tr>
           </thead>
           <tbody>
             {shown.map((r) => (
               <tr key={r.name} className={`cursor-pointer ${pool.includes(r.name) ? "sel" : ""}`} onClick={() => onOpen(r.name)}>
-                <td className="c" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Add ${r.name} to the pool`} checked={pool.includes(r.name)} onChange={() => toggle(r.name)} /></td>
+                <td className="c" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={t("library.addToPoolAria", { name: r.name })} checked={pool.includes(r.name)} onChange={() => toggle(r.name)} /></td>
                 <td className="max-w-[420px]">
-                  <div className="flex items-center gap-2"><FileCode2 size={14} className="shrink-0 text-faint" /><b className="truncate">{r.name}</b>{r.error && <Badge kind="down" title={r.error}>error</Badge>}</div>
-                  <div className="truncate text-muted" title={r.description}>{r.description || <span className="faint">no description</span>}</div>
-                  {recipeOf(r.data) && <div className="mt-0.5"><Badge kind="accent" title={`Its df is built from: ${recipeOf(r.data)!.instruments.join(", ")}`}>data · {recipeLine(recipeOf(r.data)!)}</Badge></div>}
-                  <div className="mono truncate text-[11px] text-faint" title={r.params.map((p) => `${p.name}=${JSON.stringify(p.default)}`).join(", ")}>{r.file} · {r.params.length} parameter{r.params.length === 1 ? "" : "s"}</div>
+                  <div className="flex items-center gap-2"><FileCode2 size={14} className="shrink-0 text-faint" /><b className="truncate">{r.name}</b>{r.error && <Badge kind="down" title={r.error}>{t("library.errorBadge")}</Badge>}</div>
+                  <div className="truncate text-muted" title={r.description}>{r.description || <span className="faint">{t("library.noDescription")}</span>}</div>
+                  {recipeOf(r.data) && <div className="mt-0.5"><Badge kind="accent" title={t("library.dfBuiltFrom", { list: recipeOf(r.data)!.instruments.join(", ") })}>{t("library.dataBadge", { recipe: recipeLine(recipeOf(r.data)!) })}</Badge></div>}
+                  <div className="mono truncate text-[11px] text-faint" title={r.params.map((p) => `${p.name}=${JSON.stringify(p.default)}`).join(", ")}>{r.file} · {t(r.params.length === 1 ? "library.paramsOne" : "library.paramsOther", { n: r.params.length })}</div>
                 </td>
                 <td>{r.last_run ? <div className="flex flex-col gap-0.5"><span className="truncate text-xs">{r.last_run.dataset}</span><span className="text-[11px] text-faint">{r.last_run.profile}</span></div> : <span className="faint">{DASH}</span>}</td>
-                <td className="whitespace-nowrap">{r.last_run ? <><div className="num">{r.last_run.created.slice(0, 10)}</div><div className="text-[11px] text-faint">{ago(r.last_run.created, now)}</div></> : <span className="faint">never run</span>}</td>
+                <td className="whitespace-nowrap">{r.last_run ? <><div className="num">{r.last_run.created.slice(0, 10)}</div><div className="text-[11px] text-faint">{ago(r.last_run.created, now)}</div></> : <span className="faint">{t("library.neverRun")}</span>}</td>
                 {COLS.map((c) => {
                   const v = val(r, c.key);
                   return <td key={c.key} className={`num r ${metricTone(c.metric!, v)}`}>{metric(c.metric!, v)}</td>;
                 })}
-                <td className="num r">{r.runs}{r.runs > r.succeeded && <span className="text-faint" title="failed or cancelled"> ({r.runs - r.succeeded}✕)</span>}</td>
+                <td className="num r">{r.runs}{r.runs > r.succeeded && <span className="text-faint" title={t("library.failedOrCancelled")}> ({r.runs - r.succeeded}✕)</span>}</td>
                 <td className="whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
-                  <Link className="iconbtn inline-flex" to={`/alphas/${r.name}`} title="Open in Alpha Studio" aria-label={`Open ${r.name} in Alpha Studio`}><Code2 size={14} /></Link>
+                  <Link className="iconbtn inline-flex" to={`/alphas/${r.name}`} title={t("shared.openInStudio")} aria-label={t("library.openInStudioAria", { name: r.name })}><Code2 size={14} /></Link>
                 </td>
               </tr>
             ))}
-            {shown.length === 0 && <tr><td colSpan={COLS.length + 6}><Empty>{rows.length === 0 ? "No alphas yet. Create one with New alpha." : "No alpha matches the filters."}</Empty></td></tr>}
+            {shown.length === 0 && <tr><td colSpan={COLS.length + 6}><Empty>{rows.length === 0 ? t("library.emptyNone") : t("library.emptyFiltered")}</Empty></td></tr>}
           </tbody>
         </table>
       </div>

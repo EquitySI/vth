@@ -6,9 +6,11 @@ import { errorText, type Schemas } from "../api/client";
 import { createAlpha, newAlphaPreview, ohlcvPanel, suggestName } from "../api/commands";
 import { useOhlcvCatalog } from "../api/hooks";
 import { DataTable } from "../components/DataTable";
+import { markup } from "../components/RichText";
 import { Page } from "../components/Layout";
 import { Badge, Empty, Loading, MultiSelect } from "../components/ui";
 import { day } from "../lib/format";
+import { useI18n, type MessageKey } from "../lib/i18n";
 
 type Series = Schemas["OhlcvSeries"];
 type Preview = Schemas["OhlcvPanelResult"];
@@ -16,20 +18,22 @@ type Step = 1 | 2 | 3;
 
 const SIZES = ["1m", "5m", "15m", "30m", "60m", "120m", "240m", "1d"];
 const SEC: Record<string, number> = { "1m": 60, "5m": 300, "15m": 900, "30m": 1800, "60m": 3600, "120m": 7200, "240m": 14400, "1d": 86400 };
-const TEMPLATES = [
-  { id: "trend", label: "Trend", about: "Follow the target's EMA trend, long or short" },
-  { id: "mean_reversion", label: "Mean reversion", about: "Fade the target's stretch from its recent mean" },
-  { id: "spread", label: "Spread", about: "Trade the target against a reference instrument", needsTwo: true },
-  { id: "cross_sectional", label: "Cross-section", about: "Long the strongest, short the weakest of every instrument" },
-  { id: "blank", label: "Blank", about: "A flat position until you write the rule" },
+const TEMPLATES: { id: string; label: MessageKey; about: MessageKey; needsTwo?: boolean }[] = [
+  { id: "trend", label: "newAlpha.tplTrend", about: "newAlpha.tplTrendAbout" },
+  { id: "mean_reversion", label: "newAlpha.tplMeanReversion", about: "newAlpha.tplMeanReversionAbout" },
+  { id: "spread", label: "newAlpha.tplSpread", about: "newAlpha.tplSpreadAbout", needsTwo: true },
+  { id: "cross_sectional", label: "newAlpha.tplCross", about: "newAlpha.tplCrossAbout" },
+  { id: "blank", label: "newAlpha.tplBlank", about: "newAlpha.tplBlankAbout" },
 ];
 const key = (s: Series) => `${s.instrument}|${s.interval}`;
 
 function Stepper({ step, go, can }: { step: Step; go: (s: Step) => void; can: [boolean, boolean, boolean] }) {
-  const items = ["Select datasets", "Transform & merge", "Alpha code"];
+  const { t } = useI18n();
+  const items: MessageKey[] = ["newAlpha.step1", "newAlpha.step2", "newAlpha.step3"];
   return (
     <ol className="flex flex-wrap items-center gap-2">
-      {items.map((label, i) => {
+      {items.map((labelKey, i) => {
+        const label = t(labelKey);
         const n = (i + 1) as Step;
         const done = n < step;
         return (
@@ -48,6 +52,7 @@ function Stepper({ step, go, can }: { step: Step; go: (s: Step) => void; can: [b
 
 /** Step 1: tick the stored series (an instrument at a bar size) the alpha should read. */
 function SelectDatasets({ series, ticked, setTicked }: { series: Series[]; ticked: string[]; setTicked: (v: string[]) => void }) {
+  const { t } = useI18n();
   const [markets, setMarkets] = useState<string[]>([]);
   const [sizes, setSizes] = useState<string[]>([]);
   const [search, setSearch] = useState("");
@@ -58,18 +63,18 @@ function SelectDatasets({ series, ticked, setTicked }: { series: Series[]; ticke
   const allShown = shown.length > 0 && shown.every((s) => ticked.includes(key(s)));
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-muted">Pick the stored bars the alpha needs. The same instrument can be stored at several bar sizes (1-minute and daily): tick the ones you want, and the next step brings them to one size.</p>
+      <p className="text-muted">{t("newAlpha.pickIntro")}</p>
       <div className="card flex flex-wrap items-center gap-2 p-3">
-        <input className="input !w-56" type="search" placeholder="Search instrument" aria-label="Search instrument" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <MultiSelect label="Market" options={allMarkets} value={markets} onChange={setMarkets} />
-        <MultiSelect label="Bar size" options={allSizes} value={sizes} onChange={setSizes} />
-        <span className="ml-auto text-muted">{ticked.length} ticked · {shown.length} shown</span>
+        <input className="input !w-56" type="search" placeholder={t("newAlpha.searchInstrument")} aria-label={t("newAlpha.searchInstrument")} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <MultiSelect label={t("shared.market")} options={allMarkets} value={markets} onChange={setMarkets} />
+        <MultiSelect label={t("dossier.barSize")} options={allSizes} value={sizes} onChange={setSizes} />
+        <span className="ml-auto text-muted">{t("newAlpha.tickedShown", { ticked: ticked.length, shown: shown.length })}</span>
       </div>
       <div className="card max-h-[52vh] overflow-auto">
         <table className="grid">
           <thead><tr>
-            <th className="c" style={{ width: 34 }}><input type="checkbox" aria-label="Tick every series shown" checked={allShown} onChange={() => setTicked(allShown ? ticked.filter((k) => !shown.some((s) => key(s) === k)) : [...new Set([...ticked, ...shown.map(key)])])} /></th>
-            <th>Instrument</th><th>Bar size</th><th>Market</th><th>Source</th><th className="r">Bars</th><th>Period</th>
+            <th className="c" style={{ width: 34 }}><input type="checkbox" aria-label={t("newAlpha.tickAll")} checked={allShown} onChange={() => setTicked(allShown ? ticked.filter((k) => !shown.some((s) => key(s) === k)) : [...new Set([...ticked, ...shown.map(key)])])} /></th>
+            <th>{t("shared.instrument")}</th><th>{t("dossier.barSize")}</th><th>{t("shared.market")}</th><th>{t("shared.source")}</th><th className="r">{t("shared.bars")}</th><th>{t("shared.period")}</th>
           </tr></thead>
           <tbody>
             {shown.map((s) => (
@@ -82,7 +87,7 @@ function SelectDatasets({ series, ticked, setTicked }: { series: Series[]; ticke
                 <td className="text-muted">{day(s.first)} → {day(s.last)}</td>
               </tr>
             ))}
-            {shown.length === 0 && <tr><td colSpan={7}><Empty>Nothing stored matches. <Link className="text-accent" to="/datasets/download">Download data</Link>.</Empty></td></tr>}
+            {shown.length === 0 && <tr><td colSpan={7}><Empty>{t("newAlpha.nothingMatches")} <Link className="text-accent" to="/datasets/download">{t("shared.downloadData")}</Link>.</Empty></td></tr>}
           </tbody>
         </table>
       </div>
@@ -100,6 +105,7 @@ const defaultSize = (byInstrument: Map<string, string[]>): string => {
 
 /** Step 2: one bar size, one source size per instrument, a clock; the panel is previewed as it is built. */
 function Transform({ ticked, form, setForm, preview, loading, error }: { ticked: Series[]; form: Form; setForm: (f: Form) => void; preview?: Preview; loading: boolean; error: string }) {
+  const { t } = useI18n();
   const byInstrument = useMemo(() => {
     const m = new Map<string, string[]>();
     for (const s of ticked) m.set(s.instrument, [...(m.get(s.instrument) ?? []), s.interval]);
@@ -110,41 +116,41 @@ function Transform({ ticked, form, setForm, preview, loading, error }: { ticked:
   const set = (patch: Partial<Form>) => setForm({ ...form, ...patch });
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-muted">The alpha sees <b className="text-fg">one</b> panel <code>df</code> with one bar size. Finer bars are <b className="text-fg">resampled</b> up to it (1-minute to 1-hour: first open, high, low, last close, summed volume). Coarser bars (a daily index beside minute futures) are <b className="text-fg">stamped</b> on the <b className="text-fg">clock</b> instrument's bars with their latest bar that had already closed, never a later one; <code>age_s</code> says how old it is.</p>
+      <p className="text-muted">{markup(t("newAlpha.transformIntro"))}</p>
       <div className="card flex flex-wrap items-end gap-4 p-3">
-        <label><span className="mb-1 block text-xs text-muted">Panel bar size</span>
-          <select className="input !w-28" aria-label="Panel bar size" value={form.interval} onChange={(e) => set({ interval: e.target.value })}>{SIZES.map((s) => <option key={s}>{s}</option>)}</select>
+        <label><span className="mb-1 block text-xs text-muted">{t("newAlpha.panelBarSize")}</span>
+          <select className="input !w-28" aria-label={t("newAlpha.panelBarSize")} value={form.interval} onChange={(e) => set({ interval: e.target.value })}>{SIZES.map((s) => <option key={s}>{s}</option>)}</select>
         </label>
-        <label><span className="mb-1 block text-xs text-muted">Clock (rows follow its bars)</span>
-          <select className="input !w-52" aria-label="Clock" value={form.clock} onChange={(e) => set({ clock: e.target.value })}>
-            <option value="">none: keep each bar's own time</option>{names.map((n) => <option key={n}>{n}</option>)}
+        <label><span className="mb-1 block text-xs text-muted">{t("newAlpha.clockLabel")}</span>
+          <select className="input !w-52" aria-label={t("dossier.clockStat")} value={form.clock} onChange={(e) => set({ clock: e.target.value })}>
+            <option value="">{t("newAlpha.clockNone")}</option>{names.map((n) => <option key={n}>{n}</option>)}
           </select>
         </label>
-        <label><span className="mb-1 block text-xs text-muted">Max age of a stamped bar (hours)</span>
-          <input className="input !w-28" inputMode="decimal" placeholder="auto" aria-label="Max age" value={form.tolerance} onChange={(e) => set({ tolerance: e.target.value })} />
+        <label><span className="mb-1 block text-xs text-muted">{t("newAlpha.maxAgeLabel")}</span>
+          <input className="input !w-28" inputMode="decimal" placeholder={t("newAlpha.auto")} aria-label={t("newAlpha.maxAge")} value={form.tolerance} onChange={(e) => set({ tolerance: e.target.value })} />
         </label>
-        <label><span className="mb-1 block text-xs text-muted">From</span><input className="input !w-40" type="date" aria-label="From" value={form.start} onChange={(e) => set({ start: e.target.value })} /></label>
-        <label><span className="mb-1 block text-xs text-muted">To</span><input className="input !w-40" type="date" aria-label="To" value={form.end} onChange={(e) => set({ end: e.target.value })} /></label>
+        <label><span className="mb-1 block text-xs text-muted">{t("shared.from")}</span><input className="input !w-40" type="date" aria-label={t("shared.from")} value={form.start} onChange={(e) => set({ start: e.target.value })} /></label>
+        <label><span className="mb-1 block text-xs text-muted">{t("shared.to")}</span><input className="input !w-40" type="date" aria-label={t("shared.to")} value={form.end} onChange={(e) => set({ end: e.target.value })} /></label>
       </div>
       <div className="card overflow-x-auto">
         <table className="grid">
-          <thead><tr><th>Instrument</th><th>Ticked sizes</th><th>Read at</th><th>Result</th><th className="r">Stored bars</th><th className="r">Panel rows</th></tr></thead>
+          <thead><tr><th>{t("shared.instrument")}</th><th>{t("newAlpha.tickedSizes")}</th><th>{t("dossier.readAt")}</th><th>{t("newAlpha.result")}</th><th className="r">{t("newAlpha.storedBars")}</th><th className="r">{t("newAlpha.panelRows")}</th></tr></thead>
           <tbody>
             {names.map((n) => {
               const sizes = byInstrument.get(n)!;
               const i = info.get(n);
               return (
                 <tr key={n}>
-                  <td className="font-medium">{n}{form.clock === n && <span className="ml-2"><Badge kind="accent">clock</Badge></span>}</td>
+                  <td className="font-medium">{n}{form.clock === n && <span className="ml-2"><Badge kind="accent">{t("shared.clock")}</Badge></span>}</td>
                   <td>{sizes.map((s) => <span key={s} className="mr-1"><Badge>{s}</Badge></span>)}</td>
                   <td>
                     {sizes.length > 1 ? (
-                      <select className="input !w-24" aria-label={`Read ${n} at`} value={form.readAt[n] ?? ""} onChange={(e) => { const r = { ...form.readAt }; if (e.target.value) r[n] = e.target.value; else delete r[n]; set({ readAt: r }); }}>
-                        <option value="">auto</option>{sizes.map((s) => <option key={s}>{s}</option>)}
+                      <select className="input !w-24" aria-label={t("newAlpha.readAria", { name: n })} value={form.readAt[n] ?? ""} onChange={(e) => { const r = { ...form.readAt }; if (e.target.value) r[n] = e.target.value; else delete r[n]; set({ readAt: r }); }}>
+                        <option value="">{t("newAlpha.auto")}</option>{sizes.map((s) => <option key={s}>{s}</option>)}
                       </select>
                     ) : <span className="text-muted">{sizes[0]}</span>}
                   </td>
-                  <td>{i ? i.stamped ? <Badge kind="warn" title="Its latest closed bar is stamped on each clock bar">stamped from {i.read_at}</Badge> : i.resampled ? <Badge kind="accent">resampled from {i.read_at}</Badge> : <Badge kind="up">as stored</Badge> : <span className="faint">–</span>}</td>
+                  <td>{i ? i.stamped ? <Badge kind="warn" title={t("newAlpha.stampedTitle")}>{t("newAlpha.stampedFrom", { size: i.read_at })}</Badge> : i.resampled ? <Badge kind="accent">{t("newAlpha.resampledFrom", { size: i.read_at })}</Badge> : <Badge kind="up">{t("newAlpha.asStored")}</Badge> : <span className="faint">–</span>}</td>
                   <td className="num r">{i?.rows.toLocaleString() ?? "–"}</td>
                   <td className="num r">{i?.panel_rows?.toLocaleString() ?? "–"}</td>
                 </tr>
@@ -153,11 +159,11 @@ function Transform({ ticked, form, setForm, preview, loading, error }: { ticked:
           </tbody>
         </table>
       </div>
-      {loading && <Loading label="Building the panel…" />}
+      {loading && <Loading label={t("newAlpha.building")} />}
       {error && <pre className="whitespace-pre-wrap rounded-lg bg-bad-bg p-3 text-bad">{error}</pre>}
       {preview && !error && (
         <div className="card p-3">
-          <div className="mb-2 flex flex-wrap items-center gap-3"><b>df</b><span className="text-muted">{preview.total.toLocaleString()} rows · {preview.instruments.length} symbols · {preview.interval} bars</span><span className="mono text-xs text-faint">columns: {preview.columns.filter((c) => c !== "datetime" && c !== "symbol").join(", ")}</span></div>
+          <div className="mb-2 flex flex-wrap items-center gap-3"><b>df</b><span className="text-muted">{t("newAlpha.previewCounts", { rows: preview.total.toLocaleString(), symbols: preview.instruments.length, interval: preview.interval })}</span><span className="mono text-xs text-faint">{t("newAlpha.columns")} {preview.columns.filter((c) => c !== "datetime" && c !== "symbol").join(", ")}</span></div>
           <DataTable columns={preview.columns} rows={preview.rows} max="15rem" />
         </div>
       )}
@@ -182,6 +188,7 @@ function Code({ source }: { source: string }) {
 }
 
 export function NewAlpha() {
+  const { t } = useI18n();
   const nav = useNavigate();
   const catalog = useOhlcvCatalog();
   const series = catalog.data?.series ?? [];
@@ -256,42 +263,42 @@ export function NewAlpha() {
   const goNext = () => setStep((step + 1) as Step);
 
   return (
-    <Page title="New alpha" sub="Choose the data, bring it to one panel, then the alpha starts from a block that builds df." actions={<Link className="btn" to="/alphas"><ArrowLeft size={14} /> Alphas</Link>}>
+    <Page title={t("alphas.new")} sub={t("newAlpha.sub")} actions={<Link className="btn" to="/alphas"><ArrowLeft size={14} /> {t("nav.alphas")}</Link>}>
       <Stepper step={step} go={setStep} can={can} />
-      {catalog.isLoading && <Loading />}
+      {catalog.isLoading && <Loading label={t("shared.loading")} />}
       {catalog.data && step === 1 && <SelectDatasets series={series} ticked={ticked} setTicked={setTicked} />}
       {step === 2 && <Transform ticked={chosen} form={form} setForm={(f) => { setTouched(true); setForm(f); }} preview={preview.data} loading={preview.isFetching} error={preview.error ? errorText(preview.error) : ""} />}
       {step === 3 && (
         <div className="flex flex-col gap-4">
           <div className="card flex flex-wrap items-end gap-3 p-3">
-            <label className="min-w-64"><span className="mb-1 block text-xs text-muted">Name (a readable random one; change it if you like)</span>
-              <input className="input mono" aria-label="Alpha name" value={name} onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_"))} />
+            <label className="min-w-64"><span className="mb-1 block text-xs text-muted">{t("newAlpha.nameLabel")}</span>
+              <input className="input mono" aria-label={t("newAlpha.nameAria")} value={name} onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_"))} />
             </label>
-            <button className="btn" onClick={() => void roll()} title="Another name"><Dices size={14} /> Another name</button>
-            <span className="text-muted">{names.length} instruments · {form.interval} bars{form.clock ? ` · clock ${form.clock}` : ""}</span>
+            <button className="btn" onClick={() => void roll()} title={t("newAlpha.anotherName")}><Dices size={14} /> {t("newAlpha.anotherName")}</button>
+            <span className="text-muted">{t("newAlpha.summary", { n: names.length, interval: form.interval })}{form.clock ? ` · ${t("newAlpha.clockSummary", { name: form.clock })}` : ""}</span>
           </div>
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
-            {TEMPLATES.map((t) => {
-              const off = t.needsTwo && names.length < 2;
+            {TEMPLATES.map((tpl) => {
+              const off = tpl.needsTwo && names.length < 2;
               return (
-                <button key={t.id} disabled={off} onClick={() => setTemplate(t.id)} aria-pressed={template === t.id} className={`card p-3 text-left ${template === t.id ? "!border-accent bg-accent-bg" : "hover:bg-hover"} ${off ? "opacity-50" : ""}`}>
-                  <div className="font-semibold">{t.label}</div><div className="mt-0.5 text-xs text-muted">{off ? "needs two instruments" : t.about}</div>
+                <button key={tpl.id} disabled={off} onClick={() => setTemplate(tpl.id)} aria-pressed={template === tpl.id} className={`card p-3 text-left ${template === tpl.id ? "!border-accent bg-accent-bg" : "hover:bg-hover"} ${off ? "opacity-50" : ""}`}>
+                  <div className="font-semibold">{t(tpl.label)}</div><div className="mt-0.5 text-xs text-muted">{off ? t("newAlpha.needsTwo") : t(tpl.about)}</div>
                 </button>
               );
             })}
           </div>
-          {source.isLoading && <Loading label="Writing the code…" />}
+          {source.isLoading && <Loading label={t("newAlpha.writing")} />}
           {source.error && <pre className="whitespace-pre-wrap rounded-lg bg-bad-bg p-3 text-bad">{errorText(source.error)}</pre>}
-          {source.data && <><p className="text-xs text-muted"><span className="rounded bg-accent-bg px-1.5 py-0.5 text-accent">tinted</span> lines are the data block generated from your choices; the rest is a starting point to edit in Alpha Studio.</p><Code source={source.data.source} /></>}
+          {source.data && <><p className="text-xs text-muted"><span className="rounded bg-accent-bg px-1.5 py-0.5 text-accent">{t("newAlpha.tinted")}</span> {t("newAlpha.tintedAbout")}</p><Code source={source.data.source} /></>}
           {error && <pre className="whitespace-pre-wrap text-bad">{error}</pre>}
         </div>
       )}
       <div className="flex items-center justify-between">
-        <button className="btn" disabled={step === 1} onClick={() => setStep((step - 1) as Step)}><ArrowLeft size={14} /> Back</button>
+        <button className="btn" disabled={step === 1} onClick={() => setStep((step - 1) as Step)}><ArrowLeft size={14} /> {t("shared.back")}</button>
         {step < 3 ? (
-          <button className="btn btn-primary" disabled={step === 1 ? ticked.length === 0 : !ok2} onClick={goNext}>Next <ArrowRight size={14} /></button>
+          <button className="btn btn-primary" disabled={step === 1 ? ticked.length === 0 : !ok2} onClick={goNext}>{t("shared.next")} <ArrowRight size={14} /></button>
         ) : (
-          <button className="btn btn-primary" disabled={!name || !source.data} onClick={() => void create()}>Create alpha and open it</button>
+          <button className="btn btn-primary" disabled={!name || !source.data} onClick={() => void create()}>{t("newAlpha.create")}</button>
         )}
       </div>
     </Page>

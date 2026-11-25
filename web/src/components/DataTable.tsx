@@ -1,3 +1,5 @@
+import { useI18n } from "../lib/i18n";
+
 const fmt = (v: unknown): string => {
   if (v === null || v === undefined) return "–";
   if (typeof v === "number") {
@@ -9,6 +11,7 @@ const fmt = (v: unknown): string => {
 
 /** A plain table for query results; numbers are right-aligned. */
 export function DataTable({ columns, rows, max = "28rem" }: { columns: string[]; rows: unknown[][]; max?: string }) {
+  const { t } = useI18n();
   return (
     <div className="overflow-auto" style={{ maxHeight: max }}>
       <table className="grid">
@@ -21,7 +24,7 @@ export function DataTable({ columns, rows, max = "28rem" }: { columns: string[];
               ))}
             </tr>
           ))}
-          {rows.length === 0 && <tr><td colSpan={Math.max(1, columns.length)} className="text-muted">No rows.</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={Math.max(1, columns.length)} className="text-muted">{t("shared.noRows")}</td></tr>}
         </tbody>
       </table>
     </div>

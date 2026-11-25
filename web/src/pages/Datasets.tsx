@@ -7,8 +7,10 @@ import { deleteDataset, importDataset, makeSample, startRefresh } from "../api/c
 import { useDatasets } from "../api/hooks";
 import { Page } from "../components/Layout";
 import { useLiveIds } from "../components/Live";
+import { useI18n } from "../lib/i18n";
 
 export function Datasets() {
+  const { t } = useI18n();
   const datasets = useDatasets();
   const qc = useQueryClient();
   const nav = useNavigate();
@@ -18,13 +20,13 @@ export function Datasets() {
 
   return (
     <Page
-      title="Datasets"
+      title={t("nav.datasets")}
       actions={
         <>
-          <Link className="btn btn-primary" to="/datasets/download"><Download size={14} /> Download data</Link>
-          <button className="btn" onClick={async () => { try { await makeSample(); await refresh(); } catch (e) { setError(errorText(e)); } }}>Sample data</button>
+          <Link className="btn btn-primary" to="/datasets/download"><Download size={14} /> {t("shared.downloadData")}</Link>
+          <button className="btn" onClick={async () => { try { await makeSample(); await refresh(); } catch (e) { setError(errorText(e)); } }}>{t("datasets.sample")}</button>
           <label className="btn cursor-pointer">
-            <Upload size={14} /> Upload
+            <Upload size={14} /> {t("datasets.upload")}
             <input
               type="file"
               accept=".parquet,.csv"
@@ -52,23 +54,23 @@ export function Datasets() {
       {error && <pre className="mb-3 whitespace-pre-wrap text-sm text-bad">{error}</pre>}
       <div className="card overflow-hidden">
         <table className="grid">
-          <thead><tr><th>Dataset</th><th>Source</th><th>Rows</th><th>Symbols</th><th>Interval</th><th>Period</th><th /></tr></thead>
+          <thead><tr><th>{t("shared.dataset")}</th><th>{t("shared.source")}</th><th>{t("shared.rows")}</th><th>{t("shared.symbols")}</th><th>{t("shared.interval")}</th><th>{t("shared.period")}</th><th /></tr></thead>
           <tbody>
             {(datasets.data ?? []).map((d) => (
               <tr key={d.id} className="cursor-pointer hover:bg-panel2" onClick={() => d.valid && nav(`/datasets/${d.id}`)}>
-                <td><Link className="text-accent" to={`/datasets/${d.id}`} onClick={(e) => e.stopPropagation()}>{d.id}</Link>{live.has(d.id) && <span className="ml-2 rounded bg-good/20 px-1 text-[10px] text-good" title="Realtime feed running">● live</span>}{!d.valid && <span className="ml-2 text-bad">{d.problems.join(", ")}</span>}</td>
-                <td className="text-muted">{d.source ? `${d.source}${d.market ? " / " + d.market : ""}` : "file"}</td>
+                <td><Link className="text-accent" to={`/datasets/${d.id}`} onClick={(e) => e.stopPropagation()}>{d.id}</Link>{live.has(d.id) && <span className="ml-2 rounded bg-good/20 px-1 text-[10px] text-good" title={t("datasets.liveTitle")}>{t("datasets.live")}</span>}{!d.valid && <span className="ml-2 text-bad">{d.problems.join(", ")}</span>}</td>
+                <td className="text-muted">{d.source ? `${d.source}${d.market ? " / " + d.market : ""}` : t("datasets.file")}</td>
                 <td>{d.rows?.toLocaleString()}</td>
                 <td className="max-w-xs truncate text-muted" title={d.symbols.join(", ")}>{d.symbols.length <= 4 ? d.symbols.join(", ") : `${d.symbols.slice(0, 3).join(", ")} +${d.symbols.length - 3}`}</td>
                 <td>{d.interval}</td>
                 <td className="text-muted">{d.start?.slice(0, 10)} → {d.end?.slice(0, 10)}</td>
                 <td className="whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
-                  {d.refreshable && <button className="mr-3 text-muted hover:text-accent" title="Refresh to now" onClick={() => startRefresh(d.id, () => void refresh())}><RefreshCw size={14} /></button>}
-                  <button className="text-muted hover:text-bad" title="Delete" onClick={async () => { if (!confirm(`Delete ${d.id}?`)) return; await deleteDataset(d.id); await refresh(); }}><Trash2 size={14} /></button>
+                  {d.refreshable && <button className="mr-3 text-muted hover:text-accent" title={t("datasets.refreshTitle")} onClick={() => startRefresh(d.id, () => void refresh())}><RefreshCw size={14} /></button>}
+                  <button className="text-muted hover:text-bad" title={t("shared.delete")} onClick={async () => { if (!confirm(t("datasets.confirmDelete", { id: d.id }))) return; await deleteDataset(d.id); await refresh(); }}><Trash2 size={14} /></button>
                 </td>
               </tr>
             ))}
-            {datasets.data?.length === 0 && <tr><td colSpan={7} className="text-muted">No datasets yet. <Link className="text-accent" to="/datasets/download">Download data</Link> or create sample data.</td></tr>}
+            {datasets.data?.length === 0 && <tr><td colSpan={7} className="text-muted">{t("datasets.emptyBefore")} <Link className="text-accent" to="/datasets/download">{t("shared.downloadData")}</Link> {t("datasets.emptyAfter")}</td></tr>}
           </tbody>
         </table>
       </div>

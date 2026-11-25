@@ -1,3 +1,5 @@
+import { useI18n } from "../lib/i18n";
+
 export interface Cell {
   x: string | number;
   y: string | number;
@@ -9,6 +11,7 @@ export interface Cell {
  *  shows the test value. Scaled between the 5th and 95th percentile so one outlier does not
  *  wash out the rest. */
 export function Heatmap({ cells, xLabel, yLabel }: { cells: Cell[]; xLabel: string; yLabel: string }) {
+  const { t } = useI18n();
   const xs = [...new Set(cells.map((c) => c.x))].sort((a, b) => Number(a) - Number(b));
   const ys = [...new Set(cells.map((c) => c.y))].sort((a, b) => Number(a) - Number(b));
   const values = cells.map((c) => c.value).filter((v): v is number => v != null).sort((a, b) => a - b);
@@ -25,7 +28,7 @@ export function Heatmap({ cells, xLabel, yLabel }: { cells: Cell[]; xLabel: stri
   const left = 54;
   const top = 24;
   return (
-    <svg width={left + xs.length * size + 8} height={top + ys.length * size + 40} role="img" aria-label="heatmap">
+    <svg width={left + xs.length * size + 8} height={top + ys.length * size + 40} role="img" aria-label={t("heatmap.aria")}>
       {ys.map((y, j) => (
         <g key={String(y)}>
           <text x={left - 6} y={top + j * size + size / 2 + 4} textAnchor="end" fontSize="11" fill="var(--muted)">{String(y)}</text>
@@ -33,7 +36,7 @@ export function Heatmap({ cells, xLabel, yLabel }: { cells: Cell[]; xLabel: stri
             const cell = at(x, y);
             return (
               <rect key={String(x)} x={left + i * size} y={top + j * size} width={size - 2} height={size - 2} rx={3} fill={colour(cell?.value ?? null)}>
-                <title>{`${xLabel}=${x}, ${yLabel}=${y}\ntrain ${cell?.value?.toFixed(3) ?? "n/a"}\ntest ${cell?.test?.toFixed(3) ?? "n/a"}`}</title>
+                <title>{`${xLabel}=${x}, ${yLabel}=${y}\n${t("heatmap.train")} ${cell?.value?.toFixed(3) ?? t("shared.na")}\n${t("heatmap.test")} ${cell?.test?.toFixed(3) ?? t("shared.na")}`}</title>
               </rect>
             );
           })}
