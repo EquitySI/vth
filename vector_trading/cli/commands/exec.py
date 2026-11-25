@@ -29,9 +29,10 @@ exec_app = typer.Typer(
 )
 
 #: The binding sentence Spec 35 section 13 requires in the help and on every best-bid-ask run.
-_FAKE_ONLY = (
-    "The algorithm 'best-bid-ask' is proven on the fake connector only until EXE-05; "
-    "do not run it against a real venue."
+_TOUCH_SOURCES = (
+    "The algorithm 'best-bid-ask' needs a connector whose capabilities.supports_quote is true: "
+    "the fake, binance, okx and dnse serve a published touch; a connector without one refuses "
+    "with EXEC_NO_QUOTE and submits nothing."
 )
 
 _PARENT_ID = re.compile(r"^[a-z0-9-]{1,32}$")
@@ -244,7 +245,7 @@ def add(app: typer.Typer) -> None:
         group="exec",
         help=(
             "Slice one parent order and send it through the connector service. --dry-run is "
-            "the default; --live is the only switch that sends. " + _FAKE_ONLY
+            "the default; --live is the only switch that sends. " + _TOUCH_SOURCES
         ),
     )
     def exec_run(
@@ -378,7 +379,7 @@ def add(app: typer.Typer) -> None:
             ),
             clock=_clock,
         )
-        warnings = [_FAKE_ONLY] if algo_name == "best-bid-ask" else []
+        warnings = [_TOUCH_SOURCES] if algo_name == "best-bid-ask" else []
         return Result(
             "vt.exec.run.v1",
             data,

@@ -325,13 +325,15 @@ def test_reference_price_is_not_a_flag(pbt: Pbt) -> None:
     assert "No such option" in out.stderr
 
 
-def test_best_bid_ask_names_the_fake_only_limit(pbt: Pbt) -> None:
+def test_best_bid_ask_names_the_touch_sources(pbt: Pbt) -> None:
     add_account(pbt, cap="100000")
     out = run(pbt, algo="best-bid-ask")
     assert out.code == 0, out.stdout + out.stderr
     document = envelope(out)
     assert any(
-        "best-bid-ask" in warning and "fake" in warning and "EXE-05" in warning
+        "best-bid-ask" in warning
+        and all(name in warning for name in ("fake", "binance", "okx", "dnse"))
+        and "EXEC_NO_QUOTE" in warning
         for warning in document["warnings"]
     )
     data = document["data"]
@@ -344,7 +346,8 @@ def test_best_bid_ask_names_the_fake_only_limit(pbt: Pbt) -> None:
     help_out = pbt("exec", "run", "--help")
     assert help_out.code == 0
     assert "best-bid-ask" in help_out.stdout
-    assert "fake" in help_out.stdout and "EXE-05" in help_out.stdout
+    assert all(name in help_out.stdout for name in ("fake", "binance", "okx", "dnse"))
+    assert "EXEC_NO_QUOTE" in help_out.stdout
 
 
 def test_an_unknown_algo_is_refused_with_the_valid_names(pbt: Pbt) -> None:
