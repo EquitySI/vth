@@ -26,6 +26,7 @@ from vector_trading.connectors.models import (
     TimeInForce,
 )
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.services.execution.source import max_quote_age
 
 T0 = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
 CREDS = {"api_key": "public-key-1234", "api_secret": "secret-value-1234"}
@@ -336,3 +337,22 @@ async def test_the_core_source_uses_a_fresh_mid_and_a_bar_close_otherwise(
         Decimal("30999.123456789"),
     ]
     assert all(isinstance(item[2], Decimal) for item in history)
+
+
+@pytest.mark.parametrize("value", [0, timedelta(0)])
+def test_a_zero_quote_age_is_refused(value: int | timedelta) -> None:
+    with pytest.raises(ValueError, match="must be > 0"):
+        max_quote_age(value)
+
+
+def test_a_negative_quote_age_is_refused() -> None:
+    with pytest.raises(ValueError, match="must be > 0"):
+        max_quote_age(-1)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(1, timedelta(seconds=1)), (timedelta(seconds=1), timedelta(seconds=1))],
+)
+def test_a_positive_quote_age_is_accepted(value: int | timedelta, expected: timedelta) -> None:
+    assert max_quote_age(value) == expected

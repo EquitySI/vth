@@ -187,8 +187,8 @@ def max_quote_age(value: int | timedelta) -> timedelta:
         raise TypeError(
             f"max_quote_age_seconds must be an int or timedelta, got {type(value).__name__}."
         )
-    if age < timedelta(0):
-        raise ValueError(f"max_quote_age_seconds must be >= 0, got {age!r}.")
+    if age <= timedelta(0):
+        raise ValueError(f"max_quote_age_seconds must be > 0, got {age!r}.")
     return age
 
 
