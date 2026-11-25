@@ -2,6 +2,7 @@ import { Check, ChevronLeft, ChevronRight, Clipboard, Info, Lightbulb, Search, T
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Page } from "../components/Layout";
+import { useI18n, type MessageKey } from "../lib/i18n";
 import { Badge, Empty, Segmented, Tabs } from "../components/ui";
 import {
   GLOSSARY_TERMS,
@@ -29,10 +30,10 @@ const LEVEL_KIND: Record<TutorialLevel, "up" | "accent" | "warn"> = {
 };
 
 const CALLOUT_STYLE = {
-  info: { icon: Info, box: "border-accent bg-accent-bg", text: "text-accent", label: "Info" },
-  tip: { icon: Lightbulb, box: "border-good bg-good-bg", text: "text-good", label: "Tip" },
-  warning: { icon: TriangleAlert, box: "border-warn bg-warn-bg", text: "text-warn", label: "Warning" },
-} as const;
+  info: { icon: Info, box: "border-accent bg-accent-bg", text: "text-accent", label: "tutorial.calloutInfo" },
+  tip: { icon: Lightbulb, box: "border-good bg-good-bg", text: "text-good", label: "tutorial.calloutTip" },
+  warning: { icon: TriangleAlert, box: "border-warn bg-warn-bg", text: "text-warn", label: "tutorial.calloutWarning" },
+} as const satisfies Record<string, { icon: unknown; box: string; text: string; label: MessageKey }>;
 
 /** Lower-case and strip Vietnamese diacritics so "toi uu" finds "tối ưu". */
 export const fold = (s: string) =>
@@ -71,6 +72,7 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 function CodeBlock({ language, title, code }: { language: string; title?: string; code: string }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     if (!(await copyText(code))) return;
@@ -84,8 +86,8 @@ function CodeBlock({ language, title, code }: { language: string; title?: string
           {title && <span className="mr-2 text-fg">{title}</span>}
           <span className="code">{language}</span>
         </span>
-        <button className="btn btn-sm" onClick={() => void copy()} aria-label={copied ? "Copied" : "Copy code"}>
-          {copied ? <Check size={12} /> : <Clipboard size={12} />} {copied ? "Copied" : "Copy"}
+        <button className="btn btn-sm" onClick={() => void copy()} aria-label={copied ? t("common.copied") : t("tutorial.copyCode")}>
+          {copied ? <Check size={12} /> : <Clipboard size={12} />} {copied ? t("common.copied") : t("common.copy")}
         </button>
       </figcaption>
       <pre className="m-0 overflow-auto px-3 py-2.5 font-mono text-xs leading-relaxed"><code>{code}</code></pre>
@@ -94,6 +96,7 @@ function CodeBlock({ language, title, code }: { language: string; title?: string
 }
 
 function Block({ block }: { block: TutorialBlock }): ReactNode {
+  const { t } = useI18n();
   switch (block.kind) {
     case "paragraph":
       return <p className="leading-relaxed">{block.text}</p>;
@@ -112,7 +115,7 @@ function Block({ block }: { block: TutorialBlock }): ReactNode {
       const Icon = s.icon;
       return (
         <aside className={`rounded-xl border-l-4 px-3.5 py-2.5 ${s.box}`} data-tone={block.tone} data-testid={`tutorial-callout-${block.tone}`} role="note">
-          <div className={`mb-1 flex items-center gap-1.5 font-semibold ${s.text}`}><Icon size={14} /> <span className="sr-only">{s.label}: </span>{block.title}</div>
+          <div className={`mb-1 flex items-center gap-1.5 font-semibold ${s.text}`}><Icon size={14} /> <span className="sr-only">{t(s.label)}: </span>{block.title}</div>
           <p className="leading-relaxed">{block.text}</p>
         </aside>
       );
@@ -146,18 +149,19 @@ function LessonReader({ lesson, prev, next, onOpen }: {
   next?: TutorialLesson;
   onOpen: (id: string) => void;
 }) {
+  const { t } = useI18n();
   return (
     <article className="card flex min-w-0 flex-col gap-3 p-5" aria-label={lesson.title} data-testid="tutorial-reader">
       <header className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge kind={LEVEL_KIND[lesson.level]}>{LEVEL_LABELS[lesson.level].label}</Badge>
           <Badge>{TOPIC_LABELS[lesson.topic].label}</Badge>
-          <span className="text-xs text-muted">{lesson.readMinutes} min read</span>
+          <span className="text-xs text-muted">{t("tutorial.readMinutes", { n: lesson.readMinutes })}</span>
         </div>
         <h2 className="text-xl font-semibold leading-snug">{lesson.title}</h2>
         <p className="text-muted">{lesson.summary}</p>
         {lesson.keyTerms.length > 0 && (
-          <div className="flex flex-wrap gap-1.5" aria-label="Key terms">
+          <div className="flex flex-wrap gap-1.5" aria-label={t("tutorial.keyTerms")}>
             {lesson.keyTerms.map((k) => <span key={k} className="code">{k}</span>)}
           </div>
         )}
@@ -165,12 +169,12 @@ function LessonReader({ lesson, prev, next, onOpen }: {
       <div className="flex flex-col gap-3">
         {lesson.blocks.map((b, i) => <Block key={i} block={b} />)}
       </div>
-      <nav className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-3" aria-label="Lesson navigation">
+      <nav className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-3" aria-label={t("tutorial.lessonNav")}>
         <button className="btn" disabled={!prev} onClick={() => prev && onOpen(prev.id)} title={prev?.title}>
-          <ChevronLeft size={14} /> Previous
+          <ChevronLeft size={14} /> {t("tutorial.previous")}
         </button>
         <button className="btn btn-primary" disabled={!next} onClick={() => next && onOpen(next.id)} title={next?.title}>
-          Next <ChevronRight size={14} />
+          {t("tutorial.next")} <ChevronRight size={14} />
         </button>
       </nav>
     </article>
@@ -178,7 +182,8 @@ function LessonReader({ lesson, prev, next, onOpen }: {
 }
 
 function Glossary({ items }: { items: GlossaryItem[] }) {
-  if (!items.length) return <Empty>No glossary term matches these filters.</Empty>;
+  const { t } = useI18n();
+  if (!items.length) return <Empty>{t("tutorial.noTerm")}</Empty>;
   return (
     <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }} data-testid="tutorial-glossary">
       {items.map((g) => (
@@ -196,6 +201,7 @@ function Glossary({ items }: { items: GlossaryItem[] }) {
 }
 
 export function Tutorial() {
+  const { t } = useI18n();
   const [params, setParams] = useSearchParams();
   const [level, setLevel] = useState<LevelFilter>("all");
   const [topic, setTopic] = useState<TopicFilter>("all");
@@ -247,15 +253,17 @@ export function Tutorial() {
   };
   const setView = (v: View) => update((p) => { if (v === "glossary") p.set("view", "glossary"); else p.delete("view"); });
 
-  const showingCount = view === "lessons" ? `${lessons.length}/${sorted.length} lessons` : `${glossary.length}/${GLOSSARY_TERMS.length} terms`;
+  const showingCount = view === "lessons"
+    ? t("tutorial.countLessons", { shown: lessons.length, total: sorted.length })
+    : t("tutorial.countTerms", { shown: glossary.length, total: GLOSSARY_TERMS.length });
 
   return (
     <Page
-      title="Tutorial"
-      sub="From the platform and quant basics to bots and automation. Original English terms are kept as is."
+      title={t("tutorial.title")}
+      sub={t("tutorial.sub")}
       actions={<Tabs<View> value={view} onChange={setView} options={[
-        { id: "lessons", label: "Lessons", n: sorted.length },
-        { id: "glossary", label: "Quant Glossary", n: GLOSSARY_TERMS.length },
+        { id: "lessons", label: t("tutorial.tabLessons"), n: sorted.length },
+        { id: "glossary", label: t("tutorial.tabGlossary"), n: GLOSSARY_TERMS.length },
       ]} />}
     >
       <div className="flex flex-wrap items-center gap-3">
@@ -264,20 +272,20 @@ export function Tutorial() {
           <input
             className="input !pl-8"
             type="search"
-            aria-label="Search tutorial"
-            placeholder={view === "lessons" ? "Search lessons, key terms and content…" : "Search glossary terms…"}
+            aria-label={t("tutorial.searchLabel")}
+            placeholder={view === "lessons" ? t("tutorial.searchLessons") : t("tutorial.searchGlossary")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
         {view === "lessons" && (
-          <Segmented<LevelFilter> label="Level" value={level} onChange={setLevel} options={[
-            { id: "all", label: "All levels" },
+          <Segmented<LevelFilter> label={t("tutorial.levelLabel")} value={level} onChange={setLevel} options={[
+            { id: "all", label: t("tutorial.allLevels") },
             ...LEVELS.map((id) => ({ id, label: LEVEL_LABELS[id].label })),
           ]} />
         )}
-        <Segmented<TopicFilter> label="Topic" value={topic} onChange={setTopic} options={[
-          { id: "all", label: "All topics" },
+        <Segmented<TopicFilter> label={t("tutorial.topicLabel")} value={topic} onChange={setTopic} options={[
+          { id: "all", label: t("tutorial.allTopics") },
           ...TOPICS.map((id) => ({ id, label: TOPIC_LABELS[id].label })),
         ]} />
         <span className="text-xs text-muted" aria-live="polite" data-testid="tutorial-count">{showingCount}</span>
@@ -287,8 +295,8 @@ export function Tutorial() {
         <Glossary items={glossary} />
       ) : (
         <div ref={readerTop} className="grid items-start gap-4" style={{ gridTemplateColumns: "minmax(220px, 300px) minmax(0, 1fr)" }}>
-          <nav className="card sticky top-14 flex max-h-[calc(100vh-7rem)] flex-col gap-3 overflow-auto p-2.5" aria-label="Lesson outline">
-            {lessons.length === 0 && <Empty>No lesson matches these filters.</Empty>}
+          <nav className="card sticky top-14 flex max-h-[calc(100vh-7rem)] flex-col gap-3 overflow-auto p-2.5" aria-label={t("tutorial.outline")}>
+            {lessons.length === 0 && <Empty>{t("tutorial.noLesson")}</Empty>}
             {LEVELS.map((lv) => {
               const group = lessons.filter((l) => l.level === lv);
               if (!group.length) return null;
@@ -314,7 +322,7 @@ export function Tutorial() {
           {active ? (
             <LessonReader lesson={active} prev={prev} next={next} onOpen={openLesson} />
           ) : (
-            <Empty>Pick a different level, topic or search to see lessons.</Empty>
+            <Empty>{t("tutorial.pickDifferent")}</Empty>
           )}
         </div>
       )}

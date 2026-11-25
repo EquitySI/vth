@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import { appStatus, isDesktop } from "./api/desktop";
 import { Layout } from "./components/Layout";
+import { I18nProvider } from "./lib/i18n";
 import { Alphas } from "./pages/Alphas";
 import { Bots } from "./pages/Bots";
 import { BotWorkspace } from "./pages/BotWorkspace";
@@ -72,9 +73,11 @@ const router = createBrowserRouter([
 void desktopStart().then(() =>
   createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
+    <I18nProvider>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </I18nProvider>
   </React.StrictMode>,
 ),
 );

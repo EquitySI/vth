@@ -4,8 +4,10 @@ import { useJobs } from "../api/jobs";
 import { Page } from "../components/Layout";
 import { Badge, Stat } from "../components/ui";
 import { ago, metric, metricTone, num } from "../lib/format";
+import { useI18n } from "../lib/i18n";
 
 export function Overview() {
+  const { t } = useI18n();
   const runs = useRuns({ page: 1, page_size: 8 });
   const lib = useLibrary();
   const datasets = useDatasets();
@@ -15,20 +17,20 @@ export function Overview() {
   const top = rows.filter((r) => r.metrics?.sharpe_ratio != null).sort((a, b) => (b.metrics!.sharpe_ratio ?? 0) - (a.metrics!.sharpe_ratio ?? 0)).slice(0, 6);
   const live = jobs.filter((j) => j.kind === "live" && j.state === "running").length;
   return (
-    <Page title="Overview" sub="Research on the data you hold: alphas, their backtests and the bars behind them.">
+    <Page title={t("overview.title")} sub={t("overview.sub")}>
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-6">
-        <Link to="/alphas"><Stat label="Alphas">{rows.length}</Stat></Link>
-        <Link to="/alphas?runs=with"><Stat label="With a backtest">{rows.filter((r) => r.succeeded > 0).length}</Stat></Link>
-        <Link to="/runs"><Stat label="Runs">{runs.data?.total ?? 0}</Stat></Link>
-        <Link to="/datasets"><Stat label="Datasets">{datasets.data?.length ?? 0}</Stat></Link>
-        <Link to="/ohlcv"><Stat label="OHLCV bars">{(catalog.data?.rows ?? 0).toLocaleString()}</Stat></Link>
-        <Link to="/datasets"><Stat label="Live feeds" tone={live ? "up" : ""}>{live}</Stat></Link>
+        <Link to="/alphas"><Stat label={t("overview.statAlphas")}>{rows.length}</Stat></Link>
+        <Link to="/alphas?runs=with"><Stat label={t("overview.statWithBacktest")}>{rows.filter((r) => r.succeeded > 0).length}</Stat></Link>
+        <Link to="/runs"><Stat label={t("overview.statRuns")}>{runs.data?.total ?? 0}</Stat></Link>
+        <Link to="/datasets"><Stat label={t("overview.statDatasets")}>{datasets.data?.length ?? 0}</Stat></Link>
+        <Link to="/ohlcv"><Stat label={t("overview.statBars")}>{(catalog.data?.rows ?? 0).toLocaleString()}</Stat></Link>
+        <Link to="/datasets"><Stat label={t("overview.statLiveFeeds")} tone={live ? "up" : ""}>{live}</Stat></Link>
       </div>
       <div className="grid gap-4 xl:grid-cols-2">
         <section className="card overflow-x-auto">
-          <div className="flex items-center justify-between px-4 pt-3"><h3 className="font-semibold">Best by Sharpe</h3><Link className="text-accent" to="/alphas">All alphas →</Link></div>
+          <div className="flex items-center justify-between px-4 pt-3"><h3 className="font-semibold">{t("overview.bestBySharpe")}</h3><Link className="text-accent" to="/alphas">{t("overview.allAlphas")}</Link></div>
           <table className="grid">
-            <thead><tr><th>Alpha</th><th className="r">Sharpe</th><th className="r">Return</th><th className="r">Max DD</th></tr></thead>
+            <thead><tr><th>{t("overview.colAlpha")}</th><th className="r">{t("overview.colSharpe")}</th><th className="r">{t("overview.colReturn")}</th><th className="r">{t("overview.colMaxDd")}</th></tr></thead>
             <tbody>
               {top.map((r) => (
                 <tr key={r.name}>
@@ -38,14 +40,14 @@ export function Overview() {
                   <td className="num r">{metric("max_drawdown", r.metrics?.max_drawdown)}</td>
                 </tr>
               ))}
-              {top.length === 0 && <tr><td colSpan={4} className="text-muted">No backtests yet. Open an alpha and run one.</td></tr>}
+              {top.length === 0 && <tr><td colSpan={4} className="text-muted">{t("overview.noBacktests")}</td></tr>}
             </tbody>
           </table>
         </section>
         <section className="card overflow-x-auto">
-          <div className="flex items-center justify-between px-4 pt-3"><h3 className="font-semibold">Recent runs</h3><Link className="text-accent" to="/runs">All runs →</Link></div>
+          <div className="flex items-center justify-between px-4 pt-3"><h3 className="font-semibold">{t("overview.recentRuns")}</h3><Link className="text-accent" to="/runs">{t("overview.allRuns")}</Link></div>
           <table className="grid">
-            <thead><tr><th>Run</th><th>Alpha</th><th>Dataset</th><th>State</th><th className="r">Sharpe</th><th>When</th></tr></thead>
+            <thead><tr><th>{t("overview.colRun")}</th><th>{t("overview.colAlpha")}</th><th>{t("overview.colDataset")}</th><th>{t("overview.colState")}</th><th className="r">{t("overview.colSharpe")}</th><th>{t("overview.colWhen")}</th></tr></thead>
             <tbody>
               {(runs.data?.runs ?? []).map((r) => (
                 <tr key={r.id}>
@@ -62,10 +64,10 @@ export function Overview() {
         </section>
       </div>
       <section className="card p-4">
-        <div className="mb-2 flex items-center justify-between"><h3 className="font-semibold">Market data</h3><Link className="text-accent" to="/ohlcv">OHLCV store →</Link></div>
+        <div className="mb-2 flex items-center justify-between"><h3 className="font-semibold">{t("overview.marketData")}</h3><Link className="text-accent" to="/ohlcv">{t("overview.ohlcvStore")}</Link></div>
         <div className="flex flex-wrap gap-2">
-          {(catalog.data?.markets ?? []).map((m) => <Link key={m.value} to="/ohlcv" className="chip">{m.value} <b className="text-fg">{m.instruments}</b> instruments · {m.rows.toLocaleString()} bars</Link>)}
-          {catalog.data?.rows === 0 && <span className="text-muted">The store is empty. <Link className="text-accent" to="/datasets/download">Download data</Link>.</span>}
+          {(catalog.data?.markets ?? []).map((m) => <Link key={m.value} to="/ohlcv" className="chip">{m.value} <b className="text-fg">{m.instruments}</b> {t("overview.instrumentsBars", { rows: m.rows.toLocaleString() })}</Link>)}
+          {catalog.data?.rows === 0 && <span className="text-muted">{t("overview.storeEmpty")} <Link className="text-accent" to="/datasets/download">{t("overview.downloadData")}</Link>.</span>}
         </div>
       </section>
     </Page>

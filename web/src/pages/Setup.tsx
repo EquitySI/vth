@@ -3,9 +3,11 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { appSetConfig, appStatus, pickFile, pickFolder } from "../api/desktop";
 import { Page } from "../components/Layout";
+import { rich, useI18n } from "../lib/i18n";
 
 /** Desktop only: where `pbt` is and where the data lives. Shown first when `pbt` is not found. */
 export function Setup() {
+  const { t } = useI18n();
   const status = useQuery({ queryKey: ["app-status"], queryFn: appStatus, retry: false });
   const qc = useQueryClient();
   const nav = useNavigate();
@@ -25,7 +27,7 @@ export function Setup() {
       await appSetConfig(pbt.trim() || null, home.trim() || null);
       await qc.invalidateQueries();
       const next = await appStatus();
-      setNote(next.pbt ? `Using ${next.pbt}${next.version ? ` (version ${next.version.version})` : ""}.` : "pbt was not found at that path.");
+      setNote(next.pbt ? (next.version ? t("setup.usingVersion", { path: next.pbt, version: next.version.version }) : t("setup.using", { path: next.pbt })) : t("setup.notFoundAtPath"));
       if (next.pbt) nav("/");
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
@@ -33,30 +35,29 @@ export function Setup() {
   };
 
   return (
-    <Page title="Setup" sub="The app runs the pbt command line program for every action.">
+    <Page title={t("setup.title")} sub={t("setup.sub")}>
       <div className="card max-w-2xl space-y-4 p-4">
         {!status.data?.pbt && (
           <div className="rounded-md border border-bad p-3 text-sm text-bad">
-            pbt was not found. Install it with <code>pip install vector-trading</code> (or build the wheel with <code>maturin build</code>),
-            then pick the <code>pbt</code> file below, or leave the path empty to search the PATH.
+            {rich(t("setup.notFound"))}
           </div>
         )}
         <label className="block text-sm">
-          <span className="text-muted">Path of pbt</span>
+          <span className="text-muted">{t("setup.pbtPath")}</span>
           <div className="mt-1 flex gap-2">
-            <input className="input flex-1" value={pbt} placeholder="search PATH" onChange={(e) => setPbt(e.target.value)} />
-            <button className="btn" onClick={async () => setPbt((await pickFile()) ?? pbt)}>Browse…</button>
+            <input className="input flex-1" value={pbt} placeholder={t("setup.pbtPlaceholder")} onChange={(e) => setPbt(e.target.value)} />
+            <button className="btn" onClick={async () => setPbt((await pickFile()) ?? pbt)}>{t("common.browse")}</button>
           </div>
         </label>
         <label className="block text-sm">
-          <span className="text-muted">Data directory (alphas, datasets, runs)</span>
+          <span className="text-muted">{t("setup.dataDir")}</span>
           <div className="mt-1 flex gap-2">
             <input className="input flex-1" value={home} onChange={(e) => setHome(e.target.value)} />
-            <button className="btn" onClick={async () => setHome((await pickFolder()) ?? home)}>Browse…</button>
+            <button className="btn" onClick={async () => setHome((await pickFolder()) ?? home)}>{t("common.browse")}</button>
           </div>
         </label>
         <div className="flex items-center gap-3">
-          <button className="btn btn-primary" onClick={() => void save()}>Save and check</button>
+          <button className="btn btn-primary" onClick={() => void save()}>{t("setup.save")}</button>
           {note && <span className="text-sm text-muted">{note}</span>}
         </div>
       </div>
