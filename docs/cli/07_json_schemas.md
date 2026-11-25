@@ -455,6 +455,27 @@ the next page; a page without fills echoes the cursor it was given.
 (`credentials`, `permissions`, `clock_skew`, `ip_allowlist`), `halt`, `live_guard`. `ok` is false when
 any check fails, and the command then exits 3 with this document (like `vt.check.v1`).
 
+### 4.45 `vt.exec.run.v1` **[spec]**
+
+One parent order from `pbt exec run` ([Spec 35](../../specs/35_EXECUTION_MODEL.md) §11,
+[13_exec.md](13_exec.md)). The runtime returns the document unchanged; prices, quantities and weights
+are decimal strings and every datetime ends in `Z`.
+
+`{schema: "vt.exec.run.v1", parent_id: str, attempt: int, state: enum(PLANNED,RUNNING,DONE,EXPIRED,STOPPED), algo: str, profile: enum(touch,uniform,volume), connector: str, account: str, symbol: str, side: enum(BUY,SELL), qty: str, window: {start: dt, end: dt, interval: int?}, filled_qty: str, unfilled_qty: str, reference_price: str?, halted: bool, dry_run: bool, slices: list[ExecSlice], totals: {planned: int, sent: int, would_submit: int, duplicate: int, skipped: int, failed: int, not_sent: int}, errors: list[ExecError], journal: {path: str, plan_hash: str}}`.
+
+- `window.interval` is whole seconds or `null`; `market` and `limit` ignore it and usually show
+  `null`.
+- `ExecSlice = {index: int, client_order_id: str, due_at: dt, qty: str, price_rule: enum(market,limit,touch-join,touch-take,touch-clamped), price: str?, reference_price: str?, plan_status: enum(planned,sent,duplicate,skipped,failed,not_sent,would_submit), order_status: enum(PENDING,NEW,PARTIALLY_FILLED,FILLED,CANCELED,REJECTED,EXPIRED,UNKNOWN)?, filled_qty: str, duplicate: bool, would_submit: bool?, error: str?}`.
+  `price` is the planned or resolved limit and `null` for a `MARKET` child; `reference_price` is the
+  value the service valued that child against the caps.
+- `ExecError = {code: str, message: str, details: obj, exit_code: int, slice?: int}`; ordered by slice
+  index, then occurrence. `exit_code` is the code the command exits with when this error stopped the
+  run. `slice` is present when the error names a slice (a service submit error); an algorithm refusal
+  and the final `EXEC_UNFILLED` omit the key.
+- A dry run sets `dry_run: true`, `state: "PLANNED"`, `would_submit` from the guard and
+  `order_status: null`; it exits 0. An `EXPIRED` run is not this schema on stdout: the command prints
+  `vt.error.v1` with `error.code: "EXEC_UNFILLED"` and this whole document under `error.details`.
+
 ## 5. The dataset sidecar `vt.dataset.v1`
 
 Not a CLI output. The file `<name>.meta.json` next to a dataset ([05 §1.2](05_data.md#12-datasets-and-sidecars)):

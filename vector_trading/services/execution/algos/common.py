@@ -327,6 +327,15 @@ def resolve_standard(
             tif=TimeInForce.DAY,
         )
     reference = snapshot.reference_price
+    if reference is None and parent.limit_price is None:
+        # A MARKET child needs a value for the cap and min_notional check; a number the caller
+        # types is not a valuation, and the service must not fall back to a position mark.
+        error = ExecutionParam(
+            f"the MARKET order for {parent.symbol} cannot be valued: the snapshot has no "
+            "reference price (no usable touch and no closed bar before the reading).",
+            details={"field": "reference_price", "value": None},
+        )
+        return Refuse(error.code, str(error))
     if (
         reference is not None
         and constraints.min_notional > 0

@@ -420,6 +420,10 @@
     "stream": false
   },
   {
+    "name": "exec run",
+    "stream": false
+  },
+  {
     "name": "metrics list",
     "stream": false
   },

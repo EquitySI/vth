@@ -29,6 +29,7 @@ from vector_trading.cli.commands import (
     schedules,
     serve,
 )
+from vector_trading.cli.commands import exec as exec_
 
 app = typer.Typer(
     name="pbt",
@@ -53,6 +54,7 @@ schedule_runs.add(schedules.schedules_app)
 departments.add(app)
 connectors.add(app)
 live.add(app)
+exec_.add(app)
 
 
 def root_command() -> Any:

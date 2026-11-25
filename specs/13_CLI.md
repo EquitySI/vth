@@ -260,6 +260,7 @@ TypeScript types from these files. Field lists (summary):
 | `vt.data.fetch.v1` | `source`, `symbols`, `interval`, `start`, `end`, `rows`, `output`, `instruments_output`, `appended`, `problem_count` |
 | `vt.signal.v1` | `datetime`, `alpha`, `profile`, `targets [{symbol, raw_weight, target_weight, rule}]`, `intents [{symbol, delta_qty}]`, `rejections [..]` |
 | `vt.paper.status.v1` | `session`, `control_state`, `last_bar`, `equity`, `cash`, `positions [{symbol, qty, avg_price, market_value, unrealized_pnl}]`, `open_orders`, `breaker` |
+| `vt.exec.run.v1` | `parent_id`, `attempt`, `state`, `algo`, `profile`, `connector`, `account`, `symbol`, `side`, `qty`, `window {start,end,interval}`, `filled_qty`, `unfilled_qty`, `reference_price`, `halted`, `dry_run`, `slices [{index, client_order_id, due_at, qty, price_rule, price, reference_price, plan_status, order_status, filled_qty, duplicate, would_submit, error}]`, `totals {planned,sent,would_submit,duplicate,skipped,failed,not_sent}`, `errors [{code,message,details,exit_code,slice?}]`, `journal {path,plan_hash}` ([Spec 35](35_EXECUTION_MODEL.md) section 11) |
 | `vt.ta.list.v1` | `items [{name, kind, memory, tier, params, outputs}]` |
 | `vt.metrics.list.v1` | `items [{key, description}]` |
 | `vt.version.v1` | `version`, `python`, `polars` |

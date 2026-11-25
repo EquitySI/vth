@@ -109,14 +109,20 @@ def _overrides() -> dict[str, dict[str, str]]:
     }
 
 
-def _service(env: Env) -> "ConnectorService":
-    """The service of the home, with the key and field overrides of the process environment."""
+def _service(env: Env, clock: Callable[[], datetime] | None = None) -> "ConnectorService":
+    """The service of the home, with the key and field overrides of the process environment.
+
+    ``clock`` is passed by a caller that owns a second reader of time (the executor runtime), so
+    the service's ``created_at``, the journal and the report agree (Spec 35 section 5).
+    """
     from vector_trading.connectors.credentials import FileStore
     from vector_trading.connectors.service import ConnectorService
 
     home = Path(env.settings.home)
     store = FileStore(home / "connectors", env=os.environ)
-    return ConnectorService(home, store=store, overrides=_overrides())
+    if clock is None:
+        return ConnectorService(home, store=store, overrides=_overrides())
+    return ConnectorService(home, store=store, clock=clock, overrides=_overrides())
 
 
 def _cancelled() -> Exception:
@@ -128,14 +134,19 @@ def _cancelled() -> Exception:
     )
 
 
-def _run(env: Env, work: Callable[["ConnectorService"], Awaitable[T]]) -> T:
+def _run(
+    env: Env,
+    work: Callable[["ConnectorService"], Awaitable[T]],
+    *,
+    clock: Callable[[], datetime] | None = None,
+) -> T:
     """Run one service coroutine; the cancel token (Ctrl-C, ``VT_CANCEL_FILE``) stops it."""
     import asyncio  # not at module level: ``pbt --help`` imports this module
 
     token = env.cancel
 
     async def main() -> T:
-        async with _service(env) as service:
+        async with _service(env, clock) as service:
             task = asyncio.ensure_future(work(service))
             while True:
                 done, _ = await asyncio.wait({task}, timeout=_CANCEL_POLL)

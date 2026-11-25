@@ -286,12 +286,16 @@ def _native(value: Any) -> Any:
     return str(value)
 
 
-def _connector_code(exc: BaseException) -> tuple[str, int] | None:
-    """The ``code`` and ``exit_code`` a connector error declares (Spec 33 section 6).
+_DECLARING = frozenset({"ConnectorError", "ExecutionError"})
 
-    Matched by class name so that ``pbt --help`` does not import the connector package.
+
+def _declared_code(exc: BaseException) -> tuple[str, int] | None:
+    """The ``code`` and ``exit_code`` an error declares (Spec 33 section 6, Spec 35 section 13).
+
+    Matched by class name so that ``pbt --help`` does not import the connector or execution
+    packages. A connector error and an ``EXEC_*`` error both carry their own code and exit.
     """
-    if not any(base.__name__ == "ConnectorError" for base in type(exc).__mro__):
+    if not any(base.__name__ in _DECLARING for base in type(exc).__mro__):
         return None
     code = getattr(exc, "code", None)
     exit_code = getattr(exc, "exit_code", None)
@@ -307,7 +311,7 @@ def error_info(exc: BaseException) -> tuple[dict[str, Any], int]:
     """
     name = type(exc).__name__
     code, exit_code = ERROR_CODES.get(name, ("INTERNAL", EXIT_BUG))
-    declared = _connector_code(exc)
+    declared = _declared_code(exc)
     if declared is not None:
         code, exit_code = declared
     elif name not in ERROR_CODES:

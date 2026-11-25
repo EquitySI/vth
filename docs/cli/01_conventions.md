@@ -136,6 +136,9 @@ Mapping rules:
   reports those, so the whole connector table of [Spec 33](../../specs/33_LIVE_CONNECTORS.md) section 6
   applies as written (`CONNECTOR_CONFIG`, `CONNECTOR_AUTH_REQUIRED`, `ORDER_CONSTRAINT`, ... exit 1; the
   three rows above exit 5).
+- An executor error (`ExecutionError`) declares its code and exit the same way: every `EXEC_*` code is
+  1, and `EXEC_UNFILLED` is 1, never 3 ([13_exec.md](13_exec.md) §5). No row was added to the table
+  above.
 - `error.details` keeps JSON-native values: numbers stay numbers and `problems` stays a list of
   `{"field", "message"}` objects (Spec 33 C5). Only a value JSON cannot hold becomes a string.
 - Exit 5 never means "a check failed" (3) or "cancelled" (4): an agent may retry it, after
