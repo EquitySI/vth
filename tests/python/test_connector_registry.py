@@ -8,6 +8,7 @@ grows ``halves``, and the sealed ``KNOWN_HALVES`` table is data that imports not
 from __future__ import annotations
 
 import ast
+import asyncio
 import importlib.util
 import json
 import sys
@@ -30,14 +31,21 @@ from vector_trading.connectors.fake import (
     FakeSharedHostConnector,
 )
 from vector_trading.connectors.models import ConnectorConfig, Environment
+from vector_trading.connectors.service import ConnectorService
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
 VENUES = Path(venues.__file__).resolve()
 
-#: The live halves' distribution in this repository's table; the test only asserts the lookup.
-LIVE_DISTRIBUTION = venues.KNOWN_HALVES["binance"][Environment.LIVE]
+#: The distribution that ships every live half, as published. A literal, never read back from
+#: ``KNOWN_HALVES``: a table value that names a package nobody publishes must fail here, not at
+#: ``pip install``.
+LIVE_DISTRIBUTION = "vector-trading-connectors"
+
+#: Every distribution this project publishes: this repository's wheel (the core sandbox halves)
+#: and the connector wheel (the live halves). Literal on purpose, for the same reason.
+PUBLISHED_DISTRIBUTIONS = frozenset({"vector-trading", "vector-trading-connectors"})
 
 
 @pytest.fixture(autouse=True)
@@ -335,13 +343,58 @@ def test_known_halves_is_data_and_the_install_hint_imports_nothing() -> None:
     )
     assert isinstance(assignment.value, ast.Dict), "KNOWN_HALVES must be a literal dict"
 
-    before = {name for name in sys.modules if name.split(".")[0] == "vector_trading_live"}
+    before = {name for name in sys.modules if name.split(".")[0] == "vector_trading_connectors"}
     error = ConnectorEnvironmentUnavailable("binance", "LIVE", served=["SANDBOX"])
-    after = {name for name in sys.modules if name.split(".")[0] == "vector_trading_live"}
+    after = {name for name in sys.modules if name.split(".")[0] == "vector_trading_connectors"}
     assert before == after, "the lookup must not import the distribution"
     assert error.details["install"] == LIVE_DISTRIBUTION
     assert venues.install_for("nowhere", Environment.LIVE) is None
     assert venues.install_for("ssi", Environment.SANDBOX) is None
     assert venues.install_for("ssi", Environment.LIVE) == LIVE_DISTRIBUTION
-    if importlib.util.find_spec("vector_trading_live") is None:
+    if importlib.util.find_spec("vector_trading_connectors") is None:
         assert LIVE_DISTRIBUTION in str(error)
+
+
+def test_known_halves_names_only_published_distributions() -> None:
+    """Every install hint names a distribution this project publishes (the bug this catches)."""
+    assert venues.KNOWN_HALVES, "the half table is empty"
+    for connector_id, halves in venues.KNOWN_HALVES.items():
+        assert halves, connector_id
+        for environment, distribution in halves.items():
+            assert distribution in PUBLISHED_DISTRIBUTIONS, (
+                f"KNOWN_HALVES['{connector_id}'][{environment.value}] names '{distribution}', "
+                "which is not a distribution this project publishes "
+                f"({', '.join(sorted(PUBLISHED_DISTRIBUTIONS))}); the install hint would send a "
+                "user to a package that does not exist"
+            )
+    assert venues.KNOWN_HALVES["binance"][Environment.LIVE] == LIVE_DISTRIBUTION
+    assert venues.KNOWN_HALVES["ssi"] == {Environment.LIVE: LIVE_DISTRIBUTION}
+
+
+# ---------------------------------------------------------------------- doctor names the half
+
+
+def test_doctor_names_the_module_that_serves_each_environment(tmp_path: Path) -> None:
+    """Spec 34 section 2.2: the doctor reports which module answered, per environment."""
+    service = ConnectorService(tmp_path)
+    fields = {"api_key": "public-key-1", "api_secret": "MARKER-doctor"}
+    service.add_account("fake:sandbox", environment=Environment.SANDBOX, fields=fields)
+    service.add_account("fake:live", environment=Environment.LIVE, fields=fields)
+
+    async def run() -> dict[str, list[dict[str, Any]]]:
+        try:
+            return {
+                "SANDBOX": await service.doctor("fake:sandbox"),
+                "LIVE": await service.doctor("fake:live"),
+            }
+        finally:
+            await service.aclose()
+
+    for environment, checks in asyncio.run(run()).items():
+        half = {item["name"]: item for item in checks}["half"]
+        assert half == {
+            "name": "half",
+            "ok": True,
+            "detail": f"vector_trading.connectors.fake serves {environment}",
+            "fix": "",
+        }

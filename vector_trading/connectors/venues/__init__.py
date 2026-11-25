@@ -22,24 +22,25 @@ __all__ = [
 
 #: The distribution that ships each half of each venue, by environment (Spec 34, section 2.1).
 #:
-#: A lookup, never an import: ``details.install`` names a package that need not be installed.
-#: The values are fixed in core so a review can read them in one place; the distribution of a
-#: live half is changed here, not in the error path.
+#: ``vector-trading`` ships every core sandbox half; ``vector-trading-connectors`` ships every
+#: live half. A lookup, never an import: ``details.install`` names a package that need not be
+#: installed. The values are fixed in core so a review can read them in one place; the
+#: distribution of a live half is changed here, not in the error path.
 KNOWN_HALVES: dict[str, dict[Environment, str]] = {
     "binance": {
         Environment.SANDBOX: "vector-trading",
-        Environment.LIVE: "vector-trading-live",
+        Environment.LIVE: "vector-trading-connectors",
     },
     "okx": {
         Environment.SANDBOX: "vector-trading",
-        Environment.LIVE: "vector-trading-live",
+        Environment.LIVE: "vector-trading-connectors",
     },
     "dnse": {
         Environment.SANDBOX: "vector-trading",
-        Environment.LIVE: "vector-trading-live",
+        Environment.LIVE: "vector-trading-connectors",
     },
     "ssi": {
-        Environment.LIVE: "vector-trading-live",
+        Environment.LIVE: "vector-trading-connectors",
     },
 }
 

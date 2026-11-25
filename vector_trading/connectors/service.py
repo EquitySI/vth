@@ -711,6 +711,8 @@ class ConnectorService:
         def add(name: str, ok: bool, detail: str, fix: str = "") -> None:
             checks.append({"name": name, "ok": ok, "detail": detail, "fix": "" if ok else fix})
 
+        add(*self._half_row(document, cls))
+
         missing = [
             spec.name
             for spec in cls.fields
@@ -772,6 +774,45 @@ class ConnectorService:
         )
         add(*self._guard_summary(document, ref))
         return checks
+
+    def _half_row(
+        self, document: AccountDocument, cls: type[Connector]
+    ) -> tuple[str, bool, str, str]:
+        """Which module serves the account's environment, and whether the surface agrees.
+
+        The class is the one the service resolved, so ``ok`` is false only when the descriptor
+        document reports a different module for the same key (one of the two paths is wrong) or
+        the halves cannot be described at all: a missing half is never rendered as a healthy row
+        (Spec 34, sections 2.2 and 5).
+        """
+        environment = document.environment
+        module = cls.__module__
+        detail = f"{module} serves {environment.value}"
+        reported: str | None = None
+        if self._classes is None:
+            try:
+                rows = registry.describe_all()
+            except ConnectorError as error:
+                return ("half", False, detail, f"Fix the connector package: {error.code}.")
+            row = next((item for item in rows if item["id"] == document.connector), None)
+            if row is not None:
+                reported = next(
+                    (
+                        half["module"]
+                        for half in row["halves"]
+                        if half["environment"] == environment.value
+                    ),
+                    None,
+                )
+        if reported is None or reported == module:
+            return ("half", True, detail, "")
+        return (
+            "half",
+            False,
+            f"{module} serves {environment.value} but '{document.connector}' reports {reported}",
+            f"Reinstall the package that ships the {environment.value} half of "
+            f"'{document.connector}'.",
+        )
 
     @staticmethod
     def _guard_summary(document: AccountDocument, ref: AccountRef) -> tuple[str, bool, str, str]:
