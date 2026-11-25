@@ -54,6 +54,11 @@ export function ScheduleScreen() {
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const streamRef = useRef<StreamHandle | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const loadData = useCallback(async () => {
     if (!transport || !id || !sid) return;
@@ -64,7 +69,7 @@ export function ScheduleScreen() {
       ]);
 
       if (!showRes.ok) {
-        setError(showRes.error?.message || t.bots.scheduleNotFound(sid, id));
+        setError(showRes.error?.message || tRef.current.bots.scheduleNotFound(sid, id));
         return;
       }
 
@@ -82,12 +87,12 @@ export function ScheduleScreen() {
       setError(
         err instanceof Error
           ? err.message
-          : t.bots.failedToLoadScheduleOfBot(sid, id)
+          : tRef.current.bots.failedToLoadScheduleOfBot(sid, id)
       );
     } finally {
       setLoading(false);
     }
-  }, [transport, id, sid, t]);
+  }, [transport, id, sid]);
 
   useEffect(() => {
     let mounted = true;
@@ -97,11 +102,16 @@ export function ScheduleScreen() {
     });
     return () => {
       mounted = false;
+    };
+  }, [transport, id, sid, loadData]);
+
+  useEffect(() => {
+    return () => {
       if (streamRef.current) {
         void streamRef.current.cancel();
       }
     };
-  }, [transport, id, sid, loadData]);
+  }, [transport, id, sid]);
 
   const handleToggle = async () => {
     if (!transport || !schedule || actionPending) return;
@@ -119,11 +129,11 @@ export function ScheduleScreen() {
           await loadData();
         }
       } else {
-        setActionError(res.error?.message || "The request failed.");
+        setActionError(res.error?.message || tRef.current.bots.requestFailed);
       }
     } catch (err: unknown) {
       setActionError(
-        err instanceof Error ? err.message : "The request failed."
+        err instanceof Error ? err.message : tRef.current.bots.requestFailed
       );
     } finally {
       setActionPending(false);
@@ -141,11 +151,11 @@ export function ScheduleScreen() {
     try {
       const envelope = await handle.done;
       if (!envelope.ok) {
-        setRunError(envelope.error?.message || "The run did not start.");
+        setRunError(envelope.error?.message || tRef.current.bots.runDidNotStart);
       }
     } catch (err: unknown) {
       if (!(err instanceof RemoteError && err.kind === "ABORTED")) {
-        setRunError(err instanceof Error ? err.message : "The run failed.");
+        setRunError(err instanceof Error ? err.message : tRef.current.bots.runFailed);
       }
     } finally {
       streamRef.current = null;

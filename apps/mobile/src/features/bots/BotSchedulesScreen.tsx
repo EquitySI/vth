@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Text,
   ScrollView,
@@ -28,13 +28,18 @@ export function BotSchedulesScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [list, setList] = useState<SchedulesList | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const loadData = useCallback(async () => {
     if (!transport || !id) return;
     try {
       const res = await transport.run(argv.schedulesList(id));
       if (!res.ok) {
-        setError(res.error?.message || t.bots.schedulesNotFound(id));
+        setError(res.error?.message || tRef.current.bots.schedulesNotFound(id));
         return;
       }
       setList(res.data as SchedulesList);
@@ -43,13 +48,13 @@ export function BotSchedulesScreen() {
       setError(
         err instanceof Error
           ? err.message
-          : t.bots.failedToLoadSchedulesOfBot(id)
+          : tRef.current.bots.failedToLoadSchedulesOfBot(id)
       );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [transport, id, t]);
+  }, [transport, id]);
 
   useEffect(() => {
     let mounted = true;

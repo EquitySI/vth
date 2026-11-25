@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -35,6 +35,11 @@ export function BotScreen() {
 
   const [bot, setBot] = useState<BotInfo | null>(null);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const loadData = useCallback(async () => {
     if (!transport || !id) return;
@@ -45,7 +50,7 @@ export function BotScreen() {
       ]);
 
       if (!botRes.ok) {
-        setError(botRes.error?.message || t.bots.botNotFound(id));
+        setError(botRes.error?.message || tRef.current.bots.botNotFound(id));
         return;
       }
 
@@ -59,12 +64,12 @@ export function BotScreen() {
 
       setError(null);
     } catch (err: any) {
-      setError(err?.message || t.bots.failedToLoadBot(id));
+      setError(err?.message || tRef.current.bots.failedToLoadBot(id));
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [transport, id, t]);
+  }, [transport, id]);
 
   useEffect(() => {
     let mounted = true;

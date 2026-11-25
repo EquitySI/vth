@@ -64,6 +64,11 @@ export function RunDetailScreen() {
 
   const isFocusedRef = useRef<boolean>(true);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const fetchRun = useCallback(async () => {
     if (!transport || !id) return;
@@ -74,15 +79,15 @@ export function RunDetailScreen() {
         setRun(r);
         return r;
       } else if (res.error) {
-        setError(res.error.message || t.runs.runNotFoundId(id));
+        setError(res.error.message || tRef.current.runs.runNotFoundId(id));
       }
     } catch (err: any) {
-      setError(err.message || t.runs.failedToLoadRun);
+      setError(err.message || tRef.current.runs.failedToLoadRun);
     } finally {
       setLoading(false);
     }
     return null;
-  }, [transport, id, t]);
+  }, [transport, id]);
 
   const fetchEquitySeries = useCallback(
     async (runId: string) => {

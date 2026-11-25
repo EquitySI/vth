@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -32,6 +32,11 @@ export function DatasetDetailScreen() {
   const [loading, setLoading] = useState<boolean>(true);
   const [loadingPreview, setLoadingPreview] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const fetchDataset = useCallback(async () => {
     if (!transport || !id) return;
@@ -43,7 +48,7 @@ export function DatasetDetailScreen() {
         const ds = showRes.data as DatasetShow;
         setDataset(ds);
       } else if (showRes.error) {
-        setError(showRes.error.message || t.data.datasetNotFoundNamed(id));
+        setError(showRes.error.message || tRef.current.data.datasetNotFoundNamed(id));
         return;
       }
 
@@ -59,11 +64,11 @@ export function DatasetDetailScreen() {
         // Stats can fail or be omitted
       }
     } catch (err: any) {
-      setError(err.message || t.data.failedToLoadDataset);
+      setError(err.message || tRef.current.data.failedToLoadDataset);
     } finally {
       setLoading(false);
     }
-  }, [transport, id, t]);
+  }, [transport, id]);
 
   const fetchPreview = useCallback(
     async (sym?: string) => {

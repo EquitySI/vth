@@ -90,6 +90,7 @@ describe("i18n dictionaries & provider", () => {
     expect(vi.paper.decisions).toBe("Decisions:");
     expect(vi.connectors.buyingPower).toBe("Buying power");
     expect(vi.connectors.openOrdersTitle).toBe("Open orders");
+    expect(vi.connectors.filledQty("0.5")).toBe("0.5 filled");
     expect(vi.connectors.recentFillsTitle).toBe("Recent fills");
     expect(vi.connectors.statusHalted).toBe("Halted");
     expect(vi.pair.certFingerprint).toContain("SHA-256");

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, ScrollView, StyleSheet } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
@@ -21,6 +21,11 @@ export function CompareScreen() {
   const [compareData, setCompareData] = useState<RunCompare | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const fetchCompare = useCallback(async () => {
     if (!transport || !id1 || !id2) return;
@@ -31,14 +36,14 @@ export function CompareScreen() {
       if (res.ok && res.data) {
         setCompareData(res.data as RunCompare);
       } else if (res.error) {
-        setError(res.error.message || t.runs.failedToCompareRuns);
+        setError(res.error.message || tRef.current.runs.failedToCompareRuns);
       }
     } catch (err: any) {
-      setError(err.message || t.runs.failedToCompareRuns);
+      setError(err.message || tRef.current.runs.failedToCompareRuns);
     } finally {
       setLoading(false);
     }
-  }, [transport, id1, id2, t]);
+  }, [transport, id1, id2]);
 
   useEffect(() => {
     let active = true;

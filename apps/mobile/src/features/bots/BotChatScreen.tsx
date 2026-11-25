@@ -56,6 +56,11 @@ export function BotChatScreen() {
   const streamHandleRef = useRef<StreamHandle | null>(null);
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const mountedRef = useRef(true);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -79,7 +84,7 @@ export function BotChatScreen() {
         if (errCode === "BOT_NOT_FOUND" || errCode === "NOT_FOUND") {
           setBotDeleted(true);
         } else {
-          setLoadError(botRes.error?.message || "Failed to load bot");
+          setLoadError(botRes.error?.message || tRef.current.bots.failedToLoadBot(id));
           return;
         }
       }
@@ -98,13 +103,13 @@ export function BotChatScreen() {
           if (msg.includes("deleted") || sessRes.error?.code === "BOT_NOT_FOUND") {
             setBotDeleted(true);
           } else {
-            setLoadError(sessRes.error?.message || "Failed to load session");
+            setLoadError(sessRes.error?.message || tRef.current.chat.failedToLoadSession);
           }
         }
       }
     } catch (err: any) {
       if (!mountedRef.current) return;
-      setLoadError(err?.message || "Failed to load chat");
+      setLoadError(err?.message || tRef.current.bots.failedToLoadChat);
     } finally {
       if (mountedRef.current) {
         setLoading(false);

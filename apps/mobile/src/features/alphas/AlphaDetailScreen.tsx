@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -31,6 +31,11 @@ export function AlphaDetailScreen() {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const fetchAlphaData = useCallback(async () => {
     if (!transport || !name) return;
@@ -45,7 +50,7 @@ export function AlphaDetailScreen() {
       if (showRes.ok && showRes.data) {
         setAlpha(showRes.data as AlphaShow);
       } else if (showRes.error) {
-        setError(showRes.error.message || t.alphas.alphaNotFoundNamed(name));
+        setError(showRes.error.message || tRef.current.alphas.alphaNotFoundNamed(name));
         return;
       }
 
@@ -54,11 +59,11 @@ export function AlphaDetailScreen() {
         setSourceCode(srcObj.source || "");
       }
     } catch (err: any) {
-      setError(err.message || t.alphas.failedToLoadAlpha);
+      setError(err.message || tRef.current.alphas.failedToLoadAlpha);
     } finally {
       setLoading(false);
     }
-  }, [transport, name, t]);
+  }, [transport, name]);
 
   useEffect(() => {
     let active = true;

@@ -12,11 +12,6 @@ export interface TutorialTarget {
 
 export type OpenTutorialResult = "opened" | "unpaired" | "failed";
 
-export const TUTORIAL_UNPAIRED_HINT =
-  "Pair this phone with a PC to open the Web Tutorial.";
-export const TUTORIAL_FAILED_HINT =
-  "Could not open the tutorial. Check that this phone can reach the PC server.";
-
 /** `${scheme}://${host}:${port}/tutorial` for the paired server, or null when not paired. */
 export function buildTutorialUrl(pairing: TutorialTarget | null | undefined): string | null {
   if (!pairing || !pairing.host) return null;

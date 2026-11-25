@@ -46,6 +46,11 @@ export function ChatScreen() {
 
   // Delete dialog state
   const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const loadSessions = useCallback(async () => {
     if (!transport) return;
@@ -55,15 +60,15 @@ export function ChatScreen() {
         setSessions(res.data as ChatSession[]);
         setError(null);
       } else {
-        setError(res.error?.message || t.chat.failedToLoadSessions);
+        setError(res.error?.message || tRef.current.chat.failedToLoadSessions);
       }
     } catch (err: any) {
-      setError(err?.message || t.chat.failedToLoadSessions);
+      setError(err?.message || tRef.current.chat.failedToLoadSessions);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [transport, t]);
+  }, [transport]);
 
   useEffect(() => {
     let mounted = true;
@@ -76,12 +81,12 @@ export function ChatScreen() {
             setSessions(res.data as ChatSession[]);
             setError(null);
           } else {
-            setError(res.error?.message || t.chat.failedToLoadSessions);
+            setError(res.error?.message || tRef.current.chat.failedToLoadSessions);
           }
         }
       } catch (err: any) {
         if (mounted) {
-          setError(err?.message || t.chat.failedToLoadSessions);
+          setError(err?.message || tRef.current.chat.failedToLoadSessions);
         }
       } finally {
         if (mounted) {
@@ -92,7 +97,7 @@ export function ChatScreen() {
     return () => {
       mounted = false;
     };
-  }, [transport, t]);
+  }, [transport]);
 
   const handleRefresh = async () => {
     setRefreshing(true);

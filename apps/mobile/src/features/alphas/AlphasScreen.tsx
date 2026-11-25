@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -29,6 +29,11 @@ export function AlphasScreen() {
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const fetchAlphas = useCallback(async () => {
     if (!transport) return;
@@ -39,15 +44,15 @@ export function AlphasScreen() {
         const items = ((res.data as any).items || []) as LibraryRow[];
         setAlphas(items);
       } else if (res.error) {
-        setError(res.error.message || t.alphas.failedToLoadAlphas);
+        setError(res.error.message || tRef.current.alphas.failedToLoadAlphas);
       }
     } catch (err: any) {
-      setError(err.message || t.alphas.failedToLoadAlphas);
+      setError(err.message || tRef.current.alphas.failedToLoadAlphas);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [transport, t]);
+  }, [transport]);
 
   useFocusEffect(
     useCallback(() => {

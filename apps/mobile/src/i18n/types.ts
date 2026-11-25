@@ -347,6 +347,10 @@ export interface Translations {
     runNow: string;
     runNowConfirm: (name: string) => string;
     runningNotice: string;
+    requestFailed: string;
+    runDidNotStart: string;
+    runFailed: string;
+    failedToLoadChat: string;
     runsHeader: string;
     noRunsYet: string;
     scheduleStatusActive: string;

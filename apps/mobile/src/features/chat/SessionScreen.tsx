@@ -65,6 +65,11 @@ export function SessionScreen() {
   const [renaming, setRenaming] = useState(false);
 
   const mountedRef = useRef(true);
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -87,18 +92,18 @@ export function SessionScreen() {
           setSelectedReasoning(data.session.reasoning);
           setLoadError(null);
         } else {
-          setLoadError(res.error?.message || t.chat.failedToLoadSession);
+          setLoadError(res.error?.message || tRef.current.chat.failedToLoadSession);
         }
       } catch (err: any) {
         if (!mountedRef.current) return;
-        setLoadError(err?.message || t.chat.failedToLoadSession);
+        setLoadError(err?.message || tRef.current.chat.failedToLoadSession);
       } finally {
         if (mountedRef.current) {
           setLoading(false);
         }
       }
     },
-    [transport, t]
+    [transport]
   );
 
   useEffect(() => {

@@ -31,6 +31,11 @@ export function LatestRunsCard() {
 
   const isFocusedRef = useRef<boolean>(true);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const fetchLatestRuns = useCallback(async () => {
     if (!transport) return;
@@ -41,14 +46,14 @@ export function LatestRunsCard() {
         const pageData = res.data as RunsPage;
         setRuns(pageData.items || []);
       } else if (res.error) {
-        setError(res.error.message || t.runs.failedToLoadRuns);
+        setError(res.error.message || tRef.current.runs.failedToLoadRuns);
       }
     } catch (err: any) {
-      setError(err.message || t.runs.failedToLoadRuns);
+      setError(err.message || tRef.current.runs.failedToLoadRuns);
     } finally {
       setLoading(false);
     }
-  }, [transport, t]);
+  }, [transport]);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current) {

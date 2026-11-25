@@ -50,6 +50,11 @@ export function RunsScreen() {
 
   const isFocusedRef = useRef<boolean>(true);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   // Fetch alphas for filter dropdown/chips
   useEffect(() => {
@@ -109,17 +114,17 @@ export function RunsScreen() {
           setPage(pageData.page);
           setTotal(pageData.total);
         } else if (res.error) {
-          setError(res.error.message || t.runs.failedToLoadRuns);
+          setError(res.error.message || tRef.current.runs.failedToLoadRuns);
         }
       } catch (err: any) {
-        setError(err.message || t.runs.failedToLoadRuns);
+        setError(err.message || tRef.current.runs.failedToLoadRuns);
       } finally {
         setLoading(false);
         setRefreshing(false);
         setLoadingMore(false);
       }
     },
-    [transport, selectedAlpha, selectedState, selectedKind, t]
+    [transport, selectedAlpha, selectedState, selectedKind]
   );
 
   // Filter change resets to page 1

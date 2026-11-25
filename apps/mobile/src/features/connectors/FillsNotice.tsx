@@ -26,14 +26,6 @@ export interface FillsNoticeProps {
   pollMs?: number;
 }
 
-export function fillBannerText(fills: ConnectorFill[]): string {
-  const latest = fills[fills.length - 1];
-  const more = fills.length > 1 ? ` (${fills.length} new fills)` : "";
-  return `New fill: ${latest.side} ${latest.qty} ${latest.symbol} @ ${formatMoney(
-    Number(latest.price)
-  )}${more}`;
-}
-
 /**
  * Polls `connectors fills <id>:<account> --since <cursor>` while focused.
  *
@@ -48,6 +40,10 @@ export function FillsNotice({
   pollMs = FILLS_POLL_MS,
 }: FillsNoticeProps) {
   const { t } = useI18n();
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
   const cursorRef = useRef<string | null>(null);
   const atHeadRef = useRef(false);
   const baselineDoneRef = useRef(false);
@@ -88,7 +84,7 @@ export function FillsNotice({
       } else if (atHeadRef.current && page.fills.length > 0) {
         const latest = page.fills[page.fills.length - 1];
         setNotice(
-          t.connectors.newFillBanner(
+          tRef.current.connectors.newFillBanner(
             latest.side,
             String(latest.qty),
             latest.symbol,
@@ -101,7 +97,7 @@ export function FillsNotice({
     } catch (err) {
       setError(errorLine(err));
     }
-  }, [transport, accountKey, t]);
+  }, [transport, accountKey]);
 
   usePollChain(poll, pollMs, Boolean(transport && accountKey));
 

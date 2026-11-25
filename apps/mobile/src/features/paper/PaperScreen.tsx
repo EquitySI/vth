@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -76,6 +76,11 @@ export function PaperScreen() {
   const [confirmDialog, setConfirmDialog] =
     useState<ConfirmDialogState | null>(null);
   const [actionInFlight, setActionInFlight] = useState(false);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   // 1. Fetch paper status
   const fetchStatus = useCallback(async () => {
@@ -92,20 +97,20 @@ export function PaperScreen() {
         setError(null);
       } else if (res.error?.code === "FORBIDDEN_COMMAND") {
         setError({
-          message: t.paper.notAvailableFromPhone,
+          message: tRef.current.paper.notAvailableFromPhone,
           problems: ["paper status"],
           isForbidden: true,
         });
       } else {
         setError({
-          message: res.error?.message || t.paper.failedToFetchStatus,
+          message: res.error?.message || tRef.current.paper.failedToFetchStatus,
           problems: res.error?.details?.problems as string[],
         });
       }
     } catch (err: any) {
       if (err.kind === "FORBIDDEN_COMMAND" || err.message?.includes("Forbidden")) {
         setError({
-          message: t.paper.notAvailableFromPhone,
+          message: tRef.current.paper.notAvailableFromPhone,
           problems: ["paper status"],
           isForbidden: true,
         });
@@ -114,12 +119,12 @@ export function PaperScreen() {
         setStatus(null);
         setError(null);
       } else {
-        setError({ message: err.message || t.paper.networkError });
+        setError({ message: err.message || tRef.current.paper.networkError });
       }
     } finally {
       setLoading(false);
     }
-  }, [transport, t]);
+  }, [transport]);
 
   // 2. Fetch selected table (fills, decisions, events)
   const fetchTable = useCallback(

@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 import { useRouter } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
@@ -33,6 +33,11 @@ export function PaperSummaryCard() {
   const [loading, setLoading] = useState(true);
   const [noSession, setNoSession] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const fetchStatus = useCallback(async () => {
     if (!transport) return;
@@ -47,7 +52,7 @@ export function PaperSummaryCard() {
         setStatus(null);
         setError(null);
       } else {
-        setError(res.error?.message || t.paper.failedToFetchStatus);
+        setError(res.error?.message || tRef.current.paper.failedToFetchStatus);
       }
     } catch (err: any) {
       if (err.code === "PAPER_ERROR") {
@@ -55,12 +60,12 @@ export function PaperSummaryCard() {
         setStatus(null);
         setError(null);
       } else {
-        setError(err.message || t.paper.networkError);
+        setError(err.message || tRef.current.paper.networkError);
       }
     } finally {
       setLoading(false);
     }
-  }, [transport, t]);
+  }, [transport]);
 
   // Spec 30 Section 6.10.2: Paper summary on focus, then every 15 s
   usePollChain(fetchStatus, 15000, Boolean(transport));

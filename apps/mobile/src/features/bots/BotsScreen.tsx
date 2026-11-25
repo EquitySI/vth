@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -31,6 +31,11 @@ export function BotsScreen() {
 
   const [sections, setSections] = useState<BotSection[]>([]);
   const [otherBotsCount, setOtherBotsCount] = useState<number>(0);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const loadData = useCallback(async () => {
     if (!transport) return;
@@ -41,12 +46,12 @@ export function BotsScreen() {
       ]);
 
       if (!botsRes.ok) {
-        setError(botsRes.error?.message || t.bots.failedToLoadBots);
+        setError(botsRes.error?.message || tRef.current.bots.failedToLoadBots);
         return;
       }
 
       if (!deptsRes.ok) {
-        setError(deptsRes.error?.message || t.bots.failedToLoadDepartments);
+        setError(deptsRes.error?.message || tRef.current.bots.failedToLoadDepartments);
         return;
       }
 
@@ -62,12 +67,12 @@ export function BotsScreen() {
       setOtherBotsCount(org.otherBotsCount);
       setError(null);
     } catch (err: any) {
-      setError(err?.message || t.bots.failedToLoadBots);
+      setError(err?.message || tRef.current.bots.failedToLoadBots);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [transport, t]);
+  }, [transport]);
 
   useEffect(() => {
     let mounted = true;
