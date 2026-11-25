@@ -175,3 +175,24 @@ Quantities and prices are decimal strings; a JSON number such as `0.01` is refus
 `CONNECTOR_AUTH_REQUIRED` carries the step to complete in `details.step`. After exit 5 on `submit` or
 `cancel`, reconcile with `orders` and `fills` before sending again: never assume the order was or was
 not placed.
+
+## 6. The touch source
+
+A connector may publish a **touch** of a symbol: bid, ask, the size at each and the reading time
+(`Quote`, [Spec 35](../../specs/35_EXECUTION_MODEL.md) C20). `Capabilities.supports_quote` says
+whether it does; `ConnectorService.quote` returns `None` for a connector whose flag is false without
+asking it. The execution source reads the touch through that service call and refuses
+best-bid-ask with `EXEC_NO_QUOTE` when there is none.
+
+| Connector | Touch endpoint | `supports_quote` |
+|---|---|---|
+| `fake` | in-memory, five ticks either side of the mark | true |
+| `binance` | `GET /api/v3/ticker/bookTicker` (public; no venue timestamp, stamped at the caller's reading) | true |
+| `okx` | `GET /api/v5/market/ticker` (public; `ts` is the quote's `at`) | true |
+| `dnse` | `GET /price/{symbol}/quotes/latest` (signed market data; G1 depth, prices in thousands of VND scaled to VND, GMT+7 `time` is `at`) | true |
+
+A quote read is a read: it writes no order and no audit row, and it is allowed while the account is
+halted because the halt stops submits, not reads. A venue whose API publishes no touch keeps the flag
+false; best-bid-ask then refuses with `EXEC_NO_QUOTE` and submits nothing — never a market order and
+never a last-trade price. A published inverted or non-positive touch is returned as the venue sent
+it, and the executor refuses it rather than repairing it.

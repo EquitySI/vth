@@ -48,6 +48,7 @@ from vector_trading.connectors.models import (
     OrderStatus,
     OrderType,
     Position,
+    Quote,
     Side,
     TimeInForce,
 )
@@ -71,6 +72,7 @@ __all__ = [
     "parse_fill",
     "parse_instrument",
     "parse_order_state",
+    "parse_quote",
     "plain",
     "sign",
     "venue_client_order_id",
@@ -218,6 +220,44 @@ def parse_instrument(row: Mapping[str, Any]) -> Instrument | None:
         min_qty=min_qty,
         max_qty=max_qty,
         min_notional=Decimal(0),
+    )
+
+
+def parse_quote(row: Mapping[str, Any], *, at: datetime) -> Quote | None:
+    """One ``market/ticker`` row as a ``Quote``, or ``None`` when it publishes no book.
+
+    ``bidPx``/``bidSz``/``askPx``/``askSz`` are level one. ``ts`` is the venue's own millisecond
+    stamp and becomes ``Quote.at`` so the executor can refuse a stale touch (C20); ``at`` is used
+    only when the row carries no usable ``ts``. An empty side means the venue published no book
+    and is ``None``; a published zero or inverted price is returned unchanged and refused by the
+    executor, never repaired here.
+    """
+    symbol = row.get("instId")
+    if not isinstance(symbol, str) or not symbol:
+        return None
+    fields = ("bidPx", "askPx", "bidSz", "askSz")
+    if any(not isinstance(row.get(name), str) or row.get(name) == "" for name in fields):
+        return None
+    try:
+        bid = dec(row["bidPx"], "bidPx")
+        ask = dec(row["askPx"], "askPx")
+        bid_size = dec(row["bidSz"], "bidSz")
+        ask_size = dec(row["askSz"], "askSz")
+    except ValueError:
+        return None
+    stamp = at
+    if row.get("ts") not in (None, ""):
+        try:
+            stamp = ms_to_dt(row["ts"])
+        except (TypeError, ValueError):
+            stamp = at
+    return Quote(
+        symbol=symbol,
+        bid=bid,
+        ask=ask,
+        bid_size=bid_size,
+        ask_size=ask_size,
+        at=stamp,
     )
 
 

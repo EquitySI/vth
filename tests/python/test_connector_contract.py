@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 from dataclasses import replace
@@ -10,6 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
+import httpx
 import pytest
 
 from vector_trading.connectors import registry
@@ -44,6 +46,26 @@ from vector_trading.connectors.models import (
     Position,
     Side,
 )
+from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
+from vector_trading.connectors.venues.binance.testing import (
+    BinanceMock,
+)
+from vector_trading.connectors.venues.binance.testing import (
+    ContractCase as BinanceCase,
+)
+from vector_trading.connectors.venues.dnse import wire as dnse_wire
+from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
+from vector_trading.connectors.venues.dnse.testing import (
+    ContractCase as DnseCase,
+)
+from vector_trading.connectors.venues.dnse.testing import (
+    DnseMock,
+    MockClock,
+)
+from vector_trading.connectors.venues.dnse.wire import SANDBOX_HOST as DNSE_SANDBOX_HOST
+from vector_trading.connectors.venues.okx.sandbox import OkxSandbox
+from vector_trading.connectors.venues.okx.testing import ContractCase as OkxCase
+from vector_trading.connectors.venues.okx.testing import OkxMock
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -504,3 +526,155 @@ class TestModels:
         assert errors.VenueUnavailable("x").exit_code == 5
         assert errors.UnknownOrderState("x").exit_code == 5
         assert errors.OrderRejected("x").exit_code == 1
+
+
+# ---------------------------------------------------------------------- Spec 35 C22: the core venues' touch
+
+
+class _Venue:
+    """One core half, its mock, the HTTP client the mock answers, and its contract case."""
+
+    def __init__(
+        self,
+        case: ConnectorContract,
+        connector: Connector,
+        transport: ContractTransport,
+        http: httpx.AsyncClient,
+    ) -> None:
+        self.case = case
+        self.connector = connector
+        self.transport = transport
+        self.http = http
+
+    def close(self) -> None:
+        asyncio.run(self.http.aclose())
+
+
+def _binance_venue() -> _Venue:
+    case = BinanceCase()
+    mock = BinanceMock()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
+    config = ConnectorConfig(
+        connector_id="binance",
+        account="main",
+        environment=Environment.SANDBOX,
+        fields=case.credentials(),
+    )
+    connector = BinanceSandbox(config, http=http, clock=mock.client_clock)
+    asyncio.run(connector.connect())
+    return _Venue(case, connector, mock, http)
+
+
+def _okx_venue() -> _Venue:
+    case = OkxCase()
+    mock = OkxMock()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
+    config = ConnectorConfig(
+        connector_id="okx",
+        account="main",
+        environment=Environment.SANDBOX,
+        fields=case.credentials(),
+    )
+    connector = OkxSandbox(config, http=http, clock=mock.client_clock)
+    asyncio.run(connector.connect())
+    return _Venue(case, connector, mock, http)
+
+
+def _dnse_venue() -> _Venue:
+    case = DnseCase()
+    clock = MockClock()
+    mock = DnseMock(clock)
+    http = httpx.AsyncClient(
+        base_url=f"https://{DNSE_SANDBOX_HOST}", transport=httpx.MockTransport(mock.handler)
+    )
+    config = ConnectorConfig(
+        connector_id="dnse",
+        account="main",
+        environment=Environment.SANDBOX,
+        fields=case.credentials(),
+    )
+    connector = DnseSandbox(config, http=http, clock=clock)
+    asyncio.run(connector.connect())
+    return _Venue(case, connector, mock, http)
+
+
+@pytest.mark.parametrize(
+    "build", [_binance_venue, _okx_venue, _dnse_venue], ids=["binance", "okx", "dnse"]
+)
+def test_behaviour_29_runs_for_every_core_venue(build: Any) -> None:
+    """C22: every core venue declares a touch and behaviour 29 proves it, or declares none."""
+    venue = build()
+    try:
+        assert type(venue.connector).capabilities.supports_quote is True
+        venue.case.test_29_quote_matches_the_flag(venue.connector, venue.transport)
+    finally:
+        venue.close()
+
+
+def test_binance_book_ticker_stamps_the_callers_reading() -> None:
+    """``bookTicker`` has no venue time: a passing ``at`` is the touch's instant (C20)."""
+    venue = _binance_venue()
+    reading = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
+    try:
+        quote = asyncio.run(venue.connector.quote("BTCUSDT", at=reading))
+        assert quote is not None, "the bookTicker fixture has a book"
+        assert quote.at == reading
+        assert (quote.bid, quote.ask) == (Decimal("59999.99"), Decimal("60000.01"))
+        assert (quote.bid_size, quote.ask_size) == (Decimal("2.5"), Decimal("1.75"))
+    finally:
+        venue.close()
+
+
+def test_okx_ticker_keeps_the_venue_timestamp() -> None:
+    """``ts`` is the venue's stamp and wins over the caller's reading, so staleness is visible."""
+    venue = _okx_venue()
+    reading = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
+    try:
+        quote = asyncio.run(venue.connector.quote("BTC-USDT", at=reading))
+        assert quote is not None, "the ticker fixture has a book"
+        assert quote.at == datetime(2025, 12, 31, 23, 59, 59, 500000, tzinfo=UTC)
+        assert quote.at != reading
+        assert (quote.bid, quote.ask) == (Decimal("49999.9"), Decimal("50000.1"))
+    finally:
+        venue.close()
+
+
+def test_dnse_quotes_best_levels_scale_to_vnd_and_convert_gmt7() -> None:
+    """DNSE depth is thousands of VND on a GMT+7 clock: both are normalized, not guessed."""
+    venue = _dnse_venue()
+    reading = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
+    try:
+        quote = asyncio.run(venue.connector.quote("ACB", at=reading))
+        assert quote is not None, "the quotes/latest fixture has a book"
+        assert (quote.bid, quote.ask) == (Decimal("24550"), Decimal("24600"))
+        assert (quote.bid_size, quote.ask_size) == (Decimal("60590"), Decimal("10450"))
+        assert quote.at == datetime(2026, 3, 24, 3, 0, tzinfo=UTC)
+    finally:
+        venue.close()
+
+
+def test_dnse_quote_takes_the_best_level_not_the_first() -> None:
+    """Depth order is not trusted: the touch is the highest bid and lowest offer, with its size."""
+    payload = {
+        "quotes": [
+            {
+                "symbol": "ACB",
+                "boardId": "G1",
+                "bid": [
+                    {"price": 24.45, "quantity": 1},
+                    {"price": 24.55, "quantity": 2},
+                ],
+                "offer": [
+                    {"price": 24.7, "quantity": 3},
+                    {"price": 24.6, "quantity": 4},
+                ],
+                "time": "2026-03-24 10:00:00.000",
+            }
+        ]
+    }
+    quote = dnse_wire.parse_quote(
+        "ACB", dnse_wire.loads(json.dumps(payload)), at=datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
+    )
+    assert quote is not None
+    assert (quote.bid, quote.ask) == (Decimal("24550"), Decimal("24600"))
+    assert (quote.bid_size, quote.ask_size) == (Decimal("2"), Decimal("4"))

@@ -24,7 +24,8 @@ Which endpoints honour the demo environment: the document's "Demo Trading Servic
 the API works for demo trading and that some functions do not, naming `withdraw`, `deposit` and
 `purchase/redemption`. Every endpoint this connector calls — `GET /api/v5/account/balance`,
 `GET /api/v5/account/config`, `GET /api/v5/public/time`,
-`GET /api/v5/public/instruments?instType=SPOT`, `GET /api/v5/trade/orders-pending`,
+`GET /api/v5/public/instruments?instType=SPOT`, `GET /api/v5/market/ticker`,
+`GET /api/v5/trade/orders-pending`,
 `GET /api/v5/trade/order`, `GET /api/v5/trade/fills-history`, `POST /api/v5/trade/order`,
 `POST /api/v5/trade/cancel-order` — is in the trading API. The connector sends the marker for
 SANDBOX on public and private calls alike; the marker selects demo data on the shared host.
@@ -33,10 +34,23 @@ SANDBOX on public and private calls alike; the marker selects demo data on the s
 
 - Document: <https://www.okx.com/docs-v5/en/> — read **2026-11-24**.
 - Sections: *Demo Trading Services*, *REST Authentication*, *GET / Account balance*,
-  *GET / Instruments*, *GET / Order details*, *GET / Order List* (`orders-pending`),
-  *GET / Transaction details (last 3 months)* (`fills-history`), *POST / Place order*,
-  *POST / Cancel order*, *Error Code*.
+  *GET / Instruments*, *GET / Ticker*, *GET / Order details*, *GET / Order List*
+  (`orders-pending`), *GET / Transaction details (last 3 months)* (`fills-history`),
+  *POST / Place order*, *POST / Cancel order*, *Error Code*.
 - Python SDK referenced by the document (not used here): `python-okx`.
+
+## Touch
+
+`quote()` reads `GET /api/v5/market/ticker?instId=<symbol>` and maps level one of the book:
+`bidPx`, `bidSz`, `askPx`, `askSz` onto `Quote` (Spec 35 C20). It is a public read, so it needs no
+key and never writes, and it is still built through `request_headers()` so a SANDBOX request
+carries `x-simulated-trading: 1` on the shared host (C13).
+
+`ts` is the venue's millisecond stamp and becomes `Quote.at`, not the caller's reading, so the
+executor's `max_quote_age_seconds` can refuse a stale or cached ticker. An empty `bidPx`, `askPx`
+or size means OKX published no book and is `None`; a published zero or inverted price is returned
+unchanged and refused by the executor as `EXEC_NO_QUOTE`. This endpoint is a published touch, so
+`Capabilities.supports_quote` is true.
 
 ## Signing scheme
 
@@ -82,6 +96,7 @@ and are distinct from live keys.
 | `GET /api/v5/account/config` | 10 requests / 2 s | User ID |
 | `GET /api/v5/public/time` | 10 requests / 2 s | IP |
 | `GET /api/v5/public/instruments` | 20 requests / 2 s | IP + instrument type |
+| `GET /api/v5/market/ticker` | 20 requests / 2 s | IP |
 | `GET /api/v5/trade/orders-pending` | 60 requests / 2 s | User ID |
 | `GET /api/v5/trade/order` | 60 requests / 2 s | User ID + instrument ID |
 | `GET /api/v5/trade/fills-history` | 10 requests / 2 s | User ID |
@@ -198,7 +213,8 @@ passphrase, signature or request body.
 ## Fixtures and tests
 
 `fixtures/` holds sanitized request/response pairs in the documented shapes: `time`,
-`instruments` (live, suspended, post-only, pre-open, zero tick/lot rows), `balance`,
+`instruments` (live, suspended, post-only, pre-open, zero tick/lot rows), `ticker` (level-one
+bid/ask with a fixed `ts`), `balance`,
 `balance_unpriced`, `account_config`, `place_order`, `cancel_order`, `order_detail`,
 `orders_pending`, `fills_history`, `fills_page` (three executions with fixed `billId`s and
 `ts` values, used to pin the exact page-1 cursor), `errors`. Placeholders `key-<marker>`,

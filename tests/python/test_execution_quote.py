@@ -278,6 +278,16 @@ def test_behaviour_29_fails_an_inverted_or_non_quote_answer() -> None:
     with pytest.raises(AssertionError, match="not Quote"):
         contract.test_29_quote_matches_the_flag(non_quote, non_quote.transport)
 
+    class DeclaredButNone(MemoryFake):
+        """True flag, no touch: must fail rather than silently degrade the executor."""
+
+        async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
+            return None
+
+    missing = DeclaredButNone(config())
+    with pytest.raises(AssertionError, match="not Quote"):
+        contract.test_29_quote_matches_the_flag(missing, missing.transport)
+
     class LyingNoQuote(NoQuoteFake):
         async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
             return Quote(symbol, Decimal("1"), Decimal("2"), Decimal("1"), Decimal("1"), self.now())

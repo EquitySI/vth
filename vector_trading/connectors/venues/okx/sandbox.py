@@ -85,11 +85,14 @@ class OkxSandbox(OkxBase):
         supports_cancel=True,
         supports_partial_fill=True,
         supports_stream=False,
+        supports_quote=True,
         instrument_source="venue",
         notes=(
             "SPOT only. Production and demo REST both use https://openapi.okx.com; SANDBOX "
             "sends x-simulated-trading: 1 and LIVE must not. Spot has no day order: tif DAY is "
-            "sent as GTC and the ack says so. Options: fills_page_size (1..100, default 100)."
+            "sent as GTC and the ack says so. The touch is GET /api/v5/market/ticker (public; "
+            "ts is the venue stamp used as Quote.at). "
+            "Options: fills_page_size (1..100, default 100)."
         ),
     )
     #: The shared host and its marker live on the base (C13/C14); a half never narrows them.

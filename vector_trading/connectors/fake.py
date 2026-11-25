@@ -1153,8 +1153,8 @@ class _FakeBase(Connector):
     async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
         """A deterministic touch around the mark: five ticks either side, 1.0 size each.
 
-        The fake is the only venue that proves ``best-bid-ask`` until EXE-05 gives the real
-        venues a touch (Spec 35 section 9). It is an authenticated read and never a write.
+        The fake proves ``best-bid-ask`` without a venue; the core venues answer their own
+        published touch (Spec 35 section 9). It is an authenticated read and never a write.
         A fresh read is stamped at the caller's snapshot reading ``at``, never at a second
         clock read that would be milliseconds later.
         """

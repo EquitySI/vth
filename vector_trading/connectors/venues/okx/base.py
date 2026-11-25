@@ -53,6 +53,7 @@ from vector_trading.connectors.models import (
     OrderState,
     OrderStatus,
     OrderType,
+    Quote,
     TimeInForce,
 )
 from vector_trading.connectors.venues import VenueBase
@@ -77,6 +78,7 @@ from .wire import (
     parse_fill,
     parse_instrument,
     parse_order_state,
+    parse_quote,
     plain,
     sign,
     venue_client_order_id,
@@ -411,6 +413,36 @@ class OkxBase(VenueBase):
         """The normalized constraints of one symbol (from ``public/instruments``, cached 1 h)."""
         self.require_connected()
         return Constraints.from_instrument(await self._instrument(symbol))
+
+    # ------------------------------------------------------------------ touch
+
+    async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
+        """The top of book from ``GET /api/v5/market/ticker`` (Spec 35 C20).
+
+        A public read, so it needs no key and never writes; it still goes through
+        ``request_headers()`` so a SANDBOX request carries the demo marker (C13). ``bidPx``,
+        ``bidSz``, ``askPx`` and ``askSz`` are level one and ``ts`` is the venue's millisecond
+        stamp, which becomes ``Quote.at``; ``at`` is only the fallback. A missing or empty side
+        is ``None``; a published zero or inverted touch is returned unchanged and refused by the
+        executor.
+        """
+        self.require_connected()
+        instrument = await self._instrument(symbol)
+        data = await self._send("GET", "/api/v5/market/ticker", {"instId": instrument.symbol})
+        rows = data.get("data")
+        if not isinstance(rows, list):
+            return None
+        row = next(
+            (
+                item
+                for item in rows
+                if isinstance(item, dict) and item.get("instId") == instrument.symbol
+            ),
+            None,
+        )
+        if row is None:
+            return None
+        return parse_quote(row, at=at if at is not None else self.now())
 
     # ------------------------------------------------------------------ account
 

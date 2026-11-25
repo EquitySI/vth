@@ -41,6 +41,7 @@ The documentation supersedes the card where they differ; see [Deltas from the ca
 | `GET` | `/api/v3/time` | none | 1 | clock offset |
 | `GET` | `/api/v3/exchangeInfo?permissions=SPOT` | none | 20 | `instruments()`, cached 1 h |
 | `GET` | `/api/v3/ticker/price` | none | 4 (all symbols) | marks in `account()` |
+| `GET` | `/api/v3/ticker/bookTicker?symbol=S` | none | 2 | `quote()` |
 | `GET` | `/api/v3/account?omitZeroBalances=true` | `USER_DATA` | 20 | `auth()`, `account()`, `fills_since()` symbol discovery, `doctor()` |
 | `GET` | `/api/v3/openOrders` | `USER_DATA` | 80 (no symbol) | `open_orders()`, cancel lookup |
 | `GET` | `/api/v3/order` | `USER_DATA` | 4 | pre-submit id check; fill → client id lookup |
@@ -51,6 +52,19 @@ The documentation supersedes the card where they differ; see [Deltas from the ca
 `GET /api/v3/openOrders` returns only open orders and omits terminal ones, which is exactly the
 reconciliation view D9 requires. `myTrades` requires `symbol`; the connector's cursor therefore holds the
 last trade id per symbol.
+
+## Touch
+
+`quote()` reads `GET /api/v3/ticker/bookTicker?symbol=<symbol>` and maps `bidPrice`, `bidQty`,
+`askPrice` and `askQty` onto `Quote` (Spec 35 C20). It is a public read: no key, weight 2 for one
+symbol, and it counts as no write. `bookTicker` carries **no venue timestamp**, so a fresh touch is
+stamped at the caller's snapshot reading `at`; when the caller read for no instant the connector
+clock is used. That is honest for a live read and lets the executor's `max_quote_age_seconds`
+refuse a stale reading.
+
+An empty or missing side is `None` ("no book"); a published zero or inverted price/size is returned
+unchanged, because repairing it would hide a venue fault the executor refuses as `EXEC_NO_QUOTE`.
+This endpoint is a published touch, so `Capabilities.supports_quote` is true.
 
 ## Signing
 
@@ -293,7 +307,7 @@ without execution for these messages. A timeout (`-1007`) and 5xx are unknown by
 
 `fixtures/` contains sanitized request/response pairs whose shapes follow the pinned pages:
 
-- `server_time.json`, `exchange_info.json`, `ticker_price.json` — public reads;
+- `server_time.json`, `exchange_info.json`, `ticker_price.json`, `book_ticker.json` — public reads;
 - `account.json` — `omitZeroBalances=true`, a priced holding, a locked holding and an unpriced placeholder
   asset;
 - `order_limit_new.json`, `order_market_filled.json`, `open_orders.json`, `my_trades.json`;

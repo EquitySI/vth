@@ -995,6 +995,7 @@ class ConnectorContract:
         instrument = await self._first(connector)
         await connector.instruments()
         await connector.account()
+        await connector.quote(instrument.symbol)
         await connector.submit(self.sample_order(instrument, "host-1"))
         await connector.cancel("host-1")
         await connector.open_orders()

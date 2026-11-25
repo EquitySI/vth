@@ -71,9 +71,12 @@ class BinanceSandbox(BinanceBase):
         supports_cancel=True,
         supports_partial_fill=True,
         supports_stream=False,
+        supports_quote=True,
         instrument_source="venue",
         notes=(
             "Spot has no day order: tif DAY is sent as GTC and the ack says so. "
+            "The touch is GET /api/v3/ticker/bookTicker (public, no venue timestamp: the "
+            "caller's reading is Quote.at). "
             "Options: quote_asset (default USDT), symbols (fills polling), recv_window_ms, "
             "fills_page_size."
         ),

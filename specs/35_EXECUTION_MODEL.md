@@ -275,8 +275,13 @@ ConnectorService.quote(target, symbol, *, at=None) -> Quote | None  # C21
   `max_quote_age_seconds` (runtime option, default 5, on the injected clock), or `bid >= ask` / a
   non-positive price. Each is `Refuse("EXEC_NO_QUOTE")`: the run is `STOPPED`, exit 1, and **nothing is
   submitted**. Never a market order, never a last-price fallback.
-- **Proven on the fake only.** Until EXE-05 implements `quote` on the core venues, best-bid-ask is
-  proven on the fake connector only; a real order must not be sold on it.
+- **Every venue that publishes a touch serves one.** The fake answers a deterministic touch, and
+  each core half reads its venue's public top-of-book: Binance `GET /api/v3/ticker/bookTicker`
+  (no venue timestamp, so the caller's reading is `at`), OKX `GET /api/v5/market/ticker`
+  (level-one `bidPx`/`askPx`/sizes, `ts` is `at`) and DNSE `GET /price/{symbol}/quotes/latest`
+  (G1 depth: highest bid, lowest offer; thousands of VND scaled to VND; GMT+7 `time` is `at`).
+  Each declares `supports_quote = true` and answers behaviour 29. A venue that publishes no touch
+  keeps `supports_quote = false`; best-bid-ask on it is `EXEC_NO_QUOTE`, never a market order.
 
 ## 10. Failure semantics
 
@@ -411,8 +416,9 @@ pbt exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
 
 `--dry-run` is the default; `--live` is the only switch that sends, and the service guard applies with
 no second switch. The report schema is `vt.exec.run.v1`, documented in `docs/cli/13_exec.md` with the
-schema row in `docs/cli/07_json_schemas.md`. **`--algo best-bid-ask` is proven on the fake connector
-only until EXE-05; do not run it against a real venue**, and the command's help says so.
+schema row in `docs/cli/07_json_schemas.md`. **`--algo best-bid-ask` needs a connector whose
+`supports_quote` is true**: the fake, Binance, OKX and DNSE each read their published touch, and a
+connector without one refuses with `EXEC_NO_QUOTE`.
 
 **Exit codes.** 0 for a `DONE` run and for every dry run; 1 for every `EXEC_*` code and for the
 connector/venue error that stopped the run (5 when that error is retryable); 4 for cancel; 2 for
@@ -442,9 +448,9 @@ All subclass `ExecutionError`, which subclasses `VectorTradingError`, in
 | CCR-35-1 | The Rust order checks stay authoritative for `pbt live run`; executor children are guarded by the connector service only, with no second copy of the Spec 15 checks. | [Spec 15](15_PAPER_TRADING.md) sections 7 and 10 |
 | CCR-35-2 | `services/execution/` is a Python carve-out for scheduling: it holds no market, risk or accounting rule, and every money decision stays in the service or the Rust core. | [Spec 19](19_CODING_RULES.md) section 3, [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 |
 
-**Named gap.** Binance, OKX and DNSE implement no `quote` yet; EXE-05 (filed, blocked by CNX-02b)
-closes it for the venues whose API exposes a touch and sets `supports_quote` honestly. Until then the
-fake is the only proof of best-bid-ask, and the CLI sentence above is binding.
+**Closed gap.** EXE-05 gives each core venue its published touch (section 9). A venue whose API
+publishes no touch still declares `supports_quote = false`, so best-bid-ask refuses with
+`EXEC_NO_QUOTE`; the flag is a data statement, not a connector limitation.
 
 ## 14. Tests and checklist
 
@@ -469,6 +475,7 @@ Checklist:
   `EXEC_UNFILLED` when short.
 - [ ] Every `EXEC_UNFILLED` is exit 1, `ok: false`, with the full report in `error.details`; no new exit
   code exists in `docs/cli/01_conventions.md`.
-- [ ] Best-bid-ask is proven on the fake only; the spec and the CLI help both say so until EXE-05.
+- [ ] Best-bid-ask is proven per venue: the fake and every core venue whose API publishes a touch
+  answer behaviour 29, and a connector without one refuses with `EXEC_NO_QUOTE`.
 - [ ] `lint_algo` is described and used as a review gate; the spec claims no isolation.
 - [ ] `make check` stays network-free.

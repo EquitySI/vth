@@ -38,6 +38,7 @@ from vector_trading.connectors.models import (
     OrderState,
     OrderStatus,
     OrderType,
+    Quote,
     Side,
     TimeInForce,
 )
@@ -53,6 +54,7 @@ __all__ = [
     "parse_fill",
     "parse_instrument",
     "parse_order_state",
+    "parse_quote",
     "plain",
     "venue_client_order_id",
 ]
@@ -160,6 +162,37 @@ def parse_instrument(symbol: Mapping[str, Any]) -> Instrument | None:
         min_qty=dec(lot.get("minQty"), "minQty"),
         max_qty=dec(lot.get("maxQty"), "maxQty"),
         min_notional=min_notional,
+    )
+
+
+def parse_quote(row: Mapping[str, Any], *, at: datetime) -> Quote | None:
+    """One ``ticker/bookTicker`` object as a ``Quote``, or ``None`` when it has no book.
+
+    ``bookTicker`` carries no timestamp, so ``at`` (the caller's snapshot reading) is the only
+    honest instant and becomes ``Quote.at`` (Spec 35 C20). A missing or empty side means the
+    venue published no book and is ``None``; a published zero or inverted price is returned
+    unchanged because the executor refuses it (``EXEC_NO_QUOTE``), never this parser.
+    """
+    fields = ("bidPrice", "askPrice", "bidQty", "askQty")
+    symbol = row.get("symbol")
+    if not isinstance(symbol, str) or not symbol:
+        return None
+    if any(row.get(name) in (None, "") for name in fields):
+        return None
+    try:
+        bid = dec(row["bidPrice"], "bidPrice")
+        ask = dec(row["askPrice"], "askPrice")
+        bid_size = dec(row["bidQty"], "bidQty")
+        ask_size = dec(row["askQty"], "askQty")
+    except ValueError:
+        return None
+    return Quote(
+        symbol=symbol,
+        bid=bid,
+        ask=ask,
+        bid_size=bid_size,
+        ask_size=ask_size,
+        at=at,
     )
 
 

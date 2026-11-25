@@ -102,6 +102,7 @@ minted or a DNSE `Date` header has been seen; green always has evidence behind i
 | Loan packages | `GET /accounts/{accountNo}/loan-packages?marketType=STOCK&symbol=…` |
 | Instruments | `GET /market/instruments?securityGroupId=ST&limit=100&page=N` |
 | Trading rules | `GET /price/{symbol}/secdef?boardId=G1` |
+| Touch (bid/ask) | `GET /price/{symbol}/quotes/latest?boardId=G1` |
 | Order book | `GET /accounts/{accountNo}/orders?marketType=STOCK&orderCategory=NORMAL&pageIndex=N&pageSize=…` |
 | Order detail | `GET /accounts/{accountNo}/orders/{orderId}?marketType=STOCK&orderCategory=NORMAL` |
 | Executions | `GET /accounts/{accountNo}/executions/{orderId}?marketType=STOCK&orderCategory=NORMAL` |
@@ -112,6 +113,28 @@ minted or a DNSE `Date` header has been seen; green always has evidence behind i
 
 This card ships the `STOCK` market type only. `DERIVATIVE` (VN30 futures) and `BOND` are a later
 card; no endpoint or field for them is used here.
+
+## Touch
+
+`quote()` reads `GET /price/{symbol}/quotes/latest?boardId=G1`: the pinned document's
+*Dữ liệu bid/ask gần nhất* ("latest bid/ask"), a market-depth snapshot. `bid` and `offer` are
+arrays of `{price, quantity}` levels; the touch is the **highest bid** and the **lowest offer**
+with the quantity at that level. The array order is not trusted, and a malformed level makes the
+whole side unusable (`None`) rather than letting a skipped level hide the true best.
+
+- It is a **signed** market-data read: it needs `X-API-Key`, `X-Aux-Date` and `X-Signature` but
+  not the 8-hour trading token, so it works while the OTP step is pending, like `instruments()`.
+- Prices are **thousands of VND** (`24.55` = 24,550 VND), like `secdef` and unlike orders and
+  positions. `wire.parse_quote` multiplies by `MARKET_DATA_PRICE_SCALE` (1000); sizes are shares
+  and are not scaled.
+- `time` is `YYYY-MM-DD HH:mm:ss.SSS` **GMT+7**; it becomes `Quote.at` in UTC. The caller's `at`
+  is only the fallback when the row carries no time.
+- A missing `bid` or `offer` side is `None` ("no book"); a published zero or inverted price is
+  returned unchanged and refused by the executor as `EXEC_NO_QUOTE`. Nothing is repaired and no
+  last-trade price is invented: `/price/{symbol}/trades/latest` is a trade, not a touch.
+
+This endpoint is in the pinned document but was not used by CNX-02b, so its table above and this
+section are the record of the touch source. `Capabilities.supports_quote` is true.
 
 ## Order types
 
@@ -167,6 +190,7 @@ The band comes from the `G1` row of `secdef`:
 | Endpoint group | Unit |
 |---|---|
 | `/price/{symbol}/secdef` | thousands of VND (`94.1` = 94,100 VND) |
+| `/price/{symbol}/quotes/latest` | thousands of VND for `bid[].price` / `offer[].price`; `quantity` is shares |
 | orders, executions, `ppse`, balances, positions | VND |
 | `/market/instruments` | no prices |
 
@@ -190,6 +214,9 @@ The `/positions/{positionId}` STOCK example in the pinned document shows `costPr
 | `securityGroupId == "ST"` | only cash stocks are accepted |
 | order `side` `NB`/`NS` | `BUY`/`SELL` |
 | order `quantity`, `price` | `OrderRequest.qty`, `.limit_price` (integers in VND) |
+| `quotes[].bid[].price`, `quotes[].offer[].price` | `Quote.bid`, `Quote.ask` (best level, ×1000 to VND) |
+| `quotes[].bid[].quantity`, `quotes[].offer[].quantity` | `Quote.bid_size`, `Quote.ask_size` (at the best level) |
+| `quotes[].time` (GMT+7) | `Quote.at` (UTC) |
 | `orderStatus` | `OrderStatus` (see below) |
 | `orderType` | `LO`/`PLO` → `LIMIT`; `MOK`/`MAK`/`MTL` → `MARKET`; anything else keeps `LIMIT` and puts the raw word in `reject_reason` |
 | `executions[].reports[].lastQuantity/lastPrice/fillQuantity/feeRate` | `Fill` |
@@ -268,6 +295,7 @@ the signature of every request it receives.
 | `loan_packages.json` | `GET …/loan-packages` 200, margin + cash packages |
 | `instruments.json` | `GET /market/instruments` 200, stocks + a future + an ETF |
 | `secdef.json` | `GET /price/{symbol}/secdef` 200, G1 + G4 boards |
+| `quotes_latest.json` | `GET /price/{symbol}/quotes/latest` 200, three bid and three offer levels with a GMT+7 `time` |
 | `order.json` | `POST …/orders` 200 and the detail row |
 | `execution.json` | `GET …/executions/{orderId}` 200 with one report |
 | `errors.json` | 401/429/503/400/404 bodies, including `OA-100` |

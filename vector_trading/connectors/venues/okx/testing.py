@@ -305,6 +305,8 @@ class OkxMock:
             params = dict(parse_qsl(query, keep_blank_values=True))
             rows = list(self._instruments.values()) if params.get("instType") == "SPOT" else []
             return _reply(200, {"code": "0", "msg": "", "data": rows})
+        if path == "/api/v5/market/ticker":
+            return self._ticker_reply(dict(parse_qsl(query, keep_blank_values=True)))
         if self._injected in {"rate_limited", "unavailable"}:
             kind, self._injected = self._injected, None
             return _error("rate_limited" if kind == "rate_limited" else "unavailable")
@@ -378,6 +380,13 @@ class OkxMock:
         if isinstance(rows, list) and rows and isinstance(rows[0], dict):
             rows[0]["perm"] = self.perm
         return _reply(200, body)
+
+    @staticmethod
+    def _ticker_reply(params: dict[str, str]) -> httpx.Response:
+        row = fixture("ticker")["response"]["body"]["data"][0]
+        if params.get("instId") != row["instId"]:
+            return _reply(404, {"code": "51001", "msg": "Instrument ID does not exist."})
+        return _reply(200, {"code": "0", "msg": "", "data": [row]})
 
     # ------------------------------------------------------------------ orders
 

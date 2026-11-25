@@ -197,6 +197,12 @@ class BinanceMock:
             return _reply(200, fixture("exchange_info")["response"]["body"])
         if path == "/api/v3/ticker/price":
             return _reply(200, fixture("ticker_price")["response"]["body"])
+        if path == "/api/v3/ticker/bookTicker":
+            body = fixture("book_ticker")["response"]["body"]
+            params = dict(parse_qsl(request.url.query.decode()))
+            if params.get("symbol") != body["symbol"]:
+                return _error("bad_symbol")
+            return _reply(200, body)
         denied = self._authorize(request)
         if denied is not None:
             return denied
