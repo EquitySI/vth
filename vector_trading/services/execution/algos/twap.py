@@ -7,7 +7,7 @@ from decimal import Decimal
 from types import MappingProxyType
 
 from vector_trading.connectors.models import Constraints
-from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION
+from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION, HistoryPlanner
 from vector_trading.services.execution.algos.common import (
     check_parent,
     grid,
@@ -37,6 +37,7 @@ class TwapAlgo:
     version = "1.0.0"
     options_schema: Mapping[str, str] = MappingProxyType({})
     contract_revision = EXEC_CONTRACT_REVISION
+    plan_with_history: HistoryPlanner | None = None
 
     def validate(self, parent: ParentOrder, constraints: Constraints) -> None:
         parse_options(self.name, self.options_schema, parent.options)
@@ -54,13 +55,14 @@ class TwapAlgo:
 
     def decide(self, snapshot: Snapshot, state: ParentState) -> Decision:
         parent = state.parent
-        n = parent.window.slices
+        interval = parent.window.require_interval(self.name)
+        n = int((parent.window.end - parent.window.start) // interval)
         index = state.next_index
         if index >= n:
             return Finish("plan-complete")
         if snapshot.at >= parent.window.end:
             return Finish("window-end")
-        due = parent.window.start + parent.window.interval * index
+        due = parent.window.start + interval * index
         if snapshot.at < due:
             return Wait(due)
         step = snapshot.constraints.step_size

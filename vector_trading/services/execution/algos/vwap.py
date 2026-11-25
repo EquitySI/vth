@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Any
 
 from vector_trading.connectors.models import Constraints
-from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION
+from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION, HistoryPlanner
 from vector_trading.services.execution.algos.common import (
     check_parent,
     grid,
@@ -27,6 +27,7 @@ from vector_trading.services.execution.models import (
     Bar,
     Decision,
     Finish,
+    History,
     ParentOrder,
     ParentState,
     PriceRule,
@@ -55,8 +56,9 @@ def profile_weights(
     it has at least one bar in one of the parent's buckets; an empty bucket in a usable session
     is ``EXEC_NO_PROFILE`` with the bucket indexes.
     """
-    n = parent.window.slices
-    interval = int(parent.window.interval.total_seconds())
+    window_interval = parent.window.require_interval("vwap")
+    n = int((parent.window.end - parent.window.start) // window_interval)
+    interval = int(window_interval.total_seconds())
     start = parent.window.start
     start_time = start.timetz()
     by_date: dict[date, list[Bar]] = {}
@@ -137,6 +139,11 @@ class VwapAlgo:
         {"lookback_days": "int", "fallback": "enum"}
     )
     contract_revision = EXEC_CONTRACT_REVISION
+    plan_with_history: HistoryPlanner | None
+
+    def __init__(self) -> None:
+        """Bind the optional history-aware planner once; the algorithm stays stateless."""
+        self.plan_with_history = self._plan_with_history
 
     def _options(self, parent: ParentOrder) -> tuple[int, str | None]:
         values = parse_options(self.name, self.options_schema, parent.options)
@@ -204,8 +211,8 @@ class VwapAlgo:
             price=parent.limit_price,
         )
 
-    def plan_with_history(
-        self, parent: ParentOrder, constraints: Constraints, history: tuple[Bar, ...]
+    def _plan_with_history(
+        self, parent: ParentOrder, constraints: Constraints, history: History
     ) -> tuple[Slice, ...]:
         """The persisted plan: the volume profile, or the explicit uniform fallback."""
         weights, _profile = self._weights(parent, history)
@@ -220,13 +227,14 @@ class VwapAlgo:
 
     def decide(self, snapshot: Snapshot, state: ParentState) -> Decision:
         parent = state.parent
-        n = parent.window.slices
+        interval = parent.window.require_interval(self.name)
+        n = int((parent.window.end - parent.window.start) // interval)
         index = state.next_index
         if index >= n:
             return Finish("plan-complete")
         if snapshot.at >= parent.window.end:
             return Finish("window-end")
-        due = parent.window.start + parent.window.interval * index
+        due = parent.window.start + interval * index
         if snapshot.at < due:
             return Wait(due)
         try:

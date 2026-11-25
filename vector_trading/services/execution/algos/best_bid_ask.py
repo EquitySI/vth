@@ -7,7 +7,7 @@ from decimal import Decimal
 from types import MappingProxyType
 
 from vector_trading.connectors.models import Constraints, OrderType, Side, TimeInForce
-from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION
+from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION, HistoryPlanner
 from vector_trading.services.execution.algos.common import (
     check_parent,
     grid,
@@ -42,6 +42,7 @@ class BestBidAskAlgo:
     version = "1.0.0"
     options_schema: Mapping[str, str] = MappingProxyType({"touch": "enum"})
     contract_revision = EXEC_CONTRACT_REVISION
+    plan_with_history: HistoryPlanner | None = None
 
     def _touch(self, parent: ParentOrder) -> str:
         values = parse_options(self.name, self.options_schema, parent.options)
@@ -72,13 +73,14 @@ class BestBidAskAlgo:
 
     def decide(self, snapshot: Snapshot, state: ParentState) -> Decision:
         parent = state.parent
-        n = parent.window.slices
+        interval = parent.window.require_interval(self.name)
+        n = int((parent.window.end - parent.window.start) // interval)
         index = state.next_index
         if index >= n:
             return Finish("plan-complete")
         if snapshot.at >= parent.window.end:
             return Finish("window-end")
-        due = parent.window.start + parent.window.interval * index
+        due = parent.window.start + interval * index
         if snapshot.at < due:
             return Wait(due)
         quote = snapshot.quote

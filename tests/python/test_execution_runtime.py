@@ -5,31 +5,46 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import logging
 import stat
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
 from vector_trading.connectors.credentials import MemoryStore
 from vector_trading.connectors.fake import FakeConnector
-from vector_trading.connectors.models import Constraints, Quote, Side
+from vector_trading.connectors.models import (
+    Constraints,
+    OrderType,
+    Quote,
+    Side,
+    TimeInForce,
+)
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.services.execution import (
     Bar,
+    Child,
+    ExecutionNoProfile,
     ExecutionParam,
     ExecutionParentConflict,
     ExecutionRuntime,
     ExecutionSliceTooSmall,
     FakeClock,
+    Finish,
     ParentOrder,
+    ParentState,
+    PriceRule,
+    Send,
+    Slice,
     Snapshot,
     Window,
 )
+from vector_trading.services.execution import runtime as runtime_module
 from vector_trading.services.execution.journal import journal_path
 
 T0 = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
@@ -80,6 +95,7 @@ class FixedSource:
         self._history = history
         self.on_snapshot = on_snapshot
         self.constraints_value = constraints
+        self.history_calls = 0
 
     async def constraints(self, target: str, symbol: str) -> Constraints:
         del target, symbol
@@ -87,6 +103,7 @@ class FixedSource:
 
     async def history(self, target: str, symbol: str, *, before: datetime) -> tuple[Bar, ...]:
         del target, symbol
+        self.history_calls += 1
         return tuple(item for item in self._history if item[0] < before)
 
     async def snapshot(self, target: str, symbol: str, at: datetime) -> Snapshot:
@@ -444,6 +461,104 @@ async def test_a_plan_row_missing_a_required_field_sends_nothing(tmp_path: Path)
     assert caught.value.details["reason"] == "plan_unreadable"
     assert caught.value.details["line"] == 1
     assert writes(service) == 0
+
+
+class MinimalAlgo:
+    """A structural algorithm with no optional planner: the runtime must use ``plan`` only."""
+
+    name = "market"
+    version = "1.0.0"
+    options_schema: ClassVar[dict[str, str]] = {}
+    contract_revision = 1
+
+    def validate(self, parent: ParentOrder, constraints: Constraints) -> None:
+        del parent, constraints
+
+    def plan(self, parent: ParentOrder, constraints: Constraints) -> tuple[Slice, ...]:
+        del constraints
+        return (
+            Slice(
+                index=0,
+                due_at=parent.window.start,
+                qty=parent.qty,
+                price_rule=PriceRule.MARKET,
+                price=None,
+            ),
+        )
+
+    def decide(self, snapshot: Snapshot, state: ParentState) -> Any:
+        del snapshot
+        if state.next_index >= 1:
+            return Finish("plan-complete")
+        return Send(
+            Child(
+                index=0,
+                qty=state.parent.qty,
+                price=None,
+                order_type=OrderType.MARKET,
+                tif=TimeInForce.DAY,
+            )
+        )
+
+
+@sync
+async def test_a_one_shot_dry_run_has_no_interval(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    order = parent("market", window=Window(T0, T0 + timedelta(minutes=5)))
+    report = await runtime(service, FixedSource(), clock, tmp_path).run(order)
+    assert report["state"] == "PLANNED"
+    assert report["window"]["interval"] is None
+    assert report["slices"][0]["plan_status"] == "would_submit"
+    plan = [row for row in journal_rows(tmp_path) if row["row"] == "plan"][0]
+    assert plan["window"]["interval"] is None
+
+
+@sync
+async def test_an_algorithm_without_a_history_planner_uses_plan_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: Any
+) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    source = FixedSource()
+    monkeypatch.setattr(runtime_module, "get_algo", lambda name: MinimalAlgo())
+    order = parent("market", window=Window(T0, T0 + timedelta(minutes=5)))
+    with caplog.at_level(logging.WARNING):
+        report = await runtime(service, source, clock, tmp_path).run(order)
+    assert report["state"] == "PLANNED"
+    assert report["slices"][0]["plan_status"] == "would_submit"
+    assert source.history_calls == 0
+    assert caplog.records == []
+
+
+@sync
+async def test_a_none_history_planner_falls_back_to_plan_and_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class NoProfileAlgo(MinimalAlgo):
+        name = "vwap"
+        plan_with_history = None
+
+        def plan(self, parent: ParentOrder, constraints: Constraints) -> tuple[Slice, ...]:
+            del constraints
+            raise ExecutionNoProfile(
+                "algorithm 'vwap' has no profile; use --fallback twap.",
+                details={
+                    "symbol": parent.symbol,
+                    "sessions": 0,
+                    "empty_buckets": [],
+                },
+            )
+
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    source = FixedSource()
+    monkeypatch.setattr(runtime_module, "get_algo", lambda name: NoProfileAlgo())
+    order = parent("vwap", window=Window(T0, T0 + timedelta(minutes=30)))
+    with pytest.raises(ExecutionNoProfile) as caught:
+        await runtime(service, source, clock, tmp_path).run(order)
+    assert caught.value.code == "EXEC_NO_PROFILE"
+    assert source.history_calls == 0
 
 
 @sync

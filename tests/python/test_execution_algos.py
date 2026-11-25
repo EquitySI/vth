@@ -22,12 +22,13 @@ from vector_trading.services.execution import (
     PriceRule,
     Refuse,
     Send,
+    Slice,
     Snapshot,
     Wait,
     Window,
     run_algo,
 )
-from vector_trading.services.execution.algos import get_algo
+from vector_trading.services.execution.algos import get_algo, history_planner
 from vector_trading.services.execution.models import Finish
 
 T0 = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
@@ -77,6 +78,15 @@ def snapshot(
     return Snapshot(at, CONSTRAINTS, quote, history, reference)
 
 
+def vwap_plan(
+    order: ParentOrder, history: tuple[tuple[datetime, Decimal, Decimal], ...]
+) -> tuple[Slice, ...]:
+    """The declared optional planner of ``vwap``; ``None`` here is a broken built-in."""
+    planner = get_algo("vwap").plan_with_history
+    assert planner is not None
+    return planner(order, CONSTRAINTS, history)
+
+
 def sessions(volumes: tuple[Decimal, ...]) -> tuple[tuple[datetime, Decimal, Decimal], ...]:
     """Four prior UTC days with one bar per bucket at 09:05, 09:10, ... ."""
     bars: list[tuple[datetime, Decimal, Decimal]] = []
@@ -101,6 +111,32 @@ def test_market_is_one_slice_at_the_start_and_refuses_a_limit() -> None:
     with pytest.raises(ExecutionParam) as caught:
         algo.validate(parent("market", window=ONE_SLICE, limit_price=Decimal("31000")), CONSTRAINTS)
     assert caught.value.details["field"] == "limit_price"
+
+
+def test_market_and_limit_accept_a_window_without_an_interval() -> None:
+    one_shot = Window(T0, T0 + timedelta(minutes=5))
+    market = parent("market", window=one_shot)
+    assert get_algo("market").plan(market, CONSTRAINTS)[0].due_at == T0
+    market_decision = run_algo(get_algo("market"), market, [snapshot()])[0]
+    assert isinstance(market_decision, Send)
+    assert market_decision.child.order_type is OrderType.MARKET
+
+    limit = parent("limit", window=one_shot, limit_price=Decimal("31000"))
+    assert get_algo("limit").plan(limit, CONSTRAINTS)[0].price == Decimal("31000")
+    limit_decision = run_algo(get_algo("limit"), limit, [snapshot()])[0]
+    assert isinstance(limit_decision, Send)
+    assert limit_decision.child.tif is TimeInForce.GTC
+
+
+@pytest.mark.parametrize("name", ["twap", "vwap", "best-bid-ask"])
+def test_slicing_algorithms_require_an_interval(name: str) -> None:
+    order = parent(name, window=Window(T0, T0 + timedelta(minutes=30)))
+    with pytest.raises(ExecutionParam) as caught:
+        get_algo(name).validate(order, CONSTRAINTS)
+    assert caught.value.code == "EXEC_PARAM"
+    assert caught.value.details["field"] == "interval"
+    assert f"algorithm '{name}'" in str(caught.value)
+    assert "--interval" in str(caught.value)
 
 
 def test_market_and_limit_take_no_slice_schedule() -> None:
@@ -201,7 +237,7 @@ def test_finish_when_the_plan_is_complete_or_the_window_ends() -> None:
 def test_vwap_weights_follow_the_prior_sessions() -> None:
     order = parent("vwap")
     history = sessions((Decimal("10"),) * 6)
-    slices = get_algo("vwap").plan_with_history(order, CONSTRAINTS, history)
+    slices = vwap_plan(order, history)
     assert all(item.price_rule is PriceRule.MARKET for item in slices)
     assert sum((item.weight for item in slices if item.weight), Decimal("0")) == Decimal("1")
     assert sum((item.qty for item in slices), Decimal("0")) == order.qty
@@ -215,7 +251,7 @@ def test_vwap_ignores_the_current_session_and_reads_only_prior_days() -> None:
     order = parent("vwap")
     history = sessions((Decimal("10"),) * 6)
     noisy = (*history, (T0 - timedelta(hours=1), Decimal("100"), Decimal("1000000")))
-    assert get_algo("vwap").plan_with_history(order, CONSTRAINTS, history) == (
+    assert vwap_plan(order, history) == (
         get_algo("vwap").plan_with_history(order, CONSTRAINTS, noisy)
     )
 
@@ -249,7 +285,7 @@ def test_vwap_fallback_twap_is_explicit_and_uniform() -> None:
 
 def test_vwap_rejects_an_implicit_fallback() -> None:
     with pytest.raises(ExecutionNoProfile):
-        get_algo("vwap").plan_with_history(parent("vwap"), CONSTRAINTS, ())
+        vwap_plan(parent("vwap"), ())
     with pytest.raises(ExecutionParam) as caught:
         get_algo("vwap").validate(parent("vwap", options={"fallback": "market"}), CONSTRAINTS)
     assert caught.value.details["field"] == "fallback"
@@ -336,9 +372,10 @@ def test_every_builtin_plans_the_whole_parent() -> None:
         )
         algo = get_algo(name)
         algo.validate(order, CONSTRAINTS)
+        planner = history_planner(algo)
         plan = (
-            algo.plan_with_history(order, CONSTRAINTS, ())
-            if hasattr(algo, "plan_with_history")
+            planner(order, CONSTRAINTS, ())
+            if planner is not None
             else algo.plan(order, CONSTRAINTS)
         )
         assert sum((item.qty for item in plan), Decimal("0")) == order.qty

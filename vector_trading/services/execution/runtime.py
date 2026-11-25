@@ -29,7 +29,12 @@ from vector_trading.connectors.models import (
     TimeInForce,
 )
 from vector_trading.connectors.service import AccountRef, ConnectorService
-from vector_trading.services.execution.algos import ExecutionAlgo, get_algo
+from vector_trading.services.execution.algos import (
+    ExecutionAlgo,
+    HistoryPlanner,
+    get_algo,
+    history_planner,
+)
 from vector_trading.services.execution.errors import (
     ExecutionError,
     ExecutionParam,
@@ -42,10 +47,10 @@ from vector_trading.services.execution.journal import (
     plan_document,
 )
 from vector_trading.services.execution.models import (
-    Bar,
     Child,
     ChildState,
     Finish,
+    History,
     ParentOrder,
     ParentState,
     PriceRule,
@@ -114,13 +119,14 @@ class ExecutionRuntime:
         ref = AccountRef.parse(parent.account)
         algo = get_algo(parent.algo)
         constraints = await self.source.constraints(parent.account, parent.symbol)
-        history: tuple[Bar, ...] = ()
-        if hasattr(algo, "plan_with_history"):
+        planner = history_planner(algo)
+        history: History = ()
+        if planner is not None:
             history = await self.source.history(
                 parent.account, parent.symbol, before=parent.window.start
             )
         algo.validate(parent, constraints)
-        slices = self._plan(algo, parent, constraints, history)
+        slices = self._plan(algo, planner, parent, constraints, history)
         validate_plan(parent, slices, algo.name)
         digest = content_hash(parent, slices)
         journal = ExecJournal(journal_path(self.home, ref.connector, ref.account))
@@ -149,17 +155,16 @@ class ExecutionRuntime:
     def _plan(
         self,
         algo: ExecutionAlgo,
+        planner: HistoryPlanner | None,
         parent: ParentOrder,
         constraints: Constraints,
-        history: tuple[Bar, ...],
+        history: History,
     ) -> tuple[Slice, ...]:
-        plan_with_history = getattr(algo, "plan_with_history", None)
-        if callable(plan_with_history):
-            planned: tuple[Slice, ...] = plan_with_history(parent, constraints, history)
-            return planned
+        if planner is not None:
+            return planner(parent, constraints, history)
         return algo.plan(parent, constraints)
 
-    def _profile(self, algo: ExecutionAlgo, parent: ParentOrder, history: tuple[Bar, ...]) -> str:
+    def _profile(self, algo: ExecutionAlgo, parent: ParentOrder, history: History) -> str:
         if algo.name in _TOUCH_ALGOS:
             return "touch"
         profile = getattr(algo, "profile", None)
@@ -179,7 +184,7 @@ class ExecutionRuntime:
         attempt: int,
         digest: str,
         profile: str,
-        history: tuple[Bar, ...],
+        history: History,
     ) -> dict[str, Any]:
         read_at = self._clock()
         journal.append(
@@ -294,7 +299,7 @@ class ExecutionRuntime:
         attempt: int,
         digest: str,
         profile: str,
-        history: tuple[Bar, ...],
+        history: History,
     ) -> dict[str, Any]:
         started_at = self._clock()
         journal.append(
@@ -600,9 +605,7 @@ class ExecutionRuntime:
 
     # ------------------------------------------------------------------ helpers
 
-    async def _snapshot(
-        self, parent: ParentOrder, at: datetime, history: tuple[Bar, ...]
-    ) -> Snapshot:
+    async def _snapshot(self, parent: ParentOrder, at: datetime, history: History) -> Snapshot:
         try:
             snapshot = await self.source.snapshot(parent.account, parent.symbol, at)
         except (TypeError, ValueError) as exc:

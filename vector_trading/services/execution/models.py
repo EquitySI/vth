@@ -24,6 +24,7 @@ from vector_trading.connectors.models import (
     Side,
     TimeInForce,
 )
+from vector_trading.services.execution.errors import ExecutionParam
 
 __all__ = [
     "Bar",
@@ -31,6 +32,7 @@ __all__ = [
     "ChildState",
     "Decision",
     "Finish",
+    "History",
     "ParentOrder",
     "ParentState",
     "PriceRule",
@@ -49,6 +51,8 @@ _ALGO_NAME = re.compile(r"^[a-z0-9-]+$")
 
 #: One closed bar of ``Snapshot.history``: ``(bar end, close, volume)``, all ``Decimal``.
 Bar = tuple[datetime, Decimal, Decimal]
+#: The closed bars of one snapshot or one plan-time profile, oldest first.
+History = tuple[Bar, ...]
 
 
 def _decimal(name: str, value: Decimal | None, *, optional: bool = False) -> Decimal | None:
@@ -144,41 +148,64 @@ class PriceRule(StrEnum):
 
 @dataclass(frozen=True)
 class Window:
-    """``[start, end)`` plus a positive ``interval``, all aware UTC; ``end`` is after ``start``."""
+    """``[start, end)``, aware UTC, ``end`` after ``start``; an optional positive slice interval.
+
+    ``market`` and ``limit`` take one slice at ``start`` and do not use the interval; the grid
+    algorithms require it, and ``require_interval`` is the one named refusal when it is absent.
+    """
 
     start: datetime
     end: datetime
-    interval: timedelta
+    interval: timedelta | None = None
 
     def __post_init__(self) -> None:
         start = _datetime("window.start", self.start)
         end = _datetime("window.end", self.end)
         assert start is not None  # noqa: S101 - required above
         assert end is not None  # noqa: S101 - required above
-        if not isinstance(self.interval, timedelta):
-            raise TypeError(
-                f"window.interval must be timedelta, got {type(self.interval).__name__}."
-            )
-        if self.interval <= timedelta(0):
-            raise ValueError(f"window.interval must be > 0, got {self.interval!r}.")
-        if self.interval % timedelta(seconds=1):
-            raise ValueError(f"window.interval must be whole seconds, got {self.interval!r}.")
+        if self.interval is not None:
+            if not isinstance(self.interval, timedelta):
+                raise TypeError(
+                    f"window.interval must be timedelta, got {type(self.interval).__name__}."
+                )
+            if self.interval <= timedelta(0):
+                raise ValueError(f"window.interval must be > 0, got {self.interval!r}.")
+            if self.interval % timedelta(seconds=1):
+                raise ValueError(f"window.interval must be whole seconds, got {self.interval!r}.")
         if end <= start:
             raise ValueError(f"window.end {end!r} must be after window.start {start!r}.")
         object.__setattr__(self, "start", start)
         object.__setattr__(self, "end", end)
 
+    def require_interval(self, algo: str) -> timedelta:
+        """The slice interval, or ``EXEC_PARAM`` naming ``--interval`` for a grid algorithm."""
+        if self.interval is None:
+            raise ExecutionParam(
+                f"algorithm '{algo}' needs --interval.",
+                details={"field": "interval", "value": None},
+            )
+        return self.interval
+
     @property
     def slices(self) -> int:
-        """``floor((end - start) / interval)``: the grid size of Spec 35 section 8."""
+        """``floor((end - start) / interval)``: the grid size of Spec 35 section 8.
+
+        A window without an interval cannot be sliced; keep the named refusal instead of
+        dividing by ``None``.
+        """
+        if self.interval is None:
+            raise ExecutionParam(
+                "this window has no interval, so it cannot be sliced; pass --interval.",
+                details={"field": "interval", "value": None},
+            )
         return int((self.end - self.start) // self.interval)
 
     def to_dict(self) -> dict[str, Any]:
-        """The window document; ``interval`` is whole seconds."""
+        """The window document; ``interval`` is whole seconds or ``None`` for a one-shot parent."""
         return {
             "start": iso_z(self.start),
             "end": iso_z(self.end),
-            "interval": int(self.interval.total_seconds()),
+            "interval": None if self.interval is None else int(self.interval.total_seconds()),
         }
 
 

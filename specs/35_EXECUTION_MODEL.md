@@ -106,6 +106,10 @@ class ExecutionAlgo(Protocol):
 - `Finish` ends the sending phase. The runtime reconciles and decides the terminal state (section 6);
   `Finish` is not itself `DONE`.
 
+The protocol has one required planner (`plan`) and one optional history-aware planner
+(`plan_with_history`) for algorithms whose slices depend on prior-session volume. The runtime uses the
+latter when it is declared and the source supplied history, and falls back to `plan` otherwise.
+
 ## 5. Runtime
 
 ```python

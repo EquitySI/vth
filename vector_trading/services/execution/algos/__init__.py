@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION, ExecutionAlgo
+from vector_trading.services.execution.algos.base import (
+    EXEC_CONTRACT_REVISION,
+    ExecutionAlgo,
+    HistoryPlanner,
+    history_planner,
+)
 from vector_trading.services.execution.algos.best_bid_ask import BestBidAskAlgo
 from vector_trading.services.execution.algos.limit import LimitAlgo
 from vector_trading.services.execution.algos.market import MarketAlgo
@@ -14,11 +19,14 @@ __all__ = [
     "BUILTIN_ALGOS",
     "EXEC_CONTRACT_REVISION",
     "ExecutionAlgo",
+    "HistoryPlanner",
     "builtin_algos",
     "get_algo",
+    "history_planner",
 ]
 
 #: The reserved names; an external algorithm may not take one (Spec 35 section 12).
+
 _BUILTINS: tuple[ExecutionAlgo, ...] = (
     MarketAlgo(),
     LimitAlgo(),

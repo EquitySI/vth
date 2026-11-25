@@ -10,8 +10,10 @@ from vector_trading.services.execution.algos import (
     BUILTIN_ALGOS,
     EXEC_CONTRACT_REVISION,
     ExecutionAlgo,
+    HistoryPlanner,
     builtin_algos,
     get_algo,
+    history_planner,
 )
 from vector_trading.services.execution.errors import (
     ExecutionError,
@@ -73,6 +75,8 @@ __all__ = [
     "ExecutionUnfilled",
     "FakeClock",
     "Finish",
+    "History",
+    "HistoryPlanner",
     "MarketSource",
     "ParentOrder",
     "ParentState",
@@ -89,6 +93,7 @@ __all__ = [
     "content_hash",
     "floor_to_step",
     "get_algo",
+    "history_planner",
     "iso_z",
     "journal_path",
     "largest_workable_n",

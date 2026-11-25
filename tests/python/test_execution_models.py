@@ -97,6 +97,25 @@ def test_window_requires_aware_utc_and_a_positive_interval() -> None:
     }
 
 
+def test_window_interval_is_optional_and_named_when_missing() -> None:
+    one_shot = Window(T0, T0 + timedelta(hours=1))
+    assert one_shot.interval is None
+    assert one_shot.to_dict() == {
+        "start": "2026-01-05T09:00:00Z",
+        "end": "2026-01-05T10:00:00Z",
+        "interval": None,
+    }
+    with pytest.raises(ExecutionParam) as counting:
+        _ = one_shot.slices
+    assert counting.value.details["field"] == "interval"
+    with pytest.raises(ExecutionParam) as named:
+        one_shot.require_interval("twap")
+    assert named.value.details["field"] == "interval"
+    assert "algorithm 'twap' needs --interval" in str(named.value)
+    with pytest.raises(ValueError, match="must be > 0"):
+        Window(T0, T0 + timedelta(hours=1), timedelta(0))
+
+
 def test_parent_identity_and_documents() -> None:
     parent = _parent()
     document = parent.to_dict()

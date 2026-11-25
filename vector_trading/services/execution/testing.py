@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from vector_trading.connectors.models import Constraints, OrderStatus
-from vector_trading.services.execution.algos import ExecutionAlgo
+from vector_trading.services.execution.algos import ExecutionAlgo, history_planner
 from vector_trading.services.execution.errors import ExecutionParam
 from vector_trading.services.execution.models import (
     Bar,
@@ -108,8 +108,8 @@ def run_algo(
         raise ValueError("run_algo needs at least one snapshot.")
     constraints = snapshots[0].constraints
     algo.validate(parent, constraints)
-    planner = getattr(algo, "plan_with_history", None)
-    if callable(planner):
+    planner = history_planner(algo)
+    if planner is not None:
         slices = planner(parent, constraints, snapshots[0].history)
     else:
         slices = algo.plan(parent, constraints)

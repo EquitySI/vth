@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 from vector_trading.connectors.models import Constraints
-from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION
+from vector_trading.services.execution.algos.base import EXEC_CONTRACT_REVISION, HistoryPlanner
 from vector_trading.services.execution.algos.common import (
     check_parent,
     one_slice,
@@ -35,6 +35,7 @@ class MarketAlgo:
     version = "1.0.0"
     options_schema: Mapping[str, str] = MappingProxyType({})
     contract_revision = EXEC_CONTRACT_REVISION
+    plan_with_history: HistoryPlanner | None = None
 
     def validate(self, parent: ParentOrder, constraints: Constraints) -> None:
         parse_options(self.name, self.options_schema, parent.options)

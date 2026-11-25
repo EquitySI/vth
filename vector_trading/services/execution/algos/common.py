@@ -129,30 +129,36 @@ def check_parent(parent: ParentOrder, constraints: Constraints) -> None:
 
 
 def one_slice(parent: ParentOrder, algo: str) -> tuple[datetime, ...]:
-    """The single due time of ``market``/``limit``; a shorter interval is a parameter error."""
+    """The single due time of ``market``/``limit``; a supplied shorter interval is an error.
+
+    These algorithms take one slice at ``window.start`` and never read the interval. ``None`` is
+    therefore valid; a supplied interval that would schedule a no-op is still refused.
+    """
     span = parent.window.end - parent.window.start
-    if parent.window.interval < span:
+    interval = parent.window.interval
+    if interval is not None and interval < span:
         raise _param(
             "interval",
-            parent.window.interval,
+            interval,
             f"algorithm '{algo}' takes one slice, so --interval must cover the whole window "
-            f"({span}); {parent.window.interval} would schedule a no-op.",
+            f"({span}); {interval} would schedule a no-op.",
         )
     return (parent.window.start,)
 
 
 def grid(parent: ParentOrder, algo: str) -> tuple[datetime, ...]:
     """``start + i * interval`` for ``i`` in ``0 .. n-1``, ``n = floor(span / interval)``."""
-    n = parent.window.slices
+    interval = parent.window.require_interval(algo)
+    span = parent.window.end - parent.window.start
+    n = int(span // interval)
     if n < 1:
         raise _param(
             "interval",
-            parent.window.interval,
+            interval,
             f"algorithm '{algo}' needs at least one slice in the window; --interval "
-            f"{parent.window.interval} is longer than the window "
-            f"{parent.window.end - parent.window.start}. Pass a shorter --interval.",
+            f"{interval} is longer than the window {span}. Pass a shorter --interval.",
         )
-    return tuple(parent.window.start + parent.window.interval * index for index in range(n))
+    return tuple(parent.window.start + interval * index for index in range(n))
 
 
 def standard_slices(
