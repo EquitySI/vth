@@ -270,4 +270,4 @@ class VwapAlgo:
             price=parent.limit_price,
             weight=weights[index],
         )
-        return resolve_standard(parent, slice_, snapshot)
+        return resolve_standard(parent, slice_, snapshot, planned_count=n)

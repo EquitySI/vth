@@ -8,7 +8,7 @@ bars. Bars become ``Decimal(repr(x))`` exactly here; no float reaches a model.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
 
@@ -21,7 +21,7 @@ from vector_trading.services.execution.models import Bar, Snapshot, iso_z
 from vector_trading.services.execution.plan import quantize_tick
 from vector_trading.services.settings import Settings
 
-__all__ = ["CoreSource", "MarketSource"]
+__all__ = ["CoreSource", "MarketSource", "max_quote_age", "quote_error_reason"]
 
 logger = logging.getLogger(__name__)
 
@@ -79,13 +79,13 @@ class CoreSource:
         *,
         bar_interval: str = "1m",
         max_points: int = 1_000_000,
-        max_quote_age_seconds: float = 5.0,
+        max_quote_age_seconds: int | timedelta = 5,
     ) -> None:
         self.service = service
         self.settings = settings
         self.bar_interval = bar_interval
         self.max_points = max_points
-        self.max_quote_age_seconds = max_quote_age_seconds
+        self.max_quote_age = max_quote_age(max_quote_age_seconds)
 
     async def constraints(self, target: str, symbol: str) -> Constraints:
         """The instrument's normalized constraints through the one derivation helper."""
@@ -144,7 +144,7 @@ class CoreSource:
         constraints = await self.constraints(target, symbol)
         quote = await self.service.quote(target, symbol)
         reference: Decimal | None = None
-        if _touch_is_valid(quote, at, self.max_quote_age_seconds):
+        if _touch_is_valid(quote, at, self.max_quote_age):
             assert quote is not None  # noqa: S101 - _touch_is_valid proves it
             reference = quantize_tick((quote.bid + quote.ask) / Decimal("2"), constraints.tick_size)
         else:
@@ -175,23 +175,40 @@ class CoreSource:
         return _decimal_from_float("close", closes[-1])
 
 
-def _touch_is_valid(quote: Quote | None, at: datetime, max_age_seconds: float) -> bool:
+def max_quote_age(value: int | timedelta) -> timedelta:
+    """The quote age as a ``timedelta``; an int is seconds and a float is refused."""
+    if isinstance(value, (bool, float)):
+        raise TypeError("max_quote_age_seconds must be an int or timedelta; floats are refused.")
+    if isinstance(value, timedelta):
+        age = value
+    elif isinstance(value, int):
+        age = timedelta(seconds=value)
+    else:
+        raise TypeError(
+            f"max_quote_age_seconds must be an int or timedelta, got {type(value).__name__}."
+        )
+    if age < timedelta(0):
+        raise ValueError(f"max_quote_age_seconds must be >= 0, got {age!r}.")
+    return age
+
+
+def _touch_is_valid(quote: Quote | None, at: datetime, max_age: timedelta) -> bool:
     """A usable touch: present, positive, not inverted and not older than the runtime allows."""
     return (
         quote is not None
         and quote.bid > 0
         and quote.ask > 0
         and quote.bid < quote.ask
-        and (at - quote.at).total_seconds() <= max_age_seconds
+        and (at - quote.at) <= max_age
     )
 
 
-def quote_error_reason(quote: Quote | None, at: datetime, max_age_seconds: float) -> str | None:
+def quote_error_reason(quote: Quote | None, at: datetime, max_age: timedelta) -> str | None:
     """Why a snapshot has no usable touch, or ``None`` when it has one (Spec 35 section 9)."""
     if quote is None:
         return "missing"
     if quote.bid <= 0 or quote.ask <= 0 or quote.bid >= quote.ask:
         return "inverted"
-    if (at - quote.at).total_seconds() > max_age_seconds:
+    if (at - quote.at) > max_age:
         return "stale"
     return None

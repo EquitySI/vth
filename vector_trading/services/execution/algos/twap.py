@@ -75,4 +75,4 @@ class TwapAlgo:
             rule = PriceRule.MARKET
             price = None
         slice_ = Slice(index=index, due_at=due, qty=qty, price_rule=rule, price=price)
-        return resolve_standard(parent, slice_, snapshot)
+        return resolve_standard(parent, slice_, snapshot, planned_count=n)

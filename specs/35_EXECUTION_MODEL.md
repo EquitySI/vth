@@ -237,9 +237,8 @@ Five built-ins live in `algos/`, one small class each, registered by name. Each 
 - **Best bid/ask.** Prices round toward the passive side onto `tick_size` (a buy bid rounds down, a sell
   ask rounds up). The runtime cancels its own prior unfilled child through `service.cancel` before the
   next slice and at window end; every cancel is an audited row. It never cancels another order.
-- `interval` is required for `twap`, `vwap` and `best-bid-ask` (`EXEC_PARAM` naming `--interval`).
-  `market` and `limit` refuse it: one slice, and a slice schedule that does nothing is a parameter
-  error, not a no-op.
+- `interval` is required for `twap`, `vwap` and `best-bid-ask` (`EXEC_PARAM` naming `--interval`);
+  `market` and `limit` ignore it, because one slice at `window.start` needs no schedule.
 - Every plan is deterministic and complete before the first send; `decide` may only resolve a touch
   price or wait for the next due time.
 
@@ -352,7 +351,7 @@ asserts zero `service.submit` calls and the named error.
 | `reference_price` | string or null | the first snapshot's value; each slice row carries its own |
 | `halted`, `dry_run` | bool | the stop cause, the mode |
 | `slices` | list | `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price`, `reference_price`, `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit`, `error` |
-| `totals` | object | `planned`, `sent`, `duplicate`, `skipped`, `failed`, `not_sent` |
+| `totals` | object | `planned`, `sent`, `would_submit`, `duplicate`, `skipped`, `failed`, `not_sent` |
 | `errors` | list | `code`, `message`, `details`, ordered |
 | `journal` | object | `path`, `plan_hash` |
 

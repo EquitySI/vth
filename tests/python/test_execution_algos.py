@@ -139,11 +139,21 @@ def test_slicing_algorithms_require_an_interval(name: str) -> None:
     assert "--interval" in str(caught.value)
 
 
-def test_market_and_limit_take_no_slice_schedule() -> None:
-    order = parent("market", window=Window(T0, T0 + timedelta(hours=1), timedelta(minutes=5)))
-    with pytest.raises(ExecutionParam) as caught:
-        get_algo("market").validate(order, CONSTRAINTS)
-    assert caught.value.details["field"] == "interval"
+def test_market_and_limit_ignore_a_supplied_interval() -> None:
+    window = Window(T0, T0 + timedelta(hours=1), timedelta(minutes=5))
+    market = parent("market", window=window)
+    algo = get_algo("market")
+    algo.validate(market, CONSTRAINTS)
+    slices = algo.plan(market, CONSTRAINTS)
+    assert len(slices) == 1
+    assert slices[0].due_at == T0
+    assert isinstance(run_algo(algo, market, [snapshot()])[0], Send)
+
+    limit = parent("limit", window=window, limit_price=Decimal("31000"))
+    limit_algo = get_algo("limit")
+    limit_algo.validate(limit, CONSTRAINTS)
+    assert len(limit_algo.plan(limit, CONSTRAINTS)) == 1
+    assert isinstance(run_algo(limit_algo, limit, [snapshot()])[0], Send)
 
 
 def test_limit_requires_its_price_and_rests_gtc() -> None:

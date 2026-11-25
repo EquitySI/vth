@@ -322,6 +322,10 @@ async def test_the_core_source_uses_a_fresh_mid_and_a_bar_close_otherwise(
         max_jobs=1,
         max_upload_mb=1,
     )
+    with pytest.raises(TypeError, match="floats are refused"):
+        source_module.CoreSource(  # type: ignore[arg-type]
+            StubService(), settings, max_quote_age_seconds=1.5
+        )
     core = source_module.CoreSource(StubService(), settings)  # type: ignore[arg-type]
     snapshot = await core.snapshot("fake:main", "BTCUSDT", T0)
     assert snapshot.reference_price == expected

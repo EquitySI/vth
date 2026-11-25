@@ -73,4 +73,4 @@ class MarketAlgo:
             price_rule=PriceRule.MARKET,
             price=None,
         )
-        return resolve_standard(state.parent, slice_, snapshot)
+        return resolve_standard(state.parent, slice_, snapshot, planned_count=1)

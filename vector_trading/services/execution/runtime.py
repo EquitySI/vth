@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -39,6 +39,7 @@ from vector_trading.services.execution.errors import (
     ExecutionError,
     ExecutionParam,
     ExecutionPluginError,
+    ExecutionUnfilled,
 )
 from vector_trading.services.execution.journal import (
     JOURNAL_SCHEMA,
@@ -66,7 +67,11 @@ from vector_trading.services.execution.plan import (
     largest_workable_n,
     validate_plan,
 )
-from vector_trading.services.execution.source import MarketSource, quote_error_reason
+from vector_trading.services.execution.source import (
+    MarketSource,
+    max_quote_age,
+    quote_error_reason,
+)
 
 __all__ = ["ExecutionRuntime"]
 
@@ -103,19 +108,23 @@ class ExecutionRuntime:
         sleep_until: Callable[[datetime], Awaitable[None]],
         home: Path,
         *,
-        max_quote_age_seconds: float = 5.0,
+        max_quote_age_seconds: int | timedelta = 5,
     ) -> None:
         self.service = service
         self.source = source
         self._clock = clock
         self._sleep_until = sleep_until
         self.home = Path(home)
-        self.max_quote_age_seconds = max_quote_age_seconds
+        self.max_quote_age = max_quote_age(max_quote_age_seconds)
 
     # ------------------------------------------------------------------ entry
 
     async def run(self, parent: ParentOrder, *, dry_run: bool = True) -> dict[str, Any]:
-        """Advance one parent and return its ``vt.exec.run.v1`` report."""
+        """Advance one parent and return its ``vt.exec.run.v1`` report.
+
+        An ``EXPIRED`` run raises :class:`ExecutionUnfilled` with that same report under
+        ``error.details`` (Spec 35 section 10).
+        """
         ref = AccountRef.parse(parent.account)
         algo = get_algo(parent.algo)
         constraints = await self.source.constraints(parent.account, parent.symbol)
@@ -205,6 +214,7 @@ class ExecutionRuntime:
         totals = {
             "planned": len(slices),
             "sent": 0,
+            "would_submit": 0,
             "duplicate": 0,
             "skipped": 0,
             "failed": 0,
@@ -266,7 +276,7 @@ class ExecutionRuntime:
             row["reference_price"] = _money(snapshot.reference_price)
             row["would_submit"] = would
             row["plan_status"] = "would_submit" if would else "skipped"
-            statuses[index] = "sent" if would else "skipped"
+            statuses[index] = "would_submit" if would else "skipped"
             if not would:
                 problems = result.get("problems") or []
                 report["errors"].append(
@@ -355,7 +365,7 @@ class ExecutionRuntime:
             if first_reference is None:
                 first_reference = _money(snapshot.reference_price)
             if algo.name in _TOUCH_ALGOS:
-                reason = quote_error_reason(snapshot.quote, at, self.max_quote_age_seconds)
+                reason = quote_error_reason(snapshot.quote, at, self.max_quote_age)
                 if reason is not None:
                     unsupported = reason == "missing" and not self.service.supports_quote(
                         parent.account
@@ -586,13 +596,14 @@ class ExecutionRuntime:
                     unfilled_qty=str(max(Decimal("0"), parent.qty - filled)),
                 )
             )
+            unfilled_message = (
+                f"parent '{parent.parent_id}' filled {filled} of {parent.qty}; "
+                "the window ended (or the plan finished) short."
+            )
             report["errors"].append(
                 {
                     "code": "EXEC_UNFILLED",
-                    "message": (
-                        f"parent '{parent.parent_id}' filled {filled} of {parent.qty}; "
-                        "the window ended (or the plan finished) short."
-                    ),
+                    "message": unfilled_message,
                     "details": {
                         "filled_qty": str(filled),
                         "unfilled_qty": str(max(Decimal("0"), parent.qty - filled)),
@@ -601,7 +612,12 @@ class ExecutionRuntime:
                 }
             )
         report["state"] = state_name
-        return self._finish_totals(report, statuses, children, filled)
+        final = self._finish_totals(report, statuses, children, filled)
+        if state_name == "EXPIRED":
+            # The report is assembled here, so the error carries it: Spec 35 §10 says
+            # ``error.details`` is the full ``vt.exec.run.v1`` document.
+            raise ExecutionUnfilled(unfilled_message, details=final)
+        return final
 
     # ------------------------------------------------------------------ helpers
 
@@ -676,6 +692,10 @@ class ExecutionRuntime:
         order is also a write that must not outlive the parent.
         """
         if not own:
+            return
+        if self.service.halted(parent.account):
+            # A halt stops every venue write, and a cancel is a write; the next submit raises
+            # CONNECTOR_HALTED and the report lists the resting children instead.
             return
         if before_slice and not any(own.values()):
             return
@@ -890,7 +910,7 @@ class ExecutionRuntime:
                 "min_notional": str(snapshot.constraints.min_notional),
             }
         if code == "EXEC_NO_QUOTE":
-            reason = quote_error_reason(snapshot.quote, snapshot.at, self.max_quote_age_seconds)
+            reason = quote_error_reason(snapshot.quote, snapshot.at, self.max_quote_age)
             if reason == "missing" and not self.service.supports_quote(parent.account):
                 reason = "unsupported"
             return {"symbol": parent.symbol, "reason": reason or "missing"}
@@ -947,6 +967,7 @@ class ExecutionRuntime:
             "totals": {
                 "planned": len(slices),
                 "sent": 0,
+                "would_submit": 0,
                 "duplicate": 0,
                 "skipped": 0,
                 "failed": 0,
@@ -1001,6 +1022,7 @@ def _totals(statuses: Sequence[str], seed: dict[str, Any]) -> dict[str, int]:
     totals = {
         "planned": int(seed.get("planned", len(statuses))),
         "sent": sum(1 for item in statuses if item == "sent"),
+        "would_submit": sum(1 for item in statuses if item == "would_submit"),
         "duplicate": sum(1 for item in statuses if item == "duplicate"),
         "skipped": sum(1 for item in statuses if item == "skipped"),
         "failed": sum(1 for item in statuses if item == "failed"),

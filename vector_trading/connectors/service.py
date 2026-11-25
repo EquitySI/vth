@@ -624,6 +624,14 @@ class ConnectorService:
         logger.warning("account %s halted", ref.key)
         return {"key": ref.key, "halted": True, "reason": reason}
 
+    def halted(self, target: str) -> bool:
+        """Whether the account's halt file is present; a local read, no venue call.
+
+        Executors use this to skip a cancel while halted: the halt file stops every venue write,
+        and a cancel is a write.
+        """
+        return self.halt_path(AccountRef.parse(target)).exists()
+
     def resume(self, target: str) -> dict[str, Any]:
         """Remove the halt file."""
         ref = AccountRef.parse(target)

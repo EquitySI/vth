@@ -34,6 +34,7 @@ from vector_trading.services.execution import (
     ExecutionParentConflict,
     ExecutionRuntime,
     ExecutionSliceTooSmall,
+    ExecutionUnfilled,
     FakeClock,
     Finish,
     ParentOrder,
@@ -268,12 +269,41 @@ async def test_a_limit_parent_rests_then_expires_and_cancels(tmp_path: Path) -> 
         limit_price=Decimal("31000"),
         window=Window(T0, T0 + timedelta(minutes=5), timedelta(minutes=5)),
     )
-    report = await runtime(service, FixedSource(), clock, tmp_path).run(order, dry_run=False)
+    with pytest.raises(ExecutionUnfilled) as caught:
+        await runtime(service, FixedSource(), clock, tmp_path).run(order, dry_run=False)
+    report = caught.value.details
+    assert caught.value.code == "EXEC_UNFILLED"
+    assert report["schema"] == "vt.exec.run.v1"
     assert report["state"] == "EXPIRED"
+    assert report["errors"][-1]["code"] == "EXEC_UNFILLED"
     assert report["filled_qty"] == "0"
     assert report["slices"][0]["order_status"] == "CANCELED"
-    assert report["errors"][-1]["code"] == "EXEC_UNFILLED"
     assert report["errors"][-1]["exit_code"] == 1
+    assert set(report) >= {
+        "schema",
+        "parent_id",
+        "attempt",
+        "state",
+        "algo",
+        "profile",
+        "connector",
+        "account",
+        "symbol",
+        "side",
+        "qty",
+        "window",
+        "filled_qty",
+        "unfilled_qty",
+        "reference_price",
+        "halted",
+        "dry_run",
+        "slices",
+        "totals",
+        "errors",
+        "journal",
+    }
+    assert report["totals"]["planned"] == 1
+    assert len(report["journal"]["plan_hash"]) == 64
     actions = [row["action"] for row in audit_rows(service)]
     assert actions == ["submit", "cancel"]
     assert clock.now >= order.window.end
@@ -361,9 +391,11 @@ async def test_a_cap_refusal_skips_and_keeps_later_slices(tmp_path: Path) -> Non
     service = await make_service(tmp_path, clock, max_order_value=Decimal("150"))
     order = parent("vwap", qty=Decimal("0.03"))
     # Bucket 2 carries ten times the volume, so its slice breaks the cap; the others do not.
-    report = await runtime(service, FixedSource(history=vwap_history()), clock, tmp_path).run(
-        order, dry_run=False
-    )
+    with pytest.raises(ExecutionUnfilled) as caught:
+        await runtime(service, FixedSource(history=vwap_history()), clock, tmp_path).run(
+            order, dry_run=False
+        )
+    report = caught.value.details
     statuses = [item["plan_status"] for item in report["slices"]]
     assert statuses[2] == "skipped"
     assert statuses[3] == "sent"
@@ -620,6 +652,112 @@ def test_runtime_and_algos_import_no_connector_door() -> None:
         text = path.read_text()
         for marker in forbidden:
             assert marker not in text, f"{path.name} imports {marker}"
+
+
+@sync
+async def test_a_one_shot_market_below_min_notional_reports_a_stop(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    order = parent(
+        "market",
+        qty=Decimal("0.001"),
+        window=Window(T0, T0 + timedelta(minutes=5)),
+    )
+    report = await runtime(service, FixedSource(reference=Decimal("100")), clock, tmp_path).run(
+        order, dry_run=False
+    )
+    assert report["state"] == "STOPPED"
+    assert report["errors"][0]["code"] == "EXEC_SLICE_TOO_SMALL"
+    details = report["errors"][0]["details"]
+    assert details["n"] == 1
+    assert details["qty"] == "0.001"
+    assert details["max_n"] >= 0
+    assert details["min_notional"] == "10"
+    assert writes(service) == 0
+
+
+@sync
+async def test_a_halt_does_not_cancel_a_resting_child(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    quote = Quote(
+        "BTCUSDT",
+        bid=Decimal("30999.95"),
+        ask=Decimal("31000.05"),
+        bid_size=Decimal("1"),
+        ask_size=Decimal("1"),
+        at=T0,
+    )
+
+    def halt(at: datetime) -> None:
+        if at == T0 + timedelta(minutes=5):
+            service.halt(TARGET, reason="mid-window")
+
+    order = parent(
+        "best-bid-ask",
+        window=Window(T0, T0 + timedelta(minutes=10), timedelta(minutes=5)),
+    )
+    report = await runtime(
+        service, FixedSource(quote=quote, on_snapshot=halt), clock, tmp_path
+    ).run(order, dry_run=False)
+    assert report["state"] == "STOPPED"
+    assert report["halted"] is True
+    assert writes(service) == 1
+    actions = [row["action"] for row in audit_rows(service)]
+    assert actions == ["submit", "submit"]
+    assert "cancel" not in actions
+    resting = report["slices"][0]
+    assert resting["client_order_id"] == "exec-1-0000"
+    assert resting["plan_status"] == "sent"
+    assert resting["order_status"] == "NEW"
+    assert resting["filled_qty"] == "0"
+
+
+@sync
+async def test_a_float_quote_age_is_refused(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    with pytest.raises(TypeError, match="floats are refused"):
+        ExecutionRuntime(
+            service,
+            FixedSource(),
+            clock,
+            clock.sleep_until,
+            tmp_path,
+            max_quote_age_seconds=5.0,
+        )
+    engine = ExecutionRuntime(
+        service,
+        FixedSource(),
+        clock,
+        clock.sleep_until,
+        tmp_path,
+        max_quote_age_seconds=timedelta(seconds=5),
+    )
+    report = await engine.run(parent("market", window=Window(T0, T0 + timedelta(minutes=5))))
+    assert report["state"] == "PLANNED"
+
+
+@sync
+async def test_a_dry_run_counts_would_submit_where_a_live_run_counts_sent(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    engine = runtime(service, FixedSource(), clock, tmp_path)
+    dry = await engine.run(parent())
+    live = await engine.run(parent(), dry_run=False)
+    assert dry["state"] == "PLANNED"
+    assert live["state"] == "DONE"
+    keep = ("index", "due_at", "qty", "price_rule", "price")
+    assert [{key: item[key] for key in keep} for item in dry["slices"]] == [
+        {key: item[key] for key in keep} for item in live["slices"]
+    ]
+    assert dry["totals"]["sent"] == 0
+    assert dry["totals"]["would_submit"] == 6
+    assert live["totals"]["sent"] == 6
+    assert live["totals"]["would_submit"] == 0
+    assert writes(service) == 6
 
 
 @sync

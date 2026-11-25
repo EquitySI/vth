@@ -129,20 +129,12 @@ def check_parent(parent: ParentOrder, constraints: Constraints) -> None:
 
 
 def one_slice(parent: ParentOrder, algo: str) -> tuple[datetime, ...]:
-    """The single due time of ``market``/``limit``; a supplied shorter interval is an error.
+    """The single due time of ``market``/``limit``; any supplied interval is ignored.
 
-    These algorithms take one slice at ``window.start`` and never read the interval. ``None`` is
-    therefore valid; a supplied interval that would schedule a no-op is still refused.
+    These algorithms take one slice at ``window.start`` and never read the interval, so ``None``
+    and any positive value behave the same.
     """
-    span = parent.window.end - parent.window.start
-    interval = parent.window.interval
-    if interval is not None and interval < span:
-        raise _param(
-            "interval",
-            interval,
-            f"algorithm '{algo}' takes one slice, so --interval must cover the whole window "
-            f"({span}); {interval} would schedule a no-op.",
-        )
+    del algo
     return (parent.window.start,)
 
 
@@ -309,8 +301,14 @@ def slice_too_small(
     )
 
 
-def resolve_standard(parent: ParentOrder, slice_: Slice, snapshot: Snapshot) -> Decision:
-    """``LIMIT@limit_price IOC`` with a parent cap, else ``MARKET/DAY``; notional checked."""
+def resolve_standard(
+    parent: ParentOrder, slice_: Slice, snapshot: Snapshot, *, planned_count: int
+) -> Decision:
+    """``LIMIT@limit_price IOC`` with a parent cap, else ``MARKET/DAY``; notional checked.
+
+    ``planned_count`` is the caller's plan length (one for ``market`` and ``limit``), so a
+    one-shot parent never asks ``grid`` for a slice interval it does not have.
+    """
     constraints = snapshot.constraints
     if parent.limit_price is not None:
         child = Child(
@@ -334,19 +332,18 @@ def resolve_standard(parent: ParentOrder, slice_: Slice, snapshot: Snapshot) -> 
         and constraints.min_notional > 0
         and slice_.qty * reference < constraints.min_notional
     ):
-        grid_size = len(grid(parent, parent.algo))
         max_n = largest_workable_n(
             qty=parent.qty,
             step=constraints.step_size,
             min_qty=constraints.min_qty,
             min_notional=constraints.min_notional,
             reference_price=reference,
-            n=grid_size,
+            n=planned_count,
         )
         error = slice_too_small(
             algo=parent.algo,
             qty=slice_.qty,
-            n=grid_size,
+            n=planned_count,
             max_n=max_n,
             min_qty=constraints.min_qty,
             min_notional=constraints.min_notional,
