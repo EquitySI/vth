@@ -6,7 +6,7 @@
 | **Milestone** | M6 |
 | **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`), `tests/python/test_connector_contract.py` |
 | **Amends** | [Spec 15](15_PAPER_TRADING.md) section 10 (the "custom broker" is this `Connector`), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (one Python carve-out) |
-| **Related** | [03 Data model](03_DATA_MODEL_AND_CONTRACTS.md) sections 9 and 10, [13 CLI](13_CLI.md), [15 Paper trading](15_PAPER_TRADING.md) sections 4.3 and 7, [20 Testing](20_TESTING_AND_QUALITY.md) |
+| **Related** | [03 Data model](03_DATA_MODEL_AND_CONTRACTS.md) sections 9 and 10, [13 CLI](13_CLI.md), [15 Paper trading](15_PAPER_TRADING.md) sections 4.3 and 7, [20 Testing](20_TESTING_AND_QUALITY.md), [34 Sandbox and live halves](34_SANDBOX_LIVE_SPLIT.md) (D13 replaces D3), [35 Execution model](35_EXECUTION_MODEL.md) (D14 amends D12) |
 
 ---
 
@@ -15,10 +15,11 @@
 Paper trading ([Spec 15](15_PAPER_TRADING.md)) never sends an order anywhere. This spec adds **live and
 sandbox execution** through one normalized adapter, the `Connector`, so that the paper engine, the
 one-shot live run and the CLI share one contract and one test suite. Core ships the contract, the
-registry and four fake connectors (three registered); every real venue is a separate package discovered
+registry, four fake connectors (three registered) and the sandbox half of every venue that has a
+sandbox ([Spec 34](34_SANDBOX_LIVE_SPLIT.md)); the live half of a venue is a separate package discovered
 through an entry point.
 
-Non-goals: no venue in core; no autonomous in-engine trading loop (a later card, D12); no order type
+Non-goals: no live half in core; no autonomous in-engine trading loop (a later card, D12); no order type
 beyond `MARKET` and `LIMIT`; no venue streams or webhooks (polling with `fills_since` reconciles); no
 order routing across venues; no order entry or credential entry on mobile.
 
@@ -28,7 +29,7 @@ order routing across venues; no order entry or credential entry on mobile.
 |---|---|
 | D1 | **One protocol.** `Connector` carries the [Spec 15](15_PAPER_TRADING.md) section 4.3 `Broker` methods with identical semantics (`connect`, `close`, `account`, `submit`, `cancel`, `open_orders`, `fills_since`) plus `instruments`, `constraints`, `capabilities`, `fields`, `auth_steps`. The Spec 15 "custom broker" is this object. |
 | D2 | **Connectors are Python; money rules stay in Rust.** A venue needs signed HTTP, token refresh and multi-step one-time codes, written by people outside this repository. Order checks and risk limits stay in `crates/vt-core` and are reached through `_core` (the `Simulator` limits `max_order_value` and `max_orders_per_bar`). A connector never owns a risk rule. |
-| D3 | **No venue in core.** Core has the contract, the registry, the credential and auth machinery and the `fake` connectors. A venue is a package that declares an entry point in the group `vector_trading.connectors`. `make check` stays network-free. |
+| D3 | **Replaced by D13** ([Spec 34](34_SANDBOX_LIVE_SPLIT.md)). Core ships the sandbox half of every venue that has one; the live half is a package that declares an entry point in the group `vector_trading.connectors`. The row stays so older references resolve. `make check` stays network-free. |
 | D4 | **Auth is a declarative step machine.** A connector declares an ordered tuple of `AuthStep` descriptors; each names its inputs (`FieldSpec`), never its rendering. Every client renders the same descriptors. The pending step is persisted server-side so a wizard resumes after a reload or from another client. |
 | D5 | **One vocabulary, `Decimal` everywhere.** Money and quantity are `Decimal` in Python and **strings** in JSON; a `float` is rejected at construction. Datetimes are aware UTC, written `...Z`. Documents use the envelope `{"ok", "schema", "data"}` of [Spec 13](13_CLI.md). |
 | D6 | **The account is the addressable unit**, written `<connector>:<account>`. It stores an `environment` (`SANDBOX` or `LIVE`) from `capabilities.environments`; the venue maps it to its own test host. |
@@ -37,7 +38,7 @@ order routing across venues; no order entry or credential entry on mobile.
 | D9 | **Idempotency and attribution are mandatory.** `client_order_id` is required and chosen by the caller. A repeat with the same content returns the existing `OrderAck` with `duplicate: true`; the same id with different content is `ORDER_DUPLICATE`. `open_orders` plus `fills_since` is the only reconciliation path; `UNKNOWN` is a legal status and is never guessed into `FILLED`. A connector binds a submitted `client_order_id` to a venue order only when its own evidence — an echoed venue order id, or exactly one order matching every attribute the venue echoes — identifies exactly one order. When zero or several match, the state is `UNKNOWN` and `cancel` raises `ORDER_UNKNOWN` whose `details.candidates` lists every `client_order_id` the venue cannot tell apart. A command whose target is not proven is never sent. |
 | D10 | **Constraints are normalized and enforced locally.** Each `Instrument` carries `tick_size`, `step_size`, `min_qty`, `max_qty`, `min_notional`. A violating request fails as `ORDER_CONSTRAINT` with `problems`, before any network call. A `MARKET` order has no limit price, so its `min_notional` is checked against `qty x reference_price` when the caller supplies one (a `Decimal`, never a float); without one the check is reported not-applicable, never silently satisfied. |
 | D11 | **CLI first.** `pbt connectors ...` is the agent surface; the API wraps the same service; the TUI, web and desktop clients read it; mobile is read-only. |
-| D12 | **Live trading stays a one-shot call per bar** (`pbt live run`). The autonomous loop is a later card. |
+| D12 | **Live trading stays a one-shot call per bar** (`pbt live run`). The autonomous loop is a later card. Slicing and scheduling a parent order are D14 of [Spec 35](35_EXECUTION_MODEL.md): `pbt live run` keeps its path and ids and becomes one executor among several. |
 
 Contract deltas accepted with the plan: **C1** an entry point may resolve to a class or to a zero-argument
 callable (or collection) returning classes, and `register_all` accepts either; **C2** `OrderAck.duplicate`;
@@ -47,7 +48,11 @@ dry-run gate above; **C8** optional `refresh()`; **C9** hosts per environment an
 **C10** API paths and status map; **C11** the carve-outs in Specs 19 and 25; **C12** `options` holds venue
 knobs only; **C13** `hosts` and `sandbox_headers`: a venue whose sandbox runs on the production host
 declares its marker header(s) there, every request is built through `request_headers()`, and the base
-class refuses a missing sandbox marker or one on a live request (amends C9).
+class refuses a missing sandbox marker or one on a live request (amends C9). **C14** to **C19** are
+[Spec 34](34_SANDBOX_LIVE_SPLIT.md)'s deltas (halves, the `(id, environment)` key, the environment
+error, `halves`, the contract revision and behaviours 27/28); **C20** to **C24** are
+[Spec 35](35_EXECUTION_MODEL.md)'s (`Quote`, the service quote, behaviour 29, the `EXEC_*` errors and
+D12's scope).
 
 ## 3. Models (`vector_trading/connectors/models.py`)
 
@@ -199,6 +204,7 @@ and API report `error.code`, not the class name.
 | Class | `error.code` | Exit | API status | `details` |
 |---|---|---|---|---|
 | `ConnectorNotFound` | `CONNECTOR_NOT_FOUND` | 1 | 422 | `connector_id`, `known` |
+| `ConnectorEnvironmentUnavailable` | `CONNECTOR_ENVIRONMENT_UNAVAILABLE` | 1 | 422 | `connector_id`, `environment`, `served`, `install` ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 5) |
 | `ConnectorConfigError` | `CONNECTOR_CONFIG` | 1 | 422 | `field` |
 | `AuthRequired` | `CONNECTOR_AUTH_REQUIRED` | 1 | 401 | `step` = the pending `AuthStep` |
 | `AuthFailed` | `CONNECTOR_AUTH_FAILED` | 1 | 422 | secret-free message |
@@ -219,11 +225,12 @@ what to do, and never contains a credential value.
 
 | Function | Rule |
 |---|---|
-| `register(cls)` | Decorator; validates the class (id, descriptors, non-abstract). A different class on an existing id is `CONNECTOR_CONFIG`. |
+| `register(cls)` | Decorator; validates the class (id, descriptors, non-abstract) and writes one key `(cls.id, env)` per entry of `capabilities.environments` (C15, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 4). The same class again is a no-op; a different class on one of those keys is `CONNECTOR_CONFIG` naming both modules. |
 | `register_all(obj)` | `obj` is a class, a zero-argument callable returning classes, or a collection of classes (C1). |
-| `discover()` | Built-ins, then entry points of group `vector_trading.connectors`, then `VT_CONNECTORS` (comma list of `module:Class` or `module:factory`). Idempotent. A broken entry point raises `ConnectorConfigError` naming the package, never `ImportError`. |
-| `get(id, config)` | Builds the connector; an unknown id raises `ConnectorNotFound` listing the known ids. |
-| `describe_all()` | JSON-ready descriptors sorted by id, with `fields` and `auth_steps`; drives `pbt connectors list`. No value appears. |
+| `discover()` | Built-ins, then entry points of group `vector_trading.connectors`, then `VT_CONNECTORS` (comma list of `module:Class` or `module:factory`); returns `dict[tuple[str, Environment], type[Connector]]`. Idempotent. A broken entry point raises `ConnectorConfigError` naming the package, never `ImportError`. Order never picks a winner between classes. |
+| `resolve(id, environment)` | The class on that key; a missing key raises `ConnectorEnvironmentUnavailable` with `served` and `install` (section 6, C16). |
+| `get(id, config)` | Resolves `(config.connector_id, config.environment)` and builds it; an unknown id raises `ConnectorNotFound` listing the known ids. |
+| `describe_all()` | JSON-ready descriptors sorted by id, with `fields`, `auth_steps` and the additive `halves` list (C17, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 2.2); drives `pbt connectors list`. No value appears. |
 
 ## 8. Fake connectors (`fake.py`)
 
@@ -251,7 +258,7 @@ the marker before anything is stored, logged or raised, and the contract suite's
 ## 9. The contract suite (`contract.py`)
 
 `ConnectorContract` is a pytest base class. A connector's test module subclasses it, provides the
-`config`, `connector` and `transport` fixtures and the credential hooks. It asserts 26 behaviours:
+`config`, `connector` and `transport` fixtures and the credential hooks. It asserts 28 behaviours:
 
 1. Descriptor completeness (id pattern, names, tuples, first step `credentials`, capabilities).
 2. A `select` field has options; a `pattern` compiles; every field has a label and kind.
@@ -304,6 +311,21 @@ the marker before anything is stored, logged or raised, and the contract suite's
     marker and passes trivially — that is the point, not an opt-out. The fake's `echo_secret` mode
     exercises every sink, and a local class that forwards the venue `code` raw fails the probe
     (`tests/python/test_connector_contract.py`).
+27. Single source of the mapping (D13). `sign`, every `parse_*`, `map_status`, `map_error` /
+    `ERROR_TABLE` and the fills-cursor rule are defined in exactly one module of the connector's import
+    graph; a second definition in a half, a subclass or a sibling module fails the probe.
+    `contract.assert_single_source(cls)` runs the same AST check for an external package's suite. A half
+    may override the flow (`submit`, `cancel`, `request_headers`, ...) and must still pass every
+    behaviour; it may not redefine the mapping ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) sections 6 and 10).
+28. Environment fence (D13). `resolve(id, env)` returns only a class whose `capabilities.environments`
+    contains `env`; a sandbox-only class built with a `LIVE` config raises
+    `CONNECTOR_ENVIRONMENT_UNAVAILABLE` with `served` naming what it serves; a live document never
+    reaches a sandbox class through the service. All three probes use zero network
+    ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 10).
+
+[Spec 35](35_EXECUTION_MODEL.md) C22 adds behaviour 29 for `Quote`; it runs for every connector whose
+`supports_quote` is true, and the others assert the flag is `False` and that `quote` returns `None`
+(the runtime then refuses with `EXEC_NO_QUOTE`).
 
 ## 10. CLI and API surfaces (built by later cards)
 
@@ -315,6 +337,9 @@ pbt live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-va
 
 Schemas: `vt.connectors.list.v1`, `.show.v1`, `.accounts.v1`, `.auth.v1`, `.account.v1`,
 `.instruments.v1`, `.order.v1`, `.orders.v1`, `.fills.v1`, `.doctor.v1`, `vt.live.run.v1`.
+The list, show and doctor documents carry the additive `halves` field (C17,
+[Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 2.2); no existing key changes. `pbt connectors show <id>`
+prints one line per half, and `doctor` gains a `half` check naming the module that answered.
 Secret steps read their fields from a file or stdin (`--fields-file`), never from `ps`-visible flags.
 API paths live under `/api/v1/connectors/...` and use the status map of section 6. Mobile is read-only.
 
@@ -349,7 +374,14 @@ output.
 
 - [ ] `pytest tests/python/test_connector_contract.py -q` passes for `fake`, `fake-otp`,
   `fake-shared` and `fake-no-echo`.
-- [ ] `describe_all()` ids are exactly `fake`, `fake-otp` and `fake-shared` with no venue installed.
+- [ ] **With no venue installed**, `describe_all()` ids are exactly `fake`, `fake-otp` and
+  `fake-shared`, each with two `halves` entries (`SANDBOX` and `LIVE`), both `side: "core"`. After
+  CNX-02b they also include `binance`, `okx` and `dnse` (SANDBOX only); after CNX-04 each of them
+  serves LIVE from the external package ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 9).
+- [ ] `resolve(id, env)` never returns a class that does not serve `env`; two classes on one
+  `(id, env)` key fail `discover()` naming both modules (C15).
+- [ ] Behaviour 27: a half that redefines `sign` fails, and a half that overrides `submit` passes all
+  28; behaviour 28: a `LIVE` config never reaches a sandbox class, with zero network.
 - [ ] Behaviour 25 fails a connector that binds an ambiguous order: `fake` proves the echoed-id happy
   path, `fake-no-echo` proves `UNKNOWN` and `ORDER_UNKNOWN` with `details.candidates`, and a local
   guessing class fails the probe.

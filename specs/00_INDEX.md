@@ -72,6 +72,8 @@ everything else (README, code comments, the skill file).
 | 30 | [Mobile remote companion app](30_MOBILE_REMOTE.md) | Mobile companion app (iOS, Android) as a remote for the PC server: pairing, device tokens, `pbt serve --remote`, the `mobile` command scope, watching runs, alphas, datasets and paper trading, paper pause, resume and stop, chat | Ready | M4, M5 |
 | 31 | [Bot mode](31_BOT_MODE.md) | Bots as directories under the home (config, instructions, skills, memory, files), departments, the Father bot, path confinement, the bot and Father command scopes, chatting with a bot through the harnesses, `pbt bots` and `pbt departments`, web, desktop and mobile screens, work packages | Ready | M4 |
 | 33 | [Live connectors](33_LIVE_CONNECTORS.md) | The `Connector` protocol shared by every venue (models, errors, step-machine authentication, idempotent orders, fills cursor), the registry and entry-point discovery, the `fake` connectors, the contract suite, the live-guard and review rules | Ready | M6 |
+| 34 | [Sandbox and live halves](34_SANDBOX_LIVE_SPLIT.md) | Sandbox halves in core, live halves in an external package, one venue base and one wire mapping per venue, the `(id, environment)` registry key, the environment fence and contract revision, the venue template and its mutation test, migration | Ready | M6 |
+| 35 | [Execution model](35_EXECUTION_MODEL.md) | Parent and child orders, slicing algorithms (market, limit, best bid/ask, TWAP, VWAP), the runtime clock and journal, failure semantics and exit codes, the external algorithm seam | Ready | M6 |
 | 32 | [Bot organization and schedules](32_BOT_ORGANIZATION_AND_SCHEDULES.md) | The chief of staff (the bot `father` renamed for people), department heads that manage their own department, the head scope and origin rules, built-in role skills, schedules of a bot (once, interval, cron in a time zone) run as chat turns by one scheduler per home, `pbt bots schedules`, web, desktop and mobile screens, work packages | Ready | M4 |
 
 ### How the team works
@@ -82,7 +84,7 @@ everything else (README, code comments, the skill file).
 | 20 | [Testing and quality](20_TESTING_AND_QUALITY.md) | Test layout, required tests per kind of code, system invariants, golden tests, coverage, CI | Ready |
 | 21 | [Team workflow](21_TEAM_WORKFLOW.md) | Lanes and file ownership, hot files, task lifecycle, contract change requests, pull request and review checklists, working with AI developers | Ready |
 | 22 | [Roadmap and milestones](22_ROADMAP_AND_MILESTONES.md) | Seven milestones with goals, exit criteria, demo scripts, effort, cut order | Ready |
-| 23 | [Task board](23_TASK_BOARD.md) | 167 tasks in 17 lanes with size, dependencies, owned files and a "done when" check; start order; critical path | Living |
+| 23 | [Task board](23_TASK_BOARD.md) | 185 tasks in 18 lanes with size, dependencies, owned files and a "done when" check; start order; critical path | Living |
 | 24 | [Decisions and open questions](24_DECISIONS_AND_OPEN_QUESTIONS.md) | Decision log, questions for the project manager, risks | Living |
 
 ## 3. Status meanings
@@ -123,7 +125,8 @@ Every feature spec has the same parts, so readers know where to look:
 | CLI | Command line | 13 | 14 |
 | DAT | Data and datasets | 14 | 11 |
 | LIV | Paper trading and feeds | 15 | 13 |
-| CON | Live connectors | 33 | 8 |
+| CON | Live connectors and venue halves | 33, 34 | 13 |
+| EXE | Execution algorithms | 35 | 5 |
 | WEB | Web UI | 16 | 14 |
 | TUI | Terminal UI | 17 | 3 |
 | DOC | Docs and setup | 18 | 6 |

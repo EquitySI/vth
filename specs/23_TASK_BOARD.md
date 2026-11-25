@@ -305,7 +305,8 @@ by `LIV-12` only.
 
 ### Lane CON: Live connectors
 
-Spec: [33](33_LIVE_CONNECTORS.md). Wave order in Spec 33 section 11.
+Specs: [33](33_LIVE_CONNECTORS.md), [34](34_SANDBOX_LIVE_SPLIT.md). Wave order in Spec 33 section 11
+and Spec 34 section 9; the CNX cards are the sandbox/live split.
 
 | | ID | Task | MS | Size | Depends on | Files | Done when |
 |---|---|---|---|---|---|---|---|
@@ -317,6 +318,24 @@ Spec: [33](33_LIVE_CONNECTORS.md). Wave order in Spec 33 section 11.
 | [ ] | CON-06 | Terminal UI connectors screen | M6 | M | CON-03 | `apps/tui/src/` | Screen reads the CLI JSON |
 | [ ] | CON-07 | Mobile read-only connectors | M6 | M | CON-03, CON-04 | `apps/mobile/src/features/connectors/` | Submit refused in remote mode |
 | [ ] | CON-08 | One-shot `pbt live run` | M6 | L | CON-02, CON-03 | `vector_trading/services/live.py` | Re-run shows `duplicate: true` |
+| [ ] | CNX-01 | Spec 34: the half model (D13), the sealed wire rule, the `(id, environment)` key, the template and the migration | M6 | S | CON-01 | `specs/34_SANDBOX_LIVE_SPLIT.md`, `specs/33_LIVE_CONNECTORS.md`, `specs/00_INDEX.md` | Spec 34 section 11; doc-only |
+| [ ] | CNX-02a | Registry keyed `(id, environment)`, `CONNECTOR_ENVIRONMENT_UNAVAILABLE`, `contract_revision`, behaviours 27 and 28, `venues/__init__.py` — no venue yet | M6 | L | CNX-01 | `vector_trading/connectors/{registry,errors,base,contract}.py`, `vector_trading/connectors/venues/__init__.py`, `tests/python/test_connector_registry.py`, `tests/python/test_connector_contract.py`, the three callers | Spec 34 sections 4, 5, 8, 10; `describe_all()` is still the three fakes |
+| [ ] | CNX-02b | Core sandbox halves: Binance testnet, OKX demo, DNSE UAT, each with `wire.py`, `base.py`, `sandbox.py`, fixtures and its `ContractCase` | M6 | L | CNX-02a | `vector_trading/connectors/venues/**`, `tests/python/test_venue_halves.py`, `tests/python/test_connector_contract.py`, `specs/33_LIVE_CONNECTORS.md` section 13 | Spec 34 section 9; each half passes the suite; `grep -rn "def sign" vector_trading/connectors/venues/` finds one per venue |
+| [ ] | CNX-03 | One venue template with `sandbox`, `live` and `both` modes, the renderer and the mutation test | M6 | M | CNX-02a | `docs/venue-template/**`, `scripts/render_venue_template.py`, `docs/ADD_A_CONNECTOR.md`, `tests/python/test_venue_template.py` | Spec 34 section 7; a deleted requirement turns its named behaviour red |
+| [ ] | CNX-04 | External package: live halves for Binance, OKX and DNSE; delete the sandbox copies; declare `contract_revision = 2` | M6 | L | CNX-02b, CNX-03 | external package: `binance/live.py`, `okx/live.py`, `dnse/live.py`, its core pin and contract tests | Spec 34 section 9; both halves green at one core head; the `testnet`, UAT and marker grep is empty |
+
+## 13A. Lane EXE: Execution algorithms
+
+Spec: [35](35_EXECUTION_MODEL.md). Cards from the accepted plan of EXE-00; wave order in Spec 35
+section 13.
+
+| | ID | Task | MS | Size | Depends on | Files | Done when |
+|---|---|---|---|---|---|---|---|
+| [ ] | EXE-01 | Spec 35: the protocol, models, algorithms, runtime, journal, failure semantics and the CLI surface | M6 | S | CON-02 | `specs/35_EXECUTION_MODEL.md`, `specs/00_INDEX.md` | Spec 35 section 14; doc-only |
+| [ ] | EXE-02 | Core executors: the runtime plus `market`, `limit`, `best-bid-ask`, `twap`, `vwap`; C20/C21 and the fake's touch so best-bid-ask is provable; the plan journal | M6 | L | EXE-01 | `vector_trading/services/execution/**`, `vector_trading/connectors/{models,base,service,fake}.py`, `tests/python/test_execution_*.py`, `tests/python/test_connector_contract.py` | Spec 35 sections 4 to 11; no float; a halt leaves zero writes; the truncated plan row test is green |
+| [ ] | EXE-03 | `pbt exec run`: flags, dry-run default, `vt.exec.run.v1`, docs and the schema row | M6 | M | EXE-02 | `vector_trading/cli/commands/exec.py`, `docs/cli/{01,07,13}`, `apps/desktop/src-tauri/allowlist.json`, `tests/cli/test_exec.py` | Spec 35 section 13; dry run and live share the slice list; no new exit code |
+| [ ] | EXE-04 | External algorithm seam and one reference algorithm | M6 | M | EXE-01, EXE-02 | external algorithm package: entry point `vector_trading.execution`, one reference algorithm, its tests | Spec 35 section 12; core has no import of it; a broken package is `EXEC_PLUGIN` |
+| [ ] | EXE-05 | `quote` on the core venues, `supports_quote` honestly per venue, behaviour 29 for each | M6 | M | CNX-02b, EXE-02 | each core venue's `wire.py` and `base.py`, `tests/python/test_connector_contract.py` | Spec 35 section 9; a venue with no touch keeps `supports_quote = False` and refuses best-bid-ask |
 
 ## 14. Lane WEB: Web UI
 
@@ -428,7 +447,7 @@ This is the order that keeps people unblocked. Tasks on one line can run in para
 |---|---|
 | M4 | `WEB-01` -> `WEB-02`, `WEB-03` -> `WEB-04`, `WEB-05`, `WEB-07` -> `WEB-06` -> `WEB-08`, `WEB-09`, `WEB-10`, `WEB-11`, `WEB-13` in parallel -> `WEB-14` -> `WEB-12` |
 | M5 | `LIV-01`, `LIV-02`, `LIV-03`, `LIV-05`, `LIV-09` in parallel -> `LIV-04`, and `LIV-12` (after `LIV-02`, `DAT-08`) -> `LIV-06` -> `LIV-07`, `LIV-08` -> `LIV-10` -> `LIV-11` |
-| M6 | `LIV-13`, `TUI-01` to `TUI-03`, `TA-16`, `OPT-12`, each independent |
+| M6 | `LIV-13`, `TUI-01` to `TUI-03`, `TA-16`, `OPT-12`, each independent. Chain 1: `CNX-01` -> `CNX-02a` -> `CNX-02b` -> `CNX-04`, with `CNX-03` between `CNX-02a` and `CNX-04`. Chain 2: `EXE-01` -> `EXE-02` -> `EXE-03` and `EXE-04`; `EXE-05` after `CNX-02b` and `EXE-02`. |
 
 M4 and M5 do not depend on each other, and **M5 (paper trading) needs only M2**, not M3. With enough people M3, M4 and M5 run at the same time. Paper trading is the priority after M2 ([D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
