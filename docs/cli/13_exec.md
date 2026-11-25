@@ -276,7 +276,7 @@ run against those venues refuses with `EXEC_NO_QUOTE` (`details.reason: "unsuppo
 environment named in the CLI warning) and sends nothing; the core half's touch does not cross the
 environment fence. The refusal is correct, and the promise is about the half.
 
-A connector whose `supports_quote` is false is never asked: the run refuses with `EXEC_NO_QUOTE`
+A half whose `supports_quote` is false is never asked: the run refuses with `EXEC_NO_QUOTE`
 (`details.reason: "unsupported"`), `STOPPED`, exit `1`, and nothing is submitted. A declared touch
 that answers `None` for the symbol is `missing`, a touch older than `--max-quote-age-seconds` is
 `stale`, and an inverted or non-positive touch is `inverted`. None of these falls back to a market
