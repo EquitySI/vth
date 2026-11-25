@@ -1,0 +1,12 @@
+{
+  "request": {"method": "GET", "path": "/api/v5/public/time", "query": {}, "signed": false},
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "0",
+      "msg": "",
+      "data": [{"ts": "1767225600000"}]
+    }
+  }
+}

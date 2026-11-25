@@ -1,0 +1,62 @@
+{
+  "unauthorized": {
+    "status": 401,
+    "body": {
+      "status": 401,
+      "code": "UNAUTHORIZED",
+      "message": "Invalid API key or signature"
+    }
+  },
+  "rate_limited": {
+    "status": 429,
+    "headers": {
+      "Retry-After": "2",
+      "X-Ratelimit-Reset": "1773850655"
+    },
+    "body": {
+      "status": 429,
+      "code": "RATE_LIMIT",
+      "message": "Rate limit exceeded"
+    }
+  },
+  "unavailable": {
+    "status": 503,
+    "body": {
+      "status": 503,
+      "code": "OA-009",
+      "message": "System error"
+    }
+  },
+  "rejected": {
+    "status": 400,
+    "body": {
+      "status": 400,
+      "code": "OA-003",
+      "message": "Invalid input"
+    }
+  },
+  "otp_not_registered": {
+    "status": 400,
+    "body": {
+      "status": 400,
+      "code": "OA-100",
+      "message": "Invalid input: otpType is not registered for this account"
+    }
+  },
+  "bad_passcode": {
+    "status": 400,
+    "body": {
+      "status": 400,
+      "code": "OA-003",
+      "message": "Invalid input: passcode is invalid"
+    }
+  },
+  "not_found": {
+    "status": 404,
+    "body": {
+      "status": 404,
+      "code": "OA-004",
+      "message": "Order not found"
+    }
+  }
+}

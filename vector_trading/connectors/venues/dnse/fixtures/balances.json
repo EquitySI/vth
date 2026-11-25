@@ -1,0 +1,22 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/accounts/0000000001/balances"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "stock": {
+        "totalCash": 316338724,
+        "availableCash": 316341327,
+        "depositInterest": 71570,
+        "totalDebt": 9491548,
+        "depositFeeAmount": 4122,
+        "secureAmount": 11174173,
+        "orderSecured": 7903713,
+        "withdrawableCash": 312369318,
+        "cashDividendReceiving": 11100000
+      }
+    }
+  }
+}

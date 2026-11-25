@@ -1,0 +1,11 @@
+{
+  "request": {"method": "GET", "path": "/api/v3/ticker/price", "signed": false},
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": [
+      {"symbol": "BTCUSDT", "price": "60000.00000000"},
+      {"symbol": "ETHUSDT", "price": "3000.00000000"}
+    ]
+  }
+}

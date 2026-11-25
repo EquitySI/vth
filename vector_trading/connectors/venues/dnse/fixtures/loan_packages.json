@@ -1,0 +1,38 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/accounts/0000000001/loan-packages",
+    "query": "marketType=STOCK&symbol=ACB"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "symbol": "ACB",
+      "marketType": "STOCK",
+      "loanPackages": [
+        {
+          "id": 1775,
+          "name": "MARGIN",
+          "initialRate": 0.5,
+          "interestRate": 0.125,
+          "liquidRate": 0.3,
+          "maintenanceRate": 0.4,
+          "type": "M",
+          "brokerFirmBuyingFeeRate": 0,
+          "brokerFirmSellingFeeRate": 0
+        },
+        {
+          "id": 5757,
+          "name": "CASH",
+          "initialRate": 1,
+          "interestRate": 0,
+          "liquidRate": 0,
+          "maintenanceRate": 0,
+          "type": "C",
+          "brokerFirmBuyingFeeRate": 0,
+          "brokerFirmSellingFeeRate": 0
+        }
+      ]
+    }
+  }
+}

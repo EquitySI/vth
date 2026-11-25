@@ -1,0 +1,44 @@
+{
+  "request": {"method": "GET", "path": "/api/v5/account/balance", "query": {}, "signed": true},
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "0",
+      "msg": "",
+      "data": [
+        {
+          "totalEq": "60000",
+          "uTime": "1767225600000",
+          "details": [
+            {
+              "ccy": "USDT",
+              "cashBal": "10000",
+              "availBal": "9000",
+              "eq": "10000",
+              "eqUsd": "10000",
+              "openAvgPx": ""
+            },
+            {
+              "ccy": "BTC",
+              "cashBal": "1",
+              "availBal": "1",
+              "eq": "1",
+              "eqUsd": "50000",
+              "openAvgPx": "45000"
+            },
+            {
+              "ccy": "XYZ",
+              "cashBal": "5",
+              "availBal": "5",
+              "eq": "5",
+              "eqUsd": "",
+              "disEq": "",
+              "openAvgPx": "1.5"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

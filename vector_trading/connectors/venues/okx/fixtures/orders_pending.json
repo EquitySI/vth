@@ -1,0 +1,46 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v5/trade/orders-pending",
+    "query": {"instType": "SPOT"},
+    "signed": true
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "0",
+      "msg": "",
+      "data": [
+        {
+          "instType": "SPOT",
+          "instId": "BTC-USDT",
+          "tgtCcy": "",
+          "ordId": "680800019749904384",
+          "clOrdId": "order-1",
+          "tag": "",
+          "px": "50000",
+          "sz": "0.001",
+          "ordType": "limit",
+          "side": "buy",
+          "posSide": "net",
+          "tdMode": "cash",
+          "accFillSz": "0",
+          "fillPx": "",
+          "tradeId": "",
+          "fillSz": "0",
+          "fillTime": "",
+          "avgPx": "",
+          "state": "live",
+          "fee": "0",
+          "feeCcy": "USDT",
+          "rebate": "0",
+          "rebateCcy": "USDT",
+          "reduceOnly": "false",
+          "cTime": "1767225600000",
+          "uTime": "1767225600000"
+        }
+      ]
+    }
+  }
+}

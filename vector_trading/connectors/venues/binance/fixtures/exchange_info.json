@@ -1,0 +1,53 @@
+{
+  "request": {"method": "GET", "path": "/api/v3/exchangeInfo", "query": {"permissions": "SPOT"}, "signed": false},
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "timezone": "UTC",
+      "serverTime": 1767225600000,
+      "rateLimits": [
+        {"rateLimitType": "REQUEST_WEIGHT", "interval": "MINUTE", "intervalNum": 1, "limit": 6000},
+        {"rateLimitType": "ORDERS", "interval": "SECOND", "intervalNum": 10, "limit": 50},
+        {"rateLimitType": "ORDERS", "interval": "DAY", "intervalNum": 1, "limit": 160000}
+      ],
+      "exchangeFilters": [],
+      "symbols": [
+        {
+          "symbol": "BTCUSDT", "status": "TRADING", "baseAsset": "BTC", "quoteAsset": "USDT",
+          "isSpotTradingAllowed": true, "orderTypes": ["LIMIT", "MARKET"],
+          "filters": [
+            {"filterType": "PRICE_FILTER", "minPrice": "0.01000000", "maxPrice": "1000000.00000000", "tickSize": "0.01000000"},
+            {"filterType": "LOT_SIZE", "minQty": "0.00001000", "maxQty": "9000.00000000", "stepSize": "0.00001000"},
+            {"filterType": "NOTIONAL", "minNotional": "5.00000000", "applyMinToMarket": true, "maxNotional": "9000000.00000000", "applyMaxToMarket": false, "avgPriceMins": 5}
+          ]
+        },
+        {
+          "symbol": "ETHUSDT", "status": "TRADING", "baseAsset": "ETH", "quoteAsset": "USDT",
+          "isSpotTradingAllowed": true, "orderTypes": ["LIMIT", "MARKET"],
+          "filters": [
+            {"filterType": "PRICE_FILTER", "minPrice": "0.01000000", "maxPrice": "1000000.00000000", "tickSize": "0.01000000"},
+            {"filterType": "LOT_SIZE", "minQty": "0.00010000", "maxQty": "90000.00000000", "stepSize": "0.00010000"},
+            {"filterType": "MIN_NOTIONAL", "minNotional": "10.00000000", "applyToMarket": true, "avgPriceMins": 5}
+          ]
+        },
+        {
+          "symbol": "HALTUSDT", "status": "BREAK", "baseAsset": "HALT", "quoteAsset": "USDT",
+          "isSpotTradingAllowed": true, "orderTypes": ["LIMIT"],
+          "filters": [
+            {"filterType": "PRICE_FILTER", "minPrice": "0.01000000", "maxPrice": "1000.00000000", "tickSize": "0.01000000"},
+            {"filterType": "LOT_SIZE", "minQty": "1.00000000", "maxQty": "9000.00000000", "stepSize": "1.00000000"}
+          ]
+        },
+        {
+          "symbol": "NOTICKUSDT", "status": "TRADING", "baseAsset": "NOTICK", "quoteAsset": "USDT",
+          "isSpotTradingAllowed": true, "orderTypes": ["LIMIT", "MARKET"],
+          "filters": [
+            {"filterType": "PRICE_FILTER", "minPrice": "0.00000000", "maxPrice": "0.00000000", "tickSize": "0.00000000"},
+            {"filterType": "LOT_SIZE", "minQty": "1.00000000", "maxQty": "9000.00000000", "stepSize": "1.00000000"}
+          ]
+        }
+      ]
+    }
+  }
+}

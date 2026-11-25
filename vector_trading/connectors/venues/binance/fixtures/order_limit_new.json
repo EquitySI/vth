@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "POST", "path": "/api/v3/order", "signed": true,
+    "query": {"symbol": "BTCUSDT", "side": "BUY", "type": "LIMIT", "timeInForce": "GTC", "quantity": "0.1", "price": "100", "newClientOrderId": "order-1", "newOrderRespType": "FULL"}
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "symbol": "BTCUSDT", "orderId": 1001, "orderListId": -1, "clientOrderId": "order-1",
+      "transactTime": 1767225600123, "price": "100.00000000", "origQty": "0.10000000",
+      "executedQty": "0.00000000", "origQuoteOrderQty": "0.00000000", "cummulativeQuoteQty": "0.00000000",
+      "status": "NEW", "timeInForce": "GTC", "type": "LIMIT", "side": "BUY",
+      "workingTime": 1767225600123, "fills": [], "selfTradePreventionMode": "NONE"
+    }
+  }
+}

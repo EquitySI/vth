@@ -234,22 +234,25 @@ def _module_source(module_name: str) -> Path | None:
     return Path(source) if source else None
 
 
-def _defined_sealed_names(path: Path) -> set[str]:
-    """Sealed names defined at a module's top level or directly in one of its classes.
+def _sealed_definitions(path: Path) -> list[tuple[str, int]]:
+    """Sealed names defined in one module, with the line of each definition.
 
-    Imports are not definitions: a half that imports ``sign`` from ``wire.py`` is the intended
-    shape. A method that redefines a sealed name inside a class body is a definition and fails.
+    A definition is a top-level function/class, a method directly in a class body, or a
+    module/class-level assignment of a sealed name. Imports are not definitions: a half that
+    imports ``sign`` from ``wire.py`` is the intended shape. A second ``def sign`` in the same
+    file is a definition too, so the list keeps every occurrence rather than collapsing them
+    into one name.
     """
     tree = _parse(path)
     if tree is None:
-        return set()
-    found: set[str] = set()
+        return []
+    found: list[tuple[str, int]] = []
 
     def visit(body: list[ast.stmt]) -> None:
         for node in body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 if _is_sealed(node.name):
-                    found.add(node.name)
+                    found.append((node.name, node.lineno))
                 if isinstance(node, ast.ClassDef):
                     visit(node.body)
                 continue
@@ -258,7 +261,7 @@ def _defined_sealed_names(path: Path) -> set[str]:
                 targets = [item for item in node.targets if isinstance(item, ast.Name)]
             elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
                 targets = [node.target]
-            found.update(item.id for item in targets if _is_sealed(item.id))
+            found.extend((item.id, node.lineno) for item in targets if _is_sealed(item.id))
 
     visit(tree.body)
     return found
@@ -307,23 +310,65 @@ def _venue_files() -> dict[str, Path]:
     return files
 
 
+_CORE_VENUES = "vector_trading.connectors.venues."
+
+
+def _venue_prefix(cls: type[Connector]) -> str | None:
+    """The core venue package of ``cls``, from its MRO (``...venues.binance``).
+
+    A sandbox half's own module names it; an external live half reaches it through the core base
+    it inherits. A whole connector with no core base (the fakes, a standalone package) has none.
+    """
+    for base in cls.__mro__:
+        module = getattr(base, "__module__", "") or ""
+        if not module.startswith(_CORE_VENUES):
+            continue
+        venue = module[len(_CORE_VENUES) :].partition(".")[0]
+        if venue:
+            return f"{_CORE_VENUES}{venue}"
+    return None
+
+
+def _in_venue(module: str, prefix: str) -> bool:
+    return module == prefix or module.startswith(prefix + ".")
+
+
 def _sources_for(cls: type[Connector]) -> dict[str, Path]:
-    """Module name -> source file: the class's import graph, venues and installed halves."""
+    """Module name -> source file: the class's import graph, its venue and installed halves.
+
+    Only the class's **own** venue package is merged in. Merging every venue made the same
+    ``sign``/``HOSTS``/``map_status`` in two unrelated venues look like a duplicate; two venues
+    never share a mapping, so the scan is per venue. A core half of another venue is not a source
+    of this class; an external half is, whichever venue it belongs to.
+    """
     packages = {cls.__module__.partition(".")[0], "vector_trading"}
+    prefix = _venue_prefix(cls)
     names = {base.__module__ for base in cls.__mro__}
-    names.update(candidate.__module__ for candidate in registry.discover().values())
+    for candidate in registry.discover().values():
+        module = candidate.__module__
+        if (prefix is not None and _in_venue(module, prefix)) or not module.startswith(
+            _CORE_VENUES
+        ):
+            names.add(module)
     sources: dict[str, Path] = {}
     for name in sorted(names):
         path = _module_source(name)
         if path is not None:
             sources[name] = path
     for name, path in _venue_files().items():
-        sources.setdefault(name, path)
+        if prefix is not None and _in_venue(name, prefix):
+            sources.setdefault(name, path)
     pending = list(sources)
     while pending:
         name = pending.pop()
         for imported in sorted(_imported_modules(name, sources[name])):
             if imported in sources or not _in_scope(imported, packages):
+                continue
+            # ``registry`` imports every built-in half inside ``_load_builtins``; following those
+            # edges would pull another venue's mapping back into the scan.
+            if imported.startswith(_CORE_VENUES) and (
+                prefix is None or not _in_venue(imported, prefix)
+            ):
                 continue
             path = _module_source(imported)
             if path is not None:
@@ -335,27 +380,29 @@ def _sources_for(cls: type[Connector]) -> dict[str, Path]:
 def assert_single_source(cls: type[Connector]) -> None:
     """Behaviour 27: every sealed name is defined in one module of the class's import graph.
 
-    The scan covers the class's import graph, every file under
-    ``vector_trading/connectors/venues`` and every registered half, so a second copy is found
-    whether it sits in a subclass, a sibling module or an installed distribution. A connector
+    The scan covers the class's import graph, every file of the class's own venue package and
+    every installed half, so a second copy is found whether it sits in a subclass, a sibling
+    module or an installed distribution. Another venue's ``wire.py`` is a different mapping,
+    not a copy, and is not scanned. A connector
     with no mapping (the fakes) defines none of the sealed names and passes: the rule forbids a
     second copy, not a missing one. ``sign``, every ``parse_*``, ``map_status``,
     ``map_error`` / ``ERROR_TABLE``, the fills-cursor rule and the ``HOSTS`` / ``MARKERS`` data
     belong to ``wire.py``; a half that redefines one fails here, not at import (Spec 34,
     section 6). An external package calls this from its own suite.
     """
-    defined: dict[str, dict[Path, str]] = {}
+    defined: dict[str, list[tuple[Path, str, int]]] = {}
     for module, path in _sources_for(cls).items():
-        for name in _defined_sealed_names(path):
-            defined.setdefault(name, {}).setdefault(path.resolve(), module)
-    duplicated = {
-        name: sorted(modules.values()) for name, modules in defined.items() if len(modules) > 1
-    }
+        resolved = path.resolve()
+        for name, line in _sealed_definitions(path):
+            defined.setdefault(name, []).append((resolved, module, line))
+    duplicated = {name: sorted(entries) for name, entries in defined.items() if len(entries) > 1}
     assert not duplicated, (
-        "the venue mapping is written once, in wire.py, but a sealed name is defined in more "
-        f"than one module of {cls.__module__}'s import graph: "
+        "the venue mapping is written once, in wire.py, but a sealed name is defined more than "
+        f"once in {cls.__module__}'s import graph: "
         + "; ".join(
-            f"{name} in {', '.join(modules)}" for name, modules in sorted(duplicated.items())
+            f"{name} at "
+            + " and ".join(f"{path}:{line} ({module})" for path, module, line in entries)
+            for name, entries in sorted(duplicated.items())
         )
         + " (Spec 34, behaviour 27)"
     )
@@ -959,7 +1006,9 @@ class ConnectorContract:
             pytest.skip("the connector declares no hosts")
         if self._shares_live_host(connector):
             pytest.skip("the sandbox host is shared with the live host")
-        assert Environment.LIVE in cls.capabilities.environments
+        # C14: the host table is complete for both environments even when this class serves one.
+        # A SANDBOX-only half must still declare the LIVE hosts so the marker rule stays visible.
+        assert cls.hosts.get(Environment.LIVE)
         assert config.environment is Environment.SANDBOX
         assert self._sandbox_host(connector) in self._host_set(connector, Environment.SANDBOX)
         foreign = replace(config, base_url="https://not-a-declared-host.invalid")

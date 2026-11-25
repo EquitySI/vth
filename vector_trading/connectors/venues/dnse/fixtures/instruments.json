@@ -1,0 +1,67 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/market/instruments",
+    "query": "securityGroupId=ST&limit=100&page=1"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "data": [
+        {
+          "symbol": "ACB",
+          "marketId": "STO",
+          "securityGroupId": "ST",
+          "symbolType": "",
+          "listedDate": "2020-12-09",
+          "shortName": "PLACEHOLDER BANK",
+          "name": "PLACEHOLDER BANK",
+          "indexName": ["VN100", "VN30"]
+        },
+        {
+          "symbol": "HPG",
+          "marketId": "STO",
+          "securityGroupId": "ST",
+          "symbolType": "",
+          "listedDate": "2007-11-15",
+          "shortName": "PLACEHOLDER STEEL",
+          "name": "PLACEHOLDER STEEL",
+          "indexName": ["VN100", "VN30"]
+        },
+        {
+          "symbol": "SHS",
+          "marketId": "STX",
+          "securityGroupId": "ST",
+          "symbolType": "",
+          "listedDate": "2009-06-25",
+          "shortName": "PLACEHOLDER SECURITIES",
+          "name": "PLACEHOLDER SECURITIES",
+          "indexName": ["HNX30"]
+        },
+        {
+          "symbol": "41I1G9000",
+          "marketId": "DVX",
+          "securityGroupId": "FU",
+          "symbolType": "VN30F1M",
+          "listedDate": "2026-01-02",
+          "shortName": "PLACEHOLDER FUTURE",
+          "name": "PLACEHOLDER FUTURE",
+          "indexName": ["VN30"]
+        },
+        {
+          "symbol": "ETF1",
+          "marketId": "STO",
+          "securityGroupId": "EF",
+          "symbolType": "",
+          "listedDate": "2020-01-02",
+          "shortName": "PLACEHOLDER ETF",
+          "name": "PLACEHOLDER ETF",
+          "indexName": ["VN100"]
+        }
+      ],
+      "total": 5,
+      "page": 1,
+      "pageSize": 100
+    }
+  }
+}

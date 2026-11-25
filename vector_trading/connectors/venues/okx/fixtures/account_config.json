@@ -1,0 +1,22 @@
+{
+  "request": {"method": "GET", "path": "/api/v5/account/config", "query": {}, "signed": true},
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "0",
+      "msg": "",
+      "data": [
+        {
+          "acctLv": "1",
+          "posMode": "net_mode",
+          "perm": "read_only,trade",
+          "uid": "100000000000000001",
+          "mainUid": "100000000000000001",
+          "ip": "",
+          "type": "0"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v5/trade/order",
+    "body": {
+      "instId": "BTC-USDT",
+      "tdMode": "cash",
+      "clOrdId": "order-1",
+      "side": "buy",
+      "ordType": "limit",
+      "sz": "0.001",
+      "px": "50000"
+    },
+    "signed": true
+  },
+  "response": {
+    "status": 200,
+    "headers": {},
+    "body": {
+      "code": "0",
+      "msg": "",
+      "data": [
+        {
+          "clOrdId": "order-1",
+          "ordId": "680800019749904384",
+          "tag": "",
+          "ts": "1767225600000",
+          "sCode": "0",
+          "sMsg": "",
+          "subCode": ""
+        }
+      ],
+      "inTime": "1767225600000123",
+      "outTime": "1767225600000456"
+    }
+  }
+}

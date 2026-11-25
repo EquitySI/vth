@@ -229,9 +229,16 @@ class _Entry:
 class TestRegistry:
     """Behaviour 24 and the registry rules of Spec 33 section 8."""
 
-    def test_describe_all_lists_the_fakes(self) -> None:
+    def test_describe_all_lists_the_fakes_and_core_halves(self) -> None:
         documents = registry.describe_all()
-        assert [item["id"] for item in documents] == ["fake", "fake-otp", "fake-shared"]
+        assert [item["id"] for item in documents] == [
+            "binance",
+            "dnse",
+            "fake",
+            "fake-otp",
+            "fake-shared",
+            "okx",
+        ]
         for document in documents:
             assert document["fields"]
             assert document["auth_steps"]
@@ -285,7 +292,14 @@ class TestRegistry:
     def test_get_unknown_lists_known_ids(self) -> None:
         with pytest.raises(ConnectorNotFound) as caught:
             registry.get("nope")
-        assert caught.value.details["known"] == ["fake", "fake-otp", "fake-shared"]
+        assert caught.value.details["known"] == [
+            "binance",
+            "dnse",
+            "fake",
+            "fake-otp",
+            "fake-shared",
+            "okx",
+        ]
         assert registry.get("fake", _config()).id == "fake"
 
     def test_ids_are_lowercase(self) -> None:

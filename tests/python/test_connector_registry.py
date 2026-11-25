@@ -146,7 +146,12 @@ def test_resolve_returns_only_a_class_that_serves_the_environment() -> None:
     assert registry.resolve("fake-otp", Environment.LIVE) is FakeOtpConnector
 
 
-def test_missing_environment_is_the_named_error_with_the_install_hint() -> None:
+def test_missing_environment_is_the_named_error_with_the_install_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The real ``binance`` key is core's sandbox half; this test models a lone fake half under
+    # the same id, so the built-in halves must not be loaded behind it.
+    monkeypatch.setattr(registry, "_load_builtins", lambda: None)
     sandbox_only = type(
         "BinanceSandbox",
         (FakeConnector,),
@@ -179,7 +184,14 @@ def test_an_id_served_nowhere_is_not_found_not_environment_unavailable() -> None
     with pytest.raises(ConnectorNotFound) as caught:
         registry.resolve("nowhere", Environment.LIVE)
     assert caught.value.code == "CONNECTOR_NOT_FOUND"
-    assert caught.value.details["known"] == ["fake", "fake-otp", "fake-shared"]
+    assert caught.value.details["known"] == [
+        "binance",
+        "dnse",
+        "fake",
+        "fake-otp",
+        "fake-shared",
+        "okx",
+    ]
     with pytest.raises(ConnectorNotFound):
         registry.get("nowhere")
 
@@ -227,8 +239,15 @@ def test_a_live_config_never_gets_a_sandbox_class() -> None:
 
 def test_describe_all_keeps_the_three_fakes_and_adds_core_halves() -> None:
     rows = registry.describe_all()
-    assert [row["id"] for row in rows] == ["fake", "fake-otp", "fake-shared"]
-    row = rows[0]
+    assert [row["id"] for row in rows] == [
+        "binance",
+        "dnse",
+        "fake",
+        "fake-otp",
+        "fake-shared",
+        "okx",
+    ]
+    row = {item["id"]: item for item in rows}["fake"]
     assert [half["environment"] for half in row["halves"]] == ["SANDBOX", "LIVE"]
     assert [half["side"] for half in row["halves"]] == ["core", "core"]
     assert row["halves"][0] == {

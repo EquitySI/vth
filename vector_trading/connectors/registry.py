@@ -219,12 +219,24 @@ def register_all(obj: Any) -> list[type[Connector]]:
 
 
 def _load_builtins() -> None:
-    """Register the built-in fake connectors (idempotent, also after ``clear()``)."""
+    """Register the built-in connectors: the fakes and core's three sandbox halves.
+
+    The venue halves are the core side of Spec 34's split; their live halves are installed
+    separately and take the ``LIVE`` key. Importing them here is deliberate: ``discover()`` is
+    the one place that decides what the process serves, and a core half missing from it would
+    leave the id looking uninstalled.
+    """
     from vector_trading.connectors import fake
+    from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
+    from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
+    from vector_trading.connectors.venues.okx.sandbox import OkxSandbox
 
     register(fake.FakeConnector)
     register(fake.FakeOtpConnector)
     register(fake.FakeSharedHostConnector)
+    register(BinanceSandbox)
+    register(OkxSandbox)
+    register(DnseSandbox)
 
 
 def _entry_points() -> list[metadata.EntryPoint]:
