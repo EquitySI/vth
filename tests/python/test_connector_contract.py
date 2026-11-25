@@ -54,6 +54,7 @@ MARKER = ConnectorContract.secret_marker
 class _FakeContract(ConnectorContract):
     connector_class: type[FakeConnector]
     connector_id: str
+    environment: ClassVar[Environment] = Environment.SANDBOX
     echo_secret: bool = False
 
     def credentials(self) -> dict[str, str]:
@@ -67,7 +68,7 @@ class _FakeContract(ConnectorContract):
         return ConnectorConfig(
             connector_id=self.connector_id,
             account="main",
-            environment=Environment.SANDBOX,
+            environment=self.environment,
             fields=self.credentials(),
         )
 
@@ -102,6 +103,58 @@ class TestFakeSharedHostContract(_FakeContract):
 class TestFakeNoIdEchoContract(_FakeContract):
     connector_class = FakeNoIdEchoConnector
     connector_id = "fake-no-echo"
+
+
+class FakeLiveOnly(FakeConnector):
+    """A live-only venue (the SSI shape): ``(LIVE,)`` with no sandbox API."""
+
+    id = "fake-live-only"
+    capabilities = replace(FakeConnector.capabilities, environments=(Environment.LIVE,))
+
+
+class TestFakeLiveOnlyContract(_FakeContract):
+    connector_class = FakeLiveOnly
+    connector_id = "fake-live-only"
+    environment = Environment.LIVE
+
+
+class FakeSandboxOnly(FakeConnector):
+    """A sandbox-only venue (the core-half shape): ``(SANDBOX,)``."""
+
+    id = "fake-sandbox-only"
+    capabilities = replace(FakeConnector.capabilities, environments=(Environment.SANDBOX,))
+
+
+class TestFakeSandboxOnlyContract(_FakeContract):
+    connector_class = FakeSandboxOnly
+    connector_id = "fake-sandbox-only"
+
+
+def test_a_live_only_half_that_leaks_a_marker_is_refused() -> None:
+    """A LIVE request may not carry a declared sandbox marker (behaviour 22c)."""
+
+    class Marked(FakeLiveOnly):
+        id = "fake-live-marked"
+        sandbox_headers: ClassVar[Mapping[str, str]] = {"x-live-leak": "1"}
+
+    def leaky(self: Connector, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+        headers = Marked.request_headers(self, extra)
+        headers.update(Marked.sandbox_headers)
+        return headers
+
+    leaking = type("LeakingLiveOnly", (Marked,), {"request_headers": leaky})
+    config = ConnectorConfig(
+        connector_id="fake-live-marked",
+        account="main",
+        environment=Environment.LIVE,
+        fields={"api_key": f"key-{MARKER}", "api_secret": f"secret-{MARKER}"},
+    )
+    # The 22c probe must build the leaky variant and refuse it.
+    ConnectorContract().test_22c_live_with_a_sandbox_marker_is_refused(Marked(config), config)
+    with pytest.raises(ConnectorConfigError) as caught:
+        leaking(config)
+    assert caught.value.code == "CONNECTOR_CONFIG"
+    assert "sandbox marker" in str(caught.value)
 
 
 class _EchoSecretContract(_FakeContract):
