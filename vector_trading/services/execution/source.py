@@ -1,0 +1,214 @@
+"""The execution market source (Spec 35 section 5): constraints, history and one snapshot.
+
+``CoreSource`` is the production source. It reads through ``ConnectorService`` only: instruments
+for the constraints, ``service.quote`` for the touch (C21) and ``services.ohlcv`` for closed
+bars. Bars become ``Decimal(repr(x))`` exactly here; no float reaches a model.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from typing import Any, Protocol
+
+from vector_trading.connectors.models import Constraints, Quote
+from vector_trading.connectors.service import ConnectorService
+from vector_trading.errors import DataError
+from vector_trading.services import ohlcv
+from vector_trading.services.execution.errors import ExecutionParam
+from vector_trading.services.execution.models import Bar, Snapshot, iso_z
+from vector_trading.services.execution.plan import quantize_tick
+from vector_trading.services.settings import Settings
+
+__all__ = ["CoreSource", "MarketSource", "max_quote_age", "quote_error_reason"]
+
+logger = logging.getLogger(__name__)
+
+
+class MarketSource(Protocol):
+    """What the runtime needs from the market, and nothing else."""
+
+    async def constraints(self, target: str, symbol: str) -> Constraints:
+        """The normalized constraints of one symbol."""
+
+    async def history(self, target: str, symbol: str, *, before: datetime) -> tuple[Bar, ...]:
+        """Closed bars strictly before ``before``, oldest first."""
+
+    async def snapshot(self, target: str, symbol: str, at: datetime) -> Snapshot:
+        """One immutable decision input at ``at``."""
+
+
+def _parse_bar_time(value: Any) -> datetime:
+    if not isinstance(value, str):
+        raise ExecutionParam(
+            f"the OHLCV store returned a non-string bar time ({type(value).__name__}).",
+            details={"field": "history"},
+        )
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ExecutionParam(
+            f"the OHLCV store returned an unreadable bar time ({exc}).",
+            details={"field": "history", "value": str(value)},
+        ) from None
+    if parsed.tzinfo is None:
+        raise ExecutionParam(
+            "the OHLCV store returned a naive bar time.", details={"field": "history"}
+        )
+    return parsed.astimezone(UTC)
+
+
+def _decimal_from_float(name: str, value: Any) -> Decimal:
+    """A store float becomes a ``Decimal`` here and nowhere else (``repr`` round trip)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ExecutionParam(
+            f"the OHLCV store returned {type(value).__name__} for {name}, not a number.",
+            details={"field": "history"},
+        )
+    return Decimal(repr(value))
+
+
+class CoreSource:
+    """The production ``MarketSource`` over one ``ConnectorService`` and the OHLCV store."""
+
+    def __init__(
+        self,
+        service: ConnectorService,
+        settings: Settings,
+        *,
+        bar_interval: str = "1m",
+        max_points: int = 1_000_000,
+        max_quote_age_seconds: int | timedelta = 5,
+    ) -> None:
+        self.service = service
+        self.settings = settings
+        self.bar_interval = bar_interval
+        self.max_points = max_points
+        self.max_quote_age = max_quote_age(max_quote_age_seconds)
+
+    async def constraints(self, target: str, symbol: str) -> Constraints:
+        """The instrument's normalized constraints through the one derivation helper."""
+        listed = await self.service.instruments(target)
+        for item in listed:
+            if item.get("symbol") == symbol:
+                try:
+                    return Constraints.from_document(item)
+                except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+                    raise ExecutionParam(
+                        f"connector returned invalid constraints for {symbol} ({exc}).",
+                        details={"field": "instrument", "value": symbol},
+                    ) from None
+        available = ", ".join(sorted(str(item.get("symbol")) for item in listed)) or "none"
+        raise ExecutionParam(
+            f"symbol '{symbol}' is not listed by '{target}'. Available: {available}.",
+            details={"field": "symbol", "value": symbol},
+        )
+
+    async def history(self, target: str, symbol: str, *, before: datetime) -> tuple[Bar, ...]:
+        """Closed bars strictly before ``before``; an empty store is an empty profile."""
+        try:
+            frame = ohlcv.bars(
+                self.settings,
+                symbol,
+                self.bar_interval,
+                max_points=self.max_points,
+                end=iso_z(before),
+            )
+        except DataError:
+            return ()
+        times = frame.get("datetime", [])
+        closes = frame.get("close", [])
+        volumes = frame.get("volume", [])
+        if not (len(times) == len(closes) == len(volumes)):
+            raise ExecutionParam(
+                "the OHLCV store returned columns of different lengths.",
+                details={"field": "history"},
+            )
+        bars: list[Bar] = []
+        for at_value, close_value, volume_value in zip(times, closes, volumes, strict=True):
+            bar_at = _parse_bar_time(at_value)
+            if bar_at >= before:
+                continue
+            bars.append(
+                (
+                    bar_at,
+                    _decimal_from_float("close", close_value),
+                    _decimal_from_float("volume", volume_value),
+                )
+            )
+        return tuple(bars)
+
+    async def snapshot(self, target: str, symbol: str, at: datetime) -> Snapshot:
+        """Constraints, the touch and the one reference price of that reading."""
+        constraints = await self.constraints(target, symbol)
+        quote = await self.service.quote(target, symbol)
+        reference: Decimal | None = None
+        if _touch_is_valid(quote, at, self.max_quote_age):
+            assert quote is not None  # noqa: S101 - _touch_is_valid proves it
+            reference = quantize_tick((quote.bid + quote.ask) / Decimal("2"), constraints.tick_size)
+        else:
+            reference = await self._last_close(symbol, at)
+        return Snapshot(
+            at=at,
+            constraints=constraints,
+            quote=quote,
+            history=(),
+            reference_price=reference,
+        )
+
+    async def _last_close(self, symbol: str, at: datetime) -> Decimal | None:
+        """The last closed bar's close before ``at``, or ``None`` when the store has none."""
+        try:
+            frame = ohlcv.bars(
+                self.settings, symbol, self.bar_interval, max_points=10, end=iso_z(at)
+            )
+        except DataError:
+            return None
+        times = frame.get("datetime", [])
+        closes = frame.get("close", [])
+        if not times or len(times) != len(closes):
+            return None
+        bar_at = _parse_bar_time(times[-1])
+        if bar_at >= at:
+            return None
+        return _decimal_from_float("close", closes[-1])
+
+
+def max_quote_age(value: int | timedelta) -> timedelta:
+    """The quote age as a ``timedelta``; an int is seconds and a float is refused."""
+    if isinstance(value, (bool, float)):
+        raise TypeError("max_quote_age_seconds must be an int or timedelta; floats are refused.")
+    if isinstance(value, timedelta):
+        age = value
+    elif isinstance(value, int):
+        age = timedelta(seconds=value)
+    else:
+        raise TypeError(
+            f"max_quote_age_seconds must be an int or timedelta, got {type(value).__name__}."
+        )
+    if age <= timedelta(0):
+        raise ValueError(f"max_quote_age_seconds must be > 0, got {age!r}.")
+    return age
+
+
+def _touch_is_valid(quote: Quote | None, at: datetime, max_age: timedelta) -> bool:
+    """A usable touch: present, positive, not inverted and not older than the runtime allows."""
+    return (
+        quote is not None
+        and quote.bid > 0
+        and quote.ask > 0
+        and quote.bid < quote.ask
+        and (at - quote.at) <= max_age
+    )
+
+
+def quote_error_reason(quote: Quote | None, at: datetime, max_age: timedelta) -> str | None:
+    """Why a snapshot has no usable touch, or ``None`` when it has one (Spec 35 section 9)."""
+    if quote is None:
+        return "missing"
+    if quote.bid <= 0 or quote.ask <= 0 or quote.bid >= quote.ask:
+        return "inverted"
+    if (at - quote.at) > max_age:
+        return "stale"
+    return None

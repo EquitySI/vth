@@ -19,7 +19,7 @@ These are the only terms this spec adds; every later section uses them and defin
 | **parent** | one `ParentOrder`: symbol, side, total quantity, optional limit or limit cap, window, algo, options. The unit `pbt exec run` takes and the report describes. |
 | **child** | the `OrderRequest` derived from one slice; the only thing the connector service sees. |
 | **slice** | one planned piece of a parent: index, due time, quantity, price rule, weight. The set of slices is persisted before the first send. |
-| **window** | `[start, end)` plus the slice `interval`; aware UTC, `end > start`. |
+| **window** | `[start, end)` plus an **optional** slice `interval`; aware UTC, `end > start`; when present, a positive whole number of seconds. |
 | **snapshot** | the immutable input of one decision: the clock reading, the instrument constraints, the touch or `None`, the closed bars strictly before that reading, and `reference_price`. |
 | **touch** | the `Quote` of a symbol: bid, ask, bid size, ask size, `at`. |
 | **journal** | the append-only JSONL file of one account under `<home>/connectors/`; rows of kind `plan`, `run_started`, `slice_*`, `run_*`. |
@@ -42,7 +42,7 @@ among several (C24, section 13).
 All models are frozen dataclasses in `services/execution/models.py`, with `to_dict()`.
 
 ```python
-Window(start, end, interval)
+Window(start, end, interval=None)  # [start, end); optional interval, positive whole seconds
 ParentOrder(parent_id, account, symbol, side, qty, limit_price, window, algo, options)
 Slice(index, due_at, qty, price_rule, price, weight)
 Child(index, qty, price, order_type, tif)
@@ -54,7 +54,9 @@ Decision = Send(child) | Wait(until) | Finish(reason) | Refuse(code, message)
 
 - `Decimal` everywhere money, price, quantity and weight appear; a `float` at construction is
   `TypeError` (D5). `to_dict()` writes money as decimal strings and datetimes as `YYYY-MM-DDTHH:MM:SSZ`.
-- `Window`: aware UTC; `end > start`; `interval > 0`; the numbers of slices are computed in section 8.
+- `Window`: aware UTC; `end > start`; the optional `interval` is a positive whole number of seconds
+  when present. `twap`, `vwap` and `best-bid-ask` require it and name `--interval` when it is absent;
+  `market` and `limit` ignore it. The numbers of slices are computed in section 8.
 - `ParentOrder.account` is the `--account` target `<connector>:<account>`; `parent_id` is required by
   the model and derived by the CLI when absent (section 7). `limit_price` is `None` or a `Decimal` on
   the instrument's tick. `options` is a JSON-native mapping validated against the algorithm's
@@ -105,6 +107,10 @@ class ExecutionAlgo(Protocol):
   `EXEC_PLUGIN` naming the algorithm, refused before any submit; for a built-in it is unreachable.
 - `Finish` ends the sending phase. The runtime reconciles and decides the terminal state (section 6);
   `Finish` is not itself `DONE`.
+
+The protocol has one required planner (`plan`) and one optional history-aware planner
+(`plan_with_history`) for algorithms whose slices depend on prior-session volume. The runtime uses the
+latter when it is declared and the source supplied history, and falls back to `plan` otherwise.
 
 ## 5. Runtime
 
@@ -231,9 +237,8 @@ Five built-ins live in `algos/`, one small class each, registered by name. Each 
 - **Best bid/ask.** Prices round toward the passive side onto `tick_size` (a buy bid rounds down, a sell
   ask rounds up). The runtime cancels its own prior unfilled child through `service.cancel` before the
   next slice and at window end; every cancel is an audited row. It never cancels another order.
-- `interval` is required for `twap`, `vwap` and `best-bid-ask` (`EXEC_PARAM` naming `--interval`).
-  `market` and `limit` refuse it: one slice, and a slice schedule that does nothing is a parameter
-  error, not a no-op.
+- `interval` is required for `twap`, `vwap` and `best-bid-ask` (`EXEC_PARAM` naming `--interval`);
+  `market` and `limit` ignore it, because one slice at `window.start` needs no schedule.
 - Every plan is deterministic and complete before the first send; `decide` may only resolve a touch
   price or wait for the next due time.
 
@@ -315,7 +320,7 @@ is its own schema:
 | `content_hash` | 64 hex | SHA-256 of the canonical plan (parent fields and slices, not `at`) |
 | `connector`, `account` | string | the `--account` target split |
 | `symbol`, `side`, `qty` | string | parent identity |
-| `window` | `{start, end, interval}` | datetimes `Z`, interval seconds |
+| `window` | `{start, end, interval|null}` | datetimes `Z`; `interval` in seconds when present |
 | `algo`, `options` | string, object | algorithm name and its validated options |
 | `slices` | list | `{index, due_at, qty, price_rule, price, weight}`, prices and weights as strings |
 | `contract_revision` | int | core's `CONTRACT_REVISION` at plan time |
@@ -341,12 +346,12 @@ asserts zero `service.submit` calls and the named error.
 | `state` | enum | `PLANNED`, `RUNNING`, `DONE`, `EXPIRED`, `STOPPED` |
 | `algo`, `profile` | string | the algorithm and `touch` or `uniform` |
 | `connector`, `account`, `symbol`, `side`, `qty` | strings | the parent |
-| `window` | object | `start`, `end`, `interval` |
+| `window` | object | `start`, `end`, `interval|null`; `interval` in seconds when present |
 | `filled_qty`, `unfilled_qty` | string | reconciled at the end |
 | `reference_price` | string or null | the first snapshot's value; each slice row carries its own |
 | `halted`, `dry_run` | bool | the stop cause, the mode |
 | `slices` | list | `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price`, `reference_price`, `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit`, `error` |
-| `totals` | object | `planned`, `sent`, `duplicate`, `skipped`, `failed`, `not_sent` |
+| `totals` | object | `planned`, `sent`, `would_submit`, `duplicate`, `skipped`, `failed`, `not_sent` |
 | `errors` | list | `code`, `message`, `details`, ordered |
 | `journal` | object | `path`, `plan_hash` |
 

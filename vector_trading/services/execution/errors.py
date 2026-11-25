@@ -1,0 +1,84 @@
+"""The ``EXEC_*`` errors of Spec 35 section 13.
+
+Every error subclasses :class:`ExecutionError`, which subclasses ``VectorTradingError``; the
+``code`` reaches the CLI unchanged and every one exits 1. ``details`` is JSON-native only.
+"""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+from vector_trading.errors import VectorTradingError
+
+__all__ = [
+    "ExecutionError",
+    "ExecutionNoProfile",
+    "ExecutionNoQuote",
+    "ExecutionParam",
+    "ExecutionParentConflict",
+    "ExecutionPluginError",
+    "ExecutionSliceTooSmall",
+    "ExecutionUnfilled",
+]
+
+
+class ExecutionError(VectorTradingError):  # type: ignore[misc]  # _core.errors is a stub ModuleType
+    """Base class of every executor error; ``details`` is JSON-native only."""
+
+    code: ClassVar[str] = "EXEC_ERROR"
+    exit_code: ClassVar[int] = 1
+
+    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.details: dict[str, Any] = dict(details or {})
+
+    def to_dict(self) -> dict[str, Any]:
+        """The ``error`` object of a ``--json`` document."""
+        return {
+            "code": self.code,
+            "message": str(self),
+            "exit_code": self.exit_code,
+            "details": self.details,
+        }
+
+
+class ExecutionParam(ExecutionError):
+    """A parent field, an option or a window the algorithm refuses; ``details.field`` names it."""
+
+    code = "EXEC_PARAM"
+
+
+class ExecutionNoQuote(ExecutionError):
+    """No usable touch: unsupported, missing, stale or inverted; nothing is submitted."""
+
+    code = "EXEC_NO_QUOTE"
+
+
+class ExecutionNoProfile(ExecutionError):
+    """Too few VWAP sessions, or a bucket with no volume; ``details`` names both."""
+
+    code = "EXEC_NO_PROFILE"
+
+
+class ExecutionSliceTooSmall(ExecutionError):
+    """A planned slice is below ``min_qty`` or ``min_notional``; ``details.max_n`` is the fix."""
+
+    code = "EXEC_SLICE_TOO_SMALL"
+
+
+class ExecutionParentConflict(ExecutionError):
+    """The persisted plan cannot be reused: a different hash or an unreadable row, zero sends."""
+
+    code = "EXEC_PARENT_CONFLICT"
+
+
+class ExecutionPluginError(ExecutionError):
+    """An external algorithm failed the seam (Spec 35 section 12); EXE-04 owns discovery."""
+
+    code = "EXEC_PLUGIN"
+
+
+class ExecutionUnfilled(ExecutionError):
+    """The window ended (or the plan finished) below ``qty``; ``details`` is the full report."""
+
+    code = "EXEC_UNFILLED"

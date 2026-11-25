@@ -56,14 +56,7 @@ def _constraints(listed: list[dict[str, Any]]) -> dict[str, Constraints]:
     out: dict[str, Constraints] = {}
     for item in listed:
         try:
-            out[str(item["symbol"])] = Constraints(
-                symbol=str(item["symbol"]),
-                tick_size=Decimal(str(item["tick_size"])),
-                step_size=Decimal(str(item["step_size"])),
-                min_qty=Decimal(str(item["min_qty"])),
-                max_qty=Decimal(str(item["max_qty"])),
-                min_notional=Decimal(str(item["min_notional"])),
-            )
+            out[str(item["symbol"])] = Constraints.from_document(item)
         except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
             raise ConfigError(
                 f"the connector returned an invalid instrument ({exc}). "

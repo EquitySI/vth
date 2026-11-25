@@ -62,6 +62,7 @@ from vector_trading.connectors.models import (
     FieldKind,
     OrderRequest,
     OrderType,
+    Quote,
 )
 from vector_trading.services.bots.atomic import atomic_write
 from vector_trading.services.bots.audit import format_audit_timestamp
@@ -623,6 +624,14 @@ class ConnectorService:
         logger.warning("account %s halted", ref.key)
         return {"key": ref.key, "halted": True, "reason": reason}
 
+    def halted(self, target: str) -> bool:
+        """Whether the account's halt file is present; a local read, no venue call.
+
+        Executors use this to skip a cancel while halted: the halt file stops every venue write,
+        and a cancel is a write.
+        """
+        return self.halt_path(AccountRef.parse(target)).exists()
+
     def resume(self, target: str) -> dict[str, Any]:
         """Remove the halt file."""
         ref = AccountRef.parse(target)
@@ -697,6 +706,39 @@ class ConnectorService:
         """The next page of fills after ``cursor`` (the resume token, C3)."""
         connector, _ = await self._authenticated(AccountRef.parse(target))
         return (await self._venue(connector.fills_since(cursor))).to_dict()
+
+    async def quote(self, target: str, symbol: str) -> Quote | None:
+        """The venue's touch (Spec 35 C21): authenticated, read-only, **no audit row**.
+
+        It is allowed while the account is halted: the halt file stops submits, not reads. A
+        connector whose ``supports_quote`` is false is never asked; the answer is ``None`` and
+        the executor refuses with ``EXEC_NO_QUOTE``. A venue error keeps its own code, and a
+        connector that answers with something other than ``Quote`` is a config error, not a
+        quote.
+        """
+        ref = AccountRef.parse(target)
+        document = self._document(ref)
+        cls = self._connector_class(document.connector, document.environment)
+        if not cls.capabilities.supports_quote:
+            return None
+        connector, _ = await self._authenticated(ref)
+        answer = await self._venue(connector.quote(symbol))
+        if answer is None:
+            return None
+        if not isinstance(answer, Quote):
+            raise ConnectorConfigError(
+                f"connector '{document.connector}' declares supports_quote but returned "
+                f"{type(answer).__name__}, not a Quote. Fix the connector.",
+                field="quote",
+            )
+        return answer
+
+    def supports_quote(self, target: str) -> bool:
+        """Whether the account's connector declares a touch; no session and no venue call."""
+        ref = AccountRef.parse(target)
+        document = self._document(ref)
+        cls = self._connector_class(document.connector, document.environment)
+        return bool(cls.capabilities.supports_quote)
 
     # ------------------------------------------------------------------ doctor
 
