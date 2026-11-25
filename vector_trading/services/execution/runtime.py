@@ -914,6 +914,8 @@ class ExecutionRuntime:
             if reason == "missing" and not self.service.supports_quote(parent.account):
                 reason = "unsupported"
             return {"symbol": parent.symbol, "reason": reason or "missing"}
+        if code == "EXEC_PARAM" and parent.limit_price is None and snapshot.reference_price is None:
+            return {"field": "reference_price", "value": None}
         return {}
 
     def _report(

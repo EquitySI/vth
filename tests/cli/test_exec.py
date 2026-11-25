@@ -272,14 +272,57 @@ def test_the_parent_id_is_derived_or_given(pbt: Pbt) -> None:
     assert given["slices"][0]["client_order_id"] == "exe-03-parent-0000"
 
 
-def test_reference_price_never_overrides_a_computed_value(pbt: Pbt) -> None:
-    add_account(pbt, cap="100000")
-    out = run(pbt, extra=("--reference-price", "12345"))
-    assert out.code == 0, out.stdout + out.stderr
-    data = envelope(out)["data"]
-    # The fake has a valid touch, so the source's 31000 wins over the explicit fallback.
-    assert data["reference_price"] == "31000.00"
-    assert all(row["reference_price"] == "31000.00" for row in data["slices"])
+def test_a_market_order_without_a_reference_price_is_refused(
+    pbt: Pbt, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from decimal import Decimal
+
+    from vector_trading.connectors.models import Constraints
+    from vector_trading.services.execution import ScriptedSource, Snapshot
+
+    add_account(pbt, cap="10")  # a cap far below the fake's 31000 mark
+    constraints = Constraints(
+        symbol="BTCUSDT",
+        tick_size=Decimal("0.01"),
+        step_size=Decimal("0.001"),
+        min_qty=Decimal("0.001"),
+        max_qty=Decimal("1000"),
+        min_notional=Decimal("10"),
+    )
+    scripted = ScriptedSource(
+        [
+            Snapshot(
+                at=NOW,
+                constraints=constraints,
+                quote=None,
+                history=(),
+                reference_price=None,
+            )
+        ]
+    )
+    monkeypatch.setattr(exec_cmd, "_market_source", lambda *args, **kwargs: scripted)
+    out = run(pbt, algo="market", qty="0.01", interval=None, live=True)
+    assert out.code == 1, out.stdout + out.stderr
+    document = envelope(out)
+    # The runtime returns a report; the refusal is the cause, not a substituted valuation.
+    assert document["ok"] is True and document["schema"] == "vt.exec.run.v1"
+    report = document["data"]
+    assert report["state"] == "STOPPED"
+    error = report["errors"][0]
+    assert error["code"] == "EXEC_PARAM"
+    assert error["details"]["field"] == "reference_price"
+    assert error["details"]["value"] is None
+    assert report["reference_price"] is None
+    assert report["slices"][0]["plan_status"] == "not_sent"
+    assert report["totals"]["sent"] == 0
+    assert fake_orders(home).get("orders", {}) == {}
+    assert audit_rows(home) == []
+
+
+def test_reference_price_is_not_a_flag(pbt: Pbt) -> None:
+    out = run(pbt, extra=("--reference-price", "1000"))
+    assert out.code == 2, out.stdout + out.stderr
+    assert "No such option" in out.stderr
 
 
 def test_best_bid_ask_names_the_fake_only_limit(pbt: Pbt) -> None:
@@ -314,59 +357,6 @@ def test_an_unknown_algo_is_refused_with_the_valid_names(pbt: Pbt) -> None:
     for name in ("best-bid-ask", "limit", "market", "twap", "vwap"):
         assert name in message
     assert document["error"]["details"] == {"field": "algo", "value": "twapp"}
-
-
-def test_the_step_clock_pins_a_quote_to_the_snapshot_reading() -> None:
-    """The real clock reads again inside ``service.quote``; the pin keeps the quote at step time."""
-    import asyncio
-    from decimal import Decimal
-
-    from vector_trading.connectors.models import Constraints, Quote
-    from vector_trading.services.execution import Snapshot
-
-    clock = exec_cmd._StepClock()
-    at = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
-    constraints = Constraints(
-        symbol="BTCUSDT",
-        tick_size=Decimal("0.01"),
-        step_size=Decimal("0.001"),
-        min_qty=Decimal("0.001"),
-        max_qty=Decimal("1000"),
-        min_notional=Decimal("10"),
-    )
-
-    class Source:
-        """A source that stamps its quote with a fresh clock reading, like the service."""
-
-        async def constraints(self, target: str, symbol: str) -> Any:
-            return constraints
-
-        async def history(self, target: str, symbol: str, *, before: datetime) -> Any:
-            return ()
-
-        async def snapshot(self, target: str, symbol: str, at: datetime) -> Any:
-            return Snapshot(
-                at=at,
-                constraints=constraints,
-                quote=Quote(
-                    symbol=symbol,
-                    bid=Decimal("30999.95"),
-                    ask=Decimal("31000.05"),
-                    bid_size=Decimal("1"),
-                    ask_size=Decimal("1"),
-                    at=clock(),
-                ),
-                history=(),
-                reference_price=Decimal("31000"),
-            )
-
-    raw = Source()
-    with pytest.raises(ValueError, match="is after the snapshot"):
-        asyncio.run(raw.snapshot("fake:main", "BTCUSDT", at))
-    pinned = exec_cmd._PinnedSource(raw, clock)
-    snapshot = asyncio.run(pinned.snapshot("fake:main", "BTCUSDT", at))
-    assert snapshot.at == at
-    assert snapshot.quote is not None and snapshot.quote.at == at
 
 
 def test_exec_errors_keep_their_own_code_and_exit() -> None:

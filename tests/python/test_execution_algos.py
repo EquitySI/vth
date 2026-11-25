@@ -113,6 +113,16 @@ def test_market_is_one_slice_at_the_start_and_refuses_a_limit() -> None:
     assert caught.value.details["field"] == "limit_price"
 
 
+def test_market_without_a_reference_price_is_refused() -> None:
+    """A MARKET child needs a computed value; the algorithm never invents one."""
+    decision = run_algo(
+        get_algo("market"), parent("market", window=ONE_SLICE), [snapshot(reference=None)]
+    )[0]
+    assert isinstance(decision, Refuse)
+    assert decision.code == "EXEC_PARAM"
+    assert "reference price" in decision.message
+
+
 def test_market_and_limit_accept_a_window_without_an_interval() -> None:
     one_shot = Window(T0, T0 + timedelta(minutes=5))
     market = parent("market", window=one_shot)

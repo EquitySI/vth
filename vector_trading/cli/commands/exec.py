@@ -13,9 +13,6 @@ objects, and this module is imported by ``pbt --help``.
 import hashlib
 import json
 import re
-from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any
@@ -42,35 +39,9 @@ _INTERVAL = re.compile(r"^([0-9]+)([smhd]?)$", re.IGNORECASE)
 _UNIT_SECONDS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 
 
-class _StepClock:
-    """Wall-clock UTC, frozen while one market snapshot is built (Spec 35 section 5).
-
-    The runtime reads the clock at the start of a step and hands that reading to the source;
-    ``CoreSource`` then asks the service for a quote, and the connector reads the same clock
-    again. Without the freeze the quote is a few milliseconds after the reading and
-    ``Snapshot`` refuses it as a future reading. Pinning the one reading for the duration of
-    the snapshot keeps a quote at exactly ``snapshot.at``: no future quote is admitted, and the
-    steps, the journal and the report share the reading.
-    """
-
-    def __init__(self) -> None:
-        self._pinned: datetime | None = None
-
-    def __call__(self) -> datetime:
-        return self._pinned if self._pinned is not None else datetime.now(UTC)
-
-    @contextmanager
-    def pinned(self, at: datetime) -> Iterator[None]:
-        """Freeze every reading at ``at`` for the block; nested pins restore the previous one."""
-        previous = self._pinned
-        self._pinned = at
-        try:
-            yield
-        finally:
-            self._pinned = previous
-
-
-_clock = _StepClock()
+def _clock() -> datetime:
+    """Wall-clock UTC: the one reading the service, the runtime and the report share."""
+    return datetime.now(UTC)
 
 
 async def _sleep_until(at: datetime) -> None:
@@ -171,50 +142,11 @@ def _derive_parent_id(
     return "x-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
-class _PinnedSource:
-    """Build one snapshot under the step's clock reading (see :class:`_StepClock`)."""
+def _market_source(service: Any, settings: Any, max_quote_age_seconds: int) -> Any:
+    """The production market source; a test replaces it with a scripted one."""
+    from vector_trading.services.execution import CoreSource
 
-    def __init__(self, source: Any, clock: Any) -> None:
-        self._source = source
-        self._clock = clock
-
-    async def constraints(self, target: str, symbol: str) -> Any:
-        return await self._source.constraints(target, symbol)
-
-    async def history(self, target: str, symbol: str, *, before: datetime) -> Any:
-        return await self._source.history(target, symbol, before=before)
-
-    async def snapshot(self, target: str, symbol: str, at: datetime) -> Any:
-        pin = getattr(self._clock, "pinned", None)
-        if pin is None:  # a test clock is already fixed; nothing to pin
-            return await self._source.snapshot(target, symbol, at)
-        with pin(at):
-            return await self._source.snapshot(target, symbol, at)
-
-
-class _ReferencePriceFallback:
-    """Apply ``--reference-price`` only where the market source has no price.
-
-    The source owns the reference price (Spec 35 section 9); an explicit value is a fallback for
-    an account with no usable touch and no closed bar before the reading, and a computed value
-    always wins. The wrapper changes no other source method.
-    """
-
-    def __init__(self, source: Any, value: Decimal) -> None:
-        self._source = source
-        self._value = value
-
-    async def constraints(self, target: str, symbol: str) -> Any:
-        return await self._source.constraints(target, symbol)
-
-    async def history(self, target: str, symbol: str, *, before: datetime) -> Any:
-        return await self._source.history(target, symbol, before=before)
-
-    async def snapshot(self, target: str, symbol: str, at: datetime) -> Any:
-        snapshot = await self._source.snapshot(target, symbol, at)
-        if snapshot.reference_price is not None:
-            return snapshot
-        return replace(snapshot, reference_price=self._value)
+    return CoreSource(service, settings, max_quote_age_seconds=max_quote_age_seconds)
 
 
 async def _advance(
@@ -224,20 +156,15 @@ async def _advance(
     *,
     dry_run: bool,
     max_quote_age_seconds: int,
-    reference_price: Decimal | None,
 ) -> dict[str, Any]:
     """Build the runtime over this service and advance one parent."""
-    from vector_trading.services.execution import CoreSource, ExecutionRuntime
+    from vector_trading.services.execution import ExecutionRuntime
 
-    clock = _clock
-    market: Any = CoreSource(service, env.settings, max_quote_age_seconds=max_quote_age_seconds)
-    market = _PinnedSource(market, clock)
-    if reference_price is not None:
-        market = _ReferencePriceFallback(market, reference_price)
+    market = _market_source(service, env.settings, max_quote_age_seconds)
     runtime = ExecutionRuntime(
         service,
         market,
-        clock,
+        _clock,
         _sleep_until,
         env.settings.home,
         max_quote_age_seconds=max_quote_age_seconds,
@@ -348,16 +275,6 @@ def add(app: typer.Typer) -> None:
             str | None,
             typer.Option("--limit-price", help="The parent limit or limit cap, as a decimal."),
         ] = None,
-        reference_price: Annotated[
-            str | None,
-            typer.Option(
-                "--reference-price",
-                help=(
-                    "A fallback reference price, used only when the venue has no usable touch "
-                    "and the store has no closed bar before the reading."
-                ),
-            ),
-        ] = None,
         max_quote_age_seconds: Annotated[
             int,
             typer.Option(
@@ -409,11 +326,6 @@ def add(app: typer.Typer) -> None:
         start, end = _window(window)
         interval_value = None if interval is None else _interval(interval)
         limit_value = None if limit_price is None else _decimal(limit_price, "--limit-price")
-        reference_value = (
-            None if reference_price is None else _decimal(reference_price, "--reference-price")
-        )
-        if reference_value is not None and reference_value <= 0:
-            raise ConfigError("--reference-price must be greater than zero.")
         qty_value = _decimal(qty, "--qty")
         options: dict[str, Any] = {}
         if touch is not None:
@@ -463,7 +375,6 @@ def add(app: typer.Typer) -> None:
                 parent,
                 dry_run=dry_run,
                 max_quote_age_seconds=max_quote_age_seconds,
-                reference_price=reference_value,
             ),
             clock=_clock,
         )

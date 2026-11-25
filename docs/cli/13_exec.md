@@ -16,7 +16,7 @@ the report.
 ```text
 pbt exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
              --algo market|limit|best-bid-ask|twap|vwap --window START/END
-             [--interval 5m] [--limit-price D] [--reference-price D] [--parent-id ID]
+             [--interval 5m] [--limit-price D] [--parent-id ID]
              [--touch join|take] [--lookback-days N] [--fallback twap]
              [--max-quote-age-seconds 5] [--dry-run|--live] [--json]
 ```
@@ -37,7 +37,6 @@ the command.
 | `--window` | required | `START/END`, ISO 8601 UTC, whole seconds; `END` after `START`. Naive input is UTC. |
 | `--interval` | none | The slice interval: `<n>s`, `<n>m`, `<n>h`, `<n>d`, or a whole number of seconds. Required by `twap`, `vwap` and `best-bid-ask`; ignored by `market` and `limit`. |
 | `--limit-price` | none | The limit price of `limit`, or the cap of `best-bid-ask`, `twap` and `vwap` (never worse). On the instrument's `tick_size`. `market` refuses it. |
-| `--reference-price` | none | A fallback reference price, used only when the venue has no usable touch **and** the store has no closed bar before the reading. A computed reference price always wins. It never changes the guard, the caps or the price of a limit child. |
 | `--parent-id` | derived | `[a-z0-9-]{1,32}`. Absent, it is `x-<sha256(canonical parent)[:12]>`, so the same command repeats the same id. |
 | `--max-quote-age-seconds` | `5` | A touch older than this many seconds is stale. `--max-quote-age` is an alias. |
 | `--touch` | `join` | `best-bid-ask` only: `join` (passive side, GTC) or `take` (aggressive side, IOC). |
@@ -94,7 +93,7 @@ types are in [07_json_schemas.md](07_json_schemas.md) §4.45.
 | `connector`, `account`, `symbol`, `side`, `qty` | The parent identity |
 | `window` | `start`, `end`, `interval` (whole seconds or `null`) |
 | `filled_qty`, `unfilled_qty` | Reconciled through the service; never an estimate |
-| `reference_price` | The first snapshot's value; every slice row carries its own |
+| `reference_price` | The first snapshot's value: the touch mid, else the last closed close, as computed by the source. It is not an input; a `MARKET` child with no such value is `EXEC_PARAM` (`details.field: "reference_price"`) with zero sends. Every slice row carries its own |
 | `halted`, `dry_run` | The stop was `CONNECTOR_HALTED`; the mode |
 | `slices` | `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price`, `reference_price`, `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit`, `error` |
 | `totals` | `planned`, `sent`, `would_submit`, `duplicate`, `skipped`, `failed`, `not_sent` |
@@ -114,9 +113,9 @@ No new exit code exists. The table of [01_conventions.md](01_conventions.md) §5
 |---|---|---|
 | A `DONE` run | `0` | `vt.exec.run.v1` |
 | Every dry run, including one whose slices the guard would skip | `0` | `vt.exec.run.v1` |
-| `STOPPED` by a connector or venue error | the error's own code: `1`, or `5` when retryable | `vt.exec.run.v1`, with the cause in `errors[-1]` |
+| `STOPPED` by a connector/venue error or by an algorithm `Refuse` (`EXEC_NO_QUOTE`, or `EXEC_PARAM` for a `MARKET` child with no reference price) | the stop cause's own code: `1`, or `5` when retryable | `vt.exec.run.v1`, with the cause in `errors[-1]` |
 | `EXPIRED` with `filled_qty < qty` | `1` | `vt.error.v1`, `error.code: "EXEC_UNFILLED"`, `error.details` = the full report |
-| Any other `EXEC_*` refusal | `1` | `vt.error.v1` with that code and its `details` |
+| A refusal before the report, in validation or planning (`EXEC_PARAM` from `validate`, `EXEC_NO_PROFILE`, `EXEC_SLICE_TOO_SMALL`, `EXEC_PLUGIN`, `EXEC_PARENT_CONFLICT`) | `1` | `vt.error.v1` with that code and its `details` |
 | Cancelled by the user | `4` | the usual `CANCELLED` envelope |
 | An unexpected failure | `2` | `INTERNAL` |
 
@@ -142,8 +141,9 @@ pbt exec run --account fake:main --symbol BTCUSDT --side buy --qty 0.301 \
 ```
 
 The window must still be open at the reading. A window that has already ended is still planned, but
-the one snapshot is after `window.end`, so every slice is `skipped` with reason `window-end` and the
-dry run still exits `0`. Use a current window to see `would_submit`.
+the one snapshot is after `window.end`: the first unsent slice is `skipped` with reason `window-end`,
+the later slices stay `not_sent` (for this two-slice plan: `totals.skipped` 1, `totals.not_sent` 1),
+and the dry run still exits `0`. Use a current window to see `would_submit`.
 
 The default is a dry run, so this exits `0` and prints (with a current window):
 

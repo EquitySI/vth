@@ -239,6 +239,40 @@ async def test_dry_run_plans_and_sends_nothing(tmp_path: Path) -> None:
 
 
 @sync
+async def test_a_market_child_without_a_reference_price_is_refused(tmp_path: Path) -> None:
+    """No touch and no closed bar: EXEC_PARAM, zero submits, and a report; never a made-up price."""
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    order = parent("market", qty=Decimal("0.01"))
+    source = FixedSource(reference=None)
+
+    report = await runtime(service, source, clock, tmp_path).run(order, dry_run=False)
+    assert report["state"] == "STOPPED"
+    assert report["reference_price"] is None
+    error = report["errors"][0]
+    assert error["code"] == "EXEC_PARAM"
+    assert error["details"]["field"] == "reference_price"
+    assert error["details"]["value"] is None
+    assert report["slices"][0]["plan_status"] == "not_sent"
+    assert report["totals"]["sent"] == 0
+    assert writes(service) == 0
+    assert audit_rows(service) == []
+    assert [row["row"] for row in journal_rows(tmp_path)] == [
+        "plan",
+        "run_started",
+        "run_stopped",
+    ]
+
+    dry = await runtime(service, source, clock, tmp_path).run(order)
+    assert dry["state"] == "PLANNED"
+    assert dry["errors"][0]["code"] == "EXEC_PARAM"
+    assert dry["errors"][0]["details"]["field"] == "reference_price"
+    assert dry["slices"][0]["plan_status"] == "skipped"
+    assert dry["totals"]["skipped"] == 1 and dry["totals"]["sent"] == 0
+    assert writes(service) == 0
+
+
+@sync
 async def test_live_twap_fills_and_every_child_has_an_audit_row(tmp_path: Path) -> None:
     clock = FakeClock(T0)
     service = await make_service(tmp_path, clock)
