@@ -34,6 +34,11 @@ tifs = ["GTC", "IOC", "FOK"]
 supports_cancel = true
 supports_partial_fill = true
 supports_stream = false
+# FILL: true only when the venue publishes a top-of-book touch endpoint returning bid, ask,
+# bid_size and ask_size; a venue timestamp is optional — without one, `at` is the caller's
+# reading (Spec 35 C20). Setting true also requires implementing `quote()` on the core base
+# (otherwise behaviour 29 fails).
+supports_quote = false
 instrument_source = "venue"
 notes = "SPOT only. Fill the capability notes from the venue's documentation."
 

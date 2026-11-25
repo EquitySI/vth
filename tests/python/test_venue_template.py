@@ -251,6 +251,146 @@ def test_render_listing_is_sorted_and_relative(tmp_path: Path) -> None:
     assert all(Path(line).is_relative_to(out.resolve()) for line in listed)
 
 
+# ---------------------------------------------------------------------- capabilities
+
+
+def _with_toml_value(template_dir: Path, key: str, raw_value: str) -> None:
+    manifest = template_dir / "venue.toml"
+    text = manifest.read_text(encoding="utf-8")
+    updated, count = re.subn(
+        rf"^{re.escape(key)}\s*=.*$",
+        f"{key} = {raw_value}",
+        text,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    assert count == 1, f"{key} not found in {manifest}"
+    manifest.write_text(updated, encoding="utf-8")
+
+
+def _rendered_halves(out: Path, mode: str) -> list[tuple[Path, str, str, Path | None]]:
+    """Return ``(file_path, module_name, class_name, core_root)`` for each half in ``mode``."""
+    if mode == "sandbox":
+        return [(out / PACKAGE / "sandbox.py", f"{PACKAGE}.sandbox", "ExampleSandbox", None)]
+    if mode == "live":
+        return [(out / PACKAGE / "client.py", f"{PACKAGE}.client", "ExampleLive", None)]
+    return [
+        (
+            out / "core" / PACKAGE / "sandbox.py",
+            f"{PACKAGE}.sandbox",
+            "ExampleSandbox",
+            None,
+        ),
+        (
+            out / "external" / LIVE_PACKAGE / "client.py",
+            f"{LIVE_PACKAGE}.client",
+            "ExampleLive",
+            out / "core",
+        ),
+    ]
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("supports_quote", [False, True])
+def test_supports_quote_renders_in_all_modes(
+    mode: str, supports_quote: bool, tmp_path: Path
+) -> None:
+    """Every mode emits ``Capabilities.supports_quote`` from ``venue.toml``."""
+    template = tmp_path / "template"
+    shutil.copytree(TEMPLATE, template)
+    _with_toml_value(template, "supports_quote", "true" if supports_quote else "false")
+    out = tmp_path / mode
+    _render(mode, out, template_dir=template)
+
+    expected_literal = f"supports_quote={supports_quote},"
+    for path, module_name, cls_name, core_root in _rendered_halves(out, mode):
+        assert expected_literal in path.read_text(encoding="utf-8")
+        root = out / "core" if mode == "both" and core_root is None else out
+        if mode == "both" and core_root is not None:
+            root = out / "external"
+        env = _clean_env()
+        snippet = (
+            "import importlib, sys; "
+            + (
+                f"sys.path.insert(0, {str(core_root)!r}); "
+                f"sys.modules['vector_trading.connectors.venues.{PACKAGE}'] = "
+                f"importlib.import_module({PACKAGE!r}); "
+                if core_root is not None
+                else ""
+            )
+            + f"sys.path.insert(0, {str(root)!r}); "
+            + f"cls = getattr(importlib.import_module({module_name!r}), {cls_name!r}); "
+            + f"assert cls.capabilities.supports_quote is {supports_quote!r}"
+        )
+        probe = subprocess.run(
+            [sys.executable, "-c", snippet],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        assert probe.returncode == 0, f"{probe.stdout}\n{probe.stderr}"
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("raw_value", ['"true"', '"false"', "1", "0", '["false"]'])
+def test_supports_quote_rejects_non_boolean_values(
+    mode: str, raw_value: str, tmp_path: Path
+) -> None:
+    """Non-boolean ``supports_quote`` values in ``venue.toml`` fail rendering."""
+    template = tmp_path / "template"
+    shutil.copytree(TEMPLATE, template)
+    _with_toml_value(template, "supports_quote", raw_value)
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(RENDERER),
+            "--mode",
+            mode,
+            "--venue",
+            VENUE,
+            "--out",
+            str(tmp_path / "out"),
+            "--template-dir",
+            str(template),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert "supports_quote" in result.stderr
+    assert "boolean" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["supports_cancel", "supports_partial_fill", "supports_stream", "supports_quote"],
+)
+def test_capability_booleans_reject_non_boolean_values(field: str, tmp_path: Path) -> None:
+    """All boolean capability flags in ``venue.toml`` validate strict bool type."""
+    template = tmp_path / "template"
+    shutil.copytree(TEMPLATE, template)
+    _with_toml_value(template, field, '"false"')
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(RENDERER),
+            "--mode",
+            "live",
+            "--venue",
+            VENUE,
+            "--out",
+            str(tmp_path / "out"),
+            "--template-dir",
+            str(template),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 2
+    assert field in result.stderr
+    assert "boolean" in result.stderr
+
+
 # ---------------------------------------------------------------------- requirements
 
 
