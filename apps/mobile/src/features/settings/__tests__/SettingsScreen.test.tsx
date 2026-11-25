@@ -2,12 +2,17 @@ import React from "react";
 import { render, fireEvent, waitFor, act, cleanup } from "@testing-library/react-native";
 import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
+import * as Linking from "expo-linking";
 import { SettingsScreen } from "../SettingsScreen";
 import * as providerModule from "../../../connection/provider";
 import { ThemeProvider } from "../../../theme/ThemeProvider";
 
 jest.mock("expo-clipboard", () => ({
   setStringAsync: jest.fn().mockResolvedValue(true),
+}));
+
+jest.mock("expo-linking", () => ({
+  openURL: jest.fn(),
 }));
 
 jest.mock("expo-router", () => ({
@@ -63,6 +68,7 @@ describe("SettingsScreen (Spec 30 Section 6.10.10)", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    (Linking.openURL as jest.Mock).mockResolvedValue(true);
     (useRouter as jest.Mock).mockReturnValue({
       push: mockPush,
       replace: mockReplace,
@@ -207,6 +213,72 @@ describe("SettingsScreen (Spec 30 Section 6.10.10)", () => {
     await waitFor(() => {
       expect(mockUnpair).toHaveBeenCalledTimes(1);
       expect(mockReplace).toHaveBeenCalledWith("/pair");
+    });
+  });
+  describe("Documentation & Tutorial", () => {
+    const connectionWith = (pairing: providerModule.SafePairing | null) => ({
+      state: pairing ? "connected" : "unpaired",
+      pairing,
+      server: pairing ? mockServer : null,
+      meResponse: null,
+      error: null,
+      recentErrors: [],
+      unauthorizedNotice: null,
+      transport: null,
+      pair: jest.fn(),
+      unpair: mockUnpair,
+      retry: jest.fn(),
+      clearNotice: jest.fn(),
+    });
+
+    it("opens the http tutorial URL when the button is pressed", async () => {
+      const { getByTestId, getByText } = await renderScreen();
+
+      expect(getByText("Documentation & Tutorial")).toBeTruthy();
+      await act(async () => {
+        fireEvent.press(getByTestId("open-tutorial-button"));
+      });
+
+      expect(Linking.openURL).toHaveBeenCalledTimes(1);
+      expect(Linking.openURL).toHaveBeenCalledWith("http://192.168.1.50:8765/tutorial");
+    });
+
+    it("opens the https tutorial URL for an https pairing", async () => {
+      (providerModule.useConnection as jest.Mock).mockReturnValue(
+        connectionWith({ ...mockPairing, scheme: "https", host: "pc.example.net", port: 9443 })
+      );
+      const { getByTestId } = await renderScreen();
+
+      await act(async () => {
+        fireEvent.press(getByTestId("open-tutorial-button"));
+      });
+
+      expect(Linking.openURL).toHaveBeenCalledWith("https://pc.example.net:9443/tutorial");
+    });
+
+    it("disables the button and explains why when unpaired", async () => {
+      (providerModule.useConnection as jest.Mock).mockReturnValue(connectionWith(null));
+      const { getByTestId } = await renderScreen();
+
+      const button = getByTestId("open-tutorial-button");
+      expect(button.props.accessibilityState.disabled).toBe(true);
+      expect(getByTestId("settings-docs-hint")).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.press(button);
+      });
+      expect(Linking.openURL).not.toHaveBeenCalled();
+    });
+
+    it("shows an error hint when the browser cannot be opened", async () => {
+      (Linking.openURL as jest.Mock).mockRejectedValue(new Error("no browser"));
+      const { getByTestId, findByText } = await renderScreen();
+
+      await act(async () => {
+        fireEvent.press(getByTestId("open-tutorial-button"));
+      });
+
+      expect(await findByText(/Could not open the tutorial/)).toBeTruthy();
     });
   });
 });
