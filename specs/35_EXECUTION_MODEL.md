@@ -1,0 +1,464 @@
+# Spec 35: The Execution Model
+
+| | |
+|---|---|
+| **Status** | Ready. Amends D12 of [Spec 33](33_LIVE_CONNECTORS.md). A change needs a CCR (section 13). |
+| **Milestone** | M6 |
+| **Code** | `vector_trading/services/execution/` (`models.py`, `runtime.py`, `journal.py`, `plugins.py`, `testing.py`, `algos/`), `vector_trading/cli/commands/exec.py` |
+| **Amends** | [Spec 33](33_LIVE_CONNECTORS.md) D12, [Spec 15](15_PAPER_TRADING.md) sections 7 and 10 (CCR-35-1), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (CCR-35-2) |
+| **Related** | [Spec 33](33_LIVE_CONNECTORS.md) sections 3 to 9, [Spec 06](06_CAUSALITY_AND_PARITY.md) section 5, [Spec 15](15_PAPER_TRADING.md) sections 4.3 and 7, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) (bars), [CLI conventions](../docs/cli/01_conventions.md) section 5 |
+
+---
+
+## 1. Vocabulary
+
+These are the only terms this spec adds; every later section uses them and defines no other.
+
+| Term | Meaning |
+|---|---|
+| **parent** | one `ParentOrder`: symbol, side, total quantity, optional limit or limit cap, window, algo, options. The unit `pbt exec run` takes and the report describes. |
+| **child** | the `OrderRequest` derived from one slice; the only thing the connector service sees. |
+| **slice** | one planned piece of a parent: index, due time, quantity, price rule, weight. The set of slices is persisted before the first send. |
+| **window** | `[start, end)` plus the slice `interval`; aware UTC, `end > start`. |
+| **snapshot** | the immutable input of one decision: the clock reading, the instrument constraints, the touch or `None`, the closed bars strictly before that reading, and `reference_price`. |
+| **touch** | the `Quote` of a symbol: bid, ask, bid size, ask size, `at`. |
+| **journal** | the append-only JSONL file of one account under `<home>/connectors/`; rows of kind `plan`, `run_started`, `slice_*`, `run_*`. |
+| **plan row** | the journal's `plan` row: the persisted slice list and its content hash; a rerun reuses it. |
+| **report** | the `vt.exec.run.v1` document one parent returns. |
+
+## 2. Decision D14
+
+| ID | Decision |
+|---|---|
+| D14 | **An executor schedules; the service guards.** A parent order is advanced by a runtime that owns the clock, the sleeper and the connector service; an algorithm is a pure `decide(snapshot, state)` that owns no connector, no service, no clock and no I/O. Every child reaches a venue only through `ConnectorService.submit`, so D8 (halt, `live_enabled`, caps, daily caps, lock, audit row), D9 (idempotent ids, attribution) and D10 (normalized constraints) apply unchanged. |
+
+No algorithm holds a connector or the service; a half of the money path is not duplicated. The runtime
+is the only object in this package with a service handle, a clock and a sleeper, and it never builds a
+connector, opens a transport or reads a credential. `pbt live run` (D12) stays and becomes one executor
+among several (C24, section 13).
+
+## 3. Models
+
+All models are frozen dataclasses in `services/execution/models.py`, with `to_dict()`.
+
+```python
+Window(start, end, interval)
+ParentOrder(parent_id, account, symbol, side, qty, limit_price, window, algo, options)
+Slice(index, due_at, qty, price_rule, price, weight)
+Child(index, qty, price, order_type, tif)
+ChildState(index, client_order_id, qty, price, status, filled_qty)
+ParentState(parent, attempt, children, filled_qty, remaining_qty, next_index)
+Snapshot(at, constraints, quote, history, reference_price)
+Decision = Send(child) | Wait(until) | Finish(reason) | Refuse(code, message)
+```
+
+- `Decimal` everywhere money, price, quantity and weight appear; a `float` at construction is
+  `TypeError` (D5). `to_dict()` writes money as decimal strings and datetimes as `YYYY-MM-DDTHH:MM:SSZ`.
+- `Window`: aware UTC; `end > start`; `interval > 0`; the numbers of slices are computed in section 8.
+- `ParentOrder.account` is the `--account` target `<connector>:<account>`; `parent_id` is required by
+  the model and derived by the CLI when absent (section 7). `limit_price` is `None` or a `Decimal` on
+  the instrument's tick. `options` is a JSON-native mapping validated against the algorithm's
+  `options_schema`; an unknown key, a wrong type or an out-of-range value is `EXEC_PARAM` naming the
+  option.
+- `Slice.price_rule` is one of `market`, `limit`, `touch-join`, `touch-take`, `touch-clamped`;
+  `Slice.price` is the fixed limit (`limit` and the parent cap) and `None` for the market and touch
+  rules, where the price is resolved at send time. `Slice.weight` is the VWAP weight as a `Decimal`, or
+  `None` for the other algorithms.
+- `Child` is what becomes an `OrderRequest`: a resolved price (`None` for `MARKET`), an `OrderType` and
+  a `TimeInForce`. `ChildState.status` is a Spec 33 `OrderStatus`; `filled_qty` is the service's
+  reconciled value, never an estimate.
+- `Snapshot.history` is a tuple of `(at, close, volume)` tuples of `Decimal`, strictly ordered and
+  strictly before `Snapshot.at`; a gap is allowed (VWAP handles buckets), a future or out-of-order bar
+  is refused by the source before the algorithm sees it. `Snapshot.quote` is `None` or a `Quote` (C20,
+  section 9).
+- `Decision` is a closed union of exactly four values. A `Send` names the next unsent slice; a `Wait`
+  carries a future instant; a `Finish` carries a reason; a `Refuse` carries an `EXEC_*` code and a
+  message. No fifth value exists, and no decision carries a connector handle.
+
+## 4. `ExecutionAlgo`
+
+```python
+class ExecutionAlgo(Protocol):
+    name: str                                # [a-z0-9-]+, the five built-in names reserved
+    version: str
+    options_schema: Mapping[str, str]        # option -> int | decimal | str | enum
+    contract_revision: int
+    def validate(self, parent: ParentOrder, constraints: Constraints) -> None: ...
+    def plan(self, parent: ParentOrder, constraints: Constraints) -> tuple[Slice, ...]: ...
+    def decide(self, snapshot: Snapshot, state: ParentState) -> Decision: ...
+```
+
+- **Pure.** `validate`, `plan` and `decide` are synchronous, do no I/O, call no `datetime.now` and no
+  `random`, and hold no connector, service, clock or sleeper in scope. The same `(parent, constraints)`
+  produces the same plan — same slices, same order, same `Decimal` values — and the same
+  `(snapshot, state)` produces the same decision.
+- `validate` raises `EXEC_PARAM` naming the field. It checks the parent's own arithmetic: `qty` on
+  `step_size`, `limit_price` on `tick_size`, the window, the interval and every option. It is called
+  once, before the plan row.
+- `plan` returns the whole parent up front. The runtime persists it (section 11) and then walks it with
+  `decide`. A plan whose quantities do not sum to `qty` exactly, or whose slice times leave the window,
+  is `EXEC_PARAM` naming the algorithm; for an external algorithm it is `EXEC_PLUGIN` (section 12).
+- `decide` is total over the states the runtime can present and returns exactly one `Decision`. A
+  `Wait(until)` with `until <= snapshot.at` is `EXEC_PARAM`: a decision that cannot progress is refused,
+  never spun on.
+- `Send` must name the next unsent slice with the planned quantity and price rule. A deviation is
+  `EXEC_PLUGIN` naming the algorithm, refused before any submit; for a built-in it is unreachable.
+- `Finish` ends the sending phase. The runtime reconciles and decides the terminal state (section 6);
+  `Finish` is not itself `DONE`.
+
+## 5. Runtime
+
+```python
+ExecutionRuntime(service, source, clock, sleep_until, home)
+async def run(parent: ParentOrder, *, dry_run: bool = True) -> dict[str, Any]
+```
+
+- It is the only code with a clock, a sleeper and the service. It does not import
+  `vector_trading.connectors.base`, `.fake` or any venue module; the service is the only door to a
+  venue, and a grep test forbids the imports.
+- `clock` is the same callable the service gets, so the journal, the report and the service's own
+  `created_at` agree. One reading per step.
+- `sleep_until` is `async (datetime) -> None`. Production uses `asyncio.sleep`; tests advance a
+  `FakeClock` and never sleep.
+- `MarketSource.snapshot(target, symbol, at) -> Snapshot` is a protocol. The core source reads the
+  instrument constraints from `service.instruments(target)` through the one derivation helper that
+  `services/live.py` also uses, the touch through `service.quote(target, symbol)` (C21), and closed bars
+  through `services/ohlcv.bars`. Bars become `Decimal(repr(x))` at that boundary and nowhere else; no
+  float reaches a model.
+- A source that returns a future or out-of-order bar, a non-`Decimal` money field or a `Quote` at or
+  after `at` is refused before the algorithm sees it (`EXEC_PARAM`, zero sends), never reordered
+  silently.
+- `home` is the same `Settings.home` (`VT_HOME`) the service uses; the journal lives under it
+  (section 11).
+- **Test with no venue:** `execution/testing.py` ships `ScriptedSource`, `FakeClock` and
+  `run_algo(algo, parent, snapshots) -> list[Decision]`. Every algorithm has a table-driven test on it.
+  No network, no `sleep`.
+- **Dry run** never advances the clock: one snapshot, the full plan, and each slice goes through
+  `service.submit(dry_run=True)` so the guard verdict (`would_submit`) is in the report. The report has
+  the same shape as a live run.
+- The runtime's step loop is the only place that reads the clock, sleeps, calls `plan`/`decide`, writes
+  the journal and calls `service.submit`/`service.cancel`; an algorithm cannot reach any of them.
+
+## 6. Parent state machine
+
+```
+PLANNED ──▶ RUNNING ──▶ DONE
+                │        EXPIRED
+                └──────▶ STOPPED
+```
+
+| State | Meaning | Leaves when |
+|---|---|---|
+| `PLANNED` | `validate` passed and the plan row is durable; nothing sent. A dry run ends here. | the first child is attempted |
+| `RUNNING` | at least one child was attempted: sent, duplicate, refused or failed. | a terminal condition |
+| `DONE` | after the final reconcile `filled_qty == qty` and nothing rests. Exit 0. | never |
+| `EXPIRED` | the window ended, or the algorithm finished, with `filled_qty < qty`; open children were cancelled first, then reconciled through `open_orders` and `fills`. Exit 1 with `EXEC_UNFILLED`. | never |
+| `STOPPED` | a venue error, a halt, a no-touch refusal or a duplicate with different content. No further write of any kind. Exit is the error's own code. | never |
+
+- Terminal states are never left. A rerun of the same parent id is a new `attempt`: it starts at
+  `PLANNED`, reuses the persisted plan, reconciles through `open_orders` and `fills` before its first
+  decision and repeats the sent ids, so D9 answers `duplicate: true` instead of a second order.
+- `halted: true` in the report means the stop was `CONNECTOR_HALTED`; it is the one stop that also
+  forbids cancels (a cancel is a venue write).
+- `EXPIRED` cancels only the runtime's own unfilled children, through `service.cancel`; those cancels
+  are audited. A `STOPPED` run cancels nothing and reports the resting children it knows.
+- A dry run reports `state: "PLANNED"` and exits 0 even when a slice would be refused; the refusal is a
+  `skipped` slice in the report, not a failure of the command.
+
+## 7. Child ids, `OrderRequest` and the plan
+
+- `parent_id` matches `[a-z0-9-]{1,32}`. Given, it is used as is; absent, it is
+  `x-<sha256 of the canonical parent, first 12 hex>`, so the same command repeats the same id. The
+  canonical parent is the `ParentOrder` fields except `parent_id`, as JSON with sorted keys, money as
+  decimal strings, datetimes ending in `Z` and no whitespace.
+- A child id is `<parent_id>-<index:04d>` with `index` from 0. The venue-side mapping of ids stays the
+  venue's job (D9, `venue_client_order_id`).
+- `qty` must be a multiple of `step_size`; otherwise `EXEC_PARAM` naming `qty`, the step and the nearest
+  lower and upper multiples. A parent is never rounded silently.
+- **Plan row.** The first run writes it before any send (fields in section 11). A rerun with the same id
+  and the same `content_hash` reuses it: ids and contents repeat and the service answers
+  `duplicate: true`. A different hash is `EXEC_PARENT_CONFLICT`, nothing sent.
+- **Child to `OrderRequest`:**
+
+  ```python
+  OrderRequest(
+      client_order_id=child_id, symbol=parent.symbol, side=parent.side,
+      type=child.order_type, qty=child.qty, limit_price=child.price,
+      tif=child.tif, reduce_only=False, note=f"exec:{parent.parent_id}",
+  )
+  service.submit(parent.account, request, dry_run=dry_run,
+                 reference_price=snapshot.reference_price)
+  ```
+
+  `limit_price` is set exactly when the type is `LIMIT`.
+- **`reference_price`.** For a `MARKET` child it is the value the service uses to value the order
+  against the caps and `min_notional` (D10): the snapshot's touch mid when a valid touch exists, else
+  the last closed bar's close. The runtime passes exactly that `Decimal` to `service.submit` and records
+  it per child in the report and the journal, so a cap decision can be recomputed. The report never
+  recomputes it.
+- **Parent limit.** `market` with a `limit_price` is `EXEC_PARAM`. For `twap` and `vwap`, a child is
+  `LIMIT@limit_price IOC` when the parent has a limit (the cap, never worse) and `MARKET/DAY` when it has
+  none. For `best-bid-ask`, the touch price is clamped to the parent limit — never above it for a buy,
+  never below for a sell — and the slice records `price_rule: "touch-clamped"`.
+- The `note` is the one field that carries the parent id (`exec:<parent_id>`); it is sanitized like any
+  venue string when it comes back (D7).
+
+## 8. Algorithms
+
+Five built-ins live in `algos/`, one small class each, registered by name. Each has `validate`, `plan`,
+`decide` and a table-driven test on `run_algo`.
+
+| Name | Slices | Price rule | TIF |
+|---|---|---|---|
+| `market` | 1, due at `window.start` | `MARKET` | `DAY` |
+| `limit` | 1, due at `window.start` | `LIMIT@limit_price` (required) | `GTC`; the runtime cancels it at window end |
+| `best-bid-ask` | the TWAP grid | `join` (default): buy `LIMIT@bid`, sell `LIMIT@ask`; `take`: buy `LIMIT@ask`, sell `LIMIT@bid` | `GTC` for join, `IOC` for take |
+| `twap` | `n = floor((end - start) / interval)`, `n >= 1`; slice `i` due at `start + i * interval` | `MARKET/DAY`, or `LIMIT@limit_price IOC` with a parent limit | per price rule |
+| `vwap` | the same grid | weights from the volume profile; `MARKET/DAY`, or `LIMIT@limit_price IOC` | per price rule |
+
+- **TWAP quantity.** `q = floor_to_step(qty / n)` with `ROUND_DOWN` on `step_size`; the remainder goes
+  on the last slice, so the sum equals `qty` exactly. `q < min_qty`, or `q * reference_price <
+  min_notional`, is `EXEC_SLICE_TOO_SMALL` naming the largest workable `n`; the runtime never reduces
+  `n` silently.
+- **VWAP profile.** `w_i` is the mean volume of bucket `i` over `lookback_days` prior sessions (default
+  5, maximum 20), normalised to sum 1. It reads only dataset bars with `end <= window.start` — closed
+  and causal (Spec 06 section 5). Fewer than 3 usable sessions, or any empty bucket, is
+  `EXEC_NO_PROFILE` listing `sessions` and the empty `buckets`. `fallback=twap` is an explicit option;
+  it writes `profile: "uniform"` into both the plan row and the report. There is no implicit fallback.
+- **VWAP quantity.** `floor_to_step(qty * w_i)`, remainder on the last slice. A slice below `min_qty`
+  or `min_notional` is `EXEC_SLICE_TOO_SMALL` with `details.qty` set to the smallest slice and
+  `details.n` set to the grid count; the fix is a longer interval or a larger parent.
+- **Best bid/ask.** Prices round toward the passive side onto `tick_size` (a buy bid rounds down, a sell
+  ask rounds up). The runtime cancels its own prior unfilled child through `service.cancel` before the
+  next slice and at window end; every cancel is an audited row. It never cancels another order.
+- `interval` is required for `twap`, `vwap` and `best-bid-ask` (`EXEC_PARAM` naming `--interval`).
+  `market` and `limit` refuse it: one slice, and a slice schedule that does nothing is a parameter
+  error, not a no-op.
+- Every plan is deterministic and complete before the first send; `decide` may only resolve a touch
+  price or wait for the next due time.
+
+## 9. Touch source (C20, C21, C22)
+
+```python
+Quote(symbol, bid, ask, bid_size, ask_size, at)         # models.py, Decimals, aware UTC at
+Connector.quote(symbol) -> Quote | None                 # optional on the connector
+Capabilities.supports_quote: bool = False                # C20
+ConnectorService.quote(target, symbol) -> Quote | None   # C21
+```
+
+- **C20.** `Quote` is a frozen dataclass with `Decimal` prices and sizes and an aware UTC `at`; a float
+  is refused. `Connector.quote` is part of the protocol but not abstract: the base implementation
+  returns `None`, and a venue that has no touch leaves `supports_quote` false. A connector whose
+  `supports_quote` is true but whose `quote` returns a non-`Quote` fails behaviour 29.
+- **C21.** `ConnectorService.quote(target, symbol)` is authenticated, read-only and **writes no audit
+  row**; it is allowed while the account is halted, because the halt file stops submits, not reads. It
+  never asks a connector whose `supports_quote` is false (it returns `None`), shares the session and
+  credential path of the other reads, and a venue error keeps its code. It never opens an order path.
+- **C22.** Contract behaviour 29 runs for every connector whose `supports_quote` is true and asserts:
+  `Decimal` fields, `bid < ask`, positive prices and sizes, an aware `at`, the symbol sanitized per D7,
+  and **zero venue writes**. A connector whose `supports_quote` is false asserts the flag is `False`
+  and that `quote` returns `None`; the runtime's `EXEC_NO_QUOTE` is the refusal that follows.
+- **Snapshot.** The core source sets `Snapshot.quote` from `service.quote` and `reference_price` from
+  the touch mid — `(bid + ask) / 2` quantized to `tick_size` with `ROUND_HALF_UP` — when the touch is
+  valid, else the last closed bar's close. One value, recorded, never recomputed.
+- **No touch** means any of: `supports_quote` false, no quote (`None`), a quote older than
+  `max_quote_age_seconds` (runtime option, default 5, on the injected clock), or `bid >= ask` / a
+  non-positive price. Each is `Refuse("EXEC_NO_QUOTE")`: the run is `STOPPED`, exit 1, and **nothing is
+  submitted**. Never a market order, never a last-price fallback.
+- **Proven on the fake only.** Until EXE-05 implements `quote` on the core venues, best-bid-ask is
+  proven on the fake connector only; a real order must not be sold on it.
+
+## 10. Failure semantics
+
+Five cases, one answer each. A later code that meets a case does not choose again.
+
+| Case | State and action | Rows | Exit |
+|---|---|---|---|
+| Venue error on slice `k` (`VENUE_UNAVAILABLE`, `CONNECTOR_RATE_LIMITED`, `ORDER_REJECTED`, `ORDER_UNKNOWN`, an auth error) | `STOPPED`; no retry, no re-plan. An `UNKNOWN` must be reconciled by a person. A rerun resumes: sent slices return `duplicate: true`, slice `k` resends under its same id. | service `submit` row carrying the error code; journal `slice_failed`, `run_stopped`; slices after `k` `not_sent` | the error's own (5 or 1) |
+| Halt mid-window | the service raises `CONNECTOR_HALTED` on slice `k`; `STOPPED`, `halted: true`; **zero venue writes after it**; resting children are listed, not cancelled (a cancel is a write). | one service row (slice `k`, `sent: false`); journal `run_stopped` | 1 |
+| Cap refusal on slice `k` (`ORDER_CONSTRAINT`, any cap field) | **skip** slice `k` and keep the later slices; never re-plan, never roll the quantity forward. | one service row per refused slice; journal `slice_skipped{code, field}` | continues; the final state decides |
+| Window ends unfilled | cancel the open children, reconcile through `open_orders` and `fills`, `EXPIRED`, report `unfilled_qty`. | `cancel` rows; journal `run_expired` | **1**, `ok: false`, `error.code: "EXEC_UNFILLED"`, `error.details` = the full report |
+| Duplicate child id | same content: the slice is a duplicate, counted as sent, continue. Different content (`ORDER_DUPLICATE`): `STOPPED`. | service row with `duplicate: true`; journal `slice_duplicate` or `run_stopped{conflict}` | 0 / 1 |
+
+- **`EXEC_UNFILLED` is exit 1.** Exit 3 means "a check failed" ([CLI conventions](../docs/cli/01_conventions.md)
+  section 5): a risk or constraint check rejected something. A window that ends unfilled is a completed
+  run with a shortfall — the user changes the window, the slice count or the algorithm — so it is exit
+  1, keeps `ok: false`, `error.code: "EXEC_UNFILLED"` and the full report under `error.details`. Exit 3
+  keeps its meaning and `docs/cli/01_conventions.md` gains no new row.
+- An algorithm's own `Refuse` (`EXEC_NO_QUOTE`, `EXEC_NO_PROFILE`) takes the venue-error answer without a
+  service row, because nothing reached the service: `STOPPED`, journal `run_stopped{code}`, exit 1.
+- Exit 0 exactly for `DONE` and for every dry run. Exit 5 keeps meaning "retryable" and is carried by
+  the connector error that caused the stop; the runtime never maps a code by itself.
+- `errors` in the report is ordered by slice index, then by occurrence, and carries the connector's
+  `code`, `message` and `details` for every failure — including the ones that changed nothing.
+
+## 11. Journal, audit, report and dry run
+
+**The service's rows are the money audit.** `ConnectorService.AUDIT_ACTIONS` stays `{submit, cancel}`;
+every child attempt, a refusal included, writes one audit row through the service. The journal adds no
+audit row, the service never reads the journal, and a run with no child has no audit rows.
+
+**The journal records what never reached the service.** It is append-only JSONL at
+`<home>/connectors/<connector>-<account>.exec.jsonl`, in the same audit tree as the halt and order
+files; `home` is `Settings.home` (`VT_HOME`). It is created `0600`, opened with append semantics, and
+each row is written `\n`-terminated, flushed and `fsync`ed before the runtime proceeds.
+`report.journal.path` is this absolute path.
+
+Every row carries `schema: "vt.exec.journal.v1"`, `row`, `at`, `parent_id` and `attempt`. The plan row
+is its own schema:
+
+| Plan-row field | Type | Meaning |
+|---|---|---|
+| `row` | `"plan"` | the row kind |
+| `at` | datetime `Z` | when the plan was persisted |
+| `parent_id`, `attempt` | string, int | identity of the parent and this run |
+| `content_hash` | 64 hex | SHA-256 of the canonical plan (parent fields and slices, not `at`) |
+| `connector`, `account` | string | the `--account` target split |
+| `symbol`, `side`, `qty` | string | parent identity |
+| `window` | `{start, end, interval}` | datetimes `Z`, interval seconds |
+| `algo`, `options` | string, object | algorithm name and its validated options |
+| `slices` | list | `{index, due_at, qty, price_rule, price, weight}`, prices and weights as strings |
+| `contract_revision` | int | core's `CONTRACT_REVISION` at plan time |
+
+The other rows — `run_started`, `slice_due`, `slice_sent`, `slice_skipped`, `slice_failed`,
+`slice_duplicate`, `cancel_sent`, `run_done`, `run_expired`, `run_stopped` — carry the plan identity
+plus their own fields (`index`, `client_order_id`, `qty`, `price`, `code`, `field`, `message`,
+`duplicate`, `filled_qty`, `unfilled_qty`, `reason`). The journal is internal; it is not a CLI schema.
+
+**Corrupted rows.** A line that is not valid JSON, lacks `row`, lacks a required plan field, or carries
+a `content_hash` that is not 64 hex is `EXEC_PARENT_CONFLICT` with `details.reason: "plan_unreadable"`,
+`details.path` and `details.line`; **nothing is sent**. A truncated final line is the same error: a
+half-written plan cannot be proven. An unknown `row` value is skipped with a `WARNING` (forward
+compatibility), and a plan whose hash differs from the requested parent is the same error with
+`reason: "content_mismatch"`. The test truncates the plan line by one byte, reruns the same parent and
+asserts zero `service.submit` calls and the named error.
+
+**Report.** `vt.exec.run.v1`, one document per parent:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `parent_id`, `attempt` | string, int | identity |
+| `state` | enum | `PLANNED`, `RUNNING`, `DONE`, `EXPIRED`, `STOPPED` |
+| `algo`, `profile` | string | the algorithm and `touch` or `uniform` |
+| `connector`, `account`, `symbol`, `side`, `qty` | strings | the parent |
+| `window` | object | `start`, `end`, `interval` |
+| `filled_qty`, `unfilled_qty` | string | reconciled at the end |
+| `reference_price` | string or null | the first snapshot's value; each slice row carries its own |
+| `halted`, `dry_run` | bool | the stop cause, the mode |
+| `slices` | list | `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price`, `reference_price`, `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit`, `error` |
+| `totals` | object | `planned`, `sent`, `duplicate`, `skipped`, `failed`, `not_sent` |
+| `errors` | list | `code`, `message`, `details`, ordered |
+| `journal` | object | `path`, `plan_hash` |
+
+`plan_status` is one of `planned`, `sent`, `duplicate`, `skipped`, `failed`, `not_sent`,
+`would_submit`; `order_status` is a Spec 33 `OrderStatus` or `null`.
+
+**Dry run.** One snapshot, the full plan, every slice through `service.submit(dry_run=True)`, no clock
+advance, no sleep, no journal `slice_sent` (the journal gets the plan and `run_started` only). The
+report is the same document with `dry_run: true`, `state: "PLANNED"`, `would_submit` filled from the
+guard and `order_status: null`. It exits 0 even when a slice is `skipped`.
+
+## 12. External seam
+
+- Entry point group `vector_trading.execution`. A value is an `ExecutionAlgo` instance, a class, or a
+  zero-argument callable returning classes or a collection (the C1 shape). Loaded after the five
+  built-ins.
+- `plugins.discover_algos()` returns `dict[str, ExecutionAlgo]`, sorted by name, and validates `name`
+  (`[a-z0-9-]+`, the five built-in names reserved), a non-empty `version`, `options_schema` keys
+  `[a-z0-9_]+` with values in `{int, decimal, str, enum}`, and `contract_revision` equal to
+  `EXEC_CONTRACT_REVISION = 1`. A revision above or below is `EXEC_PLUGIN` naming the package and both
+  numbers.
+- A package that fails to import, a name collision or a failed `lint_algo` is `ExecutionPluginError`,
+  code `EXEC_PLUGIN`, naming the package and its exception class or the offending line; never a bare
+  `ImportError`, and never a traceback in `details` (D7's spirit).
+- An algorithm receives only `(snapshot, state)`. It has no service, connector, clock or sleeper in
+  scope, so it cannot submit, cancel, read a credential or advance time. `test_exec_plugins.py` loads a
+  fixture package and runs it against the fake; a deliberately wrong one (a float, a non-deterministic
+  id, a direct submit attempt) fails the seam.
+- `lint_algo(file)` is an AST check: it refuses imports of `vector_trading.connectors`, `httpx`,
+  `socket`, `time` and `random`, and calls to `datetime.now`. **`lint_algo` is a review gate, not
+  isolation.** In-process code can still import anything through a dynamic import or a C extension; a
+  hostile package needs a process boundary, which is out of scope and unproven here. Nothing in this
+  spec claims a sandbox.
+
+## 13. D12, the CLI and the CCR record
+
+**C24 — D12 stays.** `pbt live run` remains one shot, keeps its path (`services/live.py`) and its ids
+(`<connector>-<account>-<bar_epoch>-<symbol>-<n>`); "one shot" becomes one executor among several. Both
+it and `pbt exec run` reach venues only through `service.submit`, proven by
+`test_execution_runtime_only_calls_service` (removing the service call turns it red). `pbt live run`'s
+reference price stays the decision bar's close; this spec does not migrate it onto the executor.
+
+**CLI.**
+
+```
+pbt exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
+             --algo market|limit|best-bid-ask|twap|vwap --window START/END
+             [--interval 5m] [--limit-price D] [--parent-id ID]
+             [--touch join|take] [--lookback-days N] [--fallback twap]
+             [--max-quote-age-seconds 5] [--dry-run|--live] [--json]
+```
+
+`--dry-run` is the default; `--live` is the only switch that sends, and the service guard applies with
+no second switch. The report schema is `vt.exec.run.v1`, documented in `docs/cli/13_exec.md` with the
+schema row in `docs/cli/07_json_schemas.md`. **`--algo best-bid-ask` is proven on the fake connector
+only until EXE-05; do not run it against a real venue**, and the command's help says so.
+
+**Exit codes.** 0 for a `DONE` run and for every dry run; 1 for every `EXEC_*` code and for the
+connector/venue error that stopped the run (5 when that error is retryable); 4 for cancel; 2 for
+internal. `EXEC_UNFILLED` is 1 with `ok: false` and the full report in `error.details`.
+
+**C23 — error codes.** They are listed here and reach the CLI through the same `ConnectorError`-style
+mapping; `docs/cli/01_conventions.md` section 5 gains no new exit code and no new row.
+
+| Code | Class | Exit | `details` |
+|---|---|---|---|
+| `EXEC_PARAM` | `ExecutionError` | 1 | `field`, `value` |
+| `EXEC_NO_QUOTE` | `ExecutionError` | 1 | `symbol`, `reason` (`unsupported`, `missing`, `stale`, `inverted`) |
+| `EXEC_NO_PROFILE` | `ExecutionError` | 1 | `symbol`, `sessions`, `empty_buckets` |
+| `EXEC_SLICE_TOO_SMALL` | `ExecutionError` | 1 | `qty`, `n`, `max_n` (TWAP), `min_qty`, `min_notional` |
+| `EXEC_PARENT_CONFLICT` | `ExecutionError` | 1 | `parent_id`, `reason` (`content_mismatch`, `plan_unreadable`), `path`, `line` |
+| `EXEC_PLUGIN` | `ExecutionPluginError` | 1 | `package`, `algo`, `reason` |
+| `EXEC_UNFILLED` | `ExecutionUnfilled` | 1 | the full `vt.exec.run.v1` report |
+
+All subclass `ExecutionError`, which subclasses `VectorTradingError`, in
+`services/execution/errors.py`. No API route is added by this spec; a later card wraps the same service
+(D11).
+
+**CCR record.**
+
+| CCR | Change | Where |
+|---|---|---|
+| CCR-35-1 | The Rust order checks stay authoritative for `pbt live run`; executor children are guarded by the connector service only, with no second copy of the Spec 15 checks. | [Spec 15](15_PAPER_TRADING.md) sections 7 and 10 |
+| CCR-35-2 | `services/execution/` is a Python carve-out for scheduling: it holds no market, risk or accounting rule, and every money decision stays in the service or the Rust core. | [Spec 19](19_CODING_RULES.md) section 3, [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 |
+
+**Named gap.** Binance, OKX and DNSE implement no `quote` yet; EXE-05 (filed, blocked by CNX-02b)
+closes it for the venues whose API exposes a touch and sets `supports_quote` honestly. Until then the
+fake is the only proof of best-bid-ask, and the CLI sentence above is binding.
+
+## 14. Tests and checklist
+
+| Test | Proves |
+|---|---|
+| `tests/python/test_execution_models.py` | `Decimal` only (a float is `TypeError`), aware UTC, `to_dict()` strings and `Z`, the four `Decision` values. |
+| `tests/python/test_execution_algos.py` | Table-driven plans on `ScriptedSource`: TWAP sum equals `qty` with the remainder on the last slice; VWAP reads only bars with `end <= window.start`, refuses fewer than 3 sessions, honours `fallback=twap`; best-bid-ask join/take/clamp and tick rounding; `EXEC_SLICE_TOO_SMALL` names the largest workable `n`; `Wait` is never in the past. |
+| `tests/python/test_execution_runtime.py` | `test_execution_runtime_only_calls_service` (removing the call turns it red); a dry run sends nothing and exits 0; a halt mid-window leaves zero writes after it; a cap refusal skips one slice and keeps the later ones; a duplicate with the same content continues and with different content stops; a rerun repeats ids; the truncated plan row test (zero sends, `EXEC_PARENT_CONFLICT`, `plan_unreadable`); `reference_price` is recorded per child. |
+| `tests/python/test_exec_plugins.py` | A fixture algorithm package loads; a broken package, a collision and a reserved name are `EXEC_PLUGIN`; each `lint_algo` refusal is red; a direct-submit attempt has no service in scope. |
+| `tests/cli/test_exec.py` | A TWAP dry run against the fake asserts the report; a live run of the same parent differs only in `plan_status`/`duplicate`; `--live` without a cap refuses and sends nothing; `EXEC_UNFILLED` is exit 1 with `ok: false` and the report in `error.details`; `--algo best-bid-ask` on a venue without a touch is `EXEC_NO_QUOTE` with zero sends. |
+| `tests/python/test_connector_contract.py` | Behaviour 29 (C22) for every connector whose `supports_quote` is true, and the `False` flag plus the `None` quote for the others. |
+
+Checklist:
+
+- [ ] No algorithm imports a connector or the service; the runtime is the only holder, and the grep
+  test and `test_execution_runtime_only_calls_service` both pass.
+- [ ] A parent id rerun with the same content sends nothing new (`duplicate: true` on every child);
+  a different content is `EXEC_PARENT_CONFLICT` with zero sends.
+- [ ] A truncated plan row is `EXEC_PARENT_CONFLICT` (`plan_unreadable`) with zero sends.
+- [ ] A halt mid-window leaves zero venue writes after it, and the report says which children rest.
+- [ ] A cap refusal skips the slice and leaves the later slices intact; the run ends `EXPIRED` and
+  `EXEC_UNFILLED` when short.
+- [ ] Every `EXEC_UNFILLED` is exit 1, `ok: false`, with the full report in `error.details`; no new exit
+  code exists in `docs/cli/01_conventions.md`.
+- [ ] Best-bid-ask is proven on the fake only; the spec and the CLI help both say so until EXE-05.
+- [ ] `lint_algo` is described and used as a review gate; the spec claims no isolation.
+- [ ] `make check` stays network-free.

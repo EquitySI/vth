@@ -53,7 +53,7 @@ One command runs everything CI runs: `make check` (Rust and Python: format check
 | Rule | Reason |
 |---|---|
 | Import only from the same crate and module layer or a lower one ([Spec 02](02_ARCHITECTURE.md), section 1.1). **[CI]** | Keeps lanes independent |
-| The Python package `vector_trading/` contains only the launcher, lazy re-exports and stubs. No logic. **[CI]** Carve-out: `vector_trading/connectors/` holds the connector contract, registry and fake venues ([Spec 33](33_LIVE_CONNECTORS.md)); it contains no risk, accounting or market rule. | Everything else is Rust (D-46) |
+| The Python package `vector_trading/` contains only the launcher, lazy re-exports and stubs. No logic. **[CI]** Carve-out: `vector_trading/connectors/` holds the connector contract, the registry, the sandbox halves of venues with their wire mappings and the fake venues ([Spec 33](33_LIVE_CONNECTORS.md), [Spec 34](34_SANDBOX_LIVE_SPLIT.md)); `vector_trading/services/execution/` holds the execution scheduler ([Spec 35](35_EXECUTION_MODEL.md)); none of them contains a risk, accounting or market rule. | Everything else is Rust (D-46) |
 | Market rules, accounting, risk, the ledger, indicators, the data layer and the CLI are implemented in Rust only. Python code in the repository is alpha code or test code. (review) | One implementation of everything (D-46, D-43) |
 | No `pandas` and no `numpy` anywhere in the repository's Python files. Network crates only in `vt-io`'s Binance modules. **[CI]** | Decisions D-08, D-34 |
 | Disk, network and database access only in `vt-io` (and in `vt-cli` for printing and environment). `vt-core` and `vt-frame` are pure. **[CI]** | Everything else is pure computation and trivially testable |

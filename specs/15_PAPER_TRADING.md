@@ -187,6 +187,10 @@ to 8 are skipped (event `STALE_BAR`). A restart in the middle of the day must no
 
 Order type is `MARKET` only.
 
+> Changed by CCR-35-1 ([Spec 35](35_EXECUTION_MODEL.md) section 13). These checks stay authoritative
+> for `pbt live run`. A child order of an execution parent is guarded by the connector service only —
+> halt file, `live_enabled`, caps, daily caps, audit — and the executor does not copy this table.
+
 ## 8. State and control (`vt-io/src/paper_state.rs`)
 
 One SQLite file (default `./paper.sqlite3`).
@@ -255,6 +259,10 @@ authentication plan. Venues register through the connector registry (entry-point
 `vector_trading.connectors`), and the contract suite `ConnectorContract` replaces the planned broker
 contract test for Python venues. Rules that stay: no credentials in the state file, logs or events; a
 real-money connector needs its own design review before it is merged.
+
+> Changed by CCR-35-1 ([Spec 35](35_EXECUTION_MODEL.md) section 13). An execution child is not a custom
+> broker: it reaches a venue only through `ConnectorService.submit`, so the same service guard applies
+> and the order checks of section 7 are not copied into the executor.
 
 A new data source is still a class implementing `BarFeed` in `vector_trading/paper/feeds/<name>.py`.
 
