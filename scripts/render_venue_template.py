@@ -169,16 +169,21 @@ def _values(manifest: dict[str, Any], mode: str, half: str) -> dict[str, str]:
         "markets": ", ".join(f'"{item}"' for item in capabilities["markets"]),
         "order_types": _enums([str(item) for item in capabilities["order_types"]], "OrderType"),
         "tifs": _enums([str(item) for item in capabilities["tifs"]], "TimeInForce"),
-        "supports_cancel": _bool(capabilities.get("supports_cancel", True)),
-        "supports_partial_fill": _bool(capabilities.get("supports_partial_fill", False)),
-        "supports_stream": _bool(capabilities.get("supports_stream", False)),
+        "supports_cancel": _bool(capabilities.get("supports_cancel", True), "supports_cancel"),
+        "supports_partial_fill": _bool(
+            capabilities.get("supports_partial_fill", False), "supports_partial_fill"
+        ),
+        "supports_stream": _bool(capabilities.get("supports_stream", False), "supports_stream"),
+        "supports_quote": _bool(capabilities.get("supports_quote", False), "supports_quote"),
         "instrument_source": str(capabilities.get("instrument_source", "venue")),
         "capability_notes": str(capabilities.get("notes", "")).replace('"', "'"),
         "wire_path": str(manifest.get("wire", {}).get("path", f"{venue_id}/wire.py")),
     }
 
 
-def _bool(value: Any) -> str:
+def _bool(value: Any, key: str) -> str:
+    if not isinstance(value, bool):
+        raise RenderError(f"venue.toml: capabilities.{key} must be a boolean, got {value!r}.")
     return "True" if value else "False"
 
 
