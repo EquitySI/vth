@@ -6,7 +6,7 @@ export type TutorialBlock =
   | { kind: "paragraph"; text: string }
   | { kind: "heading"; text: string }
   | { kind: "bullets"; items: string[] }
-  | { kind: "code"; language: "bash" | "python" | "toml" | "json"; title?: string; code: string }
+  | { kind: "code"; language: "bash" | "python" | "yaml" | "toml" | "json"; title?: string; code: string }
   | { kind: "callout"; tone: "info" | "tip" | "warning"; title: string; text: string }
   | { kind: "table"; headers: string[]; rows: string[][] }
   | { kind: "terms"; items: { term: string; meaning: string }[] };

@@ -47,7 +47,7 @@ export const lesson05PaperConnectorsExecution: TutorialLesson = {
       kind: "bullets",
       items: [
         "Bước 1 - Backtest: Kiểm tra giả lập trên dữ liệu lịch sử tĩnh (đã đóng). Giúp kiểm chứng logic toán học và phân tích thống kê.",
-        "Bước 2 - Paper Trading: Chạy chiến lược theo luồng dữ liệu thời gian thực (realtime feed), sinh tín hiệu và đặt lệnh ảo (mock fills) theo đúng độ trễ và sổ lệnh của sàn giao dịch mà không dùng tiền thật.",
+        "Bước 2 - Paper Trading: Chạy chiến lược theo luồng dữ liệu thời gian thực (realtime feed), sinh tín hiệu và đặt lệnh ảo (mock fills) theo đúng độ trễ và order book (sổ lệnh) của sàn giao dịch mà không dùng tiền thật.",
         "Bước 3 - Live Execution: Kết nối tài khoản sàn thật thông qua Connectors có chốt chặn rủi ro (risk guards), áp dụng thuật toán chia nhỏ lệnh (TWAP, VWAP, best-bid-ask) để tối ưu chi phí thực thi.",
       ],
     },
@@ -63,8 +63,11 @@ export const lesson05PaperConnectorsExecution: TutorialLesson = {
       kind: "code",
       language: "bash",
       title: "Các lệnh điều khiển Paper Trading qua dòng lệnh",
-      code: `# Khởi động phiên giao dịch ảo với alpha đã chọn và nguồn dữ liệu realtime
-pbt paper start --alpha sample_momentum --data-live crypto_1h --profile binance_spot --initial-cash 10000
+      code: `# Khởi động phiên paper trading theo dataset được cập nhật bởi 'pbt data live' (bắt buộc có --max-order-value)
+pbt paper start --alpha sample_momentum --feed dataset:crypto_1d:follow --profile binance_spot --initial-cash 10000 --max-order-value 2000
+
+# Hoặc khởi động trực tiếp với live feed từ nguồn dữ liệu (live:SOURCE:MARKET:SYMBOLS[:INTERVAL])
+pbt paper start --alpha sample_momentum --feed live:binance:spot-usdt:BTCUSDT,ETHUSDT:1m --profile binance_spot --initial-cash 10000 --max-order-value 2000
 
 # Kiểm tra trạng thái hoạt động của phiên paper trading hiện tại
 pbt paper status
@@ -148,7 +151,7 @@ pbt connectors enable binance:main \\
   --live \\
   --i-understand-live-risk
 
-# 4. Khi xảy ra biến cố khẩn cấp: kích hoạt Cầu dao ngắt tự động (Kill Switch / Halt)
+# 4. Khi xảy ra biến cố khẩn cấp: kích hoạt kill switch (cầu dao ngắt / halt)
 pbt connectors halt binance:main --reason "Thị trường biến động cực đoan hoặc mất kết nối feed"
 
 # 5. Gỡ bỏ trạng thái dừng khẩn cấp khi hệ thống an toàn trở lại
@@ -166,7 +169,7 @@ pbt connectors resume binance:main`,
     },
     {
       kind: "paragraph",
-      text: "Trong giao dịch khối lượng lớn, việc gửi một lệnh mẹ (parent order) duy nhất ra thị trường sẽ làm sụp đổ sổ lệnh, gây ra trượt giá slippage khổng lồ. Lệnh pbt exec run cho phép chia nhỏ lệnh mẹ thành các lát lệnh con (child slices) theo các thuật toán thông minh:",
+      text: "Trong giao dịch khối lượng lớn, việc gửi một lệnh mẹ (parent order) duy nhất ra thị trường sẽ làm sụp đổ order book (sổ lệnh), gây ra trượt giá slippage khổng lồ. Lệnh pbt exec run cho phép chia nhỏ lệnh mẹ thành các lát lệnh con (child slices) theo các thuật toán thông minh:",
     },
     {
       kind: "bullets",
@@ -237,7 +240,7 @@ pbt exec run --account binance:main \\
         },
         {
           term: "best-bid-ask",
-          meaning: "Chiến lược thực thi bám sát mức giá chào mua cao nhất hoặc chào bán thấp nhất của sổ lệnh.",
+          meaning: "Chiến lược thực thi bám sát mức giá chào mua cao nhất hoặc chào bán thấp nhất của order book (sổ lệnh).",
         },
         {
           term: "join",
@@ -249,7 +252,7 @@ pbt exec run --account binance:main \\
         },
         {
           term: "GTC",
-          meaning: "Good 'Til Cancelled: Lệnh duy trì hiệu lực trên sổ lệnh cho đến khi khớp hết hoặc người dùng chủ động huỷ.",
+          meaning: "Good 'Til Cancelled: Lệnh duy trì hiệu lực trên order book (sổ lệnh) cho đến khi khớp hết hoặc người dùng chủ động huỷ.",
         },
         {
           term: "IOC",

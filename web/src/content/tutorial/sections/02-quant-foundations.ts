@@ -23,7 +23,7 @@ export const lesson02QuantFoundations: TutorialLesson = {
     "Sharpe ratio",
     "Sortino ratio",
     "Calmar ratio",
-    "winrate",
+    "win_rate",
     "profit factor",
     "max drawdown",
     "CAGR",
@@ -127,52 +127,52 @@ export const lesson02QuantFoundations: TutorialLesson = {
     },
     {
       kind: "paragraph",
-      text: "Để đánh giá một chiến lược quant có khả thi để triển khai vốn thật hay không, các quỹ định lượng chuyên nghiệp không chỉ nhìn vào tổng lợi nhuận (Total Return) mà phải xem xét tương quan giữa lợi nhuận và rủi ro phải gánh chịu.",
+      text: "Để đánh giá một chiến lược quant có khả thi để triển khai vốn thật hay không, các quỹ định lượng chuyên nghiệp không chỉ nhìn vào tổng lợi nhuận (Total Return) mà phải xem xét tương quan giữa lợi nhuận và rủi ro phải gánh chịu. Lưu ý rằng các ngưỡng giá trị nêu trong bảng dưới đây là quy tắc tham khảo mang tính kinh nghiệm (heuristic rules of thumb) phổ biến trong ngành, không phải ngưỡng cố định hay bảo chứng của nền tảng — ngưỡng thực tế luôn phụ thuộc vào thị trường, khung thời gian và khẩu vị rủi ro.",
     },
     {
       kind: "table",
-      headers: ["Chỉ số (Metric)", "Công thức / Định nghĩa", "Ngưỡng kỳ vọng của Quỹ Quant", "Ý nghĩa tài chính"],
+      headers: ["Chỉ số (Metric)", "Công thức / Định nghĩa", "Ngưỡng tham khảo theo kinh nghiệm (Heuristic)", "Ý nghĩa tài chính"],
       rows: [
         [
           "Sharpe ratio",
           "(Lợi nhuận trung bình - Lãi suất phi rủi ro) / Annual Volatility",
-          "> 1.5 (Tốt), > 2.0 (Xuất sắc)",
+          "Tham khảo: > 1.5 (Tốt), > 2.0 (Xuất sắc)",
           "Thước đo hiệu quả đầu tư trên mỗi đơn vị tổng rủi ro biến động.",
         ],
         [
           "Sortino ratio",
           "(Lợi nhuận - Lãi phi rủi ro) / Downside Volatility",
-          "> 2.0",
+          "Tham khảo: > 2.0",
           "Chỉ phạt những phiên biến động giảm giá gây lỗ, không phạt những phiên tăng vọt tích cực.",
         ],
         [
           "Calmar ratio",
           "CAGR / Max Drawdown",
-          "> 1.5",
+          "Tham khảo: > 1.5",
           "Tương quan giữa tốc độ tăng trưởng kép hàng năm và mức sụt giảm tài khoản lớn nhất từng gặp.",
         ],
         [
           "max drawdown (MDD)",
           "Sụt giảm % lớn nhất từ đỉnh vốn cao nhất (Peak) xuống đáy sâu nhất (Trough)",
-          "< 15% - 20%",
+          "Tham khảo: < 15% - 20%",
           "Mức chịu đựng tâm lý và giới hạn thanh lý rủi ro của nhà đầu tư.",
         ],
         [
-          "winrate",
+          "win_rate (win rate)",
           "Số giao dịch có lãi / Tổng số giao dịch",
-          "> 40% (nếu Trend), > 60% (nếu Mean Reversion)",
+          "Tham khảo: > 40% (nếu Trend), > 60% (nếu Mean Reversion)",
           "Tỷ lệ số lần dự đoán đúng hướng thị trường.",
         ],
         [
           "profit factor",
           "Tổng tiền lãi từ các trade thắng / Tổng tiền lỗ từ các trade thua",
-          "> 1.5 (Khả thi), > 2.0 (Bền vững)",
+          "Tham khảo: > 1.5 (Khả thi), > 2.0 (Bền vững)",
           "Hệ số cho biết cứ mỗi 1 đồng lỗ thì chiến lược kiếm lại được bao nhiêu đồng lãi.",
         ],
         [
           "CAGR",
           "Compound Annual Growth Rate",
-          "> 20% - 30%",
+          "Tham khảo: > 20% - 30%",
           "Tốc độ tăng trưởng kép bình quân mỗi năm đã tính đến hiệu ứng lãi kép.",
         ],
         [
@@ -186,8 +186,8 @@ export const lesson02QuantFoundations: TutorialLesson = {
     {
       kind: "callout",
       tone: "tip",
-      title: "Nghịch lý Winrate và Profit Factor",
-      text: "Một chiến lược theo sau xu hướng (Trend Following) có thể có winrate chỉ 35%, nhưng nhờ quy tắc cắt lỗ sớm và gồng lãi dài (tỷ lệ Win/Loss > 3.0), profit factor vẫn đạt trên 2.0 và Sharpe ratio rất cao. Ngược lại, chiến lược có winrate 90% nhưng lỗ một lần quét sạch tài khoản (như bán quyền chọn khống không phòng hộ) là cực kỳ nguy hiểm.",
+      title: "Nghịch lý win_rate và Profit Factor",
+      text: "Một chiến lược theo sau xu hướng (Trend Following) có thể có win_rate chỉ 35%, nhưng nhờ quy tắc cắt lỗ sớm và gồng lãi dài (theo kinh nghiệm, tỷ lệ Win/Loss > 3.0), profit factor vẫn có thể vượt 2.0 và Sharpe ratio rất cao. Ngược lại, chiến lược có win_rate 90% nhưng lỗ một lần quét sạch tài khoản (như bán quyền chọn khống không phòng hộ) là cực kỳ nguy hiểm.",
     },
     {
       kind: "terms",

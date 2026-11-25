@@ -10,8 +10,9 @@ export const lesson03FirstAlphaBacktest: TutorialLesson = {
   topic: "usage",
   readMinutes: 16,
   keyTerms: [
+    "pbt data sample",
+    "pbt data inspect",
     "pbt data download",
-    "pbt data preview",
     "pbt ohlcv sync",
     "pbt backtest",
     "Alpha",
@@ -20,7 +21,7 @@ export const lesson03FirstAlphaBacktest: TutorialLesson = {
     "MetricsGrid",
     "RiskPanel",
     "Runs",
-    "Studio",
+    "Alpha Studio",
   ],
   blocks: [
     {
@@ -35,14 +36,15 @@ export const lesson03FirstAlphaBacktest: TutorialLesson = {
       kind: "code",
       language: "bash",
       title: "Các lệnh CLI chuẩn bị dữ liệu lịch sử",
-      code: `# 1. Tạo tập dữ liệu mẫu crypto đa tài sản để làm quen
+      code: `# 1. Tạo tập dữ liệu mẫu tổng hợp (mặc định lưu tại data/sample_panel.parquet với dataset id 'sample_panel')
 pbt data sample
 
-# 2. Kiểm tra thông tin cấu trúc cột và dải thời gian của file Parquet
-pbt data inspect data/sample_crypto_panel.parquet
+# 2. Kiểm tra schema, số dòng và dải thời gian của file Parquet (theo đường dẫn) hoặc xem theo dataset id
+pbt data inspect data/sample_panel.parquet
+pbt data show sample_panel
 
-# 3. Hoặc tải dữ liệu thực tế từ Binance Spot (khung 1 giờ)
-pbt data download --source binance --market spot --symbols BTCUSDT,ETHUSDT,SOLUSDT --interval 1h --id crypto_1h
+# 3. Hoặc tải dữ liệu thực tế từ Binance Spot (market spot-usdt, khung 1 ngày)
+pbt data download --source binance --market spot-usdt --symbols BTCUSDT,ETHUSDT,SOLUSDT --interval 1d --id crypto_1d
 
 # 4. Đồng bộ các dataset đã tải vào kho OHLCV store tập trung
 pbt ohlcv sync
@@ -52,7 +54,7 @@ pbt ohlcv catalog`,
     },
     {
       kind: "paragraph",
-      text: "Trên Web UI, bạn có thể thực hiện thao tác tương tự bằng cách truy cập trang Datasets, bấm nút 'Download data', chọn nguồn dữ liệu (Binance, DNSE, SSI), nhập danh sách symbols và bấm Download. Tiến trình tải sẽ được hiển thị trực tiếp theo thời gian thực qua server-sent events (SSE). Sau đó, tại trang OHLCV store, bấm 'Sync datasets' để đưa toàn bộ thanh bar vào kho tập trung.",
+      text: "Trên Web UI, bạn có thể thực hiện thao tác tương tự bằng cách truy cập trang Datasets (/datasets), bấm nút 'Download data' (mở /datasets/download), chọn nguồn dữ liệu (Binance, DNSE, Vietnam, Yahoo), nhập danh sách symbols và bấm Download. Tiến trình tải sẽ được hiển thị trực tiếp theo thời gian thực qua luồng job SSE. Sau đó, tại trang OHLCV store (/ohlcv), bấm 'Sync datasets' để đưa toàn bộ thanh bar vào kho tập trung.",
     },
     {
       kind: "heading",
@@ -120,28 +122,28 @@ def sample_momentum(
       kind: "code",
       language: "bash",
       title: "Các câu lệnh chạy backtest trong thực tế",
-      code: `# Chạy backtest với tên alpha đã đăng ký trong alphas/
-pbt backtest --alpha sample_momentum --data data/sample_crypto_panel.parquet --profile binance_spot
+      code: `# Chạy backtest với tên alpha đã đăng ký trong alphas/ và dataset id trong data/
+pbt backtest --alpha sample_momentum --dataset sample_panel --profile binance_spot
 
-# Chạy trực tiếp từ đường dẫn tệp Python và ghi đè tham số với --set
-pbt backtest --strategy alphas/sample_momentum.py \\
-  --data data/sample_crypto_panel.parquet \\
+# Chạy trực tiếp từ tệp Python (--source / -s) và ghi đè tham số với --param / -P
+pbt backtest --source alphas/sample_momentum.py \\
+  --dataset sample_panel \\
   --profile binance_spot \\
-  --set lookback=30 \\
-  --set rsi_max=65.0 \\
-  --start 2024-01-01 \\
-  --end 2024-12-31
+  --param lookback=30 \\
+  --param rsi_max=65.0 \\
+  --from 2024-01-01 \\
+  --to 2024-12-31
 
 # Xuất báo cáo dưới dạng JSON chuẩn để tích hợp vào pipeline CI/CD
-pbt backtest --alpha sample_momentum --data data/sample_crypto_panel.parquet --profile binance_spot --json`,
+pbt backtest --alpha sample_momentum --dataset sample_panel --profile binance_spot --json`,
     },
     {
       kind: "heading",
-      text: "4. Trải nghiệm trên Web Studio & Cấu hình RiskPanel",
+      text: "4. Trải nghiệm trên Alpha Studio & Cấu hình RiskPanel",
     },
     {
       kind: "paragraph",
-      text: "Khi chuyển sang giao diện Web Studio (/studio), bạn sẽ có một môi trường tương tác đồ họa hoàn chỉnh:",
+      text: "Khi mở một chiến lược từ danh sách Alphas (/alphas) để vào Alpha Studio (/alphas/:name, ví dụ /alphas/sample_momentum), bạn sẽ có một môi trường tương tác đồ họa hoàn chỉnh:",
     },
     {
       kind: "bullets",
@@ -178,7 +180,7 @@ pbt backtest --alpha sample_momentum --data data/sample_crypto_panel.parquet --p
         [
           "trailing_stop_pct",
           "Ví dụ: 2.5%",
-          "Lệnh dừng lỗ trượt: bám sát theo mức giá đỉnh cao nhất đạt được kể từ khi mở vị thế.",
+          "Trailing stop (dừng lỗ trượt tự động): bám sát theo mức giá tốt nhất (best price) đạt được kể từ khi mở vị thế.",
         ],
         [
           "max_portfolio_dd_pct",
@@ -198,21 +200,21 @@ pbt backtest --alpha sample_momentum --data data/sample_crypto_panel.parquet --p
     },
     {
       kind: "paragraph",
-      text: "Mỗi phiên backtest hoàn thành sẽ được lưu thành một bản ghi Run trong lịch sử (trang Runs). Khi bấm vào chi tiết một Run (RunDetail), bạn có thể phân tích sâu toàn bộ hành vi của chiến lược:",
+      text: "Mỗi phiên backtest hoàn thành sẽ được lưu thành một bản ghi Run trong lịch sử (trang /runs). Khi bấm vào chi tiết một Run (/runs/:id), bạn có thể phân tích sâu toàn bộ hành vi của chiến lược:",
     },
     {
       kind: "bullets",
       items: [
         "Biểu đồ Equity Curve: Thể hiện sự tăng trưởng của giá trị tài sản ròng theo thời gian, đi kèm biểu đồ diện tích thể hiện mức sụt giảm drawdown tại từng thời điểm so với đỉnh vốn cao nhất (high watermark).",
-        "Bảng MetricsGrid: Tổng hợp trực quan 19 chỉ số hiệu năng bao gồm Total return, CAGR, Annual Volatility, Sharpe ratio, Sortino ratio, Max drawdown, Calmar ratio, VaR 95, Win rate, Profit factor, Win/Loss ratio, Turnover, Gross/Net exposure và Fees paid.",
-        "Sổ lệnh và Lịch sử Khớp (Fills & Trades): Cho phép kiểm tra từng lượt giao dịch round-trip (mua lúc nào, bán lúc nào, khối lượng bao nhiêu, giá vào/ra, lợi nhuận PnL và phí giao dịch chi trả).",
+        "Bảng MetricsGrid: Tổng hợp trực quan 19 chỉ số hiệu năng bao gồm Total return, CAGR, Annual Volatility, Sharpe ratio, Sortino ratio, Max drawdown, Calmar ratio, VaR 95, Win rate (win_rate), Profit factor, Win/Loss ratio, Turnover, Gross/Net exposure và Fees paid.",
+        "Lịch sử Khớp (Fills & Trades): Cho phép kiểm tra từng lượt giao dịch round-trip (mua lúc nào, bán lúc nào, khối lượng bao nhiêu, giá vào/ra, lợi nhuận PnL và phí giao dịch chi trả) mô phỏng theo order book (sổ lệnh).",
       ],
     },
     {
       kind: "callout",
       tone: "tip",
-      title: "Tiêu chí đánh giá sơ bộ một chiến lược khả thi",
-      text: "Một kết quả backtest được coi là khả quan bước đầu khi Sharpe ratio > 1.5, Profit factor > 1.8, Max drawdown < 20%, và số lượng trades đủ lớn (> 100 round trips) để đảm bảo ý nghĩa thống kê.",
+      title: "Quy tắc tham khảo khi đánh giá sơ bộ chiến lược",
+      text: "Theo quy tắc tham khảo mang tính kinh nghiệm (heuristic rule of thumb — không phải tiêu chuẩn cứng của nền tảng), một kết quả backtest thường được xem là đáng chú ý khi Sharpe ratio > 1.5, Profit factor > 1.8, Max drawdown < 20%, và số lượng round trips đủ lớn (> 100) để có ý nghĩa thống kê.",
     },
     {
       kind: "terms",

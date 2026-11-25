@@ -72,7 +72,7 @@ export const lesson04OptimizationAndValidation: TutorialLesson = {
     },
     {
       kind: "paragraph",
-      text: "Nếu hiệu năng trên out-of-sample (như Sharpe ratio hay CAGR) giảm không quá 20-30% so với in-sample, chiến lược có độ tin cậy cao. Ngược lại, nếu Sharpe ratio trên in-sample đạt 3.0 nhưng out-of-sample âm hoặc về 0, chắc chắn chiến lược đã bị overfitting.",
+      text: "Theo quy tắc tham khảo mang tính kinh nghiệm (heuristic rule of thumb), nếu hiệu năng trên out-of-sample (như Sharpe ratio hay CAGR) giữ ổn định hoặc giảm không quá 20-30% so với in-sample, chiến lược thường có độ tin cậy tốt hơn. Ngược lại, nếu Sharpe ratio trên in-sample đạt 3.0 nhưng out-of-sample âm hoặc về 0, rất có thể chiến lược đã bị overfitting.",
     },
     {
       kind: "heading",
@@ -96,28 +96,32 @@ export const lesson04OptimizationAndValidation: TutorialLesson = {
     },
     {
       kind: "paragraph",
-      text: "VectorTrading cung cấp công cụ tối ưu hóa không gian tham số phân tán tốc độ cao qua lệnh pbt optimize. Bạn có thể định nghĩa lưới quét (grid) cho nhiều tham số cùng lúc, lựa chọn hàm mục tiêu (objective) và áp đặt các ràng buộc (constraints):",
+      text: "VectorTrading cung cấp công cụ tối ưu hóa không gian tham số tốc độ cao qua lệnh pbt optimize. Bạn khai báo lưới quét cho từng tham số bằng các cờ --grid (-g) lặp lại theo cú pháp name=8..16:2 hoặc name=[1,2,3], lựa chọn hàm mục tiêu (--objective) và áp đặt ràng buộc giữa các tham số (--constraint, chỉ được tham chiếu tên tham số của alpha chứ không tham chiếu tên chỉ số hiệu năng như max_drawdown):",
     },
     {
       kind: "code",
       language: "bash",
       title: "Các câu lệnh tối ưu hoá tham số bằng pbt optimize",
-      code: `# Quét lưới tham số lookback và rsi_max với mục tiêu tối đa hóa Sharpe ratio
+      code: `# Quét lưới tham số lookback, ema_span và rsi_max với mục tiêu tối đa hóa Sharpe ratio
 pbt optimize --alpha sample_momentum \\
-  --data data/sample_crypto_panel.parquet \\
+  --dataset sample_panel \\
   --profile binance_spot \\
-  --grid "lookback=10,20,30:ema_span=30,50,100:rsi_max=60,70,80" \\
+  --grid "lookback=[10,20,30]" \\
+  --grid "ema_span=[30,50,100]" \\
+  --grid "rsi_max=60..80:10" \\
   --objective sharpe_ratio \\
   --test-frac 0.3 \\
   --min-trades 15
 
-# Tối ưu hóa có điều kiện ràng buộc: chỉ xét các bộ tham số có Max Drawdown <= 15%
-pbt optimize --strategy alphas/sample_momentum.py \\
-  --data data/sample_crypto_panel.parquet \\
+# Chạy từ tệp nguồn (--source) với --constraint chỉ tham chiếu tên tham số alpha (ví dụ lookback < ema_span)
+pbt optimize --source alphas/sample_momentum.py \\
+  --dataset sample_panel \\
   --profile binance_spot \\
-  --grid "lookback=15,20,25:top_pct=0.1,0.2,0.3" \\
+  --grid "lookback=10..30:5" \\
+  --grid "ema_span=[20,30,50]" \\
+  --grid "top_pct=[0.1,0.2,0.3]" \\
+  --constraint "lookback < ema_span" \\
   --objective calmar_ratio \\
-  --constraint "max_drawdown<=0.15" \\
   --test-frac 0.25`,
     },
     {
@@ -142,15 +146,15 @@ pbt optimize --strategy alphas/sample_momentum.py \\
     {
       kind: "bullets",
       items: [
-        "Nhận diện 'Cao nguyên Ổn định' (Robust Plateau): Vùng có màu sắc đậm đồng đều thể hiện các giá trị tham số lân cận nhau đều cho kết quả tốt. Đây là dấu hiệu của một chiến lược có tính khái quát cao và chịu được sự thay đổi điều kiện thị trường.",
-        "Cảnh giác với 'Đỉnh Nhọn Đơn Lẻ' (Isolated Sharp Peak): Nếu tại điểm lookback=20, Sharpe ratio vọt lên 2.8, nhưng tại lookback=19 và lookback=21 Sharpe ratio tụt dốc về 0.4, đây là biểu hiện kinh điển của overfitting. Tuyệt đối không chọn đỉnh nhọn này để giao dịch tiền thật.",
+        "Nhận diện robust plateau (cao nguyên ổn định): Vùng có màu sắc đậm đồng đều thể hiện các giá trị tham số lân cận nhau đều cho kết quả tốt. Đây là dấu hiệu của một chiến lược có tính khái quát cao và chịu được sự thay đổi điều kiện thị trường.",
+        "Cảnh giác với isolated sharp peak (đỉnh nhọn đơn lẻ): Nếu tại điểm lookback=20, Sharpe ratio vọt lên 2.8, nhưng tại lookback=19 và lookback=21 Sharpe ratio tụt dốc về 0.4, đây là biểu hiện kinh điển của overfitting. Tuyệt đối không chọn đỉnh nhọn này để giao dịch tiền thật.",
       ],
     },
     {
       kind: "callout",
       tone: "warning",
       title: "Nguyên tắc chọn bộ tham số cuối cùng",
-      text: "Đừng chọn bộ tham số đứng thứ 1 (Rank 1) chỉ vì điểm in-sample cao nhất. Hãy chọn bộ tham số nằm ở trung tâm của cao nguyên ổn định, có tỷ lệ suy giảm out-of-sample thấp nhất và số lượng trade vượt ngưỡng kiểm định thống kê.",
+      text: "Đừng chọn bộ tham số đứng thứ 1 (Rank 1) chỉ vì điểm in-sample cao nhất. Hãy chọn bộ tham số nằm ở trung tâm của robust plateau, có tỷ lệ suy giảm out-of-sample thấp nhất và số lượng trade vượt ngưỡng kiểm định thống kê.",
     },
     {
       kind: "terms",

@@ -75,19 +75,19 @@ export const lesson01PlatformArchitecture: TutorialLesson = {
     },
     {
       kind: "paragraph",
-      text: "Mọi trạng thái, dữ liệu, tệp cấu hình và nhật ký của VectorTrading đều được lưu trữ tập trung tại thư mục được trỏ bởi biến môi trường VT_HOME (mặc định là ~/.vector-trading nếu chưa thiết lập). Việc phân định rõ ràng các thư mục con giúp các quy trình backtest, paper trading và bot tự động hóa hoạt động tách biệt, không gây xung đột dữ liệu.",
+      text: "Mọi trạng thái, dữ liệu, tệp cấu hình và nhật ký của VectorTrading đều được lưu trữ tập trung tại thư mục được trỏ bởi biến môi trường VT_HOME (mặc định là thư mục làm việc hiện tại '.' theo load_settings() nếu chưa thiết lập; có thể ghi đè từng nhánh qua VT_DATA_DIR, VT_ALPHAS_DIR, VT_PROFILES_DIR và VT_DB_PATH). Việc phân định rõ ràng các thư mục con giúp các quy trình backtest, paper trading và bot tự động hóa hoạt động tách biệt, không gây xung đột dữ liệu.",
     },
     {
       kind: "code",
       language: "bash",
       title: "Cấu trúc thư mục chuẩn bên trong $VT_HOME",
       code: `$VT_HOME/
-├── data/              # Các tệp Parquet dataset tải về từ nguồn bên ngoài (Binance, DNSE, SSI, ...)
-├── ohlcv/             # OHLCV store: catalog SQLite và phân vùng Parquet tổng hợp
-├── runs/              # Lưu trữ kết quả artifact của các phiên backtest, check, optimize
-├── connectors/        # Tệp cấu hình tài khoản sàn mã hoá AES-GCM (<venue>-<account>.enc)
-├── profiles/          # Cấu hình thị trường tùy biến (YAML) ghi đè lên các built-in profiles
-└── bots/              # Định danh agent, bộ nhớ (memory), kỹ năng (skills) và prompt lịch trình`,
+├── data/              # Datasets (<id>.parquet, <id>.meta.json), vt.sqlite (runs/jobs DB), paper.sqlite3 và store/ (OHLCV bar store)
+├── alphas/            # Mã nguồn chiến lược alpha viết bằng Python (@register_alpha)
+├── profiles/          # Cấu hình thị trường tùy biến (YAML) mở rộng hoặc ghi đè built-in profiles
+├── connectors/        # Tài khoản sàn mã hoá AES-GCM (<connector>-<account>.enc), order audit & exec journals
+├── bots/              # Không gian làm việc của bots (<bot_id>/AGENT.md, bot.json, skills/, memory/, files/), .schedules/ & audit.log
+└── chat/              # Cấu hình harnesses (harnesses.json) và cơ sở dữ liệu hội thoại (chat.sqlite3)`,
     },
     {
       kind: "callout",
@@ -106,8 +106,8 @@ export const lesson01PlatformArchitecture: TutorialLesson = {
     {
       kind: "bullets",
       items: [
-        "Datasets: Các tệp Parquet hoặc CSV được tải về từ các nguồn dữ liệu cụ thể (như Binance Spot, Binance Futures, DNSE, SSI) hoặc sinh ra từ mã lệnh. Mỗi dataset có mã định danh (id), schema kiểm định và sidecar metadata ghi lại nguồn gốc tải về.",
-        "OHLCV store: Kho dữ liệu thanh bar tập trung toàn hệ thống. Mọi thanh bar sau khi được đồng bộ (sync) sẽ đưa vào một bảng duy nhất có khả năng truy vấn theo market, symbol, interval, mốc thời gian một cách cực kỳ tối ưu thông qua pbt ohlcv.",
+        "Datasets: Các tệp Parquet hoặc CSV lưu trong $VT_HOME/data/ được tải về từ các nguồn dữ liệu cụ thể (binance, dnse, vietnam, yahoo, synthetic) hoặc sinh ra từ mã lệnh. Mỗi dataset có mã định danh (id), schema kiểm định và sidecar metadata (.meta.json) ghi lại nguồn gốc tải về.",
+        "OHLCV store: Kho dữ liệu thanh bar tập trung toàn hệ thống đặt tại $VT_HOME/data/store/. Mọi thanh bar sau khi được đồng bộ (sync) sẽ đưa vào kho phân vùng theo interval với khả năng truy vấn theo market, symbol, interval, mốc thời gian một cách cực kỳ tối ưu thông qua pbt ohlcv.",
       ],
     },
     {
@@ -132,28 +132,29 @@ pbt profiles list`,
     },
     {
       kind: "paragraph",
-      text: "Mỗi thị trường có cấu trúc vi mô khác nhau: phí giao dịch (commission), trượt giá (slippage), quy định ký quỹ (margin), lãi suất vay qua đêm (funding rate), và lịch làm việc của sở giao dịch (trading calendar). Thay vì mã hoá cứng vào chiến lược alpha, VectorTrading đóng gói các thông số này vào các Profiles chuẩn hoá như binance_spot, binance_futures, vn_stock_hose, vn_derivatives.",
+      text: "Mỗi thị trường có cấu trúc vi mô khác nhau: phí giao dịch (maker/taker fee bps), quy định bán khống (allow_short), đòn bẩy tối đa (max_leverage), bước giá/khối lượng (tick_size, lot_size, min_notional), và lịch giao dịch (timezone, trading_sessions, weekmask, trading_days_per_year). Thay vì mã hoá cứng vào chiến lược alpha, VectorTrading đóng gói các thông số này vào các built-in Profiles chuẩn hoá dưới dạng YAML gồm: binance_spot, binance_perp, vn_stock_hose, vn_stock_hnx, vn_stock_upcom và vn_futures_vn30 (còn trượt giá slippage được cấu hình riêng qua BacktestConfig).",
     },
     {
       kind: "code",
-      language: "toml",
-      title: "Ví dụ cấu trúc Market Profile mẫu (trích lược profile YAML/TOML)",
-      code: `id = "binance_spot"
-name = "Binance Spot Market"
-currency = "USDT"
-exchange = "BINANCE"
+      language: "yaml",
+      title: "Ví dụ cấu trúc Market Profile chuẩn (tệp YAML trong profiles/)",
+      code: `market_id: binance_spot
+description: Binance spot market, default fee tier, USDT quote
+currency: USDT
 
-[fees]
-maker = 0.00075
-taker = 0.00100
+timezone: UTC
+trading_sessions: ["00:00-24:00"]
+weekmask: "1111111"
+trading_days_per_year: 365
 
-[slippage]
-model = "linear"
-factor = 0.0001
+allow_short: false
+max_leverage: 1.0
+lot_size: 0.00001
+min_notional: 5.0
+tick_size: 0.01
 
-[settlement]
-mode = "t_plus_0"
-fractional_shares = true`,
+taker_fee_bps: 10.0
+maker_fee_bps: 10.0`,
     },
     {
       kind: "heading",
@@ -167,7 +168,7 @@ fractional_shares = true`,
       kind: "bullets",
       items: [
         "pbt CLI: Công cụ dòng lệnh nhanh gọn dành cho quant researcher và devops, hỗ trợ xuất định dạng bảng Markdown hoặc JSON chuẩn qua cờ --json.",
-        "Web UI & Desktop App: Ứng dụng hiện đại xây dựng bằng React và Vite, tích hợp Monaco Editor trong Studio, bảng trực quan hoá Overview, Runs, Optimize, Paper, Connectors, Bots.",
+        "Web UI & Desktop App: Ứng dụng hiện đại xây dựng bằng React và Vite, tích hợp Monaco Editor trong Alpha Studio (/alphas/:name), cùng các trang Overview (/), Optimize (/optimize), Runs (/runs), Paper (/paper), Connectors (/connectors), OHLCV store (/ohlcv), Datasets (/datasets), Profiles (/profiles), Bots (/bots, /bots/schedules) và Agent Chat (/chat).",
         "Mobile App: Ứng dụng di động theo dõi danh mục, giám sát phiên paper trading, cảnh báo trạng thái và tương tác với Agent Chat.",
         "Terminal TUI: Giao diện trực quan trong terminal bằng Rust, phù hợp khi thao tác trên máy chủ headless.",
       ],

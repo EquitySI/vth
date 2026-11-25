@@ -97,7 +97,7 @@ export const GLOSSARY_TERMS: GlossaryItem[] = [
   {
     term: "slippage",
     topic: "quant",
-    meaning: "Độ trượt giá: mức chênh lệch bất lợi giữa giá kỳ vọng khi phát lệnh và mức giá khớp thực tế trên sổ lệnh của sàn.",
+    meaning: "Độ trượt giá: mức chênh lệch bất lợi giữa giá kỳ vọng khi phát lệnh và mức giá khớp thực tế trên order book (sổ lệnh) của sàn.",
   },
   {
     term: "commission",
@@ -117,7 +117,7 @@ export const GLOSSARY_TERMS: GlossaryItem[] = [
   {
     term: "market order",
     topic: "usage",
-    meaning: "Lệnh thị trường: ưu tiên khớp ngay lập tức tại mức giá đối ứng tốt nhất hiện có trên sổ lệnh.",
+    meaning: "Lệnh thị trường: ưu tiên khớp ngay lập tức tại mức giá đối ứng tốt nhất hiện có trên order book (sổ lệnh).",
   },
   {
     term: "limit order",
@@ -165,9 +165,9 @@ export const GLOSSARY_TERMS: GlossaryItem[] = [
     meaning: "Tỷ số giữa tốc độ tăng trưởng kép hàng năm (CAGR) và độ sụt giảm tối đa (max drawdown).",
   },
   {
-    term: "winrate",
+    term: "win_rate",
     topic: "quant",
-    meaning: "Tỷ lệ phần trăm số giao dịch sinh lãi trên tổng số giao dịch đã thực hiện trong kỳ.",
+    meaning: "Win rate: Tỷ lệ phần trăm số giao dịch sinh lãi trên tổng số giao dịch đã thực hiện trong kỳ.",
   },
   {
     term: "profit factor",
@@ -257,12 +257,12 @@ export const GLOSSARY_TERMS: GlossaryItem[] = [
   {
     term: "best-bid-ask",
     topic: "usage",
-    meaning: "Chiến lược thực thi lệnh bám sát mức giá chào mua cao nhất hoặc chào bán thấp nhất của sổ lệnh.",
+    meaning: "Chiến lược thực thi lệnh bám sát mức giá chào mua cao nhất hoặc chào bán thấp nhất của order book (sổ lệnh).",
   },
   {
     term: "touch",
     topic: "usage",
-    meaning: "Cơ chế tương tác với hàng đợi giá của sổ lệnh: touch join (đặt lệnh cùng hàng đợi) hoặc touch take (ăn qua spread).",
+    meaning: "Cơ chế tương tác với hàng đợi giá của order book (sổ lệnh): touch join (đặt lệnh cùng hàng đợi) hoặc touch take (ăn qua spread).",
   },
   {
     term: "join",
@@ -272,7 +272,7 @@ export const GLOSSARY_TERMS: GlossaryItem[] = [
   {
     term: "take",
     topic: "usage",
-    meaning: "Chủ động khớp ngay lập tức vào lệnh đối ứng của sổ lệnh (Taker), chấp nhận trả phí cao hơn để khớp nhanh.",
+    meaning: "Chủ động khớp ngay lập tức vào lệnh đối ứng của order book (sổ lệnh) (Taker), chấp nhận trả phí cao hơn để khớp nhanh.",
   },
   {
     term: "TWAP",
@@ -302,7 +302,7 @@ export const GLOSSARY_TERMS: GlossaryItem[] = [
   {
     term: "kill switch",
     topic: "usage",
-    meaning: "Cầu dao ngắt khẩn cấp: phong tỏa toàn bộ quyền đặt lệnh mới khi phát hiện sự cố hệ thống hoặc thị trường bất thường.",
+    meaning: "Cơ chế chốt chặn khẩn cấp (kill switch / halt): phong tỏa toàn bộ quyền đặt lệnh mới khi phát hiện sự cố hệ thống hoặc thị trường bất thường.",
   },
   {
     term: "halt",

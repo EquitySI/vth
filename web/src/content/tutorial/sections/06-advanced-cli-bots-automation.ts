@@ -31,7 +31,7 @@ export const lesson06AdvancedCliBotsAutomation: TutorialLesson = {
     },
     {
       kind: "paragraph",
-      text: "VectorTrading được thiết kế theo nguyên lý 'The CLI is the one interface' (Quyết định D-69). Mọi câu lệnh của pbt đều hỗ trợ cờ --json để xuất kết quả dưới dạng cấu trúc phong bì chuẩn (envelope format) với định danh phiên bản nghiêm ngặt: vt.<topic>.<action>.v1. Điều này cho phép các kỹ sư DevOps và Quant dễ dàng viết kịch bản bash/Python để tích hợp vào hệ thống CI/CD tự động.",
+      text: "VectorTrading được thiết kế theo nguyên lý 'The CLI is the one interface' (Quyết định D-69). Mọi câu lệnh của pbt đều hỗ trợ cờ --json để xuất kết quả dưới dạng cấu trúc phong bì chuẩn (envelope format) với định danh schema phiên bản hóa rõ ràng theo từng lệnh — ví dụ vt.backtest.v1, vt.optimize.v1, vt.check.v1, vt.runs.list.v1, vt.bots.schedules.add.v1, vt.exec.run.v1, và vt.error.v1 khi có lỗi. Điều này cho phép các kỹ sư DevOps và Quant dễ dàng viết kịch bản bash/Python để tích hợp vào hệ thống CI/CD tự động.",
     },
     {
       kind: "code",
@@ -39,14 +39,15 @@ export const lesson06AdvancedCliBotsAutomation: TutorialLesson = {
       title: "Cấu trúc phong bì chuẩn (Standard JSON Envelope) trả về từ pbt --json",
       code: `{
   "ok": true,
-  "schema": "vt.backtest.run.v1",
+  "schema": "vt.backtest.v1",
   "data": {
-    "run_id": "run-20261125-183042-8a9f",
+    "run_id": "r_8a9f1830",
     "alpha": "sample_momentum",
+    "profile": "binance_spot",
     "metrics": {
       "sharpe_ratio": 1.842,
       "sortino_ratio": 2.415,
-      "max_drawdown": 0.142,
+      "max_drawdown": -0.142,
       "cagr": 0.384,
       "win_rate": 0.542,
       "profit_factor": 1.954
@@ -61,19 +62,19 @@ export const lesson06AdvancedCliBotsAutomation: TutorialLesson = {
       code: `#!/usr/bin/env bash
 set -euo pipefail
 
-# Chạy backtest và trích xuất trực tiếp Sharpe ratio và Max Drawdown qua jq
-RESULT=$(pbt --json backtest --alpha sample_momentum --data data/sample_crypto_panel.parquet --profile binance_spot)
+# Chạy backtest với cờ --json ở cuối lệnh và trích xuất Sharpe ratio cùng Max Drawdown (số âm) qua jq
+RESULT=$(pbt backtest --alpha sample_momentum --dataset sample_panel --profile binance_spot --json)
 
 SHARPE=$(echo "$RESULT" | jq -r '.data.metrics.sharpe_ratio')
 MAX_DD=$(echo "$RESULT" | jq -r '.data.metrics.max_drawdown')
 
 echo "Đánh giá chiến lược: Sharpe = $SHARPE, Max Drawdown = $MAX_DD"
 
-# Kiểm tra điều kiện triển khai tự động (Quality Gate)
-if (( $(echo "$SHARPE > 1.5" | bc -l) )) && (( $(echo "$MAX_DD < 0.20" | bc -l) )); then
-  echo "Chiến lược đạt chuẩn chất lượng. Đủ điều kiện chuyển sang Paper Trading!"
+# Ngưỡng kiểm tra chất lượng tham khảo theo kinh nghiệm (heuristic quality gate)
+if (( $(echo "$SHARPE > 1.5" | bc -l) )) && (( $(echo "$MAX_DD > -0.20" | bc -l) )); then
+  echo "Chiến lược đạt ngưỡng tham khảo. Đủ điều kiện chuyển sang Paper Trading!"
 else
-  echo "Chiến lược không đạt tiêu chuẩn an toàn!" >&2
+  echo "Chiến lược chưa đạt ngưỡng tham khảo!" >&2
   exit 1
 fi`,
     },
@@ -90,8 +91,8 @@ fi`,
       items: [
         "Chief of staff (Father): Bot đặc biệt có định danh cố định father, nắm quyền quản trị tối cao đối với toàn bộ hệ thống. Chief of staff có thể tạo, chỉnh sửa phòng ban, phân công nhiệm vụ và quản lý quyền của các bot cấp dưới.",
         "Departments (Phòng ban): Nhóm các bot theo phân hệ chuyên môn (ví dụ: Quant Research, Risk Management, Execution Operations). Trưởng bộ phận (Department Head) có quyền quản lý các bot trong nội bộ phòng ban của mình.",
-        "Biệt lập không gian làm việc: Mỗi bot sở hữu một thư mục riêng biệt tại $VT_HOME/bots/<bot_id>/ chứa các tệp instructions.md (hướng dẫn hành vi), skills/ (kỹ năng công cụ), memory/ (bộ nhớ dài hạn) và lịch sử trò chuyện.",
-        "Agent Chat đa mô hình (Spec 29): Tương tác trực tiếp với các mô hình ngôn ngữ lớn hàng đầu thông qua các harness chuyên biệt như agy, claude, codex, omp, opencode, grok, qwen, devin.",
+        "Biệt lập không gian làm việc: Mỗi bot sở hữu một thư mục riêng biệt tại $VT_HOME/bots/<bot_id>/ chứa các tệp AGENT.md (hướng dẫn hành vi), bot.json, skills/ (kỹ năng công cụ), memory/ (bộ nhớ dài hạn) và files/ (tệp làm việc), còn lịch trình nằm tại $VT_HOME/bots/.schedules/ (quản lý trên Web tại /bots, /bots/:id và /bots/schedules).",
+        "Agent Chat đa mô hình (Spec 29): Tương tác trực tiếp với các mô hình ngôn ngữ lớn hàng đầu thông qua các harness chuyên biệt như agy, claude, codex, omp, opencode, grok, qwen, devin (giao diện Web tại /chat).",
         "Schedules: Cơ chế lập lịch tự động kích hoạt lượt trò chuyện hoặc thực thi tác vụ không cần người điều khiển (non-interactive chat turn) theo biểu thức cron hoặc chu kỳ định kỳ.",
       ],
     },
@@ -102,16 +103,22 @@ fi`,
       code: `# Liệt kê danh sách các bot đang hoạt động trong hệ thống
 pbt bots list
 
-# Tạo một bot mới thuộc phòng ban nghiên cứu định lượng
-pbt bots create --name momentum_specialist --department quant_research
+# Tạo phòng ban và một bot mới (ID chỉ dùng chữ thường, số và dấu gạch ngang)
+pbt departments create quant-research --name "Quant Research"
+pbt bots create momentum-specialist --name "Momentum Specialist" --department quant-research
 
-# Thiết lập lịch tự động rebalance danh mục vào 08:00 sáng từ thứ Hai đến thứ Sáu
-pbt schedules add --bot momentum_specialist \\
+# Lưu prompt vào files/ của bot rồi gắn lịch tự động bằng --prompt-file (hoặc truyền '-' từ stdin)
+pbt bots files write momentum-specialist prompts/daily-rebalance.md - < prompt.md
+pbt bots schedules add momentum-specialist daily-rebalance \\
   --cron "0 8 * * 1-5" \\
-  --prompt "Kiểm tra dữ liệu mới, tính toán tỷ trọng alpha và thực hiện rebalance danh mục"
+  --prompt-file prompts/daily-rebalance.md
 
-# Xem lịch sử các lượt chạy theo lịch trình
-pbt schedules runs --bot momentum_specialist`,
+# Hoặc đọc trực tiếp prompt từ stdin qua tham số '-'
+pbt bots schedules add momentum-specialist daily-rebalance - \\
+  --cron "0 8 * * 1-5" <<< "Kiểm tra dữ liệu mới, tính toán tỷ trọng alpha và rebalance danh mục"
+
+# Xem lịch sử các lượt chạy theo lịch trình của bot
+pbt bots schedules runs momentum-specialist`,
     },
     {
       kind: "heading",
@@ -127,29 +134,35 @@ pbt schedules runs --bot momentum_specialist`,
       title: "Khung mã nguồn chuẩn cho một Custom ExecutionAlgo",
       code: `from decimal import Decimal
 from typing import Mapping
-from vector_trading.execution.protocol import (
-    Constraints,
+
+from vector_trading.connectors.models import Constraints, OrderType, TimeInForce
+from vector_trading.services.execution import (
+    EXEC_CONTRACT_REVISION,
+    Child,
     Decision,
     ExecutionAlgo,
+    Finish,
+    HistoryPlanner,
     ParentOrder,
     ParentState,
+    Send,
     Slice,
     Snapshot,
-    Send,
-    Finish,
+    Wait,
 )
 
 
 class CustomIcebergAlgo:
-    """Thuật toán Iceberg tuỳ biến: chỉ hiển thị một phần nhỏ khối lượng lên sổ lệnh."""
+    """Thuật toán Iceberg tuỳ biến: chỉ hiển thị một phần nhỏ khối lượng lên order book (sổ lệnh)."""
 
     name: str = "custom-iceberg"
     version: str = "1.0.0"
-    contract_revision: int = 1
+    contract_revision: int = EXEC_CONTRACT_REVISION
     options_schema: Mapping[str, str] = {
         "display_qty": "decimal",
         "variance_pct": "decimal",
     }
+    plan_with_history: HistoryPlanner | None = None
 
     def validate(self, parent: ParentOrder, constraints: Constraints) -> None:
         # Kiểm tra bước giá, bước khối lượng và các ràng buộc hợp lệ
@@ -159,16 +172,26 @@ class CustomIcebergAlgo:
     def plan(self, parent: ParentOrder, constraints: Constraints) -> tuple[Slice, ...]:
         # Lập kế hoạch chia nhỏ lệnh mẹ thành các lát cắt con thuần tuý (pure function)
         # Toàn bộ tổng khối lượng các lát cắt phải khớp chính xác với parent.qty
-        slices = []
-        # Logic tính toán các lát cắt slice tại đây...
+        slices: list[Slice] = []
+        # Logic tính toán các lát cắt Slice tại đây...
         return tuple(slices)
 
     def decide(self, snapshot: Snapshot, state: ParentState) -> Decision:
-        # Hàm thuần khiết: nhận trạng thái hiện tại và đưa ra quyết định tiếp theo
-        if state.is_complete:
-            return Finish(reason="All slices executed")
-        next_slice = state.next_unsent_slice()
-        return Send(slice=next_slice)`,
+        # Hàm thuần khiết: dùng state.remaining_qty, state.next_index và state.children
+        parent = state.parent
+        if state.remaining_qty <= Decimal("0"):
+            return Finish(reason="plan-complete")
+        if snapshot.at >= parent.window.end:
+            return Finish(reason="window-end")
+        # Xây dựng Child tiếp theo dựa trên state.next_index và trả về Send(child=...)
+        child = Child(
+            index=state.next_index,
+            qty=min(state.remaining_qty, Decimal(parent.options.get("display_qty", state.remaining_qty))),
+            price=parent.limit_price,
+            order_type=OrderType.LIMIT if parent.limit_price is not None else OrderType.MARKET,
+            tif=TimeInForce.GTC if parent.limit_price is not None else TimeInForce.IOC,
+        )
+        return Send(child=child)`,
     },
     {
       kind: "callout",
@@ -192,11 +215,13 @@ class CustomIcebergAlgo:
       kind: "table",
       headers: ["Tệp mẫu trong template", "Trách nhiệm và Nội dung cần hiện thực"],
       rows: [
-        ["venue.toml", "Khai báo định danh sàn (venue id), tên hiển thị, các tính năng hỗ trợ và cấu hình URL của Sandbox và Live."],
-        ["wire.py.tmpl", "Xử lý kết nối mạng HTTP/WebSocket cấp thấp: ký chữ ký điện tử HMAC/RSA, gửi request và chuyển đổi mã lỗi sàn."],
-        ["half.py.tmpl", "Hiện thực lớp logic cho từng môi trường (SandboxHalf và LiveHalf), xử lý xác thực và quản lý phiên."],
-        ["base.py.tmpl", "Lớp adapter chuẩn hóa: hiện thực các phương thức authenticate, doctor, account, instruments, submit, cancel, orders, fills, và quote (kèm cờ supports_quote)."],
-        ["testing.py.tmpl", "Bộ kiểm thử tự động (TestSuite) xác minh rằng connector mới đáp ứng 100% hợp đồng kỹ thuật Spec 33."],
+        ["venue.toml", "Khai báo id, name, version, description, environments, [hosts], [base_urls], [markers], [capabilities] (bao gồm supports_quote) và [wire]."],
+        ["wire.py.tmpl", "Phần mapping bị niêm phong (sealed): HOSTS, MARKERS, sign, các hàm parse_*, map_status, map_error / ERROR_TABLE và fills_cursor."],
+        ["base.py.tmpl", "Lớp flow dùng chung kế thừa VenueBase: hiện thực connect, close, auth, instruments, constraints, account, submit, cancel, open_orders, fills_since, doctor (dùng request_headers())."],
+        ["half.py.tmpl", "Khai báo lớp half theo từng môi trường (SANDBOX hoặc LIVE): id, version, contract_revision, fields, auth_steps, capabilities (bao gồm supports_quote) và base_urls."],
+        ["testing.py.tmpl", "Bộ kiểm thử hợp đồng Spec 33 gồm Mock (httpx.MockTransport), ContractCase(ConnectorContract) và test_registry_gate_contract_revision."],
+        ["NOTES.md.tmpl", "Checklist hướng dẫn sinh ra (NOTES.md) theo từng chế độ render (sandbox, live, both) liệt kê các mục # FILL: và quy tắc không được vi phạm."],
+        ["REQUIREMENTS.md", "Tài liệu đặc tả các thẻ # REQ:<name> được kiểm tra đột biến (mutation-tested) bởi tests/python/test_venue_template.py."],
       ],
     },
     {
