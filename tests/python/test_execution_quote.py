@@ -23,14 +23,35 @@ from vector_trading.connectors.models import (
     Environment,
     OrderType,
     Quote,
+    Side,
     TimeInForce,
 )
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.services.execution import (
+    CoreSource,
+    ExecutionRuntime,
+    FakeClock,
+    ParentOrder,
+    Window,
+)
 from vector_trading.services.execution.source import max_quote_age
+from vector_trading.services.settings import Settings
 
 T0 = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
 CREDS = {"api_key": "public-key-1234", "api_secret": "secret-value-1234"}
 TARGET = "fake:main"
+
+
+def _settings(tmp_path: Path) -> Settings:
+    return Settings(
+        home=tmp_path,
+        data_dir=tmp_path / "data",
+        alphas_dir=tmp_path / "alphas",
+        profiles_dir=tmp_path / "profiles",
+        db_path=tmp_path / "data" / "vt.sqlite",
+        max_jobs=1,
+        max_upload_mb=1,
+    )
 
 
 def sync(func: Callable[..., Awaitable[None]]) -> Callable[..., None]:
@@ -52,7 +73,7 @@ class NoQuoteFake(MemoryFake):
 
     capabilities = replace(FakeConnector.capabilities, supports_quote=False)
 
-    async def quote(self, symbol: str) -> Quote | None:
+    async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
         return None
 
 
@@ -157,7 +178,7 @@ async def test_a_connector_without_the_flag_is_never_asked(tmp_path: Path) -> No
     class Probe(NoQuoteFake):
         called = False
 
-        async def quote(self, symbol: str) -> Quote | None:
+        async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
             Probe.called = True
             raise AssertionError("the service asked a connector without supports_quote")
 
@@ -181,7 +202,7 @@ async def test_a_venue_error_keeps_its_code_and_a_non_quote_is_a_config_error(
     tmp_path: Path,
 ) -> None:
     class Failing(MemoryFake):
-        async def quote(self, symbol: str) -> Quote | None:
+        async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
             raise VenueUnavailable("the fake venue is down.")
 
     service = ConnectorService(
@@ -201,7 +222,7 @@ async def test_a_venue_error_keeps_its_code_and_a_non_quote_is_a_config_error(
     await service.aclose()
 
     class Wrong(MemoryFake):
-        async def quote(self, symbol: str) -> Any:
+        async def quote(self, symbol: str, *, at: datetime | None = None) -> Any:
             return "not a quote"
 
     service = ConnectorService(
@@ -242,7 +263,7 @@ def test_behaviour_29_fails_an_inverted_or_non_quote_answer() -> None:
     contract = _Contract()
 
     class Inverted(MemoryFake):
-        async def quote(self, symbol: str) -> Quote | None:
+        async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
             return Quote(symbol, Decimal("2"), Decimal("1"), Decimal("1"), Decimal("1"), self.now())
 
     inverted = Inverted(config())
@@ -250,7 +271,7 @@ def test_behaviour_29_fails_an_inverted_or_non_quote_answer() -> None:
         contract.test_29_quote_matches_the_flag(inverted, inverted.transport)
 
     class NonQuote(MemoryFake):
-        async def quote(self, symbol: str) -> Any:
+        async def quote(self, symbol: str, *, at: datetime | None = None) -> Any:
             return Decimal("1")
 
     non_quote = NonQuote(config())
@@ -258,7 +279,7 @@ def test_behaviour_29_fails_an_inverted_or_non_quote_answer() -> None:
         contract.test_29_quote_matches_the_flag(non_quote, non_quote.transport)
 
     class LyingNoQuote(NoQuoteFake):
-        async def quote(self, symbol: str) -> Quote | None:
+        async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
             return Quote(symbol, Decimal("1"), Decimal("2"), Decimal("1"), Decimal("1"), self.now())
 
     lying = LyingNoQuote(config(LyingNoQuote))
@@ -276,7 +297,6 @@ async def test_the_core_source_uses_a_fresh_mid_and_a_bar_close_otherwise(
 ) -> None:
     from vector_trading.services import ohlcv
     from vector_trading.services.execution import source as source_module
-    from vector_trading.services.settings import Settings
 
     quote = Quote(
         "BTCUSDT",
@@ -301,7 +321,9 @@ async def test_the_core_source_uses_a_fresh_mid_and_a_bar_close_otherwise(
                 }
             ]
 
-        async def quote(self, target: str, symbol: str) -> Quote | None:
+        async def quote(
+            self, target: str, symbol: str, *, at: datetime | None = None
+        ) -> Quote | None:
             del target, symbol
             return quote
 
@@ -314,15 +336,7 @@ async def test_the_core_source_uses_a_fresh_mid_and_a_bar_close_otherwise(
         }
 
     monkeypatch.setattr(ohlcv, "bars", bars)
-    settings = Settings(
-        home=tmp_path,
-        data_dir=tmp_path / "data",
-        alphas_dir=tmp_path / "alphas",
-        profiles_dir=tmp_path / "profiles",
-        db_path=tmp_path / "data" / "vt.sqlite",
-        max_jobs=1,
-        max_upload_mb=1,
-    )
+    settings = _settings(tmp_path)
     with pytest.raises(TypeError, match="floats are refused"):
         source_module.CoreSource(  # type: ignore[arg-type]
             StubService(), settings, max_quote_age_seconds=1.5
@@ -356,3 +370,92 @@ def test_a_negative_quote_age_is_refused() -> None:
 )
 def test_a_positive_quote_age_is_accepted(value: int | timedelta, expected: timedelta) -> None:
     assert max_quote_age(value) == expected
+
+
+@sync
+async def test_a_fresh_touch_is_stamped_at_the_snapshot_reading(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = ConnectorService(
+        tmp_path,
+        store=MemoryStore(),
+        clock=clock,
+        monotonic=lambda: 0.0,
+        connectors={"fake": MemoryFake},
+    )
+    service.add_account(
+        TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
+    )
+    await service.auth(TARGET)
+    clock.advance(seconds=1)  # a second clock read would now be T0 + 1s
+    core = CoreSource(service, _settings(tmp_path))
+    snapshot = await core.snapshot(TARGET, "BTCUSDT", T0)
+    assert snapshot.at == T0
+    assert snapshot.quote is not None
+    assert snapshot.quote.at == T0
+    assert int(service._open[TARGET].transport.writes) == 0
+
+
+@sync
+async def test_a_cached_touch_older_than_the_budget_is_stale(tmp_path: Path) -> None:
+    class CachedFake(MemoryFake):
+        async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
+            quote = await super().quote(symbol, at=at)
+            assert quote is not None
+            return replace(quote, at=(at or self.now()) - timedelta(seconds=30))
+
+    clock = FakeClock(T0)
+    service = ConnectorService(
+        tmp_path,
+        store=MemoryStore(),
+        clock=clock,
+        monotonic=lambda: 0.0,
+        connectors={"fake": CachedFake},
+    )
+    service.add_account(
+        TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
+    )
+    await service.auth(TARGET)
+    core = CoreSource(service, _settings(tmp_path))
+    order = ParentOrder(
+        parent_id="bba-1",
+        account=TARGET,
+        symbol="BTCUSDT",
+        side=Side.BUY,
+        qty=Decimal("0.3"),
+        limit_price=None,
+        window=Window(T0, T0 + timedelta(minutes=5), timedelta(minutes=5)),
+        algo="best-bid-ask",
+        options={"touch": "join"},
+    )
+    report = await ExecutionRuntime(
+        service, core, clock, clock.sleep_until, tmp_path, max_quote_age_seconds=5
+    ).run(order, dry_run=False)
+    assert report["state"] == "STOPPED"
+    assert report["errors"][0]["code"] == "EXEC_NO_QUOTE"
+    assert report["errors"][0]["details"]["reason"] == "stale"
+    assert int(service._open[TARGET].transport.writes) == 0
+
+
+@sync
+async def test_a_future_venue_quote_is_refused(tmp_path: Path) -> None:
+    class FutureFake(MemoryFake):
+        async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
+            quote = await super().quote(symbol, at=at)
+            assert quote is not None
+            return replace(quote, at=(at or self.now()) + timedelta(seconds=10))
+
+    clock = FakeClock(T0)
+    service = ConnectorService(
+        tmp_path,
+        store=MemoryStore(),
+        clock=clock,
+        monotonic=lambda: 0.0,
+        connectors={"fake": FutureFake},
+    )
+    service.add_account(
+        TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
+    )
+    await service.auth(TARGET)
+    core = CoreSource(service, _settings(tmp_path))
+    with pytest.raises(ValueError, match="is after the snapshot"):
+        await core.snapshot(TARGET, "BTCUSDT", T0)

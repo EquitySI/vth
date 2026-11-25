@@ -75,7 +75,7 @@ class NoQuoteMemoryFake(MemoryFake):
 
     capabilities = replace(FakeConnector.capabilities, supports_quote=False)
 
-    async def quote(self, symbol: str) -> Quote | None:
+    async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
         return None
 
 
