@@ -334,22 +334,21 @@ def _in_venue(module: str, prefix: str) -> bool:
 
 
 def _sources_for(cls: type[Connector]) -> dict[str, Path]:
-    """Module name -> source file: the class's import graph, its venue and installed halves.
+    """Module name -> source file: the class's import graph, its venue and its own halves.
 
-    Only the class's **own** venue package is merged in. Merging every venue made the same
-    ``sign``/``HOSTS``/``map_status`` in two unrelated venues look like a duplicate; two venues
-    never share a mapping, so the scan is per venue. A core half of another venue is not a source
-    of this class; an external half is, whichever venue it belongs to.
+    Only the class's **own** venue package and registered halves of that same venue are merged
+    in. Merging every venue made the same ``sign``/``HOSTS``/``map_status`` in two unrelated
+    venues look like a duplicate; two venues never share a mapping, so the scan is per venue. A
+    standalone external connector has no core prefix and scans only its own import graph, so two
+    unrelated external venues cannot collide either.
     """
     packages = {cls.__module__.partition(".")[0], "vector_trading"}
     prefix = _venue_prefix(cls)
     names = {base.__module__ for base in cls.__mro__}
-    for candidate in registry.discover().values():
-        module = candidate.__module__
-        if (prefix is not None and _in_venue(module, prefix)) or not module.startswith(
-            _CORE_VENUES
-        ):
-            names.add(module)
+    if prefix is not None:
+        for candidate in registry.discover().values():
+            if _in_venue(candidate.__module__, prefix):
+                names.add(candidate.__module__)
     sources: dict[str, Path] = {}
     for name in sorted(names):
         path = _module_source(name)
@@ -381,14 +380,14 @@ def assert_single_source(cls: type[Connector]) -> None:
     """Behaviour 27: every sealed name is defined in one module of the class's import graph.
 
     The scan covers the class's import graph, every file of the class's own venue package and
-    every installed half, so a second copy is found whether it sits in a subclass, a sibling
-    module or an installed distribution. Another venue's ``wire.py`` is a different mapping,
-    not a copy, and is not scanned. A connector
-    with no mapping (the fakes) defines none of the sealed names and passes: the rule forbids a
-    second copy, not a missing one. ``sign``, every ``parse_*``, ``map_status``,
-    ``map_error`` / ``ERROR_TABLE``, the fills-cursor rule and the ``HOSTS`` / ``MARKERS`` data
-    belong to ``wire.py``; a half that redefines one fails here, not at import (Spec 34,
-    section 6). An external package calls this from its own suite.
+    every installed half of that same venue, so a second copy is found whether it sits in a
+    subclass, a sibling module or an installed distribution. Another venue's ``wire.py`` is a
+    different mapping, not a copy, and is not scanned; a standalone external connector scans only
+    its own graph. A connector with no mapping (the fakes) defines none of the sealed names and
+    passes: the rule forbids a second copy, not a missing one. ``sign``, every ``parse_*``,
+    ``map_status``, ``map_error`` / ``ERROR_TABLE``, the fills-cursor rule and the ``HOSTS`` /
+    ``MARKERS`` data belong to ``wire.py``; a half that redefines one fails here, not at import
+    (Spec 34, section 6). An external package calls this from its own suite.
     """
     defined: dict[str, list[tuple[Path, str, int]]] = {}
     for module, path in _sources_for(cls).items():
@@ -532,7 +531,8 @@ class ConnectorContract:
         assert caps.order_types
         assert caps.tifs
         assert caps.environments
-        assert Environment.SANDBOX in caps.environments
+        # A half serves exactly its declared environments (Spec 34 section 3): a LIVE-only
+        # connector declares (LIVE,) and must not be forced to advertise a sandbox it has none of.
 
     def test_02_fields_are_well_formed(self, connector: Connector) -> None:
         specs = list(type(connector).fields)
@@ -1002,6 +1002,8 @@ class ConnectorContract:
         self, connector: Connector, config: ConnectorConfig, transport: ContractTransport
     ) -> None:
         cls = type(connector)
+        if Environment.SANDBOX not in cls.capabilities.environments:
+            pytest.skip("the connector has no SANDBOX environment")
         if not cls.hosts:
             pytest.skip("the connector declares no hosts")
         if self._shares_live_host(connector):
@@ -1029,6 +1031,8 @@ class ConnectorContract:
         self, connector: Connector, config: ConnectorConfig, transport: ContractTransport
     ) -> None:
         cls = type(connector)
+        if Environment.SANDBOX not in cls.capabilities.environments:
+            pytest.skip("the connector has no SANDBOX environment")
         if not cls.hosts or not self._shares_live_host(connector):
             pytest.skip("the sandbox host is distinct from the live host")
         host = self._sandbox_host(connector)
@@ -1055,6 +1059,55 @@ class ConnectorContract:
         with pytest.raises(ConnectorConfigError) as caught:
             dropped(replace(config, connector_id=cls.id))
         assert caught.value.code == "CONNECTOR_CONFIG"
+
+    @_sync
+    async def test_22_live_hosts_and_markers(
+        self, connector: Connector, config: ConnectorConfig, transport: ContractTransport
+    ) -> None:
+        """Behaviour 22 for a LIVE half: declared hosts, no marker, foreign host refused.
+
+        A ``LIVE``-only class (the SSI shape) has no sandbox; a class serving both runs this
+        probe on a LIVE instance built from the same fixture. Every request must resolve into
+        ``hosts[LIVE]`` and none may carry a declared sandbox marker (C13/C14).
+        """
+        cls = type(connector)
+        if Environment.LIVE not in cls.capabilities.environments:
+            pytest.skip("the connector has no LIVE environment")
+        if not cls.hosts:
+            pytest.skip("the connector declares no hosts")
+        assert cls.hosts.get(Environment.LIVE), "a LIVE half declares its LIVE hosts (C14)"
+
+        live_config = config
+        live = connector
+        live_transport = transport
+        if config.environment is not Environment.LIVE:
+            live_config = replace(config, environment=Environment.LIVE, base_url=None)
+            live = type(connector)(live_config)
+            live_transport = getattr(live, "transport", transport)
+        assert live.environment is Environment.LIVE
+
+        foreign = replace(live_config, base_url="https://not-a-declared-host.invalid")
+        with pytest.raises(ConnectorConfigError) as caught:
+            cls(foreign)
+        assert caught.value.code == "CONNECTOR_CONFIG"
+        assert caught.value.details["field"] == "base_url"
+
+        if Environment.SANDBOX not in cls.capabilities.environments:
+            with pytest.raises(ConnectorEnvironmentUnavailable) as refused:
+                cls(replace(live_config, environment=Environment.SANDBOX))
+            assert refused.value.code == "CONNECTOR_ENVIRONMENT_UNAVAILABLE"
+            assert refused.value.details["served"] == ["LIVE"]
+
+        start_hosts = len(live_transport.hosts)
+        start_headers = len(live_transport.headers)
+        await self._exercise_every_request(live)
+        hosts = live_transport.hosts[start_hosts:]
+        headers = live_transport.headers[start_headers:]
+        assert hosts, "the transport records no request host"
+        assert set(hosts) <= self._host_set(live, Environment.LIVE)
+        marker_names = {name.lower() for name in cls.sandbox_headers}
+        for sent in headers:
+            assert not marker_names & {name.lower() for name in sent}
 
     def test_22c_live_with_a_sandbox_marker_is_refused(
         self, connector: Connector, config: ConnectorConfig

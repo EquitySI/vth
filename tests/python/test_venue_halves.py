@@ -128,6 +128,74 @@ def test_two_venue_packages_do_not_collide(tmp_path: Path, monkeypatch: pytest.M
     assert_single_source(AlphaHalf)  # type: ignore[arg-type]
 
 
+def test_two_external_venues_do_not_collide(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two standalone external venues are different mappings, not copies (the CNX-04 bug)."""
+    package = tmp_path / "external_venues"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    for name in ("venue_alpha", "venue_beta"):
+        (package / f"{name}.py").write_text(
+            "def sign(secret: str, payload: str) -> str:\n"
+            f"    return {name!r}\n"
+            "\n"
+            "\n"
+            "class Half:\n"
+            "    pass\n",
+            encoding="utf-8",
+        )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    alpha = importlib.import_module("external_venues.venue_alpha").Half
+    beta = importlib.import_module("external_venues.venue_beta").Half
+    monkeypatch.setattr(
+        contract.registry,
+        "discover",
+        lambda: {
+            ("alpha", Environment.SANDBOX): alpha,
+            ("beta", Environment.SANDBOX): beta,
+        },
+    )
+    assert_single_source(alpha)  # type: ignore[arg-type]
+    assert_single_source(beta)  # type: ignore[arg-type]
+
+
+def test_same_venue_live_half_copy_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A registered half of the same venue is still scanned and catches a copied ``sign``."""
+    fake_live = tmp_path / "fake_live.py"
+    fake_live.write_text(
+        "def sign(secret: str, payload: str) -> str:\n    return 'copy'\n",
+        encoding="utf-8",
+    )
+    real_source = contract._module_source
+
+    def source(module_name: str) -> Path | None:
+        if module_name == "vector_trading.connectors.venues.binance.fake_live":
+            return fake_live
+        return real_source(module_name)
+
+    class FakeLive:
+        """A fake live half of the binance id; its module lives under the core venue prefix."""
+
+    FakeLive.__module__ = "vector_trading.connectors.venues.binance.fake_live"
+    monkeypatch.setattr(contract, "_module_source", source)
+    monkeypatch.setattr(
+        contract.registry,
+        "discover",
+        lambda: {
+            ("binance", Environment.SANDBOX): BinanceSandbox,
+            ("binance", Environment.LIVE): FakeLive,
+        },
+    )
+    with pytest.raises(AssertionError) as caught:
+        assert_single_source(BinanceSandbox)
+    message = str(caught.value)
+    from vector_trading.connectors.venues.binance import wire as binance_wire
+
+    assert str(fake_live.resolve()) in message, message
+    assert str(Path(binance_wire.__file__).resolve()) in message, message
+
+
 def test_two_definitions_in_one_file_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A second ``def sign`` in the same wire.py is a copy, exactly like one in another file."""
     package = tmp_path / "same_file_venue"
