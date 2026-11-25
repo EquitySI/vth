@@ -7,13 +7,19 @@ the clients to develop against.
 
 from vector_trading.connectors import errors as errors
 from vector_trading.connectors import models as models
-from vector_trading.connectors.base import Connector, check_constraints
+from vector_trading.connectors.base import (
+    CONTRACT_REVISION,
+    MIN_CONTRACT_REVISION,
+    Connector,
+    check_constraints,
+)
 from vector_trading.connectors.errors import (
     AccountHalted,
     AuthFailed,
     AuthRequired,
     ChallengeExpired,
     ConnectorConfigError,
+    ConnectorEnvironmentUnavailable,
     ConnectorError,
     ConnectorNotFound,
     ConstraintViolation,
@@ -53,9 +59,12 @@ from vector_trading.connectors.registry import (
     get,
     register,
     register_all,
+    resolve,
 )
 
 __all__ = [
+    "CONTRACT_REVISION",
+    "MIN_CONTRACT_REVISION",
     "AccountHalted",
     "AccountSnapshot",
     "AuthFailed",
@@ -68,6 +77,7 @@ __all__ = [
     "Connector",
     "ConnectorConfig",
     "ConnectorConfigError",
+    "ConnectorEnvironmentUnavailable",
     "ConnectorError",
     "ConnectorNotFound",
     "ConstraintViolation",
@@ -101,4 +111,5 @@ __all__ = [
     "models",
     "register",
     "register_all",
+    "resolve",
 ]

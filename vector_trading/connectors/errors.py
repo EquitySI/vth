@@ -17,6 +17,7 @@ __all__ = [
     "AuthRequired",
     "ChallengeExpired",
     "ConnectorConfigError",
+    "ConnectorEnvironmentUnavailable",
     "ConnectorError",
     "ConnectorNotFound",
     "ConstraintViolation",
@@ -64,6 +65,61 @@ class ConnectorNotFound(ConnectorError):
             f"connector '{connector_id}' is not registered. Known connectors: {shown}. "
             "Install a connector package or set VT_CONNECTORS=module:Class.",
             details={"connector_id": connector_id, "known": list(known_ids)},
+        )
+
+
+def _install_for(connector_id: str, environment: str) -> str | None:
+    """The distribution that ships the missing half, from the ``venues`` data table.
+
+    The import is deferred because ``venues`` imports ``base``, which imports this module;
+    nothing is imported from the distribution itself, so the hint names it when it is absent.
+    """
+    from vector_trading.connectors.venues import install_for
+
+    return install_for(connector_id, environment)
+
+
+class ConnectorEnvironmentUnavailable(ConnectorError):
+    """The id exists but no class serves this environment: the half is not installed (C16).
+
+    ``details`` is the same wherever the error is raised by the registry, ``get``, the service
+    or the ``Connector`` constructor: ``connector_id``, ``environment``, ``served`` (the sorted
+    environments the id does serve) and ``install`` (the distribution that ships the missing
+    half, or ``None``). ``first_clause`` lets the constructor fence say *which class* refused
+    while keeping every detail identical.
+    """
+
+    code = "CONNECTOR_ENVIRONMENT_UNAVAILABLE"
+
+    def __init__(
+        self,
+        connector_id: str,
+        environment: str,
+        *,
+        served: tuple[str, ...] | list[str],
+        first_clause: str | None = None,
+    ) -> None:
+        environment = str(environment)
+        listed = sorted({str(item) for item in served})
+        install = _install_for(connector_id, environment)
+        shown = ", ".join(listed) if listed else "none"
+        if not listed:
+            hint = f"Install a package that ships a {environment} half."
+        elif install is not None:
+            hint = f"Install '{install}' for {environment} or add a {listed[0]} account."
+        else:
+            hint = (
+                f"Add a {listed[0]} account or install a package that ships a {environment} half."
+            )
+        lead = first_clause or f"connector '{connector_id}' has no {environment} half"
+        super().__init__(
+            f"{lead}. It serves {shown}. {hint}",
+            details={
+                "connector_id": connector_id,
+                "environment": environment,
+                "served": listed,
+                "install": install,
+            },
         )
 
 

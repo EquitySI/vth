@@ -30,7 +30,7 @@ from vector_trading.cli.runner import EXIT_CHECK, Env, Result, cmd
 
 if TYPE_CHECKING:
     from vector_trading.connectors.base import Connector
-    from vector_trading.connectors.models import AuthStep, FieldSpec
+    from vector_trading.connectors.models import AuthStep, Environment, FieldSpec
     from vector_trading.connectors.service import ConnectorService
 
 __all__ = ["add"]
@@ -66,20 +66,35 @@ FieldsFile = Annotated[
 # -- the service -----------------------------------------------------------------------------------
 
 
-def _classes() -> dict[str, type["Connector"]]:
+def _classes() -> dict[tuple[str, "Environment"], type["Connector"]]:
     from vector_trading.connectors import registry
 
     return registry.discover()
 
 
-def _connector_class(connector_id: str) -> type["Connector"]:
-    from vector_trading.connectors.errors import ConnectorNotFound
+def _classes_by_id() -> dict[str, type["Connector"]]:
+    """One class per id, for the descriptor-only paths; a half never shadows the other."""
+    classes: dict[str, type[Connector]] = {}
+    for cls in _classes().values():
+        classes.setdefault(cls.id, cls)
+    return classes
 
-    classes = _classes()
-    cls = classes.get(connector_id)
-    if cls is None:
-        raise ConnectorNotFound(connector_id, tuple(classes))
-    return cls
+
+def _environment(environment: str) -> "Environment":
+    from vector_trading.connectors.models import Environment
+
+    try:
+        return Environment(str(environment).upper())
+    except ValueError:
+        raise _config_error(
+            f"environment '{environment}' must be sandbox or live.", "environment"
+        ) from None
+
+
+def _connector_class(connector_id: str, environment: "Environment") -> type["Connector"]:
+    from vector_trading.connectors import registry
+
+    return registry.resolve(connector_id, environment)
 
 
 def _overrides() -> dict[str, dict[str, str]]:
@@ -90,7 +105,7 @@ def _overrides() -> dict[str, dict[str, str]]:
         connector_id: env_field_overrides(
             os.environ, connector_id, [spec.name for spec in cls.fields]
         )
-        for connector_id, cls in sorted(_classes().items())
+        for connector_id, cls in sorted(_classes_by_id().items())
     }
 
 
@@ -431,10 +446,26 @@ def _descriptor_text(item: Mapping[str, Any]) -> str:
         ],
     )
     details = [_step_text(step) for step in item.get("auth_steps") or [] if step.get("fields")]
+    halves = item.get("halves") or []
+    half_block = (
+        "Halves\n"
+        + render.table(
+            list(halves),
+            [
+                ("environment", "Environment", "l"),
+                ("side", "Side", "l"),
+                ("module", "Module", "l"),
+                ("version", "Version", "l"),
+            ],
+        )
+        if halves
+        else ""
+    )
     return render.join(
         head,
         "Fields\n" + _fields_table(item.get("fields") or []),
         "Auth steps\n" + steps,
+        half_block,
         *details,
     )
 
@@ -604,8 +635,14 @@ def add(app: typer.Typer) -> None:
     def connectors_show(
         env: Env, connector_id: Annotated[str, typer.Argument(help="The connector id.")]
     ) -> Result:
-        """Show one connector: its fields, auth steps and capabilities."""
-        item = _connector_class(connector_id).describe_class()
+        """Show one connector: its fields, auth steps, capabilities and halves."""
+        from vector_trading.connectors.errors import ConnectorNotFound
+        from vector_trading.connectors.registry import describe_all
+
+        rows = {item["id"]: item for item in describe_all()}
+        item = rows.get(connector_id)
+        if item is None:
+            raise ConnectorNotFound(connector_id, tuple(rows))
         return Result("vt.connectors.show.v1", item, lambda: _descriptor_text(item))
 
     @cmd(connectors_app, "add", "vt.connectors.change.v1", group="connectors")
@@ -620,7 +657,7 @@ def add(app: typer.Typer) -> None:
         fields_file: FieldsFile = None,
     ) -> Result:
         """Add an account; secrets come from --fields-file, never a prompt on a pipe."""
-        cls = _connector_class(connector_id)
+        cls = _connector_class(connector_id, _environment(environment))
         values = _inputs(env, cls, field, fields_file)
         from_env = _overrides().get(connector_id, {})
         present = {name for name, value in {**from_env, **values}.items() if value}
@@ -671,10 +708,10 @@ def add(app: typer.Typer) -> None:
         from vector_trading.connectors.service import AccountRef
 
         ref = AccountRef.parse(target)
-        cls = _connector_class(ref.connector)
-        inputs = _inputs(env, cls, field, fields_file)
         service = _service(env)
         view = service.get_account(ref.key)
+        cls = _connector_class(ref.connector, _environment(str(view["environment"])))
+        inputs = _inputs(env, cls, field, fields_file)
         step = _step_to_complete(cls, view)
         if step is not None:
             present = set(inputs)

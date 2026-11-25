@@ -3,32 +3,41 @@
 
 A venue package (or a fake) subclasses ``ConnectorContract`` in its own test module, provides the
 ``config``, ``connector`` and ``transport`` fixtures, and overrides the small hooks for its
-credentials. The tests below are the 25 behaviours of Spec 33 section 9; they are the only thing
+credentials. The tests below are the 25 behaviours of Spec 33 section 9 plus behaviours 27 and 28
+of Spec 34 section 10 (one copy of the mapping, the environment fence); they are the only thing
 that makes two venues comparable. Nothing here touches a network: the ``transport`` is whatever
 records the venue's requests (an in-memory fake or an HTTP mock).
 """
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
 import functools
+import importlib
+import importlib.util
+import inspect
 import json
 import logging
 import re
+import sys
 from dataclasses import fields, is_dataclass, replace
 from decimal import ROUND_CEILING, Decimal
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, ParamSpec, Protocol, TypeVar
 
 import pytest
 
-from vector_trading.connectors.base import check_constraints, hostname
+from vector_trading.connectors import registry
+from vector_trading.connectors.base import Connector, check_constraints, hostname
 from vector_trading.connectors.errors import (
     AccountHalted,
     AuthFailed,
     AuthRequired,
     ChallengeExpired,
     ConnectorConfigError,
+    ConnectorEnvironmentUnavailable,
     ConnectorError,
     ConstraintViolation,
     DuplicateOrder,
@@ -50,13 +59,12 @@ from vector_trading.connectors.models import (
     Position,
     Side,
 )
+from vector_trading.connectors.venues import SEALED, SEALED_PREFIXES, install_for
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 
-    from vector_trading.connectors.base import Connector
-
-__all__ = ["ConnectorContract", "ContractTransport"]
+__all__ = ["ConnectorContract", "ContractTransport", "assert_single_source"]
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -185,6 +193,172 @@ def _capture_records() -> Iterator[list[logging.LogRecord]]:
     finally:
         logger.removeHandler(handler)
         logger.setLevel(previous_level)
+
+
+# ---------------------------------------------------------------------- 27: one copy
+
+
+def _is_sealed(name: str) -> bool:
+    """Whether a module- or class-level name is a sealed part of the venue mapping."""
+    return name in SEALED or any(name.startswith(prefix) for prefix in SEALED_PREFIXES)
+
+
+def _is_package(path: Path) -> bool:
+    return path.name == "__init__.py"
+
+
+def _in_scope(module: str, packages: set[str]) -> bool:
+    return any(module == package or module.startswith(package + ".") for package in packages)
+
+
+def _parse(path: Path) -> ast.Module | None:
+    """The module's AST, or ``None`` when the file is not readable Python."""
+    try:
+        return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return None
+
+
+def _module_source(module_name: str) -> Path | None:
+    """The source file of a module, importing it when it is not loaded yet."""
+    module = sys.modules.get(module_name)
+    if module is None:
+        try:
+            module = importlib.import_module(module_name)
+        except Exception:  # a module that cannot import defines nothing this scan can check
+            return None
+    try:
+        source = inspect.getsourcefile(module)
+    except TypeError:
+        return None
+    return Path(source) if source else None
+
+
+def _defined_sealed_names(path: Path) -> set[str]:
+    """Sealed names defined at a module's top level or directly in one of its classes.
+
+    Imports are not definitions: a half that imports ``sign`` from ``wire.py`` is the intended
+    shape. A method that redefines a sealed name inside a class body is a definition and fails.
+    """
+    tree = _parse(path)
+    if tree is None:
+        return set()
+    found: set[str] = set()
+
+    def visit(body: list[ast.stmt]) -> None:
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                if _is_sealed(node.name):
+                    found.add(node.name)
+                if isinstance(node, ast.ClassDef):
+                    visit(node.body)
+                continue
+            targets: list[ast.Name] = []
+            if isinstance(node, ast.Assign):
+                targets = [item for item in node.targets if isinstance(item, ast.Name)]
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                targets = [node.target]
+            found.update(item.id for item in targets if _is_sealed(item.id))
+
+    visit(tree.body)
+    return found
+
+
+def _imported_modules(module_name: str, path: Path) -> set[str]:
+    """Every module name a module imports, absolute or relative to its own package."""
+    tree = _parse(path)
+    if tree is None:
+        return set()
+    package = module_name if _is_package(path) else module_name.rpartition(".")[0]
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = ""
+            if node.level:
+                parts = package.split(".") if package else []
+                keep = len(parts) - (node.level - 1)
+                if keep <= 0:
+                    continue
+                base = ".".join(parts[:keep])
+            if node.module:
+                base = f"{base}.{node.module}" if base else node.module
+            if not base:
+                continue
+            names.add(base)
+            names.update(f"{base}.{alias.name}" for alias in node.names)
+    return names
+
+
+def _venue_files() -> dict[str, Path]:
+    """Every source file under ``vector_trading/connectors/venues``, imported or not."""
+    spec = importlib.util.find_spec("vector_trading.connectors.venues")
+    if spec is None or not spec.submodule_search_locations:
+        return {}
+    root = Path(next(iter(spec.submodule_search_locations)))
+    files: dict[str, Path] = {}
+    for path in sorted(root.rglob("*.py")):
+        parts = list(path.relative_to(root).with_suffix("").parts)
+        if parts and parts[-1] == "__init__":
+            parts.pop()
+        module = ".".join(["vector_trading", "connectors", "venues", *parts])
+        files[module] = path
+    return files
+
+
+def _sources_for(cls: type[Connector]) -> dict[str, Path]:
+    """Module name -> source file: the class's import graph, venues and installed halves."""
+    packages = {cls.__module__.partition(".")[0], "vector_trading"}
+    names = {base.__module__ for base in cls.__mro__}
+    names.update(candidate.__module__ for candidate in registry.discover().values())
+    sources: dict[str, Path] = {}
+    for name in sorted(names):
+        path = _module_source(name)
+        if path is not None:
+            sources[name] = path
+    for name, path in _venue_files().items():
+        sources.setdefault(name, path)
+    pending = list(sources)
+    while pending:
+        name = pending.pop()
+        for imported in sorted(_imported_modules(name, sources[name])):
+            if imported in sources or not _in_scope(imported, packages):
+                continue
+            path = _module_source(imported)
+            if path is not None:
+                sources[imported] = path
+                pending.append(imported)
+    return sources
+
+
+def assert_single_source(cls: type[Connector]) -> None:
+    """Behaviour 27: every sealed name is defined in one module of the class's import graph.
+
+    The scan covers the class's import graph, every file under
+    ``vector_trading/connectors/venues`` and every registered half, so a second copy is found
+    whether it sits in a subclass, a sibling module or an installed distribution. A connector
+    with no mapping (the fakes) defines none of the sealed names and passes: the rule forbids a
+    second copy, not a missing one. ``sign``, every ``parse_*``, ``map_status``,
+    ``map_error`` / ``ERROR_TABLE``, the fills-cursor rule and the ``HOSTS`` / ``MARKERS`` data
+    belong to ``wire.py``; a half that redefines one fails here, not at import (Spec 34,
+    section 6). An external package calls this from its own suite.
+    """
+    defined: dict[str, dict[Path, str]] = {}
+    for module, path in _sources_for(cls).items():
+        for name in _defined_sealed_names(path):
+            defined.setdefault(name, {}).setdefault(path.resolve(), module)
+    duplicated = {
+        name: sorted(modules.values()) for name, modules in defined.items() if len(modules) > 1
+    }
+    assert not duplicated, (
+        "the venue mapping is written once, in wire.py, but a sealed name is defined in more "
+        f"than one module of {cls.__module__}'s import graph: "
+        + "; ".join(
+            f"{name} in {', '.join(modules)}" for name, modules in sorted(duplicated.items())
+        )
+        + " (Spec 34, behaviour 27)"
+    )
 
 
 class ConnectorContract:
@@ -1038,3 +1212,152 @@ class ConnectorContract:
                 f"a log record leaked the venue echo marker in {record.name}: {text!r}; "
                 "sanitize venue strings before the log call (Spec 33 D7)."
             )
+
+    # ------------------------------------------------------------------ 27: one copy
+
+    def test_27_the_mapping_is_defined_once(self, connector: Connector) -> None:
+        """Every sealed name has at most one definition in the import graph (Spec 34, C19)."""
+        assert_single_source(type(connector))
+
+    # ------------------------------------------------------------------ 28: environment fence
+
+    @staticmethod
+    def _served_and_missing(cls: type[Connector]) -> tuple[Environment, Environment]:
+        """The environment the class serves, and one it does not (SANDBOX first when both)."""
+        environments = tuple(cls.capabilities.environments)
+        served = Environment.SANDBOX if Environment.SANDBOX in environments else environments[0]
+        missing = Environment.LIVE if served is Environment.SANDBOX else Environment.SANDBOX
+        return served, missing
+
+    async def _probe_service_fence(self, cls: type[Connector], tmp_path: Path) -> None:
+        """28(c): the service never adds or reads a document whose half is missing.
+
+        A document is written for the environment the synthetic class serves, then flipped to
+        the other environment to model a package that lost a half after the account existed; the
+        read path must raise the named error before any request. A second synthetic id serves
+        both environments with distinct classes, and a ``LIVE`` document must get the ``LIVE``
+        one.
+        """
+        from vector_trading.connectors.service import ConnectorService
+
+        one_id = f"{cls.id}-fence-one"
+        both_id = f"{cls.id}-fence-both"
+        sandbox_only = type(
+            f"{cls.__name__}SandboxOnlyFence",
+            (cls,),
+            {
+                "id": one_id,
+                "capabilities": replace(cls.capabilities, environments=(Environment.SANDBOX,)),
+            },
+        )
+        sandbox_half = type(
+            f"{cls.__name__}SandboxHalfFence",
+            (cls,),
+            {
+                "id": both_id,
+                "capabilities": replace(cls.capabilities, environments=(Environment.SANDBOX,)),
+            },
+        )
+        live_half = type(
+            f"{cls.__name__}LiveHalfFence",
+            (cls,),
+            {
+                "id": both_id,
+                "capabilities": replace(cls.capabilities, environments=(Environment.LIVE,)),
+            },
+        )
+        service = ConnectorService(tmp_path)
+        registry.register(sandbox_only)
+        try:
+            with pytest.raises(ConnectorEnvironmentUnavailable) as caught:
+                service.add_account(
+                    f"{one_id}:live",
+                    environment=Environment.LIVE,
+                    fields=self.credentials(),
+                )
+            assert caught.value.code == "CONNECTOR_ENVIRONMENT_UNAVAILABLE"
+            assert caught.value.details["served"] == ["SANDBOX"]
+            assert caught.value.details["install"] == install_for(one_id, Environment.LIVE)
+            assert service.store.load(one_id, "live") is None
+            assert service._open == {}, "a refused add must not construct a connector"
+
+            service.add_account(
+                f"{one_id}:main",
+                environment=Environment.SANDBOX,
+                fields=self.credentials(),
+            )
+            document = service.store.load(one_id, "main")
+            assert document is not None
+            service.store.save(replace(document, environment=Environment.LIVE))
+            with pytest.raises(ConnectorEnvironmentUnavailable):
+                service.get_account(f"{one_id}:main")
+            with pytest.raises(ConnectorEnvironmentUnavailable) as caught:
+                await service.account_snapshot(f"{one_id}:main")
+            assert caught.value.details["served"] == ["SANDBOX"]
+            assert service._open == {}, "a refused read must not construct a connector"
+
+            registry.register(sandbox_half)
+            registry.register(live_half)
+            service.add_account(
+                f"{both_id}:live",
+                environment=Environment.LIVE,
+                fields=self.credentials(),
+            )
+            live_document = service.store.load(both_id, "live")
+            assert live_document is not None
+            assert live_document.environment is Environment.LIVE
+            resolved = service._connector_class(live_document.connector, live_document.environment)
+            assert resolved is live_half, (
+                f"a LIVE document resolved to {resolved.__module__}.{resolved.__qualname__}; "
+                "the class handed to the constructor must be the LIVE half"
+            )
+            assert resolved is not sandbox_half
+            assert type(resolved(service._config(live_document, resolved))) is live_half
+        finally:
+            registry.clear()
+
+    @_sync
+    async def test_28_the_environment_fence(
+        self, connector: Connector, config: ConnectorConfig, tmp_path: Path
+    ) -> None:
+        """A class serves only its declared environments, and resolution never crosses (C19).
+
+        (a) each registry key of the id resolves to a class that advertises it; (b) a class
+        serving one environment refuses a config for the other with the named error and
+        ``served``; (c) the service refuses to add or read a document whose half is missing,
+        before any request, and hands a ``LIVE`` document the ``LIVE`` half. A connector this
+        file does not register (a probe) skips only (a): there is no key to resolve.
+        """
+        cls = type(connector)
+        available = registry.discover()
+        for environment in sorted(
+            (item for (known, item) in available if known == cls.id), key=str
+        ):
+            resolved = registry.resolve(cls.id, environment)
+            assert issubclass(resolved, Connector)
+            assert environment in resolved.capabilities.environments, (
+                f"resolve('{cls.id}', {environment.value}) returned {resolved.__module__}."
+                f"{resolved.__qualname__}, which does not advertise {environment.value} "
+                "(Spec 34, behaviour 28a)"
+            )
+
+        served, missing = self._served_and_missing(cls)
+        half = type(
+            f"{cls.__name__}EnvironmentFence",
+            (cls,),
+            {"capabilities": replace(cls.capabilities, environments=(served,))},
+        )
+        with pytest.raises(ConnectorEnvironmentUnavailable) as caught:
+            half(replace(config, environment=missing))
+        error = caught.value
+        assert error.code == "CONNECTOR_ENVIRONMENT_UNAVAILABLE"
+        assert error.exit_code == 1
+        assert error.details["connector_id"] == cls.id
+        assert error.details["environment"] == missing.value
+        assert error.details["served"] == [served.value], (
+            "the constructor fence reports the class's own environments in details.served"
+        )
+        assert error.details["install"] == install_for(cls.id, missing)
+        assert missing.value in str(error)
+
+        await self._probe_service_fence(cls, tmp_path)
