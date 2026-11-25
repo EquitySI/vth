@@ -1,0 +1,289 @@
+# 13. Execution: `pbt exec run`
+
+Sources: [Spec 35](../../specs/35_EXECUTION_MODEL.md) §13 (the CLI), §11 (report and journal) and
+§10 (failure semantics); [Spec 33](../../specs/33_LIVE_CONNECTORS.md) for the live guard, the caps and
+the order audit. Conventions (envelope, streams, exit codes) are in
+[01_conventions.md](01_conventions.md); the JSON fields are in
+[07_json_schemas.md](07_json_schemas.md) §4.45.
+
+`pbt exec run` takes **one parent order** — symbol, side, total quantity, optional limit or limit cap,
+window, algorithm and options — plans it into slices, persists the plan and advances it. Every child
+reaches a venue only through `ConnectorService.submit`, so the halt file, `live_enabled`, the caps,
+the daily caps, the lock, the idempotent client ids and the order audit apply unchanged. The command
+owns no guard and no algorithm: it parses flags, derives the parent id, builds the runtime and renders
+the report.
+
+```text
+pbt exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
+             --algo market|limit|best-bid-ask|twap|vwap --window START/END
+             [--interval 5m] [--limit-price D] [--reference-price D] [--parent-id ID]
+             [--touch join|take] [--lookback-days N] [--fallback twap]
+             [--max-quote-age-seconds 5] [--dry-run|--live] [--json]
+```
+
+**`--dry-run` is the default.** `--live` is the only switch that sends, and it passes straight through
+to `ConnectorService.submit`: the service guard is the only guard and there is no second cap check in
+the command.
+
+## 1. Flags
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--account` | required | The account, written `<connector>:<account>` (`fake:main`). |
+| `--symbol` | required | The instrument, exactly as the connector lists it. |
+| `--side` | required | `buy` or `sell` (case-insensitive). |
+| `--qty` | required | The parent quantity as a decimal; it must be a multiple of the instrument's `step_size`. Never rounded silently. |
+| `--algo` | required | `market`, `limit`, `best-bid-ask`, `twap` or `vwap`. A typo is `EXEC_PARAM` naming every valid algorithm. |
+| `--window` | required | `START/END`, ISO 8601 UTC, whole seconds; `END` after `START`. Naive input is UTC. |
+| `--interval` | none | The slice interval: `<n>s`, `<n>m`, `<n>h`, `<n>d`, or a whole number of seconds. Required by `twap`, `vwap` and `best-bid-ask`; ignored by `market` and `limit`. |
+| `--limit-price` | none | The limit price of `limit`, or the cap of `best-bid-ask`, `twap` and `vwap` (never worse). On the instrument's `tick_size`. `market` refuses it. |
+| `--reference-price` | none | A fallback reference price, used only when the venue has no usable touch **and** the store has no closed bar before the reading. A computed reference price always wins. It never changes the guard, the caps or the price of a limit child. |
+| `--parent-id` | derived | `[a-z0-9-]{1,32}`. Absent, it is `x-<sha256(canonical parent)[:12]>`, so the same command repeats the same id. |
+| `--max-quote-age-seconds` | `5` | A touch older than this many seconds is stale. `--max-quote-age` is an alias. |
+| `--touch` | `join` | `best-bid-ask` only: `join` (passive side, GTC) or `take` (aggressive side, IOC). |
+| `--lookback-days` | `5` | `vwap` only: prior sessions in the volume profile, 1 to 20. |
+| `--fallback` | none | `vwap` only: `twap` writes an explicit uniform profile instead of refusing with `EXEC_NO_PROFILE`. |
+| `--dry-run` / `--live` | dry run | The mode. A dry run never advances the clock, never sleeps and never writes a venue order. |
+| `--json` | text | One `{"ok", "schema", "data"}` envelope (01 §4). |
+
+The derived id uses the parent fields except the id itself, as JSON with sorted keys, money as decimal
+strings, datetimes ending in `Z` and no whitespace. `--parent-id` is used as given.
+
+## 2. What one run does
+
+1. Parses the flags and resolves the algorithm. A typo is `EXEC_PARAM` before any service call.
+2. Derives or accepts the parent id, then builds the `ParentOrder`. A bad window, quantity, limit or
+   id is `CONFIG_ERROR` naming the field.
+3. Reads the instrument constraints, the touch and (for `vwap`) the closed bars before
+   `window.start` through the one `MarketSource`.
+4. Calls the algorithm's `validate` and `plan`, then writes the **plan row** to the journal before
+   any send. A rerun with the same id and content reuses the plan; a different content is
+   `EXEC_PARENT_CONFLICT` and nothing is sent.
+5. **Dry run:** one snapshot, every slice through `service.submit(dry_run=True)`, and no clock
+   advance. The journal gets `plan` and `run_started` only. The report is `state: "PLANNED"`,
+   `dry_run: true`, `would_submit` filled from the guard and `order_status: null`. The command exits
+   `0`, even when the guard would skip a slice.
+6. **Live run:** walks the plan with the runtime's clock and sleeper, submits each child, records every
+   slice in the journal and reconciles through the service's `open_orders` and `fills`. At
+   `window.end` the runtime cancels its own unfilled children (each cancel is an audited row), then
+   decides the terminal state.
+7. Prints the `vt.exec.run.v1` report and exits with the code of §5.
+
+## 3. The window and the interval
+
+- The window is `[start, end)`, aware UTC, and `end > start`. A datetime with sub-second precision is
+  refused (`CONFIG_ERROR`): the plan, the journal and the report are whole seconds.
+- `twap`, `vwap` and `best-bid-ask` use `n = floor((end - start) / interval)` slices, `n >= 1`; a
+  window shorter than one interval is `EXEC_PARAM`. `market` and `limit` take one slice at
+  `window.start` and ignore `--interval`.
+- TWAP quantities are `floor_to_step(qty / n)` with the remainder on the last slice, so the slices sum
+  to `qty` exactly. A slice below `min_qty` or `min_notional` is `EXEC_SLICE_TOO_SMALL`, whose
+  `details.max_n` names the largest workable slice count; the runtime never lowers `n` silently.
+
+## 4. The report (`vt.exec.run.v1`)
+
+One document per parent. The runtime returns it; the command does not recompute a field. Field-level
+types are in [07_json_schemas.md](07_json_schemas.md) §4.45.
+
+| Field | Meaning |
+|---|---|
+| `schema` | `vt.exec.run.v1` |
+| `parent_id`, `attempt` | The parent, and this run's attempt (a rerun increments it) |
+| `state` | `PLANNED`, `RUNNING`, `DONE`, `EXPIRED` or `STOPPED` |
+| `algo`, `profile` | The algorithm and its price source: `touch`, `uniform` or `volume` |
+| `connector`, `account`, `symbol`, `side`, `qty` | The parent identity |
+| `window` | `start`, `end`, `interval` (whole seconds or `null`) |
+| `filled_qty`, `unfilled_qty` | Reconciled through the service; never an estimate |
+| `reference_price` | The first snapshot's value; every slice row carries its own |
+| `halted`, `dry_run` | The stop was `CONNECTOR_HALTED`; the mode |
+| `slices` | `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price`, `reference_price`, `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit`, `error` |
+| `totals` | `planned`, `sent`, `would_submit`, `duplicate`, `skipped`, `failed`, `not_sent` |
+| `errors` | `code`, `message`, `details`, `exit_code`, and `slice` when the error names one; ordered by slice then occurrence |
+| `journal` | `path` (absolute) and `plan_hash` (SHA-256 of the canonical plan) |
+
+`plan_status` is one of `planned`, `sent`, `duplicate`, `skipped`, `failed`, `not_sent`,
+`would_submit`; `order_status` is a Spec 33 `OrderStatus` or `null`. Prices, quantities and weights
+are decimal **strings**; a datetime ends in `Z`. No credential, header or venue response appears in
+the report.
+
+## 5. Exit codes
+
+No new exit code exists. The table of [01_conventions.md](01_conventions.md) §5 is unchanged.
+
+| Outcome | Exit | stdout |
+|---|---|---|
+| A `DONE` run | `0` | `vt.exec.run.v1` |
+| Every dry run, including one whose slices the guard would skip | `0` | `vt.exec.run.v1` |
+| `STOPPED` by a connector or venue error | the error's own code: `1`, or `5` when retryable | `vt.exec.run.v1`, with the cause in `errors[-1]` |
+| `EXPIRED` with `filled_qty < qty` | `1` | `vt.error.v1`, `error.code: "EXEC_UNFILLED"`, `error.details` = the full report |
+| Any other `EXEC_*` refusal | `1` | `vt.error.v1` with that code and its `details` |
+| Cancelled by the user | `4` | the usual `CANCELLED` envelope |
+| An unexpected failure | `2` | `INTERNAL` |
+
+`EXEC_UNFILLED` is **1**, not 3: a window that ends short is a completed run with a shortfall the
+user changes (window, slice count or algorithm), not a failed check. Exit 3 keeps meaning "a check
+failed".
+
+A connector error that stops a live run is a **report**, not an empty failure: the command produced
+the `vt.exec.run.v1` document and the exit code carries the cause. Read `errors[-1].code` and
+`errors[-1].details`, and the slice rows for what was sent. This is the same convention as
+`pbt live run` ([12_live.md](12_live.md) §2).
+
+## 6. Worked example: a dry TWAP plan
+
+The fake account needs only credentials and a cap; a dry run sends nothing.
+
+```bash
+pbt connectors add fake --account main --env sandbox --fields-file -
+pbt connectors auth fake:main
+pbt connectors enable fake:main --max-order-value 100000
+pbt exec run --account fake:main --symbol BTCUSDT --side buy --qty 0.301 \
+  --algo twap --window 2026-01-05T09:00:00Z/2026-01-05T10:00:00Z --interval 30m --json
+```
+
+The window must still be open at the reading. A window that has already ended is still planned, but
+the one snapshot is after `window.end`, so every slice is `skipped` with reason `window-end` and the
+dry run still exits `0`. Use a current window to see `would_submit`.
+
+The default is a dry run, so this exits `0` and prints (with a current window):
+
+```json
+{
+  "ok": true,
+  "schema": "vt.exec.run.v1",
+  "data": {
+    "schema": "vt.exec.run.v1",
+    "parent_id": "x-…",
+    "attempt": 1,
+    "state": "PLANNED",
+    "algo": "twap",
+    "profile": "uniform",
+    "connector": "fake",
+    "account": "main",
+    "symbol": "BTCUSDT",
+    "side": "BUY",
+    "qty": "0.301",
+    "window": {
+      "start": "2026-01-05T09:00:00Z",
+      "end": "2026-01-05T10:00:00Z",
+      "interval": 1800
+    },
+    "filled_qty": "0",
+    "unfilled_qty": "0.301",
+    "reference_price": "31000.00",
+    "halted": false,
+    "dry_run": true,
+    "slices": [
+      {
+        "index": 0,
+        "client_order_id": "x-…-0000",
+        "due_at": "2026-01-05T09:00:00Z",
+        "qty": "0.150",
+        "price_rule": "market",
+        "price": null,
+        "reference_price": "31000.00",
+        "plan_status": "would_submit",
+        "order_status": null,
+        "filled_qty": "0",
+        "duplicate": false,
+        "would_submit": true,
+        "error": null
+      },
+      {
+        "index": 1,
+        "client_order_id": "x-…-0001",
+        "due_at": "2026-01-05T09:30:00Z",
+        "qty": "0.151",
+        "price_rule": "market",
+        "price": null,
+        "reference_price": "31000.00",
+        "plan_status": "would_submit",
+        "order_status": null,
+        "filled_qty": "0",
+        "duplicate": false,
+        "would_submit": true,
+        "error": null
+      }
+    ],
+    "totals": {
+      "planned": 2,
+      "sent": 0,
+      "would_submit": 2,
+      "duplicate": 0,
+      "skipped": 0,
+      "failed": 0,
+      "not_sent": 0
+    },
+    "errors": [],
+    "journal": {
+      "path": "/home/me/vt/connectors/fake-main.exec.jsonl",
+      "plan_hash": "…64 hex…"
+    }
+  }
+}
+```
+
+`plan_status: "would_submit"` says the service guard would accept the slice; the audit row the service
+wrote has `dry_run: true` and `sent: false`, and the fake's order book is empty.
+
+## 7. Worked example: a live limit
+
+Add `--live`; nothing else changes.
+
+```bash
+pbt exec run --account fake:main --symbol BTCUSDT --side buy --qty 0.01 --algo limit \
+  --limit-price 31000 --window 2026-01-05T09:00:00Z/2026-01-05T09:30:00Z --live --json
+```
+
+The fake accepts the GTC limit and leaves it resting (`order_status: "NEW"`). At the window end the
+runtime cancels its own child through `ConnectorService.cancel`, which is audited like a submit, and
+the slot cannot be filled; the run is `EXPIRED`:
+
+```
+$ echo $?
+1
+# the --json document is vt.error.v1
+# error.code    EXEC_UNFILLED
+# error.details the full vt.exec.run.v1 report:
+#   state        EXPIRED
+#   slices[0]    plan_status "sent", order_status "CANCELED", price "31000", filled_qty "0"
+#   totals       sent 1, not_sent 0
+#   errors[0]    EXEC_UNFILLED
+```
+
+The audit file `$VT_HOME/connectors/fake-main.orders.jsonl` holds two rows for the run, `submit` then
+`cancel`, both `sent: true` and `dry_run: false`. A live send without the account's cap never reaches
+the venue: the service refuses with `CONNECTOR_CONFIG` (details `field: "max_order_value"`), the
+report is `STOPPED` with that error, one audit row has `sent: false`, and the command exits `1`.
+
+## 8. `best-bid-ask` is proven on the fake only until EXE-05
+
+`best-bid-ask` needs a venue touch. The bundled `fake` connector implements `quote`; the core venues
+do not yet. **Until EXE-05 gives a core venue a touch, `best-bid-ask` is proven on the fake connector
+only; do not run it against a real venue.** The command's help and every `best-bid-ask` report carry
+that sentence as a warning. A venue whose `supports_quote` is false refuses with `EXEC_NO_QUOTE` and
+nothing is submitted (`details.reason` is `unsupported`, `missing`, `stale` or `inverted`).
+
+## 9. The journal
+
+The runtime appends one JSONL file per account: `$VT_HOME/connectors/<connector>-<account>.exec.jsonl`
+(created `0600`). The report's `journal.path` is this absolute path and `journal.plan_hash` is the
+plan's content hash. The plan row is written **before** the first send; the later rows are
+`run_started`, `slice_due`, `slice_sent`, `slice_skipped`, `slice_failed`, `slice_duplicate`,
+`cancel_sent`, `run_done`, `run_expired` and `run_stopped`. A rerun reuses a plan with the same
+`parent_id` and hash: the service answers `duplicate: true` for each repeated child id; a different
+hash is `EXEC_PARENT_CONFLICT` with zero sends. A truncated or unreadable plan row is the same error
+with `details.reason: "plan_unreadable"`.
+
+The journal is internal. It is not a CLI schema; use the report.
+
+## 10. Surfaces
+
+`pbt exec run` is gateway-enabled (it appears in the desktop allow-list) like
+`pbt connectors submit`: a client can plan a dry run or ask the service to send. The service, not the
+transport, decides: `--live` still needs the account's cap and passes every guard. A run that needs a
+terminal-only prompt does not exist here; the command never prompts.
+
+The report is also the input to the next step: a `parent_id` and attempt from a dry run can be rerun
+with `--live` unchanged, and the slice ids repeat, so the venue answers a duplicate instead of placing
+a second order.

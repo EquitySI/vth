@@ -1,0 +1,381 @@
+"""``pbt exec run`` (Spec 35 section 13): the flags, the dry-run default and the report.
+
+Every test drives the command in process against the fake connector with a fake clock and a
+fake sleeper, so no test sleeps and no test touches a network.
+"""
+
+import json
+import os
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vector_trading.cli.commands import exec as exec_cmd
+from vector_trading.services.execution import FakeClock
+
+NOW = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
+START = "2026-01-05T09:00:00Z"
+END = "2026-01-05T10:00:00Z"
+CREDENTIALS = json.dumps(
+    {"api_key": "key-exec-0123456789", "api_secret": "MARKER-exec-s3cr3t-4c1d"}
+)
+REPORT_KEYS = {
+    "schema",
+    "parent_id",
+    "attempt",
+    "state",
+    "algo",
+    "profile",
+    "connector",
+    "account",
+    "symbol",
+    "side",
+    "qty",
+    "window",
+    "filled_qty",
+    "unfilled_qty",
+    "reference_price",
+    "halted",
+    "dry_run",
+    "slices",
+    "totals",
+    "errors",
+    "journal",
+}
+SLICE_KEYS = {
+    "index",
+    "client_order_id",
+    "due_at",
+    "qty",
+    "price_rule",
+    "price",
+    "reference_price",
+    "plan_status",
+    "order_status",
+    "filled_qty",
+    "duplicate",
+    "would_submit",
+    "error",
+}
+Out = Any
+Pbt = Any
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch: pytest.MonkeyPatch, home: Path) -> FakeClock:
+    """One fake clock for the service, the runtime and the journal; no sleep."""
+    for name in list(os.environ):
+        if name.startswith("VT_CONNECTORS") or name == "VT_CANCEL_FILE":
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("VT_HOME", str(home))
+    fake = FakeClock(NOW)
+    monkeypatch.setattr(exec_cmd, "_clock", fake)
+    monkeypatch.setattr(exec_cmd, "_sleep_until", fake.sleep_until)
+    return fake
+
+
+def add_account(pbt: Pbt, *, cap: str | None = None) -> None:
+    out = pbt(
+        "connectors", "add", "fake", "--account", "main", "--env", "sandbox",
+        "--fields-file", "-", "--json", input=CREDENTIALS,
+    )  # fmt: skip
+    assert out.code == 0, out.stdout + out.stderr
+    assert pbt("connectors", "auth", "fake:main", "--json").code == 0
+    if cap is not None:
+        enabled = pbt("connectors", "enable", "fake:main", "--max-order-value", cap, "--json")
+        assert enabled.code == 0, enabled.stdout + enabled.stderr
+
+
+def run(
+    pbt: Pbt,
+    *,
+    algo: str = "twap",
+    qty: str = "0.301",
+    interval: str | None = "30m",
+    extra: tuple[str, ...] = (),
+    live: bool = False,
+) -> Out:
+    args = [
+        "exec", "run", "--account", "fake:main", "--symbol", "BTCUSDT",
+        "--side", "buy", "--qty", qty, "--algo", algo,
+        "--window", f"{START}/{END}", "--json", *extra,
+    ]  # fmt: skip
+    if interval is not None:
+        args.extend(["--interval", interval])
+    if live:
+        args.append("--live")
+    return pbt(*args)
+
+
+def envelope(out: Out) -> dict[str, Any]:
+    assert out.stdout, out.stderr
+    return json.loads(out.stdout)
+
+
+def audit_rows(home: Path) -> list[dict[str, Any]]:
+    path = home / "connectors" / "fake-main.orders.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def fake_orders(home: Path) -> dict[str, Any]:
+    path = home / "connectors" / "fake-main.fake.json"
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def journal_rows(report: dict[str, Any]) -> list[dict[str, Any]]:
+    text = Path(report["journal"]["path"]).read_text(encoding="utf-8")
+    return [json.loads(line) for line in text.splitlines() if line]
+
+
+def test_a_twap_dry_run_reports_the_plan_and_writes_nothing(pbt: Pbt, home: Path) -> None:
+    add_account(pbt, cap="100000")
+    out = run(pbt)
+    assert out.code == 0, out.stdout + out.stderr
+    document = envelope(out)
+    assert document["ok"] is True and document["schema"] == "vt.exec.run.v1"
+    data = document["data"]
+    assert data["dry_run"] is True and data["state"] == "PLANNED"
+    assert data["algo"] == "twap" and data["profile"] == "uniform"
+    assert data["connector"] == "fake" and data["account"] == "main"
+    assert data["parent_id"].startswith("x-") and len(data["parent_id"]) == 14
+    assert data["window"] == {"start": START, "end": END, "interval": 1800}
+    assert [row["due_at"] for row in data["slices"]] == [START, "2026-01-05T09:30:00Z"]
+    # floor_to_step(0.301 / 2) is 0.150; the remainder rides the last slice.
+    assert [row["qty"] for row in data["slices"]] == ["0.150", "0.151"]
+    assert all(row["price_rule"] == "market" for row in data["slices"])
+    assert all(row["price"] is None for row in data["slices"])
+    assert all(row["plan_status"] == "would_submit" for row in data["slices"])
+    assert all(row["would_submit"] is True for row in data["slices"])
+    assert all(row["order_status"] is None for row in data["slices"])
+    assert all(row["filled_qty"] == "0" and row["duplicate"] is False for row in data["slices"])
+    assert data["reference_price"] == "31000.00"
+    assert data["totals"] == {
+        "planned": 2,
+        "sent": 0,
+        "would_submit": 2,
+        "duplicate": 0,
+        "skipped": 0,
+        "failed": 0,
+        "not_sent": 0,
+    }
+    assert data["errors"] == []
+
+    # A dry run writes no venue order and no sent audit row; the journal has plan and start only.
+    rows = audit_rows(home)
+    assert len(rows) == 2 and not any(row["sent"] for row in rows)
+    # The fake counts an accepted order in ``sequence``; zero venue writes leave it at zero.
+    store = fake_orders(home)
+    assert store.get("orders", {}) == {} and store.get("sequence", 0) == 0
+    assert [row["row"] for row in journal_rows(data)] == ["plan", "run_started"]
+
+
+def test_a_live_limit_writes_the_audit_and_reports_the_slice(
+    pbt: Pbt, home: Path, clock: FakeClock
+) -> None:
+    add_account(pbt, cap="100000")
+    out = run(
+        pbt,
+        algo="limit",
+        qty="0.01",
+        interval=None,
+        extra=("--limit-price", "31000"),
+        live=True,
+    )
+    assert out.code == 1, out.stdout + out.stderr
+    document = envelope(out)
+    # A live limit rests, so the window ends unfilled: exit 1, ok false, the report in details.
+    assert document["ok"] is False and document["schema"] == "vt.error.v1"
+    assert document["error"]["code"] == "EXEC_UNFILLED"
+    report = document["error"]["details"]
+    assert report["state"] == "EXPIRED" and report["dry_run"] is False
+    assert report["filled_qty"] == "0" and report["unfilled_qty"] == "0.01"
+    assert report["errors"][0]["code"] == "EXEC_UNFILLED"
+    row = report["slices"][0]
+    assert row["plan_status"] == "sent" and row["order_status"] == "CANCELED"
+    assert row["price"] == "31000" and row["price_rule"] == "limit"
+    assert row["duplicate"] is False and row["filled_qty"] == "0"
+    assert report["totals"]["sent"] == 1 and report["totals"]["not_sent"] == 0
+
+    rows = audit_rows(home)
+    assert [item["action"] for item in rows] == ["submit", "cancel"]
+    assert rows[0]["sent"] is True and rows[0]["dry_run"] is False
+    assert rows[1]["sent"] is True
+    orders = fake_orders(home)["orders"]
+    assert len(orders) == 1
+    assert next(iter(orders.values()))["status"] == "CANCELED"
+    # The runtime waited for the window end through the fake clock, never through a sleep.
+    assert clock.now == NOW + timedelta(hours=1)
+
+
+def test_live_without_a_cap_refuses_and_sends_nothing(pbt: Pbt, home: Path) -> None:
+    add_account(pbt)  # no cap
+    out = run(
+        pbt,
+        algo="limit",
+        qty="0.01",
+        interval=None,
+        extra=("--limit-price", "31000"),
+        live=True,
+    )
+    assert out.code == 1, out.stdout + out.stderr
+    document = envelope(out)
+    # A STOPPED run still produced its report; the exit carries the guard's own code.
+    assert document["ok"] is True and document["schema"] == "vt.exec.run.v1"
+    report = document["data"]
+    assert report["state"] == "STOPPED"
+    error = report["errors"][-1]
+    assert error["code"] == "CONNECTOR_CONFIG"
+    assert error["details"]["field"] == "max_order_value"
+    assert report["slices"][0]["plan_status"] == "failed"
+    rows = audit_rows(home)
+    assert len(rows) == 1 and rows[0]["sent"] is False
+    assert rows[0]["error"]["code"] == "CONNECTOR_CONFIG"
+    assert fake_orders(home).get("orders", {}) == {}
+
+
+def test_the_json_report_has_the_documented_shape(pbt: Pbt) -> None:
+    add_account(pbt, cap="100000")
+    document = envelope(run(pbt))
+    assert set(document) == {"ok", "schema", "data"}
+    data = document["data"]
+    assert set(data) == REPORT_KEYS
+    assert data["schema"] == "vt.exec.run.v1"
+    assert set(data["window"]) == {"start", "end", "interval"}
+    assert set(data["journal"]) == {"path", "plan_hash"}
+    assert set(data["totals"]) == {
+        "planned",
+        "sent",
+        "would_submit",
+        "duplicate",
+        "skipped",
+        "failed",
+        "not_sent",
+    }
+    assert data["slices"] and all(set(row) == SLICE_KEYS for row in data["slices"])
+    assert data["slices"][0]["client_order_id"] == f"{data['parent_id']}-0000"
+
+
+def test_the_parent_id_is_derived_or_given(pbt: Pbt) -> None:
+    add_account(pbt, cap="100000")
+    first = envelope(run(pbt))["data"]
+    second = envelope(run(pbt))["data"]
+    assert first["parent_id"] == second["parent_id"]
+    assert second["attempt"] == 2
+    given = envelope(run(pbt, extra=("--parent-id", "exe-03-parent")))["data"]
+    assert given["parent_id"] == "exe-03-parent"
+    assert given["slices"][0]["client_order_id"] == "exe-03-parent-0000"
+
+
+def test_reference_price_never_overrides_a_computed_value(pbt: Pbt) -> None:
+    add_account(pbt, cap="100000")
+    out = run(pbt, extra=("--reference-price", "12345"))
+    assert out.code == 0, out.stdout + out.stderr
+    data = envelope(out)["data"]
+    # The fake has a valid touch, so the source's 31000 wins over the explicit fallback.
+    assert data["reference_price"] == "31000.00"
+    assert all(row["reference_price"] == "31000.00" for row in data["slices"])
+
+
+def test_best_bid_ask_names_the_fake_only_limit(pbt: Pbt) -> None:
+    add_account(pbt, cap="100000")
+    out = run(pbt, algo="best-bid-ask")
+    assert out.code == 0, out.stdout + out.stderr
+    document = envelope(out)
+    assert any(
+        "best-bid-ask" in warning and "fake" in warning and "EXE-05" in warning
+        for warning in document["warnings"]
+    )
+    data = document["data"]
+    assert data["algo"] == "best-bid-ask" and data["profile"] == "touch"
+    assert data["slices"][0]["price_rule"] == "touch-join"
+    # A buy joins the bid: the mark minus five ticks, rounded down on the tick.
+    assert data["slices"][0]["price"] == "30999.95"
+    assert data["slices"][0]["would_submit"] is True
+
+    help_out = pbt("exec", "run", "--help")
+    assert help_out.code == 0
+    assert "best-bid-ask" in help_out.stdout
+    assert "fake" in help_out.stdout and "EXE-05" in help_out.stdout
+
+
+def test_an_unknown_algo_is_refused_with_the_valid_names(pbt: Pbt) -> None:
+    out = run(pbt, algo="twapp")
+    assert out.code == 1, out.stdout + out.stderr
+    document = envelope(out)
+    assert document["ok"] is False and document["error"]["code"] == "EXEC_PARAM"
+    message = document["error"]["message"]
+    assert "twapp" in message
+    for name in ("best-bid-ask", "limit", "market", "twap", "vwap"):
+        assert name in message
+    assert document["error"]["details"] == {"field": "algo", "value": "twapp"}
+
+
+def test_the_step_clock_pins_a_quote_to_the_snapshot_reading() -> None:
+    """The real clock reads again inside ``service.quote``; the pin keeps the quote at step time."""
+    import asyncio
+    from decimal import Decimal
+
+    from vector_trading.connectors.models import Constraints, Quote
+    from vector_trading.services.execution import Snapshot
+
+    clock = exec_cmd._StepClock()
+    at = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
+    constraints = Constraints(
+        symbol="BTCUSDT",
+        tick_size=Decimal("0.01"),
+        step_size=Decimal("0.001"),
+        min_qty=Decimal("0.001"),
+        max_qty=Decimal("1000"),
+        min_notional=Decimal("10"),
+    )
+
+    class Source:
+        """A source that stamps its quote with a fresh clock reading, like the service."""
+
+        async def constraints(self, target: str, symbol: str) -> Any:
+            return constraints
+
+        async def history(self, target: str, symbol: str, *, before: datetime) -> Any:
+            return ()
+
+        async def snapshot(self, target: str, symbol: str, at: datetime) -> Any:
+            return Snapshot(
+                at=at,
+                constraints=constraints,
+                quote=Quote(
+                    symbol=symbol,
+                    bid=Decimal("30999.95"),
+                    ask=Decimal("31000.05"),
+                    bid_size=Decimal("1"),
+                    ask_size=Decimal("1"),
+                    at=clock(),
+                ),
+                history=(),
+                reference_price=Decimal("31000"),
+            )
+
+    raw = Source()
+    with pytest.raises(ValueError, match="is after the snapshot"):
+        asyncio.run(raw.snapshot("fake:main", "BTCUSDT", at))
+    pinned = exec_cmd._PinnedSource(raw, clock)
+    snapshot = asyncio.run(pinned.snapshot("fake:main", "BTCUSDT", at))
+    assert snapshot.at == at
+    assert snapshot.quote is not None and snapshot.quote.at == at
+
+
+def test_exec_errors_keep_their_own_code_and_exit() -> None:
+    from vector_trading.cli.runner import error_info
+    from vector_trading.services.execution import ExecutionParam, ExecutionUnfilled
+
+    error, code = error_info(ExecutionParam("bad algo", details={"field": "algo"}))
+    assert (error["code"], code) == ("EXEC_PARAM", 1)
+    report = {"schema": "vt.exec.run.v1", "state": "EXPIRED"}
+    error, code = error_info(ExecutionUnfilled("short", details=report))
+    assert (error["code"], code) == ("EXEC_UNFILLED", 1)
+    assert error["details"] == report

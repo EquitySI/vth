@@ -260,6 +260,7 @@ REFUSED: frozenset[str] = frozenset(
         "optimize",
         "signal",
         "live run",
+        "exec run",
         "paper start",
         "alphas new",
         "alphas save",
