@@ -1,7 +1,8 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 import { useRouter } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { Card } from "../../components/Card";
 import { Badge } from "../../components/Badge";
 import { Loading } from "../../components/Loading";
@@ -23,6 +24,7 @@ function useSafeConnection() {
 
 export function PaperSummaryCard() {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const router = useRouter();
   const connection = useSafeConnection();
   const transport = connection?.transport || null;
@@ -31,6 +33,11 @@ export function PaperSummaryCard() {
   const [loading, setLoading] = useState(true);
   const [noSession, setNoSession] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const fetchStatus = useCallback(async () => {
     if (!transport) return;
@@ -45,7 +52,7 @@ export function PaperSummaryCard() {
         setStatus(null);
         setError(null);
       } else {
-        setError(res.error?.message || "Failed to fetch paper status");
+        setError(res.error?.message || tRef.current.paper.failedToFetchStatus);
       }
     } catch (err: any) {
       if (err.code === "PAPER_ERROR") {
@@ -53,7 +60,7 @@ export function PaperSummaryCard() {
         setStatus(null);
         setError(null);
       } else {
-        setError(err.message || "Network error");
+        setError(err.message || tRef.current.paper.networkError);
       }
     } finally {
       setLoading(false);
@@ -70,7 +77,7 @@ export function PaperSummaryCard() {
   if (loading && !status && !noSession && !error) {
     return (
       <Card style={styles.card} testID="card-paper-summary">
-        <Loading title="Loading paper status..." testID="paper-summary-loading" />
+        <Loading title={t.paper.loadingStatus} testID="paper-summary-loading" />
       </Card>
     );
   }
@@ -82,7 +89,7 @@ export function PaperSummaryCard() {
           onPress={handlePress}
           activeOpacity={0.7}
           accessibilityRole="button"
-          accessibilityLabel="Paper trading summary: No paper session on the PC"
+          accessibilityLabel={`${t.paper.title}: ${t.paper.noSessionTitle}`}
           testID="card-paper-summary"
         >
           <Text
@@ -91,7 +98,7 @@ export function PaperSummaryCard() {
               { color: colors.text, fontWeight: "700" },
             ]}
           >
-            Paper Trading
+            {t.paper.title}
           </Text>
           <Text
             style={[
@@ -99,7 +106,7 @@ export function PaperSummaryCard() {
               { color: colors.textSecondary, marginTop: spacing.xs },
             ]}
           >
-            No paper session on the PC
+            {t.paper.noSessionTitle}
           </Text>
           <Text
             style={[
@@ -107,7 +114,7 @@ export function PaperSummaryCard() {
               { color: colors.textSecondary, marginTop: spacing.xs },
             ]}
           >
-            Start one at the PC with: pbt paper start
+            {t.paper.noSessionDescription}
           </Text>
         </TouchableOpacity>
       </Card>
@@ -137,25 +144,25 @@ export function PaperSummaryCard() {
       if (stale) {
         return (
           <Badge
-            label="Stale"
-            subtitle="the PC loop may have stopped"
+            label={t.paper.stateStale}
+            subtitle={t.paper.pcLoopMayHaveStopped}
             color="amber"
           />
         );
       }
       if (status.last_bar === null) {
-        return <Badge label="Waiting for first bar" color="amber" />;
+        return <Badge label={t.paper.stateWaitingFirstBar} color="amber" />;
       }
-      return <Badge label="Running" color="green" />;
+      return <Badge label={t.paper.stateRunning} color="green" />;
     }
     if (status.control_state === "paused") {
-      return <Badge label="Paused" color="amber" />;
+      return <Badge label={t.paper.statePaused} color="amber" />;
     }
     if (status.control_state === "stopped") {
       if (status.stop_file) {
-        return <Badge label="Stop requested" color="amber" />;
+        return <Badge label={t.paper.stateStopRequested} color="amber" />;
       }
-      return <Badge label="Stopped" color="neutral" />;
+      return <Badge label={t.paper.stateStopped} color="neutral" />;
     }
     return <Badge label={status.control_state} color="neutral" />;
   };
@@ -177,7 +184,7 @@ export function PaperSummaryCard() {
                 { color: colors.text, fontWeight: "700" },
               ]}
             >
-              Paper Trading
+              {t.paper.title}
             </Text>
             <Text
               style={[
@@ -185,7 +192,7 @@ export function PaperSummaryCard() {
                 { color: colors.textSecondary, marginTop: 2 },
               ]}
             >
-              {status.session?.alpha || "Paper Session"}
+              {status.session?.alpha || t.paper.paperSessionFallback}
             </Text>
           </View>
           {getStateBadge()}
@@ -194,8 +201,8 @@ export function PaperSummaryCard() {
         {stale && (
           <View style={{ marginTop: spacing.sm }}>
             <Badge
-              label={`No new bar since ${formatTime(status.last_bar)}`}
-              subtitle="the PC loop may have stopped"
+              label={t.paper.noNewBarSince(formatTime(status.last_bar))}
+              subtitle={t.paper.pcLoopMayHaveStopped}
               color="amber"
             />
           </View>
@@ -211,7 +218,7 @@ export function PaperSummaryCard() {
         <View style={styles.detailsRow}>
           <View style={styles.detailCol}>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              Equity
+              {t.paper.equity}
             </Text>
             <Text
               style={[
@@ -225,7 +232,7 @@ export function PaperSummaryCard() {
 
           <View style={styles.detailCol}>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              Drawdown
+              {t.paper.drawdown}
             </Text>
             <Text
               style={[
@@ -245,7 +252,7 @@ export function PaperSummaryCard() {
 
           <View style={styles.detailCol}>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              Last Bar
+              {t.paper.lastBar}
             </Text>
             <Text
               style={[

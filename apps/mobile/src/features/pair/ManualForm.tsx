@@ -8,6 +8,7 @@ import {
 } from "react-native";
 import * as Device from "expo-device";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { Button } from "../../components/Button";
 import { Card } from "../../components/Card";
 import { Badge } from "../../components/Badge";
@@ -30,6 +31,7 @@ export function ManualForm({
   onScanPress,
 }: ManualFormProps) {
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
 
   const [host, setHost] = useState("");
   const [port, setPort] = useState("8765");
@@ -91,13 +93,13 @@ export function ManualForm({
           { color: colors.text, marginBottom: spacing.md },
         ]}
       >
-        Manual Pairing
+        {t.pair.manualPairing}
       </Text>
 
       {onScanPress ? (
         <View style={{ marginBottom: spacing.md }}>
           <Button
-            title="Scan QR Code"
+            title={t.pair.scanQrCode}
             onPress={onScanPress}
             variant="secondary"
             testID="btn-switch-scan"
@@ -114,7 +116,7 @@ export function ManualForm({
             { color: colors.textSecondary },
           ]}
         >
-          Host (IP or Hostname)
+          {t.pair.hostLabel}
         </Text>
         <TextInput
           style={[
@@ -126,7 +128,7 @@ export function ManualForm({
               borderColor: colors.border,
             },
           ]}
-          placeholder="192.168.1.5 or mypc.local"
+          placeholder={t.pair.hostPlaceholder}
           placeholderTextColor={colors.textSecondary}
           value={host}
           onChangeText={setHost}
@@ -165,7 +167,7 @@ export function ManualForm({
           activeOpacity={0.7}
           accessibilityRole="checkbox"
           accessibilityState={{ checked: acknowledgedUnencrypted }}
-          accessibilityLabel="I understand the traffic is not encrypted"
+          accessibilityLabel={t.pair.understandUnencrypted}
         >
           <View
             style={[
@@ -191,7 +193,7 @@ export function ManualForm({
               { color: colors.danger, fontWeight: "600", flex: 1 },
             ]}
           >
-            I understand the traffic is not encrypted
+            {t.pair.understandUnencrypted}
           </Text>
         </TouchableOpacity>
       ) : null}
@@ -205,7 +207,7 @@ export function ManualForm({
             { color: colors.textSecondary },
           ]}
         >
-          Port
+          {t.pair.portLabel}
         </Text>
         <TextInput
           style={[
@@ -222,7 +224,7 @@ export function ManualForm({
           value={port}
           onChangeText={setPort}
           keyboardType="numeric"
-          accessibilityLabel="Port"
+          accessibilityLabel={t.pair.portLabel}
           testID="input-port"
         />
       </View>
@@ -236,7 +238,7 @@ export function ManualForm({
             { color: colors.textSecondary },
           ]}
         >
-          Pairing Code (e.g. ABCD-EFGH)
+          {t.pair.pairingCodeLabel}
         </Text>
         <TextInput
           style={[
@@ -268,7 +270,7 @@ export function ManualForm({
             { color: colors.textSecondary },
           ]}
         >
-          Device Name
+          {t.pair.deviceNameInputLabel}
         </Text>
         <TextInput
           style={[
@@ -284,7 +286,7 @@ export function ManualForm({
           placeholderTextColor={colors.textSecondary}
           value={deviceName}
           onChangeText={setDeviceName}
-          accessibilityLabel="Device Name"
+          accessibilityLabel={t.pair.deviceNameInputLabel}
           testID="input-device-name"
         />
       </View>
@@ -309,12 +311,12 @@ export function ManualForm({
             { color: colors.warning, marginBottom: spacing.sm },
           ]}
         >
-          Too many wrong codes. Try again in {countdown} s.
+          {t.pair.tooManyWrongCodes(countdown)}
         </Text>
       ) : null}
 
       <Button
-        title={countdown > 0 ? `Wait ${countdown}s` : "Pair Device"}
+        title={countdown > 0 ? t.pair.waitSeconds(countdown) : t.pair.pairDevice}
         onPress={handleSubmit}
         disabled={!isFormValid || countdown > 0}
         loading={isLoading}

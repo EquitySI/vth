@@ -1,5 +1,5 @@
 import React from "react";
-import { Alert } from "react-native";
+import { Alert, Text, TouchableOpacity } from "react-native";
 import {
   render,
   fireEvent,
@@ -10,6 +10,7 @@ import {
 import { BotSchedulesScreen } from "../BotSchedulesScreen";
 import { ScheduleScreen } from "../ScheduleScreen";
 import { FatherCard } from "../FatherCard";
+import { I18nProvider, useI18n } from "../../../i18n";
 import {
   formatDuration,
   localTime,
@@ -489,6 +490,90 @@ describe("ScheduleScreen (Spec 32 Section 11.3)", () => {
       expect(
         getByText("bot 'analyst' is already running a scheduled turn")
       ).toBeTruthy();
+    });
+  });
+
+  it("does not cancel a pending Run now stream or refetch when switching locale en -> vi", async () => {
+    mockScheduleReads(mockMorningSchedule, mockMorningRuns);
+
+    let doneResolve!: (value: Envelope) => void;
+    const donePromise = new Promise<Envelope>((resolve) => {
+      doneResolve = resolve;
+    });
+    const mockCancel = jest.fn().mockResolvedValue(undefined);
+    const mockHandle: StreamHandle = {
+      callId: Promise.resolve("c_locale"),
+      done: donePromise,
+      cancel: mockCancel,
+    };
+    (mockTransport.stream as jest.Mock).mockReturnValue(mockHandle);
+
+    jest
+      .spyOn(Alert, "alert")
+      .mockImplementation((_title, _message, buttons) => {
+        const runButton = buttons?.find((button) => button.text === "Run");
+        runButton?.onPress?.();
+      });
+
+    function LocaleHarness() {
+      const { setLocale } = useI18n();
+      return (
+        <>
+          <TouchableOpacity
+            testID="switch-locale-vi"
+            onPress={() => setLocale("vi")}
+          >
+            <Text>VI</Text>
+          </TouchableOpacity>
+          <ScheduleScreen />
+        </>
+      );
+    }
+
+    const { getByTestId, getByText } = await render(
+      <I18nProvider initialLocale="en">
+        <ThemeProvider initialMode="light">
+          <LocaleHarness />
+        </ThemeProvider>
+      </I18nProvider>
+    );
+
+    await waitFor(() => {
+      expect(getByTestId("run-now-button")).toBeTruthy();
+    });
+
+    const initialRunCalls = (mockTransport.run as jest.Mock).mock.calls.length;
+    expect(initialRunCalls).toBe(2);
+
+    fireEvent.press(getByTestId("run-now-button"));
+
+    await waitFor(() => {
+      expect(
+        getByText("Running… keep the app open until the run finishes.")
+      ).toBeTruthy();
+    });
+    expect(mockCancel).toHaveBeenCalledTimes(0);
+
+    await act(async () => {
+      fireEvent.press(getByTestId("switch-locale-vi"));
+    });
+
+    await waitFor(() => {
+      expect(
+        getByText("Đang chạy… hãy giữ ứng dụng mở cho đến khi hoàn tất.")
+      ).toBeTruthy();
+      expect(getByText("Dừng")).toBeTruthy();
+    });
+
+    expect(mockCancel).toHaveBeenCalledTimes(0);
+    expect(mockTransport.run).toHaveBeenCalledTimes(initialRunCalls);
+
+    await act(async () => {
+      doneResolve({
+        ok: true,
+        schema: "vt.bots.schedules.run.v1",
+        data: mockMorningRuns.items[0],
+      });
     });
   });
 });

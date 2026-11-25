@@ -4,6 +4,7 @@ import type {
   RunStatus,
   ScheduleStatus,
 } from "../../api/types";
+import type { Translations } from "../../i18n";
 
 const STATUS_LABELS: Record<ScheduleStatus, string> = {
   active: "Active",
@@ -21,11 +22,39 @@ const RUN_STATUS_LABELS: Record<RunStatus, string> = {
   skipped: "Skipped",
 };
 
-export function statusLabel(status: ScheduleStatus): string {
+export function statusLabel(status: ScheduleStatus, t?: Translations): string {
+  if (t) {
+    switch (status) {
+      case "active":
+        return t.bots.scheduleStatusActive;
+      case "paused":
+        return t.bots.scheduleStatusPaused;
+      case "done":
+        return t.bots.scheduleStatusDone;
+      case "bot-disabled":
+        return t.bots.scheduleStatusBotDisabled;
+      case "scheduler-paused":
+        return t.bots.scheduleStatusAllPaused;
+    }
+  }
   return STATUS_LABELS[status] ?? status;
 }
 
-export function runStatusLabel(status: RunStatus): string {
+export function runStatusLabel(status: RunStatus, t?: Translations): string {
+  if (t) {
+    switch (status) {
+      case "running":
+        return t.bots.runStatusRunning;
+      case "ok":
+        return t.bots.runStatusOk;
+      case "failed":
+        return t.bots.runStatusFailed;
+      case "timeout":
+        return t.bots.runStatusTimeout;
+      case "skipped":
+        return t.bots.runStatusSkipped;
+    }
+  }
   return RUN_STATUS_LABELS[status] ?? status;
 }
 

@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, Text, ScrollView, StyleSheet } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { Card } from "../../components/Card";
 import { Loading } from "../../components/Loading";
@@ -14,11 +15,17 @@ import { LineChart } from "./LineChart";
 export function CompareScreen() {
   const { id1, id2 } = useLocalSearchParams<{ id1?: string; id2?: string }>();
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
 
   const [compareData, setCompareData] = useState<RunCompare | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const fetchCompare = useCallback(async () => {
     if (!transport || !id1 || !id2) return;
@@ -29,10 +36,10 @@ export function CompareScreen() {
       if (res.ok && res.data) {
         setCompareData(res.data as RunCompare);
       } else if (res.error) {
-        setError(res.error.message || "Failed to compare runs");
+        setError(res.error.message || tRef.current.runs.failedToCompareRuns);
       }
     } catch (err: any) {
-      setError(err.message || "Failed to compare runs");
+      setError(err.message || tRef.current.runs.failedToCompareRuns);
     } finally {
       setLoading(false);
     }
@@ -58,7 +65,7 @@ export function CompareScreen() {
           { backgroundColor: colors.background, padding: spacing.md },
         ]}
       >
-        <ErrorState message="Please select two runs to compare." />
+        <ErrorState message={t.runs.selectTwoRunsToCompare} />
       </View>
     );
   }
@@ -66,7 +73,7 @@ export function CompareScreen() {
   if (loading && !compareData) {
     return (
       <Loading
-        title={`Comparing ${id1} vs ${id2}...`}
+        title={t.runs.comparingRuns(id1, id2)}
         testID="loading-compare"
       />
     );
@@ -80,7 +87,7 @@ export function CompareScreen() {
           { backgroundColor: colors.background, padding: spacing.md },
         ]}
       >
-        <ErrorState message={error || "Comparison failed"} onRetry={fetchCompare} />
+        <ErrorState message={error || t.runs.comparisonFailed} onRetry={fetchCompare} />
       </View>
     );
   }
@@ -108,7 +115,7 @@ export function CompareScreen() {
             { color: colors.text, fontWeight: "700", marginBottom: spacing.xs },
           ]}
         >
-          Compare Runs
+          {t.runs.compareRunsTitle}
         </Text>
         <Text
           style={[
@@ -141,7 +148,7 @@ export function CompareScreen() {
             { color: colors.text, fontWeight: "700", marginBottom: spacing.sm },
           ]}
         >
-          Metrics Comparison
+          {t.runs.metricsComparison}
         </Text>
 
         <View
@@ -161,7 +168,7 @@ export function CompareScreen() {
               { color: colors.textSecondary, fontWeight: "700" },
             ]}
           >
-            Metric
+            {t.runs.metricColumn}
           </Text>
           <Text
             style={[

@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { argv } from "../../api/argv";
 import type { BotInfo, ChatMessage, ChatSession } from "../../api/types";
@@ -25,6 +26,7 @@ import { ErrorState } from "../../components/ErrorState";
 
 export function BotChatScreen() {
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
   const router = useRouter();
   const params = useLocalSearchParams<{ id: string; session?: string }>();
@@ -54,6 +56,11 @@ export function BotChatScreen() {
   const streamHandleRef = useRef<StreamHandle | null>(null);
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const mountedRef = useRef(true);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -77,7 +84,7 @@ export function BotChatScreen() {
         if (errCode === "BOT_NOT_FOUND" || errCode === "NOT_FOUND") {
           setBotDeleted(true);
         } else {
-          setLoadError(botRes.error?.message || "Failed to load bot");
+          setLoadError(botRes.error?.message || tRef.current.bots.failedToLoadBot(id));
           return;
         }
       }
@@ -96,13 +103,13 @@ export function BotChatScreen() {
           if (msg.includes("deleted") || sessRes.error?.code === "BOT_NOT_FOUND") {
             setBotDeleted(true);
           } else {
-            setLoadError(sessRes.error?.message || "Failed to load session");
+            setLoadError(sessRes.error?.message || tRef.current.chat.failedToLoadSession);
           }
         }
       }
     } catch (err: any) {
       if (!mountedRef.current) return;
-      setLoadError(err?.message || "Failed to load chat");
+      setLoadError(err?.message || tRef.current.bots.failedToLoadChat);
     } finally {
       if (mountedRef.current) {
         setLoading(false);
@@ -230,7 +237,7 @@ export function BotChatScreen() {
   };
 
   if (loading) {
-    return <Loading title="Loading chat..." testID="chat-loading" />;
+    return <Loading title={t.common.loading} testID="chat-loading" />;
   }
 
   if (loadError && !botDeleted) {
@@ -249,7 +256,7 @@ export function BotChatScreen() {
     ? bot.harness.model
       ? `${bot.harness.name} · ${bot.harness.model}`
       : bot.harness.name
-    : "default harness";
+    : t.bots.defaultHarness;
 
   const isInputEmpty = !inputText || !inputText.trim();
   const isInputTooLong = inputText.length > 65536;
@@ -280,7 +287,7 @@ export function BotChatScreen() {
           style={[styles.backButton, { minHeight: minTouchTarget, minWidth: minTouchTarget }]}
         >
           <Text style={[typography.body, { color: colors.primary, fontWeight: "600" }]}>
-            ‹ Bot
+            {t.bots.backToBots}
           </Text>
         </TouchableOpacity>
 
@@ -315,7 +322,7 @@ export function BotChatScreen() {
               { color: colors.danger, fontWeight: "600", textAlign: "center" },
             ]}
           >
-            This bot was deleted on the PC.
+            {t.bots.botDeletedOnPc}
           </Text>
         </View>
       ) : null}
@@ -335,7 +342,7 @@ export function BotChatScreen() {
               { color: colors.warning, fontWeight: "600", textAlign: "center" },
             ]}
           >
-            This bot is disabled on the PC.
+            {t.bots.botDisabledOnPc}
           </Text>
         </View>
       ) : null}
@@ -381,7 +388,7 @@ export function BotChatScreen() {
                     },
                   ]}
                 >
-                  {isUser ? "You" : botName}
+                  {isUser ? t.chat.you : botName}
                 </Text>
                 {isUser ? (
                   <Text style={[typography.body, { color: colors.primaryText }]}>
@@ -438,7 +445,7 @@ export function BotChatScreen() {
                   { color: colors.textSecondary, marginBottom: spacing.xs, fontWeight: "600" },
                 ]}
               >
-                {botName} {turn.phase === "streaming" ? "(typing...)" : ""}
+                {botName} {turn.phase === "streaming" ? t.chat.typing : ""}
               </Text>
 
               {turn.text ? (
@@ -452,7 +459,7 @@ export function BotChatScreen() {
                       ]}
                       testID="turn-stopped-label"
                     >
-                      (stopped)
+                      {t.chat.stopped}
                     </Text>
                   ) : null}
                 </View>
@@ -469,7 +476,7 @@ export function BotChatScreen() {
                       { color: colors.textSecondary, marginLeft: spacing.xs },
                     ]}
                   >
-                    Keep the app open until the reply finishes
+                    {t.chat.keepAppOpen}
                   </Text>
                 </View>
               ) : null}
@@ -503,7 +510,7 @@ export function BotChatScreen() {
                     ]}
                   >
                     <Text style={[typography.body, { color: colors.primary, fontWeight: "600" }]}>
-                      Retry
+                      {t.common.retry}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -549,7 +556,7 @@ export function BotChatScreen() {
                   color: colors.text,
                 },
               ]}
-              placeholder={`Message ${botName}...`}
+              placeholder={t.bots.messageBotPlaceholder(botName)}
               placeholderTextColor={colors.textSecondary}
               value={inputText}
               onChangeText={setInputText}
@@ -562,7 +569,7 @@ export function BotChatScreen() {
 
             {isSendingOrStreaming ? (
               <Button
-                title="Stop"
+                title={t.common.stop}
                 variant="danger"
                 onPress={handleStop}
                 accessibilityLabel="Stop generating reply"
@@ -571,7 +578,7 @@ export function BotChatScreen() {
               />
             ) : (
               <Button
-                title="Send"
+                title={t.common.send}
                 onPress={() => handleSend()}
                 disabled={isSendDisabled}
                 accessibilityLabel="Send message"

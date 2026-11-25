@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { Badge } from "../../components/Badge";
 import { Loading } from "../../components/Loading";
@@ -21,12 +22,18 @@ import { formatPercent, formatRatio } from "../runs/format";
 export function AlphasScreen() {
   const router = useRouter();
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
 
   const [alphas, setAlphas] = useState<LibraryRow[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const fetchAlphas = useCallback(async () => {
     if (!transport) return;
@@ -37,10 +44,10 @@ export function AlphasScreen() {
         const items = ((res.data as any).items || []) as LibraryRow[];
         setAlphas(items);
       } else if (res.error) {
-        setError(res.error.message || "Failed to load alphas");
+        setError(res.error.message || tRef.current.alphas.failedToLoadAlphas);
       }
     } catch (err: any) {
-      setError(err.message || "Failed to load alphas");
+      setError(err.message || tRef.current.alphas.failedToLoadAlphas);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -61,11 +68,11 @@ export function AlphasScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {loading && alphas.length === 0 ? (
-        <Loading title="Loading alphas..." />
+        <Loading title={t.alphas.loadingAlphas} />
       ) : error ? (
         <ErrorState message={error} onRetry={fetchAlphas} />
       ) : alphas.length === 0 ? (
-        <EmptyState title="No alphas in this home." testID="alphas-empty" />
+        <EmptyState title={t.alphas.noAlphas} testID="alphas-empty" />
       ) : (
         <FlatList
           data={alphas}
@@ -132,7 +139,7 @@ export function AlphasScreen() {
                 {/* Import error badge & text */}
                 {item.error && (
                   <View style={[styles.errorRow, { marginTop: spacing.sm }]}>
-                    <Badge label="Import error" color="red" />
+                    <Badge label={t.alphas.importError} color="red" />
                     <Text
                       style={[
                         typography.caption,
@@ -153,7 +160,7 @@ export function AlphasScreen() {
                       { color: colors.textSecondary },
                     ]}
                   >
-                    Runs: {item.runs} ({item.succeeded} ok)
+                    {t.alphas.runsCount(item.runs, item.succeeded)}
                   </Text>
                   <Text
                     style={[
@@ -161,7 +168,7 @@ export function AlphasScreen() {
                       { color: colors.text, fontWeight: "600" },
                     ]}
                   >
-                    Return: {totRet} | Sharpe: {sharpe}
+                    {t.alphas.returnSharpe(totRet, sharpe)}
                   </Text>
                 </View>
               </TouchableOpacity>

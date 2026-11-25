@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
 } from "react-native";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { Card } from "../../components/Card";
 import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
@@ -53,6 +54,7 @@ function useSafeConnection() {
 
 export function PaperScreen() {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const connection = useSafeConnection();
   const transport = connection?.transport || null;
 
@@ -74,6 +76,11 @@ export function PaperScreen() {
   const [confirmDialog, setConfirmDialog] =
     useState<ConfirmDialogState | null>(null);
   const [actionInFlight, setActionInFlight] = useState(false);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   // 1. Fetch paper status
   const fetchStatus = useCallback(async () => {
@@ -90,20 +97,20 @@ export function PaperScreen() {
         setError(null);
       } else if (res.error?.code === "FORBIDDEN_COMMAND") {
         setError({
-          message: "Not available from the phone",
+          message: tRef.current.paper.notAvailableFromPhone,
           problems: ["paper status"],
           isForbidden: true,
         });
       } else {
         setError({
-          message: res.error?.message || "Failed to fetch paper status",
+          message: res.error?.message || tRef.current.paper.failedToFetchStatus,
           problems: res.error?.details?.problems as string[],
         });
       }
     } catch (err: any) {
       if (err.kind === "FORBIDDEN_COMMAND" || err.message?.includes("Forbidden")) {
         setError({
-          message: "Not available from the phone",
+          message: tRef.current.paper.notAvailableFromPhone,
           problems: ["paper status"],
           isForbidden: true,
         });
@@ -112,7 +119,7 @@ export function PaperScreen() {
         setStatus(null);
         setError(null);
       } else {
-        setError({ message: err.message || "Network error" });
+        setError({ message: err.message || tRef.current.paper.networkError });
       }
     } finally {
       setLoading(false);
@@ -185,7 +192,7 @@ export function PaperScreen() {
         setStatus(res.data as PaperStatus);
       }
     } catch (err: any) {
-      setError({ message: err.message || "Failed to execute paper control" });
+      setError({ message: err.message || t.paper.failedToExecuteControl });
     } finally {
       setActionInFlight(false);
       setConfirmDialog(null);
@@ -201,7 +208,7 @@ export function PaperScreen() {
   if (loading && !status && !noSession && !error) {
     return (
       <View style={[styles.centerContainer, { backgroundColor: colors.background }]} testID="paper-loading">
-        <Loading title="Loading paper session..." />
+        <Loading title={t.paper.loadingSession} />
       </View>
     );
   }
@@ -210,8 +217,8 @@ export function PaperScreen() {
     return (
       <View style={[styles.centerContainer, { backgroundColor: colors.background }]} testID="paper-empty-no-session">
         <EmptyState
-          title="No paper session on the PC"
-          description="Start one at the PC with: pbt paper start"
+          title={t.paper.noSessionTitle}
+          description={t.paper.noSessionDescription}
         />
       </View>
     );
@@ -250,9 +257,9 @@ export function PaperScreen() {
   const promptPause = () => {
     setConfirmDialog({
       action: "pause",
-      title: "Pause Paper Session",
-      message: `Pause paper session ${sessionId} (${alphaName})? The loop on the PC pauses on its next bar.`,
-      confirmText: "Pause",
+      title: t.paper.pauseTitle,
+      message: t.paper.pauseMessage(sessionId, alphaName),
+      confirmText: t.common.pause,
       isDestructive: false,
     });
   };
@@ -260,9 +267,9 @@ export function PaperScreen() {
   const promptResume = () => {
     setConfirmDialog({
       action: "resume",
-      title: "Resume Paper Session",
-      message: `Resume paper session ${sessionId} (${alphaName})? The loop on the PC resumes.`,
-      confirmText: "Resume",
+      title: t.paper.resumeTitle,
+      message: t.paper.resumeMessage(sessionId, alphaName),
+      confirmText: t.common.resume,
       isDestructive: false,
     });
   };
@@ -270,9 +277,9 @@ export function PaperScreen() {
   const promptStop = () => {
     setConfirmDialog({
       action: "stop",
-      title: "Stop Paper Session",
-      message: `Stop paper session ${sessionId} (${alphaName})? The loop on the PC stops on its next bar.`,
-      confirmText: "Stop",
+      title: t.paper.stopTitle,
+      message: t.paper.stopMessage(sessionId, alphaName),
+      confirmText: t.common.stop,
       isDestructive: true,
     });
   };
@@ -280,9 +287,9 @@ export function PaperScreen() {
   const promptStopFlatten = () => {
     setConfirmDialog({
       action: "stop_flatten",
-      title: "Stop and Close Positions",
-      message: `Stop paper session ${sessionId} (${alphaName}) and close all its positions at the next bar?`,
-      confirmText: "Stop & Flatten",
+      title: t.paper.stopFlattenTitle,
+      message: t.paper.stopFlattenMessage(sessionId, alphaName),
+      confirmText: t.paper.stopAndFlatten,
       isDestructive: true,
     });
   };
@@ -300,7 +307,7 @@ export function PaperScreen() {
                   { color: colors.text, fontWeight: "700" },
                 ]}
               >
-                {status.session?.alpha || "Paper Trading"}
+                {status.session?.alpha || t.paper.title}
               </Text>
               <Text
                 style={[
@@ -316,10 +323,10 @@ export function PaperScreen() {
               <Badge
                 label={
                   status.control_state === "running"
-                    ? "Running"
+                    ? t.paper.stateRunning
                     : status.control_state === "paused"
-                    ? "Paused"
-                    : "Stopped"
+                    ? t.paper.statePaused
+                    : t.paper.stateStopped
                 }
                 color={
                   status.control_state === "running"
@@ -337,8 +344,8 @@ export function PaperScreen() {
           {stale && (
             <View style={{ marginTop: spacing.sm }}>
               <Badge
-                label={`No new bar since ${formatTime(status.last_bar)}`}
-                subtitle="the PC loop may have stopped"
+                label={t.paper.noNewBarSince(formatTime(status.last_bar))}
+                subtitle={t.paper.pcLoopMayHaveStopped}
                 color="amber"
                 testID="badge-stale"
               />
@@ -348,7 +355,7 @@ export function PaperScreen() {
           {status.last_bar === null && (
             <View style={{ marginTop: spacing.sm }}>
               <Badge
-                label="Waiting for the first bar"
+                label={t.paper.waitingForTheFirstBar}
                 color="amber"
                 testID="badge-waiting"
               />
@@ -358,7 +365,7 @@ export function PaperScreen() {
           {status.control_state === "stopped" && status.stop_file && (
             <View style={{ marginTop: spacing.sm }}>
               <Badge
-                label={`Stop requested${status.flatten_on_stop ? " (positions will be closed)" : ""}`}
+                label={t.paper.stopRequestedBadge(Boolean(status.flatten_on_stop))}
                 color="amber"
                 testID="badge-stopping"
               />
@@ -370,7 +377,7 @@ export function PaperScreen() {
             <View style={[styles.controlsRow, { marginTop: spacing.md }]}>
               {status.control_state === "running" && (
                 <Button
-                  title="Pause"
+                  title={t.common.pause}
                   variant="secondary"
                   onPress={promptPause}
                   disabled={actionInFlight}
@@ -380,7 +387,7 @@ export function PaperScreen() {
               )}
               {status.control_state === "paused" && (
                 <Button
-                  title="Resume"
+                  title={t.common.resume}
                   variant="primary"
                   onPress={promptResume}
                   disabled={actionInFlight}
@@ -389,7 +396,7 @@ export function PaperScreen() {
                 />
               )}
               <Button
-                title="Stop"
+                title={t.common.stop}
                 variant="danger"
                 onPress={promptStop}
                 disabled={actionInFlight}
@@ -397,7 +404,7 @@ export function PaperScreen() {
                 testID="btn-stop"
               />
               <Button
-                title="Stop & Flatten"
+                title={t.paper.stopAndFlatten}
                 variant="outline"
                 onPress={promptStopFlatten}
                 disabled={actionInFlight}
@@ -413,7 +420,7 @@ export function PaperScreen() {
           <View style={styles.metricsGrid}>
             <View style={styles.metricCell}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Equity
+                {t.paper.equity}
               </Text>
               <Text
                 style={[
@@ -427,7 +434,7 @@ export function PaperScreen() {
 
             <View style={styles.metricCell}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Cash
+                {t.paper.cash}
               </Text>
               <Text
                 style={[
@@ -441,7 +448,7 @@ export function PaperScreen() {
 
             <View style={styles.metricCell}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Drawdown
+                {t.paper.drawdown}
               </Text>
               <Text
                 style={[
@@ -461,7 +468,7 @@ export function PaperScreen() {
 
             <View style={styles.metricCell}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Last Bar
+                {t.paper.lastBar}
               </Text>
               <Text
                 style={[
@@ -483,19 +490,19 @@ export function PaperScreen() {
 
           <View style={styles.countsRow}>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              Bars:{" "}
+              {t.paper.bars}{" "}
               <Text style={{ color: colors.text, fontWeight: "600" }}>
                 {formatCount(status.counts.bars)}
               </Text>
             </Text>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              Fills:{" "}
+              {t.paper.fills}{" "}
               <Text style={{ color: colors.text, fontWeight: "600" }}>
                 {formatCount(status.counts.fills)}
               </Text>
             </Text>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              Decisions:{" "}
+              {t.paper.decisions}{" "}
               <Text style={{ color: colors.text, fontWeight: "600" }}>
                 {formatCount(status.counts.decisions)}
               </Text>
@@ -516,7 +523,7 @@ export function PaperScreen() {
               { color: colors.text, fontWeight: "700", marginBottom: spacing.sm },
             ]}
           >
-            Positions ({status.positions.length})
+            {t.paper.positionsCount(status.positions.length)}
           </Text>
 
           {status.positions.length === 0 ? (
@@ -527,7 +534,7 @@ export function PaperScreen() {
               ]}
               testID="no-positions-text"
             >
-              No open positions
+              {t.paper.noOpenPositions}
             </Text>
           ) : (
             status.positions.map((pos: PaperPosition, idx) => {
@@ -580,7 +587,7 @@ export function PaperScreen() {
                         { color: colors.textSecondary },
                       ]}
                     >
-                      Qty: {pos.qty} • Avg: {formatMoney(pos.avg_price)}
+                      {t.paper.qtyAvgLine(pos.qty, formatMoney(pos.avg_price))}
                     </Text>
                     <Text
                       style={[
@@ -588,8 +595,10 @@ export function PaperScreen() {
                         { color: colors.textSecondary },
                       ]}
                     >
-                      Mark: {formatMoney(markPrice)} • Val:{" "}
-                      {formatMoney(pos.market_value)}
+                      {t.paper.markValLine(
+                        formatMoney(markPrice),
+                        formatMoney(pos.market_value)
+                      )}
                     </Text>
                   </View>
                 </View>
@@ -664,11 +673,12 @@ function TableContent({
   tab: TableTab;
 }) {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
 
   if (!table || !table.columns) {
     return (
       <View style={{ paddingVertical: spacing.md }}>
-        <Loading title={`Loading ${tab}...`} />
+        <Loading title={t.paper.loadingTab(tab)} />
       </View>
     );
   }
@@ -686,8 +696,8 @@ function TableContent({
   if (rowCount === 0) {
     return (
       <EmptyState
-        title={`No ${tab}`}
-        description={`No ${tab} recorded in this session yet.`}
+        title={t.paper.noTabTitle(tab)}
+        description={t.paper.noTabDescription(tab)}
       />
     );
   }
@@ -744,11 +754,13 @@ function TableContent({
 
               <View style={[styles.positionDetails, { marginTop: 4 }]}>
                 <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  Qty: {qty} • Price: {formatMoney(price)}
+                  {t.paper.fillQtyPriceLine(String(qty), formatMoney(price))}
                 </Text>
                 <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  Fee: {formatMoney(fee)}
-                  {pnl !== null && pnl !== undefined ? ` • PnL: ${formatMoney(pnl)}` : ""}
+                  {t.paper.fillFeeLine(
+                    formatMoney(fee),
+                    pnl !== null && pnl !== undefined ? formatMoney(pnl) : undefined
+                  )}
                 </Text>
               </View>
 
@@ -759,7 +771,7 @@ function TableContent({
                     { color: colors.textSecondary, marginTop: 2, fontStyle: "italic" },
                   ]}
                 >
-                  Reason: {reason}
+                  {t.paper.reasonPrefix} {reason}
                 </Text>
               )}
             </View>
@@ -805,7 +817,10 @@ function TableContent({
 
               <View style={[styles.positionDetails, { marginTop: 4 }]}>
                 <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  Target: {formatPercent(targetWeight)} (Raw: {formatPercent(rawWeight)})
+                  {t.paper.decisionTargetLine(
+                    formatPercent(targetWeight),
+                    formatPercent(rawWeight)
+                  )}
                 </Text>
                 <Badge label={rule || "RULE"} color="neutral" />
               </View>

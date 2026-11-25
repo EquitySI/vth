@@ -2,6 +2,7 @@ import React from "react";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import type { BotInfo } from "../../api/types";
 import { Card } from "../../components/Card";
 import { Badge } from "../../components/Badge";
@@ -14,19 +15,20 @@ export interface FatherCardProps {
 
 export function FatherCard({ bot, onPress, testID = "father-card" }: FatherCardProps) {
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
 
   const harnessText = bot?.harness?.name
     ? bot.harness.model
       ? `${bot.harness.name} · ${bot.harness.model}`
       : bot.harness.name
-    : "default harness";
+    : t.bots.defaultHarness;
 
   return (
     <TouchableOpacity
       onPress={onPress}
       activeOpacity={0.7}
       accessibilityRole="button"
-      accessibilityLabel="Chief of staff: manages every bot, department and schedule"
+      accessibilityLabel={t.bots.chiefOfStaffA11y}
       testID={testID}
       style={[styles.touchable, { minHeight: minTouchTarget }]}
     >
@@ -55,7 +57,7 @@ export function FatherCard({ bot, onPress, testID = "father-card" }: FatherCardP
                   { color: colors.text, fontWeight: "700" },
                 ]}
               >
-                Chief of staff
+                {t.bots.chiefOfStaff}
               </Text>
               <Text
                 style={[
@@ -63,11 +65,11 @@ export function FatherCard({ bot, onPress, testID = "father-card" }: FatherCardP
                   { color: colors.textSecondary, marginTop: 2 },
                 ]}
               >
-                Manages every bot, department and schedule
+                {t.bots.chiefOfStaffSubtitle}
               </Text>
             </View>
           </View>
-          <Badge label="Chief of staff" color="amber" testID="father-badge" />
+          <Badge label={t.bots.chiefOfStaff} color="amber" testID="father-badge" />
         </View>
 
         <View style={[styles.footerRow, { marginTop: spacing.sm }]}>
@@ -75,7 +77,7 @@ export function FatherCard({ bot, onPress, testID = "father-card" }: FatherCardP
             {harnessText}
           </Text>
           <Text style={[typography.caption, { color: colors.primary, fontWeight: "600" }]}>
-            Chat ›
+            {t.bots.chatArrow}
           </Text>
         </View>
       </Card>

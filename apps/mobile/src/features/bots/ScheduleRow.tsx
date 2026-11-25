@@ -1,6 +1,7 @@
 import React from "react";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import type { ScheduleInfo } from "../../api/types";
 import { Card } from "../../components/Card";
 import { Badge } from "../../components/Badge";
@@ -13,6 +14,7 @@ export interface ScheduleRowProps {
 
 export function ScheduleRow({ schedule, onPress }: ScheduleRowProps) {
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
 
   return (
     <TouchableOpacity
@@ -36,7 +38,7 @@ export function ScheduleRow({ schedule, onPress }: ScheduleRowProps) {
             {schedule.name}
           </Text>
           <Badge
-            label={statusLabel(schedule.status)}
+            label={statusLabel(schedule.status, t)}
             color={statusColor(schedule.status)}
             testID={`schedule-status-${schedule.id}`}
           />
@@ -58,8 +60,8 @@ export function ScheduleRow({ schedule, onPress }: ScheduleRowProps) {
           testID={`schedule-next-${schedule.id}`}
         >
           {schedule.next_run_at
-            ? `Next: ${localTime(schedule.next_run_at)}`
-            : "Not scheduled"}
+            ? t.bots.nextPrefix(localTime(schedule.next_run_at))
+            : t.bots.notScheduled}
         </Text>
       </Card>
     </TouchableOpacity>

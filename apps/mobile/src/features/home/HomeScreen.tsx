@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { ConnectionCard } from "./ConnectionCard";
 import { PaperSummaryCard } from "../paper/PaperSummaryCard";
 import { LatestRunsCard } from "../runs/LatestRunsCard";
@@ -8,14 +9,13 @@ import { LibraryCard } from "./LibraryCard";
 import { useConnection } from "../../connection/provider";
 import { Button } from "../../components/Button";
 import {
-  TUTORIAL_FAILED_HINT,
-  TUTORIAL_UNPAIRED_HINT,
   buildTutorialUrl,
   openTutorial,
 } from "../settings/tutorialLink";
 
 export function HomeScreen() {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const { pairing } = useConnection();
   const [tutorialFailed, setTutorialFailed] = useState(false);
   const tutorialUrl = buildTutorialUrl(pairing);
@@ -33,11 +33,11 @@ export function HomeScreen() {
       >
         <View style={styles.docsRow}>
           <Button
-            title="Docs"
+            title={t.home.docsButton}
             variant="outline"
             onPress={handleOpenDocs}
             disabled={!tutorialUrl}
-            accessibilityLabel="Open the Web Tutorial and documentation"
+            accessibilityLabel={t.settings.openTutorialA11y}
             testID="home-docs-button"
           />
         </View>
@@ -49,7 +49,7 @@ export function HomeScreen() {
             ]}
             testID="home-docs-hint"
           >
-            {tutorialUrl ? TUTORIAL_FAILED_HINT : TUTORIAL_UNPAIRED_HINT}
+            {tutorialUrl ? t.settings.docsHintFailed : t.settings.docsHintUnpaired}
           </Text>
         ) : null}
         <ConnectionCard />

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
 } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { Card } from "../../components/Card";
 import { Loading } from "../../components/Loading";
@@ -20,6 +21,7 @@ import { formatCount, formatMetric, formatTime } from "../runs/format";
 export function DatasetDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
 
   const [dataset, setDataset] = useState<DatasetShow | null>(null);
@@ -30,6 +32,11 @@ export function DatasetDetailScreen() {
   const [loading, setLoading] = useState<boolean>(true);
   const [loadingPreview, setLoadingPreview] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const fetchDataset = useCallback(async () => {
     if (!transport || !id) return;
@@ -41,7 +48,7 @@ export function DatasetDetailScreen() {
         const ds = showRes.data as DatasetShow;
         setDataset(ds);
       } else if (showRes.error) {
-        setError(showRes.error.message || `Dataset ${id} not found`);
+        setError(showRes.error.message || tRef.current.data.datasetNotFoundNamed(id));
         return;
       }
 
@@ -57,7 +64,7 @@ export function DatasetDetailScreen() {
         // Stats can fail or be omitted
       }
     } catch (err: any) {
-      setError(err.message || "Failed to load dataset");
+      setError(err.message || tRef.current.data.failedToLoadDataset);
     } finally {
       setLoading(false);
     }
@@ -106,7 +113,7 @@ export function DatasetDetailScreen() {
   }, [fetchPreview, selectedSymbol]);
 
   if (loading && !dataset) {
-    return <Loading title="Loading dataset..." testID="loading-dataset" />;
+    return <Loading title={t.data.loadingDataset} testID="loading-dataset" />;
   }
 
   if (error || !dataset) {
@@ -118,7 +125,7 @@ export function DatasetDetailScreen() {
         ]}
       >
         <ErrorState
-          message={error || "Dataset not found"}
+          message={error || t.data.datasetNotFound}
           onRetry={fetchDataset}
           testID="dataset-error-state"
         />
@@ -150,7 +157,7 @@ export function DatasetDetailScreen() {
                 { color: colors.textSecondary, marginTop: 2 },
               ]}
             >
-              File: {dataset.file} • Size: {formatCount(dataset.size_bytes)} bytes
+              {t.data.fileSizeLine(dataset.file, formatCount(dataset.size_bytes))}
             </Text>
             <Text
               style={[
@@ -158,8 +165,10 @@ export function DatasetDetailScreen() {
                 { color: colors.textSecondary, marginTop: 2 },
               ]}
             >
-              Interval: {dataset.interval || "Unknown"} • Rows:{" "}
-              {formatCount(dataset.rows)}
+              {t.data.intervalRowsLine(
+                dataset.interval || t.common.unknown,
+                formatCount(dataset.rows)
+              )}
             </Text>
             <Text
               style={[
@@ -167,10 +176,10 @@ export function DatasetDetailScreen() {
                 { color: colors.textSecondary, marginTop: 2 },
               ]}
             >
-              Range: {formatTime(dataset.start)} → {formatTime(dataset.end)}
+              {t.data.rangeLabel} {formatTime(dataset.start)} → {formatTime(dataset.end)}
             </Text>
           </View>
-          {!dataset.valid && <Badge label="invalid" color="red" />}
+          {!dataset.valid && <Badge label={t.data.invalid} color="red" />}
         </View>
       </Card>
 
@@ -182,7 +191,7 @@ export function DatasetDetailScreen() {
             { color: colors.text, fontWeight: "700", marginBottom: spacing.xs },
           ]}
         >
-          Data Preview
+          {t.data.dataPreview}
         </Text>
 
         {/* Symbol Filter Chips */}
@@ -215,7 +224,7 @@ export function DatasetDetailScreen() {
                   },
                 ]}
               >
-                All
+                {t.common.all}
               </Text>
             </TouchableOpacity>
             {dataset.symbols.map((sym) => {
@@ -255,7 +264,7 @@ export function DatasetDetailScreen() {
 
         {/* Horizontally Scrollable Preview Table */}
         {loadingPreview ? (
-          <Loading title="Loading preview..." />
+          <Loading title={t.data.loadingPreview} />
         ) : preview && preview.rows && preview.rows.length > 0 ? (
           <ScrollView
             horizontal
@@ -324,7 +333,7 @@ export function DatasetDetailScreen() {
               { color: colors.textSecondary, paddingVertical: 12 },
             ]}
           >
-            No preview rows returned.
+            {t.data.noPreviewRows}
           </Text>
         )}
       </Card>
@@ -338,7 +347,7 @@ export function DatasetDetailScreen() {
               { color: colors.text, fontWeight: "700", marginBottom: spacing.xs },
             ]}
           >
-            Column Statistics
+            {t.data.columnStatistics}
           </Text>
 
           <ScrollView horizontal showsHorizontalScrollIndicator={true}>
@@ -353,13 +362,13 @@ export function DatasetDetailScreen() {
                   },
                 ]}
               >
-                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Column</Text>
-                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Type</Text>
-                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Nulls</Text>
-                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Unique</Text>
-                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Min</Text>
-                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Max</Text>
-                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Mean</Text>
+                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.data.colColumn}</Text>
+                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.data.colType}</Text>
+                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.data.colNulls}</Text>
+                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.data.colUnique}</Text>
+                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.data.colMin}</Text>
+                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.data.colMax}</Text>
+                <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.data.colMean}</Text>
               </View>
 
               {stats.columns.map((c, idx) => (
@@ -394,7 +403,7 @@ export function DatasetDetailScreen() {
                   { color: colors.text, fontWeight: "700", marginBottom: spacing.xs },
                 ]}
               >
-                Per-Symbol Summary
+                {t.data.perSymbolSummary}
               </Text>
 
               <ScrollView horizontal showsHorizontalScrollIndicator={true}>
@@ -409,11 +418,11 @@ export function DatasetDetailScreen() {
                       },
                     ]}
                   >
-                    <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Symbol</Text>
-                    <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Rows</Text>
-                    <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Total Return</Text>
-                    <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Max DD</Text>
-                    <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Mean Vol</Text>
+                    <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.data.colSymbol}</Text>
+                    <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.data.colRows}</Text>
+                    <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.data.colTotalReturn}</Text>
+                    <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.data.colMaxDd}</Text>
+                    <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.data.colMeanVol}</Text>
                   </View>
 
                   {stats.per_symbol.map((s, idx) => (

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { Button } from "../../components/Button";
 import { Card } from "../../components/Card";
 import { Badge } from "../../components/Badge";
@@ -33,6 +34,7 @@ export function ConfirmPair({
   error,
 }: ConfirmPairProps) {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const badgeInfo = getEncryptionBadge(target.host, target.scheme, target.fp);
   const fingerprint =
     target.scheme === "https" && target.fp
@@ -52,7 +54,7 @@ export function ConfirmPair({
           { color: colors.text, marginBottom: spacing.md },
         ]}
       >
-        Confirm Pairing
+        {t.pair.confirmPairing}
       </Text>
 
       {existingServerName ? (
@@ -68,14 +70,14 @@ export function ConfirmPair({
               { color: colors.warning, fontWeight: "600" },
             ]}
           >
-            This replaces the pairing with {existingServerName}
+            {t.pair.replacesPairingWith(existingServerName)}
           </Text>
         </View>
       ) : null}
 
       <View style={styles.row}>
         <Text style={[typography.caption, { color: colors.textSecondary }]}>
-          Server Name:
+          {t.pair.serverName}
         </Text>
         <Text
           style={[
@@ -90,7 +92,7 @@ export function ConfirmPair({
 
       <View style={[styles.row, { marginTop: spacing.sm }]}>
         <Text style={[typography.caption, { color: colors.textSecondary }]}>
-          Server Address:
+          {t.pair.serverAddress}
         </Text>
         <Text
           style={[
@@ -105,7 +107,7 @@ export function ConfirmPair({
 
       <View style={[styles.row, { marginTop: spacing.sm }]}>
         <Text style={[typography.caption, { color: colors.textSecondary }]}>
-          Device Name:
+          {t.pair.deviceName}
         </Text>
         <Text
           style={[
@@ -125,7 +127,7 @@ export function ConfirmPair({
             { color: colors.textSecondary, marginBottom: 4 },
           ]}
         >
-          Network Security:
+          {t.pair.networkSecurity}
         </Text>
         <Badge
           label={badgeInfo.badge}
@@ -142,7 +144,7 @@ export function ConfirmPair({
           ]}
         >
           <Text style={[typography.caption, { color: colors.textSecondary }]}>
-            Certificate fingerprint (SHA-256)
+            {t.pair.certFingerprint}
           </Text>
           {fingerprint ? (
             <MonoText testID="tls-fingerprint">
@@ -150,7 +152,7 @@ export function ConfirmPair({
             </MonoText>
           ) : (
             <Text style={[typography.caption, { color: colors.danger }]}>
-              This encrypted link has no valid certificate fingerprint.
+              {t.pair.invalidFingerprint}
             </Text>
           )}
           <TouchableOpacity
@@ -166,7 +168,7 @@ export function ConfirmPair({
               checked: fingerprintConfirmed,
               disabled: fingerprint === null,
             }}
-            accessibilityLabel="I compared this fingerprint with the one shown on the PC"
+            accessibilityLabel={t.pair.compareFingerprint}
             testID="tls-fingerprint-confirm"
           >
             <View
@@ -194,7 +196,7 @@ export function ConfirmPair({
                 { color: colors.text, flex: 1 },
               ]}
             >
-              I compared this fingerprint with the one shown on the PC.
+              {t.pair.compareFingerprint}
             </Text>
           </TouchableOpacity>
         </View>
@@ -215,7 +217,7 @@ export function ConfirmPair({
 
       <View style={[styles.actions, { marginTop: spacing.lg }]}>
         <Button
-          title="Back"
+          title={t.common.back}
           onPress={onBack}
           variant="secondary"
           disabled={isLoading}
@@ -223,7 +225,7 @@ export function ConfirmPair({
           testID="btn-confirm-back"
         />
         <Button
-          title="Confirm & Pair"
+          title={t.pair.confirmAndPair}
           onPress={onConfirm}
           variant="primary"
           loading={isLoading}

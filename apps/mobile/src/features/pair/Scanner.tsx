@@ -3,6 +3,7 @@ import { View, Text, StyleSheet } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Linking from "expo-linking";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { Button } from "../../components/Button";
 import { Card } from "../../components/Card";
 
@@ -14,6 +15,7 @@ export interface ScannerProps {
 
 export function Scanner({ onScan, onTypeInstead, isLoading }: ScannerProps) {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const [permission, requestPermission] = useCameraPermissions();
   const [hasScanned, setHasScanned] = useState(false);
 
@@ -40,7 +42,7 @@ export function Scanner({ onScan, onTypeInstead, isLoading }: ScannerProps) {
             { color: colors.text, marginBottom: spacing.md },
           ]}
         >
-          Scan QR Code
+          {t.pair.scanQrCode}
         </Text>
         <View
           style={[
@@ -56,14 +58,14 @@ export function Scanner({ onScan, onTypeInstead, isLoading }: ScannerProps) {
             ]}
             testID="camera-denied-message"
           >
-            Camera access is off.
+            {t.pair.cameraAccessOff}
           </Text>
         </View>
 
         <View style={styles.buttonStack}>
           {onTypeInstead ? (
             <Button
-              title="Type the code instead"
+              title={t.pair.typeCodeInstead}
               onPress={onTypeInstead}
               variant="primary"
               style={{ marginBottom: spacing.sm }}
@@ -71,7 +73,7 @@ export function Scanner({ onScan, onTypeInstead, isLoading }: ScannerProps) {
             />
           ) : null}
           <Button
-            title="Open settings"
+            title={t.pair.openSettings}
             onPress={handleOpenSettings}
             variant="secondary"
             testID="btn-open-settings"
@@ -92,7 +94,7 @@ export function Scanner({ onScan, onTypeInstead, isLoading }: ScannerProps) {
             { color: colors.text, marginBottom: spacing.md },
           ]}
         >
-          Scan QR Code
+          {t.pair.scanQrCode}
         </Text>
         <Text
           style={[
@@ -101,12 +103,12 @@ export function Scanner({ onScan, onTypeInstead, isLoading }: ScannerProps) {
             { color: colors.textSecondary, marginBottom: spacing.lg },
           ]}
         >
-          Camera permission is required to scan the pairing QR code.
+          {t.pair.cameraPermissionPrompt}
         </Text>
 
         <View style={styles.buttonStack}>
           <Button
-            title="Grant Permission"
+            title={t.pair.grantPermission}
             onPress={requestPermission}
             variant="primary"
             style={{ marginBottom: spacing.sm }}
@@ -114,7 +116,7 @@ export function Scanner({ onScan, onTypeInstead, isLoading }: ScannerProps) {
           />
           {onTypeInstead ? (
             <Button
-              title="Type the code instead"
+              title={t.pair.typeCodeInstead}
               onPress={onTypeInstead}
               variant="secondary"
               testID="btn-type-instead"
@@ -135,7 +137,7 @@ export function Scanner({ onScan, onTypeInstead, isLoading }: ScannerProps) {
           { color: colors.text, marginBottom: spacing.md },
         ]}
       >
-        Scan QR Code
+        {t.pair.scanQrCode}
       </Text>
       <Text
         style={[
@@ -144,7 +146,7 @@ export function Scanner({ onScan, onTypeInstead, isLoading }: ScannerProps) {
           { color: colors.textSecondary, marginBottom: spacing.md },
         ]}
       >
-        Point your camera at the QR code shown by pbt remote pair
+        {t.pair.cameraHint}
       </Text>
 
       <View style={[styles.cameraContainer, { borderColor: colors.border }]}>
@@ -165,7 +167,7 @@ export function Scanner({ onScan, onTypeInstead, isLoading }: ScannerProps) {
       {onTypeInstead ? (
         <View style={[styles.buttonStack, { marginTop: spacing.lg }]}>
           <Button
-            title="Type the code instead"
+            title={t.pair.typeCodeInstead}
             onPress={onTypeInstead}
             variant="secondary"
             testID="btn-type-instead"

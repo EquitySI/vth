@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { argv } from "../../api/argv";
 import type { ChatSession, SearchHit } from "../../api/types";
@@ -23,6 +24,7 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 
 export function ChatScreen() {
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
   const router = useRouter();
 
@@ -44,6 +46,11 @@ export function ChatScreen() {
 
   // Delete dialog state
   const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const loadSessions = useCallback(async () => {
     if (!transport) return;
@@ -53,10 +60,10 @@ export function ChatScreen() {
         setSessions(res.data as ChatSession[]);
         setError(null);
       } else {
-        setError(res.error?.message || "Failed to load sessions");
+        setError(res.error?.message || tRef.current.chat.failedToLoadSessions);
       }
     } catch (err: any) {
-      setError(err?.message || "Failed to load chat sessions");
+      setError(err?.message || tRef.current.chat.failedToLoadSessions);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -74,12 +81,12 @@ export function ChatScreen() {
             setSessions(res.data as ChatSession[]);
             setError(null);
           } else {
-            setError(res.error?.message || "Failed to load sessions");
+            setError(res.error?.message || tRef.current.chat.failedToLoadSessions);
           }
         }
       } catch (err: any) {
         if (mounted) {
-          setError(err?.message || "Failed to load chat sessions");
+          setError(err?.message || tRef.current.chat.failedToLoadSessions);
         }
       } finally {
         if (mounted) {
@@ -207,7 +214,7 @@ export function ChatScreen() {
   };
 
   if (loading && !refreshing) {
-    return <Loading title="Loading chat sessions..." testID="chat-loading" />;
+    return <Loading title={t.chat.loadingSessions} testID="chat-loading" />;
   }
 
   if (error && sessions.length === 0) {
@@ -222,13 +229,13 @@ export function ChatScreen() {
       <View style={[styles.headerBar, { borderBottomColor: colors.border, padding: spacing.md }]}>
         <View style={styles.headerTitleRow}>
           <Text style={[styles.headerTitle, typography.heading, { color: colors.text, fontWeight: "700" }]}>
-            Chat
+            {t.chat.title}
           </Text>
           <Button
-            title="New Session"
+            title={t.chat.newSession}
             onPress={handleNewSession}
             variant="primary"
-            accessibilityLabel="Start a new chat session"
+            accessibilityLabel={t.chat.newSessionA11y}
             testID="new-session-button"
           />
         </View>
@@ -238,7 +245,7 @@ export function ChatScreen() {
           <TextInput
             value={searchQuery}
             onChangeText={handleSearchChange}
-            placeholder="Search sessions and messages..."
+            placeholder={t.chat.searchPlaceholder}
             placeholderTextColor={colors.textSecondary}
             accessibilityLabel="Search chat messages"
             testID="chat-search-input"
@@ -278,12 +285,12 @@ export function ChatScreen() {
               { color: colors.textSecondary, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
             ]}
           >
-            {searching ? "Searching..." : `Search Results (${searchResults.length})`}
+            {searching ? t.chat.searching : t.chat.searchResultsCount(searchResults.length)}
           </Text>
           {searchResults.length === 0 && !searching ? (
             <EmptyState
-              title="No messages found"
-              description={`No messages matching "${searchQuery}"`}
+              title={t.chat.noMessagesFound}
+              description={t.chat.noMessagesMatching(searchQuery)}
               testID="search-empty-state"
             />
           ) : (
@@ -333,8 +340,8 @@ export function ChatScreen() {
         <View style={styles.listContainer}>
           {sessions.length === 0 ? (
             <EmptyState
-              title="No chat sessions"
-              description="Start a new conversation with an agent harness."
+              title={t.chat.noSessions}
+              description={t.chat.noSessionsDescription}
               testID="chat-empty-state"
             />
           ) : (
@@ -385,7 +392,7 @@ export function ChatScreen() {
                         ]}
                       >
                         <Text style={[typography.caption, { color: colors.primary, fontWeight: "600" }]}>
-                          Rename
+                          {t.common.rename}
                         </Text>
                       </TouchableOpacity>
                       <TouchableOpacity
@@ -399,7 +406,7 @@ export function ChatScreen() {
                         ]}
                       >
                         <Text style={[typography.caption, { color: colors.danger, fontWeight: "600" }]}>
-                          Delete
+                          {t.common.delete}
                         </Text>
                       </TouchableOpacity>
                     </View>
@@ -436,12 +443,12 @@ export function ChatScreen() {
           <View style={styles.modalBackdrop}>
             <View style={[styles.modalContent, { backgroundColor: colors.surface, borderColor: colors.border, padding: spacing.lg }]}>
               <Text style={[typography.heading, { color: colors.text, fontWeight: "600", marginBottom: spacing.md }]}>
-                Rename Session
+                {t.chat.renameSession}
               </Text>
               <TextInput
                 value={newTitle}
                 onChangeText={setNewTitle}
-                placeholder="Session title"
+                placeholder={t.chat.sessionTitlePlaceholder}
                 placeholderTextColor={colors.textSecondary}
                 accessibilityLabel="New session title"
                 testID="rename-session-input"
@@ -459,13 +466,13 @@ export function ChatScreen() {
               />
               <View style={[styles.modalActionsRow, { marginTop: spacing.lg }]}>
                 <Button
-                  title="Cancel"
+                  title={t.common.cancel}
                   onPress={() => setRenameTarget(null)}
                   variant="secondary"
                   style={{ flex: 1, marginRight: spacing.sm }}
                 />
                 <Button
-                  title="Save"
+                  title={t.common.save}
                   onPress={handleConfirmRename}
                   loading={renameLoading}
                   disabled={!newTitle.trim()}
@@ -482,10 +489,10 @@ export function ChatScreen() {
       {/* Delete Confirmation Dialog */}
       <ConfirmDialog
         visible={deleteTarget !== null}
-        title="Delete session?"
-        message={`Are you sure you want to delete session "${deleteTarget?.title}"? This cannot be undone.`}
-        confirmText="Delete"
-        cancelText="Cancel"
+        title={t.chat.deleteSessionTitle}
+        message={t.chat.deleteSessionMessage(deleteTarget?.title || "")}
+        confirmText={t.common.delete}
+        cancelText={t.common.cancel}
         isDestructive={true}
         onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteTarget(null)}

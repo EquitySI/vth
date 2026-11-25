@@ -2,11 +2,13 @@ import React from "react";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
 import { useRouter } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { Card } from "../../components/Card";
 
 export function LibraryCard() {
   const router = useRouter();
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
 
   return (
     <Card style={styles.card} testID="card-library">
@@ -17,7 +19,7 @@ export function LibraryCard() {
           { color: colors.text, fontWeight: "700", marginBottom: spacing.sm },
         ]}
       >
-        Library
+        {t.home.libraryTitle}
       </Text>
 
       {/* Row 1: Alphas */}
@@ -34,7 +36,7 @@ export function LibraryCard() {
         onPress={() => router.push("/alphas" as any)}
         activeOpacity={0.7}
         accessibilityRole="button"
-        accessibilityLabel="Open Alphas library"
+        accessibilityLabel={t.home.alphasA11y}
         testID="row-alphas"
       >
         <View style={{ flex: 1 }}>
@@ -44,7 +46,7 @@ export function LibraryCard() {
               { color: colors.text, fontWeight: "600" },
             ]}
           >
-            Alphas
+            {t.home.alphas}
           </Text>
           <Text
             style={[
@@ -52,7 +54,7 @@ export function LibraryCard() {
               { color: colors.textSecondary, marginTop: 2 },
             ]}
           >
-            Quantitative strategies in this workspace
+            {t.home.alphasSubtitle}
           </Text>
         </View>
         <Text style={[styles.arrow, { color: colors.textSecondary }]}>›</Text>
@@ -70,7 +72,7 @@ export function LibraryCard() {
         onPress={() => router.push("/datasets" as any)}
         activeOpacity={0.7}
         accessibilityRole="button"
-        accessibilityLabel="Open Datasets library"
+        accessibilityLabel={t.home.datasetsA11y}
         testID="row-datasets"
       >
         <View style={{ flex: 1 }}>
@@ -80,7 +82,7 @@ export function LibraryCard() {
               { color: colors.text, fontWeight: "600" },
             ]}
           >
-            Datasets
+            {t.home.datasets}
           </Text>
           <Text
             style={[
@@ -88,7 +90,7 @@ export function LibraryCard() {
               { color: colors.textSecondary, marginTop: 2 },
             ]}
           >
-            Market panels and data assets
+            {t.home.datasetsSubtitle}
           </Text>
         </View>
         <Text style={[styles.arrow, { color: colors.textSecondary }]}>›</Text>

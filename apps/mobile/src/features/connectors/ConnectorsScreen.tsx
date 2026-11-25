@@ -16,6 +16,7 @@ import { ErrorState } from "../../components/ErrorState";
 import { Loading } from "../../components/Loading";
 import { useConnection } from "../../connection/provider";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { formatMoney, formatTime } from "../runs/format";
 import { getAccount, listAccounts } from "./api";
 import { errorLine, errorView } from "./errors";
@@ -39,6 +40,7 @@ export interface ConnectorsScreenProps {
 
 export function ConnectorsScreen({ onOpenAccount }: ConnectorsScreenProps) {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const connection = useSafeConnection();
   const transport = connection?.transport ?? null;
 
@@ -101,13 +103,28 @@ export function ConnectorsScreen({ onOpenAccount }: ConnectorsScreenProps) {
 
   const connectionPending = !connection || connection.state === "checking";
 
+  const localizeStatus = (label: string) => {
+    switch (label) {
+      case "Halted":
+        return t.connectors.statusHalted;
+      case "Auth pending":
+        return t.connectors.statusAuthPending;
+      case "Authenticated":
+        return t.connectors.statusAuthenticated;
+      case "Not authenticated":
+        return t.connectors.statusNotAuthenticated;
+      default:
+        return label;
+    }
+  };
+
   if (loading && accounts === null && (connectionPending || transport)) {
     return (
       <View
         style={[styles.center, { backgroundColor: colors.background }]}
         testID="connectors-loading"
       >
-        <Loading title="Loading connector accounts..." />
+        <Loading title={t.connectors.loadingAccounts} />
       </View>
     );
   }
@@ -119,8 +136,8 @@ export function ConnectorsScreen({ onOpenAccount }: ConnectorsScreenProps) {
         testID="connectors-unpaired"
       >
         <EmptyState
-          title="This phone is not paired"
-          description="Pair it with the PC to read connector accounts."
+          title={t.connectors.unpairedTitle}
+          description={t.connectors.unpairedDescription}
         />
       </View>
     );
@@ -152,9 +169,9 @@ export function ConnectorsScreen({ onOpenAccount }: ConnectorsScreenProps) {
       testID="connectors-screen"
     >
       <View style={{ padding: spacing.md, paddingBottom: 0 }}>
-        <Text style={[typography.title, { color: colors.text }]}>Connectors</Text>
+        <Text style={[typography.title, { color: colors.text }]}>{t.connectors.title}</Text>
         <Text style={[typography.caption, { color: colors.textSecondary }]}>
-          Read-only on the phone · tap an account
+          {t.connectors.subtitle}
         </Text>
       </View>
 
@@ -187,8 +204,8 @@ export function ConnectorsScreen({ onOpenAccount }: ConnectorsScreenProps) {
         ListEmptyComponent={
           <View testID="connectors-empty">
             <EmptyState
-              title="No connector accounts on the PC"
-              description="Add one at the PC with: pbt connectors add <id> --account <name>"
+              title={t.connectors.noAccountsTitle}
+              description={t.connectors.noAccountsDescription}
             />
           </View>
         }
@@ -197,11 +214,12 @@ export function ConnectorsScreen({ onOpenAccount }: ConnectorsScreenProps) {
           const snapshotError = snapshotErrors[item.key];
           const status = accountStatus(item);
           const stale = isSnapshotStale(snapshot?.at);
+          const statusText = localizeStatus(status.label);
           return (
             <TouchableOpacity
               testID={`connector-card-${item.key}`}
               accessibilityRole="button"
-              accessibilityLabel={`${item.key}, ${item.environment}, ${status.label}`}
+              accessibilityLabel={`${item.key}, ${item.environment}, ${statusText}`}
               activeOpacity={0.7}
               onPress={() => onOpenAccount(item)}
             >
@@ -229,13 +247,13 @@ export function ConnectorsScreen({ onOpenAccount }: ConnectorsScreenProps) {
 
                 <View style={[styles.badgeRow, { marginTop: spacing.sm }]}>
                   <Badge
-                    label={status.label}
+                    label={statusText}
                     color={status.color}
                     testID={`account-status-${item.key}`}
                   />
                   {item.live_enabled ? (
                     <View style={{ marginLeft: spacing.sm }}>
-                      <Badge label="Live enabled" color="amber" />
+                      <Badge label={t.connectors.liveEnabled} color="amber" />
                     </View>
                   ) : null}
                 </View>
@@ -243,7 +261,7 @@ export function ConnectorsScreen({ onOpenAccount }: ConnectorsScreenProps) {
                 <View style={[styles.metricsRow, { marginTop: spacing.sm }]}>
                   <View style={styles.metricCell}>
                     <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                      Equity{snapshot ? ` (${snapshot.currency})` : ""}
+                      {t.connectors.equity}{snapshot ? ` (${snapshot.currency})` : ""}
                     </Text>
                     <Text
                       testID={`account-equity-${item.key}`}
@@ -257,7 +275,7 @@ export function ConnectorsScreen({ onOpenAccount }: ConnectorsScreenProps) {
                   </View>
                   <View style={styles.metricCell}>
                     <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                      Cash{snapshot ? ` (${snapshot.currency})` : ""}
+                      {t.connectors.cash}{snapshot ? ` (${snapshot.currency})` : ""}
                     </Text>
                     <Text
                       testID={`account-cash-${item.key}`}
@@ -278,15 +296,15 @@ export function ConnectorsScreen({ onOpenAccount }: ConnectorsScreenProps) {
                       { color: colors.textSecondary, marginTop: spacing.xs },
                     ]}
                   >
-                    Snapshot {formatTime(snapshot.at)}
+                    {t.connectors.snapshotAt(formatTime(snapshot.at))}
                   </Text>
                 ) : null}
 
                 {stale ? (
                   <View style={{ marginTop: spacing.sm }}>
                     <Badge
-                      label={`Snapshot ${formatTime(snapshot?.at)}`}
-                      subtitle="the PC has not refreshed it recently"
+                      label={t.connectors.snapshotAt(formatTime(snapshot?.at))}
+                      subtitle={t.connectors.snapshotStaleSubtitle}
                       color="amber"
                       testID={`account-stale-${item.key}`}
                     />
@@ -301,7 +319,7 @@ export function ConnectorsScreen({ onOpenAccount }: ConnectorsScreenProps) {
                       { color: colors.danger, marginTop: spacing.sm },
                     ]}
                   >
-                    Snapshot unavailable: {errorView(snapshotError).message}
+                    {t.connectors.snapshotUnavailable(errorView(snapshotError).message)}
                   </Text>
                 ) : null}
               </Card>

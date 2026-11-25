@@ -11,6 +11,7 @@ import { useRouter, useLocalSearchParams } from "expo-router";
 import * as Linking from "expo-linking";
 import * as Device from "expo-device";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { ManualForm } from "./ManualForm";
 import { ConfirmPair } from "./ConfirmPair";
@@ -26,6 +27,7 @@ export function PairScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ link?: string }>();
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const { pair, pairing, state, unauthorizedNotice, clearNotice } = useConnection();
 
   const [mode, setMode] = useState<"scan" | "manual">("scan");
@@ -122,7 +124,7 @@ export function PairScreen() {
         }
         setError(err.message);
       } else {
-        setError(err.message || "Failed to pair device");
+        setError(err.message || t.pair.failedToPair);
       }
     } finally {
       setIsLoading(false);
@@ -155,7 +157,7 @@ export function PairScreen() {
               { color: colors.textSecondary, marginTop: spacing.xs },
             ]}
           >
-            Connect your phone as a remote for the PC server
+            {t.pair.subtitle}
           </Text>
         </View>
 
@@ -172,7 +174,7 @@ export function PairScreen() {
                 { color: colors.danger, fontWeight: "600" },
               ]}
             >
-              {unauthorizedNotice || "This phone was unpaired on the PC. Pair it again."}
+              {unauthorizedNotice || t.pair.unpairedNotice}
             </Text>
           </View>
         ) : null}

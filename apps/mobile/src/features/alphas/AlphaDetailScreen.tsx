@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Clipboard from "expo-clipboard";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { Card } from "../../components/Card";
 import { Loading } from "../../components/Loading";
@@ -22,6 +23,7 @@ export function AlphaDetailScreen() {
   const { name } = useLocalSearchParams<{ name: string }>();
   const router = useRouter();
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
 
   const [alpha, setAlpha] = useState<AlphaShow | null>(null);
@@ -29,6 +31,11 @@ export function AlphaDetailScreen() {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const fetchAlphaData = useCallback(async () => {
     if (!transport || !name) return;
@@ -43,7 +50,7 @@ export function AlphaDetailScreen() {
       if (showRes.ok && showRes.data) {
         setAlpha(showRes.data as AlphaShow);
       } else if (showRes.error) {
-        setError(showRes.error.message || `Alpha ${name} not found`);
+        setError(showRes.error.message || tRef.current.alphas.alphaNotFoundNamed(name));
         return;
       }
 
@@ -52,7 +59,7 @@ export function AlphaDetailScreen() {
         setSourceCode(srcObj.source || "");
       }
     } catch (err: any) {
-      setError(err.message || "Failed to load alpha");
+      setError(err.message || tRef.current.alphas.failedToLoadAlpha);
     } finally {
       setLoading(false);
     }
@@ -88,7 +95,7 @@ export function AlphaDetailScreen() {
   };
 
   if (loading && !alpha) {
-    return <Loading title="Loading alpha details..." testID="loading-alpha" />;
+    return <Loading title={t.alphas.loadingAlphaDetails} testID="loading-alpha" />;
   }
 
   if (error || !alpha) {
@@ -99,7 +106,7 @@ export function AlphaDetailScreen() {
           { backgroundColor: colors.background, padding: spacing.md },
         ]}
       >
-        <ErrorState message={error || "Alpha not found"} onRetry={fetchAlphaData} />
+        <ErrorState message={error || t.alphas.alphaNotFound} onRetry={fetchAlphaData} />
       </View>
     );
   }
@@ -141,7 +148,7 @@ export function AlphaDetailScreen() {
               { color: colors.textSecondary, fontWeight: "600" },
             ]}
           >
-            File:{" "}
+            {t.alphas.fileLabel}
           </Text>
           <Text
             style={[typography.caption, { color: colors.text }]}
@@ -159,7 +166,7 @@ export function AlphaDetailScreen() {
                 { color: colors.textSecondary, fontWeight: "600" },
               ]}
             >
-              Hash:{" "}
+              {t.alphas.hashLabel}
             </Text>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
               {alpha.source_hash}
@@ -170,7 +177,7 @@ export function AlphaDetailScreen() {
         {/* Action Button: Runs of this alpha */}
         <View style={{ marginTop: spacing.md }}>
           <Button
-            title="Runs of this alpha"
+            title={t.alphas.runsOfThisAlpha}
             onPress={handleViewRuns}
             variant="outline"
             accessibilityLabel={`View runs for alpha ${alpha.name}`}
@@ -188,7 +195,7 @@ export function AlphaDetailScreen() {
               { color: colors.text, fontWeight: "700", marginBottom: spacing.xs },
             ]}
           >
-            Parameters
+            {t.alphas.parameters}
           </Text>
           {alpha.params.map((p, idx) => (
             <View
@@ -216,7 +223,7 @@ export function AlphaDetailScreen() {
                   { color: colors.textSecondary },
                 ]}
               >
-                default: {String(p.default)}
+                {t.alphas.defaultValue(String(p.default))}
               </Text>
             </View>
           ))}
@@ -232,7 +239,7 @@ export function AlphaDetailScreen() {
               { color: colors.text, fontWeight: "700" },
             ]}
           >
-            Source Code
+            {t.alphas.sourceCode}
           </Text>
           <TouchableOpacity
             style={[
@@ -244,7 +251,7 @@ export function AlphaDetailScreen() {
             ]}
             onPress={handleCopySource}
             accessibilityRole="button"
-            accessibilityLabel="Copy source code"
+            accessibilityLabel={t.alphas.copySourceA11y}
             testID="btn-copy-source"
           >
             <Text
@@ -256,7 +263,7 @@ export function AlphaDetailScreen() {
                 },
               ]}
             >
-              {copied ? "Copied!" : "Copy"}
+              {copied ? t.common.copied : t.common.copy}
             </Text>
           </TouchableOpacity>
         </View>
@@ -269,7 +276,7 @@ export function AlphaDetailScreen() {
           ]}
         >
           <MonoText style={styles.sourceText} testID="alpha-source-text">
-            {sourceCode || "No source code available."}
+            {sourceCode || t.alphas.noSourceAvailable}
           </MonoText>
         </ScrollView>
       </Card>

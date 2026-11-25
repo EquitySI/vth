@@ -1,6 +1,7 @@
 import React from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { useTheme } from "../theme/ThemeProvider";
+import { useI18n } from "../i18n";
 import { Button } from "./Button";
 
 export interface ErrorStateProps {
@@ -17,6 +18,7 @@ export function ErrorState({
   testID,
 }: ErrorStateProps) {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
 
   return (
     <View style={[styles.container, { padding: spacing.lg }]} testID={testID}>
@@ -47,7 +49,7 @@ export function ErrorState({
       )}
       {onRetry && (
         <View style={{ marginTop: spacing.md }}>
-          <Button title="Retry" onPress={onRetry} variant="outline" />
+          <Button title={t.common.retry} onPress={onRetry} variant="outline" />
         </View>
       )}
     </View>

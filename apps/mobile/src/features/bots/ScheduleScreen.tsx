@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { argv } from "../../api/argv";
 import type {
@@ -36,6 +37,7 @@ import {
 
 export function ScheduleScreen() {
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
   const router = useRouter();
   const params = useLocalSearchParams<{ id: string; sid: string }>();
@@ -52,6 +54,11 @@ export function ScheduleScreen() {
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const streamRef = useRef<StreamHandle | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const loadData = useCallback(async () => {
     if (!transport || !id || !sid) return;
@@ -62,7 +69,7 @@ export function ScheduleScreen() {
       ]);
 
       if (!showRes.ok) {
-        setError(showRes.error?.message || `Schedule '${sid}' of bot '${id}' not found`);
+        setError(showRes.error?.message || tRef.current.bots.scheduleNotFound(sid, id));
         return;
       }
 
@@ -80,7 +87,7 @@ export function ScheduleScreen() {
       setError(
         err instanceof Error
           ? err.message
-          : `Failed to load schedule '${sid}' of bot '${id}'`
+          : tRef.current.bots.failedToLoadScheduleOfBot(sid, id)
       );
     } finally {
       setLoading(false);
@@ -95,11 +102,16 @@ export function ScheduleScreen() {
     });
     return () => {
       mounted = false;
+    };
+  }, [transport, id, sid, loadData]);
+
+  useEffect(() => {
+    return () => {
       if (streamRef.current) {
         void streamRef.current.cancel();
       }
     };
-  }, [transport, id, sid, loadData]);
+  }, [transport, id, sid]);
 
   const handleToggle = async () => {
     if (!transport || !schedule || actionPending) return;
@@ -117,11 +129,11 @@ export function ScheduleScreen() {
           await loadData();
         }
       } else {
-        setActionError(res.error?.message || "The request failed.");
+        setActionError(res.error?.message || tRef.current.bots.requestFailed);
       }
     } catch (err: unknown) {
       setActionError(
-        err instanceof Error ? err.message : "The request failed."
+        err instanceof Error ? err.message : tRef.current.bots.requestFailed
       );
     } finally {
       setActionPending(false);
@@ -139,11 +151,11 @@ export function ScheduleScreen() {
     try {
       const envelope = await handle.done;
       if (!envelope.ok) {
-        setRunError(envelope.error?.message || "The run did not start.");
+        setRunError(envelope.error?.message || tRef.current.bots.runDidNotStart);
       }
     } catch (err: unknown) {
       if (!(err instanceof RemoteError && err.kind === "ABORTED")) {
-        setRunError(err instanceof Error ? err.message : "The run failed.");
+        setRunError(err instanceof Error ? err.message : tRef.current.bots.runFailed);
       }
     } finally {
       streamRef.current = null;
@@ -154,10 +166,10 @@ export function ScheduleScreen() {
 
   const handleRunNow = () => {
     if (!schedule || running) return;
-    Alert.alert(`Run ${schedule.name} now?`, undefined, [
-      { text: "Cancel", style: "cancel" },
+    Alert.alert(t.bots.runNowConfirm(schedule.name), undefined, [
+      { text: t.common.cancel, style: "cancel" },
       {
-        text: "Run",
+        text: t.common.run,
         onPress: () => {
           void startRun();
         },
@@ -180,13 +192,13 @@ export function ScheduleScreen() {
   };
 
   if (loading) {
-    return <Loading title="Loading schedule..." testID="schedule-loading" />;
+    return <Loading title={t.bots.loadingSchedule} testID="schedule-loading" />;
   }
 
   if (error || !schedule) {
     return (
       <ErrorState
-        message={error || `Schedule '${sid}' of bot '${id}' not found`}
+        message={error || t.bots.scheduleNotFound(sid, id)}
         onRetry={loadData}
         testID="schedule-error-state"
       />
@@ -212,7 +224,7 @@ export function ScheduleScreen() {
             {schedule.name}
           </Text>
           <Badge
-            label={statusLabel(schedule.status)}
+            label={statusLabel(schedule.status, t)}
             color={statusColor(schedule.status)}
             testID="schedule-status"
           />
@@ -233,8 +245,8 @@ export function ScheduleScreen() {
           testID="schedule-next-run"
         >
           {schedule.next_run_at
-            ? `Next run: ${localTime(schedule.next_run_at)}`
-            : "Not scheduled"}
+            ? t.bots.nextRunPrefix(localTime(schedule.next_run_at))
+            : t.bots.notScheduled}
         </Text>
       </Card>
 
@@ -245,7 +257,7 @@ export function ScheduleScreen() {
             { color: colors.textSecondary, fontWeight: "600" },
           ]}
         >
-          Prompt
+          {t.bots.prompt}
         </Text>
         <MonoText
           style={{ color: colors.text, marginTop: spacing.xs }}
@@ -258,7 +270,7 @@ export function ScheduleScreen() {
       <View style={[styles.actionRow, { marginTop: spacing.sm }]}>
         <View style={{ flex: 1, marginRight: spacing.sm }}>
           <Button
-            title={schedule.enabled ? "Pause" : "Resume"}
+            title={schedule.enabled ? t.common.pause : t.common.resume}
             variant="secondary"
             onPress={handleToggle}
             disabled={actionPending}
@@ -267,7 +279,7 @@ export function ScheduleScreen() {
         </View>
         <View style={{ flex: 1, marginLeft: spacing.sm }}>
           <Button
-            title="Run now"
+            title={t.bots.runNow}
             onPress={handleRunNow}
             disabled={running || actionPending}
             testID="run-now-button"
@@ -295,11 +307,11 @@ export function ScheduleScreen() {
           <Text
             style={[typography.body, { color: colors.text, fontWeight: "600" }]}
           >
-            Running… keep the app open until the run finishes.
+            {t.bots.runningNotice}
           </Text>
           <View style={{ marginTop: spacing.sm }}>
             <Button
-              title="Stop"
+              title={t.common.stop}
               variant="danger"
               onPress={handleStop}
               testID="stop-run-button"
@@ -331,7 +343,7 @@ export function ScheduleScreen() {
           },
         ]}
       >
-        Runs
+        {t.bots.runsHeader}
       </Text>
 
       {runs.length === 0 ? (
@@ -342,7 +354,7 @@ export function ScheduleScreen() {
               { color: colors.textSecondary, textAlign: "center" },
             ]}
           >
-            No runs yet.
+            {t.bots.noRunsYet}
           </Text>
         </Card>
       ) : (
@@ -359,7 +371,7 @@ export function ScheduleScreen() {
             <Card>
               <View style={styles.headerRow}>
                 <Badge
-                  label={runStatusLabel(run.status)}
+                  label={runStatusLabel(run.status, t)}
                   color={runStatusColor(run.status)}
                   testID={`run-status-${run.run_id}`}
                 />

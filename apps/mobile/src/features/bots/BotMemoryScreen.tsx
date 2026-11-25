@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { argv } from "../../api/argv";
 import type { MemoryList, MemoryListItem, MemoryFile } from "../../api/types";
@@ -21,6 +22,7 @@ import { MarkdownMessage } from "../chat/markdown";
 
 export function BotMemoryScreen() {
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
   const params = useLocalSearchParams<{ id: string }>();
   const id = params.id;
@@ -114,7 +116,7 @@ export function BotMemoryScreen() {
   };
 
   if (loading) {
-    return <Loading title="Loading memory..." testID="memory-loading" />;
+    return <Loading title={t.bots.loadingMemory} testID="memory-loading" />;
   }
 
   if (error) {
@@ -148,7 +150,7 @@ export function BotMemoryScreen() {
           { color: colors.text, fontWeight: "700", marginBottom: spacing.sm },
         ]}
       >
-        Memory Files
+        {t.bots.memoryFiles}
       </Text>
 
       {files.length === 0 ? (
@@ -159,7 +161,7 @@ export function BotMemoryScreen() {
               { color: colors.textSecondary, textAlign: "center" },
             ]}
           >
-            No memory files yet.
+            {t.bots.noMemoryFiles}
           </Text>
         </Card>
       ) : (
@@ -226,10 +228,10 @@ export function BotMemoryScreen() {
               { color: colors.text, fontWeight: "600" },
             ]}
           >
-            {selectedFile || "Content"}
+            {selectedFile || t.bots.contentFallback}
           </Text>
           <Text style={[typography.caption, { color: colors.textSecondary }]}>
-            Read-only
+            {t.bots.readOnly}
           </Text>
         </View>
 
@@ -243,7 +245,7 @@ export function BotMemoryScreen() {
                   { color: colors.textSecondary, marginTop: spacing.sm },
                 ]}
               >
-                Loading file...
+                {t.bots.loadingFile}
               </Text>
             </View>
           ) : contentError ? (
@@ -260,7 +262,7 @@ export function BotMemoryScreen() {
               ]}
               testID="empty-content-notice"
             >
-              (File is empty)
+              {t.bots.emptyFile}
             </Text>
           )}
         </Card>

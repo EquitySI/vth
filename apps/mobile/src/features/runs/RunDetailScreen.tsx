@@ -7,6 +7,7 @@ import {
 } from "react-native";
 import { useLocalSearchParams, useFocusEffect } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { Badge } from "../../components/Badge";
 import { Card } from "../../components/Card";
@@ -43,6 +44,7 @@ const OPT_METRIC_KEYS = [
 export function RunDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
 
   const [run, setRun] = useState<Run | null>(null);
@@ -62,6 +64,11 @@ export function RunDetailScreen() {
 
   const isFocusedRef = useRef<boolean>(true);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const tRef = useRef(t);
+
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   const fetchRun = useCallback(async () => {
     if (!transport || !id) return;
@@ -72,10 +79,10 @@ export function RunDetailScreen() {
         setRun(r);
         return r;
       } else if (res.error) {
-        setError(res.error.message || `Run ${id} not found`);
+        setError(res.error.message || tRef.current.runs.runNotFoundId(id));
       }
     } catch (err: any) {
-      setError(err.message || "Failed to load run");
+      setError(err.message || tRef.current.runs.failedToLoadRun);
     } finally {
       setLoading(false);
     }
@@ -204,13 +211,13 @@ export function RunDetailScreen() {
   }, [startPolling, stopPolling]);
 
   if (loading && !run) {
-    return <Loading title="Loading run details..." testID="loading-run-detail" />;
+    return <Loading title={t.runs.loadingRunDetails} testID="loading-run-detail" />;
   }
 
   if (error || !run) {
     return (
       <View style={[styles.container, { backgroundColor: colors.background, padding: spacing.md }]}>
-        <ErrorState message={error || "Run not found"} onRetry={loadAll} />
+        <ErrorState message={error || t.runs.runNotFound} onRetry={loadAll} />
       </View>
     );
   }
@@ -264,7 +271,7 @@ export function RunDetailScreen() {
                 { color: colors.textSecondary, marginTop: 2 },
               ]}
             >
-              ID: {run.id} • Dataset: {run.dataset}
+              {t.runs.idDatasetLine(run.id, run.dataset)}
             </Text>
             <Text
               style={[
@@ -272,7 +279,7 @@ export function RunDetailScreen() {
                 { color: colors.textSecondary, marginTop: 2 },
               ]}
             >
-              Profile: {run.profile} • Created: {formatTime(run.created)}
+              {t.runs.profileCreatedLine(run.profile, formatTime(run.created))}
             </Text>
           </View>
           <View style={styles.badgeCol}>
@@ -301,7 +308,7 @@ export function RunDetailScreen() {
                 { color: colors.danger, fontWeight: "600" },
               ]}
             >
-              Error: {run.error}
+              {t.runs.errorPrefix(run.error)}
             </Text>
           </View>
         )}
@@ -315,7 +322,7 @@ export function RunDetailScreen() {
             { color: colors.text, fontWeight: "700", marginBottom: spacing.sm },
           ]}
         >
-          Key Metrics
+          {t.runs.keyMetrics}
         </Text>
         <View style={styles.grid}>
           {isBacktest &&
@@ -374,7 +381,7 @@ export function RunDetailScreen() {
                 { color: colors.warning, fontWeight: "600" },
               ]}
             >
-              Warning: {String(run.metrics.warning)}
+              {t.runs.warningPrefix(String(run.metrics.warning))}
             </Text>
           </View>
         )}
@@ -389,7 +396,7 @@ export function RunDetailScreen() {
               { color: colors.text, fontWeight: "700", marginBottom: spacing.xs },
             ]}
           >
-            Equity & Drawdown
+            {t.runs.equityAndDrawdown}
           </Text>
           {dtArray.length > 0 ? (
             <LineChart
@@ -406,7 +413,7 @@ export function RunDetailScreen() {
                 { color: colors.textSecondary, paddingVertical: 16 },
               ]}
             >
-              No series data available.
+              {t.runs.noSeriesData}
             </Text>
           )}
         </Card>
@@ -422,7 +429,7 @@ export function RunDetailScreen() {
                 { color: colors.text, fontWeight: "700" },
               ]}
             >
-              Trades ({tradesPage?.total ?? 0})
+              {t.runs.tradesTitle(tradesPage?.total ?? 0)}
             </Text>
             {tradesPage && (
               <View style={styles.pagingControls}>
@@ -444,8 +451,10 @@ export function RunDetailScreen() {
                     },
                   ]}
                 >
-                  Page {currentTradesPage} of{" "}
-                  {Math.max(1, Math.ceil((tradesPage.total || 1) / 50))}
+                  {t.runs.pageOf(
+                    currentTradesPage,
+                    Math.max(1, Math.ceil((tradesPage.total || 1) / 50))
+                  )}
                 </Text>
                 <Button
                   title="›"
@@ -463,7 +472,7 @@ export function RunDetailScreen() {
           </View>
 
           {loadingTrades ? (
-            <Loading title="Loading trades..." />
+            <Loading title={t.runs.loadingTrades} />
           ) : tradesPage && tradesPage.rows && tradesPage.rows.length > 0 ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={true}>
               <View>
@@ -527,7 +536,7 @@ export function RunDetailScreen() {
                 { color: colors.textSecondary, paddingVertical: 12 },
               ]}
             >
-              No trades recorded for this run.
+              {t.runs.noTradesRecorded}
             </Text>
           )}
         </Card>
@@ -543,7 +552,7 @@ export function RunDetailScreen() {
                 { color: colors.text, fontWeight: "700" },
               ]}
             >
-              Optimization Steps ({stepsPage?.total ?? 0})
+              {t.runs.optimizationStepsTitle(stepsPage?.total ?? 0)}
             </Text>
             {stepsPage && (
               <View style={styles.pagingControls}>
@@ -565,8 +574,10 @@ export function RunDetailScreen() {
                     },
                   ]}
                 >
-                  Page {currentStepsPage} of{" "}
-                  {Math.max(1, Math.ceil((stepsPage.total || 1) / 25))}
+                  {t.runs.pageOf(
+                    currentStepsPage,
+                    Math.max(1, Math.ceil((stepsPage.total || 1) / 25))
+                  )}
                 </Text>
                 <Button
                   title="›"
@@ -584,7 +595,7 @@ export function RunDetailScreen() {
           </View>
 
           {loadingSteps ? (
-            <Loading title="Loading steps..." />
+            <Loading title={t.runs.loadingSteps} />
           ) : stepsPage && stepsPage.steps && stepsPage.steps.length > 0 ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={true}>
               <View>
@@ -598,12 +609,12 @@ export function RunDetailScreen() {
                     },
                   ]}
                 >
-                  <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Rank</Text>
-                  <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Index</Text>
-                  <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary, width: 140 }]}>Params</Text>
-                  <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Train</Text>
-                  <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Test</Text>
-                  <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>Trades</Text>
+                  <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.runs.colRank}</Text>
+                  <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.runs.colIndex}</Text>
+                  <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary, width: 140 }]}>{t.runs.colParams}</Text>
+                  <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.runs.colTrain}</Text>
+                  <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.runs.colTest}</Text>
+                  <Text style={[styles.tableCell, typography.caption, { fontWeight: "700", color: colors.textSecondary }]}>{t.runs.colTrades}</Text>
                 </View>
 
                 {stepsPage.steps.map((st, idx) => (
@@ -634,7 +645,7 @@ export function RunDetailScreen() {
                 { color: colors.textSecondary, paddingVertical: 12 },
               ]}
             >
-              No steps available for this optimization.
+              {t.runs.noStepsAvailable}
             </Text>
           )}
         </Card>
