@@ -11,6 +11,12 @@ import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { buildDiagnostics } from "./diagnostics";
+import {
+  TUTORIAL_FAILED_HINT,
+  TUTORIAL_UNPAIRED_HINT,
+  buildTutorialUrl,
+  openTutorial,
+} from "./tutorialLink";
 
 export function SettingsScreen() {
   const router = useRouter();
@@ -20,6 +26,7 @@ export function SettingsScreen() {
 
   const [showUnpairConfirm, setShowUnpairConfirm] = useState(false);
   const [copiedDiagnostics, setCopiedDiagnostics] = useState(false);
+  const [tutorialFailed, setTutorialFailed] = useState(false);
   const [serverVersionDetails, setServerVersionDetails] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -78,6 +85,13 @@ export function SettingsScreen() {
     setCopiedDiagnostics(true);
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     copyTimerRef.current = setTimeout(() => setCopiedDiagnostics(false), 2000);
+  };
+
+  const tutorialUrl = buildTutorialUrl(pairing);
+
+  const handleOpenTutorial = async () => {
+    const result = await openTutorial(pairing);
+    setTutorialFailed(result === "failed");
   };
 
   const handleConfirmUnpair = async () => {
@@ -211,6 +225,40 @@ export function SettingsScreen() {
             No active pairing
           </Text>
         )}
+      </Card>
+
+      {/* Documentation & Tutorial */}
+      <Card style={styles.card} testID="settings-docs-card">
+        <Text
+          style={[
+            styles.sectionTitle,
+            typography.heading,
+            { color: colors.text, marginBottom: spacing.sm },
+          ]}
+        >
+          Documentation & Tutorial
+        </Text>
+        <Text
+          style={[
+            typography.caption,
+            { color: colors.textSecondary, marginBottom: spacing.sm },
+          ]}
+          testID="settings-docs-hint"
+        >
+          {tutorialUrl
+            ? tutorialFailed
+              ? TUTORIAL_FAILED_HINT
+              : "Opens the Web Tutorial served by your PC in the browser."
+            : TUTORIAL_UNPAIRED_HINT}
+        </Text>
+        <Button
+          title="Open Web Tutorial / Docs"
+          variant="secondary"
+          onPress={handleOpenTutorial}
+          disabled={!tutorialUrl}
+          accessibilityLabel="Open the Web Tutorial and documentation"
+          testID="open-tutorial-button"
+        />
       </Card>
 
       {/* Theme Card */}

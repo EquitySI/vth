@@ -1,13 +1,29 @@
-import React from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import React, { useState } from "react";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useTheme } from "../../theme/ThemeProvider";
 import { ConnectionCard } from "./ConnectionCard";
 import { PaperSummaryCard } from "../paper/PaperSummaryCard";
 import { LatestRunsCard } from "../runs/LatestRunsCard";
 import { LibraryCard } from "./LibraryCard";
+import { useConnection } from "../../connection/provider";
+import { Button } from "../../components/Button";
+import {
+  TUTORIAL_FAILED_HINT,
+  TUTORIAL_UNPAIRED_HINT,
+  buildTutorialUrl,
+  openTutorial,
+} from "../settings/tutorialLink";
 
 export function HomeScreen() {
-  const { colors, spacing } = useTheme();
+  const { colors, typography, spacing } = useTheme();
+  const { pairing } = useConnection();
+  const [tutorialFailed, setTutorialFailed] = useState(false);
+  const tutorialUrl = buildTutorialUrl(pairing);
+
+  const handleOpenDocs = async () => {
+    const result = await openTutorial(pairing);
+    setTutorialFailed(result === "failed");
+  };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -15,6 +31,27 @@ export function HomeScreen() {
         contentContainerStyle={[styles.content, { padding: spacing.md }]}
         testID="home-screen-scroll"
       >
+        <View style={styles.docsRow}>
+          <Button
+            title="Docs"
+            variant="outline"
+            onPress={handleOpenDocs}
+            disabled={!tutorialUrl}
+            accessibilityLabel="Open the Web Tutorial and documentation"
+            testID="home-docs-button"
+          />
+        </View>
+        {!tutorialUrl || tutorialFailed ? (
+          <Text
+            style={[
+              typography.caption,
+              { color: colors.textSecondary, marginBottom: spacing.sm },
+            ]}
+            testID="home-docs-hint"
+          >
+            {tutorialUrl ? TUTORIAL_FAILED_HINT : TUTORIAL_UNPAIRED_HINT}
+          </Text>
+        ) : null}
         <ConnectionCard />
         <PaperSummaryCard />
         <LatestRunsCard />
@@ -30,5 +67,10 @@ const styles = StyleSheet.create({
   },
   content: {
     flexGrow: 1,
+  },
+  docsRow: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    marginBottom: 8,
   },
 });
