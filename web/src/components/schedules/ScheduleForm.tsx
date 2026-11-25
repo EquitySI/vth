@@ -11,6 +11,7 @@ import type {
   ScheduleSaveResult,
   ScheduleSession,
 } from "../../api/schedules-types";
+import { useI18n } from "../../lib/i18n";
 import { Modal } from "../ui";
 import {
   TriggerPicker,
@@ -107,6 +108,7 @@ function initialForm(schedule?: ScheduleDetail): FormState {
 
 /** The new/edit schedule form of Spec 32 12.4. */
 export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormProps) {
+  const { t } = useI18n();
   const uid = useId();
   const [form, setForm] = useState<FormState>(() => initialForm(schedule));
   const [preview, setPreview] = useState<SchedulePreview | null>(null);
@@ -234,13 +236,13 @@ export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormPr
 
   return (
     <Modal
-      title={schedule ? `Edit schedule ${schedule.id}` : "New schedule"}
+      title={schedule ? t("schedules.editTitle", { id: schedule.id }) : t("schedules.new")}
       onClose={onClose}
       width={760}
       footer={
         <>
           <button type="button" className="btn" onClick={onClose}>
-            Cancel
+            {t("bots.cancel")}
           </button>
           <button
             type="button"
@@ -248,7 +250,7 @@ export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormPr
             onClick={() => void submit()}
             disabled={!canSubmit}
           >
-            {saving ? "Saving..." : schedule ? "Save" : "Create"}
+            {t(saving ? "schedules.saving" : schedule ? "bots.save" : "bots.create")}
           </button>
         </>
       }
@@ -257,7 +259,7 @@ export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormPr
         {!schedule && (
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-xs text-muted" htmlFor={`${uid}-id`}>
-              <span>Id</span>
+              <span>{t("schedules.id")}</span>
               <input
                 id={`${uid}-id`}
                 type="text"
@@ -267,7 +269,7 @@ export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormPr
               />
             </label>
             <label className="flex flex-col gap-1 text-xs text-muted" htmlFor={`${uid}-name`}>
-              <span>Name</span>
+              <span>{t("bots.name")}</span>
               <input
                 id={`${uid}-name`}
                 type="text"
@@ -282,13 +284,13 @@ export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormPr
 
         {!schedule && form.id.length > 0 && !validId(form.id) && (
           <p className="text-[11px] text-warn">
-            Use 2 to 32 lower-case letters, digits and single hyphens, starting with a letter.
+            {t("schedules.idRule")}
           </p>
         )}
 
         {schedule && (
           <label className="flex flex-col gap-1 text-xs text-muted" htmlFor={`${uid}-name`}>
-            <span>Name</span>
+            <span>{t("bots.name")}</span>
             <input
               id={`${uid}-name`}
               type="text"
@@ -302,7 +304,7 @@ export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormPr
 
         <div className="flex flex-col gap-1">
           <label className="text-xs text-muted" htmlFor={`${uid}-prompt`}>
-            Prompt
+            {t("schedules.prompt")}
           </label>
           <textarea
             id={`${uid}-prompt`}
@@ -312,7 +314,7 @@ export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormPr
             onChange={(e) => update({ prompt: e.target.value })}
           />
           <span className="text-right text-[11px] text-muted">
-            {form.prompt.length} / 8 000 characters
+            {t("schedules.characters", { n: form.prompt.length })}
           </span>
         </div>
 
@@ -324,7 +326,7 @@ export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormPr
 
         {preview && (
           <div>
-            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Next runs</h3>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">{t("schedules.nextRuns")}</h3>
             <ul
               data-testid="form-next-runs"
               aria-live="polite"
@@ -338,7 +340,7 @@ export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormPr
         )}
 
         <fieldset className="flex flex-col gap-1.5">
-          <legend className="mb-1 text-xs text-muted">Session</legend>
+          <legend className="mb-1 text-xs text-muted">{t("schedules.session")}</legend>
           <label className="flex items-center gap-2 text-xs">
             <input
               type="radio"
@@ -347,7 +349,7 @@ export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormPr
               checked={form.session === "new"}
               onChange={() => update({ session: "new" })}
             />
-            New chat each run
+            {t("schedules.sessionNew")}
           </label>
           <label className="flex items-center gap-2 text-xs">
             <input
@@ -357,22 +359,22 @@ export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormPr
               checked={form.session === "reuse"}
               onChange={() => update({ session: "reuse" })}
             />
-            Continue one chat
+            {t("schedules.sessionReuse")}
           </label>
         </fieldset>
 
         <details className="rounded-lg border border-line bg-panel2 p-3">
-          <summary className="cursor-pointer select-none text-xs font-medium text-muted">Advanced</summary>
+          <summary className="cursor-pointer select-none text-xs font-medium text-muted">{t("schedules.advanced")}</summary>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-xs text-muted">
-              <span>Harness</span>
+              <span>{t("bots.harness")}</span>
               <select
                 className="input"
-                aria-label="Harness"
+                aria-label={t("bots.harness")}
                 value={form.harness}
                 onChange={(e) => update({ harness: e.target.value })}
               >
-                <option value="">Bot default</option>
+                <option value="">{t("schedules.botDefaultOption")}</option>
                 {form.harness && !readyHarnesses.some((h) => h.name === form.harness) && (
                   <option value={form.harness}>{form.harness}</option>
                 )}
@@ -385,46 +387,46 @@ export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormPr
             </label>
 
             <label className="flex flex-col gap-1 text-xs text-muted">
-              <span>Model</span>
+              <span>{t("bots.model")}</span>
               <input
                 type="text"
                 className="input"
-                aria-label="Model"
+                aria-label={t("bots.model")}
                 value={form.model}
                 onChange={(e) => update({ model: e.target.value })}
               />
             </label>
 
             <label className="flex flex-col gap-1 text-xs text-muted">
-              <span>Missed runs</span>
+              <span>{t("schedules.missedRuns")}</span>
               <select
                 className="input"
-                aria-label="Missed runs"
+                aria-label={t("schedules.missedRuns")}
                 value={form.misfire}
                 onChange={(e) => update({ misfire: e.target.value as ScheduleMisfire })}
               >
-                <option value="run-once">Run once when the computer is back</option>
-                <option value="skip">Skip missed runs</option>
+                <option value="run-once">{t("schedules.misfireRunOnce")}</option>
+                <option value="skip">{t("schedules.misfireSkip")}</option>
               </select>
             </label>
 
             <label className="flex flex-col gap-1 text-xs text-muted">
-              <span>Catch-up window</span>
+              <span>{t("schedules.catchupWindow")}</span>
               <input
                 type="text"
                 className="input font-mono"
-                aria-label="Catch-up window"
+                aria-label={t("schedules.catchupWindow")}
                 value={form.catchup}
                 onChange={(e) => update({ catchup: e.target.value })}
               />
             </label>
 
             <label className="flex flex-col gap-1 text-xs text-muted">
-              <span>Timeout</span>
+              <span>{t("schedules.timeout")}</span>
               <input
                 type="text"
                 className="input font-mono"
-                aria-label="Timeout"
+                aria-label={t("schedules.timeout")}
                 value={form.timeout}
                 onChange={(e) => update({ timeout: e.target.value })}
               />
@@ -437,7 +439,7 @@ export function ScheduleForm({ bot, schedule, onClose, onSaved }: ScheduleFormPr
                   checked={form.paused}
                   onChange={(e) => update({ paused: e.target.checked })}
                 />
-                Start paused
+                {t("schedules.startPaused")}
               </label>
             )}
           </div>

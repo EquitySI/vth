@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import type { Department } from "../../api/bots-types";
+import { useI18n } from "../../lib/i18n";
 import { Modal } from "../ui";
 
 export interface DeleteDepartmentDialogProps {
@@ -15,6 +16,7 @@ export function DeleteDepartmentDialog({
   onClose,
   onDelete,
 }: DeleteDepartmentDialogProps) {
+  const { t } = useI18n();
   const hasMembers = department.members.length > 0;
   const otherDepartments = allDepartments.filter((d) => d.id !== department.id);
 
@@ -47,15 +49,18 @@ export function DeleteDepartmentDialog({
     }
   };
 
+  const members = t(department.members.length > 1 ? "bots.deptHasMany" : "bots.deptHasOne", { n: department.members.length }).split("{name}");
+  const confirmText = t("bots.deleteDeptConfirm").split("{name}");
+
   return (
     <Modal
-      title={`Delete department ${department.name}`}
+      title={t("bots.deleteDeptTitle", { name: department.name })}
       onClose={onClose}
       width={460}
       footer={
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("bots.cancel")}
           </button>
           <button
             type="submit"
@@ -63,7 +68,7 @@ export function DeleteDepartmentDialog({
             className="btn bg-bad text-white border-bad hover:bg-bad/90"
             disabled={busy || (hasMembers && mode === "move" && !moveTo)}
           >
-            {busy ? "Deleting…" : "Delete department"}
+            {t(busy ? "bots.deleting" : "bots.deleteDept")}
           </button>
         </div>
       }
@@ -74,8 +79,7 @@ export function DeleteDepartmentDialog({
         {hasMembers ? (
           <>
             <p className="text-sm text-fg">
-              Department <strong className="text-fg">{department.name}</strong> currently has{" "}
-              {department.members.length} member{department.members.length > 1 ? "s" : ""}.
+              {members[0]}<strong className="text-fg">{department.name}</strong>{members[1]}
             </p>
 
             <div className="flex flex-col gap-2.5 mt-1">
@@ -89,7 +93,7 @@ export function DeleteDepartmentDialog({
                     className="mt-0.5"
                   />
                   <div className="flex-1">
-                    <span className="font-medium text-fg">Move the bots to</span>
+                    <span className="font-medium text-fg">{t("bots.moveBotsTo")}</span>
                     {mode === "move" && (
                       <select
                         className="input mt-1.5"
@@ -116,15 +120,14 @@ export function DeleteDepartmentDialog({
                   className="mt-0.5"
                 />
                 <div className="flex-1">
-                  <span className="font-medium text-fg">Leave them without a department</span>
+                  <span className="font-medium text-fg">{t("bots.leaveWithout")}</span>
                 </div>
               </label>
             </div>
           </>
         ) : (
           <p className="text-sm text-fg">
-            Are you sure you want to delete department{" "}
-            <strong className="text-fg">{department.name}</strong>?
+            {confirmText[0]}<strong className="text-fg">{department.name}</strong>{confirmText[1]}
           </p>
         )}
       </form>

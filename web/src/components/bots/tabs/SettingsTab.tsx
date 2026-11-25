@@ -22,10 +22,12 @@ import {
   type HarnessInfo,
   type ModelInfo,
 } from "../../../api/commands";
+import { useI18n } from "../../../lib/i18n";
 import { DeleteBotDialog } from "../DeleteBotDialog";
 import type { BotTabProps } from "./index";
 
 export function SettingsTab({ bot }: BotTabProps) {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const navigate = useNavigate();
 
@@ -214,6 +216,8 @@ export function SettingsTab({ bot }: BotTabProps) {
     navigate("/bots");
   };
 
+  const dangerAbout = t("settings.dangerAbout").split("{path}");
+
   return (
     <div className="max-w-2xl flex flex-col gap-6">
       <form onSubmit={handleSave} className="flex flex-col gap-5">
@@ -225,7 +229,7 @@ export function SettingsTab({ bot }: BotTabProps) {
 
         {/* Basic info */}
         <div>
-          <label className="block text-xs font-semibold text-fg mb-1">Name</label>
+          <label className="block text-xs font-semibold text-fg mb-1">{t("bots.name")}</label>
           <input
             type="text"
             className="input"
@@ -236,7 +240,7 @@ export function SettingsTab({ bot }: BotTabProps) {
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-fg mb-1">Description</label>
+          <label className="block text-xs font-semibold text-fg mb-1">{t("bots.description")}</label>
           <textarea
             className="input resize-y min-h-[70px]"
             value={description}
@@ -249,13 +253,13 @@ export function SettingsTab({ bot }: BotTabProps) {
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-fg mb-1">Harness</label>
+                <label className="block text-xs font-semibold text-fg mb-1">{t("bots.harness")}</label>
                 <select
                   className="input"
                   value={harness}
                   onChange={(e) => handleHarnessChange(e.target.value)}
                 >
-                  <option value="">Default harness</option>
+                  <option value="">{t("settings.defaultHarness")}</option>
                   {readyHarnesses.map((h: HarnessInfo) => (
                     <option key={h.name} value={h.name}>
                       {h.display_name} ({h.name})
@@ -265,25 +269,25 @@ export function SettingsTab({ bot }: BotTabProps) {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-fg mb-1">Model</label>
+                <label className="block text-xs font-semibold text-fg mb-1">{t("bots.model")}</label>
                 <select
                   className="input"
                   value={isCustomModel ? "__custom__" : model}
                   onChange={(e) => handleModelSelect(e.target.value)}
                 >
-                  <option value="">Default model</option>
+                  <option value="">{t("settings.defaultModel")}</option>
                   {availableModels.map((m: ModelInfo) => (
                     <option key={m.id} value={m.id}>
                       {m.name}
                     </option>
                   ))}
-                  <option value="__custom__">Custom model…</option>
+                  <option value="__custom__">{t("settings.customModel")}</option>
                 </select>
                 {isCustomModel && (
                   <input
                     type="text"
                     className="input mt-1.5 font-mono text-xs"
-                    placeholder="Enter model id"
+                    placeholder={t("settings.enterModelId")}
                     value={customModel}
                     onChange={(e) => handleCustomModelChange(e.target.value)}
                     autoFocus
@@ -295,13 +299,13 @@ export function SettingsTab({ bot }: BotTabProps) {
             {/* Reasoning (hidden when empty) */}
             {reasoningLevels.length > 0 && (
               <div>
-                <label className="block text-xs font-semibold text-fg mb-1">Reasoning</label>
+                <label className="block text-xs font-semibold text-fg mb-1">{t("settings.reasoning")}</label>
                 <select
                   className="input"
                   value={reasoning}
                   onChange={(e) => setReasoning(e.target.value)}
                 >
-                  <option value="">None / Default</option>
+                  <option value="">{t("settings.reasoningNone")}</option>
                   {reasoningLevels.map((r: string) => (
                     <option key={r} value={r}>
                       {r}
@@ -313,23 +317,23 @@ export function SettingsTab({ bot }: BotTabProps) {
 
             {/* Platform access */}
             <div>
-              <label className="block text-xs font-semibold text-fg mb-1">Platform access</label>
+              <label className="block text-xs font-semibold text-fg mb-1">{t("settings.platformAccess")}</label>
               <select
                 className="input"
                 value={platformAccess}
                 onChange={(e) => setPlatformAccess(e.target.value as PlatformAccess)}
               >
-                <option value="read">Read</option>
-                <option value="none">None</option>
+                <option value="read">{t("settings.accessRead")}</option>
+                <option value="none">{t("settings.accessNone")}</option>
               </select>
               <p className="text-xs text-muted mt-1">
-                Read lets the bot run read-only pbt commands: runs, alphas, datasets, paper status.
+                {t("settings.accessAbout")}
               </p>
             </div>
 
             {/* Extra arguments */}
             <div>
-              <label className="block text-xs font-semibold text-fg mb-1">Extra arguments</label>
+              <label className="block text-xs font-semibold text-fg mb-1">{t("settings.extraArgs")}</label>
               <textarea
                 className="input font-mono text-xs resize-y min-h-[80px]"
                 placeholder="--permission-flag&#10;--sandbox-flag"
@@ -337,7 +341,7 @@ export function SettingsTab({ bot }: BotTabProps) {
                 onChange={(e) => setExtraArgsText(e.target.value)}
               />
               <p className="text-xs text-muted mt-1 leading-relaxed">
-                Extra arguments go to the harness after its own. Use them for the harness's permission or sandbox flags so the agent can only write in the bot's folder; see the harness's --help. Never put keys or passwords here.
+                {t("settings.extraArgsAbout")}
               </p>
             </div>
 
@@ -350,22 +354,22 @@ export function SettingsTab({ bot }: BotTabProps) {
                   onChange={(e) => setEnabled(e.target.checked)}
                   className="rounded border-line"
                 />
-                <span>Enabled</span>
+                <span>{t("settings.enabled")}</span>
               </label>
               <p className="text-xs text-muted mt-0.5">
-                Disabled bots cannot receive chat messages.
+                {t("settings.enabledAbout")}
               </p>
             </div>
 
             {/* Department select */}
             <div>
-              <label className="block text-xs font-semibold text-fg mb-1">Department</label>
+              <label className="block text-xs font-semibold text-fg mb-1">{t("bots.department")}</label>
               <select
                 className="input"
                 value={deptId}
                 onChange={(e) => setDeptId(e.target.value)}
               >
-                <option value="">No department</option>
+                <option value="">{t("bots.noDepartment")}</option>
                 {departments.map((d: Department) => (
                   <option key={d.id} value={d.id}>
                     {d.name}
@@ -383,11 +387,11 @@ export function SettingsTab({ bot }: BotTabProps) {
             className="btn btn-primary"
             disabled={saving}
           >
-            {saving ? "Saving…" : "Save settings"}
+            {t(saving ? "bots.saving" : "settings.save")}
           </button>
           {saveSuccess && (
             <span className="text-good flex items-center gap-1 text-xs font-medium">
-              <Check size={13} /> Settings saved
+              <Check size={13} /> {t("settings.saved")}
             </span>
           )}
         </div>
@@ -396,9 +400,9 @@ export function SettingsTab({ bot }: BotTabProps) {
       {/* Danger zone / Delete bot */}
       {!isFather && (
         <div className="pt-6 border-t border-line flex flex-col gap-3">
-          <h3 className="text-sm font-semibold text-bad">Danger zone</h3>
+          <h3 className="text-sm font-semibold text-bad">{t("settings.dangerZone")}</h3>
           <p className="text-xs text-muted">
-            Deleting this bot moves its directory to <code className="code">bots/.trash</code>. Its chats stay.
+            {dangerAbout[0]}<code className="code">bots/.trash</code>{dangerAbout[1]}
           </p>
           <div>
             <button
@@ -406,7 +410,7 @@ export function SettingsTab({ bot }: BotTabProps) {
               className="btn text-bad border-bad hover:bg-bad-bg"
               onClick={() => setDeleteOpen(true)}
             >
-              <Trash2 size={13} /> Delete bot…
+              <Trash2 size={13} /> {t("settings.deleteBotMore")}
             </button>
           </div>
         </div>

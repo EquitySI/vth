@@ -3,6 +3,7 @@ import { type FormEvent, useId, useState } from "react";
 import { errorText } from "../../api/cli";
 import { schedulerConfig, schedulerStatus } from "../../api/schedules";
 import type { SchedulerConfig, SchedulerStatus } from "../../api/schedules-types";
+import { useI18n } from "../../lib/i18n";
 import { Loading, Modal } from "../ui";
 import { formatLocalTime } from "./TriggerPicker";
 
@@ -36,6 +37,7 @@ export interface SchedulerSettingsDialogProps {
 
 /** The scheduler settings and status of Spec 32 12.5. */
 export function SchedulerSettingsDialog({ onClose }: SchedulerSettingsDialogProps) {
+  const { t } = useI18n();
   const configQuery = useQuery({
     queryKey: ["schedules", "config"],
     queryFn: () => schedulerConfig(),
@@ -47,15 +49,15 @@ export function SchedulerSettingsDialog({ onClose }: SchedulerSettingsDialogProp
 
   if (configQuery.isLoading || statusQuery.isLoading) {
     return (
-      <Modal title="Scheduler settings" onClose={onClose} width={460}>
-        <Loading label="Loading scheduler settings..." />
+      <Modal title={t("schedules.schedulerSettings")} onClose={onClose} width={460}>
+        <Loading label={t("schedules.loadingSettings")} />
       </Modal>
     );
   }
 
   if (configQuery.isError || statusQuery.isError || !configQuery.data || !statusQuery.data) {
     return (
-      <Modal title="Scheduler settings" onClose={onClose} width={460}>
+      <Modal title={t("schedules.schedulerSettings")} onClose={onClose} width={460}>
         <div className="flex flex-col items-start gap-3">
           <p role="alert" className="whitespace-pre-wrap text-sm text-bad">
             {errorText(configQuery.error ?? statusQuery.error)}
@@ -68,7 +70,7 @@ export function SchedulerSettingsDialog({ onClose }: SchedulerSettingsDialogProp
               void statusQuery.refetch();
             }}
           >
-            Retry
+            {t("bots.retry")}
           </button>
         </div>
       </Modal>
@@ -98,6 +100,7 @@ interface SchedulerSettingsFormProps {
 }
 
 function SchedulerSettingsForm({ config, status, onClose }: SchedulerSettingsFormProps) {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const listId = useId();
   const [maxConcurrent, setMaxConcurrent] = useState(String(config.max_concurrent_runs));
@@ -127,18 +130,18 @@ function SchedulerSettingsForm({ config, status, onClose }: SchedulerSettingsFor
 
   const statusText =
     status.running && status.holder
-      ? `Scheduler: running in pbt ${status.holder.host} (pid ${status.holder.pid}), last tick ${clockTime(status.holder.heartbeat_at)}`
-      : "Scheduler: not running";
+      ? t("schedules.schedulerRunning", { host: status.holder.host, pid: status.holder.pid, time: clockTime(status.holder.heartbeat_at) })
+      : t("schedules.schedulerStopped");
 
   return (
     <Modal
-      title="Scheduler settings"
+      title={t("schedules.schedulerSettings")}
       onClose={onClose}
       width={460}
       footer={
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("bots.cancel")}
           </button>
           <button
             type="submit"
@@ -146,7 +149,7 @@ function SchedulerSettingsForm({ config, status, onClose }: SchedulerSettingsFor
             className="btn btn-primary"
             disabled={!valid || busy}
           >
-            {busy ? "Saving..." : "Save"}
+            {t(busy ? "schedules.saving" : "bots.save")}
           </button>
         </div>
       }
@@ -170,25 +173,25 @@ function SchedulerSettingsForm({ config, status, onClose }: SchedulerSettingsFor
         )}
 
         <label className="flex flex-col gap-1 text-xs text-muted">
-          <span>Max concurrent runs</span>
+          <span>{t("schedules.maxConcurrent")}</span>
           <input
             type="number"
             min={1}
             max={4}
             className="input"
-            aria-label="Max concurrent runs"
+            aria-label={t("schedules.maxConcurrent")}
             value={maxConcurrent}
             onChange={(e) => setMaxConcurrent(e.target.value)}
           />
         </label>
-        <p className="-mt-2 text-[11px] text-muted">1 to 4 runs at once.</p>
+        <p className="-mt-2 text-[11px] text-muted">{t("schedules.maxConcurrentHint")}</p>
 
         <label className="flex flex-col gap-1 text-xs text-muted">
-          <span>Default time zone</span>
+          <span>{t("schedules.defaultTimeZone")}</span>
           <input
             type="text"
             className="input font-mono"
-            aria-label="Default time zone"
+            aria-label={t("schedules.defaultTimeZone")}
             list={listId}
             value={timezone}
             onChange={(e) => setTimezone(e.target.value)}

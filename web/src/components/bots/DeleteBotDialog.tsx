@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import type { BotInfo } from "../../api/bots-types";
+import { useI18n } from "../../lib/i18n";
 import { Modal } from "../ui";
 
 export interface DeleteBotDialogProps {
@@ -9,6 +10,7 @@ export interface DeleteBotDialogProps {
 }
 
 export function DeleteBotDialog({ bot, onClose, onDelete }: DeleteBotDialogProps) {
+  const { t } = useI18n();
   const [purge, setPurge] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,15 +29,17 @@ export function DeleteBotDialog({ bot, onClose, onDelete }: DeleteBotDialogProps
     }
   };
 
+  const about = t("bots.deleteBotAbout").split("{path}");
+
   return (
     <Modal
-      title={`Delete bot ${bot.name}`}
+      title={t("bots.deleteBotTitle", { name: bot.name })}
       onClose={onClose}
       width={440}
       footer={
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("bots.cancel")}
           </button>
           <button
             type="submit"
@@ -43,7 +47,7 @@ export function DeleteBotDialog({ bot, onClose, onDelete }: DeleteBotDialogProps
             className="btn bg-bad text-white border-bad hover:bg-bad/90"
             disabled={busy}
           >
-            {busy ? "Deleting…" : "Delete bot"}
+            {t(busy ? "bots.deleting" : "bots.deleteBot")}
           </button>
         </div>
       }
@@ -52,7 +56,7 @@ export function DeleteBotDialog({ bot, onClose, onDelete }: DeleteBotDialogProps
         {error && <div className="text-bad text-xs bg-bad-bg p-2.5 rounded-lg">{error}</div>}
 
         <p className="text-sm text-fg">
-          The bot directory moves to <code className="code">bots/.trash</code>. Its chats stay.
+          {about[0]}<code className="code">bots/.trash</code>{about[1]}
         </p>
 
         <label className="flex items-center gap-2 cursor-pointer text-xs text-muted mt-1">
@@ -62,7 +66,7 @@ export function DeleteBotDialog({ bot, onClose, onDelete }: DeleteBotDialogProps
             onChange={(e) => setPurge(e.target.checked)}
             className="rounded border-line"
           />
-          <span>Delete for good</span>
+          <span>{t("bots.deleteForGood")}</span>
         </label>
       </form>
     </Modal>

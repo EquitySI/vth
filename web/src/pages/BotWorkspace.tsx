@@ -7,19 +7,21 @@ import { Page } from "../components/Layout";
 import { BotAvatar } from "../components/bots/BotAvatar";
 import { BOT_TABS, ChatTab } from "../components/bots/tabs";
 import { Badge, Loading, Tabs } from "../components/ui";
+import { type MessageKey, useI18n } from "../lib/i18n";
 
-const TAB_LABELS: Record<string, string> = {
-  chat: "Chat",
-  instructions: "Instructions",
-  skills: "Skills",
-  memory: "Memory",
-  files: "Files",
-  schedules: "Schedules",
-  settings: "Settings",
-  activity: "Activity",
+const TAB_LABELS: Record<string, MessageKey> = {
+  chat: "botWs.tab.chat",
+  instructions: "botWs.tab.instructions",
+  skills: "botWs.tab.skills",
+  memory: "botWs.tab.memory",
+  files: "botWs.tab.files",
+  schedules: "botWs.tab.schedules",
+  settings: "botWs.tab.settings",
+  activity: "botWs.tab.activity",
 };
 
 export function BotWorkspace() {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -36,8 +38,8 @@ export function BotWorkspace() {
 
   if (botQuery.isLoading) {
     return (
-      <Page title="Bot Workspace">
-        <Loading label="Loading bot..." />
+      <Page title={t("botWs.title")}>
+        <Loading label={t("botWs.loading")} />
       </Page>
     );
   }
@@ -50,13 +52,13 @@ export function BotWorkspace() {
 
     if (isNotFound) {
       return (
-        <Page title="Bot Workspace">
+        <Page title={t("botWs.title")}>
           <div className="card p-8 border-line bg-panel flex flex-col items-center justify-center gap-4 text-center">
             <p className="text-muted text-sm">
-              This bot does not exist (it may have been deleted).
+              {t("botWs.notFound")}
             </p>
             <Link to="/bots" className="btn btn-primary">
-              <ArrowLeft size={14} /> Back to Bots
+              <ArrowLeft size={14} /> {t("botWs.back")}
             </Link>
           </div>
         </Page>
@@ -64,11 +66,11 @@ export function BotWorkspace() {
     }
 
     return (
-      <Page title="Bot Workspace">
+      <Page title={t("botWs.title")}>
         <div className="card p-6 border-line bg-panel flex flex-col items-center justify-center gap-3 text-center">
           <p className="text-bad text-sm font-medium whitespace-pre-wrap">{errorText(error)}</p>
           <button type="button" className="btn" onClick={() => void botQuery.refetch()}>
-            Retry
+            {t("bots.retry")}
           </button>
         </div>
       </Page>
@@ -102,10 +104,10 @@ export function BotWorkspace() {
   const dept = bot.department ? departments.find((d) => d.id === bot.department) : null;
   const deptName = dept?.name ?? bot.department;
 
-  const tabOptions = availableTabs.map((t) => ({
-    id: t,
-    label: TAB_LABELS[t] ?? t,
-  }));
+  const tabOptions = availableTabs.map((tab) => {
+    const label = TAB_LABELS[tab];
+    return { id: tab, label: label ? t(label) : tab };
+  });
 
   const TabComponent = (BOT_TABS[activeTab] ?? ChatTab) as React.ComponentType<{ bot: typeof bot }>;
 
@@ -115,7 +117,7 @@ export function BotWorkspace() {
       <div className="flex flex-col gap-4 border-b border-line pb-4">
         <div className="flex items-center gap-2 text-xs text-muted">
           <Link to="/bots" className="hover:text-fg flex items-center gap-1">
-            <ArrowLeft size={13} /> Bots
+            <ArrowLeft size={13} /> {t("bots.title")}
           </Link>
           <span>/</span>
           <span className="text-fg font-medium">{bot.name}</span>
@@ -128,16 +130,16 @@ export function BotWorkspace() {
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-xl font-bold text-fg tracking-tight">{bot.name}</h1>
                 <span className="font-mono text-sm text-muted">@{bot.id}</span>
-                {isFather && <Badge kind="accent">Chief of staff</Badge>}
+                {isFather && <Badge kind="accent">{t("bots.chiefOfStaff")}</Badge>}
                 {bot.is_head && deptName && (
-                  <Badge kind="accent">Head of {deptName}</Badge>
+                  <Badge kind="accent">{t("botWs.headOf", { name: deptName })}</Badge>
                 )}
-                {!bot.enabled && <Badge kind="warn">Disabled</Badge>}
+                {!bot.enabled && <Badge kind="warn">{t("bots.disabled")}</Badge>}
               </div>
               <div className="mt-1 flex items-center gap-2 text-xs text-muted">
-                {deptName && <span>Department: <strong className="text-fg font-normal">{deptName}</strong></span>}
+                {deptName && <span>{t("botWs.departmentColon")} <strong className="text-fg font-normal">{deptName}</strong></span>}
                 {deptName && <span>·</span>}
-                <span>{bot.harness.name ?? "default"} · {bot.harness.model ?? "default"}</span>
+                <span>{bot.harness.name ?? t("bots.default")} · {bot.harness.model ?? t("bots.default")}</span>
               </div>
             </div>
           </div>

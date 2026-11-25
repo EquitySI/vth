@@ -27,20 +27,17 @@ import { ScheduleList, scheduleKey } from "../components/schedules/ScheduleList"
 import { SchedulerBanner } from "../components/schedules/SchedulerBanner";
 import { SchedulerSettingsDialog } from "../components/schedules/SchedulerSettingsDialog";
 import { Empty, Loading } from "../components/ui";
-
-const PAUSE_ALL_CONFIRM = "Pause every schedule? Nothing fires until you resume.";
-const RESUME_ALL_CONFIRM =
-  "Resume all schedules? Fire times missed while paused follow each schedule's missed-run rule.";
+import { type MessageKey, useI18n } from "../lib/i18n";
 
 const UNASSIGNED = "unassigned";
 
-const STATUS_OPTIONS: { value: ScheduleStatus | "all"; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "active", label: "Active" },
-  { value: "paused", label: "Paused" },
-  { value: "done", label: "Done" },
-  { value: "bot-disabled", label: "Bot disabled" },
-  { value: "scheduler-paused", label: "All paused" },
+const STATUS_OPTIONS: { value: ScheduleStatus | "all"; label: MessageKey }[] = [
+  { value: "all", label: "schedules.status.all" },
+  { value: "active", label: "schedules.status.active" },
+  { value: "paused", label: "schedules.status.paused" },
+  { value: "done", label: "schedules.status.done" },
+  { value: "bot-disabled", label: "schedules.status.bot-disabled" },
+  { value: "scheduler-paused", label: "schedules.status.scheduler-paused" },
 ];
 
 interface BotChoice {
@@ -64,6 +61,7 @@ function scopedBotIds(
 
 /** The schedules overview page of Spec 32 12.5. */
 export function Schedules() {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -116,7 +114,7 @@ export function Schedules() {
   };
 
   const pauseAll = async () => {
-    if (!window.confirm(PAUSE_ALL_CONFIRM)) return;
+    if (!window.confirm(t("schedules.pauseAllConfirm"))) return;
     setAllBusy(true);
     setActionError(null);
     try {
@@ -130,7 +128,7 @@ export function Schedules() {
   };
 
   const resumeAll = async () => {
-    if (!window.confirm(RESUME_ALL_CONFIRM)) return;
+    if (!window.confirm(t("schedules.resumeAllConfirm"))) return;
     setAllBusy(true);
     setActionError(null);
     try {
@@ -150,7 +148,7 @@ export function Schedules() {
     try {
       const handle = await scheduleRun(item.bot_id, item.id, () => {});
       const final = await handle.done;
-      if (!final.ok) setActionError(final.error?.message ?? "The run failed.");
+      if (!final.ok) setActionError(final.error?.message ?? t("schedules.runFailed"));
     } catch (err) {
       setActionError(errorText(err));
     } finally {
@@ -184,7 +182,7 @@ export function Schedules() {
   };
 
   const remove = async (item: ScheduleInfo) => {
-    if (!window.confirm(`Delete schedule ${item.name}? Its run history stays.`)) return;
+    if (!window.confirm(t("schedules.deleteConfirm", { name: item.name }))) return;
     setActionError(null);
     try {
       await scheduleDelete(item.bot_id, item.id);
@@ -220,7 +218,7 @@ export function Schedules() {
 
   return (
     <Page
-      title="Schedules"
+      title={t("schedules.title")}
       actions={
         <>
           {scheduler?.enabled === true && (
@@ -231,7 +229,7 @@ export function Schedules() {
               onClick={() => void pauseAll()}
               disabled={allBusy}
             >
-              Pause all
+              {t("schedules.pauseAll")}
             </button>
           )}
           {scheduler?.enabled === false && (
@@ -242,17 +240,17 @@ export function Schedules() {
               onClick={() => void resumeAll()}
               disabled={allBusy}
             >
-              Resume all
+              {t("schedules.resumeAll")}
             </button>
           )}
           <button
             type="button"
             className="btn"
-            aria-label="Settings"
+            aria-label={t("schedules.settings")}
             onClick={() => setSettingsOpen(true)}
           >
             <SettingsIcon size={14} />
-            Settings
+            {t("schedules.settings")}
           </button>
         </>
       }
@@ -261,7 +259,7 @@ export function Schedules() {
         {scheduler && <SchedulerBanner scheduler={scheduler} />}
 
         {loading ? (
-          <Loading label="Loading schedules..." />
+          <Loading label={t("schedules.loading")} />
         ) : failed ? (
           <div className="card flex flex-col items-start gap-3 p-4">
             <p className="whitespace-pre-wrap text-sm text-bad">
@@ -276,37 +274,37 @@ export function Schedules() {
                 void deptsQuery.refetch();
               }}
             >
-              Retry
+              {t("bots.retry")}
             </button>
           </div>
         ) : (
           <>
             <div className="flex flex-wrap items-end gap-3">
               <label className="flex flex-col gap-1 text-xs text-muted">
-                <span>Department</span>
+                <span>{t("bots.department")}</span>
                 <select
                   className="input"
                   value={department}
                   onChange={(e) => changeFilter("department", e.target.value)}
                 >
-                  <option value="">All departments</option>
+                  <option value="">{t("schedules.allDepartments")}</option>
                   {(departments?.items ?? []).map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.name}
                     </option>
                   ))}
-                  <option value={UNASSIGNED}>No department</option>
+                  <option value={UNASSIGNED}>{t("bots.noDepartment")}</option>
                 </select>
               </label>
 
               <label className="flex flex-col gap-1 text-xs text-muted">
-                <span>Bot</span>
+                <span>{t("schedules.bot")}</span>
                 <select
                   className="input"
                   value={bot}
                   onChange={(e) => changeFilter("bot", e.target.value)}
                 >
-                  <option value="">All bots</option>
+                  <option value="">{t("schedules.allBots")}</option>
                   {botChoices.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.name}
@@ -316,7 +314,7 @@ export function Schedules() {
               </label>
 
               <label className="flex flex-col gap-1 text-xs text-muted">
-                <span>Status</span>
+                <span>{t("schedules.statusLabel")}</span>
                 <select
                   className="input"
                   value={status}
@@ -324,7 +322,7 @@ export function Schedules() {
                 >
                   {STATUS_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>
-                      {option.label}
+                      {t(option.label)}
                     </option>
                   ))}
                 </select>
@@ -339,8 +337,7 @@ export function Schedules() {
 
             {items.length === 0 ? (
               <Empty>
-                No schedules yet. Open a bot and use New schedule, or ask the chief of staff in
-                chat.
+                {t("schedules.empty")}
               </Empty>
             ) : (
               <ScheduleList

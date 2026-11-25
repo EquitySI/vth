@@ -30,8 +30,10 @@ import { stream } from "../api/cli";
 import { type StreamHandle } from "../api/transport";
 import { Page } from "../components/Layout";
 import { Badge } from "../components/ui";
+import { useI18n } from "../lib/i18n";
 
 export function Chat() {
+  const { t } = useI18n();
   const qc = useQueryClient();
 
   // Bots
@@ -184,7 +186,7 @@ export function Chat() {
       await qc.invalidateQueries({ queryKey: ["chat-models", currentHarness.name] });
       setSettingsOpen(false);
     } catch (e) {
-      alert(`Failed to save settings: ${String(e)}`);
+      alert(t("chat.saveFailed", { error: String(e) }));
     } finally {
       setSavingSettings(false);
     }
@@ -200,7 +202,7 @@ export function Chat() {
 
   const handleDeleteSession = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    if (!confirm("Delete this session?")) return;
+    if (!confirm(t("chat.deleteConfirm"))) return;
     try {
       await chatSessionDelete(id);
       if (selectedSessionId === id) setSelectedSessionId(null);
@@ -276,7 +278,7 @@ export function Chat() {
         }
       }
     } catch (err) {
-      setStreamingText((prev) => prev + `\n\n[Error: ${String(err)}]`);
+      setStreamingText((prev) => prev + `\n\n${t("botChat.errorLine", { error: String(err) })}`);
     } finally {
       setIsSending(false);
       streamHandleRef.current = null;
@@ -295,7 +297,7 @@ export function Chat() {
   };
 
   return (
-    <Page title="Agent Chat">
+    <Page title={t("chat.title")}>
       <div className="flex h-[calc(100vh-140px)] gap-4 overflow-hidden">
         {/* Left Sidebar: Sessions & Search */}
         <div className="flex w-72 shrink-0 flex-col rounded-xl border border-line bg-panel">
@@ -304,13 +306,13 @@ export function Chat() {
               className="btn btn-primary flex w-full items-center justify-center gap-2"
               onClick={handleNewSession}
             >
-              <Plus size={16} /> New Session
+              <Plus size={16} /> {t("chat.newSession")}
             </button>
             <div className="relative mt-2.5">
               <Search size={14} className="absolute left-2.5 top-2.5 text-muted" />
               <input
                 type="text"
-                placeholder="Search messages..."
+                placeholder={t("chat.search")}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="input w-full pl-8 text-xs"
@@ -330,7 +332,7 @@ export function Chat() {
             {searchQuery ? (
               // Search Results List
               <div className="space-y-1">
-                <div className="px-2 py-1 text-xs font-semibold text-muted">Search Matches</div>
+                <div className="px-2 py-1 text-xs font-semibold text-muted">{t("chat.searchMatches")}</div>
                 {(searchResultsQuery.data ?? []).map((hit) => (
                   <div
                     key={hit.message_id}
@@ -345,7 +347,7 @@ export function Chat() {
                   </div>
                 ))}
                 {(searchResultsQuery.data ?? []).length === 0 && (
-                  <div className="p-3 text-center text-xs text-muted">No matching messages.</div>
+                  <div className="p-3 text-center text-xs text-muted">{t("chat.noMatches")}</div>
                 )}
               </div>
             ) : (
@@ -363,16 +365,16 @@ export function Chat() {
                   >
                     <div className="min-w-0 flex-1 truncate pr-2">
                       <div className="truncate flex items-center gap-1.5">
-                        <span className="truncate">{s.title || "Untitled Chat"}</span>
+                        <span className="truncate">{s.title || t("botChat.untitled")}</span>
                         {s.bot_id && (() => {
                           const b = bots.find((item) => item.id === s.bot_id);
-                          const botName = b ? b.name : "deleted bot";
+                          const botName = b ? b.name : t("chat.deletedBot");
                           return (
                             <Link
                               to={`/bots/${s.bot_id}?tab=chat&session=${s.id}`}
                               onClick={(e) => e.stopPropagation()}
                               className="chip !py-0 text-[10px] text-accent hover:underline shrink-0"
-                              title={`Open bot workspace for ${botName}`}
+                              title={t("chat.openWorkspace", { name: botName })}
                             >
                               {botName}
                             </Link>
@@ -380,20 +382,20 @@ export function Chat() {
                         })()}
                         {s.schedule_id && (
                           <Badge kind="accent" title={s.schedule_id}>
-                            Scheduled
+                            {t("botChat.scheduled")}
                           </Badge>
                         )}
                       </div>
                       <div className="text-[10px] text-muted flex items-center gap-1.5 mt-0.5">
                         <span>{s.harness}</span>
                         <span>·</span>
-                        <span>{s.message_count} msgs</span>
+                        <span>{t("botChat.msgs", { n: s.message_count })}</span>
                       </div>
                     </div>
                     <button
                       onClick={(e) => handleDeleteSession(e, s.id)}
                       className="opacity-0 group-hover:opacity-100 hover:text-bad p-1"
-                      title="Delete session"
+                      title={t("botChat.deleteSession")}
                     >
                       <Trash2 size={13} />
                     </button>
@@ -401,7 +403,7 @@ export function Chat() {
                 ))}
                 {sessions.length === 0 && (
                   <div className="p-4 text-center text-xs text-muted">
-                    No sessions yet. Send a prompt to start chatting.
+                    {t("chat.noSessions")}
                   </div>
                 )}
               </div>
@@ -416,27 +418,27 @@ export function Chat() {
             <div className="flex flex-wrap items-center gap-3">
               {/* Bot Picker */}
               <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-muted">Bot:</span>
+                <span className="text-muted">{t("chat.botColon")}</span>
                 <select
-                  aria-label="Bot"
+                  aria-label={t("chat.bot")}
                   value={selectedBot}
                   onChange={(e) => setSelectedBot(e.target.value)}
                   disabled={!!selectedSessionId}
                   className="input py-1 text-xs font-medium"
                 >
-                  <option value="father">Chief of staff</option>
+                  <option value="father">{t("bots.chiefOfStaff")}</option>
                   {otherEnabledBots.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.name}
                     </option>
                   ))}
-                  <option value="">No bot (plain chat)</option>
+                  <option value="">{t("chat.noBot")}</option>
                 </select>
               </div>
 
               {/* Harness Picker */}
               <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-muted">Harness:</span>
+                <span className="text-muted">{t("chat.harnessColon")}</span>
                 <select
                   value={selectedHarness}
                   onChange={(e) => {
@@ -466,7 +468,7 @@ export function Chat() {
                   <button
                     onClick={() => openSettings(currentHarness)}
                     className="iconbtn text-muted hover:text-fg"
-                    title="Harness settings"
+                    title={t("chat.harnessSettings")}
                   >
                     <SettingsIcon size={14} />
                   </button>
@@ -475,7 +477,7 @@ export function Chat() {
 
               {/* Model Picker */}
               <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-muted">Model:</span>
+                <span className="text-muted">{t("chat.modelColon")}</span>
                 {!useCustomModel ? (
                   <select
                     value={selectedModel}
@@ -488,12 +490,12 @@ export function Chat() {
                         {m.name}
                       </option>
                     ))}
-                    {models.length === 0 && <option value="">No models detected</option>}
+                    {models.length === 0 && <option value="">{t("chat.noModels")}</option>}
                   </select>
                 ) : (
                   <input
                     type="text"
-                    placeholder="Custom model ID (e.g. gpt-4o)"
+                    placeholder={t("chat.customModelPlaceholder")}
                     value={customModel}
                     onChange={(e) => setCustomModel(e.target.value)}
                     className="input py-1 text-xs w-44"
@@ -504,7 +506,7 @@ export function Chat() {
                   onClick={() => setUseCustomModel(!useCustomModel)}
                   className="text-[11px] text-accent underline ml-1"
                 >
-                  {useCustomModel ? "Pick listed" : "Custom ID"}
+                  {t(useCustomModel ? "chat.pickListed" : "chat.customId")}
                 </button>
                 {modelsSource && (
                   <span
@@ -513,7 +515,7 @@ export function Chat() {
                         ? "bg-accent/20 text-accent border-accent/30"
                         : "bg-muted/20 text-muted border-line"
                     }`}
-                    title={modelsNote || (modelsSource === "live" ? "Live model catalog" : "Static fallback")}
+                    title={modelsNote || t(modelsSource === "live" ? "chat.liveCatalog" : "chat.staticFallback")}
                   >
                     {modelsSource}
                   </span>
@@ -522,7 +524,7 @@ export function Chat() {
                   type="button"
                   onClick={() => void handleRefreshModels()}
                   className="iconbtn text-muted hover:text-fg ml-0.5"
-                  title="Refresh models and reasoning"
+                  title={t("chat.refreshModels")}
                   disabled={modelsQuery.isFetching || reasoningQuery.isFetching}
                 >
                   <RefreshCw
@@ -535,14 +537,14 @@ export function Chat() {
               {/* Reasoning Picker */}
               {(reasoningLevels.length > 0 || useCustomReasoning) && (
                 <div className="flex items-center gap-1.5 text-xs">
-                  <span className="text-muted">Reasoning:</span>
+                  <span className="text-muted">{t("chat.reasoningColon")}</span>
                   {!useCustomReasoning ? (
                     <select
                       value={selectedReasoning}
                       onChange={(e) => setSelectedReasoning(e.target.value)}
                       className="input py-1 text-xs"
                     >
-                      <option value="">(default)</option>
+                      <option value="">{t("chat.defaultOption")}</option>
                       {reasoningLevels.map((lvl) => (
                         <option key={lvl} value={lvl}>
                           {lvl}
@@ -552,7 +554,7 @@ export function Chat() {
                   ) : (
                     <input
                       type="text"
-                      placeholder="Custom reasoning (e.g. high)"
+                      placeholder={t("chat.customReasoningPlaceholder")}
                       value={customReasoning}
                       onChange={(e) => setCustomReasoning(e.target.value)}
                       className="input py-1 text-xs w-28"
@@ -563,7 +565,7 @@ export function Chat() {
                     onClick={() => setUseCustomReasoning(!useCustomReasoning)}
                     className="text-[11px] text-accent underline ml-1"
                   >
-                    {useCustomReasoning ? "Pick listed" : "Custom"}
+                    {t(useCustomReasoning ? "chat.pickListed" : "chat.custom")}
                   </button>
                 </div>
               )}
@@ -571,7 +573,7 @@ export function Chat() {
 
             {selectedSessionId && (
               <div className="text-xs text-muted flex items-center gap-2">
-                <span>Session: {selectedSessionId}</span>
+                <span>{t("botChat.session", { id: selectedSessionId })}</span>
               </div>
             )}
           </div>
@@ -581,9 +583,9 @@ export function Chat() {
             {messages.length === 0 && !streamingText && (
               <div className="flex h-full flex-col items-center justify-center text-center text-muted">
                 <Bot size={40} className="mb-2 text-line" />
-                <div className="text-sm font-medium">Ready to chat with {currentHarness?.display_name || "agent"}</div>
+                <div className="text-sm font-medium">{t("botChat.ready", { name: currentHarness?.display_name || t("chat.agent") })}</div>
                 <div className="text-xs text-muted max-w-sm mt-1">
-                  Ask quantitative questions, request code reviews, or iterate on alpha strategies.
+                  {t("botChat.readyAbout")}
                 </div>
               </div>
             )}
@@ -597,7 +599,7 @@ export function Chat() {
                   <span className="font-semibold uppercase">{m.role}</span>
                   <span>{new Date(m.created_at).toLocaleTimeString()}</span>
                   {m.usage && typeof m.usage.total_tokens === "number" && (
-                    <span>· {m.usage.total_tokens} tokens</span>
+                    <span>{t("chat.tokens", { n: m.usage.total_tokens })}</span>
                   )}
                 </div>
                 <div
@@ -628,7 +630,7 @@ export function Chat() {
             {streamingText && (
               <div className="flex flex-col items-start">
                 <div className="mb-1 flex items-center gap-1.5 text-[10px] text-muted">
-                  <span className="font-semibold uppercase text-accent">ASSISTANT (streaming)</span>
+                  <span className="font-semibold uppercase text-accent">{t("botChat.streaming")}</span>
                 </div>
                 <div className="max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap bg-hover text-fg rounded-bl-none border border-line">
                   {streamingText}
@@ -650,7 +652,7 @@ export function Chat() {
                     void handleSend();
                   }
                 }}
-                placeholder="Type a message (Enter to send, Shift+Enter for newline)..."
+                placeholder={t("botChat.placeholder")}
                 rows={2}
                 disabled={isSending}
                 className="input flex-1 resize-none text-xs leading-relaxed"
@@ -660,18 +662,18 @@ export function Chat() {
                   <button
                     onClick={handleStop}
                     className="btn bg-bad hover:bg-bad/80 text-white flex items-center gap-1 px-3 py-2 text-xs"
-                    title="Stop generation"
+                    title={t("botChat.stopGeneration")}
                   >
-                    <Square size={14} /> Stop
+                    <Square size={14} /> {t("botChat.stop")}
                   </button>
                 ) : (
                   <button
                     onClick={() => void handleSend()}
                     disabled={!inputPrompt.trim()}
                     className="btn btn-primary flex items-center gap-1 px-3 py-2 text-xs"
-                    title="Send message"
+                    title={t("botChat.sendMessage")}
                   >
-                    <Send size={14} /> Send
+                    <Send size={14} /> {t("botChat.send")}
                   </button>
                 )}
               </div>
@@ -686,7 +688,7 @@ export function Chat() {
           <div className="w-full max-w-md rounded-xl border border-line bg-panel p-5 shadow-xl">
             <div className="flex items-center justify-between border-b border-line pb-3">
               <h3 className="font-semibold text-fg">
-                {currentHarness.display_name} Settings
+                {t("chat.settingsTitle", { name: currentHarness.display_name })}
               </h3>
               <button
                 onClick={() => setSettingsOpen(false)}
@@ -698,7 +700,7 @@ export function Chat() {
 
             <div className="space-y-4 py-4 text-xs">
               <div>
-                <label className="block text-muted font-medium mb-1">Binary Executable Path</label>
+                <label className="block text-muted font-medium mb-1">{t("chat.binaryPath")}</label>
                 <input
                   type="text"
                   value={drawerPath}
@@ -707,12 +709,12 @@ export function Chat() {
                   className="input w-full text-xs"
                 />
                 <span className="text-[11px] text-muted">
-                  Leave blank to use auto-detected path ({currentHarness.path || "not found"}).
+                  {t("chat.binaryPathHint", { path: currentHarness.path || t("chat.notFound") })}
                 </span>
               </div>
 
               <div>
-                <label className="block text-muted font-medium mb-1">Default Model</label>
+                <label className="block text-muted font-medium mb-1">{t("chat.defaultModel")}</label>
                 <input
                   type="text"
                   value={drawerModel}
@@ -723,7 +725,7 @@ export function Chat() {
               </div>
 
               <div>
-                <label className="block text-muted font-medium mb-1">Extra Arguments</label>
+                <label className="block text-muted font-medium mb-1">{t("chat.extraArgs")}</label>
                 <input
                   type="text"
                   value={drawerArgs}
@@ -732,7 +734,7 @@ export function Chat() {
                   className="input w-full text-xs"
                 />
                 <span className="text-[11px] text-muted">
-                  Space-separated flags passed to the harness CLI.
+                  {t("chat.extraArgsHint")}
                 </span>
               </div>
 
@@ -745,7 +747,7 @@ export function Chat() {
                   className="rounded border-line"
                 />
                 <label htmlFor="harness-enabled-chk" className="cursor-pointer select-none">
-                  Enable this harness
+                  {t("chat.enableHarness")}
                 </label>
               </div>
             </div>
@@ -756,7 +758,7 @@ export function Chat() {
                 onClick={() => setSettingsOpen(false)}
                 className="btn border border-line text-xs"
               >
-                Cancel
+                {t("bots.cancel")}
               </button>
               <button
                 type="button"
@@ -764,7 +766,7 @@ export function Chat() {
                 disabled={savingSettings}
                 className="btn btn-primary text-xs"
               >
-                {savingSettings ? "Saving..." : "Save Settings"}
+                {t(savingSettings ? "schedules.saving" : "chat.saveSettings")}
               </button>
             </div>
           </div>

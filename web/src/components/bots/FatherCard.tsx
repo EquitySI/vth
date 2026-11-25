@@ -1,13 +1,15 @@
 import { Crown, MessageSquare } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { BotInfo } from "../../api/bots-types";
+import { useI18n } from "../../lib/i18n";
 
 export interface FatherCardProps {
   father: BotInfo;
 }
 
 export function FatherCard({ father }: FatherCardProps) {
-  const harnessText = `${father.harness.name ?? "default"} · ${father.harness.model ?? "default"}`;
+  const { t } = useI18n();
+  const harnessText = `${father.harness.name ?? t("bots.default")} · ${father.harness.model ?? t("bots.default")}`;
 
   return (
     <section
@@ -23,12 +25,12 @@ export function FatherCard({ father }: FatherCardProps) {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h2 id="father-card-title" className="text-base font-semibold text-fg">
-                Chief of staff
+                {t("bots.chiefOfStaff")}
               </h2>
-              <span className="badge accent">Chief of staff</span>
+              <span className="badge accent">{t("bots.chiefOfStaff")}</span>
             </div>
             <p className="mt-1 text-sm text-muted">
-              Manages every bot, department and schedule
+              {t("bots.fatherAbout")}
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
               <span className="chip text-[11px] py-0.5">{harnessText}</span>
@@ -41,10 +43,10 @@ export function FatherCard({ father }: FatherCardProps) {
           <Link
             to="/bots/father"
             className="btn btn-primary"
-            aria-label="Chat with the chief of staff"
+            aria-label={t("bots.chatWithFather")}
           >
             <MessageSquare size={14} />
-            Chat
+            {t("bots.chat")}
           </Link>
         </div>
       </div>

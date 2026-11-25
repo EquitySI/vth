@@ -33,8 +33,10 @@ import { ManageDepartmentDialog } from "../components/bots/ManageDepartmentDialo
 import { MoveBotDialog } from "../components/bots/MoveBotDialog";
 import { NewBotDialog } from "../components/bots/NewBotDialog";
 import { Empty, Loading } from "../components/ui";
+import { useI18n } from "../lib/i18n";
 
 export function Bots() {
+  const { t } = useI18n();
   const qc = useQueryClient();
 
   const botsQuery = useQuery({
@@ -159,8 +161,8 @@ export function Bots() {
 
   if (botsQuery.isLoading || deptsQuery.isLoading) {
     return (
-      <Page title="Bots">
-        <Loading label="Loading bots..." />
+      <Page title={t("bots.title")}>
+        <Loading label={t("bots.loading")} />
       </Page>
     );
   }
@@ -168,7 +170,7 @@ export function Bots() {
   if (botsQuery.isError || deptsQuery.isError) {
     const err = botsQuery.error ?? deptsQuery.error;
     return (
-      <Page title="Bots">
+      <Page title={t("bots.title")}>
         <div className="card p-6 border-line bg-panel flex flex-col items-center justify-center gap-3 text-center">
           <p className="text-bad text-sm font-medium whitespace-pre-wrap">{errorText(err)}</p>
           <button
@@ -179,7 +181,7 @@ export function Bots() {
               void deptsQuery.refetch();
             }}
           >
-            Retry
+            {t("bots.retry")}
           </button>
         </div>
       </Page>
@@ -215,30 +217,30 @@ export function Bots() {
 
   return (
     <Page
-      title="Bots"
+      title={t("bots.title")}
       actions={
         <>
           <button
             type="button"
             className="btn"
             onClick={() => setNewDeptOpen(true)}
-            aria-label="New department"
+            aria-label={t("bots.newDepartment")}
           >
             <Plus size={14} />
-            New department
+            {t("bots.newDepartment")}
           </button>
           <button
             type="button"
             className="btn btn-primary"
             onClick={() => setNewBotOpen(true)}
-            aria-label="New bot"
+            aria-label={t("bots.newBot")}
           >
             <Plus size={14} />
-            New bot
+            {t("bots.newBot")}
           </button>
-          <Link className="btn" to="/bots/schedules" aria-label="Schedules">
+          <Link className="btn" to="/bots/schedules" aria-label={t("bots.schedules")}>
             <CalendarClock size={14} />
-            Schedules
+            {t("bots.schedules")}
           </Link>
         </>
       }
@@ -247,7 +249,7 @@ export function Bots() {
         {father && <FatherCard father={father} />}
 
         {isEmpty ? (
-          <Empty>No other bots yet. Ask the chief of staff to create one, or use New bot.</Empty>
+          <Empty>{t("bots.emptyOthers")}</Empty>
         ) : (
           <div className="grid grid-cols-1 min-[700px]:grid-cols-2 min-[1100px]:grid-cols-3 gap-4">
             {departments.map((dept, index) => {
@@ -284,18 +286,18 @@ export function Bots() {
                 <div className="flex items-start justify-between gap-2 border-b border-line/60 pb-3">
                   <div>
                     <h3 id="dept-unassigned-title" className="font-semibold text-base text-fg">
-                      No department
+                      {t("bots.noDepartment")}
                     </h3>
-                    <p className="mt-1 text-xs text-muted">Bots not assigned to any department.</p>
+                    <p className="mt-1 text-xs text-muted">{t("bots.unassignedAbout")}</p>
                   </div>
                 </div>
 
                 <ul
                   className="mt-3 flex flex-col divide-y divide-line/30"
-                  aria-label="Unassigned bots"
+                  aria-label={t("bots.unassignedList")}
                 >
                   {unassignedBots.length === 0 ? (
-                    <li className="p-3 text-xs text-muted text-center italic">No unassigned bots</li>
+                    <li className="p-3 text-xs text-muted text-center italic">{t("bots.noUnassigned")}</li>
                   ) : (
                     unassignedBots.map((bot) => (
                       <BotRow

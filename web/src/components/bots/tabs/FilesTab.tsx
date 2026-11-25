@@ -16,6 +16,7 @@ import {
 } from "../../../api/bots";
 import type { FileListItem, FileReadResponse } from "../../../api/bots-types";
 import { ApiError, errorText } from "../../../api/cli";
+import { useI18n } from "../../../lib/i18n";
 import { Badge, Empty, Loading, Modal } from "../../ui";
 import type { BotTabProps } from "./index";
 
@@ -27,6 +28,7 @@ function formatBytes(bytes: number | null | undefined): string {
 }
 
 export function FilesTab({ bot }: BotTabProps) {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -67,7 +69,7 @@ export function FilesTab({ bot }: BotTabProps) {
   }, [viewQuery.data]);
 
   if (listQuery.isLoading) {
-    return <Loading label="Loading files..." />;
+    return <Loading label={t("files.loading")} />;
   }
 
   if (listQuery.isError) {
@@ -81,7 +83,7 @@ export function FilesTab({ bot }: BotTabProps) {
           className="btn"
           onClick={() => void listQuery.refetch()}
         >
-          Retry
+          {t("bots.retry")}
         </button>
       </div>
     );
@@ -121,7 +123,7 @@ export function FilesTab({ bot }: BotTabProps) {
       }
     };
     reader.onerror = () => {
-      setTabError("Failed to read file for upload");
+      setTabError(t("files.readFailed"));
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     };
@@ -196,7 +198,7 @@ export function FilesTab({ bot }: BotTabProps) {
     <div className="flex flex-col gap-4 min-h-[500px]">
       {/* Top toolbar: Breadcrumbs and Upload button */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-line">
-        <nav aria-label="Files breadcrumbs" className="flex items-center gap-1.5 text-xs text-muted flex-wrap">
+        <nav aria-label={t("files.breadcrumbs")} className="flex items-center gap-1.5 text-xs text-muted flex-wrap">
           <button
             type="button"
             className={`hover:text-fg font-mono ${!currentPath ? "text-fg font-semibold" : ""}`}
@@ -234,7 +236,7 @@ export function FilesTab({ bot }: BotTabProps) {
             onClick={() => fileInputRef.current?.click()}
             disabled={uploading}
           >
-            <Upload size={13} /> {uploading ? "Uploading…" : "Upload"}
+            <Upload size={13} /> {t(uploading ? "files.uploading" : "files.upload")}
           </button>
         </div>
       </div>
@@ -247,16 +249,16 @@ export function FilesTab({ bot }: BotTabProps) {
 
       {/* Files Table */}
       {files.length === 0 ? (
-        <Empty>No files yet.</Empty>
+        <Empty>{t("files.empty")}</Empty>
       ) : (
         <div className="overflow-x-auto card border-line bg-panel">
           <table className="grid">
             <thead>
               <tr>
-                <th className="w-1/2">Name</th>
-                <th className="w-1/6 r">Size</th>
-                <th className="w-1/4">Updated</th>
-                <th className="w-1/12 c">Actions</th>
+                <th className="w-1/2">{t("bots.name")}</th>
+                <th className="w-1/6 r">{t("files.colSize")}</th>
+                <th className="w-1/4">{t("files.colUpdated")}</th>
+                <th className="w-1/12 c">{t("bots.actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -287,7 +289,7 @@ export function FilesTab({ bot }: BotTabProps) {
                           <FileText size={14} className="text-muted shrink-0" />
                         )}
                         <span className="truncate">{item.name}</span>
-                        {isLink && <Badge kind="warn">link</Badge>}
+                        {isLink && <Badge kind="warn">{t("files.link")}</Badge>}
                       </div>
                     </td>
                     <td className="r font-mono text-xs text-muted">
@@ -302,7 +304,7 @@ export function FilesTab({ bot }: BotTabProps) {
                           <button
                             type="button"
                             className="iconbtn"
-                            aria-label={`Download ${item.name}`}
+                            aria-label={t("files.downloadName", { name: item.name })}
                             onClick={(e) => void handleDownload(item, e)}
                           >
                             <Download size={13} />
@@ -311,7 +313,7 @@ export function FilesTab({ bot }: BotTabProps) {
                         <button
                           type="button"
                           className="iconbtn text-bad hover:bg-bad-bg"
-                          aria-label={`Delete ${item.name}`}
+                          aria-label={t("files.deleteName", { name: item.name })}
                           onClick={(e) => {
                             e.stopPropagation();
                             setDeleteTarget(item);
@@ -332,7 +334,7 @@ export function FilesTab({ bot }: BotTabProps) {
       {/* Delete confirmation dialog */}
       {deleteTarget && (
         <Modal
-          title={deleteTarget.type === "dir" ? "Delete folder" : `Delete ${deleteTarget.name}`}
+          title={deleteTarget.type === "dir" ? t("files.deleteFolder") : t("files.deleteName", { name: deleteTarget.name })}
           onClose={() => setDeleteTarget(null)}
           width={400}
           footer={
@@ -343,7 +345,7 @@ export function FilesTab({ bot }: BotTabProps) {
                 onClick={() => setDeleteTarget(null)}
                 disabled={deleting}
               >
-                Cancel
+                {t("bots.cancel")}
               </button>
               <button
                 type="button"
@@ -351,15 +353,15 @@ export function FilesTab({ bot }: BotTabProps) {
                 onClick={() => void handleDelete()}
                 disabled={deleting}
               >
-                {deleting ? "Deleting…" : "Delete"}
+                {t(deleting ? "bots.deleting" : "bots.delete")}
               </button>
             </div>
           }
         >
           <p className="text-sm text-fg">
             {deleteTarget.type === "dir"
-              ? "Delete the folder and everything in it?"
-              : `Delete file ${deleteTarget.name}?`}
+              ? t("files.deleteFolderAbout")
+              : t("files.deleteFileAbout", { name: deleteTarget.name })}
           </p>
         </Modal>
       )}
@@ -382,7 +384,7 @@ export function FilesTab({ bot }: BotTabProps) {
                   onClick={() => setViewingFile(null)}
                   disabled={savingFile}
                 >
-                  Close
+                  {t("files.close")}
                 </button>
                 <button
                   type="button"
@@ -390,14 +392,14 @@ export function FilesTab({ bot }: BotTabProps) {
                   onClick={() => void handleSaveFile(false)}
                   disabled={savingFile}
                 >
-                  {savingFile ? "Saving…" : "Save"}
+                  {t(savingFile ? "bots.saving" : "bots.save")}
                 </button>
               </div>
             </div>
           }
         >
           {viewQuery.isLoading ? (
-            <Loading label="Loading file contents..." />
+            <Loading label={t("files.loadingContents")} />
           ) : viewQuery.isError ? (
             <div className="text-bad text-xs bg-bad-bg p-3 rounded-lg border border-bad">
               {errorText(viewQuery.error)}
@@ -410,7 +412,7 @@ export function FilesTab({ bot }: BotTabProps) {
                   className="p-3 rounded-lg border border-warn bg-warn-bg text-warn flex items-center justify-between gap-3 text-xs"
                 >
                   <span>
-                    File changed since you opened it. Overwrite?
+                    {t("files.conflict")}
                   </span>
                   <button
                     type="button"
@@ -418,7 +420,7 @@ export function FilesTab({ bot }: BotTabProps) {
                     onClick={() => void handleSaveFile(true)}
                     disabled={savingFile}
                   >
-                    Overwrite
+                    {t("editor.overwrite")}
                   </button>
                 </div>
               )}
@@ -430,7 +432,7 @@ export function FilesTab({ bot }: BotTabProps) {
               )}
 
               <textarea
-                aria-label={`Editor for ${viewingFile.name}`}
+                aria-label={t("files.editorFor", { name: viewingFile.name })}
                 value={editorText}
                 onChange={(e) => setEditorText(e.target.value)}
                 className="w-full h-80 font-mono text-xs sm:text-sm bg-panel border border-line rounded-xl p-3 resize-y outline-none focus:border-accent"
