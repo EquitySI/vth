@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { argv } from "../../api/argv";
 import type { BotInfo, ChatSession } from "../../api/types";
@@ -22,6 +23,7 @@ import { Button } from "../../components/Button";
 
 export function BotScreen() {
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
   const router = useRouter();
   const params = useLocalSearchParams<{ id: string }>();
@@ -43,7 +45,7 @@ export function BotScreen() {
       ]);
 
       if (!botRes.ok) {
-        setError(botRes.error?.message || `Bot '${id}' not found`);
+        setError(botRes.error?.message || t.bots.botNotFound(id));
         return;
       }
 
@@ -57,12 +59,12 @@ export function BotScreen() {
 
       setError(null);
     } catch (err: any) {
-      setError(err?.message || `Failed to load bot '${id}'`);
+      setError(err?.message || t.bots.failedToLoadBot(id));
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [transport, id]);
+  }, [transport, id, t]);
 
   useEffect(() => {
     let mounted = true;
@@ -113,13 +115,13 @@ export function BotScreen() {
   };
 
   if (loading) {
-    return <Loading title="Loading bot..." testID="bot-loading" />;
+    return <Loading title={t.bots.loadingBot} testID="bot-loading" />;
   }
 
   if (error || !bot) {
     return (
       <ErrorState
-        message={error || `Bot '${id}' not found`}
+        message={error || t.bots.botNotFound(id)}
         onRetry={loadData}
         testID="bot-error-state"
       />
@@ -131,7 +133,7 @@ export function BotScreen() {
     ? bot.harness.model
       ? `${bot.harness.name} · ${bot.harness.model}`
       : bot.harness.name
-    : "default harness";
+    : t.bots.defaultHarness;
 
   return (
     <ScrollView
@@ -162,13 +164,13 @@ export function BotScreen() {
           </Text>
           <View style={styles.badgeRow}>
             {isFather ? (
-              <Badge label="Chief of staff" color="amber" testID="badge-father" />
+              <Badge label={t.bots.chiefOfStaff} color="amber" testID="badge-father" />
             ) : null}
             {bot.is_head ? (
-              <Badge label="Head" color="amber" testID="badge-head" />
+              <Badge label={t.bots.head} color="amber" testID="badge-head" />
             ) : null}
             {!bot.enabled ? (
-              <Badge label="Disabled" color="neutral" testID="badge-disabled" />
+              <Badge label={t.bots.disabled} color="neutral" testID="badge-disabled" />
             ) : null}
           </View>
         </View>
@@ -195,7 +197,7 @@ export function BotScreen() {
         <View style={[styles.metaGrid, { marginTop: spacing.md }]}>
           <View style={styles.metaItem}>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              Department
+              {t.bots.department}
             </Text>
             <Text
               style={[
@@ -204,13 +206,13 @@ export function BotScreen() {
               ]}
               testID="bot-department"
             >
-              {bot.department || "No department"}
+              {bot.department || t.bots.noDepartment}
             </Text>
           </View>
 
           <View style={styles.metaItem}>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              Harness & Model
+              {t.bots.harnessAndModel}
             </Text>
             <Text
               style={[
@@ -228,7 +230,7 @@ export function BotScreen() {
         <View style={[styles.actionButtons, { marginTop: spacing.lg }]}>
           <View style={{ flex: 1, marginRight: spacing.sm }}>
             <Button
-              title="New chat"
+              title={t.bots.newChat}
               onPress={handleNewChat}
               disabled={!bot.enabled}
               testID="new-chat-button"
@@ -241,14 +243,14 @@ export function BotScreen() {
                 ]}
                 testID="bot-disabled-notice"
               >
-                This bot is disabled on the PC.
+                {t.bots.botDisabledOnPc}
               </Text>
             ) : null}
           </View>
 
           <View style={{ flex: 1, marginHorizontal: spacing.xs }}>
             <Button
-              title="Memory"
+              title={t.bots.memory}
               variant="secondary"
               onPress={handleMemory}
               testID="memory-button"
@@ -257,7 +259,7 @@ export function BotScreen() {
 
           <View style={{ flex: 1, marginLeft: spacing.sm }}>
             <Button
-              title="Schedules"
+              title={t.bots.schedules}
               variant="secondary"
               onPress={handleSchedules}
               testID="schedules-button"
@@ -274,7 +276,7 @@ export function BotScreen() {
             { color: colors.text, fontWeight: "700", marginBottom: spacing.sm },
           ]}
         >
-          Chat Sessions
+          {t.bots.chatSessions}
         </Text>
 
         {sessions.length === 0 ? (
@@ -285,7 +287,7 @@ export function BotScreen() {
                 { color: colors.textSecondary, textAlign: "center" },
               ]}
             >
-              No chat sessions with this bot yet.
+              {t.bots.noSessionsWithBot}
             </Text>
           </Card>
         ) : (
@@ -318,7 +320,7 @@ export function BotScreen() {
                   >
                     {sess.schedule_id ? (
                       <Badge
-                        label="Scheduled"
+                        label={t.bots.scheduled}
                         color="amber"
                         testID={`badge-scheduled-${sess.id}`}
                       />
@@ -338,7 +340,7 @@ export function BotScreen() {
                     {formatTime(sess.updated_at)}
                   </Text>
                   <Text style={[typography.caption, { color: colors.primary, fontWeight: "600" }]}>
-                    Open ›
+                    {t.bots.openArrow}
                   </Text>
                 </View>
               </Card>

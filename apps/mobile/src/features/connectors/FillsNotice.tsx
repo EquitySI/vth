@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { Banner } from "../../components/Banner";
+import { useI18n } from "../../i18n";
 import type { Transport } from "../../api/transport";
 import type { ConnectorFill } from "../../api/types";
 import { formatMoney } from "../runs/format";
@@ -46,6 +47,7 @@ export function FillsNotice({
   onFills,
   pollMs = FILLS_POLL_MS,
 }: FillsNoticeProps) {
+  const { t } = useI18n();
   const cursorRef = useRef<string | null>(null);
   const atHeadRef = useRef(false);
   const baselineDoneRef = useRef(false);
@@ -84,13 +86,22 @@ export function FillsNotice({
       if (!baselineDoneRef.current) {
         baselineDoneRef.current = true;
       } else if (atHeadRef.current && page.fills.length > 0) {
-        setNotice(fillBannerText(page.fills));
+        const latest = page.fills[page.fills.length - 1];
+        setNotice(
+          t.connectors.newFillBanner(
+            latest.side,
+            String(latest.qty),
+            latest.symbol,
+            formatMoney(Number(latest.price)),
+            page.fills.length
+          )
+        );
       }
       setError(null);
     } catch (err) {
       setError(errorLine(err));
     }
-  }, [transport, accountKey]);
+  }, [transport, accountKey, t]);
 
   usePollChain(poll, pollMs, Boolean(transport && accountKey));
 
@@ -101,7 +112,7 @@ export function FillsNotice({
           testID="connectors-fill-banner"
           message={notice}
           type="info"
-          actionLabel="Dismiss"
+          actionLabel={t.common.dismiss}
           onAction={() => setNotice(null)}
         />
       ) : null}

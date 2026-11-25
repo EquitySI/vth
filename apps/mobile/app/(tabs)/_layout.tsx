@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { Tabs } from "expo-router";
 import { useTheme } from "../../src/theme/ThemeProvider";
+import { useI18n } from "../../src/i18n";
 import { useConnection } from "../../src/connection/provider";
 import { listAccounts } from "../../src/features/connectors/api";
 
 export default function TabsLayout() {
   const { colors } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
   const [hasConnectorAccounts, setHasConnectorAccounts] = useState(false);
 
@@ -50,107 +52,107 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: "Home",
-          tabBarLabel: "Home",
+          title: t.tabs.home,
+          tabBarLabel: t.tabs.home,
         }}
       />
       <Tabs.Screen
         name="runs/index"
         options={{
-          title: "Runs",
-          tabBarLabel: "Runs",
+          title: t.tabs.runs,
+          tabBarLabel: t.tabs.runs,
         }}
       />
       <Tabs.Screen
         name="runs/[id]"
         options={{
           href: null,
-          title: "Run Detail",
+          title: t.tabs.runDetail,
         }}
       />
       <Tabs.Screen
         name="runs/compare"
         options={{
           href: null,
-          title: "Compare Runs",
+          title: t.tabs.compareRuns,
         }}
       />
       <Tabs.Screen
         name="paper"
         options={{
-          title: "Paper",
-          tabBarLabel: "Paper",
+          title: t.tabs.paper,
+          tabBarLabel: t.tabs.paper,
         }}
       />
       <Tabs.Screen
         name="connectors"
         options={{
           href: hasConnectorAccounts ? undefined : null,
-          title: "Connectors",
-          tabBarLabel: "Connectors",
+          title: t.tabs.connectors,
+          tabBarLabel: t.tabs.connectors,
         }}
       />
       <Tabs.Screen
         name="bots/index"
         options={{
-          title: "Bots",
-          tabBarLabel: "Bots",
+          title: t.tabs.bots,
+          tabBarLabel: t.tabs.bots,
         }}
       />
       <Tabs.Screen
         name="bots/[id]/index"
         options={{
           href: null,
-          title: "Bot",
+          title: t.tabs.bot,
         }}
       />
       <Tabs.Screen
         name="bots/[id]/memory"
         options={{
           href: null,
-          title: "Memory",
+          title: t.tabs.memory,
         }}
       />
       <Tabs.Screen
         name="bots/[id]/schedules"
         options={{
           href: null,
-          title: "Schedules",
+          title: t.tabs.schedules,
         }}
       />
       <Tabs.Screen
         name="bots/[id]/schedule/[sid]"
         options={{
           href: null,
-          title: "Schedule",
+          title: t.tabs.schedule,
         }}
       />
       <Tabs.Screen
         name="bots/[id]/chat"
         options={{
           href: null,
-          title: "Bot Chat",
+          title: t.tabs.botChat,
         }}
       />
       <Tabs.Screen
         name="chat/index"
         options={{
-          title: "Chat",
-          tabBarLabel: "Chat",
+          title: t.tabs.chat,
+          tabBarLabel: t.tabs.chat,
         }}
       />
       <Tabs.Screen
         name="chat/[session]"
         options={{
           href: null,
-          title: "Conversation",
+          title: t.tabs.conversation,
         }}
       />
       <Tabs.Screen
         name="settings"
         options={{
-          title: "Settings",
-          tabBarLabel: "Settings",
+          title: t.tabs.settings,
+          tabBarLabel: t.tabs.settings,
         }}
       />
     </Tabs>

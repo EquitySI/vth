@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { argv } from "../../api/argv";
 import type { HarnessInfo, ModelInfo, ModelsResult, ReasoningResult } from "../../api/types";
@@ -36,6 +37,7 @@ export function ChatPickers({
   disabled = false,
 }: ChatPickersProps) {
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
 
   const [harnesses, setHarnesses] = useState<HarnessInfo[]>([]);
@@ -208,15 +210,15 @@ export function ChatPickers({
   const handleCustomModelSubmit = async () => {
     const trimmed = customModelText.trim();
     if (!trimmed) {
-      setCustomModelError("Model ID cannot be empty");
+      setCustomModelError(t.chat.customModelEmpty);
       return;
     }
     if (trimmed.startsWith("-")) {
-      setCustomModelError("Model ID cannot start with '-'");
+      setCustomModelError(t.chat.customModelDash);
       return;
     }
     if (trimmed.length > 200) {
-      setCustomModelError("Model ID cannot exceed 200 characters");
+      setCustomModelError(t.chat.customModelTooLong);
       return;
     }
     setCustomModelError(null);
@@ -235,8 +237,8 @@ export function ChatPickers({
 
   const selectedModelObj = models.find((m) => m.id === selectedModel);
   const displayModelName = isCustomModel
-    ? `${selectedModel} (custom)`
-    : selectedModelObj?.name || selectedModel || "Select Model";
+    ? `${selectedModel} ${t.chat.customSuffix}`
+    : selectedModelObj?.name || selectedModel || t.chat.selectModel;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -260,10 +262,10 @@ export function ChatPickers({
           ]}
         >
           <Text style={[styles.pickerLabel, typography.caption, { color: colors.textSecondary }]}>
-            Harness
+            {t.chat.harness}
           </Text>
           <Text style={[styles.pickerValue, typography.body, { color: colors.text, fontWeight: "600" }]}>
-            {loadingHarnesses ? "Loading..." : selectedHarness || "Select"}
+            {loadingHarnesses ? t.common.loading : selectedHarness || t.chat.select}
           </Text>
         </TouchableOpacity>
 
@@ -287,7 +289,7 @@ export function ChatPickers({
         >
           <View style={styles.modelHeaderInButton}>
             <Text style={[styles.pickerLabel, typography.caption, { color: colors.textSecondary }]}>
-              Model
+              {t.chat.model}
             </Text>
             {modelsSource ? (
               <Badge
@@ -301,7 +303,7 @@ export function ChatPickers({
             numberOfLines={1}
             style={[styles.pickerValue, typography.body, { color: colors.text, fontWeight: "600" }]}
           >
-            {loadingModels ? "Loading..." : displayModelName}
+            {loadingModels ? t.common.loading : displayModelName}
           </Text>
         </TouchableOpacity>
 
@@ -324,10 +326,10 @@ export function ChatPickers({
             ]}
           >
             <Text style={[styles.pickerLabel, typography.caption, { color: colors.textSecondary }]}>
-              Reasoning
+              {t.chat.reasoning}
             </Text>
             <Text style={[styles.pickerValue, typography.body, { color: colors.text, fontWeight: "600" }]}>
-              {selectedReasoning || "Not set"}
+              {selectedReasoning || t.chat.notSet}
             </Text>
           </TouchableOpacity>
         ) : null}
@@ -356,7 +358,7 @@ export function ChatPickers({
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalContent, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Text style={[styles.modalTitle, typography.heading, { color: colors.text }]}>
-              Select Harness
+              {t.chat.selectHarness}
             </Text>
             <ScrollView style={styles.modalScroll}>
               {harnesses.map((h) => (
@@ -378,7 +380,7 @@ export function ChatPickers({
                   <Text style={[styles.modalOptionText, typography.body, { color: colors.text, fontWeight: "600" }]}>
                     {h.display_name} ({h.name})
                   </Text>
-                  <Badge label="Ready" color="green" />
+                  <Badge label={t.chat.ready} color="green" />
                 </TouchableOpacity>
               ))}
             </ScrollView>
@@ -386,7 +388,7 @@ export function ChatPickers({
               onPress={() => setHarnessModalVisible(false)}
               style={[styles.closeButton, { borderColor: colors.border, minHeight: minTouchTarget }]}
             >
-              <Text style={[typography.body, { color: colors.primary, textAlign: "center" }]}>Close</Text>
+              <Text style={[typography.body, { color: colors.primary, textAlign: "center" }]}>{t.common.close}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -403,7 +405,7 @@ export function ChatPickers({
           <View style={[styles.modalContent, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <View style={styles.modalHeaderRow}>
               <Text style={[styles.modalTitle, typography.heading, { color: colors.text }]}>
-                Select Model
+                {t.chat.selectModel}
               </Text>
               <TouchableOpacity
                 onPress={() => loadModels(selectedHarness, true)}
@@ -417,7 +419,7 @@ export function ChatPickers({
                   <ActivityIndicator size="small" color={colors.primary} />
                 ) : (
                   <Text style={[typography.caption, { color: colors.primary, fontWeight: "600" }]}>
-                    Refresh
+                    {t.common.refresh}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -452,7 +454,7 @@ export function ChatPickers({
                       {m.name}
                     </Text>
                     <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                      {m.id} {m.is_default ? "• Default" : ""}
+                      {m.id} {m.is_default ? t.chat.defaultBadge : ""}
                     </Text>
                   </View>
                   <Badge label={m.source || "static"} color={m.source === "live" ? "green" : "neutral"} />
@@ -462,15 +464,15 @@ export function ChatPickers({
               {/* Custom Model ID section */}
               <View style={[styles.customModelSection, { borderTopColor: colors.border, marginTop: spacing.md }]}>
                 <Text style={[typography.caption, { color: colors.text, fontWeight: "600", marginBottom: spacing.xs }]}>
-                  Custom Model ID
+                  {t.chat.customModelId}
                 </Text>
                 <TextInput
                   value={customModelText}
-                  onChangeText={(t) => {
-                    setCustomModelText(t);
+                  onChangeText={(text) => {
+                    setCustomModelText(text);
                     setCustomModelError(null);
                   }}
-                  placeholder="Enter custom model id (1-200 chars)"
+                  placeholder={t.chat.enterCustomModelPlaceholder}
                   placeholderTextColor={colors.textSecondary}
                   accessibilityLabel="Custom model id"
                   testID="custom-model-input"
@@ -504,7 +506,7 @@ export function ChatPickers({
                   ]}
                 >
                   <Text style={[typography.body, { color: colors.primaryText, textAlign: "center", fontWeight: "600" }]}>
-                    Use Custom Model
+                    {t.chat.useCustomModel}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -514,7 +516,7 @@ export function ChatPickers({
               onPress={() => setModelModalVisible(false)}
               style={[styles.closeButton, { borderColor: colors.border, minHeight: minTouchTarget }]}
             >
-              <Text style={[typography.body, { color: colors.primary, textAlign: "center" }]}>Close</Text>
+              <Text style={[typography.body, { color: colors.primary, textAlign: "center" }]}>{t.common.close}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -530,7 +532,7 @@ export function ChatPickers({
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalContent, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Text style={[styles.modalTitle, typography.heading, { color: colors.text }]}>
-              Select Reasoning Level
+              {t.chat.selectReasoningLevel}
             </Text>
             <ScrollView style={styles.modalScroll}>
               <TouchableOpacity
@@ -548,7 +550,7 @@ export function ChatPickers({
                 ]}
               >
                 <Text style={[styles.modalOptionText, typography.body, { color: colors.text, fontWeight: "600" }]}>
-                  Not set (default)
+                  {t.chat.notSetDefault}
                 </Text>
               </TouchableOpacity>
               {reasoningLevels.map((lvl) => (
@@ -577,7 +579,7 @@ export function ChatPickers({
               onPress={() => setReasoningModalVisible(false)}
               style={[styles.closeButton, { borderColor: colors.border, minHeight: minTouchTarget }]}
             >
-              <Text style={[typography.body, { color: colors.primary, textAlign: "center" }]}>Close</Text>
+              <Text style={[typography.body, { color: colors.primary, textAlign: "center" }]}>{t.common.close}</Text>
             </TouchableOpacity>
           </View>
         </View>

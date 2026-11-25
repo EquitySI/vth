@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { Badge } from "../../components/Badge";
 import { Loading } from "../../components/Loading";
@@ -21,6 +22,7 @@ import { formatCount, formatTime } from "../runs/format";
 export function DatasetsScreen() {
   const router = useRouter();
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
 
   const [datasets, setDatasets] = useState<Dataset[]>([]);
@@ -37,15 +39,15 @@ export function DatasetsScreen() {
         const items = ((res.data as any).items || []) as Dataset[];
         setDatasets(items);
       } else if (res.error) {
-        setError(res.error.message || "Failed to load datasets");
+        setError(res.error.message || t.data.failedToLoadDatasets);
       }
     } catch (err: any) {
-      setError(err.message || "Failed to load datasets");
+      setError(err.message || t.data.failedToLoadDatasets);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [transport]);
+  }, [transport, t]);
 
   useFocusEffect(
     useCallback(() => {
@@ -61,11 +63,11 @@ export function DatasetsScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {loading && datasets.length === 0 ? (
-        <Loading title="Loading datasets..." />
+        <Loading title={t.data.loadingDatasets} />
       ) : error ? (
         <ErrorState message={error} onRetry={fetchDatasets} />
       ) : datasets.length === 0 ? (
-        <EmptyState title="No datasets in this home." testID="datasets-empty" />
+        <EmptyState title={t.data.noDatasets} testID="datasets-empty" />
       ) : (
         <FlatList
           data={datasets}
@@ -115,13 +117,18 @@ export function DatasetsScreen() {
                         { color: colors.textSecondary, marginTop: 2 },
                       ]}
                     >
-                      {item.interval || "Unknown interval"} • {symCount} symbols
+                      {item.interval || t.data.unknownInterval} •{" "}
+                      {t.data.symbolsCount(symCount)}
                     </Text>
                   </View>
 
                   <View style={styles.headerRight}>
                     {!item.valid && (
-                      <Badge label="invalid" color="red" testID="badge-invalid" />
+                      <Badge
+                        label={t.data.invalid}
+                        color="red"
+                        testID="badge-invalid"
+                      />
                     )}
                     <Text
                       style={[styles.arrow, { color: colors.textSecondary }]}
@@ -138,7 +145,7 @@ export function DatasetsScreen() {
                       { color: colors.textSecondary },
                     ]}
                   >
-                    Range: {dateRange}
+                    {t.data.rangeLabel} {dateRange}
                   </Text>
                   <Text
                     style={[
@@ -146,7 +153,7 @@ export function DatasetsScreen() {
                       { color: colors.text, fontWeight: "600" },
                     ]}
                   >
-                    Rows: {formatCount(item.rows)}
+                    {t.data.rowsLabel} {formatCount(item.rows)}
                   </Text>
                 </View>
               </TouchableOpacity>

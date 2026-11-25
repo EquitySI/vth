@@ -1,6 +1,7 @@
 import React from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { useTheme } from "../theme/ThemeProvider";
+import { useI18n } from "../i18n";
 import { Card } from "./Card";
 
 export interface PlaceholderProps {
@@ -10,6 +11,7 @@ export interface PlaceholderProps {
 
 export function Placeholder({ title, testID }: PlaceholderProps) {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
 
   return (
     <Card testID={testID} style={{ margin: spacing.md }}>
@@ -30,7 +32,7 @@ export function Placeholder({ title, testID }: PlaceholderProps) {
             { color: colors.textSecondary, marginTop: spacing.xs },
           ]}
         >
-          This screen or card will be implemented in a subsequent issue.
+          {t.common.placeholderDescription}
         </Text>
       </View>
     </Card>

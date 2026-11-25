@@ -7,6 +7,7 @@ import {
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { argv } from "../../api/argv";
 import type { SchedulesList } from "../../api/types";
@@ -17,6 +18,7 @@ import { ScheduleRow } from "./ScheduleRow";
 
 export function BotSchedulesScreen() {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
   const router = useRouter();
   const params = useLocalSearchParams<{ id: string }>();
@@ -32,7 +34,7 @@ export function BotSchedulesScreen() {
     try {
       const res = await transport.run(argv.schedulesList(id));
       if (!res.ok) {
-        setError(res.error?.message || `Schedules of bot '${id}' not found`);
+        setError(res.error?.message || t.bots.schedulesNotFound(id));
         return;
       }
       setList(res.data as SchedulesList);
@@ -41,13 +43,13 @@ export function BotSchedulesScreen() {
       setError(
         err instanceof Error
           ? err.message
-          : `Failed to load schedules of bot '${id}'`
+          : t.bots.failedToLoadSchedulesOfBot(id)
       );
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [transport, id]);
+  }, [transport, id, t]);
 
   useEffect(() => {
     let mounted = true;
@@ -73,13 +75,13 @@ export function BotSchedulesScreen() {
   };
 
   if (loading) {
-    return <Loading title="Loading schedules..." testID="bot-schedules-loading" />;
+    return <Loading title={t.bots.loadingSchedules} testID="bot-schedules-loading" />;
   }
 
   if (error || !list) {
     return (
       <ErrorState
-        message={error || `Schedules of bot '${id}' not found`}
+        message={error || t.bots.schedulesNotFound(id)}
         onRetry={loadData}
         testID="bot-schedules-error-state"
       />
@@ -112,7 +114,7 @@ export function BotSchedulesScreen() {
           }}
         >
           <Text style={[typography.body, { color: colors.text }]}>
-            All schedules are paused on the PC.
+            {t.bots.allSchedulesPaused}
           </Text>
         </Card>
       ) : null}
@@ -126,7 +128,7 @@ export function BotSchedulesScreen() {
           }}
         >
           <Text style={[typography.body, { color: colors.text }]}>
-            No scheduler is running on the PC, so schedules do not fire.
+            {t.bots.noSchedulerRunning}
           </Text>
         </Card>
       ) : null}
@@ -139,8 +141,7 @@ export function BotSchedulesScreen() {
               { color: colors.textSecondary, textAlign: "center" },
             ]}
           >
-            No schedules for this bot. Create them on the PC: web app Schedules
-            tab or pbt bots schedules add.
+            {t.bots.noSchedulesForBot}
           </Text>
         </Card>
       ) : (

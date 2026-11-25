@@ -8,6 +8,7 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { argv } from "../../api/argv";
 import type { BotsList, DepartmentsList } from "../../api/types";
@@ -20,6 +21,7 @@ import { buildOrgSections, type BotSection } from "./org";
 
 export function BotsScreen() {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
   const router = useRouter();
 
@@ -39,12 +41,12 @@ export function BotsScreen() {
       ]);
 
       if (!botsRes.ok) {
-        setError(botsRes.error?.message || "Failed to load bots");
+        setError(botsRes.error?.message || t.bots.failedToLoadBots);
         return;
       }
 
       if (!deptsRes.ok) {
-        setError(deptsRes.error?.message || "Failed to load departments");
+        setError(deptsRes.error?.message || t.bots.failedToLoadDepartments);
         return;
       }
 
@@ -60,12 +62,12 @@ export function BotsScreen() {
       setOtherBotsCount(org.otherBotsCount);
       setError(null);
     } catch (err: any) {
-      setError(err?.message || "Failed to load bots");
+      setError(err?.message || t.bots.failedToLoadBots);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [transport]);
+  }, [transport, t]);
 
   useEffect(() => {
     let mounted = true;
@@ -91,7 +93,7 @@ export function BotsScreen() {
   };
 
   if (loading) {
-    return <Loading title="Loading bots..." testID="bots-loading" />;
+    return <Loading title={t.bots.loadingBots} testID="bots-loading" />;
   }
 
   if (error) {
@@ -143,7 +145,7 @@ export function BotsScreen() {
                   { color: colors.text, fontWeight: "700" },
                 ]}
               >
-                {section.title}
+                {section.type === "unassigned" ? t.bots.noDepartment : section.title}
               </Text>
               {section.subtitle ? (
                 <Text
@@ -178,7 +180,7 @@ export function BotsScreen() {
                         { color: colors.textSecondary, textAlign: "center" },
                       ]}
                     >
-                      No other bots yet. Create them on the PC: web app Bots page or pbt bots create.
+                      {t.bots.noOtherBotsNotice}
                     </Text>
                   </Card>
                 ) : null}

@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { Card } from "../../components/Card";
 import { Badge } from "../../components/Badge";
@@ -21,6 +22,7 @@ import { formatPercent, formatRatio } from "./format";
 export function LatestRunsCard() {
   const router = useRouter();
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
 
   const [runs, setRuns] = useState<Run[]>([]);
@@ -39,14 +41,14 @@ export function LatestRunsCard() {
         const pageData = res.data as RunsPage;
         setRuns(pageData.items || []);
       } else if (res.error) {
-        setError(res.error.message || "Failed to load runs");
+        setError(res.error.message || t.runs.failedToLoadRuns);
       }
     } catch (err: any) {
-      setError(err.message || "Failed to load runs");
+      setError(err.message || t.runs.failedToLoadRuns);
     } finally {
       setLoading(false);
     }
-  }, [transport]);
+  }, [transport, t]);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current) {
@@ -117,13 +119,13 @@ export function LatestRunsCard() {
             { color: colors.text, fontWeight: "700" },
           ]}
         >
-          Latest Runs
+          {t.runs.latestRuns}
         </Text>
         <TouchableOpacity
           onPress={() => router.push("/(tabs)/runs" as any)}
           style={{ minHeight: minTouchTarget, justifyContent: "center" }}
           accessibilityRole="button"
-          accessibilityLabel="View all runs"
+          accessibilityLabel={t.runs.viewAllA11y}
         >
           <Text
             style={[
@@ -131,19 +133,19 @@ export function LatestRunsCard() {
               { color: colors.primary, fontWeight: "600" },
             ]}
           >
-            View All ›
+            {t.runs.viewAll}
           </Text>
         </TouchableOpacity>
       </View>
 
       {loading && runs.length === 0 ? (
-        <Loading title="Loading latest runs..." />
+        <Loading title={t.runs.loadingLatestRuns} />
       ) : error ? (
         <ErrorState message={error} onRetry={fetchLatestRuns} />
       ) : runs.length === 0 ? (
         <View style={[styles.emptyContainer, { padding: spacing.md }]}>
           <Text style={[typography.body, { color: colors.textSecondary }]}>
-            No runs yet. Run a backtest on the PC.
+            {t.runs.noRunsYet}
           </Text>
         </View>
       ) : (

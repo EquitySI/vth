@@ -1,6 +1,7 @@
 import React from "react";
 import { Modal, View, Text, StyleSheet } from "react-native";
 import { useTheme } from "../theme/ThemeProvider";
+import { useI18n } from "../i18n";
 import { Button } from "./Button";
 
 export interface ConfirmDialogProps {
@@ -19,14 +20,17 @@ export function ConfirmDialog({
   visible,
   title,
   message,
-  confirmText = "Confirm",
-  cancelText = "Cancel",
+  confirmText,
+  cancelText,
   isDestructive = false,
   onConfirm,
   onCancel,
   testID,
 }: ConfirmDialogProps) {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
+  const resolvedConfirmText = confirmText ?? t.common.confirm;
+  const resolvedCancelText = cancelText ?? t.common.cancel;
 
   if (!visible) return null;
 
@@ -69,14 +73,14 @@ export function ConfirmDialog({
           </Text>
           <View style={styles.actions}>
             <Button
-              title={cancelText}
+              title={resolvedCancelText}
               onPress={onCancel}
               variant="secondary"
               style={{ flex: 1, marginRight: spacing.sm }}
               testID={testID ? `${testID}-cancel` : undefined}
             />
             <Button
-              title={confirmText}
+              title={resolvedConfirmText}
               onPress={onConfirm}
               variant={isDestructive ? "danger" : "primary"}
               style={{ flex: 1, marginLeft: spacing.sm }}

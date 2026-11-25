@@ -20,6 +20,7 @@ import { ErrorState } from "../../components/ErrorState";
 import { Loading } from "../../components/Loading";
 import { useConnection } from "../../connection/provider";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { formatMoney, formatTime } from "../runs/format";
 import { getAccount, getOrders } from "./api";
 import { errorLine, errorView } from "./errors";
@@ -48,6 +49,7 @@ export interface AccountDetailProps {
 
 export function AccountDetail({ account, onBack }: AccountDetailProps) {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const connection = useSafeConnection();
   const transport = connection?.transport ?? null;
 
@@ -114,13 +116,23 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
   }, []);
 
   const status = accountStatus(account);
+  const statusLabelText =
+    status.label === "Halted"
+      ? t.connectors.statusHalted
+      : status.label === "Auth pending"
+      ? t.connectors.statusAuthPending
+      : status.label === "Authenticated"
+      ? t.connectors.statusAuthenticated
+      : status.label === "Not authenticated"
+      ? t.connectors.statusNotAuthenticated
+      : status.label;
   const stale = isSnapshotStale(snapshot?.at);
 
   const header = (
     <View style={{ padding: spacing.md, paddingBottom: 0 }}>
       <View style={styles.headerRow}>
         <Button
-          title="Back"
+          title={t.common.back}
           variant="outline"
           onPress={onBack}
           testID="account-back"
@@ -147,7 +159,7 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
             testID="account-environment"
           />
         </View>
-        <Badge label={status.label} color={status.color} testID="account-status" />
+        <Badge label={statusLabelText} color={status.color} testID="account-status" />
       </View>
     </View>
   );
@@ -158,7 +170,7 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
     return (
       <View style={styles.container} testID="account-detail-loading">
         {header}
-        <Loading title="Loading account..." />
+        <Loading title={t.connectors.loadingAccount} />
       </View>
     );
   }
@@ -166,7 +178,7 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
   if (!snapshot) {
     const view = snapshotError
       ? errorView(snapshotError)
-      : { message: "This phone is not paired with the PC", problems: [] as string[] };
+      : { message: t.connectors.unpairedAccountError, problems: [] as string[] };
     return (
       <View
         style={[styles.container, { backgroundColor: colors.background }]}
@@ -227,7 +239,7 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
         <Card style={styles.card} testID="account-snapshot-card">
           <View style={styles.cardHeader}>
             <Text style={[typography.heading, { color: colors.text, fontWeight: "700" }]}>
-              Snapshot
+              {t.connectors.snapshotTitle}
             </Text>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
               {snapshot.currency}
@@ -236,7 +248,7 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
           <View style={styles.metricsRow}>
             <View style={styles.metricCell}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Equity
+                {t.connectors.equity}
               </Text>
               <Text style={[typography.heading, { color: colors.text, fontWeight: "700" }]}>
                 {formatMoney(Number(snapshot.equity))}
@@ -244,7 +256,7 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
             </View>
             <View style={styles.metricCell}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Cash
+                {t.connectors.cash}
               </Text>
               <Text style={[typography.heading, { color: colors.text, fontWeight: "700" }]}>
                 {formatMoney(Number(snapshot.cash))}
@@ -252,7 +264,7 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
             </View>
             <View style={styles.metricCell}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Buying power
+                {t.connectors.buyingPower}
               </Text>
               <Text style={[typography.heading, { color: colors.text, fontWeight: "700" }]}>
                 {formatMoney(Number(snapshot.buying_power))}
@@ -270,8 +282,8 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
           {stale ? (
             <View style={{ marginTop: spacing.sm }}>
               <Badge
-                label={`Snapshot ${formatTime(snapshot.at)}`}
-                subtitle="the PC has not refreshed it recently"
+                label={t.connectors.snapshotAt(formatTime(snapshot.at))}
+                subtitle={t.connectors.snapshotStaleSubtitle}
                 color="amber"
                 testID="account-stale"
               />
@@ -281,14 +293,14 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
 
         <Card style={styles.card} testID="account-positions-card">
           <Text style={[typography.heading, { color: colors.text, fontWeight: "700" }]}>
-            Positions
+            {t.connectors.positionsTitle}
           </Text>
           {snapshot.positions.length === 0 ? (
             <Text
               testID="account-no-positions"
               style={[typography.body, { color: colors.textSecondary, marginTop: spacing.sm }]}
             >
-              No open positions
+              {t.connectors.noOpenPositions}
             </Text>
           ) : (
             snapshot.positions.map((position) => (
@@ -315,7 +327,7 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
 
         <Card style={styles.card} testID="account-orders-card">
           <Text style={[typography.heading, { color: colors.text, fontWeight: "700" }]}>
-            Open orders
+            {t.connectors.openOrdersTitle}
           </Text>
           {ordersError ? (
             <Text
@@ -331,7 +343,7 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
                 testID="account-no-orders"
                 style={[typography.body, { color: colors.textSecondary, marginTop: spacing.sm }]}
               >
-                No open orders
+                {t.connectors.noOpenOrders}
               </Text>
             )
           ) : (
@@ -349,7 +361,7 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
                     {order.type}
                     {order.limit_price ? ` @ ${formatMoney(Number(order.limit_price))}` : ""}
                     {" · "}
-                    {order.filled_qty} filled
+                    {t.connectors.filledQty(String(order.filled_qty))}
                     {" · "}
                     {formatTime(order.updated_at)}
                   </Text>
@@ -371,14 +383,14 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
 
         <Card style={styles.card} testID="account-fills-card">
           <Text style={[typography.heading, { color: colors.text, fontWeight: "700" }]}>
-            Recent fills
+            {t.connectors.recentFillsTitle}
           </Text>
           {fills.length === 0 ? (
             <Text
               testID="account-no-fills"
               style={[typography.body, { color: colors.textSecondary, marginTop: spacing.sm }]}
             >
-              No recent fills
+              {t.connectors.noRecentFills}
             </Text>
           ) : (
             fills.map((fill) => (
@@ -392,7 +404,7 @@ export function AccountDetail({ account, onBack }: AccountDetailProps) {
                     {fill.side} {fill.qty} {fill.symbol}
                   </Text>
                   <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                    @ {formatMoney(Number(fill.price))} · fee{" "}
+                    @ {formatMoney(Number(fill.price))} · {t.connectors.feeWord}{" "}
                     {formatMoney(Number(fill.fee))} {fill.fee_currency} ·{" "}
                     {formatTime(fill.at)}
                   </Text>

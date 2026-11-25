@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { argv } from "../../api/argv";
 import type { ChatMessage, ChatSession } from "../../api/types";
@@ -27,6 +28,7 @@ import { ErrorState } from "../../components/ErrorState";
 
 export function SessionScreen() {
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
   const router = useRouter();
   const params = useLocalSearchParams<{ session: string }>();
@@ -85,18 +87,18 @@ export function SessionScreen() {
           setSelectedReasoning(data.session.reasoning);
           setLoadError(null);
         } else {
-          setLoadError(res.error?.message || "Failed to load session");
+          setLoadError(res.error?.message || t.chat.failedToLoadSession);
         }
       } catch (err: any) {
         if (!mountedRef.current) return;
-        setLoadError(err?.message || "Failed to load session");
+        setLoadError(err?.message || t.chat.failedToLoadSession);
       } finally {
         if (mountedRef.current) {
           setLoading(false);
         }
       }
     },
-    [transport]
+    [transport, t]
   );
 
   useEffect(() => {
@@ -226,7 +228,7 @@ export function SessionScreen() {
   };
 
   if (loading) {
-    return <Loading title="Loading session..." testID="session-loading" />;
+    return <Loading title={t.chat.loadingSession} testID="session-loading" />;
   }
 
   if (loadError) {
@@ -240,7 +242,7 @@ export function SessionScreen() {
   }
 
   const isSendingOrStreaming = turn.phase === "sending" || turn.phase === "streaming";
-  const titleText = sessionDetail?.title || "New Session";
+  const titleText = sessionDetail?.title || t.chat.newSession;
   const isInputEmpty = !inputText || !inputText.trim();
   const isInputTooLong = inputText.length > 65536;
   const isSendDisabled = isInputEmpty || isInputTooLong || isSendingOrStreaming;
@@ -270,7 +272,7 @@ export function SessionScreen() {
           style={[styles.backButton, { minHeight: minTouchTarget, minWidth: minTouchTarget }]}
         >
           <Text style={[typography.body, { color: colors.primary, fontWeight: "600" }]}>
-            ‹ Chat
+            {t.chat.backToChat}
           </Text>
         </TouchableOpacity>
 
@@ -300,7 +302,7 @@ export function SessionScreen() {
             style={[styles.renameButton, { minHeight: minTouchTarget }]}
           >
             <Text style={[typography.caption, { color: colors.primary, fontWeight: "600" }]}>
-              Rename
+              {t.common.rename}
             </Text>
           </TouchableOpacity>
         ) : (
@@ -362,7 +364,7 @@ export function SessionScreen() {
                     },
                   ]}
                 >
-                  {isUser ? "You" : selectedHarness}
+                  {isUser ? t.chat.you : selectedHarness}
                 </Text>
                 {isUser ? (
                   <Text style={[typography.body, { color: colors.primaryText }]}>
@@ -419,7 +421,7 @@ export function SessionScreen() {
                   { color: colors.textSecondary, marginBottom: spacing.xs, fontWeight: "600" },
                 ]}
               >
-                {selectedHarness} {turn.phase === "streaming" ? "(typing...)" : ""}
+                {selectedHarness} {turn.phase === "streaming" ? t.chat.typing : ""}
               </Text>
 
               {turn.text ? (
@@ -433,7 +435,7 @@ export function SessionScreen() {
                       ]}
                       testID="turn-stopped-label"
                     >
-                      (stopped)
+                      {t.chat.stopped}
                     </Text>
                   ) : null}
                 </View>
@@ -450,7 +452,7 @@ export function SessionScreen() {
                       { color: colors.textSecondary, marginLeft: spacing.xs },
                     ]}
                   >
-                    Keep the app open until the reply finishes
+                    {t.chat.keepAppOpen}
                   </Text>
                 </View>
               ) : null}
@@ -484,7 +486,7 @@ export function SessionScreen() {
                     ]}
                   >
                     <Text style={[typography.body, { color: colors.primary, fontWeight: "600" }]}>
-                      Retry
+                      {t.common.retry}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -523,7 +525,7 @@ export function SessionScreen() {
           <TextInput
             value={inputText}
             onChangeText={setInputText}
-            placeholder="Type a message..."
+            placeholder={t.chat.typeMessagePlaceholder}
             placeholderTextColor={colors.textSecondary}
             multiline={true}
             editable={!isSendingOrStreaming}
@@ -542,7 +544,7 @@ export function SessionScreen() {
 
           {isSendingOrStreaming ? (
             <Button
-              title="Stop"
+              title={t.common.stop}
               onPress={handleStop}
               variant="danger"
               accessibilityLabel="Stop reply"
@@ -551,7 +553,7 @@ export function SessionScreen() {
             />
           ) : (
             <Button
-              title="Send"
+              title={t.common.send}
               onPress={() => handleSend()}
               disabled={isSendDisabled}
               variant="primary"
@@ -584,12 +586,12 @@ export function SessionScreen() {
                   { color: colors.text, fontWeight: "600", marginBottom: spacing.md },
                 ]}
               >
-                Rename Session
+                {t.chat.renameSession}
               </Text>
               <TextInput
                 value={renameTitle}
                 onChangeText={setRenameTitle}
-                placeholder="Session title"
+                placeholder={t.chat.sessionTitlePlaceholder}
                 placeholderTextColor={colors.textSecondary}
                 accessibilityLabel="New session title"
                 testID="session-rename-input"
@@ -607,13 +609,13 @@ export function SessionScreen() {
               />
               <View style={[styles.modalActionsRow, { marginTop: spacing.lg }]}>
                 <Button
-                  title="Cancel"
+                  title={t.common.cancel}
                   onPress={() => setRenameModalVisible(false)}
                   variant="secondary"
                   style={{ flex: 1, marginRight: spacing.sm }}
                 />
                 <Button
-                  title="Save"
+                  title={t.common.save}
                   onPress={handleRenameConfirm}
                   loading={renaming}
                   disabled={!renameTitle.trim()}

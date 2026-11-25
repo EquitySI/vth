@@ -1,6 +1,7 @@
 import React from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { useTheme } from "../theme/ThemeProvider";
+import { useI18n } from "../i18n";
 import { Button } from "./Button";
 
 export interface BannerProps {
@@ -15,10 +16,12 @@ export function Banner({
   message,
   type = "info",
   onAction,
-  actionLabel = "Retry",
+  actionLabel,
   testID,
 }: BannerProps) {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
+  const resolvedActionLabel = actionLabel ?? t.common.retry;
 
   const getStyles = () => {
     switch (type) {
@@ -67,7 +70,7 @@ export function Banner({
       </Text>
       {onAction ? (
         <Button
-          title={actionLabel}
+          title={resolvedActionLabel}
           onPress={onAction}
           variant="outline"
           style={{ minHeight: 36, paddingHorizontal: spacing.sm }}

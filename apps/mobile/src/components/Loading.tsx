@@ -1,23 +1,26 @@
 import React from "react";
 import { View, Text, ActivityIndicator, StyleSheet } from "react-native";
 import { useTheme } from "../theme/ThemeProvider";
+import { useI18n } from "../i18n";
 
 export interface LoadingProps {
   title?: string;
   testID?: string;
 }
 
-export function Loading({ title = "Loading...", testID }: LoadingProps) {
+export function Loading({ title, testID }: LoadingProps) {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
+  const resolvedTitle = title ?? t.common.loading;
 
   return (
     <View
       style={[styles.container, { padding: spacing.xl }]}
       testID={testID}
-      accessibilityLabel={title}
+      accessibilityLabel={resolvedTitle}
     >
       <ActivityIndicator size="large" color={colors.primary} testID="loading-indicator" />
-      {title ? (
+      {resolvedTitle ? (
         <Text
           style={[
             styles.title,
@@ -25,7 +28,7 @@ export function Loading({ title = "Loading...", testID }: LoadingProps) {
             { color: colors.textSecondary, marginTop: spacing.md },
           ]}
         >
-          {title}
+          {resolvedTitle}
         </Text>
       ) : null}
     </View>

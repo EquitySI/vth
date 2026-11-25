@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import * as Application from "expo-application";
 import * as Clipboard from "expo-clipboard";
 import { useTheme, type ThemeMode } from "../../theme/ThemeProvider";
+import { useI18n, SUPPORTED_LOCALES } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { getEncryptionBadge } from "../../connection/address";
 import { Card } from "../../components/Card";
@@ -12,8 +13,6 @@ import { Button } from "../../components/Button";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { buildDiagnostics } from "./diagnostics";
 import {
-  TUTORIAL_FAILED_HINT,
-  TUTORIAL_UNPAIRED_HINT,
   buildTutorialUrl,
   openTutorial,
 } from "./tutorialLink";
@@ -21,6 +20,7 @@ import {
 export function SettingsScreen() {
   const router = useRouter();
   const { colors, typography, spacing, mode, setMode } = useTheme();
+  const { locale, setLocale, t } = useI18n();
   const { pairing, server, meResponse, state, recentErrors, transport, unpair } =
     useConnection();
 
@@ -119,13 +119,13 @@ export function SettingsScreen() {
             { color: colors.text, marginBottom: spacing.sm },
           ]}
         >
-          Server Connection
+          {t.settings.serverConnection}
         </Text>
         {pairing ? (
           <>
             <View style={styles.row}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Server Name:
+                {t.settings.serverName}
               </Text>
               <Text
                 style={[typography.body, { color: colors.text, fontWeight: "600" }]}
@@ -137,7 +137,7 @@ export function SettingsScreen() {
 
             <View style={styles.row}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Address:
+                {t.settings.address}
               </Text>
               <Text
                 style={[typography.body, { color: colors.text, fontWeight: "600" }]}
@@ -150,7 +150,7 @@ export function SettingsScreen() {
             {badgeInfo ? (
               <View style={[styles.row, { alignItems: "center" }]}>
                 <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  Encryption:
+                  {t.settings.encryption}
                 </Text>
                 <Badge
                   label={badgeInfo.badge}
@@ -162,7 +162,7 @@ export function SettingsScreen() {
 
             <View style={styles.row}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Server Version:
+                {t.settings.serverVersion}
               </Text>
               <Text
                 style={[typography.body, { color: colors.text, fontWeight: "600" }]}
@@ -174,7 +174,7 @@ export function SettingsScreen() {
 
             <View style={styles.row}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Device Name:
+                {t.settings.deviceName}
               </Text>
               <Text
                 style={[typography.body, { color: colors.text, fontWeight: "600" }]}
@@ -186,7 +186,7 @@ export function SettingsScreen() {
 
             <View style={styles.row}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Device ID:
+                {t.settings.deviceId}
               </Text>
               <Text
                 style={[typography.body, { color: colors.text, fontWeight: "600" }]}
@@ -198,7 +198,7 @@ export function SettingsScreen() {
 
             <View style={styles.row}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Scope:
+                {t.settings.scope}
               </Text>
               <Text
                 style={[typography.body, { color: colors.text, fontWeight: "600" }]}
@@ -210,7 +210,7 @@ export function SettingsScreen() {
 
             <View style={styles.row}>
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                Paired Date:
+                {t.settings.pairedDate}
               </Text>
               <Text
                 style={[typography.body, { color: colors.text, fontWeight: "600" }]}
@@ -222,7 +222,7 @@ export function SettingsScreen() {
           </>
         ) : (
           <Text style={[typography.body, { color: colors.textSecondary }]}>
-            No active pairing
+            {t.settings.noActivePairing}
           </Text>
         )}
       </Card>
@@ -236,7 +236,7 @@ export function SettingsScreen() {
             { color: colors.text, marginBottom: spacing.sm },
           ]}
         >
-          Documentation & Tutorial
+          {t.settings.docsTitle}
         </Text>
         <Text
           style={[
@@ -247,16 +247,16 @@ export function SettingsScreen() {
         >
           {tutorialUrl
             ? tutorialFailed
-              ? TUTORIAL_FAILED_HINT
-              : "Opens the Web Tutorial served by your PC in the browser."
-            : TUTORIAL_UNPAIRED_HINT}
+              ? t.settings.docsHintFailed
+              : t.settings.docsHintPaired
+            : t.settings.docsHintUnpaired}
         </Text>
         <Button
-          title="Open Web Tutorial / Docs"
+          title={t.settings.openTutorialButton}
           variant="secondary"
           onPress={handleOpenTutorial}
           disabled={!tutorialUrl}
-          accessibilityLabel="Open the Web Tutorial and documentation"
+          accessibilityLabel={t.settings.openTutorialA11y}
           testID="open-tutorial-button"
         />
       </Card>
@@ -270,17 +270,58 @@ export function SettingsScreen() {
             { color: colors.text, marginBottom: spacing.sm },
           ]}
         >
-          Appearance
+          {t.settings.appearanceTitle}
         </Text>
         <View style={styles.themeSelector}>
-          {(["system", "light", "dark"] as ThemeMode[]).map((t) => (
+          {(["system", "light", "dark"] as ThemeMode[]).map((themeMode) => {
+            const label =
+              themeMode === "system"
+                ? t.settings.themeSystem
+                : themeMode === "light"
+                ? t.settings.themeLight
+                : t.settings.themeDark;
+            return (
+              <Button
+                key={themeMode}
+                title={label}
+                variant={mode === themeMode ? "primary" : "secondary"}
+                onPress={() => setMode(themeMode)}
+                style={{ flex: 1, marginHorizontal: 4 }}
+                testID={`theme-button-${themeMode}`}
+              />
+            );
+          })}
+        </View>
+      </Card>
+
+      {/* Language Card */}
+      <Card style={styles.card} testID="settings-language-card">
+        <Text
+          style={[
+            styles.sectionTitle,
+            typography.heading,
+            { color: colors.text, marginBottom: spacing.xs },
+          ]}
+        >
+          {t.settings.languageTitle}
+        </Text>
+        <Text
+          style={[
+            typography.caption,
+            { color: colors.textSecondary, marginBottom: spacing.sm },
+          ]}
+        >
+          {t.settings.languageHint}
+        </Text>
+        <View style={styles.themeSelector}>
+          {SUPPORTED_LOCALES.map((loc) => (
             <Button
-              key={t}
-              title={t.charAt(0).toUpperCase() + t.slice(1)}
-              variant={mode === t ? "primary" : "secondary"}
-              onPress={() => setMode(t)}
+              key={loc}
+              title={loc === "en" ? t.settings.languageEn : t.settings.languageVi}
+              variant={locale === loc ? "primary" : "secondary"}
+              onPress={() => setLocale(loc)}
               style={{ flex: 1, marginHorizontal: 4 }}
-              testID={`theme-button-${t}`}
+              testID={`language-button-${loc}`}
             />
           ))}
         </View>
@@ -295,11 +336,11 @@ export function SettingsScreen() {
             { color: colors.text, marginBottom: spacing.sm },
           ]}
         >
-          Actions
+          {t.settings.actionsTitle}
         </Text>
 
         <Button
-          title={copiedDiagnostics ? "Diagnostics Copied!" : "Copy Diagnostics"}
+          title={copiedDiagnostics ? t.settings.diagnosticsCopied : t.settings.copyDiagnostics}
           variant="outline"
           onPress={handleCopyDiagnostics}
           style={{ marginBottom: spacing.sm }}
@@ -307,7 +348,7 @@ export function SettingsScreen() {
         />
 
         <Button
-          title="Pair with another PC"
+          title={t.settings.pairAnotherPc}
           variant="secondary"
           onPress={() => router.push("/pair")}
           style={{ marginBottom: spacing.sm }}
@@ -315,7 +356,7 @@ export function SettingsScreen() {
         />
 
         <Button
-          title="Unpair this phone"
+          title={t.settings.unpairPhone}
           variant="danger"
           onPress={() => setShowUnpairConfirm(true)}
           testID="unpair-phone-button"
@@ -331,15 +372,15 @@ export function SettingsScreen() {
           ]}
           testID="settings-app-version"
         >
-          VectorTrading Mobile v{Application.nativeApplicationVersion || "0.1.0"}
+          {t.settings.appVersion(Application.nativeApplicationVersion || "0.1.0")}
         </Text>
       </View>
 
       <ConfirmDialog
         visible={showUnpairConfirm}
-        title="Unpair this phone"
-        message="Are you sure you want to unpair from this server? You will need to enter a new pairing code on the PC to reconnect."
-        confirmText="Unpair"
+        title={t.settings.unpairConfirmTitle}
+        message={t.settings.unpairConfirmMessage}
+        confirmText={t.settings.unpairConfirmButton}
         isDestructive
         onConfirm={handleConfirmUnpair}
         onCancel={() => setShowUnpairConfirm(false)}

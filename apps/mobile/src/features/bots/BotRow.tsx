@@ -1,6 +1,7 @@
 import React from "react";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import type { BotInfo } from "../../api/types";
 import { MonoText } from "../../components/MonoText";
 import { Badge } from "../../components/Badge";
@@ -14,6 +15,7 @@ export interface BotRowProps {
 
 export function BotRow({ bot, isHead, onPress, testID }: BotRowProps) {
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
 
   const initial = (bot.name || bot.id || "?").trim().charAt(0).toUpperCase();
 
@@ -21,7 +23,7 @@ export function BotRow({ bot, isHead, onPress, testID }: BotRowProps) {
     ? bot.harness.model
       ? `${bot.harness.name} · ${bot.harness.model}`
       : bot.harness.name
-    : "default harness";
+    : t.bots.defaultHarness;
 
   const rowTestID = testID || `bot-row-${bot.id}`;
 
@@ -74,14 +76,14 @@ export function BotRow({ bot, isHead, onPress, testID }: BotRowProps) {
           <View style={styles.badgeGroup}>
             {isHead ? (
               <Badge
-                label="Head"
+                label={t.bots.head}
                 color="amber"
                 testID={`head-badge-${bot.id}`}
               />
             ) : null}
             {!bot.enabled ? (
               <Badge
-                label="Disabled"
+                label={t.bots.disabled}
                 color="neutral"
                 testID={`disabled-badge-${bot.id}`}
               />

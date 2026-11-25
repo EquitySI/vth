@@ -1,6 +1,7 @@
 import React from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import type { PaperTable } from "../../api/types";
 import { formatMoney, formatPercent } from "../runs/format";
 
@@ -11,6 +12,7 @@ export interface EquityChartProps {
 
 export function EquityChart({ table, height = 140 }: EquityChartProps) {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
 
   const equities = (table?.columns?.equity as number[]) || [];
   const drawdowns = (table?.columns?.drawdown as number[]) || [];
@@ -22,7 +24,7 @@ export function EquityChart({ table, height = 140 }: EquityChartProps) {
         testID="equity-chart-empty"
       >
         <Text style={[typography.caption, { color: colors.textSecondary }]}>
-          No equity history recorded yet
+          {t.paper.noEquityHistory}
         </Text>
       </View>
     );
@@ -57,7 +59,7 @@ export function EquityChart({ table, height = 140 }: EquityChartProps) {
       <View style={styles.headerRow}>
         <View>
           <Text style={[typography.caption, { color: colors.textSecondary }]}>
-            Equity Curve
+            {t.paper.equityCurve}
           </Text>
           <Text
             style={[
@@ -71,7 +73,7 @@ export function EquityChart({ table, height = 140 }: EquityChartProps) {
         {latestDrawdown !== undefined && (
           <View style={{ alignItems: "flex-end" }}>
             <Text style={[typography.caption, { color: colors.textSecondary }]}>
-              Current Drawdown
+              {t.paper.currentDrawdown}
             </Text>
             <Text
               style={[

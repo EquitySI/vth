@@ -1,6 +1,7 @@
 import React from "react";
 import { View, Text, StyleSheet } from "react-native";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { Card } from "../../components/Card";
 import { Badge } from "../../components/Badge";
 import { useConnection } from "../../connection/provider";
@@ -8,6 +9,7 @@ import { getEncryptionBadge } from "../../connection/address";
 
 export function ConnectionCard() {
   const { colors, typography, spacing } = useTheme();
+  const { t } = useI18n();
   const { pairing, server, state } = useConnection();
 
   if (!pairing) {
@@ -26,7 +28,7 @@ export function ConnectionCard() {
               { color: colors.text, fontWeight: "700" },
             ]}
           >
-            {server?.name || pairing.serverName || "PC Server"}
+            {server?.name || pairing.serverName || t.home.pcServerFallback}
           </Text>
           <Text
             style={[
@@ -54,7 +56,7 @@ export function ConnectionCard() {
       <View style={styles.detailsRow}>
         <View style={styles.detailCol}>
           <Text style={[typography.caption, { color: colors.textSecondary }]}>
-            Status
+            {t.home.status}
           </Text>
           <Text
             style={[
@@ -72,7 +74,7 @@ export function ConnectionCard() {
 
         <View style={styles.detailCol}>
           <Text style={[typography.caption, { color: colors.textSecondary }]}>
-            Server Version
+            {t.home.serverVersion}
           </Text>
           <Text
             style={[
@@ -86,7 +88,7 @@ export function ConnectionCard() {
 
         <View style={styles.detailCol}>
           <Text style={[typography.caption, { color: colors.textSecondary }]}>
-            Workspace
+            {t.home.workspace}
           </Text>
           <Text
             style={[

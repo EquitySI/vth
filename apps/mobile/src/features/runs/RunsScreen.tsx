@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { Badge } from "../../components/Badge";
 import { Loading } from "../../components/Loading";
@@ -24,6 +25,7 @@ export function RunsScreen() {
   const router = useRouter();
   const searchParams = useLocalSearchParams<{ alpha?: string }>();
   const { colors, typography, spacing, minTouchTarget } = useTheme();
+  const { t } = useI18n();
   const { transport } = useConnection();
 
   // Filters
@@ -107,17 +109,17 @@ export function RunsScreen() {
           setPage(pageData.page);
           setTotal(pageData.total);
         } else if (res.error) {
-          setError(res.error.message || "Failed to load runs");
+          setError(res.error.message || t.runs.failedToLoadRuns);
         }
       } catch (err: any) {
-        setError(err.message || "Failed to load runs");
+        setError(err.message || t.runs.failedToLoadRuns);
       } finally {
         setLoading(false);
         setRefreshing(false);
         setLoadingMore(false);
       }
     },
-    [transport, selectedAlpha, selectedState, selectedKind]
+    [transport, selectedAlpha, selectedState, selectedKind, t]
   );
 
   // Filter change resets to page 1
@@ -247,13 +249,13 @@ export function RunsScreen() {
         >
           <Text style={[typography.body, { color: colors.text, fontWeight: "600" }]}>
             {selectedIds.length === 2
-              ? `Ready to compare: ${selectedIds[0]} & ${selectedIds[1]}`
-              : `Select 1 more run to compare (${selectedIds.length}/2)`}
+              ? t.runs.readyToCompare(selectedIds[0], selectedIds[1])
+              : t.runs.selectOneMoreToCompare(selectedIds.length)}
           </Text>
           <View style={styles.compareActions}>
             {selectedIds.length === 2 && (
               <Button
-                title="Compare"
+                title={t.runs.compare}
                 onPress={handleComparePress}
                 variant="primary"
                 testID="btn-compare-now"
@@ -261,7 +263,7 @@ export function RunsScreen() {
               />
             )}
             <Button
-              title="Cancel"
+              title={t.common.cancel}
               onPress={() => setSelectedIds([])}
               variant="outline"
               testID="btn-cancel-compare"
@@ -285,7 +287,7 @@ export function RunsScreen() {
                 { color: colors.textSecondary, marginRight: 4, alignSelf: "center" },
               ]}
             >
-              State:
+              {t.runs.stateFilter}
             </Text>
             {(["all", "running", "succeeded", "failed", "cancelled"] as const).map(
               (st) => {
@@ -319,7 +321,7 @@ export function RunsScreen() {
                         },
                       ]}
                     >
-                      {st}
+                      {st === "all" ? t.common.allLower : st}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -335,7 +337,7 @@ export function RunsScreen() {
                 { color: colors.textSecondary, marginRight: 4, alignSelf: "center" },
               ]}
             >
-              Kind:
+              {t.runs.kindFilter}
             </Text>
             {(["all", "backtest", "optimization"] as const).map((k) => {
               const active = k === "all" ? !selectedKind : selectedKind === k;
@@ -365,7 +367,7 @@ export function RunsScreen() {
                       },
                     ]}
                   >
-                    {k}
+                    {k === "all" ? t.common.allLower : k}
                   </Text>
                 </TouchableOpacity>
               );
@@ -381,7 +383,7 @@ export function RunsScreen() {
                   { color: colors.textSecondary, marginRight: 4, alignSelf: "center" },
                 ]}
               >
-                Alpha:
+                {t.runs.alphaFilter}
               </Text>
               <TouchableOpacity
                 style={[
@@ -406,7 +408,7 @@ export function RunsScreen() {
                     },
                   ]}
                 >
-                  all
+                  {t.common.allLower}
                 </Text>
               </TouchableOpacity>
               {alphaChoices.map((a) => {
@@ -448,11 +450,11 @@ export function RunsScreen() {
 
       {/* Main List */}
       {loading && runs.length === 0 ? (
-        <Loading title="Loading runs..." />
+        <Loading title={t.runs.loadingRuns} />
       ) : error ? (
         <ErrorState message={error} onRetry={() => fetchRuns(1)} />
       ) : runs.length === 0 ? (
-        <EmptyState title="No runs match these filters." testID="runs-empty" />
+        <EmptyState title={t.runs.noRunsMatchFilters} testID="runs-empty" />
       ) : (
         <FlatList
           data={runs}
@@ -466,7 +468,7 @@ export function RunsScreen() {
           ListFooterComponent={
             loadingMore ? (
               <View style={{ paddingVertical: 16 }}>
-                <Loading title="Loading more runs..." />
+                <Loading title={t.runs.loadingMoreRuns} />
               </View>
             ) : undefined
           }
@@ -539,7 +541,7 @@ export function RunsScreen() {
                       { color: colors.textSecondary },
                     ]}
                   >
-                    Dataset: {item.dataset}
+                    {t.runs.datasetLabel} {item.dataset}
                   </Text>
                   <Text
                     style={[

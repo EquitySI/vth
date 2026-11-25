@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import Svg, { Path, Line, Circle } from "react-native-svg";
 import { useTheme } from "../../theme/ThemeProvider";
+import { useI18n } from "../../i18n";
 import {
   buildAreaPath,
   buildLinePath,
@@ -42,6 +43,7 @@ export function LineChart({
   testID = "line-chart",
 }: LineChartProps) {
   const { colors, spacing, typography } = useTheme();
+  const { t } = useI18n();
   const [containerWidth, setContainerWidth] = useState<number>(320);
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
 
@@ -72,7 +74,7 @@ export function LineChart({
 
   // Accessibility label computation
   const accessibilityLabel = useMemo(() => {
-    if (!datetime || datetime.length === 0) return "Empty equity chart";
+    if (!datetime || datetime.length === 0) return t.runs.emptyEquityChart;
     const firstDate = formatTime(datetime[0]);
     const lastDate = formatTime(datetime[datetime.length - 1]);
 
@@ -95,7 +97,7 @@ export function LineChart({
     const lowestDd = validDds.length > 0 ? formatPercent(Math.min(...validDds)) : "-";
 
     return `Equity from ${firstDate} to ${lastDate}, start ${startVal}, end ${endVal}, lowest drawdown ${lowestDd}`;
-  }, [datetime, equity, drawdown, compareSeries]);
+  }, [datetime, equity, drawdown, compareSeries, t]);
 
   const timestamps = useMemo(
     () => reduced.map((r) => r.datetime),

@@ -3,9 +3,11 @@ import { render, fireEvent, waitFor, act, cleanup } from "@testing-library/react
 import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
 import * as Linking from "expo-linking";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SettingsScreen } from "../SettingsScreen";
 import * as providerModule from "../../../connection/provider";
 import { ThemeProvider } from "../../../theme/ThemeProvider";
+import { I18nProvider, LOCALE_STORAGE_KEY } from "../../../i18n";
 
 jest.mock("expo-clipboard", () => ({
   setStringAsync: jest.fn().mockResolvedValue(true),
@@ -66,8 +68,9 @@ describe("SettingsScreen (Spec 30 Section 6.10.10)", () => {
     stream: jest.fn(),
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.clearAllMocks();
+    await AsyncStorage.clear();
     (Linking.openURL as jest.Mock).mockResolvedValue(true);
     (useRouter as jest.Mock).mockReturnValue({
       push: mockPush,
@@ -104,9 +107,11 @@ describe("SettingsScreen (Spec 30 Section 6.10.10)", () => {
 
   const renderScreen = async () =>
     await render(
-      <ThemeProvider>
-        <SettingsScreen />
-      </ThemeProvider>
+      <I18nProvider>
+        <ThemeProvider>
+          <SettingsScreen />
+        </ThemeProvider>
+      </I18nProvider>
     );
 
   it("renders server connection details, version, badge, and device info", async () => {
@@ -279,6 +284,47 @@ describe("SettingsScreen (Spec 30 Section 6.10.10)", () => {
       });
 
       expect(await findByText(/Could not open the tutorial/)).toBeTruthy();
+    });
+  });
+
+  describe("Language Selector (I18N-04)", () => {
+    it("switches between EN and VI and persists selection to AsyncStorage", async () => {
+      const { getByTestId, getByText } = await renderScreen();
+
+      expect(getByTestId("settings-language-card")).toBeTruthy();
+      expect(getByText("Language")).toBeTruthy();
+      expect(getByText("Appearance")).toBeTruthy();
+      expect(getByText("Server Connection")).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.press(getByTestId("language-button-vi"));
+      });
+
+      expect(AsyncStorage.setItem).toHaveBeenCalledWith(LOCALE_STORAGE_KEY, "vi");
+      expect(getByText("Ngôn ngữ")).toBeTruthy();
+      expect(getByText("Giao diện")).toBeTruthy();
+      expect(getByText("Kết nối Server")).toBeTruthy();
+      expect(getByText("Hủy ghép nối điện thoại")).toBeTruthy();
+      // Technical / platform terms preserved in original English
+      expect(getByText("Device ID:")).toBeTruthy();
+      expect(getByText("Scope:")).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.press(getByTestId("language-button-en"));
+      });
+
+      expect(AsyncStorage.setItem).toHaveBeenCalledWith(LOCALE_STORAGE_KEY, "en");
+      expect(getByText("Language")).toBeTruthy();
+      expect(getByText("Appearance")).toBeTruthy();
+      expect(getByText("Unpair this phone")).toBeTruthy();
+    });
+
+    it("restores saved VI locale on mount", async () => {
+      await AsyncStorage.setItem(LOCALE_STORAGE_KEY, "vi");
+
+      const { findByText } = await renderScreen();
+      expect(await findByText("Ngôn ngữ")).toBeTruthy();
+      expect(await findByText("Thao tác")).toBeTruthy();
     });
   });
 });

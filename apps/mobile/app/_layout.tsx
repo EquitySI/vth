@@ -3,6 +3,7 @@ import { View } from "react-native";
 import { Stack, Redirect, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { ThemeProvider, useTheme } from "../src/theme/ThemeProvider";
+import { I18nProvider, useI18n } from "../src/i18n";
 import { ConnectionProvider, useConnection } from "../src/connection/provider";
 import { ConnectionBanner } from "../src/connection/ConnectionBanner";
 import { Loading } from "../src/components/Loading";
@@ -10,10 +11,11 @@ import { Loading } from "../src/components/Loading";
 function RootNavigation() {
   const { state } = useConnection();
   const { isDark, colors } = useTheme();
+  const { t } = useI18n();
   const segments = useSegments();
 
   if (state === "checking") {
-    return <Loading title="Connecting..." />;
+    return <Loading title={t.tabs.connecting} />;
   }
 
   const isPairRoute = segments[0] === "pair";
@@ -48,28 +50,28 @@ function RootNavigation() {
           name="alphas/index"
           options={{
             headerShown: true,
-            title: "Alphas",
+            title: t.tabs.alphas,
           }}
         />
         <Stack.Screen
           name="alphas/[name]"
           options={{
             headerShown: true,
-            title: "Alpha Detail",
+            title: t.tabs.alphaDetail,
           }}
         />
         <Stack.Screen
           name="datasets/index"
           options={{
             headerShown: true,
-            title: "Datasets",
+            title: t.tabs.datasets,
           }}
         />
         <Stack.Screen
           name="datasets/[id]"
           options={{
             headerShown: true,
-            title: "Dataset Detail",
+            title: t.tabs.datasetDetail,
           }}
         />
       </Stack>
@@ -79,10 +81,12 @@ function RootNavigation() {
 
 export default function RootLayout() {
   return (
-    <ThemeProvider>
-      <ConnectionProvider>
-        <RootNavigation />
-      </ConnectionProvider>
-    </ThemeProvider>
+    <I18nProvider>
+      <ThemeProvider>
+        <ConnectionProvider>
+          <RootNavigation />
+        </ConnectionProvider>
+      </ThemeProvider>
+    </I18nProvider>
   );
 }
