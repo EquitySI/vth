@@ -102,6 +102,7 @@ class JobManager:
     def __init__(self, max_jobs: int = 4) -> None:
         self._pool = ThreadPoolExecutor(max_workers=max(1, max_jobs), thread_name_prefix="vt-job")
         self._jobs: dict[str, Job] = {}
+        self._threads: list[threading.Thread] = []
         self._lock = threading.Lock()
 
     def submit(
@@ -135,12 +136,20 @@ class JobManager:
             except CancelledError:
                 job.set_state("cancelled")
             except Exception as exc:
+                if job.cancel_token.cancelled:
+                    # A cancelled job whose work failed on the way out (a feed whose dataset was
+                    # deleted mid-poll) was stopped, not broken.
+                    job.set_state("cancelled")
+                    return
                 job.error = {"kind": type(exc).__name__, "message": str(exc)}
                 job.emit("error", {"error": job.error})
                 job.set_state("failed")
 
         if dedicated:
-            threading.Thread(target=run, name=f"vt-{job.id}", daemon=True).start()
+            thread = threading.Thread(target=run, name=f"vt-{job.id}", daemon=True)
+            with self._lock:
+                self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+            thread.start()
         else:
             self._pool.submit(run)
         return job
@@ -160,8 +169,15 @@ class JobManager:
                 job.set_state("cancelled")
         return job
 
-    def shutdown(self) -> None:
+    def shutdown(self, timeout: float = 10.0) -> None:
+        """Cancel every job and wait (at most ``timeout`` seconds in all) for the dedicated
+        threads to end, so none outlives the manager and keeps writing under its home."""
         for job in list(self._jobs.values()):
             if job.state not in TERMINAL:
                 job.cancel_token.cancel()
         self._pool.shutdown(wait=False, cancel_futures=True)
+        deadline = time.monotonic() + timeout
+        with self._lock:
+            threads = list(self._threads)
+        for thread in threads:
+            thread.join(max(0.0, deadline - time.monotonic()))

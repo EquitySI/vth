@@ -58,6 +58,18 @@ def write_parquet_atomic(frame: pl.DataFrame, target: Path) -> None:
         temp.unlink(missing_ok=True)
 
 
+def write_text_atomic(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` so that a reader sees the old text or the new one, never an
+    empty or half-written file (a live feed rewrites a dataset's sidecar while the list reads
+    it, and a sidecar that does not parse reads as "not live")."""
+    temp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        temp.write_text(text)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def _read(path: Path) -> pl.DataFrame:
     try:
         if path.suffix == ".parquet":

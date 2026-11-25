@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -134,6 +135,45 @@ def test_a_dedicated_job_does_not_take_a_pool_worker() -> None:
     assert all(j.cancel_token.cancelled for j in stop)
 
 
+def test_a_cancelled_job_whose_work_fails_on_the_way_out_is_cancelled() -> None:
+    """A feed whose dataset is deleted mid-poll raises something other than CancelledError."""
+    jobs = JobManager(max_jobs=1)
+    started = threading.Event()
+    release = threading.Event()
+
+    def work(job: Any) -> dict[str, Any]:
+        started.set()
+        release.wait(5)
+        raise FileNotFoundError("the dataset is gone")
+
+    job = jobs.submit("live", "live gone", work, dedicated=True)
+    assert started.wait(5)
+    jobs.cancel(job.id)
+    release.set()
+    jobs.shutdown()
+    assert job.state == "cancelled" and job.error is None
+
+
+def test_a_job_that_fails_without_being_cancelled_still_fails() -> None:
+    jobs = JobManager(max_jobs=1)
+
+    def work(job: Any) -> dict[str, Any]:
+        raise FileNotFoundError("the dataset is gone")
+
+    job = jobs.submit("live", "live gone", work, dedicated=True)
+    list(job.events(timeout=5))  # until the job ends
+    jobs.shutdown()
+    assert job.state == "failed" and job.error is not None
+
+
+def test_shutdown_waits_for_the_dedicated_jobs_to_end() -> None:
+    jobs = JobManager(max_jobs=1)
+    feed = jobs.submit("live", "live x", lambda j: _wait(j), dedicated=True)
+    jobs.shutdown()
+    assert feed.state == "cancelled"
+    assert not [t for t in threading.enumerate() if t.name == f"vt-{feed.id}"]
+
+
 def _wait(job: Any) -> dict[str, Any]:
     while True:
         job.cancel_token.check()
@@ -183,4 +223,27 @@ def test_deleting_a_dataset_stops_its_feed(api: TestClient) -> None:
     job = wait_job(api, download(api, dataset_id="gone")["job_id"])
     live_id = job["result"]["live_job_id"]
     assert api.delete("/api/v1/datasets/gone").status_code == 204
+    assert wait_job(api, live_id)["state"] == "cancelled"
+
+
+def test_deleting_a_dataset_in_the_middle_of_a_poll_still_cancels_its_feed(
+    api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The delete lands while the feed is inside a poll, not between two polls (what a loaded
+    host makes the usual order)."""
+    entered, release = threading.Event(), threading.Event()
+    real = downloads.run_download
+
+    def gated(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        if threading.current_thread().name.startswith("vt-j_"):  # the feed, not the download
+            entered.set()
+            assert release.wait(30)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(downloads, "run_download", gated)
+    job = wait_job(api, download(api, dataset_id="mid")["job_id"])
+    live_id = job["result"]["live_job_id"]
+    assert entered.wait(30)
+    assert api.delete("/api/v1/datasets/mid").status_code == 204
+    release.set()
     assert wait_job(api, live_id)["state"] == "cancelled"
