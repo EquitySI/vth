@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import pathlib
+import threading
+from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
@@ -47,3 +49,20 @@ def sample(client: TestClient) -> str:
     r = client.post("/api/v1/datasets/sample", json={"symbols": 4, "bars": 400})
     assert r.status_code == 201, r.text
     return r.json()["id"]
+
+
+def _live_feeds() -> list[str]:
+    return [t.name for t in threading.enumerate() if t.name.startswith("vt-j_") and t.is_alive()]
+
+
+@pytest.fixture(autouse=True)
+def no_leaked_background_jobs() -> Iterator[None]:
+    """A test must end every dedicated job it started (a live feed runs until cancelled).
+
+    A feed left running keeps rewriting its dataset under a home the next test may share the
+    machine with, which is how one test makes another fail. Closing the application cancels
+    its jobs and waits for them, so a thread still alive here was leaked by the test."""
+    before = set(_live_feeds())
+    yield
+    leaked = [n for n in _live_feeds() if n not in before]
+    assert not leaked, f"background jobs outlived the test: {leaked}"

@@ -229,7 +229,7 @@ def run_download(
         "engine": _core.version(),
     }
     if changed or previous is None:
-        meta_path(settings, dataset_id).write_text(json.dumps(meta, indent=2))
+        data_service.write_text_atomic(meta_path(settings, dataset_id), json.dumps(meta, indent=2))
     report(100.0, "done", {"chunks_done": total, "chunks_total": total, "rows": frame.height})
     return {
         "dataset_id": dataset_id,
