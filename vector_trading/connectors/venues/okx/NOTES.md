@@ -200,10 +200,11 @@ passphrase, signature or request body.
 `fixtures/` holds sanitized request/response pairs in the documented shapes: `time`,
 `instruments` (live, suspended, post-only, pre-open, zero tick/lot rows), `balance`,
 `balance_unpriced`, `account_config`, `place_order`, `cancel_order`, `order_detail`,
-`orders_pending`, `fills_history`, `errors`. Placeholders `key-<marker>`, `secret-<marker>` and
-`pass-<marker>` stand in for credentials; no live key, passphrase, signature, UID or account number
-is present. `testing.OkxMock` replays them through `httpx.MockTransport` and verifies the four
-signature headers, the ISO millisecond timestamp window and the demo header exactly as the
-document describes. Tests never call a host; the one opt-in `@pytest.mark.network` test in
-`tests/python/test_venue_halves.py` reads the public instrument list from the demo environment by
-hand and is excluded from `make check`.
+`orders_pending`, `fills_history`, `fills_page` (three executions with fixed `billId`s and
+`ts` values, used to pin the exact page-1 cursor), `errors`. Placeholders `key-<marker>`,
+`secret-<marker>` and `pass-<marker>` stand in for credentials; no live key, passphrase,
+signature, UID or account number is present. `testing.OkxMock` replays them through
+`httpx.MockTransport` and verifies the four signature headers, the ISO millisecond timestamp
+window and the demo header exactly as the document describes. Tests never call a host; the one
+opt-in `@pytest.mark.network` test in `tests/python/test_venue_halves.py` reads the public
+instrument list from the demo environment by hand and is excluded from `make check`.

@@ -11,6 +11,8 @@ import asyncio
 import importlib
 import os
 import sys
+from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -19,21 +21,42 @@ import pytest
 
 from vector_trading.connectors import contract, registry
 from vector_trading.connectors.contract import assert_single_source
-from vector_trading.connectors.errors import ConnectorEnvironmentUnavailable
-from vector_trading.connectors.models import ConnectorConfig, Environment, OrderAck, OrderRequest
+from vector_trading.connectors.errors import (
+    AuthFailed,
+    ConnectorConfigError,
+    ConnectorEnvironmentUnavailable,
+)
+from vector_trading.connectors.models import (
+    ConnectorConfig,
+    Environment,
+    Fill,
+    OrderAck,
+    OrderRequest,
+    Side,
+)
 from vector_trading.connectors.venues import install_for
 from vector_trading.connectors.venues.binance.base import BinanceBase
 from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
 from vector_trading.connectors.venues.binance.testing import BinanceMock
 from vector_trading.connectors.venues.binance.testing import ContractCase as BinanceContractCase
+from vector_trading.connectors.venues.binance.wire import Context as BinanceContext
+from vector_trading.connectors.venues.binance.wire import fills_cursor as binance_fills_cursor
+from vector_trading.connectors.venues.binance.wire import map_error as binance_map_error
 from vector_trading.connectors.venues.binance.wire import sign as binance_sign
 from vector_trading.connectors.venues.dnse.base import DnseBase
 from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
 from vector_trading.connectors.venues.dnse.testing import ContractCase as DnseContractCase
+from vector_trading.connectors.venues.dnse.wire import Context as DnseContext
+from vector_trading.connectors.venues.dnse.wire import fills_cursor as dnse_fills_cursor
+from vector_trading.connectors.venues.dnse.wire import map_error as dnse_map_error
 from vector_trading.connectors.venues.dnse.wire import sign as dnse_sign
 from vector_trading.connectors.venues.okx.base import OkxBase
 from vector_trading.connectors.venues.okx.sandbox import OkxSandbox
 from vector_trading.connectors.venues.okx.testing import ContractCase as OkxContractCase
+from vector_trading.connectors.venues.okx.testing import OkxMock
+from vector_trading.connectors.venues.okx.testing import fixture as okx_fixture
+from vector_trading.connectors.venues.okx.wire import Context as OkxContext
+from vector_trading.connectors.venues.okx.wire import map_error as okx_map_error
 from vector_trading.connectors.venues.okx.wire import sign as okx_sign
 
 HALVES: tuple[tuple[type[Any], type[Any], str], ...] = (
@@ -275,6 +298,116 @@ def _credentials(connector_id: str) -> dict[str, str]:
             "passphrase": f"pass-{MARKER}",
         }
     return {"api_key": f"key-{MARKER}", "api_secret": f"secret-{MARKER}"}
+
+
+# ---------------------------------------------------------------------- pinned mappings
+
+
+def _okx_config(**options: str) -> ConnectorConfig:
+    case = OkxContractCase()
+    return ConnectorConfig(
+        connector_id="okx",
+        account="main",
+        environment=Environment.SANDBOX,
+        fields=case.credentials(),
+        options=options,
+    )
+
+
+def test_okx_50103_is_auth_failed() -> None:
+    """A 401 body carrying 50103 maps to AuthFailed with its venue code, not the fallback."""
+    case = OkxContractCase()
+    mock = OkxMock()
+    mock.refuse_auth("50103", status=401)
+    http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
+    connector = OkxSandbox(_okx_config(), http=http, clock=mock.client_clock)
+    try:
+        asyncio.run(connector.connect())
+        with pytest.raises(AuthFailed) as caught:
+            asyncio.run(connector.auth(case.credentials()))
+    finally:
+        asyncio.run(http.aclose())
+    error = caught.value
+    assert error.code == "CONNECTOR_AUTH_FAILED"
+    assert error.details["venue_code"] == "50103"
+    assert "api key or its signature" in str(error).lower()
+    assert not connector.authenticated
+
+
+def test_okx_unknown_code_falls_back() -> None:
+    """The table is closed: a code it does not know is CONNECTOR_CONFIG naming that code."""
+    error = okx_map_error(400, "99999", "ignored", None, OkxContext.READ)
+    assert isinstance(error, ConnectorConfigError)
+    assert error.code == "CONNECTOR_CONFIG"
+    assert error.details["venue_code"] == "99999"
+    assert "OKX refused the request" in str(error)
+
+
+def test_okx_page_one_cursor_is_pinned() -> None:
+    """Three fixture executions: page 1's cursor is the exact fixture position, and page 2 is next."""
+    rows = okx_fixture("fills_page")["response"]["body"]["data"]
+    mock = OkxMock()
+    mock.use_fills(rows)
+    case = OkxContractCase()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
+    connector = OkxSandbox(_okx_config(fills_page_size="2"), http=http, clock=mock.client_clock)
+    try:
+        asyncio.run(connector.connect())
+        asyncio.run(connector.auth(case.credentials()))
+        page1 = asyncio.run(connector.fills_since(None))
+        assert [fill.fill_id for fill in page1.fills] == ["BTC-USDT:1001", "BTC-USDT:1002"]
+        assert page1.cursor == "okx1:1767225602000:1002"
+        page2 = asyncio.run(connector.fills_since(page1.cursor))
+        assert [fill.fill_id for fill in page2.fills] == ["BTC-USDT:1003"]
+        assert page2.cursor == "okx1:1767225603000:1003"
+        page3 = asyncio.run(connector.fills_since(page2.cursor))
+        assert page3.fills == ()
+        assert page3.cursor == page2.cursor
+    finally:
+        asyncio.run(http.aclose())
+
+
+def test_binance_clock_code_and_cursor_are_pinned() -> None:
+    """-1021 is the documented clock error, and the cursor payload/MAC has one known value."""
+    error = binance_map_error(
+        400, -1021, "Timestamp outside recvWindow.", None, BinanceContext.READ
+    )
+    assert isinstance(error, ConnectorConfigError)
+    assert error.code == "CONNECTOR_CONFIG"
+    assert error.details["venue_code"] == "-1021"
+    assert "clock" in str(error).lower()
+    assert (
+        binance_fills_cursor("secret", "main", {"BTCUSDT": 501})
+        == "bn1:BTCUSDT=501:49d8cc9aff042b0597fb5f151fac833ad3425bb501ea7bc4816f123a7e889155"
+    )
+
+
+def test_dnse_otp_code_and_cursor_are_pinned() -> None:
+    """OA-100 is the documented unregistered-OTP error, and the cursor format has one known value."""
+    error = dnse_map_error(
+        status=400,
+        code="OA-100",
+        venue_message="refused",
+        context=DnseContext.TRADING_TOKEN,
+        account="dnse:main",
+        retry=1.0,
+    )
+    assert isinstance(error, AuthFailed)
+    assert error.code == "CONNECTOR_AUTH_FAILED"
+    assert error.details["venue_code"] == "OA-100"
+    assert error.details["field"] == "otp_type"
+    fill = Fill(
+        fill_id="1001-100",
+        client_order_id="order-1",
+        symbol="ACB",
+        side=Side.BUY,
+        qty=Decimal("100"),
+        price=Decimal("20000"),
+        fee=Decimal("0"),
+        fee_currency="VND",
+        at=datetime(2026, 3, 24, 3, 0, 0, 1, tzinfo=UTC),
+    )
+    assert dnse_fills_cursor(fill) == "dnse1|2026-03-24T03:00:00.000001Z|1001-100"
 
 
 # ---------------------------------------------------------------------- opt-in network

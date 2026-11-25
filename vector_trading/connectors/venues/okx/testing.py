@@ -155,6 +155,7 @@ class OkxMock:
         self.requests: list[Recorded] = []
         self.venue_statuses: dict[str, OrderStatus] = dict(VENUE_STATUSES)
         self._injected: str | None = None
+        self._next_auth_error: tuple[int, str] | None = None
         self._ip_blocked = False
         self._wrong_environment = False
         self._reject_timestamp_once = False
@@ -237,6 +238,14 @@ class OkxMock:
     def reject_timestamp_once(self) -> None:
         """Refuse the next private request with 50102, once."""
         self._reject_timestamp_once = True
+
+    def refuse_auth(self, code: str, *, status: int = 401) -> None:
+        """Refuse the next signed request with ``code`` (for error-table pinning)."""
+        self._next_auth_error = (status, code)
+
+    def use_fills(self, rows: Sequence[dict[str, Any]]) -> None:
+        """Replace the generated fills with a fixed fixture (for cursor pinning)."""
+        self._fills = [dict(row) for row in rows]
 
     def duplicate_next_place(self) -> None:
         """Create the order on the next POST, then answer 51016 (a concurrent duplicate race)."""
@@ -322,6 +331,10 @@ class OkxMock:
         return _reply(404, {"code": "50005", "msg": "API endpoint is inactive or unavailable."})
 
     def _authorize(self, request: httpx.Request) -> httpx.Response | None:
+        if self._next_auth_error is not None:
+            status, code = self._next_auth_error
+            self._next_auth_error = None
+            return _reply(status, {"code": code, "msg": "Refused for the test."})
         if self._ip_blocked:
             return _error("ip_blocked")
         if self._wrong_environment:
