@@ -23,6 +23,7 @@ import { Runs } from "./pages/Runs";
 import { Schedules } from "./pages/Schedules";
 import { Setup } from "./pages/Setup";
 import { Studio } from "./pages/Studio";
+import { Tutorial } from "./pages/Tutorial";
 import "./styles.css";
 
 const client = new QueryClient({
@@ -62,6 +63,7 @@ const router = createBrowserRouter([
       { path: "/bots/schedules", element: <Schedules /> },
       { path: "/bots/:id", element: <BotWorkspace /> },
       { path: "/chat", element: <Chat /> },
+      { path: "/tutorial", element: <Tutorial /> },
       { path: "/setup", element: <Setup /> },
     ],
   },
