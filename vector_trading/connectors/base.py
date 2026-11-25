@@ -36,6 +36,7 @@ from vector_trading.connectors.models import (
     OrderAck,
     OrderRequest,
     OrderState,
+    Quote,
 )
 
 if TYPE_CHECKING:
@@ -432,6 +433,15 @@ class Connector(ABC):
     @abstractmethod
     async def fills_since(self, cursor: str | None) -> FillsPage:
         """Return the next page of fills after ``cursor``; None starts at the oldest."""
+
+    async def quote(self, symbol: str) -> Quote | None:
+        """Return the venue's touch (Spec 35 C20), or ``None`` when it has none.
+
+        This is not abstract: a venue with no touch leaves ``Capabilities.supports_quote``
+        false and inherits this ``None``. A venue whose flag is true implements it and returns
+        a ``Quote``; the contract suite's behaviour 29 proves the shape.
+        """
+        return None
 
     @abstractmethod
     async def doctor(self) -> list[Check]:

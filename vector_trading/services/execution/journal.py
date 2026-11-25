@@ -1,0 +1,236 @@
+"""The append-only execution journal of Spec 35 section 11.
+
+One file per account: ``<home>/connectors/<connector>-<account>.exec.jsonl``. It records what
+never reached the service (the plan, skipped and failed slices, the terminal row) and is not an
+audit: ``ConnectorService`` writes the money rows. A corrupted plan row is
+``EXEC_PARENT_CONFLICT`` and nothing is sent.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from vector_trading.connectors.base import CONTRACT_REVISION
+from vector_trading.services.execution.errors import ExecutionParentConflict
+from vector_trading.services.execution.models import ParentOrder, Slice, iso_z
+from vector_trading.services.execution.plan import content_hash
+
+#: Every journal row carries this schema; the plan row has the same schema and its own fields.
+JOURNAL_SCHEMA = "vt.exec.journal.v1"
+PLAN_SCHEMA = JOURNAL_SCHEMA
+
+__all__ = ["JOURNAL_SCHEMA", "ExecJournal", "journal_path", "plan_document"]
+
+logger = logging.getLogger(__name__)
+
+_HASH = re.compile(r"^[0-9a-f]{64}$")
+_PLAN_FIELDS = (
+    "at",
+    "parent_id",
+    "attempt",
+    "content_hash",
+    "connector",
+    "account",
+    "symbol",
+    "side",
+    "qty",
+    "window",
+    "algo",
+    "options",
+    "slices",
+    "contract_revision",
+)
+_SLICE_FIELDS = ("index", "due_at", "qty", "price_rule", "price", "weight")
+
+
+def journal_path(home: Path, connector: str, account: str) -> Path:
+    """``<home>/connectors/<connector>-<account>.exec.jsonl``."""
+    return Path(home) / "connectors" / f"{connector}-{account}.exec.jsonl"
+
+
+def plan_document(
+    *,
+    parent: ParentOrder,
+    slices: tuple[Slice, ...],
+    attempt: int,
+    at: datetime,
+    profile: str,
+) -> dict[str, Any]:
+    """The journal's plan row, ready to append; every money field is a string."""
+    connector, _, account = parent.account.partition(":")
+    return {
+        "schema": PLAN_SCHEMA,
+        "row": "plan",
+        "at": iso_z(at),
+        "parent_id": parent.parent_id,
+        "attempt": attempt,
+        "content_hash": content_hash(parent, slices),
+        "connector": connector,
+        "account": account,
+        "symbol": parent.symbol,
+        "side": parent.side.value,
+        "qty": str(parent.qty),
+        "window": parent.window.to_dict(),
+        "algo": parent.algo,
+        "options": dict(parent.options),
+        "slices": [item.to_dict() for item in slices],
+        "profile": profile,
+        "contract_revision": CONTRACT_REVISION,
+    }
+
+
+def _conflict(path: Path, line: int, parent_id: str, reason: str) -> ExecutionParentConflict:
+    return ExecutionParentConflict(
+        f"the execution journal '{path}' cannot be proven at line {line} ({reason}); "
+        "nothing was sent. Move the file aside to start a new attempt.",
+        details={
+            "parent_id": parent_id,
+            "reason": reason,
+            "path": str(path),
+            "line": line,
+        },
+    )
+
+
+class ExecJournal:
+    """Append and read one account's execution journal; every write is flushed and ``fsync``ed."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    # ------------------------------------------------------------------ writing
+
+    def append(self, row: dict[str, Any]) -> None:
+        """Append one ``\\n``-terminated JSON row, created ``0600`` and durable on return."""
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        body = json.dumps(row, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        descriptor = os.open(
+            self.path,
+            os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+            0o600,
+        )
+        try:
+            os.write(descriptor, (body + "\n").encode("utf-8"))
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    # ------------------------------------------------------------------ reading
+
+    def read(self, parent_id: str = "") -> list[dict[str, Any]]:
+        """Every valid row; a malformed line or plan row is ``EXEC_PARENT_CONFLICT``.
+
+        A final line without ``\\n`` is truncated and therefore unreadable, even when it happens
+        to parse: a half-written plan cannot be proven. An unknown ``row`` value is skipped with
+        a warning, so a newer core's rows do not block an older one.
+        """
+        if not self.path.exists():
+            return []
+        try:
+            raw = self.path.read_bytes()
+        except OSError as exc:
+            raise ExecutionParentConflict(
+                f"the execution journal '{self.path}' cannot be read ({type(exc).__name__}); "
+                "nothing was sent.",
+                details={
+                    "parent_id": "",
+                    "reason": "plan_unreadable",
+                    "path": str(self.path),
+                    "line": 0,
+                },
+            ) from None
+        rows: list[dict[str, Any]] = []
+        for number, chunk in enumerate(raw.splitlines(keepends=True), start=1):
+            if not chunk.endswith(b"\n"):
+                raise _conflict(self.path, number, parent_id, "plan_unreadable")
+            try:
+                text = chunk.decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                raise _conflict(self.path, number, parent_id, "plan_unreadable") from None
+            if not text.strip():
+                raise _conflict(self.path, number, parent_id, "plan_unreadable")
+            try:
+                row = json.loads(text)
+            except ValueError:
+                raise _conflict(self.path, number, parent_id, "plan_unreadable") from None
+            if not isinstance(row, dict) or "row" not in row:
+                raise _conflict(self.path, number, parent_id, "plan_unreadable")
+            kind = row.get("row")
+            if not isinstance(kind, str):
+                raise _conflict(self.path, number, parent_id, "plan_unreadable")
+            if kind == "plan":
+                self._check_plan(row, number)
+            elif kind not in _KNOWN_ROWS:
+                logger.warning(
+                    "execution journal %s line %d: unknown row %r skipped", self.path, number, kind
+                )
+                continue
+            row["_line"] = number
+            rows.append(row)
+        return rows
+
+    def _check_plan(self, row: dict[str, Any], line: int) -> None:
+        missing = [name for name in _PLAN_FIELDS if name not in row]
+        if missing:
+            raise _conflict(self.path, line, str(row.get("parent_id", "")), "plan_unreadable")
+        digest = row.get("content_hash")
+        if not isinstance(digest, str) or not _HASH.fullmatch(digest):
+            raise _conflict(self.path, line, str(row.get("parent_id", "")), "plan_unreadable")
+        slices = row.get("slices")
+        if not isinstance(slices, list) or not all(isinstance(item, dict) for item in slices):
+            raise _conflict(self.path, line, str(row.get("parent_id", "")), "plan_unreadable")
+        for item in slices:
+            if any(name not in item for name in _SLICE_FIELDS):
+                raise _conflict(self.path, line, str(row.get("parent_id", "")), "plan_unreadable")
+
+    def plan(
+        self, rows: list[dict[str, Any]], parent_id: str, expected_hash: str
+    ) -> dict[str, Any] | None:
+        """The persisted plan for ``parent_id``, or ``None``; a different hash is a conflict."""
+        for row in rows:
+            if row.get("row") != "plan" or row.get("parent_id") != parent_id:
+                continue
+            if row.get("content_hash") != expected_hash:
+                raise ExecutionParentConflict(
+                    f"parent '{parent_id}' was planned with different content "
+                    f"({row.get('content_hash')} != {expected_hash}); nothing was sent. "
+                    "Use a new --parent-id or restore the original plan.",
+                    details={
+                        "parent_id": parent_id,
+                        "reason": "content_mismatch",
+                        "path": str(self.path),
+                        "line": int(row.get("_line", 0)),
+                    },
+                )
+            return row
+        return None
+
+    def next_attempt(self, rows: list[dict[str, Any]], parent_id: str) -> int:
+        """One more than the ``run_started`` rows of this parent; the first run is attempt 1."""
+        return 1 + sum(
+            1
+            for row in rows
+            if row.get("row") == "run_started" and row.get("parent_id") == parent_id
+        )
+
+
+_KNOWN_ROWS = frozenset(
+    {
+        "run_started",
+        "slice_due",
+        "slice_sent",
+        "slice_skipped",
+        "slice_failed",
+        "slice_duplicate",
+        "cancel_sent",
+        "run_done",
+        "run_expired",
+        "run_stopped",
+    }
+)

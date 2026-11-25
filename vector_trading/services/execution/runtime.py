@@ -1,0 +1,1006 @@
+"""The execution runtime: the only object with a service, a clock and a sleeper (Spec 35 section 5).
+
+It plans once, persists the plan, walks it through ``ExecutionAlgo.decide`` and sends every child
+through ``ConnectorService.submit``; an algorithm never sees the service. Terminal states follow
+section 6: ``DONE``, ``EXPIRED`` (with ``EXEC_UNFILLED``) or ``STOPPED``.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import replace
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from vector_trading.connectors.errors import (
+    AccountHalted,
+    ConnectorError,
+    ConstraintViolation,
+    UnknownOrderState,
+)
+from vector_trading.connectors.models import (
+    Constraints,
+    OrderRequest,
+    OrderStatus,
+    OrderType,
+    TimeInForce,
+)
+from vector_trading.connectors.service import AccountRef, ConnectorService
+from vector_trading.services.execution.algos import ExecutionAlgo, get_algo
+from vector_trading.services.execution.errors import (
+    ExecutionError,
+    ExecutionParam,
+    ExecutionPluginError,
+)
+from vector_trading.services.execution.journal import (
+    JOURNAL_SCHEMA,
+    ExecJournal,
+    journal_path,
+    plan_document,
+)
+from vector_trading.services.execution.models import (
+    Bar,
+    Child,
+    ChildState,
+    Finish,
+    ParentOrder,
+    ParentState,
+    PriceRule,
+    Refuse,
+    Send,
+    Slice,
+    Snapshot,
+    Wait,
+    iso_z,
+)
+from vector_trading.services.execution.plan import (
+    content_hash,
+    largest_workable_n,
+    validate_plan,
+)
+from vector_trading.services.execution.source import MarketSource, quote_error_reason
+
+__all__ = ["ExecutionRuntime"]
+
+logger = logging.getLogger(__name__)
+
+_MAX_PAGES = 1000
+_TOUCH_ALGOS = frozenset({"best-bid-ask"})
+_OPEN = frozenset(
+    {
+        OrderStatus.PENDING,
+        OrderStatus.NEW,
+        OrderStatus.PARTIALLY_FILLED,
+        OrderStatus.UNKNOWN,
+    }
+)
+
+
+def _status(value: Any) -> OrderStatus:
+    """The ack's status word as an ``OrderStatus``; an unknown word is ``UNKNOWN``."""
+    try:
+        return OrderStatus(str(value))
+    except ValueError:
+        return OrderStatus.UNKNOWN
+
+
+class ExecutionRuntime:
+    """Plan, persist, decide, submit and reconcile one parent order."""
+
+    def __init__(
+        self,
+        service: ConnectorService,
+        source: MarketSource,
+        clock: Callable[[], datetime],
+        sleep_until: Callable[[datetime], Awaitable[None]],
+        home: Path,
+        *,
+        max_quote_age_seconds: float = 5.0,
+    ) -> None:
+        self.service = service
+        self.source = source
+        self._clock = clock
+        self._sleep_until = sleep_until
+        self.home = Path(home)
+        self.max_quote_age_seconds = max_quote_age_seconds
+
+    # ------------------------------------------------------------------ entry
+
+    async def run(self, parent: ParentOrder, *, dry_run: bool = True) -> dict[str, Any]:
+        """Advance one parent and return its ``vt.exec.run.v1`` report."""
+        ref = AccountRef.parse(parent.account)
+        algo = get_algo(parent.algo)
+        constraints = await self.source.constraints(parent.account, parent.symbol)
+        history: tuple[Bar, ...] = ()
+        if hasattr(algo, "plan_with_history"):
+            history = await self.source.history(
+                parent.account, parent.symbol, before=parent.window.start
+            )
+        algo.validate(parent, constraints)
+        slices = self._plan(algo, parent, constraints, history)
+        validate_plan(parent, slices, algo.name)
+        digest = content_hash(parent, slices)
+        journal = ExecJournal(journal_path(self.home, ref.connector, ref.account))
+        rows = journal.read(parent.parent_id)
+        attempt = journal.next_attempt(rows, parent.parent_id)
+        profile = self._profile(algo, parent, history)
+        persisted = journal.plan(rows, parent.parent_id, digest)
+        if persisted is None:
+            journal.append(
+                plan_document(
+                    parent=parent,
+                    slices=slices,
+                    attempt=attempt,
+                    at=self._clock(),
+                    profile=profile,
+                )
+            )
+        if dry_run:
+            return await self._dry_run(
+                parent, algo, slices, journal, attempt, digest, profile, history
+            )
+        return await self._live(parent, algo, slices, journal, attempt, digest, profile, history)
+
+    # ------------------------------------------------------------------ planning
+
+    def _plan(
+        self,
+        algo: ExecutionAlgo,
+        parent: ParentOrder,
+        constraints: Constraints,
+        history: tuple[Bar, ...],
+    ) -> tuple[Slice, ...]:
+        plan_with_history = getattr(algo, "plan_with_history", None)
+        if callable(plan_with_history):
+            planned: tuple[Slice, ...] = plan_with_history(parent, constraints, history)
+            return planned
+        return algo.plan(parent, constraints)
+
+    def _profile(self, algo: ExecutionAlgo, parent: ParentOrder, history: tuple[Bar, ...]) -> str:
+        if algo.name in _TOUCH_ALGOS:
+            return "touch"
+        profile = getattr(algo, "profile", None)
+        if callable(profile):
+            named: str = profile(parent, history)
+            return named
+        return "uniform"
+
+    # ------------------------------------------------------------------ dry run
+
+    async def _dry_run(
+        self,
+        parent: ParentOrder,
+        algo: ExecutionAlgo,
+        slices: tuple[Slice, ...],
+        journal: ExecJournal,
+        attempt: int,
+        digest: str,
+        profile: str,
+        history: tuple[Bar, ...],
+    ) -> dict[str, Any]:
+        read_at = self._clock()
+        journal.append(
+            self._row("run_started", parent, attempt, read_at, dry_run=True, profile=profile)
+        )
+        snapshot = await self._snapshot(parent, read_at, history)
+        if snapshot.at < parent.window.start:
+            snapshot = Snapshot(
+                at=parent.window.start,
+                constraints=snapshot.constraints,
+                quote=snapshot.quote,
+                history=history,
+                reference_price=snapshot.reference_price,
+            )
+        report = self._report(parent, attempt, slices, digest, journal, profile, dry_run=True)
+        report["reference_price"] = _money(snapshot.reference_price)
+        statuses = ["not_sent"] * len(slices)
+        totals = {
+            "planned": len(slices),
+            "sent": 0,
+            "duplicate": 0,
+            "skipped": 0,
+            "failed": 0,
+            "not_sent": 0,
+        }
+        stopped = False
+        for index, slice_ in enumerate(slices):
+            if stopped:
+                break
+            step_snapshot = snapshot
+            if slice_.due_at > snapshot.at:
+                step_snapshot = replace(snapshot, at=slice_.due_at)
+            state = ParentState(
+                parent=parent,
+                attempt=attempt,
+                children=(),
+                filled_qty=Decimal("0"),
+                remaining_qty=parent.qty,
+                next_index=index,
+            )
+            decision = algo.decide(step_snapshot, state)
+            if isinstance(decision, Wait):
+                decision = algo.decide(replace(snapshot, at=decision.until), state)
+            if isinstance(decision, Refuse):
+                self._skip_remaining(
+                    report,
+                    statuses,
+                    index,
+                    decision.code,
+                    decision.message,
+                    self._refuse_details(decision.code, parent, algo, snapshot, slices, index),
+                )
+                stopped = True
+                continue
+            if isinstance(decision, Finish):
+                self._skip_remaining(report, statuses, index, "EXEC_PARAM", decision.reason)
+                stopped = True
+                continue
+            if not isinstance(decision, Send):
+                continue  # pragma: no cover - the union is exhaustive
+            self._check_child(parent, decision.child, slices, index)
+            request = self._request(parent, decision.child)
+            try:
+                result = await self.service.submit(
+                    parent.account,
+                    request,
+                    dry_run=True,
+                    reference_price=snapshot.reference_price,
+                )
+            except ConnectorError as error:
+                report["errors"].append(self._error_entry(error, index))
+                statuses[index] = "failed"
+                stopped = True
+                continue
+            would = bool(result.get("would_submit"))
+            row = report["slices"][index]
+            row["client_order_id"] = request.client_order_id
+            row["price"] = _money(decision.child.price)
+            row["reference_price"] = _money(snapshot.reference_price)
+            row["would_submit"] = would
+            row["plan_status"] = "would_submit" if would else "skipped"
+            statuses[index] = "sent" if would else "skipped"
+            if not would:
+                problems = result.get("problems") or []
+                report["errors"].append(
+                    {
+                        "code": "ORDER_CONSTRAINT",
+                        "message": (
+                            f"slice {index} would be refused by the service guard; "
+                            "run with --live only after fixing it."
+                        ),
+                        "details": {
+                            "slice": index,
+                            "problems": problems,
+                            "risk": result.get("risk"),
+                        },
+                        "exit_code": 1,
+                    }
+                )
+                row["error"] = report["errors"][-1]["message"]
+        report["totals"] = _totals(statuses, totals)
+        return report
+
+    # ------------------------------------------------------------------ live run
+
+    async def _live(
+        self,
+        parent: ParentOrder,
+        algo: ExecutionAlgo,
+        slices: tuple[Slice, ...],
+        journal: ExecJournal,
+        attempt: int,
+        digest: str,
+        profile: str,
+        history: tuple[Bar, ...],
+    ) -> dict[str, Any]:
+        started_at = self._clock()
+        journal.append(
+            self._row("run_started", parent, attempt, started_at, dry_run=False, profile=profile)
+        )
+        report = self._report(parent, attempt, slices, digest, journal, profile, dry_run=False)
+        statuses = ["not_sent"] * len(slices)
+        children: list[ChildState] = []
+        own_ids: dict[str, bool] = {}
+        first_reference: str | None = None
+        filled = Decimal("0")
+        if attempt > 1:
+            prior = tuple(
+                ChildState(
+                    index=item.index,
+                    client_order_id=_child_id(parent.parent_id, item.index),
+                    qty=item.qty,
+                    price=item.price,
+                    status=OrderStatus.UNKNOWN,
+                )
+                for item in slices
+            )
+            filled, _per_child, _open = await self._reconcile(parent, prior)
+        index = 0
+        steps = 0
+        while True:
+            steps += 1
+            if steps > len(slices) * 8 + 64:
+                raise ExecutionParam(
+                    f"algorithm '{algo.name}' did not terminate after {steps} decisions.",
+                    details={"field": "algo", "value": algo.name},
+                )
+            at = self._clock()
+            if index < len(slices) and at >= parent.window.end:
+                break
+            try:
+                snapshot = await self._snapshot(parent, at, history)
+            except ExecutionError:
+                raise
+            except ConnectorError as error:
+                return await self._stop(
+                    parent,
+                    journal,
+                    attempt,
+                    at,
+                    report,
+                    statuses,
+                    error,
+                    index,
+                    halted=isinstance(error, AccountHalted),
+                    children=children,
+                )
+            if first_reference is None:
+                first_reference = _money(snapshot.reference_price)
+            if algo.name in _TOUCH_ALGOS:
+                reason = quote_error_reason(snapshot.quote, at, self.max_quote_age_seconds)
+                if reason is not None:
+                    unsupported = reason == "missing" and not self.service.supports_quote(
+                        parent.account
+                    )
+                    code = "EXEC_NO_QUOTE"
+                    detail = "unsupported" if unsupported else reason
+                    message = (
+                        f"algorithm '{algo.name}' has no usable touch for {parent.symbol} "
+                        f"({detail}); nothing was submitted."
+                    )
+                    journal.append(
+                        self._row(
+                            "run_stopped",
+                            parent,
+                            attempt,
+                            at,
+                            code=code,
+                            message=message,
+                            reason=detail,
+                            halted=False,
+                        )
+                    )
+                    filled, per_child, open_status = await self._reconcile_quiet(parent, children)
+                    self._fill_report(report, children, per_child, open_status)
+                    report["state"] = "STOPPED"
+                    report["reference_price"] = first_reference
+                    report["errors"].append(
+                        {
+                            "code": code,
+                            "message": message,
+                            "details": {"symbol": parent.symbol, "reason": detail},
+                            "exit_code": 1,
+                        }
+                    )
+                    return self._finish_totals(report, statuses, children, filled)
+            state = ParentState(
+                parent=parent,
+                attempt=attempt,
+                children=tuple(children),
+                filled_qty=filled,
+                remaining_qty=parent.qty - filled,
+                next_index=index,
+            )
+            decision = algo.decide(snapshot, state)
+            if isinstance(decision, Wait):
+                if decision.until <= snapshot.at:
+                    raise ExecutionParam(
+                        f"algorithm '{algo.name}' waited until {iso_z(decision.until)}, which is "
+                        f"not after the reading {iso_z(snapshot.at)}.",
+                        details={"field": "wait", "value": iso_z(decision.until)},
+                    )
+                await self._sleep_until(decision.until)
+                continue
+            if isinstance(decision, Finish):
+                break
+            if isinstance(decision, Refuse):
+                journal.append(
+                    self._row(
+                        "run_stopped",
+                        parent,
+                        attempt,
+                        at,
+                        code=decision.code,
+                        message=decision.message,
+                        reason=decision.message,
+                        halted=False,
+                    )
+                )
+                filled, per_child, open_status = await self._reconcile_quiet(parent, children)
+                self._fill_report(report, children, per_child, open_status)
+                report["state"] = "STOPPED"
+                report["reference_price"] = first_reference
+                report["errors"].append(
+                    {
+                        "code": decision.code,
+                        "message": decision.message,
+                        "details": self._refuse_details(
+                            decision.code, parent, algo, snapshot, slices, index
+                        ),
+                        "exit_code": 1,
+                    }
+                )
+                return self._finish_totals(report, statuses, children, filled)
+            if not isinstance(decision, Send):
+                continue  # pragma: no cover - the union is exhaustive
+            child = decision.child
+            self._check_child(parent, child, slices, index)
+            client_order_id = _child_id(parent.parent_id, index)
+            try:
+                await self._cancel_own(parent, journal, attempt, at, own_ids, before_slice=True)
+                result = await self.service.submit(
+                    parent.account,
+                    self._request(parent, child),
+                    dry_run=False,
+                    reference_price=snapshot.reference_price,
+                )
+            except ConstraintViolation as error:
+                statuses[index] = "skipped"
+                report["slices"][index]["plan_status"] = "skipped"
+                report["slices"][index]["client_order_id"] = client_order_id
+                report["slices"][index]["price"] = _money(child.price)
+                report["slices"][index]["reference_price"] = _money(snapshot.reference_price)
+                report["errors"].append(self._error_entry(error, index))
+                report["slices"][index]["error"] = str(error)
+                journal.append(
+                    self._row(
+                        "slice_skipped",
+                        parent,
+                        attempt,
+                        at,
+                        index=index,
+                        client_order_id=client_order_id,
+                        qty=str(child.qty),
+                        code=error.code,
+                        field=_first_field(error),
+                        message=str(error),
+                    )
+                )
+                children.append(
+                    ChildState(index, client_order_id, child.qty, child.price, OrderStatus.REJECTED)
+                )
+                index += 1
+                continue
+            except AccountHalted as error:
+                return await self._stop(
+                    parent,
+                    journal,
+                    attempt,
+                    at,
+                    report,
+                    statuses,
+                    error,
+                    index,
+                    halted=True,
+                    children=children,
+                )
+            except ConnectorError as error:
+                return await self._stop(
+                    parent,
+                    journal,
+                    attempt,
+                    at,
+                    report,
+                    statuses,
+                    error,
+                    index,
+                    halted=isinstance(error, AccountHalted),
+                    children=children,
+                )
+            ack = result.get("ack") or {}
+            status = _status(ack.get("status"))
+            duplicate = bool(ack.get("duplicate"))
+            children.append(ChildState(index, client_order_id, child.qty, child.price, status))
+            own_ids[client_order_id] = child.tif is TimeInForce.GTC
+            statuses[index] = "duplicate" if duplicate else "sent"
+            slice_row = report["slices"][index]
+            slice_row["client_order_id"] = client_order_id
+            slice_row["price"] = _money(child.price)
+            slice_row["reference_price"] = _money(snapshot.reference_price)
+            slice_row["plan_status"] = statuses[index]
+            slice_row["order_status"] = status.value
+            slice_row["duplicate"] = duplicate
+            journal.append(
+                self._row(
+                    "slice_duplicate" if duplicate else "slice_sent",
+                    parent,
+                    attempt,
+                    at,
+                    index=index,
+                    client_order_id=client_order_id,
+                    qty=str(child.qty),
+                    price=_money(child.price),
+                    reference_price=_money(snapshot.reference_price),
+                    order_status=status.value,
+                    duplicate=duplicate,
+                )
+            )
+            index += 1
+
+        # The sending phase is over: wait out resting children, cancel our own, reconcile.
+        at = self._clock()
+        filled, per_child, open_status = await self._reconcile(parent, children)
+        if open_status:
+            if at < parent.window.end:
+                await self._sleep_until(parent.window.end)
+                at = self._clock()
+            try:
+                await self._cancel_own(parent, journal, attempt, at, own_ids, before_slice=False)
+            except ConnectorError as error:
+                return await self._stop(
+                    parent,
+                    journal,
+                    attempt,
+                    at,
+                    report,
+                    statuses,
+                    error,
+                    index,
+                    halted=isinstance(error, AccountHalted),
+                    children=children,
+                )
+            filled, per_child, open_status = await self._reconcile(parent, children)
+        self._fill_report(report, children, per_child, open_status)
+        report["reference_price"] = first_reference
+        report["filled_qty"] = str(filled)
+        report["unfilled_qty"] = str(max(Decimal("0"), parent.qty - filled))
+        if filled == parent.qty and not open_status:
+            state_name = "DONE"
+            journal.append(
+                self._row(
+                    "run_done",
+                    parent,
+                    attempt,
+                    at,
+                    filled_qty=str(filled),
+                    unfilled_qty="0",
+                )
+            )
+        else:
+            state_name = "EXPIRED"
+            journal.append(
+                self._row(
+                    "run_expired",
+                    parent,
+                    attempt,
+                    at,
+                    filled_qty=str(filled),
+                    unfilled_qty=str(max(Decimal("0"), parent.qty - filled)),
+                )
+            )
+            report["errors"].append(
+                {
+                    "code": "EXEC_UNFILLED",
+                    "message": (
+                        f"parent '{parent.parent_id}' filled {filled} of {parent.qty}; "
+                        "the window ended (or the plan finished) short."
+                    ),
+                    "details": {
+                        "filled_qty": str(filled),
+                        "unfilled_qty": str(max(Decimal("0"), parent.qty - filled)),
+                    },
+                    "exit_code": 1,
+                }
+            )
+        report["state"] = state_name
+        return self._finish_totals(report, statuses, children, filled)
+
+    # ------------------------------------------------------------------ helpers
+
+    async def _snapshot(
+        self, parent: ParentOrder, at: datetime, history: tuple[Bar, ...]
+    ) -> Snapshot:
+        try:
+            snapshot = await self.source.snapshot(parent.account, parent.symbol, at)
+        except (TypeError, ValueError) as exc:
+            raise ExecutionParam(
+                f"the market source returned an invalid snapshot ({exc}).",
+                details={"field": "snapshot", "value": iso_z(at)},
+            ) from None
+        if history and at >= parent.window.start:
+            snapshot = replace(snapshot, history=history)
+        return snapshot
+
+    @staticmethod
+    def _request(parent: ParentOrder, child: Child) -> OrderRequest:
+        return OrderRequest(
+            client_order_id=_child_id(parent.parent_id, child.index),
+            symbol=parent.symbol,
+            side=parent.side,
+            type=child.order_type,
+            qty=child.qty,
+            limit_price=child.price if child.order_type is OrderType.LIMIT else None,
+            tif=child.tif,
+            reduce_only=False,
+            note=f"exec:{parent.parent_id}",
+        )
+
+    def _check_child(
+        self, parent: ParentOrder, child: Child, slices: tuple[Slice, ...], index: int
+    ) -> None:
+        if index >= len(slices):
+            raise ExecutionPluginError(
+                f"algorithm '{parent.algo}' sent a child after its plan.",
+                details={"algo": parent.algo, "package": "builtin", "reason": "extra slice"},
+            )
+        slice_ = slices[index]
+        if child.index != index or child.qty != slice_.qty:
+            raise ExecutionPluginError(
+                f"algorithm '{parent.algo}' sent child {child.index} qty {child.qty}, "
+                f"but the plan says slice {index} qty {slice_.qty}.",
+                details={"algo": parent.algo, "package": "builtin", "reason": "plan deviation"},
+            )
+        wants_market = slice_.price_rule is PriceRule.MARKET
+        if (child.order_type is OrderType.MARKET) != wants_market:
+            raise ExecutionPluginError(
+                f"algorithm '{parent.algo}' sent {child.order_type.value} for a "
+                f"{slice_.price_rule.value} slice.",
+                details={"algo": parent.algo, "package": "builtin", "reason": "price rule"},
+            )
+        if wants_market and child.price is not None:
+            raise ExecutionPluginError(
+                f"algorithm '{parent.algo}' priced a MARKET child.",
+                details={"algo": parent.algo, "package": "builtin", "reason": "price rule"},
+            )
+
+    async def _cancel_own(
+        self,
+        parent: ParentOrder,
+        journal: ExecJournal,
+        attempt: int,
+        at: datetime,
+        own: dict[str, bool],
+        *,
+        before_slice: bool,
+    ) -> None:
+        """Cancel the runtime's own open children through the service; every cancel is audited.
+
+        Before a slice only the prior GTC children are cancelled (``limit`` and the join side of
+        ``best-bid-ask``); at the window end every own open child is, because a resting DAY
+        order is also a write that must not outlive the parent.
+        """
+        if not own:
+            return
+        if before_slice and not any(own.values()):
+            return
+        open_rows = await self.service.open_orders(parent.account)
+        open_ids = {str(row.get("client_order_id")) for row in open_rows}
+        for client_order_id in sorted(own):
+            if before_slice and not own[client_order_id]:
+                continue
+            if client_order_id not in open_ids:
+                continue
+            try:
+                await self.service.cancel(parent.account, client_order_id)
+            except UnknownOrderState:
+                own.pop(client_order_id, None)
+                continue
+            journal.append(
+                self._row(
+                    "cancel_sent",
+                    parent,
+                    attempt,
+                    at,
+                    client_order_id=client_order_id,
+                    before_slice=before_slice,
+                )
+            )
+            own.pop(client_order_id, None)
+
+    async def _reconcile(
+        self, parent: ParentOrder, children: Sequence[ChildState]
+    ) -> tuple[Decimal, dict[str, Decimal], dict[str, OrderStatus]]:
+        """The service's own fills and open orders; never an estimate."""
+        own = {child.client_order_id: child for child in children}
+        open_rows = await self.service.open_orders(parent.account)
+        open_status = {
+            str(row.get("client_order_id")): _status(row.get("status"))
+            for row in open_rows
+            if str(row.get("client_order_id")) in own
+        }
+        per_child: dict[str, Decimal] = {key: Decimal("0") for key in own}
+        seen: set[str] = set()
+        cursor: str | None = None
+        for _ in range(_MAX_PAGES):
+            page = await self.service.fills(parent.account, cursor)
+            rows = page.get("fills") or []
+            for fill in rows:
+                fill_id = str(fill.get("fill_id"))
+                client_order_id = str(fill.get("client_order_id"))
+                if fill_id in seen or client_order_id not in own:
+                    continue
+                seen.add(fill_id)
+                per_child[client_order_id] += Decimal(str(fill["qty"]))
+            next_cursor = page.get("cursor")
+            if not rows or next_cursor == cursor:
+                break
+            cursor = None if next_cursor is None else str(next_cursor)
+        return sum(per_child.values(), Decimal("0")), per_child, open_status
+
+    def _fill_report(
+        self,
+        report: dict[str, Any],
+        children: Sequence[ChildState],
+        per_child: dict[str, Decimal],
+        open_status: dict[str, OrderStatus],
+    ) -> None:
+        for child in children:
+            row = report["slices"][child.index]
+            filled_qty = per_child.get(child.client_order_id, Decimal("0"))
+            row["filled_qty"] = str(filled_qty)
+            if child.client_order_id in open_status:
+                row["order_status"] = open_status[child.client_order_id].value
+            elif filled_qty == child.qty:
+                row["order_status"] = OrderStatus.FILLED.value
+            elif filled_qty > 0:
+                row["order_status"] = OrderStatus.PARTIALLY_FILLED.value
+            elif row["order_status"] in {item.value for item in _OPEN}:
+                # The child left the open book because this runtime cancelled it (or the venue
+                # expired it); the reconciled fill is zero, so it was not filled.
+                row["order_status"] = OrderStatus.CANCELED.value
+            elif row["order_status"] is None:
+                row["order_status"] = child.status.value
+
+    async def _reconcile_quiet(
+        self, parent: ParentOrder, children: Sequence[ChildState]
+    ) -> tuple[Decimal, dict[str, Decimal], dict[str, OrderStatus]]:
+        """Reconcile for a report, keeping the stop cause even when a read also fails."""
+        if not children:
+            return Decimal("0"), {}, {}
+        try:
+            return await self._reconcile(parent, children)
+        except ConnectorError:
+            logger.warning("parent %s: reconcile after stop failed", parent.parent_id)
+            return Decimal("0"), {}, {}
+
+    async def _stop(
+        self,
+        parent: ParentOrder,
+        journal: ExecJournal,
+        attempt: int,
+        at: datetime,
+        report: dict[str, Any],
+        statuses: list[str],
+        error: ConnectorError,
+        index: int,
+        *,
+        halted: bool,
+        children: Sequence[ChildState] = (),
+    ) -> dict[str, Any]:
+        report["state"] = "STOPPED"
+        report["halted"] = halted
+        report["errors"].append(self._error_entry(error, index))
+        in_plan = 0 <= index < len(statuses)
+        if in_plan:
+            statuses[index] = "failed"
+            report["slices"][index]["plan_status"] = "failed"
+            report["slices"][index]["error"] = str(error)
+        # A halt has no failed send (no venue write) and a duplicate conflict is its own row;
+        # the journal table of section 10 lists only ``run_stopped`` for both.
+        if in_plan and not halted and error.code != "ORDER_DUPLICATE":
+            journal.append(
+                self._row(
+                    "slice_failed",
+                    parent,
+                    attempt,
+                    at,
+                    index=index,
+                    client_order_id=_child_id(parent.parent_id, index),
+                    code=error.code,
+                    message=str(error),
+                    details=error.details,
+                )
+            )
+        journal.append(
+            self._row(
+                "run_stopped",
+                parent,
+                attempt,
+                at,
+                code=error.code,
+                message=str(error),
+                reason=str(error),
+                halted=halted,
+            )
+        )
+        filled, per_child, open_status = await self._reconcile_quiet(parent, children)
+        self._fill_report(report, children, per_child, open_status)
+        return self._finish_totals(report, statuses, children, filled)
+
+    def _finish_totals(
+        self,
+        report: dict[str, Any],
+        statuses: list[str],
+        children: Sequence[ChildState],
+        filled: Decimal,
+    ) -> dict[str, Any]:
+        report["totals"] = _totals(statuses, report.get("totals") or {})
+        report["filled_qty"] = str(filled)
+        report["unfilled_qty"] = str(max(Decimal("0"), Decimal(str(report["qty"])) - filled))
+        return report
+
+    def _skip_remaining(
+        self,
+        report: dict[str, Any],
+        statuses: list[str],
+        index: int,
+        code: str,
+        message: str,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        """Mark the refused slice; later slices stay ``not_sent`` because nothing resolved them."""
+        if statuses[index] == "not_sent":
+            statuses[index] = "skipped"
+            report["slices"][index]["plan_status"] = "skipped"
+            report["slices"][index]["error"] = message
+        report["errors"].append(
+            {
+                "code": code,
+                "message": message,
+                "details": {"slice": index, **(details or {})},
+                "exit_code": 1,
+            }
+        )
+
+    def _refuse_details(
+        self,
+        code: str,
+        parent: ParentOrder,
+        algo: ExecutionAlgo,
+        snapshot: Snapshot,
+        slices: tuple[Slice, ...],
+        index: int,
+    ) -> dict[str, Any]:
+        if code == "EXEC_NO_PROFILE":
+            provider = getattr(algo, "profile_error_details", None)
+            if callable(provider):
+                details: dict[str, Any] = provider(parent, snapshot)
+                return details
+        if code == "EXEC_SLICE_TOO_SMALL":
+            planned = slices[index].qty if index < len(slices) else parent.qty
+            max_n = largest_workable_n(
+                qty=parent.qty,
+                step=snapshot.constraints.step_size,
+                min_qty=snapshot.constraints.min_qty,
+                min_notional=snapshot.constraints.min_notional,
+                reference_price=snapshot.reference_price,
+                n=len(slices),
+            )
+            return {
+                "qty": str(planned),
+                "n": len(slices),
+                "max_n": max_n,
+                "min_qty": str(snapshot.constraints.min_qty),
+                "min_notional": str(snapshot.constraints.min_notional),
+            }
+        if code == "EXEC_NO_QUOTE":
+            reason = quote_error_reason(snapshot.quote, snapshot.at, self.max_quote_age_seconds)
+            if reason == "missing" and not self.service.supports_quote(parent.account):
+                reason = "unsupported"
+            return {"symbol": parent.symbol, "reason": reason or "missing"}
+        return {}
+
+    def _report(
+        self,
+        parent: ParentOrder,
+        attempt: int,
+        slices: tuple[Slice, ...],
+        digest: str,
+        journal: ExecJournal,
+        profile: str,
+        *,
+        dry_run: bool,
+    ) -> dict[str, Any]:
+        connector, _, account = parent.account.partition(":")
+        return {
+            "schema": "vt.exec.run.v1",
+            "parent_id": parent.parent_id,
+            "attempt": attempt,
+            "state": "PLANNED",
+            "algo": parent.algo,
+            "profile": profile,
+            "connector": connector,
+            "account": account,
+            "symbol": parent.symbol,
+            "side": parent.side.value,
+            "qty": str(parent.qty),
+            "window": parent.window.to_dict(),
+            "filled_qty": "0",
+            "unfilled_qty": str(parent.qty),
+            "reference_price": None,
+            "halted": False,
+            "dry_run": dry_run,
+            "slices": [
+                {
+                    "index": item.index,
+                    "client_order_id": _child_id(parent.parent_id, item.index),
+                    "due_at": iso_z(item.due_at),
+                    "qty": str(item.qty),
+                    "price_rule": item.price_rule.value,
+                    "price": None if item.price is None else str(item.price),
+                    "reference_price": None,
+                    "plan_status": "not_sent",
+                    "order_status": None,
+                    "filled_qty": "0",
+                    "duplicate": False,
+                    "would_submit": None,
+                    "error": None,
+                }
+                for item in slices
+            ],
+            "totals": {
+                "planned": len(slices),
+                "sent": 0,
+                "duplicate": 0,
+                "skipped": 0,
+                "failed": 0,
+                "not_sent": len(slices),
+            },
+            "errors": [],
+            "journal": {"path": str(journal.path), "plan_hash": digest},
+        }
+
+    @staticmethod
+    def _row(
+        kind: str, parent: ParentOrder, attempt: int, at: datetime, **fields: Any
+    ) -> dict[str, Any]:
+        return {
+            "schema": JOURNAL_SCHEMA,
+            "row": kind,
+            "at": iso_z(at),
+            "parent_id": parent.parent_id,
+            "attempt": attempt,
+            **fields,
+        }
+
+    @staticmethod
+    def _error_entry(error: ConnectorError, index: int) -> dict[str, Any]:
+        return {
+            "code": error.code,
+            "message": str(error),
+            "details": error.details,
+            "exit_code": error.exit_code,
+            "slice": index,
+        }
+
+
+def _child_id(parent_id: str, index: int) -> str:
+    """``<parent_id>-<index:04d>`` (Spec 35 section 7)."""
+    return f"{parent_id}-{index:04d}"
+
+
+def _money(value: Decimal | None) -> str | None:
+    return None if value is None else str(value)
+
+
+def _first_field(error: ConstraintViolation) -> str | None:
+    problems = error.details.get("problems") or []
+    if problems and isinstance(problems[0], dict):
+        field = problems[0].get("field")
+        return None if field is None else str(field)
+    return None
+
+
+def _totals(statuses: Sequence[str], seed: dict[str, Any]) -> dict[str, int]:
+    totals = {
+        "planned": int(seed.get("planned", len(statuses))),
+        "sent": sum(1 for item in statuses if item == "sent"),
+        "duplicate": sum(1 for item in statuses if item == "duplicate"),
+        "skipped": sum(1 for item in statuses if item == "skipped"),
+        "failed": sum(1 for item in statuses if item == "failed"),
+        "not_sent": sum(1 for item in statuses if item == "not_sent"),
+    }
+    return totals

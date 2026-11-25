@@ -1,0 +1,593 @@
+"""Spec 35 sections 5 to 11: the runtime over the fake connector, no sleep and no network."""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import json
+import stat
+from collections.abc import Awaitable, Callable
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vector_trading.connectors.credentials import MemoryStore
+from vector_trading.connectors.fake import FakeConnector
+from vector_trading.connectors.models import Constraints, Quote, Side
+from vector_trading.connectors.service import ConnectorService
+from vector_trading.services.execution import (
+    Bar,
+    ExecutionParam,
+    ExecutionParentConflict,
+    ExecutionRuntime,
+    ExecutionSliceTooSmall,
+    FakeClock,
+    ParentOrder,
+    Snapshot,
+    Window,
+)
+from vector_trading.services.execution.journal import journal_path
+
+T0 = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
+CREDS = {"api_key": "public-key-1234", "api_secret": "secret-value-1234"}
+TARGET = "fake:main"
+CONSTRAINTS = Constraints(
+    symbol="BTCUSDT",
+    tick_size=Decimal("0.01"),
+    step_size=Decimal("0.001"),
+    min_qty=Decimal("0.001"),
+    max_qty=Decimal("1000"),
+    min_notional=Decimal("10"),
+)
+WINDOW = Window(T0, T0 + timedelta(minutes=30), timedelta(minutes=5))
+
+
+class MemoryFake(FakeConnector):
+    """The fake with its order book in memory, whatever the process environment says."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs["root"] = None
+        super().__init__(*args, **kwargs)
+
+
+class NoQuoteMemoryFake(MemoryFake):
+    """A venue whose capability says it has no touch; the service never asks it."""
+
+    capabilities = replace(FakeConnector.capabilities, supports_quote=False)
+
+    async def quote(self, symbol: str) -> Quote | None:
+        return None
+
+
+class FixedSource:
+    """A ``MarketSource`` with fixed constraints, touch, history and reference price."""
+
+    def __init__(
+        self,
+        *,
+        quote: Quote | None = None,
+        reference: Decimal | None = Decimal("31000"),
+        history: tuple[Bar, ...] = (),
+        on_snapshot: Callable[[datetime], None] | None = None,
+        constraints: Constraints = CONSTRAINTS,
+    ) -> None:
+        self.quote = quote
+        self.reference = reference
+        self._history = history
+        self.on_snapshot = on_snapshot
+        self.constraints_value = constraints
+
+    async def constraints(self, target: str, symbol: str) -> Constraints:
+        del target, symbol
+        return self.constraints_value
+
+    async def history(self, target: str, symbol: str, *, before: datetime) -> tuple[Bar, ...]:
+        del target, symbol
+        return tuple(item for item in self._history if item[0] < before)
+
+    async def snapshot(self, target: str, symbol: str, at: datetime) -> Snapshot:
+        del target, symbol
+        if self.on_snapshot is not None:
+            self.on_snapshot(at)
+        quote = None if self.quote is None else replace(self.quote, at=at)
+        return _snapshot(at, quote, self.reference, self._history)
+
+
+def _snapshot(
+    at: datetime, quote: Quote | None, reference: Decimal | None, history: tuple[Bar, ...]
+) -> Snapshot:
+    return Snapshot(
+        at=at,
+        constraints=CONSTRAINTS,
+        quote=quote,
+        history=tuple(item for item in history if item[0] < at),
+        reference_price=reference,
+    )
+
+
+def sync(func: Callable[..., Awaitable[None]]) -> Callable[..., None]:
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> None:
+        asyncio.run(func(*args, **kwargs))  # type: ignore[arg-type]
+
+    return wrapper
+
+
+async def make_service(
+    home: Path,
+    clock: FakeClock,
+    *,
+    service_cls: type[ConnectorService] = ConnectorService,
+    max_order_value: Decimal = Decimal("10000"),
+    venue_cls: type[MemoryFake] = MemoryFake,
+) -> ConnectorService:
+    service = service_cls(
+        home,
+        store=MemoryStore(),
+        clock=clock,
+        monotonic=lambda: 0.0,
+        connectors={"fake": venue_cls},
+    )
+    service.add_account(
+        TARGET,
+        environment="sandbox",
+        fields=CREDS,
+        max_order_value=max_order_value,
+    )
+    await service.auth(TARGET)
+    return service
+
+
+def parent(algo: str = "twap", **changes: object) -> ParentOrder:
+    values: dict[str, object] = {
+        "parent_id": "exec-1",
+        "account": TARGET,
+        "symbol": "BTCUSDT",
+        "side": Side.BUY,
+        "qty": Decimal("0.3"),
+        "limit_price": None,
+        "window": WINDOW,
+        "algo": algo,
+        "options": {},
+    }
+    values.update(changes)
+    return ParentOrder(**values)  # type: ignore[arg-type]
+
+
+def runtime(service: ConnectorService, source: FixedSource, clock: FakeClock, home: Path):
+    return ExecutionRuntime(service, source, clock, clock.sleep_until, home)
+
+
+def vwap_history() -> tuple[Bar, ...]:
+    """Four prior sessions with a heavier third bucket, for VWAP profile tests."""
+    history: list[Bar] = []
+    for day in range(4, 0, -1):
+        start = datetime(2026, 1, 5, 9, 0, tzinfo=UTC) - timedelta(days=day)
+        for index, volume in enumerate((1, 1, 10, 1, 1, 1)):
+            history.append(
+                (
+                    start + timedelta(minutes=5 * (index + 1)),
+                    Decimal("100"),
+                    Decimal(str(volume)),
+                )
+            )
+    return tuple(history)
+
+
+def journal_rows(home: Path) -> list[dict[str, Any]]:
+    path = journal_path(home, "fake", "main")
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def audit_rows(service: ConnectorService) -> list[dict[str, Any]]:
+    return service.audit(TARGET).read()
+
+
+def writes(service: ConnectorService) -> int:
+    venue: Any = service._open[TARGET]
+    return int(venue.transport.writes)
+
+
+@sync
+async def test_dry_run_plans_and_sends_nothing(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    report = await runtime(service, FixedSource(), clock, tmp_path).run(parent())
+    assert report["state"] == "PLANNED"
+    assert report["dry_run"] is True
+    assert report["slices"][0]["plan_status"] == "would_submit"
+    assert all(item["would_submit"] is True for item in report["slices"])
+    assert all(item["order_status"] is None for item in report["slices"])
+    assert writes(service) == 0
+    assert all(row["dry_run"] is True and row["sent"] is False for row in audit_rows(service))
+    rows = journal_rows(tmp_path)
+    assert [row["row"] for row in rows] == ["plan", "run_started"]
+    plan = rows[0]
+    assert plan["content_hash"] == report["journal"]["plan_hash"]
+    assert len(plan["content_hash"]) == 64
+    assert plan["contract_revision"] == 2
+    assert plan["window"] == {
+        "start": "2026-01-05T09:00:00Z",
+        "end": "2026-01-05T09:30:00Z",
+        "interval": 300,
+    }
+    assert plan["slices"][0]["qty"] == "0.05"
+    assert plan["slices"][0]["price"] is None
+    assert plan["slices"][0]["weight"] is None
+
+
+@sync
+async def test_live_twap_fills_and_every_child_has_an_audit_row(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    report = await runtime(service, FixedSource(), clock, tmp_path).run(parent(), dry_run=False)
+    assert report["state"] == "DONE"
+    assert Decimal(report["filled_qty"]) == Decimal("0.3")
+    assert Decimal(report["unfilled_qty"]) == Decimal("0")
+    assert report["totals"]["sent"] == 6
+    assert writes(service) == 6
+    submits = [row for row in audit_rows(service) if row["action"] == "submit"]
+    assert len(submits) == 6
+    assert all(row["sent"] is True for row in submits)
+    assert [row["client_order_id"] for row in submits] == [
+        f"exec-1-{index:04d}" for index in range(6)
+    ]
+    assert all(item["reference_price"] == "31000" for item in report["slices"])
+    path = journal_path(tmp_path, "fake", "main")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+@sync
+async def test_a_limit_parent_rests_then_expires_and_cancels(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    order = parent(
+        "limit",
+        qty=Decimal("0.3"),
+        limit_price=Decimal("31000"),
+        window=Window(T0, T0 + timedelta(minutes=5), timedelta(minutes=5)),
+    )
+    report = await runtime(service, FixedSource(), clock, tmp_path).run(order, dry_run=False)
+    assert report["state"] == "EXPIRED"
+    assert report["filled_qty"] == "0"
+    assert report["slices"][0]["order_status"] == "CANCELED"
+    assert report["errors"][-1]["code"] == "EXEC_UNFILLED"
+    assert report["errors"][-1]["exit_code"] == 1
+    actions = [row["action"] for row in audit_rows(service)]
+    assert actions == ["submit", "cancel"]
+    assert clock.now >= order.window.end
+
+
+@sync
+async def test_a_cancel_failure_stops_without_touching_a_slice_row(
+    tmp_path: Path,
+) -> None:
+    from vector_trading.connectors.errors import VenueUnavailable
+
+    class BadCancel(MemoryFake):
+        async def cancel(self, client_order_id: str) -> None:
+            raise VenueUnavailable("the fake venue cannot cancel.")
+
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock, venue_cls=BadCancel)
+    order = parent(
+        "limit",
+        limit_price=Decimal("31000"),
+        window=Window(T0, T0 + timedelta(minutes=5), timedelta(minutes=5)),
+    )
+    report = await runtime(service, FixedSource(), clock, tmp_path).run(order, dry_run=False)
+    assert report["state"] == "STOPPED"
+    assert report["errors"][-1]["code"] == "VENUE_UNAVAILABLE"
+    assert all(item["plan_status"] == "sent" for item in report["slices"])
+
+
+@sync
+async def test_a_halt_between_slice_3_and_4_writes_nothing_after_it(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+
+    def halt(at: datetime) -> None:
+        if at == order.window.start + timedelta(minutes=15):
+            service.halt(TARGET, reason="mid-window")
+
+    order = parent()
+    source = FixedSource(on_snapshot=halt)
+    report = await runtime(service, source, clock, tmp_path).run(order, dry_run=False)
+    assert report["state"] == "STOPPED"
+    assert report["halted"] is True
+    assert report["errors"][0]["code"] == "CONNECTOR_HALTED"
+    assert Decimal(report["filled_qty"]) == Decimal("0.15")
+    assert writes(service) == 3
+    submits = [row for row in audit_rows(service) if row["action"] == "submit"]
+    assert [row["sent"] for row in submits] == [True, True, True, False]
+    assert [item["plan_status"] for item in report["slices"]] == [
+        "sent",
+        "sent",
+        "sent",
+        "failed",
+        "not_sent",
+        "not_sent",
+    ]
+    rows = journal_rows(tmp_path)
+    assert not any(row["row"] == "slice_failed" for row in rows)
+    stopped = [row for row in rows if row["row"] == "run_stopped"]
+    assert stopped and stopped[-1]["code"] == "CONNECTOR_HALTED"
+
+
+@sync
+async def test_a_duplicate_with_other_content_stops_on_its_own_journal_row(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    engine = runtime(service, FixedSource(), clock, tmp_path)
+    await engine.run(parent(), dry_run=False)
+    sent = writes(service)
+    journal_path(tmp_path, "fake", "main").unlink()
+    report = await engine.run(parent(qty=Decimal("0.6")), dry_run=False)
+    assert report["state"] == "STOPPED"
+    assert report["errors"][0]["code"] == "ORDER_DUPLICATE"
+    assert writes(service) == sent
+    rows = journal_rows(tmp_path)
+    assert not any(row["row"] == "slice_failed" for row in rows)
+    stopped = [row for row in rows if row["row"] == "run_stopped"]
+    assert stopped and stopped[-1]["code"] == "ORDER_DUPLICATE"
+
+
+@sync
+async def test_a_cap_refusal_skips_and_keeps_later_slices(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock, max_order_value=Decimal("150"))
+    order = parent("vwap", qty=Decimal("0.03"))
+    # Bucket 2 carries ten times the volume, so its slice breaks the cap; the others do not.
+    report = await runtime(service, FixedSource(history=vwap_history()), clock, tmp_path).run(
+        order, dry_run=False
+    )
+    statuses = [item["plan_status"] for item in report["slices"]]
+    assert statuses[2] == "skipped"
+    assert statuses[3] == "sent"
+    assert statuses[4] == "sent"
+    assert report["totals"]["skipped"] >= 1
+    assert report["state"] == "EXPIRED"
+    assert report["errors"][0]["code"] == "ORDER_CONSTRAINT"
+
+
+@sync
+async def test_a_vwap_dry_run_before_the_window_still_plans_the_profile(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock(T0 - timedelta(hours=1))
+    service = await make_service(tmp_path, clock)
+    report = await runtime(service, FixedSource(history=vwap_history()), clock, tmp_path).run(
+        parent("vwap", qty=Decimal("0.03"))
+    )
+    assert report["state"] == "PLANNED"
+    assert report["profile"] == "volume"
+    assert all(item["plan_status"] == "would_submit" for item in report["slices"])
+    assert writes(service) == 0
+    plan = [row for row in journal_rows(tmp_path) if row["row"] == "plan"][0]
+    weights = [Decimal(item["weight"]) for item in plan["slices"]]
+    assert all(isinstance(item["weight"], str) for item in plan["slices"])
+    assert sum(weights, Decimal("0")) == Decimal("1")
+    assert plan["profile"] == "volume"
+
+
+@sync
+async def test_a_rerun_repeats_the_ids_as_duplicates(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    engine = runtime(service, FixedSource(), clock, tmp_path)
+    first = await engine.run(parent(), dry_run=False)
+    assert first["state"] == "DONE"
+    sent_writes = writes(service)
+    second = await engine.run(parent(), dry_run=False)
+    assert second["attempt"] == 2
+    assert second["state"] == "DONE"
+    assert all(item["duplicate"] for item in second["slices"])
+    assert second["totals"]["duplicate"] == 6
+    assert writes(service) == sent_writes
+    assert second["journal"]["plan_hash"] == first["journal"]["plan_hash"]
+
+
+@sync
+async def test_a_truncated_plan_row_sends_nothing(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    engine = runtime(service, FixedSource(), clock, tmp_path)
+    await engine.run(parent())
+    path = journal_path(tmp_path, "fake", "main")
+    raw = path.read_bytes()
+    first_newline = raw.index(b"\n")
+    path.write_bytes(raw[: first_newline - 1] + raw[first_newline:])
+    with pytest.raises(ExecutionParentConflict) as caught:
+        await engine.run(parent(), dry_run=False)
+    assert caught.value.details["reason"] == "plan_unreadable"
+    assert caught.value.details["path"] == str(path)
+    assert writes(service) == 0
+
+
+@sync
+async def test_an_unknown_journal_row_is_skipped_with_a_warning(
+    tmp_path: Path, caplog: Any
+) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    engine = runtime(service, FixedSource(), clock, tmp_path)
+    await engine.run(parent())
+    path = journal_path(tmp_path, "fake", "main")
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write('{"schema":"future","row":"a-newer-row"}\n')
+    with caplog.at_level("WARNING"):
+        report = await engine.run(parent(), dry_run=False)
+    assert report["state"] == "DONE"
+    assert any("unknown row" in record.getMessage() for record in caplog.records)
+
+
+@sync
+async def test_a_plan_row_missing_a_required_field_sends_nothing(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    engine = runtime(service, FixedSource(), clock, tmp_path)
+    await engine.run(parent())
+    path = journal_path(tmp_path, "fake", "main")
+    rows = path.read_text().splitlines()
+    plan = json.loads(rows[0])
+    plan.pop("slices")
+    rows[0] = json.dumps(plan, sort_keys=True, separators=(",", ":"))
+    path.write_text("\n".join(rows) + "\n")
+    with pytest.raises(ExecutionParentConflict) as caught:
+        await engine.run(parent(), dry_run=False)
+    assert caught.value.details["reason"] == "plan_unreadable"
+    assert caught.value.details["line"] == 1
+    assert writes(service) == 0
+
+
+@sync
+async def test_the_same_parent_id_with_other_content_conflicts(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    engine = runtime(service, FixedSource(), clock, tmp_path)
+    await engine.run(parent())
+    with pytest.raises(ExecutionParentConflict) as caught:
+        await engine.run(parent(qty=Decimal("0.6")), dry_run=False)
+    assert caught.value.details["reason"] == "content_mismatch"
+    assert writes(service) == 0
+
+
+@sync
+async def test_reference_price_is_recorded_per_child(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    report = await runtime(service, FixedSource(), clock, tmp_path).run(
+        parent("market", window=Window(T0, T0 + timedelta(minutes=5), timedelta(minutes=5))),
+        dry_run=False,
+    )
+    assert report["state"] == "DONE"
+    assert report["slices"][0]["reference_price"] == "31000"
+    assert report["reference_price"] == "31000"
+    row = [item for item in journal_rows(tmp_path) if item["row"] == "slice_sent"][0]
+    assert row["reference_price"] == "31000"
+
+
+@sync
+async def test_execution_runtime_only_calls_service(tmp_path: Path) -> None:
+    """Removing the ``service.submit`` call and reaching the venue directly turns this red."""
+
+    class Exploding(ConnectorService):
+        async def submit(self, *args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("service.submit reached")
+
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock, service_cls=Exploding)
+    engine = runtime(service, FixedSource(), clock, tmp_path)
+    with pytest.raises(RuntimeError, match=r"service\.submit reached"):
+        await engine.run(parent(), dry_run=False)
+    assert writes(service) == 0
+
+
+def test_runtime_and_algos_import_no_connector_door() -> None:
+    root = Path(__file__).resolve().parents[2] / "vector_trading" / "services" / "execution"
+    files = [root / "runtime.py", *sorted((root / "algos").glob("*.py"))]
+    forbidden = (
+        "vector_trading.connectors.base",
+        "vector_trading.connectors.fake",
+        "vector_trading.connectors.venues",
+        "import httpx",
+        "vector_trading.connectors.service",
+    )
+    for path in files:
+        if path.name == "runtime.py":
+            continue  # the runtime holds the service handle by design; it imports no venue
+        text = path.read_text()
+        for marker in forbidden:
+            assert marker not in text, f"{path.name} imports {marker}"
+
+
+@sync
+async def test_a_best_bid_ask_without_a_touch_refuses_with_zero_sends(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    order = parent(
+        "best-bid-ask",
+        window=Window(T0, T0 + timedelta(minutes=5), timedelta(minutes=5)),
+    )
+    report = await runtime(service, FixedSource(quote=None), clock, tmp_path).run(
+        order, dry_run=False
+    )
+    assert report["state"] == "STOPPED"
+    assert report["errors"][0]["code"] == "EXEC_NO_QUOTE"
+    assert report["errors"][0]["details"]["reason"] == "missing"
+    assert writes(service) == 0
+    assert audit_rows(service) == []
+    stopped = [row for row in journal_rows(tmp_path) if row["row"] == "run_stopped"]
+    assert stopped and stopped[-1]["code"] == "EXEC_NO_QUOTE"
+
+
+@sync
+async def test_a_connector_without_a_touch_is_unsupported_with_zero_sends(
+    tmp_path: Path,
+) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock, venue_cls=NoQuoteMemoryFake)
+    order = parent(
+        "best-bid-ask",
+        window=Window(T0, T0 + timedelta(minutes=5), timedelta(minutes=5)),
+    )
+    report = await runtime(service, FixedSource(quote=None), clock, tmp_path).run(
+        order, dry_run=False
+    )
+    assert report["state"] == "STOPPED"
+    assert report["errors"][0]["details"]["reason"] == "unsupported"
+    assert writes(service) == 0
+
+
+@sync
+async def test_a_stale_touch_is_a_no_quote_refusal(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    quote = Quote(
+        "BTCUSDT",
+        bid=Decimal("30999.95"),
+        ask=Decimal("31000.05"),
+        bid_size=Decimal("1"),
+        ask_size=Decimal("1"),
+        at=T0 - timedelta(seconds=30),
+    )
+
+    class StaleSource(FixedSource):
+        async def snapshot(self, target: str, symbol: str, at: datetime) -> Snapshot:
+            del target, symbol
+            return _snapshot(at, quote, Decimal("31000"), ())
+
+    order = parent(
+        "best-bid-ask",
+        window=Window(T0, T0 + timedelta(minutes=5), timedelta(minutes=5)),
+    )
+    report = await runtime(service, StaleSource(), clock, tmp_path).run(order, dry_run=False)
+    assert report["state"] == "STOPPED"
+    assert report["errors"][0]["details"]["reason"] == "stale"
+    assert writes(service) == 0
+
+
+@sync
+async def test_a_slice_too_small_is_refused_before_the_plan_row(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    engine = runtime(service, FixedSource(), clock, tmp_path)
+    with pytest.raises(ExecutionSliceTooSmall):
+        await engine.run(parent(qty=Decimal("0.005")), dry_run=False)
+    assert not journal_path(tmp_path, "fake", "main").exists()
+    assert writes(service) == 0
+
+
+@sync
+async def test_an_unknown_algorithm_is_exec_param(tmp_path: Path) -> None:
+    clock = FakeClock(T0)
+    service = await make_service(tmp_path, clock)
+    with pytest.raises(ExecutionParam) as caught:
+        await runtime(service, FixedSource(), clock, tmp_path).run(parent("nope"))
+    assert caught.value.details["field"] == "algo"

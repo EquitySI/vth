@@ -1,0 +1,334 @@
+"""Spec 35 C20/C21/C22: the Quote model, the service read and behaviour 29."""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+from collections.abc import Awaitable, Callable
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vector_trading.connectors.contract import ConnectorContract
+from vector_trading.connectors.credentials import MemoryStore
+from vector_trading.connectors.errors import ConnectorConfigError, VenueUnavailable
+from vector_trading.connectors.fake import FakeConnector
+from vector_trading.connectors.models import (
+    Capabilities,
+    ConnectorConfig,
+    Environment,
+    OrderType,
+    Quote,
+    TimeInForce,
+)
+from vector_trading.connectors.service import ConnectorService
+
+T0 = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
+CREDS = {"api_key": "public-key-1234", "api_secret": "secret-value-1234"}
+TARGET = "fake:main"
+
+
+def sync(func: Callable[..., Awaitable[None]]) -> Callable[..., None]:
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> None:
+        asyncio.run(func(*args, **kwargs))  # type: ignore[arg-type]
+
+    return wrapper
+
+
+class MemoryFake(FakeConnector):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs["root"] = None
+        super().__init__(*args, **kwargs)
+
+
+class NoQuoteFake(MemoryFake):
+    """A venue without a touch: the flag is false and ``quote`` returns ``None``."""
+
+    capabilities = replace(FakeConnector.capabilities, supports_quote=False)
+
+    async def quote(self, symbol: str) -> Quote | None:
+        return None
+
+
+def config(cls: type[FakeConnector] = MemoryFake) -> ConnectorConfig:
+    return ConnectorConfig(
+        connector_id=cls.id,
+        account="main",
+        environment=Environment.SANDBOX,
+        fields=CREDS,
+    )
+
+
+def test_quote_is_decimal_only_and_aware_utc() -> None:
+    quote = Quote(
+        "BTCUSDT",
+        bid=Decimal("30999.95"),
+        ask=Decimal("31000.05"),
+        bid_size=Decimal("1"),
+        ask_size=Decimal("2"),
+        at=T0,
+    )
+    assert quote.to_dict() == {
+        "symbol": "BTCUSDT",
+        "bid": "30999.95",
+        "ask": "31000.05",
+        "bid_size": "1",
+        "ask_size": "2",
+        "at": "2026-01-05T09:00:00Z",
+    }
+    with pytest.raises(TypeError, match="floats are rejected"):
+        Quote("BTCUSDT", 1.0, Decimal("2"), Decimal("1"), Decimal("1"), T0)
+    with pytest.raises(ValueError, match="timezone-aware UTC"):
+        Quote(
+            "BTCUSDT",
+            Decimal("1"),
+            Decimal("2"),
+            Decimal("1"),
+            Decimal("1"),
+            T0.replace(tzinfo=None),
+        )
+    # An inverted touch is legal evidence; behaviour 29 and the runtime refuse it.
+    inverted = Quote("BTCUSDT", Decimal("2"), Decimal("1"), Decimal("1"), Decimal("1"), T0)
+    assert inverted.bid > inverted.ask
+
+
+def test_the_capability_defaults_to_false_and_serializes() -> None:
+    caps = Capabilities(
+        markets=("spot",),
+        order_types=(OrderType.MARKET,),
+        tifs=(TimeInForce.DAY,),
+        environments=(Environment.SANDBOX,),
+    )
+    assert caps.supports_quote is False
+    assert caps.to_dict()["supports_quote"] is False
+    assert FakeConnector.capabilities.supports_quote is True
+
+
+@sync
+async def test_the_fake_answers_a_touch_with_no_write_and_no_audit_row(tmp_path: Path) -> None:
+    service = ConnectorService(
+        tmp_path,
+        store=MemoryStore(),
+        clock=lambda: T0,
+        monotonic=lambda: 0.0,
+        connectors={"fake": MemoryFake},
+    )
+    service.add_account(
+        TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
+    )
+    await service.auth(TARGET)
+    venue: Any = service._open[TARGET]
+    writes = venue.transport.writes
+    quote = await service.quote(TARGET, "BTCUSDT")
+    assert isinstance(quote, Quote)
+    assert quote.bid < quote.ask
+    assert quote.at == T0
+    assert venue.transport.writes == writes
+    assert service.audit(TARGET).read() == []
+    assert service.supports_quote(TARGET) is True
+
+
+@sync
+async def test_quote_is_allowed_while_halted(tmp_path: Path) -> None:
+    service = ConnectorService(
+        tmp_path,
+        store=MemoryStore(),
+        clock=lambda: T0,
+        monotonic=lambda: 0.0,
+        connectors={"fake": MemoryFake},
+    )
+    service.add_account(
+        TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
+    )
+    await service.auth(TARGET)
+    service.halt(TARGET, reason="test")
+    assert await service.quote(TARGET, "BTCUSDT") is not None
+    assert service.audit(TARGET).read() == []
+
+
+@sync
+async def test_a_connector_without_the_flag_is_never_asked(tmp_path: Path) -> None:
+    class Probe(NoQuoteFake):
+        called = False
+
+        async def quote(self, symbol: str) -> Quote | None:
+            Probe.called = True
+            raise AssertionError("the service asked a connector without supports_quote")
+
+    service = ConnectorService(
+        tmp_path,
+        store=MemoryStore(),
+        clock=lambda: T0,
+        monotonic=lambda: 0.0,
+        connectors={"fake": Probe},
+    )
+    service.add_account(
+        TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
+    )
+    assert await service.quote(TARGET, "BTCUSDT") is None
+    assert service.supports_quote(TARGET) is False
+    assert Probe.called is False
+
+
+@sync
+async def test_a_venue_error_keeps_its_code_and_a_non_quote_is_a_config_error(
+    tmp_path: Path,
+) -> None:
+    class Failing(MemoryFake):
+        async def quote(self, symbol: str) -> Quote | None:
+            raise VenueUnavailable("the fake venue is down.")
+
+    service = ConnectorService(
+        tmp_path,
+        store=MemoryStore(),
+        clock=lambda: T0,
+        monotonic=lambda: 0.0,
+        connectors={"fake": Failing},
+    )
+    service.add_account(
+        TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
+    )
+    await service.auth(TARGET)
+    with pytest.raises(VenueUnavailable) as caught:
+        await service.quote(TARGET, "BTCUSDT")
+    assert caught.value.code == "VENUE_UNAVAILABLE"
+    await service.aclose()
+
+    class Wrong(MemoryFake):
+        async def quote(self, symbol: str) -> Any:
+            return "not a quote"
+
+    service = ConnectorService(
+        tmp_path,
+        store=MemoryStore(),
+        clock=lambda: T0,
+        monotonic=lambda: 0.0,
+        connectors={"fake": Wrong},
+    )
+    service.add_account(
+        TARGET, environment="sandbox", fields=CREDS, max_order_value=Decimal("10000")
+    )
+    await service.auth(TARGET)
+    with pytest.raises(ConnectorConfigError) as wrong:
+        await service.quote(TARGET, "BTCUSDT")
+    assert wrong.value.details["field"] == "quote"
+
+
+class _Contract(ConnectorContract):
+    """The behaviour-29 harness without pytest fixtures: the method is called directly."""
+
+    def credentials(self) -> dict[str, str]:
+        return CREDS
+
+    def bad_credentials(self) -> dict[str, str]:
+        return {**CREDS, "api_secret": "wrong"}
+
+
+def test_behaviour_29_passes_for_a_declared_touch_and_for_none() -> None:
+    contract = _Contract()
+    quoted = MemoryFake(config())
+    contract.test_29_quote_matches_the_flag(quoted, quoted.transport)  # type: ignore[arg-type]
+    quiet = NoQuoteFake(config(NoQuoteFake))
+    contract.test_29_quote_matches_the_flag(quiet, quiet.transport)  # type: ignore[arg-type]
+
+
+def test_behaviour_29_fails_an_inverted_or_non_quote_answer() -> None:
+    contract = _Contract()
+
+    class Inverted(MemoryFake):
+        async def quote(self, symbol: str) -> Quote | None:
+            return Quote(symbol, Decimal("2"), Decimal("1"), Decimal("1"), Decimal("1"), self.now())
+
+    inverted = Inverted(config())
+    with pytest.raises(AssertionError, match="not below ask"):
+        contract.test_29_quote_matches_the_flag(inverted, inverted.transport)
+
+    class NonQuote(MemoryFake):
+        async def quote(self, symbol: str) -> Any:
+            return Decimal("1")
+
+    non_quote = NonQuote(config())
+    with pytest.raises(AssertionError, match="not Quote"):
+        contract.test_29_quote_matches_the_flag(non_quote, non_quote.transport)
+
+    class LyingNoQuote(NoQuoteFake):
+        async def quote(self, symbol: str) -> Quote | None:
+            return Quote(symbol, Decimal("1"), Decimal("2"), Decimal("1"), Decimal("1"), self.now())
+
+    lying = LyingNoQuote(config(LyingNoQuote))
+    with pytest.raises(AssertionError, match="did not return None"):
+        contract.test_29_quote_matches_the_flag(lying, lying.transport)
+
+
+@pytest.mark.parametrize(
+    ("age_seconds", "expected"),
+    [(0, Decimal("31000.02")), (30, Decimal("30999.123456789"))],
+)
+@sync
+async def test_the_core_source_uses_a_fresh_mid_and_a_bar_close_otherwise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, age_seconds: int, expected: Decimal
+) -> None:
+    from vector_trading.services import ohlcv
+    from vector_trading.services.execution import source as source_module
+    from vector_trading.services.settings import Settings
+
+    quote = Quote(
+        "BTCUSDT",
+        bid=Decimal("31000.01"),
+        ask=Decimal("31000.03"),
+        bid_size=Decimal("1"),
+        ask_size=Decimal("1"),
+        at=T0 - timedelta(seconds=age_seconds),
+    )
+
+    class StubService:
+        async def instruments(self, target: str) -> list[dict[str, Any]]:
+            del target
+            return [
+                {
+                    "symbol": "BTCUSDT",
+                    "tick_size": "0.01",
+                    "step_size": "0.001",
+                    "min_qty": "0.001",
+                    "max_qty": "1000",
+                    "min_notional": "10",
+                }
+            ]
+
+        async def quote(self, target: str, symbol: str) -> Quote | None:
+            del target, symbol
+            return quote
+
+    def bars(*args: Any, **kwargs: Any) -> dict[str, list[Any]]:
+        del args, kwargs
+        return {
+            "datetime": ["2026-01-05T08:58:00Z", "2026-01-05T08:59:00Z"],
+            "close": [30990.5, 30999.123456789],
+            "volume": [12.5, 13.0],
+        }
+
+    monkeypatch.setattr(ohlcv, "bars", bars)
+    settings = Settings(
+        home=tmp_path,
+        data_dir=tmp_path / "data",
+        alphas_dir=tmp_path / "alphas",
+        profiles_dir=tmp_path / "profiles",
+        db_path=tmp_path / "data" / "vt.sqlite",
+        max_jobs=1,
+        max_upload_mb=1,
+    )
+    core = source_module.CoreSource(StubService(), settings)  # type: ignore[arg-type]
+    snapshot = await core.snapshot("fake:main", "BTCUSDT", T0)
+    assert snapshot.reference_price == expected
+    assert snapshot.quote is quote
+    history = await core.history("fake:main", "BTCUSDT", before=T0)
+    assert [item[1] for item in history] == [
+        Decimal("30990.5"),
+        Decimal("30999.123456789"),
+    ]
+    assert all(isinstance(item[2], Decimal) for item in history)

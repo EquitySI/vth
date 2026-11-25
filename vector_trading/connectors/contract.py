@@ -4,7 +4,8 @@
 A venue package (or a fake) subclasses ``ConnectorContract`` in its own test module, provides the
 ``config``, ``connector`` and ``transport`` fixtures, and overrides the small hooks for its
 credentials. The tests below are the 25 behaviours of Spec 33 section 9 plus behaviours 27 and 28
-of Spec 34 section 10 (one copy of the mapping, the environment fence); they are the only thing
+of Spec 34 section 10 (one copy of the mapping, the environment fence) and behaviour 29 of
+Spec 35 (the touch, C22); they are the only thing
 that makes two venues comparable. Nothing here touches a network: the ``transport`` is whatever
 records the venue's requests (an in-memory fake or an HTTP mock).
 """
@@ -23,6 +24,7 @@ import logging
 import re
 import sys
 from dataclasses import fields, is_dataclass, replace
+from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, ParamSpec, Protocol, TypeVar
@@ -57,6 +59,7 @@ from vector_trading.connectors.models import (
     OrderStatus,
     OrderType,
     Position,
+    Quote,
     Side,
 )
 from vector_trading.connectors.venues import SEALED, SEALED_PREFIXES, install_for
@@ -1212,6 +1215,55 @@ class ConnectorContract:
                 f"a log record leaked the venue echo marker in {record.name}: {text!r}; "
                 "sanitize venue strings before the log call (Spec 33 D7)."
             )
+
+    # ------------------------------------------------------------------ 29: the touch
+
+    @_sync
+    async def test_29_quote_matches_the_flag(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        """C22 behaviour 29: a declared touch is a valid ``Quote`` and writes nothing.
+
+        A connector whose ``supports_quote`` is false must return ``None`` without touching the
+        venue; the executor's ``EXEC_NO_QUOTE`` is the refusal that follows. A true flag must
+        answer a ``Quote`` with ``Decimal`` fields, ``bid < ask``, positive prices and sizes, an
+        aware UTC ``at`` and a sanitised symbol, and the read must not count as a venue write.
+        """
+        cls = type(connector)
+        if not cls.capabilities.supports_quote:
+            assert await connector.quote("ZZZ") is None, (
+                f"connector '{cls.id}' does not support quotes but did not return None."
+            )
+            return
+        instrument = await self._ready(connector)
+        writes = transport.writes
+        quote = await connector.quote(instrument.symbol)
+        assert isinstance(quote, Quote), (
+            f"connector '{cls.id}' declares supports_quote but returned "
+            f"{type(quote).__name__}, not Quote."
+        )
+        for name in ("bid", "ask", "bid_size", "ask_size"):
+            value = getattr(quote, name)
+            assert isinstance(value, Decimal), (
+                f"Quote.{name} is {type(value).__name__}, not Decimal."
+            )
+        assert quote.bid > 0 and quote.ask > 0, f"Quote prices must be positive: {quote}."
+        assert quote.bid_size > 0 and quote.ask_size > 0, f"Quote sizes must be positive: {quote}."
+        assert quote.bid < quote.ask, f"Quote bid {quote.bid} is not below ask {quote.ask}."
+        offset = quote.at.utcoffset()
+        assert quote.at.tzinfo is not None and offset is not None and offset == timedelta(0), (
+            f"Quote.at {quote.at!r} must be aware UTC."
+        )
+        assert quote.symbol == instrument.symbol, (
+            f"Quote.symbol {quote.symbol!r} does not name the requested {instrument.symbol!r}."
+        )
+        assert self.secret_marker not in quote.symbol
+        if self.echo_marker is not None:
+            assert self.echo_marker not in json.dumps(quote.to_dict())
+        _walk(quote.to_dict(), "Quote")
+        assert transport.writes == writes, (
+            f"connector '{cls.id}' counted a venue write while reading a Quote; a touch is a read."
+        )
 
     # ------------------------------------------------------------------ 27: one copy
 

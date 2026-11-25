@@ -8,6 +8,7 @@ and are written as ISO-8601 with ``Z``. Every model is a frozen value object wit
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -37,6 +38,7 @@ __all__ = [
     "OrderStatus",
     "OrderType",
     "Position",
+    "Quote",
     "Side",
     "TimeInForce",
 ]
@@ -280,6 +282,7 @@ class Capabilities:
     supports_cancel: bool = True
     supports_partial_fill: bool = False
     supports_stream: bool = False
+    supports_quote: bool = False
     instrument_source: str = "static"
     notes: str = ""
 
@@ -315,6 +318,7 @@ class Capabilities:
             "supports_cancel": self.supports_cancel,
             "supports_partial_fill": self.supports_partial_fill,
             "supports_stream": self.supports_stream,
+            "supports_quote": self.supports_quote,
             "instrument_source": self.instrument_source,
             "notes": self.notes,
         }
@@ -406,6 +410,24 @@ class Constraints:
             "min_notional": _money(self.min_notional),
         }
 
+    @classmethod
+    def from_document(cls, document: Mapping[str, Any]) -> Constraints:
+        """Project an instrument document (as ``ConnectorService.instruments`` returns it).
+
+        The one derivation of ``Constraints`` from JSON, shared by ``services/live.py`` and the
+        execution source. It raises ``ValueError`` for a missing or malformed field; a caller
+        that owns the user-facing message adds it, and a float can never slip through because
+        every field is parsed from its decimal string.
+        """
+        return cls(
+            symbol=str(document["symbol"]),
+            tick_size=Decimal(str(document["tick_size"])),
+            step_size=Decimal(str(document["step_size"])),
+            min_qty=Decimal(str(document["min_qty"])),
+            max_qty=Decimal(str(document["max_qty"])),
+            min_notional=Decimal(str(document["min_notional"])),
+        )
+
     def not_applicable(
         self, request: OrderRequest, market_price: Decimal | None = None
     ) -> tuple[str, ...]:
@@ -485,6 +507,44 @@ class Constraints:
                     f"notional {notional} is below min_notional {self.min_notional}.",
                 )
         return problems
+
+
+@dataclass(frozen=True)
+class Quote:
+    """One touch of a symbol (Spec 35 C20): bid, ask, sizes and the reading time.
+
+    Prices and sizes are ``Decimal``; a float is refused. ``at`` is aware UTC. A venue that
+    cannot prove its touch leaves ``Capabilities.supports_quote`` false and returns ``None``
+    from ``Connector.quote``. The model does not force ``bid < ask``: an inverted touch is a
+    venue fault the executor refuses (``EXEC_NO_QUOTE``), not a construction error that would
+    lose the evidence.
+    """
+
+    symbol: str
+    bid: Decimal
+    ask: Decimal
+    bid_size: Decimal
+    ask_size: Decimal
+    at: datetime
+
+    def __post_init__(self) -> None:
+        _text("symbol", self.symbol)
+        for name in ("bid", "ask", "bid_size", "ask_size"):
+            value = _decimal(name, getattr(self, name))
+            assert value is not None  # noqa: S101 - required above
+            object.__setattr__(self, name, value)
+        object.__setattr__(self, "at", _datetime("at", self.at))
+
+    def to_dict(self) -> dict[str, Any]:
+        """The quote document with money as strings and ``Z`` datetimes."""
+        return {
+            "symbol": self.symbol,
+            "bid": _money(self.bid),
+            "ask": _money(self.ask),
+            "bid_size": _money(self.bid_size),
+            "ask_size": _money(self.ask_size),
+            "at": _iso_z(self.at),
+        }
 
 
 @dataclass(frozen=True)

@@ -72,6 +72,7 @@ from vector_trading.connectors.models import (
     OrderStatus,
     OrderType,
     Position,
+    Quote,
     TimeInForce,
 )
 from vector_trading.connectors.registry import register
@@ -192,6 +193,7 @@ _CAPABILITIES = Capabilities(
     supports_cancel=True,
     supports_partial_fill=False,
     supports_stream=False,
+    supports_quote=True,
     instrument_source="static",
     notes="Deterministic in-memory venue for tests and CI; it never makes a network call.",
 )
@@ -1147,6 +1149,28 @@ class _FakeBase(Connector):
         if end == start:
             return FillsPage((), cursor)
         return FillsPage(tuple(fills[start:end]), str(end))
+
+    async def quote(self, symbol: str) -> Quote | None:
+        """A deterministic touch around the mark: five ticks either side, 1.0 size each.
+
+        The fake is the only venue that proves ``best-bid-ask`` until EXE-05 gives the real
+        venues a touch (Spec 35 section 9). It is an authenticated read and never a write.
+        """
+        self._maybe_fail()
+        self._restore()
+        self.require_authenticated()
+        instrument = self._instrument(symbol)
+        self._request("GET", "/quote")
+        mark = _MARK_PRICES[symbol]
+        spread = instrument.tick_size * 5
+        return Quote(
+            symbol=self._sanitize(symbol, limit=32),
+            bid=mark - spread,
+            ask=mark + spread,
+            bid_size=Decimal("1"),
+            ask_size=Decimal("1"),
+            at=self.now(),
+        )
 
     async def doctor(self) -> list[Check]:
         """Return the four Spec 33 checks without touching the network."""
