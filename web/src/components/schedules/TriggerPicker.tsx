@@ -1,5 +1,6 @@
 import { useId } from "react";
 import type { ScheduleTrigger, TriggerInput } from "../../api/schedules-types";
+import { type MessageKey, useI18n } from "../../lib/i18n";
 
 export type TriggerKind = "once" | "interval" | "cron";
 export type IntervalUnit = "m" | "h" | "d";
@@ -186,10 +187,10 @@ export function sameTriggerState(a: TriggerState, b: TriggerState): boolean {
   return a.cron.trim() === b.cron.trim() && (a.tz.trim() || browserTimeZone()) === (b.tz.trim() || browserTimeZone());
 }
 
-const KINDS: { id: TriggerKind; label: string }[] = [
-  { id: "once", label: "Once" },
-  { id: "interval", label: "Every" },
-  { id: "cron", label: "Cron" },
+const KINDS: { id: TriggerKind; label: MessageKey }[] = [
+  { id: "once", label: "schedules.kindOnce" },
+  { id: "interval", label: "schedules.kindEvery" },
+  { id: "cron", label: "schedules.kindCron" },
 ];
 
 export interface TriggerPickerProps {
@@ -201,12 +202,13 @@ export interface TriggerPickerProps {
 
 /** The trigger picker of Spec 32 12.4: Once, Every or Cron in a radiogroup. */
 export function TriggerPicker({ value, onChange, error }: TriggerPickerProps) {
+  const { t } = useI18n();
   const listId = useId();
   const set = (patch: Partial<TriggerState>) => onChange({ ...value, ...patch });
 
   return (
     <div data-testid="trigger-picker" className="flex flex-col gap-3">
-      <div className="seg" role="radiogroup" aria-label="Trigger">
+      <div className="seg" role="radiogroup" aria-label={t("schedules.trigger")}>
         {KINDS.map((kind) => (
           <button
             key={kind.id}
@@ -216,18 +218,18 @@ export function TriggerPicker({ value, onChange, error }: TriggerPickerProps) {
             className={value.kind === kind.id ? "on" : ""}
             onClick={() => set({ kind: kind.id })}
           >
-            {kind.label}
+            {t(kind.label)}
           </button>
         ))}
       </div>
 
       {value.kind === "once" && (
         <label className="flex flex-col gap-1 text-xs text-muted">
-          <span>Once at</span>
+          <span>{t("schedules.onceAt")}</span>
           <input
             type="datetime-local"
             className="input"
-            aria-label="Once at"
+            aria-label={t("schedules.onceAt")}
             value={value.at}
             onChange={(e) => set({ at: e.target.value })}
           />
@@ -238,58 +240,58 @@ export function TriggerPicker({ value, onChange, error }: TriggerPickerProps) {
         <>
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex w-28 flex-col gap-1 text-xs text-muted">
-              <span>Every</span>
+              <span>{t("schedules.kindEvery")}</span>
               <input
                 type="number"
                 min={5}
                 className="input"
-                aria-label="Every"
+                aria-label={t("schedules.kindEvery")}
                 value={value.every}
                 onChange={(e) => set({ every: e.target.value })}
               />
             </label>
             <label className="flex flex-col gap-1 text-xs text-muted">
-              <span>Unit</span>
+              <span>{t("schedules.unit")}</span>
               <select
                 className="input"
-                aria-label="Every unit"
+                aria-label={t("schedules.everyUnit")}
                 value={value.unit}
                 onChange={(e) => set({ unit: e.target.value as IntervalUnit })}
               >
-                <option value="m">minutes</option>
-                <option value="h">hours</option>
-                <option value="d">days</option>
+                <option value="m">{t("schedules.minutes")}</option>
+                <option value="h">{t("schedules.hours")}</option>
+                <option value="d">{t("schedules.days")}</option>
               </select>
             </label>
           </div>
-          <p className="text-xs text-muted">At least 5 minutes</p>
+          <p className="text-xs text-muted">{t("schedules.atLeast5")}</p>
         </>
       )}
 
       {value.kind === "cron" && (
         <>
           <label className="flex flex-col gap-1 text-xs text-muted">
-            <span>Cron expression</span>
+            <span>{t("schedules.cronExpression")}</span>
             <input
               type="text"
               className="input font-mono"
-              aria-label="Cron expression"
+              aria-label={t("schedules.cronExpression")}
               placeholder="0 9 * * 1-5"
               value={value.cron}
               onChange={(e) => set({ cron: e.target.value })}
             />
           </label>
-          <p className="text-xs text-muted">minute hour day month weekday, for example 0 9 * * 1-5</p>
+          <p className="text-xs text-muted">{t("schedules.cronHint")}</p>
         </>
       )}
 
       {value.kind !== "interval" && (
         <label className="flex flex-col gap-1 text-xs text-muted">
-          <span>Time zone</span>
+          <span>{t("schedules.timeZone")}</span>
           <input
             type="text"
             className="input font-mono"
-            aria-label="Time zone"
+            aria-label={t("schedules.timeZone")}
             list={listId}
             value={value.tz}
             onChange={(e) => set({ tz: e.target.value })}

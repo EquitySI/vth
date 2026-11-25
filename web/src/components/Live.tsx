@@ -3,6 +3,7 @@ import { Radio } from "lucide-react";
 import { errorText } from "../api/client";
 import { datasetQuotes, startLive } from "../api/commands";
 import { cancelJob, liveJobFor, useJobs } from "../api/jobs";
+import { useI18n } from "../lib/i18n";
 import { DataTable } from "./DataTable";
 
 const RUNNING = ["queued", "running"];
@@ -15,6 +16,7 @@ export function useLiveIds(): Set<string> {
 
 /** Starts or stops the realtime feed of a dataset. */
 export function LiveButton({ id, onError }: { id: string; onError?: (message: string) => void }) {
+  const { t } = useI18n();
   const jobs = useJobs();
   const on = useLiveIds().has(id);
   const toggle = () => {
@@ -27,14 +29,15 @@ export function LiveButton({ id, onError }: { id: string; onError?: (message: st
     }
   };
   return (
-    <button className={`btn ${on ? "border-good text-good" : ""}`} title={on ? "Stop the realtime feed" : "Keep this dataset current with a realtime feed"} onClick={toggle}>
-      <Radio size={14} className={on ? "animate-pulse" : ""} /> {on ? "Live" : "Go live"}
+    <button className={`btn ${on ? "border-good text-good" : ""}`} title={t(on ? "live.stopTitle" : "live.startTitle")} onClick={toggle}>
+      <Radio size={14} className={on ? "animate-pulse" : ""} /> {t(on ? "live.on" : "live.goLive")}
     </button>
   );
 }
 
 /** Latest prices of the dataset's symbols from the vendor, refreshed every few seconds. */
 export function LiveTab({ id }: { id: string }) {
+  const { t } = useI18n();
   const live = useLiveIds().has(id);
   const quotes = useQuery({
     queryKey: ["quotes", id],
@@ -45,15 +48,13 @@ export function LiveTab({ id }: { id: string }) {
   return (
     <div className="space-y-3">
       <div className="text-sm text-muted">
-        {live
-          ? "The realtime feed is running: each bar that closes is added to this dataset, and the prices below follow the market."
-          : "The realtime feed is stopped. Press Go live to add each new closed bar to this dataset as it happens."}
+        {t(live ? "live.runningAbout" : "live.stoppedAbout")}
       </div>
       {quotes.isError && <pre className="whitespace-pre-wrap text-sm text-bad">{errorText(quotes.error)}</pre>}
-      {quotes.isLoading && <div className="text-sm text-muted">Loading prices…</div>}
+      {quotes.isLoading && <div className="text-sm text-muted">{t("live.loading")}</div>}
       {quotes.data && (
         <DataTable
-          columns={["symbol", "price", "change %", "volume", "session", "at"]}
+          columns={[t("live.colSymbol"), t("live.colPrice"), t("live.colChange"), t("live.colVolume"), t("live.colSession"), t("live.colAt")]}
           rows={quotes.data.map((q) => [q.symbol, q.price, q.change_pct, q.volume, q.session, q.at?.slice(11, 19) ?? ""])}
           max="32rem"
         />

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import type { BotInfo, Department } from "../../api/bots-types";
+import { useI18n } from "../../lib/i18n";
 import { Modal } from "../ui";
 
 export interface MoveBotDialogProps {
@@ -10,6 +11,7 @@ export interface MoveBotDialogProps {
 }
 
 export function MoveBotDialog({ bot, departments, onClose, onMove }: MoveBotDialogProps) {
+  const { t } = useI18n();
   const [targetDept, setTargetDept] = useState(bot.department ?? "unassigned");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,18 +34,20 @@ export function MoveBotDialog({ bot, departments, onClose, onMove }: MoveBotDial
     }
   };
 
+  const [before, after] = t("bots.moveChoose").split("{name}");
+
   return (
     <Modal
-      title={`Move bot ${bot.name}`}
+      title={t("bots.moveTitle", { name: bot.name })}
       onClose={onClose}
       width={420}
       footer={
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("bots.cancel")}
           </button>
           <button type="submit" form="move-bot-form" className="btn btn-primary" disabled={busy}>
-            {busy ? "Moving…" : "Move"}
+            {t(busy ? "bots.moving" : "bots.move")}
           </button>
         </div>
       }
@@ -52,18 +56,18 @@ export function MoveBotDialog({ bot, departments, onClose, onMove }: MoveBotDial
         {error && <div className="text-bad text-xs bg-bad-bg p-2.5 rounded-lg">{error}</div>}
 
         <p className="text-xs text-muted">
-          Choose a department to move <strong className="text-fg">{bot.name}</strong> to:
+          {before}<strong className="text-fg">{bot.name}</strong>{after}
         </p>
 
         <div>
-          <label className="block text-xs font-medium text-muted mb-1">Destination Department</label>
+          <label className="block text-xs font-medium text-muted mb-1">{t("bots.destination")}</label>
           <select
             className="input"
             value={targetDept}
             onChange={(e) => setTargetDept(e.target.value)}
             autoFocus
           >
-            <option value="unassigned">No department</option>
+            <option value="unassigned">{t("bots.noDepartment")}</option>
             {departments.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}

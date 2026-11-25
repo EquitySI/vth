@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import type { BotInfo, Department, DepartmentEditInput } from "../../api/bots-types";
+import { useI18n } from "../../lib/i18n";
 import { Modal } from "../ui";
 
 export interface ManageDepartmentDialogProps {
@@ -16,6 +17,7 @@ export function ManageDepartmentDialog({
   onClose,
   onSave,
 }: ManageDepartmentDialogProps) {
+  const { t } = useI18n();
   const [head, setHead] = useState(department.head ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,14 +34,14 @@ export function ManageDepartmentDialog({
     ? null
     : head && selected
       ? {
-          title: `Make ${selected} the head of ${department.name}?`,
-          body: `${selected} will manage the bots of ${department.name}: read and change their instructions, skills, memory, files and settings, enable and disable them, create new bots in ${department.name}, take bots out of it, hand them tasks and manage their schedules.`,
-          extra: current ? `${current} stops being the head.` : null,
+          title: t("bots.makeHeadTitle", { bot: selected, dept: department.name }),
+          body: t("bots.headPowers", { bot: selected, dept: department.name }),
+          extra: current ? t("bots.stopsBeingHead", { name: current }) : null,
         }
       : current
         ? {
-            title: `Stop ${current} being the head of ${department.name}?`,
-            body: `${current} keeps its own data and chats but can no longer manage the other bots of ${department.name}.`,
+            title: t("bots.stopHeadTitle", { bot: current, dept: department.name }),
+            body: t("bots.keepsData", { bot: current, dept: department.name }),
             extra: null,
           }
         : null;
@@ -60,13 +62,13 @@ export function ManageDepartmentDialog({
 
   return (
     <Modal
-      title={`Manage ${department.name}`}
+      title={t("bots.manageTitle", { name: department.name })}
       onClose={onClose}
       width={520}
       footer={
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("bots.cancel")}
           </button>
           <button
             type="submit"
@@ -74,7 +76,7 @@ export function ManageDepartmentDialog({
             className="btn btn-primary"
             disabled={!changed || busy}
           >
-            {busy ? "Saving…" : "Save"}
+            {t(busy ? "bots.saving" : "bots.save")}
           </button>
         </div>
       }
@@ -97,7 +99,7 @@ export function ManageDepartmentDialog({
 
         <div>
           <label className="block text-xs font-medium text-muted mb-1" htmlFor="manage-head">
-            Head
+            {t("bots.head")}
           </label>
           <select
             id="manage-head"
@@ -105,7 +107,7 @@ export function ManageDepartmentDialog({
             value={head}
             onChange={(e) => setHead(e.target.value)}
           >
-            <option value="">No head</option>
+            <option value="">{t("bots.noHead")}</option>
             {memberBots.map((member) => (
               <option key={member.id} value={member.id}>
                 {member.name}
@@ -115,23 +117,21 @@ export function ManageDepartmentDialog({
         </div>
 
         <p className="text-sm text-fg">
-          A head cannot touch other departments or the chief of staff, cannot change who is head,
-          cannot give a bot platform access or extra arguments, and cannot delete a bot without
-          your confirmation.
+          {t("bots.headLimits")}
         </p>
 
         <div className="flex flex-col gap-1 text-sm">
           {head ? (
             <Link className="link" to={`/bots/${head}?tab=chat`}>
-              Chat with the head
+              {t("bots.chatWithHead")}
             </Link>
           ) : (
             <span className="text-muted" aria-disabled="true">
-              Chat with the head
+              {t("bots.chatWithHead")}
             </span>
           )}
           <Link className="link" to={`/bots/schedules?department=${department.id}`}>
-            Schedules of this department
+            {t("bots.departmentSchedules")}
           </Link>
         </div>
       </form>

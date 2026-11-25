@@ -1,7 +1,9 @@
 import React, { useState } from "react";
 import { defaultName, validateDepartmentId } from "../../api/bots";
 import type { Department, DepartmentCreateInput, DepartmentEditInput } from "../../api/bots-types";
+import { useI18n } from "../../lib/i18n";
 import { Modal } from "../ui";
+import { idError } from "./idError";
 
 export interface DepartmentDialogProps {
   department?: Department | null; // null for create
@@ -16,6 +18,7 @@ export function DepartmentDialog({
   onCreate,
   onEdit,
 }: DepartmentDialogProps) {
+  const { t } = useI18n();
   const isEditing = Boolean(department);
   const [id, setId] = useState(department?.id ?? "");
   const [name, setName] = useState(department?.name ?? "");
@@ -64,13 +67,13 @@ export function DepartmentDialog({
 
   return (
     <Modal
-      title={isEditing ? "Edit department" : "New department"}
+      title={t(isEditing ? "bots.editDepartment" : "bots.newDepartment")}
       onClose={onClose}
       width={460}
       footer={
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("bots.cancel")}
           </button>
           <button
             type="submit"
@@ -78,7 +81,7 @@ export function DepartmentDialog({
             className="btn btn-primary"
             disabled={(!isEditing && (!id || Boolean(idValidation))) || busy}
           >
-            {busy ? "Saving…" : isEditing ? "Save" : "Create"}
+            {t(busy ? "bots.saving" : isEditing ? "bots.save" : "bots.create")}
           </button>
         </div>
       }
@@ -89,35 +92,35 @@ export function DepartmentDialog({
         {!isEditing ? (
           <div>
             <label className="block text-xs font-medium text-muted mb-1">
-              Department ID <span className="text-bad">*</span>
+              {t("bots.departmentId")} <span className="text-bad">*</span>
             </label>
             <input
               type="text"
               className="input font-mono"
-              placeholder="e.g. ops"
+              placeholder={t("bots.departmentIdExample")}
               value={id}
               onChange={(e) => handleIdChange(e.target.value)}
               autoFocus
             />
             {id && idValidation && (
               <p className="mt-1 text-xs text-bad" role="alert">
-                {idValidation}
+                {idError(t, idValidation)}
               </p>
             )}
           </div>
         ) : (
           <div>
-            <label className="block text-xs font-medium text-muted mb-1">Department ID</label>
+            <label className="block text-xs font-medium text-muted mb-1">{t("bots.departmentId")}</label>
             <input type="text" className="input font-mono" value={department?.id} disabled />
           </div>
         )}
 
         <div>
-          <label className="block text-xs font-medium text-muted mb-1">Name</label>
+          <label className="block text-xs font-medium text-muted mb-1">{t("bots.name")}</label>
           <input
             type="text"
             className="input"
-            placeholder="e.g. Operations"
+            placeholder={t("bots.departmentNameExample")}
             value={name}
             onChange={(e) => {
               setName(e.target.value);
@@ -127,10 +130,10 @@ export function DepartmentDialog({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-muted mb-1">Description</label>
+          <label className="block text-xs font-medium text-muted mb-1">{t("bots.description")}</label>
           <textarea
             className="input resize-none h-16"
-            placeholder="What this department does…"
+            placeholder={t("bots.departmentDescriptionHint")}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
@@ -138,9 +141,9 @@ export function DepartmentDialog({
 
         {isEditing && department && (
           <div>
-            <label className="block text-xs font-medium text-muted mb-1">Department Head</label>
+            <label className="block text-xs font-medium text-muted mb-1">{t("bots.departmentHead")}</label>
             <select className="input" value={head} onChange={(e) => setHead(e.target.value)}>
-              <option value="">None</option>
+              <option value="">{t("bots.none")}</option>
               {department.members.map((memberId) => (
                 <option key={memberId} value={memberId}>
                   {memberId}

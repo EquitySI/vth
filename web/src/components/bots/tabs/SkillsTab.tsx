@@ -10,7 +10,9 @@ import {
 } from "../../../api/bots";
 import type { SkillListItem } from "../../../api/bots-types";
 import { ApiError, errorText } from "../../../api/cli";
+import { useI18n } from "../../../lib/i18n";
 import { Badge, Empty, Loading, Modal } from "../../ui";
+import { idError } from "../idError";
 import type { BotTabProps } from "./index";
 
 function formatBytes(bytes: number | null | undefined): string {
@@ -21,6 +23,7 @@ function formatBytes(bytes: number | null | undefined): string {
 }
 
 export function SkillsTab({ bot }: BotTabProps) {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const listQuery = useQuery({
     queryKey: ["bots", bot.id, "skills"],
@@ -73,7 +76,7 @@ export function SkillsTab({ bot }: BotTabProps) {
   }, [detailQuery.data]);
 
   if (listQuery.isLoading) {
-    return <Loading label="Loading skills..." />;
+    return <Loading label={t("skills.loading")} />;
   }
 
   if (listQuery.isError) {
@@ -87,12 +90,13 @@ export function SkillsTab({ bot }: BotTabProps) {
           className="btn"
           onClick={() => void listQuery.refetch()}
         >
-          Retry
+          {t("bots.retry")}
         </button>
       </div>
     );
   }
 
+  const deleteText = t("skills.deleteAbout").split("{name}");
   const selectedSkill = skills.find((s) => s.name === selectedSkillName);
   const isDirty = text !== originalText;
 
@@ -100,7 +104,7 @@ export function SkillsTab({ bot }: BotTabProps) {
     e.preventDefault();
     const idErr = validateBotId(newSkillName);
     if (idErr) {
-      setNewSkillError(idErr);
+      setNewSkillError(idError(t, idErr));
       return;
     }
     setCreating(true);
@@ -183,7 +187,7 @@ Instructions for ${newSkillName}...
       {/* Left pane: skills list */}
       <div className="md:col-span-4 flex flex-col gap-3">
         <div className="flex items-center justify-between pb-2 border-b border-line">
-          <h2 className="text-sm font-semibold text-fg">Skills ({skills.length})</h2>
+          <h2 className="text-sm font-semibold text-fg">{t("skills.title", { n: skills.length })}</h2>
           <button
             type="button"
             className="btn btn-sm btn-primary"
@@ -193,12 +197,12 @@ Instructions for ${newSkillName}...
               setNewSkillOpen(true);
             }}
           >
-            <Plus size={13} /> New skill
+            <Plus size={13} /> {t("skills.new")}
           </button>
         </div>
 
         {skills.length === 0 ? (
-          <Empty>No skills yet.</Empty>
+          <Empty>{t("skills.empty")}</Empty>
         ) : (
           <div className="flex flex-col gap-1.5 overflow-y-auto max-h-[600px] pr-1">
             {skills.map((s: SkillListItem) => {
@@ -219,13 +223,13 @@ Instructions for ${newSkillName}...
                       {s.name}
                     </span>
                     {!s.valid && (
-                      <Badge kind="warn" title={s.problem ?? "Invalid skill"}>
-                        Invalid
+                      <Badge kind="warn" title={s.problem ?? t("skills.invalidTitle")}>
+                        {t("skills.invalid")}
                       </Badge>
                     )}
                   </div>
                   <p className="text-xs text-muted mt-1 line-clamp-2">
-                    {s.description || "No description"}
+                    {s.description || t("skills.noDescription")}
                   </p>
                   <div className="mt-1.5 flex items-center justify-between text-[11px] text-faint font-mono">
                     <span>{formatBytes(s.bytes)}</span>
@@ -241,7 +245,7 @@ Instructions for ${newSkillName}...
       <div className="md:col-span-8 flex flex-col gap-4">
         {selectedSkillName ? (
           detailQuery.isLoading ? (
-            <Loading label="Loading skill details..." />
+            <Loading label={t("skills.loadingOne")} />
           ) : detailQuery.isError ? (
             <div className="card p-6 border-line bg-panel flex flex-col items-center justify-center gap-3 text-center">
               <p className="text-bad text-sm font-medium whitespace-pre-wrap">
@@ -252,7 +256,7 @@ Instructions for ${newSkillName}...
                 className="btn"
                 onClick={() => void detailQuery.refetch()}
               >
-                Retry
+                {t("bots.retry")}
               </button>
             </div>
           ) : (
@@ -265,7 +269,7 @@ Instructions for ${newSkillName}...
                   <div className="flex items-center gap-2">
                     <AlertTriangle size={16} className="shrink-0" />
                     <span>
-                      SKILL.md changed since you opened it (maybe the bot edited it). Reload or overwrite.
+                      {t("editor.conflict", { file: "SKILL.md" })}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -275,7 +279,7 @@ Instructions for ${newSkillName}...
                       onClick={handleReload}
                       disabled={saving}
                     >
-                      Reload
+                      {t("editor.reload")}
                     </button>
                     <button
                       type="button"
@@ -283,7 +287,7 @@ Instructions for ${newSkillName}...
                       onClick={() => void handleSave(true)}
                       disabled={saving}
                     >
-                      Overwrite
+                      {t("editor.overwrite")}
                     </button>
                   </div>
                 </div>
@@ -311,7 +315,7 @@ Instructions for ${newSkillName}...
                     onClick={() => setConfirmDelete(true)}
                     disabled={saving}
                   >
-                    <Trash2 size={13} /> Delete
+                    <Trash2 size={13} /> {t("bots.delete")}
                   </button>
                   <button
                     type="button"
@@ -319,13 +323,13 @@ Instructions for ${newSkillName}...
                     onClick={() => void handleSave(false)}
                     disabled={saving || !isDirty}
                   >
-                    {saving ? "Saving…" : "Save"}
+                    {t(saving ? "bots.saving" : "bots.save")}
                   </button>
                 </div>
               </div>
 
               <textarea
-                aria-label="SKILL.md editor"
+                aria-label={t("skills.editorLabel")}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 className="w-full flex-1 min-h-[420px] font-mono text-xs sm:text-sm bg-panel border border-line rounded-xl p-4 resize-y outline-none focus:border-accent"
@@ -336,7 +340,7 @@ Instructions for ${newSkillName}...
           )
         ) : (
           <div className="card p-12 border-line bg-panel flex flex-col items-center justify-center text-center text-muted">
-            <p>Select a skill from the list or create a new skill.</p>
+            <p>{t("skills.select")}</p>
           </div>
         )}
       </div>
@@ -344,7 +348,7 @@ Instructions for ${newSkillName}...
       {/* New skill dialog */}
       {newSkillOpen && (
         <Modal
-          title="New skill"
+          title={t("skills.new")}
           onClose={() => setNewSkillOpen(false)}
           width={420}
           footer={
@@ -355,7 +359,7 @@ Instructions for ${newSkillName}...
                 onClick={() => setNewSkillOpen(false)}
                 disabled={creating}
               >
-                Cancel
+                {t("bots.cancel")}
               </button>
               <button
                 type="submit"
@@ -363,7 +367,7 @@ Instructions for ${newSkillName}...
                 className="btn btn-primary"
                 disabled={creating}
               >
-                {creating ? "Creating…" : "Create skill"}
+                {t(creating ? "bots.creating" : "skills.create")}
               </button>
             </div>
           }
@@ -375,7 +379,7 @@ Instructions for ${newSkillName}...
               </div>
             )}
             <div>
-              <label className="block text-xs font-medium text-muted mb-1">Skill Name</label>
+              <label className="block text-xs font-medium text-muted mb-1">{t("skills.name")}</label>
               <input
                 type="text"
                 className="input font-mono"
@@ -385,7 +389,7 @@ Instructions for ${newSkillName}...
                 autoFocus
               />
               <p className="text-[11px] text-muted mt-1">
-                2-32 lowercase letters, digits, and hyphens. Starts with a letter.
+                {t("skills.nameRule")}
               </p>
             </div>
           </form>
@@ -395,7 +399,7 @@ Instructions for ${newSkillName}...
       {/* Delete confirmation dialog */}
       {confirmDelete && (
         <Modal
-          title={`Delete skill ${selectedSkillName}`}
+          title={t("skills.deleteTitle", { name: selectedSkillName ?? "" })}
           onClose={() => setConfirmDelete(false)}
           width={400}
           footer={
@@ -406,7 +410,7 @@ Instructions for ${newSkillName}...
                 onClick={() => setConfirmDelete(false)}
                 disabled={deleting}
               >
-                Cancel
+                {t("bots.cancel")}
               </button>
               <button
                 type="button"
@@ -414,14 +418,13 @@ Instructions for ${newSkillName}...
                 onClick={() => void handleDelete()}
                 disabled={deleting}
               >
-                {deleting ? "Deleting…" : "Delete skill"}
+                {t(deleting ? "bots.deleting" : "skills.delete")}
               </button>
             </div>
           }
         >
           <p className="text-sm text-fg">
-            Are you sure you want to delete <code className="code">{selectedSkillName}</code>?
-            This will permanently remove the skill directory.
+            {deleteText[0]}<code className="code">{selectedSkillName}</code>{deleteText[1]}
           </p>
         </Modal>
       )}

@@ -1,7 +1,9 @@
 import React, { useState } from "react";
 import { defaultName, validateBotId } from "../../api/bots";
 import type { BotCreateInput, Department } from "../../api/bots-types";
+import { useI18n } from "../../lib/i18n";
 import { Modal } from "../ui";
+import { idError } from "./idError";
 
 export interface NewBotDialogProps {
   departments: Department[];
@@ -10,6 +12,7 @@ export interface NewBotDialogProps {
 }
 
 export function NewBotDialog({ departments, onClose, onSubmit }: NewBotDialogProps) {
+  const { t } = useI18n();
   const [id, setId] = useState("");
   const [name, setName] = useState("");
   const [nameManuallyEdited, setNameManuallyEdited] = useState(false);
@@ -53,13 +56,13 @@ export function NewBotDialog({ departments, onClose, onSubmit }: NewBotDialogPro
 
   return (
     <Modal
-      title="New bot"
+      title={t("bots.newBot")}
       onClose={onClose}
       width={500}
       footer={
         <div className="flex justify-end gap-2">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("bots.cancel")}
           </button>
           <button
             type="submit"
@@ -67,7 +70,7 @@ export function NewBotDialog({ departments, onClose, onSubmit }: NewBotDialogPro
             className="btn btn-primary"
             disabled={Boolean(idValidation) || busy}
           >
-            {busy ? "Creating…" : "Create bot"}
+            {t(busy ? "bots.creating" : "bots.createBot")}
           </button>
         </div>
       }
@@ -77,29 +80,29 @@ export function NewBotDialog({ departments, onClose, onSubmit }: NewBotDialogPro
 
         <div>
           <label className="block text-xs font-medium text-muted mb-1">
-            Bot ID <span className="text-bad">*</span>
+            {t("bots.botId")} <span className="text-bad">*</span>
           </label>
           <input
             type="text"
             className="input font-mono"
-            placeholder="e.g. analyst-2"
+            placeholder={t("bots.botIdExample")}
             value={id}
             onChange={(e) => handleIdChange(e.target.value)}
             autoFocus
           />
           {id && idValidation && (
             <p className="mt-1 text-xs text-bad" role="alert">
-              {idValidation}
+              {idError(t, idValidation)}
             </p>
           )}
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-muted mb-1">Display Name</label>
+          <label className="block text-xs font-medium text-muted mb-1">{t("bots.displayName")}</label>
           <input
             type="text"
             className="input"
-            placeholder="e.g. Analyst 2"
+            placeholder={t("bots.displayNameExample")}
             value={name}
             onChange={(e) => {
               setName(e.target.value);
@@ -109,10 +112,10 @@ export function NewBotDialog({ departments, onClose, onSubmit }: NewBotDialogPro
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-muted mb-1">Description</label>
+          <label className="block text-xs font-medium text-muted mb-1">{t("bots.description")}</label>
           <textarea
             className="input resize-none h-16"
-            placeholder="What this bot does…"
+            placeholder={t("bots.botDescriptionHint")}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
@@ -120,13 +123,13 @@ export function NewBotDialog({ departments, onClose, onSubmit }: NewBotDialogPro
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-muted mb-1">Department</label>
+            <label className="block text-xs font-medium text-muted mb-1">{t("bots.department")}</label>
             <select
               className="input"
               value={department}
               onChange={(e) => setDepartment(e.target.value)}
             >
-              <option value="">No department</option>
+              <option value="">{t("bots.noDepartment")}</option>
               {departments.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.name}
@@ -136,9 +139,9 @@ export function NewBotDialog({ departments, onClose, onSubmit }: NewBotDialogPro
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-muted mb-1">Harness</label>
+            <label className="block text-xs font-medium text-muted mb-1">{t("bots.harness")}</label>
             <select className="input" value={harness} onChange={(e) => setHarness(e.target.value)}>
-              <option value="">Default (agy)</option>
+              <option value="">{t("bots.defaultAgy")}</option>
               <option value="claude">Claude</option>
               <option value="agy">Antigravity (agy)</option>
               <option value="gemini">Gemini</option>
@@ -152,11 +155,11 @@ export function NewBotDialog({ departments, onClose, onSubmit }: NewBotDialogPro
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-muted mb-1">Model</label>
+          <label className="block text-xs font-medium text-muted mb-1">{t("bots.model")}</label>
           <input
             type="text"
             className="input"
-            placeholder="e.g. sonnet, haiku, gpt-4o"
+            placeholder={t("bots.modelExample")}
             value={model}
             onChange={(e) => setModel(e.target.value)}
           />

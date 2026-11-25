@@ -15,6 +15,7 @@ import { ScheduleDetailPane } from "../../schedules/ScheduleDetailPane";
 import { ScheduleForm } from "../../schedules/ScheduleForm";
 import { ScheduleList, scheduleKey } from "../../schedules/ScheduleList";
 import { SchedulerBanner } from "../../schedules/SchedulerBanner";
+import { useI18n } from "../../../lib/i18n";
 import { Empty, Loading } from "../../ui";
 
 export interface SchedulesTabProps {
@@ -25,6 +26,7 @@ type Editor = { mode: "create" } | { mode: "edit"; detail: ScheduleDetail };
 
 /** The Schedules tab of the bot workspace (Spec 32 12.4). */
 export function SchedulesTab({ bot }: SchedulesTabProps) {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -50,7 +52,7 @@ export function SchedulesTab({ bot }: SchedulesTabProps) {
     try {
       const handle = await scheduleRun(item.bot_id, item.id, () => {});
       const final = await handle.done;
-      if (!final.ok) setActionError(final.error?.message ?? "The run failed.");
+      if (!final.ok) setActionError(final.error?.message ?? t("schedules.runFailed"));
     } catch (err) {
       setActionError(errorText(err));
     } finally {
@@ -85,7 +87,7 @@ export function SchedulesTab({ bot }: SchedulesTabProps) {
   };
 
   const remove = async (item: ScheduleInfo) => {
-    if (!window.confirm(`Delete schedule ${item.name}? Its run history stays.`)) return;
+    if (!window.confirm(t("schedules.deleteConfirm", { name: item.name }))) return;
     setActionError(null);
     try {
       await scheduleDelete(item.bot_id, item.id);
@@ -96,14 +98,14 @@ export function SchedulesTab({ bot }: SchedulesTabProps) {
     }
   };
 
-  if (listQuery.isLoading) return <Loading label="Loading schedules..." />;
+  if (listQuery.isLoading) return <Loading label={t("schedules.loading")} />;
 
   if (listQuery.isError) {
     return (
       <div className="card flex flex-col items-start gap-3 p-4">
         <p className="whitespace-pre-wrap text-sm text-bad">{errorText(listQuery.error)}</p>
         <button type="button" className="btn btn-sm" onClick={() => void listQuery.refetch()}>
-          Retry
+          {t("bots.retry")}
         </button>
       </div>
     );
@@ -119,7 +121,7 @@ export function SchedulesTab({ bot }: SchedulesTabProps) {
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         <button type="button" className="btn btn-primary" onClick={() => setEditor({ mode: "create" })}>
-          New schedule
+          {t("schedules.new")}
         </button>
       </div>
 
@@ -130,7 +132,7 @@ export function SchedulesTab({ bot }: SchedulesTabProps) {
       )}
 
       {items.length === 0 ? (
-        <Empty>No schedules yet. Create one, or ask this bot in chat to schedule a task.</Empty>
+        <Empty>{t("schedules.emptyForBot")}</Empty>
       ) : (
         <ScheduleList
           items={items}

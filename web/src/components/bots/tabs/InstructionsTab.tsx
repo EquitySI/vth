@@ -3,10 +3,12 @@ import { AlertTriangle, Check, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { agentReset, agentSet, agentShow } from "../../../api/bots";
 import { ApiError, errorText } from "../../../api/cli";
+import { useI18n } from "../../../lib/i18n";
 import { Loading, Modal } from "../../ui";
 import type { BotTabProps } from "./index";
 
 export function InstructionsTab({ bot }: BotTabProps) {
+  const { t } = useI18n();
   const qc = useQueryClient();
   const query = useQuery({
     queryKey: ["bots", bot.id, "agent"],
@@ -33,7 +35,7 @@ export function InstructionsTab({ bot }: BotTabProps) {
   }, [query.data]);
 
   if (query.isLoading) {
-    return <Loading label="Loading instructions..." />;
+    return <Loading label={t("instructions.loading")} />;
   }
 
   if (query.isError) {
@@ -47,12 +49,13 @@ export function InstructionsTab({ bot }: BotTabProps) {
           className="btn"
           onClick={() => void query.refetch()}
         >
-          Retry
+          {t("bots.retry")}
         </button>
       </div>
     );
   }
 
+  const resetAbout = t("instructions.resetAbout").split("{file}");
   const byteCount = new TextEncoder().encode(text).length;
   const isOverLimit = byteCount > 65536;
   const isDirty = text !== originalText;
@@ -132,7 +135,7 @@ export function InstructionsTab({ bot }: BotTabProps) {
           <div className="flex items-center gap-2">
             <AlertTriangle size={16} className="shrink-0" />
             <span>
-              AGENT.md changed since you opened it (maybe the bot edited it). Reload or overwrite.
+              {t("editor.conflict", { file: "AGENT.md" })}
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -142,7 +145,7 @@ export function InstructionsTab({ bot }: BotTabProps) {
               onClick={handleReload}
               disabled={saving}
             >
-              Reload
+              {t("editor.reload")}
             </button>
             <button
               type="button"
@@ -150,7 +153,7 @@ export function InstructionsTab({ bot }: BotTabProps) {
               onClick={() => void handleSave(true)}
               disabled={saving}
             >
-              Overwrite
+              {t("editor.overwrite")}
             </button>
           </div>
         </div>
@@ -164,11 +167,11 @@ export function InstructionsTab({ bot }: BotTabProps) {
 
       <div className="flex flex-col flex-1">
         <textarea
-          aria-label="AGENT.md instructions"
+          aria-label={t("instructions.editorLabel")}
           value={text}
           onChange={(e) => setText(e.target.value)}
           className="w-full flex-1 min-h-[420px] font-mono text-xs sm:text-sm bg-panel border border-line rounded-xl p-4 resize-y outline-none focus:border-accent"
-          placeholder="# Agent instructions..."
+          placeholder={t("instructions.placeholder")}
           spellCheck={false}
         />
       </div>
@@ -178,16 +181,16 @@ export function InstructionsTab({ bot }: BotTabProps) {
           <span
             className={`font-mono ${isOverLimit ? "text-bad font-semibold" : "text-muted"}`}
           >
-            {`${byteCount} / 65 536 bytes`}
+            {t("instructions.bytes", { n: byteCount })}
           </span>
           {isOverLimit && (
             <span className="text-bad text-xs">
-              (Exceeds 64 KiB limit)
+              {t("instructions.overLimit")}
             </span>
           )}
           {savedSuccess && (
             <span className="text-good flex items-center gap-1 font-medium">
-              <Check size={13} /> Saved
+              <Check size={13} /> {t("editor.saved")}
             </span>
           )}
         </div>
@@ -199,7 +202,7 @@ export function InstructionsTab({ bot }: BotTabProps) {
             onClick={() => setConfirmReset(true)}
             disabled={saving}
           >
-            <RotateCcw size={13} /> Reset to default
+            <RotateCcw size={13} /> {t("editor.resetDefault")}
           </button>
           <button
             type="button"
@@ -207,7 +210,7 @@ export function InstructionsTab({ bot }: BotTabProps) {
             onClick={handleRevert}
             disabled={!isDirty || saving}
           >
-            Revert
+            {t("editor.revert")}
           </button>
           <button
             type="button"
@@ -215,14 +218,14 @@ export function InstructionsTab({ bot }: BotTabProps) {
             onClick={() => void handleSave(false)}
             disabled={saving || !isDirty || isOverLimit}
           >
-            {saving ? "Saving…" : "Save"}
+            {t(saving ? "bots.saving" : "bots.save")}
           </button>
         </div>
       </div>
 
       {confirmReset && (
         <Modal
-          title="Reset to default"
+          title={t("editor.resetDefault")}
           onClose={() => setConfirmReset(false)}
           width={420}
           footer={
@@ -233,7 +236,7 @@ export function InstructionsTab({ bot }: BotTabProps) {
                 onClick={() => setConfirmReset(false)}
                 disabled={saving}
               >
-                Cancel
+                {t("bots.cancel")}
               </button>
               <button
                 type="button"
@@ -241,13 +244,13 @@ export function InstructionsTab({ bot }: BotTabProps) {
                 onClick={() => void handleReset()}
                 disabled={saving}
               >
-                {saving ? "Resetting…" : "Reset to default"}
+                {t(saving ? "editor.resetting" : "editor.resetDefault")}
               </button>
             </div>
           }
         >
           <p className="text-sm text-fg">
-            Reset <code className="code">AGENT.md</code> to default? Your current instructions will be overwritten.
+            {resetAbout[0]}<code className="code">AGENT.md</code>{resetAbout[1]}
           </p>
         </Modal>
       )}
