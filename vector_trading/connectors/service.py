@@ -707,7 +707,7 @@ class ConnectorService:
         connector, _ = await self._authenticated(AccountRef.parse(target))
         return (await self._venue(connector.fills_since(cursor))).to_dict()
 
-    async def quote(self, target: str, symbol: str) -> Quote | None:
+    async def quote(self, target: str, symbol: str, *, at: datetime | None = None) -> Quote | None:
         """The venue's touch (Spec 35 C21): authenticated, read-only, **no audit row**.
 
         It is allowed while the account is halted: the halt file stops submits, not reads. A
@@ -715,6 +715,10 @@ class ConnectorService:
         the executor refuses with ``EXEC_NO_QUOTE``. A venue error keeps its own code, and a
         connector that answers with something other than ``Quote`` is a config error, not a
         quote.
+
+        ``at`` is the snapshot reading the caller is building. It is passed to the connector:
+        a fresh touch is stamped at that reading, while a cached or venue-timestamped touch
+        keeps its own older ``at`` so the executor can refuse it as stale.
         """
         ref = AccountRef.parse(target)
         document = self._document(ref)
@@ -722,7 +726,7 @@ class ConnectorService:
         if not cls.capabilities.supports_quote:
             return None
         connector, _ = await self._authenticated(ref)
-        answer = await self._venue(connector.quote(symbol))
+        answer = await self._venue(connector.quote(symbol, at=at))
         if answer is None:
             return None
         if not isinstance(answer, Quote):

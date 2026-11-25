@@ -1150,11 +1150,13 @@ class _FakeBase(Connector):
             return FillsPage((), cursor)
         return FillsPage(tuple(fills[start:end]), str(end))
 
-    async def quote(self, symbol: str) -> Quote | None:
+    async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
         """A deterministic touch around the mark: five ticks either side, 1.0 size each.
 
         The fake is the only venue that proves ``best-bid-ask`` until EXE-05 gives the real
         venues a touch (Spec 35 section 9). It is an authenticated read and never a write.
+        A fresh read is stamped at the caller's snapshot reading ``at``, never at a second
+        clock read that would be milliseconds later.
         """
         self._maybe_fail()
         self._restore()
@@ -1169,7 +1171,7 @@ class _FakeBase(Connector):
             ask=mark + spread,
             bid_size=Decimal("1"),
             ask_size=Decimal("1"),
-            at=self.now(),
+            at=at if at is not None else self.now(),
         )
 
     async def doctor(self) -> list[Check]:

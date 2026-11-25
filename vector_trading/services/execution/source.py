@@ -140,9 +140,16 @@ class CoreSource:
         return tuple(bars)
 
     async def snapshot(self, target: str, symbol: str, at: datetime) -> Snapshot:
-        """Constraints, the touch and the one reference price of that reading."""
+        """Constraints, the touch and the one reference price of that reading.
+
+        The touch is read *for* ``at``: the service passes the reading to the connector, so a
+        fresh touch is stamped at ``at`` instead of a second clock read (which would be
+        milliseconds later and make ``Snapshot`` refuse a future quote). A cached touch keeps
+        its older ``at``, so ``max_quote_age`` still refuses a stale quote; a quote stamped
+        after ``at`` is still refused by ``Snapshot``.
+        """
         constraints = await self.constraints(target, symbol)
-        quote = await self.service.quote(target, symbol)
+        quote = await self.service.quote(target, symbol, at=at)
         reference: Decimal | None = None
         if _touch_is_valid(quote, at, self.max_quote_age):
             assert quote is not None  # noqa: S101 - _touch_is_valid proves it
