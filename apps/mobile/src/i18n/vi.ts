@@ -86,6 +86,78 @@ export const vi: Translations = {
     unpairConfirmButton: "Hủy ghép nối",
     appVersion: (version: string) => `VectorTrading Mobile v${version}`,
   },
+  updates: {
+    appTitle: "Cập nhật App",
+    appCheckButton: "Kiểm tra bản cập nhật app",
+    appInstalledVersion: (version: string) => `Version đã cài: ${version}`,
+    appLatestVersion: (version: string) => `Release mới nhất: ${version}`,
+    appUpToDate: "App đã ở version mới nhất.",
+    appUpdateAvailable: "Có version app mới.",
+    appNoRelease: "Không tìm thấy release nào đã phát hành.",
+    appRateLimited: "GitHub đang giới hạn request. Hãy thử lại sau.",
+    appOffline: "Không thể kết nối GitHub. Kiểm tra mạng internet và thử lại.",
+    appCheckFailed: "Không thể đọc release mới nhất. Hãy thử lại sau.",
+    otaAvailable: "Có bản cập nhật OTA.",
+    otaCheckFailed: "Không thể kiểm tra bản cập nhật OTA.",
+    otaInstallButton: "Cài bản cập nhật OTA",
+    otaReloading: "Đã tải bản cập nhật OTA. App sẽ restart.",
+    otaNothingNew: "Không có bản cập nhật OTA mới để áp dụng.",
+    otaFailed: "Không thể cài bản cập nhật OTA.",
+    apkInstallButton: "Tải & cài APK",
+    openReleaseButton: "Mở trang release",
+    installerOpened: "APK đã được xác minh. Xác nhận cài đặt trong trình cài đặt Android.",
+    browserOpened: {
+      ios: "Đã mở trang release. Cài version mới từ link TestFlight hoặc link release.",
+      other_platform: "Đã mở trang release trên trình duyệt.",
+      expo_go: "Expo Go không thể cài APK. Link APK đã được mở trên trình duyệt.",
+      no_apk: "Release này chưa có APK. Đã mở trang release.",
+      unverified:
+        "Không thể xác minh APK bằng SHA256SUMS-mobile.txt. Đã mở trang release.",
+      native_unavailable:
+        "Bản build này không thể tự cài APK. Link APK đã được mở trên trình duyệt.",
+      download_failed:
+        "Tải trong app thất bại. Link APK đã được mở trên trình duyệt.",
+      installer_failed:
+        "Không thể mở trình cài đặt Android. Link APK đã được mở trên trình duyệt.",
+    },
+    checksumMismatch:
+      "Checksum của APK không khớp SHA256SUMS-mobile.txt. Không có gì được cài đặt.",
+    openFailed: "Không thể mở trình duyệt.",
+    releaseNotes: "Release notes",
+    pcTitle: "Cập nhật Server",
+    pcCheckButton: "Kiểm tra bản cập nhật PC",
+    pcCurrentVersion: (version: string) => `Version trên PC: ${version}`,
+    pcLatestVersion: (version: string) => `Version mới nhất: ${version}`,
+    pcInstallMode: (mode: string) => `Install mode: ${mode}`,
+    pcNoRelease: "Không tìm thấy release nào đã phát hành.",
+    pcUpToDate: "PC server đã ở version mới nhất.",
+    pcUpdateAvailable: "Có bản cập nhật server.",
+    pcFrozenHint:
+      "Server này là một phần của Desktop app. Hãy cập nhật bằng Desktop updater trên PC.",
+    pcEditableHint:
+      "Server này chạy từ source checkout. Trên PC, chạy git pull và make install.",
+    pcInstallButton: "Tải & cài bản cập nhật PC",
+    pcStages: {
+      starting: "Đang bắt đầu",
+      checking: "Đang kiểm tra",
+      downloading: "Đang tải",
+      verifying: "Đang xác minh",
+      installing: "Đang cài đặt",
+      done: "Hoàn tất",
+    },
+    pcInstalled: (version: string) => `Đã cài version ${version} trên PC.`,
+    pcRestartRequired:
+      "Cần restart: hãy restart pbt trên PC để dùng version mới.",
+    pcNotUpdated: (message: string) => `Không có gì được cài đặt. ${message}`,
+    pcUnsupported:
+      "PC server này không cho phép cập nhật từ điện thoại. Hãy cập nhật trên PC.",
+    pcCheckConnectionLost:
+      "Không nhận được phản hồi từ server. Kiểm tra kết nối và thử lại.",
+    pcInstallConnectionLost:
+      "Mất kết nối tới server khi đang cài đặt. Hãy kiểm tra bản cập nhật PC lại để xem version đã cài.",
+    pcCheckFailed: (message: string) => `Kiểm tra cập nhật thất bại: ${message}`,
+    pcInstallFailed: (message: string) => `Cài bản cập nhật thất bại: ${message}`,
+  },
   home: {
     docsButton: "Docs",
     pcServerFallback: "PC Server",

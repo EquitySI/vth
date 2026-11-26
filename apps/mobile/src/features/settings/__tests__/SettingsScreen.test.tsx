@@ -1,10 +1,13 @@
 import React from "react";
+import { Platform } from "react-native";
 import { render, fireEvent, waitFor, act, cleanup } from "@testing-library/react-native";
 import * as Clipboard from "expo-clipboard";
 import { useRouter } from "expo-router";
 import * as Linking from "expo-linking";
+import * as IntentLauncher from "expo-intent-launcher";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { SettingsScreen } from "../SettingsScreen";
+import { RemoteError } from "../../../api/errors";
 import * as providerModule from "../../../connection/provider";
 import { ThemeProvider } from "../../../theme/ThemeProvider";
 import { I18nProvider, LOCALE_STORAGE_KEY } from "../../../i18n";
@@ -16,6 +19,41 @@ jest.mock("expo-clipboard", () => ({
 jest.mock("expo-linking", () => ({
   openURL: jest.fn(),
 }));
+
+jest.mock("expo-application", () => ({ nativeApplicationVersion: "0.1.0" }));
+
+jest.mock("expo-constants", () => ({
+  __esModule: true,
+  default: { executionEnvironment: "standalone", expoConfig: { version: "0.1.0" } },
+}));
+
+const mockApkDigest = jest.fn();
+
+jest.mock("expo-file-system", () => {
+  class MockFile {
+    static downloadFileAsync() {
+      return Promise.resolve({
+        contentUri: "content://vt/apk",
+        digest: mockApkDigest,
+        delete: jest.fn(),
+      });
+    }
+  }
+  return { File: MockFile, Paths: { cache: "file:///cache" } };
+});
+
+jest.mock("expo-intent-launcher", () => ({
+  startActivityAsync: jest.fn().mockResolvedValue({ resultCode: 0 }),
+}));
+
+const mockOta = {
+  isEnabled: false,
+  checkForUpdateAsync: jest.fn(),
+  fetchUpdateAsync: jest.fn(),
+  reloadAsync: jest.fn(),
+};
+
+jest.mock("expo-updates", () => mockOta);
 
 jest.mock("expo-router", () => ({
   useRouter: jest.fn(),
@@ -325,6 +363,504 @@ describe("SettingsScreen (Spec 30 Section 6.10.10)", () => {
       const { findByText } = await renderScreen();
       expect(await findByText("Ngôn ngữ")).toBeTruthy();
       expect(await findByText("Thao tác")).toBeTruthy();
+    });
+  });
+
+  describe("Paired PC update (UPD-05)", () => {
+    const checkData = (overrides: Record<string, unknown> = {}) => ({
+      current_version: "0.1.0",
+      latest_version: "0.2.0",
+      update_available: true,
+      install_mode: "pip_wheel",
+      release_url: "https://github.com/EquitySI/vector-trading/releases/tag/v0.2.0",
+      published_at: "2026-11-20T00:00:00Z",
+      notes: "Faster server",
+      assets: [],
+      ...overrides,
+    });
+
+    const installData = (overrides: Record<string, unknown> = {}) => ({
+      updated: true,
+      version: "0.2.0",
+      restart_required: true,
+      install_mode: "pip_wheel",
+      message: "Installed 0.2.0. Restart pbt to use it. SHA256 verified.",
+      ...overrides,
+    });
+
+    const answerCheck = (reply: () => Promise<unknown>) => {
+      mockTransportRun.mockImplementation((argv: string[]) =>
+        argv[0] === "update"
+          ? reply()
+          : Promise.resolve({ ok: true, schema: "vt.version.v1", data: { version: "0.1.0" } })
+      );
+    };
+    const checkOk = (data: unknown) => () =>
+      Promise.resolve({ ok: true, schema: "vt.update.check.v1", data });
+
+    /** A stream that the test drives by hand. */
+    const controlledStream = () => {
+      let emit: (event: Record<string, unknown>) => void = () => {};
+      let resolve!: (envelope: unknown) => void;
+      let reject!: (error: unknown) => void;
+      const cancel = jest.fn();
+      const done = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      mockTransport.stream.mockImplementation((_argv: string[], onEvent: typeof emit) => {
+        emit = onEvent;
+        return { callId: Promise.resolve("c_1"), cancel, done };
+      });
+      return {
+        cancel,
+        emit: (event: Record<string, unknown>) => emit(event),
+        finish: (data: unknown) =>
+          resolve({ ok: true, schema: "vt.update.install.v1", data }),
+        fail: (error: unknown) => reject(error),
+      };
+    };
+
+    const updateRuns = () =>
+      mockTransportRun.mock.calls.filter(([argv]) => argv[0] === "update");
+
+    const press = async (element: any) => {
+      await act(async () => {
+        fireEvent.press(element);
+      });
+    };
+
+    const connection = (overrides: Record<string, unknown> = {}) => ({
+      state: "connected",
+      pairing: mockPairing,
+      server: mockServer,
+      meResponse: mockMeResponse,
+      error: null,
+      recentErrors: [],
+      unauthorizedNotice: null,
+      transport: mockTransport,
+      pair: jest.fn(),
+      unpair: mockUnpair,
+      retry: jest.fn(),
+      clearNotice: jest.fn(),
+      ...overrides,
+    });
+    const useConnectionValue = (overrides: Record<string, unknown> = {}) =>
+      (providerModule.useConnection as jest.Mock).mockReturnValue(connection(overrides));
+
+    const tree = () => (
+      <I18nProvider>
+        <ThemeProvider>
+          <SettingsScreen />
+        </ThemeProvider>
+      </I18nProvider>
+    );
+
+    it("sends no update request until the user asks for one", async () => {
+      const fetchSpy = jest.spyOn(global, "fetch");
+      const { getByTestId, queryByTestId } = await renderScreen();
+
+      expect(getByTestId("pc-update-section")).toBeTruthy();
+      expect(queryByTestId("pc-update-install-button")).toBeNull();
+      expect(updateRuns()).toHaveLength(0);
+      expect(mockTransport.stream).not.toHaveBeenCalled();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      fetchSpy.mockRestore();
+    });
+
+    it("checks and installs a pip_wheel update with progress and a restart notice", async () => {
+      answerCheck(checkOk(checkData()));
+      const stream = controlledStream();
+      const { getByTestId, queryByTestId } = await renderScreen();
+
+      await press(getByTestId("pc-update-check-button"));
+
+      expect(updateRuns()).toEqual([[["update", "check", "--force"], { timeoutMs: 60000 }]]);
+      expect(getByTestId("pc-update-current").props.children).toBe("PC version: 0.1.0");
+      expect(getByTestId("pc-update-latest").props.children).toBe("Latest version: 0.2.0");
+      expect(getByTestId("pc-update-mode").props.children).toBe("Install mode: pip_wheel");
+      expect(getByTestId("pc-update-notes").props.children).toBe("Faster server");
+      expect(queryByTestId("pc-update-mode-hint")).toBeNull();
+
+      await press(getByTestId("pc-update-install-button"));
+      expect(mockTransport.stream.mock.calls[0][0]).toEqual([
+        "update",
+        "install",
+        "--force",
+        "--ndjson",
+      ]);
+      expect(getByTestId("pc-update-progress").props.children).toBe("Starting");
+      expect(
+        getByTestId("pc-update-check-button").props.accessibilityState.disabled
+      ).toBe(true);
+
+      await act(async () => {
+        stream.emit({ event: "progress", stage: "downloading", percent: 37.4, label: "a.whl" });
+      });
+      expect(getByTestId("pc-update-progress").props.children).toBe("Downloading 37% a.whl");
+
+      await act(async () => {
+        stream.finish(installData());
+      });
+      expect(getByTestId("pc-update-result").props.children).toBe(
+        "Installed version 0.2.0 on the PC."
+      );
+      expect(getByTestId("pc-update-restart").props.children).toContain("Restart required");
+      expect(queryByTestId("pc-update-progress")).toBeNull();
+      expect(queryByTestId("pc-update-install-button")).toBeNull();
+    });
+
+    it.each([
+      ["frozen_sidecar", "Desktop updater"],
+      ["editable_git", "git pull and make install"],
+    ])("shows the %s hint before and after an install", async (mode, hint) => {
+      answerCheck(checkOk(checkData({ install_mode: mode })));
+      const stream = controlledStream();
+      const { getByTestId, queryByTestId } = await renderScreen();
+
+      await press(getByTestId("pc-update-check-button"));
+      expect(getByTestId("pc-update-mode-hint").props.children).toContain(hint);
+
+      await press(getByTestId("pc-update-install-button"));
+      await act(async () => {
+        stream.finish(
+          installData({
+            updated: false,
+            version: "0.1.0",
+            restart_required: false,
+            install_mode: mode,
+          })
+        );
+      });
+      expect(getByTestId("pc-update-result").props.children).toContain(hint);
+      expect(queryByTestId("pc-update-restart")).toBeNull();
+    });
+
+    it.each([
+      [{ latest_version: "0.1.0", update_available: false }, "The PC server is up to date."],
+      [{ latest_version: null, update_available: false }, "No published release was found."],
+    ])("offers no install for %p", async (overrides, text) => {
+      answerCheck(checkOk(checkData(overrides)));
+      const { getByTestId, queryByTestId } = await renderScreen();
+
+      await press(getByTestId("pc-update-check-button"));
+
+      expect(getByTestId("pc-update-status").props.children).toBe(text);
+      expect(queryByTestId("pc-update-install-button")).toBeNull();
+    });
+
+    it("explains a server that does not let the phone update it", async () => {
+      answerCheck(() =>
+        Promise.reject(new RemoteError("FORBIDDEN_COMMAND", "Forbidden command", 403))
+      );
+      const { getByTestId } = await renderScreen();
+
+      await press(getByTestId("pc-update-check-button"));
+
+      expect(getByTestId("pc-update-error").props.children).toContain(
+        "does not allow updates from the phone"
+      );
+    });
+
+    it("reports a connection lost during the install and allows another try", async () => {
+      answerCheck(checkOk(checkData()));
+      const stream = controlledStream();
+      const { getByTestId } = await renderScreen();
+      await press(getByTestId("pc-update-check-button"));
+      await press(getByTestId("pc-update-install-button"));
+
+      await act(async () => {
+        stream.fail(new RemoteError("NETWORK", "socket closed"));
+      });
+
+      expect(getByTestId("pc-update-error").props.children).toContain(
+        "lost during the install"
+      );
+      expect(
+        getByTestId("pc-update-install-button").props.accessibilityState.disabled
+      ).toBe(false);
+    });
+
+    it("ignores a second press while an install runs", async () => {
+      answerCheck(checkOk(checkData()));
+      controlledStream();
+      const { getByTestId } = await renderScreen();
+      await press(getByTestId("pc-update-check-button"));
+
+      await press(getByTestId("pc-update-install-button"));
+      await press(getByTestId("pc-update-install-button"));
+
+      expect(mockTransport.stream).toHaveBeenCalledTimes(1);
+    });
+
+    it("is hidden while the PC is not connected", async () => {
+      useConnectionValue({ state: "reconnecting" });
+      const { queryByTestId } = await renderScreen();
+      expect(queryByTestId("pc-update-section")).toBeNull();
+    });
+
+    it("keeps a running install while the connection drops and returns", async () => {
+      answerCheck(checkOk(checkData()));
+      const stream = controlledStream();
+      const view = await renderScreen();
+      await press(view.getByTestId("pc-update-check-button"));
+      await press(view.getByTestId("pc-update-install-button"));
+
+      useConnectionValue({ state: "checking" });
+      await view.rerender(tree());
+      expect(view.getByTestId("pc-update-progress")).toBeTruthy();
+
+      await act(async () => {
+        stream.finish(installData());
+      });
+      expect(view.getByTestId("pc-update-restart")).toBeTruthy();
+      expect(
+        view.getByTestId("pc-update-check-button").props.accessibilityState.disabled
+      ).toBe(true);
+      expect(stream.cancel).not.toHaveBeenCalled();
+    });
+
+    it("forgets the result of one PC after pairing with another", async () => {
+      answerCheck(checkOk(checkData()));
+      const view = await renderScreen();
+      await press(view.getByTestId("pc-update-check-button"));
+      expect(view.getByTestId("pc-update-current")).toBeTruthy();
+
+      useConnectionValue({ pairing: { ...mockPairing, deviceId: "d_other" } });
+      await view.rerender(tree());
+
+      expect(view.queryByTestId("pc-update-current")).toBeNull();
+    });
+
+    it("keeps a pending check and a running install across locale switches", async () => {
+      let finishCheck!: (value: unknown) => void;
+      answerCheck(
+        () =>
+          new Promise((resolve) => {
+            finishCheck = resolve;
+          })
+      );
+      const stream = controlledStream();
+      const { getByTestId } = await renderScreen();
+      await press(getByTestId("pc-update-check-button"));
+
+      await press(getByTestId("language-button-vi"));
+      await act(async () => {
+        finishCheck({ ok: true, schema: "vt.update.check.v1", data: checkData() });
+      });
+
+      expect(updateRuns()).toHaveLength(1);
+      expect(mockTransportRun.mock.calls.filter(([argv]) => argv[0] === "version")).toHaveLength(
+        1
+      );
+      expect(getByTestId("pc-update-current").props.children).toBe("Version trên PC: 0.1.0");
+
+      await press(getByTestId("pc-update-install-button"));
+      await act(async () => {
+        stream.emit({ event: "progress", stage: "installing", percent: 80, label: "pip" });
+      });
+      expect(getByTestId("pc-update-progress").props.children).toBe("Đang cài đặt 80% pip");
+
+      await press(getByTestId("language-button-en"));
+      expect(getByTestId("pc-update-progress").props.children).toBe("Installing 80% pip");
+      expect(mockTransport.stream).toHaveBeenCalledTimes(1);
+      expect(stream.cancel).not.toHaveBeenCalled();
+
+      await act(async () => {
+        stream.finish(installData());
+      });
+      await press(getByTestId("language-button-vi"));
+      expect(getByTestId("pc-update-restart").props.children).toContain("Cần restart");
+      expect(updateRuns()).toHaveLength(1);
+    });
+  });
+
+  describe("Mobile app update (UPD-05)", () => {
+    const download = "https://github.com/EquitySI/vector-trading/releases/download/v0.2.0";
+    const apkUrl = `${download}/vectortrading-android-apk.apk`;
+    const sumsUrl = `${download}/SHA256SUMS-mobile.txt`;
+    const pageUrl = "https://github.com/EquitySI/vector-trading/releases/tag/v0.2.0";
+    const digest = "d".repeat(64);
+
+    let fetchSpy: jest.SpyInstance;
+
+    const reply = (body: string, status = 200) =>
+      ({
+        status,
+        ok: status === 200,
+        url: "",
+        text: () => Promise.resolve(body),
+      }) as unknown as Response;
+
+    const release = JSON.stringify({
+      tag_name: "v0.2.0",
+      html_url: pageUrl,
+      body: "Phone fixes",
+      assets: [
+        { name: "vectortrading-android-apk.apk", browser_download_url: apkUrl },
+        { name: "SHA256SUMS-mobile.txt", browser_download_url: sumsUrl },
+      ],
+    });
+
+    beforeEach(() => {
+      mockOta.isEnabled = false;
+      mockApkDigest.mockResolvedValue(digest);
+      fetchSpy = jest.spyOn(global, "fetch").mockImplementation(async (url) =>
+        String(url) === sumsUrl
+          ? reply(`${digest}  vectortrading-android-apk.apk\n`)
+          : reply(release)
+      );
+    });
+
+    afterEach(() => {
+      fetchSpy.mockRestore();
+    });
+
+    const press = async (element: any) => {
+      await act(async () => {
+        fireEvent.press(element);
+      });
+    };
+
+    it("downloads and installs a verified APK on Android", async () => {
+      const os = jest.replaceProperty(Platform, "OS", "android");
+      try {
+        const { getByTestId, findByTestId, getByText } = await renderScreen();
+        await press(getByTestId("app-update-check-button"));
+
+        expect((await findByTestId("app-update-latest")).props.children).toBe(
+          "Latest release: 0.2.0"
+        );
+        expect(getByTestId("app-update-notes").props.children).toBe("Phone fixes");
+        expect(getByText("Download & Install APK")).toBeTruthy();
+
+        await press(getByTestId("app-update-install-button"));
+
+        await waitFor(() =>
+          expect(getByTestId("app-update-install-result").props.children).toContain(
+            "APK verified"
+          )
+        );
+        expect(IntentLauncher.startActivityAsync).toHaveBeenCalledTimes(1);
+        expect(Linking.openURL).not.toHaveBeenCalled();
+      } finally {
+        os.restore();
+      }
+    });
+
+    it("installs nothing when the APK checksum does not match", async () => {
+      const os = jest.replaceProperty(Platform, "OS", "android");
+      mockApkDigest.mockResolvedValue("e".repeat(64));
+      try {
+        const { getByTestId } = await renderScreen();
+        await press(getByTestId("app-update-check-button"));
+        await press(getByTestId("app-update-install-button"));
+
+        await waitFor(() =>
+          expect(getByTestId("app-update-install-result").props.children).toContain(
+            "does not match SHA256SUMS-mobile.txt"
+          )
+        );
+        expect(IntentLauncher.startActivityAsync).not.toHaveBeenCalled();
+        expect(Linking.openURL).not.toHaveBeenCalled();
+      } finally {
+        os.restore();
+      }
+    });
+
+    it("opens the release page on iOS", async () => {
+      const os = jest.replaceProperty(Platform, "OS", "ios");
+      try {
+        const { getByTestId, getByText } = await renderScreen();
+        await press(getByTestId("app-update-check-button"));
+        expect(getByText("Open release page")).toBeTruthy();
+
+        await press(getByTestId("app-update-install-button"));
+
+        expect(Linking.openURL).toHaveBeenCalledWith(pageUrl);
+        expect(IntentLauncher.startActivityAsync).not.toHaveBeenCalled();
+        expect(getByTestId("app-update-install-result").props.children).toContain(
+          "TestFlight"
+        );
+      } finally {
+        os.restore();
+      }
+    });
+
+    it.each([
+      ["a 404", () => Promise.resolve(reply("{}", 404)), "No published release was found."],
+      [
+        "no network",
+        () => Promise.reject(new TypeError("Network request failed")),
+        "Could not reach GitHub. Check the internet connection and try again.",
+      ],
+    ])("explains %s and offers no install", async (_name, answer, text) => {
+      fetchSpy.mockImplementation(answer);
+      const { getByTestId, queryByTestId } = await renderScreen();
+
+      await press(getByTestId("app-update-check-button"));
+
+      expect(getByTestId("app-update-status").props.children).toBe(text);
+      expect(queryByTestId("app-update-install-button")).toBeNull();
+      expect(queryByTestId("app-update-ota-button")).toBeNull();
+    });
+
+    it("checks for an app update without a paired PC", async () => {
+      (providerModule.useConnection as jest.Mock).mockReturnValue({
+        state: "unpaired",
+        pairing: null,
+        server: null,
+        meResponse: null,
+        recentErrors: [],
+        transport: null,
+        unpair: mockUnpair,
+      });
+      const { getByTestId, queryByTestId } = await renderScreen();
+
+      await press(getByTestId("app-update-check-button"));
+
+      expect(getByTestId("app-update-latest")).toBeTruthy();
+      expect(queryByTestId("pc-update-section")).toBeNull();
+    });
+
+    it("applies an OTA update when expo-updates is enabled", async () => {
+      mockOta.isEnabled = true;
+      mockOta.checkForUpdateAsync.mockResolvedValue({ isAvailable: true });
+      mockOta.fetchUpdateAsync.mockResolvedValue({ isNew: true });
+      mockOta.reloadAsync.mockResolvedValue(undefined);
+      const { getByTestId } = await renderScreen();
+
+      await press(getByTestId("app-update-check-button"));
+      await press(getByTestId("app-update-ota-button"));
+
+      expect(mockOta.reloadAsync).toHaveBeenCalledTimes(1);
+      expect(getByTestId("app-update-ota-result").props.children).toContain("restart");
+    });
+
+    it("keeps one pending check across a locale switch and shows it translated", async () => {
+      let finish!: (response: Response) => void;
+      fetchSpy.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      const { getByTestId } = await renderScreen();
+      await press(getByTestId("app-update-check-button"));
+
+      await press(getByTestId("language-button-vi"));
+      await act(async () => {
+        finish(reply(release));
+      });
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(getByTestId("app-update-status").props.children).toBe("Có version app mới.");
+
+      await press(getByTestId("language-button-en"));
+      expect(getByTestId("app-update-status").props.children).toBe(
+        "A new app version is available."
+      );
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
     });
   });
 });
