@@ -36,7 +36,7 @@ One Python process serves the API and the UI; the hot paths are Rust (see `specs
 
 * **Alphas are plain Python files** in `alphas/` (`@register_alpha`), written against the Rust `Series`.
 * **Indicators are Rust on Polars** (rolling, ewm, shift, cumulative sums as expressions, not loops).
-* **The server runs your alpha code** with no login: it binds `127.0.0.1` and writes only inside `alphas/`.
+* **The server runs your alpha code** with no login: it binds `127.0.0.1`, writes only inside `alphas/`, and refuses unknown host names, pages from other sites and cross-site reads of `/api/` ([server access](docs/server_access.md)).
 
 ---
 
