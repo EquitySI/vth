@@ -7,6 +7,7 @@ services:
     user: "1000:1000"          # files written to ./data belong to you, not root
     environment:
       - VT_HOME=/app
+      - VT_ALLOWED_HOSTS=vector-trading.equitysi.local
       - HOME=/tmp            # caches (editor completion) need a writable home for a non-root user
     volumes:
       - ./alphas:/app/alphas
