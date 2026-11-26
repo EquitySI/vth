@@ -4,6 +4,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use semver::Version;
 use serde::Serialize;
@@ -29,6 +30,10 @@ impl UpdaterState {
 
     pub fn prerelease(&self) -> bool {
         self.prerelease.load(Ordering::Relaxed)
+    }
+
+    pub fn is_installing(&self) -> bool {
+        self.installing.load(Ordering::SeqCst)
     }
 
     fn try_acquire_install(&self) -> bool {
@@ -82,6 +87,13 @@ impl UpdaterError {
         Self::new(
             "ALREADY_IN_PROGRESS",
             "An update download or installation is already in progress.",
+        )
+    }
+
+    pub fn install_in_progress_restart() -> Self {
+        Self::new(
+            "INSTALL_IN_PROGRESS",
+            "Cannot restart while an update installation is in progress.",
         )
     }
 }
@@ -249,18 +261,91 @@ fn update_status_from_check(current_version: String, update: Option<&Update>) ->
     }
 }
 
+const CLEANUP_GRACE: Duration = Duration::from_millis(1000);
+const CLEANUP_POLL_INTERVAL: Duration = Duration::from_millis(25);
+#[cfg(unix)]
+const KILL_WAIT_GRACE: Duration = Duration::from_millis(200);
+
+#[cfg(unix)]
+fn is_process_alive(pid: i32) -> bool {
+    // SAFETY: signal 0 probes process existence without delivering a signal.
+    let rc = unsafe { libc::kill(pid, 0) };
+    if rc != 0 {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        if let Some(after_comm) = stat.rsplit_once(") ").map(|(_, rest)| rest) {
+            if after_comm.starts_with('Z') || after_comm.starts_with('X') {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[cfg(unix)]
+fn wait_for_exit_or_kill(entries: &[runner::Running], grace: Duration) {
+    let deadline = Instant::now() + grace;
+    loop {
+        let any_alive = entries
+            .iter()
+            .filter_map(|r| i32::try_from(r.pid).ok())
+            .any(is_process_alive);
+        if !any_alive || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(CLEANUP_POLL_INTERVAL);
+    }
+
+    let mut killed_any = false;
+    for running in entries {
+        if let Ok(pid) = i32::try_from(running.pid) {
+            if is_process_alive(pid) {
+                // SAFETY: `pid` was registered as a child process started by `runner`.
+                unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                }
+                killed_any = true;
+            }
+        }
+    }
+
+    if killed_any {
+        let kill_deadline = Instant::now() + KILL_WAIT_GRACE;
+        while Instant::now() < kill_deadline {
+            let any_alive = entries
+                .iter()
+                .filter_map(|r| i32::try_from(r.pid).ok())
+                .any(is_process_alive);
+            if !any_alive {
+                break;
+            }
+            std::thread::sleep(CLEANUP_POLL_INTERVAL);
+        }
+    }
+}
+
 /// Signals active `pbt` child processes to cancel, terminates them via `runner::terminate_all`,
-/// clears the active call table, and removes temporary cancel files.
-pub fn cleanup_active_calls(calls: &Calls) -> usize {
+/// waits up to `grace` for cooperative exit (escalating to `SIGKILL` on Unix if needed),
+/// clears the active call table, and removes temporary cancel files afterwards.
+pub fn cleanup_active_calls_with_grace(calls: &Calls, grace: Duration) -> usize {
     let entries: Vec<runner::Running> = match calls.lock() {
         Ok(map) => map.values().cloned().collect(),
         Err(poisoned) => poisoned.into_inner().values().cloned().collect(),
     };
     let count = entries.len();
+    if count == 0 {
+        return 0;
+    }
     for running in &entries {
         let _ = std::fs::write(&running.cancel_file, b"cancel\n");
     }
     runner::terminate_all(calls);
+    #[cfg(unix)]
+    wait_for_exit_or_kill(&entries, grace);
+    #[cfg(not(unix))]
+    let _ = grace;
     match calls.lock() {
         Ok(mut map) => map.clear(),
         Err(mut poisoned) => poisoned.get_mut().clear(),
@@ -269,6 +354,20 @@ pub fn cleanup_active_calls(calls: &Calls) -> usize {
         let _ = std::fs::remove_file(&running.cancel_file);
     }
     count
+}
+
+/// Signals active `pbt` child processes to cancel, terminates them via `runner::terminate_all`,
+/// waits briefly for clean exit, clears the active call table, and removes temporary cancel files.
+pub fn cleanup_active_calls(calls: &Calls) -> usize {
+    cleanup_active_calls_with_grace(calls, CLEANUP_GRACE)
+}
+
+/// Ensures no update download/installation is currently running before restarting.
+pub fn ensure_not_installing(state: &UpdaterState) -> Result<(), UpdaterError> {
+    if state.is_installing() {
+        return Err(UpdaterError::install_in_progress_restart());
+    }
+    Ok(())
 }
 
 fn build_updater(
@@ -372,6 +471,7 @@ pub async fn app_install_update(
 /// Stops any active `pbt` child calls and relaunches the desktop application.
 #[tauri::command]
 pub async fn app_restart(app: AppHandle, state: State<'_, AppState>) -> Result<(), UpdaterError> {
+    ensure_not_installing(&state.updater)?;
     let _ = cleanup_active_calls(&state.calls);
     app.restart();
 }
@@ -530,18 +630,45 @@ mod tests {
     #[test]
     fn install_guard_prevents_concurrent_installs_and_resets_on_drop() {
         let state = UpdaterState::default();
+        assert!(!state.is_installing());
+        assert!(ensure_not_installing(&state).is_ok());
         assert!(state.try_acquire_install());
         {
             let _guard = InstallGuard { state: &state };
+            assert!(state.is_installing());
+            assert_eq!(
+                ensure_not_installing(&state),
+                Err(UpdaterError::install_in_progress_restart())
+            );
             assert!(!state.try_acquire_install());
         }
+        assert!(!state.is_installing());
+        assert!(ensure_not_installing(&state).is_ok());
         assert!(state.try_acquire_install());
         state.release_install();
+    }
+
+    #[test]
+    fn default_capabilities_do_not_expose_raw_updater_or_process_plugins() {
+        let raw = include_str!("../capabilities/default.json");
+        let parsed: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+        let perms = parsed["permissions"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let names: Vec<&str> = perms.iter().filter_map(Value::as_str).collect();
+        assert!(names.contains(&"core:default"));
+        assert!(names.contains(&"dialog:allow-open"));
+        assert!(!names
+            .iter()
+            .any(|p| p.starts_with("updater:") || p.starts_with("process:")));
     }
 
     #[cfg(unix)]
     #[test]
     fn cleanup_active_calls_terminates_running_processes_and_clears_map() {
+        use std::os::unix::process::ExitStatusExt;
+
         let dir = std::env::temp_dir().join(format!("vt-upd03-cleanup-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let cancel_file = dir.join("cancel-1");
@@ -563,13 +690,90 @@ mod tests {
             );
         }
 
+        let started = Instant::now();
         let cleaned = cleanup_active_calls(&calls);
         assert_eq!(cleaned, 1);
         assert!(calls.lock().map(|m| m.is_empty()).unwrap_or(false));
         assert!(!cancel_file.exists());
+        assert!(started.elapsed() < Duration::from_secs(5));
 
-        let status = child.wait();
-        assert!(status.is_ok());
+        let Ok(status) = child.wait() else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+        assert!(!status.success());
+        assert_eq!(status.signal(), Some(libc::SIGTERM));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cleanup_active_calls_keeps_cancel_file_during_grace_and_escalates_sigkill() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let dir = std::env::temp_dir().join(format!("vt-upd03-grace-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let cancel_coop = dir.join("cancel-coop");
+        let saw_cancel = dir.join("saw-cancel");
+        let cancel_stubborn = dir.join("cancel-stubborn");
+
+        let coop_cmd = format!(
+            "trap 'if [ -f \"{}\" ]; then touch \"{}\"; fi; exit 0' TERM; while true; do sleep 0.02; done",
+            cancel_coop.display(),
+            saw_cancel.display()
+        );
+        let Ok(mut coop_child) = std::process::Command::new("sh")
+            .args(["-c", &coop_cmd])
+            .spawn()
+        else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+
+        let Ok(mut stubborn_child) = std::process::Command::new("sh")
+            .args(["-c", "trap '' TERM; while true; do sleep 0.05; done"])
+            .spawn()
+        else {
+            let _ = coop_child.kill();
+            let _ = coop_child.wait();
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+
+        // Give both shells a brief moment to install signal traps before signalling.
+        std::thread::sleep(Duration::from_millis(50));
+
+        let calls: Calls = Arc::new(Mutex::new(HashMap::new()));
+        if let Ok(mut map) = calls.lock() {
+            map.insert(
+                "c_coop".to_owned(),
+                runner::Running {
+                    pid: coop_child.id(),
+                    cancel_file: cancel_coop.clone(),
+                },
+            );
+            map.insert(
+                "c_stubborn".to_owned(),
+                runner::Running {
+                    pid: stubborn_child.id(),
+                    cancel_file: cancel_stubborn.clone(),
+                },
+            );
+        }
+
+        let cleaned = cleanup_active_calls_with_grace(&calls, Duration::from_millis(200));
+        assert_eq!(cleaned, 2);
+        assert!(calls.lock().map(|m| m.is_empty()).unwrap_or(false));
+        assert!(!cancel_coop.exists());
+        assert!(!cancel_stubborn.exists());
+        assert!(saw_cancel.exists());
+
+        if let Ok(status) = coop_child.wait() {
+            assert!(status.success());
+        }
+        if let Ok(status) = stubborn_child.wait() {
+            assert_eq!(status.signal(), Some(libc::SIGKILL));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
