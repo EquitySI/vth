@@ -14,6 +14,7 @@ import typer
 
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
+from vector_trading.services.origins import parse_host_list, parse_origin_list
 from vector_trading.services.remote import pairing, qr, remote_dir
 from vector_trading.services.remote.address import (
     BANNER_NETWORK_LINES,
@@ -48,6 +49,28 @@ def _run_server(env: Env, host: str, port: int, reload: bool) -> None:
     uvicorn.run(
         "vector_trading.server.app:create_app", host=host, port=port, factory=True, reload=reload
     )
+
+
+def _allow_lists(allow_host: list[str], allow_origin: list[str]) -> tuple[list[str], list[str]]:
+    """Merge the options with ``VT_ALLOWED_HOSTS`` and ``VT_ALLOWED_ORIGINS``, check every entry
+    and write the merged, sorted lists back for the app factory (Spec 26 section 4.7)."""
+    hosts = parse_host_list(os.environ.get("VT_ALLOWED_HOSTS", ""))
+    origins = parse_origin_list(os.environ.get("VT_ALLOWED_ORIGINS", ""))
+    for item in allow_host:
+        hosts |= parse_host_list(item)
+    for item in allow_origin:
+        origins |= parse_origin_list(item)
+    merged_hosts = sorted(hosts)
+    merged_origins = sorted(origins)
+    os.environ["VT_ALLOWED_HOSTS"] = ",".join(merged_hosts)
+    os.environ["VT_ALLOWED_ORIGINS"] = ",".join(merged_origins)
+    return merged_hosts, merged_origins
+
+
+def _access_line(hosts: list[str], origins: list[str]) -> str:
+    names = ", ".join(["localhost", "any IP address", *hosts])
+    pages = ", ".join(["same origin", "Vite dev", *origins])
+    return f"  answers to: {names}; web pages: {pages}; cross-site reads of /api/ refused"
 
 
 def _format_banner(
@@ -116,6 +139,21 @@ def add(app: typer.Typer) -> None:
             typer.Option(help="Port (default 8000 without --remote, 8765 with --remote)."),
         ] = None,
         allow_remote: Annotated[bool, typer.Option(help="Allow a non-local address.")] = False,
+        allow_host: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--allow-host",
+                help="Also answer to this host name (repeatable; without --remote).",
+            ),
+        ] = None,
+        allow_origin: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--allow-origin",
+                help="Also take requests from pages on this http(s) origin "
+                "(repeatable; without --remote).",
+            ),
+        ] = None,
         reload: Annotated[bool, typer.Option(help="Reload on code changes (development).")] = False,
         remote: Annotated[
             bool, typer.Option("--remote", help="Start in remote companion mode.")
@@ -167,6 +205,7 @@ def add(app: typer.Typer) -> None:
                 raise ConfigError("--pair is only allowed with --remote")
             if tls:
                 raise ConfigError("--tls is only allowed with --remote")
+            hosts, origins = _allow_lists(allow_host or [], allow_origin or [])
 
             final_host = host if host is not None else "127.0.0.1"
             final_port = port if port is not None else 8000
@@ -176,10 +215,13 @@ def add(app: typer.Typer) -> None:
                 "(gateway: /api/v1/cli, docs: /docs)",
                 err=True,
             )
+            typer.echo(_access_line(hosts, origins), err=True)
             _run_server(env, final_host, final_port, reload)
             return Result("vt.serve.v1", {"host": final_host, "port": final_port}, "")
 
         # --remote mode (Spec 30 §5.1)
+        if allow_host or allow_origin:
+            raise ConfigError("--allow-host and --allow-origin are only allowed without --remote")
         if allow_remote:
             raise ConfigError("use --allow-public with --remote")
         if reload:
