@@ -1,4 +1,4 @@
-"""Data sources (Spec 27): ``dnse``, ``vietnam``, ``binance``, ``yahoo`` and an offline ``synthetic``."""
+"""Data sources (Spec 27): ``dnse``, ``vietnam``, ``binance``, ``okx``, ``bybit``, ``hyperliquid``, ``dex``, ``yahoo`` and ``synthetic``."""
 
 from __future__ import annotations
 
@@ -7,7 +7,11 @@ from typing import Any
 from vector_trading.errors import ConfigError
 from vector_trading.services.sources.base import Http, Source
 from vector_trading.services.sources.binance import BinanceSource
+from vector_trading.services.sources.bybit import BybitSource
+from vector_trading.services.sources.dex import DexSource
 from vector_trading.services.sources.dnse import DnseSource
+from vector_trading.services.sources.hyperliquid import HyperliquidSource
+from vector_trading.services.sources.okx import OkxSource
 from vector_trading.services.sources.synthetic import SyntheticSource
 from vector_trading.services.sources.vietnam import VietnamSource
 from vector_trading.services.sources.yahoo import YahooSource
@@ -17,6 +21,10 @@ SOURCES: dict[str, type[Source]] = {
     DnseSource.id: DnseSource,
     VietnamSource.id: VietnamSource,
     BinanceSource.id: BinanceSource,
+    OkxSource.id: OkxSource,
+    BybitSource.id: BybitSource,
+    HyperliquidSource.id: HyperliquidSource,
+    DexSource.id: DexSource,
     YahooSource.id: YahooSource,
     SyntheticSource.id: SyntheticSource,
 }
