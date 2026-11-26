@@ -68,7 +68,7 @@ These are the decisions M-1 to M-9 of the epic (issue #46), with the corrections
 |---|---|
 | M-1 | App framework: **Expo (React Native) + TypeScript strict**, `expo-router`, in `apps/mobile`. One code base for iOS and Android. The `Transport` idea of `web/src/api/transport.ts` ports directly. |
 | M-2 | The phone talks to the **existing gateway** (`POST /api/v1/cli`, `/cli/stream`, `/cli/{call_id}/cancel`). No new feature routes. New routes only for pairing and device info (`/api/v1/remote/*`). |
-| M-3 | Remote mode is **opt-in**: `pbt serve --remote`. Plain `pbt serve` and `pbt ui` stay exactly as today (loopback, no token, web UI). |
+| M-3 | Remote mode is **opt-in**: `pbt serve --remote`. Plain `pbt serve` and `pbt ui` stay exactly as today (loopback, no token, web UI). **Corrected:** plain `pbt serve` and `pbt ui` keep loopback, no token and the web UI; the guard of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 applies to them too. |
 | M-4 | In remote mode **every** route needs `Authorization: Bearer <device token>`, except `GET /healthz` (reduced body) and `POST /api/v1/remote/pair`. No loopback exemption (reverse proxies and VPN serve tools make loopback untrustworthy). **Corrected:** in remote mode the server mounts **only** the routes of section 3.2: the deprecated REST routes, the web UI, `/docs` and `/openapi.json` are not mounted, because a valid token on a REST route would bypass the scope. |
 | M-5 | A device token has a **scope**. v1 issues only `mobile`. The scope is an allow-list **enforced on the server** (section 4), never only in the app. |
 | M-6 | The server never binds a public address unless `--allow-public` is given. Allowed by default: loopback, RFC 1918, CGNAT 100.64.0.0/10, link-local, IPv6 ULA fc00::/7 and link-local fe80::/10. `0.0.0.0` and `::` need `--allow-public`. **Corrected:** `--host` takes an IP literal or `auto`, never a host name (section 5.2). |
@@ -99,8 +99,9 @@ class RemoteConfig:            # vector_trading/server/remote.py
     port: int                  # advertised port
 ```
 
-- `remote is None` and the environment variable `VT_REMOTE` is not exactly `"1"`: normal mode,
-  **byte for byte the behaviour of today** (every existing test passes unchanged).
+- `remote is None` and the environment variable `VT_REMOTE` is not exactly `"1"`: normal mode:
+  remote mode changes nothing in it (the guard of [Spec 26](26_PYTHON_API_AND_VITE_UI.md)
+  section 4.7 applies in both modes).
 - `remote is None` and `VT_REMOTE == "1"`: remote mode with
   `RemoteConfig(name=os.environ["VT_REMOTE_NAME"], host=os.environ["VT_REMOTE_HOST"], port=int(os.environ["VT_REMOTE_PORT"]))`.
   A missing or invalid variable raises `ConfigError` at startup. This path exists because
@@ -116,7 +117,7 @@ What remote mode changes in the application object:
 | `docs_url`, `redoc_url`, `openapi_url` | FastAPI defaults | `None` |
 | CORS middleware (`DEV_ORIGINS`) | installed | not installed |
 | Auth middleware | none | section 3.2 |
-| Host and Origin guard ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) §4.7) | names checked; `Origin` none, same origin, a dev origin or listed | names not checked; `Origin` none or same origin; `VT_ALLOWED_HOSTS` and `VT_ALLOWED_ORIGINS` not read |
+| Host and Origin guard ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) §4.7) | names checked; `Origin` none, same origin, a dev origin or listed; cross-site reads of `/api/` refused | names not checked; `Origin` none or same origin; `VT_ALLOWED_HOSTS` and `VT_ALLOWED_ORIGINS` not read; no read rule; refusals audited (3.10) |
 | `app.state.remote` | `None` | a `RemoteState` (config, store, rate limiter, audit log, call owners) |
 
 `pbt serve --remote` runs uvicorn with `proxy_headers=False` and `server_header=False`, so the
@@ -136,6 +137,9 @@ The auth middleware matches `(method, path)` against this table before any route
 | `POST` | `/api/v1/cli` | bearer + scope (4) | gateway run |
 | `POST` | `/api/v1/cli/stream` | bearer + scope (4) + stream limit (3.9) | gateway stream |
 | `POST` | `/api/v1/cli/{call_id}/cancel` | bearer + owner (3.9) | gateway cancel |
+
+The guard of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 answers first. These rules
+apply to the requests it lets through.
 
 Rules, in this order:
 
@@ -374,8 +378,10 @@ Creating a code also deletes codes with `expires` older than now minus 86400 s.
 
 `<home>/remote/audit.log`, one JSON object per line, UTF-8, appended under a process-wide lock.
 When the file reaches 5 MiB it is renamed to `audit.log.1` (replacing an older one) and a new file
-starts. One line per request in remote mode, except `GET /healthz`. A streaming call writes its line
-when the stream ends.
+starts. One line per request in remote mode, except `GET /healthz`. A request the guard of
+[Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 refuses gets its line too: `device_id`
+null, `route` `other`, `code` the guard's kind. A streaming call writes its line when the stream
+ends.
 
 | Field | Type | Value |
 |---|---|---|
@@ -386,7 +392,7 @@ when the stream ends.
 | `status` | int | HTTP status |
 | `ok` | bool | `cli`/`stream`: the envelope's `ok`; other routes: `status < 400` |
 | `code` | string or null | HTTP `kind`, or the envelope's `error.code` |
-| `reason` | string or null | the `FORBIDDEN_COMMAND` reason |
+| `reason` | string or null | the `FORBIDDEN_COMMAND` reason, or the guard's reason |
 | `duration_ms` | int | |
 | `client` | string | TCP peer address |
 
@@ -666,7 +672,7 @@ Remote mode never reads `VT_ALLOWED_HOSTS` or `VT_ALLOWED_ORIGINS`
 ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7).
 
 The `--host` option becomes `str | None = None` so the default can depend on `--remote`; `--port`
-the same. Without `--remote` the command behaves exactly as today.
+the same. Without `--remote` the defaults stay `127.0.0.1` and 8000.
 
 With `--remote`, in this order:
 
@@ -1838,7 +1844,7 @@ work from 320-point-wide phones to tablets (lists become two columns at 700 poin
 | Harness `extra_args` write (code execution) | `chat harnesses set` refused (M-9); `--model` and other values cannot start with `-` | `tests/api/test_remote_gateway.py::test_harness_set_is_refused_and_config_unchanged` |
 | A command reading the server's standard input | `stdin` refused; the server passes `""` | `tests/api/test_remote_gateway.py::test_dash_text_does_not_read_server_stdin` |
 | Token sent elsewhere by a redirect | `redirect: "error"`; requests only to the paired host and port | mobile `http.test.ts::does not follow redirects` (the redirect target never receives a request) |
-| Browser page on the LAN calling the server (CSRF, DNS rebinding) | bearer header required (a browser cannot add it cross-origin without CORS, and remote mode has no CORS); pairing is rate limited; the Origin rule of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 refuses an `Origin` that is not the server's own with 403 `ORIGIN_NOT_ALLOWED` | `tests/api/test_remote_auth.py::test_no_cors_headers_in_remote_mode`, `tests/api/test_remote_origin.py` |
+| Browser page on the LAN calling the server (CSRF, DNS rebinding) | bearer header required (a browser cannot add it cross-origin without CORS, and remote mode has no CORS); pairing is rate limited; the Origin rule of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 refuses an `Origin` that is not the server's own with 403 `ORIGIN_NOT_ALLOWED`; refusals are audited (3.10) | `tests/api/test_remote_auth.py::test_no_cors_headers_in_remote_mode`, `tests/api/test_remote_origin.py` |
 | Secrets in logs or diagnostics | 3.11; app diagnostics redaction | `tests/api/test_remote_audit.py::test_audit_has_no_secrets_or_text`; mobile `diagnostics.test.ts` |
 | Cancelling another device's call | owner check, same answer as an unknown id | `tests/api/test_remote_gateway.py::test_other_device_cannot_cancel` |
 
