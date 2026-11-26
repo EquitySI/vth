@@ -186,15 +186,25 @@ def _items(text: str) -> list[str]:
     return [item.strip() for item in text.split(",") if item.strip()]
 
 
+def _is_ip_entry(item: str) -> bool:
+    """An IP literal as a user writes one: bare, or IPv6 in brackets, with no zone ID."""
+    bracketed = item.startswith("[") and item.endswith("]")
+    text = item[1:-1] if bracketed else item
+    if "%" in text:
+        return False
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return address.version == 6 or not bracketed
+
+
 def parse_host_list(text: str) -> frozenset[str]:
     """A comma list of exact host names. An IP literal or ``localhost`` changes nothing."""
     names: set[str] = set()
     for item in _items(text):
-        try:
-            ipaddress.ip_address(item.removeprefix("[").removesuffix("]"))
+        if _is_ip_entry(item):
             continue
-        except ValueError:
-            pass
         host = None if ":" in item else parse_host_header(item)
         if host is None:
             raise ConfigError(

@@ -7,6 +7,7 @@ import logging
 import threading
 import time
 
+from starlette._utils import get_route_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from vector_trading.server.remote import make_error_body
@@ -139,7 +140,8 @@ class OriginGuardMiddleware:
         method = scope.get("method", "GET")
         path = scope.get("path", "")
         read = None
-        if _is_api(path) and (kind == "websocket" or method in ("GET", "HEAD")):
+        # The router's own path: ``path`` without ``root_path`` (a root path or a parent mount).
+        if _is_api(get_route_path(scope)) and (kind == "websocket" or method in ("GET", "HEAD")):
             read = ReadRequest(fetch_sites=sites, marked=marked)
 
         refusal = judge(self.rules, hosts, origins, read)
