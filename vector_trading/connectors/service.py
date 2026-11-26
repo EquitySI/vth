@@ -16,11 +16,22 @@ right before the write, after the venue round trips of the guard.
 Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<connector>-<account>
 .orders.jsonl`` (0600). One lock per account serializes ``submit`` and ``cancel``: a file lock
 under ``<home>/connectors/locks/`` across processes, and an ``asyncio.Lock`` inside one. So the
-daily caps count every earlier order, and a repeat of one ``client_order_id`` reaches the venue
-only after the first has finished and its audit row is written, and gets ``duplicate: true``
-(D9). A call that waits ``lock_wait`` seconds for the lock is refused as
-``CONNECTOR_RATE_LIMITED`` with nothing sent. A call cancelled or interrupted mid-way still
-writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was.
+daily caps see the row of every earlier call that ran to its end, and a repeat of one
+``client_order_id`` reaches the venue only after the first has finished and its audit row is
+written, and gets ``duplicate: true`` (D9). A call that waits ``lock_wait`` seconds for the lock
+is refused as ``CONNECTOR_RATE_LIMITED`` with nothing sent. A call cancelled or interrupted
+mid-way still writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was.
+
+The lock orders the calls. It does not close these gaps in the daily caps and the one-id rule:
+
+- A process that dies between the venue write and its row (``SIGKILL``, ``SIGTERM``, power loss)
+  leaves no row. The lock is freed, and neither the caps nor a later call knows of that order, so
+  reconcile with ``open_orders`` and ``fills_since`` before sending again.
+- ``duplicate: true`` is the connector's answer. It holds across instances only where the
+  connector can find the id again at the venue. ``dnse`` sends no client id and keeps its ids in
+  memory, so another instance sends a repeated id as a new order.
+- The caps count a ``client_order_id`` once, at the value of its first row with ``sent: true``.
+  A later send under that id adds nothing to either cap, even where the venue refused the first.
 """
 
 from __future__ import annotations
