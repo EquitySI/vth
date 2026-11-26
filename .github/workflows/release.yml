@@ -30,18 +30,65 @@ env:
 
 jobs:
   version:
-    name: check the tag against the package version
+    name: check package versions against tag
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Tag matches pyproject.toml
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Check version consistency across manifests and tag
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
-          version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
-            echo "tag ${GITHUB_REF_NAME} does not match version ${version} in pyproject.toml"
-            exit 1
-          fi
+          python3 - <<'PY'
+          import ast
+          import json
+          import os
+          import tomllib
+          from pathlib import Path
+
+          versions: dict[str, str] = {}
+          with Path("pyproject.toml").open("rb") as f:
+              versions["pyproject.toml"] = tomllib.load(f)["project"]["version"]
+
+          tauri_conf = Path("apps/desktop/src-tauri/tauri.conf.json")
+          versions["apps/desktop/src-tauri/tauri.conf.json"] = json.loads(
+              tauri_conf.read_text(encoding="utf-8")
+          )["version"]
+
+          version_py = Path("vector_trading/version.py")
+          if version_py.is_file():
+              tree = ast.parse(version_py.read_text(encoding="utf-8"))
+              for node in tree.body:
+                  if isinstance(node, ast.Assign):
+                      for target in node.targets:
+                          if isinstance(target, ast.Name) and target.id == "__version__":
+                              versions["vector_trading/version.py"] = ast.literal_eval(node.value)
+                  elif (
+                      isinstance(node, ast.AnnAssign)
+                      and isinstance(node.target, ast.Name)
+                      and node.target.id == "__version__"
+                      and node.value is not None
+                  ):
+                      versions["vector_trading/version.py"] = ast.literal_eval(node.value)
+
+          desktop_pkg = Path("apps/desktop/package.json")
+          if desktop_pkg.is_file():
+              versions["apps/desktop/package.json"] = json.loads(
+                  desktop_pkg.read_text(encoding="utf-8")
+              )["version"]
+
+          unique = set(versions.values())
+          if len(unique) != 1:
+              details = ", ".join(f"{k}={v!r}" for k, v in versions.items())
+              raise SystemExit(f"version mismatch across repo files: {details}")
+
+          version = next(iter(unique))
+          ref = os.environ.get("GITHUB_REF", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          if ref.startswith("refs/tags/v") and ref_name != f"v{version}":
+              raise SystemExit(f"tag {ref_name} does not match repo version {version}")
+          print(f"Verified consistent version {version} across {', '.join(versions)}")
+          PY
 
   wheels:
     name: wheel (${{ matrix.os }})
@@ -131,13 +178,51 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY || secrets.TAURI_UPDATER_PUBKEY }}
+          IS_RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
         run: |
           extra_args=()
-          if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-            echo "TAURI_SIGNING_PRIVATE_KEY is not set; building without updater signatures"
-            no_updater="${RUNNER_TEMP}/tauri.no-updater.conf.json"
-            printf '{"bundle":{"createUpdaterArtifacts":false}}\n' > "$no_updater"
-            extra_args+=(--config "$no_updater")
+          python3 - <<'PY' > "$RUNNER_TEMP/updater_overlay_path.txt"
+          import json
+          import os
+          from pathlib import Path
+
+          is_release = os.environ.get("IS_RELEASE_TAG", "").lower() == "true"
+          priv_key = os.environ.get("TAURI_SIGNING_PRIVATE_KEY", "").strip()
+          env_pubkey = os.environ.get("TAURI_UPDATER_PUBKEY", "").strip()
+
+          tauri_conf = json.loads(Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+          conf_pubkey = str(
+              tauri_conf.get("plugins", {}).get("updater", {}).get("pubkey", "")
+          ).strip()
+          effective_pubkey = conf_pubkey or env_pubkey
+
+          if is_release:
+              if not priv_key:
+                  raise SystemExit(
+                      "TAURI_SIGNING_PRIVATE_KEY is required for v* tag releases so signed updater artifacts and latest.json can be produced"
+                  )
+              if not effective_pubkey:
+                  raise SystemExit(
+                      "Updater public key is required for v* tag releases (set plugins.updater.pubkey in tauri.conf.json or TAURI_UPDATER_PUBKEY)"
+                  )
+
+          if priv_key and effective_pubkey:
+              overlay: dict[str, object] = {"bundle": {"createUpdaterArtifacts": True}}
+              if not conf_pubkey and env_pubkey:
+                  overlay["plugins"] = {"updater": {"pubkey": env_pubkey}}
+              overlay_path = Path(os.environ["RUNNER_TEMP"]) / "tauri.updater.conf.json"
+              overlay_path.write_text(json.dumps(overlay) + "\n", encoding="utf-8")
+              print(overlay_path)
+          else:
+              print("")
+          PY
+          overlay_path=$(cat "$RUNNER_TEMP/updater_overlay_path.txt")
+          if [ -n "$overlay_path" ]; then
+            echo "Enabling Tauri updater artifact signing via CI overlay"
+            extra_args+=(--config "$overlay_path")
+          else
+            echo "Signing key or public key not configured; building unsigned installers"
           fi
           npx tauri build --ci --bundles ${{ matrix.bundles }} --config src-tauri/tauri.sidecar.conf.json "${extra_args[@]}"
         working-directory: apps/desktop
@@ -146,6 +231,7 @@ jobs:
           name: desktop-${{ matrix.os }}
           path: |
             apps/desktop/src-tauri/target/release/bundle/deb/*.deb
+            apps/desktop/src-tauri/target/release/bundle/deb/*.deb.sig
             apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage
             apps/desktop/src-tauri/target/release/bundle/appimage/*.AppImage.sig
             apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
@@ -248,22 +334,32 @@ jobs:
 
           def map_platforms(bundle_name: str) -> list[str]:
               lower = bundle_name.lower()
+              if bundle_name.endswith(".deb"):
+                  arch = "aarch64" if ("aarch64" in lower or "arm64" in lower) else "x86_64"
+                  return [f"linux-{arch}-deb", f"linux-{arch}"]
               if bundle_name.endswith(".AppImage"):
-                  if "aarch64" in lower or "arm64" in lower:
-                      return ["linux-aarch64"]
-                  return ["linux-x86_64"]
+                  arch = "aarch64" if ("aarch64" in lower or "arm64" in lower) else "x86_64"
+                  return [f"linux-{arch}-appimage", f"linux-{arch}"]
               if bundle_name.endswith(".app.tar.gz"):
                   return infer_macos_platforms(bundle_name)
-              if bundle_name.endswith(".exe") or bundle_name.endswith(".msi"):
-                  if "aarch64" in lower or "arm64" in lower:
-                      return ["windows-aarch64"]
-                  return ["windows-x86_64"]
+              if bundle_name.endswith(".msi"):
+                  arch = "aarch64" if ("aarch64" in lower or "arm64" in lower) else "x86_64"
+                  return [f"windows-{arch}-msi", f"windows-{arch}"]
+              if bundle_name.endswith(".exe"):
+                  arch = "aarch64" if ("aarch64" in lower or "arm64" in lower) else "x86_64"
+                  return [f"windows-{arch}-nsis", f"windows-{arch}"]
               return []
 
-          # Process .msi signatures before NSIS -setup.exe so NSIS takes precedence when both exist.
+          # Process .deb before .AppImage and .msi before NSIS .exe so bare fallback keys prefer AppImage and NSIS
+          # while installer-specific keys (-deb, -appimage, -msi, -nsis) are all preserved.
+          def sig_sort_key(p: Path) -> tuple[int, str]:
+              if p.name.endswith(".deb.sig") or p.name.endswith(".msi.sig"):
+                  return (0, p.name)
+              return (1, p.name)
+
           sig_files = sorted(
               (p for p in files if p.name.endswith(".sig")),
-              key=lambda p: (0 if p.name.endswith(".msi.sig") else 1, p.name),
+              key=sig_sort_key,
           )
           platforms: dict[str, dict[str, str]] = {}
           for sig_path in sig_files:
@@ -281,20 +377,32 @@ jobs:
                       "url": url,
                   }
 
-          if platforms:
-              manifest = {
-                  "version": version,
-                  "notes": f"VectorTrading {tag}",
-                  "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                  "platforms": dict(sorted(platforms.items())),
-              }
-              (out_dir / "latest.json").write_text(
-                  json.dumps(manifest, indent=2) + "\n",
-                  encoding="utf-8",
+          required_platforms = {
+              "darwin-aarch64",
+              "linux-x86_64",
+              "linux-x86_64-appimage",
+              "linux-x86_64-deb",
+              "windows-x86_64",
+              "windows-x86_64-msi",
+              "windows-x86_64-nsis",
+          }
+          missing_platforms = sorted(required_platforms - platforms.keys())
+          if missing_platforms:
+              raise SystemExit(
+                  f"cannot publish v* release without complete updater signatures; missing platforms in latest.json: {', '.join(missing_platforms)}"
               )
-              print(f"Generated latest.json with platforms: {', '.join(sorted(platforms))}")
-          else:
-              print("No .sig updater artifacts found; skipping latest.json generation")
+
+          manifest = {
+              "version": version,
+              "notes": f"VectorTrading {tag}",
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "platforms": dict(sorted(platforms.items())),
+          }
+          (out_dir / "latest.json").write_text(
+              json.dumps(manifest, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          print(f"Generated latest.json with platforms: {', '.join(sorted(platforms))}")
 
           checksum_lines = []
           for asset in sorted(p for p in out_dir.iterdir() if p.is_file() and p.name != "SHA256SUMS.txt"):
