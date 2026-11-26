@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Out(BaseModel):
@@ -340,10 +340,40 @@ class SymbolModel(Out):
     tradable: bool
 
 
-class DownloadRequestModel(BaseModel):
+class DownloadLegModel(BaseModel):
+    """One source and market of a multi-leg download."""
+
+    model_config = ConfigDict(extra="forbid")
+
     source: str
     market: str
     symbols: list[str] = Field(min_length=1)
+    symbol_map: dict[str, str] = Field(
+        default_factory=dict, description="vendor symbol to the name it has in the dataset"
+    )
+    symbol_template: str | None = Field(
+        None, description="names the unmapped symbols; takes {symbol}, {source} and {market}"
+    )
+    scale: float | None = Field(None, description="multiplies this leg's prices")
+
+
+class DownloadRequestModel(BaseModel):
+    """Either ``source``, ``market`` and ``symbols`` (one source) or ``legs``."""
+
+    source: str | None = None
+    market: str | None = None
+    symbols: list[str] | None = Field(None, min_length=1)
+    legs: list[DownloadLegModel] | None = Field(None, min_length=1)
+    symbol_map: dict[str, str] = Field(
+        default_factory=dict,
+        description="vendor symbol to the name it has in the dataset (one source; with legs, "
+        "give each leg its own)",
+    )
+    symbol_template: str | None = Field(
+        None,
+        description="names the unmapped symbols, e.g. {symbol}_{source}; with legs it is the "
+        "default of every leg",
+    )
     interval: str = "1d"
     start: str | None = Field(None, description="YYYY-MM-DD or ISO datetime (UTC)")
     end: str | None = None
@@ -353,6 +383,22 @@ class DownloadRequestModel(BaseModel):
     live: bool = Field(
         True, description="keep the dataset current with a realtime feed once the download ends"
     )
+
+    @model_validator(mode="after")
+    def _one_shape(self) -> DownloadRequestModel:
+        single = {"source": self.source, "market": self.market, "symbols": self.symbols}
+        if self.legs is None:
+            missing = [k for k, v in single.items() if v is None]
+            if missing:
+                raise ValueError(
+                    f"missing {', '.join(missing)}: give source, market and symbols, or legs"
+                )
+            return self
+        both = {**single, "scale": self.scale, "symbol_map": self.symbol_map or None}
+        mixed = [k for k, v in both.items() if v is not None]
+        if mixed:
+            raise ValueError(f"a request with legs cannot also set {', '.join(mixed)}")
+        return self
 
 
 class DownloadStarted(Out):
@@ -417,6 +463,11 @@ class MergeRequest(BaseModel):
     start: str | None = None
     end: str | None = None
     columns: list[str] | None = None
+    rename_map: dict[str, str | dict[str, str]] | None = Field(
+        None,
+        description="dataset id to a symbol prefix or a {symbol: new name} object, applied "
+        "before the merge",
+    )
     save_as: str | None = None
     limit: int = Field(50, ge=1, le=1000)
 
