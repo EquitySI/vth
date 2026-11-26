@@ -29,7 +29,7 @@ from vector_trading.services import data as data_service
 from vector_trading.services import dataset_query, downloads, ohlcv
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources import SOURCES, Http
-from vector_trading.services.sources.base import Bar, Source, StreamBar
+from vector_trading.services.sources.base import Bar, Quote, Source, StreamBar
 from vector_trading.services.sources.synthetic import SyntheticSource
 
 PANEL = ["datetime", "symbol", "open", "high", "low", "close", "volume"]
@@ -92,7 +92,7 @@ def settings(tmp_path: pathlib.Path) -> Settings:
 
 
 def leg(source: str, symbols: list[str], **over: Any) -> dict[str, Any]:
-    market = {"binance": "spot-usdt", "synthetic": "random-walk"}[source]
+    market = "spot-usdt" if source == "binance" else "random-walk"
     return {"source": source, "market": market, "symbols": symbols, **over}
 
 
@@ -619,6 +619,67 @@ def test_every_source_of_a_composite_dataset_must_be_known(
         downloads.quotes(settings, "venues", venue.http())
 
 
+# ---- case-sensitive symbols ------------------------------------------------------------------
+
+
+class CaseSensitive(SyntheticSource):
+    """A venue where case is part of a symbol (a pool address, ``kPEPE``). Its quotes come back
+    upper-cased, as some vendor endpoints spell them."""
+
+    id = "cased"
+
+    def normalize_symbol(self, symbol: str) -> str:
+        return symbol.strip()
+
+    def quotes(self, market: Any, symbols: list[str]) -> list[Quote]:
+        return [Quote(s.upper(), 2.0) for s in symbols]
+
+
+@pytest.fixture
+def cased(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(SOURCES, "cased", CaseSensitive)
+
+
+def cased_body(**over: Any) -> dict[str, Any]:
+    return one_source(
+        source="cased",
+        symbols=[" kPEPE ", "solana:Czfq3xZZ"],
+        symbol_map={"kPEPE": "PEPE_HL"},
+        **over,
+    )
+
+
+@pytest.mark.usefixtures("cased")
+def test_a_case_sensitive_source_keeps_its_spelling(settings: Settings) -> None:
+    body = cased_body()
+    downloads.check_names(settings, body)
+    out = downloads.run_download(settings, body)
+    assert out["symbols"] == ["PEPE_HL", "solana:Czfq3xZZ"] and out["skipped"] == []
+    meta = meta_of(settings, "one")
+    assert meta["symbols"] == ["kPEPE", "solana:Czfq3xZZ"]
+    assert meta["symbol_map"] == {"kPEPE": "PEPE_HL", "solana:Czfq3xZZ": "solana:Czfq3xZZ"}
+    again = downloads.refresh_body(settings, "one")
+    out = downloads.run_download(settings, {**again, "end": "2024-02-05"})
+    assert out["symbols"] == ["PEPE_HL", "solana:Czfq3xZZ"]
+    assert [r["symbol"] for r in downloads.quotes(settings, "one")] == [
+        "PEPE_HL",
+        "solana:Czfq3xZZ",
+    ]
+
+
+@pytest.mark.usefixtures("cased")
+def test_case_makes_two_symbols_only_where_the_source_says_so(settings: Settings) -> None:
+    both = one_source("cased", ["abc", "ABC"])
+    downloads.check_names(settings, both)
+    assert downloads.run_download(settings, both)["symbols"] == ["ABC", "abc"]
+    wrong = cased_body() | {"symbol_map": {"KPEPE": "X"}}
+    with pytest.raises(ConfigError, match="does not download"):
+        downloads.run_download(settings, wrong)
+    # every other source reads symbols and map keys in any case
+    plain = one_source(symbols=["btcusdt", "BTCUSDT"], symbol_map={"BtcUsdt": "B"})
+    assert downloads.run_download(settings, plain)["symbols"] == ["B"]
+
+
 # ---- merge rename ----------------------------------------------------------------------------
 
 
@@ -931,7 +992,7 @@ def test_cli_merge_renames(settings: Settings) -> None:
 def test_flag_parsers() -> None:
     assert parse_symbol_map(None) == {}
     assert parse_symbol_map(["eurusd=x=EURUSD", "A=B, C=D"]) == {
-        "EURUSD=X": "EURUSD",
+        "eurusd=x": "EURUSD",  # the source decides about case
         "A": "B",
         "C": "D",
     }

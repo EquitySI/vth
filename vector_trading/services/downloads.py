@@ -18,7 +18,7 @@ from vector_trading.errors import ConfigError, DataError
 from vector_trading.services import data as data_service
 from vector_trading.services import ohlcv
 from vector_trading.services.settings import Settings
-from vector_trading.services.sources import Http, get_source
+from vector_trading.services.sources import SOURCES, Http, get_source
 from vector_trading.services.sources.base import (
     INTERVAL_SECONDS,
     STORED,
@@ -128,11 +128,22 @@ def assigned_name(value: Any, symbol: str) -> str:
     return name
 
 
-def _symbols(values: Any) -> list[str]:
+def _upper(symbol: str) -> str:
+    return symbol.strip().upper()
+
+
+def _normalizer(source: Source | None) -> Callable[[str], str]:
+    """How a source spells a symbol. A source whose symbols are case-sensitive (a pool address,
+    ``kPEPE``) defines ``normalize_symbol``; for the others symbols are upper-case."""
+    normalize: Callable[[str], str] = getattr(source, "normalize_symbol", _upper)
+    return normalize
+
+
+def _symbols(values: Any, normalize: Callable[[str], str]) -> list[str]:
     values = values or []
     if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
         raise ConfigError(f"symbols must be a list of symbol names, got {values!r}.")
-    return list(dict.fromkeys(v.strip().upper() for v in values if v.strip()))
+    return list(dict.fromkeys(normalize(v) for v in values if v.strip()))
 
 
 def _leg_bodies(body: dict[str, Any]) -> list[dict[str, Any]]:
@@ -167,7 +178,13 @@ def _leg_bodies(body: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _names(leg: dict[str, Any], symbols: list[str], source: str, market: str) -> dict[str, str]:
+def _names(
+    leg: dict[str, Any],
+    symbols: list[str],
+    source: str,
+    market: str,
+    normalize: Callable[[str], str],
+) -> dict[str, str]:
     """Vendor symbol to panel name for one leg: ``symbol_map`` first, then ``symbol_template``,
     else the vendor symbol."""
     symbol_map = leg.get("symbol_map") or {}
@@ -175,7 +192,7 @@ def _names(leg: dict[str, Any], symbols: list[str], source: str, market: str) ->
         raise ConfigError("symbol_map must be an object: vendor symbol to new name.")
     given: dict[str, Any] = {}
     for key, value in symbol_map.items():
-        symbol = str(key).strip().upper()
+        symbol = normalize(str(key))
         if symbol in given and given[symbol] != value:
             raise ConfigError(f"symbol_map names '{symbol}' twice with different names.")
         given[symbol] = value
@@ -319,7 +336,10 @@ def check_names(settings: Settings, body: dict[str, Any]) -> None:
     claimed: dict[str, _Feed] = {}
     for leg in _leg_bodies(body):
         source, market = str(leg.get("source") or ""), str(leg.get("market") or "")
-        for symbol, name in _names(leg, _symbols(leg.get("symbols")), source, market).items():
+        # an unknown source is for run_download to report
+        normalize = _normalizer(get_source(source) if source in SOURCES else None)
+        symbols = _symbols(leg.get("symbols"), normalize)
+        for symbol, name in _names(leg, symbols, source, market, normalize).items():
             # scales are compared by run_download, which knows each market's default
             _claim(claimed, _Feed(source, market, symbol, name))
     dataset_id = body.get("dataset_id") or ""
@@ -357,7 +377,7 @@ def _store(
 
 
 def _request(source: Source, body: dict[str, Any], now: datetime) -> DownloadRequest:
-    symbols = _symbols(body.get("symbols"))
+    symbols = _symbols(body.get("symbols"), _normalizer(source))
     market = source.market(body.get("market") or source.markets[0].id)
     scale = body.get("scale")
     if scale is not None and (not isinstance(scale, (int, float)) or scale <= 0):
@@ -412,7 +432,7 @@ def run_download(
             },
             now,
         )
-        names = _names(leg, request.symbols, source.id, request.market)
+        names = _names(leg, request.symbols, source.id, request.market, _normalizer(source))
         fresh = [
             symbol
             for symbol in request.symbols
@@ -637,8 +657,12 @@ def quotes(settings: Settings, dataset_id: str, http: Http | None = None) -> lis
 
 
 def _panel_name(symbol_map: dict[str, str], symbol: str) -> str:
-    """The panel name of a symbol as a vendor spells it."""
-    return symbol_map.get(symbol) or symbol_map.get(symbol.upper()) or symbol
+    """The panel name of a symbol as a vendor spells it: the exact symbol, else the only one
+    that differs from it in case."""
+    if symbol in symbol_map:
+        return symbol_map[symbol]
+    close = [name for key, name in symbol_map.items() if key.casefold() == symbol.casefold()]
+    return close[0] if len(close) == 1 else symbol
 
 
 def _append_to_dataset(settings: Settings, dataset_id: str, frame: pl.DataFrame) -> int:

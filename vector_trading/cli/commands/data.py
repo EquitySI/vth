@@ -40,7 +40,7 @@ def parse_symbol_map(items: list[str] | None) -> dict[str, str]:
     for pair in (p for item in items or [] for p in c.csv(item) or []):
         # the last '=' splits: a vendor symbol may contain one (EURUSD=X)
         symbol, _, name = pair.rpartition("=")
-        symbol, name = symbol.strip().upper(), name.strip()
+        symbol, name = symbol.strip(), name.strip()  # the source decides about case
         if not symbol or not name:
             raise ConfigError(f"--symbol-map '{pair}' must look like RAW=NAME.")
         if out.setdefault(symbol, name) != name:
