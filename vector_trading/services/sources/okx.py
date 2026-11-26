@@ -155,10 +155,12 @@ class OkxSource(Source):
 
     def fetch(self, chunk: Chunk, request: DownloadRequest) -> list[Bar]:
         seconds = INTERVAL_SECONDS[request.interval]
+        start_ms = int(chunk.start.timestamp() * 1000)
+        end_ms = int(chunk.end.timestamp() * 1000)
         params = {
             "instId": chunk.symbol,
             "bar": _BAR[request.interval],
-            "after": str(int(chunk.end.timestamp() * 1000)),
+            "after": str(end_ms),
             "limit": str(KLINES),
         }
         try:
@@ -183,23 +185,28 @@ class OkxSource(Source):
                 pass
         by_end: dict[datetime, Bar] = {}
         cutoff = now + timedelta(seconds=1)
+        is_swap = request.market == "perp-usdt"
         for row in rows:
             open_ms = int(row[0])
+            if open_ms < start_ms or open_ms >= end_ms:
+                continue
             end = datetime.fromtimestamp(open_ms / 1000 + seconds, UTC)
             if end > cutoff:
                 continue
+            # OKX SWAP row[5] is contract count; row[6] (volCcy) is base-coin volume.
+            vol_idx = 6 if is_swap and len(row) > 6 else 5
             by_end[end] = Bar(
                 end,
                 float(row[1]),
                 float(row[2]),
                 float(row[3]),
                 float(row[4]),
-                float(row[5]),
+                float(row[vol_idx]),
             )
         return [by_end[k] for k in sorted(by_end)]
 
     def quotes(self, market: Market, symbols: list[str]) -> list[Quote]:
-        """Latest price, 24h change and quote volume from OKX market tickers."""
+        """Latest price, 24h change and 24h volume (quote for spot, base for SWAP) from OKX market tickers."""
         inst_type = _INST_TYPE[market.id]
         payload = self.http.get_json(f"{BASE}/api/v5/market/tickers", {"instType": inst_type})
         rows = _check_envelope(payload, f"tickers {inst_type}")

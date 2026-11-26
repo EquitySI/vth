@@ -6,8 +6,6 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
-
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.services.sources.base import (
     INTERVAL_SECONDS,
@@ -75,48 +73,33 @@ class HyperliquidSource(Source):
         self._spot_to_coin: dict[str, str] = {}
         self._coin_to_spot: dict[str, str] = {}
 
-    def _post_json(self, body: dict[str, Any]) -> Any:
-        """POST JSON via the injected ``Http`` client while honouring retry, cancel and delay."""
-        http = self.http
-        for attempt in range(http._retries + 1):
-            if http._cancel is not None:
-                http._cancel.check()
-            wait = http._min_delay - (time.monotonic() - http._last)
-            if wait > 0:
-                http._sleep(wait)
-            http._last = time.monotonic()
-            try:
-                response = http._client.post(INFO_URL, json=body)
-            except httpx.TransportError as exc:
-                if attempt == http._retries:
-                    raise DataError(
-                        f"cannot reach {httpx.URL(INFO_URL).host}: {exc}. Check the network and retry."
-                    ) from exc
-                http._pause(attempt, None, f"network error ({type(exc).__name__})")
-                continue
-            if response.status_code in (429, 500, 502, 503, 504):
-                if attempt == http._retries:
-                    raise DataError(
-                        f"{httpx.URL(INFO_URL).host} answered {response.status_code} "
-                        f"{http._retries + 1} times. Wait a few minutes (rate limit) and retry."
-                    )
-                http._pause(
-                    attempt, response.headers.get("Retry-After"), f"HTTP {response.status_code}"
-                )
-                continue
-            if response.status_code == 404:
-                raise NotFound(INFO_URL)
-            if response.status_code >= 400:
-                raise DataError(
-                    f"{httpx.URL(INFO_URL).host} answered {response.status_code}: {response.text[:200]}"
-                )
-            try:
-                return response.json()
-            except ValueError as exc:
-                raise DataError(
-                    f"{httpx.URL(INFO_URL).host} returned something that is not JSON."
-                ) from exc
-        raise DataError("unreachable")  # pragma: no cover
+    def _post_json(
+        self,
+        body: dict[str, Any],
+        *,
+        retry_statuses: tuple[int, ...] = (429, 500, 502, 503, 504),
+    ) -> Any:
+        return self.http.post_json(INFO_URL, body, retry_statuses=retry_statuses)
+
+    def normalize_symbol(self, symbol: str) -> str:
+        """Preserve mixed-case perp coins (e.g. ``kPEPE``) and spot identifiers."""
+        text = symbol.strip()
+        if not text or text.startswith("@"):
+            return text
+        upper = text.upper()
+        if self._perp_cache is not None:
+            perp_by_upper = {
+                str(r["name"]).upper(): str(r["name"]) for r in self._perp_cache[1] if r.get("name")
+            }
+            if upper in perp_by_upper:
+                return perp_by_upper[upper]
+        if upper in self._spot_to_coin:
+            for display in self._coin_to_spot.values():
+                if display.upper() == upper:
+                    return display
+        if any(ch.islower() for ch in text) and any(ch.isupper() for ch in text):
+            return text
+        return upper
 
     def groups(self, market: Market) -> list[Group]:
         return [Group("MAJORS", "BTC, ETH, SOL, XRP, DOGE, HYPE")]
@@ -218,6 +201,8 @@ class HyperliquidSource(Source):
 
     def fetch(self, chunk: Chunk, request: DownloadRequest) -> list[Bar]:
         seconds = INTERVAL_SECONDS[request.interval]
+        start_ms = int(chunk.start.timestamp() * 1000)
+        end_ms = int(chunk.end.timestamp() * 1000)
         coin = (
             self._resolve_spot_coin(chunk.symbol) if request.market == "spot-usdc" else chunk.symbol
         )
@@ -228,13 +213,21 @@ class HyperliquidSource(Source):
                     "req": {
                         "coin": coin,
                         "interval": request.interval,
-                        "startTime": int(chunk.start.timestamp() * 1000),
-                        "endTime": int(chunk.end.timestamp() * 1000) - 1,
+                        "startTime": start_ms,
+                        "endTime": end_ms - 1,
                     },
-                }
+                },
+                retry_statuses=(429, 502, 503, 504),
             )
         except NotFound:
             return []
+        except DataError as exc:
+            if "answered 500: null" in str(exc):
+                raise ConfigError(
+                    f"Hyperliquid: unknown or unsupported symbol '{chunk.symbol}' (HTTP 500 null). "
+                    "Check the symbol name and casing."
+                ) from exc
+            raise
         if isinstance(rows, dict) and rows.get("error"):
             raise ConfigError(f"Hyperliquid: {rows['error']} (symbol {chunk.symbol}).")
         if not isinstance(rows, list):
@@ -244,7 +237,10 @@ class HyperliquidSource(Source):
         for row in rows:
             if not isinstance(row, dict) or "t" not in row:
                 continue
-            end = datetime.fromtimestamp(int(row["t"]) / 1000 + seconds, UTC)
+            open_ms = int(row["t"])
+            if open_ms < start_ms or open_ms >= end_ms:
+                continue
+            end = datetime.fromtimestamp(open_ms / 1000 + seconds, UTC)
             if end > cutoff:
                 continue
             by_end[end] = Bar(

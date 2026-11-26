@@ -643,7 +643,9 @@ def quotes(settings: Settings, dataset_id: str, http: Http | None = None) -> lis
     for leg in _meta_legs(meta):
         source = get_source(leg["source"], http)
         market = source.market(leg["market"])
-        found = source.quotes(market, list(leg["symbols"])[:100])
+        normalize = _normalizer(source)
+        symbols = [normalize(s) for s in list(leg["symbols"])[:100]]
+        found = source.quotes(market, symbols)
         if not as_vendor:
             # a vendor quotes at the market's default scale; show the panel's units
             default = market.default_scale or 1.0

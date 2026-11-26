@@ -197,8 +197,16 @@ class Http:
         self._sleep = sleep
         self._last = 0.0
 
-    def get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
-        """GET and decode JSON; raises ``DataError`` with the vendor's status when it keeps failing."""
+    def _request_json(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        retry_statuses: tuple[int, ...] = (429, 500, 502, 503, 504),
+    ) -> Any:
+        """Send an HTTP request and decode JSON; raises ``DataError`` when it keeps failing."""
         for attempt in range(self._retries + 1):
             if self._cancel is not None:
                 self._cancel.check()
@@ -207,7 +215,7 @@ class Http:
                 self._sleep(wait)
             self._last = time.monotonic()
             try:
-                response = self._client.get(url, params=params)
+                response = self._client.request(method, url, params=params, json=json_body)
             except httpx.TransportError as exc:
                 if attempt == self._retries:
                     raise DataError(
@@ -215,11 +223,16 @@ class Http:
                     ) from exc
                 self._pause(attempt, None, f"network error ({type(exc).__name__})")
                 continue
-            if response.status_code in (429, 500, 502, 503, 504):
+            if response.status_code in retry_statuses:
                 if attempt == self._retries:
-                    raise DataError(
-                        f"{httpx.URL(url).host} answered {response.status_code} {self._retries + 1} times. "
+                    hint = (
                         "Wait a few minutes (rate limit) and retry."
+                        if response.status_code == 429
+                        else "The server returned a temporary error; retry later."
+                    )
+                    raise DataError(
+                        f"{httpx.URL(url).host} answered {response.status_code} "
+                        f"{self._retries + 1} times. {hint}"
                     )
                 self._pause(
                     attempt, response.headers.get("Retry-After"), f"HTTP {response.status_code}"
@@ -238,6 +251,23 @@ class Http:
                     f"{httpx.URL(url).host} returned something that is not JSON."
                 ) from exc
         raise DataError("unreachable")  # pragma: no cover
+
+    def get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
+        """GET and decode JSON; raises ``DataError`` with the vendor's status when it keeps failing."""
+        return self._request_json("GET", url, params=params)
+
+    def post_json(
+        self,
+        url: str,
+        body: Any = None,
+        *,
+        params: dict[str, Any] | None = None,
+        retry_statuses: tuple[int, ...] = (429, 500, 502, 503, 504),
+    ) -> Any:
+        """POST JSON and decode JSON; raises ``DataError`` with the vendor's status on failure."""
+        return self._request_json(
+            "POST", url, params=params, json_body=body, retry_statuses=retry_statuses
+        )
 
     def _pause(self, attempt: int, retry_after: str | None, reason: str) -> None:
         try:
@@ -278,6 +308,10 @@ class Source:
                 return m
         known = ", ".join(m.id for m in self.markets)
         raise ConfigError(f"source '{self.id}' has no market '{market_id}'. Markets: {known}.")
+
+    def normalize_symbol(self, symbol: str) -> str:
+        """Normalize a caller-supplied symbol for this source (default: uppercase)."""
+        return symbol.strip().upper()
 
     def groups(self, market: Market) -> list[Group]:
         return []
