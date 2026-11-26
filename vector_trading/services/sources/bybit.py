@@ -155,6 +155,8 @@ class BybitSource(Source):
     def fetch(self, chunk: Chunk, request: DownloadRequest) -> list[Bar]:
         seconds = INTERVAL_SECONDS[request.interval]
         category = _CATEGORY[request.market]
+        start_ms = int(chunk.start.timestamp() * 1000)
+        end_ms = int(chunk.end.timestamp() * 1000)
         try:
             payload = self.http.get_json(
                 f"{BASE}/v5/market/kline",
@@ -162,8 +164,8 @@ class BybitSource(Source):
                     "category": category,
                     "symbol": chunk.symbol,
                     "interval": _INTERVAL[request.interval],
-                    "start": int(chunk.start.timestamp() * 1000),
-                    "end": int(chunk.end.timestamp() * 1000) - 1,
+                    "start": start_ms,
+                    "end": end_ms - 1,
                     "limit": KLINES,
                 },
             )
@@ -174,7 +176,10 @@ class BybitSource(Source):
         cutoff = datetime.now(UTC) + timedelta(seconds=1)
         by_end: dict[datetime, Bar] = {}
         for row in rows:
-            end = datetime.fromtimestamp(int(row[0]) / 1000 + seconds, UTC)
+            open_ms = int(row[0])
+            if open_ms < start_ms or open_ms >= end_ms:
+                continue
+            end = datetime.fromtimestamp(open_ms / 1000 + seconds, UTC)
             if end > cutoff:
                 continue
             by_end[end] = Bar(

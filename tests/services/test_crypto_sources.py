@@ -134,7 +134,7 @@ def okx_handler(calls: list[str] | None = None, *, empty_history: bool = False) 
             for i in range(4):
                 ts = t0 + i * step_ms
                 if ts < after_ms:
-                    rows.append([str(ts), "100", "105", "95", "102", "12.5", "12.5", "1250", "1"])
+                    rows.append([str(ts), "100", "105", "95", "102", "1000", "10.5", "1050", "1"])
             rows.reverse()  # OKX returns reverse-chronological
             return httpx.Response(200, json={"code": "0", "data": rows[:limit]})
         if path == "/api/v5/market/tickers":
@@ -182,6 +182,11 @@ def test_okx_symbols_pagination_bar_end_and_recent_fallback() -> None:
     bars = source.fetch(chunks[0], req)
     assert [b.end for b in bars] == sorted(b.end for b in bars)
     assert bars[-1].end == chunks[0].start + timedelta(minutes=100)
+    assert bars[-1].volume == 1000.0  # spot uses row[5]
+
+    swap_req = DownloadRequest("okx", "perp-usdt", ["BTC-USDT-SWAP"], "1m", start, end)
+    swap_bars = source.fetch(source.plan(swap_req)[0], swap_req)
+    assert swap_bars[-1].volume == 10.5  # SWAP uses row[6] (base-coin volCcy)
 
     # Daily bars use 1Dutc and UTC bar end
     calls: list[str] = []
@@ -686,19 +691,20 @@ def test_dex_symbols_search_ohlcv_and_quotes() -> None:
     with pytest.raises(ConfigError, match="<network>:<pool_address>"):
         source.plan(bad_req)
 
-    # Historical 1m bars and forming-bar exclusion on 1d
+    # Recent 1m bars (within 180-day limit) and forming-bar exclusion on 1d
     pool_sym = "eth:0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640"
+    recent_end = NOW.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
     req_1m = DownloadRequest(
         "dex",
         "pools",
         [pool_sym],
         "1m",
-        datetime(2024, 6, 1, 0, 0, tzinfo=UTC),
-        datetime(2024, 6, 1, 1, 0, tzinfo=UTC),
+        recent_end - timedelta(hours=1),
+        recent_end,
     )
     bars_1m = source.fetch(source.plan(req_1m)[0], req_1m)
     assert [b.end for b in bars_1m] == sorted(b.end for b in bars_1m)
-    assert bars_1m[-1].end == datetime(2024, 6, 1, 1, 0, tzinfo=UTC)
+    assert bars_1m[-1].end == recent_end
     assert any("/ohlcv/minute?" in c for c in calls)
 
     req_1d = DownloadRequest(
@@ -739,3 +745,325 @@ def test_bybit_download_writes_parquet_and_ingests_perp_suffix(settings: Setting
         (s["source"], s["market"], s["instrument"]) for s in ohlcv.catalog(settings)["series"]
     }
     assert ("bybit", "perp-usdt", "BTCUSDT.PERP") in series
+
+
+# ---- Review regression tests (case sensitivity, clipping, 180d clamp, 30-pool batch, 500 null)
+
+
+def test_symbol_normalization_and_run_download_preserves_solana_and_hyperliquid_k_case(
+    settings: Settings,
+) -> None:
+    sol_pool = "Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE"
+    sol_id = f"solana:{sol_pool}"
+    dex_paths: list[str] = []
+
+    def dex_case_handler(request: httpx.Request) -> httpx.Response:
+        dex_paths.append(request.url.path)
+        if request.url.path == f"/api/v2/networks/solana/pools/{sol_pool}/ohlcv/day":
+            start_day = int(
+                (NOW - timedelta(days=3))
+                .replace(hour=0, minute=0, second=0, microsecond=0)
+                .timestamp()
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "attributes": {
+                            "ohlcv_list": [
+                                [start_day + k * 86400, 1.0, 2.0, 0.5, 1.5, 100.0] for k in range(2)
+                            ]
+                        }
+                    }
+                },
+            )
+        if request.url.path == f"/api/v2/networks/solana/pools/{sol_pool}":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "attributes": {
+                            "address": sol_pool,
+                            "base_token_price_usd": "199.5",
+                            "price_change_percentage": {"h24": "2.0"},
+                            "volume_usd": {"h24": "1000000"},
+                        }
+                    }
+                },
+            )
+        return httpx.Response(404)
+
+    dex_src = get_source("dex", mock_http(dex_case_handler))
+    assert dex_src.normalize_symbol(f"Solana:{sol_pool}") == sol_id
+    assert dex_src.normalize_symbol("ETH:0xAbCdEf") == "eth:0xAbCdEf"
+
+    dex_res = downloads.run_download(
+        settings,
+        {
+            "source": "dex",
+            "market": "pools",
+            "symbols": [f"SOLANA:{sol_pool}"],
+            "interval": "1d",
+            "start": (NOW - timedelta(days=4)).date().isoformat(),
+            "end": (NOW - timedelta(days=1)).date().isoformat(),
+            "dataset_id": "sol_pool",
+        },
+        http=mock_http(dex_case_handler),
+    )
+    assert dex_res["symbols"] == [sol_id]
+    assert f"/api/v2/networks/solana/pools/{sol_pool}/ohlcv/day" in dex_paths
+    sol_frame = pl.read_parquet(settings.data_dir / "sol_pool.parquet")
+    assert sol_frame["symbol"].unique().to_list() == [sol_id]
+    sol_quotes = downloads.quotes(settings, "sol_pool", http=mock_http(dex_case_handler))
+    assert sol_quotes[0]["symbol"] == sol_id and sol_quotes[0]["price"] == 199.5
+
+    hl_coins_seen: list[str] = []
+
+    def hl_case_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode())
+        if body["type"] == "meta":
+            return httpx.Response(
+                200,
+                json={"universe": [{"name": "BTC"}, {"name": "kPEPE"}, {"name": "kSHIB"}]},
+            )
+        if body["type"] == "candleSnapshot":
+            coin = body["req"]["coin"]
+            hl_coins_seen.append(coin)
+            if coin != "kPEPE":
+                return httpx.Response(500, text="null")
+            t0 = int(body["req"]["startTime"])
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "t": t0,
+                        "T": t0 + 86399999,
+                        "o": "0.01",
+                        "h": "0.02",
+                        "l": "0.01",
+                        "c": "0.015",
+                        "v": "5000",
+                    }
+                ],
+            )
+        if body["type"] == "metaAndAssetCtxs":
+            return httpx.Response(
+                200,
+                json=[
+                    {"universe": [{"name": "kPEPE"}]},
+                    [{"midPx": "0.015", "prevDayPx": "0.010", "dayNtlVlm": "100000"}],
+                ],
+            )
+        return httpx.Response(404)
+
+    hl_src = get_source("hyperliquid", mock_http(hl_case_handler))
+    assert hl_src.normalize_symbol("kPEPE") == "kPEPE"
+    assert hl_src.normalize_symbol("btc") == "BTC"
+    hl_src.symbols(hl_src.market("perp-usdc"))
+    assert hl_src.normalize_symbol("kpepe") == "kPEPE"
+
+    hl_res = downloads.run_download(
+        settings,
+        {
+            "source": "hyperliquid",
+            "market": "perp-usdc",
+            "symbols": ["kPEPE"],
+            "interval": "1d",
+            "start": (NOW - timedelta(days=4)).date().isoformat(),
+            "end": (NOW - timedelta(days=1)).date().isoformat(),
+            "dataset_id": "hl_kpepe",
+        },
+        http=mock_http(hl_case_handler),
+    )
+    assert hl_res["symbols"] == ["kPEPE"]
+    assert hl_coins_seen == ["kPEPE"]
+    hl_frame = pl.read_parquet(settings.data_dir / "hl_kpepe.parquet")
+    assert hl_frame["symbol"].unique().to_list() == ["kPEPE"]
+    hl_quotes = downloads.quotes(settings, "hl_kpepe", http=mock_http(hl_case_handler))
+    assert hl_quotes[0]["symbol"] == "kPEPE" and hl_quotes[0]["price"] == 0.015
+
+
+def test_okx_and_dex_clip_out_of_window_bars_and_okx_swap_uses_base_volume(
+    settings: Settings,
+) -> None:
+    day_s = 86400
+
+    def okx_full_limit(request: httpx.Request) -> httpx.Response:
+        after_s = int(request.url.params["after"]) // 1000
+        limit = int(request.url.params["limit"])
+        return httpx.Response(
+            200,
+            json={
+                "code": "0",
+                "data": [
+                    [
+                        str((after_s - k * day_s) * 1000),
+                        "1",
+                        "2",
+                        "0.5",
+                        "1.5",
+                        "1000",
+                        "10",
+                        "15",
+                        "1",
+                    ]
+                    for k in range(1, limit + 1)
+                ],
+            },
+        )
+
+    downloads.run_download(
+        settings,
+        {
+            "source": "okx",
+            "market": "perp-usdt",
+            "symbols": ["BTC-USDT-SWAP"],
+            "interval": "1d",
+            "start": "2024-01-01",
+            "end": "2024-01-04",
+            "dataset_id": "okx_clip",
+        },
+        http=mock_http(okx_full_limit),
+    )
+    okx_df = pl.read_parquet(settings.data_dir / "okx_clip.parquet")
+    assert okx_df.height == 3
+    assert okx_df["datetime"].min() == datetime(2024, 1, 2, tzinfo=UTC)
+    assert okx_df["datetime"].max() == datetime(2024, 1, 4, tzinfo=UTC)
+    assert okx_df["volume"].to_list() == [10.0, 10.0, 10.0]
+
+    def dex_inclusive(request: httpx.Request) -> httpx.Response:
+        before_s = int(request.url.params["before_timestamp"])
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "attributes": {
+                        "ohlcv_list": [
+                            [before_s - k * day_s, 1, 2, 0.5, 1.5, 25] for k in range(180)
+                        ]
+                    }
+                }
+            },
+        )
+
+    end_day = (NOW - timedelta(days=5)).replace(hour=0, minute=0, second=0, microsecond=0)
+    start_day = end_day - timedelta(days=3)
+    downloads.run_download(
+        settings,
+        {
+            "source": "dex",
+            "market": "pools",
+            "symbols": ["eth:0xabc"],
+            "interval": "1d",
+            "start": start_day.date().isoformat(),
+            "end": end_day.date().isoformat(),
+            "dataset_id": "dex_clip",
+        },
+        http=mock_http(dex_inclusive),
+    )
+    dex_df = pl.read_parquet(settings.data_dir / "dex_clip.parquet")
+    assert dex_df.height == 3
+    assert dex_df["datetime"].min() == start_day + timedelta(days=1)
+    assert dex_df["datetime"].max() == end_day
+
+
+def test_dex_clamps_365_day_requests_to_180_days(settings: Settings) -> None:
+    floor_limit = int((NOW - timedelta(days=181)).timestamp())
+
+    def dex_180d_handler(request: httpx.Request) -> httpx.Response:
+        before_s = int(request.url.params["before_timestamp"])
+        if before_s < floor_limit:
+            return httpx.Response(
+                401,
+                json={"error": "You can only access data from the past 180 days with Public API."},
+            )
+        step = 60 if "/ohlcv/minute" in request.url.path else 86400
+        open_s = (before_s // step - 1) * step
+        return httpx.Response(
+            200,
+            json={"data": {"attributes": {"ohlcv_list": [[open_s, 10.0, 11.0, 9.0, 10.5, 50.0]]}}},
+        )
+
+    logs: list[str] = []
+    source = get_source("dex", mock_http(dex_180d_handler))
+    req_1m = DownloadRequest("dex", "pools", ["eth:0xabc"], "1m", NOW - timedelta(days=365), NOW)
+    chunks = source.plan(req_1m)
+    assert "clamped_start" in req_1m.extra
+    assert chunks[0].start >= NOW - timedelta(days=181)
+
+    res = downloads.run_download(
+        settings,
+        {
+            "source": "dex",
+            "market": "pools",
+            "symbols": ["eth:0xabc"],
+            "interval": "1d",
+            "start": (NOW - timedelta(days=365)).date().isoformat(),
+            "end": (NOW - timedelta(days=1)).date().isoformat(),
+            "dataset_id": "dex_365d",
+        },
+        log=logs.append,
+        http=mock_http(dex_180d_handler),
+    )
+    assert res["rows"] >= 1
+    assert any("starting there" in msg for msg in logs)
+
+
+def test_dex_quotes_batches_over_30_pools_per_network() -> None:
+    batches_seen: list[int] = []
+
+    def batch_handler(request: httpx.Request) -> httpx.Response:
+        prefix = "/api/v2/networks/eth/pools/multi/"
+        assert request.url.path.startswith(prefix)
+        addrs = request.url.path[len(prefix) :].split(",")
+        batches_seen.append(len(addrs))
+        if len(addrs) > 30:
+            return httpx.Response(400, json={"errors": [{"title": "maximum 30 addresses allowed"}]})
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "attributes": {
+                            "address": addr,
+                            "base_token_price_usd": "1.25",
+                            "price_change_percentage": {"h24": "0.5"},
+                            "volume_usd": {"h24": "1000"},
+                        }
+                    }
+                    for addr in addrs
+                ]
+            },
+        )
+
+    source = get_source("dex", mock_http(batch_handler))
+    pools = [f"eth:0x{i:040x}" for i in range(35)]
+    quotes = source.quotes(source.market("pools"), pools)
+    assert batches_seen == [30, 5]
+    assert len(quotes) == 35
+
+
+def test_hyperliquid_unknown_coin_500_null_and_http_post_json() -> None:
+    calls = {"candles": 0, "post": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode())
+        if body.get("type") == "candleSnapshot":
+            calls["candles"] += 1
+            return httpx.Response(500, text="null")
+        calls["post"] += 1
+        if calls["post"] == 1:
+            return httpx.Response(429, headers={"Retry-After": "1"})
+        return httpx.Response(200, json={"ok": True})
+
+    http = mock_http(handler)
+    assert http.post_json("https://example.test/info", {"type": "ping"}) == {"ok": True}
+    assert calls["post"] == 2
+
+    source = get_source("hyperliquid", http)
+    req = DownloadRequest(
+        "hyperliquid", "perp-usdc", ["UNKNOWN"], "1d", NOW - timedelta(days=2), NOW
+    )
+    with pytest.raises(ConfigError, match="unknown or unsupported symbol"):
+        source.fetch(source.plan(req)[0], req)
+    assert calls["candles"] == 1  # HTTP 500 null is not retried as a rate limit

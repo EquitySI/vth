@@ -24,6 +24,8 @@ __all__ = ["DexSource"]
 
 BASE = "https://api.geckoterminal.com/api/v2"
 KLINES = 1000  # GeckoTerminal /ohlcv limit max is 1000
+PUBLIC_HISTORY_DAYS = 180  # GeckoTerminal public API rejects requests older than 180 days (401)
+MAX_QUOTES_BATCH = 30  # /pools/multi/{addresses} accepts at most 30 addresses per request
 _TIMEFRAME = {"1m": ("minute", "1"), "1d": ("day", "1")}
 _GROUPS = (
     ("trending", "Trending pools (all networks)"),
@@ -111,6 +113,7 @@ class DexSource(Source):
     notes = (
         "Public GeckoTerminal v2 endpoints (no key). Rate-limited to ~30 requests/minute.",
         "Symbols use canonical '<network>:<pool_address>' identifiers (e.g. eth:0x88e6...).",
+        f"Public API OHLCV history is limited to the past {PUBLIC_HISTORY_DAYS} days; older start dates are clamped.",
     )
     markets = (
         Market(
@@ -125,6 +128,14 @@ class DexSource(Source):
         ),
     )
     min_delay = 2.1
+
+    def normalize_symbol(self, symbol: str) -> str:
+        """Preserve ``<pool_address>`` casing (e.g. Solana base58); lowercase only ``<network>``."""
+        text = symbol.strip()
+        if ":" not in text:
+            return text
+        network, pool = text.split(":", 1)
+        return f"{network.strip().lower()}:{pool.strip()}"
 
     def groups(self, market: Market) -> list[Group]:
         return [Group(gid, gname) for gid, gname in _GROUPS]
@@ -182,23 +193,34 @@ class DexSource(Source):
         self.check(request)
         for symbol in request.symbols:
             _parse_pool_id(symbol)
+        start = request.start
+        floor = datetime.now(UTC) - timedelta(days=PUBLIC_HISTORY_DAYS)
+        if start < floor:
+            if floor >= request.end:
+                raise ConfigError(
+                    f"GeckoTerminal public API only serves the past {PUBLIC_HISTORY_DAYS} days of pool OHLCV."
+                )
+            request.extra["clamped_start"] = floor.isoformat()
+            start = floor
         span = timedelta(seconds=INTERVAL_SECONDS[request.interval] * KLINES)
         return [
             Chunk(symbol, a, b)
             for symbol in request.symbols
-            for a, b in windows(request.start, request.end, span)
+            for a, b in windows(start, request.end, span)
         ]
 
     def fetch(self, chunk: Chunk, request: DownloadRequest) -> list[Bar]:
         network, pool = _parse_pool_id(chunk.symbol)
         timeframe, aggregate = _TIMEFRAME[request.interval]
         seconds = INTERVAL_SECONDS[request.interval]
+        start_s = chunk.start.timestamp()
+        end_s = chunk.end.timestamp()
         try:
             payload = self.http.get_json(
                 f"{BASE}/networks/{network}/pools/{pool}/ohlcv/{timeframe}",
                 {
                     "aggregate": aggregate,
-                    "before_timestamp": int(chunk.end.timestamp()),
+                    "before_timestamp": int(end_s),
                     "limit": KLINES,
                     "currency": "usd",
                 },
@@ -211,7 +233,10 @@ class DexSource(Source):
         cutoff = datetime.now(UTC) + timedelta(seconds=1)
         by_end: dict[datetime, Bar] = {}
         for row in ohlcv_list:
-            end = datetime.fromtimestamp(float(row[0]) + seconds, UTC)
+            open_s = float(row[0])
+            if open_s < start_s or open_s >= end_s:
+                continue
+            end = datetime.fromtimestamp(open_s + seconds, UTC)
             if end > cutoff:
                 continue
             by_end[end] = Bar(
@@ -233,30 +258,35 @@ class DexSource(Source):
         now = datetime.now(UTC)
         out: list[Quote] = []
         for network, entries in by_network.items():
-            pools = [pool for _, pool in entries]
-            orig_by_pool = {pool.lower(): orig for orig, pool in entries}
-            try:
-                if len(pools) == 1:
-                    payload = self.http.get_json(f"{BASE}/networks/{network}/pools/{pools[0]}")
-                    data = (payload or {}).get("data")
-                    items = [data] if isinstance(data, dict) else []
-                else:
-                    payload = self.http.get_json(
-                        f"{BASE}/networks/{network}/pools/multi/{','.join(pools)}"
-                    )
-                    items = [
-                        row for row in (payload or {}).get("data") or [] if isinstance(row, dict)
-                    ]
-            except NotFound:
-                continue
-            for item in items:
-                address = str((item.get("attributes") or {}).get("address") or "")
-                sym = orig_by_pool.get(address.lower())
-                if sym is None and len(entries) == 1:
-                    sym = entries[0][0]
-                if sym is None:
+            for offset in range(0, len(entries), MAX_QUOTES_BATCH):
+                batch = entries[offset : offset + MAX_QUOTES_BATCH]
+                pools = [pool for _, pool in batch]
+                orig_exact = {pool: orig for orig, pool in batch}
+                orig_by_lower = {pool.lower(): orig for orig, pool in batch}
+                try:
+                    if len(pools) == 1:
+                        payload = self.http.get_json(f"{BASE}/networks/{network}/pools/{pools[0]}")
+                        data = (payload or {}).get("data")
+                        items = [data] if isinstance(data, dict) else []
+                    else:
+                        payload = self.http.get_json(
+                            f"{BASE}/networks/{network}/pools/multi/{','.join(pools)}"
+                        )
+                        items = [
+                            row
+                            for row in (payload or {}).get("data") or []
+                            if isinstance(row, dict)
+                        ]
+                except NotFound:
                     continue
-                quote = _quote_from_pool(sym, item, now)
-                if quote is not None:
-                    out.append(quote)
+                for item in items:
+                    address = str((item.get("attributes") or {}).get("address") or "")
+                    sym = orig_exact.get(address) or orig_by_lower.get(address.lower())
+                    if sym is None and len(batch) == 1:
+                        sym = batch[0][0]
+                    if sym is None:
+                        continue
+                    quote = _quote_from_pool(sym, item, now)
+                    if quote is not None:
+                        out.append(quote)
         return out
