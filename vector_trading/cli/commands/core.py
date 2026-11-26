@@ -1,8 +1,9 @@
-"""``version``, ``doctor`` and ``config`` (Spec 28 section 4.2, group core)."""
+"""``version``, ``doctor``, ``config`` and ``update`` (Spec 28 section 4.2, group core)."""
 
 import platform
 import sys
 from pathlib import Path
+from typing import Annotated, Any
 
 import typer
 
@@ -11,10 +12,19 @@ from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.version import __version__
 
 config_app = typer.Typer(help="Show how the application is configured.", no_args_is_help=True)
+update_app = typer.Typer(help="Check for and install a newer release.", no_args_is_help=True)
+
+_FORCE_CHECK = Annotated[bool, typer.Option("--force", help="Ignore the 15-minute cache.")]
+_FORCE_INSTALL = Annotated[
+    bool,
+    typer.Option("--force", help="Ignore the cache and reinstall even when it is not newer."),
+]
+_PRERELEASE = Annotated[bool, typer.Option("--prerelease", help="Include pre-releases.")]
 
 
 def register(app: typer.Typer) -> None:
     app.add_typer(config_app, name="config")
+    app.add_typer(update_app, name="update")
 
 
 def add(app: typer.Typer) -> None:
@@ -87,6 +97,44 @@ def add(app: typer.Typer) -> None:
             "max_upload_mb": s.max_upload_mb,
         }
         return Result("vt.config.v1", data, render.record(list(data.items())))
+
+    @cmd(update_app, "check", "vt.update.check.v1", group="update")
+    def update_check(
+        env: Env, force: _FORCE_CHECK = False, prerelease: _PRERELEASE = False
+    ) -> Result:
+        """Check whether a newer release is published."""
+        from vector_trading.services import updater
+
+        data = updater.check_update(env.http(), force=force, include_prerelease=prerelease)
+        return Result("vt.update.check.v1", data, render.record(_update_rows(data)))
+
+    @cmd(update_app, "install", "vt.update.install.v1", group="update", stream=True)
+    def update_install(
+        env: Env, force: _FORCE_INSTALL = False, prerelease: _PRERELEASE = False
+    ) -> Result:
+        """Install the newest release (wheel installations only)."""
+        from vector_trading.services import updater
+
+        data = updater.install_update(
+            env.http(),
+            force=force,
+            include_prerelease=prerelease,
+            progress=env.progress,
+            cancel=env.cancel,
+        )
+        return Result("vt.update.install.v1", data, data["message"])
+
+
+def _update_rows(data: dict[str, Any]) -> list[tuple[str, Any]]:
+    keys = (
+        "current_version",
+        "latest_version",
+        "update_available",
+        "install_mode",
+        "release_url",
+        "published_at",
+    )
+    return [(key, data[key]) for key in keys]
 
 
 def _writable(path: Path) -> bool:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -41,6 +41,28 @@ class Meta(Out):
     profiles_dir: str
     db_path: str
     max_jobs: int
+
+
+class UpdateAsset(Out):
+    name: str
+    url: str
+    size: int
+
+
+class UpdateStatus(Out):
+    current_version: str
+    latest_version: str | None = Field(description="null when no release is published")
+    update_available: bool
+    install_mode: Literal["pip_wheel", "editable_git", "frozen_sidecar"]
+    release_url: str | None
+    published_at: str | None
+    notes: str
+    assets: list[UpdateAsset]
+
+
+class UpdateInstallRequest(BaseModel):
+    force: bool = Field(False, description="ignore the cache and reinstall the newest release")
+    prerelease: bool = False
 
 
 class ParamModel(Out):
