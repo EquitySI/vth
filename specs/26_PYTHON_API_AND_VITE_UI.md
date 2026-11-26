@@ -204,7 +204,9 @@ guard stops web pages; it is not a login (rule 6).
   phone app send none.
 * `Origin: null`, more than one `Origin`, or one that does not parse: 403. A page can make its own
   `POST`s send `null`, for example with `Referrer-Policy: no-referrer`. An origin parses when it is
-  `http` or `https` with a host and an optional port, and no path, query or userinfo.
+  `http` or `https` with a host and an optional port that parse as in the Host rule, with no IPv6
+  zone ID (`%`), and no path, query or userinfo. So an origin that a message quotes is also safe to
+  paste into a shell.
 * Allowed:
   * the request's own origin: the `Origin`'s host and port equal the `Host`, after lower-casing,
     removing a trailing dot and dropping the default port of the `Origin`'s scheme;
@@ -214,10 +216,12 @@ guard stops web pages; it is not a login (rule 6).
 
 **Read rule** (local mode only). Nine `GET` routes under `/api/` act when they are called: the
 connector routes `account`, `positions`, `orders`, `fills`, `instruments` and `doctor` call the
-venue, and the first four and `doctor` present the stored key, which can clear a session the venue
-refuses and rewrite the account file; `GET /api/v1/system/update` calls GitHub; the source symbol
-and dataset quote routes can call a data vendor (D-89). A page needs no `Origin` to send such a
-`GET`, so reads are checked too.
+venue; `GET /api/v1/system/update` calls GitHub; the source symbol and dataset quote routes can
+call a data vendor (D-89). `account`, `positions`, `orders`, `fills` and `doctor` can authenticate
+with the stored key, which can clear a session the venue refuses and rewrite the account file.
+`instruments` also sends the stored key where the venue signs that read, as the built-in DNSE
+connector does, even before any authentication. A page needs no `Origin` to send such a `GET`, so
+reads are checked too.
 
 * It applies to an HTTP `GET` or `HEAD`, and to a websocket handshake, whose path is `/api` or
   starts with `/api/`. The path is `scope["path"]`, the decoded path the router matches.
@@ -234,20 +238,21 @@ and dataset quote routes can call a data vendor (D-89). A page needs no `Origin`
 Why each pass is safe:
 
 1. A browser adds `Origin` to a `GET` only in CORS mode, and the Origin rule refuses a foreign one.
-2. A page cannot send `X-Requested-By` to another origin. A CORS fetch needs a preflight, which
-   carries the page's `Origin` and gets 403; a `no-cors` fetch drops the header. Only this server's
-   own pages and clients that are not browsers can send it.
+2. A page on an origin that the Origin rule does not allow cannot send `X-Requested-By` here. A
+   CORS fetch needs a preflight, which carries the page's `Origin` and gets 403; a `no-cors` fetch
+   drops the header. Only this server's own pages, pages on an allowed origin (a dev or listed one)
+   and clients that are not browsers can send it.
 3. `same-origin` comes only from this server's own pages, or from the dev page through the Vite
    proxy, which forwards the browser's header.
 4. Browsers set `Sec-Fetch-Site` on every request to `127.0.0.0/8` and `::1`, which are always
    potentially trustworthy, redirects included. So a request there without it comes from curl, a
-   script or a test.
+   script or a test, unless it comes from an old browser or through a proxy (stated gaps below).
 
 Pass 4 does not take `localhost` (whether a browser trusts it depends on the browser), `0.0.0.0`,
 `::`, IPv4-mapped forms such as `::ffff:127.0.0.1` (browsers send them no Fetch Metadata) or any
 name. The check compares the address with the two networks (`ipaddress.ip_network`); it must not
-use `ipaddress`'s `is_loopback`, which is true for `::ffff:127.0.0.1` on Python 3.14 and false on
-3.12.
+use `ipaddress`'s `is_loopback`, whose answer for `::ffff:127.0.0.1` depends on the Python release
+(true on 3.12.14 and 3.14.7, false on 3.12.3).
 
 An unknown `Sec-Fetch-Site` value is refused, not ignored as the Fetch Metadata standard's SHOULD
 says: ignoring it would let it through on loopback, and only a broken client can send one, because
@@ -260,8 +265,9 @@ and the UI's own calls are same-origin `POST`s.
 
 What stops working:
 
-* A `GET` URL under `/api/` that is typed, bookmarked or opened from another app gets 403
-  (`fetch_site_none`). Use the web UI, `/docs` or curl.
+* A `GET` URL under `/api/` that is typed, bookmarked or opened from another app gets 403:
+  `fetch_site_none`, or `no_fetch_metadata` over a plain-HTTP LAN address or name (next bullet).
+  Use the web UI, `/docs` or curl.
 * Over a plain-HTTP LAN address or name (`--allow-remote`, Traefik over HTTP), browsers send no
   Fetch Metadata. `/docs` "Try it out" gets 403 on `GET` routes; its `POST`s and the web UI work.
 * curl or a script that reads `/api/` through `localhost`, a LAN address, `0.0.0.0` or a name gets
@@ -271,16 +277,21 @@ What stops working:
 What the headers cannot cover (stated gaps):
 
 * A browser that sends no `Sec-Fetch-Site` (older than Chrome 76, Firefox 90 or Safari 16.4): a
-  page in it can still make the acting `GET`s on `127.0.0.1` or `[::1]`. On every other address
-  the rule still holds, because pass 4 needs a loopback `Host`.
-* Vite dev opened on a LAN address (`npm run dev -- --host`): the proxy sends
-  `Host: 127.0.0.1:8000` and the browser sends no Fetch Metadata, so a page on another site passes
-  pass 4 through the proxy. The default `npm run dev` listens on `localhost` only, where the
-  browser's `cross-site` is forwarded and refused.
+  page in it can still make the acting `GET`s on `127.0.0.1` or `[::1]`. On every other address,
+  with no proxy that rewrites `Host` (next bullet), the rule still holds, because pass 4 needs a
+  loopback `Host`.
+* A proxy that sends a loopback IP literal as `Host`, such as its target's address, and is reached
+  where browsers send no Fetch Metadata, such as a plain-HTTP LAN address or name: the request
+  arrives with a loopback `Host` and no `Sec-Fetch-Site`, so a page on another site passes pass 4
+  through the proxy. Make such a proxy keep the client's `Host`. One case is Vite dev opened on a
+  LAN address (`npm run dev -- --host`), whose proxy sends `Host: 127.0.0.1:8000`. The default
+  `npm run dev` listens on `localhost` only, where the browser's `cross-site` is forwarded and
+  refused.
 * Safari was not tested; its behaviour rests on the standards.
 * Any page on port 5173 of the same machine passes as a dev origin.
-* Remote mode has no read rule; the device token is the boundary. A tokenless cross-site `GET` gets
-  401 and writes one audit line, bounded by the 5 MiB rotation (Spec 30 section 3.10).
+* Remote mode has no read rule; the device token is the boundary. A tokenless cross-site `GET`
+  without an `Origin`, of any path but `/healthz`, gets 401 and writes one audit line, bounded by
+  the 5 MiB rotation (Spec 30 section 3.10).
 * Local programs, a bot's agent and, with `--allow-remote`, LAN devices are not stopped: there is
   still no login (rule 6).
 
@@ -378,7 +389,9 @@ Through the Vite proxy the dev page is not the server's own origin, because the 
 target as `Host`; its `POST`s pass because the two dev origins are allowed. In local mode a LAN
 name needs `--allow-host`, and LAN reads of `/api/` need `X-Requested-By`. The compose file that
 holds the router labels lists the router name in `VT_ALLOWED_HOSTS`. A proxy that rewrites `Host`
-needs `--allow-origin` for the public origin.
+needs `--allow-origin` for the public origin. A proxy that rewrites it to a loopback IP literal can
+also let other sites' reads through (**Read rule**, stated gaps), so it should keep the client's
+`Host`.
 
 **Tests.** A function-scoped autouse fixture in `tests/conftest.py` wraps
 `starlette.testclient.TestClient.__init__` (the class `fastapi.testclient` re-exports) with
