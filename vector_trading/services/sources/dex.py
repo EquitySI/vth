@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -220,7 +221,7 @@ class DexSource(Source):
                 f"{BASE}/networks/{network}/pools/{pool}/ohlcv/{timeframe}",
                 {
                     "aggregate": aggregate,
-                    "before_timestamp": int(end_s),
+                    "before_timestamp": math.ceil(end_s) - 1,
                     "limit": KLINES,
                     "currency": "usd",
                 },

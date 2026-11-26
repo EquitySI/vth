@@ -205,6 +205,7 @@ class Http:
         params: dict[str, Any] | None = None,
         json_body: Any = None,
         retry_statuses: tuple[int, ...] = (429, 500, 502, 503, 504),
+        stop_retry: Callable[[httpx.Response], bool] | None = None,
     ) -> Any:
         """Send an HTTP request and decode JSON; raises ``DataError`` when it keeps failing."""
         for attempt in range(self._retries + 1):
@@ -223,7 +224,7 @@ class Http:
                     ) from exc
                 self._pause(attempt, None, f"network error ({type(exc).__name__})")
                 continue
-            if response.status_code in retry_statuses:
+            if response.status_code in retry_statuses and not (stop_retry and stop_retry(response)):
                 if attempt == self._retries:
                     hint = (
                         "Wait a few minutes (rate limit) and retry."
@@ -263,10 +264,16 @@ class Http:
         *,
         params: dict[str, Any] | None = None,
         retry_statuses: tuple[int, ...] = (429, 500, 502, 503, 504),
+        stop_retry: Callable[[httpx.Response], bool] | None = None,
     ) -> Any:
         """POST JSON and decode JSON; raises ``DataError`` with the vendor's status on failure."""
         return self._request_json(
-            "POST", url, params=params, json_body=body, retry_statuses=retry_statuses
+            "POST",
+            url,
+            params=params,
+            json_body=body,
+            retry_statuses=retry_statuses,
+            stop_retry=stop_retry,
         )
 
     def _pause(self, attempt: int, retry_after: str | None, reason: str) -> None:

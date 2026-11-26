@@ -859,6 +859,7 @@ def test_symbol_normalization_and_run_download_preserves_solana_and_hyperliquid_
     hl_src = get_source("hyperliquid", mock_http(hl_case_handler))
     assert hl_src.normalize_symbol("kPEPE") == "kPEPE"
     assert hl_src.normalize_symbol("btc") == "BTC"
+    assert hl_src.normalize_symbol("Btc") == "BTC"
     hl_src.symbols(hl_src.market("perp-usdc"))
     assert hl_src.normalize_symbol("kpepe") == "kPEPE"
 
@@ -933,14 +934,13 @@ def test_okx_and_dex_clip_out_of_window_bars_and_okx_swap_uses_base_volume(
 
     def dex_inclusive(request: httpx.Request) -> httpx.Response:
         before_s = int(request.url.params["before_timestamp"])
+        newest = before_s // day_s * day_s
         return httpx.Response(
             200,
             json={
                 "data": {
                     "attributes": {
-                        "ohlcv_list": [
-                            [before_s - k * day_s, 1, 2, 0.5, 1.5, 25] for k in range(180)
-                        ]
+                        "ohlcv_list": [[newest - k * day_s, 1, 2, 0.5, 1.5, 25] for k in range(180)]
                     }
                 }
             },
@@ -965,6 +965,42 @@ def test_okx_and_dex_clip_out_of_window_bars_and_okx_swap_uses_base_volume(
     assert dex_df.height == 3
     assert dex_df["datetime"].min() == start_day + timedelta(days=1)
     assert dex_df["datetime"].max() == end_day
+
+
+def test_dex_minute_aligned_full_1000_bar_windows_preserve_all_bars(settings: Settings) -> None:
+    def gecko_1m(request: httpx.Request) -> httpx.Response:
+        before = int(request.url.params["before_timestamp"])
+        limit = int(request.url.params["limit"])
+        newest = before // 60 * 60
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "attributes": {
+                        "ohlcv_list": [[newest - k * 60, 1, 2, 0.5, 1.5, 10] for k in range(limit)]
+                    }
+                }
+            },
+        )
+
+    end = NOW.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=2)
+    start = end - timedelta(minutes=3000)  # 3 full minute-aligned 1000-bar windows
+    downloads.run_download(
+        settings,
+        {
+            "source": "dex",
+            "market": "pools",
+            "symbols": ["eth:0xabc"],
+            "interval": "1m",
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "dataset_id": "dex_3000",
+        },
+        http=mock_http(gecko_1m),
+    )
+    got = set(pl.read_parquet(settings.data_dir / "dex_3000.parquet")["datetime"].to_list())
+    want = {start + timedelta(minutes=i + 1) for i in range(3000)}
+    assert got == want
 
 
 def test_dex_clamps_365_day_requests_to_180_days(settings: Settings) -> None:
@@ -1044,11 +1080,28 @@ def test_dex_quotes_batches_over_30_pools_per_network() -> None:
 
 
 def test_hyperliquid_unknown_coin_500_null_and_http_post_json() -> None:
-    calls = {"candles": 0, "post": 0}
+    calls = {"candles": 0, "transient": 0, "post": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode())
         if body.get("type") == "candleSnapshot":
+            if body["req"]["coin"] == "RETRYME":
+                calls["transient"] += 1
+                if calls["transient"] == 1:
+                    return httpx.Response(500, json={"error": "temporary"})
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "t": int(body["req"]["startTime"]),
+                            "o": "1",
+                            "h": "2",
+                            "l": "1",
+                            "c": "1.5",
+                            "v": "10",
+                        }
+                    ],
+                )
             calls["candles"] += 1
             return httpx.Response(500, text="null")
         calls["post"] += 1
@@ -1067,3 +1120,9 @@ def test_hyperliquid_unknown_coin_500_null_and_http_post_json() -> None:
     with pytest.raises(ConfigError, match="unknown or unsupported symbol"):
         source.fetch(source.plan(req)[0], req)
     assert calls["candles"] == 1  # HTTP 500 null is not retried as a rate limit
+
+    retry_req = DownloadRequest(
+        "hyperliquid", "perp-usdc", ["RETRYME"], "1d", NOW - timedelta(days=2), NOW
+    )
+    bars = source.fetch(source.plan(retry_req)[0], retry_req)
+    assert len(bars) == 1 and calls["transient"] == 2  # non-null 500 still retries
