@@ -72,7 +72,8 @@
 
 - Only commands marked **G** in section 4 are callable through the gateway. `serve`, `ui` and
   `tui` are not.
-- The gateway binds `127.0.0.1` unless `--allow-remote` is given and adds no login (D-56).
+- The gateway binds `127.0.0.1` unless `--allow-remote` is given, adds no login (D-56) and
+  refuses a foreign Host or Origin ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7).
 - Exception: `pbt serve --remote` ([Spec 30](30_MOBILE_REMOTE.md), D-75) binds a VPN or LAN
   address, requires a device token on every route but `/healthz` and pairing, allows only the
   `mobile` scope of commands and mounts neither the web UI nor the old REST routes.
