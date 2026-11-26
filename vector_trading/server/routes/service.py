@@ -1,4 +1,4 @@
-"""Service, catalog, profiles and completions."""
+"""Service, updates, catalog, profiles and completions."""
 
 from __future__ import annotations
 
@@ -14,11 +14,14 @@ from vector_trading.server.schemas import (
     CompletionRequest,
     CompletionResponse,
     Health,
+    JobStarted,
     Meta,
     ProfileRow,
     ProfileYaml,
+    UpdateInstallRequest,
+    UpdateStatus,
 )
-from vector_trading.services import catalog, completion, profiles
+from vector_trading.services import catalog, completion, profiles, updater
 from vector_trading.version import __version__
 
 root = APIRouter()
@@ -49,6 +52,34 @@ def meta(ctx: Context = Depends(get_context)) -> Meta:
         db_path=str(s.db_path),
         max_jobs=s.max_jobs,
     )
+
+
+@api.get("/system/update", response_model=UpdateStatus, tags=["service"])
+def update_status(
+    force: bool = False, prerelease: bool = False, ctx: Context = Depends(get_context)
+) -> dict[str, Any]:
+    return updater.check_update(ctx.make_http(), force=force, include_prerelease=prerelease)
+
+
+@api.post("/system/update/install", response_model=JobStarted, status_code=202, tags=["service"])
+def install_update(body: UpdateInstallRequest, ctx: Context = Depends(get_context)) -> JobStarted:
+    """Install the newest release as a job; follow it at ``/jobs/{job_id}/events``."""
+
+    def work(job: Any) -> dict[str, Any]:
+        def progress(stage: str, percent: float, label: str) -> None:
+            job.progress = percent
+            job.emit("progress", {"phase": stage, "percent": percent, "label": label})
+
+        return updater.install_update(
+            ctx.make_http(job.cancel_token),
+            force=body.force,
+            include_prerelease=body.prerelease,
+            progress=progress,
+            cancel=job.cancel_token,
+        )
+
+    job = ctx.jobs.submit("update", "install the newest release", work)
+    return JobStarted(job_id=job.id)
 
 
 @api.get("/catalog/operators", tags=["catalog"])

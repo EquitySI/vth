@@ -101,6 +101,8 @@ exists, has its text and JSON form and a test.
 | core | `version` | G | | [x] |
 | core | `doctor` (paths, extension, ports, optional tools) | G | | [x] |
 | core | `config show` | G | | [x] |
+| core | `update check` (`--force`, `--prerelease`) | G | | [x] |
+| core | `update install` (`--force`, `--prerelease`; modifies wheel installations only) | G | S | [x] |
 | backtest | `backtest` (risk flags), `compare` | G | S | [x] |
 | backtest | `check` | G | S | [x] |
 | backtest | `optimize` (`--preview` counts the combinations) | G | S | [x] |

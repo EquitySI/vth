@@ -548,6 +548,14 @@
     "stream": false
   },
   {
+    "name": "update check",
+    "stream": false
+  },
+  {
+    "name": "update install",
+    "stream": true
+  },
+  {
     "name": "version",
     "stream": false
   }

@@ -504,12 +504,14 @@ FATHER_CONFIRM: frozenset[str] = frozenset(
         "alphas delete",
         "ohlcv delete",
         "ohlcv sync",
+        "update install",
     }
 )
 
 #: Explicit set of every registered command path allowed for the Father (Spec 31 section 5.3).
 FATHER_ALLOWED: frozenset[str] = frozenset(
     {
+        "update check",
         "connectors list",
         "connectors show",
         "connectors accounts",
