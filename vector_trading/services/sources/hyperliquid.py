@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import httpx
 
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.services.sources.base import (
@@ -77,9 +81,9 @@ class HyperliquidSource(Source):
         self,
         body: dict[str, Any],
         *,
-        retry_statuses: tuple[int, ...] = (429, 500, 502, 503, 504),
+        stop_retry: Callable[[httpx.Response], bool] | None = None,
     ) -> Any:
-        return self.http.post_json(INFO_URL, body, retry_statuses=retry_statuses)
+        return self.http.post_json(INFO_URL, body, stop_retry=stop_retry)
 
     def normalize_symbol(self, symbol: str) -> str:
         """Preserve mixed-case perp coins (e.g. ``kPEPE``) and spot identifiers."""
@@ -97,7 +101,7 @@ class HyperliquidSource(Source):
             for display in self._coin_to_spot.values():
                 if display.upper() == upper:
                     return display
-        if any(ch.islower() for ch in text) and any(ch.isupper() for ch in text):
+        if len(text) > 1 and text[0].islower() and text[1:].isupper():
             return text
         return upper
 
@@ -206,6 +210,15 @@ class HyperliquidSource(Source):
         coin = (
             self._resolve_spot_coin(chunk.symbol) if request.market == "spot-usdc" else chunk.symbol
         )
+        is_null_500 = False
+
+        def _stop_on_null_500(response: httpx.Response) -> bool:
+            nonlocal is_null_500
+            if response.status_code == 500 and response.text.strip() == "null":
+                is_null_500 = True
+                return True
+            return False
+
         try:
             rows = self._post_json(
                 {
@@ -217,12 +230,12 @@ class HyperliquidSource(Source):
                         "endTime": end_ms - 1,
                     },
                 },
-                retry_statuses=(429, 502, 503, 504),
+                stop_retry=_stop_on_null_500,
             )
         except NotFound:
             return []
         except DataError as exc:
-            if "answered 500: null" in str(exc):
+            if is_null_500:
                 raise ConfigError(
                     f"Hyperliquid: unknown or unsupported symbol '{chunk.symbol}' (HTTP 500 null). "
                     "Check the symbol name and casing."
