@@ -375,8 +375,70 @@ def _summary(frame: pl.DataFrame) -> dict[str, Any]:
     return out
 
 
+def _rename_specs(value: Any, ids: list[str]) -> dict[str, str | dict[str, str]]:
+    """``rename_map`` checked: per merged dataset a prefix or a ``{symbol: new name}`` object."""
+    if not value:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError("rename_map must be an object: dataset id to a prefix or a symbol map.")
+    unknown = sorted(set(value) - set(ids))
+    if unknown:
+        raise ConfigError(
+            f"rename_map names {', '.join(unknown)}, which is not being merged. "
+            f"The datasets are {', '.join(ids)}."
+        )
+    for dataset_id, spec in value.items():
+        if not isinstance(spec, str | dict) or not spec:
+            raise ConfigError(
+                f"rename_map['{dataset_id}'] must be a prefix such as 'BYBIT_' or a non-empty "
+                "object: symbol to new name."
+            )
+    return value
+
+
+def _mapping(lazy: pl.LazyFrame, dataset_id: str, spec: str | dict[str, str]) -> dict[str, str]:
+    """The old to new symbol names of one dataset."""
+    _check_column(lazy.collect_schema(), "symbol")
+    column = pl.col("symbol").cast(pl.String)
+    found: list[str] = lazy.select(column).drop_nulls().unique().collect().to_series().to_list()
+    if isinstance(spec, str):
+        spec = {symbol: f"{spec}{symbol}" for symbol in found}
+    missing = sorted(set(spec) - set(found))
+    if missing:
+        raise ConfigError(
+            f"dataset '{dataset_id}' has no symbol {', '.join(missing)}. "
+            f"It has: {', '.join(sorted(found)[:20])}."
+        )
+    return {old: downloads.assigned_name(new, old) for old, new in sorted(spec.items())}
+
+
+def _check_names(
+    ids: list[str], frames: list[pl.DataFrame], mappings: dict[str, dict[str, str]]
+) -> None:
+    """A name a rename gives must come from one symbol of one dataset. Symbols nobody renames
+    still overlap as before (the same instrument in two datasets is deduplicated)."""
+    sources: dict[str, list[tuple[str, str, bool]]] = {}
+    for dataset_id, frame in zip(ids, frames, strict=True):
+        if "symbol" not in frame.columns:
+            continue
+        mapping = mappings.get(dataset_id, {})
+        for symbol in frame["symbol"].cast(pl.String).drop_nulls().unique().sort().to_list():
+            sources.setdefault(mapping.get(symbol, symbol), []).append(
+                (dataset_id, symbol, symbol in mapping)
+            )
+    for name, found in sorted(sources.items()):
+        if len(found) > 1 and any(renamed for _, _, renamed in found):
+            listed = " and ".join(f"'{dataset_id}:{symbol}'" for dataset_id, symbol, _ in found)
+            raise ConfigError(
+                f"{listed} would all be merged as symbol '{name}'. Give each a distinct name "
+                "in rename_map."
+            )
+
+
 def merge(settings: Settings, body: dict[str, Any]) -> dict[str, Any]:
-    """Merge datasets into one result: preview, summary and (with ``save_as``) a new dataset."""
+    """Merge datasets into one result: preview, summary and (with ``save_as``) a new dataset.
+    ``rename_map`` renames symbols per dataset before the merge; ``symbols`` selects by the
+    names the datasets have."""
     ids: list[str] = list(dict.fromkeys(body.get("datasets") or []))
     if len(ids) < 2:
         raise ConfigError("choose at least two different datasets to merge.")
@@ -390,14 +452,25 @@ def merge(settings: Settings, body: dict[str, Any]) -> dict[str, Any]:
     prefer = body.get("prefer", "last")
     if prefer not in ("first", "last"):
         raise ConfigError("prefer must be 'first' or 'last'.")
+    renames = _rename_specs(body.get("rename_map"), ids)
+    mappings: dict[str, dict[str, str]] = {}
     frames = []
     for dataset_id in ids:
-        lazy = _cut(
-            _scan(settings, dataset_id), body.get("symbols"), body.get("start"), body.get("end")
-        )
+        scanned = _scan(settings, dataset_id)
+        if dataset_id in renames:
+            mappings[dataset_id] = _mapping(scanned, dataset_id, renames[dataset_id])
+        lazy = _cut(scanned, body.get("symbols"), body.get("start"), body.get("end"))
         for k in keys:
             _check_column(lazy.collect_schema(), k)
         frames.append(lazy.collect())
+    if mappings:
+        _check_names(ids, frames, mappings)
+        frames = [
+            frame.with_columns(pl.col("symbol").cast(pl.String).replace(mappings[dataset_id]))
+            if dataset_id in mappings
+            else frame
+            for dataset_id, frame in zip(ids, frames, strict=True)
+        ]
     conflicts = 0
     if mode == "union":
         stacked = pl.concat(frames, how="diagonal_relaxed")
@@ -446,6 +519,7 @@ def merge(settings: Settings, body: dict[str, Any]) -> dict[str, Any]:
                     "id": target,
                     "merged_from": ids,
                     "mode": mode,
+                    **({"rename_map": mappings} if mappings else {}),
                     "updated": datetime.now(UTC).isoformat(),
                 },
                 indent=2,

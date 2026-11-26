@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -30,6 +32,13 @@ from vector_trading.services.sources.base import (
 
 Progress = Callable[[float, str, dict[str, Any]], None]
 MAX_SYMBOLS = 500
+#: ``source`` and ``market`` of a dataset that has more than one leg.
+COMPOSITE, MULTI = "composite", "multi"
+#: What a name given by a ``symbol_map``, a ``symbol_template`` or a merge rename may look like.
+SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9_.-]{0,63}$")
+_PLACEHOLDERS = ("{symbol}", "{source}", "{market}")
+_LEG_KEYS = ("source", "market", "symbols", "symbol_map", "symbol_template", "scale", "start")
+_ONE_SOURCE_KEYS = ("source", "market", "symbols", "symbol_map", "scale")
 _SCHEMA: dict[str, Any] = {
     "datetime": pl.Datetime("us", "UTC"),
     "symbol": pl.String,
@@ -81,11 +90,274 @@ def _utc(frame: pl.DataFrame) -> pl.DataFrame:
     return frame.with_columns(column.cast(pl.Datetime("us", "UTC")).alias("datetime"))
 
 
-def _request(source: Source, body: dict[str, Any]) -> DownloadRequest:
-    symbols = list(dict.fromkeys(s.strip().upper() for s in body.get("symbols") or [] if s.strip()))
-    if len(symbols) > MAX_SYMBOLS:
-        raise ConfigError(f"at most {MAX_SYMBOLS} symbols per download, got {len(symbols)}.")
-    now = datetime.now(UTC)
+# ---- panel names and legs ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Feed:
+    """One vendor symbol of one market, and the ``symbol`` it has in a dataset's panel."""
+
+    source: str
+    market: str
+    symbol: str
+    name: str
+    scale: float | None = None
+
+    @property
+    def origin(self) -> tuple[str, str, str]:
+        return self.source, self.market, self.symbol
+
+    def __str__(self) -> str:
+        return f"{self.source}/{self.market} {self.symbol}"
+
+
+def assigned_name(value: Any, symbol: str) -> str:
+    """The panel name ``value`` gives to ``symbol``: trimmed and upper-cased. Keeping the symbol
+    as it is stays allowed whatever its characters (``^GSPC``); a new name must be safe."""
+    if not isinstance(value, str):
+        raise ConfigError(f"the name for symbol '{symbol}' must be text, got {value!r}.")
+    name = value.strip()
+    if name == symbol:
+        return symbol
+    name = name.upper()
+    if name != symbol and not SYMBOL_RE.match(name):
+        raise ConfigError(
+            f"'{value}' is not a valid name for symbol '{symbol}'. Use 1 to 64 letters, digits, "
+            "'_', '-' or '.', starting with a letter or digit."
+        )
+    return name
+
+
+def _symbols(values: Any) -> list[str]:
+    values = values or []
+    if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+        raise ConfigError(f"symbols must be a list of symbol names, got {values!r}.")
+    return list(dict.fromkeys(v.strip().upper() for v in values if v.strip()))
+
+
+def _leg_bodies(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """The legs a request asks for. A single-source request is one leg."""
+    legs = body.get("legs")
+    if legs is None:
+        return [{k: body.get(k) for k in (*_ONE_SOURCE_KEYS, "symbol_template")}]
+    if not isinstance(legs, list) or not legs:
+        raise ConfigError("legs must be a list with at least one leg.")
+    mixed = [k for k in _ONE_SOURCE_KEYS if body.get(k) not in (None, "", [], {})]
+    if mixed:
+        raise ConfigError(
+            f"a request with legs cannot also set {', '.join(mixed)}. Set them in each leg."
+        )
+    out = []
+    for number, leg in enumerate(legs, 1):
+        if not isinstance(leg, dict):
+            raise ConfigError(f"leg {number} must be an object, got {leg!r}.")
+        unknown = sorted(set(leg) - set(_LEG_KEYS))
+        if unknown:
+            raise ConfigError(
+                f"leg {number} has unknown field(s) {', '.join(unknown)}. "
+                f"A leg takes {', '.join(_LEG_KEYS)}."
+            )
+        missing = [k for k in ("source", "market", "symbols") if not leg.get(k)]
+        if missing:
+            raise ConfigError(f"leg {number} needs {', '.join(missing)}.")
+        template = leg.get("symbol_template")
+        if template is None:
+            template = body.get("symbol_template")  # the default of every leg
+        out.append({**leg, "symbol_template": template})
+    return out
+
+
+def _names(leg: dict[str, Any], symbols: list[str], source: str, market: str) -> dict[str, str]:
+    """Vendor symbol to panel name for one leg: ``symbol_map`` first, then ``symbol_template``,
+    else the vendor symbol."""
+    symbol_map = leg.get("symbol_map") or {}
+    if not isinstance(symbol_map, dict):
+        raise ConfigError("symbol_map must be an object: vendor symbol to new name.")
+    given: dict[str, Any] = {}
+    for key, value in symbol_map.items():
+        symbol = str(key).strip().upper()
+        if symbol in given and given[symbol] != value:
+            raise ConfigError(f"symbol_map names '{symbol}' twice with different names.")
+        given[symbol] = value
+    unused = sorted(set(given) - set(symbols))
+    if unused:
+        raise ConfigError(
+            f"symbol_map names {', '.join(unused)}, which {source}/{market} does not download. "
+            "Add them to symbols or remove them from the map."
+        )
+    template = leg.get("symbol_template")
+    if template is not None:
+        if not isinstance(template, str):
+            raise ConfigError(f"symbol_template must be text, got {template!r}.")
+        bad = sorted(set(re.findall(r"\{[^{}]*\}", template)) - set(_PLACEHOLDERS))
+        if bad:
+            raise ConfigError(
+                f"symbol_template has unknown placeholder(s) {', '.join(bad)}. "
+                f"Use {', '.join(_PLACEHOLDERS)}."
+            )
+    out: dict[str, str] = {}
+    for symbol in symbols:
+        if symbol in given:
+            out[symbol] = assigned_name(given[symbol], symbol)
+        elif template is not None:
+            filled = template
+            for token, text in zip(_PLACEHOLDERS, (symbol, source, market), strict=True):
+                filled = filled.replace(token, text)
+            out[symbol] = assigned_name(filled, symbol)
+        else:
+            out[symbol] = symbol
+    return out
+
+
+def _collision(first: _Feed, second: _Feed) -> ConfigError:
+    return ConfigError(
+        f"'{first}' and '{second}' would both be stored as symbol '{second.name}', and one would "
+        "overwrite the other's bars. Give each feed a distinct name with symbol_map or "
+        "symbol_template (for example {symbol}_{source})."
+    )
+
+
+def _claim(claimed: dict[str, _Feed], feed: _Feed) -> bool:
+    """Record ``feed`` under its panel name. ``False`` when the same feed was already listed."""
+    other = claimed.setdefault(feed.name, feed)
+    if other is feed:
+        return True
+    if other.origin != feed.origin:
+        raise _collision(other, feed)
+    if (other.scale or 1.0) != (feed.scale or 1.0):
+        raise ConfigError(f"'{feed}' is listed twice with different scales. List it once.")
+    return False
+
+
+def _combine(kept: Iterable[_Feed], new: Iterable[_Feed]) -> list[_Feed]:
+    """The feeds of a dataset after a merge: a feed downloaded again replaces its old record; a
+    different feed under a name the dataset already has is a collision."""
+    out = {feed.name: feed for feed in kept}
+    for feed in new:
+        old = out.get(feed.name)
+        if old is not None and old.origin != feed.origin:
+            raise _collision(old, feed)
+        out[feed.name] = feed
+    return list(out.values())
+
+
+def _group(feeds: list[_Feed]) -> list[list[_Feed]]:
+    """Feeds as legs: one per source, market and scale (a leg lists a vendor symbol once)."""
+    groups: list[list[_Feed]] = []
+    for feed in feeds:
+        for group in groups:
+            head = group[0]
+            if (head.source, head.market, head.scale or 1.0) == (
+                feed.source,
+                feed.market,
+                feed.scale or 1.0,
+            ) and all(f.symbol != feed.symbol for f in group):
+                group.append(feed)
+                break
+        else:
+            groups.append([feed])
+    return groups
+
+
+def _meta_legs(meta: dict[str, Any]) -> list[dict[str, Any]]:
+    """The legs recorded in a sidecar; a single-source sidecar is one leg."""
+    if meta.get("legs"):
+        return list(meta["legs"])
+    symbols = list(meta.get("symbols") or [])
+    symbol_map = meta.get("symbol_map") or {}
+    return [
+        {
+            "source": meta["source"],
+            "market": meta["market"],
+            "interval": meta["interval"],
+            "scale": meta.get("scale"),
+            "symbols": symbols,
+            "symbol_map": symbol_map,
+            "assigned_symbols": [symbol_map.get(s, s) for s in symbols],
+        }
+    ]
+
+
+def _meta_feeds(meta: dict[str, Any] | None) -> list[_Feed]:
+    if meta is None or "source" not in meta:
+        return []
+    return [
+        _Feed(leg["source"], leg["market"], symbol, name, leg.get("scale"))
+        for leg in _meta_legs(meta)
+        for symbol, name in zip(leg["symbols"], leg["assigned_symbols"], strict=True)
+    ]
+
+
+def _leg_record(group: list[_Feed], interval: str, fresh: set[str]) -> dict[str, Any]:
+    """A leg as the sidecar keeps it; ``fresh`` names the feeds of the download being written."""
+    feeds = sorted(group, key=lambda f: f.symbol)
+    return {
+        "source": feeds[0].source,
+        "market": feeds[0].market,
+        "interval": interval,
+        "scale": next((f.scale for f in feeds if f.name in fresh), group[0].scale),
+        "symbols": [f.symbol for f in feeds],
+        "symbol_map": {f.symbol: f.name for f in feeds},
+        "assigned_symbols": [f.name for f in feeds],
+    }
+
+
+def _check_one_interval(
+    previous: dict[str, Any] | None, feeds: list[_Feed], kept: list[_Feed], interval: str
+) -> None:
+    if kept and previous and previous["interval"] != interval and len(_group(feeds)) > 1:
+        raise ConfigError(
+            f"the dataset holds {previous['interval']} bars and this download is {interval}. "
+            "A dataset with several legs has one bar size: use the same interval or another "
+            "dataset id."
+        )
+
+
+def check_names(settings: Settings, body: dict[str, Any]) -> None:
+    """Fail on a bad panel name or a name collision before a job is queued. Needs no vendor;
+    ``run_download`` repeats the check and is the authority."""
+    claimed: dict[str, _Feed] = {}
+    for leg in _leg_bodies(body):
+        source, market = str(leg.get("source") or ""), str(leg.get("market") or "")
+        for symbol, name in _names(leg, _symbols(leg.get("symbols")), source, market).items():
+            # scales are compared by run_download, which knows each market's default
+            _claim(claimed, _Feed(source, market, symbol, name))
+    dataset_id = body.get("dataset_id") or ""
+    merging = body.get("mode") == "merge" and data_service.ID_RE.match(dataset_id)
+    if merging and (settings.data_dir / f"{dataset_id}.parquet").is_file():
+        _combine(_meta_feeds(read_meta(settings, dataset_id)), claimed.values())
+
+
+def _store(
+    settings: Settings,
+    frame: pl.DataFrame,
+    legs: list[dict[str, Any]],
+    interval: str,
+    http: Http | None = None,
+) -> int:
+    """Put the bars of a dataset into the OHLCV store, each leg under its own source."""
+    added = 0
+    for leg in legs:
+        part = (
+            frame
+            if len(legs) == 1
+            else frame.filter(pl.col("symbol").is_in(leg["assigned_symbols"]))
+        )
+        if part.height:
+            added += ohlcv.ingest(
+                settings,
+                part,
+                source=leg["source"],
+                market=leg["market"],
+                interval=interval,
+                suffix=get_source(leg["source"], http).market(leg["market"]).suffix,
+                scale=leg.get("scale"),
+            )
+    return added
+
+
+def _request(source: Source, body: dict[str, Any], now: datetime) -> DownloadRequest:
+    symbols = _symbols(body.get("symbols"))
     market = source.market(body.get("market") or source.markets[0].id)
     scale = body.get("scale")
     if scale is not None and (not isinstance(scale, (int, float)) or scale <= 0):
@@ -122,25 +394,62 @@ def run_download(
     if mode not in ("replace", "merge"):
         raise ConfigError("mode must be 'replace' or 'merge'.")
     http = http or Http(cancel=cancel, log=say)
-    source = get_source(body.get("source") or "", http)
-    request = _request(source, body)
-    chunks = source.plan(request)
-    if "clamped_start" in request.extra:
-        say(
-            f"{source.name} keeps {request.interval} bars of these symbols back to "
-            f"{request.extra['clamped_start'][:10]} only; starting there."
+    interval = body.get("interval") or "1d"
+    now = datetime.now(UTC)
+    legs: list[tuple[Source, DownloadRequest, dict[str, str]]] = []
+    claimed: dict[str, _Feed] = {}
+    for leg in _leg_bodies(body):
+        source = get_source(leg.get("source") or "", http)
+        request = _request(
+            source,
+            {
+                "market": leg.get("market"),
+                "symbols": leg.get("symbols"),
+                "scale": leg.get("scale"),
+                "interval": interval,
+                "start": leg.get("start") or body.get("start"),
+                "end": body.get("end"),
+            },
+            now,
         )
-    total = len(chunks)
+        names = _names(leg, request.symbols, source.id, request.market)
+        fresh = [
+            symbol
+            for symbol in request.symbols
+            if _claim(
+                claimed, _Feed(source.id, request.market, symbol, names[symbol], request.scale)
+            )
+        ]
+        if fresh or not request.symbols:  # a leg that only repeats an earlier one adds nothing
+            request.symbols = fresh
+            legs.append((source, request, names))
+    if len(claimed) > MAX_SYMBOLS:
+        raise ConfigError(f"at most {MAX_SYMBOLS} symbols per download, got {len(claimed)}.")
+    target = settings.data_dir / f"{dataset_id}.parquet"
+    previous = read_meta(settings, dataset_id)
+    # what the file already holds; checked before any request so a collision costs nothing
+    kept = _meta_feeds(previous) if mode == "merge" and target.is_file() else []
+    _check_one_interval(previous, _combine(kept, claimed.values()), kept, interval)
+    tasks = []
+    for number, (source, request, _) in enumerate(legs):
+        tasks += [(number, chunk) for chunk in source.plan(request)]
+        if "clamped_start" in request.extra:
+            say(
+                f"{source.name} keeps {request.interval} bars of these symbols back to "
+                f"{request.extra['clamped_start'][:10]} only; starting there."
+            )
+    total = len(tasks)
     rows: dict[str, list[Any]] = {k: [] for k in _SCHEMA}
-    seen: dict[str, int] = {}
-    skipped: list[str] = []
+    seen: set[str] = set()
     began = time.monotonic()
-    scale = request.scale or 1.0
     closed = datetime.now(UTC)
-    for done, chunk in enumerate(chunks):
+    for done, (number, chunk) in enumerate(tasks):
         if cancel is not None:
             cancel.check()
-        label = f"{chunk.symbol} {chunk.start:%Y-%m-%d}"
+        source, request, names = legs[number]
+        name = names[chunk.symbol]
+        scale = request.scale or 1.0
+        label = f"{name} {chunk.start:%Y-%m-%d}"
         report(
             100.0 * done / total * 0.95,
             label,
@@ -148,28 +457,32 @@ def run_download(
                 "chunks_done": done,
                 "chunks_total": total,
                 "rows": len(rows["close"]),
-                "symbol": chunk.symbol,
+                "symbol": name,
             },
         )
         for bar in clean(source.fetch(chunk, request)):
             if bar.end > closed:
                 continue  # a bar still forming is not data yet: its close would change (look-ahead)
             rows["datetime"].append(bar.end)
-            rows["symbol"].append(chunk.symbol)
+            rows["symbol"].append(name)
             rows["open"].append(bar.open * scale)
             rows["high"].append(bar.high * scale)
             rows["low"].append(bar.low * scale)
             rows["close"].append(bar.close * scale)
             rows["volume"].append(bar.volume)
-            seen[chunk.symbol] = seen.get(chunk.symbol, 0) + 1
-    for symbol in request.symbols:
-        if symbol not in seen:
-            skipped.append(symbol)
-            say(f"{symbol}: no data for this period (unknown symbol, or not traded). Skipped.")
+            seen.add(name)
+    skipped = [name for name in claimed if name not in seen]
+    for name in skipped:
+        feed = claimed[name]
+        who = name if name == feed.symbol else f"{name} ({feed})"
+        say(f"{who}: no data for this period (unknown symbol, or not traded). Skipped.")
+    start = min(request.start for _, request, _ in legs)
+    stop = max(request.end for _, request, _ in legs)
     if not seen:
+        vendors = ", ".join(dict.fromkeys(source.name for source, _, _ in legs))
         raise DataError(
-            f"{source.name} returned no bars for {', '.join(request.symbols[:5])} between "
-            f"{request.start:%Y-%m-%d} and {request.end:%Y-%m-%d}. Check the symbols, the market "
+            f"{vendors} returned no bars for {', '.join(list(claimed)[:5])} between "
+            f"{start:%Y-%m-%d} and {stop:%Y-%m-%d}. Check the symbols, the market "
             "and the period."
         )
     report(
@@ -179,9 +492,7 @@ def run_download(
     frame = pl.DataFrame(rows, schema=_SCHEMA).unique(
         subset=["symbol", "datetime"], keep="last", maintain_order=True
     )
-    target = settings.data_dir / f"{dataset_id}.parquet"
     settings.data_dir.mkdir(parents=True, exist_ok=True)
-    previous = read_meta(settings, dataset_id)
     old: pl.DataFrame | None = None
     if mode == "merge" and target.is_file():
         old = _utc(data_service._read(target)).select(frame.columns).sort(["symbol", "datetime"])
@@ -190,39 +501,49 @@ def run_download(
         )
     frame = frame.sort(["symbol", "datetime"])
     changed = old is None or not frame.equals(old)
+    feeds = _combine(kept, [feed for name, feed in claimed.items() if name in seen])
+    records = [_leg_record(group, interval, seen) for group in _group(feeds)]
     if changed:
         # the Rust panel validator is the authority: refuse to store a file it would reject
         data_service.to_panel(frame)
         data_service.write_parquet_atomic(frame, target)
         data_service._PANELS.clear()
-        ohlcv.ingest(
-            settings,
-            frame,
-            source=source.id,
-            market=request.market,
-            interval=request.interval,
-            suffix=source.market(request.market).suffix,
-            scale=request.scale,
-        )
+        _store(settings, frame, records, interval, http)
     info = data_service.dataset_info(settings, dataset_id)
-    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    written = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    single = records[0] if len(records) == 1 else None
+    if single is not None:
+        # one leg keeps the single-source sidecar; ``symbols`` are the vendor's
+        renamed = single["symbols"] != single["assigned_symbols"]
+        origin = {
+            "source": single["source"],
+            "market": single["market"],
+            "interval": interval,
+            "symbols": single["symbols"],
+            **({"symbol_map": single["symbol_map"]} if renamed else {}),
+            "scale": single["scale"],
+        }
+        requested = [feed.symbol for feed in claimed.values()]
+    else:
+        # several legs: ``symbols`` are the panel's, each leg keeps the vendor's
+        origin = {
+            "source": COMPOSITE,
+            "market": MULTI,
+            "interval": interval,
+            "symbols": sorted(feed.name for feed in feeds),
+            "scale": None,
+            "legs": records,
+        }
+        requested = list(claimed)
     meta = {
         "id": dataset_id,
-        "source": source.id,
-        "market": request.market,
-        "interval": request.interval,
-        "symbols": sorted(
-            set(request.symbols) - set(skipped) | set((previous or {}).get("symbols", []))
-        )
-        if mode == "merge"
-        else sorted(seen),
-        "scale": request.scale,
-        "created": (previous or {}).get("created", now) if mode == "merge" else now,
-        "updated": now,
+        **origin,
+        "created": (previous or {}).get("created", written) if mode == "merge" else written,
+        "updated": written,
         "request": {
-            "start": request.start.isoformat(),
-            "end": request.end.isoformat(),
-            "symbols": request.symbols,
+            "start": start.isoformat(),
+            "end": stop.isoformat(),
+            "symbols": requested,
         },
         "skipped": skipped,
         "live": bool(body.get("live", (previous or {}).get("live", False))),
@@ -250,17 +571,37 @@ def refresh_body(settings: Settings, dataset_id: str) -> dict[str, Any]:
     meta = _source_meta(settings, dataset_id, "to refresh from")
     info = data_service.dataset_info(settings, dataset_id)
     last = parse_day(info["end"], datetime.now(UTC))
-    return {
-        "source": meta["source"],
-        "market": meta["market"],
+    common = {
         "interval": meta["interval"],
-        "symbols": meta["symbols"],
-        "start": (last - timedelta(days=2)).isoformat(),
         "end": None,
-        "scale": meta.get("scale"),
         "dataset_id": dataset_id,
         "mode": "merge",
         "live": meta.get("live", False),
+    }
+    if meta.get("legs"):
+        # each leg continues from its own last bar: a venue that lags the others gets no gap
+        ends = dict(
+            _keys(settings, dataset_id).group_by("symbol").agg(pl.col("datetime").max()).iter_rows()
+        )
+        legs = []
+        for leg in meta["legs"]:
+            newest = max((ends[n] for n in leg["assigned_symbols"] if n in ends), default=last)
+            legs.append(
+                {
+                    **{k: leg.get(k) for k in _ONE_SOURCE_KEYS},
+                    "start": (newest - timedelta(days=2)).isoformat(),
+                }
+            )
+        first = min((leg["start"] for leg in legs), key=datetime.fromisoformat)
+        return {**common, "legs": legs, "start": first}
+    return {
+        **common,
+        "source": meta["source"],
+        "market": meta["market"],
+        "symbols": meta["symbols"],
+        **({"symbol_map": meta["symbol_map"]} if meta.get("symbol_map") else {}),
+        "start": (last - timedelta(days=2)).isoformat(),
+        "scale": meta.get("scale"),
     }
 
 
@@ -274,11 +615,30 @@ def poll_seconds(interval: str) -> float:
 
 
 def quotes(settings: Settings, dataset_id: str, http: Http | None = None) -> list[dict[str, Any]]:
-    """The latest prices of the symbols of a downloaded dataset (the vendor's realtime snapshot)."""
+    """The latest prices of the symbols of a downloaded dataset (the vendor's realtime snapshot),
+    under the dataset's panel names. Each leg asks its vendor for at most 100 symbols."""
     meta = _source_meta(settings, dataset_id, "for realtime prices")
-    source = get_source(meta["source"], http)
-    market = source.market(meta["market"])
-    return [q.to_dict() for q in source.quotes(market, list(meta["symbols"])[:100])]
+    as_vendor = not meta.get("legs") and not meta.get("symbol_map")
+    out: list[dict[str, Any]] = []
+    for leg in _meta_legs(meta):
+        source = get_source(leg["source"], http)
+        market = source.market(leg["market"])
+        found = source.quotes(market, list(leg["symbols"])[:100])
+        if not as_vendor:
+            # a vendor quotes at the market's default scale; show the panel's units
+            default = market.default_scale or 1.0
+            factor = leg["scale"] / default if leg.get("scale") else 1.0
+            found = [
+                replace(q, symbol=_panel_name(leg["symbol_map"], q.symbol), price=q.price * factor)
+                for q in found
+            ]
+        out += [q.to_dict() for q in found]
+    return out
+
+
+def _panel_name(symbol_map: dict[str, str], symbol: str) -> str:
+    """The panel name of a symbol as a vendor spells it."""
+    return symbol_map.get(symbol) or symbol_map.get(symbol.upper()) or symbol
 
 
 def _append_to_dataset(settings: Settings, dataset_id: str, frame: pl.DataFrame) -> int:
@@ -327,6 +687,7 @@ def run_stream(
     market = source.market(meta["market"])
     interval = meta["interval"]
     symbols = list(meta["symbols"])
+    symbol_map = meta.get("symbol_map") or {}
     scale = meta.get("scale") or 1.0
     buffer: dict[tuple[str, datetime], StreamBar] = {}
     latest: dict[str, StreamBar] = {}
@@ -347,7 +708,7 @@ def run_stream(
             update = buffer.pop(key)
             for bar in clean([update.bar]):
                 rows["datetime"].append(bar.end)
-                rows["symbol"].append(update.symbol)
+                rows["symbol"].append(_panel_name(symbol_map, update.symbol))
                 rows["open"].append(bar.open * scale)
                 rows["high"].append(bar.high * scale)
                 rows["low"].append(bar.low * scale)
@@ -390,7 +751,7 @@ def run_stream(
             change = 100.0 * (update.bar.close - opened) / opened if opened else 0.0
             out.append(
                 Quote(
-                    symbol,
+                    _panel_name(symbol_map, symbol),
                     update.bar.close * scale,
                     change,
                     update.bar.volume,
@@ -450,12 +811,14 @@ def run_live(
 
     Each poll merges the bars that closed since the last one into the Parquet file and emits a
     ``bar`` event with them, then a ``quote`` event with the latest prices. A network error is
-    logged and retried at the next poll; five in a row end the feed."""
+    logged and retried at the next poll; five in a row end the feed. A dataset with several legs
+    is always polled, even when a vendor of one of them can push bars."""
     say = log or (lambda message: None)
     meta = _source_meta(settings, dataset_id, "to keep live")
-    pushed = get_source(meta["source"], http)
-    if pushed.streams:
-        return run_stream(settings, dataset_id, meta, pushed, cancel, emit, say)
+    if not meta.get("legs"):
+        pushed = get_source(meta["source"], http)
+        if pushed.streams:
+            return run_stream(settings, dataset_id, meta, pushed, cancel, emit, say)
     wait = max(1.0, poll if poll is not None else poll_seconds(meta["interval"]))
     failures = 0
     polls = 0
@@ -514,15 +877,11 @@ def sync_ohlcv(settings: Settings) -> dict[str, Any]:
         if meta["interval"] not in STORED:
             skipped.append(dataset_id)  # the store keeps 1m and 1d only
             continue
-        market = get_source(meta["source"]).market(meta["market"])
-        added += ohlcv.ingest(
+        added += _store(
             settings,
             _utc(data_service._read(target)).select(list(_SCHEMA)),
-            source=meta["source"],
-            market=meta["market"],
-            interval=meta["interval"],
-            suffix=market.suffix,
-            scale=meta.get("scale"),
+            _meta_legs(meta),
+            meta["interval"],
         )
         done.append(dataset_id)
     return {"datasets": done, "rows_added": added, "skipped": skipped}

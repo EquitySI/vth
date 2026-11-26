@@ -34,6 +34,48 @@ def _http_progress(env: Env) -> Any:
     return progress
 
 
+def parse_symbol_map(items: list[str] | None) -> dict[str, str]:
+    """``--symbol-map RAW=NAME`` options (repeated or comma-separated) as a dict."""
+    out: dict[str, str] = {}
+    for pair in (p for item in items or [] for p in c.csv(item) or []):
+        # the last '=' splits: a vendor symbol may contain one (EURUSD=X)
+        symbol, _, name = pair.rpartition("=")
+        symbol, name = symbol.strip().upper(), name.strip()
+        if not symbol or not name:
+            raise ConfigError(f"--symbol-map '{pair}' must look like RAW=NAME.")
+        if out.setdefault(symbol, name) != name:
+            raise ConfigError(f"--symbol-map names '{symbol}' twice with different names.")
+    return out
+
+
+def parse_renames(items: list[str] | None) -> dict[str, str | dict[str, str]] | None:
+    """``--rename DATASET:PREFIX_`` or ``DATASET:OLD=NEW[,OLD=NEW]`` as a ``rename_map``."""
+    prefixes: dict[str, str] = {}
+    maps: dict[str, dict[str, str]] = {}
+    for item in items or []:
+        dataset_id, _, rule = item.partition(":")
+        if not dataset_id or not rule:
+            raise ConfigError(
+                f"--rename '{item}' must look like DATASET:PREFIX_ or DATASET:OLD=NEW."
+            )
+        if "=" not in rule:
+            if prefixes.setdefault(dataset_id, rule) != rule:
+                raise ConfigError(f"--rename gives '{dataset_id}' two prefixes.")
+            continue
+        for pair in c.csv(rule) or []:
+            old, _, new = pair.rpartition("=")
+            if not old or not new:
+                raise ConfigError(f"--rename '{item}': '{pair}' must look like OLD=NEW.")
+            if maps.setdefault(dataset_id, {}).setdefault(old, new) != new:
+                raise ConfigError(f"--rename names '{dataset_id}:{old}' twice.")
+    both = sorted(set(prefixes) & set(maps))
+    if both:
+        raise ConfigError(
+            f"--rename gives {', '.join(both)} a prefix and a symbol map. Use one of them."
+        )
+    return {**prefixes, **maps} or None
+
+
 def add(app: typer.Typer) -> None:
     app.add_typer(sources_app, name="sources")
     app.add_typer(data_app, name="data")
@@ -292,6 +334,13 @@ def add(app: typer.Typer) -> None:
         symbols: str | None = None,
         start: Annotated[str | None, typer.Option("--from")] = None,
         end: Annotated[str | None, typer.Option("--to")] = None,
+        rename: Annotated[
+            list[str] | None,
+            typer.Option(
+                help="Rename symbols of one dataset before merging: DATASET:PREFIX_ or "
+                "DATASET:OLD=NEW[,OLD=NEW] (repeat)."
+            ),
+        ] = None,
     ) -> Result:
         """Merge datasets (union of rows or join of columns)."""
         from vector_trading.services import dataset_query
@@ -305,6 +354,7 @@ def add(app: typer.Typer) -> None:
             "start": start,
             "end": end,
             "save_as": save_as,
+            "rename_map": parse_renames(rename),
         }
         out = dataset_query.merge(env.settings, body)
         scalars = [(k, v) for k, v in out.items() if not isinstance(v, dict | list)]
@@ -432,10 +482,10 @@ def add(app: typer.Typer) -> None:
     @cmd(data_app, "download", "vt.data.download.v1", group="data", stream=True)
     def data_download(
         env: Env,
-        source: Annotated[str, typer.Option("--source", "-s")],
-        market: Annotated[str, typer.Option("--market", "-m")],
-        symbols: Annotated[str, typer.Option(help="Comma-separated symbols.")],
         dataset_id: Annotated[str, typer.Option("--id", help="Dataset id to write.")],
+        source: Annotated[str | None, typer.Option("--source", "-s")] = None,
+        market: Annotated[str | None, typer.Option("--market", "-m")] = None,
+        symbols: Annotated[str | None, typer.Option(help="Comma-separated symbols.")] = None,
         interval: str = "1d",
         start: str | None = None,
         end: str | None = None,
@@ -443,14 +493,35 @@ def add(app: typer.Typer) -> None:
         scale: Annotated[
             float | None, typer.Option(help="Multiply prices (VN30 futures: 100000).")
         ] = None,
+        symbol_map: Annotated[
+            list[str] | None,
+            typer.Option(help="Name a symbol in the dataset: RAW=NAME (repeat)."),
+        ] = None,
+        symbol_template: Annotated[
+            str | None,
+            typer.Option(help="Name every symbol, e.g. {symbol}_{source} (also {market})."),
+        ] = None,
+        legs: Annotated[
+            str | None,
+            typer.Option(
+                help="Several sources in one dataset, instead of --source, --market and "
+                '--symbols: [{"source":..,"market":..,"symbols":[..],"symbol_map":{..},'
+                '"scale":..}] as JSON, @file or - (stdin).'
+            ),
+        ] = None,
     ) -> Result:
         """Download history into a dataset (and the bar store)."""
         from vector_trading.services import downloads
 
+        if legs is None and not (source and market and symbols is not None):
+            raise ConfigError("give --source, --market and --symbols, or --legs.")
         body = {
             "source": source,
             "market": market,
             "symbols": c.csv(symbols),
+            "legs": c.json_arg(env, legs, "--legs"),
+            "symbol_map": parse_symbol_map(symbol_map),
+            "symbol_template": symbol_template,
             "interval": interval,
             "start": start,
             "end": end,

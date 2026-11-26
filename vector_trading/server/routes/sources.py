@@ -112,6 +112,7 @@ def start_download(
     body: DownloadRequestModel, ctx: Context = Depends(get_context)
 ) -> DownloadStarted:
     request = body.model_dump()
+    downloads.check_names(ctx.settings, request)  # a name collision is a 422, not a failed job
     job = _start_download(ctx, request, f"download {body.dataset_id}")
     return DownloadStarted(job_id=job.id, dataset_id=body.dataset_id)
 
