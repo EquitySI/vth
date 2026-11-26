@@ -36,5 +36,12 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/EquitySI/vector-trading/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

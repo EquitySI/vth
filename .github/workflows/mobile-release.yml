@@ -104,12 +104,31 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Upload them to the GitHub release
+      - name: Generate checksums and upload them to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${{ github.event.release.tag_name || github.ref_name }}"
           if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --title "Mobile $tag" --notes "Mobile build $tag"
+            gh release create "$tag" --latest=false --title "Mobile $tag" --notes "Mobile build $tag"
           fi
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+
+          dist_dir = Path("dist")
+          lines = []
+          for asset in sorted(
+              p for p in dist_dir.iterdir()
+              if p.is_file() and p.name != "SHA256SUMS-mobile.txt"
+          ):
+              with asset.open("rb") as f:
+                  digest = hashlib.file_digest(f, "sha256").hexdigest()
+              lines.append(f"{digest}  {asset.name}")
+          (dist_dir / "SHA256SUMS-mobile.txt").write_text(
+              "\n".join(lines) + ("\n" if lines else ""),
+              encoding="utf-8",
+          )
+          print(f"Generated SHA256SUMS-mobile.txt for {len(lines)} assets")
+          PY
           gh release upload "$tag" dist/* --clobber
