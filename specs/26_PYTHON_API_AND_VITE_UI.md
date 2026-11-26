@@ -225,7 +225,9 @@ connector does, even before any authentication. A page needs no `Origin` to send
 reads are checked too.
 
 * It applies to an HTTP `GET` or `HEAD`, and to a websocket handshake, whose path is `/api` or
-  starts with `/api/`. The path is `scope["path"]`, the decoded path the router matches.
+  starts with `/api/`. The path is the router's path, the decoded path the router matches:
+  `scope["path"]` without the `root_path` (Starlette's `get_route_path`), which differs from
+  `scope["path"]` only under a root path, such as `uvicorn --root-path` or a parent mount.
 * The request passes when one of these holds:
   1. it has an `Origin` (the Origin rule has allowed it by then);
   2. some `X-Requested-By` value is non-empty after trimming spaces and tabs;
