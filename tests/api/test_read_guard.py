@@ -17,7 +17,9 @@ import httpx
 import pytest
 from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
+from starlette.applications import Starlette
 from starlette.routing import Mount
+from starlette.websockets import WebSocketDisconnect
 
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.service import ConnectorService
@@ -152,6 +154,37 @@ def test_every_api_read_is_refused_cross_site(ui: TestClient, no_network: list[s
                 resp = ui.request(method, path, headers={"Host": host})
                 _assert_read_refused(resp, method, "no_fetch_metadata", "")
     assert no_network == []
+
+
+def test_every_api_read_is_refused_under_a_root_path(app: Any, no_network: list[str]) -> None:
+    """The router matches the path without ``root_path`` (``uvicorn --root-path``)."""
+    with TestClient(app, root_path="/sub") as client:
+        for path in _api_reads(app):
+            for method in ("GET", "HEAD"):
+                resp = client.request(method, f"/sub{path}", headers=CROSS)
+                _assert_read_refused(resp, method, "fetch_site_cross_site", "cross-site")
+        # Positive control: the server's own page reads through the same prefix.
+        resp = client.get("/sub/api/v1/runs", headers={"Sec-Fetch-Site": "same-origin"})
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["runs"] == []
+    assert no_network == []
+
+
+def test_a_cross_site_read_is_refused_when_the_app_is_mounted(app: Any) -> None:
+    client = TestClient(Starlette(routes=[Mount("/vt", app=app)]))
+    resp = client.get("/vt/api/v1/runs", headers=CROSS)
+    _assert_read_refused(resp, "GET", "fetch_site_cross_site", "cross-site")
+
+
+def test_a_cross_site_websocket_is_refused_under_a_root_path(app: Any) -> None:
+    headers = {"Host": "127.0.0.1:8000", **CROSS}
+    with (
+        TestClient(app, root_path="/sub") as client,
+        pytest.raises(WebSocketDisconnect) as closed,
+        client.websocket_connect("/sub/api/v1/runs", headers=headers),
+    ):
+        pass
+    assert closed.value.code == 1008
 
 
 def test_the_routes_outside_api_are_listed(app: Any) -> None:

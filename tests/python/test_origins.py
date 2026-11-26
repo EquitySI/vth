@@ -209,7 +209,27 @@ def test_host_list() -> None:
 
 
 @pytest.mark.parametrize(
-    "item", ["*.lan", ".lan", "http://x", "x:8000", "x/y", "a;b", "$(x)", "a b", "caf\xe9"]
+    "item",
+    [
+        "*.lan",
+        ".lan",
+        "http://x",
+        "x:8000",
+        "x/y",
+        "a;b",
+        "$(x)",
+        "a b",
+        "caf\xe9",
+        # Almost an IP literal: a stray bracket, a bracketed IPv4, a zone ID.
+        "[::1",
+        "::1]",
+        "[127.0.0.1",
+        "127.0.0.1]",
+        "[127.0.0.1]",
+        "::1%eth0",
+        "::1%$(x)",
+        "[::1%lo]:8000",
+    ],
 )
 def test_host_list_refuses(item: str) -> None:
     with pytest.raises(ConfigError, match="allowed host"):
