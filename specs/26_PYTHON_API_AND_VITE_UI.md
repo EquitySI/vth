@@ -41,7 +41,7 @@ server.
 | 3 | **The API is versioned** (`/api/v1`), described by OpenAPI 3.1 at `/openapi.json`, with Swagger UI at `/docs`. TypeScript types are generated (`npm run gen:api`); hand-written copies of API types are not allowed. |
 | 4 | **Every long action is a job** (backtest, check, optimize, download). The route returns `202` with a job id; progress and the result come from the job endpoints (section 6). |
 | 5 | **Errors have one shape** (section 7) and map the error tree of [Spec 03 section 9](03_DATA_MODEL_AND_CONTRACTS.md). |
-| 6 | **Local, single user.** The server binds `127.0.0.1` by default, has no login, runs the user's own alpha code and refuses a foreign Host or Origin (section 4.7). Alpha files are written only inside the alphas directory, with validated names (section 5.2). Binding to another address needs `--allow-remote` and prints a warning. |
+| 6 | **Local, single user.** The server binds `127.0.0.1` by default, has no login, runs the user's own alpha code and refuses a foreign Host or Origin and, in local mode, cross-site reads of `/api/` (section 4.7). Alpha files are written only inside the alphas directory, with validated names (section 5.2). Binding to another address needs `--allow-remote` and prints a warning. |
 | 7 | **Numbers cross the wire as JSON numbers; a missing value is `null`** (never `NaN`). Times are ISO-8601 UTC strings with `Z`. Money and prices are not rounded by the server. |
 | 8 | **Large series are downsampled on request** (`max_points`), by a rule that keeps the first and last point and the extremes of each bucket. |
 
@@ -60,7 +60,7 @@ vector_trading/
 │   ├── store.py  jobs.py  catalog.py  completion.py  lint.py  origins.py
 └── server/
     ├── app.py             # create_app(): FastAPI factory, CORS for the dev origin, static mount
-    ├── origin_guard.py    # the Host and Origin guard (section 4.7)
+    ├── origin_guard.py    # the Host, Origin and read guard (section 4.7)
     ├── errors.py          # exception handlers (section 7)
     ├── schemas.py         # request and response models (pydantic), the source of openapi.json
     └── routes/            # one module per resource group
@@ -165,21 +165,26 @@ unknown keys are rejected with a hint).
 
 ### 4.7 Host and Origin
 
-No web page may make the server act for it. One pure ASGI middleware, `OriginGuardMiddleware`
-(`server/origin_guard.py`), is the outermost middleware in normal ("local") mode and in remote mode
-([Spec 30](30_MOBILE_REMOTE.md)). It decides every HTTP and websocket request from the `Host` and
-`Origin` headers alone; any other request type, such as lifespan, passes through. So it covers
-every route, the docs, the static files, the web UI and both streams, and it answers before CORS
-and before the auth rule of Spec 30 section 3.2. A pure function in `services/origins.py` (no
-ASGI, no FastAPI) makes the whole decision, in this order: the number and syntax of `Host`, the
-host name, then `Origin`. Header values are decoded as latin-1, so the parsers see and refuse
-non-ASCII bytes. The guard stops web pages; it is not a login (rule 6).
+No web page may make the server act for it; the gaps that the headers cannot cover are stated
+under **Read rule**. One pure ASGI middleware, `OriginGuardMiddleware` (`server/origin_guard.py`),
+is the outermost middleware in normal ("local") mode and in remote mode
+([Spec 30](30_MOBILE_REMOTE.md)). It decides every HTTP and websocket request from the `Host`,
+`Origin`, `Sec-Fetch-Site` and `X-Requested-By` headers, the method and the path; any other request
+type, such as lifespan, passes through. So it covers every route, the docs, the static files, the
+web UI and both streams, and it answers before CORS and before the auth rule of Spec 30 section
+3.2. A pure function in `services/origins.py` (no ASGI, no FastAPI) makes the whole decision, in
+this order: the number and syntax of `Host`, the host name, `Origin`, then, in local mode, the read
+rule. Header values are decoded as latin-1, so the parsers see and refuse non-ASCII bytes. The
+guard stops web pages; it is not a login (rule 6).
 
 **Host rule.**
 
 * A request has exactly one `Host` header, and it parses; otherwise the answer is 400. An empty
-  value, a control or non-ASCII character, userinfo, bad brackets and a bad or out-of-range port do
-  not parse.
+  value, a control or non-ASCII character, userinfo, bad brackets, a bad or out-of-range port and a
+  name outside the host-name characters do not parse.
+* A host name holds only ASCII letters, digits, `-`, `_` and `.`, in labels of 1 to 63 characters
+  and 253 characters in all. Anything else is malformed, so a name that a message quotes is safe to
+  paste into a shell.
 * A name is read in lower case, with no trailing dot, and an IPv6 address without its brackets.
 * **Local mode** allows any IP literal (IPv4, or IPv6 in brackets), `localhost` and the names the
   user listed. The port is not compared. An IP literal is safe: DNS rebinding needs a name the
@@ -193,9 +198,10 @@ non-ASCII bytes. The guard stops web pages; it is not a login (rule 6).
 
 **Origin rule** (both modes).
 
-* No `Origin` header: allowed. Browsers send `Origin` on every non-`GET` request and on every
-  cross-origin fetch, so a cross-site write always carries one. Scripts, curl, httpx and the phone
-  app send none.
+* No `Origin` header: allowed. Browsers send `Origin` on every request whose method is not `GET` or
+  `HEAD`, and on CORS and websocket requests. So a cross-site write always carries one; a
+  cross-site read usually does not, and the read rule handles that. Scripts, curl, httpx and the
+  phone app send none.
 * `Origin: null`, more than one `Origin`, or one that does not parse: 403. A page can make its own
   `POST`s send `null`, for example with `Referrer-Policy: no-referrer`. An origin parses when it is
   `http` or `https` with a host and an optional port, and no path, query or userinfo.
@@ -205,13 +211,86 @@ non-ASCII bytes. The guard stops web pages; it is not a login (rule 6).
   * in local mode only, the two Vite dev origins `http://127.0.0.1:5173` and
     `http://localhost:5173`, in every local server, and the listed origins.
 * Anything else: 403.
-* A cross-site `GET` without an `Origin` is not refused by `Sec-Fetch-Site`: `GET` routes only
-  read, and a foreign page cannot read the answer.
+
+**Read rule** (local mode only). Nine `GET` routes under `/api/` act when they are called: the
+connector routes `account`, `positions`, `orders`, `fills`, `instruments` and `doctor` call the
+venue, and the first four and `doctor` present the stored key, which can clear a session the venue
+refuses and rewrite the account file; `GET /api/v1/system/update` calls GitHub; the source symbol
+and dataset quote routes can call a data vendor (D-89). A page needs no `Origin` to send such a
+`GET`, so reads are checked too.
+
+* It applies to an HTTP `GET` or `HEAD`, and to a websocket handshake, whose path is `/api` or
+  starts with `/api/`. The path is `scope["path"]`, the decoded path the router matches.
+* The request passes when one of these holds:
+  1. it has an `Origin` (the Origin rule has allowed it by then);
+  2. some `X-Requested-By` value is non-empty after trimming spaces and tabs;
+  3. it has exactly one `Sec-Fetch-Site`, and the value is `same-origin`;
+  4. it has no `Sec-Fetch-Site`, and its `Host` is a loopback IP literal: IPv4 in `127.0.0.0/8`,
+     or IPv6 `::1`.
+* Otherwise the answer is 403 `CROSS_SITE_REQUEST`, with the reason `fetch_site_cross_site`,
+  `fetch_site_same_site`, `fetch_site_none`, `fetch_site_invalid` (another value, or more than one
+  `Sec-Fetch-Site`) or `no_fetch_metadata`.
+
+Why each pass is safe:
+
+1. A browser adds `Origin` to a `GET` only in CORS mode, and the Origin rule refuses a foreign one.
+2. A page cannot send `X-Requested-By` to another origin. A CORS fetch needs a preflight, which
+   carries the page's `Origin` and gets 403; a `no-cors` fetch drops the header. Only this server's
+   own pages and clients that are not browsers can send it.
+3. `same-origin` comes only from this server's own pages, or from the dev page through the Vite
+   proxy, which forwards the browser's header.
+4. Browsers set `Sec-Fetch-Site` on every request to `127.0.0.0/8` and `::1`, which are always
+   potentially trustworthy, redirects included. So a request there without it comes from curl, a
+   script or a test.
+
+Pass 4 does not take `localhost` (whether a browser trusts it depends on the browser), `0.0.0.0`,
+`::`, IPv4-mapped forms such as `::ffff:127.0.0.1` (browsers send them no Fetch Metadata) or any
+name. The check compares the address with the two networks (`ipaddress.ip_network`); it must not
+use `ipaddress`'s `is_loopback`, which is true for `::ffff:127.0.0.1` on Python 3.14 and false on
+3.12.
+
+An unknown `Sec-Fetch-Site` value is refused, not ignored as the Fetch Metadata standard's SHOULD
+says: ignoring it would let it through on loopback, and only a broken client can send one, because
+page scripts cannot set `Sec-` headers.
+
+Outside `/api/` the rule does not apply. The seven `GET` routes there (`/healthz`, `/openapi.json`,
+`/docs`, `/docs/oauth2-redirect`, `/redoc`, the `/assets` mount and the web UI fallback
+`/{path:path}`) only serve, and a test lists them. So a link from another site opens the web UI,
+and the UI's own calls are same-origin `POST`s.
+
+What stops working:
+
+* A `GET` URL under `/api/` that is typed, bookmarked or opened from another app gets 403
+  (`fetch_site_none`). Use the web UI, `/docs` or curl.
+* Over a plain-HTTP LAN address or name (`--allow-remote`, Traefik over HTTP), browsers send no
+  Fetch Metadata. `/docs` "Try it out" gets 403 on `GET` routes; its `POST`s and the web UI work.
+* curl or a script that reads `/api/` through `localhost`, a LAN address, `0.0.0.0` or a name gets
+  403 until it adds `X-Requested-By: <anything>` or calls `127.0.0.1` or `[::1]`. The message says
+  so.
+
+What the headers cannot cover (stated gaps):
+
+* A browser that sends no `Sec-Fetch-Site` (older than Chrome 76, Firefox 90 or Safari 16.4): a
+  page in it can still make the acting `GET`s on `127.0.0.1` or `[::1]`. On every other address
+  the rule still holds, because pass 4 needs a loopback `Host`.
+* Vite dev opened on a LAN address (`npm run dev -- --host`): the proxy sends
+  `Host: 127.0.0.1:8000` and the browser sends no Fetch Metadata, so a page on another site passes
+  pass 4 through the proxy. The default `npm run dev` listens on `localhost` only, where the
+  browser's `cross-site` is forwarded and refused.
+* Safari was not tested; its behaviour rests on the standards.
+* Any page on port 5173 of the same machine passes as a dev origin.
+* Remote mode has no read rule; the device token is the boundary. A tokenless cross-site `GET` gets
+  401 and writes one audit line, bounded by the 5 MiB rotation (Spec 30 section 3.10).
+* Local programs, a bot's agent and, with `--allow-remote`, LAN devices are not stopped: there is
+  still no login (rule 6).
 
 **Content type.**
 
-* `pyproject.toml` requires `fastapi>=0.132`. FastAPI 0.131.0 reads a body that has no content type
-  as JSON, and a browser can send such a body to another site without a preflight.
+* `pyproject.toml` requires `fastapi>=0.138`. It covers `strict_content_type` (0.132.0): FastAPI
+  0.131.0 reads a body that has no content type as JSON, and a browser can send such a body to
+  another site without a preflight. It also gives the route test
+  `fastapi.routing.iter_route_contexts` (0.138.0): since 0.137.0 included routers stay lazy, so a
+  scan of `app.routes` misses the API routes.
 * No route may turn `strict_content_type` off. A test pins 422 for a JSON route called without a
   JSON media type (`application/json` or `application/*+json`).
 * Content types cannot protect the multipart route or the routes without a body; the Origin rule
@@ -221,37 +300,44 @@ non-ASCII bytes. The guard stops web pages; it is not a login (rule 6).
 
 | Option of `pbt serve` (repeatable) | Variable (comma list; empty items skipped) | An entry is |
 |---|---|---|
-| `--allow-host NAME` | `VT_ALLOWED_HOSTS` | an exact ASCII host name, with no wildcard, port or scheme |
+| `--allow-host NAME` | `VT_ALLOWED_HOSTS` | an exact host name with the characters of the Host rule, with no wildcard, port or scheme |
 | `--allow-origin URL` | `VT_ALLOWED_ORIGINS` | an exact `http(s)://host[:port]`, with no path; never `null` |
 
 * A bad entry raises `ConfigError` naming it: a wildcard, a leading dot, a scheme or port in a
-  host, a path, `null` or a non-ASCII character. An IP literal or `localhost` in the host list is
-  accepted and changes nothing. A good entry is read as the header is: lower case, with no trailing
-  dot on a host and no default port on an origin.
+  host, a path, `null`, or a character outside the host-name characters. An IP literal or
+  `localhost` in the host list is accepted and changes nothing. A good entry is read as the header
+  is: lower case, with no trailing dot on a host and no default port on an origin.
 * `serve` merges the options with the variables already set, checks every entry, and writes the
   merged, sorted lists back to the two variables before it starts uvicorn, as it does for
   `VT_SCHEDULER`. A bad entry stops `serve` before it binds.
 * `create_app` has the keyword-only parameters `allowed_hosts: str | None = None` and
-  `allowed_origins: str | None = None`, comma lists in the variables' format; `None` reads the
-  variable. A bad value raises `ConfigError`, which also covers `pbt ui`.
+  `allowed_origins: str | None = None`, after `scheduler`, comma lists in the variables' format;
+  `None` reads the variable. A bad value raises `ConfigError`, which also covers `pbt ui`.
 * Listed origins are also added to CORS.
 * After its banner, `serve` prints one more line on stderr:
-  `  answers to: localhost, any IP address[, NAME...]; web pages: same origin, Vite dev[, ORIGIN...]`.
+  `  answers to: localhost, any IP address[, NAME...]; web pages: same origin, Vite dev[, ORIGIN...]; cross-site reads of /api/ refused`.
 * With `--remote`, both options are refused with
   "--allow-host and --allow-origin are only allowed without --remote". Remote mode reads neither
   variable (nor either parameter) and prints nothing about them.
 * List only names that you control and that point at this machine: whoever controls a name's DNS
   can rebind it.
 
-**Errors, websockets and logging.** The guard sends its own answer, with the error body of
-section 7 and kinds in the style of the remote-mode kinds (Spec 30 section 3.3).
+**Errors, websockets, logging and audit.** The guard sends its own answer, with the error body of
+section 7 (`make_error_body`, `server/remote.py`) and kinds in the style of the remote-mode kinds
+(Spec 30 section 3.3).
 
 | Status | `kind` | When | `details` |
 |---|---|---|---|
-| 400 | `HOST_NOT_ALLOWED` | `Host` missing, repeated or malformed, or (local mode) a name that is not allowed | `host` |
-| 403 | `ORIGIN_NOT_ALLOWED` | `Origin` `null`, repeated, malformed or not allowed | `origin` |
+| 400 | `HOST_NOT_ALLOWED` | `Host` missing, repeated or malformed, or (local mode) a name that is not allowed | `reason`, `host` |
+| 403 | `ORIGIN_NOT_ALLOWED` | `Origin` `null`, repeated, malformed or not allowed | `reason`, `origin` |
+| 403 | `CROSS_SITE_REQUEST` | local mode: the read rule refuses | `reason`, `sec_fetch_site` |
 
-Each refusal has a reason, which selects the message (exact):
+* `details.reason` is the refusal's reason.
+* `details.host`, `details.origin` and `details.sec_fetch_site` are `""` when the header is
+  missing; every value in arrival order, joined with `", "`, when it is repeated; otherwise the
+  value as received (latin-1). They are cut to 255 characters after joining.
+
+Each reason selects the message (exact):
 
 | Reason | Local mode message | Remote mode message |
 |---|---|---|
@@ -259,35 +345,52 @@ Each refusal has a reason, which selects the message (exact):
 | `host_not_listed` | "this server does not answer to the host name '<name>'; to use it, start it with: pbt serve --allow-host <name>" | never sent |
 | `origin_null`, `origin_repeated`, `origin_malformed` | "the Origin header is not one valid origin" | "remote mode takes no requests from web pages" |
 | `origin_not_listed` | "this server takes no requests from pages on <origin>; to allow it, start it with: pbt serve --allow-origin <origin>" | "remote mode takes no requests from web pages" |
+| `fetch_site_cross_site`, `fetch_site_same_site`, `fetch_site_none` | "this server takes no reads of /api/ from other sites or from the address bar; use the web UI or /docs on this server" | never sent |
+| `fetch_site_invalid` | "the Sec-Fetch-Site header is not one valid value" | never sent |
+| `no_fetch_metadata` | "a read of /api/ needs the header X-Requested-By (any value), or a call to 127.0.0.1 or [::1]" | never sent |
 
-* Values in `details` and in the log are cut to 255 characters.
 * A refused websocket is closed with code 1008 before it is accepted.
-* Each distinct refused value is logged once as a warning, with `%r`, up to 100 values per
-  process.
+* Each distinct `(reason, value)` is logged once as a warning, with `%r` and the value cut to 255
+  characters, up to 100 per process. The 101st logs one last warning, "further refused requests
+  are not logged", and then nothing.
+* In remote mode every refusal, except one of `GET /healthz`, writes one line to
+  `<home>/remote/audit.log` (Spec 30 section 3.10): `device_id` null, `route` `other`, `command`
+  null, the status, `ok` false, `code` the kind, `reason` the refusal's reason, `duration_ms`, and
+  `client` the peer address. Local mode has no audit log.
 
 **Clients** and the headers they send:
 
-| Client | How it calls | `Host` it sends | `Origin` it sends |
-|---|---|---|---|
-| Web UI served by the server | same origin: `fetch("/api/v1/cli")` with JSON (`web/src/api/transport.ts`) | what the user typed | its own, on `POST` |
-| Vite dev, `npm run dev` | proxies `/api`, `/healthz`, `/docs` and `/openapi.json` with `changeOrigin` off (`web/vite.config.ts`) | `localhost:5173` or `127.0.0.1:5173` | `http://localhost:5173` or `http://127.0.0.1:5173` |
-| Web end-to-end tests (Playwright) | `VT_E2E_URL`, default `http://127.0.0.1:8123` (`web/playwright.config.ts`) | `127.0.0.1:8123` | its own |
-| Terminal UI | starts the CLI as a child (`apps/tui/src/backend.rs`) | no HTTP | none |
-| Desktop | Tauri IPC with a CLI child per call; `serve` is refused (`apps/desktop/src-tauri/src/allowlist.rs`) | no HTTP | none |
-| Phone | `expo/fetch` to `scheme://host:port` (`apps/mobile/src/api/http.ts`) | an IP address or a name | none expected; not checked on a device |
-| `pbt remote status` and `pbt remote pair` | `httpx.get` of `/healthz` (`services/remote/server_json.py`) | the IP in `server.json` | none |
-| `make mobile-e2e` | a real `serve --remote` on loopback, plain and `--tls`, with the app's client in Node (`scripts/mobile_e2e.py`) | `127.0.0.1` | none |
-| Container | `pbt serve --host 0.0.0.0 --allow-remote` (`Dockerfile`); published on `127.0.0.1:8000`, plus the Traefik router for `vector-trading.equitysi.local` (`compose.yaml`) | `127.0.0.1:8000`, or the router name, since Traefik passes `Host` through by default | its own |
-| curl, scripts, a bot's agent | direct | as typed | none |
+| Client | How it calls | `Host` it sends | `Origin` it sends | A `GET` under `/api/` passes by |
+|---|---|---|---|---|
+| Web UI served by the server | same origin: `fetch("/api/v1/cli")` with JSON, `POST` only (`web/src/api/transport.ts`) | what the user typed | its own, on `POST` | it sends none |
+| Vite dev, `npm run dev` | proxies `/api`, `/healthz`, `/docs` and `/openapi.json` to `VT_API`, default `http://127.0.0.1:8000`; a string proxy entry has `changeOrigin` on (`web/vite.config.ts`) | the proxy target, `127.0.0.1:8000` by default | `http://localhost:5173` or `http://127.0.0.1:5173`, on `POST` | `Sec-Fetch-Site: same-origin`, forwarded |
+| `/docs` "Try it out" | same origin | what the user typed | none on `GET` | `same-origin` on loopback or HTTPS; refused over plain-HTTP LAN |
+| Web end-to-end tests (Playwright) | `request.post` to `VT_E2E_URL`, default `http://127.0.0.1:8123` (`web/playwright.config.ts`, `web/e2e/cli.ts`) | `127.0.0.1:8123` | its own | it sends none |
+| curl, scripts, a bot's agent | direct | as typed | none | a loopback IP literal, or `X-Requested-By` |
+| Phone | `expo/fetch` to `scheme://host:port` (`apps/mobile/src/api/http.ts`) | an IP address or a name | none expected; not checked on a device | remote mode: no read rule |
+| `pbt remote status` and `pbt remote pair` | `httpx.get` of `/healthz` (`services/remote/server_json.py`) | the IP in `server.json` | none | remote mode: no read rule |
+| `make mobile-e2e` | a real `serve --remote` on loopback, plain and `--tls`, with the app's client in Node (`scripts/mobile_e2e.py`) | `127.0.0.1` | none | remote mode: no read rule |
+| Container | `pbt serve --host 0.0.0.0 --allow-remote` (`Dockerfile`); published on `127.0.0.1:8000`, plus the Traefik router for `vector-trading.equitysi.local` on the `web` entrypoint (`compose.yaml`) | `127.0.0.1:8000`, or the router name, since Traefik passes `Host` through by default | its own | a loopback IP literal; through Traefik over HTTP, `X-Requested-By`; over HTTPS also `same-origin` |
+| Terminal UI | starts the CLI as a child (`apps/tui/src/backend.rs`) | no HTTP | none | — |
+| Desktop | Tauri IPC with a CLI child per call; `serve` is refused (`apps/desktop/src-tauri/src/allowlist.rs`) | no HTTP | none | — |
 
-In local mode a LAN name needs `--allow-host`, and the compose file that holds the router labels
-lists the router name in `VT_ALLOWED_HOSTS`. A proxy that rewrites `Host` needs `--allow-origin`
-for the public origin.
+Through the Vite proxy the dev page is not the server's own origin, because the proxy sends the
+target as `Host`; its `POST`s pass because the two dev origins are allowed. In local mode a LAN
+name needs `--allow-host`, and LAN reads of `/api/` need `X-Requested-By`. The compose file that
+holds the router labels lists the router name in `VT_ALLOWED_HOSTS`. A proxy that rewrites `Host`
+needs `--allow-origin` for the public origin.
 
-**Tests** let the `TestClient`'s Host, `testserver`, through with `VT_ALLOWED_HOSTS` in
-`tests/conftest.py`, never in code: no code lists `testserver`. A function-scoped autouse fixture
-sets `VT_ALLOWED_HOSTS` to `testserver` and `VT_ALLOWED_ORIGINS` to an empty string; a test of the
-defaults deletes the variable first.
+**Tests.** A function-scoped autouse fixture in `tests/conftest.py` wraps
+`starlette.testclient.TestClient.__init__` (the class `fastapi.testclient` re-exports) with
+`monkeypatch`, so that `base_url` defaults to `"http://127.0.0.1"`. A loopback IP literal passes
+the Host rule and pass 4 of the read rule, as curl on loopback does; a test that gives `base_url`
+or a `Host` header keeps it. The fixture also sets `VT_ALLOWED_HOSTS` and `VT_ALLOWED_ORIGINS` to
+`""`. No code and no test lists `testserver`: it is a name, so even listed, the read rule would
+refuse its `GET`s. The route gate `tests/api/test_read_guard.py` walks
+`fastapi.routing.iter_route_contexts(app.routes)`: every `GET` and `HEAD` route under `/api/` must
+answer a cross-site read with 403, so a new one is covered with no edit, and the set of `GET`
+routes outside `/api/` must equal the seven above, so a new one fails until a reviewer adds it
+with a purity case.
 
 ## 5. Services
 
@@ -387,8 +490,8 @@ ids 404; `If-Match` mismatch 412; `CancelledError` 409; `InternalError` and pani
 "internal error", the detail goes to the log with the `request_id`). `problems` carries the list for
 `ProfileValidationError` and for lint results.
 
-The guard of section 4.7 answers before any route, in both modes, with `HOST_NOT_ALLOWED` (400) and
-`ORIGIN_NOT_ALLOWED` (403), in the style of the remote-mode kinds
+The guard of section 4.7 answers before any route, in both modes, with `HOST_NOT_ALLOWED` (400),
+`ORIGIN_NOT_ALLOWED` (403) and, in local mode, `CROSS_SITE_REQUEST` (403), in the style of the remote-mode kinds
 ([Spec 30](30_MOBILE_REMOTE.md) section 3.3).
 
 ## 8. Autocomplete, hover, signature help and diagnostics
