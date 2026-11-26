@@ -164,8 +164,9 @@ What this means in practice:
 * **`/docs` "Try it out" over a plain-HTTP LAN address or name** gets 403 on `GET` routes, because
   browsers send no Fetch Metadata to such an address. Its `POST`s and the web UI work. On loopback or
   over HTTPS it works.
-* A `Sec-Fetch-Site` value other than `cross-site`, `same-site`, `same-origin` or `none`, or more
-  than one such header, gets 403: "the Sec-Fetch-Site header is not one valid value".
+* On a read under `/api/` in local mode with neither an allowed `Origin` nor a non-empty
+  `X-Requested-By`, a `Sec-Fetch-Site` value other than `cross-site`, `same-site`, `same-origin` or
+  `none`, or more than one such header, gets 403: "the Sec-Fetch-Site header is not one valid value".
 
 ## Remote mode
 
@@ -208,9 +209,11 @@ warning, up to 100, then logs "further refused requests are not logged" and stop
 
 ## Upgrade older installs and images
 
-A server from before this guard checks neither `Host` nor `Origin`. You can tell: its `pbt serve`
-prints no `answers to:` line. On such a server, a page on another site can upload or replace a
-dataset, sync the data store and cancel jobs, and a page that rebinds a name to your machine can run any command.
+A server from before this guard checks neither `Host` nor `Origin`. You can tell from the startup
+output of local `pbt serve` (without `--remote`): such a server prints no `answers to:` line there.
+`pbt ui` and remote mode never print the line. On such a server, a page on another site can upload
+or replace a dataset, sync the data store and cancel jobs, and a page that rebinds a name to your
+machine can run any gateway command.
 With FastAPI below 0.132, which reads a body with no content type as JSON, any web page can also
 run any gateway command with one `POST`, no rebinding needed.
 
