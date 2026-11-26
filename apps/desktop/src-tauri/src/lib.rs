@@ -7,6 +7,7 @@
 mod allowlist;
 mod config;
 mod runner;
+mod updater;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,12 +22,14 @@ use tauri::{AppHandle, Manager, RunEvent, State};
 
 use config::AppConfig;
 use runner::Calls;
+use updater::UpdaterState;
 
 #[derive(Default)]
-struct AppState {
+pub struct AppState {
     config: Mutex<AppConfig>,
-    calls: Calls,
+    pub(crate) calls: Calls,
     counter: AtomicU64,
+    pub(crate) updater: UpdaterState,
 }
 
 /// Where the app keeps its settings, and the default data directory.
@@ -249,6 +252,8 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .setup(|app| {
             let handle = app.handle().clone();
@@ -266,14 +271,17 @@ pub fn run() {
             pbt_stream,
             pbt_cancel,
             app_status,
-            app_set_config
+            app_set_config,
+            updater::app_check_update,
+            updater::app_install_update,
+            updater::app_restart
         ])
         .build(tauri::generate_context!());
     match built {
         Ok(app) => app.run(|handle, event| {
             if matches!(event, RunEvent::Exit) {
                 if let Some(state) = handle.try_state::<AppState>() {
-                    runner::terminate_all(&state.calls);
+                    let _ = updater::cleanup_active_calls(&state.calls);
                 }
             }
         }),

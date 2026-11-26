@@ -39,6 +39,7 @@
   },
   "plugins": {
     "updater": {
+      "pubkey": "",
       "endpoints": [
         "https://github.com/EquitySI/vector-trading/releases/latest/download/latest.json"
       ]
