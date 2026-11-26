@@ -85,6 +85,80 @@ export const en: Translations = {
     unpairConfirmButton: "Unpair",
     appVersion: (version: string) => `VectorTrading Mobile v${version}`,
   },
+  updates: {
+    appTitle: "App Update",
+    appCheckButton: "Check for app update",
+    appInstalledVersion: (version: string) => `Installed version: ${version}`,
+    appLatestVersion: (version: string) => `Latest release: ${version}`,
+    appUpToDate: "The app is up to date.",
+    appUpdateAvailable: "A new app version is available.",
+    appNoRelease: "No published release was found.",
+    appRateLimited: "GitHub is limiting requests. Try again later.",
+    appOffline:
+      "Could not reach GitHub. Check the internet connection and try again.",
+    appCheckFailed: "Could not read the latest release. Try again later.",
+    otaAvailable: "An OTA update is available.",
+    otaCheckFailed: "Could not check for an OTA update.",
+    otaInstallButton: "Install OTA update",
+    otaReloading: "OTA update downloaded. The app will restart.",
+    otaNothingNew: "There is no new OTA update to apply.",
+    otaFailed: "The OTA update could not be installed.",
+    apkInstallButton: "Download & Install APK",
+    openReleaseButton: "Open release page",
+    installerOpened:
+      "APK verified. Confirm the install in the Android installer.",
+    browserOpened: {
+      ios: "Opened the release page. Install the new version from its TestFlight or release link.",
+      other_platform: "Opened the release page in the browser.",
+      expo_go: "Expo Go cannot install an APK. The APK link opened in the browser.",
+      no_apk: "This release has no APK yet. Opened the release page.",
+      unverified:
+        "The APK could not be verified with SHA256SUMS-mobile.txt. Opened the release page.",
+      native_unavailable:
+        "This build cannot install an APK itself. The APK link opened in the browser.",
+      download_failed:
+        "The in-app download failed. The APK link opened in the browser.",
+      installer_failed:
+        "The Android installer could not be opened. The APK link opened in the browser.",
+    },
+    checksumMismatch:
+      "The APK checksum does not match SHA256SUMS-mobile.txt. Nothing was installed.",
+    openFailed: "Could not open the browser.",
+    releaseNotes: "Release notes",
+    pcTitle: "Server Update",
+    pcCheckButton: "Check for PC update",
+    pcCurrentVersion: (version: string) => `PC version: ${version}`,
+    pcLatestVersion: (version: string) => `Latest version: ${version}`,
+    pcInstallMode: (mode: string) => `Install mode: ${mode}`,
+    pcNoRelease: "No published release was found.",
+    pcUpToDate: "The PC server is up to date.",
+    pcUpdateAvailable: "A server update is available.",
+    pcFrozenHint:
+      "This server is part of the Desktop app. Update it with the Desktop updater on the PC.",
+    pcEditableHint:
+      "This server runs from a source checkout. On the PC, run git pull and make install.",
+    pcInstallButton: "Download & Install PC Update",
+    pcStages: {
+      starting: "Starting",
+      checking: "Checking",
+      downloading: "Downloading",
+      verifying: "Verifying",
+      installing: "Installing",
+      done: "Done",
+    },
+    pcInstalled: (version: string) => `Installed version ${version} on the PC.`,
+    pcRestartRequired:
+      "Restart required: restart pbt on the PC to use the new version.",
+    pcNotUpdated: (message: string) => `Nothing was installed. ${message}`,
+    pcUnsupported:
+      "This PC server does not allow updates from the phone. Update it on the PC.",
+    pcCheckConnectionLost:
+      "Could not get an answer from the server. Check the connection and try again.",
+    pcInstallConnectionLost:
+      "The connection to the server was lost during the install. Check for a PC update again to see the installed version.",
+    pcCheckFailed: (message: string) => `Update check failed: ${message}`,
+    pcInstallFailed: (message: string) => `Update install failed: ${message}`,
+  },
   home: {
     docsButton: "Docs",
     pcServerFallback: "PC Server",

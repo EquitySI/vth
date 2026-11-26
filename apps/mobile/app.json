@@ -28,7 +28,8 @@
         "backgroundColor": "#1e293b"
       },
       "permissions": [
-        "CAMERA"
+        "CAMERA",
+        "REQUEST_INSTALL_PACKAGES"
       ],
       "intentFilters": [
         {
