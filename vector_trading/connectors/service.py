@@ -14,9 +14,13 @@ returns ``would_submit``; a real submit raises the first failing guard, naming i
 right before the write, after the venue round trips of the guard.
 
 Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<connector>-<account>
-.orders.jsonl`` (0600). One ``asyncio.Lock`` per account serializes ``submit`` and ``cancel``,
-so two calls with one ``client_order_id`` never both reach the venue. A call cancelled or
-interrupted mid-way still writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was.
+.orders.jsonl`` (0600). One lock per account serializes ``submit`` and ``cancel``: a file lock
+under ``<home>/connectors/locks/`` across processes, and an ``asyncio.Lock`` inside one. So the
+daily caps count every earlier order, and a repeat of one ``client_order_id`` reaches the venue
+only after the first has finished and its audit row is written, and gets ``duplicate: true``
+(D9). A call that waits ``lock_wait`` seconds for the lock is refused as
+``CONNECTOR_RATE_LIMITED`` with nothing sent. A call cancelled or interrupted mid-way still
+writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was.
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -53,6 +57,7 @@ from vector_trading.connectors.errors import (
     ConnectorError,
     ConnectorNotFound,
     ConstraintViolation,
+    RateLimited,
     UnknownOrderState,
     VenueUnavailable,
 )
@@ -64,6 +69,7 @@ from vector_trading.connectors.models import (
     OrderType,
     Quote,
 )
+from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.atomic import atomic_write
 from vector_trading.services.bots.audit import format_audit_timestamp
 
@@ -74,6 +80,7 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 AUDIT_ACTIONS: Final = frozenset({"submit", "cancel"})
+_LOCK_POLL_SECONDS: Final = 0.05
 _ORDER_KEYS: Final = frozenset(
     {
         "client_order_id",
@@ -305,6 +312,7 @@ class ConnectorService:
     ``overrides`` maps a connector id to field values the caller resolved (the CLI reads
     ``VT_CONNECTORS_<ID>_<FIELD>``); they win over stored values and are never written. Use the
     service as an async context manager, or call ``aclose()``, to close the connectors it opened.
+    ``lock_wait`` is how many seconds a ``submit`` or ``cancel`` waits for the account lock.
     """
 
     def __init__(
@@ -316,6 +324,7 @@ class ConnectorService:
         monotonic: Callable[[], float] = time.monotonic,
         overrides: Mapping[str, Mapping[str, str]] | None = None,
         connectors: Mapping[str, type[Connector]] | None = None,
+        lock_wait: float = 30.0,
     ) -> None:
         self.root = Path(home) / "connectors"
         self.store = store if store is not None else FileStore(self.root)
@@ -326,6 +335,7 @@ class ConnectorService:
         self._machine = AuthMachine(self.store, clock)
         self._open: dict[str, Connector] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        self._lock_wait = lock_wait
 
     async def __aenter__(self) -> ConnectorService:
         return self
@@ -420,6 +430,31 @@ class ConnectorService:
         if lock is None:
             lock = self._locks[key] = asyncio.Lock()
         return lock
+
+    @contextlib.asynccontextmanager
+    async def _account_lock(self, ref: AccountRef) -> AsyncIterator[RateLimited | None]:
+        """Hold the account's file lock, shared with every process on this home.
+
+        It polls every 50 ms for up to ``lock_wait`` seconds on the injected monotonic clock and
+        yields ``None`` while it holds the lock. When the wait runs out it holds nothing and
+        yields the ``RateLimited`` refusal, which the caller audits and raises before any venue
+        call. The operating system frees the lock of a process that dies holding it.
+        """
+        lock = FileLock(self.root / "locks" / f"{ref.connector}-{ref.account}.lock")
+        deadline = self._monotonic() + self._lock_wait
+        while not lock.try_acquire():
+            if self._monotonic() >= deadline:
+                yield RateLimited(
+                    f"another process is sending or cancelling on account '{ref.key}'. "
+                    "Retry in a second.",
+                    retry_after=1,
+                )
+                return
+            await asyncio.sleep(_LOCK_POLL_SECONDS)
+        try:
+            yield None
+        finally:
+            lock.release()
 
     def _view(self, document: AccountDocument) -> dict[str, Any]:
         cls = self._connector_class(document.connector, document.environment)
@@ -921,10 +956,15 @@ class ConnectorService:
         request, order_price = _order_and_reference(order)
         hint = reference_price if reference_price is not None else order_price
         price_hint = _decimal_arg("reference_price", hint)
-        async with self._lock(ref.key):
+        async with self._lock(ref.key), self._account_lock(ref) as busy:
             started = self._monotonic()
             document = self._document(ref)
             attempt = _Attempt()
+            if busy is not None:
+                self._audit_row(
+                    ref, document, "submit", dry_run, request, attempt, started, error=busy
+                )
+                raise busy
             try:
                 result = await self._submit_locked(
                     ref, document, request, dry_run, price_hint, attempt
@@ -1242,10 +1282,23 @@ class ConnectorService:
     async def cancel(self, target: str, client_order_id: str) -> dict[str, Any]:
         """Cancel one open order. A halted account may still cancel: it only reduces risk."""
         ref = AccountRef.parse(target)
-        async with self._lock(ref.key):
+        async with self._lock(ref.key), self._account_lock(ref) as busy:
             started = self._monotonic()
             document = self._document(ref)
             attempt = _Attempt()
+            if busy is not None:
+                self._audit_row(
+                    ref,
+                    document,
+                    "cancel",
+                    False,
+                    None,
+                    attempt,
+                    started,
+                    error=busy,
+                    client_order_id=client_order_id,
+                )
+                raise busy
             cap = document.max_order_value
             attempt.risk.update(ok=True, cap=None if cap is None else str(cap))
             try:
