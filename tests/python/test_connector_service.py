@@ -799,10 +799,14 @@ async def test_end_to_end_on_a_file_store(tmp_path: Path, clock: Clock) -> None:
     async with make(tmp_path, store, clock) as svc:
         await ready(svc, max_order_value="1000")
         await svc.submit("fake:main", BUY, dry_run=False)
-    files = sorted(path.name for path in (tmp_path / "connectors").iterdir())
-    assert files == ["fake-main.enc", "fake-main.orders.jsonl", "key"]
-    for name in files:
-        path = tmp_path / "connectors" / name
+    root = tmp_path / "connectors"
+    names = sorted(path.name for path in root.iterdir())
+    assert names == ["fake-main.enc", "fake-main.orders.jsonl", "key", "locks"]
+    locks = root / "locks"
+    assert stat.S_IMODE(locks.stat().st_mode) == 0o700
+    assert sorted(path.name for path in locks.iterdir()) == ["fake-main.lock"]
+    files = [root / name for name in names if name != "locks"] + [locks / "fake-main.lock"]
+    for path in files:
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
         assert MARKER.encode() not in path.read_bytes()
 
