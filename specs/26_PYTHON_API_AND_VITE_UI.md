@@ -188,9 +188,10 @@ guard stops web pages; it is not a login (rule 6).
 * A name is read in lower case, with no trailing dot, and an IPv6 address without its brackets.
 * **Local mode** allows any IP literal (IPv4, or IPv6 in brackets), `localhost` and the names the
   user listed. The port is not compared. An IP literal is safe: DNS rebinding needs a name the
-  attacker controls, which the browser sends as the `Host`, and a page served from an IP literal is
-  its own origin, so the Origin rule covers it. So `--host 0.0.0.0`, Docker port publishing, LAN
-  and VPN addresses and `[::1]` need no listed address.
+  attacker controls, which the browser sends as the `Host` (a proxy that replaces `Host` hides it:
+  **Read rule**, stated gaps), and a page served from an IP literal is its own origin, so the
+  Origin rule covers it. So `--host 0.0.0.0`, Docker port publishing, LAN and VPN addresses and
+  `[::1]` need no listed address.
 * **Remote mode** does not check names: every route except `GET /healthz` and pairing needs a
   device token, which no page can hold, and phones pair by name.
 * `X-Forwarded-Host` and `Forwarded` are never read: a rebinding page is same-origin and can set
@@ -235,7 +236,7 @@ reads are checked too.
   `fetch_site_same_site`, `fetch_site_none`, `fetch_site_invalid` (another value, or more than one
   `Sec-Fetch-Site`) or `no_fetch_metadata`.
 
-Why each pass is safe:
+Why each pass is safe, with no proxy in front that replaces `Host` (stated gaps below):
 
 1. A browser adds `Origin` to a `GET` only in CORS mode, and the Origin rule refuses a foreign one.
 2. A page on an origin that the Origin rule does not allow cannot send `X-Requested-By` here. A
@@ -280,13 +281,19 @@ What the headers cannot cover (stated gaps):
   page in it can still make the acting `GET`s on `127.0.0.1` or `[::1]`. On every other address,
   with no proxy that rewrites `Host` (next bullet), the rule still holds, because pass 4 needs a
   loopback `Host`.
-* A proxy that sends a loopback IP literal as `Host`, such as its target's address, and is reached
-  where browsers send no Fetch Metadata, such as a plain-HTTP LAN address or name: the request
-  arrives with a loopback `Host` and no `Sec-Fetch-Site`, so a page on another site passes pass 4
-  through the proxy. Make such a proxy keep the client's `Host`. One case is Vite dev opened on a
-  LAN address (`npm run dev -- --host`), whose proxy sends `Host: 127.0.0.1:8000`. The default
-  `npm run dev` listens on `localhost` only, where the browser's `cross-site` is forwarded and
-  refused.
+* A proxy that replaces the client's `Host` with one the Host rule allows, such as its target's
+  address, hides from the server the name or address that the browser used. Make such a proxy keep
+  the client's `Host`. Otherwise:
+  * over plain HTTP, unless the proxy checks the `Host` itself, this guard cannot stop DNS
+    rebinding through it, even when it listens on loopback only. The rebinding page is same-origin
+    there, so it can send `X-Requested-By`: its `GET`s pass, and it can read the answers. Its
+    `POST`s carry its own `Origin`, which is refused unless listed.
+  * when the new `Host` is a loopback IP literal and the proxy is reached where browsers send no
+    Fetch Metadata, such as a plain-HTTP LAN address or name, a page on another site also passes
+    pass 4 through it. One case is Vite dev opened on a LAN address (`npm run dev -- --host`),
+    whose proxy sends `Host: 127.0.0.1:8000`; Vite checks the `Host` itself, so a name it does not
+    allow does not get through. The default `npm run dev` listens on `localhost` only, where the
+    browser's `cross-site` is forwarded and refused.
 * Safari was not tested; its behaviour rests on the standards.
 * Any page on port 5173 of the same machine passes as a dev origin.
 * Remote mode has no read rule; the device token is the boundary. A tokenless cross-site `GET`
@@ -389,9 +396,8 @@ Through the Vite proxy the dev page is not the server's own origin, because the 
 target as `Host`; its `POST`s pass because the two dev origins are allowed. In local mode a LAN
 name needs `--allow-host`, and LAN reads of `/api/` need `X-Requested-By`. The compose file that
 holds the router labels lists the router name in `VT_ALLOWED_HOSTS`. A proxy that rewrites `Host`
-needs `--allow-origin` for the public origin. A proxy that rewrites it to a loopback IP literal can
-also let other sites' reads through (**Read rule**, stated gaps), so it should keep the client's
-`Host`.
+needs `--allow-origin` for the public origin. Rewriting it also weakens the Host and read rules
+(**Read rule**, stated gaps), so a proxy should keep the client's `Host`.
 
 **Tests.** A function-scoped autouse fixture in `tests/conftest.py` wraps
 `starlette.testclient.TestClient.__init__` (the class `fastapi.testclient` re-exports) with
