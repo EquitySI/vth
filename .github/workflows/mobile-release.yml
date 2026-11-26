@@ -104,7 +104,7 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Upload them to the GitHub release
+      - name: Generate checksums and upload them to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -112,4 +112,35 @@ jobs:
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --title "Mobile $tag" --notes "Mobile build $tag"
           fi
+          mkdir -p existing
+          gh release download "$tag" -p "SHA256SUMS.txt" -D existing >/dev/null 2>&1 || true
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+
+          dist_dir = Path("dist")
+          entries: dict[str, str] = {}
+          existing = Path("existing/SHA256SUMS.txt")
+          if existing.is_file():
+              for line in existing.read_text(encoding="utf-8").splitlines():
+                  line = line.strip()
+                  if not line:
+                      continue
+                  parts = line.split(None, 1)
+                  if len(parts) == 2:
+                      digest, name = parts
+                      if name != "SHA256SUMS.txt":
+                          entries[name] = digest
+
+          for asset in sorted(p for p in dist_dir.iterdir() if p.is_file() and p.name != "SHA256SUMS.txt"):
+              with asset.open("rb") as f:
+                  entries[asset.name] = hashlib.file_digest(f, "sha256").hexdigest()
+
+          lines = [f"{entries[name]}  {name}" for name in sorted(entries)]
+          (dist_dir / "SHA256SUMS.txt").write_text(
+              "\n".join(lines) + ("\n" if lines else ""),
+              encoding="utf-8",
+          )
+          print(f"Updated SHA256SUMS.txt with {len(lines)} total entries")
+          PY
           gh release upload "$tag" dist/* --clobber

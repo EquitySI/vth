@@ -27,6 +27,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "category": "Finance",
     "shortDescription": "Backtest and paper-trade alphas",
     "icon": [
@@ -36,5 +37,12 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/EquitySI/vector-trading/releases/latest/download/latest.json"
+      ]
+    }
   }
 }
