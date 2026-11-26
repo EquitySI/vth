@@ -41,7 +41,7 @@ server.
 | 3 | **The API is versioned** (`/api/v1`), described by OpenAPI 3.1 at `/openapi.json`, with Swagger UI at `/docs`. TypeScript types are generated (`npm run gen:api`); hand-written copies of API types are not allowed. |
 | 4 | **Every long action is a job** (backtest, check, optimize, download). The route returns `202` with a job id; progress and the result come from the job endpoints (section 6). |
 | 5 | **Errors have one shape** (section 7) and map the error tree of [Spec 03 section 9](03_DATA_MODEL_AND_CONTRACTS.md). |
-| 6 | **Local, single user.** The server binds `127.0.0.1` by default, has no login, and runs the user's own alpha code. Alpha files are written only inside the alphas directory, with validated names (section 5.2). Binding to another address needs `--allow-remote` and prints a warning. |
+| 6 | **Local, single user.** The server binds `127.0.0.1` by default, has no login, runs the user's own alpha code and refuses a foreign Host or Origin (section 4.7). Alpha files are written only inside the alphas directory, with validated names (section 5.2). Binding to another address needs `--allow-remote` and prints a warning. |
 | 7 | **Numbers cross the wire as JSON numbers; a missing value is `null`** (never `NaN`). Times are ISO-8601 UTC strings with `Z`. Money and prices are not rounded by the server. |
 | 8 | **Large series are downsampled on request** (`max_points`), by a rule that keeps the first and last point and the extremes of each bucket. |
 
@@ -57,9 +57,10 @@ vector_trading/
 │   └── evaluate.py        # runs an alpha under the alpha-evaluation guard
 ├── services/              # application layer, no web types
 │   ├── data.py  profiles.py  alphas.py  backtest.py  optimize.py
-│   ├── store.py  jobs.py  catalog.py  completion.py  lint.py
+│   ├── store.py  jobs.py  catalog.py  completion.py  lint.py  origins.py
 └── server/
     ├── app.py             # create_app(): FastAPI factory, CORS for the dev origin, static mount
+    ├── origin_guard.py    # the Host and Origin guard (section 4.7)
     ├── errors.py          # exception handlers (section 7)
     ├── schemas.py         # request and response models (pydantic), the source of openapi.json
     └── routes/            # one module per resource group
@@ -162,6 +163,132 @@ unknown keys are rejected with a hint).
 | `GET /jobs/{id}/events` | **Server-sent events** (section 6) |
 | `POST /jobs/{id}/cancel` | Sets the job's `CancelToken`; returns the job |
 
+### 4.7 Host and Origin
+
+No web page may make the server act for it. One pure ASGI middleware, `OriginGuardMiddleware`
+(`server/origin_guard.py`), is the outermost middleware in normal ("local") mode and in remote mode
+([Spec 30](30_MOBILE_REMOTE.md)). It decides every HTTP and websocket request from the `Host` and
+`Origin` headers alone; any other request type, such as lifespan, passes through. So it covers
+every route, the docs, the static files, the web UI and both streams, and it answers before CORS
+and before the auth rule of Spec 30 section 3.2. A pure function in `services/origins.py` (no
+ASGI, no FastAPI) makes the whole decision, in this order: the number and syntax of `Host`, the
+host name, then `Origin`. Header values are decoded as latin-1, so the parsers see and refuse
+non-ASCII bytes. The guard stops web pages; it is not a login (rule 6).
+
+**Host rule.**
+
+* A request has exactly one `Host` header, and it parses; otherwise the answer is 400. An empty
+  value, a control or non-ASCII character, userinfo, bad brackets and a bad or out-of-range port do
+  not parse.
+* A name is read in lower case, with no trailing dot, and an IPv6 address without its brackets.
+* **Local mode** allows any IP literal (IPv4, or IPv6 in brackets), `localhost` and the names the
+  user listed. The port is not compared. An IP literal is safe: DNS rebinding needs a name the
+  attacker controls, which the browser sends as the `Host`, and a page served from an IP literal is
+  its own origin, so the Origin rule covers it. So `--host 0.0.0.0`, Docker port publishing, LAN
+  and VPN addresses and `[::1]` need no listed address.
+* **Remote mode** does not check names: every route except `GET /healthz` and pairing needs a
+  device token, which no page can hold, and phones pair by name.
+* `X-Forwarded-Host` and `Forwarded` are never read: a rebinding page is same-origin and can set
+  them.
+
+**Origin rule** (both modes).
+
+* No `Origin` header: allowed. Browsers send `Origin` on every non-`GET` request and on every
+  cross-origin fetch, so a cross-site write always carries one. Scripts, curl, httpx and the phone
+  app send none.
+* `Origin: null`, more than one `Origin`, or one that does not parse: 403. A page can make its own
+  `POST`s send `null`, for example with `Referrer-Policy: no-referrer`. An origin parses when it is
+  `http` or `https` with a host and an optional port, and no path, query or userinfo.
+* Allowed:
+  * the request's own origin: the `Origin`'s host and port equal the `Host`, after lower-casing,
+    removing a trailing dot and dropping the default port of the `Origin`'s scheme;
+  * in local mode only, the two Vite dev origins `http://127.0.0.1:5173` and
+    `http://localhost:5173`, in every local server, and the listed origins.
+* Anything else: 403.
+* A cross-site `GET` without an `Origin` is not refused by `Sec-Fetch-Site`: `GET` routes only
+  read, and a foreign page cannot read the answer.
+
+**Content type.**
+
+* `pyproject.toml` requires `fastapi>=0.132`. FastAPI 0.131.0 reads a body that has no content type
+  as JSON, and a browser can send such a body to another site without a preflight.
+* No route may turn `strict_content_type` off. A test pins 422 for a JSON route called without a
+  JSON media type (`application/json` or `application/*+json`).
+* Content types cannot protect the multipart route or the routes without a body; the Origin rule
+  does.
+
+**Extra hosts and origins** (local mode only).
+
+| Option of `pbt serve` (repeatable) | Variable (comma list; empty items skipped) | An entry is |
+|---|---|---|
+| `--allow-host NAME` | `VT_ALLOWED_HOSTS` | an exact ASCII host name, with no wildcard, port or scheme |
+| `--allow-origin URL` | `VT_ALLOWED_ORIGINS` | an exact `http(s)://host[:port]`, with no path; never `null` |
+
+* A bad entry raises `ConfigError` naming it: a wildcard, a leading dot, a scheme or port in a
+  host, a path, `null` or a non-ASCII character. An IP literal or `localhost` in the host list is
+  accepted and changes nothing. A good entry is read as the header is: lower case, with no trailing
+  dot on a host and no default port on an origin.
+* `serve` merges the options with the variables already set, checks every entry, and writes the
+  merged, sorted lists back to the two variables before it starts uvicorn, as it does for
+  `VT_SCHEDULER`. A bad entry stops `serve` before it binds.
+* `create_app` has the keyword-only parameters `allowed_hosts: str | None = None` and
+  `allowed_origins: str | None = None`, comma lists in the variables' format; `None` reads the
+  variable. A bad value raises `ConfigError`, which also covers `pbt ui`.
+* Listed origins are also added to CORS.
+* After its banner, `serve` prints one more line on stderr:
+  `  answers to: localhost, any IP address[, NAME...]; web pages: same origin, Vite dev[, ORIGIN...]`.
+* With `--remote`, both options are refused with
+  "--allow-host and --allow-origin are only allowed without --remote". Remote mode reads neither
+  variable (nor either parameter) and prints nothing about them.
+* List only names that you control and that point at this machine: whoever controls a name's DNS
+  can rebind it.
+
+**Errors, websockets and logging.** The guard sends its own answer, with the error body of
+section 7 and kinds in the style of the remote-mode kinds (Spec 30 section 3.3).
+
+| Status | `kind` | When | `details` |
+|---|---|---|---|
+| 400 | `HOST_NOT_ALLOWED` | `Host` missing, repeated or malformed, or (local mode) a name that is not allowed | `host` |
+| 403 | `ORIGIN_NOT_ALLOWED` | `Origin` `null`, repeated, malformed or not allowed | `origin` |
+
+Each refusal has a reason, which selects the message (exact):
+
+| Reason | Local mode message | Remote mode message |
+|---|---|---|
+| `host_missing`, `host_repeated`, `host_malformed` | "the request needs exactly one valid Host header" | the same |
+| `host_not_listed` | "this server does not answer to the host name '<name>'; to use it, start it with: pbt serve --allow-host <name>" | never sent |
+| `origin_null`, `origin_repeated`, `origin_malformed` | "the Origin header is not one valid origin" | "remote mode takes no requests from web pages" |
+| `origin_not_listed` | "this server takes no requests from pages on <origin>; to allow it, start it with: pbt serve --allow-origin <origin>" | "remote mode takes no requests from web pages" |
+
+* Values in `details` and in the log are cut to 255 characters.
+* A refused websocket is closed with code 1008 before it is accepted.
+* Each distinct refused value is logged once as a warning, with `%r`, up to 100 values per
+  process.
+
+**Clients** and the headers they send:
+
+| Client | How it calls | `Host` it sends | `Origin` it sends |
+|---|---|---|---|
+| Web UI served by the server | same origin: `fetch("/api/v1/cli")` with JSON (`web/src/api/transport.ts`) | what the user typed | its own, on `POST` |
+| Vite dev, `npm run dev` | proxies `/api`, `/healthz`, `/docs` and `/openapi.json` with `changeOrigin` off (`web/vite.config.ts`) | `localhost:5173` or `127.0.0.1:5173` | `http://localhost:5173` or `http://127.0.0.1:5173` |
+| Web end-to-end tests (Playwright) | `VT_E2E_URL`, default `http://127.0.0.1:8123` (`web/playwright.config.ts`) | `127.0.0.1:8123` | its own |
+| Terminal UI | starts the CLI as a child (`apps/tui/src/backend.rs`) | no HTTP | none |
+| Desktop | Tauri IPC with a CLI child per call; `serve` is refused (`apps/desktop/src-tauri/src/allowlist.rs`) | no HTTP | none |
+| Phone | `expo/fetch` to `scheme://host:port` (`apps/mobile/src/api/http.ts`) | an IP address or a name | none expected; not checked on a device |
+| `pbt remote status` and `pbt remote pair` | `httpx.get` of `/healthz` (`services/remote/server_json.py`) | the IP in `server.json` | none |
+| `make mobile-e2e` | a real `serve --remote` on loopback, plain and `--tls`, with the app's client in Node (`scripts/mobile_e2e.py`) | `127.0.0.1` | none |
+| Container | `pbt serve --host 0.0.0.0 --allow-remote` (`Dockerfile`); published on `127.0.0.1:8000`, plus the Traefik router for `vector-trading.equitysi.local` (`compose.yaml`) | `127.0.0.1:8000`, or the router name, since Traefik passes `Host` through by default | its own |
+| curl, scripts, a bot's agent | direct | as typed | none |
+
+In local mode a LAN name needs `--allow-host`, and the compose file that holds the router labels
+lists the router name in `VT_ALLOWED_HOSTS`. A proxy that rewrites `Host` needs `--allow-origin`
+for the public origin.
+
+**Tests** let the `TestClient`'s Host, `testserver`, through with `VT_ALLOWED_HOSTS` in
+`tests/conftest.py`, never in code: no code lists `testserver`. A function-scoped autouse fixture
+sets `VT_ALLOWED_HOSTS` to `testserver` and `VT_ALLOWED_ORIGINS` to an empty string; a test of the
+defaults deletes the variable first.
+
 ## 5. Services
 
 ### 5.1 Jobs
@@ -259,6 +386,10 @@ Mapping to HTTP: validation and `*Error` caused by the request 422; `AlphaNotFou
 ids 404; `If-Match` mismatch 412; `CancelledError` 409; `InternalError` and panics 500 (message
 "internal error", the detail goes to the log with the `request_id`). `problems` carries the list for
 `ProfileValidationError` and for lint results.
+
+The guard of section 4.7 answers before any route, in both modes, with `HOST_NOT_ALLOWED` (400) and
+`ORIGIN_NOT_ALLOWED` (403), in the style of the remote-mode kinds
+([Spec 30](30_MOBILE_REMOTE.md) section 3.3).
 
 ## 8. Autocomplete, hover, signature help and diagnostics
 

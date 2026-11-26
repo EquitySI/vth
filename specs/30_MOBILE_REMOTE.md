@@ -116,6 +116,7 @@ What remote mode changes in the application object:
 | `docs_url`, `redoc_url`, `openapi_url` | FastAPI defaults | `None` |
 | CORS middleware (`DEV_ORIGINS`) | installed | not installed |
 | Auth middleware | none | section 3.2 |
+| Host and Origin guard ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) §4.7) | names checked; `Origin` none, same origin, a dev origin or listed | names not checked; `Origin` none or same origin; `VT_ALLOWED_HOSTS` and `VT_ALLOWED_ORIGINS` not read |
 | `app.state.remote` | `None` | a `RemoteState` (config, store, rate limiter, audit log, call owners) |
 
 `pbt serve --remote` runs uvicorn with `proxy_headers=False` and `server_header=False`, so the
@@ -645,6 +646,7 @@ SCOPES: Mapping[str, Mapping[str, Rule]] = {"mobile": MOBILE}
 ```
 pbt serve [--host ADDR|auto] [--port N] [--allow-remote] [--reload]
           [--remote] [--name NAME] [--allow-public] [--pair] [--tls]
+          [--allow-host NAME]... [--allow-origin URL]...
 ```
 
 | Option | Without `--remote` | With `--remote` |
@@ -657,6 +659,11 @@ pbt serve [--host ADDR|auto] [--port N] [--allow-remote] [--reload]
 | `--allow-public` | refused | allows the `public` and `any` classes |
 | `--pair` | refused | creates a code (TTL 300 s) at startup and prints it with the link and QR code |
 | `--tls` | refused: "--tls is only allowed with --remote" | serves HTTPS with a self-signed certificate (5.9) |
+| `--allow-host` | adds an entry (repeatable; also `VT_ALLOWED_HOSTS`) | refused: "--allow-host and --allow-origin are only allowed without --remote" |
+| `--allow-origin` | adds an entry (repeatable; also `VT_ALLOWED_ORIGINS`) | refused: "--allow-host and --allow-origin are only allowed without --remote" |
+
+Remote mode never reads `VT_ALLOWED_HOSTS` or `VT_ALLOWED_ORIGINS`
+([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7).
 
 The `--host` option becomes `str | None = None` so the default can depend on `--remote`; `--port`
 the same. Without `--remote` the command behaves exactly as today.
@@ -1831,7 +1838,7 @@ work from 320-point-wide phones to tablets (lists become two columns at 700 poin
 | Harness `extra_args` write (code execution) | `chat harnesses set` refused (M-9); `--model` and other values cannot start with `-` | `tests/api/test_remote_gateway.py::test_harness_set_is_refused_and_config_unchanged` |
 | A command reading the server's standard input | `stdin` refused; the server passes `""` | `tests/api/test_remote_gateway.py::test_dash_text_does_not_read_server_stdin` |
 | Token sent elsewhere by a redirect | `redirect: "error"`; requests only to the paired host and port | mobile `http.test.ts::does not follow redirects` (the redirect target never receives a request) |
-| Browser page on the LAN calling the server (CSRF, DNS rebinding) | bearer header required (a browser cannot add it cross-origin without CORS, and remote mode has no CORS); pairing is rate limited | `tests/api/test_remote_auth.py::test_no_cors_headers_in_remote_mode` |
+| Browser page on the LAN calling the server (CSRF, DNS rebinding) | bearer header required (a browser cannot add it cross-origin without CORS, and remote mode has no CORS); pairing is rate limited; the Origin rule of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 refuses an `Origin` that is not the server's own with 403 `ORIGIN_NOT_ALLOWED` | `tests/api/test_remote_auth.py::test_no_cors_headers_in_remote_mode`, `tests/api/test_remote_origin.py` |
 | Secrets in logs or diagnostics | 3.11; app diagnostics redaction | `tests/api/test_remote_audit.py::test_audit_has_no_secrets_or_text`; mobile `diagnostics.test.ts` |
 | Cancelling another device's call | owner check, same answer as an unknown id | `tests/api/test_remote_gateway.py::test_other_device_cannot_cancel` |
 
