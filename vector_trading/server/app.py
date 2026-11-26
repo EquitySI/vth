@@ -19,6 +19,7 @@ from vector_trading.errors import ConfigError
 from vector_trading.host import discover_alphas
 from vector_trading.server import errors
 from vector_trading.server.context import Context
+from vector_trading.server.origin_guard import OriginGuardMiddleware
 from vector_trading.server.remote import (
     RemoteAuthMiddleware,
     RemoteConfig,
@@ -42,6 +43,7 @@ from vector_trading.server.schemas import ErrorResponse
 from vector_trading.services import completion
 from vector_trading.services.bots.scheduler import SchedulerThread
 from vector_trading.services.jobs import JobManager
+from vector_trading.services.origins import CallerRules, parse_host_list, parse_origin_list
 from vector_trading.services.remote import remote_dir
 from vector_trading.services.remote.audit import AuditLog
 from vector_trading.services.remote.pairing import RateLimiter
@@ -60,11 +62,18 @@ def create_app(
     http_factory: Callable[[Any, Callable[[str], None] | None], Http] | None = None,
     remote: RemoteConfig | None = None,
     scheduler: bool | None = None,
+    *,
+    allowed_hosts: str | None = None,
+    allowed_origins: str | None = None,
 ) -> FastAPI:
     """Build the application (Spec 30 §3.1). ``settings`` default to the ``VT_*`` environment.
 
     ``scheduler`` starts the scheduler loop of Spec 32 section 8.2: ``True`` always, ``False``
     never, and ``None`` only when the environment sets ``VT_SCHEDULER=1`` (``pbt serve`` does).
+
+    ``allowed_hosts`` and ``allowed_origins`` are comma lists of extra host names and origins for
+    local mode (Spec 26 section 4.7); ``None`` reads ``VT_ALLOWED_HOSTS`` and
+    ``VT_ALLOWED_ORIGINS``. Remote mode reads neither.
     """
     cfg = (settings or load_settings()).ensure()
 
@@ -143,6 +152,15 @@ def create_app(
     if remote_state is not None:
         # Remote mode wiring (Spec 30 §3.1, §3.2)
         app.add_middleware(RemoteAuthMiddleware, remote_state=remote_state)
+        # The guard is added last, so it runs first (Spec 26 section 4.7).
+        app.add_middleware(
+            OriginGuardMiddleware,
+            rules=CallerRules(
+                check_names=False, names=frozenset(), origins=frozenset(), check_reads=False
+            ),
+            remote=True,
+            audit=remote_state.audit_log,
+        )
         errors.install(app)
         app.include_router(service.root)  # GET /healthz
         v1 = APIRouter(prefix="/api/v1")
@@ -152,8 +170,28 @@ def create_app(
         # Note: no CORS middleware, no deprecated REST routes, no static files in remote mode
     else:
         # Normal mode wiring
+        if allowed_hosts is None:
+            allowed_hosts = os.environ.get("VT_ALLOWED_HOSTS", "")
+        if allowed_origins is None:
+            allowed_origins = os.environ.get("VT_ALLOWED_ORIGINS", "")
+        hosts = parse_host_list(allowed_hosts)
+        origins = parse_origin_list(allowed_origins)
         app.add_middleware(
-            CORSMiddleware, allow_origins=DEV_ORIGINS, allow_methods=["*"], allow_headers=["*"]
+            CORSMiddleware,
+            allow_origins=[*DEV_ORIGINS, *sorted(origins)],
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+        # The guard is added last, so it runs first (Spec 26 section 4.7).
+        app.add_middleware(
+            OriginGuardMiddleware,
+            rules=CallerRules(
+                check_names=True,
+                names=frozenset({"localhost"}) | hosts,
+                origins=frozenset(DEV_ORIGINS) | origins,
+                check_reads=True,
+            ),
+            remote=False,
         )
         errors.install(app)
         app.include_router(service.root)
