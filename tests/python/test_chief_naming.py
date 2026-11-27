@@ -2,9 +2,9 @@
 
 Every module below ``vector_trading/services/bots/`` and ``vector_trading/cli/commands/`` is
 parsed with :mod:`ast`; a string constant that is not a docstring must not contain the word
-``Father``. The version 1 texts of ``defaults.py`` and the platform text of ``instructions.py``
-still say it on purpose: the upgrade compares them byte for byte and the platform text tells the
-harness that the user may still use the old name.
+``Father``. The version 1 texts of ``legacy_defaults.py``, the version 1 name of ``defaults.py``
+and the platform text of ``instructions.py`` still say it on purpose: the upgrade compares them
+byte for byte and the platform text tells the harness that the user may still use the old name.
 """
 
 from __future__ import annotations
@@ -24,7 +24,8 @@ FATHER_WORD = re.compile(r"\bFather\b")
 
 #: Constants that keep the old name on purpose, by module file name.
 EXEMPT: dict[str, frozenset[str]] = {
-    "defaults.py": frozenset({"FATHER_NAME_V1", "FATHER_AGENT_MD_V1", "LEGACY_FATHER_SKILLS"}),
+    "defaults.py": frozenset({"FATHER_NAME_V1"}),
+    "legacy_defaults.py": frozenset({"FATHER_AGENT_MD_V1", "LEGACY_FATHER_SKILLS"}),
     "instructions.py": frozenset({"PLATFORM_CHIEF"}),
 }
 
@@ -103,9 +104,10 @@ def test_modules_do_not_call_the_chief_father() -> None:
 
 def test_the_exempt_constants_are_the_only_old_texts() -> None:
     """The exemptions are real: they hold the v1 texts and the platform text (4.1, 6.2)."""
-    from vector_trading.services.bots import defaults, instructions
+    from vector_trading.services.bots import defaults, instructions, legacy_defaults
 
     assert defaults.FATHER_NAME_V1 == "Father"
-    assert FATHER_WORD.search(defaults.FATHER_AGENT_MD_V1)
-    assert set(defaults.LEGACY_FATHER_SKILLS) == {"manage-bots", "platform"}
+    assert FATHER_WORD.search(legacy_defaults.FATHER_AGENT_MD_V1)
+    assert set(legacy_defaults.LEGACY_FATHER_SKILLS) == {"manage-bots", "platform"}
+    assert not FATHER_WORD.search(legacy_defaults.CHIEF_AGENT_MD_V2)
     assert FATHER_WORD.search(instructions.PLATFORM_CHIEF)

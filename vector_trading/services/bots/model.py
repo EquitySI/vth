@@ -221,7 +221,7 @@ def _bot_from_payload(bot_id: str, payload: dict[str, Any]) -> Bot:
     if schema != SCHEMA:
         shown = schema if isinstance(schema, str) else json.dumps(schema)
         raise BotInvalid(
-            f"bot '{bot_id}' was written by a newer VectorTrading (schema {shown})",
+            f"bot '{bot_id}' was written by a newer Vector Trading Harness (schema {shown})",
             reason="version",
         )
     unknown = sorted(set(payload) - _TOP_LEVEL_FIELDS)
