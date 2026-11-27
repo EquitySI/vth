@@ -592,7 +592,11 @@ takes the HTML page for OAuth metadata. There is no OAuth authorization server.
 This section is a CCR (decision [D-92](24_DECISIONS_AND_OPEN_QUESTIONS.md)). On purpose, it lifts
 the read-only rule of section 1 and OD-1 for one case: a key with an act grant. For a key without a
 grant, sections 1, 3.3, 7.3 and 10 hold unchanged. For a key with a grant, its read-only tools
-still follow sections 3 and 7.3.
+still follow sections 3 and 7.3. In section 5.7, "Export routes only read local stores" no longer
+holds for the MCP route: after the key check, an acting call, a refused one included, writes to
+`<home>/export/act.sqlite3`. The route still calls no venue, saves no account document, loads no
+plugin and writes nothing before a valid key. An acting call with an `Origin` is refused (section
+7.4.4), so the export-path exception lets no page act.
 
 **In one line:** MCP only proposes. A person confirms each proposal in a terminal on the same
 computer. The confirmation sends through the existing `ConnectorService.submit` and `cancel`, with
@@ -703,6 +707,9 @@ the export key (section 2.2) ends the grant too: every `propose` and every confi
   `SENT` order with `tif` `GTC` or `DAY` and no `SENT` cancel, with no time window: binance and okx
   send `DAY` as `GTC`, and a GTC order can rest for weeks. The text prints `vth connectors cancel
   ACCOUNT mcp-<id>` for each one, and `vth connectors orders ACCOUNT --open`.
+* Neither list holds an `UNKNOWN` order proposal, though its order may rest at the venue, so a
+  revoke does not show it. Find these with `vth export actions list --state UNKNOWN`, and check
+  each account with `vth connectors orders ACCOUNT --open`.
 
 #### 7.4.2 Proposals
 
@@ -724,7 +731,12 @@ A proposal is a row of the table `proposals`. It is never updated except for its
 
 **The canonical body** is JSON with sorted keys, no spaces and ASCII only:
 `json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)`. Decimals are written
-`format(d.normalize(), "f")`. The keys:
+in plain notation without trailing zeros, and never rounded:
+`format(d.normalize(valuation.EXACT), "f")` (`connectors/valuation.py`). A bare `normalize()` uses
+Python's 28-digit default context, which rounds some values that the field rules allow.
+`order_value`, the confirm's check of it and the usage sums are computed exactly too
+(`valuation.order_value` and `valuation.exact_sum`); a result that would round is `ACT_INVALID`,
+as D8 refuses it. The keys:
 
 * an order: `v` (1), `action` (`"order"`), `account`, `symbol`, `side`, `type`, `qty`, `limit_price`,
   `tif`, `reduce_only`, `client_order_id` and `nonce`;
@@ -801,16 +813,17 @@ notional; `max_pending` counts the unexpired `PENDING` proposals.
 | `VOIDED` | the grant was revoked, or the grant or key was no longer active at confirm | `PENDING` | yes |
 | `CONFIRMED` | the code was typed; the send runs | `PENDING` | no |
 | `CHECKED` | a `dry-run` grant: the dry run ran and nothing was sent | `CONFIRMED` | yes |
-| `SENT` | the venue answered with an ack | `CONFIRMED` | yes |
-| `FAILED` | nothing was sent: the order audit row says `sent: false` | `CONFIRMED` | yes |
-| `UNKNOWN` | the send may have reached the venue | `CONFIRMED` | yes; never re-sent |
+| `SENT` | the venue answered with an ack | `CONFIRMED`, or a recovered `UNKNOWN` (below) | yes |
+| `FAILED` | nothing was sent: the order audit row says `sent: false` | `CONFIRMED`, or a recovered `UNKNOWN` (below) | yes |
+| `UNKNOWN` | the send may have reached the venue | `CONFIRMED` | yes, except for the running confirm's own `finish` (below); never re-sent |
 
 * Every write transaction first moves each `PENDING` proposal past `expires_at` to `EXPIRED`.
-* Every write transaction also moves each `CONFIRMED` proposal older than 120 s
-  (`STALE_CONFIRMED`) to `UNKNOWN` under a `send` grant, or `FAILED` under a `dry-run` grant. So a
-  confirm that died mid-way is never left `CONFIRMED` after a restart.
+* Every write transaction also moves each proposal left `CONFIRMED` for more than 120 s
+  (`STALE_CONFIRMED`, counted from `decided_at`, not from `created_at`) to `UNKNOWN` under a
+  `send` grant, or `FAILED` under a `dry-run` grant. So a confirm that died mid-way is never left
+  `CONFIRMED` after a restart.
 * `finish` records a running confirm's outcome on a `CONFIRMED` proposal, or on one this recovery
-  set to `UNKNOWN` while that confirm still ran.
+  set to `UNKNOWN` while that confirm still ran. That is the only way out of `UNKNOWN`.
 * Withdraw and deny move only a `PENDING` proposal; any other state is `ACT_STATE`.
 
 **Idempotency:**
@@ -819,8 +832,10 @@ notional; `max_pending` counts the unexpired `PENDING` proposals.
 * A replayed confirm finds the proposal no longer `PENDING`, gets `ACT_STATE`, and nothing reaches
   the venue.
 * A replayed send carries the same `client_order_id = mcp-<id>` and `note = mcp:<id>`, so the
-  `content_key` (`connectors/models.py`) is equal and the connector answers `duplicate: true`
-  ([Spec 33](33_LIVE_CONNECTORS.md) D9).
+  `content_key` (`connectors/models.py`) is equal, and a connector that can find the id again at
+  the venue answers `duplicate: true` ([Spec 33](33_LIVE_CONNECTORS.md) D9). `dnse` cannot from
+  another service instance (section 7.4.5), and each confirm builds its own, so the single use of
+  `begin` is what stops a second send of a proposal.
 
 #### 7.4.3 Confirmation
 
@@ -830,12 +845,21 @@ proposal reaches a venue. It runs `confirm(store, service, proposal_id, *, read_
 
 1. **Load.** The proposal is `PENDING` and unexpired, with an active grant and key; otherwise the
    store's `ActRefused`.
-2. **Check the stored body against the grant again,** before any venue call, so a row written by an
-   older or broken build never sends: `side == "BUY"`, `type == "LIMIT"`, `reduce_only` false, a
-   `limit_price`, no `reference_price` key, a listed symbol with `qty` at most its `max_qty`, a `tif`
-   among the grant's `tifs`, and `order_value == qty × limit_price`. Otherwise `ACT_INVALID` with
-   one `calls` row; nothing is sent, no dry run is made, and the proposal stays `PENDING` until it
-   expires.
+2. **Check the account, then the stored body against the grant again,** before any venue call, so
+   a changed account or a row written by an older or broken build never sends:
+   * **the account:** the confirm reads it with `ConnectorService.get_account`, which makes no
+     venue call. While `LIVE_ACT_ALLOWED` is `False`, a `LIVE` account is `ACT_LIVE_REFUSED`
+     (OD-B): a grant stores only `<connector>:<account>`, and an account can be removed and added
+     again as `LIVE` under the same name;
+   * **both actions:** the body's `account` is the grant's `account`;
+   * **an order:** `side == "BUY"`, `type == "LIMIT"`, `reduce_only` false, a `limit_price`, no
+     `reference_price` key, a listed symbol with `qty` at most its `max_qty`, a `tif` among the
+     grant's `tifs`, and `order_value == qty × limit_price`;
+   * **a cancel** (its body has no order fields): the grant has `allow_cancel`, and `target` is a
+     `SENT` order proposal of the same key and account.
+
+   A body that fails its checks is `ACT_INVALID`. Either refusal writes one `calls` row; nothing
+   is sent, no dry run is made, and the proposal stays `PENDING` until it expires.
 3. **Build the action** from the stored body: an `OrderRequest` with `client_order_id = "mcp-<id>"`
    and `note = "mcp:<id>"`, or, for a cancel, the target id `mcp-<target id>`.
 4. **A fresh dry run** (orders): `ConnectorService.submit(account, request, dry_run=True)`, with no
@@ -853,28 +877,31 @@ proposal reaches a venue. It runs `confirm(store, service, proposal_id, *, read_
    `/dev/tty` on POSIX, `CONIN$` and `CONOUT$` on Windows. When the device cannot be opened, the
    command fails with `ACT_NEEDS_TERMINAL` ("confirm needs an interactive terminal on this
    computer"), exit code 2.
-7. **One transaction** (`ActStore.begin`, `BEGIN IMMEDIATE`) re-checks, in order: the proposal is
-   `PENDING` (`ACT_STATE`); it has not expired (else `EXPIRED`, then `ACT_STATE`); the typed code,
-   with `-` removed and upper-cased, equals the digest's code by `hmac.compare_digest` (else
-   `ACT_CODE_MISMATCH`, and it stays `PENDING`); the key and the grant are active (else `VOIDED`,
-   then `ACT_NOT_GRANTED`); the grant limits, counted again (`ACT_LIMIT`; it stays `PENDING`). Then
-   it marks the proposal `CONFIRMED`, with `decided_at` and `decided_by = "terminal"`. It is single
-   use.
+7. **The account again, then one transaction.** With the code typed, the confirm first repeats the
+   account check of step 2, with the same refusal. Then `ActStore.begin` (`BEGIN IMMEDIATE`)
+   re-checks, in order: the proposal is `PENDING` (`ACT_STATE`); it has not expired (else
+   `EXPIRED`, then `ACT_STATE`); the typed code, with `-` removed and upper-cased, equals the
+   digest's code by `hmac.compare_digest` (else `ACT_CODE_MISMATCH`, and it stays `PENDING`); the
+   key and the grant are active (else `VOIDED`, then `ACT_NOT_GRANTED`); the grant limits, counted
+   again (`ACT_LIMIT`; it stays `PENDING`). Then it marks the proposal `CONFIRMED`, with
+   `decided_at` and `decided_by = "terminal"`. It is single use.
 8. **A `dry-run` grant** stops here: `CHECKED`, with the dry run's `would_submit` and `problems`.
    Nothing is sent.
 9. **A `send` grant** calls `ConnectorService.submit(account, request, dry_run=False)` with no
    `reference_price`, or `ConnectorService.cancel(account, "mcp-<target id>")`. Every guard of D8
    runs again inside the service, under the account lock (section 7.4.5). Then:
    * an ack: `SENT`, with the ack's `status`, `duplicate` and `venue_order_id`;
-   * a `ConnectorError`: the newest order audit row for this `client_order_id`
-     (`service.audit(account).read()`) decides. `sent: false` gives `FAILED`, with the error's
-     `code` and `message`; anything else gives `UNKNOWN`;
+   * a `ConnectorError`: the call's newest order audit row (`service.audit(account).read()`)
+     decides. For an order it is the newest row with `client_order_id` `mcp-<id>`; for a cancel,
+     the newest row with `action` `cancel` and `client_order_id` `mcp-<target id>` (section
+     7.4.6). `sent: false` gives `FAILED`, with the error's `code` and `message`; anything else
+     gives `UNKNOWN`;
    * any other exception (an interruption): `UNKNOWN`, recorded, then raised again.
 
-**`UNKNOWN` is final.** It counts against the limits and is never re-sent; a new order needs a new
-proposal. The output prints the two reconcile commands ([Spec 33](33_LIVE_CONNECTORS.md) D9):
-`vth connectors orders ACCOUNT --open` and `vth connectors fills ACCOUNT` (its `--since` takes the
-cursor of the previous page).
+**`UNKNOWN` is final** once its confirm has ended (section 7.4.2). It counts against the limits
+and is never re-sent; a new order needs a new proposal. The output prints the two reconcile
+commands ([Spec 33](33_LIVE_CONNECTORS.md) D9): `vth connectors orders ACCOUNT --open` and
+`vth connectors fills ACCOUNT` (its `--since` takes the cursor of the previous page).
 
 **Output:** stdout gets the proposal and its final state, the dry-run summary, the ack and, for
 `UNKNOWN`, the reconcile commands: Markdown by default, JSON with `--json`. It never holds the code.
@@ -925,9 +952,13 @@ Decimals are JSON strings.
 
 1. the caller is not local: `ACT_NOT_LOCAL`;
 2. the request carries `Origin`: `ACT_FROM_WEB_PAGE`;
-3. no active grant for the account: `ACT_NOT_GRANTED`;
+3. no active grant: `ACT_NOT_GRANTED`. For `propose_order` it is a grant of the key for the
+   call's `account`; the other three tools take no `account`, so for them it is any grant of the
+   key (the listing rule above);
 4. the input schema: -32602, recorded as `ACT_INVALID`;
-5. the store's checks (section 7.4.2).
+5. the store's checks (section 7.4.2). For `propose_cancel`, the store takes the account from the
+   target proposal (an unknown target, or another key's, is `ACT_NOT_FOUND`) and checks the grant
+   of that account.
 
 A refusal from steps 1 to 3 or from the store is a tool result with `isError: true` and
 `structuredContent: {"error": {"code", "message", "details"}}`, `details` with fixed keys only.
@@ -949,9 +980,10 @@ the client's.
   `<home>/connectors/locks/<connector>-<account>.lock`, shared by every process on the home. It
   polls every 50 ms for up to `lock_wait` seconds (30 by default, on the injected monotonic clock).
   A wait that runs out is `CONNECTOR_RATE_LIMITED` with `retry_after` 1, audited, and nothing is
-  sent. The lock's stated gaps are those of Spec 33 D8: a process that dies between the venue
-  write and its row leaves no row, and a connector that keeps its ids in memory (`dnse`) sends a
-  repeated id from another instance as a new order.
+  sent. The lock does not close every gap; the docstring of
+  `vector_trading/connectors/service.py` states them. Two matter here: a process that dies between
+  the venue write and its row leaves no row, and a connector that keeps its ids in memory (`dnse`)
+  sends a repeated id from another instance as a new order.
 * **One value.** Every order is valued at `qty × limit_price` in the grant's `quote`. The grant
   limits, the screen and the account caps see the same number. Per symbol, `qty` is at most
   `max_qty`, a bound that needs no price and no currency.
@@ -980,16 +1012,19 @@ revoke and outcome.
 * **Never stored:** the key, the code, the nonce or free text.
 * **Which refusals are rows:** every refusal of the acting code. A request that the guard of
   [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 or `require_key` refuses never reaches it.
-* **The order** also gets its order audit row in `<home>/connectors/<connector>-<account>.orders.jsonl`,
-  with `client_order_id` `mcp-<id>` and `note` `mcp:<id>`, as every submit and cancel does.
+* **The order audit:** every submit and cancel also writes its row in
+  `<home>/connectors/<connector>-<account>.orders.jsonl`. A submit row, the dry run's included,
+  carries `client_order_id` `mcp-<id>` and `note` `mcp:<id>`. A cancel row carries the target's id,
+  `mcp-<target id>`, and no request, so no note, as every cancel row does; only the `calls` rows
+  tie it to the cancel proposal.
 * **Where to read it:** `vth export actions log` and the Connections page.
 
 #### 7.4.7 Kill switch
 
 | Command | Stops | Does not stop |
 |---|---|---|
-| `vth export act revoke --all` | every acting call, every `PENDING` proposal (voided) and every later confirm | a proposal already `CONFIRMED`; orders resting at the venue, which it lists with `vth connectors cancel ACCOUNT mcp-<id>` |
-| `vth export keys revoke K` (section 2.5) | every call with that key, read or act, and its SSE streams within 2 s | the same |
+| `vth export act revoke --all` | every acting call, every `PENDING` proposal (voided) and every later confirm | a proposal already `CONFIRMED`; orders resting at the venue. It lists the `SENT` `GTC` and `DAY` ones, each with `vth connectors cancel ACCOUNT mcp-<id>`, and no `UNKNOWN` order proposal (section 7.4.1) |
+| `vth export keys revoke K` (section 2.5) | every call with that key, read or act, and its SSE streams within 2 s | the same; it lists no order |
 | `vth connectors halt ACCOUNT` | every new submit on the account from every path; a running `exec run` stops at its next child | cancels; resting orders; the open children of a running `exec run`; a send already past `_recheck_at_send` |
 | none of them | — | a process of the user with shell, HTTP or browser access (section 7.4.8) |
 
@@ -1028,10 +1063,10 @@ fixed; the ones named here are the only ones a client may rely on.
 
 | Code | When | Exit code |
 |---|---|---|
-| `ACT_NOT_GRANTED` | no active grant for the key and account; the key or the grant is not active at confirm; a cancel without `allow_cancel` | 5 |
+| `ACT_NOT_GRANTED` | no active grant for the key and account (for an MCP tool without an `account`, no active grant of the key, section 7.4.4); the key or the grant is not active at confirm; a cancel without `allow_cancel` | 5 |
 | `ACT_NOT_LOCAL` | an acting tool in remote mode, or from a client or server address that is not loopback | 5 |
 | `ACT_FROM_WEB_PAGE` | an acting tool call that carries an `Origin` header | 5 |
-| `ACT_INVALID` | a field rule or an extra key; a stored body that fails the confirm re-check; at grant time, an unknown symbol (`details.field`) or symbols of more than one quote currency; a `tif` the grant does not hold (`details.allowed`) | 5 |
+| `ACT_INVALID` | a field rule or an extra key; an order value or a usage sum that would round; a stored body that fails the confirm re-check; at grant time, an unknown symbol (`details.field`) or symbols of more than one quote currency; a `tif` the grant does not hold (`details.allowed`) | 5 |
 | `ACT_SYMBOL_NOT_GRANTED` | the symbol is not in the grant; `details.allowed` lists each symbol of the grant and its `max_qty` | 5 |
 | `ACT_LIMIT` | a grant limit: `max_qty`, `max_order_value`, `max_pending`, `max_orders_per_day` or `max_notional_per_day`; `details.limit`, `used` and `asked` | 5 |
 | `ACT_RATE_LIMITED` | the key's 21st acting call within 60 s | 5 |
@@ -1040,7 +1075,7 @@ fixed; the ones named here are the only ones a client may rely on.
 | `ACT_STATE` | the proposal is not in the state the action needs (the state is named), or a second active grant for the pair | 5 |
 | `ACT_CODE_MISMATCH` | the typed code is not the proposal's code | 5 |
 | `ACT_NEEDS_TERMINAL` | `confirm` cannot open the terminal device | 2 |
-| `ACT_LIVE_REFUSED` | a grant on a LIVE account while `LIVE_ACT_ALLOWED` is `False` | 5 |
+| `ACT_LIVE_REFUSED` | a grant on, or a confirm for, a LIVE account while `LIVE_ACT_ALLOWED` is `False` | 5 |
 | `ACT_ABOVE_ACCOUNT_CAP` | a grant limit above the account cap of the same name | 5 |
 
 ## 8. Remote mode (OD-3)
