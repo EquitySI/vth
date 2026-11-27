@@ -307,7 +307,7 @@ terminal, AI agents read it as it is, and `--json` gives the same content for pr
 |---|---|
 | Command functions contain at most: parse, call one library function, render | Keeps logic testable without the CLI |
 | All output goes through `runner.py` (the `cmd` decorator prints the result, `_fail` the error) and `render.py` | One place for the envelope, the text form and exit codes |
-| A command returns a `Result` and the runner prints it; `print` is denied by the linter (`ruff` rule `T20`); the Rust crates log through `tracing` | stdout must stay clean for JSON |
+| A command returns a `Result` and the runner prints it; `print` is denied by the linter (`ruff` rule `T20`); the Rust crates never print | stdout must stay clean for JSON |
 | Nothing heavy runs before a command needs it: `vth --help` and `vth version` do not read data, discover alphas or import user code | They stay fast |
 | A command never prompts for input unless stdin is a terminal and `--yes` was not given | Scripts must not hang |
 
