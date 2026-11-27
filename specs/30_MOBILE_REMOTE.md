@@ -538,6 +538,7 @@ later is refused until someone adds it to one of the two lists on purpose; a tes
 | `serve`, `ui`, `tui` | start servers or programs (already not gateway commands) |
 | `remote pair`, `remote devices`, `remote revoke`, `remote status` | PC-only management (also `gateway=False`) |
 | `export keys create`, `export keys list`, `export keys show`, `export keys revoke` | PC and web UI only; a phone never creates or sees export keys ([Spec 38](38_LIVE_EXPORT.md) section 2.5) |
+| `export act grant`, `export act list`, `export act revoke`, `export actions list`, `export actions show`, `export actions deny`, `export actions log`, `export actions confirm` | acting over MCP is granted and confirmed at the PC ([Spec 38](38_LIVE_EXPORT.md) section 7.4) |
 
 > Amended by [Spec 31](31_BOT_MODE.md) section 9.1 and by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1 (`bots schedules add`, `edit`, `delete`, `preview`, `config`, `run-due`, `daemon` are refused).
 
