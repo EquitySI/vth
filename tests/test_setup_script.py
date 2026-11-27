@@ -273,7 +273,10 @@ def test_setup_smoke_test_failure_exits_nonzero(tmp_path: Path) -> None:
 
     result = run_setup(env=custom_env)
     assert result.returncode != 0
-    assert "Command failed: vth backtest -a sample_momentum --no-save --json" in result.stderr
+    assert (
+        "Command failed: vth backtest -a sample_momentum -d sample_panel --no-save --json"
+        in result.stderr
+    )
 
 
 def setup_cli_lines() -> list[str]:
@@ -283,11 +286,7 @@ def setup_cli_lines() -> list[str]:
 
 def isolated_cli_env(home: Path) -> dict[str, str]:
     """The test's environment with HOME and VT_HOME in ``home`` and no other VT_ or XDG_ value."""
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith(("VT_", "XDG_"))
-    }
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("VT_", "XDG_"))}
     env["HOME"] = str(home)
     env["VT_HOME"] = str(home)
     env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
@@ -307,7 +306,7 @@ def test_setup_cli_lines_cover_steps_5_and_6() -> None:
 def test_setup_cli_lines_run_with_the_built_cli(tmp_path: Path) -> None:
     """Every vth line of setup.sh exits 0 with the built CLI in a copy of alphas/."""
     lines = setup_cli_lines()
-    assert lines, "setup.sh has no run_cmd \"vth ...\" line"
+    assert lines, 'setup.sh has no run_cmd "vth ..." line'
     cli = Path(sys.executable).parent / "vth"
     assert cli.is_file(), f"{cli} is missing: install the package (make install)"
 
