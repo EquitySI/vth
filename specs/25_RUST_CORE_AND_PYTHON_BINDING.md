@@ -21,10 +21,11 @@ module `vector_trading._core`, built from `crates/vt-py`. For now the applicatio
 Python over `_core` ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)): downloads, backtest
 orchestration, optimization, the run store and paper trading are `vector_trading.services`, the alpha
 registry is `vector_trading/host/`, the HTTP server is `vector_trading/server/`, and the `vth` command is a
-Typer app in `vector_trading/cli/` that calls the services ([Spec 13](13_CLI.md)). A user's Python
-code is reached through one narrow seam, the **alpha host** (`vector_trading/host/`): a registered
-alpha function `alpha(df, **params) -> Series`, a custom operator registered with `@register_ta`,
-and (later) a custom feed or broker.
+Typer app in `vector_trading/cli/` that calls the services ([Spec 13](13_CLI.md)). A user's alphas
+are reached through one narrow seam, the **alpha host** (`vector_trading/host/`): a registered
+alpha function `alpha(df, **params) -> Series` and (later) a custom feed or broker. A custom
+operator registered with `@register_ta` is kept in `vector_trading/ta/`, and connectors load
+through `vector_trading/connectors/` ([Spec 33](33_LIVE_CONNECTORS.md)).
 
 ```
    Python                                          Rust (one wheel: vector_trading._core)
@@ -43,8 +44,10 @@ and (later) a custom feed or broker.
 
 **Why not `pyo3-polars`?** `pyo3-polars` exists to pass **Python Polars** objects (the official
 `polars` wheels) to Rust. It was needed when alphas ran on Python Polars. Here `Series` and
-`DataFrame` are Rust types exposed to Python directly, so the Python `polars` package is **not a
-dependency** and no frame crosses a language boundary during a run. `pyo3-polars` stays available
+`DataFrame` are Rust types exposed to Python directly, so an alpha does not need the Python `polars`
+package. The application layer still uses that package, and `pyproject.toml` lists it:
+`vector_trading/services/data.py` reads a dataset with it and copies the columns into the Rust
+`DataFrame` as Python lists. `pyo3-polars` stays available
 only for an **optional interop feature** (`DataFrame.from_polars` / `to_polars`, extra
 `interop`) that lets a user move a table between this library and Python Polars outside alpha
 evaluation ([D-47](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
@@ -56,8 +59,8 @@ evaluation ([D-47](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 | One implementation, everywhere | Series semantics, indicators, the ledger and the OHLCV store are written once, in a typed, compiled language. There is no Python re-implementation to keep in sync ([D-43](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | Speed where it counts | The ledger and the indicators run at native speed; a sweep is limited by the Python bytecode of the alpha, not by the engine. |
 | Parity by construction | Backtest and paper trading call the same `Simulator::step` ([D-42](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
-| Easy install | One wheel, no Python runtime dependencies, `abi3` so one wheel serves Python 3.11 and later on a platform ([D-51](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
-| Testable without Python | All logic sits behind the `AlphaProvider` trait, so `cargo test` runs the whole system with Rust-written test alphas ([D-49](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| Easy install | One wheel, and `abi3` so one wheel serves Python 3.11 and later on a platform ([D-51](24_DECISIONS_AND_OPEN_QUESTIONS.md)). D-51 also asks for no Python runtime dependency; today `pyproject.toml` lists several for the application layer. |
+| Testable without Python | The aim ([D-49](24_DECISIONS_AND_OPEN_QUESTIONS.md)) is all logic behind the `AlphaProvider` trait, so that `cargo test` runs the whole system with Rust-written test alphas. Today the trait does not exist: `cargo test` covers the Rust crates, and the application layer is tested from Python ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | Authors stay in Python | The one thing users write keeps Python, with the same `Series` API and guard rails ([Spec 04](04_SERIES_AND_DATAFRAME_API.md)). |
 
 Costs, accepted: a Rust toolchain for developers; a native wheel per platform; every Series
@@ -76,11 +79,11 @@ how far a parallel sweep scales ([R-18](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 | `Series`, `DataFrame`, `Rolling`, `Ewm`, causality guard | Rust | `vt-frame` |
 | `ta` operators and recursive kernels | Rust | `vt-frame` |
 | Registry, discovery, import check, `register_alpha` / `register_ta` | Python ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `vector_trading/host/`, `vector_trading/ta/` |
-| Market profile rules, calendar, symbol rules, panel normalize/validate, sample generator | Rust | `vt-core` |
+| Market profile rules, calendar, symbol rules, panel normalize/validate | Rust | `vt-core` |
 | Weight pipeline, reconciler, `SimAccount`, risk, fills, ledger, metrics | Rust | `vt-core` |
-| Grid, constraint, split, ranking, overfit | Rust | `vt-core` |
+| Grid, constraint, split, ranking, overfit | Python ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `vector_trading/services/optimize.py` |
 | The OHLCV store: one time-major Parquet dataset per bar size, panels, resample, as-of alignment | Rust ([D-66](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `vt-io` |
-| Downloads, dataset catalog, YAML, the run store (SQLite), paper state | Python ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-58](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `vector_trading/services/` |
+| Downloads, the sample panel generator, dataset catalog, YAML, the run store (SQLite), paper state | Python ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-58](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `vector_trading/services/` |
 | Backtest, compare, check (prefix test, lookback), optimize runner, signal, paper loop (combine is not built) | Python over `_core` ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `vector_trading/services/` |
 | CLI commands, text and JSON rendering, NDJSON, progress bar, signals | Python (Typer) | `vector_trading/cli/` ([Spec 13](13_CLI.md)) |
 | Web UI | TypeScript | `web/` (runs `vth` commands through the gateway, [Spec 28](28_CLI_CORE_AND_CLIENTS.md)) |
@@ -101,21 +104,25 @@ vth/
 │   ├── vt-io/                    # impure: the OHLCV store (Parquet datasets per bar size, panels, selection)
 │   └── vt-py/                    # cdylib, the only PyO3 crate: module vector_trading._core
 ├── vector_trading/               # the Python package: __init__.py, errors, _core.pyi stubs, host/ (alpha
-│                                 #   registry), services/, cli/ (vth), server/, connectors/
+│                                 #   registry), ta/ (custom operators), services/, cli/ (vth), server/, connectors/
 ├── alphas/                       # user and example alpha files (Python, one alpha per file)
 ├── profiles/                     # user-defined market profile YAML files
 ├── experiments/                  # optimization config YAML files
 ├── data/                         # Parquet panels (only the sample is committed)
 ├── docs/  specs/  skills/  web/  apps/
 └── tests/
-    ├── python/                   # playbook alphas, binding and stub tests
-    ├── cli/                      # every command group through the Typer app (Spec 13 section 8)
-    ├── golden/                   # stored expected outputs, read by cargo test and by pytest
+    ├── python/                   # binding, Series, bot, chat and connector tests (section 13)
+    ├── cli/                      # commands through the Typer app (Spec 13 section 8)
+    ├── golden/                   # planned, not written yet: stored expected outputs
     └── fixtures/
 ```
 
-`pyproject.toml` uses `maturin` (mixed layout, `abi3`) and defines two console scripts: `vth`, and
-the alias `pbt` until 0.3.0 ([Spec 36](36_PRODUCT_NAMES.md) section 3). <!-- legacy name until 0.3.0 -->
+`pyproject.toml` uses `maturin` (mixed layout, `abi3`) and is to define two console scripts: `vth`,
+and the alias `pbt` until 0.3.0 ([Spec 36](36_PRODUCT_NAMES.md) section 3). <!-- legacy name until 0.3.0 -->
+**Not built yet:** today `[project.scripts]` holds one line, which runs `main` as `pbt`; <!-- legacy name until 0.3.0 -->
+`legacy_main` does not exist. Where this spec writes `vth`, run `pbt` today. <!-- legacy name until 0.3.0 -->
+The block below shows the target scripts and leaves out other keys, the runtime dependencies among
+them.
 
 ```toml
 [build-system]
@@ -165,17 +172,17 @@ free of `vt-io` and `vt-py`. No `cargo deny` check exists yet: the repository ha
 | Output order never depends on hash order: `BTreeMap`, `IndexMap` with sorted insertion, or sorted `Vec`; symbols in sorted order. | Determinism |
 | Floating-point operations have a fixed order; no fast-math; parallelism only across **independent items** (sweep combinations), never inside a reduction that produces one number. | Thread-count invariance |
 | The ledger loop does not call Polars per bar; it works on flat arrays extracted once. | A Polars call costs far more than an array read |
-| Money, prices, quantities, weights are `f64` ([D-12](24_DECISIONS_AND_OPEN_QUESTIONS.md)); times are `i64` nanoseconds UTC; units in names (`slippage_bps`, `stop_loss_pct`). Rounding of quantities only in `reconciler::round_toward_zero`, of numbers for display only in the CLI's renderer (`vector_trading/cli/render.py`). | One place each |
+| Money, prices, quantities, weights are `f64` ([D-12](24_DECISIONS_AND_OPEN_QUESTIONS.md)); times are `i64` nanoseconds UTC; units in names (`slippage_bps`, `stop_loss_pct`). Rounding of quantities only in `reconciler::round_toward_zero`, of numbers for display in the CLI's renderer (`vector_trading/cli/render.py`); today the progress bar (`cli/runner.py`) and some log and error messages format numbers themselves. | One place each |
 | The Rust crates never read environment variables. In Python the settings and the CLI read them and pass explicit arguments; today the server, `connectors/registry.py` and `connectors/fake.py`, `services/bots/authority.py`, `guard.py` and `schedule_runner.py`, the chat drivers and `services/chat/modelcache.py` read them too. | No hidden inputs |
 | The Rust crates never print (`print_stdout` and `print_stderr` are denied). In Python the CLI runner prints a command's result; [Spec 13](13_CLI.md) section 7 names the other writers of stdout. **[CI]** | stdout belongs to the result |
-| Network crates (`reqwest`, `tungstenite`) only in `vt-io`'s Binance modules; no order or account endpoint path anywhere (grep test). **[CI]** | [D-34](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-26](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
+| No crate of the workspace depends on a network crate directly (Polars brings `reqwest` into the build): downloads ([D-58](24_DECISIONS_AND_OPEN_QUESTIONS.md)) and venue connections ([Spec 34](34_SANDBOX_LIVE_SPLIT.md)) are Python. No Rust crate holds an order or account endpoint path; no test checks that today. | [D-34](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-26](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
 | `cargo fmt`; every module starts with `//!`; public items have doc comments with units. **[CI]** | |
 
 ## 6. The Python-visible API (`vector_trading._core`)
 
 Users import only the names of [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) section 8 from
-`vector_trading`; the package re-exports them from `_core` (lazily, so `import vector_trading` stays
-cheap). `_core` itself is private.
+`vector_trading`. When it is imported, the package takes the Rust names from `_core` and the
+registry names from `vector_trading/host/` and `vector_trading/ta/`. `_core` itself is private.
 
 | Python name | Rust implementation | Notes |
 |---|---|---|
@@ -186,14 +193,15 @@ cheap). `_core` itself is private.
 | `target_context` | `vt-frame` causality guard | A context manager |
 | `load_data`, `get_profile`, `list_profiles`, `load_profile_file` | `vt-io` and `vt-core` | Return `DataFrame` / `MarketProfile` |
 | `MarketProfile`, `RiskConfig`, `BacktestConfig` | `vt-core` structs exposed as classes with `to_dict` / `from_dict` | Validation and defaults live only in Rust |
-| `simulate`, `BacktestResult` | `vt-core` simulation through `vt-py` | Runs the ledger on target weights; backtest, compare, check and optimize are `vector_trading.services` over it ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
-| `SnapshotStore` | `vt-io` store | [Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.4 |
+| `simulate`, `BacktestResult` | `vt-core` simulation through `vt-py` | Runs the ledger on target weights; backtest, compare and optimize in `vector_trading.services` call it, and `check` runs the alpha without it ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
+| `SnapshotStore` | not in `vector_trading` today | The run store is Python (`vector_trading/services/store.py`, [D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)); [Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.4 |
 | `errors` | exception classes created in Rust (`create_exception!`) | [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) section 9 tree |
 | `__version__` | compiled in | Equals the wheel version |
-| Console scripts (not in the public list) | `vector_trading.cli.main:main` (`vth`) and `vector_trading.cli.main:legacy_main` (the alias until 0.3.0, [Spec 36](36_PRODUCT_NAMES.md)) | A Typer app ([Spec 13](13_CLI.md)) |
+| Console scripts (not in the public list) | `vector_trading.cli.main:main` (`vth`) and `vector_trading.cli.main:legacy_main` (the alias until 0.3.0, [Spec 36](36_PRODUCT_NAMES.md)) | A Typer app ([Spec 13](13_CLI.md)); the `vth` script and `legacy_main` are not built yet (section 4) |
 
-Type stubs: `vector_trading/__init__.pyi` and `_core.pyi` describe every public name for IDEs and
-`mypy`. They are generated or checked in CI with `mypy.stubtest` so they cannot drift (task `RS-09`).
+Type stubs: `_core.pyi` describes the extension for IDEs and `mypy`; there is no
+`vector_trading/__init__.pyi`. Checking the stubs in CI with `mypy.stubtest`, so that they cannot
+drift (task `RS-09`), is not set up yet.
 
 The contract between the core and the user's Python is the alpha host of section 7, not a list of
 functions.
@@ -204,11 +212,13 @@ While the application layer is Python ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md
 is `vector_trading/host/`: `registry.py` registers, discovers and import-checks alphas, and
 `evaluate.py` runs one with the guard and checks its output. The traits below do not exist yet; they
 are the seam a Rust orchestration layer calls when D-57 moves it, and only `vt-py` implements them
-with Python. The table below holds the rules of that seam. The Python host differs from it today:
+with Python. The table below is the plan for that seam, not a description of today's host. Today
 registration, discovery and the import check are Python, with no part in `vt-py` (`registry.py` keeps
 the alphas in a Python dictionary, checks imports with the `ast` module and runs the file with
-`exec`); `evaluate` does not wrap an exception raised by alpha code in `AlphaError`, so it passes
-through unchanged; and custom operators are kept in `vector_trading/ta/`.
+`exec`). `register_alpha` takes a name, a description and `data`, not `lookback` or `tags`.
+`evaluate` checks the parameters and that the result is a numeric or boolean `Series`, not its
+parent or its length, and it does not wrap an exception raised by alpha code in `AlphaError`, so the
+exception passes through unchanged. Custom operators are kept in `vector_trading/ta/`.
 
 ```rust
 pub trait AlphaProvider: Send + Sync {
@@ -282,9 +292,9 @@ with exit code 2 is not built yet. Clippy denies panics in library code, so none
 
 | Topic | Rule |
 |---|---|
-| Threads | Sweeps run in `vector_trading/services/optimize.py`, today one combination after another. A parallel sweep runs independent combinations on a pool, each evaluating its alpha (GIL held for the Python code, released inside every `Series` method) and running the ledger without the GIL, and collects results by step index, so output equals one worker ([D-44](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| Threads | Sweeps run in `vector_trading/services/optimize.py`, today one combination after another. A parallel sweep, not built yet, is to run independent combinations on a pool, each evaluating its alpha (GIL held for the Python code, released inside every `Series` method) and running the ledger without the GIL, and to collect results by step index, so that output equals one worker ([D-44](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | Cancel | `CancelToken` is an `Arc<AtomicBool>` from `vt-core`; long functions check it at least once per 1,000 bars, between combinations and between pages of a download. Cancelling completes within 2 seconds and leaves no partial output ([Spec 13](13_CLI.md) section 3.6). The Python `CancelToken` (library use from a notebook) wraps the same type. |
-| Signals | `vector_trading/cli/main.py` installs `SIGINT` and `SIGTERM` handlers that cancel the running command's token; the second `Ctrl-C` exits at once ([Spec 13](13_CLI.md) section 3.6). Library functions never touch signals. |
+| Signals | `vector_trading/cli/main.py` installs `SIGINT` and `SIGTERM` handlers that cancel the running command's token; the second `Ctrl-C` exits at once ([Spec 13](13_CLI.md) section 3.6). Library functions install no signal handlers; the chat drivers send signals to the processes they start. |
 | Progress | `ProgressEvent` callbacks; the CLI runner turns them into the stderr bar (terminal only) or NDJSON events ([Spec 13](13_CLI.md) section 3.5). The runner sends every call it gets: it has no rate limit. Never called in the per-bar inner loop. |
 
 ## 11. Determinism
@@ -293,37 +303,40 @@ The rules of [Spec 19](19_CODING_RULES.md) section 8 apply, plus the Rust rules 
 addition: the result of any run is independent of the number of threads; the ledger tables are
 byte-identical on every platform (`libm`); metrics that use `ln`/`pow` agree across platforms
 within `1e-12` relative; the Python alpha is the only source of nondeterminism and is checked by
-the prefix test and by running twice in the invariants suite.
+the prefix test. Running it twice in the invariants suite is planned; that suite is not written yet
+(section 13).
 
 ## 12. Build, packaging, toolchain
 
 | Item | Rule |
 |---|---|
 | Toolchain | Rust stable pinned in `rust-toolchain.toml` (`rust-version` in `Cargo.toml`). No nightly features. |
-| Crates | `polars` (minimal features), `serde`, `serde_json`, `thiserror`, `chrono`, `chrono-tz`, `libm`, `pyo3` (abi3) in `vt-py` only; dev: `proptest`, `tempfile`. A new crate is added to the workspace dependencies with its reason. `tokio` is not used. |
-| Wheel | `maturin`, `abi3-py311`: one wheel per platform and architecture serves every Python 3.11+. Platforms for the first release: Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64 ([Q-16](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Runtime dependencies: none. |
+| Crates | `polars` (minimal features), `serde`, `serde_json`, `thiserror`, `chrono`, `chrono-tz`, `libm`, `pyo3` (abi3) in `vt-py` only; dev: `proptest`, `tempfile`. A new crate is added to the workspace dependencies with its reason. No crate of the workspace depends on `tokio` directly (Polars brings it into the build). |
+| Wheel | `maturin`, `abi3-py311`: one wheel per platform and architecture serves every Python 3.11+. Platforms for the first release: Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64 ([Q-16](24_DECISIONS_AND_OPEN_QUESTIONS.md)). [D-51](24_DECISIONS_AND_OPEN_QUESTIONS.md) asks for no Python runtime dependency; today `pyproject.toml` lists several for the application layer. |
 | Development | `maturin develop` builds the extension into the active environment; `cargo test` needs no Python for everything except `vt-py`. `make check` runs both. |
 | Release profile | `lto = "thin"`, `codegen-units = 1`, `panic = "unwind"` (the boundary guard needs it). |
-| Embedded data | The built-in `binance_spot.yaml` and the SQL migrations are embedded in the binary (`include_str!`). |
+| Embedded data | Nothing is embedded with `include_str!` today: the built-in profiles are YAML files in `vector_trading/profiles/`, and the run store's schema is in `vector_trading/services/store.py`. |
 | Build time | Compiling the Polars crate is slow. CI caches `target/` (`Swatinem/rust-cache`) and the feature set stays minimal ([R-13](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
-| Start-up | `vth` starts the Python interpreter and imports `vector_trading`, which loads `_core`, `ta` and the alpha host, then builds the Typer command tree. For every command `main()` also loads the bot guard (`vector_trading.services.bots` and what it imports). The other services a command calls load when it runs. `vth version` and `vth --help` never import the alphas or load Polars data; target in section 14. |
+| Start-up | `vth` starts the Python interpreter and imports `vector_trading`, which loads `_core`, `ta` and the alpha host, then builds the Typer command tree. Importing the command modules already loads some services (`services.bots`, `services.chat` with its drivers, `services.remote` and `services.origins`), and for every command `main()` also loads the bot guard (`services/bots/guard.py`). The data, backtest, optimize and paper services load when a command calls them. `vth version` and `vth --help` never import the alphas or load Polars data; target in section 14. |
 | Without Rust | There is no pure-Python fallback. A source install without a toolchain fails at build time with the `rustup` hint. |
 
 ## 13. Testing
 
 | Kind | Where | What |
 |---|---|---|
-| Rust unit tests | next to the code (`#[cfg(test)]`) | Worked examples E1 to E10 ([Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md)), W1 to W9 ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md)), `Series` semantics ([Spec 04](04_SERIES_AND_DATAFRAME_API.md) section 11, two-symbol isolation), indicators against reference values, metrics, calendar, grid, store, CLI output |
+| Rust unit tests | next to the code (`#[cfg(test)]`) | Worked examples E1 to E10 ([Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md)), W1 to W9 ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md)), `Series` semantics ([Spec 04](04_SERIES_AND_DATAFRAME_API.md) section 11, two-symbol isolation), indicators against reference values, metrics, calendar, store |
 | Property tests | `proptest` | The properties of [Spec 20](20_TESTING_AND_QUALITY.md) section 5, plus the prefix property of every operator and every kernel against a slow reference |
-| Golden tests | `tests/golden/` read by `cargo test` and `pytest` | [Spec 10](10_BACKTEST_ENGINE.md) section 9 scenarios, CLI Markdown and JSON snapshots (`insta`) |
-| CLI tests | `tests/cli/` | Every command group through the Typer app in process on a temporary home: the text form, the `--json` envelope, every error code and exit code (`SCHEDULE_LIMIT` is checked in `tests/python/test_bots_authority.py` instead), NDJSON events, the cancel path ([Spec 13](13_CLI.md) section 8) |
-| Alpha host and Python tests | `tests/python/` | The playbook alphas run through the Python host and pass `check`; decorator rules and error cases; `Series` operators from Python (two-thread isolation of the guard); GIL release; stubs (`mypy.stubtest`). End-to-end runs of the command in a subprocess are in `tests/cli/`, as `python -m vector_trading.cli.main`; a test of the installed console script, and one where SIGTERM gives exit code 4, are not written yet |
+| Golden tests | planned: `tests/golden/` | Not written yet: [Spec 10](10_BACKTEST_ENGINE.md) section 9 scenarios and stored snapshots of the CLI's text and JSON output |
+| CLI tests | `tests/cli/` | The command groups, all but `update` (tested in `tests/services/test_updater.py`), through the Typer app in process on a temporary home: text output, `--json` envelopes, the error codes and exit codes (`SCHEDULE_LIMIT` is checked in `tests/python/test_bots_authority.py` instead), NDJSON events, the cancel path ([Spec 13](13_CLI.md) section 8). Not every command is run, and no test runs each `--json` command |
+| Alpha host and Python tests | `tests/python/` | `Series` and `DataFrame` from Python (two-thread isolation of the guard), GIL release and the rules of `register_ta`. Some playbook alphas are evaluated in `tests/api/`, and `tests/cli/` runs `check` on `sample_momentum`. Not set up: a test that runs every playbook alpha through `check`, and a `mypy.stubtest` run. End-to-end runs of the command in a subprocess are in `tests/cli/`, as `python -m vector_trading.cli.main`; a test of the installed console script, and one where SIGTERM gives exit code 4, are not written yet |
 | Determinism | Rust and Python | Byte-identical outputs, thread-count invariance, platform agreement |
 | Invariants I1 to I10 | `tests/python/` | Not written as a suite yet: [Spec 20](20_TESTING_AND_QUALITY.md) section 4 asks for them on the real stack with the playbook alphas. I9 also needs the JSON Schema files, which do not exist ([Spec 13](13_CLI.md) section 5) |
-| Benchmarks | `criterion` | Budgets of section 14 |
+| Benchmarks | not written yet | Budgets of section 14 |
 
-Coverage: `cargo llvm-cov` at least 90% for `vt-core` and `vt-frame`, 85% for `vt-io`; no Python
-coverage gate except the playbook alphas running.
+Coverage: the targets for `cargo llvm-cov` are at least 90% for `vt-core` and `vt-frame` and 85%
+for `vt-io`; no job runs it yet. Python line coverage has a gate: the `test` job of CI runs
+`.github/workflows/check_coverage.py`, which asks for at least 85% of the whole package and a
+minimum for each package it names (75% for `cli`).
 
 ## 14. Performance targets
 

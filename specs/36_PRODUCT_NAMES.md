@@ -17,6 +17,11 @@ product, command and repository name that changes, every name that stays and why
 the check that finds an old name. A change that renames something follows this list; a name that is
 in neither table is a contract change request ([Spec 21](21_TEAM_WORKFLOW.md) section 6).
 
+This spec is the contract of the rename, and the code does not carry it out yet: `pyproject.toml`
+installs only `pbt`, and the code and its hints still use the old names. Where the text below says
+what a renamed program or the updater does, it says what each rename change is to build. Section 6
+tracks what is done.
+
 The old command `pbt` keeps working as an alias until release **0.3.0**. Release 0.3.0 removes the
 alias, the other old names marked "until 0.3.0" in section 3, and the old release prefix. The old
 release prefix is the download path of the old repository's releases,
@@ -25,7 +30,7 @@ release prefix is the download path of the old repository's releases,
 ## 2. The names in code
 
 `vector_trading/product.py` holds the names as constants. It imports nothing but `typing`, so
-`vth --help` can read it without loading anything heavy.
+reading it adds nothing to what importing `vector_trading` already loads, `_core` among it.
 
 | Constant | Value | Meaning |
 |---|---|---|

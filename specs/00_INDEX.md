@@ -3,6 +3,9 @@
 This directory is the complete plan for building Vector Trading Harness: what it is, how it is
 structured, the exact contracts between its parts, the rules for writing code, and the list of tasks.
 
+The command's name is `vth` ([Spec 36](36_PRODUCT_NAMES.md)). The rename is not built yet:
+today the installed command is `pbt`. <!-- legacy name until 0.3.0 -->
+
 If two documents disagree, the order of authority is:
 [03 Data model and contracts](03_DATA_MODEL_AND_CONTRACTS.md) first, then
 [25 Rust implementation and Python alpha host](25_RUST_CORE_AND_PYTHON_BINDING.md) for **where** something is
@@ -33,7 +36,7 @@ everything else (README, code comments, the skill file).
 | 28 | [The CLI as the core interface, and its clients](28_CLI_CORE_AND_CLIENTS.md) | `vth` is the only interface: text by default, `--json`, `--ndjson`; the gateway; the terminal UI, web UI and desktop app as clients; the full command inventory and checklist | Ready, living checklist | M3 to M5 |
 | 27 | [Data sources, downloads and dataset tools](27_DATA_SOURCES_AND_DATASET_TOOLS.md) | Python download layer (Vietnam market, Binance, Yahoo, synthetic), realtime feed, jobs with percent progress, Parquet + sidecar, dataset query, stats, filters and merge, Vietnam markets and profiles | Ready | M3 |
 | 26 | [Python API server and Vite UI](26_PYTHON_API_AND_VITE_UI.md) | FastAPI service layer in the same process as the Rust core, job and SSE model, error shape, endpoints, autocomplete and diagnostics for the alpha editor, Vite + React + TypeScript pages | Ready (supersedes 16) | M3, M4 |
-| 25 | [Rust implementation and Python alpha host](25_RUST_CORE_AND_PYTHON_BINDING.md) | Everything in Rust, Python only for alpha code and custom functions: crate layout and purity rules, the Python-visible API, the alpha host traits, `Series` in Rust, errors, concurrency, determinism, build and test rules | Ready | M0 |
+| 25 | [Rust implementation and Python alpha host](25_RUST_CORE_AND_PYTHON_BINDING.md) | The computation in Rust, Python for alpha code, custom functions and, for now, the application layer: crate layout and purity rules, the Python-visible API, the alpha host, `Series` in Rust, errors, concurrency, determinism, build and test rules | Ready | M0 |
 
 ### Alpha authoring
 
@@ -58,7 +61,7 @@ everything else (README, code comments, the skill file).
 |---|---|---|---|---|
 | 10 | [Backtest engine](10_BACKTEST_ENGINE.md) | Loop order, fill model, metrics, result object, golden scenarios | Ready | M1, M2 |
 | 12 | [Optimization and snapshots](12_OPTIMIZATION_AND_SNAPSHOTS.md) | Grid syntax, train/test split, overfitting indicators, SQLite schema, store API | Ready | M1, M3 |
-| 13 | [CLI](13_CLI.md) | Command tree, Markdown (default) and JSON output, exit codes, schemas, NDJSON events, progress and cancel | Ready | M1 to M3 |
+| 13 | [CLI](13_CLI.md) | Command tree, plain text (default) and JSON output, exit codes, schemas, NDJSON events, progress and cancel | Ready | M1 to M3 |
 | 14 | [Data loading and ingestion](14_DATA_LOADING_AND_INGESTION.md) | Loader, validation rules, fingerprint, sample generator, Binance public data fetcher with progress and cancel, dataset catalog and refresh | Ready | M1, M2 |
 
 ### Later milestones
