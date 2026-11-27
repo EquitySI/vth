@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { Download as DownloadIcon, Flag, Search, X } from "lucide-react";
+import { Download as DownloadIcon, Flag, ListPlus, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { errorText } from "../api/client";
-import { sourceGroups, sourceSymbols, startDownload, startLive } from "../api/commands";
+import { type DownloadBody, type DownloadLeg, sourceGroups, sourceSymbols, startDownload, startLive } from "../api/commands";
 import { useSources } from "../api/hooks";
 import { cancelJob } from "../api/jobs";
 import { useJobStream } from "../api/sse";
@@ -13,6 +13,68 @@ import { useI18n } from "../lib/i18n";
 
 const YEAR = 365 * 86400_000;
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** A symbol staged for a dataset: where it comes from and the name it gets in the dataset. */
+export interface BatchRow {
+  source: string;
+  market: string;
+  symbol: string;
+  name: string;
+  scale: number | null;
+}
+
+/** What the download accepts as a new symbol name. */
+const NAME_RE = /^[A-Z0-9][A-Z0-9_.-]{0,63}$/;
+
+/** The symbol a row has in the dataset, as the download names it: the vendor symbol stays as it
+ *  is, any other name is trimmed and upper-cased. */
+export function panelName(row: BatchRow): string {
+  const name = row.name.trim();
+  return name === row.symbol ? row.symbol : name.toUpperCase();
+}
+
+/** `{symbol}_{source}` made into a name the download accepts (`eth:0xAb` → `ETH_0XAB_DEX`). */
+export const templateName = (symbol: string, source: string): string =>
+  `${symbol}_${source}`.replace(/[^A-Za-z0-9_.-]/g, "_").replace(/^[^A-Za-z0-9]+/, "").toUpperCase().slice(0, 64);
+
+export type BatchProblem = "invalid" | "collision" | null;
+
+/** Per row: an unusable name, a name another row also has, or no problem. */
+export function batchProblems(rows: BatchRow[]): BatchProblem[] {
+  const names = rows.map(panelName);
+  const count = new Map<string, number>();
+  for (const n of names) count.set(n, (count.get(n) ?? 0) + 1);
+  return rows.map((row, i) => {
+    const name = names[i]!;
+    if (name !== row.symbol && !NAME_RE.test(name)) return "invalid";
+    return count.get(name)! > 1 ? "collision" : null;
+  });
+}
+
+/** One leg per source, market and scale, in the order of the rows; only renamed symbols are mapped. */
+export function batchLegs(rows: BatchRow[]): DownloadLeg[] {
+  const legs = new Map<string, DownloadLeg>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.source, row.market, row.scale]);
+    let leg = legs.get(key);
+    if (!leg) {
+      leg = { source: row.source, market: row.market, symbols: [], ...(row.scale === null ? {} : { scale: row.scale }) };
+      legs.set(key, leg);
+    }
+    leg.symbols.push(row.symbol);
+    const name = panelName(row);
+    if (name !== row.symbol) leg.symbol_map = { ...leg.symbol_map, [row.symbol]: name };
+  }
+  return [...legs.values()];
+}
+
+/** The source part of a download request: one leg is a single-source download, more are `legs`. */
+export function batchRequest(rows: BatchRow[]): Omit<DownloadBody, "dataset_id"> {
+  const legs = batchLegs(rows);
+  if (legs.length !== 1) return { legs };
+  const { scale = null, symbol_map = {}, ...leg } = legs[0]!;
+  return { ...leg, symbol_map, scale };
+}
 
 export function Download() {
   const { t } = useI18n();
@@ -27,6 +89,7 @@ export function Download() {
   const [scale, setScale] = useState("");
   const [live, setLive] = useState(true);
   const [picked, setPicked] = useState<string[]>([]);
+  const [batch, setBatch] = useState<BatchRow[]>([]);
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState("");
   const [manual, setManual] = useState("");
@@ -46,11 +109,12 @@ export function Download() {
     setScale(market?.default_scale ? String(market.default_scale) : "");
     setPicked([]);
     setGroup("");
-    setName(`${sourceId}_${marketId}_${interval}`.replace(/[^A-Za-z0-9_.-]/g, "_"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceId, marketId]);
   useEffect(() => {
-    setName(`${sourceId}_${marketId}_${interval}`.replace(/[^A-Za-z0-9_.-]/g, "_"));
+    if (batch.length === 0) setName(`${sourceId}_${marketId}_${interval}`.replace(/[^A-Za-z0-9_.-]/g, "_"));
+    // batch is read but not a dependency: a batch keeps its dataset name while the user browses other sources
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourceId, marketId, interval]);
 
   const groups = useQuery({
@@ -84,12 +148,33 @@ export function Download() {
   const profile = market?.profile;
   const clamp = useMemo(() => interval !== "1d" && sourceId === "vietnam", [interval, sourceId]);
 
+  const addToBatch = () => {
+    const have = new Set(batch.map((r) => `${r.source}\n${r.market}\n${r.symbol}`));
+    const added = picked
+      .filter((s) => !have.has(`${sourceId}\n${marketId}\n${s}`))
+      .map((s) => ({ source: sourceId, market: marketId, symbol: s, name: s, scale: scale ? Number(scale) : null }));
+    setBatch([...batch, ...added]);
+    setPicked([]);
+  };
+  const rename = (i: number, value: string) => setBatch(batch.map((r, k) => (k === i ? { ...r, name: value } : r)));
+  const problems = useMemo(() => batchProblems(batch), [batch]);
+  const problemCount = problems.filter(Boolean).length;
+  const lacking = useMemo(() => {
+    const venues = new Map(batch.map((r) => [`${r.source}\n${r.market}`, r]));
+    return [...venues.values()].filter((r) => {
+      const m = sources.data?.find((s) => s.id === r.source)?.markets.find((x) => x.id === r.market);
+      return m !== undefined && !m.intervals.includes(interval);
+    });
+  }, [batch, sources.data, interval]);
+  const ready = batch.length ? problemCount === 0 && lacking.length === 0 : picked.length > 0;
+
   const submit = async () => {
     setError("");
+    const what = batch.length ? batchRequest(batch) : { source: sourceId, market: marketId, symbols: picked, scale: scale ? Number(scale) : null };
     try {
       setJobId(
         startDownload(
-          { source: sourceId, market: marketId, symbols: picked, interval, start: start || null, end: end || null, dataset_id: name, mode, scale: scale ? Number(scale) : null, live },
+          { ...what, interval, start: start || null, end: end || null, dataset_id: name, mode, live },
           `download ${name}`,
           (job) => {
             if (job.state === "succeeded" && live) startLive(name); // keep the dataset current
@@ -180,7 +265,51 @@ export function Download() {
                 ))}
               </div>
             )}
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button className="btn" disabled={!picked.length} onClick={addToBatch}><ListPlus size={14} /> {t("download.addToBatch")}</button>
+              {batch.length > 0 && picked.length > 0 && <span className="text-xs text-warn">{t("download.batchPending", { n: picked.length })}</span>}
+            </div>
           </div>
+
+          {batch.length > 0 && (
+            <section className="card p-4" aria-label={t("download.batchTitle", { n: batch.length })}>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-medium uppercase text-muted">{t("download.batchTitle", { n: batch.length })}</div>
+                <div className="flex flex-wrap gap-3 text-xs">
+                  <button className="text-muted hover:text-accent" onClick={() => setBatch(batch.map((r) => ({ ...r, name: templateName(r.symbol, r.source) })))}>{t("download.applyTemplateAll")}</button>
+                  <button className="text-muted hover:text-accent" onClick={() => setBatch(batch.map((r) => ({ ...r, name: r.symbol })))}>{t("download.resetNameAll")}</button>
+                  <button className="text-muted hover:text-bad" onClick={() => setBatch([])}>{t("shared.clear")}</button>
+                </div>
+              </div>
+              <div className="mb-2 text-xs text-muted">{t("download.batchAbout")}</div>
+              <div className="max-h-80 overflow-auto rounded-md border border-line">
+                <table className="grid">
+                  <thead><tr><th>{t("download.batchColSource")}</th><th>{t("download.batchColRaw")}</th><th>{t("download.batchColName")}</th><th /></tr></thead>
+                  <tbody>
+                    {batch.map((r, i) => {
+                      const problem = problems[i];
+                      return (
+                        <tr key={`${r.source}\n${r.market}\n${r.symbol}`} className={problem ? "bg-bad/10" : ""}>
+                          <td className="text-muted">{r.source} / {r.market}</td>
+                          <td className="font-medium">{r.symbol}</td>
+                          <td>
+                            <input className={`input ${problem ? "border-bad" : ""}`} aria-label={t("download.nameAria", { symbol: r.symbol, source: r.source })} aria-invalid={problem !== null} value={r.name} onChange={(e) => rename(i, e.target.value)} />
+                            {problem && <div className="mt-0.5 text-xs text-bad">{problem === "collision" ? t("download.batchCollision", { name: panelName(r) }) : t("download.batchInvalid")}</div>}
+                          </td>
+                          <td className="whitespace-nowrap text-right text-xs">
+                            <button className="mr-2 text-muted hover:text-accent" onClick={() => rename(i, templateName(r.symbol, r.source))}>{t("download.applyTemplate")}</button>
+                            <button className="mr-2 text-muted hover:text-accent" onClick={() => rename(i, r.symbol)}>{t("download.resetName")}</button>
+                            <button className="text-muted hover:text-bad" onClick={() => setBatch(batch.filter((_, k) => k !== i))} aria-label={t("download.removeRowAria", { symbol: r.symbol, source: r.source })}><X size={12} /></button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {lacking.map((r) => <div key={`${r.source}\n${r.market}`} className="mt-2 text-xs text-bad">{t("download.batchNoInterval", { source: r.source, market: r.market, interval })}</div>)}
+            </section>
+          )}
         </div>
 
         <div className="space-y-4">
@@ -209,8 +338,9 @@ export function Download() {
               <span>{t("download.keepLive")}<span className="block text-xs text-muted">{t("download.keepLiveAbout")}</span></span>
             </label>
             {profile && <div className="rounded-md bg-panel2 px-3 py-2 text-xs text-muted">{t("download.profileNote")} <b className="text-fg">{profile}</b>.</div>}
-            <button className="btn btn-primary w-full justify-center" disabled={!picked.length || !name || running} onClick={() => void submit()}>
-              <DownloadIcon size={14} /> {picked.length ? t(picked.length > 1 ? "download.btnOther" : "download.btnOne", { n: picked.length }) : t("download.btn")}
+            {problemCount > 0 && <div className="text-xs text-bad">{t("download.batchProblems", { n: problemCount })}</div>}
+            <button className="btn btn-primary w-full justify-center" disabled={!ready || !name || running} onClick={() => void submit()}>
+              <DownloadIcon size={14} /> {batch.length ? t("download.btnBatch", { n: batch.length }) : picked.length ? t(picked.length > 1 ? "download.btnOther" : "download.btnOne", { n: picked.length }) : t("download.btn")}
             </button>
             {error && <pre className="whitespace-pre-wrap text-sm text-bad">{error}</pre>}
           </div>

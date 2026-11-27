@@ -351,6 +351,8 @@ export const vi: Messages = {
   "datasets.confirmDelete": "Xóa {id}?",
   "datasets.emptyBefore": "Chưa có dataset nào.",
   "datasets.emptyAfter": "hoặc tạo dữ liệu mẫu.",
+  "datasets.multiSource": "nhiều source",
+  "datasets.multiSourceTitle": "Nhiều source và market; mở dataset để xem từng leg.",
 
   // market profiles
   "profiles.title": "Market profiles",
@@ -516,6 +518,24 @@ export const vi: Messages = {
   "download.noData": "Không có dữ liệu cho: {list}",
   "download.viewData": "Xem dữ liệu",
   "download.backtest": "Backtest",
+  "download.addToBatch": "Thêm vào batch",
+  "download.batchTitle": "Batch · {n} symbols",
+  "download.batchAbout": "Thêm symbols từ nhiều source và market vào một dataset, rồi đặt cho mỗi symbol tên của nó trong dataset.",
+  "download.batchPending": "Chưa có trong batch: đã chọn {n}. Bấm Thêm vào batch để đưa chúng vào.",
+  "download.batchColSource": "Source và market",
+  "download.batchColRaw": "Symbol gốc",
+  "download.batchColName": "Tên trong dataset",
+  "download.batchCollision": "{name} đang được dùng cho nhiều hơn một symbol",
+  "download.batchInvalid": "tên không hợp lệ: dùng 1 đến 64 chữ cái, chữ số, '_', '-' hoặc '.', bắt đầu bằng chữ cái hoặc chữ số",
+  "download.batchProblems": "Hãy sửa {n} lỗi về tên trước khi tải.",
+  "download.batchNoInterval": "{source} / {market} không có bars {interval}.",
+  "download.nameAria": "tên của {symbol} từ {source}",
+  "download.removeRowAria": "gỡ {symbol} khỏi {source}",
+  "download.applyTemplate": "Dùng {symbol}_{source}",
+  "download.applyTemplateAll": "Dùng {symbol}_{source} cho tất cả",
+  "download.resetName": "Đặt lại symbol gốc",
+  "download.resetNameAll": "Đặt lại tất cả về symbol gốc",
+  "download.btnBatch": "Tải batch ({n} symbols)",
 
   // dataset view
   "datasetView.tabData": "data",
@@ -570,6 +590,12 @@ export const vi: Messages = {
   "datasetView.duplicatesResolved": "đã xử lý {n} bars trùng",
   "datasetView.savedBefore": "Đã lưu",
   "datasetView.savedAfter": "({n} rows).",
+  "datasetView.legsSource": "nhiều source ({n} legs)",
+  "datasetView.legsTitle": "Các source và tên symbol",
+  "datasetView.legsColSource": "Source và market",
+  "datasetView.legsColRaw": "Symbol gốc",
+  "datasetView.legsColName": "Tên trong dataset",
+  "datasetView.legsColScale": "Price scale",
 
   // ohlcv store
   "ohlcv.barsTitle": "{n} bars",

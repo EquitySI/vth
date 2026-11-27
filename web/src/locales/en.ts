@@ -350,6 +350,8 @@ export const en = {
   "datasets.confirmDelete": "Delete {id}?",
   "datasets.emptyBefore": "No datasets yet.",
   "datasets.emptyAfter": "or create sample data.",
+  "datasets.multiSource": "multi-source",
+  "datasets.multiSourceTitle": "Several sources and markets; open the dataset to see each leg.",
 
   // market profiles
   "profiles.title": "Market profiles",
@@ -515,6 +517,24 @@ export const en = {
   "download.noData": "No data for: {list}",
   "download.viewData": "View data",
   "download.backtest": "Backtest",
+  "download.addToBatch": "Add to batch",
+  "download.batchTitle": "Batch · {n} symbols",
+  "download.batchAbout": "Add symbols from several sources and markets to one dataset, and give each the name it has in the dataset.",
+  "download.batchPending": "Not in the batch yet: {n} selected. Press Add to batch to include them.",
+  "download.batchColSource": "Source / market",
+  "download.batchColRaw": "Raw symbol",
+  "download.batchColName": "Name in dataset",
+  "download.batchCollision": "{name} is used by more than one symbol",
+  "download.batchInvalid": "not a valid name: use 1 to 64 letters, digits, '_', '-' or '.', starting with a letter or digit",
+  "download.batchProblems": "Resolve {n} name problems before downloading.",
+  "download.batchNoInterval": "{source} / {market} has no {interval} bars.",
+  "download.nameAria": "name of {symbol} from {source}",
+  "download.removeRowAria": "remove {symbol} from {source}",
+  "download.applyTemplate": "Apply {symbol}_{source}",
+  "download.applyTemplateAll": "Apply {symbol}_{source} to all",
+  "download.resetName": "Reset to raw symbol",
+  "download.resetNameAll": "Reset all to raw symbols",
+  "download.btnBatch": "Download the batch ({n} symbols)",
 
   // dataset view
   "datasetView.tabData": "data",
@@ -569,6 +589,12 @@ export const en = {
   "datasetView.duplicatesResolved": "{n} duplicate bars resolved",
   "datasetView.savedBefore": "Saved",
   "datasetView.savedAfter": "({n} rows).",
+  "datasetView.legsSource": "multi-source ({n} legs)",
+  "datasetView.legsTitle": "Sources and symbol names",
+  "datasetView.legsColSource": "Source / market",
+  "datasetView.legsColRaw": "Raw symbol",
+  "datasetView.legsColName": "Name in dataset",
+  "datasetView.legsColScale": "Price scale",
 
   // ohlcv store
   "ohlcv.barsTitle": "{n} bars",
