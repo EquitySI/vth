@@ -306,7 +306,7 @@ terminal, AI agents read it as it is, and `--json` gives the same content for pr
 | Rule | Reason |
 |---|---|
 | Command functions contain at most: parse, call one library function, render | Keeps logic testable without the CLI |
-| All output goes through `runner.py` (the `cmd` decorator prints the result, `_fail` the error) and `render.py` | One place for the envelope, the text form and exit codes |
+| Output goes through `runner.py` (the `cmd` decorator prints the result, `_fail` the error) and `render.py`. Also today: `runs export` writes its table to stdout itself, the text events of `data live` and `paper start` use `typer.echo`, and the bot guard (`services/bots/guard.py`) writes the envelope of a command it refuses | One place for the envelope, the text form and exit codes |
 | A command returns a `Result` and the runner prints it; `print` is denied by the linter (`ruff` rule `T20`); the Rust crates never print | stdout must stay clean for JSON |
 | Nothing heavy runs before a command needs it: `vth --help` and `vth version` do not read data, discover alphas or import user code | They stay fast |
 | A command never prompts for input unless stdin is a terminal and `--yes` was not given | Scripts must not hang |
@@ -314,8 +314,8 @@ terminal, AI agents read it as it is, and `--json` gives the same content for pr
 ## 8. Testing
 
 - Every command group has tests in `tests/cli/` that run the Typer app in process on a temporary
-  home: the text form, the `--json` envelope and the main error paths. A few tests run the installed
-  console script in a subprocess with a Python alpha.
+  home: the text form, the `--json` envelope and the main error paths. A few tests run the command in a
+  subprocess, as `python -m vector_trading.cli.main`; no test runs the installed console script yet.
 - Every error class has one test that checks exit code and `error.code`.
 - A test runs each `--json` command and asserts that stdout parses as a single JSON document and
   stderr contains no JSON.

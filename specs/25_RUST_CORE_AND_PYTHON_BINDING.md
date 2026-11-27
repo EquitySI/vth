@@ -5,7 +5,7 @@
 | **Status** | Ready. **Authoritative for the language split.** Where another spec names a Python module, this spec wins; the behaviour (rules, numbers, examples) in the other spec is unchanged. |
 | **Milestone** | M0 (workspace, binding, spike, error mapping), then each lane delivers its Rust modules in its own milestone |
 | **Owner lane** | RS (new), with FND |
-| **Code** | `Cargo.toml`, `crates/`, `vector_trading/` (the Python package: alpha host, services, CLI, server), `rust-toolchain.toml`, `deny.toml` |
+| **Code** | `Cargo.toml`, `crates/`, `vector_trading/` (the Python package: alpha host, services, CLI, server), `rust-toolchain.toml` |
 | **Decisions** | [D-46 to D-51](24_DECISIONS_AND_OPEN_QUESTIONS.md) (they replace D-39 to D-41), amended by [D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the application layer stays Python for now) |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [02 Architecture](02_ARCHITECTURE.md) |
 
@@ -94,7 +94,6 @@ layer around it stays Python until D-57 moves it.
 vth/
 ├── Cargo.toml                    # workspace: vt-core, vt-frame, vt-io, vt-py
 ├── rust-toolchain.toml           # pinned stable toolchain
-├── deny.toml                     # cargo-deny: allowed crates, licenses
 ├── crates/
 │   ├── vt-core/                  # pure: types, schema, error, profile, rules, panel, account, positions,
 │   │   └── src/                  #   reconciler, sim_account, risk/, sim/, metrics, progress, schedule
@@ -147,10 +146,13 @@ features = ["pyo3/abi3-py311"]
 | `vt-core`, `vt-frame` | Computation on in-memory data | Disk, network, database, process, environment, clock, PyO3, threads other than Rayon-free pure code |
 | `vt-io` | Disk, network, SQLite, YAML, environment-independent configuration | Depend on PyO3; place an order or call any exchange endpoint that is not public market data |
 | `vt-py` | Everything PyO3: the Python classes, the configuration objects, the error classes, the guard contexts | Contain business logic, or any `unsafe` without a `// SAFETY:` comment reviewed by the RS lead |
-| Python (`vector_trading/`) | The application layer of D-57: call `_core`, read the environment and settings, print (only `vector_trading/cli/`), install signal handlers (only `vector_trading/cli/main.py`) | Re-implement a rule that `_core` holds |
+| Python (`vector_trading/`) | The application layer of D-57: call `_core`, read the environment and settings; write stdout from `vector_trading/cli/` (also today: `services/bots/guard.py` writes the envelope of a bot command it refuses); install the command's signal handlers in `vector_trading/cli/main.py` (also today: the scheduler loop in `cli/commands/schedule_runs.py` installs its own stop handlers) | Re-implement a rule that `_core` holds |
 
 Crate dependencies point one way: `vt-core` and `vt-frame` (independent of each other except that
-`vt-frame` may use `vt-core::types`/`error`) <- `vt-io` <- `vt-py`. **[CI]** (`cargo deny`).
+`vt-frame` may use `vt-core::types`/`error`) <- `vt-io` <- `vt-py`. Cargo refuses a dependency cycle,
+and `crates/vt-core/tests/purity.rs` and `crates/vt-frame/tests/purity.rs` keep disk, network,
+process, environment, clock, printing and PyO3 code out of the two pure crates, and their manifests
+free of `vt-io` and `vt-py`. No `cargo deny` check exists yet: the repository has no `deny.toml`.
 
 ### 5.2 General rules
 
@@ -165,7 +167,7 @@ Crate dependencies point one way: `vt-core` and `vt-frame` (independent of each 
 | The ledger loop does not call Polars per bar; it works on flat arrays extracted once. | A Polars call costs far more than an array read |
 | Money, prices, quantities, weights are `f64` ([D-12](24_DECISIONS_AND_OPEN_QUESTIONS.md)); times are `i64` nanoseconds UTC; units in names (`slippage_bps`, `stop_loss_pct`). Rounding of quantities only in `reconciler::round_toward_zero`, of numbers for display only in the CLI's renderer (`vector_trading/cli/render.py`). | One place each |
 | The Rust crates never read environment variables; the Python settings and the CLI read them and pass explicit arguments. | No hidden inputs |
-| The Rust crates never print (`print_stdout` and `print_stderr` are denied); stdout is written only by the CLI runner ([Spec 13](13_CLI.md) section 7). **[CI]** | stdout belongs to the result |
+| The Rust crates never print (`print_stdout` and `print_stderr` are denied). In Python the CLI runner prints a command's result; [Spec 13](13_CLI.md) section 7 names the other writers of stdout. **[CI]** | stdout belongs to the result |
 | Network crates (`reqwest`, `tungstenite`) only in `vt-io`'s Binance modules; no order or account endpoint path anywhere (grep test). **[CI]** | [D-34](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-26](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
 | `cargo fmt`; every module starts with `//!`; public items have doc comments with units. **[CI]** | |
 
@@ -179,7 +181,7 @@ cheap). `_core` itself is private.
 |---|---|---|
 | `Series`, `DataFrame` (and the internal `Rolling`, `Ewm`) | `vt-frame` types wrapped as `#[pyclass]` in `vt-py` | Operators, methods, guards of [Spec 04](04_SERIES_AND_DATAFRAME_API.md); every heavy method runs with the GIL released |
 | `ta` | the `vt-frame::ta` operators exposed as a module of functions | `ta.ts_ema(...)`, `ta.cs_rank(...)`; metadata via `ta.list_operators()` |
-| `register_alpha`, `register_ta` | decorators implemented in `vt-py`, storing Python callables in the Rust registry | Section 7 |
+| `register_alpha`, `register_ta` | Python decorators: `register_alpha` in `vector_trading/host/` keeps each alpha in the host's registry, `register_ta` in `vector_trading/ta/` keeps each custom operator there ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | Section 7 |
 | `get_alpha`, `list_alphas`, `discover_alphas`, `load_file`, `evaluate` | `vector_trading/host/` (Python, [D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `AlphaSpec` is a Python dataclass |
 | `target_context` | `vt-frame` causality guard | A context manager |
 | `load_data`, `get_profile`, `list_profiles`, `load_profile_file` | `vt-io` and `vt-core` | Return `DataFrame` / `MarketProfile` |
@@ -202,7 +204,11 @@ While the application layer is Python ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md
 is `vector_trading/host/`: `registry.py` registers, discovers and import-checks alphas, and
 `evaluate.py` runs one with the guard and checks its output. The traits below do not exist yet; they
 are the seam a Rust orchestration layer calls when D-57 moves it, and only `vt-py` implements them
-with Python. The rules of the table hold for the Python host today.
+with Python. The table below holds the rules of that seam. The Python host differs from it today:
+registration, discovery and the import check are Python, with no part in `vt-py` (`registry.py` keeps
+the alphas in a Python dictionary, checks imports with the `ast` module and runs the file with
+`exec`); `evaluate` does not wrap an exception raised by alpha code in `AlphaError`, so it passes
+through unchanged; and custom operators are kept in `vector_trading/ta/`.
 
 ```rust
 pub trait AlphaProvider: Send + Sync {
@@ -267,9 +273,10 @@ in `vector_trading/cli/runner.py`, [Spec 13](13_CLI.md) section 3.4).
 | `Paper` | `PaperError` | `PAPER_ERROR` |
 | `Internal` | `InternalError` (outside the tree) | `INTERNAL` |
 
-A Rust panic is caught at the `vt-py` boundary (PyO3 turns it into a Python exception) and the CLI
-reports it as `INTERNAL` with exit code 2; clippy denies panics in library code, so this is a safety
-net only.
+A Rust panic is caught at the `vt-py` boundary: PyO3 turns it into `PanicException`. That class
+derives from `BaseException`, and the CLI runner catches only `Exception` and `KeyboardInterrupt`, so
+today a panic ends the command with a traceback and no error envelope; reporting it as `INTERNAL`
+with exit code 2 is not built yet. Clippy denies panics in library code, so none is expected.
 
 ## 10. Concurrency, signals, cancellation, progress
 
@@ -278,7 +285,7 @@ net only.
 | Threads | Sweeps run in `vector_trading/services/optimize.py`, today one combination after another. A parallel sweep runs independent combinations on a pool, each evaluating its alpha (GIL held for the Python code, released inside every `Series` method) and running the ledger without the GIL, and collects results by step index, so output equals one worker ([D-44](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | Cancel | `CancelToken` is an `Arc<AtomicBool>` from `vt-core`; long functions check it at least once per 1,000 bars, between combinations and between pages of a download. Cancelling completes within 2 seconds and leaves no partial output ([Spec 13](13_CLI.md) section 3.6). The Python `CancelToken` (library use from a notebook) wraps the same type. |
 | Signals | `vector_trading/cli/main.py` installs `SIGINT` and `SIGTERM` handlers that cancel the running command's token; the second `Ctrl-C` exits at once ([Spec 13](13_CLI.md) section 3.6). Library functions never touch signals. |
-| Progress | `ProgressEvent` callbacks; the CLI runner turns them into the stderr bar (terminal only) or NDJSON events ([Spec 13](13_CLI.md) section 3.5). Throttled to 10 per second, at least once per unit of work. Never called in the per-bar inner loop. |
+| Progress | `ProgressEvent` callbacks; the CLI runner turns them into the stderr bar (terminal only) or NDJSON events ([Spec 13](13_CLI.md) section 3.5). The runner sends every call it gets: it has no rate limit. Never called in the per-bar inner loop. |
 
 ## 11. Determinism
 
@@ -299,7 +306,7 @@ the prefix test and by running twice in the invariants suite.
 | Release profile | `lto = "thin"`, `codegen-units = 1`, `panic = "unwind"` (the boundary guard needs it). |
 | Embedded data | The built-in `binance_spot.yaml` and the SQL migrations are embedded in the binary (`include_str!`). |
 | Build time | Compiling the Polars crate is slow. CI caches `target/` (`Swatinem/rust-cache`) and the feature set stays minimal ([R-13](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
-| Start-up | `vth` starts the Python interpreter and builds the Typer command tree; the services and `_core` load when a command runs. `vth version` and `vth --help` never import the alphas or load Polars data; target in section 14. |
+| Start-up | `vth` starts the Python interpreter and imports `vector_trading`, which loads `_core`, `ta` and the alpha host, then builds the Typer command tree. For every command `main()` also loads the bot guard (`vector_trading.services.bots` and what it imports). The other services a command calls load when it runs. `vth version` and `vth --help` never import the alphas or load Polars data; target in section 14. |
 | Without Rust | There is no pure-Python fallback. A source install without a toolchain fails at build time with the `rustup` hint. |
 
 ## 13. Testing
@@ -310,9 +317,9 @@ the prefix test and by running twice in the invariants suite.
 | Property tests | `proptest` | The properties of [Spec 20](20_TESTING_AND_QUALITY.md) section 5, plus the prefix property of every operator and every kernel against a slow reference |
 | Golden tests | `tests/golden/` read by `cargo test` and `pytest` | [Spec 10](10_BACKTEST_ENGINE.md) section 9 scenarios, CLI Markdown and JSON snapshots (`insta`) |
 | CLI tests | `tests/cli/` | Every command group through the Typer app in process on a temporary home: the text form, the `--json` envelope, every error code and exit code, NDJSON events, the cancel path ([Spec 13](13_CLI.md) section 8) |
-| Alpha host and Python tests | `tests/python/` | The playbook alphas run through the Python host and pass `check`; decorator rules and error cases; `Series` operators from Python (two-thread isolation of the guard); GIL release; stubs (`mypy.stubtest`); the console script end to end in a subprocess (SIGTERM gives exit code 4) |
+| Alpha host and Python tests | `tests/python/` | The playbook alphas run through the Python host and pass `check`; decorator rules and error cases; `Series` operators from Python (two-thread isolation of the guard); GIL release; stubs (`mypy.stubtest`). End-to-end runs of the command in a subprocess are in `tests/cli/`, as `python -m vector_trading.cli.main`; a test of the installed console script, and one where SIGTERM gives exit code 4, are not written yet |
 | Determinism | Rust and Python | Byte-identical outputs, thread-count invariance, platform agreement |
-| Invariants I1 to I10 | `tests/python/` | On the real stack, with the playbook alphas ([Spec 20](20_TESTING_AND_QUALITY.md)) |
+| Invariants I1 to I10 | `tests/python/` | Not written as a suite yet: [Spec 20](20_TESTING_AND_QUALITY.md) section 4 asks for them on the real stack with the playbook alphas. I9 also needs the JSON Schema files, which do not exist ([Spec 13](13_CLI.md) section 5) |
 | Benchmarks | `criterion` | Budgets of section 14 |
 
 Coverage: `cargo llvm-cov` at least 90% for `vt-core` and `vt-frame`, 85% for `vt-io`; no Python
