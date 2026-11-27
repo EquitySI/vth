@@ -20,6 +20,7 @@ from vector_trading.cli.commands import (
     core,
     data,
     departments,
+    export,
     live,
     paper,
     profiles,
@@ -56,6 +57,7 @@ departments.add(app)
 connectors.add(app)
 live.add(app)
 exec_.add(app)
+export.add(app)
 
 
 def root_command() -> Any:

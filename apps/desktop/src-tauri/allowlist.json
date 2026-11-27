@@ -424,6 +424,22 @@
     "stream": false
   },
   {
+    "name": "export keys create",
+    "stream": false
+  },
+  {
+    "name": "export keys list",
+    "stream": false
+  },
+  {
+    "name": "export keys revoke",
+    "stream": false
+  },
+  {
+    "name": "export keys show",
+    "stream": false
+  },
+  {
     "name": "metrics list",
     "stream": false
   },
