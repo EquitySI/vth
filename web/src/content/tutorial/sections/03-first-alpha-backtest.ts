@@ -10,11 +10,11 @@ export const lesson03FirstAlphaBacktest: TutorialLesson = {
   topic: "usage",
   readMinutes: 16,
   keyTerms: [
-    "pbt data sample",
-    "pbt data inspect",
-    "pbt data download",
-    "pbt ohlcv sync",
-    "pbt backtest",
+    "vth data sample",
+    "vth data inspect",
+    "vth data download",
+    "vth ohlcv sync",
+    "vth backtest",
     "Alpha",
     "register_alpha",
     "equity curve",
@@ -30,27 +30,27 @@ export const lesson03FirstAlphaBacktest: TutorialLesson = {
     },
     {
       kind: "paragraph",
-      text: "Để bắt đầu nghiên cứu một chiến lược quant, bước đầu tiên luôn là chuẩn bị dữ liệu lịch sử sạch và được định dạng chuẩn. VectorTrading hỗ trợ tải dữ liệu trực tiếp từ các sàn hoặc tạo dữ liệu mẫu ngẫu nhiên để kiểm thử.",
+      text: "Để bắt đầu nghiên cứu một chiến lược quant, bước đầu tiên luôn là chuẩn bị dữ liệu lịch sử sạch và được định dạng chuẩn. Vector Trading Harness hỗ trợ tải dữ liệu trực tiếp từ các sàn hoặc tạo dữ liệu mẫu ngẫu nhiên để kiểm thử.",
     },
     {
       kind: "code",
       language: "bash",
       title: "Các lệnh CLI chuẩn bị dữ liệu lịch sử",
       code: `# 1. Tạo tập dữ liệu mẫu tổng hợp (mặc định lưu tại data/sample_panel.parquet với dataset id 'sample_panel')
-pbt data sample
+vth data sample
 
 # 2. Kiểm tra schema, số dòng và dải thời gian của file Parquet (theo đường dẫn) hoặc xem theo dataset id
-pbt data inspect data/sample_panel.parquet
-pbt data show sample_panel
+vth data inspect data/sample_panel.parquet
+vth data show sample_panel
 
 # 3. Hoặc tải dữ liệu thực tế từ Binance Spot (market spot-usdt, khung 1 ngày)
-pbt data download --source binance --market spot-usdt --symbols BTCUSDT,ETHUSDT,SOLUSDT --interval 1d --id crypto_1d
+vth data download --source binance --market spot-usdt --symbols BTCUSDT,ETHUSDT,SOLUSDT --interval 1d --id crypto_1d
 
 # 4. Đồng bộ các dataset đã tải vào kho OHLCV store tập trung
-pbt ohlcv sync
+vth ohlcv sync
 
 # 5. Kiểm tra catalog các thanh bar đã sẵn sàng để truy vấn
-pbt ohlcv catalog`,
+vth ohlcv catalog`,
     },
     {
       kind: "paragraph",
@@ -62,7 +62,7 @@ pbt ohlcv catalog`,
     },
     {
       kind: "paragraph",
-      text: "Trong VectorTrading, một chiến lược alpha là một hàm Python thuần tuý được đánh dấu bằng decorator @register_alpha. Hàm này nhận vào tham số đầu tiên là một DataFrame (được bọc từ Rust Polars, không phải pandas) và trả về một Series biểu thị trọng số mục tiêu (target weights) phân bổ cho từng mã tài sản.",
+      text: "Trong Vector Trading Harness, một chiến lược alpha là một hàm Python thuần tuý được đánh dấu bằng decorator @register_alpha. Hàm này nhận vào tham số đầu tiên là một DataFrame (được bọc từ Rust Polars, không phải pandas) và trả về một Series biểu thị trọng số mục tiêu (target weights) phân bổ cho từng mã tài sản.",
     },
     {
       kind: "code",
@@ -112,7 +112,7 @@ def sample_momentum(
     },
     {
       kind: "heading",
-      text: "3. Thực thi Backtest qua CLI (pbt backtest)",
+      text: "3. Thực thi Backtest qua CLI (vth backtest)",
     },
     {
       kind: "paragraph",
@@ -123,10 +123,10 @@ def sample_momentum(
       language: "bash",
       title: "Các câu lệnh chạy backtest trong thực tế",
       code: `# Chạy backtest với tên alpha đã đăng ký trong alphas/ và dataset id trong data/
-pbt backtest --alpha sample_momentum --dataset sample_panel --profile binance_spot
+vth backtest --alpha sample_momentum --dataset sample_panel --profile binance_spot
 
 # Chạy trực tiếp từ tệp Python (--source / -s) và ghi đè tham số với --param / -P
-pbt backtest --source alphas/sample_momentum.py \\
+vth backtest --source alphas/sample_momentum.py \\
   --dataset sample_panel \\
   --profile binance_spot \\
   --param lookback=30 \\
@@ -135,7 +135,7 @@ pbt backtest --source alphas/sample_momentum.py \\
   --to 2024-12-31
 
 # Xuất báo cáo dưới dạng JSON chuẩn để tích hợp vào pipeline CI/CD
-pbt backtest --alpha sample_momentum --dataset sample_panel --profile binance_spot --json`,
+vth backtest --alpha sample_momentum --dataset sample_panel --profile binance_spot --json`,
     },
     {
       kind: "heading",
@@ -229,7 +229,7 @@ pbt backtest --alpha sample_momentum --dataset sample_panel --profile binance_sp
         },
         {
           term: "MetricsGrid",
-          meaning: "Thành phần giao diện trong VectorTrading hiển thị hệ thống 19 chỉ số hiệu năng và rủi ro chuẩn.",
+          meaning: "Thành phần giao diện trong Vector Trading Harness hiển thị hệ thống 19 chỉ số hiệu năng và rủi ro chuẩn.",
         },
         {
           term: "RiskPanel",

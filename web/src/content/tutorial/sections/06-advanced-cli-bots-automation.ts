@@ -10,7 +10,7 @@ export const lesson06AdvancedCliBotsAutomation: TutorialLesson = {
   topic: "platform",
   readMinutes: 22,
   keyTerms: [
-    "pbt",
+    "vth",
     "JSON schema",
     "Bots",
     "Schedules",
@@ -18,7 +18,7 @@ export const lesson06AdvancedCliBotsAutomation: TutorialLesson = {
     "Father",
     "Chief of staff",
     "ExecutionAlgo",
-    "exec-contrib",
+    "vth-exec-contrib",
     "client_order_id",
     "idempotency",
     "venue-template",
@@ -27,16 +27,16 @@ export const lesson06AdvancedCliBotsAutomation: TutorialLesson = {
   blocks: [
     {
       kind: "heading",
-      text: "1. Tự Động Hoá Cấp Độ Production với pbt JSON Schemas",
+      text: "1. Tự Động Hoá Cấp Độ Production với vth JSON Schemas",
     },
     {
       kind: "paragraph",
-      text: "VectorTrading được thiết kế theo nguyên lý 'The CLI is the one interface' (Quyết định D-69). Mọi câu lệnh của pbt đều hỗ trợ cờ --json để xuất kết quả dưới dạng cấu trúc phong bì chuẩn (envelope format) với định danh schema phiên bản hóa rõ ràng theo từng lệnh — ví dụ vt.backtest.v1, vt.optimize.v1, vt.check.v1, vt.runs.list.v1, vt.bots.schedules.add.v1, vt.exec.run.v1, và vt.error.v1 khi có lỗi. Điều này cho phép các kỹ sư DevOps và Quant dễ dàng viết kịch bản bash/Python để tích hợp vào hệ thống CI/CD tự động.",
+      text: "Vector Trading Harness được thiết kế theo nguyên lý 'The CLI is the one interface' (Quyết định D-69). Mọi câu lệnh của vth đều hỗ trợ cờ --json để xuất kết quả dưới dạng cấu trúc phong bì chuẩn (envelope format) với định danh schema phiên bản hóa rõ ràng theo từng lệnh — ví dụ vt.backtest.v1, vt.optimize.v1, vt.check.v1, vt.runs.list.v1, vt.bots.schedules.add.v1, vt.exec.run.v1, và vt.error.v1 khi có lỗi. Điều này cho phép các kỹ sư DevOps và Quant dễ dàng viết kịch bản bash/Python để tích hợp vào hệ thống CI/CD tự động.",
     },
     {
       kind: "code",
       language: "json",
-      title: "Cấu trúc phong bì chuẩn (Standard JSON Envelope) trả về từ pbt --json",
+      title: "Cấu trúc phong bì chuẩn (Standard JSON Envelope) trả về từ vth --json",
       code: `{
   "ok": true,
   "schema": "vt.backtest.v1",
@@ -63,7 +63,7 @@ export const lesson06AdvancedCliBotsAutomation: TutorialLesson = {
 set -euo pipefail
 
 # Chạy backtest với cờ --json ở cuối lệnh và trích xuất Sharpe ratio cùng Max Drawdown (số âm) qua jq
-RESULT=$(pbt backtest --alpha sample_momentum --dataset sample_panel --profile binance_spot --json)
+RESULT=$(vth backtest --alpha sample_momentum --dataset sample_panel --profile binance_spot --json)
 
 SHARPE=$(echo "$RESULT" | jq -r '.data.metrics.sharpe_ratio')
 MAX_DD=$(echo "$RESULT" | jq -r '.data.metrics.max_drawdown')
@@ -84,7 +84,7 @@ fi`,
     },
     {
       kind: "paragraph",
-      text: "Để quản lý một quỹ định lượng hoặc danh mục lớn với hàng chục chiến lược hoạt động liên tục, VectorTrading cung cấp mô hình tổ chức Bot Mode:",
+      text: "Để quản lý một quỹ định lượng hoặc danh mục lớn với hàng chục chiến lược hoạt động liên tục, Vector Trading Harness cung cấp mô hình tổ chức Bot Mode:",
     },
     {
       kind: "bullets",
@@ -101,24 +101,24 @@ fi`,
       language: "bash",
       title: "Các câu lệnh quản lý Bots và Schedules qua CLI",
       code: `# Liệt kê danh sách các bot đang hoạt động trong hệ thống
-pbt bots list
+vth bots list
 
 # Tạo phòng ban và một bot mới (ID chỉ dùng chữ thường, số và dấu gạch ngang)
-pbt departments create quant-research --name "Quant Research"
-pbt bots create momentum-specialist --name "Momentum Specialist" --department quant-research
+vth departments create quant-research --name "Quant Research"
+vth bots create momentum-specialist --name "Momentum Specialist" --department quant-research
 
 # Lưu prompt vào files/ của bot rồi gắn lịch tự động bằng --prompt-file (hoặc truyền '-' từ stdin)
-pbt bots files write momentum-specialist prompts/daily-rebalance.md - < prompt.md
-pbt bots schedules add momentum-specialist daily-rebalance \\
+vth bots files write momentum-specialist prompts/daily-rebalance.md - < prompt.md
+vth bots schedules add momentum-specialist daily-rebalance \\
   --cron "0 8 * * 1-5" \\
   --prompt-file prompts/daily-rebalance.md
 
 # Hoặc đọc trực tiếp prompt từ stdin qua tham số '-'
-pbt bots schedules add momentum-specialist daily-rebalance - \\
+vth bots schedules add momentum-specialist daily-rebalance - \\
   --cron "0 8 * * 1-5" <<< "Kiểm tra dữ liệu mới, tính toán tỷ trọng alpha và rebalance danh mục"
 
 # Xem lịch sử các lượt chạy theo lịch trình của bot
-pbt bots schedules runs momentum-specialist`,
+vth bots schedules runs momentum-specialist`,
     },
     {
       kind: "heading",
@@ -126,7 +126,7 @@ pbt bots schedules runs momentum-specialist`,
     },
     {
       kind: "paragraph",
-      text: "Bên cạnh 5 thuật toán thực thi có sẵn (market, limit, best-bid-ask, twap, vwap), VectorTrading cho phép lập trình viên tự phát triển các thuật toán chia nhỏ lệnh độc quyền (như Iceberg, Sniper, Percent-of-Volume POV) thông qua giao diện ExecutionAlgo protocol (Spec 35 §4):",
+      text: "Bên cạnh 5 thuật toán thực thi có sẵn (market, limit, best-bid-ask, twap, vwap), Vector Trading Harness cho phép lập trình viên tự phát triển các thuật toán chia nhỏ lệnh độc quyền (như Iceberg, Sniper, Percent-of-Volume POV) thông qua giao diện ExecutionAlgo protocol (Spec 35 §4):",
     },
     {
       kind: "code",
@@ -228,7 +228,7 @@ class CustomIcebergAlgo:
       kind: "callout",
       tone: "tip",
       title: "Kiểm định chất lượng Connector trước khi release",
-      text: "Chạy lệnh pbt connectors doctor <venue>:<account> trên môi trường Sandbox để xác nhận mọi bài kiểm tra ping mạng, kiểm tra quyền API, đối soát số dư và mô phỏng gửi/hủy lệnh đều đạt kết quả xanh trước khi đưa vào vận hành.",
+      text: "Chạy lệnh vth connectors doctor <venue>:<account> trên môi trường Sandbox để xác nhận mọi bài kiểm tra ping mạng, kiểm tra quyền API, đối soát số dư và mô phỏng gửi/hủy lệnh đều đạt kết quả xanh trước khi đưa vào vận hành.",
     },
     {
       kind: "terms",

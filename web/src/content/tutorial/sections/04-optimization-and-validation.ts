@@ -17,7 +17,7 @@ export const lesson04OptimizationAndValidation: TutorialLesson = {
     "overfitting",
     "survivorship bias",
     "Optimize",
-    "pbt optimize",
+    "vth optimize",
     "Heatmap",
     "objective",
     "constraint",
@@ -33,7 +33,7 @@ export const lesson04OptimizationAndValidation: TutorialLesson = {
     },
     {
       kind: "table",
-      headers: ["Hiện tượng sai lệch (Bias)", "Cơ chế phát sinh lỗi", "Hậu quả thực tế", "Giải pháp phòng ngừa trong VectorTrading"],
+      headers: ["Hiện tượng sai lệch (Bias)", "Cơ chế phát sinh lỗi", "Hậu quả thực tế", "Giải pháp phòng ngừa trong Vector Trading Harness"],
       rows: [
         [
           "overfitting (Curve Fitting)",
@@ -92,18 +92,18 @@ export const lesson04OptimizationAndValidation: TutorialLesson = {
     },
     {
       kind: "heading",
-      text: "4. Thực Thi Grid Search Với pbt optimize",
+      text: "4. Thực Thi Grid Search Với vth optimize",
     },
     {
       kind: "paragraph",
-      text: "VectorTrading cung cấp công cụ tối ưu hóa không gian tham số tốc độ cao qua lệnh pbt optimize. Bạn khai báo lưới quét cho từng tham số bằng các cờ --grid (-g) lặp lại theo cú pháp name=8..16:2 hoặc name=[1,2,3], lựa chọn hàm mục tiêu (--objective) và áp đặt ràng buộc giữa các tham số (--constraint, chỉ được tham chiếu tên tham số của alpha chứ không tham chiếu tên chỉ số hiệu năng như max_drawdown):",
+      text: "Vector Trading Harness cung cấp công cụ tối ưu hóa không gian tham số tốc độ cao qua lệnh vth optimize. Bạn khai báo lưới quét cho từng tham số bằng các cờ --grid (-g) lặp lại theo cú pháp name=8..16:2 hoặc name=[1,2,3], lựa chọn hàm mục tiêu (--objective) và áp đặt ràng buộc giữa các tham số (--constraint, chỉ được tham chiếu tên tham số của alpha chứ không tham chiếu tên chỉ số hiệu năng như max_drawdown):",
     },
     {
       kind: "code",
       language: "bash",
-      title: "Các câu lệnh tối ưu hoá tham số bằng pbt optimize",
+      title: "Các câu lệnh tối ưu hoá tham số bằng vth optimize",
       code: `# Quét lưới tham số lookback, ema_span và rsi_max với mục tiêu tối đa hóa Sharpe ratio
-pbt optimize --alpha sample_momentum \\
+vth optimize --alpha sample_momentum \\
   --dataset sample_panel \\
   --profile binance_spot \\
   --grid "lookback=[10,20,30]" \\
@@ -114,7 +114,7 @@ pbt optimize --alpha sample_momentum \\
   --min-trades 15
 
 # Chạy từ tệp nguồn (--source) với --constraint chỉ tham chiếu tên tham số alpha (ví dụ lookback < ema_span)
-pbt optimize --source alphas/sample_momentum.py \\
+vth optimize --source alphas/sample_momentum.py \\
   --dataset sample_panel \\
   --profile binance_spot \\
   --grid "lookback=10..30:5" \\

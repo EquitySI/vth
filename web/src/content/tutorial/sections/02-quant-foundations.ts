@@ -42,8 +42,8 @@ export const lesson02QuantFoundations: TutorialLesson = {
     {
       kind: "callout",
       tone: "info",
-      title: "Quy ước thời gian trong VectorTrading",
-      text: "Mọi mốc thời gian datetime trong VectorTrading đều là UTC và luôn đại diện cho thời điểm ĐÓNG thanh bar (bar close timestamp). Ví dụ, thanh bar 1 giờ ghi nhận mốc 10:00:00Z bao gồm toàn bộ giao dịch diễn ra từ 09:00:00.000Z đến 10:00:00.000Z.",
+      title: "Quy ước thời gian trong Vector Trading Harness",
+      text: "Mọi mốc thời gian datetime trong Vector Trading Harness đều là UTC và luôn đại diện cho thời điểm ĐÓNG thanh bar (bar close timestamp). Ví dụ, thanh bar 1 giờ ghi nhận mốc 10:00:00Z bao gồm toàn bộ giao dịch diễn ra từ 09:00:00.000Z đến 10:00:00.000Z.",
     },
     {
       kind: "heading",
@@ -55,7 +55,7 @@ export const lesson02QuantFoundations: TutorialLesson = {
     },
     {
       kind: "paragraph",
-      text: "VectorTrading đặt ra hai quy tắc causality tối thượng được cưỡng chế trực tiếp từ tầng Rust core:",
+      text: "Vector Trading Harness đặt ra hai quy tắc causality tối thượng được cưỡng chế trực tiếp từ tầng Rust core:",
     },
     {
       kind: "bullets",
@@ -67,7 +67,7 @@ export const lesson02QuantFoundations: TutorialLesson = {
     {
       kind: "callout",
       tone: "warning",
-      title: "Quy tắc 5 của VectorTrading Review",
+      title: "Quy tắc 5 của Vector Trading Harness Review",
       text: "Tuyệt đối không sử dụng các hàm thống kê toàn cột như df['close'].mean() hay các hàm lọc hai chiều (centered moving averages, Savitzky-Golay filter). Mọi phép tính phải là quá khứ thuần tuý (backward-looking).",
     },
     {
@@ -80,7 +80,7 @@ export const lesson02QuantFoundations: TutorialLesson = {
     },
     {
       kind: "table",
-      headers: ["Khái niệm", "Ý nghĩa trong Quant", "Cơ chế mô phỏng trong VectorTrading"],
+      headers: ["Khái niệm", "Ý nghĩa trong Quant", "Cơ chế mô phỏng trong Vector Trading Harness"],
       rows: [
         [
           "market order",
@@ -110,7 +110,7 @@ export const lesson02QuantFoundations: TutorialLesson = {
     },
     {
       kind: "paragraph",
-      text: "Đầu ra của hàm alpha trong VectorTrading là một Series biểu thị trọng số mục tiêu (target weights) cho từng tài sản. Từ trọng số này, hệ thống sẽ tính toán số lượng hợp đồng hoặc cổ phiếu cần tái cân bằng:",
+      text: "Đầu ra của hàm alpha trong Vector Trading Harness là một Series biểu thị trọng số mục tiêu (target weights) cho từng tài sản. Từ trọng số này, hệ thống sẽ tính toán số lượng hợp đồng hoặc cổ phiếu cần tái cân bằng:",
     },
     {
       kind: "bullets",
