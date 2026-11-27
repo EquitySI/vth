@@ -318,10 +318,10 @@ positions (they need venue polling).
   (section 5.3).
 * After every other export route, and before the web UI fallback, `create_app` registers
   `/api/v1/export/{rest:path}` for `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`,
-  in both modes. It depends on `require_key`, then answers 404 `NOT_FOUND`. It arrives with the
-  guard's deferral, so no build defers a request that no key check decides. A deferred request
-  never runs a handler that skips the key check, and never reaches the web UI fallback. Export
-  routes added later are registered ahead of it.
+  in both modes. It depends on `require_key`, then answers 404 `NOT_FOUND`. It is in place no
+  later than the first export route; until then there is no export route to protect. With it, a
+  deferred request never runs a handler that skips the key check, and never reaches the web UI
+  fallback. Export routes added later are registered ahead of it.
 * `OAUTH_DISCOVERY_PREFIXES = ("/.well-known/oauth-protected-resource",
   "/.well-known/oauth-authorization-server")` are outside the prefix and answer 404 (section 7.3).
 
@@ -641,10 +641,10 @@ separate design with its own CCR and a money-path review:
 | `tests/python/test_export_events.py` (EVT-03) | every projection on rows of the real shapes; a poison row (`fields`, `session`, `note`, `message`, `details`, `reason`, `warnings`, `options`, `password`, a fake credential) leaks nothing; `TOPICS` equals a literal copy of table 3.1 |
 | `tests/python/test_export_feed.py` (EVT-03) | ids, topic filter, resume, reset (other boot, too old, malformed), overflow, a raising source does not stop the others, snapshot id `""`, `recent`, `stop` |
 | `tests/python/test_origins_export.py` (EVT-04) | the guard's export-path outcomes: a foreign origin and a read-rule refusal are deferred only under the exact prefix; a websocket handshake there is refused as on any other path; `null`, repeated and malformed origins still get 403; near-misses of the prefix are not export paths |
-| `tests/api/test_export_auth.py` (EVT-04) | each step of 5.3, local and remote, on probe routes that the test puts ahead of the app's own routes, so the catch-all never shadows them; 20 requests from an unlisted origin with wrong keys count no failure, and a client with a valid key still gets 200; in both modes the same for 20 cross-site requests without an `Origin` that carry Fetch Metadata, while remote requests without it are counted; an unrouted export path gets 401 without a key and 404 `NOT_FOUND` with one, never the web UI; `X-Forwarded-For` does not change the address; in remote mode under the root path `/api/v1/export` the gateway still needs a device token; no request creates `keys.sqlite3`; CORS and preflight; 10 failures give 429; an export key does not open `/api/v1/cli`; a device token does not open an export path |
+| `tests/api/test_export_auth.py` (EVT-04) | each step of 5.3, local and remote, on probe routes that the test puts ahead of the app's own routes, so the catch-all never shadows them; 20 requests from an unlisted origin with wrong keys count no failure, and a client with a valid key still gets 200; in both modes the same for 20 cross-site requests without an `Origin` that carry Fetch Metadata, while remote requests without it are counted; `X-Forwarded-For` does not change the address; in remote mode under the root path `/api/v1/export` the gateway still needs a device token; no request creates `keys.sqlite3`; CORS and preflight; 10 failures give 429; an export key does not open `/api/v1/cli`; a device token does not open an export path |
 | `tests/api/test_access_log.py` (EVT-04) | `key=` and `%6Bey=` redacted, `monkey=` kept, the filter installed once |
 | `tests/python/test_export_sources.py` (EVT-05) | each source on stores written by the real writers; partial lines, truncation, replacement, late files and databases; polls leave database bytes and modification times unchanged; polls succeed with a connector whose every venue method raises and leave `*.enc` files unchanged; an account whose connector is not installed still appears |
-| `tests/api/test_export_sse.py` (EVT-06) | the frames of 6.3; resume and reset; 400, 403, 429 and 503; `revoked` within the patched interval; `overflow`; `?key=` only here; remote mode serves the route with an export key and no device token; every HTTP route under the prefix, whatever its method, answers 401 without a key |
+| `tests/api/test_export_sse.py` (EVT-06) | the frames of 6.3; resume and reset; 400, 403, 429 and 503; `revoked` within the patched interval; `overflow`; `?key=` only here; remote mode serves the route with an export key and no device token; every HTTP route under the prefix, whatever its method, answers 401 without a key; an unrouted export path gets 401 without a key and 404 `NOT_FOUND` with one, never the web UI |
 | `tests/cli/test_serve_export.py` (EVT-06) | the banner line in both modes; local `serve`, `ui` and remote `serve` start uvicorn with `proxy_headers=False` |
 | `tests/python/test_export_topics_contract.py` (EVT-06) | the topic names of `services.export.TOPICS` equal `services.export_keys.TOPICS` |
 | `tests/python/test_export_mcp.py` (EVT-07) | golden pairs per era (discover, initialize, `tools/list`, `tools/call`, `ping`, notifications); errors -32020, -32022, -32601 with 404, -32602, -32600, -32700; exactly the seven tools with the read-only annotations; topic gating; output keys within table 3.1; tools succeed with a connector whose every venue method raises |
