@@ -627,10 +627,29 @@ mod tests {
                 0.0
             };
             let increase = round_toward_zero((case.delta - part).abs(), lot);
-            let skip = usize::from(reducing);
-            for intent in case.intents.iter().skip(skip) {
-                prop_assert_eq!(intent.delta_qty.abs(), increase);
-            }
+            // A size filter (`BELOW_*`) drops the whole symbol, so it has no order at all.
+            let dropped = case.rejections.iter().any(|r| {
+                matches!(
+                    r.code,
+                    RejectCode::BelowTolerance
+                        | RejectCode::BelowMinQty
+                        | RejectCode::BelowMinNotional
+                )
+            });
+            let skip = usize::from(reducing && !dropped);
+            let ordered: Vec<f64> = case
+                .intents
+                .iter()
+                .skip(skip)
+                .map(|i| i.delta_qty.abs())
+                .collect();
+            // The whole list, so that a missing increase order fails too.
+            let expected = if increase > 0.0 && !dropped {
+                vec![increase]
+            } else {
+                Vec::new()
+            };
+            prop_assert_eq!(ordered, expected);
         }
 
         /// With any room, a `NO_CASH` row cuts at least one whole lot from the rounded change.
