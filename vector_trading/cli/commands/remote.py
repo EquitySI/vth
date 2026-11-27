@@ -8,7 +8,7 @@ import typer
 from vector_trading.cli import render
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
-from vector_trading.services.remote import pairing, qr, remote_dir
+from vector_trading.services.remote import pairing, remote_dir
 from vector_trading.services.remote.address import classify
 from vector_trading.services.remote.link import build_link
 from vector_trading.services.remote.server_json import is_server_live, read_server_json
@@ -86,6 +86,8 @@ def add(app: typer.Typer) -> None:
         code_display = pairing.format_code(code_rec.code)
         link = build_link(adv_host, adv_port, code_rec.code, name, fp=fp)
         network = classify(adv_host)
+        from vector_trading.services.remote import qr
+
         qr_text = qr.render(link)
 
         data = {
