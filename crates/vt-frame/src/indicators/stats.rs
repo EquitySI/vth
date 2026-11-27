@@ -1,10 +1,10 @@
 //! Rolling statistics (Spec 05, section 4.5 and 5), as Polars expressions.
 //!
 //! Window statistics use the native Polars rolling kernels (`rolling_sum`, `rolling_var`,
-//! `rolling_median`, `rolling_quantile`, `rolling_rank`, `rolling_skew`, `rolling_kurtosis`,
-//! `rolling_corr`, `rolling_cov`). The two statistics without a native kernel, the median
-//! absolute deviation is a Polars `rolling_map`, and the rolling Spearman correlation is a loop
-//! kernel.
+//! `rolling_median`, `rolling_quantile`, `rolling_rank`, `rolling_skew`, `rolling_corr`,
+//! `rolling_cov`). The two statistics without a native kernel, the median absolute deviation is
+//! a Polars `rolling_map`, and the rolling Spearman correlation is a loop kernel. The kurtosis
+//! is a sum of shifted copies, because the sliding kernel loses precision on price levels.
 
 use polars::polars_compute::rolling::{RollingQuantileParams, RollingRankMethod};
 use polars::prelude::*;
@@ -124,17 +124,32 @@ pub fn skew(data: &[f64], window: usize) -> Vec<f64> {
     })
 }
 
-/// Rolling sample excess kurtosis (bias-corrected).
+/// Rolling sample excess kurtosis (bias-corrected), null when the window has no dispersion.
+///
+/// Two passes over shifted copies of the window, measured from the newest bar (a difference
+/// of two nearby floats is exact): the mean first, then the central moments. Sliding power sums
+/// (Polars `rolling_kurtosis`) cancel catastrophically when the level is large next to the
+/// spread, such as prices near 100 that move by 0.1.
 pub fn kurtosis(data: &[f64], window: usize) -> Vec<f64> {
+    if window < 4 {
+        return vec![f64::NAN; data.len()];
+    }
+    let n = window as f64;
     eval1(&[data], |c| {
-        let options = RollingOptionsFixedWindow {
-            fn_params: Some(RollingFnParams::Kurtosis {
-                fisher: true,
-                bias: false,
-            }),
-            ..opts(window, window)
-        };
-        accumulating(c[0].clone().rolling_kurtosis(options))
+        let lags: Vec<Expr> = (0..window)
+            .map(|k| shift(c[0].clone(), k as i64) - c[0].clone())
+            .collect();
+        let total = |terms: Vec<Expr>| terms.into_iter().reduce(|a, b| a + b).unwrap_or_else(null);
+        let mean = windowed(total(lags.clone()) / f(n), window);
+        let deviations: Vec<Expr> = lags.into_iter().map(|x| x - mean.clone()).collect();
+        let squares: Vec<Expr> = deviations.iter().map(|d| d.clone() * d.clone()).collect();
+        let m2 = windowed(total(squares.clone()), window);
+        let m4 = total(squares.into_iter().map(|q| q.clone() * q).collect());
+        let scale = (n + 1.0) * n * (n - 1.0) / ((n - 2.0) * (n - 3.0));
+        let shift_back = 3.0 * (n - 1.0) * (n - 1.0) / ((n - 2.0) * (n - 3.0));
+        when(m2.clone().gt(f(0.0)))
+            .then(f(scale) * m4 / (m2.clone() * m2) - f(shift_back))
+            .otherwise(null())
     })
 }
 
@@ -321,4 +336,39 @@ pub fn sortino(close: &[f64], window: usize, periods_per_year: f64, rf: f64) -> 
             .then(sma(excess, window) / dd.clone() * f(libm::sqrt(periods_per_year)))
             .otherwise(when(dd.is_null()).then(null()).otherwise(f(0.0)))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kurtosis_is_accurate_on_a_large_level_with_a_small_spread() {
+        // Exact sample excess kurtosis of each 6-bar window, computed with rational arithmetic
+        // from these same f64 inputs.
+        let x = [
+            10000.013, 9999.979, 10000.007, 10000.035, 9999.988, 10000.004, 9999.972, 10000.019,
+        ];
+        let expected = [0.19243628511834746, 0.2067605174889358, -0.2749511536924101];
+        let out = kurtosis(&x, 6);
+        assert!(out[..5].iter().all(|v| v.is_nan()), "{out:?}");
+        for (got, want) in out[5..].iter().zip(expected) {
+            assert!((got - want).abs() <= 1e-9 * want.abs(), "{got} vs {want}");
+        }
+    }
+
+    #[test]
+    fn kurtosis_is_null_without_dispersion_or_with_a_null_in_the_window() {
+        let flat = kurtosis(&[5.0; 6], 4);
+        assert!(flat.iter().all(|v| v.is_nan()), "{flat:?}");
+        let holey = kurtosis(&[1.0, 2.0, 4.0, f64::NAN, 3.0, 5.0, 9.0, 2.0, 1.0], 4);
+        assert!(holey[..7].iter().all(|v| v.is_nan()), "{holey:?}");
+        assert!(holey[7..].iter().all(|v| v.is_finite()), "{holey:?}");
+    }
+
+    #[test]
+    fn kurtosis_needs_four_bars() {
+        let out = kurtosis(&[1.0, 2.0, 4.0, 3.0, 5.0], 3);
+        assert!(out.iter().all(|v| v.is_nan()), "{out:?}");
+    }
 }
