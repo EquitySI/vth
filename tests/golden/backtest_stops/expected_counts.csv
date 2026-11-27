@@ -1,0 +1,6 @@
+kind,code,count
+event,STOP,2
+rejection,BELOW_TOLERANCE,3
+rejection,NO_CASH,4
+rule,NONE,6
+rule,STOPPED,5
