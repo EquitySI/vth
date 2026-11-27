@@ -1,0 +1,116 @@
+"""The backtest output carries the Spec 13 fields and the assumptions block (Spec 13 sections 5
+and 6, Spec 10 section 6.1)."""
+
+import re
+import shutil
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.cli.conftest import Out
+from vector_trading import _core
+from vector_trading.services import backtest as backtest_service
+from vector_trading.services import data as data_service
+from vector_trading.services import profiles as profile_service
+from vector_trading.services.settings import load_settings
+from vector_trading.services.store import Store
+
+ALPHAS = Path(__file__).resolve().parents[2] / "alphas"
+NEW_KEYS = {"params", "currency", "period", "trades_count", "assumptions"}
+ARGS = ("backtest", "-a", "sample_momentum", "-d", "sample_panel")
+
+
+@pytest.fixture
+def vt_home(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A temporary VT_HOME with the sample_momentum alpha."""
+    monkeypatch.setenv("VT_HOME", str(home))
+    shutil.copy(ALPHAS / "sample_momentum.py", home / "alphas" / "sample_momentum.py")
+    return home
+
+
+@pytest.fixture
+def ready(pbt: Callable[..., Out], vt_home: Path) -> Callable[..., Out]:
+    assert pbt("data", "sample", "--bars", "600").code == 0
+    return pbt
+
+
+def test_run_backtest_returns_the_five_keys(vt_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = load_settings({"VT_HOME": str(vt_home)}).ensure()
+    data_service.generate_sample(settings, bars_per_symbol=600)
+    results: list[Any] = []
+    simulate = _core.simulate
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        result = simulate(*args, **kwargs)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(backtest_service._core, "simulate", spy)
+    request = {
+        "alpha": "sample_momentum",
+        "dataset": "sample_panel",
+        "params": {"lookback": 10},
+    }
+    out = backtest_service.run_backtest(settings, Store(settings.db_path), request)
+
+    assert set(out) >= NEW_KEYS
+    assert "reused" not in out and "equity_curve" not in out
+    (result,) = results
+    assert out["assumptions"] == result.assumptions()
+    assert all(isinstance(line, str) for line in out["assumptions"])
+    assert out["params"] == {
+        "lookback": 10,
+        "ema_span": 50,
+        "rsi_max": 70.0,
+        "top_pct": 0.20,
+    }
+    profile = profile_service.get_profile(settings, "binance_spot")
+    assert out["currency"] == profile.currency
+    assert isinstance(out["currency"], str) and out["currency"]
+    period = out["period"]
+    assert set(period) == {"start", "end", "bars"}
+    datetimes = result.equity["datetime"]
+    assert period["start"] == datetimes[0].strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert period["end"] == datetimes[-1].strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert period["bars"] == result.diagnostics["bars"] == len(datetimes)
+    assert isinstance(period["bars"], int)
+    assert isinstance(out["trades_count"], int)
+    assert out["trades_count"] == out["metrics"]["trades"]
+
+
+def test_backtest_json_has_the_new_keys(ready: Callable[..., Out]) -> None:
+    out = ready(*ARGS, "--json")
+    assert out.code == 0, out.stderr + out.stdout
+    data = out.json()["data"]
+    assert set(data) >= NEW_KEYS
+    assert "reused" not in data and "equity_curve" not in data
+    assert data["assumptions"] and all(isinstance(a, str) for a in data["assumptions"])
+    assert data["trades_count"] == data["metrics"]["trades"]
+    assert data["period"]["bars"] > 0
+    assert data["currency"] and data["params"]["lookback"] == 20
+
+
+def test_backtest_text_ends_with_assumptions_then_run_id(
+    ready: Callable[..., Out],
+) -> None:
+    expected = ready(*ARGS, "--json").json()["data"]["assumptions"]
+    out = ready(*ARGS)
+    assert out.code == 0, out.stderr + out.stdout
+    lines = out.stdout.rstrip("\n").split("\n")
+    match = re.fullmatch(r"run (r_[0-9a-f]{8})", lines[-1])
+    assert match, lines[-1]
+    block = ["Assumptions", *expected]
+    assert lines[-len(block) - 2 : -2] == block
+    assert lines[-2] == ""
+    shown = ready("runs", "show", match.group(1), "--json")
+    assert shown.code == 0, shown.stderr + shown.stdout
+
+
+def test_unsaved_backtest_text_says_not_saved(ready: Callable[..., Out]) -> None:
+    out = ready(*ARGS, "--no-save")
+    assert out.code == 0, out.stderr + out.stdout
+    lines = out.stdout.rstrip("\n").split("\n")
+    assert lines[-1] == "run (not saved)"
+    assert "Assumptions" in lines

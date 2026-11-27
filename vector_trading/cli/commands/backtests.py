@@ -117,7 +117,6 @@ def add(app: typer.Typer) -> None:
                     ("alpha", result["alpha"]),
                     ("dataset", result["dataset"]),
                     ("profile", result["profile"]),
-                    ("run", result["run_id"] if result["saved"] else "(not saved)"),
                     ("duration", f"{result['duration_ms']} ms"),
                 ]
             )
@@ -130,6 +129,8 @@ def add(app: typer.Typer) -> None:
                 "Metrics\n" + metrics_table(result["metrics"]),
                 ("Rule counts\n" + rules) if rules else "",
                 _events_line(events),
+                "\n".join(["Assumptions", *result["assumptions"]]),
+                f"run {result['run_id'] if result['saved'] else '(not saved)'}",
             )
 
         return Result("vt.backtest.v1", data, text)
