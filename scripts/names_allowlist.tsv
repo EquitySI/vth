@@ -1,0 +1,19 @@
+# path glob<TAB>line regex<TAB>reason (Spec 36 section 4). The regex . allows every line.
+scripts/check_names.py	.	the check spells the patterns
+scripts/names_allowlist.tsv	.	the allowlist quotes what it allows
+specs/36_PRODUCT_NAMES.md	.	the names spec quotes every old name
+specs/22_ROADMAP_AND_MILESTONES.md	.	history
+specs/23_TASK_BOARD.md	.	history
+specs/24_DECISIONS_AND_OPEN_QUESTIONS.md	.	history
+specs/acceptance/*	.	history
+docs/release-notes/*	.	history
+docs/MIGRATING_TO_VTH.md	.	the migration guide quotes the old names
+tests/*	.	tests keep the pbt fixture and test the alias
+web/tests/*	.	test fixtures
+web/e2e/*	.	test fixtures
+*/__tests__/*	.	test fixtures
+vector_trading/product.py	LEGACY_	the alias constants
+vector_trading/services/bots/legacy_defaults.py	.	old texts kept byte for byte for the upgrade
+LICENSE	VectorTrading contributors	kept holder name (Spec 36)
+apps/desktop/src-tauri/tauri.conf.json	com\.vectortrading\.desktop	kept identifier (Spec 36)
+apps/mobile/app.json	"VectorTrading"|"vectortrading"|com\.vectortrading\.remote	kept until the mobile ids are decided (Spec 36)
