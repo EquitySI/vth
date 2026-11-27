@@ -119,12 +119,13 @@ login (`vector_trading/services/sources/vietnam.py`):
 | `iboard-api.ssi.com.vn` | Bar history: `GET /statistics/charts/history?resolution=&symbol=&from=&to=`, with `resolution` `1` (minute) or `1D` and `from`/`to` in Unix seconds. |
 | `iboard-query.ssi.com.vn` | Symbol lists: `GET /stock/exchange/{hose\|hnx\|upcom}` and `GET /stock/group/{group}` (kept for 30 minutes). Quotes: `GET /stock/{symbol}` for a stock or ETF, `GET /exchange-index/{symbol}` for an index. |
 
-What is sent is the symbol, the interval, the date range, the exchange or group name, and the headers
-`User-Agent: vector-trading/0.1 (research; +<project repository URL>)` (`USER_AGENT` in
+The source sends the symbol, the interval, the date range and the exchange or group name, and sets
+the headers `User-Agent: vector-trading/0.1 (research; +<project repository URL>)` (`USER_AGENT` in
 `vector_trading/services/sources/base.py`) and `Accept: application/json`. No key, login or account
-data is sent. These endpoints are **unofficial**: they serve SSI's own web price board, SSI does not
-document them for other clients, and they may change or stop answering without notice. Check SSI's
-terms of use before relying on them.
+data is sent. The HTTP library also sends `Host`, `Accept-Encoding` and `Connection`, sends back a
+cookie that a host set on the same client, and follows a redirect to the address it names. These
+endpoints are **unofficial** and may change or stop answering without notice. Check SSI's terms of
+use before relying on them.
 
 | Market (`vietnam`) | Symbols | Notes |
 |---|---|---|
