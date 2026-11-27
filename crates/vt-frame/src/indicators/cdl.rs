@@ -320,21 +320,81 @@ pub fn cdl_3blackcrows(open: &[f64], high: &[f64], low: &[f64], close: &[f64]) -
     run(open, high, low, close, |k| {
         let (p3, a, b) = (k.at(3), k.at(2), k.at(1));
         let very_short = |lag: i64| f(0.1) * avg(k.range(), 10, lag);
+        // TA-Lib CDL3BLACKCROWS: a white candle, then three declining black candles, each
+        // opening strictly inside the previous black body, the first closing under the white
+        // candle's high.
         let cond = all(vec![
+            p3.bullish(),
             a.c.clone().lt(a.o.clone()),
             b.c.clone().lt(b.o.clone()),
             k.c.clone().lt(k.o.clone()),
             b.c.clone().lt(a.c.clone()),
             k.c.clone().lt(b.c.clone()),
-            a.o.clone().lt_eq(p3.top()),
-            b.o.clone().lt_eq(a.o.clone()),
-            b.o.clone().gt_eq(a.c.clone()),
-            k.o.clone().lt_eq(b.o.clone()),
-            k.o.clone().gt_eq(b.c.clone()),
+            p3.h.clone().gt(a.c.clone()),
+            b.o.clone().lt(a.o.clone()),
+            b.o.clone().gt(a.c.clone()),
+            k.o.clone().lt(b.o.clone()),
+            k.o.clone().gt(b.c.clone()),
             (a.c.clone() - a.l.clone()).lt(very_short(3)),
             (b.c.clone() - b.l.clone()).lt(very_short(2)),
             (k.c.clone() - k.l.clone()).lt(very_short(1)),
         ]);
         signal(cond, -100.0, 13)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Thirteen quiet candles with a range of 1.1, then the given candles `(o, h, l, c)`.
+    fn candles(tail: &[[f64; 4]]) -> [Vec<f64>; 4] {
+        let quiet = [100.0, 100.7, 99.6, 100.2];
+        let all: Vec<[f64; 4]> = std::iter::repeat_n(quiet, 13)
+            .chain(tail.iter().copied())
+            .collect();
+        [0, 1, 2, 3].map(|k| all.iter().map(|b| b[k]).collect())
+    }
+
+    fn crows(prior: [f64; 4]) -> Vec<f64> {
+        let [o, h, l, c] = candles(&[
+            prior,
+            [101.2, 101.3, 100.48, 100.5],
+            [101.0, 101.05, 99.98, 100.0],
+            [100.5, 100.55, 99.48, 99.5],
+        ]);
+        cdl_3blackcrows(&o, &h, &l, &c)
+    }
+
+    #[test]
+    fn three_black_crows_follow_a_white_candle_whose_high_is_above_the_first_close() {
+        // TA-Lib CDL3BLACKCROWS: the first crow may open above the white candle's body.
+        let out = crows([100.0, 101.5, 99.9, 101.0]);
+        assert_eq!(out[16], -100.0, "{out:?}");
+        assert!(out[..16].iter().all(|v| *v == 0.0), "{out:?}");
+    }
+
+    #[test]
+    fn three_black_crows_need_a_white_prior_candle() {
+        let out = crows([101.5, 101.6, 100.7, 100.8]);
+        assert!(out.iter().all(|v| *v == 0.0), "{out:?}");
+    }
+
+    #[test]
+    fn three_black_crows_need_the_prior_high_above_the_first_close() {
+        let out = crows([100.0, 100.4, 99.9, 100.3]);
+        assert!(out.iter().all(|v| *v == 0.0), "{out:?}");
+    }
+
+    #[test]
+    fn three_black_crows_open_strictly_inside_the_previous_body() {
+        let [o, h, l, c] = candles(&[
+            [100.0, 101.5, 99.9, 101.0],
+            [101.2, 101.3, 100.48, 100.5],
+            [101.2, 101.25, 99.98, 100.0],
+            [100.5, 100.55, 99.48, 99.5],
+        ]);
+        let out = cdl_3blackcrows(&o, &h, &l, &c);
+        assert!(out.iter().all(|v| *v == 0.0), "{out:?}");
+    }
 }

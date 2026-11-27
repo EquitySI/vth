@@ -335,7 +335,7 @@ pub static OPERATORS: &[OperatorInfo] = &[
     op(
         "tf_scale",
         Kind::Tf,
-        Memory::Finite,
+        Memory::Cumulative,
         Tier::Tier1,
         &["scale"],
         false,
@@ -1403,7 +1403,8 @@ mod tests {
 
     #[test]
     fn cumulative_indicators_are_declared_cumulative() {
-        for name in ["ts_obv", "ts_ad", "ts_pvt"] {
+        // `tf_scale` scales by the expanding minimum and maximum, so it reads the whole history.
+        for name in ["ts_obv", "ts_ad", "ts_pvt", "tf_scale"] {
             assert_eq!(
                 operator(name).map(|o| o.memory),
                 Some(Memory::Cumulative),
