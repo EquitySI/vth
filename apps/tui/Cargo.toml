@@ -1,7 +1,7 @@
 [package]
 name = "vector-trading-tui"
 version = "0.1.0"
-description = "Terminal UI for VectorTrading: a client of the pbt command line"
+description = "Terminal UI for Vector Trading Harness: a client of the vth command line"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
@@ -11,7 +11,7 @@ publish = false
 [workspace]
 
 [[bin]]
-name = "pbt-tui"
+name = "vth-tui"
 path = "src/main.rs"
 
 [dependencies]

@@ -57,7 +57,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     frame.render_widget(
         Tabs::new(titles)
             .select(selected)
-            .block(Block::bordered().title(format!(" VectorTrading {} ", app.version)))
+            .block(Block::bordered().title(format!(" Vector Trading Harness {} ", app.version)))
             .highlight_style(Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)),
         tabs,
     );
@@ -433,7 +433,7 @@ fn datasets(frame: &mut Frame, area: Rect, app: &App) {
 fn paper(frame: &mut Frame, area: Rect, app: &App) {
     let Some(status) = &app.paper else {
         frame.render_widget(
-            Paragraph::new("No paper session yet. Start one with: pbt paper start --alpha A --feed dataset:ID --max-order-value N")
+            Paragraph::new("No paper session yet. Start one with: vth paper start --alpha A --feed dataset:ID --max-order-value N")
                 .block(Block::bordered().title("Paper trading"))
                 .wrap(Wrap { trim: true }),
             area,
@@ -504,7 +504,7 @@ fn connectors(frame: &mut Frame, area: Rect, app: &App) {
     let state = &app.connector;
     if state.accounts.is_empty() {
         let message = state.list_error.clone().unwrap_or_else(|| {
-            "No connector accounts.\n\nAdd one with:\n  pbt connectors add <connector> --account main --env sandbox --fields-file creds.json\n\nIf 'pbt connectors list' is empty, install a connector package or set VT_CONNECTORS=module:Class."
+            "No connector accounts.\n\nAdd one with:\n  vth connectors add <connector> --account main --env sandbox --fields-file creds.json\n\nIf 'vth connectors list' is empty, install a connector package or set VT_CONNECTORS=module:Class."
                 .to_owned()
         });
         frame.render_widget(
@@ -1077,7 +1077,7 @@ fn help(frame: &mut Frame) {
         "?                      this help",
         "q, Ctrl-C              quit",
         "",
-        "Every action runs a pbt command; nothing is read from files.",
+        "Every action runs a vth command; nothing is read from files.",
     ];
     frame.render_widget(
         Paragraph::new(lines.join("\n")).block(Block::bordered().title(" Keys ")),

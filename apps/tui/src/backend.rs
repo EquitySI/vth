@@ -1,8 +1,9 @@
-//! How the UI talks to the core: it runs `pbt` commands and reads their JSON. Nothing else.
+//! How the UI talks to the core: it runs `vth` commands and reads their JSON. Nothing else.
 //! A trait sits in between so the screens can be tested with a fake.
 
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,16 +23,16 @@ pub type Pid = Arc<Mutex<Option<Handle>>>;
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub trait Backend: Send + Sync {
-    /// Runs `pbt <argv> --json` and returns the `data` of the envelope, or the error message.
+    /// Runs `vth <argv> --json` and returns the `data` of the envelope, or the error message.
     fn run(&self, argv: &[String]) -> Result<Value, String> {
         self.run_with_input(argv, None)
     }
 
-    /// Runs `pbt <argv> --json` with `input` written to the child's stdin, then closed. The
+    /// Runs `vth <argv> --json` with `input` written to the child's stdin, then closed. The
     /// input never appears in the argv: this is the only path for a secret step.
     fn run_with_input(&self, argv: &[String], input: Option<&str>) -> Result<Value, String>;
 
-    /// Runs `pbt <argv> --ndjson`, sends every event to `on_event` and returns the final data.
+    /// Runs `vth <argv> --ndjson`, sends every event to `on_event` and returns the final data.
     /// `pid` receives the process id so a caller can cancel.
     fn stream(
         &self,
@@ -41,13 +42,48 @@ pub trait Backend: Send + Sync {
     ) -> Result<Value, String>;
 }
 
-/// The real backend: a `pbt` executable.
-pub struct PbtBackend {
-    pub pbt: PathBuf,
+/// The real backend: the command line program `vth`.
+pub struct CliBackend {
+    pub cli: PathBuf,
     pub home: Option<PathBuf>,
 }
 
-impl PbtBackend {
+/// The names searched on `PATH`, in order (with `.exe` on Windows): `vth`, then its old name.
+const CLI_NAMES: [&str; 2] = ["vth", "pbt"]; // legacy name until 0.3.0
+
+/// The command line when no flag or variable names one: the first name of `CLI_NAMES` found in a
+/// directory of `path`, the value of `PATH`, else `vth`. A name earlier in the list wins wherever it
+/// is on `PATH`. An empty entry is skipped, so the current directory is never searched.
+pub fn default_cli(path: Option<&OsStr>) -> PathBuf {
+    let dirs: Vec<PathBuf> = path
+        .map(std::env::split_paths)
+        .into_iter()
+        .flatten()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .collect();
+    CLI_NAMES
+        .iter()
+        .flat_map(|name| {
+            let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+            dirs.iter().map(move |dir| dir.join(&file))
+        })
+        .find(|candidate| is_program(candidate))
+        .unwrap_or_else(|| PathBuf::from("vth"))
+}
+
+#[cfg(unix)]
+fn is_program(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_program(path: &Path) -> bool {
+    path.is_file()
+}
+
+impl CliBackend {
     fn command(
         &self,
         argv: &[String],
@@ -55,7 +91,7 @@ impl PbtBackend {
         cancel_file: Option<&PathBuf>,
         input: Option<&str>,
     ) -> Command {
-        let mut cmd = Command::new(&self.pbt);
+        let mut cmd = Command::new(&self.cli);
         cmd.args(argv);
         if let Some(home) = &self.home {
             cmd.arg("--home").arg(home);
@@ -112,51 +148,51 @@ fn default_fix(code: &str) -> Option<&'static str> {
             "install a connector package or set VT_CONNECTORS=module:Class, then retry."
         }
         "CONNECTOR_CONFIG" => {
-            "check the account and the fields named above; run 'pbt connectors doctor <connector>:<account>'."
+            "check the account and the fields named above; run 'vth connectors doctor <connector>:<account>'."
         }
         "CONNECTOR_AUTH_REQUIRED" => {
-            "complete the auth step with 'a', or run 'pbt connectors auth <connector>:<account> --fields-file -'."
+            "complete the auth step with 'a', or run 'vth connectors auth <connector>:<account> --fields-file -'."
         }
         "CONNECTOR_AUTH_FAILED" => "check the credentials, then complete the auth step again.",
         "CONNECTOR_CHALLENGE_EXPIRED" => "start the authentication step again with 'a'.",
-        "CONNECTOR_HALTED" => "resume the account with 'h', or 'pbt connectors resume <connector>:<account>'.",
+        "CONNECTOR_HALTED" => "resume the account with 'h', or 'vth connectors resume <connector>:<account>'.",
         "ORDER_CONSTRAINT" => {
-            "adjust the order to the instrument constraints; see 'pbt connectors instruments'."
+            "adjust the order to the instrument constraints; see 'vth connectors instruments'."
         }
         "ORDER_DUPLICATE" => "send the order with a new client_order_id.",
         "ORDER_REJECTED" => "read the venue's message, then check the account with 'd'.",
         "CONNECTOR_RATE_LIMITED" => "wait details.retry_after seconds, then retry.",
         "VENUE_UNAVAILABLE" => {
-            "retry later; run 'pbt connectors doctor <connector>:<account>' if it keeps failing."
+            "retry later; run 'vth connectors doctor <connector>:<account>' if it keeps failing."
         }
         "ORDER_UNKNOWN" => {
-            "reconcile with 'pbt connectors orders' and 'pbt connectors fills' before sending again."
+            "reconcile with 'vth connectors orders' and 'vth connectors fills' before sending again."
         }
         "INTERNAL" => "this is a bug; re-run with --debug and report the traceback.",
         _ => return None,
     })
 }
 
-impl Backend for PbtBackend {
+impl Backend for CliBackend {
     fn run_with_input(&self, argv: &[String], input: Option<&str>) -> Result<Value, String> {
         let mut child = self
             .command(argv, "--json", None, input)
             .spawn()
-            .map_err(|e| format!("cannot start {}: {e}", self.pbt.display()))?;
+            .map_err(|e| format!("cannot start {}: {e}", self.cli.display()))?;
         if let Some(input) = input {
             if let Some(mut pipe) = child.stdin.take() {
                 if let Err(error) = pipe.write_all(input.as_bytes()) {
                     let _ = child.wait();
                     return Err(format!(
                         "cannot send input to {}: {error}",
-                        self.pbt.display()
+                        self.cli.display()
                     ));
                 }
             }
         }
         let output = child
             .wait_with_output()
-            .map_err(|e| format!("cannot read {}: {e}", self.pbt.display()))?;
+            .map_err(|e| format!("cannot read {}: {e}", self.cli.display()))?;
         let text = String::from_utf8_lossy(&output.stdout);
         let last = text.lines().rev().find(|l| !l.trim().is_empty());
         match last.and_then(|l| serde_json::from_str::<Value>(l).ok()) {
@@ -179,7 +215,7 @@ impl Backend for PbtBackend {
         let mut child = self
             .command(argv, "--ndjson", Some(&cancel_file), None)
             .spawn()
-            .map_err(|e| format!("cannot start {}: {e}", self.pbt.display()))?;
+            .map_err(|e| format!("cannot start {}: {e}", self.cli.display()))?;
         if let Ok(mut slot) = pid.lock() {
             *slot = Some(Handle {
                 pid: child.id(),
@@ -719,7 +755,7 @@ mod tests {
                 "name": "live_guard",
                 "ok": false,
                 "detail": "max_order_value is missing",
-                "fix": "pbt connectors enable fake:main --max-order-value 1000"
+                "fix": "vth connectors enable fake:main --max-order-value 1000"
             }]
         });
         assert_eq!(checks_of(&doctor)[0].name, "live_guard");
@@ -765,7 +801,7 @@ mod tests {
         assert!(shown.starts_with("CONNECTOR_CONFIG: "), "{shown}");
         assert!(shown.contains("needs the field(s) otp"), "{shown}");
         assert!(shown.contains("\nFix: "), "{shown}");
-        assert!(shown.contains("pbt connectors doctor"), "{shown}");
+        assert!(shown.contains("vth connectors doctor"), "{shown}");
 
         let explicit = json!({
             "ok": false,
@@ -778,28 +814,121 @@ mod tests {
         assert!(error_text(&explicit).ends_with("Fix: resume it first."));
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn auth_input_reaches_the_child_on_stdin_only() {
-        use std::os::unix::fs::PermissionsExt;
-
+    fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "vt-tui-stdin-{}-{}",
+            "vt-tui-{tag}-{}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let pbt = dir.join("pbt");
-        std::fs::write(
-            &pbt,
-            "#!/bin/sh\nread -r value\nprintf '{\"ok\":true,\"schema\":\"vt.test.v1\",\"data\":{\"stdin\":\"%s\"}}\\n' \"$value\"\n",
-        )
-        .expect("script");
-        std::fs::set_permissions(&pbt, std::fs::Permissions::from_mode(0o700))
-            .expect("executable script");
+        dir
+    }
 
-        let backend = PbtBackend {
-            pbt: pbt.clone(),
+    /// Writes an executable program `name` (with `.exe` on Windows) into `dir`.
+    fn program(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let path = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&path, body).expect("program");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+                .expect("executable program");
+        }
+        path
+    }
+
+    #[test]
+    fn the_path_search_prefers_vth_and_falls_back_to_the_old_name() {
+        let first = temp_dir("path-first");
+        let second = temp_dir("path-second");
+        let legacy = program(&first, "pbt", ""); // legacy name until 0.3.0
+        let vth = program(&second, "vth", "");
+        let path = std::env::join_paths([&first, &second]).expect("a PATH value");
+
+        assert_eq!(
+            default_cli(Some(&path)),
+            vth,
+            "vth wins wherever it is on PATH"
+        );
+
+        std::fs::remove_file(&vth).expect("remove vth");
+        assert_eq!(
+            default_cli(Some(&path)),
+            legacy,
+            "the old name is the fallback"
+        );
+
+        std::fs::remove_file(&legacy).expect("remove the fallback");
+        assert_eq!(default_cli(Some(&path)), PathBuf::from("vth"));
+        assert_eq!(default_cli(None), PathBuf::from("vth"));
+        let _ = std::fs::remove_dir_all(&first);
+        let _ = std::fs::remove_dir_all(&second);
+    }
+
+    #[test]
+    fn the_path_search_skips_directories_and_empty_entries() {
+        let dir = temp_dir("path-skip");
+        std::fs::create_dir_all(dir.join(format!("vth{}", std::env::consts::EXE_SUFFIX)))
+            .expect("a directory named vth");
+        let legacy = program(&dir, "pbt", ""); // legacy name until 0.3.0
+        let path = std::env::join_paths([PathBuf::new(), dir.clone()]).expect("a PATH value");
+        assert_eq!(default_cli(Some(&path)), legacy);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_without_the_execute_bit_is_not_picked() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("path-mode");
+        let vth = program(&dir, "vth", "");
+        std::fs::set_permissions(&vth, std::fs::Permissions::from_mode(0o600)).expect("mode");
+        let legacy = program(&dir, "pbt", ""); // legacy name until 0.3.0
+        assert_eq!(default_cli(Some(dir.as_os_str())), legacy);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_found_command_line_runs() {
+        let dir = temp_dir("path-run");
+        let reply = |name: &str| {
+            format!(
+                "#!/bin/sh\nprintf '{{\"ok\":true,\"schema\":\"vt.test.v1\",\"data\":{{\"program\":\"{name}\"}}}}\\n'\n"
+            )
+        };
+        let legacy = "pbt"; // legacy name until 0.3.0
+        program(&dir, "vth", &reply("vth"));
+        program(&dir, legacy, &reply(legacy));
+        let argv = vec!["version".to_owned()];
+        let ran = || {
+            let cli = default_cli(Some(dir.as_os_str()));
+            let backend = CliBackend { cli, home: None };
+            let data = backend.run(&argv).expect("the command runs");
+            data.get("program")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
+
+        assert_eq!(ran().as_deref(), Some("vth"));
+        std::fs::remove_file(dir.join("vth")).expect("remove vth");
+        assert_eq!(ran().as_deref(), Some(legacy));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auth_input_reaches_the_child_on_stdin_only() {
+        let dir = temp_dir("stdin");
+        let vth = program(
+            &dir,
+            "vth",
+            "#!/bin/sh\nread -r value\nprintf '{\"ok\":true,\"schema\":\"vt.test.v1\",\"data\":{\"stdin\":\"%s\"}}\\n' \"$value\"\n",
+        );
+
+        let backend = CliBackend {
+            cli: vth,
             home: None,
         };
         let argv = vec![
