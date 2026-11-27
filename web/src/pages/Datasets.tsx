@@ -9,6 +9,9 @@ import { Page } from "../components/Layout";
 import { useLiveIds } from "../components/Live";
 import { useI18n } from "../lib/i18n";
 
+/** The `source` of a dataset downloaded from several sources or markets (its legs). */
+export const COMPOSITE = "composite";
+
 export function Datasets() {
   const { t } = useI18n();
   const datasets = useDatasets();
@@ -59,7 +62,9 @@ export function Datasets() {
             {(datasets.data ?? []).map((d) => (
               <tr key={d.id} className="cursor-pointer hover:bg-panel2" onClick={() => d.valid && nav(`/datasets/${d.id}`)}>
                 <td><Link className="text-accent" to={`/datasets/${d.id}`} onClick={(e) => e.stopPropagation()}>{d.id}</Link>{live.has(d.id) && <span className="ml-2 rounded bg-good/20 px-1 text-[10px] text-good" title={t("datasets.liveTitle")}>{t("datasets.live")}</span>}{!d.valid && <span className="ml-2 text-bad">{d.problems.join(", ")}</span>}</td>
-                <td className="text-muted">{d.source ? `${d.source}${d.market ? " / " + d.market : ""}` : t("datasets.file")}</td>
+                <td className="text-muted">
+                  {d.source === COMPOSITE ? <span title={t("datasets.multiSourceTitle")}>{t("datasets.multiSource")}</span> : d.source ? `${d.source}${d.market ? " / " + d.market : ""}` : t("datasets.file")}
+                </td>
                 <td>{d.rows?.toLocaleString()}</td>
                 <td className="max-w-xs truncate text-muted" title={d.symbols.join(", ")}>{d.symbols.length <= 4 ? d.symbols.join(", ") : `${d.symbols.slice(0, 3).join(", ")} +${d.symbols.length - 3}`}</td>
                 <td>{d.interval}</td>

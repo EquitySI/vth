@@ -10,12 +10,24 @@ import { DataTable, fmt } from "../components/DataTable";
 import { Page } from "../components/Layout";
 import { LiveButton, LiveTab } from "../components/Live";
 import { useI18n, type MessageKey } from "../lib/i18n";
+import { COMPOSITE } from "./Datasets";
 
 type Tab = "data" | "stats" | "chart" | "merge" | "live";
 const TAB_KEY: Record<Tab, MessageKey> = { data: "datasetView.tabData", stats: "datasetView.tabStats", chart: "datasetView.tabChart", merge: "datasetView.tabMerge", live: "datasetView.tabLive" };
 const OPS = ["eq", "ne", "gt", "ge", "lt", "le", "in", "not_in", "between", "contains", "starts_with", "is_null", "not_null"];
 
 interface Filter { column: string; op: string; value: string }
+
+interface RecipeLeg { source: string; market: string; scale?: number | null; symbols: string[]; symbol_map?: Record<string, string> }
+
+/** The legs a download recipe records: a renamed single-source recipe is one leg, a plain one has none to show. */
+function recipeLegs(recipe: Record<string, unknown> | undefined): RecipeLeg[] {
+  if (!recipe) return [];
+  if (Array.isArray(recipe.legs)) return recipe.legs as RecipeLeg[];
+  const symbolMap = recipe.symbol_map as Record<string, string> | undefined;
+  if (!symbolMap || Object.keys(symbolMap).length === 0) return [];
+  return [{ ...(recipe as unknown as RecipeLeg), symbol_map: symbolMap }];
+}
 
 export function DatasetView() {
   const { t } = useI18n();
@@ -48,6 +60,11 @@ export function DatasetView() {
   if (datasets.isLoading) return <Page title={id}>{t("shared.loading")}</Page>;
   if (!info) return <Page title={id}>{t("datasetView.notFound")} <Link className="text-accent" to="/datasets">{t("datasetView.backToDatasets")}</Link></Page>;
 
+  const legs = recipeLegs(meta.data);
+  const sourceText = info.source === COMPOSITE
+    ? (legs.length ? t("datasetView.legsSource", { n: legs.length }) : t("datasets.multiSource"))
+    : `${info.source}${info.market ? ` / ${info.market}` : ""}`;
+
   return (
     <Page
       title={id}
@@ -64,10 +81,11 @@ export function DatasetView() {
         <span>{t("datasetView.symbolsCount", { n: info.symbols.length })}</span>
         <span>{info.interval}</span>
         <span>{info.start?.slice(0, 10)} → {info.end?.slice(0, 10)}</span>
-        {info.source && <span>{t("datasetView.source", { source: `${info.source}${info.market ? ` / ${info.market}` : ""}` })}</span>}
+        {info.source && <span>{t("datasetView.source", { source: sourceText })}</span>}
         {Boolean(meta.data?.updated) && <span>{t("datasetView.updated", { time: String(meta.data?.updated).slice(0, 16) })}</span>}
         {notice && <span className="text-accent">{notice}</span>}
       </div>
+      {legs.length > 0 && <LegsTable legs={legs} />}
       <div className="mb-4 flex border-b border-line text-sm">
         {((info.refreshable ? ["data", "stats", "chart", "merge", "live"] : ["data", "stats", "chart", "merge"]) as Tab[]).map((tabId) => (
           <button key={tabId} className={`px-4 py-1.5 capitalize ${tab === tabId ? "border-b-2 border-accent text-fg" : "text-muted"}`} onClick={() => setTab(tabId)}>{t(TAB_KEY[tabId])}</button>
@@ -79,6 +97,31 @@ export function DatasetView() {
       {tab === "live" && <LiveTab id={id} />}
       {tab === "merge" && <MergeTab id={id} others={(datasets.data ?? []).filter((d) => d.id !== id && d.valid).map((d) => d.id)} onSaved={() => void qc.invalidateQueries({ queryKey: ["datasets"] })} />}
     </Page>
+  );
+}
+
+function LegsTable({ legs }: { legs: RecipeLeg[] }) {
+  const { t } = useI18n();
+  const title = t("datasetView.legsTitle");
+  return (
+    <div className="card mb-4 overflow-hidden">
+      <div className="px-3 py-2 text-xs text-muted">{title}</div>
+      <div className="max-h-64 overflow-auto">
+        <table className="grid" aria-label={title}>
+          <thead><tr><th>{t("datasetView.legsColSource")}</th><th>{t("datasetView.legsColRaw")}</th><th>{t("datasetView.legsColName")}</th><th>{t("datasetView.legsColScale")}</th></tr></thead>
+          <tbody>
+            {legs.flatMap((leg) => leg.symbols.map((symbol) => (
+              <tr key={`${leg.source}\n${leg.market}\n${symbol}`}>
+                <td className="text-muted">{leg.source} / {leg.market}</td>
+                <td>{symbol}</td>
+                <td className="font-medium">{leg.symbol_map?.[symbol] ?? symbol}</td>
+                <td className="text-right tabular-nums">{leg.scale ?? "–"}</td>
+              </tr>
+            )))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 
