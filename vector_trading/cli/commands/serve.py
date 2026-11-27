@@ -16,7 +16,7 @@ from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
 from vector_trading.product import LEGACY_TUI_PROG, TUI_PROG
 from vector_trading.services.origins import parse_host_list, parse_origin_list
-from vector_trading.services.remote import pairing, qr, remote_dir
+from vector_trading.services.remote import pairing, remote_dir
 from vector_trading.services.remote.address import (
     BANNER_NETWORK_LINES,
     auto_select_address,
@@ -30,7 +30,6 @@ from vector_trading.services.remote.server_json import (
     write_server_json,
 )
 from vector_trading.services.remote.store import PairCode, RemoteStore
-from vector_trading.services.remote.tls import TlsCertificate, ensure_tls
 from vector_trading.version import __version__
 
 
@@ -115,6 +114,8 @@ def _format_banner(
         lines.append(f"  fingerprint {fingerprint}")
 
     if pair_code is not None:
+        from vector_trading.services.remote import qr
+
         code_disp = pairing.format_code(pair_code.code)
         link = build_link(advertised_host, port, pair_code.code, name, fp=fingerprint)
         qr_block = qr.render(link)
@@ -292,6 +293,8 @@ def add(app: typer.Typer) -> None:
                 candidates.insert(0, (advertised_host, cls))
 
         # Step 3b: TLS certificate for every advertised address (Spec 30 §5.9)
+        from vector_trading.services.remote.tls import TlsCertificate, ensure_tls
+
         tls_cert: TlsCertificate | None = None
         if tls:
             san_addresses = [advertised_host, *(candidate[0] for candidate in candidates)]

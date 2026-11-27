@@ -1,0 +1,128 @@
+"""Start-up of the command line: nothing heavy loads before a command needs it (Spec 13 §7).
+
+Every check runs a fresh interpreter in its own temporary home and working folder, so a module
+that an earlier test imported cannot hide an eager import.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from typer.core import TyperGroup
+
+from vector_trading.cli.main import root_command
+from vector_trading.product import PROG
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+HEAVY_MODULES = ("cryptography", "segno", "fastapi", "uvicorn", "httpx", "jedi", "polars")
+
+_VERSION_PROBE = """
+import json, sys
+import vector_trading.cli.main as cli_main
+sys.argv = [{prog!r}, "version"]
+code = 0
+try:
+    cli_main.main()
+except SystemExit as stop:
+    code = stop.code or 0
+heavy = {heavy!r}
+loaded = sorted(m for m in heavy if m in sys.modules)
+sys.stderr.write("\\nPROBE=" + json.dumps({{"code": code, "loaded": loaded}}))
+"""
+
+
+@pytest.fixture
+def child_env(tmp_path: Path) -> dict[str, str]:
+    """The environment of a child process: its own HOME and VT_HOME, no alpha or connector dir."""
+    home = tmp_path / "home"
+    vt_home = tmp_path / "vt-home"
+    home.mkdir()
+    vt_home.mkdir()
+    env = dict(os.environ)
+    for name in ("VT_ALPHAS_DIR", "VT_CONNECTORS", "VT_BOT_ID", "VT_BOT_ORIGIN"):
+        env.pop(name, None)
+    env["HOME"] = str(home)
+    env["VT_HOME"] = str(vt_home)
+    env["PYTHONPATH"] = str(REPO_ROOT)
+    env["COLUMNS"] = "200"
+    return env
+
+
+def _work_dir(tmp_path: Path) -> Path:
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
+    return work
+
+
+def _script(name: str) -> Path:
+    script = Path(sys.executable).parent / name
+    if not script.exists():
+        pytest.fail(f"the console script {name} is not installed next to {sys.executable}")
+    return script
+
+
+def test_version_loads_no_heavy_module(tmp_path: Path, child_env: dict[str, str]) -> None:
+    """Importing the command line and running ``version`` loads none of the heavy modules."""
+    probe = _VERSION_PROBE.format(prog=PROG, heavy=HEAVY_MODULES)
+    res = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=_work_dir(tmp_path),
+        env=child_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    marker = [line for line in res.stderr.splitlines() if line.startswith("PROBE=")]
+    assert marker, f"the probe did not report: {res.stderr!r}"
+    report = json.loads(marker[-1].removeprefix("PROBE="))
+    assert report["code"] == 0, res.stdout + res.stderr
+    assert report["loaded"] == [], f"version loaded heavy modules: {report['loaded']}"
+
+
+def test_help_lists_every_command(tmp_path: Path, child_env: dict[str, str]) -> None:
+    """``--help`` of the installed script names every visible command of the command tree."""
+    root = root_command()
+    assert isinstance(root, TyperGroup)
+    ctx = root.context_class(root)
+    expected = []
+    for name in root.list_commands(ctx):
+        command = root.get_command(ctx, name)
+        if command is not None and not command.hidden:
+            expected.append(name)
+    assert len(expected) > 10, expected
+
+    res = subprocess.run(
+        [str(_script(PROG)), "--help"],
+        cwd=_work_dir(tmp_path),
+        env=child_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    missing = [
+        name for name in expected if not re.search(rf"(?m)^\W*{re.escape(name)}\s", res.stdout)
+    ]
+    assert missing == [], f"--help does not list {missing}:\n{res.stdout}"
+
+
+def test_version_json_exits_zero(tmp_path: Path, child_env: dict[str, str]) -> None:
+    """``version --json`` through the installed script exits 0 and prints its envelope."""
+    res = subprocess.run(
+        [str(_script(PROG)), "version", "--json"],
+        cwd=_work_dir(tmp_path),
+        env=child_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    envelope = json.loads(res.stdout)
+    assert envelope["ok"] is True, envelope

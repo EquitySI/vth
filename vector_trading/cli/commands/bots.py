@@ -14,18 +14,20 @@ import os
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
 from vector_trading.cli import render
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.services.bots.authority import authorized
-from vector_trading.services.bots.content import BotContent
 from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.errors import BotForbidden, BotInvalid, DepartmentNotFound
 from vector_trading.services.bots.paths import bots_root
 from vector_trading.services.bots.store import UNSET, BotStore
+
+if TYPE_CHECKING:
+    from vector_trading.services.bots.content import BotContent
 
 bots_app = typer.Typer(
     help="Bots: named agents that work in their own directory.", no_args_is_help=True
@@ -87,8 +89,10 @@ def _services(env: Env) -> _Services:
     return _Services(store=store, departments=departments)
 
 
-def _content(env: Env) -> BotContent:
+def _content(env: Env) -> "BotContent":
     """The content service of the home of this call."""
+    from vector_trading.services.bots.content import BotContent
+
     return BotContent(_services(env).store)
 
 
