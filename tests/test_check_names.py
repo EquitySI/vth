@@ -278,6 +278,9 @@ def test_outside_a_git_repository_exits_2(tmp_path: Path) -> None:
         ["```text", "<!-- names: legacy -->", "```", "run pbt backtest", "```sh", "vth", "```"],
         ["~~~", "<!-- names: legacy -->", "", "~~~", "run pbt backtest"],
         ["```text", "    ```", "<!-- names: legacy -->", "```", "run pbt backtest"],
+        ["```text", "\t```", "<!-- names: legacy -->", "```", "run pbt backtest"],
+        ["```text", "\u00a0```", "<!-- names: legacy -->", "```", "run pbt backtest"],
+        ["```text", "```\u00a0", "<!-- names: legacy -->", "```", "run pbt backtest"],
     ],
 )
 def test_markdown_marker_inside_a_code_block_allows_nothing(repo: Path, lines: list[str]) -> None:
@@ -299,6 +302,15 @@ def test_markdown_inline_backticks_after_the_marker_open_no_block(repo: Path) ->
         r"doc.md:2: \bpbt\b: ```pbt``` is inline",
         r"doc.md:3: \bpbt\b: pbt",
     ]
+
+
+def test_markdown_tab_indented_backticks_open_no_block(repo: Path) -> None:
+    text = "para\n\n\t```\n\n<!-- names: legacy -->\n```sh\npbt\n```\npbt after\n"
+    write(repo, "doc.md", text)
+
+    result = check(repo)
+
+    assert result.stdout == r"doc.md:9: \bpbt\b: pbt after" + "\n"
 
 
 def test_markdown_marker_works_after_an_ordinary_block(repo: Path) -> None:
