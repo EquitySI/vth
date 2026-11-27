@@ -200,7 +200,9 @@ fn counts_diff(name: &str, result: &BacktestResult) -> Vec<String> {
     if got == want {
         Vec::new()
     } else {
-        vec![format!("expected_counts.csv: expected {want:?}, engine {got:?}")]
+        vec![format!(
+            "expected_counts.csv: expected {want:?}, engine {got:?}"
+        )]
     }
 }
 
@@ -216,7 +218,10 @@ fn scenario_diff(name: &str, result: &BacktestResult) -> Vec<String> {
     diffs.extend(counts_diff(name, result));
     for row in &result.equity {
         if (row.equity - (row.cash + row.positions_value)).abs() > TOLERANCE {
-            diffs.push(format!("equity != cash + positions_value at {}", row.datetime));
+            diffs.push(format!(
+                "equity != cash + positions_value at {}",
+                row.datetime
+            ));
         }
     }
     diffs
@@ -272,7 +277,10 @@ fn the_output_is_the_same_from_one_and_four_caller_threads() {
             handles.into_iter().map(|h| h.join().unwrap()).collect()
         });
         for (i, text) in together.iter().enumerate() {
-            assert!(*text == alone, "{name}: thread {i} differs from the single run");
+            assert!(
+                *text == alone,
+                "{name}: thread {i} differs from the single run"
+            );
         }
     }
 }
