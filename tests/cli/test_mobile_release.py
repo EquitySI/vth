@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -48,6 +49,15 @@ def test_the_mobile_release_builds_and_attaches_the_three_artifacts() -> None:
     assert "gh release upload" in text
     assert "${{ secrets.EXPO_TOKEN }}" in text
     assert "pull_request" not in text
+    assert re.search(r"npm install --global eas-cli@\d+\.\d+\.\d+\n", text)
+
+
+def test_the_attach_job_reads_the_tag_from_the_environment() -> None:
+    steps = _workflow()["jobs"]["attach"]["steps"]
+    upload = next(step for step in steps if "gh release upload" in step.get("run", ""))
+    assert upload["env"]["RELEASE_TAG"] == "${{ github.event.release.tag_name || github.ref_name }}"
+    assert 'tag="$RELEASE_TAG"' in upload["run"]
+    assert "${{" not in upload["run"]
 
 
 def test_the_eas_profiles_are_secret_free_and_match_the_workflow() -> None:
