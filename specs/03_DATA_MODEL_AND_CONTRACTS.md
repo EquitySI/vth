@@ -81,7 +81,7 @@ Per-symbol facts that are not prices. Needed only for features that use them.
 | `min_notional` | Float64 | Overrides the profile minimum order value | reconciler, fill model |
 | `tick_size` | Float64 | Overrides the profile price step | informational in v1 |
 
-Loaded from CSV or Parquet with `--instruments PATH`. `pbt data fetch binance` writes one from the
+Loaded from CSV or Parquet with `--instruments PATH`. `vth data fetch binance` writes one from the
 exchange's published symbol filters ([Spec 14](14_DATA_LOADING_AND_INGESTION.md), section 8). If a feature needs a column that is missing,
 the engine raises `ConfigError` before the run starts.
 

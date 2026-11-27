@@ -1,18 +1,18 @@
-# Spec 13: Command-Line Interface (`pbt`)
+# Spec 13: Command-Line Interface (`vth`)
 
 | | |
 |---|---|
 | **Status** | Ready |
 | **Milestone** | `backtest`, `alphas`, `profiles`, `data` in M1. `check` in M2. `optimize`, `runs` in M3. |
 | **Owner lane** | CLI |
-| **Code** | Rust: `crates/vt-cli/` (clap, rendering, signals, schemas). The `pbt` console script is a Python launcher that calls `vector_trading._core.cli_main` ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)) |
+| **Code** | Python: `vector_trading/cli/` (Typer). `main.py` builds the command tree and installs the cancel handlers; `runner.py` holds the output modes, the envelope, the error codes, the events and cancellation; `render.py` the text tables; `commands/<group>.py` one command group each. The commands call `vector_trading.services`, which call the Rust core through `vector_trading._core`, built from `crates/vt-py` ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)) |
 | **Depends on** | Every library spec. The CLI adds no business logic. |
 
 ---
 
 ## 1. Role
 
-`pbt` is the product surface. A person at a terminal, a shell script, an AI agent and the web UI
+`vth` is the product surface. A person at a terminal, a shell script, an AI agent and the web UI
 all use the same commands. Therefore:
 
 - Every command works without any background process.
@@ -20,10 +20,16 @@ all use the same commands. Therefore:
 - The CLI only parses arguments, calls the library, and renders the result. If a command needs
   logic that is not in the library, the logic is added to the library first.
 
+The command is `vth` (`vector_trading.cli.main:main`).
+The old name `pbt` runs the same commands as an alias until 0.3.0 <!-- legacy name until 0.3.0 -->
+and prints one notice line on stderr, only when stderr is a terminal and the command has no
+`--json` or `--ndjson` ([Spec 36](36_PRODUCT_NAMES.md) section 3). `pyproject.toml`
+installs both console scripts ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 4).
+
 ## 2. Command tree
 
 ```
-pbt
+vth
 ├── backtest            Run one backtest (alias: simulate)
 ├── check               Prefix test and lookback measurement for an alpha
 ├── optimize            Parameter sweep with train/test split
@@ -61,11 +67,15 @@ pbt
 └── paper               (M5) Paper trading: start, status, pause, resume, stop
 ```
 
-Each group lives in its own module `crates/vt-cli/src/commands/<group>.rs` that registers itself
-(`inventory::submit!`) with the argument parser (`clap`). `lib.rs` builds the command tree from the
-registrations. Adding a command group does not touch a shared file. The entry point is
-`vt_cli::run(argv, stdout, stderr) -> exit_code`; the Python `pbt` launcher passes `sys.argv`
-to it through `vector_trading._core.cli_main`.
+The tree above is the M1 to M5 core; [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4 lists every
+command that exists.
+
+Each group lives in its own module `vector_trading/cli/commands/<group>.py`. Its `add(app)` function
+registers the group's commands with the Typer app through the `runner.cmd` decorator, which gives
+every command `--json`, `--ndjson`, `--home` and `--quiet`. `main.py` imports each module and calls
+its `add`: one import and one call are the only shared lines a new group adds. The entry point
+`vector_trading.cli.main:main` installs the signal handlers and runs the app; the gateway runs the
+same commands in process through `runner.run_in_process` ([Spec 28](28_CLI_CORE_AND_CLIENTS.md)).
 
 ## 3. Conventions for every command
 
@@ -88,7 +98,7 @@ to it through `vector_trading._core.cli_main`.
 | stdout | The result as **Markdown** (the default; people and AI agents read this), or JSON with `--json`, or JSON events with `--ndjson`. Nothing else, and never colour codes. |
 | stderr | Progress bar (only when stderr is a terminal), notices, warnings, errors, log lines |
 
-A script can therefore always do `pbt ... --json | jq`, and an agent can read the default output
+A script can therefore always do `vth ... --json | jq`, and an agent can read the default output
 as it is ([D-36](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 3.3 JSON envelope
@@ -114,7 +124,7 @@ Failure:
 | 0 | Success | - |
 | 1 | The user must change something | `ConfigError` -> `CONFIG_ERROR`; `ProfileValidationError` -> `PROFILE_INVALID`; `DataError` -> `DATA_ERROR`; `AlphaNotFoundError` -> `ALPHA_NOT_FOUND`; `DuplicateAlphaError` -> `ALPHA_DUPLICATE`; `AlphaImportError` -> `ALPHA_IMPORT`; `AlphaOutputError` -> `ALPHA_OUTPUT`; `BannedMethodError` -> `BANNED_METHOD`; `StoreError` -> `STORE_ERROR` |
 | 2 | Unexpected failure (bug) | any other exception -> `INTERNAL` (traceback on stderr, or in `details.traceback` with `--json --debug`) |
-| 3 | A check failed | `LookaheadBiasError` -> `LOOKAHEAD`; `pbt check` not ok -> `CHECK_FAILED` |
+| 3 | A check failed | `LookaheadBiasError` -> `LOOKAHEAD`; `vth check` not ok -> `CHECK_FAILED` |
 | 4 | Cancelled by the user | `CancelledError` -> `CANCELLED` (Ctrl-C, SIGTERM, or a cancel from the web UI) |
 
 ### 3.5 NDJSON events
@@ -145,7 +155,9 @@ Data downloads use the `ProgressEvent` fields of [Spec 03](03_DATA_MODEL_AND_CON
 
 - In a terminal, a progress bar is drawn on **stderr**: `[##########----------]  50.0%  BTCUSDT`.
   Not in a pipe, and not with `--quiet`.
-- `Ctrl-C` and `SIGTERM` set the command's `CancelToken` (`crates/vt-cli/src/signals.rs`). The command stops at
+- `Ctrl-C` and `SIGTERM` set the command's `CancelToken` (the handlers of `main.py` call
+  `runner.cancel_current()`; creating the file named by `VT_CANCEL_FILE` does the same on every
+  system). The command stops at
   the next safe point (within 2 seconds), deletes its temporary files, leaves existing outputs
   untouched, prints `Cancelled.` on stderr and exits with code 4. A second `Ctrl-C` exits at once.
 - The web UI's cancel button sends `SIGTERM` ([Spec 16](16_WEB_UI.md), section 6), so it follows the
@@ -167,7 +179,7 @@ Data downloads use the `ProgressEvent` fields of [Spec 03](03_DATA_MODEL_AND_CON
 | `--interval STR` | | inferred | Force the bar interval |
 | `--unsafe-imports` | | off | Disable the strategy import check |
 
-### 4.2 `pbt backtest`
+### 4.2 `vth backtest`
 
 Additional flags:
 
@@ -192,16 +204,16 @@ Additional flags:
 Examples:
 
 ```bash
-pbt backtest -a sample_momentum
-pbt backtest -a sample_momentum --set lookback=25 --cash 2000000000 --risk risk.yaml --compare
-pbt backtest -s alphas/trend_atr.py -p binance_spot -d data/binance_1h.parquet --json
+vth backtest -a sample_momentum
+vth backtest -a sample_momentum --set lookback=25 --cash 2000000000 --risk risk.yaml --compare
+vth backtest -s alphas/trend_atr.py -p binance_spot -d data/binance_1h.parquet --json
 ```
 
-### 4.3 `pbt check`
+### 4.3 `vth check`
 
 See [Spec 06](06_CAUSALITY_AND_PARITY.md), section 8.
 
-### 4.4 `pbt optimize`
+### 4.4 `vth optimize`
 
 Shared run flags plus the `backtest` flags for cash, fills and risk, plus:
 
@@ -218,7 +230,7 @@ Shared run flags plus the `backtest` flags for cash, fills and risk, plus:
 | `--top N` | | `10` | Rows shown in the table and included in JSON |
 | `--top-k-artifacts N` | | `5` | Steps whose curves are stored |
 
-### 4.5 `pbt runs`
+### 4.5 `vth runs`
 
 | Command | Flags |
 |---|---|
@@ -227,17 +239,17 @@ Shared run flags plus the `backtest` flags for cash, fills and risk, plus:
 | `runs export ID` | `--what equity|trades|positions|result`, `--step RANK` (default 1), `--variant main|train|test|raw|managed|benchmark`, `--format parquet|csv|json`, `-o FILE` (default stdout for csv and json) |
 | `runs delete ID` | `--yes` to skip the confirmation prompt |
 
-### 4.6 `pbt alphas`, `pbt profiles`, `pbt data`
+### 4.6 `vth alphas`, `vth profiles`, `vth data`
 
 See [Spec 11](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) section 6, [Spec 07](07_MARKET_PROFILES.md)
-section 7, and [Spec 14](14_DATA_LOADING_AND_INGESTION.md) sections 6 and 8. `pbt signal` and
-`pbt paper` are in [Spec 15](15_PAPER_TRADING.md), section 9.
+section 7, and [Spec 14](14_DATA_LOADING_AND_INGESTION.md) sections 6 and 8. `vth signal` and
+`vth paper` are in [Spec 15](15_PAPER_TRADING.md), section 9.
 
 ## 5. JSON schemas
 
-Each schema is documented by a JSON Schema file in `crates/vt-cli/schemas/<name>.json` and
-checked by a test that validates real command output against it. The web UI generates its
-TypeScript types from these files. Field lists (summary):
+The field lists below are the contract. `docs/cli/07_json_schemas.md` gives every field with its
+type, and the tests in `tests/cli/` run the commands with `--json` and check their envelopes. No
+JSON Schema files exist yet. Field lists (summary):
 
 | Schema | `data` fields |
 |---|---|
@@ -286,38 +298,38 @@ terminal, AI agents read it as it is, and `--json` gives the same content for pr
   clearly marked `> **Warning:**` block after the table.
 - Errors go to stderr as `Error [CODE]: message` followed by `Fix: ...`, with the exit code of
   section 3.4. With `--json` the error envelope is printed on stdout instead.
-- The rendering helpers are in `crates/vt-cli/src/markdown.rs` (pure functions, golden-tested);
-  `indicatif` is used only for the stderr progress bar.
+- The rendering helpers are in `vector_trading/cli/render.py` (pure functions); the stderr progress
+  bar is drawn by `runner.py`.
 
 ## 7. Implementation rules
 
 | Rule | Reason |
 |---|---|
 | Command functions contain at most: parse, call one library function, render | Keeps logic testable without the CLI |
-| All rendering goes through `output.rs` (`emit(result, schema)`, `fail(error)`) and `markdown.rs` | One place for the envelope, the Markdown form and exit codes |
-| No `println!` or `eprintln!` outside `output.rs`; library crates log through `tracing` to stderr | stdout must stay clean for JSON |
-| Nothing heavy runs before a command needs it: `pbt --help` and `pbt version` do not read data, discover alphas or import user code | They stay fast |
+| All output goes through `runner.py` (the `cmd` decorator prints the result, `_fail` the error) and `render.py` | One place for the envelope, the text form and exit codes |
+| A command returns a `Result` and the runner prints it; `print` is denied by the linter (`ruff` rule `T20`); the Rust crates log through `tracing` | stdout must stay clean for JSON |
+| Nothing heavy runs before a command needs it: `vth --help` and `vth version` do not read data, discover alphas or import user code | They stay fast |
 | A command never prompts for input unless stdin is a terminal and `--yes` was not given | Scripts must not hang |
 
 ## 8. Testing
 
-- Every command has tests that call `vt_cli::run(argv, &mut stdout, &mut stderr)` in process, with
-  Rust fake alphas: one human-output golden test and one `--json` test validated against the schema
-  file. A few tests per release run the real `pbt` console script in a subprocess with a Python alpha.
+- Every command group has tests in `tests/cli/` that run the Typer app in process on a temporary
+  home: the text form, the `--json` envelope and the main error paths. A few tests run the installed
+  console script in a subprocess with a Python alpha.
 - Every error class has one test that checks exit code and `error.code`.
 - A test runs each `--json` command and asserts that stdout parses as a single JSON document and
   stderr contains no JSON.
 
 ## 9. Acceptance checklist
 
-- [ ] The command tree in section 2 (M1 to M3 parts) exists; `pbt --help` lists it.
-- [ ] `pbt version` runs in under 0.3 s (no heavy imports at start-up).
+- [ ] The command tree in section 2 (M1 to M3 parts) exists; `vth --help` lists it.
+- [ ] `vth version` runs in under 0.3 s (no heavy imports at start-up).
 - [ ] Every command in the tree supports `--json` and its output validates against its schema file.
 - [ ] Exit codes follow section 3.4 for every error class.
 - [ ] `--ndjson` on `optimize` emits `start`, at least one `progress`, and a final `result`.
 - [ ] Nothing but the result is ever written to stdout.
 - [ ] The prototype's `serve` command and `history` alias are removed.
-- [ ] `crates/vt-cli/src/lib.rs` contains no command logic (commands register themselves), and every command module only parses, calls `vt-app` and renders.
+- [ ] `vector_trading/cli/main.py` contains no command logic (each group registers its commands), and every command module only parses, calls `vector_trading.services` and renders.
 
 ## 10. Tasks
 
