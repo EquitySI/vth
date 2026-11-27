@@ -37,7 +37,7 @@ all of them. This spec turns the org chart into an organization and adds time:
 - No bot-to-bot messaging beyond one delegated chat turn (Spec 31 section 6.4, extended to heads in
   section 5.4 here); a scheduled turn never starts another turn (section 8.8).
 - No notifications outside the clients (no e-mail, no push); failures are visible in the clients and
-  in `pbt bots schedules runs`.
+  in `vth bots schedules runs`.
 - No calendar-style triggers beyond the cron subset of section 7.4 (no "last day of the month",
   no seconds, no named months or weekdays).
 - No queue of runs: a run that cannot start is skipped or waits for the next tick (section 8.5).
@@ -53,7 +53,7 @@ all of them. This spec turns the org chart into an organization and adds time:
 | Worker | Every bot that is neither the chief nor a head. |
 | Role | `chief`, `head` or `worker`, computed from `bot.json` (`kind`) and `departments.json` each time it is needed (section 5.1). |
 | Member (of a head) | A bot in the head's department other than the head itself. |
-| Head scope | The command rules a head's own `pbt` calls run under (section 5.4). |
+| Head scope | The command rules a head's own `vth` calls run under (section 5.4). |
 | Schedule | A stored prompt plus a trigger, owned by one bot (section 7). |
 | Trigger | `once` (one instant), `interval` (every N minutes) or `cron` (5-field expression in an IANA time zone). |
 | Fire time | An instant at which a trigger is due. |
@@ -96,7 +96,7 @@ repository-relative). Everything later in this spec builds on them.
 **Scopes and the guard.**
 
 5. `cli/main.py: main()` calls `guard.enforce(sys.argv[1:], os.environ)` before `app()` and
-   `guard.record_command` after it. Only a `pbt` **process** is guarded; the gateway runs commands
+   `guard.record_command` after it. Only a `vth` **process** is guarded; the gateway runs commands
    in process (`runner.run_in_process`) without the guard (a gateway call carries no
    `VT_BOT_ID`; the phone has its own `mobile` check in `server/routes/cli.py`).
 6. `guard.enforce`: no `VT_BOT_ID` -> no scope. Otherwise it validates `bot.json` with its own
@@ -122,13 +122,13 @@ repository-relative). Everything later in this spec builds on them.
 
 **Chat turns.**
 
-11. A turn is `pbt chat send` (`cli/commands/chat.py`). With `--bot B` it materializes the
+11. A turn is `vth chat send` (`cli/commands/chat.py`). With `--bot B` it materializes the
     instruction file (`instructions.materialize`), sets `cwd` to the bot directory and the
     environment `VT_HOME`, `VT_BOT_ID`, `VT_BOT_DIR`, `VT_BOT_ORIGIN`, runs the driver, and stores
     both messages in `<home>/chat/chat.sqlite3`. `VT_BOT_ORIGIN` comes from
     `env.shared.extra["origin"]` in the gateway and is `"local"` otherwise, so a Father delegating
     from a phone hands the delegate origin `local`.
-12. A turn needs no attached client: `pbt chat send --ndjson --new --bot B -- new -` with the prompt
+12. A turn needs no attached client: `vth chat send --ndjson --new --bot B -- new -` with the prompt
     on standard input runs to completion in a plain subprocess and is recorded like any other turn.
     `--ndjson` prints a `start` event carrying `session` (with `id`) before the harness runs, `delta`
     events, and a final `result` or `error` event. Drivers check `cancel_token` and raise
@@ -142,11 +142,11 @@ repository-relative). Everything later in this spec builds on them.
     `services/jobs.py` `JobManager` is a thread pool for the deprecated REST jobs. `paper start`
     runs its loop in the foreground of its own command. `server/app.py` `lifespan` starts only the
     Jedi warm-up thread.
-15. `pbt serve` (local, `127.0.0.1:8000`) and `pbt serve --remote` are separate processes and may run
+15. `vth serve` (local, `127.0.0.1:8000`) and `vth serve --remote` are separate processes and may run
     at the same time on the same home; `--remote` refuses a second remote server through
     `<home>/remote/server.json` and a live probe. The local server has no single-instance check.
-16. The desktop app never runs a server: it spawns `pbt` per command with an allow-list of gateway
-    commands (Spec 28 APP-01, APP-02). A desktop-only user has no long-running `pbt` process.
+16. The desktop app never runs a server: it spawns `vth` per command with an allow-list of gateway
+    commands (Spec 28 APP-01, APP-02). A desktop-only user has no long-running `vth` process.
 17. State: `<home>/bots/` (bot directories, `departments.json`, `audit.log`, `.lock`, `.trash/`) and
     `<home>/chat/chat.sqlite3` (sessions with `bot_id`). Every write under the bots root takes
     `bots_lock` (`_lock.py`: `flock`/`msvcrt` on `<root>/.lock`, re-entrant per thread and root,
@@ -173,7 +173,7 @@ repository-relative). Everything later in this spec builds on them.
 - Origins must propagate through a delegated `chat send` (item 11) and gain the value `schedule`.
 - A scheduled run can reuse `chat send` unchanged as a subprocess (item 12); only a session marker
   and the origin are new.
-- The scheduler must live in a long-running process when there is one (`pbt serve`, item 14, 15),
+- The scheduler must live in a long-running process when there is one (`vth serve`, item 14, 15),
   must have a single-instance lock (item 15), and must also work without any server (item 16):
   a foreground `daemon` command and a one-shot `run-due` command for system schedulers.
 - Trigger math (cron, time zones, daylight-saving rules) belongs in Rust (item 18, AGENTS.md
@@ -213,7 +213,7 @@ Each place carries a short note "amended by Spec 32" in Spec 31; the contract is
 |---|---|---|---|
 | D-82 | **Naming**: the bot `father` (kind `father`) is shown as "Chief of staff" in every client, document, message and generated instruction text. Ids, kinds, JSON field values, the audit actor `father` and error `reason` values stay `father`. | Rename the id to `chief` (breaks every existing home, session `bot_id` and audit line). Keep "Father" (the user asked for the new name). | Stable machine identifiers, new human wording. |
 | D-83 | **Heads have authority over their own department** through a head scope resolved at enforcement time from `departments.json`; the chief keeps authority over everything, heads included. A head deletes a bot only through the user (`BOT_CONFIRM_REQUIRED`). | A head flag in `bot.json` (two sources of truth; Spec 31 keeps membership only in `departments.json`). Heads may also delete (a prompt injection could destroy a team). Heads may move bots to other departments (touches another department). | One source of truth; demotion is immediate; no escalation path. |
-| D-84 | **Schedules** belong to one bot, run a stored prompt as a non-interactive `chat send` turn of that bot, and are stored outside the bot directory in `<home>/bots/.schedules/`. One scheduler per home fires them: inside `pbt serve`, or `pbt bots schedules daemon`, or `pbt bots schedules run-due` from a system scheduler; a lock file guarantees one holder. | A `schedules.json` inside each bot directory (the bot's harness writes its working directory freely and a write-limiting harness flag could not protect it). A scheduler per client (double fires). An operating-system cron entry per schedule (platform specific, invisible to the clients). | Harness sandbox flags that confine writes to the bot directory then also protect the schedules; deleting or moving a bot stays a directory operation plus two files. |
+| D-84 | **Schedules** belong to one bot, run a stored prompt as a non-interactive `chat send` turn of that bot, and are stored outside the bot directory in `<home>/bots/.schedules/`. One scheduler per home fires them: inside `vth serve`, or `vth bots schedules daemon`, or `vth bots schedules run-due` from a system scheduler; a lock file guarantees one holder. | A `schedules.json` inside each bot directory (the bot's harness writes its working directory freely and a write-limiting harness flag could not protect it). A scheduler per client (double fires). An operating-system cron entry per schedule (platform specific, invisible to the clients). | Harness sandbox flags that confine writes to the bot directory then also protect the schedules; deleting or moving a bot stays a directory operation plus two files. |
 | D-85 | **Trigger math is Rust** (`vt-core` module `schedule`, `chrono-tz`), bound as four `_core` functions; parsing of user text, storage, the loop and runs are Python (D-57). | Python `zoneinfo` (depends on the operating system's time-zone database, absent on Windows without an extra dependency). A third-party cron package (new dependency, different semantics per package). | Same answer on every system; pure function with an injected "now"; AGENTS.md language rule. |
 | D-86 | **Built-in role skills** (`manage-bots`, `platform`, `manage-department`, `schedules`) are platform-owned files regenerated into `<bot>/.vt/skills/` before each turn for the bot's current role; a user skill with the same name in `skills/` replaces the built-in for that bot. | Install into `skills/` on promotion and remove by content hash on demotion (a deleted or edited copy needs a ledger to be respected; promotion and demotion happen through several commands). Inject the text into the instruction file (makes every turn's context larger and cannot be overridden). | No install/remove lifecycle to get wrong; demotion is effective on the next turn; users customize by writing a same-named skill. |
 | D-87 | **Unattended runs cannot chain or reconfigure**: with origin `schedule` a bot cannot run `chat send` or `bots schedules run`, and `bots schedules add/edit/delete/resume` need the user. Any bot creating or changing a schedule that fires more than 24 times a day needs the user (`BOT_CONFIRM_REQUIRED`). The phone may pause, resume and run schedules but not create them. | Let unattended runs do everything the bot scope allows (runaway loops of turns). No frequency limit (a prompt injection could create a schedule every 5 minutes). | Keeps cost and blast radius bounded without a person present. |
@@ -233,7 +233,7 @@ human-readable string changes as follows (case kept where the old text started a
 | `defaults.py` | `FATHER_AGENT_MD` | `CHIEF_AGENT_MD` (4.2); `FATHER_AGENT_MD` is kept, renamed `FATHER_AGENT_MD_V1`, for the upgrade |
 | `store.py` bootstrap | name `Father`, description `Manages every bot and department and can run the platform.` | name `Chief of staff`, description `Manages every bot, department and schedule and can run the platform.` |
 | `store.py`, `model.py`, `departments.py`, `cli/commands/bots.py` messages | `the Father ...` | `the chief of staff ...` (for example `the chief of staff cannot be deleted`, `at most 100 bots are allowed besides the chief of staff`, `the chief of staff is never a member of a department`, `the chief of staff cannot be moved`, `the chief of staff is always enabled`, `the chief of staff always has platform access 'read'`, `the chief of staff cannot be given platform access or extra arguments`) |
-| `scopes.py` delegation message | `the Father delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"` | `the chief of staff delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"` |
+| `scopes.py` delegation message | `the Father delegates only to another bot: vth chat send --bot <id> --new -- new "<text>"` | `the chief of staff delegates only to another bot: vth chat send --bot <id> --new -- new "<text>"` |
 | `guard.py` fix text | `bots work only on their own directory; ask the Father or the user` | worker: `bots work only on their own directory; ask the chief of staff or the user`; head: `a head works only on its own department; ask the chief of staff or the user`; chief: unchanged meaning, text `ask the user to run the command shown above` for confirmations |
 | `instructions.py` | `PLATFORM_FATHER` | `PLATFORM_CHIEF` (6.3) |
 | web, mobile, docs | "Father", "Manages every bot", "Ask the Father ..." | section 12.1, 11.4, 14 |
@@ -241,11 +241,69 @@ human-readable string changes as follows (case kept where the old text started a
 `tests/python/test_chief_naming.py` (ORG-10) parses every module under
 `vector_trading/services/bots/` and `vector_trading/cli/commands/` with `ast` and fails when a
 string constant that is not a docstring contains `Father` (word, case-sensitive), except the values
-of `FATHER_NAME_V1`, `FATHER_AGENT_MD_V1` and `LEGACY_FATHER_SKILLS` in `defaults.py` and of
-`PLATFORM_CHIEF` in `instructions.py` (it tells the harness the user may still say "the Father").
+of `FATHER_NAME_V1` in `defaults.py`, of `FATHER_AGENT_MD_V1` and `LEGACY_FATHER_SKILLS` in
+`legacy_defaults.py` and of `PLATFORM_CHIEF` in `instructions.py` (it tells the harness the user
+may still say "the Father").
 
 ### 4.2 `CHIEF_AGENT_MD` (exact text)
 
+```markdown
+# Chief of staff
+
+You are the chief of staff of this Vector Trading Harness workspace. You manage every bot,
+department and schedule, and you help the user run the platform.
+
+## What you do
+- Create, edit, enable, disable, move and delete bots with `vth bots ...`.
+- Create, edit, order and delete departments and choose their heads with `vth departments ...`.
+  A head manages the bots of its own department.
+- Create, change, pause, resume, delete and run the schedules of any bot with `vth bots schedules ...`.
+- Read any bot's instructions, skills, memory, files, schedules and chats to answer questions about them.
+- Run research commands (`vth runs ...`, `vth alphas ...`, `vth data ...`, `vth backtest ...`).
+- Hand one task to another bot with `vth chat send --bot <id> --new -- new "<task>"`.
+
+## Rules
+- Before a change to bots, departments or schedules, show the user the exact command and wait for a yes.
+- Some commands need the user's confirmation (paper start, downloads, deletions of data). `vth`
+  refuses them for you with `BOT_CONFIRM_REQUIRED` and prints the command; ask the user to run it.
+- Never put passwords, API keys or tokens into a bot's files, memory, instructions or schedules.
+- Keep your own notes in memory/ and list them in memory/MEMORY.md.
+```
+
+### 4.3 Bootstrap and upgrade of the chief (`store.ensure_father`)
+
+`ensure_father` keeps its Spec 31 rules (never overwrite a changed file; a broken `bot.json` is an
+error) with these changes, all under `bots_lock`:
+
+1. A new `father/bot.json` gets the name and description of 4.1.
+2. A new `father/AGENT.md` gets `CHIEF_AGENT_MD`.
+3. `father/skills/manage-bots/` and `father/skills/platform/` are **no longer created** (they are
+   built-in skills now, section 6).
+4. **Upgrade of unchanged v1 and v2 content** (each step independent, idempotent, no audit line):
+   - `father/bot.json` whose `name` equals `FATHER_NAME_V1` (`"Father"`) and whose `description`
+     equals `FATHER_DESCRIPTION_V1` (`"Manages every bot and department and can run the
+     platform."`) exactly: both are replaced by `CHIEF_NAME` and `CHIEF_DESCRIPTION` (4.1) and
+     `updated_at` is set to now; every other field is kept.
+   - `father/AGENT.md` whose bytes equal `FATHER_AGENT_MD_V1` or `CHIEF_AGENT_MD_V2` (UTF-8)
+     exactly: replaced by `CHIEF_AGENT_MD`.
+   - For `manage-bots` and `platform`: when `father/skills/<name>/` is a real directory (not a
+     link) that contains exactly one entry, a regular file `SKILL.md` whose bytes equal
+     `LEGACY_FATHER_SKILLS[name]` exactly, the directory is removed. (A same-named user skill
+     would otherwise replace the new built-in; an edited copy is the user's and stays.)
+
+`defaults.py` exports `CHIEF_NAME = "Chief of staff"`, `CHIEF_DESCRIPTION = "Manages every bot,
+department and schedule and can run the platform."`, `FATHER_NAME_V1`, `FATHER_DESCRIPTION_V1`,
+`CHIEF_AGENT_MD`, `FATHER_AGENT_MD_V1` (the Spec 31 text, unchanged bytes),
+`LEGACY_FATHER_SKILLS: dict[str, str]` (the Spec 31 `FATHER_SKILLS`, unchanged bytes, renamed),
+`CHIEF_AGENT_MD_V2` (below, unchanged bytes), `BOT_AGENT_MD`, `DEFAULT_DESCRIPTION`,
+`MEMORY_INDEX`. `FATHER_AGENT_MD_V1`, `LEGACY_FATHER_SKILLS` and `CHIEF_AGENT_MD_V2` are defined in
+`legacy_defaults.py`, which keeps the old names on purpose ([Spec 36](36_PRODUCT_NAMES.md) section
+5.2), and `defaults.py` re-exports them. `bots agent reset father` writes `CHIEF_AGENT_MD`.
+
+`CHIEF_AGENT_MD_V2` is the text of 4.2 before the product was renamed (Spec 36), the `AGENT.md` of
+every home created between Spec 32 and that rename (exact text):
+
+<!-- names: legacy -->
 ```markdown
 # Chief of staff
 
@@ -268,34 +326,6 @@ schedule, and you help the user run the platform.
 - Never put passwords, API keys or tokens into a bot's files, memory, instructions or schedules.
 - Keep your own notes in memory/ and list them in memory/MEMORY.md.
 ```
-
-### 4.3 Bootstrap and upgrade of the chief (`store.ensure_father`)
-
-`ensure_father` keeps its Spec 31 rules (never overwrite a changed file; a broken `bot.json` is an
-error) with these changes, all under `bots_lock`:
-
-1. A new `father/bot.json` gets the name and description of 4.1.
-2. A new `father/AGENT.md` gets `CHIEF_AGENT_MD`.
-3. `father/skills/manage-bots/` and `father/skills/platform/` are **no longer created** (they are
-   built-in skills now, section 6).
-4. **Upgrade of unchanged v1 content** (each step independent, idempotent, no audit line):
-   - `father/bot.json` whose `name` equals `FATHER_NAME_V1` (`"Father"`) and whose `description`
-     equals `FATHER_DESCRIPTION_V1` (`"Manages every bot and department and can run the
-     platform."`) exactly: both are replaced by `CHIEF_NAME` and `CHIEF_DESCRIPTION` (4.1) and
-     `updated_at` is set to now; every other field is kept.
-   - `father/AGENT.md` whose bytes equal `FATHER_AGENT_MD_V1` (UTF-8) exactly: replaced by
-     `CHIEF_AGENT_MD`.
-   - For `manage-bots` and `platform`: when `father/skills/<name>/` is a real directory (not a
-     link) that contains exactly one entry, a regular file `SKILL.md` whose bytes equal
-     `LEGACY_FATHER_SKILLS[name]` exactly, the directory is removed. (A same-named user skill
-     would otherwise replace the new built-in; an edited copy is the user's and stays.)
-
-`defaults.py` exports `CHIEF_NAME = "Chief of staff"`, `CHIEF_DESCRIPTION = "Manages every bot,
-department and schedule and can run the platform."`, `FATHER_NAME_V1`, `FATHER_DESCRIPTION_V1`,
-`CHIEF_AGENT_MD`, `FATHER_AGENT_MD_V1` (the Spec 31 text, unchanged bytes),
-`LEGACY_FATHER_SKILLS: dict[str, str]` (the Spec 31 `FATHER_SKILLS`, unchanged bytes, renamed),
-`BOT_AGENT_MD`, `DEFAULT_DESCRIPTION`, `MEMORY_INDEX`. `bots agent reset father` writes
-`CHIEF_AGENT_MD`.
 
 ### 4.4 Messages of `bots skills` for built-in names
 
@@ -354,7 +384,7 @@ On refusal raise `bot_forbidden(info.bot_id, command, reason)` (Spec 31 5.4 mess
 | Caller | Rules |
 |---|---|
 | no `VT_BOT_ID` (a person, web, desktop, the scheduler process itself) | no scope |
-| a phone (`pbt serve --remote`) | `mobile` (Spec 30, Spec 31 9.1, 11.1 here) |
+| a phone (`vth serve --remote`) | `mobile` (Spec 30, Spec 31 9.1, 11.1 here) |
 | `VT_BOT_ID=father` | chief scope (5.5) |
 | `VT_BOT_ID=<id>`, `role_of` says `head` | head scope (5.4) bound to the id and its department |
 | `VT_BOT_ID=<id>`, `role_of` says `worker` | worker scope = Spec 31 bot scope plus 5.3 |
@@ -389,7 +419,7 @@ Origin rules for workers (applied after parsing and binding, in this order):
 
 ### 5.4 The head scope (`services/bots/scopes.py: HEAD`, `check_head`)
 
-A head's `pbt` calls are parsed with `remote/scopes.parse` (same strict grammar as the bot scope)
+A head's `vth` calls are parsed with `remote/scopes.parse` (same strict grammar as the bot scope)
 against the table below, then bound, then the origin rules apply. Binding kinds: **self** (the
 head's id), **member** (in the department and not the head), **self-or-member**, **department**
 (the head's department id). A bind on an option that is marked "required" fails with reason
@@ -440,7 +470,7 @@ Rules applied by `check_head` after the table, in order:
 
 1. `chat send` without `--new` (checked before the binds): reason `option` with
    `details.option = "--new"` and the message
-   `a head hands a task only as a new chat: pbt chat send --bot <id> --new -- new "<task>"`.
+   `a head hands a task only as a new chat: vth chat send --bot <id> --new -- new "<task>"`.
 2. Bind failures: a value that is the head itself where **member** is required -> reason `self`; any
    other value outside the department (another department's bot, an unassigned bot, `father`, an
    unknown id, another department id) -> reason `department`; any other missing required option ->
@@ -458,7 +488,7 @@ Rules applied by `check_head` after the table, in order:
    message.
 6. Return the path.
 
-What a head can never do through `pbt` (all refused by the table): touch a bot of another
+What a head can never do through `vth` (all refused by the table): touch a bot of another
 department, an unassigned bot or the chief; run any `departments` command but `show` of its own
 department; `departments edit --head` (choosing heads); move itself or change its own department;
 disable, edit, move or delete itself; set or reset its own `AGENT.md` (a head is a normal bot for
@@ -486,7 +516,7 @@ New step 6a (after step 6, before the remote step 7): origin `schedule`: `chat s
 schedules run` -> `BOT_FORBIDDEN` reason `schedule` (message `'<path>' is not allowed in a
 scheduled run (schedule)`, details `{"command","reason","bot"}`); `bots schedules add`, `edit`,
 `delete`, `resume` -> `BOT_CONFIRM_REQUIRED` reason `schedule` with the message
-`'<path>' is not available in a scheduled run; ask the user to run: pbt <quoted argv>`.
+`'<path>' is not available in a scheduled run; ask the user to run: vth <quoted argv>`.
 
 `bots schedules pause --all` is allowed for the chief at every origin (stopping is always safe).
 
@@ -504,7 +534,7 @@ scheduled run (schedule)`, details `{"command","reason","bot"}`); `bots schedule
    `Fix:` line by role (4.1).
 
 `guard.py` may import `services.bots.authority` and `services.bots.departments` in addition to the
-Spec 31 list. `pbt --help` with `VT_BOT_ID` set to a head still starts in under 0.25 s (median of 5).
+Spec 31 list. `vth --help` with `VT_BOT_ID` set to a head still starts in under 0.25 s (median of 5).
 `_TARGET_POS0_COMMANDS` gains every `bots schedules` path that takes a bot id as positional 0
 (`list`, `show`, `add`, `edit`, `pause`, `resume`, `delete`, `run`, `runs`); `bots list` and
 `bots schedules list` with `--department` record the department id as target; `bots audit` records
@@ -556,7 +586,7 @@ before it claims the run (8.5) and does not hold `bots_lock` while the turn runs
 `BOT_INVALID` reason `reserved` by `check_bot_id(..., creating=True)` and `check_department_id(...,
 creating=True)` only. With `creating=False` they are accepted, so an existing bot or department
 with one of these ids keeps working (the web route `/bots/schedules` then hides a bot named
-`schedules` in the browser; `pbt` still reaches it). The guard's own reserved list is unchanged.
+`schedules` in the browser; `vth` still reaches it). The guard's own reserved list is unchanged.
 
 Schedule ids: `ids.check_schedule_id(value) -> str` uses `ID_RE` (Spec 31 2.2, 2 to 32 characters)
 and no reserved list; failure `SCHEDULE_INVALID` reason `id`.
@@ -608,7 +638,22 @@ def sync(root: Path, bot_id: str, skills: Sequence[BuiltinSkill]) -> list[Builti
 
 ### 6.2 Built-in texts (exact; `{id}`, `{department}` replaced)
 
-`platform`: exactly the Spec 31 3.1 `skills/platform/SKILL.md` text.
+`platform` (the Spec 31 3.1 `skills/platform/SKILL.md` text with the new command name):
+
+```markdown
+---
+name: platform
+description: The vth commands for runs, alphas, datasets and paper trading.
+---
+
+# Platform
+- Runs: `vth runs list --json`, `vth runs show <run_id> --json`.
+- Alphas: `vth alphas list --json`, `vth alphas source <name> --json`.
+- Data: `vth data list --json`, `vth data preview <dataset> --json`.
+- Backtest: `vth backtest --alpha <name> --dataset <dataset> --json`.
+- Paper trading: `vth paper status --json`.
+Add `--json` to read results as data. Errors print `Error [CODE]: message`.
+```
 
 `schedules`:
 
@@ -622,16 +667,16 @@ description: Create, change, pause, resume, delete and run schedules that start 
 A schedule runs a stored prompt as a new chat turn of one bot at set times. Nobody reads that turn live.
 Always first: show the user the exact command and wait for the user's yes in this chat.
 
-- List: `pbt bots schedules list {id} --json`; one: `pbt bots schedules show {id} <schedule> --json`.
-- Preview times: `pbt bots schedules preview --cron "0 9 * * 1-5" --tz <zone> --json`.
-- Add: write the prompt with `pbt bots files write {id} prompts/<schedule>.md -` (the text on standard input), then run
-  `pbt bots schedules add {id} <schedule> --name "<Name>" --cron "0 9 * * 1-5" --tz <zone> --prompt-file prompts/<schedule>.md --dry-run --json`,
+- List: `vth bots schedules list {id} --json`; one: `vth bots schedules show {id} <schedule> --json`.
+- Preview times: `vth bots schedules preview --cron "0 9 * * 1-5" --tz <zone> --json`.
+- Add: write the prompt with `vth bots files write {id} prompts/<schedule>.md -` (the text on standard input), then run
+  `vth bots schedules add {id} <schedule> --name "<Name>" --cron "0 9 * * 1-5" --tz <zone> --prompt-file prompts/<schedule>.md --dry-run --json`,
   show the user the next run times, and after the yes run the same command without `--dry-run`.
 - Triggers: `--at "2026-12-01 09:00" --tz <zone>` (once), `--every 30m` (5m to 30d, also `2h`, `1d`), `--cron "<minute> <hour> <day> <month> <weekday>" --tz <zone>`.
-- Change: `pbt bots schedules edit {id} <schedule> --every 2h`. Pause, resume, delete: `pbt bots schedules pause {id} <schedule>` (same for `resume` and `delete`).
-- Run once now: `pbt bots schedules run {id} <schedule> --json`; history: `pbt bots schedules runs {id} <schedule> --json`.
-Zones are IANA names such as Asia/Ho_Chi_Minh; ask the user when you do not know it (`pbt bots schedules config --json` shows the default).
-A schedule that fires more than 24 times a day needs the user: pbt refuses it with BOT_CONFIRM_REQUIRED and shows the command.
+- Change: `vth bots schedules edit {id} <schedule> --every 2h`. Pause, resume, delete: `vth bots schedules pause {id} <schedule>` (same for `resume` and `delete`).
+- Run once now: `vth bots schedules run {id} <schedule> --json`; history: `vth bots schedules runs {id} <schedule> --json`.
+Zones are IANA names such as Asia/Ho_Chi_Minh; ask the user when you do not know it (`vth bots schedules config --json` shows the default).
+A schedule that fires more than 24 times a day needs the user: vth refuses it with BOT_CONFIRM_REQUIRED and shows the command.
 ```
 
 `manage-department`:
@@ -646,17 +691,17 @@ description: Manage the bots and schedules of the department {department} as its
 You are the head of `{department}`. You may manage its bots and nothing outside it.
 Always first: show the user the exact command and wait for the user's yes in this chat.
 
-- The team: `pbt bots list --department {department} --json`, `pbt departments show {department} --json`.
-- Read a bot: `pbt bots show <bot> --json`, `pbt bots agent show <bot> --json`, `pbt bots memory show <bot> --json`, `pbt bots skills list <bot> --json`, `pbt bots files list <bot> --json`.
-- Instructions of a bot: write the text to a file, then `pbt bots agent set <bot> - < file.md`.
-- Skills, memory, files: `pbt bots skills set <bot> <skill> - < SKILL.md`, `pbt bots memory append <bot> -- "<note>"`, `pbt bots files write <bot> <path> - < file`.
-- Settings: `pbt bots edit <bot> --harness claude --model <model>`; `pbt bots disable <bot>`, `pbt bots enable <bot>`.
-- A new bot in the department: `pbt bots create <id> --department {department} --name "<Name>" --harness claude`.
-- Order: `pbt bots move <bot> --department {department} --position <n>`; take a bot out: `pbt bots move <bot> --unassigned`.
-- Delete: only the user can; `pbt bots delete <bot>` shows the command to give the user.
-- Hand a task: `pbt chat send --bot <bot> --new -- new "<task>"`; its chats: `pbt chat sessions list --bot <bot> --json`.
-- Schedules of the team: `pbt bots schedules list --department {department} --json`; add, change, pause, resume, delete and run them as in the `schedules` skill with the bot's id instead of yours.
-- Activity: `pbt bots audit --target <bot> --json`.
+- The team: `vth bots list --department {department} --json`, `vth departments show {department} --json`.
+- Read a bot: `vth bots show <bot> --json`, `vth bots agent show <bot> --json`, `vth bots memory show <bot> --json`, `vth bots skills list <bot> --json`, `vth bots files list <bot> --json`.
+- Instructions of a bot: write the text to a file, then `vth bots agent set <bot> - < file.md`.
+- Skills, memory, files: `vth bots skills set <bot> <skill> - < SKILL.md`, `vth bots memory append <bot> -- "<note>"`, `vth bots files write <bot> <path> - < file`.
+- Settings: `vth bots edit <bot> --harness claude --model <model>`; `vth bots disable <bot>`, `vth bots enable <bot>`.
+- A new bot in the department: `vth bots create <id> --department {department} --name "<Name>" --harness claude`.
+- Order: `vth bots move <bot> --department {department} --position <n>`; take a bot out: `vth bots move <bot> --unassigned`.
+- Delete: only the user can; `vth bots delete <bot>` shows the command to give the user.
+- Hand a task: `vth chat send --bot <bot> --new -- new "<task>"`; its chats: `vth chat sessions list --bot <bot> --json`.
+- Schedules of the team: `vth bots schedules list --department {department} --json`; add, change, pause, resume, delete and run them as in the `schedules` skill with the bot's id instead of yours.
+- Activity: `vth bots audit --target <bot> --json`.
 You cannot change other departments, the chief of staff, who is head, a bot's platform access or extra arguments, or your own department.
 Ids are lower-case letters, digits and single hyphens, 2 to 32 characters, starting with a letter.
 ```
@@ -666,25 +711,26 @@ Ids are lower-case letters, digits and single hyphens, 2 to 32 characters, start
 ```markdown
 ---
 name: manage-bots
-description: Create, change, move and delete bots, departments, heads and schedules with pbt.
+description: Create, change, move and delete bots, departments, heads and schedules with vth.
 ---
 
 # Manage bots
 Always first: show the user the exact command and wait for the user's yes in this chat.
-- List: `pbt bots list --json`, `pbt departments list --json`, `pbt bots schedules list --json`.
-- Create: `pbt bots create <id> --name "<Name>" --department <dept> --harness claude`.
-- Instructions: write the text to a file, then `pbt bots agent set <id> - < file.md`.
-- Move: `pbt bots move <id> --department <dept>`; out of a department: `pbt bots move <id> --unassigned`.
-- Disable or delete: `pbt bots disable <id>`, `pbt bots delete <id>` (kept in bots/.trash).
-- Departments: `pbt departments create <id> --name "<Name>"`; choose a head: `pbt departments edit <id> --head <bot>` (the head then manages the bots of that department); no head: `pbt departments edit <id> --clear-head`.
-- Schedules of any bot: as in the `schedules` skill with that bot's id. Stop every schedule at once: `pbt bots schedules pause --all`.
-- Hand a task: `pbt chat send --bot <id> --new -- new "<task>"`.
+- List: `vth bots list --json`, `vth departments list --json`, `vth bots schedules list --json`.
+- Create: `vth bots create <id> --name "<Name>" --department <dept> --harness claude`.
+- Instructions: write the text to a file, then `vth bots agent set <id> - < file.md`.
+- Move: `vth bots move <id> --department <dept>`; out of a department: `vth bots move <id> --unassigned`.
+- Disable or delete: `vth bots disable <id>`, `vth bots delete <id>` (kept in bots/.trash).
+- Departments: `vth departments create <id> --name "<Name>"`; choose a head: `vth departments edit <id> --head <bot>` (the head then manages the bots of that department); no head: `vth departments edit <id> --clear-head`.
+- Schedules of any bot: as in the `schedules` skill with that bot's id. Stop every schedule at once: `vth bots schedules pause --all`.
+- Hand a task: `vth chat send --bot <id> --new -- new "<task>"`.
 Ids are lower-case letters, digits and single hyphens, 2 to 32 characters, starting with a letter.
 ```
 
-The texts are constants in `builtin.py` (`SCHEDULES_SKILL`, `MANAGE_DEPARTMENT_SKILL`,
-`MANAGE_BOTS_SKILL`, and `PLATFORM_SKILL = LEGACY_FATHER_SKILLS["platform"]`) and are compared byte
-for byte with the fenced blocks above by `tests/python/test_bots_builtin.py`.
+The texts are constants in `builtin.py` (`PLATFORM_SKILL`, `SCHEDULES_SKILL`,
+`MANAGE_DEPARTMENT_SKILL` and `MANAGE_BOTS_SKILL`) and are compared byte for byte with the fenced
+blocks above by `tests/python/test_bots_builtin.py`. A home's `.vt/skills/` gets the new texts at
+the next `sync`, with no upgrade step.
 
 ### 6.3 Rendering
 
@@ -735,37 +781,37 @@ Layout (sections in this order, one blank line between, `## Department` only for
 `PLATFORM_CHIEF` (exact):
 
 ```text
-You are the chief of staff of this VectorTrading workspace (bot id `father`). The user may call you the chief, the chief of staff or the Father. This working directory is yours.
+You are the chief of staff of this Vector Trading Harness workspace (bot id `father`). The user may call you the chief, the chief of staff or the Father. This working directory is yours.
 - Your notes are in memory/ (index memory/MEMORY.md), your skills are in skills/ and .vt/skills/.
-- `pbt` runs your commands in the chief scope: every bot, department and schedule and most platform commands. Commands that need the user's confirmation are refused with BOT_CONFIRM_REQUIRED and show the command to give the user.
-- Before you create, change, move, disable or delete a bot or a department, or create, change, pause, resume, delete or run a schedule, show the user the exact pbt command and wait for the user's yes in this chat.
+- `vth` runs your commands in the chief scope: every bot, department and schedule and most platform commands. Commands that need the user's confirmation are refused with BOT_CONFIRM_REQUIRED and show the command to give the user.
+- Before you create, change, move, disable or delete a bot or a department, or create, change, pause, resume, delete or run a schedule, show the user the exact vth command and wait for the user's yes in this chat.
 - In a turn started by a schedule (VT_BOT_ORIGIN is `schedule`) nobody answers: do not change bots, departments or schedules; say in your reply what the user should run.
-- Hand a task to another bot with: pbt chat send --bot <id> --new -- new "<task>"
+- Hand a task to another bot with: vth chat send --bot <id> --new -- new "<task>"
 ```
 
 `PLATFORM_HEAD` (exact; `{department}` is the id, `{department_name}` the name):
 
 ```text
-You are the bot `{id}` of VectorTrading and the head of the department `{department}` ({department_name}). This working directory is yours.
+You are the bot `{id}` of Vector Trading Harness and the head of the department `{department}` ({department_name}). This working directory is yours.
 - Your data is in files/, your notes are in memory/ (index memory/MEMORY.md), your skills are in skills/ and .vt/skills/.
-- `pbt` runs your commands in the head scope: your own bot, the bots of the department `{department}` (their instructions, skills, memory, files, settings and schedules), new bots inside `{department}`, and, when allowed, read-only platform commands. Use long options with the value as the next word, and put positionals after `--`.
-- You cannot change other departments, the chief of staff, who is head, or any bot's platform access or extra arguments. Deleting a bot needs the user: pbt refuses it with BOT_CONFIRM_REQUIRED and shows the command to give the user.
-- Before you create, change, move or disable a bot, or create, change, pause, resume, delete or run a schedule, show the user the exact pbt command and wait for the user's yes in this chat.
+- `vth` runs your commands in the head scope: your own bot, the bots of the department `{department}` (their instructions, skills, memory, files, settings and schedules), new bots inside `{department}`, and, when allowed, read-only platform commands. Use long options with the value as the next word, and put positionals after `--`.
+- You cannot change other departments, the chief of staff, who is head, or any bot's platform access or extra arguments. Deleting a bot needs the user: vth refuses it with BOT_CONFIRM_REQUIRED and shows the command to give the user.
+- Before you create, change, move or disable a bot, or create, change, pause, resume, delete or run a schedule, show the user the exact vth command and wait for the user's yes in this chat.
 - In a turn started by a schedule (VT_BOT_ORIGIN is `schedule`) nobody answers: do not change bots or schedules; say in your reply what the user should run.
-- Hand a task to a bot of your department with: pbt chat send --bot <id> --new -- new "<task>"
-- Save a note with: pbt bots memory append {id} -- "<note>"
+- Hand a task to a bot of your department with: vth chat send --bot <id> --new -- new "<task>"
+- Save a note with: vth bots memory append {id} -- "<note>"
 ```
 
 `PLATFORM_BOT` (exact, replaces the Spec 31 text):
 
 ```text
-You are the bot `{id}` of VectorTrading. This working directory is yours.
+You are the bot `{id}` of Vector Trading Harness. This working directory is yours.
 - Your data is in files/, your notes are in memory/ (index memory/MEMORY.md), your skills are in skills/ and .vt/skills/.
 - Work only inside this directory.
-- `pbt` runs your commands in the bot scope: only your own bot (`pbt bots ... {id} ...`), your own schedules and, when allowed, read-only platform commands. Use long options with the value as the next word, and put positionals after `--`.
-- Before you create, change, pause, resume, delete or run one of your schedules, show the user the exact pbt command and wait for the user's yes in this chat.
+- `vth` runs your commands in the bot scope: only your own bot (`vth bots ... {id} ...`), your own schedules and, when allowed, read-only platform commands. Use long options with the value as the next word, and put positionals after `--`.
+- Before you create, change, pause, resume, delete or run one of your schedules, show the user the exact vth command and wait for the user's yes in this chat.
 - In a turn started by a schedule (VT_BOT_ORIGIN is `schedule`) nobody answers: do not change schedules; say in your reply what the user should run.
-- Save a note with: pbt bots memory append {id} -- "<note>"
+- Save a note with: vth bots memory append {id} -- "<note>"
 ```
 
 These texts are how a chat request such as "every weekday at 9 run the morning report on analyst"
@@ -1025,9 +1071,9 @@ exactly `YYYY-MM-DDTHH:MM:SSZ` (else `time:`); local times exactly `YYYY-MM-DDTH
 
 | Host | Command | `host` value |
 |---|---|---|
-| the web server | `pbt serve` and `pbt serve --remote`, unless `--no-scheduler` | `serve` |
-| a foreground loop | `pbt bots schedules daemon` | `daemon` |
-| one pass | `pbt bots schedules run-due` (called every minute by the operating system's scheduler, or by tests) | `run-due` |
+| the web server | `vth serve` and `vth serve --remote`, unless `--no-scheduler` | `serve` |
+| a foreground loop | `vth bots schedules daemon` | `daemon` |
+| one pass | `vth bots schedules run-due` (called every minute by the operating system's scheduler, or by tests) | `run-due` |
 
 Exactly one process at a time evaluates schedules for a home: the one that holds
 `locks/scheduler.lock` (`FileLock`, below). While it holds the lock it writes
@@ -1056,7 +1102,7 @@ def is_locked(path: Path) -> bool     # False when the file does not exist; else
 `FileLock` uses the same `flock` / `msvcrt.locking` primitives as `bots_lock`, one open file
 descriptor per instance, never re-entrant (two instances on the same path in one process conflict).
 
-`pbt serve` sets `VT_SCHEDULER=1` in its environment before starting the server unless
+`vth serve` sets `VT_SCHEDULER=1` in its environment before starting the server unless
 `--no-scheduler` is given; `create_app(..., scheduler: bool | None = None)` starts a
 `SchedulerThread` in `lifespan` when `scheduler` is true, or when it is `None` and
 `os.environ.get("VT_SCHEDULER") == "1"`. Tests that build the app directly get no scheduler.
@@ -1172,15 +1218,15 @@ RunInfo of each run, and `repaired`.
   `N = settings.max_concurrent_runs`. No free slot: the scheduler leaves the schedule due for the
   next tick (lateness grows; past the grace it becomes a misfire); run now fails with
   `SCHEDULE_BUSY` reason `capacity`.
-- Claims are cross-process (a run started by `pbt bots schedules run` in a terminal counts against
-  the scheduler of `pbt serve`).
+- Claims are cross-process (a run started by `vth bots schedules run` in a terminal counts against
+  the scheduler of `vth serve`).
 - `claim` order: the bot lock, then the slots in order; on failure every lock taken is released.
 - An interactive chat with the same bot is not blocked and does not block a run.
 
-**Run now** (`pbt bots schedules run <bot> <id>`): runs in the calling process, synchronously, as
+**Run now** (`vth bots schedules run <bot> <id>`): runs in the calling process, synchronously, as
 `trigger: "manual"`, `actor` = the caller (`authority.actor_name`), `due_at: null`. It works for
 paused schedules, for done `once` schedules and while the kill switch is on. A disabled bot is
-refused with `BOT_FORBIDDEN` reason `disabled` (message `bot '<id>' is disabled; enable it with: pbt bots enable <id>`, as `chat send`). It
+refused with `BOT_FORBIDDEN` reason `disabled` (message `bot '<id>' is disabled; enable it with: vth bots enable <id>`, as `chat send`). It
 does not change `next_run_at`.
 
 ### 8.6 Run records (`runs/<bot_id>.jsonl`, schema `vt.schedules.run.v1`)
@@ -1269,13 +1315,13 @@ class Child(Protocol):
    `chat.sqlite3` (the state is cleared): a new session. Otherwise continue `state.session_id`.
 3. Argv (the prompt goes on standard input, never into the argv):
    - base: `[sys.executable, "-m", "vector_trading.cli.main"]`, or `[sys.executable]` when
-     `getattr(sys, "frozen", False)` (the packaged `pbt` executable);
+     `getattr(sys, "frozen", False)` (the packaged `vth` executable);
    - new session: `chat send --ndjson --schedule <sid> --new --bot <bot> [--harness H]
      [--model M] [--reasoning R] -- new -`;
    - continued session: `chat send --ndjson --schedule <sid> -- <session_id> -`.
 4. Environment: `os.environ` without `VT_BOT_ID`, `VT_BOT_DIR`, `VT_BOT_ORIGIN`, `VT_CANCEL_FILE`,
    plus `VT_HOME` (absolute home), `VT_BOT_ORIGIN=schedule`, `PYTHONIOENCODING=utf-8`. The child is
-   therefore the user's own `pbt` (no scope); the harness it starts runs with `VT_BOT_ID=<bot>` and
+   therefore the user's own `vth` (no scope); the harness it starts runs with `VT_BOT_ID=<bot>` and
    origin `schedule`, so the bot's own scope (worker, head or chief) applies to everything the turn
    does.
 5. Default `spawn_pbt`: `subprocess.Popen(argv, env=..., stdin=PIPE, stdout=PIPE, stderr=PIPE,
@@ -1305,7 +1351,7 @@ class Child(Protocol):
   (worker 5.3, head 5.4, chief 5.5) with the `schedule` origin rules: no `chat send`, no
   `bots schedules run`, schedule changes other than `pause` need the user. The remote restrictions
   do not apply.
-- A run started from the phone (run now through `pbt serve --remote`) is still a `schedule`-origin
+- A run started from the phone (run now through `vth serve --remote`) is still a `schedule`-origin
   turn: the phone can start only a prompt that someone stored at the PC.
 - Commands refused with `BOT_CONFIRM_REQUIRED` in a scheduled turn are reported in the bot's
   reply, which the user reads in the session later.
@@ -1359,7 +1405,7 @@ else `local`.
 
 ---
 
-## 10. Command surface (`pbt bots schedules`)
+## 10. Command surface (`vth bots schedules`)
 
 All commands accept `--json`, `--home`, `--quiet`. Times in JSON are UTC
 `YYYY-MM-DDTHH:MM:SSZ`. Positionals go after `--` in every client argv. Writes read the prompt from
@@ -1468,7 +1514,7 @@ now, regardless of `enabled`; empty for a done `once`).
   (`running` = `is_locked(locks/scheduler.lock)`).
 - Text: table `Bot`, `Schedule`, `Name`, `Trigger`, `Status`, `Next run (UTC)`, `Last run`
   (`ok 2026-11-22 02:02` or `-`); when `scheduler.running` is false a warning line
-  `No scheduler is running; schedules fire only while pbt serve or pbt bots schedules daemon runs.`
+  `No scheduler is running; schedules fire only while vth serve or vth bots schedules daemon runs.`
 
 ### 10.5 `show`
 
@@ -1494,7 +1540,7 @@ Rules, in order:
 3. Trigger and options (10.2); `--harness` a known driver (reason `harness`).
 4. **Bot-actor frequency gate**: when `VT_BOT_ID` is set and `fires_per_day > 24` and not
    `--dry-run`: `BOT_CONFIRM_REQUIRED` reason `frequency`, message
-   `'bots schedules add' fires <n> times a day and needs the user's confirmation; ask the user to run: pbt <quoted argv>`,
+   `'bots schedules add' fires <n> times a day and needs the user's confirmation; ask the user to run: vth <quoted argv>`,
    `details` `{"command", "reason": "frequency"}`.
 5. `--dry-run`: return ScheduleDetail with `"saved": false`; nothing is written, no lock, no audit.
 6. Inside `authorized(env, "bots schedules add", bot_id, "self-or-member")`: the id does not exist
@@ -1524,7 +1570,7 @@ Options: those of `add` without `--paused`, plus `--clear-harness`, `--clear-mod
   audit line.
 - `resume <bot> <id>`: `enabled = true`, `next_run_at` = first fire after now (an interval gets a new
   anchor). A `once` whose `at` is at or before now: `SCHEDULE_INVALID` reason `past` (message `the
-  time of this one-time schedule has passed; set a new one with: pbt bots schedules edit <bot> <id>
+  time of this one-time schedule has passed; set a new one with: vth bots schedules edit <bot> <id>
   --at "<time>"`). A done `once`: reason `done`. Already active: no change.
 - `pause --all` / `resume --all`: positionals not allowed with `--all` (reason `options`); set
   `settings.enabled` false / true; schedules are not changed.
@@ -1619,7 +1665,7 @@ true}`. Text: `Deleted schedule <id> of <bot>`.
   "message": "'bots show' is not allowed for bot 'lead' (department)",
   "details": {"command": "bots show", "reason": "department", "bot": "lead"}}}
 {"ok": false, "schema": "vt.error.v1", "error": {"code": "BOT_CONFIRM_REQUIRED",
-  "message": "'bots schedules add' fires 288 times a day and needs the user's confirmation; ask the user to run: pbt bots schedules add scout scan --every 5m --prompt-file prompts/scan.md",
+  "message": "'bots schedules add' fires 288 times a day and needs the user's confirmation; ask the user to run: vth bots schedules add scout scan --every 5m --prompt-file prompts/scan.md",
   "details": {"command": "bots schedules add", "reason": "frequency"}}}
 ```
 
@@ -1690,7 +1736,7 @@ Both routes are hidden from the tab bar (`href: null` in `app/(tabs)/_layout.tsx
 | Screen | Argv | Shows |
 |---|---|---|
 | Bot (changed) | as Spec 31 | a button "Schedules" (`testID="schedules-button"`) next to "Memory"; session rows with `schedule_id` show a "Scheduled" badge (`testID="badge-scheduled-<session>"`) |
-| Bot schedules | `schedulesList(id)` | a banner when `scheduler.enabled` is false: "All schedules are paused on the PC." or when `scheduler.running` is false: "No scheduler is running on the PC, so schedules do not fire."; one `ScheduleRow` per schedule: name, `trigger_text`, a status badge, "Next: <localTime>" or "Not scheduled"; tap opens the schedule. Empty: "No schedules for this bot. Create them on the PC: web app Schedules tab or pbt bots schedules add." Pull to refresh. |
+| Bot schedules | `schedulesList(id)` | a banner when `scheduler.enabled` is false: "All schedules are paused on the PC." or when `scheduler.running` is false: "No scheduler is running on the PC, so schedules do not fire."; one `ScheduleRow` per schedule: name, `trigger_text`, a status badge, "Next: <localTime>" or "Not scheduled"; tap opens the schedule. Empty: "No schedules for this bot. Create them on the PC: web app Schedules tab or vth bots schedules add." Pull to refresh. |
 | Schedule | `scheduleShow`, `scheduleRuns` in parallel | name, trigger text, status badge, next run, the prompt (read only, monospace), buttons "Pause" or "Resume" (no confirmation; disabled while a request runs) and "Run now" (an `Alert` "Run <name> now?" with "Run" and "Cancel"); while a run streams: "Running… keep the app open until the run finishes." and a Stop button (cancels the stream, which stops the run); the last 20 runs: status badge, started (local), duration, error text; a run with `session_id` opens `bots/<id>/chat?session=<session_id>` |
 
 States: those of Spec 30 6.8 (loading, empty, error, forbidden, offline). `SCHEDULE_BUSY` shows its
@@ -1784,8 +1830,8 @@ Functions and exact argv (options in this order; absent values omitted; position
 - Top: `SchedulerBanner` (`data-testid="scheduler-banner"`, from the list response's `scheduler`):
   `enabled: false` -> "All schedules are paused." with a "Resume all" button (confirm dialog
   "Resume all schedules? Fire times missed while paused follow each schedule's missed-run rule.");
-  `running: false` -> "No scheduler is running, so schedules do not fire. Start pbt serve or run
-  pbt bots schedules daemon on this computer." Nothing when both are fine.
+  `running: false` -> "No scheduler is running, so schedules do not fire. Start vth serve or run
+  vth bots schedules daemon on this computer." Nothing when both are fine.
 - A "New schedule" button opens `ScheduleForm`.
 - `ScheduleList` (`data-testid="schedule-list"`): rows `data-testid="schedule-row-<bot>-<id>"`
   with Name (id in monospace below), Trigger (`trigger_text`), Status (`ScheduleStatusBadge`:
@@ -1832,7 +1878,7 @@ Functions and exact argv (options in this order; absent values omitted; position
   every schedule? Nothing fires until you resume.") or "Resume all" (when paused; the confirm text
   of 12.4), and "Settings" opening `SchedulerSettingsDialog.tsx` (max concurrent runs 1 to 4,
   default time zone; `schedulerConfig`) which also shows `schedulerStatus()`: "Scheduler: running
-  in pbt serve (pid 12345), last tick 05:10:30" or "Scheduler: not running".
+  in vth serve (pid 12345), last tick 05:10:30" or "Scheduler: not running".
 - Filters (kept in the query string `?department=&bot=&status=`): Department ("All departments",
   each department, "No department"), Bot (bots of the chosen department), Status (All, Active,
   Paused, Done, Bot disabled, All paused). Department -> `--department`; "No department" -> all
@@ -1865,7 +1911,7 @@ badges have text; dialogs trap and return focus; the Next runs list is a `<ul>` 
   bot's `platform_access` or set `extra_args`, cannot reach another department (5.4).
 - Every mutation that targets another bot re-checks under the lock (5.8).
 - Scheduled turns cannot chain (5.3 to 5.5, 8.8) and frequent schedules need a person (10.6).
-- Honesty (Spec 31 4.2 applies unchanged): a harness runs as the user and can call `pbt` without
+- Honesty (Spec 31 4.2 applies unchanged): a harness runs as the user and can call `vth` without
   `VT_BOT_ID`, set `VT_BOT_ORIGIN` itself, or edit files directly. These rules are guard rails and
   make attempts visible in the audit log; they are not a security boundary.
 
@@ -1903,7 +1949,7 @@ badges have text; dialogs trap and return focus; the Next runs list is a `<ul>` 
 
 - At most `max_concurrent_runs` (default 2, at most 4) runs at once across the home (8.5).
 - One run per bot.
-- `pbt bots schedules pause --all` (and the web "Pause all") stops every fire immediately; runs in
+- `vth bots schedules pause --all` (and the web "Pause all") stops every fire immediately; runs in
   flight finish.
 
 ---
@@ -1933,7 +1979,7 @@ badges have text; dialogs trap and return focus; the Next runs list is a `<ul>` 
 | `tests/api/test_scheduler_host.py` | ORG-08 | `create_app(scheduler=True)` starts and stops the thread (lock taken, `scheduler.json` written and removed); `scheduler=None` without `VT_SCHEDULER` starts nothing |
 | `tests/python/test_bots_scopes.py` (edit) | ORG-09 | the sets of 5.5 still partition the registry; chief steps 5a to 5c and 6a; worker rows and origin rules of 5.3; every option listed in `HEAD` and `BOT_SELF` exists on its command (reflection as Spec 30 4.6) |
 | `tests/python/test_bots_head_scope.py` | ORG-09 | the hostile table of 14.2 (each row parametrized) and a property test: for 2 000 random argv built from command paths, options and the ids `lead`, `scout`, `quant`, `opshead`, `runner`, `loner`, `father`, `research`, `ops`, every argv `check_head` accepts names only bots of `research` (and `lead` only where self is allowed) |
-| `tests/cli/test_bots_guard.py` (edit), `tests/cli/test_head_guard.py` | ORG-10 | real `pbt` subprocesses with `VT_BOT_ID` of a head: allowed and refused rows, audit lines with actor `bot:lead` and target, demotion takes effect on the next command, the re-check of 5.8 (a head demoted after the guard ran but before the write is refused: simulate by calling the command function directly with a patched `role_of`), `chat sessions show` of a member allowed and of another department refused, head `pbt --help` under 0.25 s |
+| `tests/cli/test_bots_guard.py` (edit), `tests/cli/test_head_guard.py` | ORG-10 | real `vth` subprocesses with `VT_BOT_ID` of a head: allowed and refused rows, audit lines with actor `bot:lead` and target, demotion takes effect on the next command, the re-check of 5.8 (a head demoted after the guard ran but before the write is refused: simulate by calling the command function directly with a patched `role_of`), `chat sessions show` of a member allowed and of another department refused, head `vth --help` under 0.25 s |
 | `tests/python/test_chief_naming.py` | ORG-10 | 4.1 (no `Father` in non-docstring string constants) |
 | `tests/cli/test_org_e2e.py` | ORG-15 | the path of 14.3 |
 | `web/tests/schedules-api.test.ts` | ORG-11 | argv of every function of 12.2 (table), stdin for add and edit |
@@ -1941,7 +1987,7 @@ badges have text; dialogs trap and return focus; the Next runs list is a `<ul>` 
 | `web/tests/schedules-tab.test.tsx` | ORG-12 | list, banner states, form (trigger picker values, preview call, invalid trigger message, only changed fields on edit), run now stream and refresh, delete confirm, empty and error states, the Scheduled chat badge |
 | `web/tests/schedules-page.test.tsx` | ORG-13 | filters to argv, "No department" client filter, Pause all / Resume all confirms, settings dialog |
 | `apps/mobile/src/features/bots/__tests__/schedules.test.ts(x)` | ORG-14 | helpers of `schedules.ts`, argv functions, the two screens from fixtures, run now confirm and streaming state, chief of staff texts |
-| `web/e2e/schedules.spec.ts` | ORG-15 | Playwright against `pbt serve` on a temporary home: create a schedule in the Schedules tab, see it on `/bots/schedules`, pause and resume it, delete it |
+| `web/e2e/schedules.spec.ts` | ORG-15 | Playwright against `vth serve` on a temporary home: create a schedule in the Schedules tab, see it on `/bots/schedules`, pause and resume it, delete it |
 
 Client fixtures are the JSON objects of 10.3 and 10.13 (copied, typed with the types of 12.2 and
 11.2), so the client packages do not wait for the backend.
@@ -2038,23 +2084,23 @@ read` unless said. "ok" = allowed; otherwise code and reason.
 
 ### 14.3 End-to-end path (`tests/cli/test_org_e2e.py`, ORG-15)
 
-Every step is a real `pbt` subprocess on a temporary home with the fake `claude` harness (the
+Every step is a real `vth` subprocess on a temporary home with the fake `claude` harness (the
 pattern of `tests/cli/test_bots_e2e.py`); the fake harness acts on the prompt it receives:
 
 1. The user: `departments create research`, `departments create ops`, `bots create lead
    --department research --harness claude`, `bots create runner --department ops`,
    `departments edit research --head lead`.
-2. `chat send --bot lead --new -- new setup`: the fake harness (as `lead`) runs `pbt bots create
-   helper --department research --harness claude --json`, `pbt bots files write helper
-   prompts/daily.md -` (stdin `Write the daily note.`), `pbt bots schedules add helper daily
-   --name Daily --every 1h --prompt-file prompts/daily.md --json`, and `pbt bots show runner
+2. `chat send --bot lead --new -- new setup`: the fake harness (as `lead`) runs `vth bots create
+   helper --department research --harness claude --json`, `vth bots files write helper
+   prompts/daily.md -` (stdin `Write the daily note.`), `vth bots schedules add helper daily
+   --name Daily --every 1h --prompt-file prompts/daily.md --json`, and `vth bots show runner
    --json`. After the turn: `helper` is a member of `research`; the schedule exists with
    `created_by: "bot:lead"`; the audit has a `refused` line (actor `bot:lead`, command `bots show`,
    target `runner`, code `BOT_FORBIDDEN`); `bots/lead/CLAUDE.md` has the section ``## Department
    `research` (Research)`` and `bots/lead/.vt/skills/manage-department/SKILL.md` exists.
 3. `bots schedules run-due --now <next_run_at plus 10 s> --json`: one started run with status
-   `ok`; during it the fake harness (as `helper`, `VT_BOT_ORIGIN=schedule`) runs `pbt bots memory
-   append helper -- "daily done"` (allowed) and `pbt bots schedules run helper daily --json`
+   `ok`; during it the fake harness (as `helper`, `VT_BOT_ORIGIN=schedule`) runs `vth bots memory
+   append helper -- "daily done"` (allowed) and `vth bots schedules run helper daily --json`
    (refused, reason `schedule`). After: `chat sessions list --bot helper --json` has one session
    with `schedule_id: "daily"`; `bots schedules runs helper daily --json` has one `ok` run whose
    `session_id` equals it; `helper` memory has `daily done`; the audit has a `run` line with actor
@@ -2062,7 +2108,7 @@ pattern of `tests/cli/test_bots_e2e.py`); the fake harness acts on the prompt it
 4. `bots schedules pause helper daily`; `bots schedules run-due --now <plus 2 hours> --json`:
    `started` is empty and the runs file did not grow.
 5. `departments edit research --clear-head`; `chat send --bot lead --new -- new hello`; after the
-   turn `bots/lead/.vt/skills/manage-department` does not exist and `pbt bots show helper` with
+   turn `bots/lead/.vt/skills/manage-department` does not exist and `vth bots show helper` with
    `VT_BOT_ID=lead` is refused (`bound`).
 
 ### 14.4 Verification commands (repository root)
@@ -2084,10 +2130,10 @@ pattern of `tests/cli/test_bots_e2e.py`); the fake harness acts on the prompt it
 
 ## 15. Open points
 
-1. **Desktop-only users have no scheduler.** The app spawns `pbt` per command (Spec 28 APP-01), so
-   schedules fire only while `pbt serve` or `pbt bots schedules daemon` runs, or when a system
+1. **Desktop-only users have no scheduler.** The app spawns `vth` per command (Spec 28 APP-01), so
+   schedules fire only while `vth serve` or `vth bots schedules daemon` runs, or when a system
    scheduler calls `run-due` every minute. The clients show the banner of 12.4. Recommendation: a
-   later change lets the desktop app start `pbt bots schedules daemon` as a managed child when it
+   later change lets the desktop app start `vth bots schedules daemon` as a managed child when it
    opens (needs a non-gateway entry in its allow-list).
 2. **Run now from a client is synchronous**: leaving the page or closing the app stops the run.
    Recommendation: keep for v1; a queued "run request" that the scheduler picks up can come later.
@@ -2096,7 +2142,7 @@ pattern of `tests/cli/test_bots_e2e.py`); the fake harness acts on the prompt it
 4. **The frequency gate (24 fires a day)** is fixed. Recommendation: keep fixed in v1; a setting
    could come later.
 5. **Existing homes keep a customized Father text**: only byte-identical v1 texts are upgraded
-   (4.3). Recommendation: release notes tell users to run `pbt bots agent reset father` if they
+   (4.3). Recommendation: release notes tell users to run `vth bots agent reset father` if they
    want the new text.
 6. **No notification channel** for failed runs. Recommendation: the clients' badges and history
    suffice for v1.
@@ -2122,7 +2168,7 @@ commands green on the committed head, and the PR ticks its box here.
 | ORG-05 | Scheduler core: tick, misfire, claims, heartbeat, loop | backend | ORG-03 | 3 |
 | ORG-06 | Run execution and chat integration | backend | ORG-03 | 3 |
 | ORG-13 | Web: Schedules page, settings, pause and resume all | frontend | ORG-12 | 3 |
-| ORG-07 | `pbt bots schedules` management commands | backend | ORG-04, ORG-05 | 4 |
+| ORG-07 | `vth bots schedules` management commands | backend | ORG-04, ORG-05 | 4 |
 | ORG-08 | Run commands, `run-due`, `daemon`, the server host | backend | ORG-06, ORG-07 | 5 |
 | ORG-09 | Head scope, worker and chief schedule rules, origins | backend | ORG-08 | 6 |
 | ORG-10 | Guard, command re-checks, session privacy, naming test | backend | ORG-09 | 7 |
@@ -2226,7 +2272,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
   lint and types clean.
 - [x] ORG-06
 
-### ORG-07 `pbt bots schedules` management commands (backend, medium)
+### ORG-07 `vth bots schedules` management commands (backend, medium)
 
 - Owned: `vector_trading/cli/commands/schedules.py` (new), `vector_trading/cli/main.py`,
   `vector_trading/services/bots/scopes.py` (only: add this package's paths to `FATHER_ALLOWED` and
@@ -2332,5 +2378,5 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
 - Spec: 14.3, 14.4, 15.
 - Done when: `pytest -q tests/cli/test_org_e2e.py` and the whole suite pass; `make mobile-e2e` exit 0
   with the two lines; `cd web && npx playwright test e2e/schedules.spec.ts` passes against
-  `pbt serve`; `cd web && npx vitest run` and `cd apps/mobile && npm run check` exit 0.
+  `vth serve`; `cd web && npx vitest run` and `cd apps/mobile && npm run check` exit 0.
 - [x] ORG-15

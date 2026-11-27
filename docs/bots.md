@@ -1,10 +1,10 @@
 # Bot Organization and Schedules
 
-Bot mode gives VectorTrading a persistent team of named agents ("bots"). Each bot has its own
-workspace under `<home>/bots/<id>/`, its own instructions, skills, memory and files, and chats with
-an agent CLI. Bots are organized into departments; each department may have a head with authority
-over its own members. The bot with the id `father` is the **chief of staff** and manages every bot,
-department and schedule.
+Bot mode gives Vector Trading Harness a persistent team of named agents ("bots"). Each bot has its
+own workspace under `<home>/bots/<id>/`, its own instructions, skills, memory and files, and chats
+with an agent CLI. Bots are organized into departments; each department may have a head with
+authority over its own members. The bot with the id `father` is the **chief of staff** and manages
+every bot, department and schedule.
 
 Every human-readable surface calls that bot "Chief of staff"; the id `father`, the kind `father`,
 the audit actor `father` and the route `/bots/father` never change.
@@ -21,7 +21,7 @@ the audit actor `father` and the route `/bots/father` never change.
 
 A head may create a bot inside its department, enable or disable a member, take a member out of
 the department, hand a member a task and manage its schedules. Deleting a bot always needs the
-person: `pbt` refuses it with `BOT_CONFIRM_REQUIRED` and prints the command for the user to run.
+person: `vth` refuses it with `BOT_CONFIRM_REQUIRED` and prints the command for the user to run.
 
 Authority is computed from `departments.json` each time a command is enforced, so demoting a head
 (clearing the department head) takes effect on its next turn and its next command.
@@ -67,7 +67,7 @@ Schedules and their history live outside the bot directory, in `<home>/bots/.sch
 
 ## 3. Authority and guard rails
 
-When a harness runs for a bot, `VT_BOT_ID` is set. Every `pbt` process checks it before running:
+When a harness runs for a bot, `VT_BOT_ID` is set. Every `vth` process checks it before running:
 
 - **Chief of staff scope:** the chief manages every bot, department and schedule. Commands that
   need the user's confirmation (`paper start`, data downloads, deletions) are refused with
@@ -88,7 +88,7 @@ after `--` when a value could be mistaken for an option.
 | Origin | Meaning |
 |---|---|
 | `local` | A person on the computer, or a chain of delegated turns that began locally. |
-| `remote` | The phone through `pbt serve --remote`. |
+| `remote` | The phone through `vth serve --remote`. |
 | `schedule` | A scheduled run. Nobody is present. |
 
 A scheduled turn cannot start another turn: `chat send` and `bots schedules run` are refused with
@@ -103,17 +103,17 @@ platform starts it in the bot directory and sets `VT_BOT_ID`, but it cannot stop
 
 - reading or writing any file the user can, including other bots' directories, `chat.sqlite3`,
   `harnesses.json` and alpha files;
-- running any program, including `pbt` with `VT_BOT_ID` unset or set to `father`;
-- calling the local gateway (`pbt serve` on `127.0.0.1` has no login) with any argv;
+- running any program, including `vth` with `VT_BOT_ID` unset or set to `father`;
+- calling the local gateway (`vth serve` on `127.0.0.1` has no login) with any argv;
 - reading instruction files in parent directories of the bot directory.
 
 The scopes are guard rails: they stop mistakes and prompt-injected content from reaching the
-platform through `pbt`, and they record attempts in the audit log. They are not a security boundary
+platform through `vth`, and they record attempts in the audit log. They are not a security boundary
 between bots. Bots that must not see each other's data need separate homes or operating-system
 users.
 
-Place the VectorTrading home outside any repository checkout so that harnesses do not discover
-parent instruction files.
+Place the Vector Trading Harness home outside any repository checkout so that harnesses do not
+discover parent instruction files.
 
 ---
 
@@ -163,34 +163,34 @@ at the shifted time; an ambiguous time in a fall-back gap fires once, at the ear
 
 ```bash
 # List, inspect
-pbt bots schedules list [<bot> | --department <id>] [--status <status>] [--json]
-pbt bots schedules show <bot> <schedule> [--json]
+vth bots schedules list [<bot> | --department <id>] [--status <status>] [--json]
+vth bots schedules show <bot> <schedule> [--json]
 
 # Add: the prompt comes from standard input ('-') or from a file below the bot's files/
-pbt bots files write analyst prompts/daily.md - < prompt.md
-pbt bots schedules add analyst daily --name "Daily report" --cron "0 9 * * 1-5" \
+vth bots files write analyst prompts/daily.md - < prompt.md
+vth bots schedules add analyst daily --name "Daily report" --cron "0 9 * * 1-5" \
   --tz Asia/Ho_Chi_Minh --prompt-file prompts/daily.md --json
 
 # Dry run: show the next fire times without saving
-pbt bots schedules add analyst daily --every 1h --prompt-file prompts/daily.md --dry-run --json
-pbt bots schedules preview --cron "0 9 * * 1-5" --tz Asia/Ho_Chi_Minh --json
+vth bots schedules add analyst daily --every 1h --prompt-file prompts/daily.md --dry-run --json
+vth bots schedules preview --cron "0 9 * * 1-5" --tz Asia/Ho_Chi_Minh --json
 
 # Change, pause, resume, delete
-pbt bots schedules edit analyst daily --every 2h
-pbt bots schedules pause analyst daily
-pbt bots schedules resume analyst daily
-pbt bots schedules delete analyst daily
+vth bots schedules edit analyst daily --every 2h
+vth bots schedules pause analyst daily
+vth bots schedules resume analyst daily
+vth bots schedules delete analyst daily
 
 # Run once now and read the history
-pbt bots schedules run analyst daily --json
-pbt bots schedules runs analyst daily --json
+vth bots schedules run analyst daily --json
+vth bots schedules runs analyst daily --json
 
 # The whole home: scheduler state and settings
-pbt bots schedules status --json
-pbt bots schedules config --json
-pbt bots schedules config --max-concurrent 3 --timezone Asia/Ho_Chi_Minh
-pbt bots schedules pause --all
-pbt bots schedules resume --all
+vth bots schedules status --json
+vth bots schedules config --json
+vth bots schedules config --max-concurrent 3 --timezone Asia/Ho_Chi_Minh
+vth bots schedules pause --all
+vth bots schedules resume --all
 ```
 
 `bots schedules run` works for a paused schedule, a finished one-time schedule and while the kill
@@ -211,9 +211,9 @@ hosts are available:
 
 | Host | Command | Use |
 |---|---|---|
-| The web server | `pbt serve` (default) | The usual choice. It also serves the API and web UI. `--no-scheduler` disables the loop. |
-| A foreground loop | `pbt bots schedules daemon` | A terminal or a service manager runs it until Ctrl-C or SIGTERM. |
-| One pass | `pbt bots schedules run-due` | The operating system's scheduler calls it, for example every minute. |
+| The web server | `vth serve` (default) | The usual choice. It also serves the API and web UI. `--no-scheduler` disables the loop. |
+| A foreground loop | `vth bots schedules daemon` | A terminal or a service manager runs it until Ctrl-C or SIGTERM. |
+| One pass | `vth bots schedules run-due` | The operating system's scheduler calls it, for example every minute. |
 
 The loop ticks every 30 seconds. A second scheduler for the same home reports
 `SCHEDULE_BUSY` reason `scheduler` and does not start. The desktop app never starts a scheduler by
@@ -224,17 +224,17 @@ itself: a desktop-only user needs one of the hosts above.
 POSIX entry (one line; replace both paths):
 
 ```cron
-* * * * * cd /home/user/vector-trading && /home/user/vector-trading/.venv/bin/pbt bots schedules run-due --home /home/user/.vector-trading --quiet
+* * * * * cd /home/user/vth && /home/user/vth/.venv/bin/vth bots schedules run-due --home /home/user/.vector-trading --quiet
 ```
 
 On Windows, a scheduled task that runs every minute executes:
 
 ```bat
-C:\vector-trading\.venv\Scripts\pbt.exe bots schedules run-due --home C:\Users\user\.vector-trading --quiet
+C:\vth\.venv\Scripts\vth.exe bots schedules run-due --home C:\Users\user\.vector-trading --quiet
 ```
 
 `run-due` exits 0 for `done`, `busy`, `paused` and `idle`; it prints what it started and skipped.
-If `pbt serve` or the daemon already holds the lock, the pass reports `busy` and changes nothing.
+If `vth serve` or the daemon already holds the lock, the pass reports `busy` and changes nothing.
 A pass takes the current time; `--now "2026-11-23T02:00:10Z"` evaluates as if that instant were now
 (drills and tests).
 
@@ -245,31 +245,31 @@ A pass takes the current time; `--now "2026-11-23T02:00:10Z"` evaluates as if th
 ### Bots
 
 ```bash
-pbt bots list [--department <id> | --unassigned] [--json]
-pbt bots show <id> [--json]
-pbt bots create <id> --name "Analyst" --department research --harness claude
-pbt bots edit <id> --name "Senior Analyst" --model opus
-pbt bots enable|disable <id>
-pbt bots move <id> --department ops [--position 0]
-pbt bots move <id> --unassigned
-pbt bots delete <id> [--purge]
+vth bots list [--department <id> | --unassigned] [--json]
+vth bots show <id> [--json]
+vth bots create <id> --name "Analyst" --department research --harness claude
+vth bots edit <id> --name "Senior Analyst" --model opus
+vth bots enable|disable <id>
+vth bots move <id> --department ops [--position 0]
+vth bots move <id> --unassigned
+vth bots delete <id> [--purge]
 ```
 
 ### Instructions, skills, memory and files
 
 ```bash
-pbt bots agent show <id>
-pbt bots agent set <id> - < instructions.md
-pbt bots agent reset <id>
-pbt bots skills list|show|delete <id> [<skill>]
-pbt bots skills set <id> <skill> - < SKILL.md
-pbt bots memory list|show|delete <id> [<file>]
-pbt bots memory append <id> -- "Observed trend change in VN30F"
-pbt bots memory set <id> <file> - < notes.md
-pbt bots files list <id> [--path subfolder]
-pbt bots files read <id> <path> [--base64]
-pbt bots files write <id> <path> - < data.csv
-pbt bots files delete <id> <path> [--recursive]
+vth bots agent show <id>
+vth bots agent set <id> - < instructions.md
+vth bots agent reset <id>
+vth bots skills list|show|delete <id> [<skill>]
+vth bots skills set <id> <skill> - < SKILL.md
+vth bots memory list|show|delete <id> [<file>]
+vth bots memory append <id> -- "Observed trend change in VN30F"
+vth bots memory set <id> <file> - < notes.md
+vth bots files list <id> [--path subfolder]
+vth bots files read <id> <path> [--base64]
+vth bots files write <id> <path> - < data.csv
+vth bots files delete <id> <path> [--recursive]
 ```
 
 `bots skills list` includes the role's built-in skills with `builtin: true`. Writing a skill with a
@@ -279,21 +279,21 @@ with `BOT_INVALID` reason `builtin`.
 ### Departments
 
 ```bash
-pbt departments list [--json]
-pbt departments show <id> [--json]
-pbt departments create <id> --name "Research" --description "Strategy research"
-pbt departments edit <id> --head analyst
-pbt departments edit <id> --clear-head
-pbt departments delete <id> [--move-to <other_dept> | --force]
+vth departments list [--json]
+vth departments show <id> [--json]
+vth departments create <id> --name "Research" --description "Strategy research"
+vth departments edit <id> --head analyst
+vth departments edit <id> --clear-head
+vth departments delete <id> [--move-to <other_dept> | --force]
 ```
 
 ### Chat
 
 ```bash
-pbt chat send --bot analyst --new -- new "Analyze the latest momentum run"
-pbt chat send <session_id> "What was the Sharpe ratio?"
-pbt chat sessions list --bot analyst
-pbt chat sessions show <session_id>
+vth chat send --bot analyst --new -- new "Analyze the latest momentum run"
+vth chat send <session_id> "What was the Sharpe ratio?"
+vth chat sessions list --bot analyst
+vth chat sessions show <session_id>
 ```
 
 A session started by a schedule shows its `schedule_id` in `chat sessions list --json` and a
@@ -306,7 +306,7 @@ Every mutation, guarded command, refusal and scheduled run is recorded in
 `schedule`.
 
 ```bash
-pbt bots audit [--limit 50] [--actor <actor>] [--target <id>] [--json]
+vth bots audit [--limit 50] [--actor <actor>] [--target <id>] [--json]
 ```
 
 ---
