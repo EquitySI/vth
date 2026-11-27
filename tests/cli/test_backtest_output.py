@@ -114,3 +114,42 @@ def test_unsaved_backtest_text_says_not_saved(ready: Callable[..., Out]) -> None
     lines = out.stdout.rstrip("\n").split("\n")
     assert lines[-1] == "run (not saved)"
     assert "Assumptions" in lines
+
+
+def _risk_line(assumptions: list[str]) -> str:
+    assert not any("not applied" in a for a in assumptions), assumptions
+    (line,) = [a for a in assumptions if a.startswith("Risk rules applied:")]
+    return line
+
+
+def test_default_risk_assumptions_name_only_mode_and_leverage(
+    ready: Callable[..., Out],
+) -> None:
+    out = ready(*ARGS, "--json")
+    assert out.code == 0, out.stderr + out.stdout
+    data = out.json()["data"]
+    assert _risk_line(data["assumptions"]) == (
+        "Risk rules applied: position mode LONG_ONLY and the leverage limit on the "
+        "weights; caps: none; stops: none; breakers: none."
+    )
+    rules = data["diagnostics"]["rule_counts"]
+    assert not {"ASSET_CAP", "SECTOR_CAP", "STOPPED", "HALTED"} & set(rules)
+
+
+def test_risk_flags_are_named_as_applied_and_the_run_applied_them(
+    ready: Callable[..., Out],
+) -> None:
+    flags = ("--stop-loss", "0.02", "--max-drawdown", "0.1", "--max-asset-weight", "0.1")
+    out = ready(*ARGS, *flags, "--json")
+    assert out.code == 0, out.stderr + out.stdout
+    data = out.json()["data"]
+    expected = (
+        "Risk rules applied: position mode LONG_ONLY and the leverage limit on the "
+        "weights; caps: asset 10%; stops: stop loss 2% (intrabar); "
+        "breakers: max drawdown 10% (flatten and halt)."
+    )
+    assert _risk_line(data["assumptions"]) == expected
+    assert data["diagnostics"]["rule_counts"].get("ASSET_CAP", 0) > 0
+    text = ready(*ARGS, *flags, "--no-save")
+    assert text.code == 0, text.stderr + text.stdout
+    assert expected in text.stdout.split("\n")
