@@ -72,6 +72,23 @@ the **file**, so the same bars with a different compression give a different val
 Extra flag for the dataset commands (not a global option) **[proposed]**: `--data-dir DIR` (default
 `./data`) on `list`, `show`, `preview`, `refresh`.
 
+### 1.5 Vietnam market data hosts
+
+A command that uses the `vietnam` source (`pbt data download --source vietnam`, and `data refresh`,
+`data live` or `data quotes` on a dataset it made) calls two SSI iBoard hosts
+([Spec 27](../../specs/27_DATA_SOURCES_AND_DATASET_TOOLS.md) §6):
+
+| Host | Used for |
+|---|---|
+| `iboard-api.ssi.com.vn` | bar history (`/statistics/charts/history`) |
+| `iboard-query.ssi.com.vn` | symbol lists of an exchange or group, and the latest stock, ETF and index quotes |
+
+It requests public market data only: the symbol, the interval and the date range (plus the exchange
+or group name for a symbol list). The headers are `User-Agent: vector-trading/0.1 (research;
++<project repository URL>)` and `Accept: application/json`; no key, login or account data is sent.
+The endpoints are **unofficial**: SSI does not document them for other clients, and they may change or
+stop answering without notice.
+
 ---
 
 ## 2. `pbt data inspect FILE`
