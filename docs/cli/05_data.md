@@ -74,9 +74,11 @@ Extra flag for the dataset commands (not a global option) **[proposed]**: `--dat
 
 ### 1.5 Vietnam market data hosts
 
-A command that uses the `vietnam` source (`pbt data download --source vietnam`, and `data refresh`,
-`data live` or `data quotes` on a dataset it made) calls two SSI iBoard hosts
-([Spec 27](../../specs/27_DATA_SOURCES_AND_DATASET_TOOLS.md) §6):
+A command that uses the `vietnam` source calls two SSI iBoard hosts
+([Spec 27](../../specs/27_DATA_SOURCES_AND_DATASET_TOOLS.md) §6): `pbt data download --source
+vietnam`, `pbt sources symbols vietnam` on the `hose`, `hnx` or `upcom` market, and `data refresh`,
+`data live` or `data quotes` on a dataset it made. The server's source and download routes call
+them the same way.
 
 | Host | Used for |
 |---|---|
