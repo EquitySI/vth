@@ -192,15 +192,16 @@ the touch through that service call and refuses best-bid-ask with `EXEC_NO_QUOTE
 | Connector | Touch endpoint (core `SANDBOX` half) | `supports_quote` |
 |---|---|---|
 | `fake` | in-memory, five ticks either side of the mark | true on both environments (one class) |
-| `binance` | `GET /api/v3/ticker/bookTicker` (public; no venue timestamp, stamped at the caller's reading) | `true` on `SANDBOX`; `false` on `LIVE` until `EquitySI/connector-contrib#22` (CNX-05) |
-| `okx` | `GET /api/v5/market/ticker` (public; `ts` is the quote's `at`) | `true` on `SANDBOX`; `false` on `LIVE` until `EquitySI/connector-contrib#22` (CNX-05) |
-| `dnse` | `GET /price/{symbol}/quotes/latest` (signed market data; G1 depth, prices in thousands of VND scaled to VND, GMT+7 `time` is `at`) | `true` on `SANDBOX`; `false` on `LIVE` until `EquitySI/connector-contrib#22` (CNX-05) |
+| `binance` | `GET /api/v3/ticker/bookTicker` (public; no venue timestamp, stamped at the caller's reading) | `true` on `SANDBOX`; `false` on `LIVE` until CNX-05 in `EquitySI/vth-connector-contrib-oss` |
+| `okx` | `GET /api/v5/market/ticker` (public; `ts` is the quote's `at`) | `true` on `SANDBOX`; `false` on `LIVE` until CNX-05 in `EquitySI/vth-connector-contrib-oss` |
+| `dnse` | `GET /price/{symbol}/quotes/latest` (signed market data; G1 depth, prices in thousands of VND scaled to VND, GMT+7 `time` is `at`) | `true` on `SANDBOX`; `false` on `LIVE` until CNX-05 in `EquitySI/vth-connector-contrib-oss` |
 
 The touch comes from the half, not the venue: the endpoint in the table is the core `SANDBOX` half
-shipped here. The `LIVE` halves live in the external `vector-trading-connectors` distribution and
-keep the default `false` until their own card (`EquitySI/connector-contrib#22`, CNX-05) declares it,
-so a `LIVE` best-bid-ask run against one of those venues refuses with `EXEC_NO_QUOTE` and submits
-nothing today. That refusal is correct; the core half's touch does not cross the environment fence.
+shipped here. The `LIVE` halves live in the external `vector-trading-connectors` distribution
+(`EquitySI/vth-connector-contrib-oss`) and keep the default `false` until their own card (CNX-05)
+declares it, so a `LIVE` best-bid-ask run against one of those venues refuses with `EXEC_NO_QUOTE`
+and submits nothing today. That refusal is correct; the core half's touch does not cross the
+environment fence.
 
 A quote read is a read: it writes no order and no audit row, and it is allowed while the account is
 halted because the halt stops submits, not reads. A venue whose API publishes no touch keeps the

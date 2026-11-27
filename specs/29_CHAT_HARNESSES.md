@@ -369,7 +369,7 @@ Key protocol characteristics:
 
 ### 6.2 Codex Protocol
 
-> **Status:** the event names below come from the CLI's documentation and canned tests. They have **not** been verified against a signed-in `codex` (see https://github.com/EquitySI/vector-trading/issues/30).
+> **Status:** the event names below come from the CLI's documentation and canned tests. They have **not** been verified against a signed-in `codex`.
 
 The Codex driver integrates with the OpenAI Codex CLI (`codex`) non-interactive execution mode:
 

@@ -266,15 +266,16 @@ rule, and every `best-bid-ask` run names the environment that answered in its wa
 | Connector | Touch endpoint (core `SANDBOX` half) | `supports_quote` |
 |---|---|---|
 | `fake` | in-memory, five ticks either side of the mark | true on both environments (one class) |
-| `binance` | `GET /api/v3/ticker/bookTicker` (public; no venue timestamp, stamped at the caller's reading) | `true` on `SANDBOX`; `false` on `LIVE` until `EquitySI/connector-contrib#22` (CNX-05) |
-| `okx` | `GET /api/v5/market/ticker` (public; `ts` is the quote's `at`) | `true` on `SANDBOX`; `false` on `LIVE` until `EquitySI/connector-contrib#22` (CNX-05) |
-| `dnse` | `GET /price/{symbol}/quotes/latest` (signed market data; G1 depth, thousands of VND scaled to VND, GMT+7 `time` is `at`) | `true` on `SANDBOX`; `false` on `LIVE` until `EquitySI/connector-contrib#22` (CNX-05) |
+| `binance` | `GET /api/v3/ticker/bookTicker` (public; no venue timestamp, stamped at the caller's reading) | `true` on `SANDBOX`; `false` on `LIVE` until CNX-05 in `EquitySI/vth-connector-contrib-oss` |
+| `okx` | `GET /api/v5/market/ticker` (public; `ts` is the quote's `at`) | `true` on `SANDBOX`; `false` on `LIVE` until CNX-05 in `EquitySI/vth-connector-contrib-oss` |
+| `dnse` | `GET /price/{symbol}/quotes/latest` (signed market data; G1 depth, thousands of VND scaled to VND, GMT+7 `time` is `at`) | `true` on `SANDBOX`; `false` on `LIVE` until CNX-05 in `EquitySI/vth-connector-contrib-oss` |
 
 The core `SANDBOX` halves ship here. The `LIVE` halves live in the external
-`vector-trading-connectors` distribution and do not declare the flag yet, so a `LIVE` `best-bid-ask`
-run against those venues refuses with `EXEC_NO_QUOTE` (`details.reason: "unsupported"`, the
-environment named in the CLI warning) and sends nothing; the core half's touch does not cross the
-environment fence. The refusal is correct, and the promise is about the half.
+`vector-trading-connectors` distribution (`EquitySI/vth-connector-contrib-oss`) and do not declare
+the flag yet, so a `LIVE` `best-bid-ask` run against those venues refuses with `EXEC_NO_QUOTE`
+(`details.reason: "unsupported"`, the environment named in the CLI warning) and sends nothing; the
+core half's touch does not cross the environment fence. The refusal is correct, and the promise is
+about the half.
 
 A half whose `supports_quote` is false is never asked: the run refuses with `EXEC_NO_QUOTE`
 (`details.reason: "unsupported"`), `STOPPED`, exit `1`, and nothing is submitted. A declared touch
