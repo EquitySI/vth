@@ -36,7 +36,7 @@ LINE_MARKERS = ("legacy name until 0.3.0", "kept name (Spec 36)")
 BLOCK_MARKER = "<!-- names: legacy -->"
 ALLOWLIST = Path("scripts") / "names_allowlist.tsv"
 BINARY_PROBE = 8192
-FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")  # indented by spaces: a tab is four columns
 
 
 class UsageError(Exception):
@@ -164,9 +164,8 @@ def block_allowed_lines(lines: list[str]) -> set[int]:
         if fence:
             if allowing:
                 allowed.add(number)
-            stripped = line.strip()
-            indent = len(line) - len(line.lstrip())
-            if indent <= 3 and stripped.startswith(fence) and set(stripped) == {fence[0]}:
+            closing = FENCE.match(line)
+            if closing and closing[1].startswith(fence) and not closing[2].strip(" \t"):
                 fence = ""
             continue
         if line.strip() == BLOCK_MARKER:
