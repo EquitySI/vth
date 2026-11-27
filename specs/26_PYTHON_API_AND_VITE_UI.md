@@ -196,8 +196,11 @@ guard stops web pages; it is not a login (rule 6).
   **Read rule**, stated gaps), and a page served from an IP literal is its own origin, so the
   Origin rule covers it. So `--host 0.0.0.0`, Docker port publishing, LAN and VPN addresses and
   `[::1]` need no listed address.
-* **Remote mode** does not check names: every route except `GET /healthz` and pairing needs a
-  device token, which no page can hold, and phones pair by name.
+* **Remote mode** does not check names: every route except `GET /healthz`, pairing and the paths
+  below needs a device token, which no page can hold, and phones pair by name. The export paths
+  take an export key, which a page can hold. A DNS-rebound page is its own origin there, so the
+  key's list of origins does not apply to it; it still needs a valid key. The OAuth discovery paths
+  only answer 404 ([Spec 38](38_LIVE_EXPORT.md) section 8).
 * `X-Forwarded-Host` and `Forwarded` are never read: a rebinding page is same-origin and can set
   them.
 
@@ -303,15 +306,17 @@ What the headers cannot cover (stated gaps):
     browser's `cross-site` is forwarded and refused.
 * Safari was not tested; its behaviour rests on the standards.
 * Any page on port 5173 of the same machine passes as a dev origin.
-* Remote mode has no read rule; the device token is the boundary. A tokenless cross-site `GET`
-  without an `Origin`, of any path but `/healthz`, gets 401 and writes one audit line, bounded by
-  the 5 MiB rotation (Spec 30 section 3.10).
+* Remote mode has no read rule; the device token is the boundary, and on export paths the export
+  key. A tokenless cross-site `GET` without an `Origin`, of any path but `/healthz` and the paths of
+  Spec 30 section 3.2 rule 0, gets 401 and writes one audit line, bounded by the 5 MiB rotation
+  (Spec 30 section 3.10). On an export path it gets the key check's answer and no audit line.
 * Local programs, a bot's agent and, with `--allow-remote`, LAN devices are not stopped: there is
   still no login (rule 6).
 
-**Export paths** ([Spec 38](38_LIVE_EXPORT.md) section 5, both modes). On a path whose router path
-starts with `/api/v1/export/` (compared exactly and with case; `/api/v1/export` and
-`/api/v1/exportx` are not export paths):
+**Export paths** ([Spec 38](38_LIVE_EXPORT.md) section 5, both modes). These rules are for HTTP
+requests whose router path starts with `/api/v1/export/` (compared exactly and with case;
+`/api/v1/export` and `/api/v1/exportx` are not export paths). A websocket handshake there is judged
+as on any other path.
 
 * The Host rule is unchanged.
 * An `Origin` that is missing, the request's own, a dev origin or a listed origin passes as on any
@@ -324,13 +329,17 @@ starts with `/api/v1/export/` (compared exactly and with case; `/api/v1/export` 
 * Every cross-site or same-site refusal this section holds is deferred the same way. In local mode,
   a refusal of the read rule is not sent: its reason is written to
   `scope["state"]["vt_cross_site"]`, and the export key check decides. A request whose reason comes
-  from Fetch Metadata counts no failure there, so a page on another site cannot lock local clients
-  out with wrong keys.
+  from Fetch Metadata counts no failure there. Remote mode has no read rule, so its key check
+  applies the same test itself. So in a browser that sends Fetch Metadata, another site's page
+  cannot lock clients out with wrong keys it sends without an `Origin` (Spec 38 section 5.3 states
+  the gaps).
 * A deferred request is not a refusal: the guard does not log it and, in remote mode, does not
   write an audit line for it.
-* Why this is safe: no export request writes, starts or calls anything before a valid key. No
-  request creates the key file, failures are counted in memory, the usage row and the change feed
-  start only after the key check, and the export routes only read local stores.
+* Why this is safe: every HTTP route under the prefix checks the key, whatever its method, and a
+  catch-all route holds the rest of the prefix ahead of the web UI fallback (Spec 38 section 5.1).
+  No export request writes, starts or calls anything before a valid key. No request creates the key
+  file, failures are counted in memory, the usage row and the change feed start only after the key
+  check, and the export routes only read local stores.
 * No other path changes.
 
 **Content type.**
@@ -441,8 +450,8 @@ refuse its `GET`s. The route gate `tests/api/test_read_guard.py` walks
 `fastapi.routing.iter_route_contexts(app.routes)`: every `GET` and `HEAD` route under `/api/` must
 answer a cross-site read with 403, so a new one is covered with no edit, and the set of `GET`
 routes outside `/api/` must equal the seven above plus the four OAuth discovery routes, so a new
-one fails until a reviewer adds it with a purity case. A `GET` route under `/api/v1/export/`
-answers a cross-site read with the export key check instead: without a key, 401
+one fails until a reviewer adds it with a purity case. A `GET` or `HEAD` route under
+`/api/v1/export/` answers a cross-site read with the export key check instead: without a key, 401
 `EXPORT_KEY_REQUIRED` ([Spec 38](38_LIVE_EXPORT.md) section 5.3); the gate expects that answer
 there.
 
