@@ -1,0 +1,272 @@
+"""Tests for ``scripts/check_names.py``, the old-name check of Spec 36 section 4."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = REPO_ROOT / "scripts" / "check_names.py"
+GIT = shutil.which("git") or "git"
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run([GIT, *args], cwd=repo, check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """An empty git repository with an empty allowlist."""
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "names_allowlist.tsv").write_text("# path\tregex\treason\n")
+    return tmp_path
+
+
+def write(repo: Path, path: str, text: str | bytes) -> None:
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(text, bytes):
+        target.write_bytes(text)
+    else:
+        target.write_text(text)
+
+
+def allow(repo: Path, *rows: str) -> None:
+    (repo / "scripts" / "names_allowlist.tsv").write_text("".join(f"{r}\n" for r in rows))
+
+
+def check(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "pattern"),
+    [
+        ("run pbt backtest", r"\bpbt\b"),
+        ("Welcome to VectorTrading.", r"\bVectorTrading\b"),
+        ("Polars Trading docs", "Polars Trading"),
+        ("com.vectortrading.desktop", r"\bvectortrading\b"),
+        ("export VT_PBT=/usr/bin/x", r"\bVT_PBT\b"),
+        ("https://github.com/EquitySI/vector-trading.git", r"EquitySI/vector-trading(?![\w-])"),
+        ("see EquitySI/exec-contrib", r"EquitySI/exec-contrib\b"),
+        ("see EquitySI/connector-contrib/issues", r"EquitySI/connector-contrib\b"),
+    ],
+)
+def test_each_pattern_is_found(repo: Path, line: str, pattern: str) -> None:
+    write(repo, "notes.txt", f"first\n{line}\n")
+
+    result = check(repo)
+
+    assert result.returncode == 1
+    assert result.stdout == f"notes.txt:2: {pattern}: {line}\n"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "raise VectorTradingError('x')",
+        "invoke('pbt_run')",
+        "EquitySI/vector-trading-harness",
+        "the vector-trading distribution",
+        "EquitySI/vth-exec-contrib and EquitySI/vth-connector-contrib",
+        "PBT and Pbt differ in case",
+    ],
+)
+def test_names_that_do_not_match(repo: Path, line: str) -> None:
+    write(repo, "notes.txt", f"{line}\n")
+
+    result = check(repo)
+
+    assert result.returncode == 0, result.stdout
+    assert result.stdout == ""
+
+
+def test_findings_are_sorted_one_per_pattern(repo: Path) -> None:
+    write(repo, "b.txt", "x\n" * 9 + "pbt\n" + "x\n" * 5 + "VectorTrading pbt\n")
+    write(repo, "a.txt", "pbt\n")
+
+    result = check(repo)
+
+    assert result.stdout.splitlines() == [
+        r"a.txt:1: \bpbt\b: pbt",
+        r"b.txt:10: \bpbt\b: pbt",
+        r"b.txt:16: \bpbt\b: VectorTrading pbt",
+        r"b.txt:16: \bVectorTrading\b: VectorTrading pbt",
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "pbt = 'x'  # legacy name until 0.3.0",
+        "id: com.vectortrading.desktop  # kept name (Spec 36)",
+        "`pbt` still runs <!-- legacy name until 0.3.0 -->",
+    ],
+)
+def test_line_markers_allow_their_line(repo: Path, line: str) -> None:
+    write(repo, "notes.txt", f"{line}\npbt\n")
+
+    result = check(repo)
+
+    assert result.stdout == r"notes.txt:2: \bpbt\b: pbt" + "\n"
+
+
+def test_markdown_marker_allows_the_next_fenced_block(repo: Path) -> None:
+    text = "\n".join(
+        [
+            "<!-- names: legacy -->",
+            "",
+            "```bash",
+            "pbt backtest",
+            "pbt runs list",
+            "```",
+            "pbt after the block",
+            "<!-- names: legacy -->",
+            "pbt is not a fence",
+            "",
+        ]
+    )
+    write(repo, "doc.md", text)
+
+    result = check(repo)
+
+    assert result.stdout.splitlines() == [
+        r"doc.md:7: \bpbt\b: pbt after the block",
+        r"doc.md:9: \bpbt\b: pbt is not a fence",
+    ]
+
+
+def test_markdown_marker_counts_only_in_markdown(repo: Path) -> None:
+    write(repo, "notes.txt", "<!-- names: legacy -->\n```\npbt\n```\n")
+
+    result = check(repo)
+
+    assert result.stdout == r"notes.txt:3: \bpbt\b: pbt" + "\n"
+
+
+def test_allowlist_row_needs_path_and_line_match(repo: Path) -> None:
+    allow(
+        repo,
+        "# a comment row",
+        "",
+        "scripts/names_allowlist.tsv\t.\tthe allowlist quotes what it allows",
+        "docs/*\tkeep pbt\ta reason",
+    )
+    write(repo, "docs/sub/guide.md", "keep pbt here\nother pbt\n")
+    write(repo, "guide.md", "keep pbt here\n")
+
+    result = check(repo)
+
+    assert result.stdout.splitlines() == [
+        r"docs/sub/guide.md:2: \bpbt\b: other pbt",
+        r"guide.md:1: \bpbt\b: keep pbt here",
+    ]
+    assert result.returncode == 1
+
+
+def test_stale_rows_go_to_stderr_without_changing_the_exit(repo: Path) -> None:
+    allow(repo, "# header", "used.txt\t.\tkept", "missing.txt\t.\tlater card")
+    write(repo, "used.txt", "pbt\n")
+
+    result = check(repo)
+
+    assert result.returncode == 0
+    assert result.stdout == ""
+    assert result.stderr == "stale allowlist row 3\n"
+
+
+def test_paths_with_a_directory_lists_it_like_git(repo: Path) -> None:
+    allow(repo, "missing.txt\t.\tlater card")
+    write(repo, "docs/a.md", "pbt\n")
+    write(repo, "docs/sub/b.md", "pbt\n")
+    write(repo, "docs/ignored.log", "pbt\n")
+    write(repo, ".gitignore", "*.log\n")
+    write(repo, "other.md", "pbt\n")
+    _git(repo, "add", "docs/a.md")
+
+    result = check(repo, "--paths", "docs")
+
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [
+        r"docs/a.md:1: \bpbt\b: pbt",
+        r"docs/sub/b.md:1: \bpbt\b: pbt",
+    ]
+    assert result.stderr == ""
+
+
+def test_paths_with_files(repo: Path) -> None:
+    write(repo, "clean.md", "vth\n")
+    write(repo, "dirty.md", "pbt\n")
+
+    assert check(repo, "--paths", "clean.md").returncode == 0
+    assert check(repo, "--paths", "clean.md", "dirty.md").stdout == (
+        r"dirty.md:1: \bpbt\b: pbt" + "\n"
+    )
+
+
+def test_binary_and_lock_files_are_skipped(repo: Path) -> None:
+    write(repo, "image.png", b"\x89PNG\x00\x00pbt\n")
+    write(repo, "Cargo.lock", "name = 'pbt'\n")
+    write(repo, "web/package-lock.json", '"pbt": 1\n')
+
+    result = check(repo)
+
+    assert result.returncode == 0, result.stdout
+
+
+def test_a_nul_byte_after_8_kib_is_still_text(repo: Path) -> None:
+    write(repo, "big.txt", b"x" * 9000 + b"\x00\npbt\n")
+
+    result = check(repo)
+
+    assert result.stdout == r"big.txt:2: \bpbt\b: pbt" + "\n"
+
+
+def test_exit_0_with_no_finding(repo: Path) -> None:
+    write(repo, "notes.txt", "vth backtest\n")
+
+    result = check(repo)
+
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize(
+    "row",
+    ["only-a-path", "a\tb", "a\t(\treason", "a\tb\t", "\tb\treason", "a\tb\tc\td"],
+)
+def test_malformed_row_exits_2(repo: Path, row: str) -> None:
+    allow(repo, "# header", row)
+    write(repo, "notes.txt", "vth\n")
+
+    result = check(repo)
+
+    assert result.returncode == 2
+    assert "names_allowlist.tsv:2" in result.stderr
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize("args", [["--paths"], ["--paths", "missing.md"], ["--nope"]])
+def test_usage_error_exits_2(repo: Path, args: list[str]) -> None:
+    result = check(repo, *args)
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+
+
+def test_outside_a_git_repository_exits_2(tmp_path: Path) -> None:
+    result = check(tmp_path)
+
+    assert result.returncode == 2
