@@ -85,10 +85,19 @@ this server takes no requests from pages on https://dash.example.lan; to allow i
 * **LAN by IP address** (`pbt serve --host 0.0.0.0 --allow-remote`): works with no option. Reads of
   `/api/` from scripts need `X-Requested-By` (next section).
 * **LAN by name**: add `--allow-host NAME`.
-* **Container** (`compose.yaml`): the server is published on `127.0.0.1:8000`, which works as it is.
-  The Traefik router name, `vector-trading.equitysi.local`, is listed in `VT_ALLOWED_HOSTS` next to
-  the router labels. If you change the router's `Host(...)` rule, change that variable too; a test
-  checks that they match.
+* **Container** (`compose.yaml`): the server is published on `127.0.0.1:8000` only, which works as
+  it is. The default file joins no external network and has no Traefik route.
+* **Container behind Traefik** (`compose.traefik.yaml`): the server has no login, so use this file
+  only behind authentication or on a trusted network. Set `VT_TRAEFIK_HOST` to the host name
+  Traefik serves, such as `vth.example.test`, and start both files:
+
+  ```bash
+  VT_TRAEFIK_HOST=vth.example.test docker compose -f compose.yaml -f compose.traefik.yaml up -d
+  ```
+
+  The override joins the external `traefik-network`, routes `Host(...)` of that name to the server
+  on the `web` entrypoint, and lists the same name in `VT_ALLOWED_HOSTS`. Without the variable,
+  compose refuses to start. A test checks that the rule and the variable match.
 * **Vite dev** (`cd web && npm run dev`): open `http://localhost:5173`. Its proxy sends the target,
   `127.0.0.1:8000`, as `Host`, and the dev page's `POST`s pass because the two dev origins are
   always allowed. Keep `npm run dev` on `localhost`. Do not open it on a LAN address

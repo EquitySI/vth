@@ -428,15 +428,16 @@ Each reason selects the message (exact):
 | Phone | `expo/fetch` to `scheme://host:port` (`apps/mobile/src/api/http.ts`) | an IP address or a name | none expected; not checked on a device | remote mode: no read rule |
 | `pbt remote status` and `pbt remote pair` | `httpx.get` of `/healthz` (`services/remote/server_json.py`) | the IP in `server.json` | none | remote mode: no read rule |
 | `make mobile-e2e` | a real `serve --remote` on loopback, plain and `--tls`, with the app's client in Node (`scripts/mobile_e2e.py`) | `127.0.0.1` | none | remote mode: no read rule |
-| Container | `pbt serve --host 0.0.0.0 --allow-remote` (`Dockerfile`); published on `127.0.0.1:8000`, plus the Traefik router for `vector-trading.equitysi.local` on the `web` entrypoint (`compose.yaml`) | `127.0.0.1:8000`, or the router name, since Traefik passes `Host` through by default | its own | a loopback IP literal; through Traefik over HTTP, `X-Requested-By`; over HTTPS also `same-origin` |
+| Container | `pbt serve --host 0.0.0.0 --allow-remote` (`Dockerfile`); published on `127.0.0.1:8000` only (`compose.yaml`); with the override, plus the Traefik router for `VT_TRAEFIK_HOST`, such as `vth.example.test`, on the `web` entrypoint (`compose.traefik.yaml`) | `127.0.0.1:8000`, or the router name, since Traefik passes `Host` through by default | its own | a loopback IP literal; through Traefik over HTTP, `X-Requested-By`; over HTTPS also `same-origin` |
 | Export client: a web page on an origin listed on its key, a backend or script, an MCP client ([Spec 38](38_LIVE_EXPORT.md)) | `GET /api/v1/export/events` (`EventSource` or `fetch`), `POST /api/v1/export/mcp`, with an export key | as typed | a page: its own, then decided by the key; others: none | export paths: the key check decides (**Export paths**) |
 | Terminal UI | starts the CLI as a child (`apps/tui/src/backend.rs`) | no HTTP | none | — |
 | Desktop | Tauri IPC with a CLI child per call; `serve` is refused (`apps/desktop/src-tauri/src/allowlist.rs`) | no HTTP | none | — |
 
 Through the Vite proxy the dev page is not the server's own origin, because the proxy sends the
 target as `Host`; its `POST`s pass because the two dev origins are allowed. In local mode a LAN
-name needs `--allow-host`, and LAN reads of `/api/` need `X-Requested-By`. The compose file that
-holds the router labels lists the router name in `VT_ALLOWED_HOSTS`. A proxy that rewrites `Host`
+name needs `--allow-host`, and LAN reads of `/api/` need `X-Requested-By`. The Traefik override,
+which holds the router labels, reads one `VT_TRAEFIK_HOST` into both the router rule and
+`VT_ALLOWED_HOSTS`. A proxy that rewrites `Host`
 needs `--allow-origin` for the public origin. Rewriting it also weakens the Host and read rules
 (**Read rule**, stated gaps), so a proxy should keep the client's `Host`.
 
