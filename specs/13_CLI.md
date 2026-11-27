@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | `backtest`, `alphas`, `profiles`, `data` in M1. `check` in M2. `optimize`, `runs` in M3. |
 | **Owner lane** | CLI |
-| **Code** | Python: `vector_trading/cli/` (Typer). `main.py` builds the command tree and installs the cancel handlers; `runner.py` holds the output modes, the envelope, the error codes, the events and cancellation; `render.py` the text tables; `commands/<group>.py` one command group each. The commands call `vector_trading.services`, which call the Rust core through `vector_trading._core`, built from `crates/vt-py` ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)) |
+| **Code** | Python: `vector_trading/cli/` (Typer). `main.py` builds the command tree and installs the cancel handlers; `runner.py` holds the output modes, the envelope, the error codes, the events and cancellation; `render.py` the text tables; `commands/` the command modules (section 2). The commands call `vector_trading.services`; some also call `vector_trading.connectors`, `vector_trading.host` or the Rust core, `vector_trading._core`, built from `crates/vt-py` ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)) |
 | **Depends on** | Every library spec. The CLI adds no business logic. |
 
 ---
@@ -21,10 +21,14 @@ all use the same commands. Therefore:
   logic that is not in the library, the logic is added to the library first.
 
 The command is `vth` (`vector_trading.cli.main:main`).
-The old name `pbt` runs the same commands as an alias until 0.3.0 <!-- legacy name until 0.3.0 -->
-and prints one notice line on stderr, only when stderr is a terminal and the command has no
-`--json` or `--ndjson` ([Spec 36](36_PRODUCT_NAMES.md) section 3). `pyproject.toml`
-installs both console scripts ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 4).
+The old name `pbt` stays as an alias until 0.3.0. <!-- legacy name until 0.3.0 -->
+The alias is to print one notice line on stderr, only when stderr is a terminal and the command has
+no `--json` or `--ndjson` ([Spec 36](36_PRODUCT_NAMES.md) section 3). `pyproject.toml` is to
+install both console scripts ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 4).
+
+**Not built yet:** `pyproject.toml` installs one script, `pbt`, which runs `main`. <!-- legacy name until 0.3.0 -->
+There is no `vth` script, no `legacy_main` and no notice. Where this spec writes `vth`, run
+`pbt` today. <!-- legacy name until 0.3.0 -->
 
 ## 2. Command tree
 
@@ -67,13 +71,19 @@ vth
 └── paper               (M5) Paper trading: start, status, pause, resume, stop
 ```
 
-The tree above is the M1 to M5 core; [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4 is the command
-inventory. It does not list `live run` yet.
+The tree above is the M1 to M5 design, not the list of what exists: `profiles init`,
+`data convert`, `data fetch binance` and the alias `simulate` do not exist.
+[Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4 is the command inventory. It does not list
+`live run` yet.
 
-Each group lives in its own module `vector_trading/cli/commands/<group>.py`. Its `add(app)` function
-registers the group's commands with the Typer app through the `runner.cmd` decorator, which gives
-every command `--json`, `--ndjson`, `--home` and `--quiet`. `main.py` imports each module and calls
-its `add`: one import and one call are the only shared lines a new group adds. The entry point
+The command modules are in `vector_trading/cli/commands/`. A module's `add(app)` function
+registers its commands with the Typer app through the `runner.cmd` decorator, which gives every
+command `--json`, `--ndjson`, `--home` and `--quiet`. Many groups have a module of their own.
+Others share one (`profiles.py` also holds `ta` and `metrics`, `data.py` holds `ohlcv` and
+`sources`, `alphas.py` holds `editor`, and `core.py` holds `config` and `update`), and the `bots`
+group spans `bots.py`, `schedules.py` and `schedule_runs.py`. In `main.py` a new module adds one
+import and one `add` call; which bots and remote devices may run a command is set in their own
+scope tables. The entry point
 `vector_trading.cli.main:main` installs the signal handlers and runs the app; the gateway runs the
 same commands in process through `runner.run_in_process` ([Spec 28](28_CLI_CORE_AND_CLIENTS.md)).
 
@@ -83,7 +93,7 @@ same commands in process through `runner.run_in_process` ([Spec 28](28_CLI_CORE_
 
 | Option | Env variable | Default | Meaning |
 |---|---|---|---|
-| `--json` | - | off | Print exactly one JSON document on stdout instead of Markdown. |
+| `--json` | - | off | Print exactly one JSON document on stdout instead of text. |
 | `--ndjson` | - | off | For long commands: print one JSON event per line on stdout, ending with a `result` or `error` event. |
 | `--database PATH` | `VT_DATABASE` | `./alpha.sqlite3` | Snapshot store |
 | `--alphas-dir PATH` | `VT_ALPHAS_DIR` | `./alphas` | Where alphas are discovered |
@@ -95,11 +105,11 @@ same commands in process through `runner.run_in_process` ([Spec 28](28_CLI_CORE_
 
 | Stream | Content |
 |---|---|
-| stdout | The result as **Markdown** (the default; people and AI agents read this), or JSON with `--json`, or JSON events with `--ndjson`. Nothing else, and never colour codes. |
+| stdout | The result as **plain text** (the default; people and AI agents read this), or JSON with `--json`, or JSON events with `--ndjson`. Nothing else, and never colour codes. |
 | stderr | Progress bar (only when stderr is a terminal), notices, warnings, errors, log lines |
 
 A script can therefore always do `vth ... --json | jq`, and an agent can read the default output
-as it is ([D-36](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+as it is ([D-70](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 3.3 JSON envelope
 
@@ -124,7 +134,7 @@ Failure:
 | 0 | Success | - |
 | 1 | The user must change something | `ConfigError` -> `CONFIG_ERROR`; `ProfileValidationError` -> `PROFILE_INVALID`; `DataError` -> `DATA_ERROR`; `AlphaNotFoundError` -> `ALPHA_NOT_FOUND`; `DuplicateAlphaError` -> `ALPHA_DUPLICATE`; `AlphaImportError` -> `ALPHA_IMPORT`; `AlphaOutputError` -> `ALPHA_OUTPUT`; `BannedMethodError` -> `BANNED_METHOD`; `StoreError` -> `STORE_ERROR` |
 | 2 | Unexpected failure (bug) | any other exception -> `INTERNAL` (traceback on stderr, or in `details.traceback` with `--json --debug`) |
-| 3 | A check failed | `LookaheadBiasError` -> `LOOKAHEAD`; `vth check` not ok -> `CHECK_FAILED` |
+| 3 | A check failed | `LookaheadBiasError` -> `LOOKAHEAD`; a `vth check` that is not ok exits 3 with its report (`data.ok` is false) and no error code: `CHECK_FAILED` is not emitted |
 | 4 | Cancelled by the user | `CancelledError` -> `CANCELLED` (Ctrl-C, SIGTERM, or a cancel from the web UI) |
 
 ### 3.5 NDJSON events
@@ -201,12 +211,14 @@ Additional flags:
 | `--note TEXT` | - | Free text stored with the run |
 | `--curve-points N` | `500` | Points of the equity curve included in JSON output |
 
-Examples:
+Examples with options that exist today, after `vth data sample` has written the dataset
+`sample_panel`. Several flags of the tables above do not exist; `vth backtest --help` lists those
+that do.
 
 ```bash
-vth backtest -a sample_momentum
-vth backtest -a sample_momentum --set lookback=25 --cash 2000000000 --risk risk.yaml --compare
-vth backtest -s alphas/trend_atr.py -p binance_spot -d data/binance_1h.parquet --json
+vth backtest -a sample_momentum -d sample_panel
+vth backtest -a sample_momentum -d sample_panel -P lookback=25 --initial-cash 2000000000 --risk '{"max_gross_leverage": 1.0}'
+vth backtest -s alphas/sample_momentum.py -a sample_momentum -d sample_panel -p binance_spot --json
 ```
 
 ### 4.3 `vth check`
@@ -247,9 +259,12 @@ section 7, and [Spec 14](14_DATA_LOADING_AND_INGESTION.md) sections 6 and 8. `vt
 
 ## 5. JSON schemas
 
-The field lists below are the contract. `docs/cli/07_json_schemas.md` gives every field with its
-type, and the tests in `tests/cli/` run the commands with `--json` and check their envelopes. No
-JSON Schema files exist yet. Field lists (summary):
+The output differs from the field lists below in places: `data` of `vt.version.v1` has `version`,
+`engine` and `python`, and an item of `vt.profiles.list.v1` has `id`, `builtin`, `file`, `profile`,
+`valid` and `problems`. `docs/cli/07_json_schemas.md`, which gives the lists with types, differs in
+the same two places. Which side changes is not decided. No test checks these lists as a whole; tests
+in `tests/cli/` run many commands with `--json` and check their envelopes. No JSON Schema files
+exist yet. Field lists (summary):
 
 | Schema | `data` fields |
 |---|---|
@@ -280,26 +295,31 @@ JSON Schema files exist yet. Field lists (summary):
 Compatibility rule: adding a field is allowed within `v1`. Removing or renaming a field, or
 changing its meaning, needs `v2` and a contract change request.
 
-## 6. Markdown output (the default)
+## 6. Text output (the default)
 
-Every command that returns data prints a Markdown document on stdout. People read it in a
-terminal, AI agents read it as it is, and `--json` gives the same content for programs.
+[D-70](24_DECISIONS_AND_OPEN_QUESTIONS.md) replaces the Markdown default of D-36: "**CLI output is
+plain text by default** (aligned tables, `key  value` blocks, no colour, no Markdown syntax);
+`--json` prints one envelope; `--ndjson` prints events."
+[Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 2 is the output contract.
 
-- Structure: one `##` heading per command result; GitHub-style tables for lists; a two-column
-  table (`| Field | Value |`) for one record; fenced code blocks for text such as the assumptions
-  block. No HTML, no colour codes, no box-drawing characters.
-- Tables have the same number of cells in every row; a `|` inside a cell is escaped; long lists are
-  paged and the page footer says how to get the next page (`--page 2`).
-- Numbers: percentages with two decimals and a sign for returns, ratios with two decimals, money
-  with thousands separators, datetimes as ISO 8601 UTC.
-- Every `backtest` summary ends with the assumptions block ([Spec 10](10_BACKTEST_ENGINE.md),
-  section 6.1) and the run id.
-- Warnings (overfitting, unbounded lookback, rule counts that suggest a mismatch) are printed in a
-  clearly marked `> **Warning:**` block after the table.
-- Errors go to stderr as `Error [CODE]: message` followed by `Fix: ...`, with the exit code of
-  section 3.4. With `--json` the error envelope is printed on stdout instead.
+- A command's error goes to stderr as `Error [CODE]: message`, followed by the listed problems when
+  there are any, with the exit code of section 3.4. With `--json` the error envelope is printed on
+  stdout instead.
+- A command line that cannot be parsed, such as one with an unknown command or option, gets Typer's
+  own usage message on stderr and exit code 2, also with `--json`.
 - The rendering helpers are in `vector_trading/cli/render.py` (pure functions); the stderr progress
   bar is drawn by `runner.py`.
+
+The M1 to M5 design also asks for the following. This spec does not claim that every command does
+it today:
+
+- Numbers: percentages with two decimals and a sign for returns, ratios with two decimals, money
+  with thousands separators, datetimes as ISO 8601 UTC.
+- Long lists are paged and the page footer says how to get the next page (`--page 2`).
+- Every `backtest` summary ends with the assumptions block ([Spec 10](10_BACKTEST_ENGINE.md),
+  section 6.1) and the run id.
+- Warnings (overfitting, unbounded lookback, rule counts that suggest a mismatch) are clearly
+  marked after the table.
 
 ## 7. Implementation rules
 
@@ -313,12 +333,14 @@ terminal, AI agents read it as it is, and `--json` gives the same content for pr
 
 ## 8. Testing
 
-- Every command group has tests in `tests/cli/` that run the Typer app in process on a temporary
-  home: the text form, the `--json` envelope and the main error paths. A few tests run the command in a
-  subprocess, as `python -m vector_trading.cli.main`; no test runs the installed console script yet.
+- The command groups, all but `update` (its tests are in `tests/services/test_updater.py`), have
+  tests in `tests/cli/` that run the Typer app in process on a temporary home. These tests cover text
+  output, `--json` envelopes and error paths, though not every command has each. A few tests run the
+  command in a subprocess, as `python -m vector_trading.cli.main`; no test runs the installed console
+  script yet.
 - Every error class has one test that checks exit code and `error.code`.
-- A test runs each `--json` command and asserts that stdout parses as a single JSON document and
-  stderr contains no JSON.
+- Not written yet: a test that runs each `--json` command and asserts that stdout parses as a single
+  JSON document and stderr contains no JSON.
 
 ## 9. Acceptance checklist
 
