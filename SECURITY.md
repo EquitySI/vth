@@ -15,7 +15,8 @@ Report privately; do not open a public issue, pull request or discussion about i
 3. Fill in the form and submit it.
 
 Only the maintainers and you can see the report. If the **Report a vulnerability** button is
-not shown, open an issue that asks for a private channel and gives no details of the problem.
+not shown, private reporting is not turned on for this copy of the repository, and this policy
+names no other channel. Do not post anything about the problem in public.
 
 ## What to include
 
