@@ -558,12 +558,13 @@ def test_the_marker_allows_only_the_first_block_after_it(repo: Path) -> None:
     assert result.stdout == r"doc.md:7: \bpbt\b: pbt second" + "\n"
 
 
-def test_the_new_names_pass_and_the_old_ones_are_found() -> None:
+def test_the_new_names_pass_and_the_old_ones_are_found(monkeypatch: pytest.MonkeyPatch) -> None:
     from vector_trading import product
 
     spec = importlib.util.spec_from_file_location("check_names", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "check_names", module)
     spec.loader.exec_module(module)
 
     def found(text: str) -> bool:
