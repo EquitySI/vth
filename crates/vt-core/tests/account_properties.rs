@@ -2,13 +2,21 @@
 //!
 //! - The accounting identity after random fill sequences.
 //! - The mirror test: flipped signs and prices mirrored around the entry give the same PnL.
-//! - The leverage bound after reconcile and fill at the decision price, with shorts and
-//!   `max_leverage` above 1. **Limit:** the bound is only tested where
-//!   `fee_rate * (L * (1 - cash_buffer_pct) - 1) <= cash_buffer_pct`. Outside that region the
-//!   buying-power rule of Spec 08 section 3.4 does not keep the bound, because the fee paid
-//!   lowers equity after the room was used (for example `L = 5`, 10 bps: gross 49,850 against
-//!   equity * 5 = 49,750.75). Spec 08 section 6 (the leverage line) is not met in full until
-//!   issue #345 settles that conflict.
+//! - The leverage bound after reconcile and fill at the decision price, with shorts,
+//!   `max_leverage` above 1 and raw target weights far above `max_leverage` (not scaled).
+//!
+//! **Limits of the leverage property.** Spec 08 section 6 (the leverage line) is not met in full;
+//! issue #345 holds the open cases.
+//!
+//! 1. The fee region: the bound is only tested where
+//!    `fee_rate * (L * (1 - cash_buffer_pct) - 1) <= cash_buffer_pct`. Outside it the
+//!    buying-power rule of Spec 08 section 3.4 does not keep the bound, because the fee paid
+//!    lowers equity after the room was used (for example `L = 5`, 10 bps: gross 49,850 against
+//!    equity * 5 = 49,750.75).
+//! 2. Fixed prices: the prices stay the same across the decisions of a path. When prices move
+//!    between decisions the bound can break with equity above zero (the fee of a reduction, the
+//!    tolerance band, the size floors, and no forced deleveraging when the target is at or
+//!    beyond the held position), and it cannot hold once equity is zero or below.
 //!
 //! The long-only, `max_leverage` 1 property lives in `crates/vt-core/src/reconciler.rs`.
 #![allow(
@@ -104,34 +112,27 @@ fn inside_region(max_leverage: f64, fee_bps: f64) -> bool {
     fee_bps * 1e-4 * (max_leverage * (1.0 - BUFFER) - 1.0) <= BUFFER
 }
 
-/// Pipeline-shaped targets: random signed weights scaled down to a gross of at most `L`.
-fn allowed_targets(raw: &[f64], max_leverage: f64) -> BTreeMap<String, f64> {
-    let gross: f64 = raw.iter().map(|w| w.abs()).sum();
-    let factor = if gross > max_leverage {
-        max_leverage / gross
-    } else {
-        1.0
-    };
+/// The raw weights as targets, not scaled: their gross can be far above `L`, so the buying-power
+/// cap of the reconciler alone has to keep the bound.
+fn targets(raw: &[f64]) -> BTreeMap<String, f64> {
     SYMBOLS
         .iter()
         .zip(raw)
-        .map(|(s, w)| ((*s).to_owned(), w * factor))
+        .map(|(s, w)| ((*s).to_owned(), *w))
         .collect()
 }
 
 /// Runs several decisions at one set of prices, filling every intent at its decision price;
-/// returns the worst `gross - equity * L` seen after a decision. The prices stay fixed: a market
-/// move between decisions is not a fill, and a leveraged account can lose more than its equity
-/// under one (no margin call or liquidation is modelled, Spec 08 section 1.1).
+/// returns the worst `gross - equity * L` seen after a decision. The prices stay fixed across the
+/// decisions (limit 2 of the module docs; the moving-price cases are in #345).
 fn leverage_excess(m: &Market, cash: f64, quotes: &[f64], decisions: &[Vec<f64>]) -> f64 {
     let mut acc = account(m, cash);
     let rules = SymbolRules::from_profile(acc.profile());
     let quotes = prices(quotes);
     let mut worst = f64::NEG_INFINITY;
     for (at, raw) in decisions.iter().enumerate() {
-        let targets = allowed_targets(raw, m.max_leverage);
         let (intents, _) = reconcile(
-            &targets,
+            &targets(raw),
             &quotes,
             &acc,
             &rules,
@@ -149,11 +150,15 @@ fn leverage_excess(m: &Market, cash: f64, quotes: &[f64], decisions: &[Vec<f64>]
     worst
 }
 
-/// Decision prices of the three symbols and 1 to 4 sets of raw weights in `[-2, 2]`.
+/// Decision prices of the three symbols and 1 to 4 sets of raw weights in `[-20, 20]`, up to a
+/// gross of 60.
 fn decisions_strategy(low: f64, high: f64) -> impl Strategy<Value = (Vec<f64>, Vec<Vec<f64>>)> {
     (
         proptest::collection::vec(low..high, SYMBOLS.len()),
-        proptest::collection::vec(proptest::collection::vec(-2.0f64..2.0, SYMBOLS.len()), 1..5),
+        proptest::collection::vec(
+            proptest::collection::vec(-20.0f64..20.0, SYMBOLS.len()),
+            1..5,
+        ),
     )
 }
 
@@ -245,7 +250,8 @@ proptest! {
 
     /// Gross exposure never exceeds `equity * max_leverage` after reconcile and fill at the
     /// decision price, over several decisions (opening, adding, reducing and flipping), with
-    /// shorts on or off. Only inside the region of the module docs (see the limit there and #345).
+    /// shorts on or off and target weights up to 20 per symbol, far above `L`. Only inside the
+    /// fee region and at fixed prices (the two limits of the module docs, and #345).
     #[test]
     fn gross_stays_within_equity_times_leverage(
         m in market_strategy(),
