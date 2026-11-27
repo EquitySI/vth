@@ -19,6 +19,7 @@ from vector_trading.services.bots.audit import BotAudit
 from vector_trading.services.bots.defaults import (
     BOT_AGENT_MD,
     CHIEF_AGENT_MD,
+    CHIEF_AGENT_MD_V2,
     CHIEF_DESCRIPTION,
     CHIEF_NAME,
     DEFAULT_DESCRIPTION,
@@ -66,6 +67,11 @@ MAX_MEMORY_FILE_BYTES: Final = 64 * 1024
 MAX_MEMORY_BYTES: Final = 1024 * 1024
 MAX_FILE_BYTES: Final = 10 * 1024 * 1024
 MAX_FILES_BYTES: Final = 200 * 1024 * 1024
+
+#: The unchanged old chief texts that the bootstrap replaces with ``CHIEF_AGENT_MD`` (4.3).
+_UPGRADED_AGENT_MD: Final = frozenset(
+    {FATHER_AGENT_MD_V1.encode("utf-8"), CHIEF_AGENT_MD_V2.encode("utf-8")}
+)
 
 _MEMORY_NAME_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\.md\Z", re.ASCII)
 
@@ -278,7 +284,7 @@ class BotStore:
             load_bot(father)
 
     def _upgrade_father(self, father: Path) -> None:
-        """Upgrade unchanged version 1 content of the chief of staff (Spec 32 section 4.3).
+        """Upgrade unchanged old content of the chief of staff (Spec 32 section 4.3).
 
         Every step is independent and idempotent, writes no audit line, and keeps content the
         user changed.
@@ -307,7 +313,7 @@ class BotStore:
                 agent_bytes = agent.read_bytes()
             except OSError:
                 agent_bytes = b""
-            if agent_bytes == FATHER_AGENT_MD_V1.encode("utf-8"):
+            if agent_bytes in _UPGRADED_AGENT_MD:
                 atomic_write(agent, CHIEF_AGENT_MD.encode("utf-8"))
         for name, text in LEGACY_FATHER_SKILLS.items():
             directory = father / "skills" / name

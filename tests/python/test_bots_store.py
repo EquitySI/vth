@@ -16,6 +16,7 @@ from vector_trading.services.bots.audit import BotAudit, format_audit_timestamp
 from vector_trading.services.bots.defaults import (
     BOT_AGENT_MD,
     CHIEF_AGENT_MD,
+    CHIEF_AGENT_MD_V2,
     CHIEF_DESCRIPTION,
     CHIEF_NAME,
     DEFAULT_DESCRIPTION,
@@ -25,6 +26,7 @@ from vector_trading.services.bots.defaults import (
     LEGACY_FATHER_SKILLS,
     MEMORY_INDEX,
 )
+from vector_trading.services.bots import legacy_defaults
 from vector_trading.services.bots.errors import (
     BotExists,
     BotForbidden,
@@ -153,6 +155,16 @@ def _spec_section_four_two_block() -> str:
     return blocks[0]
 
 
+def _spec_section_four_three_block() -> str:
+    spec = Path(__file__).resolve().parents[2] / "specs" / "32_BOT_ORGANIZATION_AND_SCHEDULES.md"
+    text = spec.read_text(encoding="utf-8")
+    section = text.split("### 4.3 Bootstrap", 1)[1]
+    section = section.split("### 4.4 Messages", 1)[0]
+    blocks = re.findall(r"```markdown\n(.*?)```", section, re.S)
+    assert len(blocks) == 1
+    return blocks[0]
+
+
 def _read_json(path: Path) -> dict[str, object]:
     data = json.loads(path.read_text(encoding="utf-8"))
     assert isinstance(data, dict)
@@ -178,6 +190,7 @@ def test_defaults_match_the_specification_byte_for_byte() -> None:
         BOT_AGENT_MD,
     ]
     assert _spec_section_four_two_block() == CHIEF_AGENT_MD
+    assert _spec_section_four_three_block() == CHIEF_AGENT_MD_V2
     assert MEMORY_INDEX == "# Memory\n"
     assert set(LEGACY_FATHER_SKILLS) == {"manage-bots", "platform"}
     assert CHIEF_NAME == "Chief of staff"
@@ -191,6 +204,23 @@ def test_defaults_match_the_specification_byte_for_byte() -> None:
     assert DEFAULT_DESCRIPTION == (
         "Describe what this bot does, who it works for and how it should answer."
     )
+
+
+def test_the_old_texts_are_re_exported_from_defaults() -> None:
+    assert legacy_defaults.FATHER_AGENT_MD_V1 is FATHER_AGENT_MD_V1
+    assert legacy_defaults.LEGACY_FATHER_SKILLS is LEGACY_FATHER_SKILLS
+    assert legacy_defaults.CHIEF_AGENT_MD_V2 is CHIEF_AGENT_MD_V2
+
+
+def test_the_new_chief_text_names_only_the_new_product_and_command() -> None:
+    old_names = re.compile(r"\bpbt\b|\bVectorTrading\b|Polars Trading")
+    assert old_names.search(CHIEF_AGENT_MD) is None
+    assert "this Vector Trading Harness workspace" in CHIEF_AGENT_MD
+    assert "`vth bots ...`" in CHIEF_AGENT_MD
+    assert CHIEF_AGENT_MD_V2.replace("pbt", "vth").replace(
+        "this VectorTrading workspace. You manage every bot, department and\nschedule",
+        "this Vector Trading Harness workspace. You manage every bot,\ndepartment and schedule",
+    ) == CHIEF_AGENT_MD
 
 
 def test_ensure_father_creates_the_exact_default_files(tmp_path: Path) -> None:
@@ -384,6 +414,54 @@ def test_ensure_father_keeps_the_changed_version_1_content(tmp_path: Path) -> No
     assert (extended / "notes.txt").read_text(encoding="utf-8") == "kept\n"
 
 
+def test_ensure_father_upgrades_the_unchanged_version_2_agent_md_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock()
+    store = _store(tmp_path, clock)
+    store.ensure_father()
+    father = _father(tmp_path)
+    (father / "AGENT.md").write_text(CHIEF_AGENT_MD_V2, encoding="utf-8")
+    before = _read_json(father / "bot.json")
+    clock.moment = FIXED.replace(minute=10)
+
+    store.ensure_father()
+
+    assert (father / "AGENT.md").read_bytes() == CHIEF_AGENT_MD.encode("utf-8")
+    assert _read_json(father / "bot.json") == before
+    assert list((father / "skills").iterdir()) == []
+    assert not (tmp_path / "bots" / "audit.log").exists()
+
+    writes: list[Path] = []
+    monkeypatch.setattr(
+        "vector_trading.services.bots.store.atomic_write",
+        lambda path, data: writes.append(path),
+    )
+    store.ensure_father()
+    assert writes == []
+    assert (father / "AGENT.md").read_bytes() == CHIEF_AGENT_MD.encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "edited",
+    [
+        CHIEF_AGENT_MD_V2 + "\nextra\n",
+        CHIEF_AGENT_MD_V2.replace("\n", "\r\n"),
+        CHIEF_AGENT_MD_V2.replace("pbt", "vth"),
+        "my own instructions with `pbt runs list`\n",
+    ],
+)
+def test_ensure_father_keeps_an_edited_version_2_agent_md(tmp_path: Path, edited: str) -> None:
+    store = _store(tmp_path)
+    store.ensure_father()
+    father = _father(tmp_path)
+    (father / "AGENT.md").write_bytes(edited.encode("utf-8"))
+
+    store.ensure_father()
+
+    assert (father / "AGENT.md").read_bytes() == edited.encode("utf-8")
+
+
 def test_create_writes_bot_json_agent_memory_and_stats(tmp_path: Path) -> None:
     store = _store(tmp_path)
     store.ensure_father()
@@ -560,7 +638,7 @@ def test_get_reports_a_missing_or_invalid_bot(tmp_path: Path) -> None:
         store.get("analyst")
     assert error.value.reason == "version"
     assert str(error.value) == (
-        "bot 'analyst' was written by a newer VectorTrading (schema vt.bot.v2)"
+        "bot 'analyst' was written by a newer Vector Trading Harness (schema vt.bot.v2)"
     )
 
 
