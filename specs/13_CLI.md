@@ -67,8 +67,8 @@ vth
 └── paper               (M5) Paper trading: start, status, pause, resume, stop
 ```
 
-The tree above is the M1 to M5 core; [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4 lists every
-command that exists.
+The tree above is the M1 to M5 core; [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4 is the command
+inventory. It does not list `live run` yet.
 
 Each group lives in its own module `vector_trading/cli/commands/<group>.py`. Its `add(app)` function
 registers the group's commands with the Typer app through the `runner.cmd` decorator, which gives
