@@ -203,12 +203,12 @@ process reductions first (trades that lower abs(position)), then increases:
     increase, long side (buy while flat or long):
         allowed = min(delta, account_copy.max_open_qty(symbol, BUY, price, prices))
         round allowed down to r.lot_size
-        if allowed < delta: record Rejection(NO_CASH)
+        if allowed < round_toward_zero(delta, r.lot_size): record Rejection(NO_CASH)
 
     increase, short side (sell while flat or short):
         if not profile.allow_short: record Rejection(NO_SHORT); allowed = 0
         else: allowed = min(abs(delta), account_copy.max_open_qty(symbol, SELL, price, prices)), rounded down
-              if allowed < abs(delta): record Rejection(NO_CASH)
+              if allowed < round_toward_zero(abs(delta), r.lot_size): record Rejection(NO_CASH)
 
     if allowed >= r.min_qty and allowed * price >= r.min_notional (or it is an exit):
         emit OrderIntent(symbol, signed allowed, REBALANCE)

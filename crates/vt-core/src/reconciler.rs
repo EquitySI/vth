@@ -225,7 +225,7 @@ pub fn reconcile<A: Account + Clone>(
         }
         let room = copy.max_open_qty(&trade.symbol, side, trade.price, prices);
         let allowed = round_toward_zero(wanted.abs().min(room), trade.rules.lot_size);
-        if allowed < wanted.abs() {
+        if allowed < round_toward_zero(wanted.abs(), trade.rules.lot_size) {
             let signed = allowed.copysign(wanted);
             rejections.push(rejection(
                 at,
@@ -472,6 +472,183 @@ mod tests {
         let first = run(&account, &rules, &targets, &prices);
         for _ in 0..5 {
             assert_eq!(run(&account, &rules, &targets, &prices), first);
+        }
+    }
+
+    fn run_with(
+        account: &SimAccount,
+        rules: &SymbolRules,
+        targets: &[(&str, f64)],
+        prices: &[(&str, f64)],
+        config: &ReconcileConfig,
+    ) -> (Vec<OrderIntent>, Vec<Rejection>) {
+        reconcile(&map(targets), &map(prices), account, rules, config, 1)
+    }
+
+    fn no_tolerance() -> ReconcileConfig {
+        ReconcileConfig {
+            rebalance_tolerance_pct: 0.0,
+            ..ReconcileConfig::default()
+        }
+    }
+
+    /// `59.95 - 40.0` is `19.950000000000003`: the noise above the grid is no shortfall.
+    #[test]
+    fn an_increase_off_the_grid_by_noise_records_no_no_cash() {
+        let (mut account, rules) = setup(false, 0.01, 0.0, 20_000.0);
+        account.apply_trade("A", 40.0, 100.0, 0.0);
+        let (intents, rejections) = run(&account, &rules, &[("A", 0.29975)], &[("A", 100.0)]);
+        assert!(rejections.is_empty(), "{rejections:?}");
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].delta_qty, 19.95);
+    }
+
+    #[test]
+    fn a_short_increase_off_the_grid_by_noise_records_no_no_cash() {
+        let (mut account, rules) = setup(true, 0.01, 0.0, 20_000.0);
+        account.apply_trade("A", -40.0, 100.0, 0.0);
+        let (intents, rejections) = run(&account, &rules, &[("A", -0.29975)], &[("A", 100.0)]);
+        assert!(rejections.is_empty(), "{rejections:?}");
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].delta_qty, -19.95);
+    }
+
+    /// The increase part of a flip is `-0.4 - -0.3`, which is `-0.10000000000000003`.
+    #[test]
+    fn the_increase_part_of_a_flip_records_no_no_cash_for_noise() {
+        let (mut account, rules) = setup(true, 0.01, 0.0, 10_030.0);
+        account.apply_trade("A", 0.3, 100.0, 0.0);
+        let equity = account.equity(&map(&[("A", 100.0)]));
+        let (intents, rejections) = run_with(
+            &account,
+            &rules,
+            &[("A", -0.1 * 100.0 / equity)],
+            &[("A", 100.0)],
+            &no_tolerance(),
+        );
+        assert!(rejections.is_empty(), "{rejections:?}");
+        let quantities: Vec<f64> = intents.iter().map(|i| i.delta_qty).collect();
+        assert_eq!(quantities, [-0.3, -0.1]);
+    }
+
+    /// A venue position off the grid leaves a remainder below one lot that no order can buy.
+    #[test]
+    fn a_held_position_off_the_grid_records_no_no_cash_for_its_remainder() {
+        let held = 0.07765227;
+        let price = 64_321.5;
+        let (mut account, rules) = setup(false, 0.00001, 5.0, 5_000.0 + held * price);
+        account.apply_trade("BTC", held, price, 0.0);
+        let (intents, rejections) = run(&account, &rules, &[("BTC", 0.9)], &[("BTC", price)]);
+        assert!(rejections.is_empty(), "{rejections:?}");
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].delta_qty, 0.06218);
+    }
+
+    /// Room is 19.945 for a noisy 19.95: one lot is cut, and that is still `NO_CASH`.
+    #[test]
+    fn a_real_one_lot_shortfall_on_a_noisy_delta_is_still_no_cash() {
+        let (mut account, rules) = setup(false, 0.01, 0.0, 6_008.52);
+        account.apply_trade("A", 40.0, 100.0, 0.0);
+        let (intents, rejections) = run(
+            &account,
+            &rules,
+            &[("A", 5_995.0 / 6_008.52)],
+            &[("A", 100.0)],
+        );
+        assert_eq!(intents.len(), 1);
+        assert_eq!(intents[0].delta_qty, 19.94);
+        assert_eq!(rejections.len(), 1);
+        assert_eq!(rejections[0].code, RejectCode::NoCash);
+        assert_eq!(rejections[0].wanted_qty, 59.95 - 40.0);
+        assert_eq!(rejections[0].allowed_qty, 19.94);
+    }
+
+    const LOTS: [f64; 3] = [0.01, 0.001, 0.00001];
+
+    /// Symbol `A` at `price`, `held` lots held, starting `cash`, and the weight of `target` lots.
+    fn lot_case(lot: f64, held: i32, target: i32, price: f64, cash: f64) -> LotCase {
+        let (mut account, rules) = setup(true, lot, 0.0, cash);
+        let position = round_toward_zero(f64::from(held) * lot, lot);
+        if position != 0.0 {
+            account.apply_trade("A", position, price, 0.0);
+        }
+        let equity = account.equity(&map(&[("A", price)]));
+        let target_qty = round_toward_zero(f64::from(target) * lot, lot);
+        let weight = target_qty * price / equity;
+        let (intents, rejections) = run_with(
+            &account,
+            &rules,
+            &[("A", weight)],
+            &[("A", price)],
+            &no_tolerance(),
+        );
+        LotCase {
+            position,
+            delta: round_toward_zero(weight * equity / price, lot) - position,
+            intents,
+            rejections,
+        }
+    }
+
+    struct LotCase {
+        position: f64,
+        delta: f64,
+        intents: Vec<OrderIntent>,
+        rejections: Vec<Rejection>,
+    }
+
+    fn notional(lot: f64, held: i32, target: i32, price: f64) -> f64 {
+        f64::from(held.abs().max(target.abs())) * lot * price
+    }
+
+    proptest! {
+        /// Room above every change: no `NO_CASH`, and every increase is the change on the grid.
+        #[test]
+        fn ample_room_never_records_no_cash(
+            lot_index in 0usize..LOTS.len(),
+            held in -4_120i32..=4_120,
+            target in -4_120i32..=4_120,
+            price in 1.0f64..1_000.0,
+        ) {
+            let lot = LOTS[lot_index];
+            let cash = 2.0 * notional(lot, held, target, price) + 1_000.0;
+            let case = lot_case(lot, held, target, price, cash);
+            let no_cash: Vec<&Rejection> = case
+                .rejections
+                .iter()
+                .filter(|r| r.code == RejectCode::NoCash)
+                .collect();
+            prop_assert!(no_cash.is_empty(), "{no_cash:?}");
+            let opposite = (case.position > 0.0) != (case.delta > 0.0);
+            let reducing = case.position != 0.0 && opposite;
+            let part = if reducing {
+                case.delta.signum() * case.delta.abs().min(case.position.abs())
+            } else {
+                0.0
+            };
+            let increase = round_toward_zero((case.delta - part).abs(), lot);
+            let skip = usize::from(reducing);
+            for intent in case.intents.iter().skip(skip) {
+                prop_assert_eq!(intent.delta_qty.abs(), increase);
+            }
+        }
+
+        /// With any room, a `NO_CASH` row cuts at least one whole lot from the rounded change.
+        #[test]
+        fn every_no_cash_cuts_at_least_one_lot(
+            lot_index in 0usize..LOTS.len(),
+            held in -4_120i32..=4_120,
+            target in -4_120i32..=4_120,
+            price in 1.0f64..1_000.0,
+            room in 0.05f64..3.0,
+        ) {
+            let lot = LOTS[lot_index];
+            let cash = room * notional(lot, held, target, price) + 1.0;
+            let case = lot_case(lot, held, target, price, cash);
+            for row in case.rejections.iter().filter(|r| r.code == RejectCode::NoCash) {
+                let cut = round_toward_zero(row.wanted_qty.abs(), lot) - row.allowed_qty.abs();
+                prop_assert!(cut >= lot * (1.0 - 1e-9), "{row:?}");
+            }
         }
     }
 
