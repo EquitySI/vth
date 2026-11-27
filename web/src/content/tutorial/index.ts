@@ -20,7 +20,7 @@ export const TUTORIAL_LESSONS: TutorialLesson[] = [
 export const LEVEL_LABELS: Record<TutorialLevel, { label: string; description: string }> = {
   basic: {
     label: "Cơ bản (Basic)",
-    description: "Nhập môn kiến trúc VectorTrading, tư duy bar-based quant và thực hiện backtest đầu tiên.",
+    description: "Nhập môn kiến trúc Vector Trading Harness, tư duy bar-based quant và thực hiện backtest đầu tiên.",
   },
   intermediate: {
     label: "Trung cấp (Intermediate)",
@@ -35,7 +35,7 @@ export const LEVEL_LABELS: Record<TutorialLevel, { label: string; description: s
 export const TOPIC_LABELS: Record<TutorialTopic, { label: string; description: string }> = {
   platform: {
     label: "Nền tảng & Kiến trúc (Platform)",
-    description: "Kiến trúc Rust core, hệ thống lưu trữ, CLI pbt, JSON schemas, Bots và Venue integration.",
+    description: "Kiến trúc Rust core, hệ thống lưu trữ, CLI vth, JSON schemas, Bots và Venue integration.",
   },
   quant: {
     label: "Lý thuyết & Tư duy Quant (Quant)",
@@ -327,7 +327,7 @@ export const GLOSSARY_TERMS: GlossaryItem[] = [
   {
     term: "OHLCV store",
     topic: "platform",
-    meaning: "Kho lưu trữ tập trung dữ liệu thanh bar của VectorTrading dựa trên Parquet và chỉ mục SQLite.",
+    meaning: "Kho lưu trữ tập trung dữ liệu thanh bar của Vector Trading Harness dựa trên Parquet và chỉ mục SQLite.",
   },
   {
     term: "Datasets",

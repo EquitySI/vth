@@ -293,6 +293,25 @@ describe("Tutorial reader", () => {
   });
 });
 
+describe("Tutorial names", () => {
+  const codeOf = (id: string) => byId(id).blocks.flatMap((b) => (b.kind === "code" ? [b.code] : [])).join("\n");
+
+  it("never names the old product, command or repositories", () => {
+    const text = JSON.stringify([TUTORIAL_LESSONS, GLOSSARY_TERMS, LEVEL_LABELS, TOPIC_LABELS]);
+    expect(text).not.toMatch(/\bpbt\b|\bVectorTrading\b|Polars Trading|(?<![\w-])(exec|connector)-contrib\b|EquitySI\/vector-trading(?![\w-])/);
+  });
+
+  it("teaches vth commands and the renamed repositories", () => {
+    expect(codeOf("01-platform-architecture")).toContain("vth version");
+    expect(codeOf("03-first-alpha-backtest")).toContain("vth backtest --alpha sample_momentum --dataset sample_panel --profile binance_spot");
+    expect(codeOf("05-paper-connectors-execution")).toContain("vth paper start --alpha sample_momentum");
+    expect(codeOf("06-advanced-cli-bots-automation")).toContain("vth bots schedules runs momentum-specialist");
+    expect(byId("01-platform-architecture").keyTerms).toContain("vth");
+    expect(byId("06-advanced-cli-bots-automation").keyTerms).toEqual(expect.arrayContaining(["vth", "vth-exec-contrib"]));
+    expect(LESSONS.map((l) => l.title)).toContainEqual(expect.stringContaining("Vector Trading Harness"));
+  });
+});
+
 describe("Quant Glossary", () => {
   it("switches to the glossary and renders every term with its original English term", () => {
     renderTutorial();

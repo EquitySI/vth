@@ -14,9 +14,9 @@ export const lesson05PaperConnectorsExecution: TutorialLesson = {
     "sandbox",
     "live",
     "Connectors",
-    "pbt paper",
-    "pbt connectors",
-    "pbt exec run",
+    "vth paper",
+    "vth connectors",
+    "vth exec run",
     "tick size",
     "lot size",
     "min notional",
@@ -53,37 +53,37 @@ export const lesson05PaperConnectorsExecution: TutorialLesson = {
     },
     {
       kind: "heading",
-      text: "2. Vận Hành Paper Trading Với pbt paper và Web Paper",
+      text: "2. Vận Hành Paper Trading Với vth paper và Web Paper",
     },
     {
       kind: "paragraph",
-      text: "VectorTrading tích hợp sẵn engine Paper Trading hoàn chỉnh. Khi khởi động một phiên paper trading, hệ thống sẽ kết nối với feed dữ liệu thị trường trực tiếp, định kỳ tính toán hàm alpha mỗi khi có thanh bar mới đóng và ghi lại toàn bộ quyết định giao dịch vào các bảng quan sát.",
+      text: "Vector Trading Harness tích hợp sẵn engine Paper Trading hoàn chỉnh. Khi khởi động một phiên paper trading, hệ thống sẽ kết nối với feed dữ liệu thị trường trực tiếp, định kỳ tính toán hàm alpha mỗi khi có thanh bar mới đóng và ghi lại toàn bộ quyết định giao dịch vào các bảng quan sát.",
     },
     {
       kind: "code",
       language: "bash",
       title: "Các lệnh điều khiển Paper Trading qua dòng lệnh",
-      code: `# Khởi động phiên paper trading theo dataset được cập nhật bởi 'pbt data live' (bắt buộc có --max-order-value)
-pbt paper start --alpha sample_momentum --feed dataset:crypto_1d:follow --profile binance_spot --initial-cash 10000 --max-order-value 2000
+      code: `# Khởi động phiên paper trading theo dataset được cập nhật bởi 'vth data live' (bắt buộc có --max-order-value)
+vth paper start --alpha sample_momentum --feed dataset:crypto_1d:follow --profile binance_spot --initial-cash 10000 --max-order-value 2000
 
 # Hoặc khởi động trực tiếp với live feed từ nguồn dữ liệu (live:SOURCE:MARKET:SYMBOLS[:INTERVAL])
-pbt paper start --alpha sample_momentum --feed live:binance:spot-usdt:BTCUSDT,ETHUSDT:1m --profile binance_spot --initial-cash 10000 --max-order-value 2000
+vth paper start --alpha sample_momentum --feed live:binance:spot-usdt:BTCUSDT,ETHUSDT:1m --profile binance_spot --initial-cash 10000 --max-order-value 2000
 
 # Kiểm tra trạng thái hoạt động của phiên paper trading hiện tại
-pbt paper status
+vth paper status
 
 # Truy vấn bảng lịch sử thay đổi vốn chủ sở hữu (equity)
-pbt paper table equity --limit 50
+vth paper table equity --limit 50
 
 # Xem các lệnh đã được khớp ảo (fills)
-pbt paper table fills --limit 20
+vth paper table fills --limit 20
 
 # Tạm dừng (pause) hoặc tiếp tục (resume) phiên giao dịch
-pbt paper pause
-pbt paper resume
+vth paper pause
+vth paper resume
 
 # Dừng hẳn phiên giao dịch và tự động thanh lý toàn bộ vị thế đang mở (--flatten)
-pbt paper stop --flatten`,
+vth paper stop --flatten`,
     },
     {
       kind: "paragraph",
@@ -95,7 +95,7 @@ pbt paper stop --flatten`,
     },
     {
       kind: "paragraph",
-      text: "Connector là lớp adapter chuyển đổi giữa định dạng lệnh nội bộ của VectorTrading và giao thức API của từng sàn giao dịch cụ thể (hỗ trợ các sàn tiền số như Binance, OKX cũng như các công ty chứng khoán Việt Nam như DNSE, SSI).",
+      text: "Connector là lớp adapter chuyển đổi giữa định dạng lệnh nội bộ của Vector Trading Harness và giao thức API của từng sàn giao dịch cụ thể (hỗ trợ các sàn tiền số như Binance, OKX cũng như các công ty chứng khoán Việt Nam như DNSE, SSI).",
     },
     {
       kind: "paragraph",
@@ -131,20 +131,20 @@ pbt paper stop --flatten`,
     },
     {
       kind: "paragraph",
-      text: "Trước khi cho phép bất kỳ lệnh nào được gửi lên sàn thật, VectorTrading áp dụng quy tắc phòng vệ nhiều lớp để bảo vệ tài khoản khỏi các lỗi thuật toán hoặc sự cố thị trường bất thường:",
+      text: "Trước khi cho phép bất kỳ lệnh nào được gửi lên sàn thật, Vector Trading Harness áp dụng quy tắc phòng vệ nhiều lớp để bảo vệ tài khoản khỏi các lỗi thuật toán hoặc sự cố thị trường bất thường:",
     },
     {
       kind: "code",
       language: "bash",
       title: "Quy trình thiết lập và kích hoạt an toàn cho Connector",
       code: `# 1. Thêm tài khoản mới với thông tin xác thực lưu trong tệp an toàn
-pbt connectors add binance --account main --env live --fields-file secrets/binance_live.json
+vth connectors add binance --account main --env live --fields-file secrets/binance_live.json
 
 # 2. Chạy chẩn đoán toàn diện: kiểm tra kết nối mạng, số dư, quyền hạn API và độ trễ
-pbt connectors doctor binance:main
+vth connectors doctor binance:main
 
 # 3. Kích hoạt tài khoản với các hạn mức bảo vệ nghiêm ngặt
-pbt connectors enable binance:main \\
+vth connectors enable binance:main \\
   --max-order-value 2000 \\
   --max-orders-per-day 50 \\
   --max-notional-per-day 20000 \\
@@ -152,10 +152,10 @@ pbt connectors enable binance:main \\
   --i-understand-live-risk
 
 # 4. Khi xảy ra biến cố khẩn cấp: kích hoạt kill switch (cầu dao ngắt / halt)
-pbt connectors halt binance:main --reason "Thị trường biến động cực đoan hoặc mất kết nối feed"
+vth connectors halt binance:main --reason "Thị trường biến động cực đoan hoặc mất kết nối feed"
 
 # 5. Gỡ bỏ trạng thái dừng khẩn cấp khi hệ thống an toàn trở lại
-pbt connectors resume binance:main`,
+vth connectors resume binance:main`,
     },
     {
       kind: "callout",
@@ -165,11 +165,11 @@ pbt connectors resume binance:main`,
     },
     {
       kind: "heading",
-      text: "5. Thuật Toán Thực Thi Lệnh Nâng Cao (pbt exec run)",
+      text: "5. Thuật Toán Thực Thi Lệnh Nâng Cao (vth exec run)",
     },
     {
       kind: "paragraph",
-      text: "Trong giao dịch khối lượng lớn, việc gửi một lệnh mẹ (parent order) duy nhất ra thị trường sẽ làm sụp đổ order book (sổ lệnh), gây ra trượt giá slippage khổng lồ. Lệnh pbt exec run cho phép chia nhỏ lệnh mẹ thành các lát lệnh con (child slices) theo các thuật toán thông minh:",
+      text: "Trong giao dịch khối lượng lớn, việc gửi một lệnh mẹ (parent order) duy nhất ra thị trường sẽ làm sụp đổ order book (sổ lệnh), gây ra trượt giá slippage khổng lồ. Lệnh vth exec run cho phép chia nhỏ lệnh mẹ thành các lát lệnh con (child slices) theo các thuật toán thông minh:",
     },
     {
       kind: "bullets",
@@ -187,7 +187,7 @@ pbt connectors resume binance:main`,
       title: "Thực thi thuật toán TWAP: Thử nghiệm dry-run trước khi bắn lệnh live",
       code: `# Bước 1: Chạy mô phỏng trước (dry-run là chế độ mặc định an toàn)
 # Lệnh sẽ lên kế hoạch (plan) chi tiết từng lát cắt mà không gửi bất kỳ lệnh nào lên sàn
-pbt exec run --account binance:main \\
+vth exec run --account binance:main \\
   --symbol BTCUSDT \\
   --side buy \\
   --qty 0.5 \\
@@ -197,7 +197,7 @@ pbt exec run --account binance:main \\
   --dry-run
 
 # Bước 2: Thực thi chính thức trên sàn thật với cờ --live
-pbt exec run --account binance:main \\
+vth exec run --account binance:main \\
   --symbol BTCUSDT \\
   --side buy \\
   --qty 0.5 \\
@@ -208,7 +208,7 @@ pbt exec run --account binance:main \\
     },
     {
       kind: "table",
-      headers: ["Ràng buộc cấu trúc vi mô", "Quy định kỹ thuật", "Cách xử lý trong VectorTrading"],
+      headers: ["Ràng buộc cấu trúc vi mô", "Quy định kỹ thuật", "Cách xử lý trong Vector Trading Harness"],
       rows: [
         ["tick size", "Bước giá nhỏ nhất được phép đặt lệnh", "Mọi mức giá limit_price đều được làm tròn chính xác theo tick size; không được gửi giá lẻ."],
         ["lot size (step_size)", "Bước khối lượng nhỏ nhất được phép gửi", "Tổng khối lượng qty và từng slice phải là bội số chính xác của step_size."],
