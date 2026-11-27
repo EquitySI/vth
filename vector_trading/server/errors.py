@@ -84,7 +84,7 @@ def install(app: FastAPI) -> None:
         request_id = "q_" + secrets.token_hex(5)
         msg = (
             "the pairing code is wrong, used or expired; "
-            "create a new one on the PC with: pbt remote pair"
+            "create a new one on the PC with: vth remote pair"
         )
         return JSONResponse(
             _body(

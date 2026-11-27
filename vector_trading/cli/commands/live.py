@@ -128,7 +128,7 @@ def add(app: typer.Typer) -> None:
     ) -> Result:
         """Decide one bar through the signal path and send it through the connector."""
         # The connectors CLI owns the one service construction and cancel loop (it is the only
-        # place that reads VT_CONNECTORS_*); the import is inside the call so ``pbt --help``
+        # place that reads VT_CONNECTORS_*); the import is inside the call so ``vth --help``
         # does not load it. ``services.live`` pulls ``services.paper``/``_core`` the same way.
         from vector_trading.cli.commands.connectors import _run
         from vector_trading.services import live

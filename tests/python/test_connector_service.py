@@ -323,7 +323,7 @@ async def test_doctor_reports_missing_fields_session_and_halt(svc: ConnectorServ
     assert checks["session"]["ok"] is False
     assert checks["credentials"]["ok"] is False
     assert checks["halt"]["ok"] is False
-    assert checks["halt"]["fix"].startswith("Run 'pbt connectors resume")
+    assert checks["halt"]["fix"].startswith("Run 'vth connectors resume")
     assert checks["live_guard"]["ok"] is True
     assert "dry run only" in checks["live_guard"]["detail"]
 

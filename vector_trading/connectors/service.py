@@ -462,7 +462,7 @@ class ConnectorService:
             self._environments(ref.connector)
             raise ConnectorConfigError(
                 f"account '{ref.key}' does not exist. Add it with "
-                f"'pbt connectors add {ref.connector} --account {ref.account}'.",
+                f"'vth connectors add {ref.connector} --account {ref.account}'.",
                 field="account",
             )
         # The class chosen here is the one the whole read path must use.
@@ -535,7 +535,7 @@ class ConnectorService:
             cause = type(exc).__name__
             logger.warning("connector call failed with %s", cause)
             error = VenueUnavailable(
-                f"the venue call failed ({cause}). Retry later; run 'pbt connectors doctor' "
+                f"the venue call failed ({cause}). Retry later; run 'vth connectors doctor' "
                 "if it keeps failing."
             )
             error.details["cause"] = cause
@@ -869,7 +869,7 @@ class ConnectorService:
             "every required field is present"
             if not missing
             else f"missing field(s): {', '.join(missing)}",
-            f"Run 'pbt connectors auth {ref.key}' and provide the missing fields.",
+            f"Run 'vth connectors auth {ref.key}' and provide the missing fields.",
         )
 
         now = self._clock()
@@ -880,16 +880,16 @@ class ConnectorService:
                 "session",
                 False,
                 f"step '{document.pending.step_id}' is {state}",
-                f"Run 'pbt connectors auth {ref.key}' to finish the step.",
+                f"Run 'vth connectors auth {ref.key}' to finish the step.",
             )
         elif document.authenticated_at is None:
-            add("session", False, "never authenticated", f"Run 'pbt connectors auth {ref.key}'.")
+            add("session", False, "never authenticated", f"Run 'vth connectors auth {ref.key}'.")
         elif expires is not None and now >= expires:
             add(
                 "session",
                 False,
                 "the stored session expired",
-                f"Run 'pbt connectors auth {ref.key}'.",
+                f"Run 'vth connectors auth {ref.key}'.",
             )
         else:
             add("session", True, "a stored session is present")
@@ -907,7 +907,7 @@ class ConnectorService:
                 "connector",
                 False,
                 f"{error.code}: {error}",
-                f"Run 'pbt connectors doctor {ref.key}' again after fixing the cause.",
+                f"Run 'vth connectors doctor {ref.key}' again after fixing the cause.",
             )
 
         halted = self.halt_path(ref).exists()
@@ -915,7 +915,7 @@ class ConnectorService:
             "halt",
             not halted,
             "no halt file" if not halted else "the account is halted; submits are refused",
-            f"Run 'pbt connectors resume {ref.key}'.",
+            f"Run 'vth connectors resume {ref.key}'.",
         )
         add(*self._guard_summary(document, ref))
         return checks
@@ -969,7 +969,7 @@ class ConnectorService:
                 "live_guard",
                 False,
                 "live_enabled is set without max_order_value",
-                f"Run 'pbt connectors enable {ref.key} --max-order-value N'.",
+                f"Run 'vth connectors enable {ref.key} --max-order-value N'.",
             )
         if cap is None:
             detail = "dry run only: no max_order_value is set"
@@ -1097,7 +1097,7 @@ class ConnectorService:
             not halted,
             "no halt file" if not halted else "the halt file is present",
             AccountHalted(
-                f"account '{ref.key}' is halted. Run 'pbt connectors resume {ref.key}'.",
+                f"account '{ref.key}' is halted. Run 'vth connectors resume {ref.key}'.",
                 reason="halt",
             ),
         )
@@ -1107,7 +1107,7 @@ class ConnectorService:
                 document.live_enabled,
                 "live_enabled is set" if document.live_enabled else "live_enabled is not set",
                 ConnectorConfigError(
-                    f"account '{ref.key}' is LIVE and not enabled. Run 'pbt connectors enable "
+                    f"account '{ref.key}' is LIVE and not enabled. Run 'vth connectors enable "
                     f"{ref.key} --max-order-value N' to allow real orders.",
                     field="live_enabled",
                 ),
@@ -1120,7 +1120,7 @@ class ConnectorService:
             f"cap {cap}" if cap is not None else "no max_order_value is set",
             ConnectorConfigError(
                 f"account '{ref.key}' has no max_order_value; a real order needs a cap. Run "
-                f"'pbt connectors enable {ref.key} --max-order-value N'.",
+                f"'vth connectors enable {ref.key} --max-order-value N'.",
                 field="max_order_value",
             ),
         )
@@ -1356,7 +1356,7 @@ class ConnectorService:
                 "the halt file appeared before the send",
                 AccountHalted(
                     f"account '{ref.key}' was halted before order {request.client_order_id} "
-                    f"was sent. Run 'pbt connectors resume {ref.key}'.",
+                    f"was sent. Run 'vth connectors resume {ref.key}'.",
                     reason="halt",
                 ),
             )
@@ -1368,7 +1368,7 @@ class ConnectorService:
                 "live_enabled was cleared before the send",
                 ConnectorConfigError(
                     f"account '{ref.key}' was disabled before order {request.client_order_id} "
-                    f"was sent. Run 'pbt connectors enable {ref.key} --max-order-value N'.",
+                    f"was sent. Run 'vth connectors enable {ref.key} --max-order-value N'.",
                     field="live_enabled",
                 ),
             )

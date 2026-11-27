@@ -14,6 +14,7 @@ import typer
 
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
+from vector_trading.product import LEGACY_TUI_PROG, TUI_PROG
 from vector_trading.services.origins import parse_host_list, parse_origin_list
 from vector_trading.services.remote import pairing, qr, remote_dir
 from vector_trading.services.remote.address import (
@@ -101,9 +102,9 @@ def _format_banner(
     addr_line = ", ".join(addr_parts)
 
     lines = [
-        f'VectorTrading remote server "{name}" on {url}',
+        f'Vector Trading Harness remote server "{name}" on {url}',
         f"  network    {net_line}",
-        f"  devices    {active_devices_count} paired (list them with: pbt remote devices)",
+        f"  devices    {active_devices_count} paired (list them with: vth remote devices)",
         (
             "  phone      watch runs, datasets and paper trading, control paper trading, chat; "
             "nothing else"
@@ -211,7 +212,7 @@ def add(app: typer.Typer) -> None:
             final_port = port if port is not None else 8000
             _local(final_host, allow_remote)
             typer.echo(
-                f"VectorTrading on http://{final_host}:{final_port} "
+                f"Vector Trading Harness on http://{final_host}:{final_port} "
                 "(gateway: /api/v1/cli, docs: /docs)",
                 err=True,
             )
@@ -370,17 +371,17 @@ def add(app: typer.Typer) -> None:
         url = f"http://127.0.0.1:{port}"
         if not no_open:
             threading.Timer(1.5, lambda: webbrowser.open(url)).start()
-        typer.echo(f"VectorTrading on {url}", err=True)
+        typer.echo(f"Vector Trading Harness on {url}", err=True)
         _run_server(env, "127.0.0.1", port, False)
         return Result("vt.ui.v1", {"url": url}, "")
 
     @cmd(app, "tui", "vt.tui.v1", gateway=False)
     def tui(
         env: Env,
-        binary: Annotated[str | None, typer.Option(help="Path of the pbt-tui executable.")] = None,
+        binary: Annotated[str | None, typer.Option(help="Path of the vth-tui executable.")] = None,
     ) -> Result:
-        """Start the terminal UI (the separate pbt-tui program)."""
-        found = binary or shutil.which("pbt-tui")
+        """Start the terminal UI (the separate vth-tui program)."""
+        found = binary or shutil.which(TUI_PROG) or shutil.which(LEGACY_TUI_PROG)
         if not found:
             raise ConfigError(
                 "the terminal UI is not installed. Build it with: "

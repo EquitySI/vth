@@ -168,7 +168,7 @@ def test_remote_devices_empty_and_populated(pbt: Callable[..., Out], home: Path)
     # Empty
     empty_res = pbt("remote", "devices")
     assert empty_res.code == 0
-    assert "No paired devices. Pair one with: pbt remote pair" in empty_res.stdout
+    assert "No paired devices. Pair one with: vth remote pair" in empty_res.stdout
 
     empty_json = ok(pbt("remote", "devices", "--json"))
     assert empty_json["items"] == []

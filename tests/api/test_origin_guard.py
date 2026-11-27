@@ -90,7 +90,7 @@ def test_every_route_refuses_a_rebound_host_and_a_foreign_origin(ui: TestClient)
             assert error["details"] == {"reason": "host_not_listed", "host": REBOUND}
             assert error["message"] == (
                 "this server does not answer to the host name 'rebind.example'; "
-                "to use it, start it with: pbt serve --allow-host rebind.example"
+                "to use it, start it with: vth serve --allow-host rebind.example"
             )
         resp = ui.request(method, path, headers={"Origin": EVIL})
         assert resp.status_code == 403, (method, path, resp.status_code)
@@ -100,7 +100,7 @@ def test_every_route_refuses_a_rebound_host_and_a_foreign_origin(ui: TestClient)
             assert error["details"] == {"reason": "origin_not_listed", "origin": EVIL}
             assert error["message"] == (
                 "this server takes no requests from pages on http://evil.example; "
-                "to allow it, start it with: pbt serve --allow-origin http://evil.example"
+                "to allow it, start it with: vth serve --allow-origin http://evil.example"
             )
 
 

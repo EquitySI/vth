@@ -778,7 +778,7 @@ def test_schedules_resume_past_and_done_once(pbt: Callable[..., Out], home: Path
     past = error(pbt("bots", "schedules", "resume", "analyst", "soon", "--json"))
     assert past["code"] == "SCHEDULE_INVALID"
     assert past["details"]["reason"] == "past"
-    assert "set a new one with: pbt bots schedules edit analyst soon --at" in past["message"]
+    assert "set a new one with: vth bots schedules edit analyst soon --at" in past["message"]
 
     done = error(pbt("bots", "schedules", "resume", "analyst", "done", "--json"))
     assert done["details"]["reason"] == "done"
@@ -1029,7 +1029,7 @@ def test_bot_actor_frequency_gate_needs_the_user(home: Path, pbt: Callable[..., 
     assert payload["error"]["details"] == {"command": "bots schedules add", "reason": "frequency"}
     assert "fires 288 times a day and needs the user's confirmation" in payload["error"]["message"]
     assert payload["error"]["message"].endswith(
-        "pbt bots schedules add father scan --every 5m --prompt-file prompts/scan.md"
+        "vth bots schedules add father scan --every 5m --prompt-file prompts/scan.md"
     )
 
     dry = _run_pbt(

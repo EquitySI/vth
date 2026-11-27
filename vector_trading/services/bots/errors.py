@@ -94,7 +94,7 @@ class BotBusy(BotError):
 
     def __init__(
         self,
-        message: str = "another pbt process is changing bots; try again",
+        message: str = "another vth process is changing bots; try again",
         details: Mapping[str, str] | None = None,
         *,
         reason: str | None = None,

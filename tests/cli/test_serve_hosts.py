@@ -70,7 +70,9 @@ def test_startup_line_without_options(pbt: Callable[..., Any], started: list[Any
     assert res.code == 0, res.stderr
     assert started[0]["hosts"] == "" and started[0]["origins"] == ""
     lines = res.stderr.splitlines()
-    banner = next(i for i, line in enumerate(lines) if line.startswith("VectorTrading on "))
+    banner = next(
+        i for i, line in enumerate(lines) if line.startswith("Vector Trading Harness on ")
+    )
     assert lines[banner + 1] == (
         "  answers to: localhost, any IP address; web pages: same origin, Vite dev; "
         "cross-site reads of /api/ refused"

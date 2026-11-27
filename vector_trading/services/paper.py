@@ -10,7 +10,7 @@ process steps a fresh simulator through them (no alpha calls) and arrives at the
 risk state and order ids. A bar that was already processed is never decided twice.
 
 The one-shot signal path (:func:`signal_bar`) is the same alpha and ``Simulator.step`` call for a
-single bar; ``pbt signal`` and ``pbt live run`` both use it.
+single bar; ``vth signal`` and ``vth live run`` both use it.
 """
 
 from __future__ import annotations
@@ -114,7 +114,7 @@ class Batch:
 class DatasetFeed:
     """Bars of a dataset file: the history before ``start``, then the later bars in order.
 
-    With ``follow`` the feed does not end: it waits for bars that a ``pbt data live`` process
+    With ``follow`` the feed does not end: it waits for bars that a ``vth data live`` process
     writes into the dataset (only closed bars are ever stored there)."""
 
     def __init__(
@@ -302,7 +302,7 @@ class SignalBar:
     latest: datetime
 
     def to_dict(self) -> dict[str, Any]:
-        """The ``vt.signal.v1`` data: exactly the keys ``pbt signal`` has always written."""
+        """The ``vt.signal.v1`` data: exactly the keys ``vth signal`` has always written."""
         return {
             "datetime": _iso(self.bar_end),
             "alpha": self.alpha,
@@ -331,8 +331,8 @@ def signal_bar(
 
     ``holdings`` maps a symbol to ``(signed qty, average price or None)``; a missing price is the
     bar's close. ``bar`` defaults to the newest bar and must name an existing bar end. The order
-    limits are the Rust ``Simulator`` checks: ``pbt signal`` passes neither and is unchanged,
-    ``pbt live run`` passes both.
+    limits are the Rust ``Simulator`` checks: ``vth signal`` passes neither and is unchanged,
+    ``vth live run`` passes both.
     """
     if not alpha:
         raise ConfigError("name an alpha with --alpha.")

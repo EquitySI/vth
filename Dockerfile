@@ -25,4 +25,4 @@ COPY alphas ./alphas
 COPY --from=web /web/dist ./web/dist
 ENV VT_HOME=/app WEB_DIST=/app/web/dist
 EXPOSE 8000
-CMD ["pbt", "serve", "--host", "0.0.0.0", "--port", "8000", "--allow-remote"]
+CMD ["vth", "serve", "--host", "0.0.0.0", "--port", "8000", "--allow-remote"]

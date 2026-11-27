@@ -2,8 +2,8 @@
 to the executor protocol (Spec 32 sections 8.2 to 8.5, 8.9 and 8.10).
 
 The module owns the single-instance lock and its heartbeat (``scheduler.json``), the exact tick
-algorithm with the grace and misfire rules, :class:`SchedulerThread` (the loop of ``pbt serve`` and
-``pbt bots schedules daemon``) and :func:`run_due` (one pass for the operating system's scheduler
+algorithm with the grace and misfire rules, :class:`SchedulerThread` (the loop of ``vth serve`` and
+``vth bots schedules daemon``) and :func:`run_due` (one pass for the operating system's scheduler
 and for tests). It never executes a chat turn itself: the executor writes run lines, claims the
 per-bot lock and the global slots, and runs the child process.
 """
@@ -442,7 +442,7 @@ class Scheduler:
 
 
 class SchedulerThread:
-    """The background loop of ``pbt serve`` and ``pbt bots schedules daemon`` (sections 8.2, 8.9).
+    """The background loop of ``vth serve`` and ``vth bots schedules daemon`` (sections 8.2, 8.9).
 
     The loop takes the scheduler lock once and holds it until :meth:`stop`, ticks, then waits on
     the stop event for the section 8.4 delay. It never calls :func:`time.sleep`.

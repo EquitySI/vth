@@ -398,7 +398,7 @@ def read_memory_text(root: Path, bot_id: str, file: str = MEMORY_INDEX) -> str:
 
 
 class BotContent:
-    """The content operations of ``pbt bots`` (Spec 31 sections 2.5 to 2.9 and 7.3)."""
+    """The content operations of ``vth bots`` (Spec 31 sections 2.5 to 2.9 and 7.3)."""
 
     def __init__(self, store: BotStore) -> None:
         self._store = store

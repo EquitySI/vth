@@ -458,7 +458,7 @@ HEAD_REMOTE_MEMBER_ALLOWED: Final = frozenset(
 
 #: The message of a head that hands a task without ``--new`` (Spec 32 section 5.4 rule 1).
 _HEAD_DELEGATE_MESSAGE = (
-    'a head hands a task only as a new chat: pbt chat send --bot <id> --new -- new "<task>"'
+    'a head hands a task only as a new chat: vth chat send --bot <id> --new -- new "<task>"'
 )
 
 #: Commands the Father is never allowed to run (Spec 31 section 5.3).
@@ -656,7 +656,7 @@ REMOTE_ALLOWED: frozenset[str] = frozenset(
 
 _FATHER_DELEGATE_MESSAGE = (
     "the chief of staff delegates only to another bot: "
-    'pbt chat send --bot <id> --new -- new "<text>"'
+    'vth chat send --bot <id> --new -- new "<text>"'
 )
 
 _BOTS_EDIT_FORBIDDEN_OPTIONS: frozenset[str] = frozenset(
@@ -803,7 +803,7 @@ def check_bot(
 def confirm_message(path: str, argv: list[str]) -> str:
     """Format the exact ``BOT_CONFIRM_REQUIRED`` confirmation message (Spec 31 section 5.3)."""
     quoted = " ".join(shlex.quote(elem) for elem in argv)
-    return f"'{path}' needs the user's confirmation; ask the user to run: pbt {quoted}"
+    return f"'{path}' needs the user's confirmation; ask the user to run: vth {quoted}"
 
 
 def remote_confirm(path: str) -> BotConfirmRequired:
@@ -819,7 +819,7 @@ def schedule_confirm(path: str, argv: list[str]) -> BotConfirmRequired:
     """Build the ``BOT_CONFIRM_REQUIRED`` refusal of the ``schedule`` origin (Spec 32 5.5)."""
     quoted = " ".join(shlex.quote(elem) for elem in argv)
     return BotConfirmRequired(
-        f"'{path}' is not available in a scheduled run; ask the user to run: pbt {quoted}",
+        f"'{path}' is not available in a scheduled run; ask the user to run: vth {quoted}",
         details={"command": path, "reason": "schedule"},
     )
 

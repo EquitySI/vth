@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [
-    { name = "VectorTrading contributors" }
+    { name = "VectorTrading contributors" }  # kept name (Spec 36)
 ]
 # The Series, DataFrame, ta operators and the simulated broker are Rust (vector_trading._core).
 # These are the Python services around them: file IO, the HTTP server and editor intelligence.
@@ -44,7 +44,8 @@ reference = [
 ]
 
 [project.scripts]
-pbt = "vector_trading.cli.main:main"
+vth = "vector_trading.cli.main:main"
+pbt = "vector_trading.cli.main:legacy_main"  # legacy name until 0.3.0
 
 [tool.maturin]
 manifest-path = "crates/vt-py/Cargo.toml"

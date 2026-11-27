@@ -592,35 +592,35 @@ def test_father_scope_allowed_commands(
             "chat send",
             "option",
             "--bot",
-            'the chief of staff delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+            'the chief of staff delegates only to another bot: vth chat send --bot <id> --new -- new "<text>"',
         ),
         (
             ["chat", "send", "--bot", "father", "--new", "--", "new", "hi"],
             "chat send",
             "option",
             "--bot",
-            'the chief of staff delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+            'the chief of staff delegates only to another bot: vth chat send --bot <id> --new -- new "<text>"',
         ),
         (
             ["chat", "send", "--bot=father", "--new", "--", "new", "hi"],
             "chat send",
             "option",
             "--bot",
-            'the chief of staff delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+            'the chief of staff delegates only to another bot: vth chat send --bot <id> --new -- new "<text>"',
         ),
         (
             ["chat", "send", "--bot"],
             "chat send",
             "option",
             "--bot",
-            'the chief of staff delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+            'the chief of staff delegates only to another bot: vth chat send --bot <id> --new -- new "<text>"',
         ),
         (
             ["chat", "send", "--bot", "--new"],
             "chat send",
             "option",
             "--bot",
-            'the chief of staff delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"',
+            'the chief of staff delegates only to another bot: vth chat send --bot <id> --new -- new "<text>"',
         ),
         # Step 6: FATHER_DENY
         (["serve"], "serve", "command", None, "'serve' is not allowed for bot 'father' (command)"),
@@ -733,12 +733,12 @@ def test_confirm_message_exact_text_and_quoting() -> None:
     argv = ["paper", "start", "--alpha", "momentum", "--feed", "replay:sample_panel"]
     assert confirm_message("paper start", argv) == (
         "'paper start' needs the user's confirmation; ask the user to run: "
-        "pbt paper start --alpha momentum --feed replay:sample_panel"
+        "vth paper start --alpha momentum --feed replay:sample_panel"
     )
     spaced = ["bots", "delete", "--purge", "my bot"]
     assert confirm_message("bots delete", spaced) == (
         "'bots delete' needs the user's confirmation; ask the user to run: "
-        "pbt bots delete --purge 'my bot'"
+        "vth bots delete --purge 'my bot'"
     )
 
 
@@ -1142,28 +1142,28 @@ def test_father_scope_schedule_origin_allows_safe_commands(
             "BOT_CONFIRM_REQUIRED",
             "schedule",
             "'bots schedules add' is not available in a scheduled run; "
-            "ask the user to run: pbt bots schedules add analyst daily --every 2h",
+            "ask the user to run: vth bots schedules add analyst daily --every 2h",
         ),
         (
             ["bots", "schedules", "edit", "analyst", "daily", "--every", "2h"],
             "BOT_CONFIRM_REQUIRED",
             "schedule",
             "'bots schedules edit' is not available in a scheduled run; "
-            "ask the user to run: pbt bots schedules edit analyst daily --every 2h",
+            "ask the user to run: vth bots schedules edit analyst daily --every 2h",
         ),
         (
             ["bots", "schedules", "delete", "analyst", "daily"],
             "BOT_CONFIRM_REQUIRED",
             "schedule",
             "'bots schedules delete' is not available in a scheduled run; "
-            "ask the user to run: pbt bots schedules delete analyst daily",
+            "ask the user to run: vth bots schedules delete analyst daily",
         ),
         (
             ["bots", "schedules", "resume", "analyst", "daily"],
             "BOT_CONFIRM_REQUIRED",
             "schedule",
             "'bots schedules resume' is not available in a scheduled run; "
-            "ask the user to run: pbt bots schedules resume analyst daily",
+            "ask the user to run: vth bots schedules resume analyst daily",
         ),
     ],
 )

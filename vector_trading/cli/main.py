@@ -1,4 +1,4 @@
-"""``pbt``: the command line of VectorTrading and the only interface of the core.
+"""``vth``: the command line of Vector Trading Harness and the only interface of the core.
 
 Text is the default output; ``--json`` prints one envelope and ``--ndjson`` prints events
 (Spec 28). This module builds the command tree and imports nothing heavy: the compiled engine
@@ -30,10 +30,11 @@ from vector_trading.cli.commands import (
     serve,
 )
 from vector_trading.cli.commands import exec as exec_
+from vector_trading.product import ALIAS_UNTIL, LEGACY_PROG, PRODUCT, PROG
 
 app = typer.Typer(
-    name="pbt",
-    help="VectorTrading: backtest alphas, manage data and run paper trading.",
+    name=PROG,
+    help=f"{PRODUCT}: backtest alphas, manage data and run paper trading.",
     no_args_is_help=True,
     add_completion=False,
 )
@@ -90,7 +91,7 @@ def main() -> None:
     guard.enforce(argv, os.environ)
     exit_code = 0
     try:
-        app()
+        app(prog_name=PROG)
     except SystemExit as exc:
         if exc.code is None:
             exit_code = 0
@@ -104,6 +105,15 @@ def main() -> None:
         raise
     finally:
         guard.record_command(argv, os.environ, exit_code, started_at)
+
+
+def legacy_main() -> None:
+    """The old command name: one notice on a terminal, then :func:`main` (Spec 36 section 3.1)."""
+    args = sys.argv[1:]
+    if sys.stderr.isatty() and "--json" not in args and "--ndjson" not in args:
+        notice = f"{LEGACY_PROG} is now {PROG}; the {LEGACY_PROG} command stops working in"
+        typer.echo(f"{notice} {ALIAS_UNTIL}.", err=True)
+    main()
 
 
 if __name__ == "__main__":

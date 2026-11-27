@@ -7,7 +7,7 @@ service keeps the live guard and the audit, the runtime keeps the plan and the j
 ``ConnectorService.submit`` unchanged.
 
 The command does not use ``from __future__ import annotations``: Typer reads the real annotation
-objects, and this module is imported by ``pbt --help``.
+objects, and this module is imported by ``vth --help``.
 """
 
 import hashlib

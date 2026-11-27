@@ -119,7 +119,7 @@ def add(app: typer.Typer) -> None:
         if kind not in ("dataset", "live") or not dataset:
             raise ConfigError(
                 "--feed must look like dataset:ID (replay), dataset:ID:follow (a dataset kept "
-                "current by `pbt data live ID`) or live:SOURCE:MARKET:SYMBOLS[:INTERVAL] "
+                "current by `vth data live ID`) or live:SOURCE:MARKET:SYMBOLS[:INTERVAL] "
                 "(downloads the recent history and follows the source)."
             )
         flags = {k: v for k, v in locals().items() if k in c._RISK_FLAGS}

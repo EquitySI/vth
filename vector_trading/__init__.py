@@ -1,4 +1,4 @@
-"""VectorTrading: a bar-based strategy research and backtesting framework.
+"""Vector Trading Harness: a bar-based strategy research and backtesting framework.
 
 The table engine, the technical-analysis operators and the simulated broker are Rust (the
 extension module ``vector_trading._core``, built on the Polars crate). Python is the alpha code,

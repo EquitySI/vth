@@ -398,7 +398,7 @@ def test_chat_send_and_sessions_new_bot_error_rules(pbt: Callable[..., Out], hom
 
     # 5. Disabled bot on new session, sessions new, and existing session -> BOT_FORBIDDEN (disabled)
     bot_store.set_enabled("analyst", False)
-    expected_disabled_msg = "bot 'analyst' is disabled; enable it with: pbt bots enable analyst"
+    expected_disabled_msg = "bot 'analyst' is disabled; enable it with: vth bots enable analyst"
 
     for argv in (
         ("chat", "send", "--json", "--new", "--bot", "analyst", "--", "new", "hi"),

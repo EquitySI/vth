@@ -86,7 +86,7 @@ def test_error_classes_subclass_config_error_and_carry_details() -> None:
         assert err.reason == "sample"
 
     busy = BotBusy()
-    assert str(busy) == "another pbt process is changing bots; try again"
+    assert str(busy) == "another vth process is changing bots; try again"
     assert busy.details == {}
 
 
@@ -547,7 +547,7 @@ def test_bots_lock_times_out_with_bot_busy_across_processes(tmp_path: Path) -> N
         with pytest.raises(BotBusy) as exc, bots_lock(root, timeout=0.15):
             pass
         assert exc.value.code == "BOT_BUSY"
-        assert str(exc.value) == "another pbt process is changing bots; try again"
+        assert str(exc.value) == "another vth process is changing bots; try again"
     finally:
         release.set()
         proc.join(timeout=5.0)

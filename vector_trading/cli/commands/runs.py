@@ -19,7 +19,7 @@ runs_app = typer.Typer(help="Stored runs.", no_args_is_help=True)
 def _run(env: Env, run_id: str) -> dict[str, Any]:
     run = env.store.get_run(run_id)
     if run is None:
-        raise AlphaNotFoundError(f"run '{run_id}' was not found. List them with: pbt runs list.")
+        raise AlphaNotFoundError(f"run '{run_id}' was not found. List them with: vth runs list.")
     found: dict[str, Any] = run
     return found
 

@@ -260,7 +260,7 @@ def test_guard_father_scope_confirm_deny_remote_and_allowed(tmp_path: Path) -> N
     assert confirm_text.stdout == ""
     assert confirm_text.stderr.strip() == (
         "Error [BOT_CONFIRM_REQUIRED]: 'paper start' needs the user's confirmation; "
-        "ask the user to run: pbt paper start --alpha momentum --feed replay:sample_panel\n"
+        "ask the user to run: vth paper start --alpha momentum --feed replay:sample_panel\n"
         f"Fix: {FIX_CONFIRM}"
     )
 
