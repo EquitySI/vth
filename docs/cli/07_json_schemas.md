@@ -444,7 +444,9 @@ Check names: `halt`, `live_enabled`, `max_order_value`, `authenticated`, `valuat
 `constraints`, `order_value`, `max_orders_per_day`, `max_notional_per_day`. `valuation` replaces the
 former `reference_price` check: it is false when the order has no trusted price, and a real submit
 then fails as `CONNECTOR_CONFIG` with `details.field: "valuation"` and `details.reason` one of
-`unsupported`, `missing`, `symbol`, `inverted`, `stale` or `inexact`.
+`unsupported`, `missing`, `symbol`, `inverted`, `stale` or `inexact`. A LIMIT
+order without a `limit_price` has no trusted price either, but `constraints` refuses it first, as
+`ORDER_CONSTRAINT` on `limit_price`.
 
 ### 4.42 `vt.connectors.orders.v1`
 

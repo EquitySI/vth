@@ -87,6 +87,7 @@ from vector_trading.connectors.models import (
     Environment,
     FieldKind,
     OrderRequest,
+    OrderType,
     Quote,
 )
 from vector_trading.services.bots._lock import FileLock
@@ -1142,7 +1143,9 @@ class ConnectorService:
         constraints = await self._venue(connector.constraints(request.symbol))
         quote: Quote | None = None
         reason: str | None = None
-        if valuation.needs_touch(request):
+        # A LIMIT order without its price cannot be valued; the constraints refuse it (D10).
+        unpriced = request.type is OrderType.LIMIT and request.limit_price is None
+        if not unpriced and valuation.needs_touch(request):
             if not cls.capabilities.supports_quote:
                 reason = "unsupported"
             elif not authenticated:
@@ -1157,7 +1160,7 @@ class ConnectorService:
         price: Decimal | None = None
         source: str | None = None
         order_value: Decimal | None = None
-        if reason is None:
+        if not unpriced and reason is None:
             trusted = valuation.trusted_price(request, quote, price_hint)
             if trusted is None:
                 reason = "missing"
@@ -1168,12 +1171,14 @@ class ConnectorService:
                     order_value = valuation.order_value(request.qty, price)
                 except valuation.InexactValue:
                     reason = "inexact"
-        check(
-            "valuation",
-            reason is None,
-            f"valued at {price} ({source})" if reason is None else f"no trusted price: {reason}",
-            _unvalued(request, reason or ""),
-        )
+        if not unpriced:
+            valued = f"valued at {price} ({source})"
+            check(
+                "valuation",
+                reason is None,
+                valued if reason is None else f"no trusted price: {reason}",
+                _unvalued(request, reason or ""),
+            )
 
         not_applicable = constraints.not_applicable(request, market_price=price)
         violations = constraints.ok(request, market_price=price)
@@ -1201,6 +1206,19 @@ class ConnectorService:
             ),
         )
 
+        if unpriced:
+            # The constraints raise first. This stays: no order without a value is ever sent.
+            check(
+                "valuation",
+                False,
+                "no trusted price: a LIMIT order has no limit_price",
+                ConnectorConfigError(
+                    f"order {request.client_order_id} is a LIMIT order without a limit_price, "
+                    "so it has no trusted price. Nothing was sent.",
+                    field="valuation",
+                    details={"reason": "missing"},
+                ),
+            )
         attempt.risk["order_value"] = None if order_value is None else str(order_value)
 
         def run_exactly(step: Callable[[], None]) -> None:
