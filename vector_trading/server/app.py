@@ -69,7 +69,7 @@ def create_app(
     """Build the application (Spec 30 §3.1). ``settings`` default to the ``VT_*`` environment.
 
     ``scheduler`` starts the scheduler loop of Spec 32 section 8.2: ``True`` always, ``False``
-    never, and ``None`` only when the environment sets ``VT_SCHEDULER=1`` (``pbt serve`` does).
+    never, and ``None`` only when the environment sets ``VT_SCHEDULER=1`` (``vth serve`` does).
 
     ``allowed_hosts`` and ``allowed_origins`` are comma lists of extra host names and origins for
     local mode (Spec 26 section 4.7); ``None`` reads ``VT_ALLOWED_HOSTS`` and
@@ -134,7 +134,7 @@ def create_app(
     openapi_url = None if remote_state is not None else "/openapi.json"
 
     app = FastAPI(
-        title="VectorTrading API",
+        title="Vector Trading Harness API",
         version=__version__,
         description="Research API: alphas, datasets, backtests, runs and editor intelligence.",
         lifespan=lifespan,

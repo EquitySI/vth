@@ -157,14 +157,14 @@ def test_setup_link_skill(tmp_path: Path) -> None:
 
 @pytest.mark.slow
 def test_setup_link_cli(tmp_path: Path) -> None:
-    """setup.sh --link-cli links pbt into HOME/.local/bin/pbt."""
+    """setup.sh --link-cli links vth into HOME/.local/bin/vth."""
     fake_home = tmp_path / "home_cli"
     fake_home.mkdir()
 
     res1 = run_setup(["--link-cli"], env={"HOME": str(fake_home)})
     assert res1.returncode == 0
 
-    cli_symlink = fake_home / ".local" / "bin" / "pbt"
+    cli_symlink = fake_home / ".local" / "bin" / "vth"
     assert cli_symlink.is_symlink()
 
     lines1 = res1.stdout.strip().splitlines()
@@ -207,8 +207,8 @@ def test_setup_smoke_test_when_cli_03_available(tmp_path: Path) -> None:
     fake_venv = tmp_path / "mock_cli_venv"
     bin_dir = fake_venv / "bin"
     bin_dir.mkdir(parents=True)
-    mock_pbt = bin_dir / "pbt"
-    mock_pbt.write_text(
+    mock_cli = bin_dir / "vth"
+    mock_cli.write_text(
         "#!/usr/bin/env bash\n"
         'if [[ "$*" == *"backtest --help"* ]]; then\n'
         "    echo '--no-save'\n"
@@ -226,7 +226,7 @@ def test_setup_smoke_test_when_cli_03_available(tmp_path: Path) -> None:
         "fi\n"
         "exit 0\n"
     )
-    mock_pbt.chmod(mock_pbt.stat().st_mode | stat.S_IEXEC)
+    mock_cli.chmod(mock_cli.stat().st_mode | stat.S_IEXEC)
 
     custom_env = os.environ.copy()
     custom_env["VIRTUAL_ENV"] = str(fake_venv)
@@ -244,8 +244,8 @@ def test_setup_smoke_test_failure_exits_nonzero(tmp_path: Path) -> None:
     fake_venv = tmp_path / "mock_cli_fail_venv"
     bin_dir = fake_venv / "bin"
     bin_dir.mkdir(parents=True)
-    mock_pbt = bin_dir / "pbt"
-    mock_pbt.write_text(
+    mock_cli = bin_dir / "vth"
+    mock_cli.write_text(
         "#!/usr/bin/env bash\n"
         'if [[ "$*" == *"backtest --help"* ]]; then\n'
         "    echo '--no-save'\n"
@@ -261,7 +261,7 @@ def test_setup_smoke_test_failure_exits_nonzero(tmp_path: Path) -> None:
         "fi\n"
         "exit 0\n"
     )
-    mock_pbt.chmod(mock_pbt.stat().st_mode | stat.S_IEXEC)
+    mock_cli.chmod(mock_cli.stat().st_mode | stat.S_IEXEC)
 
     custom_env = os.environ.copy()
     custom_env["VIRTUAL_ENV"] = str(fake_venv)
@@ -269,4 +269,4 @@ def test_setup_smoke_test_failure_exits_nonzero(tmp_path: Path) -> None:
 
     result = run_setup(env=custom_env)
     assert result.returncode != 0
-    assert "Command failed: pbt backtest -a sample_momentum --no-save --json" in result.stderr
+    assert "Command failed: vth backtest -a sample_momentum --no-save --json" in result.stderr

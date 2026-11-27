@@ -80,7 +80,7 @@ def _message(refusal: Refusal, remote: bool, hosts: list[str], origins: list[str
         name = host.name if host is not None else ""
         return (
             f"this server does not answer to the host name '{name}'; "
-            f"to use it, start it with: pbt serve --allow-host {name}"
+            f"to use it, start it with: vth serve --allow-host {name}"
         )
     if reason.startswith("host_"):
         return HOST_INVALID_MSG
@@ -90,7 +90,7 @@ def _message(refusal: Refusal, remote: bool, hosts: list[str], origins: list[str
         origin = parse_origin(origins[0]) or ""
         return (
             f"this server takes no requests from pages on {origin}; "
-            f"to allow it, start it with: pbt serve --allow-origin {origin}"
+            f"to allow it, start it with: vth serve --allow-origin {origin}"
         )
     if reason.startswith("origin_"):
         return ORIGIN_INVALID_MSG

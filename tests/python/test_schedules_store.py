@@ -511,7 +511,7 @@ def test_resume_a_past_once_is_refused(home: Path) -> None:
     with pytest.raises(ScheduleInvalid) as caught:
         store.resume("analyst", "daily")
     assert caught.value.reason == "past"
-    assert 'pbt bots schedules edit analyst daily --at "2026-12-01 09:00"' in str(caught.value)
+    assert 'vth bots schedules edit analyst daily --at "2026-12-01 09:00"' in str(caught.value)
 
 
 def test_resume_a_done_once_is_refused(home: Path) -> None:

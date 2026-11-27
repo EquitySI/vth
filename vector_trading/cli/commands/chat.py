@@ -50,7 +50,7 @@ def _load_bot_for_new(home: Path, bot_id: str) -> Any:
     bot_obj = bot_store.get(bot_id)
     if not bot_obj.enabled:
         raise BotForbidden(
-            f"bot '{bot_id}' is disabled; enable it with: pbt bots enable {bot_id}",
+            f"bot '{bot_id}' is disabled; enable it with: vth bots enable {bot_id}",
             reason="disabled",
         )
     return bot_obj
@@ -74,7 +74,7 @@ def _load_bot_for_session(home: Path, sess: Any, bot_opt: str | None) -> Any:
         raise BotNotFound(f"the bot '{sess.bot_id}' of session '{sess.id}' was deleted") from exc
     if not bot_obj.enabled:
         raise BotForbidden(
-            f"bot '{sess.bot_id}' is disabled; enable it with: pbt bots enable {sess.bot_id}",
+            f"bot '{sess.bot_id}' is disabled; enable it with: vth bots enable {sess.bot_id}",
             reason="disabled",
         )
     return bot_obj
@@ -234,7 +234,7 @@ def add(app: typer.Typer) -> None:
         if not resolved_path:
             raise ConfigError(
                 f"Harness '{harness}' is not installed or detected. "
-                f"Set path with: pbt chat harnesses set {harness} --path <PATH>"
+                f"Set path with: vth chat harnesses set {harness} --path <PATH>"
             )
 
         cache_dir = get_chat_dir(env.settings.home)
@@ -289,7 +289,7 @@ def add(app: typer.Typer) -> None:
         if not resolved_path:
             raise ConfigError(
                 f"Harness '{harness}' is not installed or detected. "
-                f"Set path with: pbt chat harnesses set {harness} --path <PATH>"
+                f"Set path with: vth chat harnesses set {harness} --path <PATH>"
             )
 
         cache_dir = get_chat_dir(env.settings.home)
@@ -632,12 +632,12 @@ def add(app: typer.Typer) -> None:
         if not resolved_path:
             raise ConfigError(
                 f"Harness '{h_name}' is not installed or detected. "
-                f"Set path with: pbt chat harnesses set {h_name} --path <PATH>"
+                f"Set path with: vth chat harnesses set {h_name} --path <PATH>"
             )
         if h_cfg and not h_cfg.enabled:
             raise ConfigError(
                 f"Harness '{h_name}' is disabled in configuration. "
-                f"Enable it with: pbt chat harnesses set {h_name} --enable"
+                f"Enable it with: vth chat harnesses set {h_name} --enable"
             )
 
         req_cwd: Path | None = None

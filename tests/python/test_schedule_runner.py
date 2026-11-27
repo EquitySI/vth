@@ -457,7 +457,7 @@ def test_missing_schedule_and_disabled_bot_are_failed_runs(home: Path) -> None:
     assert disabled["error"] is not None
     assert disabled["error"]["code"] == "BOT_FORBIDDEN"
     assert disabled["error"]["message"] == (
-        "bot 'analyst' is disabled; enable it with: pbt bots enable analyst"
+        "bot 'analyst' is disabled; enable it with: vth bots enable analyst"
     )
     assert spawn.calls == []
 

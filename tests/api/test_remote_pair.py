@@ -47,7 +47,7 @@ def test_wrong_used_and_expired_codes_give_same_error(tmp_path: Path) -> None:
 
     with TestClient(app) as client:
         st: RemoteState = app.state.remote
-        expected_msg = "the pairing code is wrong, used or expired; create a new one on the PC with: pbt remote pair"
+        expected_msg = "the pairing code is wrong, used or expired; create a new one on the PC with: vth remote pair"
 
         # 1. Wrong code
         r1 = client.post(

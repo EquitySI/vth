@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# VectorTrading: Setup Script (Spec 18 §2)
+# Vector Trading Harness: Setup Script (Spec 18 §2)
 # ==============================================================================
 # Usage:
 #   bash setup.sh                       # core + dev tools
 #   bash setup.sh --no-dev              # core only
 #   bash setup.sh --with binance,tui    # extra dependency groups
-#   bash setup.sh --link-cli            # link pbt into ~/.local/bin
+#   bash setup.sh --link-cli            # link vth into ~/.local/bin
 #   bash setup.sh --link-skill DIR      # link skill into DIR/vector-trading
 # ==============================================================================
 
@@ -91,7 +91,7 @@ while [[ $# -gt 0 ]]; do
             echo "Options:"
             echo "  --no-dev              Install core package only (skip dev tools)"
             echo "  --with GROUPS         Extra dependency groups (comma-separated, e.g. binance,tui)"
-            echo "  --link-cli            Link pbt into ~/.local/bin"
+            echo "  --link-cli            Link vth into ~/.local/bin"
             echo "  --link-skill DIR      Link agent skill into DIR/vector-trading"
             echo "  --clean               Remove and recreate virtual environment"
             echo "  --no-data             Skip sample panel check/generation"
@@ -235,23 +235,23 @@ if [ "$NO_DATA" = true ]; then
 elif [ -f "$SAMPLE_PANEL" ]; then
     echo "[5/8] Sample panel already exists ($SAMPLE_PANEL)"
 else
-    if command -v pbt &>/dev/null && pbt data sample --help &>/dev/null; then
-        run_cmd "pbt data sample -o $SAMPLE_PANEL --seed 7"
+    if command -v vth &>/dev/null && vth data sample --help &>/dev/null; then
+        run_cmd "vth data sample -o $SAMPLE_PANEL --seed 7"
         echo "[5/8] Generated sample panel ($SAMPLE_PANEL)"
     else
-        echo "[5/8] Sample panel skipped (pbt data sample not yet implemented)"
+        echo "[5/8] Sample panel skipped (vth data sample not yet implemented)"
     fi
 fi
 
 # ------------------------------------------------------------------------------
 # Step 6: Smoke test (enabled once CLI-03 lands)
 # ------------------------------------------------------------------------------
-if command -v pbt &>/dev/null && pbt version &>/dev/null && pbt backtest --help 2>&1 | grep -q -- "--no-save"; then
-    run_cmd "pbt version"
+if command -v vth &>/dev/null && vth version &>/dev/null && vth backtest --help 2>&1 | grep -q -- "--no-save"; then
+    run_cmd "vth version"
     if [ -f "$SAMPLE_PANEL" ]; then
-        run_cmd "pbt data validate $SAMPLE_PANEL"
+        run_cmd "vth data validate $SAMPLE_PANEL"
     fi
-    run_cmd "pbt backtest -a sample_momentum --no-save --json"
+    run_cmd "vth backtest -a sample_momentum --no-save --json"
     echo "[6/8] Smoke test passed"
 else
     echo "[6/8] Smoke test skipped (CLI-03 not yet merged)"
@@ -266,22 +266,22 @@ else
     LINKS_ALREADY_CONFIGURED=true
 
     if [ "$LINK_CLI" = true ]; then
-        PBT_BIN="$(command -v pbt 2>/dev/null || true)"
-        if [ -z "$PBT_BIN" ] && [ -f "$VENV_DIR/bin/pbt" ]; then
-            PBT_BIN="$VENV_DIR/bin/pbt"
+        CLI_BIN="$(command -v vth 2>/dev/null || true)"
+        if [ -z "$CLI_BIN" ] && [ -f "$VENV_DIR/bin/vth" ]; then
+            CLI_BIN="$VENV_DIR/bin/vth"
         fi
-        if [ -z "$PBT_BIN" ]; then
-            echo "Command failed: link pbt (binary not found)" >&2
+        if [ -z "$CLI_BIN" ]; then
+            echo "Command failed: link vth (binary not found)" >&2
             exit 1
         fi
         CLI_TARGET_DIR="$HOME/.local/bin"
-        CLI_LINK="$CLI_TARGET_DIR/pbt"
-        if [ -L "$CLI_LINK" ] && [ "$(readlink "$CLI_LINK")" = "$PBT_BIN" ]; then
+        CLI_LINK="$CLI_TARGET_DIR/vth"
+        if [ -L "$CLI_LINK" ] && [ "$(readlink "$CLI_LINK")" = "$CLI_BIN" ]; then
             :
         else
             LINKS_ALREADY_CONFIGURED=false
             mkdir -p "$CLI_TARGET_DIR"
-            ln -sfn "$PBT_BIN" "$CLI_LINK"
+            ln -sfn "$CLI_BIN" "$CLI_LINK"
         fi
     fi
 
@@ -307,4 +307,4 @@ fi
 # ------------------------------------------------------------------------------
 # Step 8: Print next steps
 # ------------------------------------------------------------------------------
-echo "[8/8] Next steps: pbt check -a sample_momentum | pbt backtest -a sample_momentum | pbt optimize -a sample_momentum -g 'lookback=[15,20,25]'"
+echo "[8/8] Next steps: vth check -a sample_momentum | vth backtest -a sample_momentum | vth optimize -a sample_momentum -g 'lookback=[15,20,25]'"

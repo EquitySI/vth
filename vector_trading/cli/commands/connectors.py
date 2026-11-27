@@ -130,7 +130,7 @@ def _cancelled() -> Exception:
 
     return CancelledError(  # type: ignore[no-any-return]
         "cancelled. A submit or cancel cut short is recorded as ORDER_UNKNOWN in the order "
-        "audit; reconcile with 'pbt connectors orders' before retrying."
+        "audit; reconcile with 'vth connectors orders' before retrying."
     )
 
 
@@ -141,7 +141,7 @@ def _run(
     clock: Callable[[], datetime] | None = None,
 ) -> T:
     """Run one service coroutine; the cancel token (Ctrl-C, ``VT_CANCEL_FILE``) stops it."""
-    import asyncio  # not at module level: ``pbt --help`` imports this module
+    import asyncio  # not at module level: ``vth --help`` imports this module
 
     token = env.cancel
 
@@ -754,7 +754,7 @@ def add(app: typer.Typer) -> None:
             if result["authenticated"]:
                 head = f"{ref.key}: authenticated."
             elif result["step"] is not None:
-                head = f"{ref.key}: next step. Run 'pbt connectors auth {ref.key}' with its fields."
+                head = f"{ref.key}: next step. Run 'vth connectors auth {ref.key}' with its fields."
             else:
                 head = f"{ref.key}: not authenticated."
             blocks = [head]

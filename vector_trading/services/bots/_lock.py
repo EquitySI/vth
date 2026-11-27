@@ -89,7 +89,7 @@ def bots_lock(root: Path, timeout: float = 5.0) -> Iterator[None]:
             except OSError:
                 now = time.monotonic()
                 if now >= deadline:
-                    raise BotBusy("another pbt process is changing bots; try again") from None
+                    raise BotBusy("another vth process is changing bots; try again") from None
                 time.sleep(min(_POLL_INTERVAL_SECONDS, deadline - now))
         yield
     finally:

@@ -23,6 +23,7 @@ import typer
 
 from vector_trading.cli import render
 from vector_trading.cli.runner import Env, Result, cmd
+from vector_trading.product import PROG
 from vector_trading.services.bots._lock import is_locked
 from vector_trading.services.bots.authority import actor_name, authorized, origin_of
 from vector_trading.services.bots.errors import BotConfirmRequired, ScheduleInvalid
@@ -69,8 +70,8 @@ __all__ = ["add", "schedules_app"]
 
 #: The line shown when no scheduler holds the lock of this home (Spec 32 section 10.4).
 _NO_SCHEDULER = (
-    "No scheduler is running; schedules fire only while pbt serve or "
-    "pbt bots schedules daemon runs."
+    "No scheduler is running; schedules fire only while vth serve or "
+    "vth bots schedules daemon runs."
 )
 
 _LIMIT_RE = re.compile(r"\A[0-9]+\Z", re.ASCII)
@@ -243,7 +244,7 @@ def _gate(
     per_day = fires_per_day(trigger)
     if per_day <= 24:
         return
-    quoted = " ".join(shlex.quote(part) for part in ["pbt", *argv])
+    quoted = " ".join(shlex.quote(part) for part in [PROG, *argv])
     raise BotConfirmRequired(
         f"'{command}' fires {per_day} times a day and needs the user's confirmation; "
         f"ask the user to run: {quoted}",

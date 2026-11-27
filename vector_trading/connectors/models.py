@@ -851,7 +851,7 @@ class ConnectorConfig:
         if not _CONNECTOR_ID.match(self.connector_id):
             raise ConnectorConfigError(
                 f"connector id '{self.connector_id}' must match [a-z0-9-]+. "
-                "Use the id shown by 'pbt connectors list'."
+                "Use the id shown by 'vth connectors list'."
             )
         if not _ACCOUNT_ID.match(self.account) or ":" in self.account:
             raise ConnectorConfigError(

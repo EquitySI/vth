@@ -1,7 +1,7 @@
 """One-shot live execution: one bar, one decision, no loop (Spec 33 D12).
 
-``pbt live run`` decides one closed bar through :func:`vector_trading.services.paper.signal_bar`,
-the same path as ``pbt signal``. It seeds the Rust ``Simulator`` with the connector's actual cash
+``vth live run`` decides one closed bar through :func:`vector_trading.services.paper.signal_bar`,
+the same path as ``vth signal``. It seeds the Rust ``Simulator`` with the connector's actual cash
 and positions, so the intents are computed against the account that will receive them; the
 simulator's ``max_order_value`` and ``max_orders_per_bar`` limits are the Spec 15 section 7
 checks, not a Python copy. Every ``Simulator.pending()`` intent is then re-checked against the
@@ -62,7 +62,7 @@ def _constraints(listed: list[dict[str, Any]]) -> dict[str, Constraints]:
         except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
             raise ConfigError(
                 f"the connector returned an invalid instrument ({exc}). "
-                "Run 'pbt connectors doctor' and update the connector."
+                "Run 'vth connectors doctor' and update the connector."
             ) from exc
     return out
 
@@ -83,7 +83,7 @@ def _account(
     except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
         raise ConfigError(
             f"the connector's account snapshot is incomplete ({exc}). "
-            "Run 'pbt connectors account <id>:<account>' first."
+            "Run 'vth connectors account <id>:<account>' first."
         ) from exc
     return cash, holdings
 

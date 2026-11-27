@@ -31,7 +31,7 @@ TLS_DIR = "tls"
 VALID_DAYS = 365
 
 _CLOCK_SKEW = timedelta(minutes=5)
-_COMMON_NAME = "VectorTrading Remote"
+_COMMON_NAME = "VectorTrading Remote"  # kept name (Spec 36)
 
 
 @dataclass(frozen=True)

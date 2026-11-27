@@ -1,13 +1,13 @@
 """The command runner: output modes, the JSON envelope, error codes, events and cancellation.
 
-Every ``pbt`` command is a function ``fn(env, ...) -> Result`` registered with :func:`cmd`. The
+Every ``vth`` command is a function ``fn(env, ...) -> Result`` registered with :func:`cmd`. The
 decorator gives it ``--json``, ``--ndjson``, ``--home`` and ``--quiet``, runs it, and prints text
 (default), one JSON envelope, or JSON events (Spec 28 section 2, Spec 13 section 3).
 
 The same runner serves the gateway: :func:`run_in_process` runs a command without printing and
 returns its envelope, so a browser or an app gets exactly what ``--json`` prints.
 
-This module must stay light: ``pbt --help`` imports it, and the compiled extension and the
+This module must stay light: ``vth --help`` imports it, and the compiled extension and the
 services are imported only when a command runs (Spec 28 CLI-04). It does not use
 ``from __future__ import annotations`` because Typer reads real annotation objects.
 """
@@ -30,6 +30,7 @@ from typing import Annotated, Any
 import typer
 
 from vector_trading.cli import render
+from vector_trading.product import PROG
 
 #: Exit codes (Spec 13 section 3.4); 5 is a retryable connector or venue failure (Spec 33 C6).
 EXIT_OK, EXIT_USER, EXIT_BUG, EXIT_CHECK, EXIT_CANCELLED, EXIT_RETRY = 0, 1, 2, 3, 4, 5
@@ -292,7 +293,7 @@ _DECLARING = frozenset({"ConnectorError", "ExecutionError"})
 def _declared_code(exc: BaseException) -> tuple[str, int] | None:
     """The ``code`` and ``exit_code`` an error declares (Spec 33 section 6, Spec 35 section 13).
 
-    Matched by class name so that ``pbt --help`` does not import the connector or execution
+    Matched by class name so that ``vth --help`` does not import the connector or execution
     packages. A connector error and an ``EXEC_*`` error both carry their own code and exit.
     """
     if not any(base.__name__ in _DECLARING for base in type(exc).__mro__):
@@ -534,7 +535,7 @@ def run_in_process(
     cancel: Any = None,
     stdin: str | None = None,
 ) -> dict[str, Any]:
-    """Run ``pbt <argv>`` without printing and return its ``--json`` envelope.
+    """Run ``vth <argv>`` without printing and return its ``--json`` envelope.
 
     Only commands registered with ``gateway=True`` run. A failure of any kind is an envelope
     with ``ok: false``; this function does not raise for a bad command.
@@ -567,7 +568,7 @@ def run_in_process(
     )
     token = _CALL.set(call)
     try:
-        out = root.main(args=list(argv), prog_name="pbt", standalone_mode=False)
+        out = root.main(args=list(argv), prog_name=PROG, standalone_mode=False)
     except typer.Exit:
         return error_envelope({"code": "USAGE", "message": "the command exited", "details": {}})
     except Exception as exc:  # click usage errors come in several classes across Typer versions

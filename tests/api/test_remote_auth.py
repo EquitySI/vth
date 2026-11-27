@@ -77,7 +77,7 @@ def test_no_token_on_every_route_class_is_401(tmp_path: Path) -> None:
             assert body["error"]["kind"] == "UNAUTHORIZED"
             assert (
                 body["error"]["message"]
-                == "a valid device token is required; pair this phone again with: pbt remote pair"
+                == "a valid device token is required; pair this phone again with: vth remote pair"
             )
 
 

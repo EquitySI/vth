@@ -683,7 +683,7 @@ class ScheduleStore:
                     if schedule["state"]["done"]:
                         raise ScheduleInvalid(
                             "this one-time schedule has already run; set a new time with: "
-                            f'pbt bots schedules edit {bot_id} {schedule_id} --at "<time>"',
+                            f'vth bots schedules edit {bot_id} {schedule_id} --at "<time>"',
                             reason="done",
                         )
                     zone = str(trigger["timezone"])
@@ -692,7 +692,7 @@ class ScheduleStore:
                         shown = local_text(str(trigger["at"]), zone)
                         raise ScheduleInvalid(
                             "the time of this one-time schedule has passed; set a new one with: "
-                            f'pbt bots schedules edit {bot_id} {schedule_id} --at "{shown}"',
+                            f'vth bots schedules edit {bot_id} {schedule_id} --at "{shown}"',
                             reason="past",
                         )
                 elif trigger["kind"] == "interval":

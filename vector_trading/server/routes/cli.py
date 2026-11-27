@@ -1,6 +1,6 @@
 """The gateway: the CLI over HTTP (Spec 28 section 3, Spec 30 section 3).
 
-``POST /api/v1/cli`` runs one ``pbt`` command in this process and returns its ``--json`` envelope.
+``POST /api/v1/cli`` runs one ``vth`` command in this process and returns its ``--json`` envelope.
 ``POST /api/v1/cli/stream`` does the same and streams the events as NDJSON. Nothing here knows a
 feature; it only transports commands.
 """
@@ -33,7 +33,7 @@ _CALLS: dict[str, Any] = {}
 
 
 class CliCall(BaseModel):
-    argv: list[str] = Field(description="The arguments after `pbt`, for example ['runs', 'list'].")
+    argv: list[str] = Field(description="The arguments after `vth`, for example ['runs', 'list'].")
     stdin: str | None = Field(None, description="Text a command reads from standard input.")
 
 

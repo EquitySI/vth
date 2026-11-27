@@ -1187,7 +1187,7 @@ class _FakeBase(Connector):
                 detail="credentials are present and accepted"
                 if authed
                 else "no authenticated session",
-                fix="" if authed else f"Run 'pbt connectors auth {self.id}:{self.config.account}'.",
+                fix="" if authed else f"Run 'vth connectors auth {self.id}:{self.config.account}'.",
             ),
             Check(
                 name="permissions",

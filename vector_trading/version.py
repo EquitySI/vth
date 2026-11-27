@@ -1,4 +1,4 @@
-"""Version information for VectorTrading."""
+"""Version information for Vector Trading Harness."""
 
 __all__ = ["__version__"]
 

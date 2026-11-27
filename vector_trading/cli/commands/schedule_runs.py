@@ -202,7 +202,7 @@ def add(app: typer.Typer) -> None:
         bot = load_bot(root / bot_id)
         if not bot.enabled:
             raise BotForbidden(
-                f"bot '{bot_id}' is disabled; enable it with: pbt bots enable {bot_id}",
+                f"bot '{bot_id}' is disabled; enable it with: vth bots enable {bot_id}",
                 reason="disabled",
             )
         max_slots = int(store.settings()["max_concurrent_runs"])

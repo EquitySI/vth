@@ -65,7 +65,7 @@ def add(app: typer.Typer) -> None:
                 ):
                     raise ConfigError(
                         "the remote server did not publish a certificate fingerprint; "
-                        "restart it with: pbt serve --remote --tls"
+                        "restart it with: vth serve --remote --tls"
                     )
                 fp = raw_fp
         else:
@@ -77,7 +77,7 @@ def add(app: typer.Typer) -> None:
             else:
                 raise ConfigError(
                     "no remote server is running for this home; start one with: "
-                    "pbt serve --remote (or pass --host and --port)"
+                    "vth serve --remote (or pass --host and --port)"
                 )
 
         r_dir = remote_dir(env.settings.home)
@@ -115,7 +115,8 @@ def add(app: typer.Typer) -> None:
         body_parts = [
             rec_text,
             qr_text,
-            'On the phone: open VectorTrading, tap "Pair with a PC" and scan this code.',
+            "On the phone: open VectorTrading,"  # kept name (Spec 36)
+            ' tap "Pair with a PC" and scan this code.',
         ]
         if not server_running:
             body_parts.insert(0, render.warning("no remote server is running for this home yet"))
@@ -149,7 +150,7 @@ def add(app: typer.Typer) -> None:
         ]
 
         if not dev_list:
-            text_out = "No paired devices. Pair one with: pbt remote pair"
+            text_out = "No paired devices. Pair one with: vth remote pair"
         else:
             rows = [
                 {

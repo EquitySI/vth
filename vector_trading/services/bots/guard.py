@@ -1,4 +1,4 @@
-"""The ``pbt`` entry-point guard for the worker, head and chief scopes (Spec 32 section 5.6).
+"""The ``vth`` entry-point guard for the worker, head and chief scopes (Spec 32 section 5.6).
 
 The guard resolves the caller's role from ``departments.json`` on every call, so a changed head
 or a demoted head takes effect on the next command. This module imports only the standard
@@ -414,7 +414,7 @@ def record_command(
     exit_code: int,
     started_at: float,
 ) -> None:
-    """Write one ``kind='command'`` audit line after a bot's ``pbt`` call finishes (Spec 32 5.6)."""
+    """Write one ``kind='command'`` audit line after a bot's ``vth`` call finishes (Spec 32 5.6)."""
     bot_id = environ.get("VT_BOT_ID", "")
     if not bot_id:
         return

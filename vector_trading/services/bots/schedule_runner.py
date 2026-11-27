@@ -1,12 +1,12 @@
-"""Execute one schedule run as a non-interactive ``pbt chat send`` turn (Spec 32 sections 8.5 to
+"""Execute one schedule run as a non-interactive ``vth chat send`` turn (Spec 32 sections 8.5 to
 8.7).
 
 The runner is the run executor the scheduler and run now call (Spec 32 section 8.3). It claims the
-bot lock and one global slot, starts the turn as a child ``pbt chat send --ndjson --schedule <id>``
+bot lock and one global slot, starts the turn as a child ``vth chat send --ndjson --schedule <id>``
 process with the prompt on standard input, reads the NDJSON events, enforces the schedule's timeout
 and the caller's cancellation, and records the final line of ``runs/<bot_id>.jsonl``.
 
-The child is the user's own ``pbt``: the bot scope applies to the turn because the child starts the
+The child is the user's own ``vth``: the bot scope applies to the turn because the child starts the
 harness with ``VT_BOT_ID`` and ``VT_BOT_ORIGIN=schedule``. The runner itself never loads an agent
 harness and never writes the prompt into an argv, a log line or a run record.
 """
@@ -380,7 +380,7 @@ class Runner:
                         "code": "BOT_FORBIDDEN",
                         "message": (
                             f"bot '{request.bot_id}' is disabled; enable it with: "
-                            f"pbt bots enable {request.bot_id}"
+                            f"vth bots enable {request.bot_id}"
                         ),
                     }
 

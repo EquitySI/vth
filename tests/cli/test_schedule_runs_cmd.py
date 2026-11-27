@@ -312,7 +312,7 @@ def test_run_errors_before_the_run(pbt: Callable[..., Out], home: Path, tmp_path
     assert disabled["code"] == "BOT_FORBIDDEN"
     assert disabled["details"]["reason"] == "disabled"
     assert disabled["message"] == (
-        "bot 'analyst' is disabled; enable it with: pbt bots enable analyst"
+        "bot 'analyst' is disabled; enable it with: vth bots enable analyst"
     )
     ok(pbt("bots", "enable", "analyst", "--json"))
 

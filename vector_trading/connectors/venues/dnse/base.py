@@ -922,7 +922,7 @@ class DnseBase(VenueBase):
         """Key presence, signature, OTP method, token expiry, clock, host. Never sends an OTP."""
         self.require_connected()
         account = self._account_key
-        fix_auth = f"Run 'pbt connectors auth {account}'."
+        fix_auth = f"Run 'vth connectors auth {account}'."
         checks: list[Check] = []
         key = self._key or self.config.fields.get("api_key")
         secret = self._secret or self.config.fields.get("api_secret")

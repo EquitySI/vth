@@ -23,9 +23,9 @@ from vector_trading.version import __version__
 
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 
-UNAUTH_MSG = "a valid device token is required; pair this phone again with: pbt remote pair"
+UNAUTH_MSG = "a valid device token is required; pair this phone again with: vth remote pair"
 PAIR_INVALID_MSG = (
-    "the pairing code is wrong, used or expired; create a new one on the PC with: pbt remote pair"
+    "the pairing code is wrong, used or expired; create a new one on the PC with: vth remote pair"
 )
 
 
@@ -118,9 +118,9 @@ def _is_table_route(method: str, path: str) -> bool:
     return bool(method == "POST" and path.startswith("/api/v1/cli/") and path.endswith("/cancel"))
 
 
-UNAUTH_MSG = "a valid device token is required; pair this phone again with: pbt remote pair"
+UNAUTH_MSG = "a valid device token is required; pair this phone again with: vth remote pair"
 PAIR_INVALID_MSG = (
-    "the pairing code is wrong, used or expired; create a new one on the PC with: pbt remote pair"
+    "the pairing code is wrong, used or expired; create a new one on the PC with: vth remote pair"
 )
 
 
