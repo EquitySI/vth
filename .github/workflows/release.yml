@@ -19,7 +19,7 @@ name: release
         default: true
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -33,7 +33,7 @@ jobs:
     name: check package versions against tag
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Check version consistency across manifests and tag
         env:
           GITHUB_REF: ${{ github.ref }}
@@ -99,14 +99,14 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # The wheel carries the built web UI so that `pbt ui` works after `pip install`.
       - name: Build the web UI and put it in the package
         run: |
@@ -120,7 +120,7 @@ jobs:
       - name: Build the source package
         if: matrix.os == 'ubuntu-latest'
         run: maturin sdist --out dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wheel-${{ matrix.os }}
           path: dist/*
@@ -137,17 +137,17 @@ jobs:
           - { os: windows-latest, bundles: "msi,nsis" }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop/src-tauri
       - name: Linux system libraries
@@ -156,7 +156,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
             libayatana-appindicator3-dev libssl-dev patchelf
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: wheel-${{ matrix.os }}
           path: dist
@@ -165,8 +165,8 @@ jobs:
       - name: Install the wheel and freeze pbt as the bundled sidecar
         shell: bash
         run: |
-          wheel=$(ls dist/*.whl | head -n 1)
-          python -m pip install "$wheel"
+          wheels=(dist/*.whl)
+          python -m pip install "${wheels[0]}"
           python apps/desktop/scripts/build_sidecar.py
       - name: Install JavaScript dependencies
         shell: bash
@@ -226,7 +226,7 @@ jobs:
           fi
           npx tauri build --ci --bundles ${{ matrix.bundles }} --config src-tauri/tauri.sidecar.conf.json "${extra_args[@]}"
         working-directory: apps/desktop
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-${{ matrix.os }}
           path: |
@@ -254,11 +254,11 @@ jobs:
           - { os: windows-latest, file: pbt-tui-windows-x86_64.exe, binary: pbt-tui.exe }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/tui
       - run: cargo build --release
@@ -266,7 +266,7 @@ jobs:
       - name: Name the binary
         shell: bash
         run: cp "apps/tui/target/release/${{ matrix.binary }}" "${{ matrix.file }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tui-${{ matrix.os }}
           path: ${{ matrix.file }}
@@ -276,8 +276,10 @@ jobs:
     needs: [wheels, desktop, tui]
     if: startsWith(github.ref, 'refs/tags/v') && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: artifacts-raw
           merge-multiple: true
@@ -417,7 +419,7 @@ jobs:
           PY
       - name: List what is released
         run: ls -la release-files
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: release-files/*
           generate_release_notes: true

@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
 WORKFLOWS_DIR = Path(".github/workflows")
+WORKFLOW_FILES = sorted(path.name for path in WORKFLOWS_DIR.glob("*.yml"))
+WRITE_JOBS = {("release.yml", "publish"), ("mobile-release.yml", "attach")}
+PINNED_USES = re.compile(r"^\s*(?:- )?uses: [^@\s]+@[0-9a-f]{40} # \S+$")
 
 # Dynamically load check_coverage module from .github/workflows/check_coverage.py
 _coverage_script_path = WORKFLOWS_DIR / "check_coverage.py"
@@ -108,12 +112,15 @@ def test_ci_only_validates_and_does_not_double_run() -> None:
     assert "pull_request" in triggers
     assert set(data["jobs"]) == {"lint", "types", "rust", "test"}
     text = (WORKFLOWS_DIR / "ci.yml").read_text()
-    for forbidden in (
-        "tauri build",
-        "maturin build",
-        "upload-artifact@v4\n        with:\n          name: wheel",
-    ):
+    for forbidden in ("tauri build", "maturin build"):
         assert forbidden not in text
+    uploads = [
+        step.get("with", {}).get("name", "")
+        for job in data["jobs"].values()
+        for step in job["steps"]
+        if "actions/upload-artifact@" in step.get("uses", "")
+    ]
+    assert not any(name.startswith("wheel") for name in uploads)
 
 
 def test_a_push_to_main_runs_only_the_unit_tests() -> None:
@@ -294,3 +301,46 @@ def test_check_coverage_main_cli(tmp_path: Path) -> None:
     # In warn-only mode, exit code should be 0
     exit_code_warn = coverage_main([str(cov_file), "--warn-only"])
     assert exit_code_warn == 0
+
+
+def _steps(data: dict[str, Any]) -> list[dict[str, Any]]:
+    return [step for job in data["jobs"].values() for step in job.get("steps", [])]
+
+
+def test_there_are_eight_workflows() -> None:
+    assert len(WORKFLOW_FILES) == 8
+
+
+def test_every_action_is_pinned_to_a_commit_with_its_release_named() -> None:
+    for filename in WORKFLOW_FILES:
+        text = (WORKFLOWS_DIR / filename).read_text(encoding="utf-8")
+        for line in text.splitlines():
+            if "uses:" in line and "uses: ./" not in line:
+                assert PINNED_USES.match(line), f"{filename}: {line.strip()}"
+
+
+def test_workflows_read_by_default_and_only_two_jobs_write() -> None:
+    for filename in WORKFLOW_FILES:
+        data = _load_workflow(filename)
+        assert data["permissions"] == {"contents": "read"}, filename
+        for name, job in data["jobs"].items():
+            expected = {"contents": "write"} if (filename, name) in WRITE_JOBS else None
+            assert job.get("permissions") == expected, f"{filename}: {name}"
+        text = (WORKFLOWS_DIR / filename).read_text(encoding="utf-8")
+        writes = sum(1 for job in WRITE_JOBS if job[0] == filename)
+        assert text.count("contents: write") == writes, filename
+
+
+def test_no_workflow_runs_untrusted_triggers_or_self_hosted_runners() -> None:
+    for filename in WORKFLOW_FILES:
+        text = (WORKFLOWS_DIR / filename).read_text(encoding="utf-8")
+        for forbidden in ("pull_request_target", "workflow_run", "self-hosted"):
+            assert forbidden not in text, f"{filename}: {forbidden}"
+
+
+def test_no_run_step_expands_event_or_input_values_into_shell() -> None:
+    for filename in WORKFLOW_FILES:
+        for step in _steps(_load_workflow(filename)):
+            run = step.get("run", "")
+            assert "${{ github." not in run, f"{filename}: {step.get('name', run)}"
+            assert "${{ inputs." not in run, f"{filename}: {step.get('name', run)}"
