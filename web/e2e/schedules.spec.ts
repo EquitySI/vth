@@ -7,7 +7,7 @@ import { type APIRequestContext, expect, test } from "@playwright/test";
  * The schedules page against a real backend (Spec 32 sections 12.5 and 14.4).
  *
  * The spec seeds its own department, bot and schedule through the gateway and a fake harness, so
- * it runs against a fresh temporary home: `pbt serve --port 8123` with `VT_E2E_URL` pointing at
+ * it runs against a fresh temporary home: `vth serve --port 8123` with `VT_E2E_URL` pointing at
  * it. It lists the schedule, filters by department, pauses and resumes it, opens the detail pane,
  * runs it now and pauses and resumes every schedule.
  */
@@ -179,7 +179,7 @@ test("schedules: list, filter, pause, resume, run now, pause and resume all", as
   await page.getByRole("button", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByTestId("scheduler-status")).toContainText("Scheduler: running in pbt");
+  await expect(dialog.getByTestId("scheduler-status")).toContainText("Scheduler: running in vth");
   await expect(dialog.getByLabel("Max concurrent runs")).toHaveValue("2");
   await expect(dialog.getByLabel("Default time zone")).toHaveValue("UTC");
   await dialog.getByRole("button", { name: "Cancel" }).click();
