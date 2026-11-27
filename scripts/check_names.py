@@ -36,7 +36,7 @@ LINE_MARKERS = ("legacy name until 0.3.0", "kept name (Spec 36)")
 BLOCK_MARKER = "<!-- names: legacy -->"
 ALLOWLIST = Path("scripts") / "names_allowlist.tsv"
 BINARY_PROBE = 8192
-FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})(.*)$")
 
 
 class UsageError(Exception):
@@ -82,20 +82,30 @@ def listed(root: Path, *pathspec: str) -> list[str]:
     return [p for p in out.split("\0") if p]
 
 
+def split_lines(text: str) -> list[str]:
+    """The lines as ``grep -n`` counts them: only a newline ends one."""
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return [line.removesuffix("\r") for line in lines]
+
+
 def files_to_check(root: Path, paths: list[str] | None) -> list[str]:
     if paths is None:
         return listed(root)
     chosen: list[str] = []
     for given in paths:
-        target = Path(given).resolve()
+        path = Path(given)
+        # A link stays itself (only its directory is resolved), so that read_text skips it.
+        target = path.parent.resolve() / path.name if path.is_symlink() else path.resolve()
         try:
             relative = target.relative_to(root.resolve()).as_posix()
         except ValueError as exc:
             raise UsageError(f"{given}: outside the repository") from exc
-        if target.is_dir():
-            chosen.extend(listed(root, relative))
-        elif target.is_file():
+        if target.is_symlink() or target.is_file():
             chosen.append(relative)
+        elif target.is_dir():
+            chosen.extend(listed(root, relative))
         else:
             raise UsageError(f"{given}: no such file or directory")
     return chosen
@@ -105,8 +115,14 @@ def load_allowlist(root: Path) -> list[Row]:
     path = root / ALLOWLIST
     if not path.is_file():
         return []
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        number = data.count(b"\n", 0, exc.start) + 1
+        raise UsageError(f"{ALLOWLIST}:{number}: not UTF-8") from exc
     rows: list[Row] = []
-    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for number, raw in enumerate(split_lines(text), start=1):
         if not raw.strip() or raw.startswith("#"):
             continue
         parts = raw.split("\t")
@@ -114,7 +130,7 @@ def load_allowlist(root: Path) -> list[Row]:
             raise UsageError(f"{ALLOWLIST}:{number}: need 'path glob<TAB>line regex<TAB>reason'")
         try:
             line = re.compile(parts[1])
-        except re.error as exc:
+        except (re.error, ValueError, OverflowError, RecursionError) as exc:
             raise UsageError(f"{ALLOWLIST}:{number}: bad regex: {exc}") from exc
         rows.append(Row(number, parts[0], line))
     return rows
@@ -136,15 +152,21 @@ def read_text(file: Path) -> str | None:
 
 
 def block_allowed_lines(lines: list[str]) -> set[int]:
-    """Line numbers inside a fenced block that a ``<!-- names: legacy -->`` line precedes."""
+    """Line numbers inside a fenced block that a ``<!-- names: legacy -->`` line precedes.
+
+    Every fenced block is followed, so a marker inside one is only text and allows nothing.
+    """
     allowed: set[int] = set()
     pending = False
+    allowing = False
     fence = ""
     for number, line in enumerate(lines, start=1):
         if fence:
-            allowed.add(number)
+            if allowing:
+                allowed.add(number)
             stripped = line.strip()
-            if stripped.startswith(fence) and set(stripped) == {fence[0]}:
+            indent = len(line) - len(line.lstrip())
+            if indent <= 3 and stripped.startswith(fence) and set(stripped) == {fence[0]}:
                 fence = ""
             continue
         if line.strip() == BLOCK_MARKER:
@@ -152,16 +174,19 @@ def block_allowed_lines(lines: list[str]) -> set[int]:
             continue
         if pending and not line.strip():
             continue
-        opening = FENCE.match(line) if pending else None
+        opening = FENCE.match(line)
+        # Backticks after a backtick fence make the line inline code, not an opening fence.
+        if opening and not (opening[1][0] == "`" and "`" in opening[2]):
+            fence = opening[1]
+            allowing = pending
+            if allowing:
+                allowed.add(number)
         pending = False
-        if opening:
-            fence = opening.group(1)
-            allowed.add(number)
     return allowed
 
 
 def findings_in(path: str, text: str, rows: list[Row]) -> list[tuple[str, int, int, str]]:
-    lines = text.splitlines()
+    lines = split_lines(text)
     in_block = block_allowed_lines(lines) if path.endswith(".md") else set()
     found: list[tuple[str, int, int, str]] = []
     for number, line in enumerate(lines, start=1):
@@ -185,10 +210,16 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--paths",
         nargs="+",
+        action="append",
         metavar="PATH",
         help="check only these files and directories (a directory is listed as git lists it)",
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.paths is not None:
+        if len(args.paths) > 1:
+            parser.error("give --paths once, with every path after it")
+        args.paths = args.paths[0]
+    return args
 
 
 def run(argv: list[str]) -> int:
