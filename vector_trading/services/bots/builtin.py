@@ -18,7 +18,6 @@ from typing import Final
 
 from vector_trading.services.bots.atomic import atomic_write
 from vector_trading.services.bots.authority import Role
-from vector_trading.services.bots.defaults import LEGACY_FATHER_SKILLS
 from vector_trading.services.bots.errors import BotForbidden
 from vector_trading.services.bots.frontmatter import parse
 from vector_trading.services.bots.ids import SKILL_RE
@@ -42,24 +41,24 @@ SCHEDULES_SKILL: Final = (
     "Always first: show the user the exact command and wait for the user's yes in this"
     " chat.\n"
     "\n"
-    "- List: `pbt bots schedules list {id} --json`; one: `pbt bots schedules show {id}"
+    "- List: `vth bots schedules list {id} --json`; one: `vth bots schedules show {id}"
     " <schedule> --json`.\n"
-    '- Preview times: `pbt bots schedules preview --cron "0 9 * * 1-5" --tz <zone> --json`.\n'
-    "- Add: write the prompt with `pbt bots files write {id} prompts/<schedule>.md -` (the"
+    '- Preview times: `vth bots schedules preview --cron "0 9 * * 1-5" --tz <zone> --json`.\n'
+    "- Add: write the prompt with `vth bots files write {id} prompts/<schedule>.md -` (the"
     " text on standard input), then run\n"
-    '  `pbt bots schedules add {id} <schedule> --name "<Name>" --cron "0 9 * * 1-5" --tz'
+    '  `vth bots schedules add {id} <schedule> --name "<Name>" --cron "0 9 * * 1-5" --tz'
     " <zone> --prompt-file prompts/<schedule>.md --dry-run --json`,\n"
     "  show the user the next run times, and after the yes run the same command without"
     " `--dry-run`.\n"
     '- Triggers: `--at "2026-12-01 09:00" --tz <zone>` (once), `--every 30m` (5m to 30d,'
     ' also `2h`, `1d`), `--cron "<minute> <hour> <day> <month> <weekday>" --tz <zone>`.\n'
-    "- Change: `pbt bots schedules edit {id} <schedule> --every 2h`. Pause, resume,"
-    " delete: `pbt bots schedules pause {id} <schedule>` (same for `resume` and `delete`).\n"
-    "- Run once now: `pbt bots schedules run {id} <schedule> --json`; history: `pbt bots"
+    "- Change: `vth bots schedules edit {id} <schedule> --every 2h`. Pause, resume,"
+    " delete: `vth bots schedules pause {id} <schedule>` (same for `resume` and `delete`).\n"
+    "- Run once now: `vth bots schedules run {id} <schedule> --json`; history: `vth bots"
     " schedules runs {id} <schedule> --json`.\n"
     "Zones are IANA names such as Asia/Ho_Chi_Minh; ask the user when you do not know it"
-    " (`pbt bots schedules config --json` shows the default).\n"
-    "A schedule that fires more than 24 times a day needs the user: pbt refuses it with"
+    " (`vth bots schedules config --json` shows the default).\n"
+    "A schedule that fires more than 24 times a day needs the user: vth refuses it with"
     " BOT_CONFIRM_REQUIRED and shows the command.\n"
 )
 
@@ -74,29 +73,29 @@ MANAGE_DEPARTMENT_SKILL: Final = (
     "Always first: show the user the exact command and wait for the user's yes in this"
     " chat.\n"
     "\n"
-    "- The team: `pbt bots list --department {department} --json`, `pbt departments show"
+    "- The team: `vth bots list --department {department} --json`, `vth departments show"
     " {department} --json`.\n"
-    "- Read a bot: `pbt bots show <bot> --json`, `pbt bots agent show <bot> --json`, `pbt"
-    " bots memory show <bot> --json`, `pbt bots skills list <bot> --json`, `pbt bots files"
+    "- Read a bot: `vth bots show <bot> --json`, `vth bots agent show <bot> --json`, `vth"
+    " bots memory show <bot> --json`, `vth bots skills list <bot> --json`, `vth bots files"
     " list <bot> --json`.\n"
-    "- Instructions of a bot: write the text to a file, then `pbt bots agent set <bot> - <"
+    "- Instructions of a bot: write the text to a file, then `vth bots agent set <bot> - <"
     " file.md`.\n"
-    "- Skills, memory, files: `pbt bots skills set <bot> <skill> - < SKILL.md`, `pbt bots"
-    ' memory append <bot> -- "<note>"`, `pbt bots files write <bot> <path> - < file`.\n'
-    "- Settings: `pbt bots edit <bot> --harness claude --model <model>`; `pbt bots disable"
-    " <bot>`, `pbt bots enable <bot>`.\n"
-    "- A new bot in the department: `pbt bots create <id> --department {department} --name"
+    "- Skills, memory, files: `vth bots skills set <bot> <skill> - < SKILL.md`, `vth bots"
+    ' memory append <bot> -- "<note>"`, `vth bots files write <bot> <path> - < file`.\n'
+    "- Settings: `vth bots edit <bot> --harness claude --model <model>`; `vth bots disable"
+    " <bot>`, `vth bots enable <bot>`.\n"
+    "- A new bot in the department: `vth bots create <id> --department {department} --name"
     ' "<Name>" --harness claude`.\n'
-    "- Order: `pbt bots move <bot> --department {department} --position <n>`; take a bot"
-    " out: `pbt bots move <bot> --unassigned`.\n"
-    "- Delete: only the user can; `pbt bots delete <bot>` shows the command to give the"
+    "- Order: `vth bots move <bot> --department {department} --position <n>`; take a bot"
+    " out: `vth bots move <bot> --unassigned`.\n"
+    "- Delete: only the user can; `vth bots delete <bot>` shows the command to give the"
     " user.\n"
-    '- Hand a task: `pbt chat send --bot <bot> --new -- new "<task>"`; its chats: `pbt'
+    '- Hand a task: `vth chat send --bot <bot> --new -- new "<task>"`; its chats: `vth'
     " chat sessions list --bot <bot> --json`.\n"
-    "- Schedules of the team: `pbt bots schedules list --department {department} --json`;"
+    "- Schedules of the team: `vth bots schedules list --department {department} --json`;"
     " add, change, pause, resume, delete and run them as in the `schedules` skill with the"
     " bot's id instead of yours.\n"
-    "- Activity: `pbt bots audit --target <bot> --json`.\n"
+    "- Activity: `vth bots audit --target <bot> --json`.\n"
     "You cannot change other departments, the chief of staff, who is head, a bot's"
     " platform access or extra arguments, or your own department.\n"
     "Ids are lower-case letters, digits and single hyphens, 2 to 32 characters, starting"
@@ -107,32 +106,44 @@ MANAGE_BOTS_SKILL: Final = (
     "---\n"
     "name: manage-bots\n"
     "description: Create, change, move and delete bots, departments, heads and schedules"
-    " with pbt.\n"
+    " with vth.\n"
     "---\n"
     "\n"
     "# Manage bots\n"
     "Always first: show the user the exact command and wait for the user's yes in this"
     " chat.\n"
-    "- List: `pbt bots list --json`, `pbt departments list --json`, `pbt bots schedules"
+    "- List: `vth bots list --json`, `vth departments list --json`, `vth bots schedules"
     " list --json`.\n"
-    '- Create: `pbt bots create <id> --name "<Name>" --department <dept> --harness claude`.\n'
-    "- Instructions: write the text to a file, then `pbt bots agent set <id> - < file.md`.\n"
-    "- Move: `pbt bots move <id> --department <dept>`; out of a department: `pbt bots move"
+    '- Create: `vth bots create <id> --name "<Name>" --department <dept> --harness claude`.\n'
+    "- Instructions: write the text to a file, then `vth bots agent set <id> - < file.md`.\n"
+    "- Move: `vth bots move <id> --department <dept>`; out of a department: `vth bots move"
     " <id> --unassigned`.\n"
-    "- Disable or delete: `pbt bots disable <id>`, `pbt bots delete <id>` (kept in"
+    "- Disable or delete: `vth bots disable <id>`, `vth bots delete <id>` (kept in"
     " bots/.trash).\n"
-    '- Departments: `pbt departments create <id> --name "<Name>"`; choose a head: `pbt'
+    '- Departments: `vth departments create <id> --name "<Name>"`; choose a head: `vth'
     " departments edit <id> --head <bot>` (the head then manages the bots of that"
-    " department); no head: `pbt departments edit <id> --clear-head`.\n"
+    " department); no head: `vth departments edit <id> --clear-head`.\n"
     "- Schedules of any bot: as in the `schedules` skill with that bot's id. Stop every"
-    " schedule at once: `pbt bots schedules pause --all`.\n"
-    '- Hand a task: `pbt chat send --bot <id> --new -- new "<task>"`.\n'
+    " schedule at once: `vth bots schedules pause --all`.\n"
+    '- Hand a task: `vth chat send --bot <id> --new -- new "<task>"`.\n'
     "Ids are lower-case letters, digits and single hyphens, 2 to 32 characters, starting"
     " with a letter.\n"
 )
 
-#: The platform skill is the version 1 text unchanged (Spec 32 section 6.2).
-PLATFORM_SKILL: Final = LEGACY_FATHER_SKILLS["platform"]
+PLATFORM_SKILL: Final = """\
+---
+name: platform
+description: The vth commands for runs, alphas, datasets and paper trading.
+---
+
+# Platform
+- Runs: `vth runs list --json`, `vth runs show <run_id> --json`.
+- Alphas: `vth alphas list --json`, `vth alphas source <name> --json`.
+- Data: `vth data list --json`, `vth data preview <dataset> --json`.
+- Backtest: `vth backtest --alpha <name> --dataset <dataset> --json`.
+- Paper trading: `vth paper status --json`.
+Add `--json` to read results as data. Errors print `Error [CODE]: message`.
+"""
 
 _TEXTS: Final[dict[str, str]] = {
     "manage-bots": MANAGE_BOTS_SKILL,

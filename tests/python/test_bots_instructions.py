@@ -104,6 +104,9 @@ def test_platform_texts_and_layout_match_the_specification() -> None:
     assert blocks[1] == PLATFORM_CHIEF
     assert blocks[2] == PLATFORM_HEAD
     assert blocks[3] == PLATFORM_BOT
+    for platform in (PLATFORM_CHIEF, PLATFORM_HEAD, PLATFORM_BOT):
+        assert re.search(r"\bpbt\b|\bVectorTrading\b", platform) is None
+        assert "- `vth` runs your commands in the " in platform
 
 
 def test_render_golden_text_for_a_worker() -> None:
@@ -128,13 +131,13 @@ def test_render_golden_text_for_a_worker() -> None:
 Reads the runs.
 
 ## Platform
-You are the bot `analyst` of VectorTrading. This working directory is yours.
+You are the bot `analyst` of Vector Trading Harness. This working directory is yours.
 - Your data is in files/, your notes are in memory/ (index memory/MEMORY.md), your skills are in skills/ and .vt/skills/.
 - Work only inside this directory.
-- `pbt` runs your commands in the bot scope: only your own bot (`pbt bots ... analyst ...`), your own schedules and, when allowed, read-only platform commands. Use long options with the value as the next word, and put positionals after `--`.
-- Before you create, change, pause, resume, delete or run one of your schedules, show the user the exact pbt command and wait for the user's yes in this chat.
+- `vth` runs your commands in the bot scope: only your own bot (`vth bots ... analyst ...`), your own schedules and, when allowed, read-only platform commands. Use long options with the value as the next word, and put positionals after `--`.
+- Before you create, change, pause, resume, delete or run one of your schedules, show the user the exact vth command and wait for the user's yes in this chat.
 - In a turn started by a schedule (VT_BOT_ORIGIN is `schedule`) nobody answers: do not change schedules; say in your reply what the user should run.
-- Save a note with: pbt bots memory append analyst -- "<note>"
+- Save a note with: vth bots memory append analyst -- "<note>"
 
 ## Skills
 - `alpha`: The first skill. (skills/alpha/SKILL.md)
@@ -182,14 +185,14 @@ def test_render_golden_text_for_a_head() -> None:
 Runs research.
 
 ## Platform
-You are the bot `lead` of VectorTrading and the head of the department `research` (Research). This working directory is yours.
+You are the bot `lead` of Vector Trading Harness and the head of the department `research` (Research). This working directory is yours.
 - Your data is in files/, your notes are in memory/ (index memory/MEMORY.md), your skills are in skills/ and .vt/skills/.
-- `pbt` runs your commands in the head scope: your own bot, the bots of the department `research` (their instructions, skills, memory, files, settings and schedules), new bots inside `research`, and, when allowed, read-only platform commands. Use long options with the value as the next word, and put positionals after `--`.
-- You cannot change other departments, the chief of staff, who is head, or any bot's platform access or extra arguments. Deleting a bot needs the user: pbt refuses it with BOT_CONFIRM_REQUIRED and shows the command to give the user.
-- Before you create, change, move or disable a bot, or create, change, pause, resume, delete or run a schedule, show the user the exact pbt command and wait for the user's yes in this chat.
+- `vth` runs your commands in the head scope: your own bot, the bots of the department `research` (their instructions, skills, memory, files, settings and schedules), new bots inside `research`, and, when allowed, read-only platform commands. Use long options with the value as the next word, and put positionals after `--`.
+- You cannot change other departments, the chief of staff, who is head, or any bot's platform access or extra arguments. Deleting a bot needs the user: vth refuses it with BOT_CONFIRM_REQUIRED and shows the command to give the user.
+- Before you create, change, move or disable a bot, or create, change, pause, resume, delete or run a schedule, show the user the exact vth command and wait for the user's yes in this chat.
 - In a turn started by a schedule (VT_BOT_ORIGIN is `schedule`) nobody answers: do not change bots or schedules; say in your reply what the user should run.
-- Hand a task to a bot of your department with: pbt chat send --bot <id> --new -- new "<task>"
-- Save a note with: pbt bots memory append lead -- "<note>"
+- Hand a task to a bot of your department with: vth chat send --bot <id> --new -- new "<task>"
+- Save a note with: vth bots memory append lead -- "<note>"
 
 ## Department `research` (Research)
 - `lead`: Lead (you, head)
@@ -223,16 +226,16 @@ def test_render_golden_text_for_the_chief() -> None:
 Manages the bots.
 
 ## Platform
-You are the chief of staff of this VectorTrading workspace (bot id `father`). The user may call you the chief, the chief of staff or the Father. This working directory is yours.
+You are the chief of staff of this Vector Trading Harness workspace (bot id `father`). The user may call you the chief, the chief of staff or the Father. This working directory is yours.
 - Your notes are in memory/ (index memory/MEMORY.md), your skills are in skills/ and .vt/skills/.
-- `pbt` runs your commands in the chief scope: every bot, department and schedule and most platform commands. Commands that need the user's confirmation are refused with BOT_CONFIRM_REQUIRED and show the command to give the user.
-- Before you create, change, move, disable or delete a bot or a department, or create, change, pause, resume, delete or run a schedule, show the user the exact pbt command and wait for the user's yes in this chat.
+- `vth` runs your commands in the chief scope: every bot, department and schedule and most platform commands. Commands that need the user's confirmation are refused with BOT_CONFIRM_REQUIRED and show the command to give the user.
+- Before you create, change, move, disable or delete a bot or a department, or create, change, pause, resume, delete or run a schedule, show the user the exact vth command and wait for the user's yes in this chat.
 - In a turn started by a schedule (VT_BOT_ORIGIN is `schedule`) nobody answers: do not change bots, departments or schedules; say in your reply what the user should run.
-- Hand a task to another bot with: pbt chat send --bot <id> --new -- new "<task>"
+- Hand a task to another bot with: vth chat send --bot <id> --new -- new "<task>"
 
 ## Skills
-- `manage-bots`: Create, change, move and delete bots, departments, heads and schedules with pbt. (.vt/skills/manage-bots/SKILL.md, built in)
-- `platform`: The pbt commands for runs, alphas, datasets and paper trading. (.vt/skills/platform/SKILL.md, built in)
+- `manage-bots`: Create, change, move and delete bots, departments, heads and schedules with vth. (.vt/skills/manage-bots/SKILL.md, built in)
+- `platform`: The vth commands for runs, alphas, datasets and paper trading. (.vt/skills/platform/SKILL.md, built in)
 - `schedules`: Create, change, pause, resume, delete and run schedules that start a chat turn of a bot at set times. (.vt/skills/schedules/SKILL.md, built in)
 
 ## Memory (memory/MEMORY.md)
@@ -376,7 +379,7 @@ def test_materialize_uses_the_chief_platform_text(tmp_path: Path) -> None:
     store = _store(tmp_path)
     assert materialize(store.root, "father", "AGENTS.md") is None
     text = (store.root / "father" / "AGENTS.md").read_text(encoding="utf-8")
-    assert "You are the chief of staff of this VectorTrading workspace" in text
+    assert "You are the chief of staff of this Vector Trading Harness workspace" in text
     assert "You are the bot `father`" not in text
     assert (store.root / "father" / ".vt" / "skills" / "manage-bots" / "SKILL.md").is_file()
 
@@ -403,7 +406,10 @@ def test_materialize_renders_a_head_and_demotion_removes_the_department(
     text = (bot_dir / "AGENTS.md").read_text(encoding="utf-8")
     assert "## Department" not in text
     assert "the head of the department" not in text
-    assert "You are the bot `lead` of VectorTrading. This working directory is yours." in text
+    assert (
+        "You are the bot `lead` of Vector Trading Harness. This working directory is yours."
+        in text
+    )
     assert not (bot_dir / ".vt" / "skills" / "manage-department").exists()
     assert not (bot_dir / ".vt" / "skills" / "manage-bots").exists()
     assert (bot_dir / ".vt" / "skills" / "schedules" / "SKILL.md").is_file()

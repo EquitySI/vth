@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from vector_trading.services.bots.authority import Role
 from vector_trading.services.bots.builtin import (
     BUILTIN_NAMES,
     MANAGE_BOTS_SKILL,
@@ -25,6 +26,9 @@ from vector_trading.services.bots.errors import BotForbidden
 from vector_trading.services.bots.store import BotStore
 
 FIXED = datetime(2026, 11, 22, 5, 0, 0, tzinfo=UTC)
+
+#: The names Spec 36 section 5.1 retires, as the names check spells them.
+OLD_NAMES = re.compile(r"\bpbt\b|\bVectorTrading\b|Polars Trading")
 
 
 class Clock:
@@ -51,11 +55,12 @@ def _skill_blocks() -> list[str]:
 
 def test_skill_texts_match_the_specification_byte_for_byte() -> None:
     assert _skill_blocks() == [
+        PLATFORM_SKILL,
         SCHEDULES_SKILL,
         MANAGE_DEPARTMENT_SKILL,
         MANAGE_BOTS_SKILL,
     ]
-    assert LEGACY_FATHER_SKILLS["platform"] == PLATFORM_SKILL
+    assert PLATFORM_SKILL == LEGACY_FATHER_SKILLS["platform"].replace("pbt", "vth")
     assert sorted(BUILTIN_NAMES) == [
         "manage-bots",
         "manage-department",
@@ -64,11 +69,49 @@ def test_skill_texts_match_the_specification_byte_for_byte() -> None:
     ]
 
 
+def test_builtin_texts_name_only_the_new_command() -> None:
+    texts = [PLATFORM_SKILL, SCHEDULES_SKILL, MANAGE_DEPARTMENT_SKILL, MANAGE_BOTS_SKILL]
+    for text in texts:
+        assert OLD_NAMES.search(text) is None
+        assert "`vth " in text
+    assert "with vth.\n" in MANAGE_BOTS_SKILL
+    assert "vth refuses it with BOT_CONFIRM_REQUIRED" in SCHEDULES_SKILL
+
+
+@pytest.mark.parametrize(
+    ("role", "department", "name", "old"),
+    [
+        ("chief", None, "platform", LEGACY_FATHER_SKILLS["platform"]),
+        ("head", "research", "manage-department", MANAGE_DEPARTMENT_SKILL.replace("vth", "pbt")),
+        ("worker", None, "schedules", SCHEDULES_SKILL.replace("vth", "pbt")),
+    ],
+)
+def test_sync_rewrites_an_old_builtin_text_of_an_existing_home(
+    tmp_path: Path, role: Role, department: str | None, name: str, old: str
+) -> None:
+    store = _store(tmp_path)
+    skills = builtins_for(role, "analyst", department)
+    base = store.root / "analyst" / ".vt" / "skills"
+    sync(store.root, "analyst", skills)
+    stale = old.replace("{id}", "analyst")
+    if department is not None:
+        stale = stale.replace("{department}", department)
+    assert OLD_NAMES.search(stale)
+    (base / name / "SKILL.md").write_text(stale, encoding="utf-8")
+
+    sync(store.root, "analyst", skills)
+
+    for skill in skills:
+        text = (base / skill.name / "SKILL.md").read_text(encoding="utf-8")
+        assert text == skill.text
+        assert OLD_NAMES.search(text) is None
+
+
 def test_builtins_for_each_role_replaces_the_placeholders() -> None:
     chief = builtins_for("chief", "father", None)
     assert [skill.name for skill in chief] == ["manage-bots", "platform", "schedules"]
     assert chief[0].text == MANAGE_BOTS_SKILL
-    assert "pbt bots schedules list father" in chief[2].text
+    assert "vth bots schedules list father" in chief[2].text
     for skill in chief:
         assert "{" not in skill.text
         assert skill.description
@@ -79,13 +122,13 @@ def test_builtins_for_each_role_replaces_the_placeholders() -> None:
     assert head[0].description == (
         "Manage the bots and schedules of the department research as its head."
     )
-    assert "pbt chat sessions list --bot <bot> --json" in head[0].text
+    assert "vth chat sessions list --bot <bot> --json" in head[0].text
     for skill in head:
         assert "{" not in skill.text
 
     worker = builtins_for("worker", "analyst", "research")
     assert [skill.name for skill in worker] == ["schedules"]
-    assert "pbt bots schedules list analyst" in worker[0].text
+    assert "vth bots schedules list analyst" in worker[0].text
     assert "{" not in worker[0].text
 
 
