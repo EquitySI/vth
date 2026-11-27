@@ -1,6 +1,6 @@
 //! The commands the window may run. The list is generated from the CLI's own registry
 //! (`scripts/export_cli_commands.py`), and a test keeps it in sync. A page can therefore start
-//! `pbt backtest` but not `pbt serve`, and it cannot pass anything but `pbt` arguments: there is
+//! `vth backtest` but not `vth serve`, and it cannot pass anything but `vth` arguments: there is
 //! no shell and no other program.
 
 use serde::Deserialize;

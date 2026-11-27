@@ -1,4 +1,4 @@
-//! Runs `pbt` as a child process and reads its JSON (`--json`) or events (`--ndjson`).
+//! Runs `vth` as a child process and reads its JSON (`--json`) or events (`--ndjson`).
 //! The arguments are passed one by one: there is no shell.
 
 use std::collections::HashMap;
@@ -24,7 +24,7 @@ pub type Calls = Arc<Mutex<HashMap<String, Running>>>;
 /// How long a command gets to stop after the cancel file was created, before it is ended.
 const CANCEL_GRACE: Duration = Duration::from_secs(8);
 
-/// An error envelope in the CLI's shape, for failures that happen before `pbt` answers.
+/// An error envelope in the CLI's shape, for failures that happen before `vth` answers.
 pub fn failure(code: &str, message: &str) -> Value {
     json!({
         "ok": false,
@@ -33,8 +33,8 @@ pub fn failure(code: &str, message: &str) -> Value {
     })
 }
 
-fn command(pbt: &Path, home: &Path, argv: &[String], mode: &str, cancel_file: &Path) -> Command {
-    let mut cmd = Command::new(pbt);
+fn command(cli: &Path, home: &Path, argv: &[String], mode: &str, cancel_file: &Path) -> Command {
+    let mut cmd = Command::new(cli);
     cmd.args(argv)
         .arg("--home")
         .arg(home)
@@ -84,16 +84,16 @@ fn last_json(text: &str) -> Option<Value> {
 
 /// Runs a command with `--json` and returns its envelope.
 pub fn run_json(
-    pbt: &Path,
+    cli: &Path,
     home: &Path,
     argv: &[String],
     stdin: Option<String>,
     cancel_file: &Path,
     on_spawn: &dyn Fn(u32),
 ) -> Result<Value, String> {
-    let mut child = command(pbt, home, argv, "--json", cancel_file)
+    let mut child = command(cli, home, argv, "--json", cancel_file)
         .spawn()
-        .map_err(|e| format!("cannot start {}: {e}", pbt.display()))?;
+        .map_err(|e| format!("cannot start {}: {e}", cli.display()))?;
     on_spawn(child.id());
     feed(&mut child, stdin);
     let errors = read_stderr(&mut child);
@@ -109,7 +109,7 @@ pub fn run_json(
 /// Runs a streaming command with `--ndjson`. Every event goes to `on_event`; the final
 /// `result` or `error` event comes back as the envelope.
 pub fn run_stream(
-    pbt: &Path,
+    cli: &Path,
     home: &Path,
     argv: &[String],
     stdin: Option<String>,
@@ -117,9 +117,9 @@ pub fn run_stream(
     on_spawn: &dyn Fn(u32),
     on_event: &mut dyn FnMut(Value),
 ) -> Result<Value, String> {
-    let mut child = command(pbt, home, argv, "--ndjson", cancel_file)
+    let mut child = command(cli, home, argv, "--ndjson", cancel_file)
         .spawn()
-        .map_err(|e| format!("cannot start {}: {e}", pbt.display()))?;
+        .map_err(|e| format!("cannot start {}: {e}", cli.display()))?;
     on_spawn(child.id());
     feed(&mut child, stdin);
     let errors = read_stderr(&mut child);
@@ -216,11 +216,11 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_json_command_and_a_stream_are_read_from_a_fake_pbt() {
+    fn a_json_command_and_a_stream_are_read_from_a_fake_vth() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("vt-fake-pbt-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vt-fake-vth-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap_or_default();
-        let script = dir.join("pbt");
+        let script = dir.join("vth");
         let body = "#!/bin/sh\n\
             for a in \"$@\"; do last=$a; done\n\
             if [ \"$last\" = \"--ndjson\" ]; then\n\
@@ -259,7 +259,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("vt-cancel-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap_or_default();
-        let script = dir.join("pbt");
+        let script = dir.join("vth");
         let body = "#!/bin/sh\n\
             while [ ! -f \"$VT_CANCEL_FILE\" ]; do sleep 0.05; done\n\
             echo '{\"event\":\"error\",\"ok\":false,\"schema\":\"vt.error.v1\",\"error\":{\"code\":\"CANCELLED\",\"message\":\"c\"}}'\n";

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VectorTrading",
+  "productName": "Vector Trading Harness",
   "version": "0.1.0",
   "identifier": "com.vectortrading.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "VectorTrading",
+        "title": "Vector Trading Harness",
         "width": 1400,
         "height": 900,
         "minWidth": 1000,
