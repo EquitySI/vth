@@ -26,6 +26,8 @@ from vector_trading.services import backtest as backtest_service
 from vector_trading.services.settings import Settings
 from vector_trading.services.store import Store
 
+pytestmark = pytest.mark.golden
+
 GOLDEN = Path(__file__).resolve().parents[1] / "golden"
 SCENARIOS = ["backtest_basic", "backtest_shorts", "backtest_stops"]
 TOLERANCE = 1e-6
