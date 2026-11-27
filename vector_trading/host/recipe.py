@@ -5,7 +5,7 @@ and nothing is read here); the application builds ``df`` from the OHLCV store wh
 run without a chosen dataset. Keys:
 
 ``instruments``   panel names to read, for example ``["VN30F1M", "VN30", "kPEPE.PERP"]``; a name
-                  keeps its case, and one without capitals is a ticker read in capitals
+                  keeps its case, and one without capitals or ``:`` is a ticker read in capitals
 ``interval``      the panel's bar size: ``1m 5m 15m 30m 60m 120m 240m 1d``
 ``read_at``       instrument to the stored bar size to read it at (finer data is resampled up)
 ``align_to``      the instrument whose bar ends are the clock; the others are stamped on it
@@ -25,10 +25,13 @@ KEYS = ("instruments", "interval", "read_at", "align_to", "tolerance_hours", "st
 
 
 def _name(text: str) -> str:
-    """An instrument name as written (``kPEPE.PERP``, a base58 pool), or, when it has no capital
-    letter, the ticker it names in capitals (``btcusdt`` is ``BTCUSDT``)."""
+    """An instrument name as written (``kPEPE.PERP``, a ``<network>:<pool>`` id such as
+    ``eth:0x88e6...``), or, when it has no capital letter and no ``:``, the ticker it names in
+    capitals (``btcusdt`` is ``BTCUSDT``)."""
     name = text.strip()
-    return name if any(c.isupper() for c in name) else name.upper()
+    if ":" in name or any(c.isupper() for c in name):
+        return name
+    return name.upper()
 
 
 def _spelled_as(text: str, instruments: list[str]) -> str | None:
