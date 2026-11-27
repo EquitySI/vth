@@ -1,8 +1,8 @@
-"""Build a self-contained `pbt` for the desktop bundle (Linux, macOS and Windows).
+"""Build a self-contained `vth` for the desktop bundle (Linux, macOS and Windows).
 
 Run it on the platform you bundle for, in a virtualenv where the package and its extension are
-installed (`maturin develop --release`). It freezes `pbt` with PyInstaller and puts the result
-where Tauri looks for sidecars: `src-tauri/binaries/pbt-<target triple>[.exe]`.
+installed (`maturin develop --release`). It freezes `vth` with PyInstaller and puts the result
+where Tauri looks for sidecars: `src-tauri/binaries/vth-<target triple>[.exe]`.
 
     python apps/desktop/scripts/build_sidecar.py
     cd apps/desktop && npx tauri build --config src-tauri/tauri.sidecar.conf.json
@@ -45,7 +45,7 @@ def main() -> None:
     dist = BINARIES / "dist"
     subprocess.run(  # noqa: S603
         [
-            sys.executable, "-m", "PyInstaller", "--onefile", "--name", "pbt",
+            sys.executable, "-m", "PyInstaller", "--onefile", "--name", "vth",
             "--collect-all", "vector_trading", "--collect-all", "polars",
             "--distpath", str(dist), "--workpath", str(work), "--specpath", str(work),
             str(ROOT / "vector_trading" / "cli" / "main.py"),
@@ -53,8 +53,8 @@ def main() -> None:
         check=True,
         cwd=ROOT,
     )  # fmt: skip
-    target = BINARIES / f"pbt-{triple}{suffix}"
-    shutil.move(str(dist / f"pbt{suffix}"), target)
+    target = BINARIES / f"vth-{triple}{suffix}"
+    shutil.move(str(dist / f"vth{suffix}"), target)
     shutil.rmtree(dist, ignore_errors=True)
     shutil.rmtree(work, ignore_errors=True)
     print(f"sidecar: {target}")  # noqa: T201

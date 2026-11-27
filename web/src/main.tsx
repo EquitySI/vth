@@ -31,11 +31,11 @@ const client = new QueryClient({
   defaultOptions: { queries: { staleTime: 5000, retry: 1, refetchOnWindowFocus: false } },
 });
 
-// In the desktop app a missing pbt sends the first page to Setup.
+// In the desktop app a missing vth sends the first page to Setup.
 const desktopStart = async () => {
   if (!isDesktop()) return;
   try {
-    if (!(await appStatus()).pbt && window.location.pathname !== "/setup") window.history.replaceState(null, "", "/setup");
+    if (!(await appStatus()).cli && window.location.pathname !== "/setup") window.history.replaceState(null, "", "/setup");
   } catch {
     /* the Setup page shows the problem */
   }

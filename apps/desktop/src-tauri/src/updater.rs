@@ -1,5 +1,5 @@
 //! Self-updating from the releases of the public core with `tauri-plugin-updater`, and a restart
-//! that first ends every running `pbt` call.
+//! that first ends every running `vth` call.
 //!
 //! The app sends a request only when the window calls `app_check_update` or
 //! `app_install_update`: a GET of the manifest at the endpoint in `tauri.conf.json`, then a GET of
@@ -587,7 +587,7 @@ pub async fn app_install_update(
     })
 }
 
-/// Ends every running `pbt` call and relaunches the app. It holds the install slot from the
+/// Ends every running `vth` call and relaunches the app. It holds the install slot from the
 /// start, so no install can begin during the cleanup.
 #[tauri::command]
 pub async fn app_restart(app: AppHandle, state: State<'_, AppState>) -> Result<(), UpdaterError> {

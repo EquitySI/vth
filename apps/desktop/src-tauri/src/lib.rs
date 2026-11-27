@@ -1,7 +1,7 @@
-//! VectorTrading desktop app: the web UI in a Tauri window.
+//! Vector Trading Harness desktop app: the web UI in a Tauri window.
 //!
 //! The window never touches the core. It calls three commands of this app (`pbt_run`,
-//! `pbt_stream`, `pbt_cancel`), which start the `pbt` command line program with arguments from
+//! `pbt_stream`, `pbt_cancel`), which start the `vth` command line program with arguments from
 //! an allow-list and hand back its JSON (Spec 28, section 5.3).
 
 mod allowlist;
@@ -51,15 +51,15 @@ fn home_dir(app: &AppHandle, config: &AppConfig) -> Result<PathBuf, String> {
     Ok(home)
 }
 
-/// What a call needs: the `pbt` to run and the data directory.
+/// What a call needs: the `vth` to run and the data directory.
 fn target(app: &AppHandle, state: &AppState) -> Result<(PathBuf, PathBuf), String> {
     let config = state.config.lock().map_err(|e| e.to_string())?.clone();
-    let pbt = config::find_pbt(&config).ok_or_else(|| {
-        "pbt was not found. Install it (pip install . in a checkout) or set its path in Setup."
-            .to_owned()
-    })?;
-    Ok((pbt, home_dir(app, &config)?))
+    let cli = config::find_cli(&config).ok_or_else(|| NOT_FOUND.to_owned())?;
+    Ok((cli, home_dir(app, &config)?))
 }
+
+const NOT_FOUND: &str =
+    "vth was not found. Install it (pip install . in a checkout) or set its path in Setup.";
 
 /// The file whose creation asks the command of call `id` to stop (`VT_CANCEL_FILE`).
 fn cancel_file(id: &str) -> PathBuf {
@@ -102,13 +102,13 @@ async fn pbt_run(
 ) -> Result<Value, String> {
     allowlist::resolve(&argv)?;
     allowlist::check_flags(&argv)?;
-    let (pbt, home) = target(&app, &state)?;
+    let (cli, home) = target(&app, &state)?;
     let id = next_id(&state);
     let calls = Arc::clone(&state.calls);
     let closing = Arc::clone(&state.closing);
     let out = tauri::async_runtime::spawn_blocking(move || {
         let result = runner::run_json(
-            &pbt,
+            &cli,
             &home,
             &argv,
             stdin,
@@ -138,7 +138,7 @@ async fn pbt_stream(
         return Err(format!("'{}' does not stream.", spec.name));
     }
     allowlist::check_flags(&argv)?;
-    let (pbt, home) = target(&app, &state)?;
+    let (cli, home) = target(&app, &state)?;
     let id = next_id(&state);
     let calls = Arc::clone(&state.calls);
     let closing = Arc::clone(&state.closing);
@@ -152,7 +152,7 @@ async fn pbt_stream(
             let _ = on_event.send(event);
         };
         let result = runner::run_stream(
-            &pbt,
+            &cli,
             &home,
             &argv,
             stdin,
@@ -176,46 +176,46 @@ fn pbt_cancel(state: State<'_, AppState>, call_id: String) {
 
 #[derive(Serialize)]
 struct Status {
-    pbt: Option<String>,
+    cli: Option<String>,
     home: String,
     version: Option<Value>,
 }
 
-/// Where `pbt` is, which data directory is used and the version `pbt` reports.
+/// Where `vth` is, which data directory is used and the version `vth` reports.
 #[tauri::command]
 async fn app_status(app: AppHandle, state: State<'_, AppState>) -> Result<Status, String> {
     let config = state.config.lock().map_err(|e| e.to_string())?.clone();
     let home = home_dir(&app, &config)?;
-    let pbt = config::find_pbt(&config);
-    let found = pbt.clone();
+    let cli = config::find_cli(&config);
+    let found = cli.clone();
     let version = tauri::async_runtime::spawn_blocking({
         let home = home.clone();
         move || {
-            let pbt = found?;
+            let cli = found?;
             let argv = vec!["version".to_owned()];
             let reply =
-                runner::run_json(&pbt, &home, &argv, None, &cancel_file("status"), &|_| {}).ok()?;
+                runner::run_json(&cli, &home, &argv, None, &cancel_file("status"), &|_| {}).ok()?;
             reply.get("data").cloned()
         }
     })
     .await
     .map_err(|e| e.to_string())?;
     Ok(Status {
-        pbt: pbt.map(|p| p.display().to_string()),
+        cli: cli.map(|p| p.display().to_string()),
         home: home.display().to_string(),
         version,
     })
 }
 
-/// Saves the `pbt` path and the data directory chosen in Setup.
+/// Saves the `vth` path and the data directory chosen in Setup.
 #[tauri::command]
 fn app_set_config(
     app: AppHandle,
     state: State<'_, AppState>,
-    pbt: Option<String>,
+    cli: Option<String>,
     home: Option<String>,
 ) -> Result<(), String> {
-    let new = AppConfig { pbt, home };
+    let new = AppConfig { cli, home };
     new.save(&config_dir(&app)?)?;
     *state.config.lock().map_err(|e| e.to_string())? = new;
     Ok(())
@@ -230,12 +230,18 @@ fn show_window(app: &AppHandle) {
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Show VectorTrading", true, None::<&str>)?;
+    let show = MenuItem::with_id(
+        app,
+        "show",
+        "Show Vector Trading Harness",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &quit])?;
     let mut tray = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("VectorTrading")
+        .tooltip("Vector Trading Harness")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_window(app),
             "quit" => app.exit(0),
@@ -291,5 +297,22 @@ pub fn run() {
             eprintln!("cannot start the app: {error}");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_status_names_the_program_cli() {
+        let status = Status {
+            cli: Some("/usr/bin/vth".into()),
+            home: "/data".into(),
+            version: None,
+        };
+        let value = serde_json::to_value(status).unwrap_or_default();
+        assert_eq!(value["cli"], "/usr/bin/vth");
+        assert_eq!(value.as_object().map(|o| o.len()), Some(3));
     }
 }

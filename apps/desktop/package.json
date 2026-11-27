@@ -2,7 +2,7 @@
   "name": "vector-trading-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Tauri shell around the web UI. The UI lives in ../../web; this app runs pbt commands for it.",
+  "description": "Tauri shell around the web UI. The UI lives in ../../web; this app runs vth commands for it.",
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",

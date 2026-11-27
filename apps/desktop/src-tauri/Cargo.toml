@@ -1,7 +1,7 @@
 [package]
 name = "vector-trading-desktop"
 version = "0.1.0"
-description = "VectorTrading desktop app: the web UI in a Tauri window, running pbt commands"
+description = "Vector Trading Harness desktop app: the web UI in a Tauri window, running vth commands"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
