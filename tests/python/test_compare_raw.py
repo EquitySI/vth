@@ -26,6 +26,8 @@ from vector_trading.services import compare as compare_service
 from vector_trading.services.settings import Settings
 from vector_trading.services.store import Store
 
+pytestmark = pytest.mark.integration
+
 SCENARIO = Path(__file__).resolve().parents[1] / "golden" / "backtest_stops"
 DATASET = "compare_stops"
 
