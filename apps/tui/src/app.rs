@@ -216,7 +216,7 @@ impl DownloadForm {
         self.markets().get(self.market).cloned().unwrap_or_default()
     }
 
-    /// The `pbt data download` arguments, or what is missing.
+    /// The `vth data download` arguments, or what is missing.
     pub fn argv(&self) -> Result<Vec<String>, String> {
         let symbols: Vec<&str> = self
             .symbols
@@ -1565,7 +1565,7 @@ impl App {
             _ => return false,
         };
         let argv: Vec<String> = argv.into_iter().map(str::to_owned).collect();
-        self.status = format!("pbt {}", argv.join(" "));
+        self.status = format!("vth {}", argv.join(" "));
         let backend = Arc::clone(backend);
         let tx = tx.clone();
         thread::spawn(move || {
@@ -2077,7 +2077,7 @@ mod tests {
         })
     }
 
-    /// A backend that answers from fixed JSON, so the screens are tested without pbt.
+    /// A backend that answers from fixed JSON, so the screens are tested without vth.
     struct Fake;
 
     impl Backend for Fake {
@@ -2249,7 +2249,7 @@ mod tests {
                             "name": "live_guard",
                             "ok": false,
                             "detail": "max_order_value is missing",
-                            "fix": "pbt connectors enable fake:main --max-order-value 1000"
+                            "fix": "vth connectors enable fake:main --max-order-value 1000"
                         }
                     ]
                 }),
@@ -2345,7 +2345,7 @@ mod tests {
     fn the_overview_shows_counts_and_the_best_alpha() {
         let app = session(&[]);
         let screen = screen_text(&app);
-        assert!(screen.contains("VectorTrading 9.9"), "{screen}");
+        assert!(screen.contains("Vector Trading Harness 9.9"), "{screen}");
         assert!(
             screen.contains("Best by Sharpe") && screen.contains("momo"),
             "{screen}"
@@ -2488,7 +2488,7 @@ mod tests {
         let screen = screen_text(&app);
         assert!(screen.contains("Doctor"), "{screen}");
         assert!(screen.contains("live_guard"), "{screen}");
-        assert!(screen.contains("Fix: pbt connectors enable"), "{screen}");
+        assert!(screen.contains("Fix: vth connectors enable"), "{screen}");
     }
 
     #[test]
