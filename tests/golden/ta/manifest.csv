@@ -1,0 +1,10 @@
+key,value
+generator,scripts/make_ta_reference.py
+ta_lib_python,0.8.3
+ta_lib_c,0.8.3
+polars,2.2.0
+seed,20261127
+bars,3000
+digits,12
+skip_factor,10
+rtol,1e-06
