@@ -26,9 +26,9 @@ directory, so it reads the bot's instructions and works on the bot's files.
 
 Bots are grouped into **departments** (an org chart: department -> bots). One bot, the **Father**,
 always exists, is the default bot of every client, may manage every bot and department and may run
-almost every `pbt` command. Every other bot works only on its own directory and its own chats.
+almost every `vth` command. Every other bot works only on its own directory and its own chats.
 
-Bots appear in every client: `pbt bots ...` and `pbt departments ...` (the CLI is the only interface,
+Bots appear in every client: `vth bots ...` and `vth departments ...` (the CLI is the only interface,
 D-69), the web UI and the desktop app (same React build), and the mobile app (watch and chat only).
 
 ### 1.2 Non-goals (v1)
@@ -56,11 +56,11 @@ D-69), the web UI and the desktop app (same React build), and the mobile app (wa
 | Department | A named group of bots stored in `<home>/bots/departments.json`. A bot is in at most one department, or none ("unassigned"). |
 | Head | The member of a department shown first and marked "Head". Display only in v1. |
 | Area | One of the four places inside a bot directory that file commands may touch: `AGENT.md`, `skills/`, `memory/`, `files/`. |
-| Bot scope | The command allow-list a non-Father bot's own `pbt` calls run under (section 5.2). |
-| Father scope | The command rules the Father's own `pbt` calls run under (section 5.3). |
-| Guard | The check in `pbt`'s entry point that applies the bot or Father scope when `VT_BOT_ID` is set (section 5.4). |
+| Bot scope | The command allow-list a non-Father bot's own `vth` calls run under (section 5.2). |
+| Father scope | The command rules the Father's own `vth` calls run under (section 5.3). |
+| Guard | The check in `vth`'s entry point that applies the bot or Father scope when `VT_BOT_ID` is set (section 5.4). |
 | Instruction file | The file a harness reads from its working directory by its own rules (`CLAUDE.md`, `AGENTS.md`, `QWEN.md`). The platform generates it from `AGENT.md`, the skills and the memory index before each message (section 6.2). |
-| Origin | `local` (a person at the PC, the web UI, the desktop app) or `remote` (a paired phone through `pbt serve --remote`). |
+| Origin | `local` (a person at the PC, the web UI, the desktop app) or `remote` (a paired phone through `vth serve --remote`). |
 
 ---
 
@@ -150,7 +150,7 @@ Descriptions: 0 to 500 characters, no `Cc` character except `\n`.
 
 | Field | Type | Rule |
 |---|---|---|
-| `schema` | string | exactly `"vt.bot.v1"`. Another value: `BOT_INVALID` reason `version`, message `bot '<id>' was written by a newer VectorTrading (schema <value>)`. |
+| `schema` | string | exactly `"vt.bot.v1"`. Another value: `BOT_INVALID` reason `version`, message `bot '<id>' was written by a newer Vector Trading Harness (schema <value>)`. |
 | `id` | string | equals the directory name; else `BOT_INVALID` reason `id` |
 | `name` | string | 2.2 |
 | `description` | string | 2.2 |
@@ -217,7 +217,7 @@ section 3.2 (Father: 3.1).
 - `_lock.py`: `bots_lock(root: Path, timeout: float = 5.0)` is a context manager over the file
   `<root>/.lock`: `fcntl.flock(fd, LOCK_EX | LOCK_NB)` polled every 50 ms on POSIX,
   `msvcrt.locking(fd, LK_NBLCK, 1)` polled the same way on Windows. Timeout: `BotBusy`
-  (`BOT_BUSY`, message `another pbt process is changing bots; try again`).
+  (`BOT_BUSY`, message `another vth process is changing bots; try again`).
 - **Every** write under the bots root (bot.json, departments.json, AGENT.md, skills, memory, files,
   create, delete, move, the generated instruction file) takes the lock, and an `--if-match` compare
   (section 7.2) happens inside it. Reads take no lock.
@@ -231,7 +231,7 @@ description: Write the weekly report of the research runs into files/reports/.
 ---
 
 # Weekly report
-1. Run `pbt runs list --json` ...
+1. Run `vth runs list --json` ...
 ```
 
 - The file starts with a line `---`, then `key: value` lines, then a line `---`. `frontmatter.py`
@@ -242,7 +242,7 @@ description: Write the weekly report of the research runs into files/reports/.
 - Required keys: `name` (equals the directory name) and `description` (1 to 300 characters, one
   line). Other keys are kept in the file and ignored.
 - `SKILL.md` at most 64 KiB; at most 50 skills per bot. Other files in a skill directory are allowed
-  (the harness may read them) but `pbt` reads and writes only `SKILL.md`.
+  (the harness may read them) but `vth` reads and writes only `SKILL.md`.
 - `bots skills list` reports a skill whose `SKILL.md` does not parse with `valid: false` and the
   problem text, instead of failing the whole list.
 
@@ -251,21 +251,21 @@ description: Write the weekly report of the research runs into files/reports/.
 - Files directly in `memory/` (no sub-directories), names matching `^[a-z0-9][a-z0-9._-]{0,63}\.md$`.
 - `MEMORY.md` is the index, created empty-with-heading at bot creation (`# Memory\n`) and cannot be
   deleted (`BOT_INVALID` reason `memory-index`).
-- Limits enforced by `pbt`: each file at most 64 KiB, at most 100 files, total at most 1 MiB
+- Limits enforced by `vth`: each file at most 64 KiB, at most 100 files, total at most 1 MiB
   (1 048 576 bytes). A write that would pass a limit is `BOT_LIMIT` with `details.limit`.
 - `bots memory append <id> <text> [--file F]` appends one line `- YYYY-MM-DD: <text>\n` (date of the
   injected clock, UTC) to `F` (default `MEMORY.md`), adding a `\n` first when the file does not end
   with one. `text` is 1 to 2 000 characters, no `\n` or `\r` (`BOT_INVALID` reason `text`).
 - A harness may also write `memory/` directly with its own file tools (it is in its working
   directory). Those writes are not limited; `bots memory list` and `bots show` then report
-  `over_limit: true`, and the next `pbt` write is refused until the bot is back under the limits.
+  `over_limit: true`, and the next `vth` write is refused until the bot is back under the limits.
 
 ### 2.9 Files: `files/`
 
 - The bot's data. Any relative path below `files/` of at most 8 components and 1 024 characters;
   each component matches `^[A-Za-z0-9 ._-]{1,128}$`, does not start with `.` and is not `.` or `..`
   (hidden names are refused for writes and skipped by listings).
-- Limits: a file written by `pbt` is at most 10 MiB; `files/` in total at most 200 MiB.
+- Limits: a file written by `vth` is at most 10 MiB; `files/` in total at most 200 MiB.
 - `bots files read` returns UTF-8 text for a file of at most 1 MiB that decodes as UTF-8 without
   NUL bytes; any other file needs `--base64` (at most 10 MiB) else `BOT_INVALID` reason `binary`.
 
@@ -276,6 +276,8 @@ description: Write the weekly report of the research runs into files/reports/.
 ### 3.1 The Father
 
 > Amended by Spec 32: new homes get the chief of staff texts, unchanged v1 texts are upgraded, and the two Father skills are built-in skills instead of files in `skills/` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 4.2, 4.3 and 6).
+
+> The three version 1 texts of this section (`AGENT.md`, `manage-bots`, `platform`) keep the old names byte for byte: the upgrade compares them exactly. They are `FATHER_AGENT_MD_V1` and `LEGACY_FATHER_SKILLS` in `legacy_defaults.py`, re-exported by `defaults.py` ([Spec 36](36_PRODUCT_NAMES.md) section 5.2).
 
 `ensure_father(root: Path, clock) -> None` runs at the start of every `bots ...` command and of
 `chat send --bot` / `chat sessions new --bot` (`departments` commands do not need the Father). Under the lock it
@@ -296,6 +298,7 @@ creates, **only when missing**: the bots root, `father/`, `father/bot.json`, `fa
 
 Default `father/AGENT.md` (exact text, `defaults.py: FATHER_AGENT_MD`):
 
+<!-- names: legacy -->
 ```markdown
 # Father
 
@@ -318,6 +321,7 @@ help the user run the platform.
 
 `skills/manage-bots/SKILL.md` (exact):
 
+<!-- names: legacy -->
 ```markdown
 ---
 name: manage-bots
@@ -336,6 +340,7 @@ Ids are lower-case letters, digits and single hyphens, 2 to 32 characters, start
 
 `skills/platform/SKILL.md` (exact):
 
+<!-- names: legacy -->
 ```markdown
 ---
 name: platform
@@ -382,7 +387,7 @@ and the empty directories `skills/` and `files/`. Default `AGENT.md` (exact temp
 | E1 | Every `bots` command and every file operation confines its path to one area of one bot directory (algorithm 4.3). `..`, absolute paths, drive letters, backslashes, NUL, hidden components, symbolic links and junctions anywhere below the bot directory, and hard-linked files on read are refused. | `services/bots/paths.py` |
 | E2 | `bot.json` and `departments.json` are changed only through the commands of section 7; file commands cannot address them (they are outside every area). | `paths.py`, `content.py` |
 | E3 | The Father cannot be deleted, disabled, moved into a department or given `platform_access` or `extra_args` through the Father's own calls. | `store.py`, scopes |
-| E4 | A `pbt` process started with `VT_BOT_ID` set applies the bot scope (another bot) or the Father scope (`father`) before it parses the command (section 5). | `cli/main.py` guard |
+| E4 | A `vth` process started with `VT_BOT_ID` set applies the bot scope (another bot) or the Father scope (`father`) before it parses the command (section 5). | `cli/main.py` guard |
 | E5 | In the bot scope every command that names a bot must name the caller's own bot; `chat sessions list` needs `--bot <own id>`; `chat sessions show` refuses a session of another bot. | scopes, `chat.py` |
 | E6 | The phone runs only the `mobile` scope (Spec 30); this spec adds read-only bot commands and the `--bot` option of chat to it (section 9.1). | `remote/scopes.py` |
 | E7 | Only the user (no `VT_BOT_ID`) may set `extra_args` of a bot (they run code like `chat harnesses set`, Spec 30 M-9). | Father scope option rule, `bots edit` |
@@ -395,14 +400,14 @@ platform starts it in the bot directory and sets `VT_BOT_ID`, but it cannot stop
 
 - reading or writing any file the user can, including other bots' directories, `chat.sqlite3`,
   `harnesses.json` and alpha files;
-- running any program, including `pbt` with `VT_BOT_ID` unset or set to `father`;
-- calling the local gateway (`pbt serve` on `127.0.0.1` has no login, D-56) with any argv;
+- running any program, including `vth` with `VT_BOT_ID` unset or set to `father`;
+- calling the local gateway (`vth serve` on `127.0.0.1` has no login, D-56) with any argv;
 - reading instruction files in parent directories of the bot directory (for example Claude Code
   reads `CLAUDE.md` files of the parent directories; a home inside a repository leaks that
   repository's instructions into every bot).
 
 So the bot and Father scopes are **guard rails**: they stop mistakes and instructions injected
-through content from reaching the platform through `pbt`, and they make every attempt visible in
+through content from reaching the platform through `vth`, and they make every attempt visible in
 the audit log. They are not a security boundary between bots. Bots that must not see each other's
 data need separate homes or separate operating-system users (open point 14.3).
 
@@ -412,12 +417,12 @@ data need separate homes or separate operating-system users (open point 14.3).
    (section 6.3). A plain chat (no bot) keeps today's behaviour.
 2. **Environment**: the harness gets `VT_HOME` (absolute home), `VT_BOT_ID`, `VT_BOT_DIR` (absolute
    bot directory) and `VT_BOT_ORIGIN` (`local` or `remote`), on top of the server's environment.
-3. **Guard**: the `pbt` the harness calls applies the scope of section 5 from these variables.
+3. **Guard**: the `vth` the harness calls applies the scope of section 5 from these variables.
 4. **Harness permission flags**: `bot.json` `harness.extra_args` carries the harness's own sandbox
    or permission flags (for example a mode that limits file writes to the working directory). The
    web Settings tab shows the recommended flags per harness as text (section 10.6); defaults are
    empty because the flags of several harnesses are not verified here (open point 14.2).
-5. **Audit**: every command a bot's `pbt` runs or is refused, and every change to bots and
+5. **Audit**: every command a bot's `vth` runs or is refused, and every change to bots and
    departments, is one line of `<home>/bots/audit.log` (section 12.3).
 6. **Docs**: `docs/bots.md` (BOT-14) repeats 4.2 and advises a home outside any repository.
 
@@ -480,11 +485,11 @@ covers the last component.
 | Caller | Rules |
 |---|---|
 | A person at a terminal, the web UI, the desktop app (no `VT_BOT_ID`) | no scope (as today) |
-| A phone (`pbt serve --remote`) | `mobile` (Spec 30 section 4, plus 9.1 here) |
-| A `pbt` process with `VT_BOT_ID=father` | Father scope (5.3), with origin rules from `VT_BOT_ORIGIN` |
-| A `pbt` process with `VT_BOT_ID=<other id>` | bot scope (5.2) bound to that id |
+| A phone (`vth serve --remote`) | `mobile` (Spec 30 section 4, plus 9.1 here) |
+| A `vth` process with `VT_BOT_ID=father` | Father scope (5.3), with origin rules from `VT_BOT_ORIGIN` |
+| A `vth` process with `VT_BOT_ID=<other id>` | bot scope (5.2) bound to that id |
 
-A chat send with `--bot X` (section 6) sets `VT_BOT_ID=X` for the harness process, so every `pbt`
+A chat send with `--bot X` (section 6) sets `VT_BOT_ID=X` for the harness process, so every `vth`
 call of that harness runs under X's scope. The `chat send` command itself runs under its caller's
 scope (person or phone), not the bot's.
 
@@ -549,7 +554,7 @@ reference from `MOBILE`), plus `ta list` (0 positionals, `--query str`), `series
 Everything else is refused: other bots, `bots list`, `departments ...`, `bots create/edit/...`,
 `bots agent set/reset`, `chat send`, `chat search`, writes to the platform.
 
-Request standard input is allowed (the bot's own `pbt` reads its own stdin for `-`).
+Request standard input is allowed (the bot's own `vth` reads its own stdin for `-`).
 
 Reasons are those of Spec 30 4.4 plus `bound` (a bound positional or option names another bot, or
 the bound option is missing), `access` (platform rule with `platform_access: "none"`),
@@ -584,7 +589,7 @@ def check_father(argv: list[str], origin: str) -> str   # path, or raises BotFor
    `=` forms): reason `option`. Path `bots create` with `--arg` or `--platform-access`: reason
    `option`. Path `runs export` with `--out`: reason `option`.
 4. Path `chat send`: the argv must contain `--bot X` (or `--bot=X`) with `X != "father"`; else
-   reason `option` with message `the Father delegates only to another bot: pbt chat send --bot <id> --new -- new "<text>"`.
+   reason `option` with message `the Father delegates only to another bot: vth chat send --bot <id> --new -- new "<text>"`.
 5. Path `bots delete` with `--purge`: `BOT_CONFIRM_REQUIRED`.
 6. Path in `FATHER_DENY`: forbidden; in `FATHER_CONFIRM`: confirm required.
 7. Origin `remote` and path not in `REMOTE_ALLOWED`: `BOT_CONFIRM_REQUIRED` with reason `remote`
@@ -594,7 +599,7 @@ def check_father(argv: list[str], origin: str) -> str   # path, or raises BotFor
 8. Return the path.
 
 `BOT_CONFIRM_REQUIRED` message (exact): `'<path>' needs the user's confirmation; ask the user to run:
-pbt <argv joined with spaces, each element quoted with shlex.quote>`; `details` =
+vth <argv joined with spaces, each element quoted with shlex.quote>`; `details` =
 `{"command": "<path>", "reason": "confirm" | "remote"}`. The Father reads this and asks the user;
 v1 has no approve button (open point 14.5).
 
@@ -609,7 +614,7 @@ def enforce(argv: list[str], environ: Mapping[str, str]) -> None
 `cli/main.py: main()` calls `guard.enforce(sys.argv[1:], os.environ)` after installing the signal
 handlers and before `app()`. The module imports only the standard library, `cli.runner`,
 `services.remote.scopes`, `services.bots.scopes`, `services.bots.errors` and
-`services.bots.audit` (CLI-04 start-up time stays under 0.25 s; a test measures `pbt --help` with
+`services.bots.audit` (CLI-04 start-up time stays under 0.25 s; a test measures `vth --help` with
 `VT_BOT_ID` set).
 
 1. `VT_BOT_ID` absent or empty: return (no scope).
@@ -705,20 +710,20 @@ bytes at a line end, then the line "(memory/MEMORY.md is longer; read the file f
 `PLATFORM_BOT` (exact):
 
 ```text
-You are the bot `{id}` of VectorTrading. This working directory is yours.
+You are the bot `{id}` of Vector Trading Harness. This working directory is yours.
 - Your data is in files/, your notes are in memory/ (index memory/MEMORY.md), your skills are in skills/.
 - Work only inside this directory.
-- `pbt` runs your commands in the bot scope: only your own bot (`pbt bots ... {id} ...`) and, when allowed, read-only platform commands. Use long options with the value as the next word, and put positionals after `--`.
-- Save a note with: pbt bots memory append {id} -- "<note>"
+- `vth` runs your commands in the bot scope: only your own bot (`vth bots ... {id} ...`) and, when allowed, read-only platform commands. Use long options with the value as the next word, and put positionals after `--`.
+- Save a note with: vth bots memory append {id} -- "<note>"
 ```
 
 `PLATFORM_FATHER` (exact):
 
 ```text
-You are the Father of this VectorTrading workspace. This working directory is yours.
+You are the Father of this Vector Trading Harness workspace. This working directory is yours.
 - Your notes are in memory/ (index memory/MEMORY.md), your skills are in skills/.
-- `pbt` runs your commands in the Father scope: every bot and department and most platform commands. Commands that need the user's confirmation are refused with BOT_CONFIRM_REQUIRED and show the command to give the user.
-- Hand a task to another bot with: pbt chat send --bot <id> --new -- new "<task>"
+- `vth` runs your commands in the Father scope: every bot and department and most platform commands. Commands that need the user's confirmation are refused with BOT_CONFIRM_REQUIRED and show the command to give the user.
+- Hand a task to another bot with: vth chat send --bot <id> --new -- new "<task>"
 ```
 
 `materialize` (under the lock): target = `bot_dir / file`. If the target exists
@@ -735,7 +740,7 @@ instruction file name.
 (filter). Rules of `chat send` with a bot, in order:
 
 1. New session (`--new` or `new`) with `--bot B`: `ensure_father`; load `B` (`BOT_NOT_FOUND`);
-   `B` disabled: `BOT_FORBIDDEN` reason `disabled`, message `bot '<B>' is disabled; enable it with: pbt bots enable <B>`.
+   `B` disabled: `BOT_FORBIDDEN` reason `disabled`, message `bot '<B>' is disabled; enable it with: vth bots enable <B>`.
    Harness = `--harness`, else `bot.harness.name`, else `"agy"`. Model = `--model`, else
    `bot.harness.model` when the harness is the bot's harness, else today's default rule. Reasoning:
    `--reasoning`, else `bot.harness.reasoning` under the same condition, else `None`. The session is
@@ -768,7 +773,7 @@ The gateway marks remote calls: `server/routes/cli.py: _shared(request)` sets
 
 > Amended by Spec 32: a head may also hand a task to a member of its department ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5.4).
 
-The Father may run `pbt chat send --bot X --new -- new "<task>"` (5.3 step 4). The harness of X
+The Father may run `vth chat send --bot X --new -- new "<task>"` (5.3 step 4). The harness of X
 starts with `VT_BOT_ID=X`, so X cannot send to anyone (the bot scope refuses `chat send`): the depth
 is one. The Father's own turn waits for the nested turn like any other command.
 
@@ -828,9 +833,9 @@ bytes). Every write accepts `--if-match <sha256>`; when given and the current fi
 the file does not exist), the write is refused with `BOT_CONFLICT` (`details.current` = the current
 hash or `""`). Writes read the content from standard input (`-` positional), up to the area limit.
 
-### 7.3 `pbt bots`
+### 7.3 `vth bots`
 
-> Amended by Spec 32: `bots skills list/show` report built-in skills; messages say "chief of staff"; new group `pbt bots schedules` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 4.1, 6.4 and 10).
+> Amended by Spec 32: `bots skills list/show` report built-in skills; messages say "chief of staff"; new group `vth bots schedules` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 4.1, 6.4 and 10).
 
 | Argv | Schema | `data` | Text |
 |---|---|---|---|
@@ -878,7 +883,7 @@ Command rules:
   clears `head`.
 - `memory delete MEMORY.md`: `BOT_INVALID` reason `memory-index`.
 
-### 7.4 `pbt departments`
+### 7.4 `vth departments`
 
 | Argv | Schema | `data` | Text |
 |---|---|---|---|
@@ -934,7 +939,7 @@ Messages name the id (`bot 'analyst' not found`), never an absolute path.
   "message": "'bots show' is not allowed for bot 'analyst' (bound)",
   "details": {"command": "bots show", "reason": "bound", "bot": "analyst"}}}
 {"ok": false, "schema": "vt.error.v1", "error": {"code": "BOT_CONFIRM_REQUIRED",
-  "message": "'paper start' needs the user's confirmation; ask the user to run: pbt paper start --alpha momentum --feed replay:sample_panel",
+  "message": "'paper start' needs the user's confirmation; ask the user to run: vth paper start --alpha momentum --feed replay:sample_panel",
   "details": {"command": "paper start", "reason": "confirm"}}}
 ```
 
@@ -1011,7 +1016,7 @@ Added to `REFUSED`: every other `bots ...` and `departments ...` path (`bots cre
 `bots files write`, `bots files delete`, `bots audit`, `departments show`, `departments create`,
 `departments edit`, `departments delete`). Reason: the phone watches and chats; it does not edit.
 
-A phone chatting with the Father: the Father's `pbt` calls get `VT_BOT_ORIGIN=remote` and are limited
+A phone chatting with the Father: the Father's `vth` calls get `VT_BOT_ORIGIN=remote` and are limited
 to `REMOTE_ALLOWED` (5.3 step 7). The harness itself can still run any program on the PC, exactly
 as a plain phone chat can today (Spec 30); 4.2 applies.
 
@@ -1033,7 +1038,7 @@ The three nested routes are hidden from the tab bar (`href: null`), like `runs/[
 
 | Screen | Argv (built in `src/api/argv.ts`) | Shows |
 |---|---|---|
-| Bots | `["bots", "list"]` and `["departments", "list"]` in parallel | A `SectionList`: section "Father" (one `FatherCard`: crown icon, "Father", "Manages every bot"), one section per department in order (title = name, subtitle = description; the head first with a "Head" badge, then the other members in order), then "No department" for `unassigned`. A row: a circle with the first letter of the name, the name, the id in monospace, `harness · model` (or "default harness"), a "Disabled" badge. Pull to refresh; no polling. Empty (only the Father): under the Father card "No other bots yet. Create them on the PC: web app Bots page or pbt bots create." |
+| Bots | `["bots", "list"]` and `["departments", "list"]` in parallel | A `SectionList`: section "Father" (one `FatherCard`: crown icon, "Father", "Manages every bot"), one section per department in order (title = name, subtitle = description; the head first with a "Head" badge, then the other members in order), then "No department" for `unassigned`. A row: a circle with the first letter of the name, the name, the id in monospace, `harness · model` (or "default harness"), a "Disabled" badge. Pull to refresh; no polling. Empty (only the Father): under the Father card "No other bots yet. Create them on the PC: web app Bots page or vth bots create." |
 | Bot | `["bots", "show", "--", id]`, `["chat", "sessions", "list", "--limit", "50", "--bot", id]` | name, badges (Father, Head, Disabled), description, department, harness and model; buttons "New chat" (disabled for a disabled bot with the text "This bot is disabled on the PC.") and "Memory"; the bot's sessions (title, updated time, message count); tap opens the chat |
 | Memory | `["bots", "memory", "list", "--", id]`, `["bots", "memory", "show", "--", id, file]` | file list (`MEMORY.md` first) and the selected file rendered with `features/chat/markdown.tsx` (imported, not changed); read only |
 | Bot chat | new: stream `["chat", "send", "--ndjson", "--new", "--bot", id, "--", "new", text]`; existing: stream `["chat", "send", "--ndjson", "--", session, text]`; history `["chat", "sessions", "show", "--", session]` | the conversation with the reducer of `features/chat/reducer.ts` (imported, not changed); no harness or model pickers (the bot's configuration decides; the header shows "claude · sonnet"); the same send rules, stop, "Keep the app open until the reply finishes" and error texts as Spec 30 6.10.9 |
@@ -1125,7 +1130,7 @@ description and no Delete, Disable or Move; the "Activity" tab exists only for t
 | Skills | Left: skills (name, description, an "Invalid" badge with the problem as tooltip), "New skill" (asks the name; starts from a template with front-matter). Right: `SKILL.md` editor with Save, Delete (confirm), the same conflict banner. |
 | Memory | Left: memory files (`MEMORY.md` first) with sizes and a bar "used of 1 MiB" (red when `over_limit`). Right: editor with Save and Delete (not for `MEMORY.md`); above the list an input "Add a note" + Add (`memoryAppend`). |
 | Files | Breadcrumbs from `files/`, a table (name, size, updated), folders open on click, a text file opens in a viewer with Edit/Save; Upload (file input; content sent base64 with `--base64`), Download (read with `--base64`, saved as a blob), Delete (folders with `--recursive` after a confirm naming the count unknown: "Delete the folder and everything in it?"). Links show a "link" badge and cannot be opened. |
-| Settings | Name, description, harness (select of `chat harnesses list` items with `status: ready`), model (select from `chat models <harness>` with a custom field), reasoning (from `chat reasoning`, hidden when empty), platform access (Read / None, with the text "Read lets the bot run read-only pbt commands: runs, alphas, datasets, paper status."), extra arguments (one per line) with the hint of 10.6, Enabled switch, Department select, Delete. Save sends only changed fields with `botEdit`; department changes use `botMove`. |
+| Settings | Name, description, harness (select of `chat harnesses list` items with `status: ready`), model (select from `chat models <harness>` with a custom field), reasoning (from `chat reasoning`, hidden when empty), platform access (Read / None, with the text "Read lets the bot run read-only vth commands: runs, alphas, datasets, paper status."), extra arguments (one per line) with the hint of 10.6, Enabled switch, Department select, Delete. Save sends only changed fields with `botEdit`; department changes use `botMove`. |
 | Activity (Father only) | `bots audit --limit 200` as a table: time, actor, origin, command, target, result (ok or code). |
 
 States per tab: loading, error with Retry, empty texts ("No skills yet.", "No files yet.", "No chats
@@ -1203,7 +1208,7 @@ several processes do not interleave on POSIX), mode `0600`, renamed to `audit.lo
 | Field | Type | Value |
 |---|---|---|
 | `ts` | string | UTC with milliseconds, `2026-11-22T04:35:12.345Z` |
-| `kind` | string | `mutation` (a change by any actor), `command` (any command run by a bot's `pbt`), `refused` (the guard refused) |
+| `kind` | string | `mutation` (a change by any actor), `command` (any command run by a bot's `vth`), `refused` (the guard refused) |
 | `actor` | string | `user`, `father` or `bot:<id>`, from `VT_BOT_ID` at the time |
 | `origin` | string | `local` or `remote` |
 | `command` | string or null | the command path |
@@ -1234,15 +1239,15 @@ text, file paths below `files/`, environment values.
 | `tests/python/test_chat_drivers_cwd_env.py` | BOT-02 | for each of the 8 drivers: a fake executable records `os.getcwd()`, `VT_BOT_ID` and its argv; with `cwd`/`env` set they arrive, without them the old behaviour holds (Devin keeps its neutral directory); `instruction_file` per driver |
 | `tests/cli/test_chat_bots.py` | BOT-09 | `chat send --bot` new and existing sessions, the rules of 6.3 (disabled, wrong bot, deleted bot), the prompt argv element equals the input for `hello`, `--new`, `- item`, `  spaced  ` and a newline text; the instruction file is written before the harness starts; the `start` event has `bot_id`; `chat sessions list --bot`; `chat sessions show` privacy (6.5); migration of an old `chat.sqlite3` without `bot_id`; origin `remote` reaches `VT_BOT_ORIGIN` through `TestClient(create_app(..., remote=...))` |
 | `tests/python/test_bots_scopes.py` | BOT-12 | the bot rules exist in the registry with real options (same reflection as Spec 30 4.6); bound checks (`bots show other` refused `bound`, `chat sessions list` without `--bot` refused); `platform_access: none` refuses `runs list` with `access`; `FATHER_ALLOWED`, `FATHER_CONFIRM`, `FATHER_DENY` are disjoint and their union is exactly the registry; every row of 5.3 steps 2 to 7 as a parametrized case; the confirm message text; `REMOTE_ALLOWED` is a subset of the registry |
-| `tests/cli/test_bots_guard.py` | BOT-12 | real subprocesses of `pbt` with `VT_BOT_ID` set: refused commands exit 1 with the envelope (`--json`) and the text form; allowed ones run; the audit gets `refused` and `command` lines; `pbt --help` with `VT_BOT_ID` set starts in under 0.25 s (median of 5) |
+| `tests/cli/test_bots_guard.py` | BOT-12 | real subprocesses of `vth` with `VT_BOT_ID` set: refused commands exit 1 with the envelope (`--json`) and the text form; allowed ones run; the audit gets `refused` and `command` lines; `vth --help` with `VT_BOT_ID` set starts in under 0.25 s (median of 5) |
 | `tests/python/test_remote_scopes.py` | BOT-12 (edit) | stays green with the rows of 9.1 (coverage, reflection, unlisted options) |
-| `tests/cli/test_bots_e2e.py` | BOT-13 | a fake `claude` harness that, during the turn, runs `pbt bots memory append analyst -- note`, `pbt bots show father --json` and `pbt runs delete r_x --json`; after `pbt chat send --bot analyst --new -- new hi`: the note is in `memory/MEMORY.md`, the other two were refused (`BOT_FORBIDDEN`), the harness's `cwd` was the bot directory, `CLAUDE.md` starts with `MARKER` |
+| `tests/cli/test_bots_e2e.py` | BOT-13 | a fake `claude` harness that, during the turn, runs `vth bots memory append analyst -- note`, `vth bots show father --json` and `vth runs delete r_x --json`; after `vth chat send --bot analyst --new -- new hi`: the note is in `memory/MEMORY.md`, the other two were refused (`BOT_FORBIDDEN`), the harness's `cwd` was the bot directory, `CLAUDE.md` starts with `MARKER` |
 | `web/tests/bots-api.test.ts` | BOT-03 | the argv of every function in `api/bots.ts` (table), stdin for writes, the `--` placement |
 | `web/tests/bots-org.test.tsx` | BOT-03 | org view from fixtures: Father first without destructive actions, departments in order with head first, unassigned last, empty and error states, the New bot id validation |
 | `web/tests/bots-tabs.test.tsx` | BOT-10 | each tab renders from fixtures; Save sends `--if-match`; the conflict banner on `BOT_CONFLICT`; `MEMORY.md` has no Delete; Father tabs |
 | `web/tests/bots-chat.test.tsx`, `web/tests/chat.test.ts` (edit) | BOT-11 | new bot chat argv, existing session argv, the notice line, the Chat page Bot select defaults to Father and "No bot" sends the old argv, the session chip |
 | `apps/mobile/src/features/bots/__tests__/*.test.ts(x)` | BOT-04 | `org.ts` grouping (Father, departments, head first, unassigned), argv of every bots function, BotChatScreen argv for the texts of Spec 30 6.10.9, disabled and deleted bot states |
-| `web/e2e/bots.spec.ts` | BOT-14 | Playwright against `pbt serve` on a temporary home: create a department and a bot, edit AGENT.md, add a memory note, see them in the org view, delete the bot |
+| `web/e2e/bots.spec.ts` | BOT-14 | Playwright against `vth serve` on a temporary home: create a department and a bot, edit AGENT.md, add a memory note, see them in the org view, delete the bot |
 
 Fixtures for the client packages are the JSON objects of section 7 (copied, typed with the types of
 10.2 and 9.2), so the client work does not wait for the backend.
@@ -1259,8 +1264,8 @@ Fixtures for the client packages are the JSON objects of section 7 (copied, type
 | `cd web && npx tsc --noEmit && npx vitest run && npx vite build` | exit 0; vitest reports 0 failed |
 | `cd apps/mobile && npm run check` | exit 0 (typecheck, lint with 0 warnings, jest 0 failed) |
 | `make mobile-e2e` | exit 0; the output includes the lines `bots: list ok`, `bots: chat with analyst ok`, `bots: create refused (403)` |
-| `VT_HOME=$(mktemp -d) .venv/bin/pbt bots list --json` | exit 0; `data.total` is 1 and `data.items[0].id` is `father`; the home now has `bots/father/AGENT.md` |
-| `H=$(mktemp -d); VT_HOME=$H VT_BOT_ID=analyst .venv/bin/pbt bots list --json` | after `pbt bots create analyst` in `H`: exit 1 and `"code":"BOT_FORBIDDEN"` with reason `command` |
+| `VT_HOME=$(mktemp -d) .venv/bin/vth bots list --json` | exit 0; `data.total` is 1 and `data.items[0].id` is `father`; the home now has `bots/father/AGENT.md` |
+| `H=$(mktemp -d); VT_HOME=$H VT_BOT_ID=analyst .venv/bin/vth bots list --json` | after `vth bots create analyst` in `H`: exit 1 and `"code":"BOT_FORBIDDEN"` with reason `command` |
 
 ---
 
@@ -1300,14 +1305,14 @@ complete table.
 | BOT-03 | Web API module, org view, routes and navigation | C | frontend | medium | - | 1 |
 | BOT-04 | Mobile Bots tab, screens, argv and limits text | C | frontend | medium | - | 1 |
 | BOT-05 | Bot store, the Father, defaults and audit log | A | backend | medium | BOT-01 | 2 |
-| BOT-06 | Departments service and `pbt departments` commands | B | backend | medium | BOT-01 | 2 |
+| BOT-06 | Departments service and `vth departments` commands | B | backend | medium | BOT-01 | 2 |
 | BOT-07 | Content (AGENT.md, skills, memory, files) and instruction rendering | A | backend | medium | BOT-05 | 3 |
-| BOT-08 | `pbt bots` commands | B | backend | medium | BOT-06, BOT-07 | 4 |
+| BOT-08 | `vth bots` commands | B | backend | medium | BOT-06, BOT-07 | 4 |
 | BOT-09 | Chat with a bot: store, `--bot`, cwd and environment, origin | A | backend | hard | BOT-02, BOT-07 | 4 |
 | BOT-10 | Web bot workspace tabs (instructions, skills, memory, files, settings, activity) | C | frontend | medium | BOT-03 | 2 |
 | BOT-11 | Web bot chat and Chat page bot select | C | frontend | medium | BOT-03 | 3 |
 | BOT-12 | Bot and Father scopes, mobile rules, the guard | A | backend | hard | BOT-08, BOT-09 | 5 |
-| BOT-13 | Backend end-to-end: chat to bot to `pbt`, mobile e2e steps | B | backend | medium | BOT-12 | 6 |
+| BOT-13 | Backend end-to-end: chat to bot to `vth`, mobile e2e steps | B | backend | medium | BOT-12 | 6 |
 | BOT-14 | Client integration, Playwright and mobile e2e runner, docs and release notes | C | frontend | medium | BOT-04, BOT-10, BOT-11, BOT-13 | 7 |
 
 Waves (packages in one wave can run at the same time):
@@ -1381,7 +1386,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
 - Done when: `pytest -q tests/python/test_bots_store.py` passes; lint and types clean.
 - [x] BOT-05
 
-### BOT-06 Departments service and `pbt departments` commands (B, backend, medium)
+### BOT-06 Departments service and `vth departments` commands (B, backend, medium)
 
 - Owned: `vector_trading/services/bots/departments.py`, `vector_trading/cli/commands/departments.py`,
   `vector_trading/cli/commands/bots.py` (stub: an empty `bots` Typer group and `add()`),
@@ -1404,7 +1409,7 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
 - Done when: `pytest -q tests/python/test_bots_content.py tests/python/test_bots_instructions.py` passes; lint and types clean.
 - [x] BOT-07
 
-### BOT-08 `pbt bots` commands (B, backend, medium)
+### BOT-08 `vth bots` commands (B, backend, medium)
 
 - Owned: `vector_trading/cli/commands/bots.py`, `vector_trading/services/remote/scopes.py` (the
   `bots` rows of 9.1 into `MOBILE`, the rest into `REFUSED`), `apps/desktop/src-tauri/allowlist.json`,
@@ -1471,5 +1476,5 @@ BOT-06, BOT-08 (regenerated). `specs/28_CLI_CORE_AND_CLIENTS.md`: BOT-06, BOT-08
   whose `session.bot_id` equals it and prints `bots: chat with analyst ok`; `bots create x` gets 403
   `FORBIDDEN_COMMAND` and prints `bots: create refused (403)`), `docs/bots.md`,
   `docs/release-notes/bots.md`, `README.md` (a "Bots" section), this spec's checklist boxes.
-- Done when: `make mobile-e2e` exit 0 with the three lines; `cd web && npx playwright test e2e/bots.spec.ts` passes against `pbt serve`; `cd web && npx vitest run` and `cd apps/mobile && npm run check` exit 0.
+- Done when: `make mobile-e2e` exit 0 with the three lines; `cd web && npx playwright test e2e/bots.spec.ts` passes against `vth serve`; `cd web && npx vitest run` and `cd apps/mobile && npm run check` exit 0.
 - [x] BOT-14
