@@ -966,7 +966,13 @@ def add(app: typer.Typer) -> None:
         ] = False,
         reference_price: Annotated[
             str | None,
-            typer.Option("--reference-price", help="Price that values a MARKET order."),
+            typer.Option(
+                "--reference-price",
+                help=(
+                    "A floor on the value of a MARKET order: it can raise the value the service "
+                    "reads at the venue touch, never lower it."
+                ),
+            ),
         ] = None,
     ) -> Result:
         """Check the live guard and, only with --live, send the order (dry run by default)."""
