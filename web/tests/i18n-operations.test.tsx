@@ -162,7 +162,7 @@ describe("operations dictionaries", () => {
       ["paper.fills", "Fills"],
       ["paper.flatten", "flatten"],
       ["paper.flattenTitle", "position"],
-      ["paper.follow", "pbt data live"],
+      ["paper.follow", "vth data live"],
       ["connectors.sub", "SANDBOX"],
       ["connectors.sub", "LIVE"],
       ["connectors.sub", "dry run"],
@@ -178,7 +178,7 @@ describe("operations dictionaries", () => {
       ["bots.chiefOfStaff", "Chief of staff"],
       ["chat.title", "Agent Chat"],
       ["schedules.title", "Schedules"],
-      ["schedules.noScheduler", "pbt serve"],
+      ["schedules.noScheduler", "vth serve"],
       ["settings.accessAbout", "paper status"],
     ];
     for (const [key, term] of KEEP) expect(viMessages[key], `${key} keeps ${term}`).toContain(term);
@@ -294,7 +294,7 @@ describe("operations pages", () => {
     expect(screen.getByRole("option", { name: "Mọi department" })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Lần chạy tới" })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Trigger" })).toBeTruthy();
-    expect(screen.getByTestId("scheduler-banner").textContent).toContain("pbt serve");
+    expect(screen.getByTestId("scheduler-banner").textContent).toContain("vth serve");
     expect(screen.getByTestId("scheduler-banner").textContent).toContain("Không có scheduler nào đang chạy");
     expect(body()).not.toContain("Pause all");
     noRawKeys();

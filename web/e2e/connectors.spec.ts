@@ -3,7 +3,7 @@ import { cli } from "./cli";
 
 /**
  * The connectors page against a real server and the bundled `fake` and `fake-otp` connectors.
- * Start it as the other specs do: `VT_HOME=$(mktemp -d) pbt serve --port 8123`.
+ * Start it as the other specs do: `VT_HOME=$(mktemp -d) vth serve --port 8123`.
  * Screenshots of both wizards go to `test-results/connectors/`.
  */
 
@@ -11,6 +11,14 @@ const SHOTS = "test-results/connectors";
 
 test.beforeAll(async ({ request }) => {
   for (const key of ["fake:e2e-one", "fake-otp:e2e-two", "fake:e2e-guard"]) await cli(request, ["connectors", "remove", key, "--yes", "--json"]);
+});
+
+test("the app names itself Vector Trading Harness and its command vth", async ({ page }) => {
+  await page.goto("/connectors");
+  await expect(page).toHaveTitle("Vector Trading Harness");
+  await expect(page.getByRole("navigation").getByText("Vector Trading Harness", { exact: true })).toBeVisible();
+  await expect(page.getByRole("banner").getByText("vth", { exact: true })).toBeVisible();
+  await page.getByRole("navigation").screenshot({ path: `${SHOTS}/sidebar-brand.png` });
 });
 
 test("connectors: one-step and two-step wizards, dry run, and the live guard", async ({ page }) => {

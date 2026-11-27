@@ -58,8 +58,8 @@ function TopBar() {
   const busy = running.length - live;
   return (
     <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-bg/90 px-6 py-2.5 backdrop-blur">
-      <div className="min-w-0 flex-1 truncate text-muted">{here ? t(here.label) : "VectorTrading"}</div>
-      <span className="chip" title={t("topbar.pbtAnswers")}><i className={`swatch !mr-0 ${health.isError ? "bg-bad" : "bg-good"}`} style={{ borderRadius: 99 }} /> {health.isError ? t("topbar.offline") : "pbt"}</span>
+      <div className="min-w-0 flex-1 truncate text-muted">{here ? t(here.label) : "Vector Trading Harness"}</div>
+      <span className="chip" title={t("topbar.pbtAnswers")}><i className={`swatch !mr-0 ${health.isError ? "bg-bad" : "bg-good"}`} style={{ borderRadius: 99 }} /> {health.isError ? t("topbar.offline") : "vth"}</span>
       <span className={`chip ${live ? "on" : ""}`} title={t("topbar.liveTitle")}>{t("topbar.live", { n: live })}</span>
       <span className={`chip ${busy ? "on" : ""}`} title={t("topbar.jobsTitle")}>{t("topbar.jobs", { n: busy })}</span>
       <div className="seg" role="group" aria-label={t("topbar.language")}>
@@ -86,7 +86,7 @@ export function Layout() {
     <div className="flex h-full">
       <nav className={`flex shrink-0 flex-col overflow-auto border-r border-line bg-panel p-2.5 transition-[width] ${slim ? "w-[58px]" : "w-52"}`}>
         <div className="mb-3 flex items-center justify-between px-1.5 pt-1">
-          {!slim && <div className="flex items-center gap-2 font-semibold"><i className="inline-block h-2.5 w-2.5 rounded-[3px] bg-accent" />VectorTrading</div>}
+          {!slim && <div className="flex items-center gap-2 font-semibold"><i className="inline-block h-2.5 w-2.5 rounded-[3px] bg-accent" />Vector Trading Harness</div>}
           <button className="iconbtn" onClick={toggle} aria-label={slim ? t("nav.expand") : t("nav.collapse")}>{slim ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}</button>
         </div>
         {NAV.map(({ to, label, icon: Icon }) => (

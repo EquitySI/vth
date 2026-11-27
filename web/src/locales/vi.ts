@@ -2,7 +2,7 @@ import type { Messages } from "./en";
 
 /**
  * Vietnamese UI strings. Quant, trading and platform terms stay in English on purpose
- * (Sharpe, alpha, backtest, OHLCV, bar, paper trading, pbt, VT_HOME, …).
+ * (Sharpe, alpha, backtest, OHLCV, bar, paper trading, vth, VT_HOME, …).
  * `Messages` makes a missing or extra key a compile error.
  */
 export const vi: Messages = {
@@ -28,7 +28,7 @@ export const vi: Messages = {
   "nav.collapse": "Thu gọn menu",
 
   // top bar
-  "topbar.pbtAnswers": "pbt đang phản hồi",
+  "topbar.pbtAnswers": "vth đang phản hồi",
   "topbar.offline": "offline",
   "topbar.liveTitle": "Realtime feeds đang chạy",
   "topbar.live": "● live {n}",
@@ -72,15 +72,15 @@ export const vi: Messages = {
 
   // setup
   "setup.title": "Cài đặt",
-  "setup.sub": "Ứng dụng chạy chương trình dòng lệnh pbt cho mọi thao tác.",
-  "setup.notFound": "Không tìm thấy pbt. Hãy cài bằng `pip install .` trong thư mục mã nguồn của dự án (hoặc build wheel bằng `maturin build`), rồi chọn file `pbt` bên dưới, hoặc để trống đường dẫn để tìm trong PATH.",
-  "setup.pbtPath": "Đường dẫn của pbt",
+  "setup.sub": "Ứng dụng chạy chương trình dòng lệnh vth cho mọi thao tác.",
+  "setup.notFound": "Không tìm thấy vth. Hãy cài bằng `pip install .` trong thư mục mã nguồn của dự án (hoặc build wheel bằng `maturin build`), rồi chọn file `vth` bên dưới, hoặc để trống đường dẫn để tìm trong PATH.",
+  "setup.pbtPath": "Đường dẫn của vth",
   "setup.pbtPlaceholder": "tìm trong PATH",
   "setup.dataDir": "Thư mục dữ liệu (alphas, datasets, runs)",
   "setup.save": "Lưu và kiểm tra",
   "setup.using": "Đang dùng {path}.",
   "setup.usingVersion": "Đang dùng {path} (version {version}).",
-  "setup.notFoundAtPath": "Không tìm thấy pbt tại đường dẫn đó.",
+  "setup.notFoundAtPath": "Không tìm thấy vth tại đường dẫn đó.",
 
   // shared by the research and data pages
   "shared.loading": "Đang tải…",
@@ -662,7 +662,7 @@ export const vi: Messages = {
   "paper.dataset": "Dataset",
   "paper.profile": "Profile",
   "paper.maxOrder": "Giá trị order lớn nhất",
-  "paper.follow": "Bám theo dataset (giữ nó luôn mới bằng `pbt data live`)",
+  "paper.follow": "Bám theo dataset (giữ nó luôn mới bằng `vth data live`)",
   "paper.fresh": "Bắt đầu session mới (lưu trữ trạng thái cũ)",
   "paper.start": "Bắt đầu",
   "paper.stopProcess": "Dừng process",
@@ -954,7 +954,7 @@ export const vi: Messages = {
   "settings.platformAccess": "Platform access",
   "settings.accessRead": "Read",
   "settings.accessNone": "None",
-  "settings.accessAbout": "Read cho phép bot chạy các lệnh pbt chỉ đọc: runs, alphas, datasets, paper status.",
+  "settings.accessAbout": "Read cho phép bot chạy các lệnh vth chỉ đọc: runs, alphas, datasets, paper status.",
   "settings.extraArgs": "Extra arguments",
   "settings.extraArgsAbout": "Extra arguments được truyền cho harness sau các tham số của chính nó. Dùng chúng cho cờ permission hoặc sandbox của harness để agent chỉ ghi được trong thư mục của bot; xem --help của harness. Tuyệt đối không đặt key hay mật khẩu ở đây.",
   "settings.enabled": "Đang bật",
@@ -1056,7 +1056,7 @@ export const vi: Messages = {
   "schedules.run.timeout": "Timeout",
   "schedules.run.skipped": "Bỏ qua",
   "schedules.allPausedBanner": "Mọi schedule đang tạm dừng.",
-  "schedules.noScheduler": "Không có scheduler nào đang chạy nên schedules không kích hoạt. Hãy khởi động pbt serve hoặc chạy pbt bots schedules daemon trên máy này.",
+  "schedules.noScheduler": "Không có scheduler nào đang chạy nên schedules không kích hoạt. Hãy khởi động vth serve hoặc chạy vth bots schedules daemon trên máy này.",
   "schedules.trigger": "Trigger",
   "schedules.nextRun": "Lần chạy tới",
   "schedules.lastRun": "Lần chạy gần nhất",
@@ -1067,7 +1067,7 @@ export const vi: Messages = {
   "schedules.running": "Đang chạy…",
   "schedules.schedulerSettings": "Cài đặt scheduler",
   "schedules.loadingSettings": "Đang tải cài đặt scheduler...",
-  "schedules.schedulerRunning": "Scheduler: đang chạy trong pbt {host} (pid {pid}), tick cuối {time}",
+  "schedules.schedulerRunning": "Scheduler: đang chạy trong vth {host} (pid {pid}), tick cuối {time}",
   "schedules.schedulerStopped": "Scheduler: không chạy",
   "schedules.saving": "Đang lưu...",
   "schedules.maxConcurrent": "Số lần chạy đồng thời tối đa",

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import indexHtml from "../index.html?raw";
 import { setTransport, type Transport } from "../src/api/transport";
 import { Layout } from "../src/components/Layout";
 import { I18nProvider, LOCALE_KEY, translate, useI18n, type MessageKey } from "../src/lib/i18n";
@@ -19,7 +20,7 @@ vi.mock("../src/api/desktop", () => ({
   pickFolder: vi.fn(async () => null),
 }));
 
-// pbt answers `version`; every other command fails, so the pages show their empty states.
+// vth answers `version`; every other command fails, so the pages show their empty states.
 const transport: Transport = {
   async run(argv) {
     if (argv[0] === "version") return { ok: true, schema: "vt.ok.v1", data: { version: "0", engine: "x", python: "3" } };
@@ -66,6 +67,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const OLD_NAMES = /\bpbt\b|\bVectorTrading\b|Polars Trading/;
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
 describe("dictionaries", () => {
@@ -84,11 +86,17 @@ describe("dictionaries", () => {
     }
   });
 
-  it("installs pbt only from a checkout, never from a package index name", () => {
+  it("installs vth only from a checkout, never from a package index name", () => {
     for (const messages of [en, viMessages]) {
       expect(messages["setup.notFound"]).toContain("`pip install .`");
       for (const text of Object.values(messages)) expect(text.replaceAll("pip install .", "")).not.toContain("pip install");
     }
+  });
+
+  it.each([["en", en], ["vi", viMessages]] as const)("%s names the command vth and never an old name", (_name, dict) => {
+    for (const [key, value] of Object.entries(dict)) expect(value, key).not.toMatch(OLD_NAMES);
+    expect(dict["topbar.pbtAnswers"]).toMatch(/^vth /);
+    expect(dict["schedules.noScheduler"]).toContain("vth bots schedules daemon");
   });
 
   it("vi really is Vietnamese where prose is expected", () => {
@@ -112,7 +120,7 @@ describe("terminology rule: quant, trading and platform terms stay English in vi
     ["nav.bots", "Bots"],
     ["nav.chat", "Agent Chat"],
     ["nav.tutorial", "Tutorial"],
-    ["topbar.pbtAnswers", "pbt"],
+    ["topbar.pbtAnswers", "vth"],
     ["topbar.live", "live"],
     ["topbar.jobs", "jobs"],
     ["overview.statBars", "OHLCV bars"],
@@ -127,13 +135,13 @@ describe("terminology rule: quant, trading and platform terms stay English in vi
     ["overview.sub", "bars"],
     ["overview.marketData", "Market data"],
     ["overview.instrumentsBars", "bars"],
-    ["setup.sub", "pbt"],
-    ["setup.pbtPath", "pbt"],
+    ["setup.sub", "vth"],
+    ["setup.pbtPath", "vth"],
     ["setup.notFound", "pip install ."],
     ["setup.notFound", "maturin build"],
     ["setup.notFound", "PATH"],
     ["setup.pbtPlaceholder", "PATH"],
-    ["setup.notFoundAtPath", "pbt"],
+    ["setup.notFoundAtPath", "vth"],
     ["tutorial.tabGlossary", "Quant Glossary"],
     ["tutorial.sub", "bots"],
   ];
@@ -251,7 +259,7 @@ describe("TopBar EN | VI switcher", () => {
     expect(vi_).toHaveAttribute("aria-pressed", "false");
     expect(en_).toHaveClass("on");
     expect(h1()).toBe("Overview");
-    await waitFor(() => expect(screen.getByText("pbt")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("vth")).toBeInTheDocument());
   });
 
   it("switches the visible labels between English and Vietnamese and remembers the choice", async () => {
@@ -295,7 +303,16 @@ describe("TopBar EN | VI switcher", () => {
     for (const label of ["Alphas", "Optimize", "Runs", "Paper trading", "Connectors", "OHLCV store", "Datasets", "Profiles", "Bots", "Agent Chat", "Tutorial"]) {
       expect(nav.getByRole("link", { name: label })).toBeInTheDocument();
     }
-    expect(nav.getByText("VectorTrading")).toBeInTheDocument();
+    expect(nav.getByText("Vector Trading Harness")).toBeInTheDocument();
+  });
+
+  it("names the product Vector Trading Harness in the tab title, the sidebar and the top bar", async () => {
+    expect(indexHtml).toContain("<title>Vector Trading Harness</title>");
+    expect(indexHtml).not.toMatch(OLD_NAMES);
+    renderApp("/setup");
+    expect(within(screen.getByRole("navigation")).getByText("Vector Trading Harness")).toBeInTheDocument();
+    expect(within(screen.getByRole("banner")).getByText("Vector Trading Harness")).toBeInTheDocument();
+    expect(await within(screen.getByRole("banner")).findByText("vth")).toBeInTheDocument();
   });
 });
 
@@ -328,25 +345,25 @@ describe("pages follow the locale", () => {
   it("Setup", async () => {
     renderApp("/setup");
     expect(h1()).toBe("Setup");
-    expect(await screen.findByText(/pbt was not found\. Install it with/)).toBeInTheDocument();
+    expect(await screen.findByText(/vth was not found\. Install it with/)).toBeInTheDocument();
     expect(screen.getByText("pip install .").tagName).toBe("CODE");
-    expect(screen.getByText("Path of pbt")).toBeInTheDocument();
+    expect(screen.getByText("Path of vth")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("search PATH")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Browse…" })).toHaveLength(2);
 
     switchTo("Tiếng Việt");
     expect(h1()).toBe("Cài đặt");
-    expect(screen.getByText(/Không tìm thấy pbt\. Hãy cài bằng/)).toBeInTheDocument();
+    expect(screen.getByText(/Không tìm thấy vth\. Hãy cài bằng/)).toBeInTheDocument();
     expect(screen.getByText("pip install .").tagName).toBe("CODE");
     expect(screen.getByText("maturin build").tagName).toBe("CODE");
-    expect(screen.getByText("Đường dẫn của pbt")).toBeInTheDocument();
+    expect(screen.getByText("Đường dẫn của vth")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("tìm trong PATH")).toBeInTheDocument();
     expect(screen.getByText("Thư mục dữ liệu (alphas, datasets, runs)")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Chọn…" })).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Lưu và kiểm tra" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Lưu và kiểm tra" }));
-    expect(await screen.findByText("Không tìm thấy pbt tại đường dẫn đó.")).toBeInTheDocument();
+    expect(await screen.findByText("Không tìm thấy vth tại đường dẫn đó.")).toBeInTheDocument();
   });
 
   it("Tutorial chrome", () => {

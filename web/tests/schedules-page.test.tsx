@@ -247,7 +247,7 @@ describe("Schedules page (ORG-13)", () => {
     const status = await screen.findByTestId("scheduler-status");
     const tick = formatLocalTime("2026-11-22T05:10:30Z", true).slice(11);
     expect(status).toHaveTextContent(
-      `Scheduler: running in pbt serve (pid 12345), last tick ${tick}`,
+      `Scheduler: running in vth serve (pid 12345), last tick ${tick}`,
     );
     expect(seen.map((call) => call.argv)).toContainEqual(["bots", "schedules", "config"]);
     expect(seen.map((call) => call.argv)).toContainEqual(["bots", "schedules", "status"]);
