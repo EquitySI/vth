@@ -336,9 +336,13 @@ Every operator needs all of these (details in [Spec 20](20_TESTING_AND_QUALITY.m
 3. **Prefix property**: output at row *t* is unchanged when rows after *t* are removed.
 4. **Null handling**: a `null` in the input produces the documented result and never an exception.
 5. **Reference comparison** (where a reference exists): match TA-Lib on a 3,000-bar fixture after
-   skipping `10 x longest span` bars, with relative tolerance `1e-6`. TA-Lib is a development
-   dependency only. The reference values are stored in `tests/golden/ta/`, so CI does not need
-   TA-Lib installed.
+   skipping `10 x longest span` bars, with relative tolerance `1e-6`. Spans count bars of an
+   exponential average: a Wilder period `p` is the span `2p - 1`, and for a chain of averages
+   (DEMA, TEMA, T3, TRIX, the MACD signal, ADX) the longest span is the sum of the spans of its
+   stages. Where the TA-Lib value is at zero, within `1e-12` times the largest absolute value of
+   that output on the fixture, the operator must be within that same absolute bound instead;
+   every other value keeps the relative tolerance. TA-Lib is a development dependency only. The
+   reference values are stored in `tests/golden/ta/`, so CI does not need TA-Lib installed.
 6. **Metadata check**: the declared `memory` class matches behaviour (a `finite` operator with
    window *N* gives identical output on the last *N* bars as on full history).
 
