@@ -1,4 +1,4 @@
-/** Connectors through the CLI gateway (`pbt connectors ...`, Spec 33, docs/cli/11_connectors.md).
+/** Connectors through the CLI gateway (`vth connectors ...`, Spec 33, docs/cli/11_connectors.md).
  *
  *  Secrets travel only on stdin as one JSON object for `--fields-file -`. They never enter argv, a URL,
  *  a query key or storage; the auth and add calls are plain async functions (not cached mutations), so the

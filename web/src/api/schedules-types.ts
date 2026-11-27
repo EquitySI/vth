@@ -1,4 +1,4 @@
-/** Types for `pbt bots schedules` commands (Spec 32, sections 10.3 and 12.2). */
+/** Types for `vth bots schedules` commands (Spec 32, sections 10.3 and 12.2). */
 
 export type ScheduleSession = "new" | "reuse";
 export type ScheduleMisfire = "run-once" | "skip";

@@ -1,4 +1,4 @@
-/** The data shapes the UI reads from `pbt` commands (the `data` of each envelope).
+/** The data shapes the UI reads from `vth` commands (the `data` of each envelope).
  *
  * Maintained by hand. The first version was generated from the REST routes' OpenAPI document,
  * which the UI no longer uses (Spec 28, WEB-03). Add a field here when a command's `data` gains

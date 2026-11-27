@@ -1,4 +1,4 @@
-/** The one client of the core: it runs `pbt` commands and returns their `data`.
+/** The one client of the core: it runs `vth` commands and returns their `data`.
  *  Every page uses this module (Spec 28, WEB-00). */
 import { type CliEvent, type Envelope, type StreamHandle, transport } from "./transport";
 
@@ -32,7 +32,7 @@ export function unwrapEnvelope<T>(envelope: Envelope<T>): T {
   return envelope.data;
 }
 
-/** Runs `pbt <argv>` and returns its data. `stdin` is the text a command reads (`-`). */
+/** Runs `vth <argv>` and returns its data. `stdin` is the text a command reads (`-`). */
 export async function run<T = unknown>(argv: (string | number | null | undefined | false)[], stdin?: string): Promise<T> {
   const t = await transport();
   return unwrapEnvelope<T>((await t.run(clean(argv), stdin)) as Envelope<T>);

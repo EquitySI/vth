@@ -15,7 +15,7 @@ const fmt = (v: number | null | undefined, digits = 2) =>
   v === null || v === undefined ? "–" : v.toLocaleString(undefined, { maximumFractionDigits: digits });
 
 /** Paper trading: the same alpha on closed bars against the simulated account (Spec 15).
- *  The session itself is a `pbt paper start` job; this page only starts it and reads its state. */
+ *  The session itself is a `vth paper start` job; this page only starts it and reads its state. */
 export function Paper() {
   const { t } = useI18n();
   const qc = useQueryClient();
