@@ -93,7 +93,7 @@ types are in [07_json_schemas.md](07_json_schemas.md) §4.45.
 | `connector`, `account`, `symbol`, `side`, `qty` | The parent identity |
 | `window` | `start`, `end`, `interval` (whole seconds or `null`) |
 | `filled_qty`, `unfilled_qty` | Reconciled through the service; never an estimate |
-| `reference_price` | The first snapshot's value: the touch mid, else the last closed close, as computed by the source. The service takes it only as a floor and values each child at the touch it reads itself (Spec 33 D8), so a child is refused (`CONNECTOR_CONFIG`, field `valuation`, run `STOPPED`) when the venue has no usable touch. It is not an input; a `MARKET` child with no such value is `EXEC_PARAM` (`details.field: "reference_price"`) with zero sends. Every slice row carries its own |
+| `reference_price` | The first snapshot's value: the touch mid, else the last closed close, as computed by the source. The service takes it only as a floor (Spec 33 D8): it values a BUY LIMIT child at its limit with no touch, and every other child from a touch it reads itself, so such a child is refused (`CONNECTOR_CONFIG`, field `valuation`, run `STOPPED`) when the venue has no usable touch. It is not an input; a `MARKET` child with no such value is `EXEC_PARAM` (`details.field: "reference_price"`) with zero sends. Every slice row carries its own |
 | `halted`, `dry_run` | The stop was `CONNECTOR_HALTED`; the mode |
 | `slices` | `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price`, `reference_price`, `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit`, `error` |
 | `totals` | `planned`, `sent`, `would_submit`, `duplicate`, `skipped`, `failed`, `not_sent` |

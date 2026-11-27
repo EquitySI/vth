@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import functools
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -30,6 +30,7 @@ from vector_trading.connectors.fake import FakeConnector, FakeOtpConnector
 from vector_trading.connectors.models import (
     AccountSnapshot,
     Capabilities,
+    Constraints,
     OrderRequest,
     OrderType,
     Quote,
@@ -367,6 +368,69 @@ async def test_a_touch_that_is_not_a_quote_is_a_config_error(tmp_path: Path) -> 
     with pytest.raises(ConnectorConfigError) as caught:
         await svc.submit(TARGET, BUY, dry_run=False)
     assert caught.value.details["field"] == "quote"
+    assert venue.transport.writes == 0
+
+
+# ---------------------------------------------------------------------- a LIMIT without its price
+
+
+@pytest.mark.parametrize(
+    ("venue_class", "side"),
+    [(TouchVenue, "BUY"), (NoTouchVenue, "BUY"), (TouchVenue, "SELL"), (NoTouchVenue, "SELL")],
+)
+@sync
+async def test_a_limit_order_without_a_limit_price_is_a_constraint_not_a_touch_failure(
+    tmp_path: Path, venue_class: type[Connector], side: str
+) -> None:
+    svc = service(tmp_path, venue_class)
+    venue = await ready(svc, max_order_value="1000")
+    order = {**BUY, "side": side, "type": "LIMIT"}
+
+    plan = await svc.submit(TARGET, order)
+    assert plan["would_submit"] is False
+    assert checks(plan)["constraints"]["ok"] is False
+    assert checks(plan)["valuation"]["ok"] is False
+    assert "limit_price" in checks(plan)["valuation"]["detail"]
+    assert plan["risk"]["order_value"] is None
+
+    with pytest.raises(ConstraintViolation) as caught:
+        await svc.submit(TARGET, order, dry_run=False)
+    assert caught.value.details["guard"] == "constraints"
+    assert caught.value.problems == [
+        {"field": "limit_price", "message": "a LIMIT order needs a limit_price."}
+    ]
+    assert venue.quote_reads == 0
+    assert venue.transport.writes == 0
+
+
+class BlindConstraints(Constraints):
+    """Constraints that miss every problem, so only the service's own refusal is left."""
+
+    def ok(
+        self, request: OrderRequest, market_price: Decimal | None = None
+    ) -> list[ConstraintViolation]:
+        return []
+
+
+class BlindVenue(TouchVenue):
+    async def constraints(self, symbol: str) -> Constraints:
+        found = await super().constraints(symbol)
+        return BlindConstraints(**{f.name: getattr(found, f.name) for f in fields(found)})
+
+
+@pytest.mark.parametrize("side", ["BUY", "SELL"])
+@sync
+async def test_an_order_without_a_value_is_never_sent_even_if_the_constraints_pass_it(
+    tmp_path: Path, side: str
+) -> None:
+    svc = service(tmp_path, BlindVenue)
+    venue = await ready(svc, max_order_value="1000")
+    with pytest.raises(ConnectorConfigError) as caught:
+        await svc.submit(TARGET, {**BUY, "side": side, "type": "LIMIT"}, dry_run=False)
+    assert caught.value.details == {"field": "valuation", "reason": "missing", "guard": "valuation"}
+    assert "limit_price" in str(caught.value)
+    (row,) = rows(svc)
+    assert (row["sent"], row["risk"]["order_value"]) == (False, None)
     assert venue.transport.writes == 0
 
 
