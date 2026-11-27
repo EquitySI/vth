@@ -74,11 +74,12 @@ Extra flag for the dataset commands (not a global option) **[proposed]**: `--dat
 
 ### 1.5 Vietnam market data hosts
 
-A command that uses the `vietnam` source calls two SSI iBoard hosts
-([Spec 27](../../specs/27_DATA_SOURCES_AND_DATASET_TOOLS.md) §6): `pbt data download --source
-vietnam`, `pbt sources symbols vietnam` on the `hose`, `hnx` or `upcom` market, and `data refresh`,
-`data live` or `data quotes` on a dataset it made. The server's source and download routes call
-them the same way.
+A command that fetches from the `vietnam` source calls one or both of two SSI iBoard hosts
+([Spec 27](../../specs/27_DATA_SOURCES_AND_DATASET_TOOLS.md) §6): `pbt data download` with that
+source (`--source vietnam`, or a `--legs` entry that names it), `pbt sources symbols vietnam` on the
+`hose`, `hnx` or `upcom` market, `pbt paper start --feed live:vietnam:MARKET:SYMBOLS[:INTERVAL]`,
+and `data refresh`, `data live` or `data quotes` on a dataset it made. The server's source and
+download routes call them the same way.
 
 | Host | Used for |
 |---|---|
@@ -86,10 +87,11 @@ them the same way.
 | `iboard-query.ssi.com.vn` | symbol lists of an exchange or group, and the latest stock, ETF and index quotes |
 
 It requests public market data only: the symbol, the interval and the date range (plus the exchange
-or group name for a symbol list). The headers are `User-Agent: vector-trading/0.1 (research;
-+<project repository URL>)` and `Accept: application/json`; no key, login or account data is sent.
-The endpoints are **unofficial**: SSI does not document them for other clients, and they may change or
-stop answering without notice.
+or group name for a symbol list). The source sets the headers `User-Agent: vector-trading/0.1
+(research; +<project repository URL>)` and `Accept: application/json`; no key, login or account data
+is sent. The HTTP library also sends `Host`, `Accept-Encoding` and `Connection`, sends back a cookie
+that a host set on the same client, and follows a redirect to the address it names.
+The endpoints are **unofficial**, and they may change or stop answering without notice.
 
 ---
 
