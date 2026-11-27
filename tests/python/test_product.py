@@ -31,3 +31,32 @@ def test_the_module_imports_only_typing() -> None:
 
     assert imported <= {"typing", "__future__"}
     assert "typing" in imported
+
+
+def test_the_module_holds_only_the_eight_constants() -> None:
+    public = {name for name in vars(product) if not name.startswith("_") and name != "Final"}
+
+    assert public == {
+        "PRODUCT",
+        "PROG",
+        "LEGACY_PROG",
+        "TUI_PROG",
+        "LEGACY_TUI_PROG",
+        "ALIAS_UNTIL",
+        "REPOSITORY",
+        "LEGACY_REPOSITORIES",
+    }
+
+
+def test_every_constant_is_a_final_literal() -> None:
+    tree = ast.parse(Path(product.__file__).read_text())
+
+    body = tree.body
+    assert isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+    for node in body[1:]:
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            continue
+        assert isinstance(node, ast.AnnAssign), ast.dump(node)
+        assert ast.unparse(node.annotation) == "Final"
+        assert node.value is not None
+        ast.literal_eval(node.value)
