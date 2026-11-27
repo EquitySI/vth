@@ -41,7 +41,7 @@ server.
 | 3 | **The API is versioned** (`/api/v1`), described by OpenAPI 3.1 at `/openapi.json`, with Swagger UI at `/docs`. TypeScript types are generated (`npm run gen:api`); hand-written copies of API types are not allowed. |
 | 4 | **Every long action is a job** (backtest, check, optimize, download). The route returns `202` with a job id; progress and the result come from the job endpoints (section 6). |
 | 5 | **Errors have one shape** (section 7) and map the error tree of [Spec 03 section 9](03_DATA_MODEL_AND_CONTRACTS.md). |
-| 6 | **Local, single user.** The server binds `127.0.0.1` by default, has no login, runs the user's own alpha code and refuses a foreign Host or Origin and, in local mode, cross-site reads of `/api/` (section 4.7). Alpha files are written only inside the alphas directory, with validated names (section 5.2). Binding to another address needs `--allow-remote` and prints a warning. |
+| 6 | **Local, single user.** The server binds `127.0.0.1` by default, has no login, runs the user's own alpha code and refuses a foreign Host or Origin and, in local mode, cross-site reads of `/api/` (section 4.7); on `/api/v1/export/` an export key decides instead ([Spec 38](38_LIVE_EXPORT.md)). Alpha files are written only inside the alphas directory, with validated names (section 5.2). Binding to another address needs `--allow-remote` and prints a warning. |
 | 7 | **Numbers cross the wire as JSON numbers; a missing value is `null`** (never `NaN`). Times are ISO-8601 UTC strings with `Z`. Money and prices are not rounded by the server. |
 | 8 | **Large series are downsampled on request** (`max_points`), by a rule that keeps the first and last point and the extremes of each bucket. |
 
@@ -58,12 +58,16 @@ vector_trading/
 ├── services/              # application layer, no web types
 │   ├── data.py  profiles.py  alphas.py  backtest.py  optimize.py
 │   ├── store.py  jobs.py  catalog.py  completion.py  lint.py  origins.py
+│   ├── export_keys.py     # export keys: hashes, grants, usage rows (Spec 38 section 2)
+│   └── export/            # live export (Spec 38): events.py  feed.py  sources.py  mcp.py
 └── server/
     ├── app.py             # create_app(): FastAPI factory, CORS for the dev origin, static mount
     ├── origin_guard.py    # the Host, Origin and read guard (section 4.7)
+    ├── export_auth.py     # the export key check and export-path CORS (Spec 38 section 5)
+    ├── access_log.py      # redacts the `key` query parameter in the access log (Spec 38 section 5.6)
     ├── errors.py          # exception handlers (section 7)
     ├── schemas.py         # request and response models (pydantic), the source of openapi.json
-    └── routes/            # one module per resource group
+    └── routes/            # one module per resource group; export.py and mcp.py are Spec 38's
 ```
 
 ## 4. Resources and endpoints
@@ -263,8 +267,9 @@ page scripts cannot set `Sec-` headers.
 
 Outside `/api/` the rule does not apply. The seven `GET` routes there (`/healthz`, `/openapi.json`,
 `/docs`, `/docs/oauth2-redirect`, `/redoc`, the `/assets` mount and the web UI fallback
-`/{path:path}`) only serve, and a test lists them. So a link from another site opens the web UI,
-and the UI's own calls are same-origin `POST`s.
+`/{path:path}`) only serve, and a test lists them. The four OAuth discovery routes of
+[Spec 38](38_LIVE_EXPORT.md) section 7.3 join that list: they only answer 404. So a link from
+another site opens the web UI, and the UI's own calls are same-origin `POST`s.
 
 What stops working:
 
@@ -303,6 +308,30 @@ What the headers cannot cover (stated gaps):
   the 5 MiB rotation (Spec 30 section 3.10).
 * Local programs, a bot's agent and, with `--allow-remote`, LAN devices are not stopped: there is
   still no login (rule 6).
+
+**Export paths** ([Spec 38](38_LIVE_EXPORT.md) section 5, both modes). On a path whose router path
+starts with `/api/v1/export/` (compared exactly and with case; `/api/v1/export` and
+`/api/v1/exportx` are not export paths):
+
+* The Host rule is unchanged.
+* An `Origin` that is missing, the request's own, a dev origin or a listed origin passes as on any
+  other path. `Origin: null`, more than one `Origin` and one that does not parse get 403
+  `ORIGIN_NOT_ALLOWED` as on any other path.
+* Any other well-formed `Origin` is not refused by the guard. It is written to
+  `scope["state"]["vt_foreign_origin"]`, and the export key check decides: 403
+  `ORIGIN_NOT_ALLOWED` unless the presented key lists that origin. An origin that no active key
+  lists gets that 403 before the key is read and counts no failure.
+* Every cross-site or same-site refusal this section holds is deferred the same way. In local mode,
+  a refusal of the read rule is not sent: its reason is written to
+  `scope["state"]["vt_cross_site"]`, and the export key check decides. A request whose reason comes
+  from Fetch Metadata counts no failure there, so a page on another site cannot lock local clients
+  out with wrong keys.
+* A deferred request is not a refusal: the guard does not log it and, in remote mode, does not
+  write an audit line for it.
+* Why this is safe: no export request writes, starts or calls anything before a valid key. No
+  request creates the key file, failures are counted in memory, the usage row and the change feed
+  start only after the key check, and the export routes only read local stores.
+* No other path changes.
 
 **Content type.**
 
@@ -391,6 +420,7 @@ Each reason selects the message (exact):
 | `pbt remote status` and `pbt remote pair` | `httpx.get` of `/healthz` (`services/remote/server_json.py`) | the IP in `server.json` | none | remote mode: no read rule |
 | `make mobile-e2e` | a real `serve --remote` on loopback, plain and `--tls`, with the app's client in Node (`scripts/mobile_e2e.py`) | `127.0.0.1` | none | remote mode: no read rule |
 | Container | `pbt serve --host 0.0.0.0 --allow-remote` (`Dockerfile`); published on `127.0.0.1:8000`, plus the Traefik router for `vector-trading.equitysi.local` on the `web` entrypoint (`compose.yaml`) | `127.0.0.1:8000`, or the router name, since Traefik passes `Host` through by default | its own | a loopback IP literal; through Traefik over HTTP, `X-Requested-By`; over HTTPS also `same-origin` |
+| Export client: a web page on an origin listed on its key, a backend or script, an MCP client ([Spec 38](38_LIVE_EXPORT.md)) | `GET /api/v1/export/events` (`EventSource` or `fetch`), `POST /api/v1/export/mcp`, with an export key | as typed | a page: its own, then decided by the key; others: none | export paths: the key check decides (**Export paths**) |
 | Terminal UI | starts the CLI as a child (`apps/tui/src/backend.rs`) | no HTTP | none | — |
 | Desktop | Tauri IPC with a CLI child per call; `serve` is refused (`apps/desktop/src-tauri/src/allowlist.rs`) | no HTTP | none | — |
 
@@ -410,8 +440,21 @@ or a `Host` header keeps it. The fixture also sets `VT_ALLOWED_HOSTS` and `VT_AL
 refuse its `GET`s. The route gate `tests/api/test_read_guard.py` walks
 `fastapi.routing.iter_route_contexts(app.routes)`: every `GET` and `HEAD` route under `/api/` must
 answer a cross-site read with 403, so a new one is covered with no edit, and the set of `GET`
-routes outside `/api/` must equal the seven above, so a new one fails until a reviewer adds it
-with a purity case.
+routes outside `/api/` must equal the seven above plus the four OAuth discovery routes, so a new
+one fails until a reviewer adds it with a purity case. A `GET` route under `/api/v1/export/`
+answers a cross-site read with the export key check instead: without a key, 401
+`EXPORT_KEY_REQUIRED` ([Spec 38](38_LIVE_EXPORT.md) section 5.3); the gate expects that answer
+there.
+
+### 4.8 Live export
+
+Keyed and read only ([Spec 38](38_LIVE_EXPORT.md)); an export key, not the guard's Origin rule,
+decides a foreign origin (section 4.7, **Export paths**).
+
+| Method and path | Purpose |
+|---|---|
+| `GET /export/events?topics=a,b` | Server-sent events of the key's topics, with `Last-Event-ID` resume ([Spec 38](38_LIVE_EXPORT.md) section 6) |
+| `POST /export/mcp` | MCP Streamable HTTP endpoint, JSON answers only, seven read-only tools ([Spec 38](38_LIVE_EXPORT.md) section 7) |
 
 ## 5. Services
 
@@ -513,7 +556,8 @@ ids 404; `If-Match` mismatch 412; `CancelledError` 409; `InternalError` and pani
 
 The guard of section 4.7 answers before any route, in both modes, with `HOST_NOT_ALLOWED` (400),
 `ORIGIN_NOT_ALLOWED` (403) and, in local mode, `CROSS_SITE_REQUEST` (403), in the style of the remote-mode kinds
-([Spec 30](30_MOBILE_REMOTE.md) section 3.3).
+([Spec 30](30_MOBILE_REMOTE.md) section 3.3). Export paths add the kinds of
+[Spec 38](38_LIVE_EXPORT.md) section 5.5, with this body.
 
 ## 8. Autocomplete, hover, signature help and diagnostics
 
