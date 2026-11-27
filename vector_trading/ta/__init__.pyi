@@ -394,7 +394,7 @@ def tf_returns(x: Series, period: int = 1) -> Series:
 def tf_scale(s: Series, min_val: float = 0.0, max_val: float = 1.0) -> Series:
     """Min-Max scale series into [min_val, max_val].
 
-    Kind: tf, memory: finite, tier: 1.
+    Kind: tf, memory: cumulative, tier: 1.
     Returns: scale.
     """
     ...
