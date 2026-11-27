@@ -152,6 +152,22 @@ def _submit_process(
     results.put((order_id, asyncio.run(run())))
 
 
+def _submit_low_reference_process(
+    home: str, book: str, order_id: str, start: Barrier, results: Queue[tuple[str, str]]
+) -> None:
+    async def run() -> str:
+        async with service(Path(home), Path(book)) as svc:
+            order = {**BUY, "client_order_id": order_id, "reference_price": "1"}
+            try:
+                await svc.submit(TARGET, order, dry_run=False)
+            except ConnectorError as error:
+                return error.code
+        return "sent"
+
+    start.wait(PROCESS_TIMEOUT)
+    results.put((order_id, asyncio.run(run())))
+
+
 def _hold_lock_process(path: str, held: Event) -> None:
     lock = FileLock(Path(path))
     if not lock.try_acquire():
@@ -184,7 +200,7 @@ async def test_two_services_respect_max_notional_per_day(tmp_path: Path) -> None
     assert isinstance(refused[0], ConstraintViolation)
     assert refused[0].problems[0]["field"] == "max_notional_per_day"
     (row,) = sent_rows(home, book)
-    assert row["risk"]["order_value"] == "310.00"
+    assert row["risk"]["order_value"] == "310.0005"
 
 
 @sync
@@ -218,6 +234,33 @@ def test_two_processes_respect_max_orders_per_day(tmp_path: Path) -> None:
     assert sorted(outcomes.values()) == ["ORDER_CONSTRAINT", "sent"]
     (row,) = sent_rows(home, book)
     assert outcomes[row["client_order_id"]] == "sent"
+    assert len([line for line in venue_log(book) if line.startswith("submit ")]) == 1
+
+
+def test_two_processes_respect_max_notional_per_day_at_the_trusted_value(tmp_path: Path) -> None:
+    """A reference price of 1 values each order at 0.01; the touch values it at 310.0005."""
+    home, book = tmp_path / "home", tmp_path / "venue"
+    asyncio.run(ready(home, book, max_order_value="1000", max_notional_per_day="500"))
+    context = multiprocessing.get_context("spawn")
+    start = context.Barrier(2)
+    results: Queue[tuple[str, str]] = context.Queue()
+    processes = [
+        context.Process(
+            target=_submit_low_reference_process,
+            args=(str(home), str(book), order_id, start, results),
+        )
+        for order_id in ("c1", "c2")
+    ]
+    for process in processes:
+        process.start()
+    outcomes = dict(results.get(timeout=PROCESS_TIMEOUT) for _ in processes)
+    for process in processes:
+        process.join(PROCESS_TIMEOUT)
+        assert process.exitcode == 0
+    assert sorted(outcomes.values()) == ["ORDER_CONSTRAINT", "sent"]
+    (row,) = sent_rows(home, book)
+    assert outcomes[row["client_order_id"]] == "sent"
+    assert row["risk"]["order_value"] == "310.0005"
     assert len([line for line in venue_log(book) if line.startswith("submit ")]) == 1
 
 

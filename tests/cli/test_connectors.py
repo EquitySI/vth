@@ -390,6 +390,24 @@ def test_live_on_a_capped_sandbox_account_sends_once(pbt: Pbt, home: Path) -> No
     assert set(page) == {"key", "fills", "cursor"}
 
 
+def test_the_reference_price_flag_cannot_lower_the_value(pbt: Pbt) -> None:
+    authed(pbt)
+    ok(pbt("connectors", "enable", "fake:main", "--max-order-value", "1000", "--json"))
+    order = {**ORDER, "qty": "1"}
+    plan = ok(submit(pbt, "--reference-price", "20", order=order))
+    assert (plan["risk"]["order_value"], plan["risk"]["price_source"]) == ("31000.05", "ask")
+    assert plan["would_submit"] is False
+    error = failed(
+        submit(pbt, "--reference-price", "20", "--live", order=order), "ORDER_CONSTRAINT", 1
+    )
+    assert error["details"]["guard"] == "order_value"
+    orders = ok(pbt("connectors", "orders", "fake:main", "--json"))
+    assert [row["sent"] for row in orders["history"]] == [False, False]
+    assert orders["open_orders"] == []
+    fills = ok(pbt("connectors", "fills", "fake:main", "--json"))
+    assert fills["fills"] == []
+
+
 def test_a_live_account_needs_live_enabled_and_the_risk_flags(pbt: Pbt) -> None:
     authed(pbt, env="live")
     error = failed(
