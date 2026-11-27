@@ -245,3 +245,12 @@ sent without a JSON content type, and 0.138 adds the route listing that the test
   docker compose up -d
   docker compose run --rm app python -c "import fastapi; print(fastapi.__version__)"
   ```
+
+  Behind Traefik, restart with both files and `VT_TRAEFIK_HOST`
+  ([LAN, containers and proxies](#lan-containers-and-proxies)). A plain `docker compose up -d` loads
+  only `compose.yaml`, so it recreates the server without the Traefik route. In place of that line,
+  run:
+
+  ```bash
+  VT_TRAEFIK_HOST=vth.example.test docker compose -f compose.yaml -f compose.traefik.yaml up -d
+  ```
