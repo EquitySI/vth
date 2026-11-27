@@ -197,11 +197,14 @@ PLANNED ──▶ RUNNING ──▶ DONE
   ```
 
   `limit_price` is set exactly when the type is `LIMIT`.
-- **`reference_price`.** For a `MARKET` child it is the value the service uses to value the order
-  against the caps and `min_notional` (D10): the snapshot's touch mid when a valid touch exists, else
-  the last closed bar's close. The runtime passes exactly that `Decimal` to `service.submit` and records
-  it per child in the report and the journal, so a cap decision can be recomputed. The report never
-  recomputes it.
+- **`reference_price`.** It is the snapshot's touch mid when a valid touch exists, else the last
+  closed bar's close. The runtime passes exactly that `Decimal` to `service.submit` and records it per
+  child in the report and the journal; the report never recomputes it. For the service it is a
+  **floor** only ([Spec 33](33_LIVE_CONNECTORS.md) D8, CCR-33-3): the guard values every child at its
+  own trusted price (a BUY LIMIT at its limit, a SELL LIMIT at `max(limit, bid)`, a `MARKET` child at
+  `max(ask or bid, reference_price)`) from a touch it reads itself, and a `LIMIT` child's value ignores
+  it. The cap decision is recomputed from the service row's `risk.price`, `risk.price_source` and
+  `risk.quote`, not from `reference_price`.
 - **Parent limit.** `market` with a `limit_price` is `EXEC_PARAM`. For `twap` and `vwap`, a child is
   `LIMIT@limit_price IOC` when the parent has a limit (the cap, never worse) and `MARKET/DAY` when it has
   none. For `best-bid-ask`, the touch price is clamped to the parent limit — never above it for a buy,
@@ -225,7 +228,9 @@ Five built-ins live in `algos/`, one small class each, registered by name. Each 
 - **TWAP quantity.** `q = floor_to_step(qty / n)` with `ROUND_DOWN` on `step_size`; the remainder goes
   on the last slice, so the sum equals `qty` exactly. `q < min_qty`, or `q * reference_price <
   min_notional`, is `EXEC_SLICE_TOO_SMALL` naming the largest workable `n`; the runtime never reduces
-  `n` silently.
+  `n` silently. This is the planner's own check; the service checks each child's `min_notional`
+  again at its trusted price ([Spec 33](33_LIVE_CONNECTORS.md) D8), which is never below
+  `reference_price` for a `MARKET` child.
 - **VWAP profile.** `w_i` is the mean volume of bucket `i` over `lookback_days` prior sessions (default
   5, maximum 20), normalised to sum 1. It reads only dataset bars with `end <= window.start` — closed
   and causal (Spec 06 section 5). Fewer than 3 usable sessions, or any empty bucket, is
@@ -270,7 +275,14 @@ ConnectorService.quote(target, symbol, *, at=None) -> Quote | None  # C21
   and that `quote` returns `None`; the runtime's `EXEC_NO_QUOTE` is the refusal that follows.
 - **Snapshot.** The core source sets `Snapshot.quote` from `service.quote(target, symbol, at=at)` and `reference_price` from
   the touch mid — `(bid + ask) / 2` quantized to `tick_size` with `ROUND_HALF_UP` — when the touch is
-  valid, else the last closed bar's close. One value, recorded, never recomputed.
+  valid, else the last closed bar's close. One value, recorded, never recomputed. It is the executor's
+  value; the guard does not take it. At submit the service reads its own touch under the account lock
+  ([Spec 33](33_LIVE_CONNECTORS.md) D8) and refuses a child with none that is usable (a missing,
+  inverted, other-symbol or more than 5 s old or future-dated touch, or a connector without
+  `supports_quote` for anything but a BUY LIMIT) as `CONNECTOR_CONFIG` with
+  `details.field: "valuation"`. That refusal is not a cap refusal: the run stops (`STOPPED`, section
+  10), it skips a slice only on `ORDER_CONSTRAINT`. A child that fell back to the last close is
+  therefore refused when the venue has no usable touch.
 - **No touch** means any of: `supports_quote` false, no quote (`None`), a quote older than
   `max_quote_age_seconds` (runtime option, default 5, on the injected clock), or `bid >= ask` / a
   non-positive price. Each is `Refuse("EXEC_NO_QUOTE")`: the run is `STOPPED`, exit 1, and **nothing is

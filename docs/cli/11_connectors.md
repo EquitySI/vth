@@ -127,17 +127,22 @@ failing check named in `details.guard` (or `details.field`):
 | `live_enabled` | A `LIVE` account needs `live_enabled` (`enable`). A `SANDBOX` account does not. |
 | `max_order_value` | Every account needs a cap: `pbt connectors enable <id>:<account> --max-order-value N`. Without it the error says `has no max_order_value`. |
 | `authenticated` | A live session (`auth`). |
-| `reference_price` | A `MARKET` order needs a price to be valued: `--reference-price P` or the position mark. |
+| `valuation` | A trusted price (Spec 33 D8): a BUY LIMIT is valued at its limit; every other order needs a usable venue touch, which the service reads itself. A SELL LIMIT is valued at `max(limit, bid)`, a MARKET order at the ask (BUY) or bid (SELL), or at `--reference-price P` when that is higher. Without a usable touch the order is refused with `details.reason`: `unsupported` (the connector has no touch), `missing`, `symbol`, `inverted`, `stale` (more than 5 s from the clock) or `inexact`. |
 | `constraints` | Tick, step, min/max quantity and min notional of the instrument. |
-| `order_value` | `qty x price` at most the cap. |
+| `order_value` | `qty x` the trusted price at most the cap. |
 | `max_orders_per_day`, `max_notional_per_day` | The optional daily caps (UTC day). |
 
 So a `SANDBOX` account sends with a cap and without `live_enabled`, and a `LIVE` account needs
 `live_enabled` **and** the cap. Enabling a `LIVE` account also needs `--live --i-understand-live-risk`.
 The halt file, `live_enabled` and the cap are read again right before the send. Every submit and cancel
 appends one row to `$VT_HOME/connectors/<connector>-<account>.orders.jsonl`; `orders` shows it.
-A `MARKET` `--order` may also carry `reference_price` (a decimal string) so the local `min_notional`
-check runs before any network call; the explicit `--reference-price` wins when both are given.
+A `MARKET` `--order` may also carry `reference_price` (a decimal string); the explicit
+`--reference-price` wins when both are given. It is a floor: it can raise the value the service reads
+at the touch, never lower it, and a `LIMIT` order ignores it. The trusted price, its source and the
+touch are in `risk.price`, `risk.price_source` and `risk.quote`. A BUY MARKET can still cost more than
+its value (a larger order walks the book, and the price can move before the match), a SELL can fill
+above it, and fees are not counted. Each SELL LIMIT and MARKET submit, dry or real, reads the touch
+once from the account's own venue host, carrying the symbol only.
 
 A repeated `client_order_id` with the same content returns the venue's existing acknowledgement with
 `duplicate: true` and places nothing new; the same id with different content is `ORDER_DUPLICATE`.

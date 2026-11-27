@@ -35,8 +35,9 @@ pbt live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-va
    has no positive finite close at that bar is also rejected; the run never falls back to a venue
    mark.
 6. Submits each accepted intent through `ConnectorService.submit` with `dry_run` set from the flag,
-   the decision bar's close as `reference_price`, and `client_order_id =
-   <connector>-<account>-<bar_epoch>-<symbol>-<n>` (`n` is the 1-based pending index).
+   the decision bar's close as `reference_price` (a floor; the service values the order at the
+   venue touch), and `client_order_id = <connector>-<account>-<bar_epoch>-<symbol>-<n>` (`n` is the
+   1-based pending index).
 7. Writes one `vt.live.run.v1` document.
 
 `--dry-run` is the default; `--live` is the only way to clear it. The connector service is the only
@@ -58,7 +59,7 @@ sending after the first connector error; the order audit row is already written 
 | `intents` | array | Every pending intent: `client_order_id`, `symbol`, `delta_qty`, `reason`, `reference_price` (the decision close; `null` when the symbol has no close). |
 | `accepted` | array | The `OrderRequest` documents that passed the local constraint check. |
 | `rejected` | array | An intent plus `problems`: `[{field, message}]`; nothing was sent for it. |
-| `orders` | array | One row per accepted intent that reached the service: the `OrderRequest`, `reference_price`, `order_value` (the exact value the service compared with the cap), `checks` (the service's guard checks), and either `dry_run`, `would_submit`, `problems`, `duplicate: null` or `dry_run: false`, `status`, `venue_order_id`, `warnings`, `duplicate`. |
+| `orders` | array | One row per accepted intent that reached the service: the `OrderRequest`, `reference_price` (the decision close), `order_value` (the exact value the service compared with the cap, at its trusted price), `checks` (the service's guard checks), and either `dry_run`, `would_submit`, `problems`, `duplicate: null` or `dry_run: false`, `status`, `venue_order_id`, `warnings`, `duplicate`. |
 | `errors` | array | A submit that raised: `client_order_id`, `code`, `message`, `details` (the service's secret-free error). |
 | `at` | datetime | The clock reading used for the age check and this report. |
 
@@ -67,19 +68,23 @@ Exit codes: `0` when every submit succeeded (including a dry run whose guard say
 `CONNECTOR_RATE_LIMITED`, `ORDER_UNKNOWN`); `1` for any other submit error or a refusal. A refusal
 is a normal `vt.error.v1` envelope.
 
-## 3. The cap, the reference price and the venue fill
+## 3. The cap, the reference price and the venue touch
 
-The cap and the local order-value/notional checks are valued at the **decision bar's close** for
-each symbol. The same close is passed to `ConnectorService.submit(..., reference_price=...)`,
-recorded as `reference_price` on every intent and order, and `orders[].order_value` is the exact
-number the service compared with `max_order_value`.
+The run's own sizing (`--max-order-value`) and the local notional check use the **decision bar's
+close** for each symbol. The same close is passed to `ConnectorService.submit(..., reference_price=...)`
+and recorded as `reference_price` on every intent and order.
 
-This is a local pre-trade estimate, not the venue's fill price. A market order fills at the venue's
-price, which can differ by a lot: the bundled `fake` fills `BTCUSDT` at 31000 while the synthetic
-panel's close is near 139, so a 0.5 BTC sell passes a 1000 cap at about 70 and fills at 15500. The
-run cannot enforce the cap against a fill; the documented rule is the decision close. If that gap
-matters, use limit orders or set the cap against the venue's price scale. The report shows both
-numbers so the difference is visible.
+The account's caps do not use the close. The service values every order itself at the venue touch
+(Spec 33 D8): a BUY MARKET at the ask, a SELL MARKET at the bid, and the close only raises that value
+when it is higher. `orders[].order_value` is that value, the exact number the service compared with
+`max_order_value`, and the service's audit row records `risk.price`, `risk.price_source` and
+`risk.quote`. The bundled `fake` quotes `BTCUSDT` at 30999.95 / 31000.05 while the synthetic panel's
+close is near 139, so a 0.5 BTC sell is worth 15499.975 and a 1000 account cap refuses it.
+
+An order whose venue has no usable touch (no touch at all, an empty or crossed book, a touch more than
+5 s from the clock) is refused as `CONNECTOR_CONFIG`, field `valuation`, and a real run stops there.
+The value is still not the fill: a market buy can cost more (depth, movement), a sell can fill higher,
+and fees are not counted.
 
 ## 4. Idempotency
 

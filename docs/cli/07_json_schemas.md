@@ -392,7 +392,7 @@ document holds a credential or session value.
 | `OrderState` | `{client_order_id: str, venue_order_id: str?, symbol: str, side: enum(BUY,SELL), type: enum(MARKET,LIMIT), qty: str, filled_qty: str, avg_fill_price: str?, limit_price: str?, status: OrderStatus, updated_at: dt, reject_reason: str?}` |
 | `OrderStatus` | `enum(PENDING,NEW,PARTIALLY_FILLED,FILLED,CANCELED,REJECTED,EXPIRED,UNKNOWN)` |
 | `Fill` | `{fill_id: str, client_order_id: str, symbol: str, side: enum(BUY,SELL), qty: str, price: str, fee: str, fee_currency: str, at: dt}` |
-| `AuditRow` | `{at: dt, action: enum(submit,cancel), account: str, environment: enum(SANDBOX,LIVE), dry_run: bool, client_order_id: str, request: OrderRequest?, risk: {ok: bool, cap: str?, order_value: str?, checks: list[{name: str, ok: bool, detail: str}]}, sent: bool, latency_ms: int}` plus `result: obj?` on success or `error: {code: str, message: str}` on failure |
+| `AuditRow` | `{at: dt, action: enum(submit,cancel), account: str, environment: enum(SANDBOX,LIVE), dry_run: bool, client_order_id: str, request: OrderRequest?, risk: Risk, sent: bool, latency_ms: int}` plus `result: obj?` on success or `error: {code: str, message: str}` on failure |
 
 A null `Position.market_price` or `market_value` means the venue had no mark for the base asset; it is
 never `0` and never a number.
@@ -432,11 +432,19 @@ complete (a challenge carries `expires_at`), `null` once authenticated. With `--
 
 ### 4.41 `vt.connectors.order.v1`
 
-`{key: str, environment: enum(SANDBOX,LIVE), dry_run: bool, would_submit: bool, request: OrderRequest, risk: {ok: bool, cap: str?, order_value: str?, checks: list[{name: str, ok: bool, detail: str}]}, problems: list[Problem], ack: OrderAck?, duplicate: bool}`.
+`{key: str, environment: enum(SANDBOX,LIVE), dry_run: bool, would_submit: bool, request: OrderRequest, risk: Risk, problems: list[Problem], ack: OrderAck?, duplicate: bool}`, with
+`Risk = {ok: bool, cap: str?, order_value: str?, price: str?, price_source: enum(limit,bid,ask,reference_price)?, quote: {bid: str, ask: str, at: dt}?, checks: list[{name: str, ok: bool, detail: str}]}`
+(the same object is `AuditRow.risk`). `price` is the one trusted price the service valued the order at
+(Spec 33 D8), `order_value` is `qty x price` exactly, and `quote` is the touch the service read, kept
+even when it was refused; all three are `null` when there is none (a cancel, a BUY LIMIT has no
+`quote`).
 `ack` is set only when the order reached the venue; `duplicate` is `ack.duplicate` (the venue already had
 this `client_order_id` with the same content, so nothing new was placed), `false` without an ack.
-Check names: `halt`, `live_enabled`, `max_order_value`, `authenticated`, `reference_price` (MARKET),
-`constraints`, `order_value`, `max_orders_per_day`, `max_notional_per_day`.
+Check names: `halt`, `live_enabled`, `max_order_value`, `authenticated`, `valuation`,
+`constraints`, `order_value`, `max_orders_per_day`, `max_notional_per_day`. `valuation` replaces the
+former `reference_price` check: it is false when the order has no trusted price, and a real submit
+then fails as `CONNECTOR_CONFIG` with `details.field: "valuation"` and `details.reason` one of
+`unsupported`, `missing`, `symbol`, `inverted`, `stale` or `inexact`.
 
 ### 4.42 `vt.connectors.orders.v1`
 
