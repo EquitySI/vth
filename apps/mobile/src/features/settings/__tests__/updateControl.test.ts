@@ -66,10 +66,10 @@ jest.mock("expo-constants", () => ({
   default: { executionEnvironment: "standalone", expoConfig: { version: "0.9.0" } },
 }));
 
-const DOWNLOAD = "https://github.com/EquitySI/vector-trading/releases/download/v1.5.0";
+const DOWNLOAD = "https://github.com/EquitySI/vth-oss/releases/download/v1.5.0";
 const APK_URL = `${DOWNLOAD}/${APK_ASSET_NAME}`;
 const SUMS_URL = `${DOWNLOAD}/${CHECKSUMS_ASSET_NAME}`;
-const PAGE_URL = "https://github.com/EquitySI/vector-trading/releases/tag/v1.5.0";
+const PAGE_URL = "https://github.com/EquitySI/vth-oss/releases/tag/v1.5.0";
 const DIGEST = "a".repeat(64);
 
 function reply(
@@ -172,26 +172,31 @@ describe("compareVersions", () => {
 });
 
 describe("trusted addresses", () => {
+  it("asks the public core's releases", () => {
+    expect(LATEST_RELEASE_API).toBe("https://api.github.com/repos/EquitySI/vth-oss/releases/latest");
+    expect(RELEASES_PAGE_URL).toBe("https://github.com/EquitySI/vth-oss/releases/latest");
+  });
+
   it("accepts release assets of this repository", () => {
     expect(isTrustedAssetUrl(APK_URL)).toBe(true);
   });
 
   it.each([
     APK_URL.replace("https:", "http:"),
-    "https://github.com/someone/vector-trading/releases/download/v1/x.apk",
-    "https://github.com.evil.example/EquitySI/vector-trading/releases/download/v1/x.apk",
-    "https://evil.example/EquitySI/vector-trading/releases/download/v1/x.apk",
-    "https://github.com@evil.example/EquitySI/vector-trading/releases/download/v1/x.apk",
-    "https://user@github.com/EquitySI/vector-trading/releases/download/v1/x.apk",
-    "https://github.com:8443/EquitySI/vector-trading/releases/download/v1/x.apk",
+    "https://github.com/someone/vth-oss/releases/download/v1/x.apk",
+    "https://github.com.evil.example/EquitySI/vth-oss/releases/download/v1/x.apk",
+    "https://evil.example/EquitySI/vth-oss/releases/download/v1/x.apk",
+    "https://github.com@evil.example/EquitySI/vth-oss/releases/download/v1/x.apk",
+    "https://user@github.com/EquitySI/vth-oss/releases/download/v1/x.apk",
+    "https://github.com:8443/EquitySI/vth-oss/releases/download/v1/x.apk",
     `${DOWNLOAD}/../../../../other/repo/x.apk`,
     `${DOWNLOAD}/%2e%2e/%2E%2E/x.apk`,
     `${DOWNLOAD}/..%2fx.apk`,
     `${DOWNLOAD}\\x.apk`,
     `${DOWNLOAD}/%zz.apk`,
     ` ${APK_URL}`,
-    "https://github.com/EquitySI/vector-trading/archive/main.zip",
-    "intent://github.com/EquitySI/vector-trading/releases/download/v1/x.apk",
+    "https://github.com/EquitySI/vth-oss/archive/main.zip",
+    "intent://github.com/EquitySI/vth-oss/releases/download/v1/x.apk",
     "",
   ])("rejects %p", (url) => {
     expect(isTrustedAssetUrl(url)).toBe(false);

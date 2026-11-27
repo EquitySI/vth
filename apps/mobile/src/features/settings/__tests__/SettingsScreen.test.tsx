@@ -372,7 +372,7 @@ describe("SettingsScreen (Spec 30 Section 6.10.10)", () => {
       latest_version: "0.2.0",
       update_available: true,
       install_mode: "pip_wheel",
-      release_url: "https://github.com/EquitySI/vector-trading/releases/tag/v0.2.0",
+      release_url: "https://github.com/EquitySI/vth-oss/releases/tag/v0.2.0",
       published_at: "2026-11-20T00:00:00Z",
       notes: "Faster server",
       assets: [],
@@ -676,10 +676,10 @@ describe("SettingsScreen (Spec 30 Section 6.10.10)", () => {
   });
 
   describe("Mobile app update (UPD-05)", () => {
-    const download = "https://github.com/EquitySI/vector-trading/releases/download/v0.2.0";
+    const download = "https://github.com/EquitySI/vth-oss/releases/download/v0.2.0";
     const apkUrl = `${download}/vectortrading-android-apk.apk`;
     const sumsUrl = `${download}/SHA256SUMS-mobile.txt`;
-    const pageUrl = "https://github.com/EquitySI/vector-trading/releases/tag/v0.2.0";
+    const pageUrl = "https://github.com/EquitySI/vth-oss/releases/tag/v0.2.0";
     const digest = "d".repeat(64);
 
     let fetchSpy: jest.SpyInstance;

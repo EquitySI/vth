@@ -74,7 +74,7 @@ export function compareVersions(left: string, right: string): -1 | 0 | 1 | null 
 // Trusted addresses and checksums
 // ---------------------------------------------------------------------------------------------
 
-export const REPOSITORY = "EquitySI/vector-trading";
+export const REPOSITORY = "EquitySI/vth-oss";
 export const LATEST_RELEASE_API = `https://api.github.com/repos/${REPOSITORY}/releases/latest`;
 export const RELEASES_PAGE_URL = `https://github.com/${REPOSITORY}/releases/latest`;
 /** Asset names of the mobile release workflow. */
