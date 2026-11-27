@@ -4,7 +4,8 @@ An alpha may declare ``data={...}`` in ``@register_alpha``. The recipe is plain 
 and nothing is read here); the application builds ``df`` from the OHLCV store when the alpha is
 run without a chosen dataset. Keys:
 
-``instruments``   panel names to read, for example ``["VN30F1M", "VN30", "BTCUSDT.PERP"]``
+``instruments``   panel names to read, for example ``["VN30F1M", "VN30", "kPEPE.PERP"]``; a name
+                  keeps its case, and one without capitals is a ticker read in capitals
 ``interval``      the panel's bar size: ``1m 5m 15m 30m 60m 120m 240m 1d``
 ``read_at``       instrument to the stored bar size to read it at (finer data is resampled up)
 ``align_to``      the instrument whose bar ends are the clock; the others are stamped on it
@@ -23,6 +24,22 @@ INTERVALS = INTERVAL_SECONDS
 KEYS = ("instruments", "interval", "read_at", "align_to", "tolerance_hours", "start", "end")
 
 
+def _name(text: str) -> str:
+    """An instrument name as written (``kPEPE.PERP``, a base58 pool), or, when it has no capital
+    letter, the ticker it names in capitals (``btcusdt`` is ``BTCUSDT``)."""
+    name = text.strip()
+    return name if any(c.isupper() for c in name) else name.upper()
+
+
+def _spelled_as(text: str, instruments: list[str]) -> str | None:
+    """The instrument ``text`` names: the same name, else the same name in another case."""
+    name = _name(text)
+    if name in instruments:
+        return name
+    folded = name.upper()
+    return next((i for i in instruments if i.upper() == folded), None)
+
+
 def validate(data: Any) -> dict[str, Any]:
     """The recipe in its canonical form, or a ``ConfigError`` that says what to fix."""
     if not isinstance(data, dict):
@@ -39,7 +56,7 @@ def validate(data: Any) -> dict[str, Any]:
         or not all(isinstance(n, str) for n in names)
     ):
         raise ConfigError("data['instruments'] must be a non-empty list of instrument names.")
-    out: dict[str, Any] = {"instruments": list(dict.fromkeys(n.strip().upper() for n in names))}
+    out: dict[str, Any] = {"instruments": list(dict.fromkeys(_name(n) for n in names))}
     interval = data.get("interval")
     if interval is not None:
         if interval not in INTERVALS:
@@ -51,22 +68,26 @@ def validate(data: Any) -> dict[str, Any]:
     if read_at:
         if not isinstance(read_at, dict):
             raise ConfigError("data['read_at'] must map an instrument to a bar size.")
-        fixed = {str(k).strip().upper(): v for k, v in read_at.items()}
-        for name, size in fixed.items():
-            if name not in out["instruments"]:
+        fixed: dict[str, Any] = {}
+        for key, size in read_at.items():
+            name = str(key).strip()
+            spelled = _spelled_as(name, out["instruments"])
+            if spelled is None:
                 raise ConfigError(f"data['read_at'] names {name}, which is not in the instruments.")
             if size not in INTERVALS:
                 raise ConfigError(
                     f"data['read_at'] {name}: '{size}' is unknown. "
                     f"Use one of {', '.join(INTERVALS)}."
                 )
+            fixed[spelled] = size
         out["read_at"] = fixed
     clock = data.get("align_to")
     if clock:
-        clock = str(clock).strip().upper()
-        if clock not in out["instruments"]:
-            raise ConfigError(f"data['align_to'] {clock} is not in the instruments.")
-        out["align_to"] = clock
+        name = str(clock).strip()
+        spelled = _spelled_as(name, out["instruments"])
+        if spelled is None:
+            raise ConfigError(f"data['align_to'] {name} is not in the instruments.")
+        out["align_to"] = spelled
     tolerance = data.get("tolerance_hours")
     if tolerance is not None:
         if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or tolerance <= 0:
