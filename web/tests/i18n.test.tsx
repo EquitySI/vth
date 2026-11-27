@@ -84,6 +84,13 @@ describe("dictionaries", () => {
     }
   });
 
+  it("installs pbt only from a checkout, never from a package index name", () => {
+    for (const messages of [en, viMessages]) {
+      expect(messages["setup.notFound"]).toContain("`pip install .`");
+      for (const text of Object.values(messages)) expect(text.replaceAll("pip install .", "")).not.toContain("pip install");
+    }
+  });
+
   it("vi really is Vietnamese where prose is expected", () => {
     expect(viMessages["nav.overview"]).toBe("Tổng quan");
     expect(viMessages["setup.title"]).toBe("Cài đặt");
@@ -122,7 +129,7 @@ describe("terminology rule: quant, trading and platform terms stay English in vi
     ["overview.instrumentsBars", "bars"],
     ["setup.sub", "pbt"],
     ["setup.pbtPath", "pbt"],
-    ["setup.notFound", "pip install vector-trading"],
+    ["setup.notFound", "pip install ."],
     ["setup.notFound", "maturin build"],
     ["setup.notFound", "PATH"],
     ["setup.pbtPlaceholder", "PATH"],
@@ -322,7 +329,7 @@ describe("pages follow the locale", () => {
     renderApp("/setup");
     expect(h1()).toBe("Setup");
     expect(await screen.findByText(/pbt was not found\. Install it with/)).toBeInTheDocument();
-    expect(screen.getByText("pip install vector-trading").tagName).toBe("CODE");
+    expect(screen.getByText("pip install .").tagName).toBe("CODE");
     expect(screen.getByText("Path of pbt")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("search PATH")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Browse…" })).toHaveLength(2);
@@ -330,7 +337,7 @@ describe("pages follow the locale", () => {
     switchTo("Tiếng Việt");
     expect(h1()).toBe("Cài đặt");
     expect(screen.getByText(/Không tìm thấy pbt\. Hãy cài bằng/)).toBeInTheDocument();
-    expect(screen.getByText("pip install vector-trading").tagName).toBe("CODE");
+    expect(screen.getByText("pip install .").tagName).toBe("CODE");
     expect(screen.getByText("maturin build").tagName).toBe("CODE");
     expect(screen.getByText("Đường dẫn của pbt")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("tìm trong PATH")).toBeInTheDocument();

@@ -73,7 +73,7 @@ export const vi: Messages = {
   // setup
   "setup.title": "Cài đặt",
   "setup.sub": "Ứng dụng chạy chương trình dòng lệnh pbt cho mọi thao tác.",
-  "setup.notFound": "Không tìm thấy pbt. Hãy cài bằng `pip install vector-trading` (hoặc build wheel bằng `maturin build`), rồi chọn file `pbt` bên dưới, hoặc để trống đường dẫn để tìm trong PATH.",
+  "setup.notFound": "Không tìm thấy pbt. Hãy cài bằng `pip install .` trong thư mục mã nguồn của dự án (hoặc build wheel bằng `maturin build`), rồi chọn file `pbt` bên dưới, hoặc để trống đường dẫn để tìm trong PATH.",
   "setup.pbtPath": "Đường dẫn của pbt",
   "setup.pbtPlaceholder": "tìm trong PATH",
   "setup.dataDir": "Thư mục dữ liệu (alphas, datasets, runs)",
