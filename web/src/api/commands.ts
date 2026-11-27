@@ -197,11 +197,40 @@ export const mergeDatasets = (b: { datasets: string[]; mode?: string; how?: stri
   ]);
 export const datasetQuotes = (id: string) => run<{ items: Schemas["QuoteModel"][] }>(["data", "quotes", id]);
 
-export const startDownload = (b: Schemas["DownloadRequestModel"], label: string, onDone?: DoneHook) =>
-  startJob("download", label, [
-    "data", "download", "--source", b.source, "--market", b.market, "--symbols", b.symbols.join(","), "--id", b.dataset_id,
-    ...opt("interval", b.interval), ...opt("start", b.start), ...opt("end", b.end), ...opt("mode", b.mode), ...opt("scale", b.scale),
-  ], { meta: { dataset_id: b.dataset_id }, onDone });
+/** One source and market of a download; `symbol_map` names vendor symbols in the dataset. */
+export interface DownloadLeg {
+  source: string;
+  market: string;
+  symbols: string[];
+  symbol_map?: Record<string, string>;
+  scale?: number | null;
+}
+
+/** A download of one source (`source`, `market`, `symbols`) or of several `legs`. */
+export interface DownloadBody extends Partial<DownloadLeg> {
+  dataset_id: string;
+  legs?: DownloadLeg[];
+  interval?: string;
+  start?: string | null;
+  end?: string | null;
+  mode?: string;
+  live?: boolean;
+}
+
+export function downloadArgv(b: DownloadBody) {
+  const what = b.legs
+    ? ["--legs", json(b.legs)]
+    : ["--source", b.source, "--market", b.market, "--symbols", (b.symbols ?? []).join(",")];
+  const named = b.legs ? [] : Object.entries(b.symbol_map ?? {}).flatMap(([raw, name]) => ["--symbol-map", `${raw}=${name}`]);
+  return [
+    "data", "download", ...what, "--id", b.dataset_id,
+    ...opt("interval", b.interval), ...opt("start", b.start), ...opt("end", b.end), ...opt("mode", b.mode),
+    ...(b.legs ? [] : opt("scale", b.scale)), ...named,
+  ];
+}
+
+export const startDownload = (b: DownloadBody, label: string, onDone?: DoneHook) =>
+  startJob("download", label, downloadArgv(b), { meta: { dataset_id: b.dataset_id }, onDone });
 export const startRefresh = (id: string, onDone?: DoneHook) =>
   startJob("download", `refresh ${id}`, ["data", "refresh", id], { meta: { dataset_id: id }, onDone });
 export const startLive = (id: string) => startJob("live", `live ${id}`, ["data", "live", id], { meta: { dataset_id: id } });
