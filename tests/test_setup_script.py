@@ -1,9 +1,11 @@
 """Tests for setup.sh environment setup script (Spec 18 §2, DOC-01)."""
 
 import os
+import re
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,8 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SETUP_SH = REPO_ROOT / "setup.sh"
 BASH_PATH = shutil.which("bash") or "/bin/bash"
+CLI_LINE = re.compile(r'^\s*run_cmd "(vth [^"]*)"$', re.MULTILINE)
+SAMPLE_PANEL_LINE = re.compile(r'^SAMPLE_PANEL="([^"$]+)"$', re.MULTILINE)
 
 
 def run_setup(
@@ -270,3 +274,63 @@ def test_setup_smoke_test_failure_exits_nonzero(tmp_path: Path) -> None:
     result = run_setup(env=custom_env)
     assert result.returncode != 0
     assert "Command failed: vth backtest -a sample_momentum --no-save --json" in result.stderr
+
+
+def setup_cli_lines() -> list[str]:
+    """Every ``run_cmd "vth ..."`` line of setup.sh, in script order."""
+    return CLI_LINE.findall(SETUP_SH.read_text())
+
+
+def isolated_cli_env(home: Path) -> dict[str, str]:
+    """The test's environment with HOME and VT_HOME in ``home`` and no other VT_ or XDG_ value."""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("VT_", "XDG_"))
+    }
+    env["HOME"] = str(home)
+    env["VT_HOME"] = str(home)
+    env["PATH"] = f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}"
+    return env
+
+
+def test_setup_cli_lines_cover_steps_5_and_6() -> None:
+    """The extraction finds the sample, version, validate and backtest lines (Spec 18 §2.1)."""
+    lines = setup_cli_lines()
+    for expected in ("vth data sample", "vth version", "vth data validate", "vth backtest"):
+        assert any(line == expected or line.startswith(f"{expected} ") for line in lines), (
+            f"setup.sh has no run_cmd line for {expected!r}; found {lines}"
+        )
+
+
+@pytest.mark.integration
+def test_setup_cli_lines_run_with_the_built_cli(tmp_path: Path) -> None:
+    """Every vth line of setup.sh exits 0 with the built CLI in a copy of alphas/."""
+    lines = setup_cli_lines()
+    assert lines, "setup.sh has no run_cmd \"vth ...\" line"
+    cli = Path(sys.executable).parent / "vth"
+    assert cli.is_file(), f"{cli} is missing: install the package (make install)"
+
+    home = tmp_path / "home"
+    shutil.copytree(REPO_ROOT / "alphas", home / "alphas")
+    env = isolated_cli_env(home)
+    failures = []
+    for line in lines:
+        proc = subprocess.run(
+            [BASH_PATH, "-c", line],
+            cwd=str(home),
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=300,
+            check=False,
+        )
+        if proc.returncode != 0:
+            failures.append(f"{line}\n  exit {proc.returncode}: {proc.stdout}{proc.stderr}")
+    assert not failures, "setup.sh lines failed with the built CLI:\n" + "\n".join(failures)
+
+    sample_panel = SAMPLE_PANEL_LINE.search(SETUP_SH.read_text())
+    assert sample_panel, "setup.sh sets no SAMPLE_PANEL path"
+    assert (home / sample_panel.group(1)).is_file(), (
+        f"vth data sample wrote no {sample_panel.group(1)}, the file step 5 checks"
+    )
