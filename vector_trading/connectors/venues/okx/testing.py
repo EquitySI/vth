@@ -69,7 +69,7 @@ MARKS: dict[str, Decimal] = {
 
 _TERMINAL = frozenset({"filled", "canceled", "mmp_canceled"})
 _OPEN_STATES = frozenset({"live", "partially_filled"})
-_FIRST_ORDER_ID = 680800019749904384
+_FIRST_ORDER_ID = 100000000000000001
 _FIRST_BILL_ID = 744876980
 _FIRST_TRADE_ID = 744876981
 _MAX_LIMIT = 100
