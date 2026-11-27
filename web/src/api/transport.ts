@@ -1,4 +1,4 @@
-/** How a command reaches `pbt`: through the gateway over HTTP (browser) or a Tauri command (app).
+/** How a command reaches `vth`: through the gateway over HTTP (browser) or a Tauri command (app).
  *  Nothing else in the UI knows which one is in use. */
 
 export interface CliError {

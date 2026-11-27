@@ -1,6 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
 
-/** Runs `pbt <argv>` through the gateway (the browser tests seed and clean up with commands). */
+/** Runs `vth <argv>` through the gateway (the browser tests seed and clean up with commands). */
 export const cli = (request: APIRequestContext, argv: string[]) =>
   request.post("/api/v1/cli", { data: { argv } });
 

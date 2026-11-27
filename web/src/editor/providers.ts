@@ -49,7 +49,7 @@ export async function ask(
     const reply = (await editorAsk(kind, model.getValue(), position.lineNumber, position.column - 1, dataset)) as Reply;
     return mine === sequence ? reply : null; // a newer request replaced this one
   } catch {
-    return null; // the command failed or pbt is down: show nothing rather than an error
+    return null; // the command failed or vth is down: show nothing rather than an error
   }
 }
 

@@ -1,4 +1,4 @@
-/** One function per `pbt` command the UI uses. The shapes are the `data` of the command, which
+/** One function per `vth` command the UI uses. The shapes are the `data` of the command, which
  *  is what the REST routes used to return (types come from the generated schema for now). */
 import type { Schemas } from "./client";
 import { flag, opt, params, run } from "./cli";
