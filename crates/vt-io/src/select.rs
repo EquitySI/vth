@@ -264,19 +264,35 @@ impl Filter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::{BarMeta, Store};
     use polars::prelude::{Column, DataFrame, IntoLazy};
+    use tempfile::TempDir;
+    use vt_core::panel::datetime_series;
 
     const POOL: &str = "solana:Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE";
+    const EVM: &str = "eth:0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640";
 
-    fn kept(selection: &Selection) -> Vec<String> {
+    /// `(instrument, symbol)` pairs as the store holds them.
+    const STORED: [(&str, &str); 5] = [
+        ("kPEPE.PERP", "kPEPE"),
+        ("BTCUSDT.PERP", "BTCUSDT"),
+        ("KPEPE_HL", "KPEPE_HL"),
+        (POOL, POOL),
+        (EVM, EVM),
+    ];
+
+    fn kept_from(rows: &[(&str, &str)], selection: &Selection) -> Vec<String> {
         let frame = DataFrame::new(
-            4,
+            rows.len(),
             vec![
                 Column::new(
                     "instrument".into(),
-                    vec!["kPEPE.PERP", "BTCUSDT.PERP", "KPEPE_HL", POOL],
+                    rows.iter().map(|r| r.0).collect::<Vec<_>>(),
                 ),
-                Column::new("symbol".into(), vec!["kPEPE", "BTCUSDT", "KPEPE_HL", POOL]),
+                Column::new(
+                    "symbol".into(),
+                    rows.iter().map(|r| r.1).collect::<Vec<_>>(),
+                ),
             ],
         )
         .unwrap();
@@ -292,6 +308,10 @@ mod tests {
             .collect()
     }
 
+    fn kept(selection: &Selection) -> Vec<String> {
+        kept_from(&STORED, selection)
+    }
+
     fn by(symbols: &[&str], instruments: &[&str]) -> Selection {
         Selection {
             symbols: symbols.iter().map(|s| (*s).to_owned()).collect(),
@@ -301,13 +321,105 @@ mod tests {
     }
 
     #[test]
-    fn names_match_as_written_and_tickers_still_match_in_any_case() {
+    fn instruments_match_as_written() {
         assert_eq!(kept(&by(&[], &["kPEPE.PERP"])), ["kPEPE.PERP"]);
         assert_eq!(kept(&by(&[], &[&format!(" {POOL} ")])), [POOL]);
-        assert_eq!(kept(&by(&["kPEPE"], &[])), ["kPEPE.PERP"]);
+        assert_eq!(kept(&by(&[], &[EVM])), [EVM]);
         assert_eq!(kept(&by(&[], &["KPEPE_HL"])), ["KPEPE_HL"]);
+    }
+
+    #[test]
+    fn symbols_match_the_symbol_or_the_instrument_as_written() {
+        assert_eq!(kept(&by(&["kPEPE"], &[])), ["kPEPE.PERP"]);
+        assert_eq!(kept(&by(&["kPEPE.PERP"], &[])), ["kPEPE.PERP"]);
+        assert_eq!(kept(&by(&[POOL], &[])), [POOL]);
+    }
+
+    #[test]
+    fn tickers_stored_in_capitals_match_in_any_case() {
         assert_eq!(kept(&by(&[], &["btcusdt.perp"])), ["BTCUSDT.PERP"]);
+        assert_eq!(kept(&by(&[], &["BtcUsdt.Perp"])), ["BTCUSDT.PERP"]);
         assert_eq!(kept(&by(&["btcusdt"], &[])), ["BTCUSDT.PERP"]);
+        assert_eq!(kept(&by(&[], &["kpepe_hl"])), ["KPEPE_HL"]);
+    }
+
+    #[test]
+    fn a_mixed_case_name_in_another_case_matches_nothing() {
         assert!(kept(&by(&[], &["kpepe.perp"])).is_empty());
+        assert!(kept(&by(&[], &["KPEPE.PERP"])).is_empty());
+        assert!(kept(&by(&["KPEPE"], &[])).is_empty());
+        assert!(kept(&by(&[], &[&POOL.to_lowercase()])).is_empty());
+        assert!(kept(&by(&[], &[&EVM.to_uppercase()])).is_empty());
+        assert!(kept(&by(&[], &["NOPE"])).is_empty());
+    }
+
+    #[test]
+    fn with_both_spellings_stored_the_capitals_match_only_themselves() {
+        let rows = [("kPEPE.PERP", "kPEPE"), ("KPEPE.PERP", "KPEPE")];
+        assert_eq!(kept_from(&rows, &by(&[], &["KPEPE.PERP"])), ["KPEPE.PERP"]);
+        assert_eq!(kept_from(&rows, &by(&["KPEPE"], &[])), ["KPEPE.PERP"]);
+        // the old rule (upper case) is kept, so the mixed spelling also finds the capitals
+        assert_eq!(
+            kept_from(&rows, &by(&[], &["kPEPE.PERP"])),
+            ["kPEPE.PERP", "KPEPE.PERP"]
+        );
+    }
+
+    #[test]
+    fn several_values_widen_and_blank_values_are_ignored() {
+        assert_eq!(
+            kept(&by(&[], &["kPEPE.PERP", "btcusdt.perp", "  "])),
+            ["kPEPE.PERP", "BTCUSDT.PERP"]
+        );
+        assert_eq!(kept(&by(&["kPEPE"], &["KPEPE_HL"])), Vec::<String>::new());
+    }
+
+    fn bars(symbol: &str) -> DataFrame {
+        let ends: Vec<i64> = (1..=3)
+            .map(|i| 1_794_787_200_000_000_000 + i * 60_000_000_000)
+            .collect();
+        let n = ends.len();
+        DataFrame::new(
+            n,
+            vec![
+                datetime_series("datetime", ends).unwrap().into(),
+                Column::new("symbol".into(), vec![symbol.to_owned(); n]),
+                Column::new("open".into(), vec![1.0; n]),
+                Column::new("high".into(), vec![2.0; n]),
+                Column::new("low".into(), vec![0.5; n]),
+                Column::new("close".into(), vec![1.5; n]),
+                Column::new("volume".into(), vec![10.0; n]),
+            ],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_delete_removes_only_the_names_it_matches() {
+        let dir = TempDir::new().unwrap();
+        let store = Store::open(dir.path());
+        for name in ["kPEPE.PERP", "BTCUSDT", EVM] {
+            let meta = BarMeta {
+                source: "test".into(),
+                market: "crypto".into(),
+                interval: "1m".into(),
+                suffix: String::new(),
+                scale: None,
+            };
+            store.ingest(&bars(name), &meta).unwrap();
+        }
+        assert_eq!(store.remove(&by(&[], &["kpepe.perp"])).unwrap(), 0);
+        assert_eq!(store.remove(&by(&[], &["kPEPE.PERP"])).unwrap(), 3);
+        assert_eq!(store.remove(&by(&["btcusdt"], &[])).unwrap(), 3);
+        let left = store.select(&Selection::default()).unwrap();
+        let names: Vec<&str> = left
+            .column("instrument")
+            .unwrap()
+            .str()
+            .unwrap()
+            .iter()
+            .flatten()
+            .collect();
+        assert_eq!(names, [EVM, EVM, EVM]);
     }
 }

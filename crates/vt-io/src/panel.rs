@@ -820,46 +820,201 @@ mod tests {
         assert!(err.contains("not in the selection"), "{err}");
     }
 
-    #[test]
-    fn mixed_case_names_are_selected_as_written_and_tickers_in_any_case_still_match() {
+    const POOL: &str = "solana:Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE";
+    const EVM: &str = "eth:0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640";
+
+    /// Minute bars of a mixed-case perp, a base58 pool, an all-lowercase EVM pool, a ticker
+    /// stored in capitals and an upper-case alias; daily bars of the ticker too.
+    fn case_store() -> (TempDir, Store) {
         let dir = TempDir::new().unwrap();
         let store = Store::open(dir.path());
         let ends: Vec<i64> = (1..=5).map(|i| T0 + i * MIN).collect();
-        let pool = "solana:Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE";
         put(&store, "kPEPE.PERP", "perp", "1m", &ends, 1.0);
-        put(&store, pool, "dex", "1m", &ends, 2.0);
-        put(&store, "BTCUSDT", "spot", "1m", &ends, 3.0);
-        put(&store, "KPEPE_HL", "perp", "1m", &ends, 4.0);
-        let panel = store
-            .panel(&PanelSelection {
-                select: select(&["kPEPE.PERP", pool, "btcusdt", "KPEPE_HL"]),
-                interval: Some("1m".into()),
-                read_at: BTreeMap::from([("btcusdt".to_owned(), "1m".to_owned())]),
-                align_to: Some("kPEPE.PERP".into()),
-                ..PanelSelection::default()
-            })
-            .unwrap();
-        let names: Vec<&str> = panel
+        put(&store, POOL, "dex", "1m", &ends, 2.0);
+        put(&store, EVM, "dex", "1m", &ends, 3.0);
+        put(&store, "BTCUSDT", "spot", "1m", &ends, 4.0);
+        put(&store, "BTCUSDT", "spot", "1d", &[T0], 4.0);
+        put(&store, "KPEPE_HL", "perp", "1m", &ends, 5.0);
+        (dir, store)
+    }
+
+    fn names(panel: &Panel) -> Vec<&str> {
+        panel
             .instruments
             .iter()
             .map(|i| i.instrument.as_str())
-            .collect();
-        assert_eq!(names, ["BTCUSDT", "KPEPE_HL", "kPEPE.PERP", pool]);
-        let clock: Vec<&str> = panel
+            .collect()
+    }
+
+    fn clocks(panel: &Panel) -> Vec<&str> {
+        panel
             .instruments
             .iter()
             .filter(|i| i.clock)
             .map(|i| i.instrument.as_str())
-            .collect();
-        assert_eq!(clock, ["kPEPE.PERP"]);
-        let err = store
+            .collect()
+    }
+
+    #[test]
+    fn instruments_are_selected_as_written_and_tickers_in_any_case() {
+        let (_dir, store) = case_store();
+        let panel = store
             .panel(&PanelSelection {
-                select: select(&["KPEPE.PERP"]),
+                select: select(&["kPEPE.PERP", POOL, EVM, "btcusdt", "KPEPE_HL"]),
+                interval: Some("1m".into()),
+                ..PanelSelection::default()
+            })
+            .unwrap();
+        assert_eq!(
+            names(&panel),
+            ["BTCUSDT", "KPEPE_HL", EVM, "kPEPE.PERP", POOL]
+        );
+        let symbols: BTreeSet<&str> = panel
+            .frame
+            .column("symbol")
+            .unwrap()
+            .str()
+            .unwrap()
+            .iter()
+            .flatten()
+            .collect();
+        assert_eq!(symbols.len(), 5);
+        assert!(
+            symbols.contains("kPEPE.PERP") && symbols.contains(POOL),
+            "{symbols:?}"
+        );
+    }
+
+    #[test]
+    fn a_missing_name_is_reported_as_the_caller_wrote_it() {
+        let (_dir, store) = case_store();
+        let err = |names: &[&str]| {
+            store
+                .panel(&PanelSelection {
+                    select: select(names),
+                    interval: Some("1m".into()),
+                    ..PanelSelection::default()
+                })
+                .unwrap_err()
+                .to_string()
+        };
+        let e = err(&["kPEPE.PERP", "kpepe.perp"]);
+        assert!(e.contains("kpepe.perp is not in the store"), "{e}");
+        let e = err(&["kPEPE.PERP", "KPEPE.PERP", &POOL.to_lowercase()]);
+        assert!(e.contains("KPEPE.PERP, solana:czfq"), "{e}");
+        assert!(e.contains("are not in the store"), "{e}");
+        let e = err(&["KPEPE.PERP"]);
+        assert!(e.contains("matches no bars"), "{e}");
+    }
+
+    #[test]
+    fn read_at_keys_resolve_like_the_instruments() {
+        let (_dir, store) = case_store();
+        let read = |key: &str, size: &str| {
+            store.panel(&PanelSelection {
+                select: select(&["kPEPE.PERP", "btcusdt"]),
+                interval: Some("1m".into()),
+                align_to: Some("kPEPE.PERP".into()),
+                read_at: BTreeMap::from([(key.to_owned(), size.to_owned())]),
+                ..PanelSelection::default()
+            })
+        };
+        let btc_read_at = |panel: &Panel| {
+            let btc = panel
+                .instruments
+                .iter()
+                .find(|i| i.instrument == "BTCUSDT")
+                .unwrap();
+            (btc.read_at.clone(), btc.stamped)
+        };
+        // BTCUSDT is stored at 1m and 1d: without read_at the panel's size is read
+        assert_eq!(btc_read_at(&read("x", "1m").unwrap()), ("1m".into(), false));
+        assert_eq!(
+            btc_read_at(&read("btcusdt", "1d").unwrap()),
+            ("1d".into(), true)
+        );
+        assert_eq!(
+            btc_read_at(&read("BTCUSDT", "1d").unwrap()),
+            ("1d".into(), true)
+        );
+        let e = read("btcusdt", "60m").unwrap_err().to_string();
+        assert!(e.contains("BTCUSDT is not stored at 60m"), "{e}");
+        // a mixed-case key is matched as written; in another case it names no instrument
+        let e = read("kPEPE.PERP", "1d").unwrap_err().to_string();
+        assert!(e.contains("kPEPE.PERP is not stored at 1d"), "{e}");
+        assert!(read("KPEPE.PERP", "1d").is_ok());
+    }
+
+    #[test]
+    fn align_to_resolves_like_the_instruments() {
+        let (_dir, store) = case_store();
+        let clock = |name: &str| {
+            store.panel(&PanelSelection {
+                select: select(&["kPEPE.PERP", POOL, "btcusdt"]),
+                interval: Some("1m".into()),
+                align_to: Some(name.into()),
+                read_at: BTreeMap::from([("btcusdt".to_owned(), "1m".to_owned())]),
+                ..PanelSelection::default()
+            })
+        };
+        assert_eq!(clocks(&clock("kPEPE.PERP").unwrap()), ["kPEPE.PERP"]);
+        assert_eq!(clocks(&clock(&format!(" {POOL} ")).unwrap()), [POOL]);
+        assert_eq!(clocks(&clock("btcusdt").unwrap()), ["BTCUSDT"]);
+        for wrong in ["kpepe.perp", "KPEPE.PERP", "NOPE"] {
+            let e = clock(wrong).unwrap_err().to_string();
+            assert!(
+                e.contains(&format!("align_to '{wrong}' is not in the selection")),
+                "{e}"
+            );
+        }
+    }
+
+    #[test]
+    fn with_both_spellings_stored_each_resolves_to_its_own_bars() {
+        let dir = TempDir::new().unwrap();
+        let store = Store::open(dir.path());
+        let ends: Vec<i64> = (1..=5).map(|i| T0 + i * MIN).collect();
+        put(&store, "kPEPE.PERP", "perp", "1m", &ends, 1.0);
+        put(&store, "KPEPE.PERP", "perp", "1m", &ends, 100.0);
+        let panel = |names: &[&str], clock: &str| {
+            store
+                .panel(&PanelSelection {
+                    select: select(names),
+                    interval: Some("1m".into()),
+                    align_to: Some(clock.into()),
+                    ..PanelSelection::default()
+                })
+                .unwrap()
+        };
+        let upper = panel(&["KPEPE.PERP"], "KPEPE.PERP");
+        assert_eq!(names(&upper), ["KPEPE.PERP"]);
+        // the mixed spelling also selects the capitals (the old rule), the clock is its own
+        let mixed = panel(&["kPEPE.PERP"], "kPEPE.PERP");
+        assert_eq!(names(&mixed), ["KPEPE.PERP", "kPEPE.PERP"]);
+        assert_eq!(clocks(&mixed), ["kPEPE.PERP"]);
+        let mixed = panel(&["kPEPE.PERP"], "KPEPE.PERP");
+        assert_eq!(clocks(&mixed), ["KPEPE.PERP"]);
+    }
+
+    #[test]
+    fn a_mixed_case_name_in_two_markets_is_refused() {
+        let dir = TempDir::new().unwrap();
+        let store = Store::open(dir.path());
+        let ends: Vec<i64> = (1..=5).map(|i| T0 + i * MIN).collect();
+        put(&store, "kPEPE.PERP", "perp", "1m", &ends, 1.0);
+        put(&store, "kPEPE.PERP", "perp-usdc", "1m", &ends, 2.0);
+        let e = store
+            .panel(&PanelSelection {
+                select: select(&["kPEPE.PERP"]),
+                interval: Some("1m".into()),
                 ..PanelSelection::default()
             })
             .unwrap_err()
             .to_string();
-        assert!(err.contains("matches no bars"), "{err}");
+        assert!(
+            e.contains("kPEPE.PERP exists in several markets (perp, perp-usdc)"),
+            "{e}"
+        );
     }
 
     #[test]
