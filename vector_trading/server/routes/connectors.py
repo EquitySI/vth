@@ -55,7 +55,11 @@ class AuthBody(BaseModel):
 
 
 class OrderBody(BaseModel):
-    """``POST .../orders``: ``dry_run`` defaults to true; only an explicit false sends."""
+    """``POST .../orders``: ``dry_run`` defaults to true; only an explicit false sends.
+
+    ``reference_price`` is a floor on the value of a MARKET order: it can raise the value the
+    service reads at the venue touch, never lower it.
+    """
 
     model_config = ConfigDict(extra="forbid")
 

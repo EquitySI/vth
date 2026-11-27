@@ -8,10 +8,20 @@ path to a venue write around the guard.
 Live guard (C7). ``submit`` is a dry run unless the caller passes ``dry_run=False``. A real
 submit needs: no halt file, ``max_order_value`` set and not exceeded, ``live_enabled`` when the
 account is ``LIVE`` (a ``SANDBOX`` account needs only the cap), an authenticated session, a
-locally valid request and the optional daily caps. A dry run evaluates the same checks and
-returns ``would_submit``; a real submit raises the first failing guard, naming it in
+trusted price, a locally valid request and the optional daily caps. A dry run evaluates the same
+checks and returns ``would_submit``; a real submit raises the first failing guard, naming it in
 ``details``, before any venue write. The halt file, ``live_enabled`` and the cap are read again
 right before the write, after the venue round trips of the guard.
+
+Valuation (D8). The service values every order itself (``valuation``): a BUY LIMIT at its limit,
+a SELL LIMIT at ``max(limit, bid)`` and a MARKET order at the ask (BUY) or the bid (SELL), read
+from the venue after the account lock is held. The caller's ``reference_price`` is a floor: it
+can raise a MARKET order's value, never lower it. That one price feeds the MARKET
+``min_notional`` check, ``max_order_value``, the daily caps and the check right before the send.
+An order that needs a touch and has none that is usable is refused as ``CONNECTOR_CONFIG`` with
+``details.field = "valuation"`` and a ``details.reason``; a dry run shows check ``valuation``
+false. A BUY MARKET can still cost more than its value (depth, movement), a SELL can fill above
+it, and fees are not in it.
 
 Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<connector>-<account>
 .orders.jsonl`` (0600). One lock per account serializes ``submit`` and ``cancel``: a file lock
@@ -51,7 +61,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Final, TypeVar
 
-from vector_trading.connectors import registry
+from vector_trading.connectors import registry, valuation
 from vector_trading.connectors.auth import AuthMachine
 from vector_trading.connectors.base import Connector
 from vector_trading.connectors.credentials import (
@@ -77,7 +87,6 @@ from vector_trading.connectors.models import (
     Environment,
     FieldKind,
     OrderRequest,
-    OrderType,
     Quote,
 )
 from vector_trading.services.bots._lock import FileLock
@@ -105,6 +114,22 @@ _ORDER_KEYS: Final = frozenset(
         "note",
     }
 )
+
+#: What to do about each reason an order has no trusted price (Spec 33 D8).
+_VALUATION_FIXES: Final = {
+    "unsupported": "the connector reads no venue touch, so only a BUY LIMIT order can be valued.",
+    "missing": "the venue returned no touch. Retry when the book has a bid and an ask.",
+    "symbol": "the venue's touch is for another symbol. Fix the connector.",
+    "inverted": (
+        "the venue's touch is not a positive, finite bid below the ask. Retry when the book is "
+        "normal."
+    ),
+    "stale": (
+        f"the venue's touch is more than {valuation.QUOTE_MAX_AGE.seconds} s from the service "
+        "clock. Check the clock and retry."
+    ),
+    "inexact": "the order value would need rounding. Use fewer digits in qty or the prices.",
+}
 
 
 def utc_now() -> datetime:
@@ -176,6 +201,9 @@ class OrderAudit:
                 "ok": bool(risk.get("ok", False)),
                 "cap": risk.get("cap"),
                 "order_value": risk.get("order_value"),
+                "price": risk.get("price"),
+                "price_source": risk.get("price_source"),
+                "quote": None if risk.get("quote") is None else dict(risk["quote"]),
                 "checks": [
                     {
                         "name": str(item["name"]),
@@ -219,7 +247,15 @@ class _Attempt:
     """What a submit has learned so far, for the audit row of a failure."""
 
     risk: dict[str, Any] = field(
-        default_factory=lambda: {"ok": False, "cap": None, "order_value": None, "checks": []}
+        default_factory=lambda: {
+            "ok": False,
+            "cap": None,
+            "order_value": None,
+            "price": None,
+            "price_source": None,
+            "quote": None,
+            "checks": [],
+        }
     )
     sent: bool = False
 
@@ -255,6 +291,16 @@ def _decimal_arg(name: str, value: Any) -> Decimal | None:
     if not number.is_finite() or number <= 0:
         raise ConnectorConfigError(f"{name} must be greater than zero.", field=name)
     return number
+
+
+def _unvalued(request: OrderRequest, reason: str) -> ConnectorConfigError:
+    """The refusal of an order without a trusted price; ``details.reason`` names why."""
+    return ConnectorConfigError(
+        f"order {request.client_order_id} for {request.symbol} has no trusted price "
+        f"({reason}): {_VALUATION_FIXES.get(reason, '')} Nothing was sent.",
+        field="valuation",
+        details={"reason": reason},
+    )
 
 
 def _count_arg(name: str, value: Any) -> int | None:
@@ -772,12 +818,18 @@ class ConnectorService:
         if not cls.capabilities.supports_quote:
             return None
         connector, _ = await self._authenticated(ref)
+        return await self._read_touch(connector, document.connector, symbol, at)
+
+    async def _read_touch(
+        self, connector: Connector, connector_id: str, symbol: str, at: datetime | None
+    ) -> Quote | None:
+        """One touch read; a venue error keeps its code and a non-``Quote`` is a config error."""
         answer = await self._venue(connector.quote(symbol, at=at))
         if answer is None:
             return None
         if not isinstance(answer, Quote):
             raise ConnectorConfigError(
-                f"connector '{document.connector}' declares supports_quote but returned "
+                f"connector '{connector_id}' declares supports_quote but returned "
                 f"{type(answer).__name__}, not a Quote. Fix the connector.",
                 field="quote",
             )
@@ -929,10 +981,13 @@ class ConnectorService:
     # ------------------------------------------------------------------ orders
 
     def _sent_today(self, target: str, now: datetime) -> tuple[set[str], Decimal]:
-        """Client order ids that reached the venue today (UTC) and their summed order value."""
+        """Client order ids that reached the venue today (UTC) and their summed order value.
+
+        The sum is exact (``valuation.exact_sum``): ``InexactValue`` when it would round.
+        """
         day = format_audit_timestamp(now)[:10]
         ids: set[str] = set()
-        total = Decimal("0")
+        values: list[Decimal] = []
         for row in self.audit(target).read():
             if row.get("action") != "submit" or not row.get("sent"):
                 continue
@@ -943,9 +998,11 @@ class ConnectorService:
                 continue
             ids.add(order_id)
             value = (row.get("risk") or {}).get("order_value")
+            if value is None:
+                continue
             with contextlib.suppress(InvalidOperation, TypeError):
-                total += Decimal(str(value)) if value is not None else Decimal("0")
-        return ids, total
+                values.append(Decimal(str(value)))
+        return ids, valuation.exact_sum(values)
 
     async def submit(
         self,
@@ -957,11 +1014,13 @@ class ConnectorService:
     ) -> dict[str, Any]:
         """Check the live guard and, only with ``dry_run=False``, send the order.
 
-        ``reference_price`` values a ``MARKET`` order against the caps and its ``min_notional``
-        check; the same decimal string may travel in the order mapping as ``reference_price``,
-        and the explicit argument wins. Without either, the account's position mark is used, and
-        with neither the order cannot be valued, which a real submit refuses. The result
-        carries ``dry_run``, ``would_submit``, ``risk``, ``problems`` and, after a send, ``ack``.
+        The service values the order at a trusted price (its limit, or the venue touch it reads
+        here). ``reference_price`` is a floor on the value of a ``MARKET`` order: it can raise
+        it, never lower it, and a ``LIMIT`` order ignores it. The same decimal string may travel
+        in the order mapping as ``reference_price``; the explicit argument wins. An order that
+        needs a touch and has no usable one is refused, check ``valuation``. The result carries
+        ``dry_run``, ``would_submit``, ``risk`` (with ``price``, ``price_source`` and ``quote``),
+        ``problems`` and, after a send, ``ack``.
         """
         ref = AccountRef.parse(target)
         request, order_price = _order_and_reference(order)
@@ -1081,28 +1140,40 @@ class ConnectorService:
             check("authenticated", True, "the session is authenticated")
 
         constraints = await self._venue(connector.constraints(request.symbol))
-        price: Decimal | None
-        if request.type is OrderType.LIMIT:
-            price = request.limit_price
-        elif price_hint is not None:
-            price = price_hint
-        elif authenticated:
-            snapshot = await self._venue(connector.account())
-            marks = {item.symbol: item.market_price for item in snapshot.positions}
-            price = marks.get(request.symbol)
-        else:
-            price = None
-        if request.type is OrderType.MARKET:
-            check(
-                "reference_price",
-                price is not None,
-                f"valued at {price}" if price is not None else "no price to value the order",
-                ConnectorConfigError(
-                    f"the MARKET order for {request.symbol} cannot be valued against the cap. "
-                    "Pass a reference price.",
-                    field="reference_price",
-                ),
-            )
+        quote: Quote | None = None
+        reason: str | None = None
+        if valuation.needs_touch(request):
+            if not cls.capabilities.supports_quote:
+                reason = "unsupported"
+            elif not authenticated:
+                reason = "missing"
+            else:
+                now = self._clock()
+                quote = await self._read_touch(connector, document.connector, request.symbol, now)
+                reason = valuation.touch_problem(quote, symbol=constraints.symbol, now=now)
+            if quote is not None:
+                touch = quote.to_dict()
+                attempt.risk["quote"] = {key: touch[key] for key in ("bid", "ask", "at")}
+        price: Decimal | None = None
+        source: str | None = None
+        order_value: Decimal | None = None
+        if reason is None:
+            trusted = valuation.trusted_price(request, quote, price_hint)
+            if trusted is None:
+                reason = "missing"
+            else:
+                price, source = trusted
+                attempt.risk.update(price=str(price), price_source=source)
+                try:
+                    order_value = valuation.order_value(request.qty, price)
+                except valuation.InexactValue:
+                    reason = "inexact"
+        check(
+            "valuation",
+            reason is None,
+            f"valued at {price} ({source})" if reason is None else f"no trusted price: {reason}",
+            _unvalued(request, reason or ""),
+        )
 
         not_applicable = constraints.not_applicable(request, market_price=price)
         violations = constraints.ok(request, market_price=price)
@@ -1112,10 +1183,12 @@ class ConnectorService:
             if not problems
             else "; ".join(item["message"] for item in problems)
         )
+        if price is not None:
+            detail += f" at price {price}"
         if not_applicable:
             detail += (
                 f" (not applicable: {', '.join(not_applicable)}; "
-                "a MARKET order needs a reference price to value it)"
+                "the order has no trusted price to value it)"
             )
         check(
             "constraints",
@@ -1128,8 +1201,57 @@ class ConnectorService:
             ),
         )
 
-        order_value = None if price is None else request.qty * price
         attempt.risk["order_value"] = None if order_value is None else str(order_value)
+
+        def exactly(step: Callable[[], None]) -> None:
+            try:
+                with valuation.exactly():
+                    step()
+            except valuation.InexactValue:
+                detail = "no trusted price: inexact (a cap sum would need rounding)"
+                check("valuation", False, detail, _unvalued(request, "inexact"))
+
+        exactly(lambda: self._check_caps(ref, document, request, order_value, cap, check))
+
+        ok = all(item["ok"] for item in checks)
+        attempt.risk["ok"] = ok
+        result: dict[str, Any] = {
+            "key": ref.key,
+            "environment": document.environment.value,
+            "dry_run": dry_run,
+            "would_submit": ok,
+            "request": request.to_dict(),
+            "risk": dict(attempt.risk),
+            "problems": problems,
+        }
+        if dry_run:
+            return result
+        exactly(lambda: self._recheck_at_send(ref, request, order_value, check))
+        attempt.sent = True
+        ack = await self._venue(connector.submit(request))
+        logger.info(
+            "account %s order %s sent: %s%s",
+            ref.key,
+            request.client_order_id,
+            ack.status.value,
+            " (duplicate)" if ack.duplicate else "",
+        )
+        result["ack"] = ack.to_dict()
+        return result
+
+    def _check_caps(
+        self,
+        ref: AccountRef,
+        document: AccountDocument,
+        request: OrderRequest,
+        order_value: Decimal | None,
+        cap: Decimal | None,
+        check: Callable[[str, bool, str, ConnectorError | None], None],
+    ) -> None:
+        """``max_order_value`` and the daily caps on the trusted ``order_value``.
+
+        The caller runs it in ``valuation.exactly()``: the sums and the differences are exact.
+        """
         if order_value is not None and cap is not None:
             check(
                 "order_value",
@@ -1195,32 +1317,6 @@ class ConnectorService:
                     ],
                 ),
             )
-
-        ok = all(item["ok"] for item in checks)
-        attempt.risk["ok"] = ok
-        result: dict[str, Any] = {
-            "key": ref.key,
-            "environment": document.environment.value,
-            "dry_run": dry_run,
-            "would_submit": ok,
-            "request": request.to_dict(),
-            "risk": dict(attempt.risk),
-            "problems": problems,
-        }
-        if dry_run:
-            return result
-        self._recheck_at_send(ref, request, order_value, check)
-        attempt.sent = True
-        ack = await self._venue(connector.submit(request))
-        logger.info(
-            "account %s order %s sent: %s%s",
-            ref.key,
-            request.client_order_id,
-            ack.status.value,
-            " (duplicate)" if ack.duplicate else "",
-        )
-        result["ack"] = ack.to_dict()
-        return result
 
     def _recheck_at_send(
         self,

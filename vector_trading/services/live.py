@@ -11,9 +11,11 @@ connector's normalized instrument constraints (D10) and submitted through
 This module does not repeat the D8 guard: the halt file, ``live_enabled``, the account caps and
 the daily caps are decided by the service at submit time, and a refused submit is reported in
 ``errors``. The only checks here are the command's own. A run acts on a bar within
-``2 x interval`` of the clock; the cap and the local notional checks are valued at the decision
-bar's close, which the report records as ``reference_price`` and ``order_value``. A venue fill can
-differ from that local estimate.
+``2 x interval`` of the clock; the run's own sizing and local notional checks use the decision
+bar's close, which the report records as ``reference_price``. The service values each MARKET
+order at the venue touch, with that close only as a floor, and the report's ``order_value`` is
+the service's value. An order with no usable touch is refused and stops a real run. A venue fill
+can differ from either.
 
 There is no loop and no scheduler. ``client_order_id`` is
 ``<connector>-<account>-<bar_epoch>-<symbol>-<n>``, so a second run on one bar repeats the same
