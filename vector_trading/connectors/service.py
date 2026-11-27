@@ -1203,15 +1203,15 @@ class ConnectorService:
 
         attempt.risk["order_value"] = None if order_value is None else str(order_value)
 
-        def exactly(step: Callable[[], None]) -> None:
+        def run_exactly(step: Callable[[], None]) -> None:
             try:
                 with valuation.exactly():
                     step()
             except valuation.InexactValue:
-                detail = "no trusted price: inexact (a cap sum would need rounding)"
-                check("valuation", False, detail, _unvalued(request, "inexact"))
+                note = "no trusted price: inexact (a cap sum would need rounding)"
+                check("valuation", False, note, _unvalued(request, "inexact"))
 
-        exactly(lambda: self._check_caps(ref, document, request, order_value, cap, check))
+        run_exactly(lambda: self._check_caps(ref, document, request, order_value, cap, check))
 
         ok = all(item["ok"] for item in checks)
         attempt.risk["ok"] = ok
@@ -1226,7 +1226,7 @@ class ConnectorService:
         }
         if dry_run:
             return result
-        exactly(lambda: self._recheck_at_send(ref, request, order_value, check))
+        run_exactly(lambda: self._recheck_at_send(ref, request, order_value, check))
         attempt.sent = True
         ack = await self._venue(connector.submit(request))
         logger.info(
