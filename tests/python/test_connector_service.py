@@ -11,7 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -31,11 +31,13 @@ from vector_trading.connectors.errors import (
 from vector_trading.connectors.fake import OTP_CODE, FakeConnector, FakeOtpConnector
 from vector_trading.connectors.models import (
     AccountSnapshot,
+    Capabilities,
     ConnectorConfig,
     Constraints,
     Environment,
     OrderAck,
     OrderRequest,
+    Quote,
 )
 from vector_trading.connectors.service import ConnectorService
 
@@ -111,6 +113,21 @@ class NoPositions(FakeConnector):
     async def account(self) -> AccountSnapshot:
         snapshot = await super().account()
         return replace(snapshot, positions=())
+
+
+class NoTouch(FakeConnector):
+    """A venue that reads no touch, so only a BUY LIMIT order can be valued."""
+
+    capabilities: ClassVar[Capabilities] = replace(FakeConnector.capabilities, supports_quote=False)
+
+
+class CheapTouch(FakeConnector):
+    """A touch of 999.95 / 1000.05, so 0.001 BTCUSDT is worth less than min_notional 10."""
+
+    async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
+        touch = await super().quote(symbol, at=at)
+        assert touch is not None
+        return replace(touch, bid=Decimal("999.95"), ask=Decimal("1000.05"))
 
 
 class LeakyVenue(FakeConnector):
@@ -386,7 +403,7 @@ async def test_a_sandbox_account_sends_with_a_cap_and_no_live_enabled(
     await ready(svc, max_order_value="1000")
     plan = await svc.submit("fake:main", BUY)
     assert plan["would_submit"] is True
-    assert plan["risk"]["order_value"] == "310.00"
+    assert plan["risk"]["order_value"] == "310.0005"
     assert await writes(svc) == 0
 
     result = await svc.submit("fake:main", BUY, dry_run=False)
@@ -465,14 +482,14 @@ async def test_an_order_above_the_cap_is_a_constraint_before_the_venue(
     assert caught.value.details["guard"] == "order_value"
     assert caught.value.problems[0]["field"] == "max_order_value"
     assert caught.value.problems[0]["message"] == (
-        "order c1 is worth 310.00, above max_order_value 100 by 210.00"
+        "order c1 is worth 310.0005, above max_order_value 100 by 210.0005"
     )
     assert await writes(svc) == 0
     (row,) = audit_rows(svc)
     assert row["error"]["code"] == "ORDER_CONSTRAINT"
     assert row["sent"] is False
     assert row["risk"]["cap"] == "100"
-    assert row["risk"]["order_value"] == "310.00"
+    assert row["risk"]["order_value"] == "310.0005"
     assert row["risk"]["ok"] is False
 
 
@@ -525,38 +542,35 @@ async def test_daily_notional_cap(svc: ConnectorService) -> None:
     assert caught.value.code == "ORDER_CONSTRAINT"
     assert caught.value.problems[0]["field"] == "max_notional_per_day"
     assert caught.value.problems[0]["message"] == (
-        "today's notional would be 620.00, above max_notional_per_day 500 by 120.00"
+        "today's notional would be 620.0010, above max_notional_per_day 500 by 120.0010"
     )
     assert await writes(svc) == 1
     assert audit_rows(svc)[-1]["error"]["code"] == "ORDER_CONSTRAINT"
 
 
 @sync
-async def test_a_market_order_needs_a_price_to_be_valued(
+async def test_a_market_order_on_a_flat_account_is_valued_at_the_touch(
     tmp_path: Path, store: MemoryStore, clock: Clock
 ) -> None:
     svc = make(tmp_path, store, clock, {"fake": NoPositions})
     await ready(svc, max_order_value="1000")
-    with pytest.raises(ConnectorConfigError) as caught:
-        await svc.submit("fake:main", BUY, dry_run=False)
-    assert caught.value.details["guard"] == "reference_price"
-    assert await writes(svc) == 0
     result = await svc.submit("fake:main", BUY, dry_run=False, reference_price="30000")
-    assert result["risk"]["order_value"] == "300.00"
+    assert (result["risk"]["order_value"], result["risk"]["price_source"]) == ("310.0005", "ask")
     assert await writes(svc) == 1
 
 
 @sync
 async def test_a_market_order_below_min_notional_is_refused_before_the_venue(
-    svc: ConnectorService,
+    tmp_path: Path, store: MemoryStore, clock: Clock
 ) -> None:
+    svc = make(tmp_path, store, clock, {"fake": CheapTouch})
     await ready(svc, max_order_value="1000")
     order = {**BUY, "qty": "0.001", "reference_price": "1"}
     with pytest.raises(ConstraintViolation) as caught:
         await svc.submit("fake:main", order, dry_run=False)
     assert caught.value.details["guard"] == "constraints"
     assert caught.value.problems == [
-        {"field": "qty", "message": "notional 0.001 is below min_notional 10."}
+        {"field": "qty", "message": "notional 1.00005 is below min_notional 10."}
     ]
     assert await writes(svc) == 0
 
@@ -565,11 +579,11 @@ async def test_a_market_order_below_min_notional_is_refused_before_the_venue(
 async def test_a_market_order_without_a_price_reports_the_notional_not_applicable(
     tmp_path: Path, store: MemoryStore, clock: Clock
 ) -> None:
-    svc = make(tmp_path, store, clock, {"fake": NoPositions})
+    svc = make(tmp_path, store, clock, {"fake": NoTouch})
     await ready(svc, max_order_value="1000")
     result = await svc.submit("fake:main", BUY)
     checks = {item["name"]: item for item in result["risk"]["checks"]}
-    assert checks["reference_price"]["ok"] is False
+    assert checks["valuation"]["ok"] is False
     assert checks["constraints"]["ok"] is True
     assert "not applicable: min_notional" in checks["constraints"]["detail"]
     assert await writes(svc) == 0
@@ -581,9 +595,9 @@ async def test_the_order_may_carry_its_reference_price(svc: ConnectorService) ->
     with pytest.raises(ConnectorConfigError) as caught:
         await svc.submit("fake:main", {**BUY, "reference_price": 20000.0})
     assert caught.value.details["field"] == "reference_price"
-    result = await svc.submit("fake:main", {**BUY, "reference_price": "20000"}, dry_run=False)
-    assert result["risk"]["order_value"] == "200.00"
-    assert audit_rows(svc)[0]["risk"]["order_value"] == "200.00"
+    result = await svc.submit("fake:main", {**BUY, "reference_price": "40000"}, dry_run=False)
+    assert result["risk"]["order_value"] == "400.00"
+    assert audit_rows(svc)[0]["risk"]["order_value"] == "400.00"
     assert await writes(svc) == 1
 
 
@@ -620,7 +634,7 @@ async def test_an_unauthenticated_real_submit_is_auth_required(
     plan = await svc.submit("fake-otp:main", BUY)
     checks = {item["name"]: item["ok"] for item in plan["risk"]["checks"]}
     assert checks["authenticated"] is False
-    assert checks["reference_price"] is False
+    assert checks["valuation"] is False
     with pytest.raises(AuthRequired) as caught:
         await svc.submit("fake-otp:main", BUY, dry_run=False)
     assert caught.value.details["step"]["id"] == "credentials"
@@ -729,7 +743,15 @@ async def test_audit_rows_have_explicit_fields_mode_0600_and_no_secret(
     for row in rows:
         assert set(row) - {"result", "error"} == AUDIT_KEYS
         assert ("result" in row) != ("error" in row)
-        assert set(row["risk"]) == {"ok", "cap", "order_value", "checks"}
+        assert set(row["risk"]) == {
+            "ok",
+            "cap",
+            "order_value",
+            "price",
+            "price_source",
+            "quote",
+            "checks",
+        }
         assert row["at"].endswith("Z")
         assert row["latency_ms"] == 0
     assert rows[3]["result"] == {"key": "fake:main", "client_order_id": "lim", "canceled": True}
@@ -954,6 +976,6 @@ async def test_a_cap_lowered_during_the_guard_stops_the_send(
     assert caught.value.details["guard"] == "order_value"
     assert caught.value.problems[0]["field"] == "max_order_value"
     assert caught.value.problems[0]["message"] == (
-        "order c1 is worth 310.00, above max_order_value 100 by 210.00"
+        "order c1 is worth 310.0005, above max_order_value 100 by 210.0005"
     )
     assert await writes(svc) == 0

@@ -1,0 +1,323 @@
+{
+  "day": {
+    "fake:main": {
+      "notional": "941.00055",
+      "sent_orders": "5"
+    },
+    "notouch:main": {
+      "notional": "200.00",
+      "sent_orders": "1"
+    }
+  },
+  "events": {
+    "e01-buy-market-low-reference": {
+      "code": "ORDER_CONSTRAINT",
+      "failed_checks": [
+        "order_value"
+      ],
+      "field": "max_order_value",
+      "order_value": "31000.05",
+      "outcome": "refused",
+      "price": "31000.05",
+      "price_source": "ask",
+      "reason": null
+    },
+    "e02-sell-market-low-reference": {
+      "code": "ORDER_CONSTRAINT",
+      "failed_checks": [
+        "order_value"
+      ],
+      "field": "max_order_value",
+      "order_value": "61999.90",
+      "outcome": "refused",
+      "price": "30999.95",
+      "price_source": "bid",
+      "reason": null
+    },
+    "e03-sell-limit-below-bid": {
+      "code": "ORDER_CONSTRAINT",
+      "failed_checks": [
+        "order_value"
+      ],
+      "field": "max_order_value",
+      "order_value": "30999.95",
+      "outcome": "refused",
+      "price": "30999.95",
+      "price_source": "bid",
+      "reason": null
+    },
+    "e04-sell-limit-above-bid": {
+      "code": null,
+      "failed_checks": [],
+      "field": null,
+      "order_value": "320.00",
+      "outcome": "sent",
+      "price": "32000",
+      "price_source": "limit",
+      "reason": null
+    },
+    "e05-buy-limit": {
+      "code": null,
+      "failed_checks": [],
+      "field": null,
+      "order_value": "200.00",
+      "outcome": "sent",
+      "price": "20000",
+      "price_source": "limit",
+      "reason": null
+    },
+    "e06-buy-market-reference-below-touch": {
+      "code": null,
+      "failed_checks": [],
+      "field": null,
+      "order_value": "310.0005",
+      "outcome": "sent",
+      "price": "31000.05",
+      "price_source": "ask",
+      "reason": null
+    },
+    "e07-sell-market-reference-above-touch": {
+      "code": null,
+      "failed_checks": [],
+      "field": null,
+      "order_value": "80.000",
+      "outcome": "sent",
+      "price": "40000",
+      "price_source": "reference_price",
+      "reason": null
+    },
+    "e08-repeated-id": {
+      "code": null,
+      "failed_checks": [],
+      "field": null,
+      "order_value": "310.0005",
+      "outcome": "sent",
+      "price": "31000.05",
+      "price_source": "ask",
+      "reason": null
+    },
+    "e09-repeated-id-other-content": {
+      "code": "ORDER_DUPLICATE",
+      "failed_checks": [],
+      "field": null,
+      "order_value": "620.0010",
+      "outcome": "refused",
+      "price": "31000.05",
+      "price_source": "ask",
+      "reason": null
+    },
+    "e10-dry-run": {
+      "code": null,
+      "failed_checks": [],
+      "field": null,
+      "order_value": "62.00010",
+      "outcome": "would_submit",
+      "price": "31000.05",
+      "price_source": "ask",
+      "reason": null
+    },
+    "e11-unsupported": {
+      "code": "CONNECTOR_CONFIG",
+      "failed_checks": [
+        "valuation"
+      ],
+      "field": "valuation",
+      "order_value": null,
+      "outcome": "refused",
+      "price": null,
+      "price_source": null,
+      "reason": "unsupported"
+    },
+    "e12-no-touch-buy-limit": {
+      "code": null,
+      "failed_checks": [],
+      "field": null,
+      "order_value": "200.00",
+      "outcome": "sent",
+      "price": "20000",
+      "price_source": "limit",
+      "reason": null
+    },
+    "e13-missing": {
+      "code": "CONNECTOR_CONFIG",
+      "failed_checks": [
+        "valuation"
+      ],
+      "field": "valuation",
+      "order_value": null,
+      "outcome": "refused",
+      "price": null,
+      "price_source": null,
+      "reason": "missing"
+    },
+    "e14-symbol": {
+      "code": "CONNECTOR_CONFIG",
+      "failed_checks": [
+        "valuation"
+      ],
+      "field": "valuation",
+      "order_value": null,
+      "outcome": "refused",
+      "price": null,
+      "price_source": null,
+      "reason": "symbol"
+    },
+    "e15-inverted-zero-bid": {
+      "code": "CONNECTOR_CONFIG",
+      "failed_checks": [
+        "valuation"
+      ],
+      "field": "valuation",
+      "order_value": null,
+      "outcome": "refused",
+      "price": null,
+      "price_source": null,
+      "reason": "inverted"
+    },
+    "e16-inverted-nan-ask": {
+      "code": "CONNECTOR_CONFIG",
+      "failed_checks": [
+        "valuation"
+      ],
+      "field": "valuation",
+      "order_value": null,
+      "outcome": "refused",
+      "price": null,
+      "price_source": null,
+      "reason": "inverted"
+    },
+    "e17-inverted-crossed": {
+      "code": "CONNECTOR_CONFIG",
+      "failed_checks": [
+        "valuation"
+      ],
+      "field": "valuation",
+      "order_value": null,
+      "outcome": "refused",
+      "price": null,
+      "price_source": null,
+      "reason": "inverted"
+    },
+    "e18-stale": {
+      "code": "CONNECTOR_CONFIG",
+      "failed_checks": [
+        "valuation"
+      ],
+      "field": "valuation",
+      "order_value": null,
+      "outcome": "refused",
+      "price": null,
+      "price_source": null,
+      "reason": "stale"
+    },
+    "e19-future": {
+      "code": "CONNECTOR_CONFIG",
+      "failed_checks": [
+        "valuation"
+      ],
+      "field": "valuation",
+      "order_value": null,
+      "outcome": "refused",
+      "price": null,
+      "price_source": null,
+      "reason": "stale"
+    },
+    "e20-inexact": {
+      "code": "CONNECTOR_CONFIG",
+      "failed_checks": [
+        "valuation"
+      ],
+      "field": "valuation",
+      "order_value": null,
+      "outcome": "refused",
+      "price": "31000.050000000000000000000000000000000000000000000000000000000001",
+      "price_source": "reference_price",
+      "reason": "inexact"
+    },
+    "e21-daily-cap": {
+      "code": "ORDER_CONSTRAINT",
+      "failed_checks": [
+        "max_notional_per_day"
+      ],
+      "field": "max_notional_per_day",
+      "order_value": "93.00015",
+      "outcome": "refused",
+      "price": "31000.05",
+      "price_source": "ask",
+      "reason": null
+    },
+    "e22-touch-five-seconds-old": {
+      "code": null,
+      "failed_checks": [],
+      "field": null,
+      "order_value": "31.00005",
+      "outcome": "sent",
+      "price": "31000.05",
+      "price_source": "ask",
+      "reason": null
+    }
+  },
+  "mismatches": [],
+  "venue": {
+    "fake:main": {
+      "filled_notional": "403.000",
+      "orders": [
+        {
+          "client_order_id": "c2",
+          "limit_price": null,
+          "qty": "0.001",
+          "side": "BUY",
+          "status": "FILLED",
+          "type": "MARKET"
+        },
+        {
+          "client_order_id": "m1",
+          "limit_price": null,
+          "qty": "0.01",
+          "side": "BUY",
+          "status": "FILLED",
+          "type": "MARKET"
+        },
+        {
+          "client_order_id": "m2",
+          "limit_price": null,
+          "qty": "0.002",
+          "side": "SELL",
+          "status": "FILLED",
+          "type": "MARKET"
+        },
+        {
+          "client_order_id": "t4",
+          "limit_price": "32000",
+          "qty": "0.01",
+          "side": "SELL",
+          "status": "NEW",
+          "type": "LIMIT"
+        },
+        {
+          "client_order_id": "t5",
+          "limit_price": "20000",
+          "qty": "0.01",
+          "side": "BUY",
+          "status": "NEW",
+          "type": "LIMIT"
+        }
+      ],
+      "writes": "5"
+    },
+    "notouch:main": {
+      "filled_notional": "0",
+      "orders": [
+        {
+          "client_order_id": "n2",
+          "limit_price": "20000",
+          "qty": "0.01",
+          "side": "BUY",
+          "status": "NEW",
+          "type": "LIMIT"
+        }
+      ],
+      "writes": "1"
+    }
+  }
+}

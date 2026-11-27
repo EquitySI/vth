@@ -60,7 +60,11 @@ def ready(pbt: Pbt, home: Path) -> Pbt:
     return pbt
 
 
-def add_account(pbt: Pbt, *, auth: bool = True, enable: bool = False) -> None:
+#: An account cap above the fake's 0.5 BTC sell at its 30999.95 bid (15499.975).
+TOUCH_CAP = "20000"
+
+
+def add_account(pbt: Pbt, *, auth: bool = True, enable: bool = False, cap: str = "1000") -> None:
     out = pbt(
         "connectors", "add", "fake", "--account", "main", "--env", "sandbox",
         "--fields-file", "-", "--json", input=CREDENTIALS,
@@ -70,8 +74,7 @@ def add_account(pbt: Pbt, *, auth: bool = True, enable: bool = False) -> None:
         assert pbt("connectors", "auth", "fake:main", "--json").code == 0
     if enable:
         assert (
-            pbt("connectors", "enable", "fake:main", "--max-order-value", "1000", "--json").code
-            == 0
+            pbt("connectors", "enable", "fake:main", "--max-order-value", cap, "--json").code == 0
         )
 
 
@@ -123,7 +126,7 @@ def audit_rows(home: Path, connector: str = "fake", account: str = "main") -> li
 
 
 def test_a_dry_run_reports_every_key_and_sends_nothing(ready: Pbt, home: Path) -> None:
-    add_account(ready, enable=True)
+    add_account(ready, enable=True, cap=TOUCH_CAP)
     out = live(ready, "--max-order-value", "1000")
     data = data_of(out)
     assert set(data) == KEYS
@@ -239,27 +242,26 @@ def test_max_order_value_reduces_an_intent(ready: Pbt, home: Path) -> None:
 # -- the reference price and the cap --------------------------------------------------------------
 
 
-def test_the_cap_uses_the_decision_close_not_the_venue_fill(ready: Pbt) -> None:
-    """The sample close is ~139; the fake fills BTCUSDT at 31000. The cap follows the close."""
-    add_account(ready, enable=True)
-    run = data_of(live(ready, "--max-order-value", "1000", send=True))
-    order = next(row for row in run["orders"] if row["symbol"] == "BTCUSDT")
-    intent = next(row for row in run["intents"] if row["symbol"] == "BTCUSDT")
-    assert order["reference_price"] == intent["reference_price"]
-    reference = Decimal(order["reference_price"])
-    order_value = Decimal(order["order_value"])
-    assert reference < Decimal("1000")
-    assert order_value == Decimal(order["qty"]) * reference
-    assert order_value <= Decimal("1000")
-    checks = {check["name"]: check for check in order["checks"]}
-    assert checks["order_value"]["ok"] is True
-    assert str(order_value) in checks["order_value"]["detail"]
+def test_the_account_cap_uses_the_touch_not_the_decision_close(ready: Pbt, home: Path) -> None:
+    """The sample close is ~139; the fake's BTCUSDT touch is 30999.95 / 31000.05.
 
-    fills = data_of(ready("connectors", "fills", "fake:main", "--json"))["fills"]
-    fill = next(row for row in fills if row["symbol"] == "BTCUSDT")
-    assert Decimal(fill["price"]) == Decimal("31000")
-    assert Decimal(fill["qty"]) * Decimal(fill["price"]) == Decimal("15500")
-    assert order_value < Decimal("15500")
+    The run sizes and passes the close, but the service values the order at the touch, so the
+    BTCUSDT sell of 0.5 is worth 15499.975, above the account cap of 1000, and is not sent.
+    """
+    add_account(ready, enable=True)
+    run = refused_run(live(ready, "--max-order-value", "1000", send=True), 1)
+    intent = next(row for row in run["intents"] if row["symbol"] == "BTCUSDT")
+    assert Decimal(intent["reference_price"]) < Decimal("1000")
+    assert intent["delta_qty"] == -0.5
+    btc = next(row for row in audit_rows(home) if row["request"]["symbol"] == "BTCUSDT")
+    assert btc["sent"] is False
+    assert btc["error"]["code"] == "ORDER_CONSTRAINT"
+    assert btc["risk"]["order_value"] == "15499.975"
+    assert (btc["risk"]["price"], btc["risk"]["price_source"]) == ("30999.95", "bid")
+    error = next(row for row in run["errors"] if row["client_order_id"] == btc["client_order_id"])
+    assert error["details"]["guard"] == "order_value"
+    assert "15499.975" in error["message"]
+    assert all(order["symbol"] != "BTCUSDT" for order in fake_orders(home)["orders"].values())
 
 
 def test_the_reference_price_comes_from_the_requested_bar(ready: Pbt, home: Path) -> None:
@@ -344,7 +346,7 @@ def test_signal_and_dry_run_agree_on_weights_and_quantities(ready: Pbt, home: Pa
 def test_a_second_live_run_reports_duplicate_and_does_not_grow_the_book(
     ready: Pbt, home: Path
 ) -> None:
-    add_account(ready, enable=True)
+    add_account(ready, enable=True, cap=TOUCH_CAP)
     first = data_of(live(ready, "--max-order-value", "1000", send=True))
     second = data_of(live(ready, "--max-order-value", "1000", send=True))
     assert first["orders"] and second["orders"]

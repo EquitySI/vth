@@ -228,6 +228,28 @@ def test_live_guard_refusal_names_the_missing_guard(client: TestClient) -> None:
     assert SECRET not in resp.text
 
 
+def test_the_reference_price_cannot_lower_the_value(
+    client: TestClient, service: ConnectorService
+) -> None:
+    add(client, max_order_value="1000")
+    authed(client)
+    order = {**ORDER, "qty": "1"}
+    plan = client.post(f"{acct()}/orders", json={"order": order, "reference_price": "20"})
+    assert plan.status_code == 200, plan.text
+    risk = plan.json()["risk"]
+    assert (risk["order_value"], risk["price_source"]) == ("31000.05", "ask")
+    assert plan.json()["would_submit"] is False
+    resp = client.post(
+        f"{acct()}/orders",
+        json={"order": order, "reference_price": "20", "dry_run": False},
+    )
+    assert resp.status_code == 422, resp.text
+    error = resp.json()["error"]
+    assert error["kind"] == "ORDER_CONSTRAINT"
+    assert error["details"]["guard"] == "order_value"
+    assert venue(service).transport.writes == 0
+
+
 def test_delete_account(client: TestClient) -> None:
     add(client)
     gone = client.delete(acct())
