@@ -336,4 +336,4 @@ The complete plan lives in [`specs/`](specs/). Start with [`specs/00_INDEX.md`](
 
 ## ⚖️ License & Open Source Commitment
 
-This project is released under the **Apache 2.0 License**. It is 100% free and open-source for personal, academic, and commercial use, with zero proprietary enterprise paywalls.
+This project is released under the **MIT License** (see [`LICENSE`](LICENSE)). It is 100% free and open-source for personal, academic, and commercial use, with zero proprietary enterprise paywalls.
