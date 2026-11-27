@@ -111,6 +111,21 @@ can only reduce rows.
 DNSE (`dnse`, section 6b) is the preferred Vietnamese source: it has the realtime stream and a deeper
 minute history. The `vietnam` source below stays available.
 
+**Hosts.** The `vietnam` source reads public market data from two SSI iBoard hosts, with no key and no
+login (`vector_trading/services/sources/vietnam.py`):
+
+| Host | Requests |
+|---|---|
+| `iboard-api.ssi.com.vn` | Bar history: `GET /statistics/charts/history?resolution=&symbol=&from=&to=`, with `resolution` `1` (minute) or `1D` and `from`/`to` in Unix seconds. |
+| `iboard-query.ssi.com.vn` | Symbol lists: `GET /stock/exchange/{hose\|hnx\|upcom}` and `GET /stock/group/{group}` (kept for 30 minutes). Quotes: `GET /stock/{symbol}` for a stock or ETF, `GET /exchange-index/{symbol}` for an index. |
+
+What is sent is the symbol, the interval, the date range, the exchange or group name, and the headers
+`User-Agent: vector-trading/0.1 (research; +<project repository URL>)` (`USER_AGENT` in
+`vector_trading/services/sources/base.py`) and `Accept: application/json`. No key, login or account
+data is sent. These endpoints are **unofficial**: they serve SSI's own web price board, SSI does not
+document them for other clients, and they may change or stop answering without notice. Check SSI's
+terms of use before relying on them.
+
 | Market (`vietnam`) | Symbols | Notes |
 |---|---|---|
 | `hose` | stocks and ETFs of HOSE (about 410) | groups VN30, VN100, VNMID, VNSML, VNALL, VNDIAMOND, VNFINLEAD, VNX50; covered warrants excluded |
