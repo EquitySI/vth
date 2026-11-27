@@ -111,12 +111,22 @@ pub struct Selection {
     pub filters: Vec<Filter>,
 }
 
-fn upper(values: &[String]) -> Vec<String> {
-    values
-        .iter()
-        .map(|v| v.trim().to_uppercase())
-        .filter(|v| !v.is_empty())
-        .collect()
+/// The names a selector value matches: itself as written (`kPEPE.PERP`, a base58 pool) and its
+/// upper case, the spelling tickers are stored in (`btcusdt` finds `BTCUSDT`).
+fn spellings(values: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for value in values {
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        for spelling in [value.to_owned(), value.to_uppercase()] {
+            if !out.contains(&spelling) {
+                out.push(spelling);
+            }
+        }
+    }
+    out
 }
 
 fn any_of(column: &str, values: &[String]) -> Option<Expr> {
@@ -140,11 +150,11 @@ impl Selection {
     /// The predicate of this selection on a frame of `schema`, or `None` when it keeps all rows.
     pub fn predicate(&self, schema: &Schema) -> VtResult<Option<Expr>> {
         let mut parts: Vec<Expr> = Vec::new();
-        let symbols = upper(&self.symbols);
+        let symbols = spellings(&self.symbols);
         if let (Some(a), Some(b)) = (any_of("instrument", &symbols), any_of("symbol", &symbols)) {
             parts.push(a.or(b));
         }
-        if let Some(e) = any_of("instrument", &upper(&self.instruments)) {
+        if let Some(e) = any_of("instrument", &spellings(&self.instruments)) {
             parts.push(e);
         }
         if let Some(e) = any_of("market", &self.markets) {
@@ -248,5 +258,56 @@ impl Filter {
             Op::IsNull => base.is_null(),
             Op::NotNull => base.is_not_null(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use polars::prelude::{Column, DataFrame, IntoLazy};
+
+    const POOL: &str = "solana:Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE";
+
+    fn kept(selection: &Selection) -> Vec<String> {
+        let frame = DataFrame::new(
+            4,
+            vec![
+                Column::new(
+                    "instrument".into(),
+                    vec!["kPEPE.PERP", "BTCUSDT.PERP", "KPEPE_HL", POOL],
+                ),
+                Column::new("symbol".into(), vec!["kPEPE", "BTCUSDT", "KPEPE_HL", POOL]),
+            ],
+        )
+        .unwrap();
+        let predicate = selection.predicate(frame.schema()).unwrap().unwrap();
+        let out = frame.lazy().filter(predicate).collect().unwrap();
+        out.column("instrument")
+            .unwrap()
+            .str()
+            .unwrap()
+            .iter()
+            .flatten()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn by(symbols: &[&str], instruments: &[&str]) -> Selection {
+        Selection {
+            symbols: symbols.iter().map(|s| (*s).to_owned()).collect(),
+            instruments: instruments.iter().map(|s| (*s).to_owned()).collect(),
+            ..Selection::default()
+        }
+    }
+
+    #[test]
+    fn names_match_as_written_and_tickers_still_match_in_any_case() {
+        assert_eq!(kept(&by(&[], &["kPEPE.PERP"])), ["kPEPE.PERP"]);
+        assert_eq!(kept(&by(&[], &[&format!(" {POOL} ")])), [POOL]);
+        assert_eq!(kept(&by(&["kPEPE"], &[])), ["kPEPE.PERP"]);
+        assert_eq!(kept(&by(&[], &["KPEPE_HL"])), ["KPEPE_HL"]);
+        assert_eq!(kept(&by(&[], &["btcusdt.perp"])), ["BTCUSDT.PERP"]);
+        assert_eq!(kept(&by(&["btcusdt"], &[])), ["BTCUSDT.PERP"]);
+        assert!(kept(&by(&[], &["kpepe.perp"])).is_empty());
     }
 }
