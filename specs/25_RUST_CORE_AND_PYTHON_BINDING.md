@@ -18,9 +18,9 @@ now, the application layer around the core.** The `Series` and `DataFrame` that 
 simulated account, the ledger, the risk pipeline, the metrics and the OHLCV store are Rust, using
 the Polars crate for table work. They are shipped as one Python wheel containing the extension
 module `vector_trading._core`, built from `crates/vt-py`. For now the application around them is
-Python over `_core` ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)): downloads, the alpha registry,
-backtest orchestration, optimization, the run store and paper trading are
-`vector_trading.services`, the HTTP server is `vector_trading/server/`, and the `vth` command is a
+Python over `_core` ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)): downloads, backtest
+orchestration, optimization, the run store and paper trading are `vector_trading.services`, the alpha
+registry is `vector_trading/host/`, the HTTP server is `vector_trading/server/`, and the `vth` command is a
 Typer app in `vector_trading/cli/` that calls the services ([Spec 13](13_CLI.md)). A user's Python
 code is reached through one narrow seam, the **alpha host** (`vector_trading/host/`): a registered
 alpha function `alpha(df, **params) -> Series`, a custom operator registered with `@register_ta`,
@@ -81,7 +81,7 @@ how far a parallel sweep scales ([R-18](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 | Grid, constraint, split, ranking, overfit | Rust | `vt-core` |
 | The OHLCV store: one time-major Parquet dataset per bar size, panels, resample, as-of alignment | Rust ([D-66](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `vt-io` |
 | Downloads, dataset catalog, YAML, the run store (SQLite), paper state | Python ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-58](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `vector_trading/services/` |
-| Backtest, compare, combine, check (prefix test, lookback), optimize runner, signal, paper loop | Python over `_core` ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `vector_trading/services/` |
+| Backtest, compare, check (prefix test, lookback), optimize runner, signal, paper loop (combine is not built) | Python over `_core` ([D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `vector_trading/services/` |
 | CLI commands, text and JSON rendering, NDJSON, progress bar, signals | Python (Typer) | `vector_trading/cli/` ([Spec 13](13_CLI.md)) |
 | Web UI | TypeScript | `web/` (runs `vth` commands through the gateway, [Spec 28](28_CLI_CORE_AND_CLIENTS.md)) |
 
@@ -166,7 +166,7 @@ free of `vt-io` and `vt-py`. No `cargo deny` check exists yet: the repository ha
 | Floating-point operations have a fixed order; no fast-math; parallelism only across **independent items** (sweep combinations), never inside a reduction that produces one number. | Thread-count invariance |
 | The ledger loop does not call Polars per bar; it works on flat arrays extracted once. | A Polars call costs far more than an array read |
 | Money, prices, quantities, weights are `f64` ([D-12](24_DECISIONS_AND_OPEN_QUESTIONS.md)); times are `i64` nanoseconds UTC; units in names (`slippage_bps`, `stop_loss_pct`). Rounding of quantities only in `reconciler::round_toward_zero`, of numbers for display only in the CLI's renderer (`vector_trading/cli/render.py`). | One place each |
-| The Rust crates never read environment variables; the Python settings and the CLI read them and pass explicit arguments. | No hidden inputs |
+| The Rust crates never read environment variables. In Python the settings and the CLI read them and pass explicit arguments; today the server, `connectors/registry.py` and `connectors/fake.py`, `services/bots/authority.py`, `guard.py` and `schedule_runner.py`, the chat drivers and `services/chat/modelcache.py` read them too. | No hidden inputs |
 | The Rust crates never print (`print_stdout` and `print_stderr` are denied). In Python the CLI runner prints a command's result; [Spec 13](13_CLI.md) section 7 names the other writers of stdout. **[CI]** | stdout belongs to the result |
 | Network crates (`reqwest`, `tungstenite`) only in `vt-io`'s Binance modules; no order or account endpoint path anywhere (grep test). **[CI]** | [D-34](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-26](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
 | `cargo fmt`; every module starts with `//!`; public items have doc comments with units. **[CI]** | |
@@ -316,7 +316,7 @@ the prefix test and by running twice in the invariants suite.
 | Rust unit tests | next to the code (`#[cfg(test)]`) | Worked examples E1 to E10 ([Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md)), W1 to W9 ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md)), `Series` semantics ([Spec 04](04_SERIES_AND_DATAFRAME_API.md) section 11, two-symbol isolation), indicators against reference values, metrics, calendar, grid, store, CLI output |
 | Property tests | `proptest` | The properties of [Spec 20](20_TESTING_AND_QUALITY.md) section 5, plus the prefix property of every operator and every kernel against a slow reference |
 | Golden tests | `tests/golden/` read by `cargo test` and `pytest` | [Spec 10](10_BACKTEST_ENGINE.md) section 9 scenarios, CLI Markdown and JSON snapshots (`insta`) |
-| CLI tests | `tests/cli/` | Every command group through the Typer app in process on a temporary home: the text form, the `--json` envelope, every error code and exit code, NDJSON events, the cancel path ([Spec 13](13_CLI.md) section 8) |
+| CLI tests | `tests/cli/` | Every command group through the Typer app in process on a temporary home: the text form, the `--json` envelope, every error code and exit code (`SCHEDULE_LIMIT` is checked in `tests/python/test_bots_authority.py` instead), NDJSON events, the cancel path ([Spec 13](13_CLI.md) section 8) |
 | Alpha host and Python tests | `tests/python/` | The playbook alphas run through the Python host and pass `check`; decorator rules and error cases; `Series` operators from Python (two-thread isolation of the guard); GIL release; stubs (`mypy.stubtest`). End-to-end runs of the command in a subprocess are in `tests/cli/`, as `python -m vector_trading.cli.main`; a test of the installed console script, and one where SIGTERM gives exit code 4, are not written yet |
 | Determinism | Rust and Python | Byte-identical outputs, thread-count invariance, platform agreement |
 | Invariants I1 to I10 | `tests/python/` | Not written as a suite yet: [Spec 20](20_TESTING_AND_QUALITY.md) section 4 asks for them on the real stack with the playbook alphas. I9 also needs the JSON Schema files, which do not exist ([Spec 13](13_CLI.md) section 5) |
