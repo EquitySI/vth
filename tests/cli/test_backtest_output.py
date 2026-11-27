@@ -153,3 +153,23 @@ def test_risk_flags_are_named_as_applied_and_the_run_applied_them(
     text = ready(*ARGS, *flags, "--no-save")
     assert text.code == 0, text.stderr + text.stdout
     assert expected in text.stdout.split("\n")
+
+
+def _side(assumptions: list[str]) -> str:
+    return assumptions[0].split(", ")[4]
+
+
+@pytest.mark.parametrize(
+    ("mode", "side"),
+    [((), "long/short"), (("--position-mode", "LONG_ONLY"), "long-only")],
+)
+def test_line_one_names_the_side_of_the_resolved_position_mode(
+    ready: Callable[..., Out], mode: tuple[str, ...], side: str
+) -> None:
+    out = ready(*ARGS, "-p", "binance_perp", *mode, "--json")
+    assert out.code == 0, out.stderr + out.stdout
+    assumptions = out.json()["data"]["assumptions"]
+    assert assumptions[0].startswith("Assumptions: profile binance_perp, "), assumptions[0]
+    assert _side(assumptions) == side, assumptions[0]
+    resolved = "LONG_ONLY" if mode else "LONG_SHORT"
+    assert f"position mode {resolved} and" in _risk_line(assumptions)
