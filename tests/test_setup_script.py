@@ -82,7 +82,9 @@ def test_setup_default_run_and_idempotence() -> None:
         assert line.startswith(f"[{i}/8]"), f"Line {i} did not start with [{i}/8]: {line}"
 
     assert "Verified Python" in lines1[0]
-    assert "Working directories" in lines1[3]
+    assert lines1[3].startswith(
+        ("[4/8] Created working directories", "[4/8] Working directories already exist")
+    ), lines1[3]
     assert "Next steps:" in lines1[7]
 
     # Second execution (idempotence)
@@ -96,6 +98,7 @@ def test_setup_default_run_and_idempotence() -> None:
     assert "already" in lines2[1] or "exists" in lines2[1]
     assert "already installed" in lines2[2]
     assert "already exist" in lines2[3]
+    assert lines2[4] == "[5/8] Sample panel already exists (data/sample_panel.parquet)"
     assert "Next steps:" in lines2[7]
 
 
