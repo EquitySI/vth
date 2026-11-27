@@ -6,11 +6,14 @@ import json
 import os
 import re
 import stat
+import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from vector_trading.services.bots import legacy_defaults
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.audit import BotAudit, format_audit_timestamp
 from vector_trading.services.bots.defaults import (
@@ -26,7 +29,6 @@ from vector_trading.services.bots.defaults import (
     LEGACY_FATHER_SKILLS,
     MEMORY_INDEX,
 )
-from vector_trading.services.bots import legacy_defaults
 from vector_trading.services.bots.errors import (
     BotExists,
     BotForbidden,
@@ -217,10 +219,13 @@ def test_the_new_chief_text_names_only_the_new_product_and_command() -> None:
     assert old_names.search(CHIEF_AGENT_MD) is None
     assert "this Vector Trading Harness workspace" in CHIEF_AGENT_MD
     assert "`vth bots ...`" in CHIEF_AGENT_MD
-    assert CHIEF_AGENT_MD_V2.replace("pbt", "vth").replace(
-        "this VectorTrading workspace. You manage every bot, department and\nschedule",
-        "this Vector Trading Harness workspace. You manage every bot,\ndepartment and schedule",
-    ) == CHIEF_AGENT_MD
+    assert (
+        CHIEF_AGENT_MD_V2.replace("pbt", "vth").replace(
+            "this VectorTrading workspace. You manage every bot, department and\nschedule",
+            "this Vector Trading Harness workspace. You manage every bot,\ndepartment and schedule",
+        )
+        == CHIEF_AGENT_MD
+    )
 
 
 def test_ensure_father_creates_the_exact_default_files(tmp_path: Path) -> None:
@@ -460,6 +465,49 @@ def test_ensure_father_keeps_an_edited_version_2_agent_md(tmp_path: Path, edited
     store.ensure_father()
 
     assert (father / "AGENT.md").read_bytes() == edited.encode("utf-8")
+
+
+def _run_cli(home: Path, *args: str) -> dict[str, object]:
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
+    env["VT_HOME"] = str(home)
+    env.pop("VT_BOT_ID", None)
+    env.pop("VT_BOT_ORIGIN", None)
+    done = subprocess.run(
+        [sys.executable, "-m", "vector_trading.cli.main", *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    payload = json.loads(done.stdout)
+    assert isinstance(payload, dict)
+    return _locate(payload, "data")
+
+
+def test_cli_upgrades_a_version_2_chief_and_keeps_an_edited_one(tmp_path: Path) -> None:
+    upgraded = tmp_path / "upgraded"
+    edited = tmp_path / "edited"
+    for home in (upgraded, edited):
+        _store(home).ensure_father()
+    (upgraded / "bots" / "father" / "AGENT.md").write_text(CHIEF_AGENT_MD_V2, encoding="utf-8")
+    own = CHIEF_AGENT_MD_V2 + "- My own rule.\n"
+    (edited / "bots" / "father" / "AGENT.md").write_text(own, encoding="utf-8")
+
+    assert _run_cli(upgraded, "bots", "agent", "show", "father", "--json")["text"] == (
+        CHIEF_AGENT_MD
+    )
+    assert (upgraded / "bots" / "father" / "AGENT.md").read_text(encoding="utf-8") == (
+        CHIEF_AGENT_MD
+    )
+    assert _run_cli(edited, "bots", "agent", "show", "father", "--json")["text"] == own
+    assert (edited / "bots" / "father" / "AGENT.md").read_text(encoding="utf-8") == own
+
+    platform = _run_cli(upgraded, "bots", "skills", "show", "father", "platform", "--json")
+    assert platform["builtin"] is True
+    assert "`vth runs list --json`" in str(platform["text"])
+    assert "pbt" not in str(platform["text"])
 
 
 def test_create_writes_bot_json_agent_memory_and_stats(tmp_path: Path) -> None:

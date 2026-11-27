@@ -60,7 +60,7 @@ def test_skill_texts_match_the_specification_byte_for_byte() -> None:
         MANAGE_DEPARTMENT_SKILL,
         MANAGE_BOTS_SKILL,
     ]
-    assert PLATFORM_SKILL == LEGACY_FATHER_SKILLS["platform"].replace("pbt", "vth")
+    assert LEGACY_FATHER_SKILLS["platform"].replace("pbt", "vth") == PLATFORM_SKILL
     assert sorted(BUILTIN_NAMES) == [
         "manage-bots",
         "manage-department",

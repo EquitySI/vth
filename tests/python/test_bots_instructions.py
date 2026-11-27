@@ -407,8 +407,7 @@ def test_materialize_renders_a_head_and_demotion_removes_the_department(
     assert "## Department" not in text
     assert "the head of the department" not in text
     assert (
-        "You are the bot `lead` of Vector Trading Harness. This working directory is yours."
-        in text
+        "You are the bot `lead` of Vector Trading Harness. This working directory is yours." in text
     )
     assert not (bot_dir / ".vt" / "skills" / "manage-department").exists()
     assert not (bot_dir / ".vt" / "skills" / "manage-bots").exists()
