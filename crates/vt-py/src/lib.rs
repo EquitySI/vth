@@ -37,6 +37,15 @@ fn metrics_catalog() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// Test hook: panics on purpose, so the tests prove that a Rust panic ends a command as
+/// `INTERNAL` with exit code 2 (Spec 25 section 9). Hidden: not in `__all__` or the stubs, and no
+/// code of the package calls it.
+#[pyfunction]
+#[expect(clippy::panic, reason = "the hook exists to inject a panic")]
+fn _test_panic() {
+    panic!("a panic injected by the test hook");
+}
+
 #[pymodule]
 fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
@@ -68,5 +77,12 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(schedule::schedule_check, m)?)?;
     m.add_function(wrap_pyfunction!(schedule::schedule_local_to_utc, m)?)?;
     m.add_function(wrap_pyfunction!(schedule::schedule_utc_to_local, m)?)?;
+    // `setattr`, not `add`: the hook and the class PyO3 raises a panic as (which the CLI runner
+    // catches by its exact type) stay out of `__all__`.
+    m.setattr("_test_panic", wrap_pyfunction!(_test_panic, m)?)?;
+    m.setattr(
+        "_PanicException",
+        py.get_type::<pyo3::panic::PanicException>(),
+    )?;
     Ok(())
 }
