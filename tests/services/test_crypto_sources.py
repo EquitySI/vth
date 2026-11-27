@@ -15,7 +15,7 @@ from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.services import downloads, ohlcv
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.sources import Http, describe_sources, get_source
-from vector_trading.services.sources.base import DownloadRequest
+from vector_trading.services.sources.base import Chunk, DownloadRequest
 
 NOW = datetime.now(UTC)
 
@@ -1126,3 +1126,156 @@ def test_hyperliquid_unknown_coin_500_null_and_http_post_json() -> None:
     )
     bars = source.fetch(source.plan(retry_req)[0], retry_req)
     assert len(bars) == 1 and calls["transient"] == 2  # non-null 500 still retries
+
+
+def test_dex_download_spaces_requests_and_waits_out_the_vendor_rate_limit(
+    settings: Settings,
+) -> None:
+    """``run_download`` gets a client with no delay of its own: the DEX source must ask for one."""
+    slept: list[float] = []
+    served = 0
+    limited_at: float | None = None
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal served, limited_at
+        if served == 3:  # the window is full until about a minute of waiting has passed
+            if limited_at is None:
+                limited_at = sum(slept)
+            if sum(slept) - limited_at < 55.0:
+                return httpx.Response(429, headers={"Retry-After": "0"})
+            served = 0
+        served += 1
+        newest = int(request.url.params["before_timestamp"]) // 60 * 60
+        return httpx.Response(
+            200,
+            json={"data": {"attributes": {"ohlcv_list": [[newest, 1, 2, 0.5, 1.5, 10]]}}},
+        )
+
+    end = NOW.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=2)
+    result = downloads.run_download(
+        settings,
+        {
+            "source": "dex",
+            "market": "pools",
+            "symbols": ["eth:0xabc"],
+            "interval": "1m",
+            "start": (end - timedelta(minutes=6000)).isoformat(),
+            "end": end.isoformat(),
+            "dataset_id": "dex_limited",
+        },
+        http=Http(httpx.MockTransport(handler), sleep=slept.append),
+    )
+    assert result["rows"] == 6
+    assert len([s for s in slept if 1.5 < s <= 2.1]) >= 5  # every request after the first
+
+
+def test_hyperliquid_1m_download_starts_at_the_retained_candles(settings: Settings) -> None:
+    starts: list[tuple[str, int]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode())
+        assert body["type"] == "candleSnapshot"
+        req = body["req"]
+        starts.append((req["coin"], int(req["startTime"])))
+        open_ms = (int(req["startTime"]) // 60_000 + 1) * 60_000
+        row = {"t": open_ms, "o": "1", "h": "2", "l": "1", "c": "1.5", "v": "10"}
+        return httpx.Response(200, json=[row])
+
+    logs: list[str] = []
+    downloads.run_download(  # no start: the default is a year back
+        settings,
+        {
+            "source": "hyperliquid",
+            "market": "perp-usdc",
+            "symbols": ["BTC", "ETH"],
+            "interval": "1m",
+            "dataset_id": "hl_1m",
+        },
+        log=logs.append,
+        http=mock_http(handler),
+    )
+    assert [coin for coin, _ in starts] == ["BTC", "ETH"]
+    oldest = datetime.now(UTC) - timedelta(minutes=5001)
+    assert all(start >= oldest.timestamp() * 1000 for _, start in starts)
+    assert any("starting there" in message for message in logs)
+
+
+def test_dex_volume_is_the_base_token_amount() -> None:
+    open_s = int(datetime(2024, 1, 1, tzinfo=UTC).timestamp())
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        rows = [[open_s, 1400.0, 1600.0, 1300.0, 1500.0, 3000.0]]  # volume in USD
+        return httpx.Response(200, json={"data": {"attributes": {"ohlcv_list": rows}}})
+
+    source = get_source("dex", mock_http(handler))
+    request = DownloadRequest(
+        "dex",
+        "pools",
+        ["eth:0xabc"],
+        "1d",
+        datetime(2024, 1, 1, tzinfo=UTC),
+        datetime(2024, 1, 2, tzinfo=UTC),
+    )
+    [bar] = source.fetch(Chunk("eth:0xabc", request.start, request.end), request)
+    assert bar.volume == pytest.approx(2.0)  # 3000 USD at a close of 1500 USD
+    assert any("volume" in note.lower() for note in source.notes)
+
+
+@pytest.mark.parametrize(
+    "symbol",
+    [
+        "eth:a/../..",
+        "eth:..",
+        "eth:.",
+        "eth:0xabc?x=1",
+        "eth:0xabc#frag",
+        "eth:aaa,bbb",
+        "eth:%2e%2e",
+        "eth:0x abc",
+        "../../tokens:abc",
+        "eth/pools:abc",
+    ],
+)
+def test_dex_refuses_an_id_that_would_rewrite_the_url(symbol: str) -> None:
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        return httpx.Response(200, json={"data": []})
+
+    source = get_source("dex", mock_http(handler))
+    request = DownloadRequest("dex", "pools", [symbol], "1d", NOW - timedelta(days=3), NOW)
+    with pytest.raises(ConfigError):
+        source.plan(request)
+    with pytest.raises(ConfigError):
+        source.fetch(Chunk(symbol, request.start, request.end), request)
+    with pytest.raises(ConfigError):
+        source.quotes(source.market("pools"), [symbol])
+    assert sent == []
+
+
+def test_dex_refuses_a_group_that_would_rewrite_the_url_and_keeps_real_ids() -> None:
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(200, json={"data": []})
+
+    source = get_source("dex", mock_http(handler))
+    market = source.market("pools")
+    for query in (None, "weth"):
+        with pytest.raises(ConfigError):
+            source.symbols(market, group="../../search/pools?query=zz#", query=query)
+    assert paths == []
+
+    source.symbols(market, group="sui-network")
+    assert paths == ["/api/v2/networks/sui-network/trending_pools"]
+    for symbol in (
+        "ton:EQAJ_seDWXCvKh7zObjzByO4quyDzAcaZjRgsmTnyMumXR1H-",
+        "sui-network:0xabc::pool_v3.Pool",
+        "polygon_pos:0xabc123",
+    ):
+        paths.clear()
+        source.quotes(market, [symbol])
+        network, pool = symbol.split(":", 1)
+        assert paths == [f"/api/v2/networks/{network}/pools/{pool}"]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -27,6 +28,11 @@ BASE = "https://api.geckoterminal.com/api/v2"
 KLINES = 1000  # GeckoTerminal /ohlcv limit max is 1000
 PUBLIC_HISTORY_DAYS = 180  # GeckoTerminal public API rejects requests older than 180 days (401)
 MAX_QUOTES_BATCH = 30  # /pools/multi/{addresses} accepts at most 30 addresses per request
+# After a 429 pause 5, 10, 20 and 30 s: longer than the vendor's one-minute window in total.
+RATE_LIMIT_DELAY = 5.0
+# These go into the URL path, so nothing that could change the path or the query is accepted.
+_NETWORK = re.compile(r"[a-z0-9_-]+")
+_POOL = re.compile(r"[A-Za-z0-9_.:-]+")
 _TIMEFRAME = {"1m": ("minute", "1"), "1d": ("day", "1")}
 _GROUPS = (
     ("trending", "Trending pools (all networks)"),
@@ -53,7 +59,21 @@ def _parse_pool_id(symbol: str) -> tuple[str, str]:
         raise ConfigError(
             f"DEX symbol '{symbol}' must include both network and pool address around ':'."
         )
+    _check_network(network)
+    if not _POOL.fullmatch(pool) or pool in (".", ".."):
+        raise ConfigError(
+            f"DEX symbol '{symbol}' has an invalid pool address. Use letters, digits, '_', '-', "
+            "'.' or ':'."
+        )
     return network, pool
+
+
+def _check_network(network: str) -> None:
+    if not _NETWORK.fullmatch(network):
+        raise ConfigError(
+            f"'{network}' is not a DEX network id. Use lower-case letters, digits, '_' or '-' "
+            "(for example 'eth' or 'solana')."
+        )
 
 
 def _included_dex_names(payload: dict[str, Any]) -> dict[str, str]:
@@ -112,9 +132,11 @@ class DexSource(Source):
         "Decentralized exchange liquidity pool OHLCV from GeckoTerminal public API v2 (USD)."
     )
     notes = (
-        "Public GeckoTerminal v2 endpoints (no key). Rate-limited to ~30 requests/minute.",
+        "Public GeckoTerminal v2 endpoints (no key). The vendor limits the request rate strictly.",
         "Symbols use canonical '<network>:<pool_address>' identifiers (e.g. eth:0x88e6...).",
         f"Public API OHLCV history is limited to the past {PUBLIC_HISTORY_DAYS} days; older start dates are clamped.",
+        "Volume is in base tokens, estimated as the vendor's USD volume divided by the bar's close.",
+        "A long 1m download is therefore slow: requests wait and retry.",
     )
     markets = (
         Market(
@@ -129,6 +151,12 @@ class DexSource(Source):
         ),
     )
     min_delay = 2.1
+
+    def _get(self, url: str, params: dict[str, Any] | None = None) -> Any:
+        # ``run_download`` hands every source one client without a delay, so ask on each request.
+        return self.http.get_json(
+            url, params, min_delay=self.min_delay, rate_limit_delay=RATE_LIMIT_DELAY
+        )
 
     def normalize_symbol(self, symbol: str) -> str:
         """Preserve ``<pool_address>`` casing (e.g. Solana base58); lowercase only ``<network>``."""
@@ -150,6 +178,8 @@ class DexSource(Source):
     ) -> list[SymbolInfo]:
         q = (query or "").strip()
         network_filter = group.strip().lower() if group and group != "trending" else None
+        if network_filter:
+            _check_network(network_filter)
         params: dict[str, Any] = {"include": "base_token,quote_token,dex"}
         if q:
             params["query"] = q
@@ -161,7 +191,7 @@ class DexSource(Source):
         else:
             url = f"{BASE}/networks/trending_pools"
 
-        payload = self.http.get_json(url, params) or {}
+        payload = self._get(url, params) or {}
         if not isinstance(payload, dict):
             return []
         dex_names = _included_dex_names(payload)
@@ -217,7 +247,7 @@ class DexSource(Source):
         start_s = chunk.start.timestamp()
         end_s = chunk.end.timestamp()
         try:
-            payload = self.http.get_json(
+            payload = self._get(
                 f"{BASE}/networks/{network}/pools/{pool}/ohlcv/{timeframe}",
                 {
                     "aggregate": aggregate,
@@ -240,13 +270,15 @@ class DexSource(Source):
             end = datetime.fromtimestamp(open_s + seconds, UTC)
             if end > cutoff:
                 continue
+            close = float(row[4])
             by_end[end] = Bar(
                 end,
                 float(row[1]),
                 float(row[2]),
                 float(row[3]),
-                float(row[4]),
-                float(row[5]),
+                close,
+                # row[5] is USD; the panel's volume is in base tokens
+                float(row[5]) / close if close > 0 else 0.0,
             )
         return [by_end[k] for k in sorted(by_end)]
 
@@ -266,11 +298,11 @@ class DexSource(Source):
                 orig_by_lower = {pool.lower(): orig for orig, pool in batch}
                 try:
                     if len(pools) == 1:
-                        payload = self.http.get_json(f"{BASE}/networks/{network}/pools/{pools[0]}")
+                        payload = self._get(f"{BASE}/networks/{network}/pools/{pools[0]}")
                         data = (payload or {}).get("data")
                         items = [data] if isinstance(data, dict) else []
                     else:
-                        payload = self.http.get_json(
+                        payload = self._get(
                             f"{BASE}/networks/{network}/pools/multi/{','.join(pools)}"
                         )
                         items = [
