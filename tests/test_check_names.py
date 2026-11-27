@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -380,3 +382,212 @@ def test_stale_row_number_counts_newlines_only(repo: Path) -> None:
     result = check(repo)
 
     assert result.stderr == "stale allowlist row 2\n"
+
+
+def test_a_missing_allowlist_allows_nothing(repo: Path) -> None:
+    (repo / "scripts" / "names_allowlist.tsv").unlink()
+    write(repo, "scripts/check_names.py", "PATTERN = 'pbt'\n")
+
+    result = check(repo)
+
+    assert (result.returncode, result.stderr) == (1, "")
+    assert result.stdout == r"scripts/check_names.py:1: \bpbt\b: PATTERN = 'pbt'" + "\n"
+
+
+def test_the_same_pattern_twice_on_a_line_is_one_stripped_finding(repo: Path) -> None:
+    write(repo, "notes.txt", "  \tpbt and pbt again  \n")
+
+    result = check(repo)
+
+    assert result.stdout == r"notes.txt:1: \bpbt\b: pbt and pbt again" + "\n"
+
+
+def test_untracked_files_are_checked_and_ignored_files_are_not(repo: Path) -> None:
+    write(repo, ".gitignore", "build/\n")
+    write(repo, "build/out.txt", "pbt\n")
+    write(repo, "tracked.txt", "pbt\n")
+    write(repo, "untracked.txt", "pbt\n")
+    _git(repo, "add", "tracked.txt")
+
+    result = check(repo)
+
+    assert result.stdout.splitlines() == [
+        r"tracked.txt:1: \bpbt\b: pbt",
+        r"untracked.txt:1: \bpbt\b: pbt",
+    ]
+
+
+def test_a_tracked_file_that_is_gone_is_skipped(repo: Path) -> None:
+    write(repo, "gone.txt", "pbt\n")
+    _git(repo, "add", "gone.txt")
+    (repo / "gone.txt").unlink()
+
+    result = check(repo)
+
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+def test_text_that_is_not_utf_8_is_still_checked(repo: Path) -> None:
+    write(repo, "latin1.txt", b"caf\xe9\npbt \xff\n")
+
+    result = check(repo)
+
+    assert result.returncode == 1
+    assert result.stdout.startswith(r"latin1.txt:2: \bpbt\b: pbt ")
+    assert len(result.stdout.splitlines()) == 1
+
+
+def test_a_path_given_twice_is_reported_once(repo: Path) -> None:
+    write(repo, "docs/a.md", "pbt\n")
+
+    result = check(repo, "--paths", "docs", "docs/a.md", "./docs/a.md")
+
+    assert result.stdout == r"docs/a.md:1: \bpbt\b: pbt" + "\n"
+
+
+def test_paths_are_relative_to_the_current_directory(repo: Path) -> None:
+    write(repo, "docs/a.md", "pbt\n")
+    write(repo, "a.md", "vth\n")
+    write(repo, "top.txt", "pbt\n")
+
+    in_docs = check(repo / "docs", "--paths", "a.md")
+    everything = check(repo / "docs")
+
+    assert in_docs.stdout == r"docs/a.md:1: \bpbt\b: pbt" + "\n"
+    assert everything.stdout.splitlines() == [
+        r"docs/a.md:1: \bpbt\b: pbt",
+        r"top.txt:1: \bpbt\b: pbt",
+    ]
+
+
+def test_a_lock_file_named_with_paths_is_still_skipped(repo: Path) -> None:
+    write(repo, "uv.lock", "pbt\n")
+    write(repo, "app/package-lock.json", "pbt\n")
+
+    result = check(repo, "--paths", "uv.lock", "app")
+
+    assert (result.returncode, result.stdout) == (0, "")
+
+
+@pytest.mark.parametrize("where", ["absolute", "parent"])
+def test_a_path_outside_the_repository_exits_2(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, where: str
+) -> None:
+    outside = tmp_path_factory.mktemp("outside") / "old.md"
+    outside.write_text("pbt\n")
+    given = str(outside) if where == "absolute" else os.path.relpath(outside, repo)
+
+    result = check(repo, "--paths", given)
+
+    assert result.returncode == 2
+    assert "outside the repository" in result.stderr
+    assert result.stdout == ""
+
+
+def test_without_git_exits_2(repo: Path) -> None:
+    write(repo, "notes.txt", "pbt\n")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT)],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": str(repo / "no-such-bin")},
+    )
+
+    assert (result.returncode, result.stdout) == (2, "")
+    assert "git is not installed" in result.stderr
+
+
+def test_an_allowlist_glob_is_case_sensitive(repo: Path) -> None:
+    allow(repo, "Docs/*\t.\twrong case", "docs/*.md\t.\tright case")
+    write(repo, "docs/a.md", "pbt\n")
+    write(repo, "docs/b.txt", "pbt\n")
+
+    result = check(repo)
+
+    assert result.stdout == r"docs/b.txt:1: \bpbt\b: pbt" + "\n"
+    assert result.stderr == "stale allowlist row 1\n"
+
+
+def test_every_row_that_allows_a_finding_is_used(repo: Path) -> None:
+    allow(repo, "notes.txt\tp.t\tfirst", "*.txt\t.\tsecond", "notes.txt\tnever\tthird")
+    write(repo, "notes.txt", "pbt\n")
+
+    result = check(repo)
+
+    assert (result.returncode, result.stdout) == (0, "")
+    assert result.stderr == "stale allowlist row 3\n"
+
+
+@pytest.mark.parametrize(
+    "marker", ["  <!-- names: legacy -->", "<!-- names: legacy --> ", "<!--names: legacy-->"]
+)
+def test_the_block_marker_must_be_the_whole_line(repo: Path, marker: str) -> None:
+    write(repo, "doc.md", f"{marker}\n```sh\npbt\n```\n")
+
+    result = check(repo)
+
+    assert result.stdout == r"doc.md:3: \bpbt\b: pbt" + "\n"
+
+
+def test_a_block_closes_only_at_a_fence_of_its_kind_and_length(repo: Path) -> None:
+    lines = ["<!-- names: legacy -->", "````md", "```", "~~~~", "pbt inside", "`````", "pbt after"]
+    write(repo, "doc.md", "".join(f"{line}\n" for line in lines))
+
+    result = check(repo)
+
+    assert result.stdout == r"doc.md:7: \bpbt\b: pbt after" + "\n"
+
+
+def test_an_unclosed_block_after_the_marker_runs_to_the_end(repo: Path) -> None:
+    write(repo, "doc.md", "<!-- names: legacy -->\n~~~\npbt\n\npbt again\n")
+
+    result = check(repo)
+
+    assert (result.returncode, result.stdout) == (0, "")
+
+
+def test_the_marker_allows_only_the_first_block_after_it(repo: Path) -> None:
+    text = "<!-- names: legacy -->\n```\npbt\n```\n\n```\npbt second\n```\n"
+    write(repo, "doc.md", text)
+
+    result = check(repo)
+
+    assert result.stdout == r"doc.md:7: \bpbt\b: pbt second" + "\n"
+
+
+def test_the_new_names_pass_and_the_old_ones_are_found() -> None:
+    from vector_trading import product
+
+    spec = importlib.util.spec_from_file_location("check_names", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def found(text: str) -> bool:
+        return any(pattern.search(text) for pattern in module.COMPILED)
+
+    for name in (product.PRODUCT, product.PROG, product.TUI_PROG, product.REPOSITORY):
+        assert not found(name), name
+    for name in (product.LEGACY_PROG, product.LEGACY_TUI_PROG, *product.LEGACY_REPOSITORIES):
+        assert found(name), name
+
+
+@pytest.mark.skipif(not (REPO_ROOT / ".git").exists(), reason="needs the repository checkout")
+def test_the_repository_allowlist_loads_and_this_change_passes() -> None:
+    owned = [
+        "specs/36_PRODUCT_NAMES.md",
+        "specs/00_INDEX.md",
+        "specs/03_DATA_MODEL_AND_CONTRACTS.md",
+        "specs/13_CLI.md",
+        "specs/25_RUST_CORE_AND_PYTHON_BINDING.md",
+        "vector_trading/product.py",
+        "scripts/check_names.py",
+        "scripts/names_allowlist.tsv",
+    ]
+
+    result = check(REPO_ROOT, "--paths", *owned)
+
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
