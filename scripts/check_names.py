@@ -168,7 +168,7 @@ def block_allowed_lines(lines: list[str]) -> set[int]:
             if closing and closing[1].startswith(fence) and not closing[2].strip(" \t"):
                 fence = ""
             continue
-        if line.strip() == BLOCK_MARKER:
+        if line == BLOCK_MARKER:
             pending = True
             continue
         if pending and not line.strip():
