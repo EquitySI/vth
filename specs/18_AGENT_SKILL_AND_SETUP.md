@@ -27,8 +27,8 @@ Two things make the first hour with the project smooth:
 ```bash
 bash setup.sh                    # core + dev tools
 bash setup.sh --no-dev           # core only
-bash setup.sh --with interop,tui    # optional cargo features
-bash setup.sh --link-cli         # also link pbt into ~/.local/bin
+bash setup.sh --with reference   # extra dependency groups (dev, reference)
+bash setup.sh --link-cli         # also link vth into ~/.local/bin
 bash setup.sh --link-skill DIR   # also link the skill into an agent's skills directory
 ```
 
@@ -36,17 +36,19 @@ bash setup.sh --link-skill DIR   # also link the skill into an agent's skills di
 |---|---|---|
 | 1 | Check Python `>= 3.11` and the Rust toolchain (`rustc`, `cargo`, `maturin`) | Clear message with the found version, and how to install Rust (`rustup`) and maturin, otherwise |
 | 2 | Create `.venv` if no virtual environment is active | Uses `uv venv` when `uv` is installed, else `python -m venv` |
-| 3 | Build and install the package in editable mode | `maturin develop` (compiles the Rust workspace into `vector_trading._core` and installs the `pbt` launcher), or `pip install -e ".[dev]"` (maturin is the build backend); cargo features per flags (`--with interop,tui`) |
+| 3 | Build and install the package in editable mode | `maturin develop` (compiles the Rust workspace into `vector_trading._core` and installs the `vth` launcher), or `pip install -e ".[dev]"` (maturin is the build backend); extra dependency groups per `--with` (`--with reference`) |
 | 4 | Create working directories | `data/`, `alphas/`, `profiles/`, `experiments/` |
-| 5 | Generate the sample panel if missing | `pbt data sample -o data/sample_crypto_panel.parquet --seed 7` |
-| 6 | Smoke test | `pbt version`, `pbt data validate` on the sample, `pbt backtest -a sample_momentum --no-save --json` must exit 0 |
+| 5 | Generate the sample panel if missing | `vth data sample sample_panel --seed 7` writes `data/sample_panel.parquet`; skipped when that file exists |
+| 6 | Smoke test | `vth version`, `vth data validate sample_panel`, `vth backtest -a sample_momentum -d sample_panel --no-save --json` must exit 0 |
 | 7 | Optional links | Only with the flags above |
 | 8 | Print next steps | Three example commands |
 
 ### 2.2 Rules
 
 - **Nothing is written outside the repository unless a `--link-*` flag is given.** The default run
-  does not touch the home directory.
+  does not touch the home directory. Steps 5 and 6 run `vth` with `VT_HOME` set to the repository
+  and without `VT_DATA_DIR`, `VT_ALPHAS_DIR`, `VT_PROFILES_DIR` and `VT_DB_PATH`, so the sample
+  lands in `data/` and the smoke test uses the repository's `alphas/`.
 - The script is idempotent: running it twice changes nothing the second time.
 - Every step prints one line. A failing step prints the command that failed and stops with a
   non-zero exit code.

@@ -5,7 +5,7 @@
 # Usage:
 #   bash setup.sh                       # core + dev tools
 #   bash setup.sh --no-dev              # core only
-#   bash setup.sh --with binance,tui    # extra dependency groups
+#   bash setup.sh --with reference      # extra dependency groups (dev, reference)
 #   bash setup.sh --link-cli            # link vth into ~/.local/bin
 #   bash setup.sh --link-skill DIR      # link skill into DIR/vector-trading
 # ==============================================================================
@@ -43,7 +43,7 @@ while [[ $# -gt 0 ]]; do
         --with=*)
             EXTRAS_ARG="${1#*=}"
             if [[ -z "$EXTRAS_ARG" ]]; then
-                echo "Error: --with requires an argument (e.g. --with binance,tui)" >&2
+                echo "Error: --with requires an argument (e.g. --with reference)" >&2
                 exit 1
             fi
             if [[ -z "$EXTRAS" ]]; then
@@ -55,7 +55,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --with)
             if [[ $# -lt 2 || "$2" == --* ]]; then
-                echo "Error: --with requires an argument (e.g. --with binance,tui)" >&2
+                echo "Error: --with requires an argument (e.g. --with reference)" >&2
                 exit 1
             fi
             if [[ -z "$EXTRAS" ]]; then
@@ -90,7 +90,7 @@ while [[ $# -gt 0 ]]; do
             echo ""
             echo "Options:"
             echo "  --no-dev              Install core package only (skip dev tools)"
-            echo "  --with GROUPS         Extra dependency groups (comma-separated, e.g. binance,tui)"
+            echo "  --with GROUPS         Extra dependency groups (comma-separated: dev, reference)"
             echo "  --link-cli            Link vth into ~/.local/bin"
             echo "  --link-skill DIR      Link agent skill into DIR/vector-trading"
             echo "  --clean               Remove and recreate virtual environment"
@@ -226,35 +226,33 @@ else
     echo "[4/8] Created working directories (data/, alphas/, profiles/, experiments/)"
 fi
 
+# vth keeps its files in the repository (Spec 18 §2.2), whatever VT_* the shell has.
+export VT_HOME="$SCRIPT_DIR"
+unset VT_DATA_DIR VT_ALPHAS_DIR VT_PROFILES_DIR VT_DB_PATH
+
 # ------------------------------------------------------------------------------
 # Step 5: Generate the sample panel if missing
 # ------------------------------------------------------------------------------
-SAMPLE_PANEL="data/sample_crypto_panel.parquet"
+SAMPLE_PANEL="data/sample_panel.parquet"
 if [ "$NO_DATA" = true ]; then
     echo "[5/8] Sample panel skipped (--no-data)"
 elif [ -f "$SAMPLE_PANEL" ]; then
     echo "[5/8] Sample panel already exists ($SAMPLE_PANEL)"
 else
-    if command -v vth &>/dev/null && vth data sample --help &>/dev/null; then
-        run_cmd "vth data sample -o $SAMPLE_PANEL --seed 7"
-        echo "[5/8] Generated sample panel ($SAMPLE_PANEL)"
-    else
-        echo "[5/8] Sample panel skipped (vth data sample not yet implemented)"
-    fi
+    run_cmd "vth data sample sample_panel --seed 7"
+    echo "[5/8] Generated sample panel ($SAMPLE_PANEL)"
 fi
 
 # ------------------------------------------------------------------------------
-# Step 6: Smoke test (enabled once CLI-03 lands)
+# Step 6: Smoke test
 # ------------------------------------------------------------------------------
-if command -v vth &>/dev/null && vth version &>/dev/null && vth backtest --help 2>&1 | grep -q -- "--no-save"; then
-    run_cmd "vth version"
-    if [ -f "$SAMPLE_PANEL" ]; then
-        run_cmd "vth data validate $SAMPLE_PANEL"
-    fi
-    run_cmd "vth backtest -a sample_momentum --no-save --json"
-    echo "[6/8] Smoke test passed"
+run_cmd "vth version"
+if [ "$NO_DATA" = true ] && [ ! -f "$SAMPLE_PANEL" ]; then
+    echo "[6/8] Smoke test ran vth version only (no sample panel with --no-data)"
 else
-    echo "[6/8] Smoke test skipped (CLI-03 not yet merged)"
+    run_cmd "vth data validate sample_panel"
+    run_cmd "vth backtest -a sample_momentum -d sample_panel --no-save --json"
+    echo "[6/8] Smoke test passed"
 fi
 
 # ------------------------------------------------------------------------------
@@ -307,4 +305,4 @@ fi
 # ------------------------------------------------------------------------------
 # Step 8: Print next steps
 # ------------------------------------------------------------------------------
-echo "[8/8] Next steps: vth check -a sample_momentum | vth backtest -a sample_momentum | vth optimize -a sample_momentum -g 'lookback=[15,20,25]'"
+echo "[8/8] Next steps: vth check -a sample_momentum -d sample_panel | vth backtest -a sample_momentum -d sample_panel | vth optimize -a sample_momentum -d sample_panel -g 'lookback=[15,20,25]'"
