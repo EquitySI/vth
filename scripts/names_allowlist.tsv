@@ -1,4 +1,4 @@
-# path glob<TAB>line regex<TAB>reason (Spec 36 section 4). The regex . allows every line.
+# path glob<TAB>line regex<TAB>reason (Spec 36 section 5.2). The regex . allows every line.
 scripts/check_names.py	.	the check spells the patterns
 scripts/names_allowlist.tsv	.	the allowlist quotes what it allows
 specs/36_PRODUCT_NAMES.md	.	the names spec quotes every old name

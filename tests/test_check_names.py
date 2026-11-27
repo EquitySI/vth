@@ -1,4 +1,4 @@
-"""Tests for ``scripts/check_names.py``, the old-name check of Spec 36 section 4."""
+"""Tests for ``scripts/check_names.py``, the old-name check of Spec 36 section 5."""
 
 from __future__ import annotations
 
