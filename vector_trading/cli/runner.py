@@ -332,6 +332,32 @@ def error_info(exc: BaseException) -> tuple[dict[str, Any], int]:
     return error, exit_code
 
 
+def _or_panic(*classes: type[BaseException]) -> tuple[type[BaseException], ...]:
+    """``classes`` plus PyO3's ``PanicException``, the class a Rust panic is raised as.
+
+    That class derives from ``BaseException``, so ``except Exception`` misses it (Spec 25 section
+    9). It is read from the extension only when that is already loaded (a panic can come from
+    nowhere else), so this imports nothing; an empty tuple matches no exception.
+    """
+    panic = getattr(sys.modules.get("vector_trading._core"), "_PanicException", None)
+    if isinstance(panic, type) and issubclass(panic, BaseException):
+        return (*classes, panic)
+    return classes
+
+
+def _error_of(exc: BaseException) -> tuple[dict[str, Any], int]:
+    """The error and exit code of a caught exception; a bug also gets its class (and traceback)."""
+    error, code = error_info(exc)
+    if code == EXIT_BUG:
+        extra = {"type": type(exc).__name__}
+        if os.environ.get("VT_DEBUG"):
+            import traceback
+
+            extra["traceback"] = traceback.format_exc()
+        error["details"] = {**error["details"], **extra}
+    return error, code
+
+
 def error_envelope(error: dict[str, Any]) -> dict[str, Any]:
     return {"ok": False, "schema": "vt.error.v1", "error": error}
 
@@ -464,15 +490,8 @@ def _execute(
     except KeyboardInterrupt:
         cancelled: dict[str, Any] = {"code": "CANCELLED", "message": "cancelled", "details": {}}
         return _fail(env, cancelled, EXIT_CANCELLED)
-    except Exception as exc:
-        error, code = error_info(exc)
-        if code == EXIT_BUG:
-            extra = {"type": type(exc).__name__}
-            if os.environ.get("VT_DEBUG"):
-                import traceback
-
-                extra["traceback"] = traceback.format_exc()
-            error["details"] = {**error["details"], **extra}
+    except _or_panic(Exception) as exc:
+        error, code = _error_of(exc)
         return _fail(env, error, code)
     finally:
         stop_watch()
@@ -576,6 +595,8 @@ def run_in_process(
             message = exc.format_message()
             return error_envelope({"code": "USAGE", "message": message, "details": {}})
         raise
+    except _or_panic() as exc:
+        return error_envelope(_error_of(exc)[0])
     finally:
         _CALL.reset(token)
     if isinstance(out, dict):

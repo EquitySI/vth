@@ -283,10 +283,17 @@ in `vector_trading/cli/runner.py`, [Spec 13](13_CLI.md) section 3.4).
 | `Paper` | `PaperError` | `PAPER_ERROR` |
 | `Internal` | `InternalError` (outside the tree) | `INTERNAL` |
 
-A Rust panic is caught at the `vt-py` boundary: PyO3 turns it into `PanicException`. That class
-derives from `BaseException`, and the CLI runner catches only `Exception` and `KeyboardInterrupt`, so
-today a panic ends the command with a traceback and no error envelope; reporting it as `INTERNAL`
-with exit code 2 is not built yet. Clippy denies panics in library code, so none is expected.
+A Rust panic is caught at the `vt-py` boundary: PyO3 turns it into `PanicException`, which derives
+from `BaseException`, not `Exception`. In library use it reaches the caller as that class, not as
+`InternalError`; the process does not crash. The CLI runner catches that exact class (the module
+exposes it as the hidden `_core._PanicException`) next to `Exception`, so a panic ends the command
+as `INTERNAL` with exit code 2: the error envelope with `--json` and from the gateway, the `error`
+event with `--ndjson`, `Error [INTERNAL]: <message>` on stderr otherwise. As for any other internal
+error, the message is the exception text (here the panic message) and `details` holds only `type`,
+plus `traceback` when `VT_DEBUG` is set. `SystemExit`, `GeneratorExit`, `KeyboardInterrupt` and
+Typer's exits behave as before. The hidden `_core._test_panic()`, outside `__all__` and the stubs,
+panics on purpose for the tests (`tests/cli/test_failure_paths.py`). Clippy denies panics in library
+code, so none is expected.
 
 ## 10. Concurrency, signals, cancellation, progress
 
@@ -371,7 +378,7 @@ as an independent oracle for property tests; it is not shipped.
 - [ ] A Rust fake alpha runs the same flows without Python in `cargo test`.
 - [ ] A custom operator registered with `@register_ta` works in another strategy; a Python alpha that loops over rows or calls `to_list()` is stopped with `BannedMethodError`.
 - [ ] The stubs pass `mypy.stubtest`; a strategy file type-checks against them.
-- [ ] A Rust panic injected by a test hook surfaces as `InternalError` (library) or exit code 2 (CLI), not as a crash.
+- [x] A Rust panic injected by a test hook surfaces as PyO3's `PanicException` (library), which is not a crash, or as `INTERNAL` with exit code 2 (CLI and gateway).
 - [ ] Backtest output is byte-identical across runs and independent of the thread count.
 
 ## 17. Tasks
