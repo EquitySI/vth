@@ -27,10 +27,10 @@ from vector_trading.errors import CancelledError, ConfigError, DataError
 from vector_trading.server.app import create_app
 from vector_trading.services import updater
 from vector_trading.services.settings import load_settings
-from vector_trading.services.sources.base import Http
+from vector_trading.services.sources.base import USER_AGENT, Http
 from vector_trading.version import __version__
 
-BASE = "https://github.com/EquitySI/vector-trading/releases/download/v9.0.0/"
+BASE = "https://github.com/EquitySI/vth-oss/releases/download/v9.0.0/"
 CDN = "https://release-assets.githubusercontent.com/github-production-release-asset/1/"
 WHEEL_BYTES = b"not really a wheel" * 100
 
@@ -59,7 +59,7 @@ def release(
         "tag_name": tag,
         "prerelease": prerelease,
         "draft": draft,
-        "html_url": f"https://github.com/EquitySI/vector-trading/releases/tag/{tag}",
+        "html_url": f"https://github.com/EquitySI/vth-oss/releases/tag/{tag}",
         "published_at": "2026-11-01T00:00:00Z",
         "body": "notes",
         "assets": [
@@ -243,7 +243,13 @@ def test_check_reports_a_newer_release(monkeypatch: pytest.MonkeyPatch) -> None:
     assert status["published_at"] == "2026-11-01T00:00:00Z"
     assert status["notes"] == "notes"
     assert {a["name"] for a in status["assets"]} == {host_wheel(), "SHA256SUMS.txt"}
-    assert hub.requests == ["https://api.github.com/repos/EquitySI/vector-trading/releases/latest"]
+    assert hub.requests == ["https://api.github.com/repos/EquitySI/vth-oss/releases/latest"]
+
+
+def test_update_checks_and_the_user_agent_name_the_public_core() -> None:
+    assert updater.REPOSITORY == "EquitySI/vth-oss"
+    assert updater.RELEASES_API == "https://api.github.com/repos/EquitySI/vth-oss/releases"
+    assert USER_AGENT.endswith(f"(research; +https://github.com/{updater.REPOSITORY})")
 
 
 @pytest.mark.parametrize("tag", [f"v{__version__}", "v0.0.1"])
@@ -343,17 +349,17 @@ def test_trusted_addresses() -> None:
 @pytest.mark.parametrize(
     "url",
     [
-        "http://github.com/EquitySI/vector-trading/releases/download/v1/a.whl",
-        "https://github.com/evil/vector-trading/releases/download/v1/a.whl",
-        "https://github.com/EquitySI/vector-trading-evil/releases/download/v1/a.whl",
-        "https://github.com/EquitySI/vector-trading/raw/main/a.whl",
-        "https://github.com/EquitySI/vector-trading/releases/download/../../../../evil/a.whl",
-        "https://github.com/EquitySI/vector-trading/releases/download/%2e%2e/%2E%2E/a.whl",
-        "https://github.com.evil.example/EquitySI/vector-trading/releases/download/v1/a.whl",
-        "https://github.com@evil.example/EquitySI/vector-trading/releases/download/v1/a.whl",
-        "https://user:pw@github.com/EquitySI/vector-trading/releases/download/v1/a.whl",
-        "https://github.com:8443/EquitySI/vector-trading/releases/download/v1/a.whl",
-        "https://evil.example\\@github.com/EquitySI/vector-trading/releases/download/v1/a.whl",
+        "http://github.com/EquitySI/vth-oss/releases/download/v1/a.whl",
+        "https://github.com/evil/vth-oss/releases/download/v1/a.whl",
+        "https://github.com/EquitySI/vth-oss-evil/releases/download/v1/a.whl",
+        "https://github.com/EquitySI/vth-oss/raw/main/a.whl",
+        "https://github.com/EquitySI/vth-oss/releases/download/../../../../evil/a.whl",
+        "https://github.com/EquitySI/vth-oss/releases/download/%2e%2e/%2E%2E/a.whl",
+        "https://github.com.evil.example/EquitySI/vth-oss/releases/download/v1/a.whl",
+        "https://github.com@evil.example/EquitySI/vth-oss/releases/download/v1/a.whl",
+        "https://user:pw@github.com/EquitySI/vth-oss/releases/download/v1/a.whl",
+        "https://github.com:8443/EquitySI/vth-oss/releases/download/v1/a.whl",
+        "https://evil.example\\@github.com/EquitySI/vth-oss/releases/download/v1/a.whl",
         "https://objects.githubusercontent.com.evil.example/x",
         "https://raw.githubusercontent.com/evil/repo/main/a.whl",
         "file:///etc/passwd",
