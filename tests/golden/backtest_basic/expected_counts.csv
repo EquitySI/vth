@@ -1,0 +1,5 @@
+kind,code,count
+rejection,BELOW_MIN_NOTIONAL,1
+rejection,BELOW_TOLERANCE,11
+rejection,VOLUME_CAP,2
+rule,NONE,33
