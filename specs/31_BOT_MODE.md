@@ -572,7 +572,7 @@ def check_father(argv: list[str], origin: str) -> str   # path, or raises BotFor
 
 | Set | Paths | Result |
 |---|---|---|
-| `FATHER_DENY` | `serve`, `ui`, `tui`, `remote pair`, `remote devices`, `remote revoke`, `remote status`, `chat harnesses set`, `data inspect`, `data validate` | `BOT_FORBIDDEN` reason `command` |
+| `FATHER_DENY` | `serve`, `ui`, `tui`, `remote pair`, `remote devices`, `remote revoke`, `remote status`, `chat harnesses set`, `data inspect`, `data validate`, `export keys create`, `export keys list`, `export keys show`, `export keys revoke` ([Spec 38](38_LIVE_EXPORT.md)) | `BOT_FORBIDDEN` reason `command` |
 | `FATHER_CONFIRM` | `paper start`, `data download`, `data refresh`, `data live`, `data quotes`, `data import`, `data delete`, `runs delete`, `alphas delete`, `ohlcv delete`, `ohlcv sync` | `BOT_CONFIRM_REQUIRED` |
 | `FATHER_ALLOWED` | every other path in `runner.REGISTRY` (listed explicitly in the module so a new command fails the test of 13.1 until someone classifies it) | allowed |
 
