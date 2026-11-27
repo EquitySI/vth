@@ -45,8 +45,8 @@ def test_default_compose_is_local_only() -> None:
 
 def test_default_compose_keeps_the_service() -> None:
     app = _app(_load("compose.yaml"))
-    assert app["image"] == "vector-trading:latest"
-    assert app["container_name"] == "vector-trading"
+    assert app["image"] == "vth:latest"
+    assert app["container_name"] == "vth"
     assert app["user"] == "1000:1000"
     assert app["volumes"] == [
         "./alphas:/app/alphas",
