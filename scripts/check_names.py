@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report every old product, command or repository name outside the allowlist (Spec 36 section 4).
+"""Report every old product, command or repository name outside the allowlist (Spec 36 section 5).
 
 Usage, from anywhere inside the repository:
 
