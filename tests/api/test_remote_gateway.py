@@ -13,7 +13,7 @@ from vector_trading.services.remote.scopes import MOBILE
 from vector_trading.services.settings import load_settings
 
 
-def _pair_device(client: TestClient, app: Any, name: str = "Kim's Phone") -> tuple[str, str]:
+def _pair_device(client: TestClient, app: Any, name: str = "Alex's Phone") -> tuple[str, str]:
     state: RemoteState = app.state.remote
     pcode = state.store.create_code(ttl_seconds=300)
     resp = client.post(

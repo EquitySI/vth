@@ -60,7 +60,7 @@ describe("Pairing API", () => {
         res.end(
           JSON.stringify({
             device_id: "d_12345",
-            token: "pGZ0b3cnN1Tq2c5m3K8xQyVvD1rA7sEo9LhJ4uWfB6k",
+            token: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             scope: "mobile",
             server: {
               name: "workstation",
@@ -77,17 +77,17 @@ describe("Pairing API", () => {
         port: serverPort,
       };
 
-      const res = await pair(target, "abcd-efgh", "Kim's Phone", "ios", {
+      const res = await pair(target, "abcd-efgh", "Alex's Phone", "ios", {
         fetchFn: globalThis.fetch,
       });
 
       expect(res.device_id).toBe("d_12345");
-      expect(res.token).toBe("pGZ0b3cnN1Tq2c5m3K8xQyVvD1rA7sEo9LhJ4uWfB6k");
+      expect(res.token).toBe("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
       expect(res.scope).toBe("mobile");
       expect(res.server.name).toBe("workstation");
       expect(lastRequestBody).toEqual({
         code: "ABCDEFGH",
-        device_name: "Kim's Phone",
+        device_name: "Alex's Phone",
         platform: "ios",
       });
     });
