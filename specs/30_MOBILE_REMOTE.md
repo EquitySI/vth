@@ -143,6 +143,12 @@ apply to the requests it lets through.
 
 Rules, in this order:
 
+0. **Export paths** ([Spec 38](38_LIVE_EXPORT.md) section 8, OD-3). An HTTP request whose path
+   starts with `/api/v1/export/`, `/.well-known/oauth-protected-resource` or
+   `/.well-known/oauth-authorization-server` goes to the app without a device token. There the
+   export key check decides (the discovery paths answer 404). These paths are not rows of the
+   table above, a device token never opens them, and the requests are not written to the audit
+   log (3.10); the guard's own refusals still are. Nothing else changes.
 1. A request matching one of the two public rows goes to its handler.
 2. Every other request (any method, any path, including paths that do not exist, `OPTIONS`,
    `/docs`, `/assets/...`, `/`, and the old REST paths) without a valid token gets **401
@@ -529,6 +535,7 @@ later is refused until someone adds it to one of the two lists on purpose; a tes
 | `doctor`, `config show` | show local paths and configuration |
 | `serve`, `ui`, `tui` | start servers or programs (already not gateway commands) |
 | `remote pair`, `remote devices`, `remote revoke`, `remote status` | PC-only management (also `gateway=False`) |
+| `export keys create`, `export keys list`, `export keys show`, `export keys revoke` | PC and web UI only; a phone never creates or sees export keys ([Spec 38](38_LIVE_EXPORT.md) section 2.5) |
 
 > Amended by [Spec 31](31_BOT_MODE.md) section 9.1 and by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1 (`bots schedules add`, `edit`, `delete`, `preview`, `config`, `run-due`, `daemon` are refused).
 
@@ -1844,7 +1851,8 @@ work from 320-point-wide phones to tablets (lists become two columns at 700 poin
 | Harness `extra_args` write (code execution) | `chat harnesses set` refused (M-9); `--model` and other values cannot start with `-` | `tests/api/test_remote_gateway.py::test_harness_set_is_refused_and_config_unchanged` |
 | A command reading the server's standard input | `stdin` refused; the server passes `""` | `tests/api/test_remote_gateway.py::test_dash_text_does_not_read_server_stdin` |
 | Token sent elsewhere by a redirect | `redirect: "error"`; requests only to the paired host and port | mobile `http.test.ts::does not follow redirects` (the redirect target never receives a request) |
-| Browser page on the LAN calling the server (CSRF, DNS rebinding) | bearer header required (a browser cannot add it cross-origin without CORS, and remote mode has no CORS); pairing is rate limited; the Origin rule of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 refuses an `Origin` that is not the server's own with 403 `ORIGIN_NOT_ALLOWED`; refusals are audited (3.10) | `tests/api/test_remote_auth.py::test_no_cors_headers_in_remote_mode`, `tests/api/test_remote_origin.py` |
+| Browser page on the LAN calling the server (CSRF, DNS rebinding) | bearer header required (a browser cannot add it cross-origin without CORS, and remote mode has no CORS outside `/api/v1/export/`, where only an origin listed on an export key gets it, [Spec 38](38_LIVE_EXPORT.md) section 5.4); pairing is rate limited; the Origin rule of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 refuses an `Origin` that is not the server's own with 403 `ORIGIN_NOT_ALLOWED`; refusals are audited (3.10) | `tests/api/test_remote_auth.py::test_no_cors_headers_in_remote_mode`, `tests/api/test_remote_origin.py` |
+| Leaked export key ([Spec 38](38_LIVE_EXPORT.md)) | the key opens only the read-only paths under `/api/v1/export/`, never the gateway; `pbt export keys revoke` takes effect on the next request, and its open streams end within 2 s; per-key topics and exact origins; optional expiry; the access log redacts `key`; usage rows show each new client | `tests/api/test_export_auth.py`, `tests/api/test_export_sse.py` (revocation ends the stream), `tests/api/test_access_log.py` |
 | Secrets in logs or diagnostics | 3.11; app diagnostics redaction | `tests/api/test_remote_audit.py::test_audit_has_no_secrets_or_text`; mobile `diagnostics.test.ts` |
 | Cancelling another device's call | owner check, same answer as an unknown id | `tests/api/test_remote_gateway.py::test_other_device_cannot_cancel` |
 
