@@ -26,8 +26,8 @@ parents (development). If none is found the app opens the Setup page.
 
 ## Build prerequisites
 
-- Rust (the toolchain pinned in the repository), Node 20+, `pip install vector-trading` (or
-  `maturin develop`) so that `pbt` exists.
+- Rust (the toolchain pinned in the repository), Node 20+, `pip install .` in the repository
+  root (or `maturin develop`) so that `pbt` exists.
 - Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev
   patchelf` (Debian, Ubuntu). macOS: Xcode command line tools. Windows: WebView2 and the MSVC build tools.
 

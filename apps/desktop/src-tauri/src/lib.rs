@@ -51,7 +51,7 @@ fn home_dir(app: &AppHandle, config: &AppConfig) -> Result<PathBuf, String> {
 fn target(app: &AppHandle, state: &AppState) -> Result<(PathBuf, PathBuf), String> {
     let config = state.config.lock().map_err(|e| e.to_string())?.clone();
     let pbt = config::find_pbt(&config).ok_or_else(|| {
-        "pbt was not found. Install it (pip install vector-trading) or set its path in Setup."
+        "pbt was not found. Install it (pip install . in a checkout) or set its path in Setup."
             .to_owned()
     })?;
     Ok((pbt, home_dir(app, &config)?))

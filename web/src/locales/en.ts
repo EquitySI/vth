@@ -72,7 +72,7 @@ export const en = {
   // setup
   "setup.title": "Setup",
   "setup.sub": "The app runs the pbt command line program for every action.",
-  "setup.notFound": "pbt was not found. Install it with `pip install vector-trading` (or build the wheel with `maturin build`), then pick the `pbt` file below, or leave the path empty to search the PATH.",
+  "setup.notFound": "pbt was not found. Install it with `pip install .` in a checkout of the project (or build the wheel with `maturin build`), then pick the `pbt` file below, or leave the path empty to search the PATH.",
   "setup.pbtPath": "Path of pbt",
   "setup.pbtPlaceholder": "search PATH",
   "setup.dataDir": "Data directory (alphas, datasets, runs)",
