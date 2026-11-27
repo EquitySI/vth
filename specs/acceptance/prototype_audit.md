@@ -3,7 +3,6 @@
 **Status:** Complete  
 **Date:** 2026-11-12  
 **Author:** AI Engineering Worker (Task FND-11)  
-**Task ID:** `task_41cf03fe4520`  
 **Target Spec:** Answers Question Q-14 in `specs/24_DECISIONS_AND_OPEN_QUESTIONS.md`
 
 ---
@@ -28,7 +27,7 @@ uv venv .venv && . .venv/bin/activate && uv pip install -e . pytest && pytest
 ```text
 ============================= test session starts ==============================
 platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
-rootdir: /home/kim/orca/workspaces/vector-trading/fnd-11-prototype-audit
+rootdir: /path/to/vth
 configfile: pyproject.toml
 collected 33 items
 

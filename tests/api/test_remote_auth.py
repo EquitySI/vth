@@ -17,7 +17,7 @@ def _pair_device(client: TestClient, app: Any) -> tuple[str, str]:
     pcode = state.store.create_code(ttl_seconds=300)
     resp = client.post(
         "/api/v1/remote/pair",
-        json={"code": pcode.code, "device_name": "Kim's Phone", "platform": "ios"},
+        json={"code": pcode.code, "device_name": "Alex's Phone", "platform": "ios"},
     )
     assert resp.status_code == 200
     data = resp.json()
@@ -149,7 +149,7 @@ def test_me_and_unpair_flow(tmp_path: Path) -> None:
         assert resp.status_code == 200
         me_data = resp.json()
         assert me_data["device_id"] == dev_id
-        assert me_data["name"] == "Kim's Phone"
+        assert me_data["name"] == "Alex's Phone"
         assert me_data["platform"] == "ios"
         assert me_data["scope"] == "mobile"
         assert me_data["created"]

@@ -24,10 +24,10 @@ def test_build_link_ipv4_and_ipv6() -> None:
 
 def test_build_link_name_percent_encoding_and_default() -> None:
     # Special characters and spaces in name
-    link_enc = build_link("192.168.1.10", 8765, "ABCD-EFGH", "Kim's Workstation / Office")
+    link_enc = build_link("192.168.1.10", 8765, "ABCD-EFGH", "Alex's Workstation / Office")
     parsed = parse_link(link_enc)
-    assert parsed["name"] == "Kim's Workstation / Office"
-    assert "name=Kim%27s%20Workstation%20%2F%20Office" in link_enc
+    assert parsed["name"] == "Alex's Workstation / Office"
+    assert "name=Alex%27s%20Workstation%20%2F%20Office" in link_enc
 
     # Default name when None is the host
     link_def = build_link("192.168.1.10", 8765, "ABCD-EFGH", None)

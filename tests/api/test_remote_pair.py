@@ -26,7 +26,7 @@ def test_pairing_happy_path_and_normalization(tmp_path: Path) -> None:
         # Send with lowercase, spaces and dashes
         resp = client.post(
             "/api/v1/remote/pair",
-            json={"code": "  abcd-efgh  ", "device_name": "Kim's Phone", "platform": "ios"},
+            json={"code": "  abcd-efgh  ", "device_name": "Alex's Phone", "platform": "ios"},
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -203,7 +203,7 @@ def test_pairing_request_validation_errors(tmp_path: Path) -> None:
         # 3. Control character in device_name
         r3 = client.post(
             "/api/v1/remote/pair",
-            json={"code": "ABCDEFGH", "device_name": "Kim\x00Phone", "platform": "ios"},
+            json={"code": "ABCDEFGH", "device_name": "Alex\x00Phone", "platform": "ios"},
         )
         assert r3.status_code == 422
 

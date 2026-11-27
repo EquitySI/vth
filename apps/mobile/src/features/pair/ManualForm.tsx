@@ -282,7 +282,7 @@ export function ManualForm({
               borderColor: colors.border,
             },
           ]}
-          placeholder="Kim's Phone"
+          placeholder="My phone"
           placeholderTextColor={colors.textSecondary}
           value={deviceName}
           onChangeText={setDeviceName}

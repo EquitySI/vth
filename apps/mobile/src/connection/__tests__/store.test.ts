@@ -14,7 +14,7 @@ describe("ConnectionStore (Spec 30 Section 6.5)", () => {
     port: 8765,
     token: "secret-token-xyz-123",
     deviceId: "d_abc123",
-    deviceName: "Kim's Phone",
+    deviceName: "Alex's Phone",
     serverName: "workstation",
     serverVersion: "0.1.0",
     homeLabel: "trading",

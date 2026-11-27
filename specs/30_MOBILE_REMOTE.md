@@ -215,7 +215,7 @@ Example 403:
 Request (`content-type: application/json`):
 
 ```json
-{"code": "ABCD-EFGH", "device_name": "Kim's phone", "platform": "ios"}
+{"code": "ABCD-EFGH", "device_name": "Alex's phone", "platform": "ios"}
 ```
 
 | Field | Rule (422 `ConfigError` when broken) |
@@ -239,7 +239,7 @@ Steps:
 ```json
 {
   "device_id": "d_8f9a2b1c3d",
-  "token": "pGZ0b3cnN1Tq2c5m3K8xQyVvD1rA7sEo9LhJ4uWfB6k",
+  "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
   "scope": "mobile",
   "server": {"name": "workstation", "version": "0.1.0", "home_label": "trading"}
 }
@@ -269,7 +269,7 @@ In memory, per server process, with an injected monotonic clock (`Callable[[], f
 ```json
 {
   "device_id": "d_8f9a2b1c3d",
-  "name": "Kim's phone",
+  "name": "Alex's phone",
   "platform": "ios",
   "scope": "mobile",
   "created": "2026-11-22T04:30:00Z",
@@ -807,7 +807,7 @@ columns `ID`, `Name`, `Platform`, `Label`, `Created`, `Last seen`, `Last address
 
 ```json
 {"ok": true, "schema": "vt.remote.devices.v1", "data": {"items": [
-  {"id": "d_8f9a2b1c3d", "name": "Kim's phone", "platform": "ios", "scope": "mobile", "label": null,
+  {"id": "d_8f9a2b1c3d", "name": "Alex's phone", "platform": "ios", "scope": "mobile", "label": null,
    "created": "2026-11-22T04:30:00Z", "last_seen": "2026-11-22T04:45:10Z",
    "last_ip": "100.101.102.104", "revoked": false, "revoked_at": null}]}}
 ```
@@ -820,7 +820,7 @@ error "pass a device id or --all". An unknown id is an error; an already revoked
  "data": {"revoked": ["d_8f9a2b1c3d"], "already_revoked": []}}
 ```
 
-Text: `Revoked d_8f9a2b1c3d (Kim's phone).`, `Revoked 2 devices.`, `d_8f9a2b1c3d was already
+Text: `Revoked d_8f9a2b1c3d (Alex's phone).`, `Revoked 2 devices.`, `d_8f9a2b1c3d was already
 revoked.` or `No active devices.`
 
 **`pbt remote status`** (`vt.remote.status.v1`):
@@ -1844,7 +1844,7 @@ work from 320-point-wide phones to tablets (lists become two columns at 700 poin
 | Stolen token (lost phone, copied storage) | secure store, this device only; `pbt remote revoke` takes effect on the next request (no cache); running streams of the device are cancelled within 2 s; the scope limits what a token can do; audit log | `tests/api/test_remote_auth.py::test_revoke_takes_effect_on_next_request`, `::test_revoke_cancels_running_stream`; mobile `store.test.ts` (keychain option) |
 | Plain-LAN sniffing (token and data readable) | VPN address as the supported secure path, VPN advice and the amber badge; public addresses refused without `--allow-public` and red badge with an explicit tick. TLS mode (5.9) encrypts only when the phone trusts the generated certificate (not by default; not on Android with this app), and the app does not pin it: badge "Encrypted, not pinned". Pinning is issue #78 | `tests/python/test_remote_address.py` (class table); mobile `address.test.ts` (badge table, including "Encrypted, not pinned") |
 | Active attacker on the LAN presenting its own certificate in TLS mode | the platform trust store refuses a certificate the phone does not trust, so the request fails before it is sent; the app does not compare `fp` with the certificate (5.9.2); pinning is issue #78 | Python side only: `tests/cli/test_remote_cmd.py::test_serve_remote_tls_real_session` (a Python client trusting another certificate is refused). No app test; not run on a phone (8.4) |
-| Pairing code brute force | 2^40 codes; TTL 300 s (max 3600); single use; 5 failures per address per minute then a 60 s lock; 30 failures server-wide per minute then a 60 s lock; one error for wrong, used and expired | `tests/python/test_remote_pairing.py::test_rate_limit_locks_after_five_failures`, `::test_server_wide_lock`, `tests/api/test_remote_pair.py::test_wrong_used_expired_give_the_same_error` |
+| Pairing code brute force | 2^40 codes; TTL 300 s (max 3600); single use; 5 failures per address per minute then a 60 s lock; 30 failures server-wide per minute then a 60 s lock; one error for wrong, used and expired | `tests/python/test_remote_pairing.py::test_rate_limit_locks_after_five_failures`, `::test_server_wide_lock`, `tests/api/test_remote_pair.py::test_wrong_used_and_expired_codes_give_same_error` |
 | Malicious paired phone (run arbitrary commands) | server-side allow-list over the registry; REST routes, web UI and docs not mounted; no `stdin`; at most 4 streams; audit | `tests/python/test_remote_scopes.py` (whole registry), `tests/api/test_remote_auth.py::test_rest_routes_are_not_mounted`, `::test_stdin_is_refused`, `::test_stream_limit` |
 | Replay of a pairing request | a code is redeemed once in a transaction | `tests/python/test_remote_store.py::test_code_is_single_use`, `::test_concurrent_redeem_gives_one_device` |
 | Replay of API requests with a sniffed token | same as a stolen token; a VPN prevents the sniffing (TLS mode only when the phone trusts the certificate, 5.9.3) | as above |

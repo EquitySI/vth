@@ -31,7 +31,7 @@ def test_audit_log_fields_and_redaction(tmp_path: Path) -> None:
         pcode = st.store.create_code(ttl_seconds=300)
         pair_resp = client.post(
             "/api/v1/remote/pair",
-            json={"code": pcode.code, "device_name": "Kim's Phone", "platform": "ios"},
+            json={"code": pcode.code, "device_name": "Alex's Phone", "platform": "ios"},
         )
         assert pair_resp.status_code == 200
         pair_data = pair_resp.json()

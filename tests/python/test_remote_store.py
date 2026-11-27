@@ -39,7 +39,7 @@ def test_remote_store_redeem_once_and_expiry(tmp_path: Path) -> None:
     # Redeem once succeeds
     res = store.redeem(
         code=pcode.code,
-        device_name="Kim's Phone",
+        device_name="Alex's Phone",
         platform="ios",
         client="192.168.1.50",
     )
@@ -49,7 +49,7 @@ def test_remote_store_redeem_once_and_expiry(tmp_path: Path) -> None:
     assert dev.id.startswith("d_")
     assert len(dev.id) == 12  # d_ + 10 hex
     assert len(tok) == 43
-    assert dev.name == "Kim's Phone"
+    assert dev.name == "Alex's Phone"
     assert dev.platform == "ios"
     assert dev.scope == "mobile"
     assert dev.label == "test-device"
