@@ -62,13 +62,13 @@ def test_root_compose_files_list_their_router_names() -> None:
     assert mismatches(files) == []
 
 
-def test_the_router_name_is_listed_today() -> None:
-    names: set[str] = set()
-    for path in sorted(ROOT.glob("compose*.yaml")):
-        doc = yaml.safe_load(path.read_text()) or {}
-        for service in (doc.get("services") or {}).values():
-            names |= _allowed(_pairs(service.get("environment")))
-    assert "vector-trading.equitysi.local" in names
+def test_the_override_lists_its_router_name() -> None:
+    doc = yaml.safe_load((ROOT / "compose.traefik.yaml").read_text())
+    service = doc["services"]["app"]
+    names = _allowed(_pairs(service.get("environment")))
+    assert names == _router_names(_pairs(service.get("labels")))
+    assert len(names) == 1
+    assert next(iter(names)).startswith("${vt_traefik_host:?")
 
 
 MAIN = """
@@ -93,11 +93,11 @@ def test_both_layouts(tmp_path: Path, env_as_list: bool, labels_as_list: bool) -
         labels = f'    labels: ["traefik.http.routers.r.rule={rule}", "traefik.enable=true"]'
     else:
         labels = f'    labels: {{"traefik.http.routers.r.rule": "{rule}", traefik.enable: "true"}}'
-    # One file holds everything (today's layout) ...
+    # One file holds everything ...
     single = tmp_path / "compose.yaml"
     single.write_text(MAIN.format(environment=env, labels=labels))
     assert mismatches([single]) == []
-    # ... or a second file holds the labels and the line (the Traefik overlay layout).
+    # ... or a second file holds the labels and the line (today's Traefik override layout).
     split = tmp_path / "split"
     split.mkdir()
     (split / "compose.yaml").write_text(MAIN.format(environment='["VT_HOME=/app"]', labels=""))

@@ -1,0 +1,19 @@
+# The Traefik route for the server. The server has no login, so use this file only behind
+# authentication or on a trusted network. Start it with:
+#   VT_TRAEFIK_HOST=<host> docker compose -f compose.yaml -f compose.traefik.yaml up -d
+services:
+  app:
+    environment:
+      - VT_ALLOWED_HOSTS=${VT_TRAEFIK_HOST:?set VT_TRAEFIK_HOST to the host name Traefik serves}
+    networks:
+      - traefik-network
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-network
+      - traefik.http.routers.vector-trading.entrypoints=web
+      - traefik.http.routers.vector-trading.rule=Host(`${VT_TRAEFIK_HOST:?set VT_TRAEFIK_HOST to the host name Traefik serves}`)
+      - traefik.http.services.vector-trading.loadbalancer.server.port=8000
+
+networks:
+  traefik-network:
+    external: true
