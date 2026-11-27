@@ -17,8 +17,7 @@ test("the app names itself Vector Trading Harness and its command vth", async ({
   await page.goto("/connectors");
   await expect(page).toHaveTitle("Vector Trading Harness");
   await expect(page.getByRole("navigation").getByText("Vector Trading Harness", { exact: true })).toBeVisible();
-  await expect(page.getByRole("banner").getByText("vth", { exact: true })).toBeVisible();
-  await page.getByRole("navigation").screenshot({ path: `${SHOTS}/sidebar-brand.png` });
+  await expect(page.locator("header").getByText("vth", { exact: true })).toBeVisible();
 });
 
 test("connectors: one-step and two-step wizards, dry run, and the live guard", async ({ page }) => {

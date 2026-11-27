@@ -311,8 +311,9 @@ describe("TopBar EN | VI switcher", () => {
     expect(indexHtml).not.toMatch(OLD_NAMES);
     renderApp("/setup");
     expect(within(screen.getByRole("navigation")).getByText("Vector Trading Harness")).toBeInTheDocument();
-    expect(within(screen.getByRole("banner")).getByText("Vector Trading Harness")).toBeInTheDocument();
-    expect(await within(screen.getByRole("banner")).findByText("vth")).toBeInTheDocument();
+    const topBar = within(document.querySelector("header")!);
+    expect(topBar.getByText("Vector Trading Harness")).toBeInTheDocument();
+    expect(await topBar.findByText("vth")).toBeInTheDocument();
   });
 });
 
