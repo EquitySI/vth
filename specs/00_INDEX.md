@@ -1,7 +1,7 @@
-# VectorTrading Specification Index
+# Vector Trading Harness Specification Index
 
-This directory is the complete plan for building VectorTrading: what it is, how it is structured,
-the exact contracts between its parts, the rules for writing code, and the list of tasks.
+This directory is the complete plan for building Vector Trading Harness: what it is, how it is
+structured, the exact contracts between its parts, the rules for writing code, and the list of tasks.
 
 If two documents disagree, the order of authority is:
 [03 Data model and contracts](03_DATA_MODEL_AND_CONTRACTS.md) first, then
@@ -29,7 +29,8 @@ everything else (README, code comments, the skill file).
 | 01 | [Overview and scope](01_OVERVIEW_AND_SCOPE.md) | Purpose, users, principles, in and out of scope, glossary | Ready | - |
 | 02 | [Architecture](02_ARCHITECTURE.md) | Rust crates and module order, import rules, repository layout, data flow, extension points, dependencies, performance targets | Ready | M0 |
 | 03 | [Data model and contracts](03_DATA_MODEL_AND_CONTRACTS.md) | Panel schema, alpha contract, positions frame, domain types, account contract, public API names, errors, JSON conventions | Ready, frozen at end of M0 | M0 |
-| 28 | [The CLI as the core interface, and its clients](28_CLI_CORE_AND_CLIENTS.md) | `pbt` is the only interface: text by default, `--json`, `--ndjson`; the gateway; the terminal UI, web UI and desktop app as clients; the full command inventory and checklist | Ready, living checklist | M3 to M5 |
+| 36 | [Product names](36_PRODUCT_NAMES.md) | The product, command and repository names that change and the ones that stay, the alias until 0.3.0, the names module and the names check with its allowlist | Ready | - |
+| 28 | [The CLI as the core interface, and its clients](28_CLI_CORE_AND_CLIENTS.md) | `vth` is the only interface: text by default, `--json`, `--ndjson`; the gateway; the terminal UI, web UI and desktop app as clients; the full command inventory and checklist | Ready, living checklist | M3 to M5 |
 | 27 | [Data sources, downloads and dataset tools](27_DATA_SOURCES_AND_DATASET_TOOLS.md) | Python download layer (Vietnam market, Binance, Yahoo, synthetic), realtime feed, jobs with percent progress, Parquet + sidecar, dataset query, stats, filters and merge, Vietnam markets and profiles | Ready | M3 |
 | 26 | [Python API server and Vite UI](26_PYTHON_API_AND_VITE_UI.md) | FastAPI service layer in the same process as the Rust core, job and SSE model, error shape, endpoints, autocomplete and diagnostics for the alpha editor, Vite + React + TypeScript pages | Ready (supersedes 16) | M3, M4 |
 | 25 | [Rust implementation and Python alpha host](25_RUST_CORE_AND_PYTHON_BINDING.md) | Everything in Rust, Python only for alpha code and custom functions: crate layout and purity rules, the Python-visible API, the alpha host traits, `Series` in Rust, errors, concurrency, determinism, build and test rules | Ready | M0 |
@@ -40,7 +41,7 @@ everything else (README, code comments, the skill file).
 |---|---|---|---|---|
 | 04 | [Series and DataFrame API](04_SERIES_AND_DATAFRAME_API.md) | The pandas-like wrapper, per-symbol and per-datetime semantics, allowed and blocked methods, the guard | Ready | M1 |
 | 05 | [TA operator catalog](05_TA_OPERATOR_CATALOG.md) | Operators in three tiers, naming, metadata, definitions, test rules | Ready (tiers 1, 2) | M1, M2 |
-| 06 | [Causality and parity](06_CAUSALITY_AND_PARITY.md) | Prefix test, lookback measurement, backtest-live parity, `pbt check` | Ready | M1, M2 |
+| 06 | [Causality and parity](06_CAUSALITY_AND_PARITY.md) | Prefix test, lookback measurement, backtest-live parity, `vth check` | Ready | M1, M2 |
 | 11 | [Alpha registry and playbook](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) | `@register_alpha`, discovery, import check, seven example alphas | Ready | M1, M2 |
 
 ### Markets, money and risk
@@ -69,12 +70,12 @@ everything else (README, code comments, the skill file).
 | 17 | [Terminal UI](17_TERMINAL_UI.md) | Optional two-screen monitor | Deferred | M6 |
 | 18 | [Agent skill and setup](18_AGENT_SKILL_AND_SETUP.md) | `setup.sh`, the agent skill, README requirements | Ready | M0, M3 |
 | 29 | [Chat harnesses and agent CLI drivers](29_CHAT_HARNESSES.md) | Chat with coding agent CLIs (Antigravity first, others planned); detection, config, sessions SQLite, streaming send, CLI commands, web and TUI clients | Ready | M3, M4, M5 |
-| 30 | [Mobile remote companion app](30_MOBILE_REMOTE.md) | Mobile companion app (iOS, Android) as a remote for the PC server: pairing, device tokens, `pbt serve --remote`, the `mobile` command scope, watching runs, alphas, datasets and paper trading, paper pause, resume and stop, chat | Ready | M4, M5 |
-| 31 | [Bot mode](31_BOT_MODE.md) | Bots as directories under the home (config, instructions, skills, memory, files), departments, the Father bot, path confinement, the bot and Father command scopes, chatting with a bot through the harnesses, `pbt bots` and `pbt departments`, web, desktop and mobile screens, work packages | Ready | M4 |
+| 30 | [Mobile remote companion app](30_MOBILE_REMOTE.md) | Mobile companion app (iOS, Android) as a remote for the PC server: pairing, device tokens, `vth serve --remote`, the `mobile` command scope, watching runs, alphas, datasets and paper trading, paper pause, resume and stop, chat | Ready | M4, M5 |
+| 31 | [Bot mode](31_BOT_MODE.md) | Bots as directories under the home (config, instructions, skills, memory, files), departments, the Father bot, path confinement, the bot and Father command scopes, chatting with a bot through the harnesses, `vth bots` and `vth departments`, web, desktop and mobile screens, work packages | Ready | M4 |
 | 33 | [Live connectors](33_LIVE_CONNECTORS.md) | The `Connector` protocol shared by every venue (models, errors, step-machine authentication, idempotent orders, fills cursor), the registry and entry-point discovery, the `fake` connectors, the contract suite, the live-guard and review rules | Ready | M6 |
 | 34 | [Sandbox and live halves](34_SANDBOX_LIVE_SPLIT.md) | Sandbox halves in core, live halves in an external package, one venue base and one wire mapping per venue, the `(id, environment)` registry key, the environment fence and contract revision, the venue template and its mutation test, migration | Ready | M6 |
 | 35 | [Execution model](35_EXECUTION_MODEL.md) | Parent and child orders, slicing algorithms (market, limit, best bid/ask, TWAP, VWAP), the runtime clock and journal, failure semantics and exit codes, the external algorithm seam | Ready | M6 |
-| 32 | [Bot organization and schedules](32_BOT_ORGANIZATION_AND_SCHEDULES.md) | The chief of staff (the bot `father` renamed for people), department heads that manage their own department, the head scope and origin rules, built-in role skills, schedules of a bot (once, interval, cron in a time zone) run as chat turns by one scheduler per home, `pbt bots schedules`, web, desktop and mobile screens, work packages | Ready | M4 |
+| 32 | [Bot organization and schedules](32_BOT_ORGANIZATION_AND_SCHEDULES.md) | The chief of staff (the bot `father` renamed for people), department heads that manage their own department, the head scope and origin rules, built-in role skills, schedules of a bot (once, interval, cron in a time zone) run as chat turns by one scheduler per home, `vth bots schedules`, web, desktop and mobile screens, work packages | Ready | M4 |
 | 38 | [Live export](38_LIVE_EXPORT.md) | Read-only live export under `/api/v1/export/`: export keys stored as hashes with topics, origins, expiry and usage rows; the topic field lists and the change feed; the key check and the export-path Origin rule; the SSE stream; the MCP endpoint and its seven read-only tools; remote mode | Ready | M6 |
 
 ### How the team works
