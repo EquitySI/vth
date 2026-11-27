@@ -141,6 +141,31 @@ fn buy_and_hold_matches_the_hand_arithmetic() {
     assert_eq!(result.diagnostics.interval, "1d");
 }
 
+/// day 1: decide BUY 40.00 (10_000 * 0.4 / 100).
+/// day 2: fill 40.00 at 100, fee 4, cash 5_996, equity 9_996. Target 9_996 * 5_995 / 9_996 / 100
+///        = 59.95; the change 59.95 - 40.00 is 19.950000000000003 in binary; room is
+///        (9_996 * 0.998 - 4_000) / 100.1 = 59.70.
+/// day 3: fill 19.95. Last bar: no decision.
+#[test]
+fn an_increase_off_by_binary_noise_is_filled_without_a_rejection() {
+    let quotes = [
+        ("A", 1, 100.0, 100.0, 1e9),
+        ("A", 2, 100.0, 100.0, 1e9),
+        ("A", 3, 100.0, 100.0, 1e9),
+    ];
+    let weight = 5_995.0 / 9_996.0;
+    let weights = [Some(0.4), Some(weight), Some(weight)];
+    let result = run(&quotes, &weights, &config()).unwrap();
+    let fills: Vec<(i64, f64)> = result
+        .trades
+        .iter()
+        .map(|t| (t.fill.timestamp, t.fill.qty))
+        .collect();
+    assert_eq!(fills, [(2 * DAY, 40.0), (3 * DAY, 19.95)]);
+    assert!(result.rejections.is_empty(), "{:?}", result.rejections);
+    assert!(result.diagnostics.rejection_counts.is_empty());
+}
+
 #[test]
 fn no_fill_happens_on_its_decision_bar() {
     let result = run(&one_symbol(), &all(1.0, 4), &config()).unwrap();
