@@ -892,10 +892,11 @@ proposal reaches a venue. It runs `confirm(store, service, proposal_id, *, read_
    runs again inside the service, under the account lock (section 7.4.5). Then:
    * an ack: `SENT`, with the ack's `status`, `duplicate` and `venue_order_id`;
    * a `ConnectorError`: the call's newest order audit row (`service.audit(account).read()`)
-     decides. For an order it is the newest row with `client_order_id` `mcp-<id>`; for a cancel,
-     the newest row with `action` `cancel` and `client_order_id` `mcp-<target id>` (section
-     7.4.6). `sent: false` gives `FAILED`, with the error's `code` and `message`; anything else
-     gives `UNKNOWN`;
+     decides. For an order it is the newest row with `action` `submit`, `dry_run: false` and
+     `client_order_id` `mcp-<id>`; for a cancel, the newest row with `action` `cancel` and
+     `client_order_id` `mcp-<target id>` (section 7.4.6). A cancel of the order carries the
+     order's id, so the id alone does not name the row. `sent: false` gives `FAILED`, with the
+     error's `code` and `message`; anything else, no such row included, gives `UNKNOWN`;
    * any other exception (an interruption): `UNKNOWN`, recorded, then raised again.
 
 **`UNKNOWN` is final** once its confirm has ended (section 7.4.2). It counts against the limits
