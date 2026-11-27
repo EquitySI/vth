@@ -8,12 +8,16 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml  # type: ignore[import-untyped]
 
 WORKFLOWS_DIR = Path(".github/workflows")
 WORKFLOW_FILES = sorted(path.name for path in WORKFLOWS_DIR.glob("*.yml"))
 WRITE_JOBS = {("release.yml", "publish"), ("mobile-release.yml", "attach")}
 PINNED_USES = re.compile(r"^\s*(?:- )?uses: [^@\s]+@[0-9a-f]{40} # \S+$")
+# An expression ends at the first "}}" outside a single-quoted string.
+EXPRESSION = re.compile(r"\$\{\{((?:'[^']*'|[^'}]|\}(?!\}))*)\}\}")
+EVENT_OR_INPUT = re.compile(r"\b(?:github|inputs)\b", re.IGNORECASE)
 
 # Dynamically load check_coverage module from .github/workflows/check_coverage.py
 _coverage_script_path = WORKFLOWS_DIR / "check_coverage.py"
@@ -307,6 +311,10 @@ def _steps(data: dict[str, Any]) -> list[dict[str, Any]]:
     return [step for job in data["jobs"].values() for step in job.get("steps", [])]
 
 
+def _event_or_input_expressions(run: str) -> list[str]:
+    return [body for body in EXPRESSION.findall(run) if EVENT_OR_INPUT.search(body)]
+
+
 def test_there_are_eight_workflows() -> None:
     assert len(WORKFLOW_FILES) == 8
 
@@ -342,5 +350,27 @@ def test_no_run_step_expands_event_or_input_values_into_shell() -> None:
     for filename in WORKFLOW_FILES:
         for step in _steps(_load_workflow(filename)):
             run = step.get("run", "")
-            assert "${{ github." not in run, f"{filename}: {step.get('name', run)}"
-            assert "${{ inputs." not in run, f"{filename}: {step.get('name', run)}"
+            assert not _event_or_input_expressions(run), f"{filename}: {step.get('name', run)}"
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        "echo ${{ github.ref_name }}",
+        "echo ${{github.ref_name}}",
+        "echo ${{  github.ref_name }}",
+        "echo ${{ github['ref_name'] }}",
+        "echo ${{ format('{0}', github.ref_name) }}",
+        "echo ${{ format('{{0}} {0}', github.ref_name) }}",
+        "echo ${{ GitHub.ref_name }}",
+        "echo ${{inputs.dry_run}}",
+        "echo ${{ matrix.os }} ${{\n github.head_ref }}",
+    ],
+)
+def test_the_run_guard_catches_every_spelling_of_an_event_or_input_value(run: str) -> None:
+    assert _event_or_input_expressions(run)
+
+
+def test_the_run_guard_allows_values_the_workflow_declares() -> None:
+    run = 'cp "apps/${{ matrix.binary }}" "$RUNNER_TEMP/github-${{ matrix.file }}"'
+    assert not _event_or_input_expressions(run)
