@@ -58,6 +58,19 @@ def test_default_compose_keeps_the_service() -> None:
     assert environment["VT_HOME"] == "/app"
 
 
+def test_default_compose_builds_the_image_and_never_pulls_it() -> None:
+    app = _app(_load("compose.yaml"))
+    assert app["build"] == "."
+    assert app["pull_policy"] == "build"
+
+
+def test_override_keeps_the_build_and_pull_policy() -> None:
+    app = _app(_load("compose.traefik.yaml"))
+    assert "image" not in app
+    assert "build" not in app
+    assert "pull_policy" not in app
+
+
 def test_override_holds_the_traefik_route() -> None:
     doc = _load("compose.traefik.yaml")
     app = _app(doc)
