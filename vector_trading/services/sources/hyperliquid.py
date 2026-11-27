@@ -43,7 +43,8 @@ class HyperliquidSource(Source):
     )
     notes = (
         "Public POST /info endpoint only. Prices are in USDC.",
-        "Hyperliquid candleSnapshot retains up to 5,000 candles per coin and interval.",
+        "Hyperliquid candleSnapshot retains up to 5,000 candles per coin and interval "
+        "(about 3.5 days of 1m bars); older start dates are clamped.",
     )
     markets = (
         Market(
@@ -197,10 +198,16 @@ class HyperliquidSource(Source):
     def plan(self, request: DownloadRequest) -> list[Chunk]:
         self.check(request)
         span = timedelta(seconds=INTERVAL_SECONDS[request.interval] * KLINES)
+        start = request.start
+        # Older candles are gone: asking for them only spends the rate limit on empty answers.
+        floor = datetime.now(UTC) - span
+        if start < floor < request.end:
+            request.extra["clamped_start"] = floor.isoformat()
+            start = floor
         return [
             Chunk(symbol, a, b)
             for symbol in request.symbols
-            for a, b in windows(request.start, request.end, span)
+            for a, b in windows(start, request.end, span)
         ]
 
     def fetch(self, chunk: Chunk, request: DownloadRequest) -> list[Bar]:

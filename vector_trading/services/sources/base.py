@@ -206,12 +206,14 @@ class Http:
         json_body: Any = None,
         retry_statuses: tuple[int, ...] = (429, 500, 502, 503, 504),
         stop_retry: Callable[[httpx.Response], bool] | None = None,
+        min_delay: float = 0.0,
+        rate_limit_delay: float = 0.0,
     ) -> Any:
         """Send an HTTP request and decode JSON; raises ``DataError`` when it keeps failing."""
         for attempt in range(self._retries + 1):
             if self._cancel is not None:
                 self._cancel.check()
-            wait = self._min_delay - (time.monotonic() - self._last)
+            wait = max(self._min_delay, min_delay) - (time.monotonic() - self._last)
             if wait > 0:
                 self._sleep(wait)
             self._last = time.monotonic()
@@ -236,7 +238,10 @@ class Http:
                         f"{self._retries + 1} times. {hint}"
                     )
                 self._pause(
-                    attempt, response.headers.get("Retry-After"), f"HTTP {response.status_code}"
+                    attempt,
+                    response.headers.get("Retry-After"),
+                    f"HTTP {response.status_code}",
+                    rate_limit_delay * 2**attempt if response.status_code == 429 else 0.0,
                 )
                 continue
             if response.status_code == 404:
@@ -253,9 +258,23 @@ class Http:
                 ) from exc
         raise DataError("unreachable")  # pragma: no cover
 
-    def get_json(self, url: str, params: dict[str, Any] | None = None) -> Any:
-        """GET and decode JSON; raises ``DataError`` with the vendor's status when it keeps failing."""
-        return self._request_json("GET", url, params=params)
+    def get_json(
+        self,
+        url: str,
+        params: dict[str, Any] | None = None,
+        *,
+        min_delay: float = 0.0,
+        rate_limit_delay: float = 0.0,
+    ) -> Any:
+        """GET and decode JSON; raises ``DataError`` with the vendor's status when it keeps failing.
+
+        A vendor with a strict limit sets ``min_delay`` (spacing for this request, even on a client
+        shared with other sources) and ``rate_limit_delay`` (the first pause after a 429, doubled
+        on each retry).
+        """
+        return self._request_json(
+            "GET", url, params=params, min_delay=min_delay, rate_limit_delay=rate_limit_delay
+        )
 
     def post_json(
         self,
@@ -276,12 +295,14 @@ class Http:
             stop_retry=stop_retry,
         )
 
-    def _pause(self, attempt: int, retry_after: str | None, reason: str) -> None:
+    def _pause(
+        self, attempt: int, retry_after: str | None, reason: str, at_least: float = 0.0
+    ) -> None:
         try:
             delay = float(retry_after) if retry_after else 0.0
         except ValueError:
             delay = 0.0
-        delay = min(max(delay, 0.5 * 2**attempt), 30.0)
+        delay = min(max(delay, 0.5 * 2**attempt, at_least), 30.0)
         self._log(f"{reason}; retrying in {delay:.1f}s")
         self._sleep(delay)
 
