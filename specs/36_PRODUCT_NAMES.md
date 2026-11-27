@@ -18,7 +18,9 @@ the check that finds an old name. A change that renames something follows this l
 in neither table is a contract change request ([Spec 21](21_TEAM_WORKFLOW.md) section 6).
 
 The old command `pbt` keeps working as an alias until release **0.3.0**. Release 0.3.0 removes the
-alias, the other old names marked "until 0.3.0" in section 3, and the old release file prefix.
+alias, the other old names marked "until 0.3.0" in section 3, and the old release prefix. The old
+release prefix is the download path of the old repository's releases,
+`/EquitySI/vector-trading/releases/download/`, which the updater trusts until then.
 
 ## 2. The names in code
 
@@ -56,7 +58,7 @@ as a literal: they are plain text that tests compare, and a literal is easier to
 | API title `VectorTrading API` | `Vector Trading Harness API` | none | - |
 | data-source user agent `vector-trading/0.1 (...)` | `vth/<version> (research; +https://github.com/EquitySI/vth)` | none | - |
 | compose image and container `vector-trading` | `vth` | `docker compose up -d` replaces the container | - |
-| release files `pbt-tui-*`, release notes `VectorTrading <tag>` | `vth-tui-*`, `Vector Trading Harness <tag>` | the updater accepts assets with the old prefix | 0.3.0 |
+| release files `pbt-tui-*`, release notes `VectorTrading <tag>` | `vth-tui-*`, `Vector Trading Harness <tag>` | none: no release exists yet (`gh release list` is empty) | - |
 
 Never create a repository under an old name: that ends GitHub's redirect.
 
@@ -149,7 +151,7 @@ python3 scripts/check_names.py [--paths PATH [PATH ...]]
 | Skipped | A binary file (a NUL byte in its first 8 KiB), a symbolic link, `*.lock` and `package-lock.json` |
 | Output | stdout: one line per finding, `path:line: pattern: text`, sorted by path, line number and the pattern's order in section 5.1. `text` is the line without surrounding white space. |
 | Stale rows | Without `--paths`, each allowlist row that allowed no finding is printed on stderr as `stale allowlist row N`, where `N` is its line number in the file. It does not change the exit code. |
-| Exit | 0 with no finding, 1 with any finding, 2 on a usage error (a bad option, a missing path, a path outside the repository, no git repository) or a malformed allowlist row (not three non-empty tab-separated fields, or a regex that does not compile) |
+| Exit | 0 with no finding, 1 with any finding, 2 on a usage error (a bad option, `--paths` given twice, a missing path, a path outside the repository, no git repository) or a malformed allowlist row (not three non-empty tab-separated fields, or a regex that does not compile) |
 
 The command line and the exit codes do not change without a contract change request.
 

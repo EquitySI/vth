@@ -270,3 +270,101 @@ def test_outside_a_git_repository_exits_2(tmp_path: Path) -> None:
     result = check(tmp_path)
 
     assert result.returncode == 2
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["```text", "<!-- names: legacy -->", "```", "run pbt backtest", "```sh", "vth", "```"],
+        ["~~~", "<!-- names: legacy -->", "", "~~~", "run pbt backtest"],
+        ["```text", "    ```", "<!-- names: legacy -->", "```", "run pbt backtest"],
+    ],
+)
+def test_markdown_marker_inside_a_code_block_allows_nothing(repo: Path, lines: list[str]) -> None:
+    write(repo, "doc.md", "".join(f"{line}\n" for line in lines))
+
+    result = check(repo)
+
+    number = lines.index("run pbt backtest") + 1
+    assert result.stdout == f"doc.md:{number}: \\bpbt\\b: run pbt backtest\n"
+    assert result.returncode == 1
+
+
+def test_markdown_inline_backticks_after_the_marker_open_no_block(repo: Path) -> None:
+    write(repo, "doc.md", "<!-- names: legacy -->\n```pbt``` is inline\npbt\n")
+
+    result = check(repo)
+
+    assert result.stdout.splitlines() == [
+        r"doc.md:2: \bpbt\b: ```pbt``` is inline",
+        r"doc.md:3: \bpbt\b: pbt",
+    ]
+
+
+def test_markdown_marker_works_after_an_ordinary_block(repo: Path) -> None:
+    text = "```sh\nvth\n```\n<!-- names: legacy -->\n```sh\npbt\n```\n"
+    write(repo, "doc.md", text)
+
+    result = check(repo)
+
+    assert (result.returncode, result.stdout) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "row",
+    [b"a\ta{99999999999}\treason", b"a\t.\t\xff"],
+    ids=["regex-too-large", "not-utf-8"],
+)
+def test_row_that_cannot_be_read_or_compiled_exits_2(repo: Path, row: bytes) -> None:
+    write(repo, "scripts/names_allowlist.tsv", b"# header\n" + row + b"\n")
+    write(repo, "notes.txt", "vth\n")
+
+    result = check(repo)
+
+    assert result.returncode == 2, result.stderr
+    assert "names_allowlist.tsv" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert result.stdout == ""
+
+
+def test_repeated_paths_exits_2(repo: Path) -> None:
+    write(repo, "clean.md", "vth\n")
+    write(repo, "dirty.md", "pbt\n")
+
+    result = check(repo, "--paths", "dirty.md", "--paths", "clean.md")
+
+    assert result.returncode == 2
+    assert result.stdout == ""
+
+
+def test_paths_skips_a_symbolic_link(repo: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+    outside = tmp_path_factory.mktemp("outside") / "old.md"
+    outside.write_text("pbt\n")
+    write(repo, "docs/real.md", "pbt\n")
+    try:
+        (repo / "link.md").symlink_to("docs/real.md")
+        (repo / "out.md").symlink_to(outside)
+        (repo / "broken.md").symlink_to("missing.md")
+        (repo / "dirlink").symlink_to("docs")
+    except OSError:
+        pytest.skip("symbolic links are not available")
+
+    result = check(repo, "--paths", "link.md", "out.md", "broken.md", "dirlink")
+
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+def test_line_numbers_count_newlines_only(repo: Path) -> None:
+    write(repo, "notes.py", "a = 1\f\nb = '\u2028\x85'\r\npbt\r\n".encode())
+
+    result = check(repo)
+
+    assert result.stdout == r"notes.py:3: \bpbt\b: pbt" + "\n"
+
+
+def test_stale_row_number_counts_newlines_only(repo: Path) -> None:
+    write(repo, "scripts/names_allowlist.tsv", b"# header\x0c\nmissing.txt\t.\tlater card\n")
+
+    result = check(repo)
+
+    assert result.stderr == "stale allowlist row 2\n"
