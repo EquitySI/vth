@@ -3,7 +3,7 @@
 use crate::panel::format_ns;
 use crate::risk::config::RiskConfig;
 use crate::sim::result::BacktestResult;
-use crate::types::{FillAt, StopExecution};
+use crate::types::{FillAt, PositionMode, StopExecution};
 
 /// How one metric is printed.
 enum Style {
@@ -138,10 +138,10 @@ impl BacktestResult {
             FillAt::NextOpen => "next open",
             FillAt::NextClose => "next close",
         };
-        let side = if self.profile.allow_short {
-            "long/short"
-        } else {
-            "long-only"
+        let side = match self.risk.resolved_position_mode(&self.profile) {
+            PositionMode::LongOnly => "long-only",
+            PositionMode::ShortOnly => "short-only",
+            PositionMode::LongShort | PositionMode::LongShortBalanced => "long/short",
         };
         let leverage = self.profile.max_leverage.min(self.risk.max_gross_leverage);
         let check = if self.diagnostics.checked {
@@ -225,7 +225,6 @@ mod tests {
     use crate::profile::MarketProfile;
     use crate::sim::config::BacktestConfig;
     use crate::sim::result::Diagnostics;
-    use crate::types::PositionMode;
 
     fn profile(allow_short: bool) -> MarketProfile {
         MarketProfile::from_dict(&json!({
@@ -339,6 +338,45 @@ mod tests {
         let line = risk_line(&result(true, risk));
         assert!(line.contains("position mode SHORT_ONLY and"), "{line}");
         assert!(line.contains("; stops: time stop 5 bars; "), "{line}");
+    }
+
+    fn side(result: &BacktestResult) -> String {
+        let first = result.assumptions().remove(0);
+        let clauses: Vec<&str> = first.split(", ").collect();
+        clauses[4].to_owned()
+    }
+
+    #[test]
+    fn line_one_names_the_side_of_the_resolved_position_mode() {
+        let mode = |position_mode| RiskConfig {
+            position_mode,
+            ..RiskConfig::default()
+        };
+        let cases = [
+            (false, None, "long-only"),
+            (true, None, "long/short"),
+            (true, Some(PositionMode::LongOnly), "long-only"),
+            (true, Some(PositionMode::ShortOnly), "short-only"),
+            (true, Some(PositionMode::LongShort), "long/short"),
+            (true, Some(PositionMode::LongShortBalanced), "long/short"),
+        ];
+        for (allow_short, position_mode, expected) in cases {
+            let run = result(allow_short, mode(position_mode));
+            assert_eq!(side(&run), expected, "{allow_short} {position_mode:?}");
+        }
+    }
+
+    #[test]
+    fn long_only_on_a_shorting_profile_keeps_the_rest_of_line_one() {
+        let risk = RiskConfig {
+            position_mode: Some(PositionMode::LongOnly),
+            ..RiskConfig::default()
+        };
+        assert_eq!(
+            result(true, risk).assumptions()[0],
+            "Assumptions: profile test, fills at next open, slippage 5.0 bps, fee 10.0 bps, \
+             long-only, leverage 1, min order value 5 USDT."
+        );
     }
 
     #[test]
