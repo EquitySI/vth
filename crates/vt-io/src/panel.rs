@@ -118,11 +118,13 @@ fn pl_err(what: &str, e: PolarsError) -> VtError {
     VtError::data(format!("panel: cannot {what}: {e}."))
 }
 
-fn upper(values: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    values
-        .iter()
-        .map(|(k, v)| (k.trim().to_uppercase(), v.clone()))
-        .collect()
+/// The stored instrument a caller's `name` means: the one spelled exactly so, else the one in
+/// upper case (a ticker typed in any case); `None` when neither is stored.
+fn resolve<V>(available: &BTreeMap<String, V>, name: &str) -> Option<String> {
+    let name = name.trim();
+    [name.to_owned(), name.to_uppercase()]
+        .into_iter()
+        .find(|spelling| available.contains_key(spelling))
 }
 
 /// The stored bar size to read each instrument at, for a panel of `target` bars, and the
@@ -293,12 +295,6 @@ impl Store {
         if let Some(interval) = &request.interval {
             interval_seconds(interval)?; // an unknown size is the first thing to report
         }
-        let wanted: Vec<String> = request
-            .select
-            .instruments
-            .iter()
-            .map(|n| n.trim().to_uppercase())
-            .collect();
         let selection = Selection {
             interval: None,
             ..request.select.clone()
@@ -328,16 +324,18 @@ impl Store {
         for list in available.values_mut() {
             list.sort_by_key(|s| interval_seconds(s).unwrap_or(i64::MAX));
         }
-        let missing: Vec<&String> = wanted
+        let missing: Vec<&str> = request
+            .select
+            .instruments
             .iter()
-            .filter(|n| !available.contains_key(*n))
+            .map(|n| n.trim())
+            .filter(|n| resolve(&available, n).is_none())
             .collect();
         if !missing.is_empty() {
-            let names: Vec<&str> = missing.iter().map(|s| s.as_str()).collect();
             return Err(VtError::data(format!(
                 "{} {} not in the store for this selection. Download the data or check the period.",
-                names.join(", "),
-                if names.len() == 1 { "is" } else { "are" }
+                missing.join(", "),
+                if missing.len() == 1 { "is" } else { "are" }
             )));
         }
         let interval = match &request.interval {
@@ -364,11 +362,18 @@ impl Store {
                 }
             }
         };
-        let read_at = upper(&request.read_at);
+        let read_at: BTreeMap<String, String> = request
+            .read_at
+            .iter()
+            .map(|(k, v)| {
+                let name = resolve(&available, k).unwrap_or_else(|| k.trim().to_owned());
+                (name, v.clone())
+            })
+            .collect();
         let clock = request
             .align_to
             .as_ref()
-            .map(|c| c.trim().to_uppercase())
+            .map(|c| resolve(&available, c).unwrap_or_else(|| c.trim().to_owned()))
             .filter(|c| !c.is_empty());
         let (chosen, held) = read_sizes(&available, &interval, &read_at, clock.as_deref())?;
         // keep only the (instrument, size) pairs chosen
@@ -813,6 +818,48 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("not in the selection"), "{err}");
+    }
+
+    #[test]
+    fn mixed_case_names_are_selected_as_written_and_tickers_in_any_case_still_match() {
+        let dir = TempDir::new().unwrap();
+        let store = Store::open(dir.path());
+        let ends: Vec<i64> = (1..=5).map(|i| T0 + i * MIN).collect();
+        let pool = "solana:Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE";
+        put(&store, "kPEPE.PERP", "perp", "1m", &ends, 1.0);
+        put(&store, pool, "dex", "1m", &ends, 2.0);
+        put(&store, "BTCUSDT", "spot", "1m", &ends, 3.0);
+        put(&store, "KPEPE_HL", "perp", "1m", &ends, 4.0);
+        let panel = store
+            .panel(&PanelSelection {
+                select: select(&["kPEPE.PERP", pool, "btcusdt", "KPEPE_HL"]),
+                interval: Some("1m".into()),
+                read_at: BTreeMap::from([("btcusdt".to_owned(), "1m".to_owned())]),
+                align_to: Some("kPEPE.PERP".into()),
+                ..PanelSelection::default()
+            })
+            .unwrap();
+        let names: Vec<&str> = panel
+            .instruments
+            .iter()
+            .map(|i| i.instrument.as_str())
+            .collect();
+        assert_eq!(names, ["BTCUSDT", "KPEPE_HL", "kPEPE.PERP", pool]);
+        let clock: Vec<&str> = panel
+            .instruments
+            .iter()
+            .filter(|i| i.clock)
+            .map(|i| i.instrument.as_str())
+            .collect();
+        assert_eq!(clock, ["kPEPE.PERP"]);
+        let err = store
+            .panel(&PanelSelection {
+                select: select(&["KPEPE.PERP"]),
+                ..PanelSelection::default()
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("matches no bars"), "{err}");
     }
 
     #[test]
