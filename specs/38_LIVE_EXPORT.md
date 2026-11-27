@@ -552,13 +552,16 @@ An in-house Streamable HTTP endpoint (no MCP library), JSON-RPC over `POST`, pro
   `2025-11-25`), `capabilities: {"tools": {"listChanged": false}}`, `serverInfo` and
   `instructions`. A request without `MCP-Protocol-Version` is read as `2025-03-26`.
 * Tools only: no resources, prompts or subscriptions. `instructions` says in one sentence that the
-  tools read live trading data and change nothing.
+  tools read live trading data and change nothing. When the acting tools are listed (section
+  7.4.4), it adds one fixed sentence, and otherwise it stays this text.
 
 ### 7.3 Tools
 
-Every tool carries `annotations: {"readOnlyHint": true, "destructiveHint": false,
-"idempotentHint": true, "openWorldHint": false}`. Inputs are checked by hand: no extra keys, types
-checked, limits enforced; an invalid input gets -32602. Results are `structuredContent`, with the
+This section holds for every key. The acting tools of section 7.4.4 are listed only beside these
+seven, for a key with an act grant. Every tool of this table carries `annotations:
+{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}`.
+Inputs are checked by hand: no extra keys, types checked, limits enforced; an invalid input gets
+-32602. Results are `structuredContent`, with the
 same JSON as one text content item.
 
 | Tool | Topic | Input | Result |
@@ -575,7 +578,8 @@ same JSON as one text content item.
   to a tool whose topic the key does not allow returns a tool result with `isError: true` and the
   text "this key does not allow topic <t>".
 * An `account` input must parse with `AccountRef.parse`; a tool never builds a path from an input.
-* The list is exactly these seven, pinned by a test.
+* For a key without an active act grant, and for every caller to which section 7.4.4 does not list
+  the acting tools, the list is exactly these seven, pinned by a test.
 
 **OAuth discovery:** `GET /.well-known/oauth-protected-resource`,
 `/.well-known/oauth-protected-resource/{rest:path}`, `/.well-known/oauth-authorization-server` and
@@ -583,22 +587,461 @@ same JSON as one text content item.
 kind `NOT_FOUND`, in both modes. They are registered before the web UI fallback, so a client never
 takes the HTML page for OAuth metadata. There is no OAuth authorization server.
 
-### 7.4 Acting (not allowed)
+### 7.4 Acting over MCP
 
-No tool acts, and no package of this spec may add one. Acting would need all of these, as a
-separate design with its own CCR and a money-path review:
+This section is a CCR (decision [D-92](24_DECISIONS_AND_OPEN_QUESTIONS.md)). On purpose, it lifts
+the read-only rule of section 1 and OD-1 for one case: a key with an act grant. For a key without a
+grant, sections 1, 3.3, 7.3 and 10 hold unchanged. For a key with a grant, its read-only tools
+still follow sections 3 and 7.3.
 
-* a separate `act` scope, granted per key and per account, off by default;
-* the existing `ConnectorService` order path with its live-enable, caps and halt guards (no new
-  path);
-* a human confirmation of each action (MCP elicitation, or a pending order the user confirms in the
-  CLI or web UI), because an AI client can be steered by text it reads;
-* dry run by default;
-* an audit row per call, with the key id;
-* per-key rate and daily limits below the account caps;
-* revoke plus `connectors halt` as the kill switch;
-* a CCR to the read-only rules of [Spec 33](33_LIVE_CONNECTORS.md) (D11) and
-  [Spec 30](30_MOBILE_REMOTE.md).
+**In one line:** MCP only proposes. A person confirms each proposal in a terminal on the same
+computer. The confirmation sends through the existing `ConnectorService.submit` and `cancel`, with
+every guard of [Spec 33](33_LIVE_CONNECTORS.md) D8. There is no other order path.
+
+**Code:** `vector_trading/services/export/act.py` (the store, `ActStore`),
+`vector_trading/services/export/act_send.py` (the confirmation), `vector_trading/cli/commands/export_act.py`
+(the commands), and the acting tools in `services/export/mcp.py` and `server/routes/mcp.py`.
+
+**What an AI client may do in v1** (OD-A, OD-B and OD-H of the EVT-10 plan, the owner's answers in
+D-92):
+
+| Action | Over MCP |
+|---|---|
+| a buy limit order on a SANDBOX account, on a symbol the grant lists | propose; a person confirms |
+| a cancel of an order that a proposal of the same key sent | propose, only with `allow_cancel`; a person confirms |
+| withdraw its own `PENDING` proposal | allowed, no confirmation |
+| read its own proposals | allowed |
+| a sell order of any type; a market order | refused (OD-H) |
+| any order on a LIVE account | refused (OD-B) |
+| a cancel of any other order | refused |
+| halt, resume, enable, disable, add, auth or remove an account; `exec run`; `live run`; paper start, pause, resume or stop | refused |
+
+Only a terminal confirms (OD-C). Acting is refused in remote mode and on a connection that is not
+loopback (OD-D).
+
+#### 7.4.1 Act grants
+
+A grant lets one export key propose on one account. It is off by default, it expires, and anyone
+local can revoke it. It is a row of the table `grants` in `<home>/export/act.sqlite3` (mode 0600,
+in `export_dir(home)`).
+
+| Field | Value |
+|---|---|
+| `id` | `g_` + 10 hex characters |
+| `key_id` | the export key's id (section 2.1) |
+| `account` | `<connector>:<account>` |
+| `mode` | `dry-run` (the default) or `send` |
+| `allow_cancel` | false unless `--allow-cancel` is given |
+| `max_order_value` | a decimal string, in `quote` |
+| `max_orders_per_day` | an integer |
+| `max_notional_per_day` | a decimal string, in `quote` |
+| `max_pending` | an integer, 1 to 20 |
+| `symbols` | JSON `{symbol: {"base", "quote", "max_qty"}}`; `max_qty` is the most one order may buy |
+| `quote` | the one quote currency of every symbol |
+| `tifs` | JSON list of the time-in-force values the account's connector declares |
+| `created_at`, `expires_at`, `revoked_at` | ISO-8601 UTC with `Z`; `revoked_at` is empty until a revoke |
+
+**Defaults and bounds** (OD-E):
+
+* expiry: 24 h by default, 1 to 720 h (`GRANT_DEFAULT_HOURS`, `GRANT_MAX_HOURS`);
+* `max_order_value`, `max_orders_per_day` and `max_notional_per_day`: required, each positive;
+* `max_pending`: 3 by default (`MAX_PENDING_DEFAULT`);
+* symbols: 1 to 10, each with a positive `max_qty`, all of one quote currency;
+* 20 acting calls per minute per key (`CALLS_PER_MINUTE`);
+* a proposal expires 5 minutes after it is made (`PROPOSAL_TTL`).
+
+**Creating a grant.** Only this command creates one:
+
+```
+vth export act grant KEY ACCOUNT --symbol SYMBOL=MAX_QTY [--symbol SYMBOL=MAX_QTY ...]
+    --max-order-value N --max-orders-per-day N --max-notional-per-day N
+    [--max-pending N] [--expires-hours H] [--mode dry-run|send] [--allow-cancel]
+```
+
+* It is registered with `gateway=False`, so the runner refuses it through `POST /api/v1/cli`
+  ("'export act grant' is not available through the gateway."). The phone refuses it
+  ([Spec 30](30_MOBILE_REMOTE.md) section 4.2) and bots are denied it ([Spec 31](31_BOT_MODE.md)
+  section 5.3). No MCP tool, export key, web page or route can create or widen a grant.
+* `KEY` is a key id or name; the key must be active (`KeyStore.is_active`).
+* It reads the account with `ConnectorService.get_account`, which makes no venue call. An account
+  without `max_order_value` is refused.
+* **LIVE is refused** with `ACT_LIVE_REFUSED` while `LIVE_ACT_ALLOWED` in `act.py` is `False`
+  (OD-B). A test pins it `False`.
+* **Each limit is no higher than the account cap** of the same name when that cap is set
+  (`ACT_ABOVE_ACCOUNT_CAP`). The account caps still apply at send.
+* **The symbols:** it reads the account's instrument list once with
+  `ConnectorService.instruments(ACCOUNT)`. This is a venue read run by the person, the same request
+  `vth connectors instruments ACCOUNT` makes; the fake makes none. A symbol the list does not hold
+  is `ACT_INVALID` with `field: symbol`, and nothing is stored. Each symbol stores its `base` and
+  `quote` from the instrument document and its `max_qty` from the flag. Symbols of more than one
+  quote currency are `ACT_INVALID` ("list symbols of one quote currency; the value limits are in
+  it").
+* **The time-in-force values** come from `Capabilities.tifs` of the class that
+  `registry.discover()` serves for the account's connector and environment. There is no venue call.
+* **One grant per key and account.** A second active grant of the pair is refused with
+  `ACT_STATE`. An expired grant of the pair is marked revoked first.
+* A grant is never edited. To widen one, revoke it and grant again in a terminal.
+
+**Active** means: not revoked, `now` before `expires_at`, and the key active. Revoking or expiring
+the export key (section 2.2) ends the grant too: every `propose` and every confirm checks the key.
+
+**Listing and revoking:**
+
+* `vth export act list [--all]` shows each grant with `state` (`active`, `expired`, `revoked` or
+  `key inactive`) and today's usage.
+* `vth export act revoke GRANT_ID | --key KEY | --all` (exactly one) is a gateway command, so the
+  terminal and the web page can stop acting at once. The phone refuses it (OD-G keeps phone acting
+  and a phone kill switch out of v1).
+
+**The effect on proposals in flight:**
+
+* A revoke voids every `PENDING` proposal of the grant (`VOIDED`) in the same transaction.
+* A confirm re-checks the grant and the key in the transaction that marks the proposal `CONFIRMED`
+  (section 7.4.3), so a proposal shown before a revoke is never sent after it.
+* Not stopped: a proposal already `CONFIRMED` whose venue call is running, and orders resting at
+  the venue. The revoke returns them as `in_flight` and `maybe_open`. `maybe_open` holds every
+  `SENT` order with `tif` `GTC` or `DAY` and no `SENT` cancel, with no time window: binance and okx
+  send `DAY` as `GTC`, and a GTC order can rest for weeks. The text prints `vth connectors cancel
+  ACCOUNT mcp-<id>` for each one, and `vth connectors orders ACCOUNT --open`.
+
+#### 7.4.2 Proposals
+
+A proposal is a row of the table `proposals`. It is never updated except for its state, `decided_at`,
+`decided_by` and `outcome`, so what is sent is what was shown.
+
+| Field | Value |
+|---|---|
+| `id` | `p` + 12 hex characters |
+| `key_id`, `grant_id`, `account` | the proposing key, its grant and the grant's account |
+| `action` | `order` or `cancel` |
+| `request_id` | the client's retry key, `^[A-Za-z0-9_-]{8,64}$`; `UNIQUE(key_id, request_id)` |
+| `body`, `digest` | the canonical body and its SHA-256 hex digest |
+| `order_value` | `qty × limit_price`, exact, in the grant's `quote` (orders only) |
+| `state` | one of the ten states below |
+| `created_at`, `expires_at` | `expires_at` is `created_at` + 5 minutes |
+| `decided_at`, `decided_by` | set by withdraw, deny or confirm |
+| `outcome` | JSON with fixed keys: an error `code` and `message`, the dry run's `would_submit` and `problems`, or the ack's `status`, `duplicate` and `venue_order_id` |
+
+**The canonical body** is JSON with sorted keys, no spaces and ASCII only:
+`json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=True)`. Decimals are written
+`format(d.normalize(), "f")`. The keys:
+
+* an order: `v` (1), `action` (`"order"`), `account`, `symbol`, `side`, `type`, `qty`, `limit_price`,
+  `tif`, `reduce_only`, `client_order_id` and `nonce`;
+* a cancel: `v`, `action` (`"cancel"`), `account`, `target` (the id of the order proposal it
+  cancels), `client_order_id` and `nonce`.
+
+`client_order_id` is `mcp-<proposal id>`. `nonce` is `secrets.token_hex(16)` and never leaves the
+store.
+
+**The order fields:**
+
+* From the client: `symbol`, `qty`, `limit_price` and `tif`, all required.
+* Set by the store, never taken from the client: `side` is always `BUY`, `type` always `LIMIT`, and
+  `reduce_only` always `false`.
+* There is no `reference_price` (OD-H). Any other key, such as `side`, `type`, `reference_price` or
+  `reduce_only`, is refused.
+* At send, the order also gets `note = "mcp:<proposal id>"`.
+
+**The value rule.** Every limit values an order at `qty × limit_price`, the most a buy limit can
+pay. The connector service values a BUY LIMIT the same way, at its `limit_price` with no touch and
+no `reference_price` ([Spec 33](33_LIVE_CONNECTORS.md) D8), so the grant limits and the account caps
+check one number.
+
+Why only buy limits: a buy limit is the only order whose value needs no market price and is the
+most it can pay. Every other order needs a touch that the service reads at send (D8). A BUY MARKET
+can cost more than that value, and a SELL can fill above it. The MCP tools make no venue call, so
+they cannot read a touch. History: the EVT-10 plan found that the caps used a price the caller
+chose (finding F9: a market order was valued at the caller's `reference_price`, and a sell limit
+at its limit, which is a floor). D-91 closed that for every caller.
+
+**The field rules** (`ACT_INVALID` unless named otherwise):
+
+* `symbol` matches `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,39}$` and is one of the grant's symbols, an
+  exact match with no case folding. Otherwise `ACT_SYMBOL_NOT_GRANTED`, with `details.allowed`:
+  each symbol of the grant and its `max_qty`.
+* `qty` and `limit_price` match `^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?$` and are greater than 0.
+* `tif` is one of the grant's `tifs`, with `details.allowed`. It has no default: binance and okx
+  send `DAY` as `GTC`, so a default would leave an order resting that the person believes ends with
+  the day.
+* No value takes free text, and a character outside printable ASCII cannot pass, so an escape
+  sequence cannot repaint the confirm screen.
+
+**The digest and the code.** `digest` is the SHA-256 hex digest of the body. The code is its first 8
+hex characters, upper case, shown as `XXXX-XXXX` (`digest[:4].upper() + "-" + digest[4:8].upper()`).
+The body holds the nonce, which is never sent over MCP, so the client cannot compute the code. No
+MCP or gateway output holds the body, the digest, the nonce or the code; the `Proposal` dataclass has
+none of them.
+
+**Proposing** (`ActStore.propose`), in this order:
+
+1. the key is active and the grant is active (`ACT_NOT_GRANTED`);
+2. fewer than 20 acting calls of the key in the last 60 s (`ACT_RATE_LIMITED`);
+3. `request_id`: the same `request_id` with an equal body (ignoring `nonce` and `client_order_id`)
+   returns the stored proposal; with another body it is `ACT_REQUEST_ID_REUSED`;
+4. the field rules above;
+5. the limits (`ACT_LIMIT`, with `details.limit`, `used` and `asked`): `qty` against the symbol's
+   `max_qty` (`limit: "max_qty"`), the order value against `max_order_value`, then `max_pending`,
+   today's orders plus one and today's notional plus this order;
+6. a cancel needs `allow_cancel` (`ACT_NOT_GRANTED`) and a `SENT` order proposal of the same key and
+   account as `target` (`ACT_NOT_FOUND`);
+7. the insert, `PENDING`, with `expires_at = now + 5 minutes`.
+
+**Usage** counts, per grant and per UTC day, the `CONFIRMED`, `SENT` and `UNKNOWN` orders and their
+notional; `max_pending` counts the unexpired `PENDING` proposals.
+
+**The states:**
+
+| State | Meaning | From | Final |
+|---|---|---|---|
+| `PENDING` | waiting for a person | (insert) | no |
+| `WITHDRAWN` | withdrawn by its key (`withdraw_proposal`) | `PENDING` | yes |
+| `DENIED` | denied by a person (`vth export actions deny`) | `PENDING` | yes |
+| `EXPIRED` | not confirmed within 5 minutes | `PENDING` | yes |
+| `VOIDED` | the grant was revoked, or the grant or key was no longer active at confirm | `PENDING` | yes |
+| `CONFIRMED` | the code was typed; the send runs | `PENDING` | no |
+| `CHECKED` | a `dry-run` grant: the dry run ran and nothing was sent | `CONFIRMED` | yes |
+| `SENT` | the venue answered with an ack | `CONFIRMED` | yes |
+| `FAILED` | nothing was sent: the order audit row says `sent: false` | `CONFIRMED` | yes |
+| `UNKNOWN` | the send may have reached the venue | `CONFIRMED` | yes; never re-sent |
+
+* Every write transaction first moves each `PENDING` proposal past `expires_at` to `EXPIRED`.
+* Every write transaction also moves each `CONFIRMED` proposal older than 120 s
+  (`STALE_CONFIRMED`) to `UNKNOWN` under a `send` grant, or `FAILED` under a `dry-run` grant. So a
+  confirm that died mid-way is never left `CONFIRMED` after a restart.
+* `finish` records a running confirm's outcome on a `CONFIRMED` proposal, or on one this recovery
+  set to `UNKNOWN` while that confirm still ran.
+* Withdraw and deny move only a `PENDING` proposal; any other state is `ACT_STATE`.
+
+**Idempotency:**
+
+* A retried MCP call with the same `request_id` returns the same proposal.
+* A replayed confirm finds the proposal no longer `PENDING`, gets `ACT_STATE`, and nothing reaches
+  the venue.
+* A replayed send carries the same `client_order_id = mcp-<id>` and `note = mcp:<id>`, so the
+  `content_key` (`connectors/models.py`) is equal and the connector answers `duplicate: true`
+  ([Spec 33](33_LIVE_CONNECTORS.md) D9).
+
+#### 7.4.3 Confirmation
+
+`vth export actions confirm ID` (`gateway=False`, schema `vt.export.action.v1`) is the only way a
+proposal reaches a venue. It runs `confirm(store, service, proposal_id, *, read_code, show)` in
+`services/export/act_send.py`, in this order:
+
+1. **Load.** The proposal is `PENDING` and unexpired, with an active grant and key; otherwise the
+   store's `ActRefused`.
+2. **Check the stored body against the grant again,** before any venue call, so a row written by an
+   older or broken build never sends: `side == "BUY"`, `type == "LIMIT"`, `reduce_only` false, a
+   `limit_price`, no `reference_price` key, a listed symbol with `qty` at most its `max_qty`, a `tif`
+   among the grant's `tifs`, and `order_value == qty × limit_price`. Otherwise `ACT_INVALID` with
+   one `calls` row; nothing is sent, no dry run is made, and the proposal stays `PENDING` until it
+   expires.
+3. **Build the action** from the stored body: an `OrderRequest` with `client_order_id = "mcp-<id>"`
+   and `note = "mcp:<id>"`, or, for a cancel, the target id `mcp-<target id>`.
+4. **A fresh dry run** (orders): `ConnectorService.submit(account, request, dry_run=True)`, with no
+   `reference_price`. It runs every guard check and writes its order audit row with `dry_run: true`.
+   A `ConnectorError` is shown and raised again; the proposal stays `PENDING`.
+5. **Show** the screen, on the terminal device: the proposal id, the key's name and id, its age and
+   the time left; the account and its environment; the grant id and mode (`DRY RUN ONLY` or `SEND`);
+   the action (`BUY LIMIT`, quantity, symbol, limit price and time in force, with "GTC rests until
+   cancelled" for `GTC`; or the target order of a cancel); the order value in the grant's quote
+   currency, as "the most this order can pay", against `max_order_value`, and the symbol's
+   `max_qty`; today's orders and notional against the grant limits; each dry-run check, ok or
+   failed; and the code. Every value is rendered from the stored body; a character outside
+   printable ASCII is shown as `\xNN`.
+6. **Read the code from the terminal device,** never from argv, stdin or an environment variable:
+   `/dev/tty` on POSIX, `CONIN$` and `CONOUT$` on Windows. When the device cannot be opened, the
+   command fails with `ACT_NEEDS_TERMINAL` ("confirm needs an interactive terminal on this
+   computer"), exit code 2.
+7. **One transaction** (`ActStore.begin`, `BEGIN IMMEDIATE`) re-checks, in order: the proposal is
+   `PENDING` (`ACT_STATE`); it has not expired (else `EXPIRED`, then `ACT_STATE`); the typed code,
+   with `-` removed and upper-cased, equals the digest's code by `hmac.compare_digest` (else
+   `ACT_CODE_MISMATCH`, and it stays `PENDING`); the key and the grant are active (else `VOIDED`,
+   then `ACT_NOT_GRANTED`); the grant limits, counted again (`ACT_LIMIT`; it stays `PENDING`). Then
+   it marks the proposal `CONFIRMED`, with `decided_at` and `decided_by = "terminal"`. It is single
+   use.
+8. **A `dry-run` grant** stops here: `CHECKED`, with the dry run's `would_submit` and `problems`.
+   Nothing is sent.
+9. **A `send` grant** calls `ConnectorService.submit(account, request, dry_run=False)` with no
+   `reference_price`, or `ConnectorService.cancel(account, "mcp-<target id>")`. Every guard of D8
+   runs again inside the service, under the account lock (section 7.4.5). Then:
+   * an ack: `SENT`, with the ack's `status`, `duplicate` and `venue_order_id`;
+   * a `ConnectorError`: the newest order audit row for this `client_order_id`
+     (`service.audit(account).read()`) decides. `sent: false` gives `FAILED`, with the error's
+     `code` and `message`; anything else gives `UNKNOWN`;
+   * any other exception (an interruption): `UNKNOWN`, recorded, then raised again.
+
+**`UNKNOWN` is final.** It counts against the limits and is never re-sent; a new order needs a new
+proposal. The output prints the two reconcile commands ([Spec 33](33_LIVE_CONNECTORS.md) D9):
+`vth connectors orders ACCOUNT --open` and `vth connectors fills ACCOUNT` (its `--since` takes the
+cursor of the previous page).
+
+**Output:** stdout gets the proposal and its final state, the dry-run summary, the ack and, for
+`UNKNOWN`, the reconcile commands: Markdown by default, JSON with `--json`. It never holds the code.
+
+**`vth export actions list|show|deny|log`** are gateway commands for the terminal and the web page:
+`list [--state S] [--key KEY] [--limit N]` (1 to 200, default 50), `show ID` (with the proposal's
+`calls` rows), `deny ID`, and `log [--key KEY] [--since ISO] [--limit N]` (1 to 500, default 100).
+The web page lists, denies, revokes and copies the confirm command; it never confirms (OD-C).
+
+#### 7.4.4 MCP acting tools
+
+**When they are listed.** `tools/list` adds the four acting tools to the read-only tools of section
+7.3 only when all of these hold:
+
+* the key has an active grant;
+* the connection is local: the server is not in remote mode, and both the client address and the
+  server address are loopback IP literals (`127.0.0.0/8` or `::1`). A name that is not an IP literal
+  is not loopback. So `vth serve --host <LAN IP> --allow-remote` lists no acting tool;
+* the request carries no `Origin` header, listed on the key or not. So a browser page never acts,
+  and the export-path exception of section 5 never reaches acting.
+
+Otherwise the list is the seven tools of section 7.3, and a call to an acting tool is refused.
+
+**The tools.** Inputs are checked by hand with `additionalProperties: false`, as in section 7.3.
+Decimals are JSON strings.
+
+| Tool | Input | Annotations | Result (`structuredContent`, also as one text item) |
+|---|---|---|---|
+| `propose_order` | exactly `request_id`, `account`, `symbol`, `qty`, `limit_price` and `tif` (`GTC`, `IOC`, `FOK` or `DAY`), all six required, none with a default | `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: true` | `{"proposal": {...}, "next": "Ask the user to run, in a terminal on this computer: vth export actions confirm <id>"}` |
+| `propose_cancel` | `request_id`, `proposal_id` (`^p[0-9a-f]{12}$`) | as `propose_order`, with `destructiveHint: true` | as `propose_order` |
+| `withdraw_proposal` | `proposal_id` | `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false` | `{"proposal": {...}}` |
+| `list_proposals` | `state` (one of the ten, optional), `limit` (1 to 100, default 20) | the read-only set of section 7.3 | `{"proposals": [...]}`, this key's only |
+
+* `propose_order` has no `side`, `type`, `reference_price` or `reduce_only`: the order is always a
+  buy limit. Any of them gets -32602.
+* `proposal` holds `id`, `state`, `account`, `action`, `mode`, the normalized fields (with
+  `side: "BUY"` and `type: "LIMIT"`), `order_value`, the grant's `quote`, `created_at`,
+  `expires_at` and `outcome` (an error `code`, or the ack's `status`, `duplicate` and
+  `venue_order_id`). It never holds a digest, a nonce or a code.
+* The descriptions and `instructions` are fixed texts; no result text is copied into them.
+  `propose_order`'s description: "Propose a buy limit order on a symbol your grant lists. A person
+  confirms it in a terminal on this computer; nothing is sent before that. The order value is qty
+  times limit_price." The extra `instructions` sentence: "The propose tools only create proposals:
+  a person confirms each one in a terminal on this computer, and nothing is sent before that."
+* Annotations are hints that a client may ignore; the server enforces every rule itself.
+
+**The order of the checks** for an acting tool call:
+
+1. the caller is not local: `ACT_NOT_LOCAL`;
+2. the request carries `Origin`: `ACT_FROM_WEB_PAGE`;
+3. no active grant for the account: `ACT_NOT_GRANTED`;
+4. the input schema: -32602, recorded as `ACT_INVALID`;
+5. the store's checks (section 7.4.2).
+
+A refusal from steps 1 to 3 or from the store is a tool result with `isError: true` and
+`structuredContent: {"error": {"code", "message", "details"}}`, `details` with fixed keys only.
+
+**No venue call.** No MCP tool calls a venue or `ConnectorService`, so section 7.3's rule that no
+tool calls a venue holds for every tool. Both eras of section 7.2 serve the tools. There is no
+elicitation, no `input_required` result and no `requestState`: MCP form elicitation exposes the
+question to the client, which produces the answer, so the server cannot tell a person's answer from
+the client's.
+
+#### 7.4.5 Limits and concurrency
+
+* **The grant limits** are checked in `propose` and counted again in `begin`, each inside
+  `BEGIN IMMEDIATE`, which allows one writer across processes. SQLite connections use `timeout=5`,
+  and no venue call runs inside a transaction.
+* **The account caps** are checked by `ConnectorService.submit` under the per-account lock of
+  [Spec 33](33_LIVE_CONNECTORS.md) D8. Inside the per-instance `asyncio.Lock`, the whole `submit`
+  or `cancel`, its order audit row included, holds a file lock on
+  `<home>/connectors/locks/<connector>-<account>.lock`, shared by every process on the home. It
+  polls every 50 ms for up to `lock_wait` seconds (30 by default, on the injected monotonic clock).
+  A wait that runs out is `CONNECTOR_RATE_LIMITED` with `retry_after` 1, audited, and nothing is
+  sent. The lock's stated gaps are those of Spec 33 D8: a process that dies between the venue
+  write and its row leaves no row, and a connector that keeps its ids in memory (`dnse`) sends a
+  repeated id from another instance as a new order.
+* **One value.** Every order is valued at `qty × limit_price` in the grant's `quote`. The grant
+  limits, the screen and the account caps see the same number. Per symbol, `qty` is at most
+  `max_qty`, a bound that needs no price and no currency.
+* **The currency.** The account caps carry no currency. A grant whose `quote` is not the currency
+  the caps are meant in makes those caps loose; the grant's own limits and each `max_qty` still
+  hold. Grant symbols in the caps' currency.
+* **Rate:** 20 acting calls per minute per key (`ACT_RATE_LIMITED`).
+* **Restart:** all state is in SQLite and in the order audit file, so nothing resets.
+
+#### 7.4.6 Audit
+
+Every acting call is a row of the table `calls`, refusals included. So is every confirm, deny,
+revoke and outcome.
+
+| Field | Value |
+|---|---|
+| `seq` | an increasing integer |
+| `at` | ISO-8601 UTC with `Z` |
+| `key_id` | the export key's id |
+| `tool` | the MCP tool or the command |
+| `proposal_id` | the proposal, when there is one |
+| `result` | `ok` or an error code |
+| `peer` | the client address, `terminal` or `gateway` |
+| `detail` | JSON with fixed keys only |
+
+* **Never stored:** the key, the code, the nonce or free text.
+* **Which refusals are rows:** every refusal of the acting code. A request that the guard of
+  [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 or `require_key` refuses never reaches it.
+* **The order** also gets its order audit row in `<home>/connectors/<connector>-<account>.orders.jsonl`,
+  with `client_order_id` `mcp-<id>` and `note` `mcp:<id>`, as every submit and cancel does.
+* **Where to read it:** `vth export actions log` and the Connections page.
+
+#### 7.4.7 Kill switch
+
+| Command | Stops | Does not stop |
+|---|---|---|
+| `vth export act revoke --all` | every acting call, every `PENDING` proposal (voided) and every later confirm | a proposal already `CONFIRMED`; orders resting at the venue, which it lists with `vth connectors cancel ACCOUNT mcp-<id>` |
+| `vth export keys revoke K` (section 2.5) | every call with that key, read or act, and its SSE streams within 2 s | the same |
+| `vth connectors halt ACCOUNT` | every new submit on the account from every path; a running `exec run` stops at its next child | cancels; resting orders; the open children of a running `exec run`; a send already past `_recheck_at_send` |
+| none of them | — | a process of the user with shell, HTTP or browser access (section 7.4.8) |
+
+#### 7.4.8 What this does not protect against
+
+This stops an AI client whose only reach is its MCP connection. It does not stop a program that
+runs as the same operating-system user:
+
+* with a shell, it can open a pseudo-terminal and type the code, grant itself, or skip MCP and run
+  `vth connectors submit --live`;
+* with an HTTP tool, it can post that command to the no-login gateway;
+* with control of a browser, it can use the web order ticket.
+
+All of that works today, without acting over MCP, because the local gateway has no login. The only
+boundary is another operating-system user, or a sandbox with neither this home nor loopback access.
+Acting keys belong to clients without shell, HTTP or browser tools.
+
+A reverse proxy on the same computer makes remote requests arrive from loopback
+([Spec 30](30_MOBILE_REMOTE.md) M-4 says the same). Confirming still needs the terminal.
+
+#### 7.4.9 Staged rollout
+
+Accounts are SANDBOX or LIVE ([Spec 34](34_SANDBOX_LIVE_SPLIT.md)); paper is not offered.
+
+| Stage | What | Gate |
+|---|---|---|
+| 1 | grants in the default `dry-run` mode | EVT-11 to EVT-17 merged |
+| 2 | `--mode send` on SANDBOX accounts (the fake connector, venue testnets) | the user's own choice per grant |
+| 3 | LIVE accounts | a later card after OD-B, with a money-path review, which flips `LIVE_ACT_ALLOWED` in `act.py` (pinned `False` by a test) |
+
+#### 7.4.10 Errors
+
+`ActRefused(code, message, details)`. In the CLI it is the envelope error of
+[Spec 13](13_CLI.md); over MCP it is the tool error result of section 7.4.4. `details` keys are
+fixed; the ones named here are the only ones a client may rely on.
+
+| Code | When | Exit code |
+|---|---|---|
+| `ACT_NOT_GRANTED` | no active grant for the key and account; the key or the grant is not active at confirm; a cancel without `allow_cancel` | 5 |
+| `ACT_NOT_LOCAL` | an acting tool in remote mode, or from a client or server address that is not loopback | 5 |
+| `ACT_FROM_WEB_PAGE` | an acting tool call that carries an `Origin` header | 5 |
+| `ACT_INVALID` | a field rule or an extra key; a stored body that fails the confirm re-check; at grant time, an unknown symbol (`details.field`) or symbols of more than one quote currency; a `tif` the grant does not hold (`details.allowed`) | 5 |
+| `ACT_SYMBOL_NOT_GRANTED` | the symbol is not in the grant; `details.allowed` lists each symbol of the grant and its `max_qty` | 5 |
+| `ACT_LIMIT` | a grant limit: `max_qty`, `max_order_value`, `max_pending`, `max_orders_per_day` or `max_notional_per_day`; `details.limit`, `used` and `asked` | 5 |
+| `ACT_RATE_LIMITED` | the key's 21st acting call within 60 s | 5 |
+| `ACT_REQUEST_ID_REUSED` | a `request_id` of this key with another body | 5 |
+| `ACT_NOT_FOUND` | an unknown proposal, another key's proposal, or a cancel target that is not a `SENT` order of this key and account | 5 |
+| `ACT_STATE` | the proposal is not in the state the action needs (the state is named), or a second active grant for the pair | 5 |
+| `ACT_CODE_MISMATCH` | the typed code is not the proposal's code | 5 |
+| `ACT_NEEDS_TERMINAL` | `confirm` cannot open the terminal device | 2 |
+| `ACT_LIVE_REFUSED` | a grant on a LIVE account while `LIVE_ACT_ALLOWED` is `False` | 5 |
+| `ACT_ABOVE_ACCOUNT_CAP` | a grant limit above the account cap of the same name | 5 |
 
 ## 8. Remote mode (OD-3)
 
