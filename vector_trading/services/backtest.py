@@ -10,7 +10,7 @@ from typing import Any
 
 from vector_trading import _core
 from vector_trading.errors import AlphaNotFoundError, ConfigError
-from vector_trading.host import evaluate, get_alpha, load_source, registry
+from vector_trading.host import evaluate, get_alpha, load_source, registry, resolve_params
 from vector_trading.services import data as data_service
 from vector_trading.services import profiles as profile_service
 from vector_trading.services.settings import Settings
@@ -27,6 +27,16 @@ def _table(columns: dict[str, list[Any]] | None) -> dict[str, list[Any]] | None:
     if columns is None:
         return None
     return {k: [_iso(v) for v in values] for k, values in columns.items()}
+
+
+def _period(result: Any) -> dict[str, Any]:
+    """``{start, end, bars}`` of the simulated panel."""
+    times = result.equity["datetime"]
+    return {
+        "start": _iso(times[0]) if times else None,
+        "end": _iso(times[-1]) if times else None,
+        "bars": result.diagnostics["bars"],
+    }
 
 
 def resolve_alpha(settings: Settings, request: dict[str, Any]) -> Any:
@@ -113,7 +123,8 @@ def run_backtest(
         report("alpha", 25.0, spec.name)
         token.check()
         started = time.monotonic()
-        weights = evaluate(spec, df, request.get("params"))
+        params = resolve_params(spec, request.get("params"))
+        weights = evaluate(spec, df, params)
         alpha_ms = int((time.monotonic() - started) * 1000)
         report("simulate", 55.0, f"alpha evaluated in {alpha_ms} ms")
         token.check()
@@ -150,8 +161,13 @@ def run_backtest(
             "alpha": spec.name,
             "dataset": dataset_id,
             "profile": profile_id,
+            "params": params,
+            "currency": profile.currency,
+            "period": _period(result),
             "metrics": result.metrics,
+            "trades_count": int(result.metrics["trades"] or 0),
             "diagnostics": diagnostics,
+            "assumptions": result.assumptions(),
             "duration_ms": duration,
             "saved": bool(save),
             "equity": series["equity"] if not save else None,
