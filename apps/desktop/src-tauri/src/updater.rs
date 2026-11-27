@@ -5,10 +5,10 @@
 //! `app_install_update`: a GET of the manifest at the endpoint in `tauri.conf.json`, then a GET of
 //! the artifact that manifest names, which must lie under [`RELEASE_DOWNLOADS`].
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use semver::Version;
@@ -355,18 +355,22 @@ fn update_status_from_check(current_version: String, update: Option<&Update>) ->
 /// Records a started call. While the app is closing the call is asked to stop and ended at once;
 /// it stays in the table so the cleanup still waits for it.
 pub fn track(calls: &Calls, closing: &AtomicBool, id: String, running: Running) {
-    if let Ok(mut map) = calls.lock() {
-        if closing.load(Ordering::SeqCst) {
-            let _ = std::fs::write(&running.cancel_file, b"cancel\n");
-            runner::terminate(running.pid);
-        }
-        map.insert(id, running);
+    let mut map = lock(calls);
+    if closing.load(Ordering::SeqCst) {
+        let _ = std::fs::write(&running.cancel_file, b"cancel\n");
+        runner::terminate(running.pid);
     }
+    map.insert(id, running);
+}
+
+/// The call table, also after a thread panicked while holding it: ending calls must not stop.
+fn lock(calls: &Calls) -> MutexGuard<'_, HashMap<String, Running>> {
+    calls.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Lets calls start normally again, after an exit that did not happen.
 fn reopen(calls: &Calls, closing: &AtomicBool) {
-    let _guard = calls.lock();
+    let _map = lock(calls);
     closing.store(false, Ordering::SeqCst);
 }
 
@@ -449,10 +453,7 @@ fn cleanup_active_calls_with_grace(calls: &Calls, closing: &AtomicBool, grace: D
     let mut ended: HashSet<String> = HashSet::new();
     loop {
         let batch: Vec<(String, Running)> = {
-            let map = match calls.lock() {
-                Ok(map) => map,
-                Err(poisoned) => poisoned.into_inner(),
-            };
+            let map = lock(calls);
             closing.store(true, Ordering::SeqCst);
             map.iter()
                 .filter(|(id, _)| !ended.contains(*id))
@@ -466,10 +467,7 @@ fn cleanup_active_calls_with_grace(calls: &Calls, closing: &AtomicBool, grace: D
         ended.extend(batch.into_iter().map(|(id, _)| id));
     }
 
-    let mut map = match calls.lock() {
-        Ok(map) => map,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    let mut map = lock(calls);
     for id in &ended {
         if let Some(running) = map.remove(id) {
             let _ = std::fs::remove_file(&running.cancel_file);
@@ -478,7 +476,6 @@ fn cleanup_active_calls_with_grace(calls: &Calls, closing: &AtomicBool, grace: D
     ended.len()
 }
 
-/// [`cleanup_active_calls_with_grace`] with the app's grace period.
 pub fn cleanup_active_calls(calls: &Calls, closing: &AtomicBool) -> usize {
     cleanup_active_calls_with_grace(calls, closing, CLEANUP_GRACE)
 }
@@ -613,7 +610,6 @@ pub async fn app_restart(app: AppHandle, state: State<'_, AppState>) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
@@ -933,7 +929,7 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_survives_a_poisoned_table() {
+    fn tracking_and_cleanup_survive_a_poisoned_table() {
         let calls = table();
         let poisoner = Arc::clone(&calls);
         let _ = std::thread::spawn(move || {
@@ -943,6 +939,14 @@ mod tests {
         .join();
         assert!(calls.is_poisoned());
         let closing = AtomicBool::new(false);
+        track(
+            &calls,
+            &closing,
+            "c_1".to_owned(),
+            running(u32::MAX, Path::new("unused")),
+        );
+        assert_eq!(lock(&calls).len(), 1);
+        lock(&calls).clear();
         assert_eq!(
             cleanup_active_calls_with_grace(&calls, &closing, Duration::ZERO),
             0
