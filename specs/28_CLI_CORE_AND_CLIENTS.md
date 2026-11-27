@@ -76,8 +76,10 @@
   refuses a foreign Host or Origin and cross-site reads
   ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7).
 - Exception: `pbt serve --remote` ([Spec 30](30_MOBILE_REMOTE.md), D-75) binds a VPN or LAN
-  address, requires a device token on every route but `/healthz` and pairing, allows only the
-  `mobile` scope of commands and mounts neither the web UI nor the old REST routes.
+  address, requires a device token on every route but `/healthz`, pairing and the export and OAuth
+  discovery paths ([Spec 38](38_LIVE_EXPORT.md) section 8: an export key stands there, and the
+  discovery paths answer 404), allows only the `mobile` scope of commands and mounts neither the web
+  UI nor the old REST routes.
 - Static files of the web UI are served from the same port.
 - The old REST routes of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) stay until every web page is
   migrated (section 6), are marked deprecated in the OpenAPI document and are then deleted.

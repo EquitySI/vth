@@ -69,7 +69,7 @@ These are the decisions M-1 to M-9 of the epic (issue #46), with the corrections
 | M-1 | App framework: **Expo (React Native) + TypeScript strict**, `expo-router`, in `apps/mobile`. One code base for iOS and Android. The `Transport` idea of `web/src/api/transport.ts` ports directly. |
 | M-2 | The phone talks to the **existing gateway** (`POST /api/v1/cli`, `/cli/stream`, `/cli/{call_id}/cancel`). No new feature routes. New routes only for pairing and device info (`/api/v1/remote/*`). |
 | M-3 | Remote mode is **opt-in**: `pbt serve --remote`. Plain `pbt serve` and `pbt ui` stay exactly as today (loopback, no token, web UI). **Corrected:** plain `pbt serve` and `pbt ui` keep loopback, no token and the web UI; the guard of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 applies to them too. |
-| M-4 | In remote mode **every** route needs `Authorization: Bearer <device token>`, except `GET /healthz` (reduced body) and `POST /api/v1/remote/pair`. No loopback exemption (reverse proxies and VPN serve tools make loopback untrustworthy). **Corrected:** in remote mode the server mounts **only** the routes of section 3.2: the deprecated REST routes, the web UI, `/docs` and `/openapi.json` are not mounted, because a valid token on a REST route would bypass the scope. |
+| M-4 | In remote mode **every** route needs `Authorization: Bearer <device token>`, except `GET /healthz` (reduced body), `POST /api/v1/remote/pair` and the export and OAuth discovery paths of section 3.2 rule 0, where an export key stands in its place or the answer is 404. No loopback exemption (reverse proxies and VPN serve tools make loopback untrustworthy). **Corrected:** in remote mode the server mounts **only** the routes of section 3.2 (its table and rule 0): the deprecated REST routes, the web UI, `/docs` and `/openapi.json` are not mounted, because a valid token on a REST route would bypass the scope. |
 | M-5 | A device token has a **scope**. v1 issues only `mobile`. The scope is an allow-list **enforced on the server** (section 4), never only in the app. |
 | M-6 | The server never binds a public address unless `--allow-public` is given. Allowed by default: loopback, RFC 1918, CGNAT 100.64.0.0/10, link-local, IPv6 ULA fc00::/7 and link-local fe80::/10. `0.0.0.0` and `::` need `--allow-public`. **Corrected:** `--host` takes an IP literal or `auto`, never a host name (section 5.2). |
 | M-7 | Transport encryption: v1 relies on the private network (a VPN encrypts; a plain LAN does not). A VPN address is the supported secure path. The app shows a "not encrypted" badge for every address that is not loopback or VPN. **Corrected:** optional TLS (`pbt serve --remote --tls`, issue #56) is server-side only in v1: the app stores and shows the certificate fingerprint but cannot compare it with the certificate the server presents, and a phone does not trust the self-signed certificate by default, so its badge is "Encrypted, not pinned" (section 5.9). Real pinning needs a development build with a native module (issue #78, not v1). The pairing code and the token are sent only to the paired host and port; the app never follows a redirect. |
@@ -112,12 +112,12 @@ What remote mode changes in the application object:
 
 | Item | Normal mode | Remote mode |
 |---|---|---|
-| Routers | gateway, service, deprecated REST routes | gateway, `/healthz`, `/api/v1/remote/*` only |
+| Routers | gateway, service, deprecated REST routes | gateway, `/healthz`, `/api/v1/remote/*` only; both modes add the export and OAuth discovery routes ([Spec 38](38_LIVE_EXPORT.md)) |
 | Web UI (`/assets`, SPA fallback) | mounted when built | not mounted |
 | `docs_url`, `redoc_url`, `openapi_url` | FastAPI defaults | `None` |
-| CORS middleware (`DEV_ORIGINS`) | installed | not installed |
+| CORS middleware (`DEV_ORIGINS`) | installed | not installed; export paths have their own CORS in both modes ([Spec 38](38_LIVE_EXPORT.md) section 5.4) |
 | Auth middleware | none | section 3.2 |
-| Host and Origin guard ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) §4.7) | names checked; `Origin` none, same origin, a dev origin or listed; cross-site reads of `/api/` refused | names not checked; `Origin` none or same origin; `VT_ALLOWED_HOSTS` and `VT_ALLOWED_ORIGINS` not read; no read rule; refusals audited (3.10) |
+| Host and Origin guard ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) §4.7) | names checked; `Origin` none, same origin, a dev origin or listed; cross-site reads of `/api/` refused; on export paths the export key check decides a foreign `Origin` and a read-rule refusal | names not checked; `Origin` none or same origin; `VT_ALLOWED_HOSTS` and `VT_ALLOWED_ORIGINS` not read; no read rule; refusals audited (3.10); on export paths the export key check decides a foreign `Origin` (Spec 26 §4.7, **Export paths**) |
 | `app.state.remote` | `None` | a `RemoteState` (config, store, rate limiter, audit log, call owners) |
 
 `pbt serve --remote` runs uvicorn with `proxy_headers=False` and `server_header=False`, so the
@@ -143,17 +143,18 @@ apply to the requests it lets through.
 
 Rules, in this order:
 
-0. **Export paths** ([Spec 38](38_LIVE_EXPORT.md) section 8, OD-3). An HTTP request whose path
-   starts with `/api/v1/export/`, `/.well-known/oauth-protected-resource` or
-   `/.well-known/oauth-authorization-server` goes to the app without a device token. There the
-   export key check decides (the discovery paths answer 404). These paths are not rows of the
-   table above, a device token never opens them, and the requests are not written to the audit
+0. **Export paths** ([Spec 38](38_LIVE_EXPORT.md) section 8, OD-3). An HTTP request goes to the
+   app without a device token when its router path (Starlette's `get_route_path`, as in Spec 26
+   section 4.7; never `scope["path"]`) starts with `/api/v1/export/`,
+   `/.well-known/oauth-protected-resource` or `/.well-known/oauth-authorization-server`. On export
+   paths the export key check decides; the discovery paths answer 404. These paths are not rows of
+   the table above, a device token never opens them, and the requests are not written to the audit
    log (3.10); the guard's own refusals still are. Nothing else changes.
 1. A request matching one of the two public rows goes to its handler.
 2. Every other request (any method, any path, including paths that do not exist, `OPTIONS`,
    `/docs`, `/assets/...`, `/`, and the old REST paths) without a valid token gets **401
-   `UNAUTHORIZED`** with the header `WWW-Authenticate: Bearer`. An unauthenticated client learns
-   nothing about which routes exist.
+   `UNAUTHORIZED`** with the header `WWW-Authenticate: Bearer`. Outside the paths of rule 0, an
+   unauthenticated client learns nothing about which routes exist.
 3. A request with a valid token whose `(method, path)` is not in the table gets **404 `NOT_FOUND`**.
 4. Otherwise the handler runs.
 
@@ -384,7 +385,8 @@ Creating a code also deletes codes with `expires` older than now minus 86400 s.
 
 `<home>/remote/audit.log`, one JSON object per line, UTF-8, appended under a process-wide lock.
 When the file reaches 5 MiB it is renamed to `audit.log.1` (replacing an older one) and a new file
-starts. One line per request in remote mode, except `GET /healthz`. A request the guard of
+starts. One line per request in remote mode, except `GET /healthz` and the requests that rule 0 of
+section 3.2 passes. A request the guard of
 [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 refuses gets its line too: `device_id`
 null, `route` `other`, `code` the guard's kind. A streaming call writes its line when the stream
 ends.

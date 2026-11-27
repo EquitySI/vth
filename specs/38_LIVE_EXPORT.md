@@ -5,7 +5,7 @@
 | **Status** | Ready. Contract (CCR, decision [D-90](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/services/export_keys.py`, `vector_trading/services/export/` (`__init__.py`, `events.py`, `feed.py`, `sources.py`, `mcp.py`), `vector_trading/server/export_auth.py`, `vector_trading/server/access_log.py`, `vector_trading/server/routes/export.py`, `vector_trading/server/routes/mcp.py`, `vector_trading/cli/commands/export.py`, `web/src/pages/Connections.tsx` |
-| **Amends** | [Spec 26](26_PYTHON_API_AND_VITE_UI.md) sections 2, 3, 4.7 and 4.8 (the export-path Origin rule), [Spec 30](30_MOBILE_REMOTE.md) sections 3.2, 4.2 and 7, [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
+| **Amends** | [Spec 26](26_PYTHON_API_AND_VITE_UI.md) sections 2, 3, 4.7, 4.8 and 7 (the export-path Origin rule), [Spec 30](30_MOBILE_REMOTE.md) sections 2 (M-4), 3.1, 3.2, 3.10, 4.2 and 7, [Spec 28](28_CLI_CORE_AND_CLIENTS.md) sections 3 and 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
 | **Related** | [Spec 33](33_LIVE_CONNECTORS.md) D7 and D11, [Spec 35](35_EXECUTION_MODEL.md) section 11, [Spec 15](15_PAPER_TRADING.md), [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 7 (error body) |
 
 A user starts `pbt serve`, creates an export key, and connects another web app to a live stream of
@@ -27,15 +27,15 @@ and answer of that export before any code is written.
 * **One prefix.** Everything is under `/api/v1/export/`, in the server that `pbt serve` already
   starts, in both modes. No new dependency, service or port.
 * **Owner decisions** (recorded in D-90):
-  * OD-1: read only. An MCP client that acts is a separate design with its own CCR; no part of
-    this spec adds an acting tool (section 7.4).
+  * OD-1: the owner chose that MCP may also act, as separate work with its own CCR. This spec and
+    its packages stay read only; no part of them adds an acting tool (section 7.4).
   * OD-2: the key may travel in the URL (`?key=`) only on `GET /api/v1/export/events`.
   * OD-3: export paths are served in remote mode too (section 8).
   * OD-5: no cloud-hosted AI clients for now; clients on this machine or the network that send a
     header.
   * OD-6: the export-path Origin rule of Spec 26 section 4.7 and the remote-mode pass-through of
     Spec 30 section 3.2 are approved.
-  * OD-7: "account" means the account's configuration and state, not balances or positions.
+  * OD-7: the owner accepted account settings and state, without balances or positions, for now.
 
 ## 2. Export keys
 
@@ -221,7 +221,7 @@ Projection rules:
 | A web page at an origin listed on the key | browser `EventSource` or `fetch` to this server's address | SSE events of the key's topics (3.1) |
 | A client that is not a browser and holds the key (another app's backend, a script) | HTTP(S) to this server | the same |
 | An MCP client holding the key | `POST /api/v1/export/mcp` | tool results: the same projections |
-| The MCP client's language model, when hosted: the model provider's service | the client forwards tool results to its model | at most the tool results above; the app cannot see or stop this |
+| The MCP client's language model, when hosted: the model provider's service | the client forwards tool results to its model | at most the tool results above; the app cannot see or stop this, so the user docs say it |
 | The local user | CLI output; the web UI on the same origin through the gateway | the key once at creation; key rows with hint and usage, never a hash |
 | Local files | `<home>/export/keys.sqlite3` (0600); the access log on the console, with `key` redacted | hashes and usage rows; no event data |
 
@@ -312,7 +312,16 @@ positions (they need venue polling).
   path the router matches, as in Spec 26 section 4.7) starts with it, compared exactly and with
   case. `/api/v1/export` and `/api/v1/exportx` are not export paths.
 * Routes: `GET /api/v1/export/events` (`EVENTS_PATH`, section 6) and `POST /api/v1/export/mcp`
-  (`MCP_PATH`, section 7), plus the CORS preflight `OPTIONS` on both.
+  (`MCP_PATH`, section 7), `GET` and `DELETE` on `MCP_PATH` (405, section 7.1), plus the CORS
+  preflight `OPTIONS` on both paths, which is answered before routing (section 5.4).
+* Every HTTP route under `EXPORT_PREFIX`, whatever its method, depends on `require_key`
+  (section 5.3).
+* After every other export route, and before the web UI fallback, `create_app` registers
+  `/api/v1/export/{rest:path}` for `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`,
+  in both modes. It depends on `require_key`, then answers 404 `NOT_FOUND`. It arrives with the
+  guard's deferral, so no build defers a request that no key check decides. A deferred request
+  never runs a handler that skips the key check, and never reaches the web UI fallback. Export
+  routes added later are registered ahead of it.
 * `OAUTH_DISCOVERY_PREFIXES = ("/.well-known/oauth-protected-resource",
   "/.well-known/oauth-authorization-server")` are outside the prefix and answer 404 (section 7.3).
 
@@ -327,8 +336,9 @@ positions (they need venue polling).
 
 ### 5.3 Check order (`server/export_auth.py`, the dependency `require_key(request) -> ExportKey`)
 
-The guard of Spec 26 section 4.7 answers first. On an export path it defers two of its refusals to
-this check and marks the request:
+The guard of Spec 26 section 4.7 answers first. On an HTTP request to an export path it defers two
+of its refusals to this check and marks the request. A websocket handshake is never deferred; there
+is no export websocket.
 
 * `scope["state"]["vt_foreign_origin"]`: a well-formed `Origin` that is not the request's own, not
   a dev origin and not a listed origin;
@@ -344,9 +354,7 @@ Then, in this order:
 2. **Failure limiter:** an address that is locked gets 429 `EXPORT_RATE_LIMITED`.
 3. **No key:** 401 `EXPORT_KEY_REQUIRED`.
 4. **Invalid key:** `verify` (in a worker thread) gives `None`: 401 `EXPORT_KEY_INVALID`, and one
-   failure is counted for the address, unless `vt_cross_site` holds a Fetch Metadata reason (any
-   reason but `no_fetch_metadata`). Only a browser sends Fetch Metadata, so a page on another site
-   cannot lock local clients out with wrong keys.
+   failure is counted for the address, unless it is a cross-site failure (below).
 5. **Origin not on the key:** `vt_foreign_origin` is set and not in `key.origins`: 403
    `ORIGIN_NOT_ALLOWED`.
 6. **Usage row:** `touch(key.id, client address, Origin, User-Agent, route path, now)` (section
@@ -356,9 +364,28 @@ Only after step 6 may a route start the feed or subscribe. While `<home>/export/
 not exist, the store is `None`: every key is invalid and no origin is listed. It is checked again on
 each call until it exists. No request creates it.
 
+**Cross-site failures are not counted.** In local mode these are the requests whose
+`vt_cross_site` holds a Fetch Metadata reason (any reason but `no_fetch_metadata`). Remote mode has
+no read rule and sets no mark, so `require_key` applies the test itself: the request has no
+`Origin`, and its `Sec-Fetch-Site` headers are present and are not exactly one `same-origin`. A
+browser sets that header itself and a page cannot change it. So wrong keys that another site's page
+sends without an `Origin` do not count when the browser sends Fetch Metadata. Stated gaps:
+
+* A browser sends no Fetch Metadata over plain HTTP to a LAN address or to a name other than
+  `localhost`, and an old browser may send none. There these failures are counted, so a page on
+  another site can lock the address of that browser, and with it every client behind the same proxy
+  or NAT address.
+* A page at an origin that an active key lists reaches the key check, so its wrong keys count.
+* A program that is not a browser can send the header and skip the limit. The limit only slows
+  wrong keys; the key's 256 random bits are what protect it.
+
 **Failure limit:** 10 failures per client address in 60 s lock that address for 60 s; the answer is
-then 429 `EXPORT_RATE_LIMITED` with `Retry-After`. Failures are counted in memory. The address is
-the peer address; `X-Forwarded-For` is never read.
+then 429 `EXPORT_RATE_LIMITED` with `Retry-After`. Failures are counted in memory. The address,
+here and in the usage rows, is the TCP peer address; `X-Forwarded-For` is never read. So
+`pbt serve`, in both modes, and `pbt ui` start uvicorn with `proxy_headers=False`, as
+[Spec 30](30_MOBILE_REMOTE.md) section 3.1 does for remote mode. Without it, uvicorn takes the
+client address from that header when the peer is `127.0.0.1`, so a local program or proxy would
+choose the address.
 
 ### 5.4 CORS on export paths only (`ExportCorsMiddleware`)
 
@@ -389,6 +416,7 @@ strings; `problems` is `[]`.
 | 403 | `ORIGIN_NOT_ALLOWED` | step 1, a preflight from an unlisted origin | `{"origin"}` | | `no export key allows requests from pages on <origin>` |
 | 403 | `ORIGIN_NOT_ALLOWED` | step 5 | `{"origin"}` | | `this key does not allow requests from pages on <origin>` |
 | 403 | `TOPIC_NOT_ALLOWED` | a `topics` name not on the key | `{"topic"}` | | `this key does not allow topic '<t>'` |
+| 404 | `NOT_FOUND` | the catch-all of 5.1, after the key check | `{}` | | `not found` |
 | 429 | `EXPORT_RATE_LIMITED` | the address is locked | `{"retry_after"}` | `Retry-After: <seconds>` | `too many invalid export keys from this address; try again in <n> s` |
 | 429 | `TOO_MANY_STREAMS` | the key already has 4 open streams | `{"limit": "4"}` | | `this key already has 4 open streams; close one first` |
 | 503 | `EXPORT_BUSY` | the server already has 32 open export streams | `{"limit": "32"}` | | `the server already has 32 open export streams; try again later` |
@@ -407,8 +435,11 @@ and usage rows never hold the key.
   path outside `/api/v1/export/`.
 * A foreign origin that no active key lists gets 403 before the presented key is read. It writes
   nothing, counts no failure and starts nothing; it may refresh the cached origin set, a read of
-  the key file at most every 2 s. So a page on another site can neither probe keys nor lock local
-  clients out.
+  the key file at most every 2 s. So such a request can neither probe keys nor count toward the
+  lock. A cross-site request without an `Origin` is not counted when it carries Fetch Metadata
+  (section 5.3, which states the gaps).
+* Every HTTP route under the prefix checks the key, and a catch-all holds the rest of the prefix
+  (section 5.1), so a deferred request runs no handler without the key check.
 * No export request writes or starts anything before a valid key: no request creates the key file,
   failures are counted in memory, and the usage row and the feed start only after the key check.
   So the exception does not reopen what D-89 closes: cross-site requests that make the server
@@ -420,7 +451,7 @@ and usage rows never hold the key.
 * An export key never opens the gateway or another route; a device token never opens an export
   route.
 * Every cross-site refusal of Spec 26 section 4.7 (by `Origin` or by Fetch Metadata) is deferred the
-  same way: only on `/api/v1/export/`, and there the key decides.
+  same way: only for HTTP requests under `/api/v1/export/`, and there the key decides.
 
 **Leak channels of a key in a URL**, and what limits them:
 
@@ -495,8 +526,10 @@ An in-house Streamable HTTP endpoint (no MCP library), JSON-RPC over `POST`, pro
 
 ### 7.1 Transport
 
-* JSON answers only (`application/json`); no SSE response, no session. `GET` and `DELETE` get 405
-  with `Allow: POST`. No `Mcp-Session-Id` is minted, and one that arrives is ignored.
+* JSON answers only (`application/json`); no SSE response, no session. `GET` and `DELETE` are
+  routes of their own: each checks the key first (section 5.3), so without a key it gets 401, and
+  then answers 405 with `Allow: POST`. No `Mcp-Session-Id` is minted, and one that arrives is
+  ignored.
 * The key travels in `Authorization: Bearer`; `?key=` gets 400 `KEY_IN_URL_REFUSED` (section 5.2).
 * The answer echoes `MCP-Protocol-Version` and carries `Cache-Control: no-store`.
 * A notification gets 202 with no body. A JSON array (batch) gets -32600, "batches are not
@@ -569,11 +602,18 @@ separate design with its own CCR and a money-path review:
 
 ## 8. Remote mode (OD-3)
 
-* `RemoteAuthMiddleware` passes HTTP requests whose path is under `EXPORT_PREFIX` or starts with
-  one of `OAUTH_DISCOVERY_PREFIXES` to the app without a device token. There the key check of
-  section 5 decides; the discovery paths answer 404. They are not added to the route table of
-  Spec 30 section 3.2 and are not written to the device audit log. Nothing else changes.
+* `RemoteAuthMiddleware` passes an HTTP request to the app without a device token when its router
+  path (section 5.1) is an export path or starts with one of `OAUTH_DISCOVERY_PREFIXES`. It matches
+  the router path (Starlette's `get_route_path`), never `scope["path"]`: under the root path
+  `/api/v1/export`, a match on `scope["path"]` would pass every route without a device token. On
+  export paths the key check of section 5 decides; the discovery paths answer 404. They are not
+  added to the route table of Spec 30 section 3.2 and are not written to the device audit log.
+  Nothing else changes.
 * A device token does not open an export path, and an export key does not open any other route.
+* Stated gap, DNS rebinding: remote mode does not check host names, and a rebound page's `Origin`
+  matches its `Host`, so it passes as the server's own origin and the key's list of origins does not
+  apply to it. It still needs a valid key; for such a page the key is the only barrier, as for a
+  program that is not a browser.
 * Recommended for another machine: `pbt serve --remote --tls`, with the pinned self-signed
   certificate trusted by the client. Other ways: an SSH tunnel or a VPN to a local-mode server, or a
   reverse proxy with a real certificate that forwards only `/api/v1/export/`. Local mode with
@@ -589,7 +629,7 @@ separate design with its own CCR and a money-path review:
 | Browser `EventSource` on a listed origin | events | `?key=` |
 | `fetch`-based SSE reader | events | header (a CORS preflight, which 5.4 answers) |
 | MCP client with a static header | mcp | header |
-| Web UI page "Connections" (same origin) | the gateway: `export keys create`, `list`, `show`, `revoke` | shows a new key once, in component state only (never the query cache, browser storage or the URL), with copy buttons; in the desktop app the addresses are those of `http://127.0.0.1:8000`, with "start the server with `pbt serve`" |
+| Web UI page "Connections" (same origin) | the gateway: `export keys create`, `list`, `show`, `revoke` | shows a new key once, masked until revealed, in component state only (never the query cache, browser storage or the URL), with copy buttons for the SSE URL with the key (only while the result has `events_with_key`), the SSE URL plus the header, the `curl` line and the MCP config; lists the keys with their usage and offers Revoke; after creation it shows the URLs without the key; in the desktop app the addresses are those of `http://127.0.0.1:8000`, with "start the server with `pbt serve`" |
 | Phone, bots | refused / denied | none |
 
 ## 9. Tests
@@ -600,16 +640,16 @@ separate design with its own CCR and a money-path review:
 | `tests/cli/test_export_keys_cmd.py` (EVT-02) | JSON and text of the four commands; revoke by id, by name and with `--all`; `list` and `show` print no key or hash; the phone scope refuses `export keys list` |
 | `tests/python/test_export_events.py` (EVT-03) | every projection on rows of the real shapes; a poison row (`fields`, `session`, `note`, `message`, `details`, `reason`, `warnings`, `options`, `password`, a fake credential) leaks nothing; `TOPICS` equals a literal copy of table 3.1 |
 | `tests/python/test_export_feed.py` (EVT-03) | ids, topic filter, resume, reset (other boot, too old, malformed), overflow, a raising source does not stop the others, snapshot id `""`, `recent`, `stop` |
-| `tests/python/test_origins_export.py` (EVT-04) | the guard's export-path outcomes: a foreign origin and a read-rule refusal are deferred only under the exact prefix; `null`, repeated and malformed origins still get 403; near-misses of the prefix are not export paths |
-| `tests/api/test_export_auth.py` (EVT-04) | each step of 5.3, local and remote, on probe routes; 20 requests from an unlisted origin with wrong keys count no failure, and a client with a valid key still gets 200; no request creates `keys.sqlite3`; CORS and preflight; 10 failures give 429; an export key does not open `/api/v1/cli`; a device token does not open an export path |
+| `tests/python/test_origins_export.py` (EVT-04) | the guard's export-path outcomes: a foreign origin and a read-rule refusal are deferred only under the exact prefix; a websocket handshake there is refused as on any other path; `null`, repeated and malformed origins still get 403; near-misses of the prefix are not export paths |
+| `tests/api/test_export_auth.py` (EVT-04) | each step of 5.3, local and remote, on probe routes that the test puts ahead of the app's own routes, so the catch-all never shadows them; 20 requests from an unlisted origin with wrong keys count no failure, and a client with a valid key still gets 200; in both modes the same for 20 cross-site requests without an `Origin` that carry Fetch Metadata, while remote requests without it are counted; an unrouted export path gets 401 without a key and 404 `NOT_FOUND` with one, never the web UI; `X-Forwarded-For` does not change the address; in remote mode under the root path `/api/v1/export` the gateway still needs a device token; no request creates `keys.sqlite3`; CORS and preflight; 10 failures give 429; an export key does not open `/api/v1/cli`; a device token does not open an export path |
 | `tests/api/test_access_log.py` (EVT-04) | `key=` and `%6Bey=` redacted, `monkey=` kept, the filter installed once |
 | `tests/python/test_export_sources.py` (EVT-05) | each source on stores written by the real writers; partial lines, truncation, replacement, late files and databases; polls leave database bytes and modification times unchanged; polls succeed with a connector whose every venue method raises and leave `*.enc` files unchanged; an account whose connector is not installed still appears |
-| `tests/api/test_export_sse.py` (EVT-06) | the frames of 6.3; resume and reset; 400, 403, 429 and 503; `revoked` within the patched interval; `overflow`; `?key=` only here; remote mode serves the route with an export key and no device token |
-| `tests/cli/test_serve_export.py` (EVT-06) | the banner line in both modes |
+| `tests/api/test_export_sse.py` (EVT-06) | the frames of 6.3; resume and reset; 400, 403, 429 and 503; `revoked` within the patched interval; `overflow`; `?key=` only here; remote mode serves the route with an export key and no device token; every HTTP route under the prefix, whatever its method, answers 401 without a key |
+| `tests/cli/test_serve_export.py` (EVT-06) | the banner line in both modes; local `serve`, `ui` and remote `serve` start uvicorn with `proxy_headers=False` |
 | `tests/python/test_export_topics_contract.py` (EVT-06) | the topic names of `services.export.TOPICS` equal `services.export_keys.TOPICS` |
 | `tests/python/test_export_mcp.py` (EVT-07) | golden pairs per era (discover, initialize, `tools/list`, `tools/call`, `ping`, notifications); errors -32020, -32022, -32601 with 404, -32602, -32600, -32700; exactly the seven tools with the read-only annotations; topic gating; output keys within table 3.1; tools succeed with a connector whose every venue method raises |
-| `tests/api/test_export_mcp_http.py` (EVT-07) | 405 on `GET` and `DELETE`, 202 for a notification, 401 without a key, 400 with `?key=`, a foreign origin listed or not; the discovery paths answer 404 JSON with a built UI and in remote mode |
-| `web/tests/connections.test.tsx` (EVT-08) | the list renders; create sends the right argv and shows the key once; after the panel closes the key is in neither the DOM nor storage; the copy texts are built from the base; revoke and revoke-all; the desktop note |
+| `tests/api/test_export_mcp_http.py` (EVT-07) | 401 on `GET` and `DELETE` without a key and 405 with one, 202 for a notification, 401 without a key, 400 with `?key=`, a foreign origin listed or not; the discovery paths answer 404 JSON with a built UI and in remote mode |
+| `web/tests/connections.test.tsx` (EVT-08) | the list renders with usage; create sends the right argv and shows the key once, masked until revealed; after the panel closes the key is in neither the DOM nor storage; the copy texts are built from the base; revoke and revoke-all; the desktop note |
 
 The route gate of Spec 26 section 4.7 (`tests/api/test_read_guard.py`) treats the export paths as Spec 26 section
 4.7 says: a cross-site read of an export path gets the key check's answer, and the four discovery
@@ -621,6 +661,8 @@ routes are listed outside `/api/`.
 - [ ] Every field that leaves the app is in table 3.1; the poison tests pass.
 - [ ] No export request writes, starts or calls anything before a valid key.
 - [ ] A foreign origin that no key lists gets 403 before the key is read and counts no failure.
+- [ ] Every HTTP route under the prefix checks the key, and the catch-all holds the rest.
+- [ ] The remote pass-through matches the router path.
 - [ ] The Host, Origin and read rules outside `/api/v1/export/` are unchanged, and the tests of
   Spec 26 section 4.7 pass.
 - [ ] A revoked key loses its streams within 2 s.
