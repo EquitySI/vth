@@ -2,6 +2,7 @@ services:
   app:
     image: vth:latest
     build: .
+    pull_policy: build       # build vth:latest from this checkout instead of pulling it
     container_name: vth
     restart: unless-stopped
     user: "1000:1000"          # files written to ./data belong to you, not root
