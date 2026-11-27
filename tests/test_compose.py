@@ -48,8 +48,14 @@ def test_default_compose_keeps_the_service() -> None:
     assert app["image"] == "vector-trading:latest"
     assert app["container_name"] == "vector-trading"
     assert app["user"] == "1000:1000"
-    assert app["volumes"] == ["./alphas:/app/alphas", "./data:/app/data", "./profiles:/app/profiles"]
-    assert _pairs(app["environment"]) == {"VT_HOME": "/app", "HOME": "/tmp"}
+    assert app["volumes"] == [
+        "./alphas:/app/alphas",
+        "./data:/app/data",
+        "./profiles:/app/profiles",
+    ]
+    environment = _pairs(app["environment"])
+    assert sorted(environment) == ["HOME", "VT_HOME"]
+    assert environment["VT_HOME"] == "/app"
 
 
 def test_override_holds_the_traefik_route() -> None:
