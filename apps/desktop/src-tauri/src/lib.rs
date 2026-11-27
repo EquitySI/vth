@@ -22,12 +22,13 @@ use tauri::{AppHandle, Manager, RunEvent, State};
 
 use config::AppConfig;
 use runner::Calls;
-use updater::UpdaterState;
+use updater::{Closing, UpdaterState};
 
 #[derive(Default)]
 pub struct AppState {
     config: Mutex<AppConfig>,
     pub(crate) calls: Calls,
+    pub(crate) closing: Closing,
     counter: AtomicU64,
     pub(crate) updater: UpdaterState,
 }
@@ -65,17 +66,17 @@ fn cancel_file(id: &str) -> PathBuf {
     std::env::temp_dir().join(format!("vt-cancel-{}-{id}", std::process::id()))
 }
 
-fn register(calls: &Calls, id: &str) -> impl Fn(u32) {
+/// Records a started call; while the app is closing it is ended at once.
+fn register(calls: &Calls, closing: &Closing, id: &str) -> impl Fn(u32) {
     let calls = Arc::clone(calls);
+    let closing = Arc::clone(closing);
     let id = id.to_owned();
     move |pid| {
-        if let Ok(mut map) = calls.lock() {
-            let running = runner::Running {
-                pid,
-                cancel_file: cancel_file(&id),
-            };
-            map.insert(id.clone(), running);
-        }
+        let running = runner::Running {
+            pid,
+            cancel_file: cancel_file(&id),
+        };
+        updater::track(&calls, &closing, id.clone(), running);
     }
 }
 
@@ -104,6 +105,7 @@ async fn pbt_run(
     let (pbt, home) = target(&app, &state)?;
     let id = next_id(&state);
     let calls = Arc::clone(&state.calls);
+    let closing = Arc::clone(&state.closing);
     let out = tauri::async_runtime::spawn_blocking(move || {
         let result = runner::run_json(
             &pbt,
@@ -111,7 +113,7 @@ async fn pbt_run(
             &argv,
             stdin,
             &cancel_file(&id),
-            &register(&calls, &id),
+            &register(&calls, &closing, &id),
         );
         forget(&calls, &id);
         result
@@ -139,6 +141,7 @@ async fn pbt_stream(
     let (pbt, home) = target(&app, &state)?;
     let id = next_id(&state);
     let calls = Arc::clone(&state.calls);
+    let closing = Arc::clone(&state.closing);
     let call_id = id.clone();
     let out = tauri::async_runtime::spawn_blocking(move || {
         let mut send = |event: Value| {
@@ -154,7 +157,7 @@ async fn pbt_stream(
             &argv,
             stdin,
             &cancel_file(&call_id),
-            &register(&calls, &call_id),
+            &register(&calls, &closing, &call_id),
             &mut send,
         );
         forget(&calls, &call_id);
@@ -280,7 +283,7 @@ pub fn run() {
         Ok(app) => app.run(|handle, event| {
             if matches!(event, RunEvent::Exit) {
                 if let Some(state) = handle.try_state::<AppState>() {
-                    let _ = updater::cleanup_active_calls(&state.calls);
+                    let _ = updater::cleanup_active_calls(&state.calls, &state.closing);
                 }
             }
         }),
