@@ -14,7 +14,7 @@ from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import INTERVAL_SECONDS as INTERVAL_SECONDS  # re-exported
 from vector_trading.intervals import STORED as STORED  # re-exported
 
-USER_AGENT = "vector-trading/0.1 (research; +https://github.com/EquitySI/vector-trading)"
+USER_AGENT = "vector-trading/0.1 (research; +https://github.com/EquitySI/vth-oss)"
 
 
 @dataclass(frozen=True)

@@ -41,7 +41,7 @@ __all__ = [
     "is_trusted_asset_url",
 ]
 
-REPOSITORY = "EquitySI/vector-trading"
+REPOSITORY = "EquitySI/vth-oss"
 RELEASES_API = f"https://api.github.com/repos/{REPOSITORY}/releases"
 DISTRIBUTION = "vector-trading"
 CHECKSUMS_NAME = "SHA256SUMS.txt"
