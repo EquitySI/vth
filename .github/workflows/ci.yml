@@ -2,7 +2,8 @@ name: ci
 
 # Validation only; nothing is built for distribution here (release.yml does that).
 #   - a push to main runs the unit tests only (the `test` job)
-#   - a pull request also runs lint, types, the Rust checks, the dependency policy and Rust coverage
+#   - a pull request also runs lint, types and the Rust checks (with the dependency policy and the
+#     Rust coverage floors)
 #   - the stubs are checked against the built extension in the `test` job, on both events
 "on":
   push:
@@ -77,7 +78,7 @@ jobs:
   rust:
     name: rust
     if: github.event_name == 'pull_request'
-    timeout-minutes: 30
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     env:
       # Polars makes debug test binaries very large; without debug info the linker no longer
@@ -103,7 +104,7 @@ jobs:
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: "1.98.1"
-          components: rustfmt, clippy
+          components: rustfmt, clippy, llvm-tools-preview
 
       - name: Cache the build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -117,67 +118,22 @@ jobs:
       - name: Tests
         run: cargo test --workspace
 
-  # Dependency policy (deny.toml). advisories fetches the RustSec database from GitHub; it is the
-  # only step here that needs the network beyond crates.io.
-  deny:
-    name: deny
-    if: github.event_name == 'pull_request'
-    timeout-minutes: 20
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install cargo-deny and cargo-llvm-cov
+        run: |
+          cargo install --locked --version 0.20.2 cargo-deny
+          cargo install --locked --version 0.9.1 cargo-llvm-cov
 
-      - name: Set up the pinned Rust toolchain
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: "1.98.1"
-
-      - name: Cache the build
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Install cargo-deny
-        run: cargo install --locked --version 0.20.2 cargo-deny
-
-      - name: Bans, licences and sources
+      # deny.toml: bans, licences and sources need no network.
+      - name: Dependency policy
         run: cargo deny check bans licenses sources
 
-      - name: Advisories
-        run: cargo deny check advisories
-
-  # Line coverage floors of Spec 20 section 8 (make coverage-rust).
-  coverage:
-    name: coverage
-    if: github.event_name == 'pull_request'
-    timeout-minutes: 45
-    runs-on: ubuntu-latest
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-      CARGO_INCREMENTAL: "0"
-    steps:
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-
-      - name: Check out repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Set up the pinned Rust toolchain
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: "1.98.1"
-          components: llvm-tools-preview
-
-      - name: Cache the build
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Install cargo-llvm-cov
-        run: cargo install --locked --version 0.9.1 cargo-llvm-cov
-
+      # Line coverage floors of Spec 20 section 8.
       - name: Coverage floors
         run: make coverage-rust
+
+      # The only step that needs the network beyond crates.io: it fetches the RustSec database.
+      - name: Advisories
+        run: cargo deny check advisories
 
   test:
     name: test (${{ matrix.python-version }})
