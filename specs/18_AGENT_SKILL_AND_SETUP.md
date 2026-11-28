@@ -66,8 +66,9 @@ A Markdown file with YAML front matter:
 ```markdown
 ---
 name: vector-trading
-description: Write, check, backtest and optimize trading alphas with the pbt CLI. Use when asked to
-  create a strategy, test an idea on historical bars, sweep parameters, or inspect stored runs.
+description: Write, check, backtest and optimize trading alphas with the vth command of Vector
+  Trading Harness. Use when asked to create a strategy, test an idea on historical bars, sweep
+  parameters, or inspect stored runs.
 ---
 ```
 
@@ -77,28 +78,47 @@ Length target: under 250 lines. An agent reads it on every use, so it must be sh
 
 | Section | What it must say |
 |---|---|
-| Workflow | The five steps: inspect data, write the alpha, `pbt check`, `pbt backtest`, `pbt optimize`, then read results with `pbt runs show`. Read the default Markdown output; add `--json` only when a program must parse it. Datasets: `pbt data list`, `pbt data show`, `pbt data fetch`, `pbt data refresh`. |
+| Workflow | The five steps: inspect data, write the alpha, `vth check`, `vth backtest`, `vth optimize`, then read results with `vth runs show`. Read the default text output; add `--json` only when a program must parse it. Datasets: `vth data list`, `vth data show`, `vth data download`, `vth data refresh` (the last two use the network: the skill names them in prose and runs them only when the user asks). |
 | Alpha rules | One alpha per file named after the alpha; allowed imports; signature with typed defaults; return a Series from `df`; no whole-column statistics; no loops |
 | Semantics in three lines | Time-axis methods run per symbol; `ta.cs_*` runs per datetime; output is a raw weight and the platform scales it |
 | Patterns | Short code for: selection (`cs_top_n`), filter with `where`, entry/exit with `ts_latch`, long/short with `cs_demean` + `cs_scale`, reading a benchmark with `ta.ref` |
 | Mistakes to avoid | The table in [Spec 06](06_CAUSALITY_AND_PARITY.md), section 5 |
 | Choosing a profile | One line per built-in profile: market, account model, whether shorts are possible |
 | Reading results | Which fields matter in `vt.backtest.v1` and `vt.optimize.v1`; always report test metrics next to train metrics; quote the overfitting warning when present |
-| Error handling | The `error.code` values and what to do for each (for example `LOOKAHEAD`: fix the alpha, never pass `--no-check`) |
+| Error handling | The exit codes and the `error.code` values of [Spec 13](13_CLI.md) section 3.4, and what to do for each (for example `LOOKAHEAD`: fix the alpha, never skip the check) |
 | Honesty rules | Never present in-sample results as expected performance; state the assumptions block; say when a result rests on few trades |
 
 ### 3.3 Things the skill must not do
 
-- Tell the agent to use `--no-check` or `--unsafe-imports`.
-- Contain example performance numbers.
-- Repeat the operator catalog. It points to `pbt ta list` instead.
+- Name a flag that skips a check or a confirmation: not even to forbid it. The test refuses
+  `--no-check`, `--unsafe-imports`, `--i-understand-live-risk`, `--yes`, `--force` and `--live`.
+- Teach a command that places an order, uses a live venue or an account, starts a server, or
+  shows a credential or a token. The skill covers research on stored bars.
+- Contain example performance numbers or other result-like numbers.
+- Repeat the operator catalog. It points to `vth ta list` instead.
+- Use the old command name.
 
 ### 3.4 Keeping it true
 
-A test (`tests/python/test_skill.py`) extracts every fenced `bash` block that starts with `pbt`
-and every fenced `python` block marked as a strategy file from `SKILL.md`, runs the commands against
-the sample data, and imports the strategy code. If the CLI changes and the skill is not updated, CI
-fails.
+A test (`tests/python/test_skill.py`), run by `make check`, reads `SKILL.md` as it is:
+
+- Every fenced `bash` block holds exactly one `vth` command: no prefix, continuation line, second
+  command or shell operator. The test runs them in file order through the Typer app, in a
+  temporary home with the sample panel (`vth data sample sample_panel --seed 7`) and the skill's
+  strategy files, and each must exit 0. `RUN_ID` stands for the newest stored run.
+- A `bash` block may hold only a local, short command from the test's list; a command the skill
+  names in prose but the test never runs (`vth data download` and `vth data refresh`: they use
+  the network) is listed in the test with its reason. Every inline `vth` command must name an
+  existing command and its existing options.
+- Every fenced `python` block is a strategy file whose first line is `# alphas/<name>.py`; it must
+  import, register exactly the alpha `<name>`, lint without errors and pass `vth check` on the
+  sample panel. No other fence language is allowed.
+- It checks the front matter, the length, the sections of 3.2 in order, the built-in profiles and
+  the error codes against the code, and the rules of 3.3.
+- Any connection that is not loopback fails the test, and no command may write into the
+  repository.
+
+If the CLI changes and the skill is not updated, CI fails.
 
 ## 4. Example agent session (illustrative)
 
