@@ -25,6 +25,7 @@ from vector_trading.host.registry import AlphaSpec, ParamSpec
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
 from vector_trading.services import profiles as profile_service
+from vector_trading.services import window as window_service
 from vector_trading.services.settings import Settings
 from vector_trading.services.store import Store
 
@@ -372,14 +373,11 @@ def run_optimization(
         dataset_fingerprint=info["fingerprint"], profile=profile_id,
     )  # fmt: skip
     try:
-        window = request.get("range") or {}
-        df = data_service.load_panel(
-            settings, dataset_id, window.get("symbols"), window.get("from"), window.get("to")
-        )
+        df, base_config = window_service.load_window(settings, dataset_id, request)
         profile = profile_service.get_profile(settings, profile_id)
-        base_config = dict(request.get("config") or {})
         risk = _core.RiskConfig.from_dict(request.get("risk") or {})
-        times = sorted(set(df["datetime"].to_list()))
+        start = _core.BacktestConfig.from_dict(base_config).start
+        times = sorted(t for t in set(df["datetime"].to_list()) if start is None or t >= start)
         split_at: int | None = None
         if not no_split:
             if request.get("test_start"):

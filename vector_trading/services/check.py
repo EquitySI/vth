@@ -7,7 +7,7 @@ from typing import Any
 
 from vector_trading.host import evaluate
 from vector_trading.services import backtest as backtest_service
-from vector_trading.services import data as data_service
+from vector_trading.services import window as window_service
 from vector_trading.services.settings import Settings
 
 
@@ -19,10 +19,7 @@ def check_alpha(
     """Evaluate the alpha on the full panel and on prefixes of it and compare the shared rows."""
     spec = backtest_service.resolve_alpha(settings, request)
     dataset = backtest_service.dataset_for(settings, spec, request)
-    window = request.get("range") or {}
-    full = data_service.load_panel(
-        settings, dataset, window.get("symbols"), window.get("from"), window.get("to")
-    )
+    full, _ = window_service.load_window(settings, dataset, request)
     params = request.get("params")
     w_full = evaluate(spec, full, params).to_list()
     keys_full = list(zip(full["symbol"].to_list(), full["datetime"].to_list(), strict=True))
