@@ -147,17 +147,15 @@ class RemoteAuthMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # 2. Extract Authorization header
+        # 2. The header is exactly "Bearer <token>": scheme without case, one space, and the whole
+        # rest is the token. Nothing is stripped beyond what the HTTP parser already removed.
         headers = dict(scope.get("headers", []))
-        auth_raw = headers.get(b"authorization", b"").decode("latin-1").strip()
+        auth_raw = headers.get(b"authorization", b"").decode("latin-1")
 
         token: str | None = None
-        if auth_raw:
-            parts = auth_raw.split(" ", 1)
-            if len(parts) == 2 and parts[0].lower() == "bearer":
-                candidate = parts[1].strip()
-                if TOKEN_RE.match(candidate):
-                    token = candidate
+        scheme, sep, rest = auth_raw.partition(" ")
+        if sep == " " and scheme.lower() == "bearer" and TOKEN_RE.fullmatch(rest):
+            token = rest
 
         # No token or malformed token: 401 UNAUTHORIZED
         if token is None:
