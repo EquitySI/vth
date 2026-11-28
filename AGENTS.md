@@ -21,6 +21,16 @@ Before modifying code, read in this exact order:
 - Run Rust tests: `cargo test` (all crates) or `cargo test -p vt-core`. They need no Python except `vt-py`.
 - Run the Python alpha tests: `pytest tests/python`.
 
+## Build speed
+Several developers share one build machine. Memory and disk run out before CPU does.
+- While coding, run only what your change touches: `cargo test -p <crate> <filter>`, `pytest <test file>`.
+- Run the full `make check` once, on the committed head. Run it again only if the head changes.
+- Run heavy builds through the shared build slot, with 2 slots and 3 jobs: `SWE_BUILD_SLOT_MAX=2 SWE_BUILD_SLOT_JOBS=3 swe-build-slot <command>`. A `CARGO_BUILD_JOBS` you set yourself overrides the job count, so leave it unset.
+- Take a slot for one command at a time. Do not hold it across a script of unrelated steps.
+- Run `make coverage-rust` only when your task asks for it: it builds a second copy of the workspace.
+- Dev builds keep line tables only (`Cargo.toml`). For a debugger session, set `CARGO_PROFILE_DEV_DEBUG=full` for that run.
+- After your pull request is merged or closed, run `cargo clean` in your own worktree.
+
 ## Ten Core Review Rules
 Review failures most commonly stem from violating these rules:
 1. **Layer rule**: crate dependencies and module imports point only to lower layers (`specs/02_ARCHITECTURE.md` §1.1). `vt-core` and `vt-frame` are pure; only `vt-io` touches disk, network and SQLite; only `vt-py` uses PyO3.
