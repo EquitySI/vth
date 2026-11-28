@@ -2,8 +2,9 @@
 //!
 //! `simulate(data, weights, profile, ...)` takes the panel and one weight per row (a `Series`
 //! made from `data`) and returns a read-only result. It evaluates no alpha and runs no pre-check:
-//! `backtest()` with an alpha and the check is added by the application crate. Table attributes
-//! are dictionaries of column lists; datetime columns hold timezone-aware UTC `datetime` objects.
+//! the caller that ran the look-ahead pre-check passes `check_bars`, and the result records it.
+//! Table attributes are dictionaries of column lists; datetime columns hold timezone-aware UTC
+//! `datetime` objects.
 
 use std::collections::BTreeMap;
 
@@ -225,13 +226,15 @@ pub(crate) fn instruments_from_dict(obj: &Bound<'_, PyAny>) -> VtPyResult<Instru
 /// raises `AlphaOutputError`). `profile` is a `MarketProfile` or a dict; `config` and `risk`
 /// default to their defaults; `instruments` is a dict of per-symbol size overrides and defaults
 /// to the instruments table attached to `data`; `sectors` maps symbols to sectors for
-/// `max_sector_weight`. The GIL is released while the ledger runs.
+/// `max_sector_weight`. `check_bars` is the number of bars of a look-ahead pre-check the caller
+/// ran and passed; the result then reports `checked` and says so in its assumptions. The GIL is
+/// released while the ledger runs.
 #[pyfunction]
 #[allow(
     clippy::too_many_arguments,
     reason = "the Python signature of simulate lists every optional input"
 )]
-#[pyo3(signature = (data, weights, profile, config=None, risk=None, instruments=None, cancel=None, sectors=None))]
+#[pyo3(signature = (data, weights, profile, config=None, risk=None, instruments=None, cancel=None, sectors=None, check_bars=None))]
 pub fn simulate(
     data: &Bound<'_, PyDataFrame>,
     weights: &PySeries,
@@ -241,7 +244,13 @@ pub fn simulate(
     instruments: Option<&Bound<'_, PyAny>>,
     cancel: Option<&PyCancelToken>,
     sectors: Option<BTreeMap<String, String>>,
+    check_bars: Option<u32>,
 ) -> VtPyResult<PyBacktestResult> {
+    if check_bars == Some(0) {
+        return Err(PyVt::Vt(VtError::config(
+            "check_bars must be at least 1: the number of bars the pre-check tested.",
+        )));
+    }
     let py = data.py();
     let data_ref = data.borrow();
     let data = &data_ref.0;
@@ -265,7 +274,7 @@ pub fn simulate(
     let frame = data.polars().clone();
     let sectors = sectors.unwrap_or_default();
     let token = cancel.map(|c| c.0.clone());
-    let result = py.detach(move || {
+    let mut result = py.detach(move || {
         run_backtest(
             &BacktestInput {
                 panel: &frame,
@@ -279,5 +288,9 @@ pub fn simulate(
             token.as_ref(),
         )
     })?;
+    if let Some(bars) = check_bars {
+        result.diagnostics.checked = true;
+        result.diagnostics.check_bars = bars;
+    }
     Ok(PyBacktestResult(result))
 }
