@@ -13,10 +13,10 @@ PYTEST := $(VENV_BIN)pytest
 CARGO ?= $(shell command -v cargo 2>/dev/null || echo $(HOME)/.cargo/bin/cargo)
 RUSTUP ?= $(shell command -v rustup 2>/dev/null || echo $(HOME)/.cargo/bin/rustup)
 
-# The tool versions CI installs; a machine installs the same with `cargo install --locked --version`.
+# The tool versions CI installs (`cargo install --locked --version <version> <tool>`).
 CARGO_DENY_VERSION := 0.20.2
 CARGO_LLVM_COV_VERSION := 0.9.1
-# Minimum line coverage per crate (Spec 20 section 8, Spec 25 section 13), measured by its own tests.
+# Minimum line coverage per crate by its own tests (Spec 20 section 8, Spec 25 section 13).
 COVERAGE_FLOORS := vt-core:90 vt-frame:90 vt-io:85
 
 install:
@@ -65,15 +65,15 @@ check:
 	$(PYTEST) || status=1; \
 	exit $$status
 
-# The stubs (vector_trading/_core.pyi) against the built extension (Spec 25 section 6): build it first
-# (`maturin develop` or `make install`). Unused allowlist entries are errors.
+# The stubs (vector_trading/_core.pyi) against the built extension (Spec 25 section 6): build it
+# first (`maturin develop` or `make install`). Unused allowlist entries are errors.
 check-stubs:
 	@echo "Running: $(PYTHON) -m mypy.stubtest vector_trading._core --allowlist tests/stubtest_allowlist.txt"
 	@$(PYTHON) -m mypy.stubtest vector_trading._core --allowlist tests/stubtest_allowlist.txt
 
-# Line coverage of each crate by its own tests, failing below its floor. Needs cargo-llvm-cov and the
-# rustup component llvm-tools-preview, neither of which `make install` installs; the target fails
-# with the install command when one is missing.
+# Line coverage of each crate by its own tests, failing below its floor. Needs cargo-llvm-cov and
+# the rustup component llvm-tools-preview, neither of which `make install` installs; the target
+# fails with the install command when one is missing.
 coverage-rust:
 	@if ! $(CARGO) llvm-cov --version >/dev/null 2>&1; then \
 		echo "error: cargo-llvm-cov is not installed; run: $(CARGO) install --locked --version $(CARGO_LLVM_COV_VERSION) cargo-llvm-cov" >&2; \
