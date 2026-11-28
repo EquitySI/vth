@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Owner lane** | FND |
 | **Code** | `vector_trading/product.py` (the names in code), `scripts/check_names.py` (the names check), `scripts/names_allowlist.tsv` (its allowlist) |
-| **Decision** | [D-88](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
+| **Decision** | [D-88](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-93](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the public repositories) |
 | **Related** | [13 CLI](13_CLI.md), [25 Rust implementation and Python alpha host](25_RUST_CORE_AND_PYTHON_BINDING.md), [28 The CLI as the core interface](28_CLI_CORE_AND_CLIENTS.md) |
 
 ---
@@ -25,7 +25,8 @@ tracks what is done.
 The old command `pbt` keeps working as an alias until release **0.3.0**. Release 0.3.0 removes the
 alias, the other old names marked "until 0.3.0" in section 3, and the old release prefix. The old
 release prefix is the download path of the old repository's releases,
-`/EquitySI/vector-trading/releases/download/`, which the updater trusts until then.
+`/EquitySI/vector-trading/releases/download/`, which an updater that checks the development
+repository trusts until then. A published build never trusts it (section 3.2).
 
 ## 2. The names in code
 
@@ -57,11 +58,14 @@ as a literal: they are plain text that tests compare, and a literal is easier to
 | `pbt-tui` | `vth-tui` | the terminal UI looks for `vth` first, then `pbt` | 0.3.0 |
 | terminal UI flag `--pbt`, variable `VT_PBT` | `--cli`, `VT_CLI` | `--pbt` and `VT_PBT` are still read | 0.3.0 |
 | desktop sidecar `binaries/pbt`, setting and IPC field `pbt` | `binaries/vth`, field `cli` | the desktop looks for `vth`, then `pbt`; a saved `pbt` setting is read as `cli` | 0.3.0 |
-| repository `EquitySI/vector-trading` | `EquitySI/vth` | GitHub redirects the old URL; the updater accepts release assets under both names | 0.3.0 for the assets |
+| repository `EquitySI/vector-trading` | `EquitySI/vth` | GitHub redirects the old URL; the updater accepts release assets under both names (section 3.2) | 0.3.0 for the assets |
 | repository `EquitySI/exec-contrib` | `EquitySI/vth-exec-contrib` | GitHub redirects the old URL | - |
 | repository `EquitySI/connector-contrib` | `EquitySI/vth-connector-contrib` | GitHub redirects the old URL | - |
+| public copy of `EquitySI/vth` | `EquitySI/vth-oss` | none: a new repository; the update checks and the user agent of a published build name it (section 3.2) | - |
+| public copy of `EquitySI/vth-exec-contrib` | `EquitySI/vth-exec-contrib-oss` | none: a new repository | - |
+| public copy of `EquitySI/vth-connector-contrib` | `EquitySI/vth-connector-contrib-oss` | none: a new repository | - |
 | API title `VectorTrading API` | `Vector Trading Harness API` | none | - |
-| data-source user agent `vector-trading/0.1 (...)` | `vth/<version> (research; +https://github.com/EquitySI/vth)` | none | - |
+| data-source user agent `vector-trading/0.1 (...)` | `vth/<version> (research; +https://github.com/EquitySI/vth-oss)` (section 3.2) | none | - |
 | compose image and container `vector-trading` | `vth` | `docker compose up -d` replaces the container | - |
 | release files `pbt-tui-*`, release notes `VectorTrading <tag>` | `vth-tui-*`, `Vector Trading Harness <tag>` | none: no release exists yet (`gh release list` is empty) | - |
 
@@ -69,11 +73,21 @@ Never create a repository under an old name: that ends GitHub's redirect.
 
 ### 3.2 Public copies
 
-Public copies of the three repositories are planned under names that are not decided yet. When
-they are decided, they are added to the table above beside the development repositories, and the
-update checks and the user agent of a published build name the public core. The pattern for the old
-core name ends with `(?![\w-])`, so a longer repository name that starts with
-`EquitySI/vector-trading` does not match it (section 5.1).
+Each development repository has a public copy, listed in the table above beside it:
+`EquitySI/vth-oss` for the core, `EquitySI/vth-exec-contrib-oss` and
+`EquitySI/vth-connector-contrib-oss` for the contrib repositories. A published build is one
+installed from a release of the public core.
+
+| Item | Rule |
+|---|---|
+| Update checks | Every update check of a published build asks `EquitySI/vth-oss`: the CLI and server updater (`https://api.github.com/repos/EquitySI/vth-oss/releases`), the desktop updater (`https://github.com/EquitySI/vth-oss/releases/latest/download/latest.json`) and the mobile app's update check. A download must start at `https://github.com/EquitySI/vth-oss/releases/download/`, or be a redirect from it to GitHub's release CDN. |
+| Old release assets | The repository row's rule, release assets under both names until 0.3.0, reaches only an updater that checks the development repository. A published build accepts no asset under `EquitySI/vector-trading` or `EquitySI/vth`: no release exists under any name yet (`gh release list` is empty), so no published build holds an asset URL under an old name. |
+| User agent | Every request to a data source sends `vth/<version> (research; +https://github.com/EquitySI/vth-oss)`. |
+| Names in code | Section 2 has no constant for the public names yet. A change that adds one, such as `PUBLIC_REPOSITORY`, adds it to section 2 with a contract change request. |
+
+The pattern for the old core name ends with `(?![\w-])`, so a longer repository name that starts
+with `EquitySI/vector-trading` does not match it (section 5.1). None of the public names matches a
+pattern of section 5.1.
 
 ## 4. Names that stay
 
@@ -168,6 +182,8 @@ The command line and the exit codes do not change without a contract change requ
 - [x] Specs 00, 03, 13 and 25 pass `scripts/check_names.py --paths`.
 - [ ] `vth` is installed and `pbt` is an alias with the notice of section 3.1.
 - [ ] Every file of the repository passes the check, and `make check` runs it.
+- [ ] The update checks and the user agent of a published build name `EquitySI/vth-oss`
+  (section 3.2).
 
 ## 7. Tasks
 
