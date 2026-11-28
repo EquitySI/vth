@@ -1,5 +1,6 @@
 """``profiles``, ``ta`` and ``series-api`` (Spec 28 section 4.2)."""
 
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -13,6 +14,17 @@ ta_app = typer.Typer(help="Technical analysis operators.", no_args_is_help=True)
 metrics_app = typer.Typer(help="Backtest metrics.", no_args_is_help=True)
 
 
+def _notice_override(env: Env, profile_id: str) -> None:
+    """Print the one-line notice when a user profile replaces the built-in ``profile_id``."""
+    from vector_trading.services import profiles
+
+    if profiles.is_path(profile_id):
+        return
+    source = profiles.profile_files(env.settings).get(profile_id)
+    if source is not None and source.overrides:
+        env.notice(profiles.override_notice(profile_id))
+
+
 def add(app: typer.Typer) -> None:
     app.add_typer(profiles_app, name="profiles")
     app.add_typer(ta_app, name="ta")
@@ -24,6 +36,9 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services import profiles
 
         rows = profiles.list_profiles(env.settings)
+        for r in rows:
+            if r["overrides"]:
+                env.notice(profiles.override_notice(r["id"]))
         shown = [
             {
                 "id": r["id"],
@@ -47,10 +62,14 @@ def add(app: typer.Typer) -> None:
         return Result("vt.profiles.list.v1", {"items": rows}, text)
 
     @cmd(profiles_app, "show", "vt.profiles.show.v1", group="profiles")
-    def profiles_show(env: Env, profile_id: str) -> Result:
-        """Show every field of a profile."""
+    def profiles_show(
+        env: Env,
+        profile_id: Annotated[str, typer.Argument(help="A profile id or a YAML file path.")],
+    ) -> Result:
+        """Show every field of a profile (an id or a file path)."""
         from vector_trading.services import profiles
 
+        _notice_override(env, profile_id)
         data = profiles.get_profile(env.settings, profile_id).to_dict()
         return Result(
             "vt.profiles.show.v1",
@@ -66,7 +85,7 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services import profiles
 
         text_in = c.text_arg(env, "-" if file == "-" else f"@{file}")
-        data = profiles.validate_yaml(text_in)
+        data = profiles.validate_yaml(text_in, env.settings)
         text = (
             "Valid."
             if data["valid"]
@@ -75,6 +94,20 @@ def add(app: typer.Typer) -> None:
         result = Result("vt.profiles.validate.v1", data, text)
         result.exit_code = 0 if data["valid"] else 1
         return result
+
+    @cmd(profiles_app, "init", "vt.profiles.init.v1", group="profiles")
+    def profiles_init(
+        env: Env,
+        output: Annotated[Path, typer.Option("--output", "-o", help="The new YAML file.")],
+        extends: Annotated[
+            str | None, typer.Option("--extends", help="Copy this profile id, then override.")
+        ] = None,
+    ) -> Result:
+        """Write a new profile file; its market_id is the file name (never overwrites)."""
+        from vector_trading.services import profiles
+
+        data = profiles.init_profile(env.settings, output, extends)
+        return Result("vt.profiles.init.v1", data, f"Wrote {data['file']}.")
 
     @cmd(profiles_app, "calendar", "vt.profiles.calendar.v1", group="profiles")
     def profiles_calendar(
@@ -96,6 +129,7 @@ def add(app: typer.Typer) -> None:
             raise ConfigError(f"dates must look like 2026-03-01: {exc}") from exc
         if last < first or (last - first).days > 3660:
             raise ConfigError("--to must not be before --from, and the range at most 10 years.")
+        _notice_override(env, profile_id)
         profile = profiles.get_profile(env.settings, profile_id)
         days = _core.TradingCalendar(profile).trading_days(first.isoformat(), last.isoformat())
         data = {
