@@ -31,6 +31,8 @@ class ProfileFile:
     builtin: bool
     #: True when a user file replaces the built-in of the same ``market_id``.
     overrides: bool = False
+    #: True for the file-name id of a user file whose ``market_id`` differs (not listed twice).
+    alias: bool = False
 
 
 def _problems(exc: Exception) -> list[str]:
@@ -83,7 +85,11 @@ def _yaml_files(directory: Path) -> list[Path]:
 
 
 def profile_files(settings: Settings | None) -> dict[str, ProfileFile]:
-    """Every profile id and its file: the user directory first, then the built-ins."""
+    """Every profile id and its file: the user directory first, then the built-ins.
+
+    A user file is found by its ``market_id``, and also by its file name when no other profile
+    has that id; a file name never replaces a built-in.
+    """
     files: dict[str, ProfileFile] = {}
     user_files = _yaml_files(settings.profiles_dir) if settings is not None else []
     for path in user_files:
@@ -94,6 +100,8 @@ def profile_files(settings: Settings | None) -> dict[str, ProfileFile]:
             files[profile_id] = ProfileFile(files[profile_id].path, builtin=False, overrides=True)
         else:
             files[profile_id] = ProfileFile(path, builtin=True)
+    for path in user_files:
+        files.setdefault(path.stem, ProfileFile(path, builtin=False, alias=True))
     return dict(sorted(files.items()))
 
 
@@ -103,9 +111,16 @@ def is_path(reference: str) -> bool:
 
 
 def _merged(
-    data: dict[str, Any], files: dict[str, ProfileFile], chain: tuple[str, ...]
+    data: dict[str, Any],
+    files: dict[str, ProfileFile],
+    chain: tuple[str, ...],
+    seen: frozenset[Path],
 ) -> dict[str, Any]:
-    """``data`` with its ``extends`` chain applied; ``chain`` holds the ids already visited."""
+    """``data`` with its ``extends`` chain applied.
+
+    ``chain`` holds the ids already visited (for the message) and ``seen`` their resolved files,
+    so a cycle is found even when one file is reached by two ids.
+    """
     if EXTENDS not in data:
         return data
     fields = dict(data)
@@ -121,21 +136,27 @@ def _merged(
         raise ProfileValidationError(
             f"market_id: must differ from the extended profile '{parent_id}'."
         )
-    if parent_id in chain:
-        cycle = " -> ".join([*chain, market_id, parent_id])
-        raise ProfileValidationError(f"extends: cycle {cycle}.")
     if parent_id not in files:
         raise ProfileValidationError(
             f"extends: profile '{parent_id}' was not found. "
             f"Available: {', '.join(files) or 'none'}."
         )
-    parent = _mapping(_read(files[parent_id].path))
-    base = _merged(parent, files, (*chain, market_id))
+    parent_path = files[parent_id].path.resolve()
+    if parent_id in chain or parent_path in seen:
+        cycle = " -> ".join([*chain, market_id, parent_id])
+        raise ProfileValidationError(f"extends: cycle {cycle}.")
+    parent = _mapping(_read(parent_path))
+    if parent.get("market_id") == market_id:
+        raise ProfileValidationError(
+            f"market_id: must differ from the extended profile '{parent_id}'."
+        )
+    base = _merged(parent, files, (*chain, market_id), seen | {parent_path})
     return {**base, **fields}
 
 
-def _profile(data: dict[str, Any], files: dict[str, ProfileFile]) -> Any:
-    return _core.MarketProfile.from_dict(_merged(data, files, ()))
+def _profile(data: dict[str, Any], files: dict[str, ProfileFile], path: Path | None = None) -> Any:
+    seen = frozenset() if path is None else frozenset({path.resolve()})
+    return _core.MarketProfile.from_dict(_merged(data, files, (), seen))
 
 
 def parse_profile(text: str, settings: Settings | None = None) -> Any:
@@ -151,6 +172,8 @@ def list_profiles(settings: Settings) -> list[dict[str, Any]]:
     files = profile_files(settings)
     out: list[dict[str, Any]] = []
     for profile_id, source in files.items():
+        if source.alias:
+            continue
         row: dict[str, Any] = {
             "id": profile_id,
             "builtin": source.builtin,
@@ -158,7 +181,7 @@ def list_profiles(settings: Settings) -> list[dict[str, Any]]:
             "file": source.path.name,
         }
         try:
-            row["profile"] = _profile(_mapping(_read(source.path)), files).to_dict()
+            row["profile"] = _profile(_mapping(_read(source.path)), files, source.path).to_dict()
             row["valid"], row["problems"] = True, []
         except Exception as exc:
             row["profile"], row["valid"], row["problems"] = None, False, _problems(exc)
@@ -203,7 +226,7 @@ def get_profile(settings: Settings, reference: str, *, any_path: bool = False) -
     A path must lead inside the profiles directory unless ``any_path`` (local command line only).
     """
     source = find_profile(settings, reference, any_path=any_path)
-    return _profile(_mapping(_read(source.path)), profile_files(settings))
+    return _profile(_mapping(_read(source.path)), profile_files(settings), source.path)
 
 
 def override_notice(profile_id: str) -> str:

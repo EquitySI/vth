@@ -68,6 +68,34 @@ def test_builtin_is_used_without_a_user_file(tmp_path: Path) -> None:
     assert not profiles.profile_files(settings)["binance_spot"].overrides
 
 
+def test_user_file_is_also_found_by_its_file_name(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    _write(settings.profiles_dir, "repro_prof.yaml", _override_text(10.0))
+    _write(settings.profiles_dir, "binance_spot.yaml", "extends: binance_spot\nmarket_id: other\n")
+
+    files = profiles.profile_files(settings)
+    listed = [r["id"] for r in profiles.list_profiles(settings)]
+
+    assert profiles.get_profile(settings, "repro_prof").market_id == "binance_spot"
+    assert files["repro_prof"].alias and files["binance_spot"].overrides
+    assert files["binance_spot"].path.name == "repro_prof.yaml"
+    assert profiles.get_profile(settings, "other").market_id == "other"
+    assert listed.count("binance_spot") == 1
+    assert "repro_prof" not in listed
+
+
+def test_extends_cycle_through_a_file_name_ends(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    _write(settings.profiles_dir, "file_a.yaml", "extends: file_b\nmarket_id: a\n")
+    _write(settings.profiles_dir, "file_b.yaml", "extends: file_a\nmarket_id: b\n")
+    _write(settings.profiles_dir, "copy.yaml", _override_text(10.0))
+
+    with pytest.raises(ProfileValidationError, match="cycle"):
+        profiles.get_profile(settings, "a")
+    with pytest.raises(ProfileValidationError, match="must differ"):
+        profiles.parse_profile("extends: copy\nmarket_id: binance_spot\n", settings)
+
+
 def test_profile_reference_may_be_a_file_path(tmp_path: Path) -> None:
     settings = _settings(tmp_path / "home")
     path = _write(settings.profiles_dir / "research", "longshort.yaml", LONG_SHORT)
