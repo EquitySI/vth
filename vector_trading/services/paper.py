@@ -545,7 +545,8 @@ def run_paper(
             cancel.check()
             stamp = _iso(batch.time)
             if stamp in processed or stamp <= last_seen:
-                continue  # already traded, or seen (and skipped) before the restart
+                continue  # already traded, or not newer than a bar already taken
+            last_seen = stamp
             _remember(conn, buffer, batch, opts.buffer_bars)
             if check_stop_file(db_path):
                 conn.execute(
