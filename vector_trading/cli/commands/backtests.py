@@ -225,8 +225,20 @@ def add(app: typer.Typer) -> None:
         start: c.From = None,
         end: c.To = None,
         symbols: c.Symbols = None,
+        samples: Annotated[
+            int, typer.Option("--samples", help="Bar times for the prefix test.")
+        ] = 30,
+        full: Annotated[bool, typer.Option("--full", help="Test every bar time.")] = False,
+        max_lookback: Annotated[
+            int, typer.Option("--max-lookback", help="Largest lookback window to try.")
+        ] = 2048,
+        no_lookback: Annotated[
+            bool, typer.Option("--no-lookback", help="Prefix test only.")
+        ] = False,
+        atol: Annotated[float, typer.Option("--atol", help="Absolute tolerance.")] = 1e-9,
+        rtol: Annotated[float, typer.Option("--rtol", help="Relative tolerance.")] = 1e-6,
     ) -> Result:
-        """Prefix test: the weights must not change when later bars are removed."""
+        """Prefix test and lookback measurement (Spec 06): exit 3 unless the report is ok."""
         from vector_trading.services import check as check_service
 
         request = c.run_request(
@@ -243,24 +255,54 @@ def add(app: typer.Typer) -> None:
             risk=None,
             sectors=None,
         )
+        request["check"] = {
+            "samples": samples,
+            "full": full,
+            "lookback": not no_lookback,
+            "max_lookback": max_lookback,
+            "atol": atol,
+            "rtol": rtol,
+        }
         env.progress("check", 10.0, alpha or "editor")
         report = check_service.check_alpha(env.settings, request)
+        # The report's own "ok" (prefix PASS, lookback not DECLARED_TOO_SMALL) replaces "causal".
         data = {"ok": report["causal"], **report}
-        lines = [report["message"]]
-        if report["mismatches"]:
-            lines.append(
-                render.table(
-                    report["mismatches"],
+
+        def text() -> str:
+            declared = report["lookback_declared"]
+            lookback = report["lookback_status"]
+            if report["lookback_measured"] is not None:
+                lookback += f", measured {report['lookback_measured']} bars"
+            head = render.record(
+                [
+                    ("alpha", report["alpha"]),
+                    ("parameters", report["params"]),
+                    ("data fingerprint", report["data_fingerprint"]),
+                    (
+                        "prefix test",
+                        f"{report['prefix_status']} ({report['prefix_bars_tested']} bars tested)",
+                    ),
+                    ("lookback", f"{lookback} (declared: {render.cell(declared)})"),
+                    ("worst difference", report["worst_difference"]),
+                    ("one alpha evaluation", f"{report['alpha_eval_seconds']:.3f}s"),
+                ]
+            )
+            mismatches = ""
+            if report["prefix_mismatches"]:
+                mismatches = render.table(
+                    report["prefix_mismatches"],
                     [
+                        ("datetime", "Time", "l"),
                         ("symbol", "Symbol", "l"),
-                        ("datetime", "Datetime", "l"),
-                        ("with_future", "With future", "r"),
-                        ("without", "Without", "r"),
+                        ("full_value", "Full value", "r"),
+                        ("prefix_value", "Prefix value", "r"),
                     ],
                 )
-            )
-        result = Result("vt.check.v1", data, render.join(f"alpha  {report['alpha']}", *lines))
-        if not report["causal"]:
+            verdict = "Result: ok" if data["ok"] else "Result: failed"
+            return render.join(head, report["message"], mismatches, verdict)
+
+        result = Result("vt.check.v1", data, text)
+        if not data["ok"]:
             result.exit_code = EXIT_CHECK
         return result
 

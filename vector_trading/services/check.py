@@ -1,62 +1,341 @@
-"""The prefix (causality) test of Spec 06: an alpha must give the same weight at a bar whether
-or not later bars exist."""
+"""The prefix test and the lookback measurement of Spec 06.
+
+The prefix test: an alpha must give the same weight at a bar whether or not later bars exist.
+The lookback measurement: the smallest window of past bars that gives the same weight as the
+whole history. Both run the alpha; neither reads its code.
+"""
 
 from __future__ import annotations
 
+import math
+import time
+from dataclasses import asdict, dataclass
+from datetime import datetime
 from typing import Any
 
-from vector_trading.host import evaluate
+from vector_trading import ta
+from vector_trading.errors import ConfigError
+from vector_trading.host import evaluate, resolve_params
 from vector_trading.services import backtest as backtest_service
+from vector_trading.services import data as data_service
 from vector_trading.services import window as window_service
 from vector_trading.services.settings import Settings
 
+#: Candidate windows of the lookback measurement (Spec 06 section 4.1).
+FIRST_CANDIDATE = 32
+LOOKBACK_SAMPLES = 10
+MAX_MISMATCHES = 20
+#: The sampled part of the timeline (Spec 06 section 3.2).
+SAMPLE_FROM, SAMPLE_TO = 0.40, 0.95
 
-def check_alpha(
-    settings: Settings,
-    request: dict[str, Any],
-    cut_fractions: tuple[float, ...] = (0.5, 0.8),
-) -> dict[str, Any]:
-    """Evaluate the alpha on the full panel and on prefixes of it and compare the shared rows."""
+
+@dataclass(frozen=True)
+class CheckOptions:
+    """How ``pbt check`` tests (Spec 06 section 8)."""
+
+    samples: int = 30
+    full: bool = False
+    lookback: bool = True
+    max_lookback: int = 2048
+    atol: float = 1e-9
+    rtol: float = 1e-6
+
+    @classmethod
+    def from_request(cls, request: dict[str, Any]) -> CheckOptions:
+        """The options under the request's ``check`` key; a missing key keeps its default."""
+        options = cls(**(request.get("check") or {}))
+        for name in ("samples", "max_lookback"):
+            value = getattr(options, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ConfigError(f"{name} must be a whole number of at least 1, got {value!r}.")
+        for name in ("atol", "rtol"):
+            value = getattr(options, name)
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise ConfigError(f"{name} must be a number, got {value!r}.")
+            if not math.isfinite(value) or value < 0:
+                raise ConfigError(f"{name} must be zero or more, got {value!r}.")
+        return options
+
+
+@dataclass(frozen=True)
+class Mismatch:
+    """One weight that changed when the bars after ``datetime`` were removed."""
+
+    datetime: str
+    symbol: str
+    full_value: float | None
+    prefix_value: float | None
+
+
+@dataclass(frozen=True)
+class CheckReport:
+    """The result of ``pbt check`` (Spec 06 section 7)."""
+
+    alpha: str
+    params: dict[str, Any]
+    data_fingerprint: str
+    prefix_status: str  # "PASS" | "FAIL" | "SKIP"
+    prefix_bars_tested: int
+    prefix_mismatches: tuple[Mismatch, ...]  # the first 20
+    lookback_status: str  # "OK" | "UNBOUNDED" | "DECLARED_TOO_SMALL" | "SKIP"
+    lookback_measured: int | None
+    lookback_declared: int | None
+    worst_difference: float | None
+    alpha_eval_seconds: float  # one full evaluation
+    rows_checked: int
+    message: str
+
+    def ok(self) -> bool:
+        """Prefix test passed and the declared lookback is not smaller than the measured one."""
+        return self.prefix_status == "PASS" and self.lookback_status != "DECLARED_TOO_SMALL"
+
+    def to_dict(self) -> dict[str, Any]:
+        """The JSON form: every field, ``ok`` and ``causal`` (the prefix test passed)."""
+        out = asdict(self)
+        out["prefix_mismatches"] = [asdict(m) for m in self.prefix_mismatches]
+        out["ok"] = self.ok()
+        out["causal"] = self.prefix_status == "PASS"
+        return out
+
+
+def _number(value: float | None) -> float:
+    """``null`` (and NaN) count as ``0.0``."""
+    if value is None or math.isnan(value):
+        return 0.0
+    return value
+
+
+def difference(a: float | None, b: float | None) -> float:
+    """``abs(a - b)`` with ``null`` as ``0.0``."""
+    return abs(_number(a) - _number(b))
+
+
+def matches(a: float | None, b: float | None, atol: float, rtol: float) -> bool:
+    """``abs(a - b) <= atol + rtol * abs(b)`` with ``null`` as ``0.0`` (Spec 06 section 2)."""
+    return difference(a, b) <= atol + rtol * abs(_number(b))
+
+
+def sample_indices(bars: int, k: int) -> list[int]:
+    """``k`` bar indices evenly spaced between 40% and 95% of ``bars`` bar times, plus the last
+    one that has a bar after it, ascending. The same for the same ``bars`` and ``k``."""
+    if bars < 2:
+        return []
+    last = bars - 2
+    lo = min(int(SAMPLE_FROM * (bars - 1)), last)
+    hi = min(int(SAMPLE_TO * (bars - 1)), last)
+    picks = {lo + i * (hi - lo) // (k - 1) for i in range(k)} if k > 1 else {lo}
+    picks.add(last)
+    return sorted(picks)
+
+
+def lookback_candidates(max_lookback: int) -> list[int]:
+    """32, 64, ... up to ``max_lookback``, which is itself the last candidate."""
+    candidates: list[int] = []
+    size = FIRST_CANDIDATE
+    while size < max_lookback:
+        candidates.append(size)
+        size *= 2
+    candidates.append(max_lookback)
+    return candidates
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class _Alpha:
+    """The alpha bound to its parameters and the loaded panel."""
+
+    def __init__(self, spec: Any, panel: Any, params: dict[str, Any]) -> None:
+        self.spec = spec
+        self.panel = panel
+        self.params = params
+        self.times: list[datetime] = sorted(set(panel["datetime"].to_list()))
+
+    def rows(self, df: Any) -> list[tuple[datetime, str, float | None]]:
+        """``(datetime, symbol, weight)`` for every row of ``alpha(df)``."""
+        weights = evaluate(self.spec, df, self.params).to_list()
+        return list(zip(df["datetime"].to_list(), df["symbol"].to_list(), weights, strict=True))
+
+    def at(self, first: int | None, last: int) -> dict[str, float | None]:
+        """The weights at bar ``last`` of the alpha run on bars ``first..last``, by symbol."""
+        start = None if first is None else self.times[first]
+        moment = self.times[last]
+        rows = self.rows(self.panel.slice_time(start=start, end=moment))
+        return {symbol: value for when, symbol, value in rows if when == moment}
+
+
+@dataclass(frozen=True)
+class _Prefix:
+    status: str
+    bars_tested: int
+    rows_checked: int
+    mismatches: tuple[Mismatch, ...]
+    first: Mismatch | None
+
+
+def _prefix_test(
+    alpha: _Alpha, full: dict[tuple[datetime, str], float | None], options: CheckOptions
+) -> _Prefix:
+    bars = len(alpha.times)
+    tested = list(range(bars)) if options.full else sample_indices(bars, options.samples)
+    if not tested:
+        return _Prefix("SKIP", 0, 0, (), None)
+    mismatches: list[Mismatch] = []
+    first: Mismatch | None = None
+    rows = 0
+    for index in tested:
+        moment = alpha.times[index]
+        for symbol, value in sorted(alpha.at(None, index).items()):
+            rows += 1
+            other = full[(moment, symbol)]
+            if matches(value, other, options.atol, options.rtol):
+                continue
+            found = Mismatch(_stamp(moment), symbol, other, value)
+            first = first or found
+            if len(mismatches) < MAX_MISMATCHES:
+                mismatches.append(found)
+    status = "FAIL" if first else "PASS"
+    return _Prefix(status, len(tested), rows, tuple(mismatches), first)
+
+
+@dataclass(frozen=True)
+class _Lookback:
+    status: str
+    measured: int | None
+    worst: float | None
+    largest_tested: int | None
+
+
+def _measure_lookback(alpha: _Alpha, options: CheckOptions) -> _Lookback:
+    times = sample_indices(len(alpha.times), LOOKBACK_SAMPLES)
+    reference: dict[int, dict[str, float | None]] = {}
+    worst: float | None = None
+    largest: int | None = None
+    for size in lookback_candidates(options.max_lookback):
+        # A window must drop at least one earlier bar, or it is the whole history.
+        tested = [index for index in times if index >= size]
+        if not tested:
+            break
+        largest = size
+        worst = 0.0
+        passed = True
+        for index in tested:
+            if index not in reference:
+                reference[index] = alpha.at(None, index)
+            ref = reference[index]
+            win = alpha.at(index - size + 1, index)
+            for symbol, value in sorted(ref.items()):
+                worst = max(worst, difference(win.get(symbol), value))
+                passed = passed and matches(win.get(symbol), value, options.atol, options.rtol)
+            if not passed:
+                break
+        if passed:
+            return _Lookback("OK", size, worst, largest)
+    if largest is None:
+        return _Lookback("SKIP", None, None, None)
+    return _Lookback("UNBOUNDED", None, worst, largest)
+
+
+def _lookback_status(found: _Lookback, declared: int | None) -> str:
+    """``DECLARED_TOO_SMALL`` when the declared lookback is below the measured one; for an
+    unbounded alpha, when a tested window at least as long as the declared one failed."""
+    if declared is None or found.status == "SKIP":
+        return found.status
+    if found.measured is not None and declared < found.measured:
+        return "DECLARED_TOO_SMALL"
+    tested = found.largest_tested
+    if found.measured is None and tested is not None and declared <= tested:
+        return "DECLARED_TOO_SMALL"
+    return found.status
+
+
+def _cumulative_operators() -> list[str]:
+    return sorted(op["name"] for op in ta.list_operators() if op.get("memory") == "cumulative")
+
+
+def _prefix_message(prefix: _Prefix) -> str:
+    if prefix.status == "PASS":
+        return "No look-ahead found: weights do not change when later bars are removed."
+    if prefix.first is None:
+        return "Prefix test skipped: the panel needs at least two bar times."
+    bad = prefix.first
+    return (
+        f"The alpha uses future data: at {bad.datetime} the weight of {bad.symbol} is "
+        f"{bad.full_value} with the later bars and {bad.prefix_value} without them. Look for "
+        "whole-column statistics, negative shifts or a custom operator that normalizes by the "
+        "full sample."
+    )
+
+
+def _lookback_message(
+    status: str, found: _Lookback, declared: int | None, options: CheckOptions
+) -> str:
+    if not options.lookback:
+        return "Lookback measurement skipped (--no-lookback)."
+    if status == "SKIP":
+        return (
+            f"Lookback measurement skipped: the panel is too short to test a window of "
+            f"{FIRST_CANDIDATE} bars at the sampled times."
+        )
+    if status == "OK":
+        return f"Measured lookback: {found.measured} bars."
+    if status == "DECLARED_TOO_SMALL":
+        needs = (
+            f"{found.measured} bars"
+            if found.measured is not None
+            else f"more than {found.largest_tested} bars"
+        )
+        return (
+            f"The alpha declares lookback={declared}, but it needs {needs}: paper trading with "
+            "the declared buffer would trade differently from the backtest."
+        )
+    return (
+        f"Unbounded lookback: no window up to {found.largest_tested} bars gives the weights of "
+        "the whole history, so the output depends on the start of the data. Cumulative "
+        f"operators in the library: {', '.join(_cumulative_operators()) or 'none'}. Paper and "
+        "live trading need lookback= declared on the alpha."
+    )
+
+
+def run_check(settings: Settings, request: dict[str, Any]) -> CheckReport:
+    """Run the prefix test and the lookback measurement on all loaded data. ``request`` is a
+    run request; its optional ``check`` mapping holds the :class:`CheckOptions`."""
+    options = CheckOptions.from_request(request)
     spec = backtest_service.resolve_alpha(settings, request)
     dataset = backtest_service.dataset_for(settings, spec, request)
-    full, _ = window_service.load_window(settings, dataset, request)
-    params = request.get("params")
-    w_full = evaluate(spec, full, params).to_list()
-    keys_full = list(zip(full["symbol"].to_list(), full["datetime"].to_list(), strict=True))
-    index = {key: i for i, key in enumerate(keys_full)}
-    times = sorted(set(full["datetime"].to_list()))
-    mismatches: list[dict[str, Any]] = []
-    checked = 0
-    for fraction in cut_fractions:
-        cut = times[max(1, int(len(times) * fraction)) - 1]
-        prefix = full.slice_time(end=cut)
-        w_cut = evaluate(spec, prefix, params).to_list()
-        keys = zip(prefix["symbol"].to_list(), prefix["datetime"].to_list(), strict=True)
-        for key, value in zip(keys, w_cut, strict=True):
-            other = w_full[index[key]]
-            checked += 1
-            same = (value is None and other is None) or (
-                value is not None and other is not None and abs(value - other) <= 1e-9
-            )
-            if not same and len(mismatches) < 10:
-                mismatches.append(
-                    {
-                        "symbol": key[0],
-                        "datetime": str(key[1]),
-                        "with_future": other,
-                        "without": value,
-                    }
-                )
-    return {
-        "alpha": spec.name,
-        "causal": not mismatches,
-        "rows_checked": checked,
-        "cuts": list(cut_fractions),
-        "mismatches": mismatches,
-        "message": (
-            "No look-ahead found: weights do not change when later bars are removed."
-            if not mismatches
-            else "The alpha uses future data: its weights change when later bars are removed. "
-            "Look for whole-column statistics, negative shifts or cumulative sums."
-        ),
-    }
+    panel, _ = window_service.load_window(settings, dataset, request)
+    alpha = _Alpha(spec, panel, resolve_params(spec, request.get("params")))
+    began = time.perf_counter()
+    full = {(when, symbol): value for when, symbol, value in alpha.rows(panel)}
+    eval_seconds = time.perf_counter() - began
+    prefix = _prefix_test(alpha, full, options)
+    declared = spec.lookback
+    found = _Lookback("SKIP", None, None, None)
+    if options.lookback:
+        found = _measure_lookback(alpha, options)
+    status = _lookback_status(found, declared)
+    message = " ".join(
+        (_prefix_message(prefix), _lookback_message(status, found, declared, options))
+    )
+    return CheckReport(
+        alpha=spec.name,
+        params=alpha.params,
+        data_fingerprint=data_service.dataset_info(settings, dataset)["fingerprint"],
+        prefix_status=prefix.status,
+        prefix_bars_tested=prefix.bars_tested,
+        prefix_mismatches=prefix.mismatches,
+        lookback_status=status,
+        lookback_measured=found.measured,
+        lookback_declared=declared,
+        worst_difference=found.worst,
+        alpha_eval_seconds=eval_seconds,
+        rows_checked=prefix.rows_checked,
+        message=message,
+    )
+
+
+def check_alpha(settings: Settings, request: dict[str, Any]) -> dict[str, Any]:
+    """:func:`run_check` as JSON: the :class:`CheckReport` fields with ``ok``, ``causal``,
+    ``message`` and ``rows_checked``."""
+    return run_check(settings, request).to_dict()
