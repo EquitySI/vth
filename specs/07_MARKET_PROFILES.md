@@ -17,8 +17,8 @@ A **market profile** describes the trading rules of one venue that the simulatio
 trade can be, what it costs, whether short positions are allowed, and when bars exist. The engine
 reads these rules. It contains no venue-specific `if` statements.
 
-Version 1 ships one built-in profile, `binance_spot`, and supports **custom profiles** written as
-YAML files. Everything else a real venue can have (settlement locks, margin, funding, taxes, daily
+Version 1 ships six built-in profiles (section 5) and supports **custom profiles** written as YAML
+files. Everything else a real venue can have (settlement locks, margin, funding, taxes, daily
 price limits, contract multipliers) is out of scope. See "What a profile does not describe" below.
 
 A profile describes **the venue**, not the strategy. Whether a strategy is long-only or
@@ -132,7 +132,7 @@ Worked examples for `binance_spot` (UTC, 24x7):
 | Question | Answer |
 |---|---|
 | `daily_bar_end(2026-03-02)` | `2026-03-03T00:00:00Z` |
-| `bar_start(2026-03-02T13:00:00Z, "1h")` | `2026-03-02T12:00:00Z` |
+| `bar_start(2026-03-02T13:00:00Z, "60m")` | `2026-03-02T12:00:00Z` |
 | `is_trading_day(2026-03-01)` (a Sunday) | `True` |
 | `next_trading_day(2026-12-31)` | `2027-01-01` |
 
@@ -140,13 +140,31 @@ For a custom profile with sessions such as `["09:00-11:30", "13:00-15:00"]` and 
 `daily_bar_end` is the close of the last session (15:00 local converted to UTC), and weekends are
 skipped by `next_trading_day`.
 
-## 5. Built-in profile
+## 5. Built-in profiles
 
-Shipped as YAML in `vector_trading/profiles/`.
+Shipped as YAML in `vector_trading/profiles/`; every `*.yaml` file there is a built-in profile, named
+by its file name. The files of the five profiles other than `binance_spot` also state in a header
+comment what they do not model, besides the list in section 1.
 
-| `market_id` | Short | Lot | Min notional | Fees | Sessions | Days per year |
-|---|---|---|---|---|---|---|
-| `binance_spot` | no | 0.00001 | 5 | taker 10 bps, maker 10 bps | `00:00-24:00` UTC, 7 days | 365 |
+| `market_id` | Short | Max leverage | Lot | Min notional | Fees | Sessions | Days per year |
+|---|---|---|---|---|---|---|---|
+| `binance_spot` | no | 1 | 0.00001 | 5 | taker 10 bps, maker 10 bps | `00:00-24:00` UTC, 7 days | 365 |
+| `binance_perp` | yes | 3 | 0.001 | 5 | taker 5 bps, maker 2 bps | `00:00-24:00` UTC, 7 days | 365 |
+| `vn_stock_hose` | no | 1 | 100 | 0 | taker 15 bps, maker 15 bps | `09:00-11:30`, `13:00-14:45` Asia/Ho_Chi_Minh, Monday to Friday | 250 |
+| `vn_stock_hnx` | no | 1 | 100 | 0 | taker 15 bps, maker 15 bps | `09:00-11:30`, `13:00-14:45` Asia/Ho_Chi_Minh, Monday to Friday | 250 |
+| `vn_stock_upcom` | no | 1 | 100 | 0 | taker 20 bps, maker 20 bps | `09:00-11:30`, `13:00-15:00` Asia/Ho_Chi_Minh, Monday to Friday | 250 |
+| `vn_futures_vn30` | yes | 5 | 1 | 0 | taker 0.5 bps, maker 0.5 bps | `09:00-11:30`, `13:00-14:45` Asia/Ho_Chi_Minh, Monday to Friday | 250 |
+
+What each one does not model:
+
+| `market_id` | Not modelled |
+|---|---|
+| `binance_spot` | Nothing beyond section 1. |
+| `binance_perp` | Funding payments, margin calls, liquidation, the gap between mark price and last price. Leverage 3 stands in for the margin requirement. It is a no-funding approximation of a perpetual contract ([D-95](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| `vn_stock_hose` | T+2 settlement, the 0.1% tax on sales, the +/-7% daily price band, margin ([D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-60](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Fees are the broker commission only. |
+| `vn_stock_hnx` | T+2 settlement, the 0.1% tax on sales, the +/-10% daily price band, margin. Fees are the broker commission only. |
+| `vn_stock_upcom` | T+2 settlement, the 0.1% tax on sales, the +/-15% daily price band, margin. |
+| `vn_futures_vn30` | Initial and maintenance margin, daily settlement, the +/-7% price band. There is no contract multiplier, so prices must be downloaded scaled by 100,000 VND per index point ([D-61](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a price is the value of one contract and a quantity is a number of contracts. Leverage 5 stands in for the margin requirement. |
 
 ### 5.1 Example file
 
@@ -181,10 +199,12 @@ maker_fee_bps: 10.0
 - **Shorting.** Spot has no shorting. To research a long-short idea in the simulator, use a custom
   profile: `extends: binance_spot` and `allow_short: true`. The report states that short holding
   is free.
-- **Perpetual futures** (funding, margin, liquidation) are not supported in version 1. A user may
-  approximate them with a custom profile and accept the assumptions in section 1.
-- **Other venues** (stocks, other exchanges) are out of scope for now. The profile mechanism is
-  generic, so a custom YAML works for any market whose rules fit section 2.
+- **Futures and perpetual contracts** (funding, margin, liquidation, daily settlement) are not
+  modelled in version 1. The built-in `vn_futures_vn30` and `binance_perp` approximate them within
+  section 2 and accept the assumptions in section 1; a custom profile can do the same.
+- **Other venues.** Vietnamese stocks and VN30 futures are built in ([D-60](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+  The profile mechanism is generic, so a custom YAML works for any other market whose rules fit
+  section 2.
 
 ### 5.3 Facts to verify before release (task `PRF-08`)
 

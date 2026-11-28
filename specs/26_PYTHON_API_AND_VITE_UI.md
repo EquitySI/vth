@@ -511,8 +511,12 @@ each UTC day. It returns:
   Vietnam alpha has no weekend rows, a crypto alpha does, so the pair uses the shared days);
 * each alpha's **compounded return** on one date axis (flat before its first and between its days);
 * the **pool**: equal weight in every alpha that traded the day (the mean of the available returns),
-  compounded, with Sharpe (252-day year), annual and total return, maximum drawdown, days and period;
-* per member: days, return, Sharpe and the mean absolute correlation with the others;
+  compounded, with Sharpe and annual return on a fixed 252-day year (`YEAR` in `pool.py`), total return,
+  maximum drawdown, days and period. This is not the `trading_days_per_year` of the members' profiles
+  that a backtest's own metrics use ([Spec 10](10_BACKTEST_ENGINE.md), section 5), so a member's pool
+  Sharpe can differ from the Sharpe of its run;
+* per member: days, return, Sharpe (on the same 252-day year) and the mean absolute correlation with
+  the others;
 * **suggestions**: the alphas outside the pool with a backtest, least correlated first (mean and
   maximum absolute correlation with the members, and the correlation with the pool).
 

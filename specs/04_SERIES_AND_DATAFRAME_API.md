@@ -157,7 +157,7 @@ This prevents Python loops over values inside strategies.
 | `df['x'] = series` | Adds or replaces a named column on **this** `DataFrame` object. The engine gives each alpha call its own shallow copy, so this never leaks between runs. |
 | `df.columns`, `df.dtypes`, `df.shape` | |
 | `df.symbols` | Sorted list of symbols |
-| `df.interval` | `"1d"`, `"1h"`, `"5m"`, ... |
+| `df.interval` | `"1d"`, `"60m"`, `"5m"`, ... An hour is `"60m"`; `"1h"` is still accepted and stored as `"60m"` ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 1.3). |
 | `df.start`, `df.end` | First and last `datetime` |
 | `df.head(n=5)`, `df.tail(n=5)` | Not allowed during alpha evaluation |
 | `df.to_polars()` | Not allowed during alpha evaluation |

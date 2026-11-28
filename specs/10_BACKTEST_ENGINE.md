@@ -131,6 +131,10 @@ reproducible byte for byte.
 
 Metrics use **daily** equity: the last equity value of each trading date in the profile time zone.
 `D` is `profile.trading_days_per_year`, `r` the daily simple returns, `rf_d = risk_free_rate / D`.
+This holds for every backtest, so a run of a combined alpha (section 7) uses the `D` of its profile.
+A **pool** of stored runs ([Spec 26](26_PYTHON_API_AND_VITE_UI.md), section 5.6) does not: its Sharpe
+and annual return, and each member's Sharpe, use a fixed 252-day year on UTC days
+(`YEAR` in `vector_trading/services/pool.py`), whatever the members' profiles say.
 
 | Key | Definition |
 |---|---|
@@ -257,9 +261,9 @@ and `tests/python/test_backtest_api.py`.
 
 | Topic | Decision |
 |---|---|
-| Entry point today | `run_backtest(BacktestInput, cancel)` in `crates/vt-core/src/sim/ledger.rs` takes the panel, **one raw weight per panel row**, the profile, `BacktestConfig`, `RiskConfig` and the instruments overrides, and returns a `BacktestResult`. Python: `_core.simulate(data, weights, profile, config, risk, instruments, cancel)`. Alpha evaluation, the prefix pre-check and `BacktestEngine` are added in `vt-app`; until then `diagnostics.checked` is `False` and the assumptions say "Look-ahead pre-check: not run." |
+| Entry point today | `run_backtest(BacktestInput, cancel)` in `crates/vt-core/src/sim/ledger.rs` takes the panel, **one raw weight per panel row**, the profile, `BacktestConfig`, `RiskConfig` and the instruments overrides, and returns a `BacktestResult`. Python: `_core.simulate(data, weights, profile, config, risk, instruments, cancel, sectors, check_bars)`, which evaluates no alpha and runs no pre-check. The `backtest` service (`vector_trading/services/backtest.py`) evaluates the alpha and, when `config.check` is on, first runs the prefix pre-check on `config.check_samples` bars ([Spec 06](06_CAUSALITY_AND_PARITY.md)); a failure raises `LookaheadBiasError` before anything is simulated. When the pre-check passed it passes `check_bars`, and the result reports `diagnostics.checked` and "Look-ahead pre-check: PASS on N bars."; otherwise the assumptions say "Look-ahead pre-check: not run." |
 | Weights in | `None` and NaN count as `0.0`; an infinite value raises `AlphaOutputError`. A Python `Series` never holds infinity (`from_f64` turns it into null), so only Rust callers can trigger it. |
-| Weight pipeline | `Simulator` calls a `WeightPipeline` (trait in `sim/step.rs`). The shipped `PassThrough` trades the weights as given. Steps 2 (stops) and 5 (breakers) of section 4.2 are reserved and do nothing. A `RiskConfig` that sets `position_mode`, `max_asset_weight`, `max_sector_weight`, a stop, `max_holding_bars` or a breaker is refused with `ConfigError` (it would be silently ignored). Only `max_gross_leverage` is applied, through the account. |
+| Weight pipeline | `run_backtest` gives the `Simulator` a `RiskEngine` (`crates/vt-core/src/risk/`, [D-73](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the weight pipeline of [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 3 (`risk/weights.rs`) in step 6, the stops (`INTRABAR` and `NEXT_BAR`, `risk/stops.rs`) and the breakers (`risk/breakers.rs`) at the points of section 4.2. A `RiskConfig` that sets `position_mode`, `max_asset_weight`, `max_sector_weight`, a stop, `max_holding_bars` or a breaker is applied. `ConfigError` is raised for an invalid value and for what the profile or data cannot support: a position mode other than `LONG_ONLY` on a profile without `allow_short`, `max_gross_leverage` above the profile's `max_leverage`, `max_sector_weight` without a `sector` column. Each stop and breaker action is a `STOP` or `BREAKER` row of the result's `events`, which a saved run stores. The raw, risk-managed and benchmark comparison of Spec 09 section 7 is the `compare` command (`vector_trading/services/compare.py`). The `WeightPipeline` trait and its `PassThrough` in `sim/step.rs` remain for a `Simulator` without a `RiskEngine`. |
 | Window | Bar times are those with `start <= datetime <= end`. Earlier rows are not simulated; the caller evaluates the alpha on them. The last bar time decides nothing. |
 | Fill order of checks | Volume cap, then affordability, then size floors. The floors come last so that "after any reduction" holds for both reductions. The volume cap is shared by all orders of one symbol on a bar. |
 | Reductions | Orders that lower the absolute position are exempt from the size floors (the reconciler already checked them), not only full exits. |
@@ -272,7 +276,7 @@ and `tests/python/test_backtest_api.py`.
 | Metrics: ratios | `sharpe_ratio`, `sortino_ratio` and `calmar_ratio` are `null` below 20 daily returns, when the standard deviation (or the downside deviation) is at most `1e-14`, and, for Calmar, when the drawdown is zero. `annual_volatility` and `var_95` are computed whenever they are defined. `var_95` interpolates linearly between order statistics. |
 | Metrics: calendar | `calendar_days` is the inclusive count of dates from the first to the last bar. `cagr` is `-1` when final equity is zero or negative. `max_drawdown_days` runs from the last peak date to the recovery date, or to the last date when it never recovered. |
 | Result tables | `equity`, `trades`, `positions` and `rejections` are column lists (`{column: [values]}`) in Python, with UTC `datetime` objects; `to_dict()` uses ISO strings. `trades` also carries `fill_id` and `client_id`. `to_parquet` belongs to `vt-io`. `seconds_alpha` and `seconds_ledger` are added by the application, because `vt-core` has no clock. |
-| Not built yet | `BacktestEngine` and `backtest()` (alpha host, pre-check), stops and breakers (RSK and ENG-08), the weight pipeline steps, `compare`, `combine_alphas`, the `events` content, the golden scenarios with their written arithmetic (ENG-14). |
+| Not built yet | `BacktestEngine` and the Python `backtest()` function of section 2 (a run goes through the `backtest` command and service, see "Entry point today"), `combine_alphas` (section 7), the golden scenarios with their written arithmetic (section 9, ENG-14). |
 
 ## 12. Tasks
 
