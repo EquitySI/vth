@@ -487,6 +487,7 @@ def simulate(
     instruments: Mapping[str, Mapping[str, float]] | None = None,
     cancel: CancelToken | None = None,
     sectors: Mapping[str, str] | None = None,
+    check_bars: int | None = None,
 ) -> BacktestResult: ...
 
 @final
