@@ -22,13 +22,10 @@ all use the same commands. Therefore:
 
 The command is `vth` (`vector_trading.cli.main:main`).
 The old name `pbt` stays as an alias until 0.3.0. <!-- legacy name until 0.3.0 -->
-The alias is to print one notice line on stderr, only when stderr is a terminal and the command has
-no `--json` or `--ndjson` ([Spec 36](36_PRODUCT_NAMES.md) section 3). `pyproject.toml` is to
-install both console scripts ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 4).
-
-**Not built yet:** `pyproject.toml` installs one script, `pbt`, which runs `main`. <!-- legacy name until 0.3.0 -->
-There is no `vth` script, no `legacy_main` and no notice. Where this spec writes `vth`, run
-`pbt` today. <!-- legacy name until 0.3.0 -->
+The alias prints one notice line on stderr, only when stderr is a terminal and the command has
+no `--json` or `--ndjson` ([Spec 36](36_PRODUCT_NAMES.md) section 3). `pyproject.toml` installs
+both console scripts: `vth` runs `main` and `pbt` runs `legacy_main`
+([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 4). <!-- legacy name until 0.3.0 -->
 
 ## 2. Command tree
 
@@ -169,7 +166,10 @@ Data downloads use the `ProgressEvent` fields of [Spec 03](03_DATA_MODEL_AND_CON
   `runner.cancel_current()`; creating the file named by `VT_CANCEL_FILE` does the same on every
   system). The command stops at
   the next safe point (within 2 seconds), deletes its temporary files, leaves existing outputs
-  untouched, prints `Cancelled.` on stderr and exits with code 4. A second `Ctrl-C` exits at once.
+  untouched and exits with code 4. In text mode it prints the `CANCELLED` error on stderr:
+  `Error [CANCELLED]: the operation was cancelled by the user. Run the command again to restart
+  it.` With `--json` it prints a `vt.error.v1` envelope with code `CANCELLED` on stdout. A
+  second `Ctrl-C` exits at once.
 - The web UI's cancel button sends `SIGTERM` ([Spec 16](16_WEB_UI.md), section 6), so it follows the
   same path.
 
@@ -191,29 +191,37 @@ Data downloads use the `ProgressEvent` fields of [Spec 03](03_DATA_MODEL_AND_CON
 
 ### 4.2 `vth backtest`
 
-Additional flags:
+Additional flags. `vth backtest --help` is the full list; the code is
+`vector_trading/cli/commands/backtests.py` and `common.py`.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--cash FLOAT` | `1000000000` | Initial cash |
-| `--fill-at next_open|next_close` | `next_open` | |
+| `--initial-cash FLOAT` | `10000` | Initial cash |
+| `--fill-at NEXT_OPEN|NEXT_CLOSE` | `NEXT_OPEN` | |
 | `--slippage-bps FLOAT` | `5` | |
-| `--max-volume-pct FLOAT` | off | |
-| `--risk FILE` | - | `RiskConfig` YAML |
-| `--position-mode`, `--max-gross-leverage`, `--max-asset-weight`, `--stop-loss-pct`, `--take-profit-pct`, `--trailing-stop-pct`, `--max-dd-pct` | - | Override single risk fields |
-| `--combine "a=0.4,b=0.6"` | - | Blend registered alphas instead of `--alpha` |
-| `--compare` | off | Also run the raw and benchmark variants |
-| `--benchmark SPEC` | auto | `equal_weight`, `buy_hold:SYMBOL`, `none` |
+| `--config JSON|@FILE|-` | - | Backtest config |
+| `--risk JSON|@FILE|YAML` | - | `RiskConfig` |
+| `--sectors JSON|@FILE` | - | Symbol to sector map |
+| `--position-mode`, `--max-gross-leverage`, `--max-asset-weight`, `--max-sector-weight` | - | Override single weight-pipeline fields |
+| `--stop-loss`, `--take-profit`, `--trailing-stop`, `--atr-stop`, `--max-holding-bars`, `--stop-cooldown-bars`, `--stop-execution` | - | Override single stop fields (`0.05` is 5%) |
+| `--max-drawdown`, `--daily-loss` | - | Override the breakers |
 | `--no-check` | off | Skip the look-ahead pre-check |
-| `--save / --no-save` | `--save` | Store the run |
-| `--rerun` | off | Do not reuse an identical stored run |
-| `--out DIR` | - | Also write Parquet and JSON files to a directory |
-| `--note TEXT` | - | Free text stored with the run |
-| `--curve-points N` | `500` | Points of the equity curve included in JSON output |
+| `--no-save` | off | Do not store the run |
 
-Examples with options that exist today, after `vth data sample` has written the dataset
-`sample_panel`. Several flags of the tables above do not exist; `vth backtest --help` lists those
-that do.
+Flags of the M1 design that do not exist:
+
+- `--cash`: named `--initial-cash`.
+- `--stop-loss-pct`, `--take-profit-pct`, `--trailing-stop-pct`, `--max-dd-pct`: named
+  `--stop-loss`, `--take-profit`, `--trailing-stop` and `--max-drawdown`.
+- `--max-volume-pct`: use `--config '{"max_volume_pct": ...}'`.
+- `--combine`: blending alphas ([Spec 10](10_BACKTEST_ENGINE.md) section 7) is not built.
+- `--compare`: use `vth compare`.
+- `--benchmark`: not built on `backtest`; `vth compare --benchmark` has it.
+- `--out`: use `vth runs export`.
+- `--curve-points`: use `vth runs series`.
+- `--note` and `--rerun`: not built.
+
+Examples, after `vth data sample` has written the dataset `sample_panel`:
 
 ```bash
 vth backtest -a sample_momentum -d sample_panel
@@ -259,38 +267,66 @@ section 7, and [Spec 14](14_DATA_LOADING_AND_INGESTION.md) sections 6 and 8. `vt
 
 ## 5. JSON schemas
 
-The output differs from the field lists below in places: `data` of `vt.version.v1` has `version`,
-`engine` and `python`, and an item of `vt.profiles.list.v1` has `id`, `builtin`, `file`, `profile`,
-`valid` and `problems`. `docs/cli/07_json_schemas.md`, which gives the lists with types, differs in
-the same two places. Which side changes is not decided. No test checks these lists as a whole; tests
-in `tests/cli/` run many commands with `--json` and check their envelopes. No JSON Schema files
-exist yet. Field lists (summary):
+The schema files are in `vector_trading/cli/schemas/`, one file per schema id, named
+`<schema id>.json` (`vt.backtest.v1.json`), in JSON Schema draft 2020-12. There is a file for
+each schema id in the table below and one for `vt.error.v1`. Each file describes the whole
+envelope (`ok`, `schema`, `data` and the optional `warnings` list). It lists as `required` the
+fields the command prints today and sets `additionalProperties: true`, so that a field can be
+added within `v1`. The files give the types and which fields may be `null`; this table is a
+summary of them.
 
-| Schema | `data` fields |
-|---|---|
-| `vt.backtest.v1` | `run_id`, `reused`, `alpha`, `params`, `profile`, `currency`, `period {start,end,bars}`, `metrics {}`, `diagnostics {}`, `assumptions [str]`, `events [..]`, `equity_curve [[datetime, equity, drawdown], ...]`, `trades_count` |
-| `vt.compare.v1` | `run_id`, `variants {raw, managed, benchmark}` each shaped like `vt.backtest.v1` without `run_id` |
-| `vt.check.v1` | The `CheckReport` fields ([Spec 06](06_CAUSALITY_AND_PARITY.md), section 7) plus `ok` |
-| `vt.optimize.v1` | `run_id`, `reused`, `alpha`, `profile`, `objective`, `split {at, train, test}` or `null`, `combinations`, `eligible`, `overfit {}`, `steps [..top N..]` |
-| `vt.runs.list.v1` | `page`, `page_size`, `total`, `items [{id, kind, created_at, alpha, profile, combinations, objective, best_objective, checked}]` |
-| `vt.runs.show.v1` | `run {..}`, `page`, `page_size`, `total`, `steps [{rank, idx, params, eligible, error, metrics {}, test_metrics {}}]`, optional `equity_curve` |
-| `vt.alphas.list.v1` | `items [{name, description, params [{name,type,default}], lookback, tags, source_file}]`, `errors [{file, message}]` |
-| `vt.alphas.show.v1` | One item plus `source_sha` |
-| `vt.profiles.list.v1` | `items [{market_id, description, currency, source}]` |
-| `vt.profiles.show.v1` | Full profile dict plus `source` |
-| `vt.profiles.validate.v1` | `valid`, `problems [{field, message}]` |
-| `vt.data.inspect.v1` | `path`, `rows`, `symbols`, `symbol_list` (first 50), `start`, `end`, `interval`, `columns [{name,dtype,nulls}]`, `fingerprint` |
-| `vt.data.validate.v1` | `valid`, `problems [{rule, symbol, datetime, message}]` (first 100), `problem_count` |
-| `vt.data.list.v1` | `items [{name, path, source, symbols, interval, start, end, rows, size_bytes, updated_at, refreshable}]` |
-| `vt.data.show.v1` | One list item plus `columns [{name, dtype}]`, `recipe {...}` or `null`, `fingerprint`, `symbol_list` |
-| `vt.data.preview.v1` | `name`, `columns [str]`, `rows [[...]]`, `limit`, `offset`, `total` |
-| `vt.data.fetch.v1` | `source`, `symbols`, `interval`, `start`, `end`, `rows`, `output`, `instruments_output`, `appended`, `problem_count` |
-| `vt.signal.v1` | `datetime`, `alpha`, `profile`, `targets [{symbol, raw_weight, target_weight, rule}]`, `intents [{symbol, delta_qty}]`, `rejections [..]` |
-| `vt.paper.status.v1` | `session`, `control_state`, `last_bar`, `equity`, `cash`, `positions [{symbol, qty, avg_price, market_value, unrealized_pnl}]`, `open_orders`, `breaker` |
-| `vt.exec.run.v1` | `parent_id`, `attempt`, `state`, `algo`, `profile`, `connector`, `account`, `symbol`, `side`, `qty`, `window {start,end,interval}`, `filled_qty`, `unfilled_qty`, `reference_price`, `halted`, `dry_run`, `slices [{index, client_order_id, due_at, qty, price_rule, price, reference_price, plan_status, order_status, filled_qty, duplicate, would_submit, error}]`, `totals {planned,sent,would_submit,duplicate,skipped,failed,not_sent}`, `errors [{code,message,details,exit_code,slice?}]`, `journal {path,plan_hash}` ([Spec 35](35_EXECUTION_MODEL.md) section 11) |
-| `vt.ta.list.v1` | `items [{name, kind, memory, tier, params, outputs}]` |
-| `vt.metrics.list.v1` | `items [{key, description}]` |
-| `vt.version.v1` | `version`, `python`, `polars` |
+`tests/cli/test_json_contract.py` runs each command of the table on a temporary home with the
+sample panel and validates its output against its file. It also runs every registered command
+with `--json` (section 8). The other schema ids, such as those of `bots`, `chat`, `connectors`
+and `runs series`, have no file yet.
+
+| Schema | Command | Required `data` fields |
+|---|---|---|
+| `vt.backtest.v1` | `backtest` | `run_id`, `alpha`, `dataset`, `profile`, `params`, `currency`, `period {start, end, bars}`, `metrics {}` (the 19 keys of `metrics list`), `trades_count`, `diagnostics {bars, check_bars, checked, fill_at, interval, rejection_counts, rule_counts, symbols, too_short}`, `assumptions [str]`, `duration_ms`, `saved`, `events [{datetime, type, ...}]` |
+| `vt.compare.v1` | `compare` | `alpha`, `dataset`, `profile`, `benchmark`, `variants {raw, managed, benchmark}`, each `{metrics, diagnostics, events}`; `benchmark` is absent with `--benchmark none` |
+| `vt.check.v1` | `check` | `ok`, `alpha`, `params`, `data_fingerprint`, `prefix_status`, `prefix_bars_tested`, `prefix_mismatches`, `lookback_status`, `lookback_measured`, `lookback_declared`, `worst_difference`, `alpha_eval_seconds`, `rows_checked`, `message`, `causal` |
+| `vt.optimize.v1` | `optimize` | `run_id`, `summary {combinations, in_sample_only, rank_correlation, best_train, best_test, test_percentile_of_best, warning, objective, split_time}`, `best_params`, `duration_ms`, `steps [{index, params, train, train_metrics, test, test_metrics, eligible, rank}]` |
+| `vt.runs.list.v1` | `runs list` | `total`, `page`, `page_size`, `items [{id, kind, alpha, source_hash, dataset, profile, state, created, duration_ms, error, dataset_fingerprint, request, metrics, diagnostics, events}]` |
+| `vt.runs.show.v1` | `runs show` | `run` (one item of `runs list`) |
+| `vt.alphas.list.v1` | `alphas list` | `items [{name, description, file, source_hash, params, error}]`; an alpha that loaded also has `data`, `lookback` and `tags` |
+| `vt.alphas.show.v1` | `alphas show` | `name`, `description`, `file`, `source_hash`, `params [{name, type, default, choices}]`, `path`, `etag` |
+| `vt.profiles.list.v1` | `profiles list` | `items [{id, builtin, file, profile, valid, problems}]` |
+| `vt.profiles.show.v1` | `profiles show` | The profile: `market_id`, `description`, `currency`, `timezone`, `trading_sessions`, `weekmask`, `holidays`, `trading_days_per_year`, `allow_short`, `max_leverage`, `lot_size`, `min_qty`, `min_notional`, `tick_size`, `taker_fee_bps`, `maker_fee_bps` |
+| `vt.profiles.validate.v1` | `profiles validate` | `valid`, `problems`, `profile`; an invalid file is a `vt.error.v1` |
+| `vt.data.inspect.v1` | `data inspect` | `path`, `rows`, `columns [{name, dtype, nulls}]`, `symbols`, `start`, `end` |
+| `vt.data.validate.v1` | `data validate` | `valid`, `problems`, `problem_count`; an invalid panel is a `vt.error.v1` |
+| `vt.data.list.v1` | `data list` | `items [{id, file, size_bytes, modified, fingerprint, rows, valid, problems, symbols [str], interval, start, end, source, market, refreshable, live}]` |
+| `vt.data.show.v1` | `data show` | One item of `data list` plus `columns [{name, dtype}]` and `recipe` |
+| `vt.data.preview.v1` | `data preview` | `columns [str]`, `rows [[...]]`, `total` |
+| `vt.signal.v1` | `signal` | `datetime`, `alpha`, `profile`, `targets [{symbol, price, raw_weight, target_weight, rule}]`, `intents [{symbol, client_id, delta_qty, reason}]`, `rejections [{datetime, symbol, wanted_qty, allowed_qty, code}]` |
+| `vt.paper.status.v1` | `paper status` | `session {id, started_at, alpha, params, profile, feed, interval, config, risk, max_order_value, max_orders_per_bar}`, `control_state`, `flatten_on_stop`, `stop_file`, `last_bar`, `equity`, `cash`, `drawdown`, `positions [{symbol, qty, avg_price, market_value}]`, `counts {bars, fills, decisions}`, `events` |
+| `vt.exec.run.v1` | `exec run` | `schema`, `parent_id`, `attempt`, `state`, `algo`, `profile`, `connector`, `account`, `symbol`, `side`, `qty`, `window {start, end, interval}`, `filled_qty`, `unfilled_qty`, `reference_price`, `halted`, `dry_run`, `slices [..]`, `totals {..}`, `errors [{code, message, details, exit_code, slice?}]`, `journal {path, plan_hash}` ([Spec 35](35_EXECUTION_MODEL.md) section 11) |
+| `vt.ta.list.v1` | `ta list` | `items [{name, kind, memory, tier, outputs, forward, inputs, summary, doc, params [{name, type, required, default}]}]` |
+| `vt.metrics.list.v1` | `metrics list` | `items [{key, description}]` |
+| `vt.version.v1` | `version` | `version`, `engine`, `python` |
+
+`vt.error.v1` is `{"ok": false, "schema": "vt.error.v1", "error": {code, message, details}}`
+(section 3.3).
+
+Where today's output differs from the M1 design of this table:
+
+- `vt.backtest.v1` has no `reused` and no `equity_curve`; `vth runs series ID --what equity`
+  gives the curve. A stop event has `symbol`, `reason`, `price` and `level`.
+- `vt.compare.v1` has no `run_id`: a comparison is not stored.
+- `vt.optimize.v1` holds the overfitting summary in `summary`; it has no top-level `alpha`,
+  `profile`, `objective`, `split`, `combinations` or `eligible`.
+- An item of `vt.runs.list.v1` is the stored run: `created` instead of `created_at`, `kind` is
+  `backtest` or `optimization`, and an optimization keeps its summary in `metrics`.
+- `vt.alphas.list.v1` has no top-level `errors`: a file that fails to load is an item whose
+  `error` is set.
+- An item of `vt.data.list.v1` has `id`, `file` and `modified` instead of `name`, `path` and
+  `updated_at`; `modified` is written with microseconds and `+00:00`.
+- `vt.data.inspect.v1` writes `start` and `end` as `2024-01-01 01:00:00+00:00`, not as ISO
+  8601 with `Z`, and has no `symbol_list`, `interval` or `fingerprint`.
+- An item of `vt.profiles.list.v1` is `{id, builtin, file, profile, valid, problems}`.
+- `vt.version.v1` has `engine` instead of `polars`.
+- `vt.data.fetch.v1` is not printed: there is no `data fetch`; `data download` prints
+  `vt.data.download.v1`.
 
 Compatibility rule: adding a field is allowed within `v1`. Removing or renaming a field, or
 changing its meaning, needs `v2` and a contract change request.
@@ -339,14 +375,25 @@ it today:
   command in a subprocess, as `python -m vector_trading.cli.main`; no test runs the installed console
   script yet.
 - Every error class has one test that checks exit code and `error.code`.
-- Not written yet: a test that runs each `--json` command and asserts that stdout parses as a single
-  JSON document and stderr contains no JSON.
+- `tests/cli/test_json_contract.py` runs every registered command with `--json`, offline, from a
+  table of arguments, on a temporary home with the sample panel. It asserts that stdout is exactly
+  one JSON document, an envelope whose `schema` is the command's (or `vt.error.v1`), and that no
+  stderr line parses as JSON. It fails when a registered command has no row. The test refuses
+  sockets and child processes, so a command that needs the network, a server or another program
+  ends with an error envelope. It also validates the commands of section 5 against their schema
+  files.
+- Known gap: when uvicorn cannot start the server (seen with `--port -1`), `vth ui --json` and
+  `vth serve --json` exit 3 with nothing on stdout, because uvicorn exits the process before the
+  runner can print the error envelope.
 
 ## 9. Acceptance checklist
 
 - [ ] The command tree in section 2 (M1 to M3 parts) exists; `vth --help` lists it.
 - [ ] `vth version` runs in under 0.3 s (no heavy imports at start-up).
 - [ ] Every command in the tree supports `--json` and its output validates against its schema file.
+  Today every registered command takes `--json`, the commands of section 5 validate against their
+  files, and the other schema ids have no file; `ui` and `serve` break the rule in the case of
+  section 8.
 - [ ] Exit codes follow section 3.4 for every error class.
 - [ ] `--ndjson` on `optimize` emits `start`, at least one `progress`, and a final `result`.
 - [ ] Nothing but the result is ever written to stdout.

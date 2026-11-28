@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.profiles.validate.v1.json",
+  "title": "vt.profiles.validate.v1",
+  "description": "A valid profile file: `vth profiles validate FILE --json` (an invalid file is `vt.error.v1`).",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.profiles.validate.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "valid",
+        "problems",
+        "profile"
+      ],
+      "properties": {
+        "valid": {
+          "type": "boolean"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": [
+              "object",
+              "string"
+            ]
+          }
+        },
+        "profile": {
+          "$ref": "#/$defs/profile"
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "profile": {
+      "type": "object",
+      "required": [
+        "market_id",
+        "description",
+        "currency",
+        "timezone",
+        "trading_sessions",
+        "weekmask",
+        "holidays",
+        "trading_days_per_year",
+        "allow_short",
+        "max_leverage",
+        "lot_size",
+        "min_qty",
+        "min_notional",
+        "tick_size",
+        "taker_fee_bps",
+        "maker_fee_bps"
+      ],
+      "properties": {
+        "market_id": {
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "currency": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "trading_sessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "weekmask": {
+          "type": "string"
+        },
+        "holidays": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "trading_days_per_year": {
+          "type": "integer"
+        },
+        "allow_short": {
+          "type": "boolean"
+        },
+        "max_leverage": {
+          "type": "number"
+        },
+        "lot_size": {
+          "type": "number"
+        },
+        "min_qty": {
+          "type": "number"
+        },
+        "min_notional": {
+          "type": "number"
+        },
+        "tick_size": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "taker_fee_bps": {
+          "type": "number"
+        },
+        "maker_fee_bps": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

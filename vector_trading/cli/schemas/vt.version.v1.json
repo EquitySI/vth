@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.version.v1.json",
+  "title": "vt.version.v1",
+  "description": "The package, engine and Python versions: `vth version --json`.",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.version.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "version",
+        "engine",
+        "python"
+      ],
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "python": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true
+}

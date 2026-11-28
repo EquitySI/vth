@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.optimize.v1.json",
+  "title": "vt.optimize.v1",
+  "description": "A parameter sweep: `vth optimize --json` (without `--preview`).",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.optimize.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "run_id",
+        "summary",
+        "best_params",
+        "duration_ms",
+        "steps"
+      ],
+      "properties": {
+        "run_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "summary": {
+          "$ref": "#/$defs/summary"
+        },
+        "best_params": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "duration_ms": {
+          "type": "integer"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "summary": {
+      "type": "object",
+      "required": [
+        "combinations",
+        "in_sample_only",
+        "rank_correlation",
+        "best_train",
+        "best_test",
+        "test_percentile_of_best",
+        "warning",
+        "objective",
+        "split_time"
+      ],
+      "properties": {
+        "combinations": {
+          "type": "integer"
+        },
+        "in_sample_only": {
+          "type": "boolean"
+        },
+        "rank_correlation": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "best_train": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "best_test": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "test_percentile_of_best": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "warning": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "objective": {
+          "type": "string"
+        },
+        "split_time": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+        }
+      },
+      "additionalProperties": true
+    },
+    "step": {
+      "type": "object",
+      "required": [
+        "index",
+        "params",
+        "train",
+        "train_metrics",
+        "test",
+        "test_metrics",
+        "eligible",
+        "rank"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "params": {
+          "type": "object"
+        },
+        "train": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "train_metrics": {
+          "type": "object"
+        },
+        "test": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "test_metrics": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "trades": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "eligible": {
+          "type": "boolean"
+        },
+        "rank": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

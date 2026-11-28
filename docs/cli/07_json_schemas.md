@@ -2,20 +2,28 @@
 
 Sources: [Spec 13](../../specs/13_CLI.md) §3.3, §5; [Spec 03](../../specs/03_DATA_MODEL_AND_CONTRACTS.md) §10.
 This is the field-level reference for every JSON document the CLI prints (`--json`, and the `result`
-payload of `--ndjson`). Tags: **[spec]** is a field list from Spec 13 §5 (types filled in here);
-**[proposed]** is a schema or field the specs do not define yet
-([10_open_points.md](10_open_points.md)). Examples are illustrative.
+payload of `--ndjson`).
+
+**The schema files are the contract.** `vector_trading/cli/schemas/<schema id>.json` holds one JSON
+Schema file for each schema id of Spec 13 §5 that a command prints, and one for `vt.error.v1`. They
+are written from what the commands print today. Where this document and a file disagree, the file is
+right: Spec 13 §5 lists the differences between today's output and the design tables in section 4.
+Section 4 stays the design reference, and the only reference for schema ids that have no file yet.
+Tags: **[spec]** is a field list from Spec 13 §5 (types filled in here); **[proposed]** is a schema
+or field the specs do not define yet ([10_open_points.md](10_open_points.md)). Examples are
+illustrative.
 
 ## 1. Rules
 
 | Rule | Detail |
 |---|---|
-| Where the schema files live | `crates/vt-cli/schemas/<name>.json`, JSON Schema draft 2020-12. File name = schema id without the `vt.` prefix: `vt.backtest.v1` is `backtest.v1.json`, `vt.runs.list.v1` is `runs.list.v1.json` **[proposed naming]**. |
-| What validates them | `crates/vt-cli/tests/json_schemas.rs` (task CLI-09) runs each command with `--json` in process and validates stdout with the `jsonschema` crate. The web UI generates TypeScript types from these files. |
-| Strictness | Every object lists `required` fields. Objects set `"additionalProperties": true` so that fields can be added within `v1`. |
-| Compatibility | Adding a field is allowed within `v1`. Removing or renaming a field, or changing its meaning, needs `v2` and a contract change request ([Spec 21](../../specs/21_TEAM_WORKFLOW.md) §6). |
-| Nullability | A field marked `?` is always present and may be `null`. Optional keys do not exist: a schema field is never missing. |
-| Value conventions | [01 §4.1](01_conventions.md#41-json-value-conventions-spec-03-10): `snake_case`, ISO datetimes with `Z`, fractions not percent strings, NaN as `null`. |
+| Where the schema files live | `vector_trading/cli/schemas/`, JSON Schema draft 2020-12. File name = schema id plus `.json`: `vt.backtest.v1` is `vt.backtest.v1.json`. Each file describes the whole envelope (`ok`, `schema`, `data`, optional `warnings`). |
+| Which ids have a file | `vt.backtest.v1`, `vt.compare.v1`, `vt.check.v1`, `vt.optimize.v1`, `vt.runs.list.v1`, `vt.runs.show.v1`, `vt.alphas.list.v1`, `vt.alphas.show.v1`, `vt.profiles.list.v1`, `vt.profiles.show.v1`, `vt.profiles.validate.v1`, `vt.data.inspect.v1`, `vt.data.validate.v1`, `vt.data.list.v1`, `vt.data.show.v1`, `vt.data.preview.v1`, `vt.signal.v1`, `vt.paper.status.v1`, `vt.exec.run.v1`, `vt.ta.list.v1`, `vt.metrics.list.v1`, `vt.version.v1` and `vt.error.v1`. The other ids have none yet. |
+| What validates them | `tests/cli/test_json_contract.py` runs the command of each file on a temporary home with the sample panel and validates its `--json` output with the `jsonschema` package (a `dev` dependency). It also runs every registered command with `--json` and checks that stdout is exactly one JSON document and that stderr holds no JSON. |
+| Strictness | Every object lists as `required` the fields the command prints today. Objects set `"additionalProperties": true` so that fields can be added within `v1`. |
+| Compatibility | Adding a field is allowed within `v1`. Removing or renaming a field, or changing its meaning, needs `v2` and a contract change request ([Spec 21](../../specs/21_TEAM_WORKFLOW.md) §6). A change to a command's output changes its schema file in the same pull request. |
+| Nullability | A field whose type includes `null` in the file may be `null`. A few keys are optional and listed as such in the file: the `data`, `lookback` and `tags` of an alpha that failed to load, the `benchmark` variant of `vt.compare.v1` with `--benchmark none`, and `slice` of an `vt.exec.run.v1` error. |
+| Value conventions | [01 §4.1](01_conventions.md#41-json-value-conventions-spec-03-10): `snake_case`, ISO datetimes with `Z`, fractions not percent strings, NaN as `null`. Spec 13 §5 lists the fields that do not follow the datetime rule yet. |
 
 Type notation used below:
 
@@ -53,12 +61,13 @@ Failure:
 
 NDJSON `result` and `error` events carry the same fields plus `"event"` ([01 §8](01_conventions.md#8-ndjson-events)).
 
-Example schema file, `crates/vt-cli/schemas/version.v1.json` (use it as the pattern for all the others):
+The smallest schema file, `vector_trading/cli/schemas/vt.version.v1.json`, shows the pattern of the
+others (shortened):
 
 ```json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "vt.version.v1",
+  "$id": "vt.version.v1.json",
   "title": "vt.version.v1",
   "type": "object",
   "required": ["ok", "schema", "data"],
@@ -67,15 +76,17 @@ Example schema file, `crates/vt-cli/schemas/version.v1.json` (use it as the patt
     "schema": {"const": "vt.version.v1"},
     "data": {
       "type": "object",
-      "required": ["version", "python", "polars"],
+      "required": ["version", "engine", "python"],
       "properties": {
         "version": {"type": "string"},
-        "python": {"type": "string"},
-        "polars": {"type": "string"}
+        "engine": {"type": "string"},
+        "python": {"type": "string"}
       },
       "additionalProperties": true
-    }
-  }
+    },
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": true
 }
 ```
 
@@ -504,7 +515,8 @@ Not a CLI output. The file `<name>.meta.json` next to a dataset ([05 §1.2](05_d
 
 ## 7. Checklist for adding or changing a schema
 
-1. Write or update the schema file and an example under `tests/`.
-2. Add the schema to the validation test (every `--json` command output must validate).
+1. Write or update the schema file in `vector_trading/cli/schemas/`.
+2. Add the command to `SCHEMA_RUNS` in `tests/cli/test_json_contract.py`; a new command also needs
+   a row in its `COMMANDS` table.
 3. Within `v1` only **add** fields. Anything else needs `v2` and a contract change request.
 4. Update this file, the command document, and Spec 13 §5 in the same pull request.

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.data.validate.v1.json",
+  "title": "vt.data.validate.v1",
+  "description": "A valid dataset or file: `vth data validate TARGET --json` (an invalid one is `vt.error.v1`).",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.data.validate.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "valid",
+        "problems",
+        "problem_count"
+      ],
+      "properties": {
+        "valid": {
+          "type": "boolean"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": [
+              "object",
+              "string"
+            ]
+          }
+        },
+        "problem_count": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true
+}
