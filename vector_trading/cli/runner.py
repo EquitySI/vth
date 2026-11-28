@@ -45,6 +45,7 @@ ERROR_CODES: dict[str, tuple[str, int]] = {
     "DuplicateAlphaError": ("ALPHA_DUPLICATE", EXIT_USER),
     "AlphaImportError": ("ALPHA_IMPORT", EXIT_USER),
     "AlphaOutputError": ("ALPHA_OUTPUT", EXIT_USER),
+    "AlphaError": ("ALPHA_ERROR", EXIT_USER),
     "BannedMethodError": ("BANNED_METHOD", EXIT_USER),
     "StoreError": ("STORE_ERROR", EXIT_USER),
     "PaperError": ("PAPER_ERROR", EXIT_USER),
