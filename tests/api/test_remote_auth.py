@@ -2,13 +2,29 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import http.client
+import json
+import socket
+import threading
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import pytest
+import uvicorn
 from fastapi.testclient import TestClient
+from starlette.types import Message, Receive, Scope, Send
 
 from vector_trading.server.app import create_app
-from vector_trading.server.remote import RemoteConfig, RemoteState
+from vector_trading.server.remote import (
+    UNAUTH_MSG,
+    RemoteAuthMiddleware,
+    RemoteConfig,
+    RemoteState,
+)
 from vector_trading.services.settings import load_settings
 
 
@@ -186,3 +202,289 @@ def test_malformed_token_rejected_without_db_lookup(tmp_path: Path) -> None:
             assert resp.status_code == 401
             assert resp.headers.get("www-authenticate") == "Bearer"
             assert resp.json()["error"]["kind"] == "UNAUTHORIZED"
+
+
+# -- the exact header form (Spec 30 §3.2): one space, the whole rest is the token ------------------
+
+ME = "/api/v1/remote/me"
+
+# Each form holds ``{token}`` and is filled with a freshly paired token, so no test id or failure
+# message shows a token.
+ASCII_MALFORMED_FORMS = [
+    pytest.param("Bearer  {token}", id="two-spaces"),
+    pytest.param("Bearer\t{token}", id="tab"),
+    pytest.param("Bearer \t{token}", id="space-tab"),
+    pytest.param("Bearer {token} ", id="trailing-space"),
+    pytest.param(" Bearer {token}", id="leading-space"),
+    pytest.param("Bearer {token}\t", id="trailing-tab"),
+    pytest.param("Bearer {token}\n", id="trailing-newline"),
+    pytest.param("Bearer {token}\x0b", id="trailing-vt"),
+    pytest.param("Bearer {token}\x0c", id="trailing-ff"),
+    pytest.param("Bearer {token}\x1f", id="trailing-us"),
+    pytest.param("Bearer {token}{token}", id="token-twice"),
+    pytest.param("Bearer {token} x", id="token-then-word"),
+    pytest.param("Bearer", id="scheme-only"),
+    pytest.param("Bearer ", id="scheme-and-space"),
+]
+
+# Characters above 0x7f that ``str.strip()`` removes. The test client sends header values as
+# UTF-8, so these reach the middleware byte for byte only when a test calls it directly.
+LATIN1_MALFORMED_FORMS = [
+    pytest.param("Bearer {token}\xa0", id="trailing-nbsp"),
+    pytest.param("Bearer {token}\x85", id="trailing-nel"),
+    pytest.param("\xa0Bearer {token}", id="leading-nbsp"),
+    pytest.param("Bearer\xa0{token}", id="nbsp-separator"),
+]
+
+ACCEPTED_FORMS = [
+    pytest.param("Bearer {token}", id="Bearer"),
+    pytest.param("bearer {token}", id="bearer"),
+    pytest.param("BEARER {token}", id="BEARER"),
+]
+
+
+def _remote_app(tmp_path: Path) -> Any:
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    cfg = RemoteConfig(name="workstation", host="127.0.0.1", port=8765)
+    return create_app(settings, remote=cfg)
+
+
+def _audit_lines(tmp_path: Path) -> list[dict[str, Any]]:
+    path = tmp_path / "remote" / "audit.log"
+    if not path.is_file():
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines if line.strip()]
+
+
+def _header(form: str, token: str) -> bytes:
+    return form.format(token=token).encode("latin-1")
+
+
+class _LookupSpy:
+    """Counts the store lookups and answers them with the real store."""
+
+    def __init__(self, lookup: Callable[[str], Any]) -> None:
+        self.lookup = lookup
+        self.calls = 0
+
+    def __call__(self, token: str) -> Any:
+        self.calls += 1
+        return self.lookup(token)
+
+
+def _spy_on_lookup(app: Any, monkeypatch: pytest.MonkeyPatch) -> _LookupSpy:
+    state: RemoteState = app.state.remote
+    spy = _LookupSpy(state.store.device_for_token)
+    monkeypatch.setattr(state.store, "device_for_token", spy)
+    return spy
+
+
+def _assert_unauthorized(resp: Any) -> None:
+    assert resp.status_code == 401
+    assert resp.headers.get("www-authenticate") == "Bearer"
+    body = resp.json()
+    assert body["error"]["kind"] == "UNAUTHORIZED"
+    assert body["error"]["message"] == UNAUTH_MSG
+    assert body["error"]["details"] == {}
+    assert body["error"]["problems"] == []
+
+
+def test_two_spaces_after_the_scheme_is_401_with_one_audit_line(tmp_path: Path) -> None:
+    app = _remote_app(tmp_path)
+    with TestClient(app) as client:
+        _, token = _pair_device(client, app)
+        before = len(_audit_lines(tmp_path))
+
+        resp = client.get(ME, headers={"Authorization": _header("Bearer  {token}", token)})
+
+        _assert_unauthorized(resp)
+        added = _audit_lines(tmp_path)[before:]
+        assert len(added) == 1
+        line = added[0]
+        assert line["device_id"] is None
+        assert line["route"] == "other"
+        assert line["status"] == 401
+        assert line["ok"] is False
+        assert line["code"] == "UNAUTHORIZED"
+        leaked = token in json.dumps(line)
+        assert not leaked
+
+
+def test_a_tab_after_the_scheme_is_401(tmp_path: Path) -> None:
+    app = _remote_app(tmp_path)
+    with TestClient(app) as client:
+        _, token = _pair_device(client, app)
+        resp = client.get(ME, headers={"Authorization": _header("Bearer\t{token}", token)})
+        _assert_unauthorized(resp)
+
+
+@pytest.mark.parametrize("form", ASCII_MALFORMED_FORMS)
+def test_a_malformed_header_is_401_without_a_store_lookup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    app = _remote_app(tmp_path)
+    with TestClient(app) as client:
+        _, token = _pair_device(client, app)
+        spy = _spy_on_lookup(app, monkeypatch)
+        before = len(_audit_lines(tmp_path))
+
+        resp = client.get(ME, headers={"Authorization": _header(form, token)})
+
+        _assert_unauthorized(resp)
+        assert spy.calls == 0
+        assert len(_audit_lines(tmp_path)) == before + 1
+
+
+@pytest.mark.parametrize("form", ACCEPTED_FORMS)
+def test_the_scheme_without_case_and_one_space_is_200(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    app = _remote_app(tmp_path)
+    with TestClient(app) as client:
+        dev_id, token = _pair_device(client, app)
+        spy = _spy_on_lookup(app, monkeypatch)
+
+        resp = client.get(ME, headers={"Authorization": _header(form, token)})
+
+        assert resp.status_code == 200
+        assert resp.json()["device_id"] == dev_id
+        assert spy.calls == 1
+
+
+async def _reached(scope: Scope, receive: Receive, send: Send) -> None:
+    await send({"type": "http.response.start", "status": 204, "headers": []})
+    await send({"type": "http.response.body", "body": b""})
+
+
+def _call_middleware(app: Any, value: bytes) -> list[Message]:
+    """Send one request with this exact header value straight to the auth middleware."""
+    middleware = RemoteAuthMiddleware(_reached, app.state.remote)
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope: Scope = {
+        "type": "http",
+        "method": "GET",
+        "path": ME,
+        "headers": [(b"authorization", value)],
+        "client": ("127.0.0.1", 50000),
+    }
+    asyncio.run(middleware(scope, receive, send))
+    return sent
+
+
+@pytest.mark.parametrize("form", ASCII_MALFORMED_FORMS + LATIN1_MALFORMED_FORMS)
+def test_the_middleware_refuses_the_exact_bytes_without_a_store_lookup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    app = _remote_app(tmp_path)
+    with TestClient(app) as client:
+        _, token = _pair_device(client, app)
+    spy = _spy_on_lookup(app, monkeypatch)
+    before = len(_audit_lines(tmp_path))
+
+    sent = _call_middleware(app, _header(form, token))
+
+    start = sent[0]
+    assert start["status"] == 401
+    assert (b"www-authenticate", b"Bearer") in start["headers"]
+    body = json.loads(sent[1]["body"])
+    assert body["error"]["kind"] == "UNAUTHORIZED"
+    assert body["error"]["message"] == UNAUTH_MSG
+    assert spy.calls == 0
+    added = _audit_lines(tmp_path)[before:]
+    assert len(added) == 1
+    assert added[0]["code"] == "UNAUTHORIZED"
+
+
+@pytest.mark.parametrize("form", ACCEPTED_FORMS)
+def test_the_middleware_passes_one_space_and_a_whole_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    app = _remote_app(tmp_path)
+    with TestClient(app) as client:
+        _, token = _pair_device(client, app)
+    spy = _spy_on_lookup(app, monkeypatch)
+
+    sent = _call_middleware(app, _header(form, token))
+
+    assert sent[0]["status"] == 204
+    assert spy.calls == 1
+
+
+# -- through a real HTTP server on loopback -------------------------------------------------------
+
+
+@contextlib.contextmanager
+def _serve(app: Any, impl: str) -> Iterator[int]:
+    """Run ``app`` under uvicorn on a loopback port in this process; yield the port."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 0))
+    port = int(sock.getsockname()[1])
+    config = uvicorn.Config(app, http=impl, log_level="warning", lifespan="on")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 15.0
+        while not server.started:
+            assert thread.is_alive(), "the server stopped before it started"
+            assert time.monotonic() < deadline, "the server did not start within 15 s"
+            time.sleep(0.05)
+        yield port
+    finally:
+        server.should_exit = True
+        thread.join(timeout=15.0)
+        sock.close()
+
+
+def _http_get(port: int, form: str, token: str) -> int:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10.0)
+    try:
+        conn.request("GET", ME, headers={"Authorization": form.format(token=token)})
+        resp = conn.getresponse()
+        resp.read()
+        return resp.status
+    finally:
+        conn.close()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("impl", ["h11", "httptools"])
+def test_the_header_rule_over_a_real_http_server(tmp_path: Path, impl: str) -> None:
+    app = _remote_app(tmp_path)
+    with _serve(app, impl) as port:
+        state: RemoteState = app.state.remote
+        pcode = state.store.create_code(ttl_seconds=300)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10.0)
+        try:
+            body = json.dumps({"code": pcode.code, "device_name": "Phone", "platform": "ios"})
+            conn.request(
+                "POST",
+                "/api/v1/remote/pair",
+                body=body,
+                headers={"Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            assert resp.status == 200
+            token = json.loads(resp.read())["token"]
+        finally:
+            conn.close()
+
+        for form, expected in [
+            ("Bearer {token}", 200),
+            ("bearer {token}", 200),
+            ("Bearer  {token}", 401),
+            ("Bearer \t{token}", 401),
+            ("Bearer {token}\xa0", 401),
+            ("Bearer {token}\x85", 401),
+        ]:
+            status = _http_get(port, form, token)
+            assert status == expected, repr(form)
