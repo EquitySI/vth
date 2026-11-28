@@ -164,14 +164,17 @@ does and what later work builds.
 - **Lifecycle.** Built today ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 5.1):
   1. When a run starts, its `runs` row is inserted with `state = 'running'` and `created`.
   2. When it ends, that row gets one end update: `state` becomes `succeeded`, `failed` or
-     `cancelled`, with `duration_ms`, the metrics, diagnostics, events and `error`. Its series, steps
-     and artifacts are written in the same transaction.
+     `cancelled`, with `duration_ms`, the metrics, diagnostics, events and `error`. Its
+     `run_series` rows (a backtest's `equity`, `trades` and `positions`, or an optimization's
+     `steps`) are written in the same transaction.
   3. Every open of the store marks each row still `running` as `failed` with
      `error = 'interrupted'`. A crashed run therefore leaves a failed row and no series.
   These are the only writes to a row. After its end update a row is never updated. The only
   destructive operation is `delete_run`, called by an explicit user command, and it removes the
-  run's series, steps and artifacts with it (`ON DELETE CASCADE`). Today step 3 also runs when
-  another process still runs a job, so that run shows `failed` until its end update replaces it.
+  run's `run_series` rows with it (`ON DELETE CASCADE`). Today step 3 also runs when another
+  process still runs a job, so that run shows `failed` until its end update replaces it. From
+  version 2 (contract, not built), a run's `run_steps` and `run_artifacts` rows are written in the
+  transaction of step 2 too and are removed with the run in the same way.
 - **Versions.** Contract, not built: the schema is made and upgraded by numbered SQL files
   `vector_trading/services/migrations/NNNN_<name>.sql`, and each applied version is a row of
   `schema_migrations`. `0001` is the version 1 baseline of section 5.3, so a new file and an
@@ -184,10 +187,10 @@ does and what later work builds.
 
 | Field | Definition | Today |
 |---|---|---|
-| `id` | 16 random hex characters. Any unique prefix of at least 4 characters is accepted wherever a run id is expected. | `r_` (backtest) or `o_` (optimization) plus 8 hex characters, matched exactly. Stored ids keep their form, and a prefix lookup matches them too. |
+| `id` | 16 random hex characters. Any unique prefix of at least 4 characters is accepted wherever a run id is expected. Ids stored before this is built keep their form, and the prefix rule applies to them too. | `r_` (backtest) or `o_` (optimization) plus 8 hex characters, matched exactly; prefix lookup is not built. |
 | `kind` | `backtest`, `optimize` or `compare`. `optimization` is an alias of `optimize`: stored rows keep the value, and the store and its readers report and filter it as `optimize`. New rows write `optimize`. | `backtest` and `optimization` are written; `compare` is not stored. |
 | `config_hash` | sha256 of the canonical JSON of: alpha name, alpha source sha, parameters or grid, constraint, profile dict, `BacktestConfig`, `RiskConfig`, split settings, data fingerprint, engine version. Stored with that JSON as `config_json`. | Not stored. |
-| `data_fingerprint` | `"vt1:" + sha256(...)` of the file content (files up to 256 MB) or of size plus first and last 64 MB (larger files), stored in the column `dataset_fingerprint`. | The first 16 hex characters of the sha256 of the file, without `vt1:`. Stored values keep that form. |
+| `data_fingerprint` | `"vt1:" + sha256(...)` of the file content (files up to 256 MB) or of size plus first and last 64 MB (larger files), stored in the column `dataset_fingerprint`. Values stored before this is built keep their form. | The first 16 hex characters of the sha256 of the file, without `vt1:`. |
 | `engine_version` | `vector_trading.__version__` | Not stored. |
 
 Reuse: before running, `pbt backtest` and `pbt optimize` look up `config_hash`. If a run with the
@@ -279,7 +282,8 @@ CREATE TABLE run_artifacts (
 CREATE INDEX idx_steps_run_rank ON run_steps(run_id, rank);
 ```
 
-Where a run's data lives:
+Where a run's data lives from version 2 on (contract, not built; today only the two `run_series`
+rows apply):
 
 | Data | Table |
 |---|---|
@@ -290,7 +294,8 @@ Where a run's data lives:
 | Artifacts of an optimization step and the `raw`, `managed` and `benchmark` variants of a comparison | `run_artifacts` |
 
 `kind` has no `CHECK` constraint: SQLite cannot add one to an existing table without copying every
-row into a new table. The store checks the value it writes instead.
+row into a new table. From version 2 the store checks the value it writes instead; today it writes
+the kind its caller passes.
 
 ### 5.4 Python API
 
