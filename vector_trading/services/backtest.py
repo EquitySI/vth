@@ -13,6 +13,7 @@ from vector_trading.errors import AlphaNotFoundError, ConfigError
 from vector_trading.host import evaluate, get_alpha, load_source, registry, resolve_params
 from vector_trading.services import data as data_service
 from vector_trading.services import profiles as profile_service
+from vector_trading.services import window as window_service
 from vector_trading.services.settings import Settings
 from vector_trading.services.store import Store
 
@@ -95,7 +96,6 @@ def run_backtest(
     run_id = run_id or "r_" + uuid.uuid4().hex[:8]
     began = time.monotonic()
     spec = resolve_alpha(settings, request)
-    window = request.get("range") or {}
     dataset_id = dataset_for(settings, spec, request)
     profile_id = request.get("profile") or "binance_spot"
     info = data_service.dataset_info(settings, dataset_id)
@@ -114,11 +114,9 @@ def run_backtest(
     try:
         report("load", 5.0, dataset_id)
         token.check()
-        df = data_service.load_panel(
-            settings, dataset_id, window.get("symbols"), window.get("from"), window.get("to")
-        )
+        df, trading = window_service.load_window(settings, dataset_id, request)
         profile = profile_service.get_profile(settings, profile_id)
-        config = _core.BacktestConfig.from_dict(request.get("config") or {})
+        config = _core.BacktestConfig.from_dict(trading)
         risk = _core.RiskConfig.from_dict(request.get("risk") or {})
         report("alpha", 25.0, spec.name)
         token.check()

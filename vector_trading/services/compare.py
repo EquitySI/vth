@@ -8,8 +8,8 @@ from vector_trading import _core
 from vector_trading.errors import ConfigError
 from vector_trading.host import evaluate
 from vector_trading.services import backtest as backtest_service
-from vector_trading.services import data as data_service
 from vector_trading.services import profiles as profile_service
+from vector_trading.services import window as window_service
 from vector_trading.services.backtest import Progress
 from vector_trading.services.settings import Settings
 
@@ -42,13 +42,10 @@ def compare_backtest(
     token = cancel or _core.CancelToken()
     spec = backtest_service.resolve_alpha(settings, request)
     dataset_id = backtest_service.dataset_for(settings, spec, request)
-    window = request.get("range") or {}
     report("load", 5.0, dataset_id)
-    df = data_service.load_panel(
-        settings, dataset_id, window.get("symbols"), window.get("from"), window.get("to")
-    )
+    df, trading = window_service.load_window(settings, dataset_id, request)
     profile = profile_service.get_profile(settings, request.get("profile") or "binance_spot")
-    config = _core.BacktestConfig.from_dict(request.get("config") or {})
+    config = _core.BacktestConfig.from_dict(trading)
     user_risk = dict(request.get("risk") or {})
     raw_risk = {k: v for k, v in user_risk.items() if k in MANDATE}
     sectors = request.get("sectors") or None
