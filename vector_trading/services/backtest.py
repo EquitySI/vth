@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from vector_trading import _core
-from vector_trading.errors import AlphaNotFoundError, ConfigError
+from vector_trading.errors import AlphaNotFoundError, ConfigError, LookaheadBiasError
 from vector_trading.host import evaluate, get_alpha, load_source, registry, resolve_params
 from vector_trading.services import data as data_service
 from vector_trading.services import profiles as profile_service
@@ -82,6 +82,32 @@ def dataset_for(settings: Settings, spec: Any, request: dict[str, Any]) -> str:
     raise ConfigError("a run needs a 'dataset'.")  # unreachable: require_data raised
 
 
+def precheck(
+    settings: Settings, request: dict[str, Any], config: _core.BacktestConfig
+) -> int | None:
+    """The prefix test of Spec 06 on ``config.check_samples`` bars, before anything is simulated.
+    Returns the bars it sampled, or ``None`` when ``config.check`` is off or the panel is too
+    short to test. Raises :class:`LookaheadBiasError` when the alpha uses future data."""
+    if not config.check:
+        return None
+    from vector_trading.services import check as check_service
+
+    options = {"samples": config.check_samples, "lookback": False}
+    report = check_service.run_check(settings, {**request, "check": options})
+    if report.prefix_status == "FAIL":
+        bad = report.prefix_mismatches[0]
+        raise LookaheadBiasError(
+            "Look-ahead pre-check: FAIL. The alpha uses future data: at "
+            f"{bad.datetime} the weight of {bad.symbol} is {bad.full_value} with the later "
+            f"bars and {bad.prefix_value} without them. Look for whole-column statistics, "
+            "negative shifts or a custom operator that normalizes by the full sample; the "
+            "check command lists every mismatch, and --no-check skips the pre-check."
+        )
+    if report.prefix_status != "PASS":
+        return None
+    return config.check_samples
+
+
 def run_backtest(
     settings: Settings,
     store: Store,
@@ -118,6 +144,9 @@ def run_backtest(
         profile = profile_service.get_profile(settings, profile_id)
         config = _core.BacktestConfig.from_dict(trading)
         risk = _core.RiskConfig.from_dict(request.get("risk") or {})
+        report("check", 15.0, "look-ahead pre-check")
+        token.check()
+        check_bars = precheck(settings, request, config)
         report("alpha", 25.0, spec.name)
         token.check()
         started = time.monotonic()
@@ -134,6 +163,7 @@ def run_backtest(
             risk=risk,
             cancel=token,
             sectors=request.get("sectors") or None,
+            check_bars=check_bars,
         )
         report("store", 90.0, "")
         diagnostics = {**result.diagnostics, "alpha_ms": alpha_ms}

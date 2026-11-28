@@ -74,6 +74,9 @@ def add(app: typer.Typer) -> None:
         stop_execution: c.StopExec = None,
         max_drawdown: c.MaxDd = None,
         daily_loss: c.DailyLoss = None,
+        no_check: Annotated[
+            bool, typer.Option("--no-check", help="Skip the look-ahead pre-check.")
+        ] = False,
         no_save: Annotated[bool, typer.Option("--no-save", help="Do not store the run.")] = False,
     ) -> Result:
         """Run one backtest and store it."""
@@ -98,6 +101,8 @@ def add(app: typer.Typer) -> None:
             slippage_bps=slippage_bps,
             flags=flags,
         )
+        if no_check:
+            request["config"]["check"] = False
         request["save"] = not no_save
         if not request.get("dataset"):
             spec = backtest_service.resolve_alpha(env.settings, request)
