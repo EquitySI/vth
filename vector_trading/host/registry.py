@@ -17,7 +17,7 @@ import re
 import sys
 import types
 import typing
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -71,6 +71,8 @@ class AlphaSpec:
     source_hash: str | None = None
     module: str | None = None
     data: dict[str, Any] | None = None  # the data recipe (host/recipe.py)
+    lookback: int | None = None  # declared lookback in bars (Spec 06 section 4.3)
+    tags: tuple[str, ...] = ()
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -84,6 +86,8 @@ class AlphaSpec:
             "file": self.file,
             "source_hash": self.source_hash,
             "data": self.data,
+            "lookback": self.lookback,
+            "tags": list(self.tags),
             "params": [
                 {"name": p.name, "type": p.type, "default": p.default, "choices": p.choices}
                 for p in self.params
@@ -142,12 +146,41 @@ def params_of(fn: Callable[..., Any]) -> list[ParamSpec]:
     return out
 
 
+def _declared_lookback(lookback: Any) -> int | None:
+    if lookback is None:
+        return None
+    if isinstance(lookback, bool) or not isinstance(lookback, int) or lookback < 1:
+        raise ConfigError(
+            f"lookback must be a whole number of bars of at least 1, got {lookback!r}. "
+            "Write for example lookback=400."
+        )
+    return lookback
+
+
+def _tags(tags: Any) -> tuple[str, ...]:
+    if not isinstance(tags, tuple | list) or not all(isinstance(t, str) and t for t in tags):
+        raise ConfigError(
+            f"tags must be a tuple of non-empty strings, got {tags!r}. "
+            'Write for example tags=("momentum",).'
+        )
+    return tuple(tags)
+
+
 def register_alpha(
-    name: str | None = None, description: str = "", *, data: dict[str, Any] | None = None
+    name: str | None = None,
+    description: str = "",
+    *,
+    data: dict[str, Any] | None = None,
+    lookback: int | None = None,
+    tags: Sequence[str] = (),
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Register ``alpha(df, **params) -> Series`` under ``name`` (default: the function name).
-    ``data`` is the optional data recipe the alpha's ``df`` is built from (``host/recipe.py``)."""
+    ``data`` is the optional data recipe the alpha's ``df`` is built from (``host/recipe.py``).
+    ``lookback`` is the number of past bars the author promises the alpha needs (``pbt check``
+    measures it, Spec 06 section 4.3); ``tags`` are free labels."""
     recipe = recipe_mod.validate(data) if data is not None else None
+    declared = _declared_lookback(lookback)
+    labels = _tags(tags)
 
     def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
         alpha_name = name or fn.__name__
@@ -163,6 +196,8 @@ def register_alpha(
             params=params_of(fn),
             module=getattr(fn, "__module__", None),
             data=recipe,
+            lookback=declared,
+            tags=labels,
         )
         collector = _COLLECT.get()
         if collector is not None:
