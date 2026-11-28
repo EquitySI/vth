@@ -530,3 +530,101 @@ def test_cli_reuse_notice_and_rerun_still_work(vth: Callable[..., Any]) -> None:
     assert reused["alpha"] == "probe" and reused["summary"] == first["summary"]
     rerun = _data(vth(*args, "--rerun", "--json"))
     assert rerun["run_id"] != first["run_id"] and "reused" not in rerun
+
+
+# ---- the experiment file: dates and value types ----------------------------------------------
+
+BASE = f"""
+alpha: probe
+data: {DATASET}
+min_trades: 0
+grid:
+  window: [5, 10]
+"""
+
+
+@pytest.mark.parametrize(
+    ("line", "flags"),
+    [
+        ("test_start: 2024-01-12", ("--test-start", "2024-01-12")),
+        ("test_start: 2024-01-12T05:00:00Z", ("--test-start", "2024-01-12T05:00:00Z")),
+        ("test_start: 2024-01-12 05:00:00+00:00", ("--test-start", "2024-01-12 05:00:00+00:00")),
+        ("start: 2024-01-02", ("--from", "2024-01-02")),
+        ("end: 2024-01-16", ("--to", "2024-01-16")),
+    ],
+)
+def test_an_unquoted_date_is_the_text_of_its_flag(
+    line: str, flags: tuple[str, str], vth: Callable[..., Any], home: Path, settings: Settings
+) -> None:
+    key, _, text = line.partition(": ")
+    unquoted = _data(vth("optimize", "--config", _experiment(home, BASE + line), "--json"))
+    stored = _config_json(settings, unquoted["run_id"])
+    if key == "test_start":
+        assert stored["split"]["test_start"] == text
+    elif key == "end":
+        assert stored["to"] == text
+    else:
+        assert stored["config"]["start"] is not None
+    quoted_file = _experiment(home, BASE + f'{key}: "{text}"')
+    quoted = _data(vth("optimize", "--config", quoted_file, "--json"))
+    assert quoted["reused"] is True and quoted["run_id"] == unquoted["run_id"]
+    by_flag = _data(vth("optimize", "--config", _experiment(home, BASE), *flags, "--json"))
+    assert by_flag["reused"] is True and by_flag["run_id"] == unquoted["run_id"]
+
+
+def test_no_split_must_be_a_yaml_boolean(vth: Callable[..., Any], home: Path) -> None:
+    for text in ('"false"', "no_thanks", "0"):
+        out = vth("optimize", "--config", _experiment(home, BASE + f"no_split: {text}"), "--json")
+        assert out.exit_code == 1, out.stdout
+        error = _error(out)
+        assert error["code"] == "CONFIG_ERROR" and "'no_split'" in error["message"]
+    split = _data(
+        vth("optimize", "--config", _experiment(home, BASE + "no_split: false"), "--json")
+    )
+    assert split["in_sample_only"] is False
+    whole = _data(vth("optimize", "--config", _experiment(home, BASE + "no_split: true"), "--json"))
+    assert whole["in_sample_only"] is True and whole["label"] == "in-sample only"
+
+
+BAD_VALUES = [
+    ("test_frac", "abc"),
+    ("test_frac", "true"),
+    ("max_combos", "abc"),
+    ("max_combos", "2.5"),
+    ("min_trades", "1.5"),
+    ("min_trades", "true"),
+    ("top_k_artifacts", '"3"'),
+    ("test_start", "5"),
+    ("test_start", "!!timestamp 2024-01-12"),
+    ("start", "[2024-01-02]"),
+    ("end", "true"),
+    ("symbols", "5"),
+    ("symbols", "{a: 1}"),
+    ("symbols", "[BTCUSDT, 5]"),
+    ("alpha", "5"),
+    ("source", "[a]"),
+    ("data", "{x: 1}"),
+    ("profile", "7"),
+    ("objective", "[sharpe_ratio]"),
+    ("constraint", "5"),
+    ("grid", "[1, 2]"),
+    ("grid", "{window: {a: 1}}"),
+    ("backtest", "[1]"),
+    ("backtest", "{start: !!binary aGVsbG8=}"),
+    ("risk", "5"),
+]
+
+
+@pytest.mark.parametrize(("key", "value"), BAD_VALUES)
+def test_a_wrong_value_type_in_the_file_is_a_config_error_naming_the_key(
+    key: str, value: str, vth: Callable[..., Any], home: Path
+) -> None:
+    kept = [line for line in BASE.splitlines() if not line.startswith(f"{key}:")]
+    if key == "grid":
+        kept = [line for line in kept if not line.startswith("  window")]
+    path = _experiment(home, "\n".join(kept) + f"\n{key}: {value}\n")
+    out = vth("optimize", "--config", path, "--json")
+    assert out.exit_code == 1, out.stdout + out.stderr
+    error = _error(out)
+    assert error["code"] == "CONFIG_ERROR", error
+    assert "--config" in error["message"] and f"'{key}'" in error["message"]
