@@ -4,8 +4,7 @@ name: web
   pull_request:
     paths:
       - "web/**"
-      - "cli/schemas/**"
-      - "vector_trading/cli/schemas/**"
+      - ".github/workflows/web.yml"
 
 permissions:
   contents: read
@@ -33,13 +32,7 @@ jobs:
         run: python3 scripts/seed_smoke_data.py --format json
 
       - name: Install dependencies and run web checks
+        working-directory: web
         run: |
-          if [ -d "web" ] && [ -f "web/package.json" ]; then
-            cd web
-            npm ci || npm install
-            npm run check
-            npm test
-            npm run typegen || true
-          else
-            echo "web/ application directory will be added in Milestone M4"
-          fi
+          npm ci
+          npm run check

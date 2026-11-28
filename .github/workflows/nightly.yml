@@ -27,32 +27,32 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Install dependencies with extras
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e '.[dev,binance,tui]'
+          pip install -e '.[dev]'
 
       - name: Run slow tests (Spec 20 §2.1)
         run: |
           echo "Running slow tests..."
-          pytest -m "slow" tests/ || echo "No slow tests found or slow suite completed"
+          pytest -m "slow" tests/ || test $? -eq 5
 
       - name: Run performance benchmarks (Spec 02 §7, Spec 20 §10)
         run: |
           echo "Running performance budget checks..."
-          pytest -m "perf" tests/ || echo "No perf tests found or perf suite completed"
+          pytest -m "perf" tests/ || test $? -eq 5
 
       - name: Run large hypothesis property profile (Spec 20 §5)
         env:
           HYPOTHESIS_PROFILE: nightly
         run: |
           echo "Running large hypothesis profile (2000 examples)..."
-          pytest -m "not network and not reference" tests/ || echo "Hypothesis profile completed"
+          pytest -m "not network and not reference" tests/ || test $? -eq 5
 
       - name: Run end-to-end integration flows (Spec 20 §4)
         run: |
           echo "Running end-to-end integration flows..."
-          pytest -m "integration" tests/ || echo "Integration flows completed"
+          pytest -m "integration" tests/ || test $? -eq 5
 
   py311:
     name: tests on the oldest supported Python (3.11)

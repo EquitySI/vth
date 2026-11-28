@@ -34,5 +34,5 @@ jobs:
 
       - name: Verify documented CLI commands and skills
         run: |
-          pbt --help
-          python -c "import vector_trading; print('VectorTrading imported successfully from:', vector_trading.__file__)"
+          vth --help
+          python -c "import vector_trading; print('Vector Trading Harness imported successfully from:', vector_trading.__file__)"
