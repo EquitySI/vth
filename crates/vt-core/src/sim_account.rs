@@ -16,6 +16,38 @@ use crate::types::{AccountSnapshot, DateTimeNs, Fill, OrderSide, PositionView, B
 /// A position is flat when the remaining size is this small relative to the trade.
 const FLAT_REL_TOL: f64 = 1e-9;
 
+/// Powers of ten for the decimal sum: at most 12 places, as `clean` in `reconciler.rs`.
+const POW10: [f64; 13] = [
+    1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12,
+];
+
+/// Integer units stay exact in f64, the sum of two included (below 2^53).
+const MAX_UNITS: f64 = 1e15;
+
+/// The fewest decimal places `p` such that `x` is the nearest f64 to a decimal with `p` places.
+fn decimal_places(x: f64) -> Option<usize> {
+    POW10.iter().position(|&scale| {
+        let units = (x * scale).round();
+        units.abs() < MAX_UNITS && units / scale == x
+    })
+}
+
+/// The nearest f64 to the exact decimal sum of `q0` and `dq`, or the binary sum when either is
+/// not a short decimal.
+fn decimal_sum(q0: f64, dq: f64) -> f64 {
+    let (Some(p0), Some(p1)) = (decimal_places(q0), decimal_places(dq)) else {
+        return q0 + dq;
+    };
+    let Some(&scale) = POW10.get(p0.max(p1)) else {
+        return q0 + dq;
+    };
+    let (a, b) = ((q0 * scale).round(), (dq * scale).round());
+    if a.abs().max(b.abs()) >= MAX_UNITS {
+        return q0 + dq;
+    }
+    (a + b) / scale
+}
+
 /// One open position.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Position {
@@ -188,25 +220,28 @@ impl SimAccount {
 
     /// Applies a trade of signed quantity `dq` at `price` with `fee` (average-cost method,
     /// Spec 08 section 3.5).
+    ///
+    /// Flat is decided on the binary sum `q0 + dq`; otherwise the new quantity is the decimal
+    /// sum, so holding 1000 and selling 999.999 leaves `0.001`.
     pub fn apply_trade(&mut self, symbol: &str, dq: f64, price: f64, fee: f64) -> TradeEffect {
         let slot = self.positions.get_mut(symbol);
         let (q0, a0) = slot.as_ref().map_or((0.0, 0.0), |p| (p.qty, p.avg_price));
         let opposite = q0 != 0.0 && (q0 > 0.0) != (dq > 0.0);
-        let (new_qty, new_avg, realized) = if !opposite {
-            let total = q0 + dq;
-            let avg = if total == 0.0 {
+        let scale = dq.abs().max(q0.abs());
+        let flat = (q0 + dq).abs() <= FLAT_REL_TOL * scale;
+        let new_qty = decimal_sum(q0, dq);
+        let (new_avg, realized) = if !opposite {
+            let avg = if new_qty == 0.0 {
                 0.0
             } else {
-                (q0 * a0 + dq * price) / total
+                (q0 * a0 + dq * price) / new_qty
             };
-            (total, avg, 0.0)
+            (avg, 0.0)
         } else if dq.abs() <= q0.abs() {
-            (q0 + dq, a0, -dq * (price - a0))
+            (a0, -dq * (price - a0))
         } else {
-            (q0 + dq, price, q0 * (price - a0))
+            (price, q0 * (price - a0))
         };
-        let scale = dq.abs().max(q0.abs());
-        let flat = new_qty.abs() <= FLAT_REL_TOL * scale;
         if flat {
             self.positions.remove(symbol);
         } else {
@@ -418,6 +453,122 @@ mod tests {
         a.apply_trade("A", -3.0, 12.0, 0.0);
         assert!(a.positions().is_empty());
         assert_eq!(a.realized_pnl(), 6.0);
+    }
+
+    fn qty_bits(a: &SimAccount, symbol: &str) -> Option<u64> {
+        a.positions().get(symbol).map(|p| p.qty.to_bits())
+    }
+
+    /// Holding 1000 and selling 999.999 leaves `0.001`, not `0.0009999999999763531`.
+    #[test]
+    fn a_large_reduction_leaves_the_decimal_rest() {
+        let mut a = account(false, 1e9);
+        a.apply_trade("A", 1_000.0, 1.0, 0.0);
+        let sell = a.apply_trade("A", -999.999, 1.25, 0.5);
+        assert_eq!(qty_bits(&a, "A"), Some(0.001f64.to_bits()));
+        assert_eq!(a.positions()["A"].avg_price, 1.0);
+        assert_eq!(sell.realized, 999.999 * 0.25);
+        assert!((sell.realized - 249.99975).abs() < 1e-9);
+        assert_eq!(a.cash(), 1e9 - 1_000.0 - (-999.999 * 1.25 + 0.5));
+        assert!((a.cash() - 1_000_000_249.498_75).abs() < 1e-6);
+    }
+
+    /// Venue dust is stored as given and keeps its decimals.
+    #[test]
+    fn venue_dust_keeps_its_decimals() {
+        let mut a = account(false, 1e9);
+        a.apply_trade("A", 0.07765227, 64_321.5, 0.0);
+        assert_eq!(qty_bits(&a, "A"), Some(0.07765227f64.to_bits()));
+        a.apply_trade("A", -0.07765, 64_321.5, 0.0);
+        assert_eq!(qty_bits(&a, "A"), Some(0.00000227f64.to_bits()));
+        a.apply_trade("A", 0.05, 64_321.5, 0.0);
+        assert_eq!(qty_bits(&a, "A"), Some(0.05000227f64.to_bits()));
+        a.apply_trade("B", 2.00000003, 1.0, 0.0);
+        a.apply_trade("B", -2.0, 1.0, 0.0);
+        assert_eq!(qty_bits(&a, "B"), Some(0.00000003f64.to_bits()));
+        a.apply_trade("C", 0.07765999999999501, 1.0, 0.0);
+        assert_eq!(qty_bits(&a, "C"), Some(0.07765999999999501f64.to_bits()));
+    }
+
+    /// The flat rule and the binary sum outside short decimals are as before.
+    #[test]
+    fn the_flat_rule_and_long_values_are_unchanged() {
+        let mut a = account(false, 1e9);
+        a.apply_trade("A", 1e6, 1.0, 0.0);
+        a.apply_trade("A", -999_999.999_999_99, 1.0, 0.0);
+        assert_eq!(qty_bits(&a, "A"), None);
+        let third = 1.0 / 3.0;
+        a.apply_trade("B", third, 1.0, 0.0);
+        a.apply_trade("B", third, 1.0, 0.0);
+        assert_eq!(qty_bits(&a, "B"), Some((third + third).to_bits()));
+        a.apply_trade("C", 1e7, 1.0, 0.0);
+        a.apply_trade("C", 0.00000001, 1.0, 0.0);
+        assert_eq!(qty_bits(&a, "C"), Some((1e7 + 0.00000001f64).to_bits()));
+    }
+
+    /// Lots 100 to 1e-8, in units of 1e-8.
+    const LOT_UNITS: [i128; 6] = [10_000_000_000, 100_000_000, 1_000_000, 100_000, 1_000, 1];
+
+    /// Positions and trades stay under 1e7, 1e15 units of 1e-8.
+    const CAP: i128 = 1_000_000_000_000_000;
+
+    /// The nearest `f64` to `units * 1e-8`.
+    fn at_8(units: i128) -> f64 {
+        format!("{units}e-8").parse().unwrap_or(f64::NAN)
+    }
+
+    /// The next trade of a chain in units of 1e-8, or 0 for none.
+    fn next_trade(position: i128, lot: i128, kind: u8, draw: u64) -> i128 {
+        let sign = if position < 0 { -1 } else { 1 };
+        let draw = i128::from(draw);
+        let trade = match kind {
+            0 => -position,
+            1 => -position - sign * lot * (1 + draw % 1_000),
+            2 => sign * lot * (1 + draw % 5) - position,
+            3 => sign * lot * (1 + draw % 1_000),
+            4 => sign * lot * (1 + draw % (10_000_000_000i128).min(CAP / (2 * lot))),
+            _ => (1 - 2 * (draw % 2)) * lot * (1 + draw % 100),
+        };
+        let inside = trade.abs() < CAP && (position + trade).abs() < CAP;
+        if inside {
+            trade
+        } else {
+            0
+        }
+    }
+
+    proptest::proptest! {
+        /// After every fill the position is the nearest f64 to the exact decimal position, or
+        /// flat by the 1e-9 rule; the mirrored chain is its exact negative.
+        #[test]
+        fn chains_of_decimal_fills_hold_the_exact_position(
+            lot_index in 0usize..LOT_UNITS.len(),
+            seed in proptest::option::of(-100_000_000_000_000i64..100_000_000_000_000),
+            steps in proptest::collection::vec((0u8..6, proptest::prelude::any::<u64>()), 50),
+        ) {
+            let lot = LOT_UNITS[lot_index];
+            let mut long = account(true, 1e9);
+            let mut short = account(true, 1e9);
+            let mut position: i128 = 0;
+            for step in 0..=steps.len() {
+                let trade = match step.checked_sub(1).and_then(|i| steps.get(i)) {
+                    None => seed.map_or(0, i128::from),
+                    Some(&(kind, draw)) => next_trade(position, lot, kind, draw),
+                };
+                if trade == 0 {
+                    continue;
+                }
+                let (q0, dq) = (at_8(position), at_8(trade));
+                long.apply_trade("A", dq, 1.0, 0.0);
+                short.apply_trade("A", -dq, 1.0, 0.0);
+                let flat = (q0 + dq).abs() <= FLAT_REL_TOL * q0.abs().max(dq.abs());
+                position = if flat { 0 } else { position + trade };
+                let expected = (position != 0).then(|| at_8(position).to_bits());
+                proptest::prop_assert_eq!(qty_bits(&long, "A"), expected, "{} {}", q0, dq);
+                let mirrored = qty_bits(&short, "A").map(|b| (-f64::from_bits(b)).to_bits());
+                proptest::prop_assert_eq!(mirrored, expected);
+            }
+        }
     }
 
     #[test]
