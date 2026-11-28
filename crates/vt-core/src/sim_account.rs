@@ -506,6 +506,39 @@ mod tests {
         assert_eq!(qty_bits(&a, "C"), Some((1e7 + 0.00000001f64).to_bits()));
     }
 
+    /// The decimal sum takes at most 12 places, each side under 1e15 units of the common place;
+    /// any other pair keeps the binary sum.
+    #[test]
+    fn the_decimal_sum_stops_at_its_domain() {
+        let mut a = account(false, 1e9);
+        a.apply_trade("A", 0.000_100_000_005, 1.0, 0.0);
+        a.apply_trade("A", -0.0001, 1.0, 0.0);
+        assert_eq!(qty_bits(&a, "A"), Some(0.000_000_000_005f64.to_bits()));
+        // 18470054.4 is short on its own, but 1.8e15 units at the 8 places of the other side.
+        let (held, bought) = (18_470_054.4, 0.001_236_47);
+        a.apply_trade("B", held, 1.0, 0.0);
+        a.apply_trade("B", bought, 1.0, 0.0);
+        assert_eq!(qty_bits(&a, "B"), Some((held + bought).to_bits()));
+    }
+
+    /// Flat is decided on the binary sum; an added position's average divides by the stored
+    /// decimal sum.
+    #[test]
+    fn flat_comes_first_and_the_average_uses_the_stored_quantity() {
+        let mut a = account(false, 1e9);
+        // The binary rest 0.0010000000474974513 is over 1e-9 of 1e6; the decimal rest is not.
+        a.apply_trade("A", 1e6, 1.0, 0.0);
+        a.apply_trade("A", -999_999.999, 1.0, 0.0);
+        assert_eq!(qty_bits(&a, "A"), Some(0.001f64.to_bits()));
+        a.apply_trade("B", 0.1, 10.0, 0.0);
+        a.apply_trade("B", 0.2, 20.0, 0.0);
+        assert_eq!(qty_bits(&a, "B"), Some(0.3f64.to_bits()));
+        assert_eq!(
+            a.positions()["B"].avg_price,
+            (0.1 * 10.0 + 0.2 * 20.0) / 0.3
+        );
+    }
+
     /// Lots 100 to 1e-8, in units of 1e-8.
     const LOT_UNITS: [i128; 6] = [10_000_000_000, 100_000_000, 1_000_000, 100_000, 1_000, 1];
 
