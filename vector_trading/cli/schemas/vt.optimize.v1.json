@@ -32,6 +32,9 @@
             "null"
           ]
         },
+        "reused": {
+          "type": "boolean"
+        },
         "summary": {
           "$ref": "#/$defs/summary"
         },

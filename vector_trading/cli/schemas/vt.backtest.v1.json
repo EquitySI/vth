@@ -21,7 +21,10 @@
       "required": [
         "run_id",
         "alpha",
+        "alpha_name",
         "dataset",
+        "data_fingerprint",
+        "engine_version",
         "profile",
         "params",
         "currency",
@@ -41,10 +44,25 @@
             "null"
           ]
         },
+        "reused": {
+          "type": "boolean"
+        },
         "alpha": {
           "type": "string"
         },
+        "alpha_name": {
+          "type": "string"
+        },
         "dataset": {
+          "type": "string"
+        },
+        "data_fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "engine_version": {
           "type": "string"
         },
         "profile": {
@@ -317,6 +335,21 @@
         "symbol": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "price": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "level": {
+          "type": [
+            "number",
             "null"
           ]
         }

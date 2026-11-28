@@ -51,6 +51,8 @@
         "duration_ms",
         "error",
         "dataset_fingerprint",
+        "config_hash",
+        "engine_version",
         "request",
         "metrics",
         "diagnostics",
@@ -98,6 +100,18 @@
           ]
         },
         "dataset_fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "config_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "engine_version": {
           "type": [
             "string",
             "null"
