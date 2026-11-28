@@ -291,3 +291,49 @@ def test_cli_init_then_show(tmp_path: Path) -> None:
     assert "already exists" in _json(again)["error"]["message"]
     assert shown.returncode == 0, shown.stderr
     assert _json(shown)["data"]["market_id"] == "x"
+
+
+# -- callers that cannot read host files: a phone (gateway) and a bot ---------------------------
+
+
+def test_gateway_show_reads_profile_files_only_inside_the_profiles_dir(tmp_path: Path) -> None:
+    from vector_trading.cli import runner
+    from vector_trading.cli.main import root_command
+
+    settings = _settings(tmp_path / "home")
+    inside = _write(settings.profiles_dir, "mine.yaml", LONG_SHORT)
+    outside = _write(tmp_path / "private", "other.yaml", LONG_SHORT)
+    shared = runner.Shared(settings)
+    root = root_command()
+
+    refused = runner.run_in_process(root, ["profiles", "show", str(outside)], shared=shared)
+    escaped = str(settings.profiles_dir / ".." / "private" / "other.yaml")
+    dotted = runner.run_in_process(root, ["profiles", "show", escaped], shared=shared)
+    allowed = runner.run_in_process(root, ["profiles", "show", str(inside)], shared=shared)
+    by_id = runner.run_in_process(root, ["profiles", "show", "mine.yaml"], shared=shared)
+
+    assert refused["error"]["code"] == "CONFIG_ERROR"
+    assert "inside" in refused["error"]["message"]
+    assert dotted["error"]["code"] == "CONFIG_ERROR"
+    assert allowed["ok"] and allowed["data"]["allow_short"] is True
+    assert not by_id["ok"]
+
+
+def test_bot_show_reads_profile_files_only_inside_the_profiles_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.cli.commands.profiles import _reference
+    from vector_trading.cli.runner import Call, Env
+
+    home = tmp_path / "home"
+    settings = _settings(home)
+    inside = _write(settings.profiles_dir, "mine.yaml", LONG_SHORT)
+    outside = _write(tmp_path, "other.yaml", LONG_SHORT)
+    env = Env(Call(), home, "profiles show")
+
+    assert _reference(env, str(outside)) == str(outside)
+    monkeypatch.setenv("VT_BOT_ID", "some-bot")
+    with pytest.raises(ConfigError, match="inside"):
+        _reference(env, str(outside))
+    assert _reference(env, str(inside)) == str(inside.resolve())
+    assert _reference(env, "binance_spot") == "binance_spot"
