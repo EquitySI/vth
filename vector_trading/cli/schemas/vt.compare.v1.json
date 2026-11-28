@@ -1,0 +1,328 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.compare.v1.json",
+  "title": "vt.compare.v1",
+  "description": "The raw, managed and benchmark variants of one alpha: `vth compare --json`.",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.compare.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "alpha",
+        "dataset",
+        "profile",
+        "benchmark",
+        "variants"
+      ],
+      "properties": {
+        "alpha": {
+          "type": "string"
+        },
+        "dataset": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "benchmark": {
+          "type": "string"
+        },
+        "variants": {
+          "type": "object",
+          "required": [
+            "raw",
+            "managed"
+          ],
+          "properties": {
+            "raw": {
+              "$ref": "#/$defs/variant"
+            },
+            "managed": {
+              "$ref": "#/$defs/variant"
+            },
+            "benchmark": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/variant"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "variant": {
+      "type": "object",
+      "required": [
+        "metrics",
+        "diagnostics",
+        "events"
+      ],
+      "properties": {
+        "metrics": {
+          "$ref": "#/$defs/metrics"
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/diagnostics"
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/event"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "metrics": {
+      "type": "object",
+      "required": [
+        "total_return",
+        "cagr",
+        "annual_volatility",
+        "sharpe_ratio",
+        "sortino_ratio",
+        "max_drawdown",
+        "max_drawdown_days",
+        "calmar_ratio",
+        "var_95",
+        "trades",
+        "round_trips",
+        "win_rate",
+        "profit_factor",
+        "avg_win_loss_ratio",
+        "turnover",
+        "avg_gross_exposure",
+        "avg_net_exposure",
+        "fees_paid",
+        "fee_rate"
+      ],
+      "properties": {
+        "total_return": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "cagr": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "annual_volatility": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sharpe_ratio": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sortino_ratio": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "max_drawdown": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "max_drawdown_days": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "calmar_ratio": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "var_95": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "trades": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "round_trips": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "win_rate": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "profit_factor": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "avg_win_loss_ratio": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "turnover": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "avg_gross_exposure": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "avg_net_exposure": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fees_paid": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fee_rate": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": {
+        "type": [
+          "number",
+          "null"
+        ]
+      }
+    },
+    "diagnostics": {
+      "type": "object",
+      "required": [
+        "bars",
+        "check_bars",
+        "checked",
+        "fill_at",
+        "interval",
+        "rejection_counts",
+        "rule_counts",
+        "symbols",
+        "too_short"
+      ],
+      "properties": {
+        "bars": {
+          "type": "integer"
+        },
+        "check_bars": {
+          "type": "integer"
+        },
+        "checked": {
+          "type": "boolean"
+        },
+        "fill_at": {
+          "enum": [
+            "NEXT_OPEN",
+            "NEXT_CLOSE"
+          ]
+        },
+        "interval": {
+          "type": "string"
+        },
+        "rejection_counts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "rule_counts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "symbols": {
+          "type": "integer"
+        },
+        "too_short": {
+          "type": "boolean"
+        },
+        "alpha_ms": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": true
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "datetime",
+        "type"
+      ],
+      "properties": {
+        "datetime": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+        },
+        "type": {
+          "type": "string"
+        },
+        "symbol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

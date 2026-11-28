@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.data.inspect.v1.json",
+  "title": "vt.data.inspect.v1",
+  "description": "The schema and size of a panel file: `vth data inspect PATH --json`.",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.data.inspect.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "path",
+        "rows",
+        "columns",
+        "symbols",
+        "start",
+        "end"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "dtype",
+              "nulls"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "dtype": {
+                "type": "string"
+              },
+              "nulls": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "symbols": {
+          "type": "integer"
+        },
+        "start": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true
+}
