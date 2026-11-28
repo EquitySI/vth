@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import uuid
 from collections.abc import Iterator
 from typing import Any
 
@@ -22,12 +21,13 @@ from vector_trading.server.schemas import (
 )
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services.series import downsample
+from vector_trading.services.store import new_run_id
 
 router = APIRouter()
 
 
 def _run(ctx: Context, run_id: str) -> dict[str, Any]:
-    run = ctx.store.get_run(run_id)
+    run = ctx.store.find_run(run_id)
     if run is None:
         raise AlphaNotFoundError(f"run '{run_id}' was not found.")
     return run
@@ -42,7 +42,7 @@ def start_backtest(body: BacktestRequest, ctx: Context = Depends(get_context)) -
         backtest_service.require_data(
             backtest_service.resolve_alpha(ctx.settings, request), request
         )
-    run_id = "r_" + uuid.uuid4().hex[:8]
+    run_id = new_run_id()
     label = f"{body.alpha or 'editor'} on {body.dataset or 'its own data'}"
 
     def work(job: Any) -> dict[str, Any]:

@@ -1,7 +1,6 @@
 """``backtest``, ``check``, ``optimize`` and ``compare`` (Spec 28 section 4.2)."""
 
 import json
-import uuid
 from typing import Annotated, Any
 
 import typer
@@ -409,6 +408,7 @@ def add(app: typer.Typer) -> None:
         """Sweep alpha parameters with a train/test split."""
         from vector_trading.services import backtest as backtest_service
         from vector_trading.services import optimize as optimize_service
+        from vector_trading.services.store import new_run_id
 
         flags = {k: v for k, v in locals().items() if k in c._RISK_FLAGS}
         request = _opt_request(
@@ -453,7 +453,7 @@ def add(app: typer.Typer) -> None:
             backtest_service.require_data(
                 backtest_service.resolve_alpha(env.settings, request), request
             )
-        run_id = "o_" + uuid.uuid4().hex[:8]
+        run_id = new_run_id()
         result = optimize_service.run_optimization(
             env.settings,
             env.store,

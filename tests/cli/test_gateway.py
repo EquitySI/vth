@@ -29,7 +29,7 @@ def test_a_failed_command_is_http_200_with_an_error_envelope(client: TestClient)
     assert response.status_code == 200
     out = response.json()
     assert out["ok"] is False
-    assert out["error"]["code"] == "ALPHA_NOT_FOUND"
+    assert out["error"]["code"] == "STORE_ERROR"
 
 
 def test_commands_not_for_the_gateway_are_refused(client: TestClient) -> None:

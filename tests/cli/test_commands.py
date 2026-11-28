@@ -34,7 +34,11 @@ def test_backtest_text_and_json(ready: Callable[..., Any]) -> None:
     text = ready("backtest", "-a", "sample_momentum", "-d", "sample_panel")
     assert text.code == 0 and "total_return" in text.stdout and "{" not in text.stdout
     data = ok(ready("backtest", "-a", "sample_momentum", "-d", "sample_panel", "--json"))
-    assert data["run_id"].startswith("r_") and "total_return" in data["metrics"]
+    assert (
+        len(data["run_id"]) == 16
+        and set(data["run_id"]) <= set("0123456789abcdef")
+        and "total_return" in data["metrics"]
+    )
 
 
 def test_risk_controls_are_applied_and_recorded(ready: Callable[..., Any]) -> None:
@@ -161,7 +165,11 @@ def test_optimize_ranks_and_previews(ready: Callable[..., Any]) -> None:
             "--json",
         )
     )
-    assert data["run_id"].startswith("o_") and len(data["steps"]) == 2
+    assert (
+        len(data["run_id"]) == 16
+        and set(data["run_id"]) <= set("0123456789abcdef")
+        and len(data["steps"]) == 2
+    )
 
 
 # -- runs -----------------------------------------------------------------------------------------
