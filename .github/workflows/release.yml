@@ -3,7 +3,7 @@ name: release
 # Builds everything that is shipped, on every system, and attaches it to a GitHub release:
 #   - Python wheels (the CLI, the engine and the web UI server) and the source package
 #   - the desktop app: .deb and AppImage (Linux), .dmg (macOS), .msi and setup .exe (Windows),
-#     each with a bundled pbt, so no Python install is needed
+#     each with a bundled vth, so no Python install is needed
 #   - the terminal UI binary for each system
 #
 # Push a tag such as v0.1.0 to release. "Run workflow" with dry run builds and uploads the files
@@ -107,7 +107,7 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # The wheel carries the built web UI so that `pbt ui` works after `pip install`.
+      # The wheel carries the built web UI so that `vth ui` works after `pip install`.
       - name: Build the web UI and put it in the package
         run: |
           npm ci --prefix web
@@ -162,7 +162,7 @@ jobs:
           path: dist
       # bash on every system: it stops at the first failing command (PowerShell does not) and
       # expands the wheel path the same way everywhere.
-      - name: Install the wheel and freeze pbt as the bundled sidecar
+      - name: Install the wheel and freeze vth as the bundled sidecar
         shell: bash
         run: |
           wheels=(dist/*.whl)
@@ -249,9 +249,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, file: pbt-tui-linux-x86_64, binary: pbt-tui }
-          - { os: macos-latest, file: pbt-tui-macos-arm64, binary: pbt-tui }
-          - { os: windows-latest, file: pbt-tui-windows-x86_64.exe, binary: pbt-tui.exe }
+          - { os: ubuntu-latest, file: vth-tui-linux-x86_64, binary: vth-tui }
+          - { os: macos-latest, file: vth-tui-macos-arm64, binary: vth-tui }
+          - { os: windows-latest, file: vth-tui-windows-x86_64.exe, binary: vth-tui.exe }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -396,7 +396,7 @@ jobs:
 
           manifest = {
               "version": version,
-              "notes": f"VectorTrading {tag}",
+              "notes": f"Vector Trading Harness {tag}",
               "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "platforms": dict(sorted(platforms.items())),
           }

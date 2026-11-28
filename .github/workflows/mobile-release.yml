@@ -77,7 +77,7 @@ jobs:
             cat "$RUNNER_TEMP/eas-${{ matrix.name }}.json" >&2
             exit 1
           fi
-          file="$RUNNER_TEMP/vectortrading-${{ matrix.name }}${{ matrix.extension }}"
+          file="$RUNNER_TEMP/vectortrading-${{ matrix.name }}${{ matrix.extension }}"  # kept name (Spec 36)
           curl --fail --location --retry 3 --output "$file" "$url"
           echo "MOBILE_ARTIFACT=$file" >> "$GITHUB_ENV"
 
