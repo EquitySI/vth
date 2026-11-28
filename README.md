@@ -27,7 +27,8 @@ vth backtest -a sample_momentum -d sample_panel                           # text
 vth optimize -a sample_momentum -d sample_panel -g 'lookback=[15,20,25]'  # grid search, train and test periods
 ```
 
-Add `--json` to a command for one JSON document instead of text. `vth --help` lists the whole
+`vth backtest` stores each run and reuses a stored run with identical inputs (`--rerun` runs it
+again). Add `--json` to a command for one JSON document instead of text. `vth --help` lists the whole
 command tree.
 
 ## A small alpha
