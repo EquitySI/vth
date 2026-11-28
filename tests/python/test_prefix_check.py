@@ -1,0 +1,365 @@
+"""The prefix test and the lookback measurement of Spec 06, run through the check service."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytest.importorskip(
+    "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
+)
+
+from vector_trading import ta
+from vector_trading.errors import ConfigError
+from vector_trading.host import registry
+from vector_trading.services import check as check_service
+from vector_trading.services import data as data_service
+from vector_trading.services import window as window_service
+from vector_trading.services.settings import Settings, load_settings
+
+BARS = 1500
+SYMBOLS = 2
+
+HEADER = "from vector_trading import DataFrame, Series, register_alpha, ta\n\n"
+
+SMA = HEADER + (
+    "@register_alpha(name='sma_ratio')\n"
+    "def sma_ratio(df: DataFrame) -> Series:\n"
+    "    return df['close'] / ta.ts_sma(df['close'], 20) - 1\n"
+)
+
+EMA = HEADER + (
+    "@register_alpha(name='ema_ratio'{declared})\n"
+    "def ema_ratio(df: DataFrame, span: int = 50) -> Series:\n"
+    "    return df['close'] / ta.ts_ema(df['close'], span=span) - 1\n"
+)
+
+OBV = HEADER + (
+    "@register_alpha(name='obv_raw'{declared})\n"
+    "def obv_raw(df: DataFrame) -> Series:\n"
+    "    return ta.ts_obv(df['close'], df['volume'])\n"
+)
+
+# The weight is the number of rows the operator sees, so it changes when later bars exist.
+LEAKY = HEADER + (
+    "def row_count(x: Series) -> Series:\n"
+    "    return x * 0.0 + float(len(x))\n\n"
+    "if 'ts_row_count' not in ta.CUSTOM:\n"
+    "    ta.register_ta('ts_row_count')(row_count)\n\n"
+    "@register_alpha(name='leaky')\n"
+    "def leaky(df: DataFrame) -> Series:\n"
+    "    return ta.ts_row_count(df['close'])\n"
+)
+
+REPORT_FIELDS = {
+    "alpha",
+    "params",
+    "data_fingerprint",
+    "prefix_status",
+    "prefix_bars_tested",
+    "prefix_mismatches",
+    "lookback_status",
+    "lookback_measured",
+    "lookback_declared",
+    "worst_difference",
+    "alpha_eval_seconds",
+}
+
+
+@pytest.fixture(autouse=True)
+def _clean_registries() -> Any:
+    yield
+    ta.clear_custom()
+    registry.clear()
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    (tmp_path / "alphas").mkdir()
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    data_service.generate_sample(settings, symbols=SYMBOLS, bars_per_symbol=BARS)
+    return settings
+
+
+def run(settings: Settings, source: str, alpha: str, **check: Any) -> check_service.CheckReport:
+    request = {"alpha": alpha, "source": source, "dataset": "sample_panel", "check": check}
+    return check_service.run_check(settings, request)
+
+
+def bar_times(settings: Settings) -> list[datetime]:
+    panel, _ = window_service.load_window(settings, "sample_panel", {})
+    return sorted(set(panel["datetime"].to_list()))
+
+
+def stamp(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ---- the comparison --------------------------------------------------------------------------
+
+
+def test_values_match_within_atol_plus_rtol_times_b() -> None:
+    assert check_service.matches(1.0, 1.0 + 5e-7, atol=1e-9, rtol=1e-6)
+    assert not check_service.matches(1.0, 1.0 + 2e-6, atol=1e-9, rtol=1e-6)
+    assert check_service.matches(0.0, 5e-10, atol=1e-9, rtol=1e-6)
+    assert not check_service.matches(0.0, 2e-9, atol=1e-9, rtol=1e-6)
+
+
+def test_atol_and_rtol_are_configurable() -> None:
+    assert check_service.matches(1.0, 1.01, atol=0.02, rtol=0.0)
+    assert check_service.matches(100.0, 101.0, atol=0.0, rtol=0.01)
+    assert not check_service.matches(100.0, 101.0, atol=0.0, rtol=0.001)
+
+
+def test_null_counts_as_zero() -> None:
+    assert check_service.matches(None, 0.0, atol=1e-9, rtol=1e-6)
+    assert check_service.matches(0.0, None, atol=1e-9, rtol=1e-6)
+    assert check_service.matches(None, None, atol=1e-9, rtol=1e-6)
+    assert not check_service.matches(None, 1.0, atol=1e-9, rtol=1e-6)
+
+
+def test_the_default_options_are_those_of_spec_06() -> None:
+    options = check_service.CheckOptions.from_request({})
+    assert options == check_service.CheckOptions(
+        samples=30, full=False, lookback=True, max_lookback=2048, atol=1e-9, rtol=1e-6
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"samples": 0}, {"max_lookback": 0}, {"atol": -1.0}, {"rtol": float("nan")}],
+)
+def test_bad_options_are_config_errors(bad: dict[str, Any]) -> None:
+    with pytest.raises(ConfigError):
+        check_service.CheckOptions.from_request({"check": bad})
+
+
+# ---- sampling --------------------------------------------------------------------------------
+
+
+def test_k_times_between_40_and_95_percent_plus_the_last_with_a_later_bar() -> None:
+    picks = check_service.sample_indices(1000, 30)
+    assert len(picks) == 31
+    assert picks[-1] == 998
+    assert picks[0] == int(0.40 * 999)
+    assert picks[-2] == int(0.95 * 999)
+    assert picks == sorted(set(picks))
+
+
+def test_sampling_is_deterministic(settings: Settings) -> None:
+    first = run(settings, LEAKY, "leaky", samples=5, lookback=False)
+    second = run(settings, LEAKY, "leaky", samples=5, lookback=False)
+    times = bar_times(settings)
+    expected = [stamp(times[i]) for i in check_service.sample_indices(len(times), 5)]
+    tested = sorted({m.datetime for m in first.prefix_mismatches})
+    assert tested == expected
+    assert first.prefix_mismatches == second.prefix_mismatches
+
+
+def test_samples_sets_the_number_of_tested_bars(settings: Settings) -> None:
+    report = run(settings, SMA, "sma_ratio", samples=10, lookback=False)
+    assert report.prefix_bars_tested == 11
+    assert report.rows_checked == 11 * SYMBOLS
+
+
+def test_full_tests_every_bar(tmp_path: Path) -> None:
+    (tmp_path / "alphas").mkdir()
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    data_service.generate_sample(settings, symbols=SYMBOLS, bars_per_symbol=60)
+    report = run(settings, SMA, "sma_ratio", full=True, lookback=False)
+    assert report.prefix_status == "PASS"
+    assert report.prefix_bars_tested == 60
+    assert report.rows_checked == 60 * SYMBOLS
+
+
+# ---- the prefix test -------------------------------------------------------------------------
+
+
+def test_a_leaky_alpha_fails_and_reports_the_first_bad_bar(settings: Settings) -> None:
+    report = run(settings, LEAKY, "leaky", lookback=False)
+    times = bar_times(settings)
+    first = check_service.sample_indices(len(times), 30)[0]
+    bad = report.prefix_mismatches[0]
+    assert report.prefix_status == "FAIL"
+    assert not report.ok()
+    assert bad.datetime == stamp(times[first])
+    assert bad.full_value == float(BARS * SYMBOLS)
+    assert bad.prefix_value == float((first + 1) * SYMBOLS)
+    assert bad.datetime in report.message and bad.symbol in report.message
+    assert len(report.prefix_mismatches) == check_service.MAX_MISMATCHES
+
+
+def test_a_causal_alpha_passes(settings: Settings) -> None:
+    report = run(settings, SMA, "sma_ratio", lookback=False)
+    assert report.prefix_status == "PASS"
+    assert report.prefix_mismatches == ()
+    assert report.prefix_bars_tested == 31
+
+
+# ---- the lookback measurement ----------------------------------------------------------------
+
+
+def test_the_candidates_run_from_32_to_max_lookback() -> None:
+    assert check_service.lookback_candidates(2048) == [32, 64, 128, 256, 512, 1024, 2048]
+    assert check_service.lookback_candidates(8192)[-3:] == [2048, 4096, 8192]
+    assert check_service.lookback_candidates(100) == [32, 64, 100]
+
+
+def test_sma20_measures_32(settings: Settings) -> None:
+    report = run(settings, SMA, "sma_ratio")
+    assert report.lookback_status == "OK"
+    assert report.lookback_measured == 32
+
+
+def test_ema50_measures_between_256_and_1024(settings: Settings) -> None:
+    report = run(settings, EMA.format(declared=""), "ema_ratio")
+    assert report.lookback_status == "OK"
+    assert report.lookback_measured is not None
+    assert 256 <= report.lookback_measured <= 1024
+    assert report.worst_difference is not None
+
+
+def test_obv_is_unbounded(settings: Settings) -> None:
+    report = run(settings, OBV.format(declared=""), "obv_raw")
+    assert report.lookback_status == "UNBOUNDED"
+    assert report.lookback_measured is None
+    assert report.ok()
+    assert "ts_obv" in report.message
+
+
+def test_a_declared_lookback_below_the_measured_one_is_too_small(settings: Settings) -> None:
+    report = run(settings, EMA.format(declared=", lookback=100"), "ema_ratio")
+    assert report.lookback_status == "DECLARED_TOO_SMALL"
+    assert report.lookback_declared == 100
+    assert report.lookback_measured is not None and report.lookback_measured > 100
+    assert not report.ok()
+
+
+def test_a_declared_lookback_covering_the_measured_one_is_ok(settings: Settings) -> None:
+    report = run(settings, EMA.format(declared=", lookback=1500"), "ema_ratio")
+    assert report.lookback_status == "OK"
+    assert report.lookback_declared == 1500
+    assert report.ok()
+
+
+def test_an_unbounded_alpha_with_a_short_declared_lookback_is_too_small(
+    settings: Settings,
+) -> None:
+    report = run(settings, OBV.format(declared=", lookback=100"), "obv_raw")
+    assert report.lookback_status == "DECLARED_TOO_SMALL"
+    assert not report.ok()
+
+
+def test_max_lookback_limits_the_windows(settings: Settings) -> None:
+    report = run(settings, EMA.format(declared=""), "ema_ratio", max_lookback=128)
+    assert report.lookback_status == "UNBOUNDED"
+    assert "128 bars" in report.message
+
+
+def test_the_tolerance_reaches_the_lookback_measurement(settings: Settings) -> None:
+    report = run(settings, EMA.format(declared=""), "ema_ratio", atol=1.0)
+    assert report.lookback_measured == 32
+
+
+def test_no_lookback_skips_the_measurement(settings: Settings) -> None:
+    report = run(settings, SMA, "sma_ratio", lookback=False)
+    assert report.lookback_status == "SKIP"
+    assert report.lookback_measured is None
+    assert report.worst_difference is None
+
+
+def test_a_panel_too_short_for_32_bars_skips_the_lookback(tmp_path: Path) -> None:
+    (tmp_path / "alphas").mkdir()
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    data_service.generate_sample(settings, symbols=1, bars_per_symbol=30)
+    report = run(settings, SMA, "sma_ratio")
+    assert report.prefix_status == "PASS"
+    assert report.lookback_status == "SKIP"
+    assert report.ok()
+
+
+# ---- the report ------------------------------------------------------------------------------
+
+
+def test_the_report_has_every_field_and_the_old_keys(settings: Settings) -> None:
+    report = run(settings, EMA.format(declared=""), "ema_ratio", samples=5)
+    out = report.to_dict()
+    assert set(out) >= REPORT_FIELDS | {"ok", "causal", "message", "rows_checked"}
+    assert out["ok"] is True and out["causal"] is True
+    assert out["params"] == {"span": 50}
+    info = data_service.dataset_info(settings, "sample_panel")
+    assert out["data_fingerprint"] == info["fingerprint"]
+    assert out["alpha_eval_seconds"] > 0
+    assert out["prefix_mismatches"] == []
+
+
+@pytest.mark.parametrize(
+    ("prefix", "lookback", "ok"),
+    [
+        ("PASS", "OK", True),
+        ("PASS", "UNBOUNDED", True),
+        ("PASS", "SKIP", True),
+        ("PASS", "DECLARED_TOO_SMALL", False),
+        ("FAIL", "OK", False),
+        ("SKIP", "OK", False),
+    ],
+)
+def test_ok_is_prefix_pass_and_lookback_not_declared_too_small(
+    prefix: str, lookback: str, ok: bool
+) -> None:
+    report = check_service.CheckReport(
+        alpha="a",
+        params={},
+        data_fingerprint="f",
+        prefix_status=prefix,
+        prefix_bars_tested=1,
+        prefix_mismatches=(),
+        lookback_status=lookback,
+        lookback_measured=None,
+        lookback_declared=None,
+        worst_difference=None,
+        alpha_eval_seconds=0.0,
+        rows_checked=1,
+        message="",
+    )
+    assert report.ok() is ok
+
+
+# ---- the registry ----------------------------------------------------------------------------
+
+
+def test_register_alpha_stores_lookback_and_tags() -> None:
+    @registry.register_alpha("trend_atr", lookback=400, tags=("momentum", "trend"))
+    def trend_atr(df: Any, fast_span: int = 10) -> Any:
+        return df
+
+    spec = registry.get_alpha("trend_atr")
+    assert spec.lookback == 400
+    assert spec.tags == ("momentum", "trend")
+    assert spec.to_dict()["lookback"] == 400
+    assert spec.to_dict()["tags"] == ["momentum", "trend"]
+
+
+def test_an_alpha_without_a_declaration_has_no_lookback_and_no_tags() -> None:
+    @registry.register_alpha("plain")
+    def plain(df: Any) -> Any:
+        return df
+
+    out = registry.get_alpha("plain").to_dict()
+    assert out["lookback"] is None
+    assert out["tags"] == []
+
+
+@pytest.mark.parametrize("bad", [{"lookback": 0}, {"lookback": True}, {"lookback": "400"}])
+def test_a_bad_lookback_is_a_config_error(bad: dict[str, Any]) -> None:
+    with pytest.raises(ConfigError, match="lookback"):
+        registry.register_alpha("bad_lookback", **bad)
+
+
+@pytest.mark.parametrize("bad", ["momentum", ("momentum", ""), (1,)])
+def test_bad_tags_are_a_config_error(bad: Any) -> None:
+    with pytest.raises(ConfigError, match="tags"):
+        registry.register_alpha("bad_tags", tags=bad)
