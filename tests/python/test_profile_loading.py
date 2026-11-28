@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -69,7 +70,7 @@ def test_builtin_is_used_without_a_user_file(tmp_path: Path) -> None:
 
 def test_profile_reference_may_be_a_file_path(tmp_path: Path) -> None:
     settings = _settings(tmp_path / "home")
-    path = _write(tmp_path / "elsewhere", "longshort.yaml", LONG_SHORT)
+    path = _write(settings.profiles_dir / "research", "longshort.yaml", LONG_SHORT)
 
     profile = profiles.get_profile(settings, str(path))
 
@@ -156,11 +157,11 @@ def test_merged_profile_is_still_validated_in_rust(tmp_path: Path) -> None:
 
 def test_missing_and_malformed_files_raise_library_errors(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
-    broken = _write(tmp_path, "broken.yaml", "market_id: [unclosed\n")
-    listed = _write(tmp_path, "listed.yaml", "- a\n- b\n")
+    broken = _write(settings.profiles_dir, "broken.yaml", "market_id: [unclosed\n")
+    listed = _write(settings.profiles_dir, "listed.yaml", "- a\n- b\n")
 
     with pytest.raises(ConfigError, match="was not found"):
-        profiles.get_profile(settings, str(tmp_path / "missing.yaml"))
+        profiles.get_profile(settings, str(settings.profiles_dir / "missing.yaml"))
     with pytest.raises(ProfileValidationError, match="not valid YAML"):
         profiles.get_profile(settings, str(broken))
     with pytest.raises(ProfileValidationError, match="YAML mapping"):
@@ -172,7 +173,7 @@ def test_missing_and_malformed_files_raise_library_errors(tmp_path: Path) -> Non
 @pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs file modes")
 def test_unreadable_file_raises_config_error(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
-    path = _write(tmp_path, "secret.yaml", LONG_SHORT)
+    path = _write(settings.profiles_dir, "secret.yaml", LONG_SHORT)
     path.chmod(0)
 
     try:
@@ -293,50 +294,193 @@ def test_cli_init_then_show(tmp_path: Path) -> None:
     assert _json(shown)["data"]["market_id"] == "x"
 
 
-# -- callers that cannot read host files: a phone (gateway) and a bot ---------------------------
+# -- callers that cannot read host files: the gateway, a bot and the server ---------------------
+
+# Each file outside the profiles directory carries a marker; no answer may contain it.
+PROBES = {
+    "keys.yaml": "api_token: PROBE-KEY-123\nmarket_id: zz\n",
+    "broken.yaml": "market_id: zz\nnote: PROBE-SCALAR-456: [\n",
+    "extends.yaml": "extends: PROBE-EXTENDS-789\nmarket_id: zz\n",
+}
+
+CAUSAL = (
+    "from vector_trading import DataFrame, Series, register_alpha, ta\n\n"
+    "@register_alpha(name='sma_ratio')\n"
+    "def sma_ratio(df: DataFrame, window: int = 20) -> Series:\n"
+    "    return df['close'] / ta.ts_sma(df['close'], window) - 1\n"
+)
 
 
-def test_gateway_show_reads_profile_files_only_inside_the_profiles_dir(tmp_path: Path) -> None:
+@pytest.fixture
+def research_home(tmp_path: Path) -> Iterator[Settings]:
+    """A home with one alpha and the sample panel, and probe files next to it."""
+    from vector_trading.host import registry
+    from vector_trading.services import data as data_service
+
+    home = tmp_path / "home"
+    _write(home / "alphas", "sma_ratio.py", CAUSAL)
+    settings = _settings(home)
+    data_service.generate_sample(settings, symbols=2, bars_per_symbol=120)
+    for name, text in PROBES.items():
+        _write(tmp_path / "outside", name, text)
+    yield settings
+    registry.clear()
+
+
+def _outside(settings: Settings) -> list[Path]:
+    return [settings.home.parent / "outside" / name for name in PROBES]
+
+
+def _no_probe(answer: Any) -> None:
+    assert "PROBE-" not in json.dumps(answer, default=str)
+
+
+def _gateway(settings: Settings, argv: list[str]) -> dict[str, Any]:
     from vector_trading.cli import runner
     from vector_trading.cli.main import root_command
 
+    return runner.run_in_process(root_command(), argv, shared=runner.Shared(settings))
+
+
+def _refused(answer: dict[str, Any]) -> None:
+    assert answer["ok"] is False, answer
+    assert answer["error"]["code"] == "CONFIG_ERROR", answer["error"]
+    assert "outside the profiles directory" in answer["error"]["message"]
+    _no_probe(answer)
+
+
+def test_profile_path_stays_inside_the_profiles_directory(tmp_path: Path) -> None:
     settings = _settings(tmp_path / "home")
-    inside = _write(settings.profiles_dir, "mine.yaml", LONG_SHORT)
-    outside = _write(tmp_path / "private", "other.yaml", LONG_SHORT)
-    shared = runner.Shared(settings)
-    root = root_command()
-
-    refused = runner.run_in_process(root, ["profiles", "show", str(outside)], shared=shared)
-    escaped = str(settings.profiles_dir / ".." / "private" / "other.yaml")
-    dotted = runner.run_in_process(root, ["profiles", "show", escaped], shared=shared)
-    allowed = runner.run_in_process(root, ["profiles", "show", str(inside)], shared=shared)
-    by_id = runner.run_in_process(root, ["profiles", "show", "mine.yaml"], shared=shared)
-
-    assert refused["error"]["code"] == "CONFIG_ERROR"
-    assert "inside" in refused["error"]["message"]
-    assert dotted["error"]["code"] == "CONFIG_ERROR"
-    assert allowed["ok"] and allowed["data"]["allow_short"] is True
-    assert not by_id["ok"]
-
-
-def test_bot_show_reads_profile_files_only_inside_the_profiles_dir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from vector_trading.cli.commands.profiles import _reference
-    from vector_trading.cli.runner import Call, Env
-
-    home = tmp_path / "home"
-    settings = _settings(home)
-    inside = _write(settings.profiles_dir, "mine.yaml", LONG_SHORT)
     outside = _write(tmp_path, "other.yaml", LONG_SHORT)
-    env = Env(Call(), home, "profiles show")
+    inside = _write(settings.profiles_dir, "mine.yaml", LONG_SHORT)
+    dotted = settings.profiles_dir / ".." / ".." / "other.yaml"
 
-    assert _reference(env, str(outside)) == str(outside)
-    monkeypatch.setenv("VT_BOT_ID", "some-bot")
-    with pytest.raises(ConfigError, match="inside"):
-        _reference(env, str(outside))
-    assert _reference(env, str(inside)) == str(inside.resolve())
-    assert _reference(env, "binance_spot") == "binance_spot"
+    for reference in (outside, dotted, tmp_path / "missing.yaml"):
+        with pytest.raises(ConfigError, match="outside the profiles directory"):
+            profiles.get_profile(settings, str(reference))
+    assert profiles.get_profile(settings, str(inside)).allow_short is True
+    assert profiles.get_profile(settings, str(outside), any_path=True).allow_short is True
+
+
+def test_symlink_out_of_the_profiles_directory_is_not_followed(tmp_path: Path) -> None:
+    settings = _settings(tmp_path / "home")
+    target = _write(tmp_path, "secret.yaml", PROBES["keys.yaml"].replace("zz", "linked"))
+    link = settings.profiles_dir / "linked.yaml"
+    link.symlink_to(target)
+
+    with pytest.raises(ConfigError, match="outside the profiles directory"):
+        profiles.get_profile(settings, str(link))
+    with pytest.raises(ConfigError, match="'linked' was not found"):
+        profiles.get_profile(settings, "linked")
+    assert "linked" not in profiles.profile_files(settings)
+    _no_probe(profiles.list_profiles(settings))
+    text = "extends: linked\nmarket_id: child\n"
+    with pytest.raises(ProfileValidationError, match="'linked' was not found"):
+        profiles.parse_profile(text, settings)
+
+
+def test_gateway_backtest_cannot_read_outside_profiles(research_home: Settings) -> None:
+    base = ["backtest", "-a", "sma_ratio", "-d", "sample_panel", "--no-save"]
+
+    for path in _outside(research_home):
+        _refused(_gateway(research_home, [*base, "--profile", str(path)]))
+    inside = _write(research_home.profiles_dir, "mine.yaml", LONG_SHORT)
+    allowed = _gateway(research_home, [*base, "--profile", str(inside)])
+    assert allowed["ok"], allowed
+
+
+def test_gateway_compare_and_optimize_cannot_read_outside_profiles(
+    research_home: Settings,
+) -> None:
+    path = str(_outside(research_home)[0])
+    base = ["-a", "sma_ratio", "-d", "sample_panel", "--profile", path]
+
+    _refused(_gateway(research_home, ["compare", *base]))
+    _refused(_gateway(research_home, ["optimize", *base, "--grid", "window=[10,20]", "--no-split"]))
+
+
+def test_gateway_profiles_show_cannot_read_outside_profiles(research_home: Settings) -> None:
+    for path in _outside(research_home):
+        _refused(_gateway(research_home, ["profiles", "show", str(path)]))
+        _refused(_gateway(research_home, ["profiles", "calendar", str(path), "--from",
+                                          "2026-01-01", "--to", "2026-01-02"]))  # fmt: skip
+
+
+def _as_father(settings: Settings, *args: str) -> subprocess.CompletedProcess[str]:
+    """``vth <args> --json`` run as the Father bot (``VT_BOT_ID=father``)."""
+    home = settings.home
+    assert _vth(home, "bots", "list", "--json").returncode == 0  # creates the Father
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VT_") and k != "HOME"}
+    env.update({"VT_HOME": str(home), "HOME": str(home), "VT_BOT_ID": "father"})
+    command = [str(Path(sys.executable).parent / "vth"), *args, "--json"]
+    return subprocess.run(command, capture_output=True, text=True, env=env, cwd=home, timeout=180)
+
+
+def test_bot_backtest_and_validate_cannot_read_outside_profiles(research_home: Settings) -> None:
+    keys = str(_outside(research_home)[0])
+    backtest = ["backtest", "-a", "sma_ratio", "-d", "sample_panel", "--no-save"]
+
+    ran = _as_father(research_home, *backtest, "--profile", keys)
+    shown = _as_father(research_home, "profiles", "show", keys)
+    checked = _as_father(research_home, "profiles", "validate", keys)
+
+    for result in (ran, shown, checked):
+        assert result.returncode == 1, result.stderr
+        _refused(_json(result))
+        assert "PROBE-" not in result.stderr
+
+
+def test_local_user_may_still_show_and_validate_any_path(research_home: Settings) -> None:
+    home = research_home.home
+    keys = str(_outside(research_home)[0])
+
+    checked = _vth(home, "profiles", "validate", keys, "--json")
+    inside = _write(research_home.profiles_dir, "mine.yaml", LONG_SHORT)
+    shown = _vth(home, "profiles", "show", str(inside), "--json")
+
+    assert checked.returncode == 1
+    assert any("api_token" in p for p in _json(checked)["data"]["problems"])
+    assert shown.returncode == 0, shown.stderr
+
+
+def test_server_profile_routes_cannot_read_outside_profiles(
+    research_home: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from vector_trading.server.app import create_app
+
+    monkeypatch.delenv("VT_SCHEDULER", raising=False)
+    monkeypatch.chdir(research_home.home.parent / "outside")
+    headers = {"Sec-Fetch-Site": "same-origin", "Host": "localhost:8000"}
+    request = {"alpha": "sma_ratio", "dataset": "sample_panel", "save": False}
+    with TestClient(create_app(research_home, scheduler=False)) as client:
+        shown = client.get("/api/v1/profiles/keys.yaml", headers=headers)
+        started = client.post(
+            "/api/v1/backtests",
+            json={**request, "profile": str(Path("keys.yaml").resolve())},
+            headers=headers,
+        )
+        job = _finished(client, started.json()["job_id"], headers)
+
+    assert shown.status_code >= 400
+    _no_probe(shown.json())
+    assert "outside the profiles directory" in json.dumps(shown.json())
+    assert job["state"] != "done", job
+    _no_probe(job)
+    assert "outside the profiles directory" in json.dumps(job)
+
+
+def _finished(client: Any, job_id: str, headers: dict[str, str]) -> dict[str, Any]:
+    import time
+
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        job: dict[str, Any] = client.get(f"/api/v1/jobs/{job_id}", headers=headers).json()
+        if job.get("state") not in ("queued", "running"):
+            return job
+        time.sleep(0.1)
+    raise AssertionError(f"job {job_id} did not finish")
 
 
 def test_gateway_never_runs_init(tmp_path: Path) -> None:

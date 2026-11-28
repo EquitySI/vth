@@ -15,23 +15,11 @@ ta_app = typer.Typer(help="Technical analysis operators.", no_args_is_help=True)
 metrics_app = typer.Typer(help="Backtest metrics.", no_args_is_help=True)
 
 
-def _reference(env: Env, profile_id: str) -> str:
-    """``profile_id``, checked: a gateway call or a bot names files in the profiles directory only.
-
-    A phone or a bot cannot read files on this machine, so a path that leaves the profiles
-    directory would widen what they can read (Spec 30 section 4, Spec 31 section 5).
-    """
-    from vector_trading.errors import ConfigError
-    from vector_trading.services import profiles
-
-    local = not env.call.capture and not os.environ.get("VT_BOT_ID")
-    if local or not profiles.is_path(profile_id):
-        return profile_id
-    directory = env.settings.profiles_dir.resolve()
-    path = Path(profile_id).expanduser().resolve()
-    if not path.is_relative_to(directory):
-        raise ConfigError(f"here a profile file must be inside {directory}; give its id instead.")
-    return str(path)
+def _local(env: Env) -> bool:
+    """True for a person on the local command line: not the gateway (a phone, the browser or the
+    desktop app) and not a bot. Only they may name a profile file outside the profiles directory
+    (Spec 30 section 4, Spec 31 section 5)."""
+    return not env.call.capture and not os.environ.get("VT_BOT_ID")
 
 
 def _notice_override(env: Env, profile_id: str) -> None:
@@ -89,9 +77,8 @@ def add(app: typer.Typer) -> None:
         """Show every field of a profile (an id or a file path)."""
         from vector_trading.services import profiles
 
-        reference = _reference(env, profile_id)
-        _notice_override(env, reference)
-        data = profiles.get_profile(env.settings, reference).to_dict()
+        _notice_override(env, profile_id)
+        data = profiles.get_profile(env.settings, profile_id, any_path=_local(env)).to_dict()
         return Result(
             "vt.profiles.show.v1",
             data,
@@ -105,6 +92,8 @@ def add(app: typer.Typer) -> None:
         """Validate a profile file and list every problem."""
         from vector_trading.services import profiles
 
+        if file != "-" and not _local(env):
+            file = str(profiles.profile_path(env.settings, file))
         text_in = c.text_arg(env, "-" if file == "-" else f"@{file}")
         data = profiles.validate_yaml(text_in, env.settings)
         text = (
@@ -150,9 +139,8 @@ def add(app: typer.Typer) -> None:
             raise ConfigError(f"dates must look like 2026-03-01: {exc}") from exc
         if last < first or (last - first).days > 3660:
             raise ConfigError("--to must not be before --from, and the range at most 10 years.")
-        reference = _reference(env, profile_id)
-        _notice_override(env, reference)
-        profile = profiles.get_profile(env.settings, reference)
+        _notice_override(env, profile_id)
+        profile = profiles.get_profile(env.settings, profile_id, any_path=_local(env))
         days = _core.TradingCalendar(profile).trading_days(first.isoformat(), last.isoformat())
         data = {
             "profile": profile_id,

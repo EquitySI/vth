@@ -66,10 +66,20 @@ def _declared_id(path: Path) -> str:
     return market_id if isinstance(market_id, str) and market_id else path.stem
 
 
+def _inside(path: Path, directory: Path) -> bool:
+    """True when ``path``, with every symlink and ``..`` resolved, is inside ``directory``."""
+    return path.resolve().is_relative_to(directory.resolve())
+
+
 def _yaml_files(directory: Path) -> list[Path]:
+    """The profile files of ``directory``; a symlink that leads out of it is left out."""
     if not directory.is_dir():
         return []
-    return sorted(p for p in directory.iterdir() if p.suffix in PROFILE_SUFFIXES and p.is_file())
+    return sorted(
+        p
+        for p in directory.iterdir()
+        if p.suffix in PROFILE_SUFFIXES and p.is_file() and _inside(p, directory)
+    )
 
 
 def profile_files(settings: Settings | None) -> dict[str, ProfileFile]:
@@ -156,13 +166,29 @@ def list_profiles(settings: Settings) -> list[dict[str, Any]]:
     return out
 
 
-def find_profile(settings: Settings, reference: str) -> ProfileFile:
-    """The file of ``reference``: a ``market_id`` or a path to a YAML file."""
+def profile_path(settings: Settings, reference: str, *, any_path: bool = False) -> Path:
+    """The file ``reference`` names, resolved; the one place a profile path is accepted.
+
+    By default the file must be inside the profiles directory, after symlinks and ``..`` are
+    resolved, so a gateway, bot or server caller cannot read other files of this machine.
+    ``any_path`` is only for a person on the local command line.
+    """
+    directory = settings.profiles_dir
+    path = Path(reference).expanduser()
+    if not any_path and not _inside(path, directory):
+        raise ConfigError(
+            f"profile file '{reference}' is outside the profiles directory {directory}; "
+            "put it there and give its id or its path."
+        )
+    if not path.is_file():
+        raise ConfigError(f"profile file '{reference}' was not found.")
+    return path.resolve()
+
+
+def find_profile(settings: Settings, reference: str, *, any_path: bool = False) -> ProfileFile:
+    """The file of ``reference``: a ``market_id`` or a YAML file path (see ``profile_path``)."""
     if is_path(reference):
-        path = Path(reference).expanduser()
-        if not path.is_file():
-            raise ConfigError(f"profile file '{reference}' was not found.")
-        return ProfileFile(path.resolve(), builtin=False)
+        return ProfileFile(profile_path(settings, reference, any_path=any_path), builtin=False)
     files = profile_files(settings)
     if reference not in files:
         raise ConfigError(
@@ -171,9 +197,12 @@ def find_profile(settings: Settings, reference: str) -> ProfileFile:
     return files[reference]
 
 
-def get_profile(settings: Settings, reference: str) -> Any:
-    """The ``MarketProfile`` named by ``reference``: a ``market_id`` or a YAML file path."""
-    source = find_profile(settings, reference)
+def get_profile(settings: Settings, reference: str, *, any_path: bool = False) -> Any:
+    """The ``MarketProfile`` named by ``reference``: a ``market_id`` or a YAML file path.
+
+    A path must lead inside the profiles directory unless ``any_path`` (local command line only).
+    """
+    source = find_profile(settings, reference, any_path=any_path)
     return _profile(_mapping(_read(source.path)), profile_files(settings))
 
 
