@@ -67,6 +67,7 @@ __all__ = [
     "schedule_next",
     "schedule_utc_to_local",
     "simulate",
+    "ta",
     "target_context",
     "version",
 ]

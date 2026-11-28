@@ -72,7 +72,8 @@ check-stubs:
 	@$(PYTHON) -m mypy.stubtest vector_trading._core --allowlist tests/stubtest_allowlist.txt
 
 # Line coverage of each crate by its own tests, failing below its floor. Needs cargo-llvm-cov and the
-# rustup component llvm-tools-preview; neither is installed here, so the target fails without them.
+# rustup component llvm-tools-preview, neither of which `make install` installs; the target fails
+# with the install command when one is missing.
 coverage-rust:
 	@if ! $(CARGO) llvm-cov --version >/dev/null 2>&1; then \
 		echo "error: cargo-llvm-cov is not installed; run: $(CARGO) install --locked --version $(CARGO_LLVM_COV_VERSION) cargo-llvm-cov" >&2; \
