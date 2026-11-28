@@ -1,4 +1,4 @@
-.PHONY: install format lint types test check check-rust check-web check-apps check-all mobile-e2e clean
+.PHONY: install format lint types test check check-stubs coverage-rust check-rust check-web check-apps check-all mobile-e2e clean
 
 VENV_DIR ?= .venv
 VENV_BIN := $(if $(wildcard $(VENV_DIR)/bin),$(VENV_DIR)/bin/,)
@@ -11,6 +11,13 @@ PYTEST := $(VENV_BIN)pytest
 
 # rustup installs cargo to $(HOME)/.cargo/bin, which is on no shell's PATH on this host, so resolve it once here.
 CARGO ?= $(shell command -v cargo 2>/dev/null || echo $(HOME)/.cargo/bin/cargo)
+RUSTUP ?= $(shell command -v rustup 2>/dev/null || echo $(HOME)/.cargo/bin/rustup)
+
+# The tool versions CI installs; a machine installs the same with `cargo install --locked --version`.
+CARGO_DENY_VERSION := 0.20.2
+CARGO_LLVM_COV_VERSION := 0.9.1
+# Minimum line coverage per crate (Spec 20 section 8, Spec 25 section 13), measured by its own tests.
+COVERAGE_FLOORS := vt-core:90 vt-frame:90 vt-io:85
 
 install:
 	@echo "Running: $(PIP) install -e '.[dev]'"
@@ -41,6 +48,13 @@ check:
 	$(CARGO) clippy --workspace --all-targets -- -D warnings || status=1; \
 	echo "Running: $(CARGO) test --workspace"; \
 	$(CARGO) test --workspace || status=1; \
+	echo "Running: $(CARGO) deny check bans licenses sources"; \
+	if $(CARGO) deny --version >/dev/null 2>&1; then \
+		$(CARGO) deny check bans licenses sources || status=1; \
+	else \
+		echo "error: cargo-deny is not installed; run: $(CARGO) install --locked --version $(CARGO_DENY_VERSION) cargo-deny" >&2; \
+		status=1; \
+	fi; \
 	echo "Running: $(RUFF) format --check ."; \
 	$(RUFF) format --check . || status=1; \
 	echo "Running: $(RUFF) check ."; \
@@ -49,6 +63,32 @@ check:
 	$(MYPY) vector_trading || status=1; \
 	echo "Running: $(PYTEST)"; \
 	$(PYTEST) || status=1; \
+	exit $$status
+
+# The stubs (vector_trading/_core.pyi) against the built extension (Spec 25 section 6): build it first
+# (`maturin develop` or `make install`). Unused allowlist entries are errors.
+check-stubs:
+	@echo "Running: $(PYTHON) -m mypy.stubtest vector_trading._core --allowlist tests/stubtest_allowlist.txt"
+	@$(PYTHON) -m mypy.stubtest vector_trading._core --allowlist tests/stubtest_allowlist.txt
+
+# Line coverage of each crate by its own tests, failing below its floor. Needs cargo-llvm-cov and the
+# rustup component llvm-tools-preview; neither is installed here, so the target fails without them.
+coverage-rust:
+	@if ! $(CARGO) llvm-cov --version >/dev/null 2>&1; then \
+		echo "error: cargo-llvm-cov is not installed; run: $(CARGO) install --locked --version $(CARGO_LLVM_COV_VERSION) cargo-llvm-cov" >&2; \
+		exit 1; \
+	fi; \
+	if ! $(RUSTUP) component list --installed | grep -q '^llvm-tools'; then \
+		echo "error: llvm-tools-preview is not installed; run: $(RUSTUP) component add llvm-tools-preview --toolchain $$($(RUSTUP) show active-toolchain | cut -d' ' -f1)" >&2; \
+		exit 1; \
+	fi; \
+	status=0; \
+	for floor in $(COVERAGE_FLOORS); do \
+		crate=$${floor%%:*}; \
+		min=$${floor##*:}; \
+		echo "Running: $(CARGO) llvm-cov --package $$crate --summary-only --fail-under-lines $$min"; \
+		$(CARGO) llvm-cov --package $$crate --summary-only --fail-under-lines $$min || status=1; \
+	done; \
 	exit $$status
 
 clean:
