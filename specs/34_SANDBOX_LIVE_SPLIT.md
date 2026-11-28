@@ -289,10 +289,11 @@ no sandbox class. The external package never pins core backwards; core never imp
 Proof after CNX-04 — **CNX-04's done-when carries this grep**, not only this spec:
 
 ```
-grep -rn "testnet\|openapi-uat\|x-simulated-trading\|hmac" <the external package>/{binance,okx,dnse}
+grep -rn --exclude='test_*.py' "testnet\|openapi-uat\|x-simulated-trading\|hmac" <the external package>/{binance,okx,dnse}
 ```
 
-is empty. A second reviewer check: `pbt connectors show binance` prints a core SANDBOX line and an
+is empty. The grep leaves out test modules: their independent HMAC vectors check core's signing and
+stay. A second reviewer check: `pbt connectors show binance` prints a core SANDBOX line and an
 external LIVE line from the installed packages, at one `CONTRACT_REVISION`.
 
 CNX-02a/02b and CNX-03 own disjoint files: CNX-02a/02b own `venues/**`, `registry.py` and

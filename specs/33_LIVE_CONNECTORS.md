@@ -208,7 +208,7 @@ and API report `error.code`, not the class name.
 | `ConnectorConfigError` | `CONNECTOR_CONFIG` | 1 | 422 | `field` |
 | `AuthRequired` | `CONNECTOR_AUTH_REQUIRED` | 1 | 401 | `step` = the pending `AuthStep` |
 | `AuthFailed` | `CONNECTOR_AUTH_FAILED` | 1 | 422 | secret-free message |
-| `ChallengeExpired` | `CONNECTOR_CHALLENGE_EXPIRED` | 1 | 422 | - |
+| `ChallengeExpired` | `CONNECTOR_CHALLENGE_EXPIRED` | 1 | 401 | - |
 | `RateLimited` | `CONNECTOR_RATE_LIMITED` | 5 | 429 + `Retry-After` | `retry_after` seconds |
 | `OrderRejected` | `ORDER_REJECTED` | 1 | 422 | `venue_code`, `retryable` |
 | `DuplicateOrder` | `ORDER_DUPLICATE` | 1 | 422 | `client_order_id` |
