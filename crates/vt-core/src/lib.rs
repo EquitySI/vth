@@ -1,12 +1,13 @@
 //! `vt-core`: the pure domain core of VectorTrading.
 //!
 //! Types, errors, column schema, progress and cancellation, the panel contract, the market
-//! profile, the configuration objects, the simulated account, the reconciler, the fill model, the
-//! backtest ledger and the metrics. No disk, network, database, process, environment or
+//! profile, the trading calendar, the configuration objects, the simulated account, the
+//! reconciler, the fill model, the backtest ledger and the metrics. No disk, network, database, process, environment or
 //! clock access and no PyO3 (Spec 25, section 5.1). Later lanes add the account, reconciler,
 //! weight pipeline, simulator and metrics next to these modules.
 
 pub mod account;
+pub mod calendar;
 pub mod dict;
 pub mod error;
 pub mod metrics;

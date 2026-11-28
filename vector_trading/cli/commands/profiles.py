@@ -84,8 +84,9 @@ def add(app: typer.Typer) -> None:
         end: Annotated[str, typer.Option("--to", help="Last day, YYYY-MM-DD.")],
     ) -> Result:
         """The trading days of a profile between two dates (weekmask and holidays)."""
-        from datetime import date, timedelta
+        from datetime import date
 
+        from vector_trading import _core
         from vector_trading.errors import ConfigError
         from vector_trading.services import profiles
 
@@ -96,20 +97,14 @@ def add(app: typer.Typer) -> None:
         if last < first or (last - first).days > 3660:
             raise ConfigError("--to must not be before --from, and the range at most 10 years.")
         profile = profiles.get_profile(env.settings, profile_id)
-        mask, holidays = profile.weekmask, set(profile.holidays)
-        days = [
-            first + timedelta(days=i)
-            for i in range((last - first).days + 1)
-            if mask[(first + timedelta(days=i)).weekday()] == "1"
-            and (first + timedelta(days=i)).isoformat() not in holidays
-        ]
+        days = _core.TradingCalendar(profile).trading_days(first.isoformat(), last.isoformat())
         data = {
             "profile": profile_id,
             "timezone": profile.timezone,
             "sessions": list(profile.trading_sessions),
             "from": start,
             "to": end,
-            "days": [d.isoformat() for d in days],
+            "days": days,
             "count": len(days),
         }
         text = render.join(
