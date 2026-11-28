@@ -138,6 +138,14 @@ a buy) at price `p`, with fee `f = abs(dq) * p * fee_rate`.
 | Reducing (`abs(dq) <= abs(q0)`, opposite sign) | `q0 + dq` | `a0` (or `0` when flat) | `-dq * (p - a0)` |
 | Flipping (`abs(dq) > abs(q0)`, opposite sign) | `q0 + dq` | `p` | `q0 * (p - a0)` on the closed part |
 
+The new quantity `q0 + dq` is a decimal sum. When `q0` and `dq` are the nearest f64s to decimals
+with at most `p` places (`p <= 12`), each under 1e15 units of `10^-p`, the account stores the
+nearest f64 to their exact sum; otherwise it stores the binary sum. Whether the position is flat
+is decided first, from the binary sum: flat when `abs(q0 + dq) <= 1e-9 * max(abs(q0), abs(dq))`.
+A fill from flat is stored as given. Holding 1000 and selling 999.999 leaves `0.001`, where the
+binary sum is `0.0009999999999763531`. The decimal sum rounds nothing to the lot: holding
+0.07765227 and selling 0.07765 leaves `0.00000227`.
+
 Then:
 
 ```
@@ -243,8 +251,10 @@ same rule with `size = abs(x)`. Below 4,398 lots `t` is `1e-9`, so that `0.30000
 become `0.2`; above, `t` grows with the float error of the lot count, so that a grid value keeps
 every lot at any size, and the cap of half a lot keeps an exact value from rounding up.
 `closing_qty(position, lot)` is `round_toward_zero(abs(position), lot)`, or `abs(position)` when
-that is larger. This function lives in `crates/vt-core/src/reconciler.rs` and is the only
-quantity-rounding function in the code base.
+that is larger. `round_toward_zero_of` lives in `crates/vt-core/src/reconciler.rs`:
+`round_toward_zero` and `closing_qty` are built on it, and it is the only function that rounds a
+quantity to the lot. The account's decimal sum (section 3.5) removes binary noise and rounds
+nothing to the lot.
 
 ### 4.4 What the reconciler does not do
 
@@ -312,12 +322,18 @@ target 0 -> `SELL 100`; holding 50, target 0 -> `BELOW_MIN_QTY(wanted -50, allow
 64,321.5, target -0.05 -> `SELL 0.07765`, then `SELL 0.05`.
 
 **E14. One lot at tolerance 0.** Lot 0.01, price 100, `rebalance_tolerance_pct` 0. Holding 40.00,
-target 40.01 -> `BUY 0.01`; holding 40.01, target 40.00 -> `SELL 0.01`. Holding `0.1 + 0.2`
-(`0.30000000000000004`), target 0.3 -> no intent and no rejection.
+target 40.01 -> `BUY 0.01`; holding 40.01, target 40.00 -> `SELL 0.01`. Holding
+`0.30000000000000004` (the binary `0.1 + 0.2`, seeded as one fill), target 0.3 -> no intent and no
+rejection.
 
 **E15. A large order keeps every lot.** Lot 0.00001, price 1, `rebalance_tolerance_pct` 0. Flat,
 target 776.79936 -> `BUY 776.79936`; holding 776.79936, target 0 -> `SELL 776.79936`; target 500
 -> `SELL 276.79936`.
+
+**E16. An exit after a large reduction ends flat.** Lot 0.00001, price 1, `min_notional` 5. Buy
+1000, then sell 999.999: the account holds `0.001` (section 3.5). Target 0 -> `SELL 0.001`, and the
+account is flat. With `min_notional` 0 and `rebalance_tolerance_pct` 0, target 0.0005 ->
+`SELL 0.0005`.
 
 ## 6. Acceptance checklist
 
@@ -330,10 +346,11 @@ target 776.79936 -> `BUY 776.79936`; holding 776.79936, target 0 -> `SELL 776.79
 - [ ] `reconcile` is deterministic: same inputs, same output order.
 - [ ] A symbol that is held but absent from `targets` is sold.
 - [ ] A symbol with no price on the decision bar is skipped with `NO_PRICE` and does not raise.
-- [ ] Quantity rounding exists in exactly one function.
+- [ ] Rounding a quantity to the lot exists in exactly one function, `round_toward_zero_of`.
 - [ ] Per-symbol `lot_size`, `min_qty`, `min_notional` from the instruments table override the profile defaults.
-- [ ] Examples E11 to E15 are unit tests.
+- [ ] Examples E11 to E16 are unit tests.
 - [ ] Every order quantity is a whole number of lots or exactly the position it closes, and no reduction exceeds the position.
+- [ ] Property test: after a chain of fills whose quantities are decimals of at most 8 places (lots 100 to 1e-8, long and short), the position is the nearest f64 to the exact decimal position, or flat.
 
 ## 7. Tasks
 
