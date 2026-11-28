@@ -4,6 +4,10 @@
 Rust fake alpha against the same expected files, so both suites passing is the Rust and Python
 parity check. Money and ratio cells are compared within 1e-6; text, times, ids and counts
 exactly. The expected numbers were derived by hand; each scenario's ``README.md`` shows how.
+
+``services.backtest`` neither returns nor stores the rejections (only their counts), so
+``expected_rejections.csv`` is compared with the result of the ``_core.simulate`` call that the
+backtest itself makes.
 """
 
 from __future__ import annotations
@@ -11,7 +15,9 @@ from __future__ import annotations
 import csv
 import json
 import shutil
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +28,7 @@ pytest.importorskip(
     "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
 )
 
+from vector_trading import _core
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services.settings import Settings
 from vector_trading.services.store import Store
@@ -99,15 +106,42 @@ def install(settings: Settings, name: str) -> dict[str, Any]:
     }
 
 
-def run(settings: Settings, store: Store, request: dict[str, Any]) -> dict[str, Any]:
-    """Run and store one backtest; return its stored tables, diagnostics and events."""
+@pytest.fixture
+def simulated(monkeypatch: pytest.MonkeyPatch) -> threading.local:
+    """Passes every ``_core.simulate`` call through and keeps this thread's results."""
+    seen = threading.local()
+    simulate = _core.simulate
+
+    def keep(*args: Any, **kwargs: Any) -> Any:
+        result = simulate(*args, **kwargs)
+        seen.results.append(result)
+        return result
+
+    monkeypatch.setattr(_core, "simulate", keep)
+    return seen
+
+
+def iso(value: Any) -> Any:
+    """A time as the golden files and the stored tables spell it."""
+    return value.strftime("%Y-%m-%dT%H:%M:%SZ") if isinstance(value, datetime) else value
+
+
+def run(
+    settings: Settings, store: Store, request: dict[str, Any], simulated: threading.local
+) -> dict[str, Any]:
+    """Run and store one backtest; return its stored tables, diagnostics and events, and the
+    rejections of the one simulation it made."""
+    simulated.results = []
     out = backtest_service.run_backtest(settings, store, request)
+    (result,) = simulated.results
     run_id = out["run_id"]
     stored = store.get_run(run_id)
     assert stored is not None and stored["state"] == "succeeded", stored
     return {
         "equity": store.get_series(run_id, "equity"),
         "trades": store.get_series(run_id, "trades"),
+        "positions": store.get_series(run_id, "positions"),
+        "rejections": {k: [iso(v) for v in values] for k, values in result.rejections.items()},
         "diagnostics": stored["diagnostics"],
         "events": stored["events"],
         "metrics": stored["metrics"],
@@ -159,6 +193,11 @@ def scenario_diff(name: str, output: dict[str, Any]) -> list[str]:
     diffs += table_diff(
         "expected_trades.csv", read_csv(name, "expected_trades.csv"), output["trades"]
     )
+    diffs += table_diff(
+        "expected_rejections.csv",
+        read_csv(name, "expected_rejections.csv"),
+        output["rejections"],
+    )
     want = {(r["kind"], r["code"]): int(r["count"]) for r in read_csv(name, "expected_counts.csv")}
     if counts(output) != want:
         diffs.append(f"expected_counts.csv: expected {want}, engine {counts(output)}")
@@ -177,18 +216,19 @@ def env(tmp_path: Path) -> tuple[Settings, Store]:
 
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_the_python_alpha_reproduces_the_hand_arithmetic(
-    env: tuple[Settings, Store], name: str
+    env: tuple[Settings, Store], simulated: threading.local, name: str
 ) -> None:
     settings, store = env
-    diffs = scenario_diff(name, run(settings, store, install(settings, name)))
+    diffs = scenario_diff(name, run(settings, store, install(settings, name), simulated))
     assert not diffs, "\n".join(diffs)
 
 
 def test_the_comparison_notices_a_wrong_cell_or_a_missing_row(
-    env: tuple[Settings, Store],
+    env: tuple[Settings, Store], simulated: threading.local
 ) -> None:
     settings, store = env
-    trades = run(settings, store, install(settings, "backtest_basic"))["trades"]
+    output = run(settings, store, install(settings, "backtest_basic"), simulated)
+    trades = output["trades"]
     expected = read_csv("backtest_basic", "expected_trades.csv")
     assert table_diff("t", expected, trades) == []
     for column, wrong in (("fee", "3.000998"), ("side", "SELL"), ("pnl", "0")):
@@ -196,18 +236,33 @@ def test_the_comparison_notices_a_wrong_cell_or_a_missing_row(
         changed[0][column] = wrong
         assert len(table_diff("t", changed, trades)) == 1, column
     assert table_diff("t", expected[:-1], trades)
+    rejections = output["rejections"]
+    expected = read_csv("backtest_basic", "expected_rejections.csv")
+    assert table_diff("r", expected, rejections) == []
+    for column, wrong in (("symbol", "C"), ("allowed_qty", "41"), ("code", "NO_CASH")):
+        changed = [dict(row) for row in expected]
+        changed[0][column] = wrong
+        assert len(table_diff("r", changed, rejections)) == 1, column
+    assert table_diff("r", expected[:-1], rejections)
+    # The whole scenario comparison reads the rejections too.
+    codes = ["NO_CASH", *rejections["code"][1:]]
+    broken = {**output, "rejections": {**rejections, "code": codes}}
+    assert scenario_diff("backtest_basic", broken) == [
+        "expected_rejections.csv row 1 code: expected VOLUME_CAP, engine 'NO_CASH'"
+    ]
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_the_output_is_the_same_from_one_and_four_caller_threads(
-    env: tuple[Settings, Store], name: str
+    env: tuple[Settings, Store], simulated: threading.local, name: str
 ) -> None:
     settings, store = env
     request = install(settings, name)
 
     def stored() -> str:
-        output = run(settings, store, request)
+        output = run(settings, store, request, simulated)
         output["diagnostics"].pop("alpha_ms")  # wall-clock time of the alpha, not a result
+        assert output["positions"]["datetime"], "no positions table to compare"
         return json.dumps(output, sort_keys=True)
 
     alone = stored()
