@@ -180,8 +180,13 @@ for each symbol in universe (sorted by name):
         continue
     r          = rules.get(symbol)
     target_qty = round_toward_zero(w * equity / price, r.lot_size)
-    delta      = target_qty - account.position_qty(symbol)
     exit_all   = (target_qty == 0 and position != 0)
+    delta      = -sign(position) * closing_qty(position, r.lot_size) if exit_all
+                 else round_toward_zero_of(target_qty - position, r.lot_size,
+                                           max(abs(target_qty), abs(position)))
+    if delta == 0:                                # nothing to order on the lot grid
+        if exit_all: record Rejection(BELOW_MIN_QTY, wanted -position, allowed 0)
+        continue
 
     # 1. tolerance band: ignore small changes, but always allow a full exit
     if not exit_all and abs(delta) * price < rebalance_tolerance_pct * equity:
@@ -196,9 +201,11 @@ for each symbol in universe (sorted by name):
 process reductions first (trades that lower abs(position)), then increases:
 
     reduction (selling a long, or buying back a short):
-        allowed = min(abs(delta), abs(position))
+        allowed = closing_qty(position, r.lot_size) if the trade closes or crosses zero, else abs(delta)
         simulate the fill at the decision price on a copy of the account,
         so that later increases can use the proceeds
+        the rest of a trade that crosses zero: round_toward_zero_of(delta - reduction, r.lot_size,
+        max(abs(delta), abs(position))); a closing reduction is never above abs(position)
 
     increase, long side (buy while flat or long):
         allowed = min(delta, account_copy.max_open_qty(symbol, BUY, price, prices))
@@ -229,9 +236,15 @@ and each follows its own rule.
 
 These fields are part of `BacktestConfig` ([Spec 10](10_BACKTEST_ENGINE.md)).
 
-`round_toward_zero(x, step)` = `sign(x) * floor(abs(x) / step) * step`, computed with a small
-epsilon (`1e-9 * step`) so that `0.3000000001` does not become `0.2`. This function lives in
-`crates/vt-core/src/reconciler.rs` and is the only quantity-rounding function in the code base.
+`round_toward_zero_of(x, step, size)` = `sign(x) * floor(abs(x) / step + t) * step`, with a
+tolerance of `t = min(0.5, max(1e-9, 1024 * 2^-52 * size / step))` lots, where `size` is the
+largest operand `x` came from (`abs(x)` is always included). `round_toward_zero(x, step)` is the
+same rule with `size = abs(x)`. Below 4,398 lots `t` is `1e-9`, so that `0.3000000001` does not
+become `0.2`; above, `t` grows with the float error of the lot count, so that a grid value keeps
+every lot at any size, and the cap of half a lot keeps an exact value from rounding up.
+`closing_qty(position, lot)` is `round_toward_zero(abs(position), lot)`, or `abs(position)` when
+that is larger. This function lives in `crates/vt-core/src/reconciler.rs` and is the only
+quantity-rounding function in the code base.
 
 ### 4.4 What the reconciler does not do
 
@@ -275,7 +288,7 @@ no intent.
 
 **E8. A full exit is never blocked.** Equity 100,000 (tolerance 250). Holding 0.3 of a symbol at
 price 10 (value 3), target 0 -> `SELL 0.3` is emitted although the value is below both the
-tolerance and `min_notional`.
+tolerance and `min_notional`. A position under one lot cannot be ordered (E12).
 
 **E9. Held symbol without a price.** A symbol with a position has no bar on the decision bar ->
 `Rejection(NO_PRICE)`, no exception, no order.
@@ -283,6 +296,28 @@ tolerance and `min_notional`.
 **E10. Average cost and PnL.** Buy 2 at 100, buy 2 at 110 (average 105), sell 3 at 120, fee 0:
 realized `3 * (120 - 105) = 45`; remaining 1 at average 105. Then sell 3 at 100 (flip): the closed
 part is 1 unit, `1 * (100 - 105) = -5`; new position -2 at average 100.
+
+**E11. A partial reduction on the grid.** Lot 0.01, holding 59.95 at price 100, target 40.00. The
+change `40.00 - 59.95` is `-19.950000000000003` in binary -> `SELL 19.95`, no rejection. A short of
+-59.95 with target -40.00 -> `BUY 19.95`.
+
+**E12. A venue position off the grid.** Lot 0.00001, `min_notional` 5, holding 0.07765227 at price
+64,321.5, target 0 -> `SELL 0.07765`; the rest stays held. Holding 0.00000227, target 0 -> no
+intent and `Rejection(BELOW_MIN_QTY, wanted -0.00000227, allowed 0)`. At lot 100: holding 150,
+target 0 -> `SELL 100`; holding 50, target 0 -> `BELOW_MIN_QTY(wanted -50, allowed 0)`; holding
+150, target 100 -> the change rounds to 0: no intent and no rejection; holding 1,050, target 500
+-> `SELL 500`.
+
+**E13. A reversal off the grid.** `allow_short: true`, lot 0.00001, holding 0.07765227 at price
+64,321.5, target -0.05 -> `SELL 0.07765`, then `SELL 0.05`.
+
+**E14. One lot at tolerance 0.** Lot 0.01, price 100, `rebalance_tolerance_pct` 0. Holding 40.00,
+target 40.01 -> `BUY 0.01`; holding 40.01, target 40.00 -> `SELL 0.01`. Holding `0.1 + 0.2`
+(`0.30000000000000004`), target 0.3 -> no intent and no rejection.
+
+**E15. A large order keeps every lot.** Lot 0.00001, price 1, `rebalance_tolerance_pct` 0. Flat,
+target 776.79936 -> `BUY 776.79936`; holding 776.79936, target 0 -> `SELL 776.79936`; target 500
+-> `SELL 276.79936`.
 
 ## 6. Acceptance checklist
 
@@ -297,6 +332,8 @@ part is 1 unit, `1 * (100 - 105) = -5`; new position -2 at average 100.
 - [ ] A symbol with no price on the decision bar is skipped with `NO_PRICE` and does not raise.
 - [ ] Quantity rounding exists in exactly one function.
 - [ ] Per-symbol `lot_size`, `min_qty`, `min_notional` from the instruments table override the profile defaults.
+- [ ] Examples E11 to E15 are unit tests.
+- [ ] Every order quantity is a whole number of lots or exactly the position it closes, and no reduction exceeds the position.
 
 ## 7. Tasks
 
