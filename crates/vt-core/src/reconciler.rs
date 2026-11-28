@@ -820,10 +820,8 @@ mod tests {
             one(account(), 40.01, 40.0, 100.0, &config),
             (vec![-0.01], Vec::new())
         );
-        let (mut noisy, rules) = account();
-        noisy.apply_trade("A", 0.1, 100.0, 0.0);
         assert_eq!(
-            one((noisy, rules), 0.2, 0.3, 100.0, &config),
+            one(account(), 0.1 + 0.2, 0.3, 100.0, &config),
             (Vec::new(), Vec::new())
         );
     }
@@ -844,6 +842,108 @@ mod tests {
         assert_eq!(
             one(account(), 776.79936, 500.0, 1.0, &config),
             (vec![-276.79936], Vec::new())
+        );
+    }
+
+    /// The review's reproduction of the residue after a large reduction (E16).
+    mod reviewer_reproduction {
+        use crate::{account::Account, profile::MarketProfile, reconciler::*};
+        use crate::{rules::SymbolRules, sim_account::SimAccount};
+        use std::{collections::BTreeMap, sync::Arc};
+
+        #[test]
+        fn an_exit_after_a_large_reduction_ends_flat() {
+            let p = Arc::new(
+                MarketProfile::from_dict(&serde_json::json!({
+                    "market_id": "t", "currency": "USDT", "timezone": "UTC",
+                    "trading_sessions": ["00:00-24:00"], "trading_days_per_year": 365,
+                    "allow_short": false, "max_leverage": 1.0, "lot_size": 0.00001,
+                    "min_notional": 5.0, "taker_fee_bps": 10.0
+                }))
+                .unwrap(),
+            );
+            let mut account = SimAccount::new(p.clone(), 10_000.0, None, 0.002).unwrap();
+            account.apply_trade("A", 1000.0, 1.0, 0.0);
+            account.apply_trade("A", -999.999, 1.0, 0.0);
+            let prices = BTreeMap::from([("A".to_owned(), 1.0)]);
+            let (intents, _) = reconcile(
+                &BTreeMap::new(),
+                &prices,
+                &account,
+                &SymbolRules::from_profile(&p),
+                &ReconcileConfig::default(),
+                0,
+            );
+            for i in &intents {
+                account.apply_trade("A", i.delta_qty, 1.0, 0.0);
+            }
+            assert_eq!(account.position_qty("A"), 0.0, "{intents:?}");
+        }
+    }
+
+    /// E16, R2: after a large reduction the change to a new target is on the grid.
+    #[test]
+    fn e16_a_change_after_a_large_reduction_is_on_the_grid() {
+        let (mut account, rules) = setup(false, 0.00001, 0.0, 10_000.0);
+        account.apply_trade("A", 1_000.0, 1.0, 0.0);
+        account.apply_trade("A", -999.999, 1.0, 0.0);
+        let prices = [("A", 1.0)];
+        let equity = account.equity(&map(&prices));
+        let weight = 0.0005 / equity;
+        let (intents, rejections) =
+            run_with(&account, &rules, &[("A", weight)], &prices, &no_tolerance());
+        let deltas: Vec<f64> = intents.iter().map(|i| i.delta_qty).collect();
+        assert_eq!(deltas.len(), 1, "{intents:?} {rejections:?}");
+        assert_eq!(deltas[0].to_bits(), (-0.0005f64).to_bits());
+        account.apply_trade("A", deltas[0], 1.0, 0.0);
+        assert_eq!(account.position_qty("A").to_bits(), 0.0005f64.to_bits());
+    }
+
+    /// Reconciles `A` at price 1 and tolerance 0 to `target` units and fills every intent at
+    /// the profile fee.
+    fn rebalance_to(account: &mut SimAccount, rules: &SymbolRules, target: f64) {
+        let prices = [("A", 1.0)];
+        let equity = account.equity(&map(&prices));
+        let targets: Vec<(&str, f64)> = if target == 0.0 {
+            Vec::new()
+        } else {
+            vec![("A", target / equity)]
+        };
+        let (intents, _) = run_with(account, rules, &targets, &prices, &no_tolerance());
+        for intent in &intents {
+            let fee = account.profile().taker_fee(intent.delta_qty.abs());
+            account.apply_trade(&intent.symbol, intent.delta_qty, 1.0, fee);
+        }
+    }
+
+    /// A large position reduced to a few lots exits flat in three tries, at every lot.
+    #[test]
+    fn exits_after_large_reductions_end_flat() {
+        let mut held = Vec::new();
+        for lot in [0.001, 0.00001, 1e-8] {
+            for d in 5..=9u32 {
+                for i in 0..1_000i64 {
+                    let first_lots = (10i64.pow(d) + 9 * i * 10i64.pow(d - 3)) as f64;
+                    let rest_lots = 1 + (7_919 * i) % 3_981;
+                    let first = first_lots * lot;
+                    let (mut account, rules) = setup(false, lot, 0.0, 3.0 * first + 1_000.0);
+                    rebalance_to(&mut account, &rules, first);
+                    rebalance_to(&mut account, &rules, rest_lots as f64 * lot);
+                    for _ in 0..3 {
+                        rebalance_to(&mut account, &rules, 0.0);
+                    }
+                    let left = account.position_qty("A");
+                    if left != 0.0 {
+                        held.push((lot, d, i, left));
+                    }
+                }
+            }
+        }
+        assert!(
+            held.is_empty(),
+            "{} of 15000 held: {:?}",
+            held.len(),
+            &held[..held.len().min(5)]
         );
     }
 
