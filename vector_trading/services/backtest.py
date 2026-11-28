@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
 from vector_trading import _core
-from vector_trading.errors import AlphaNotFoundError, ConfigError, LookaheadBiasError
+from vector_trading.errors import (
+    AlphaNotFoundError,
+    ConfigError,
+    LookaheadBiasError,
+    StoreError,
+)
 from vector_trading.host import evaluate, get_alpha, load_source, registry, resolve_params
 from vector_trading.services import data as data_service
 from vector_trading.services import profiles as profile_service
@@ -19,11 +26,66 @@ from vector_trading.services.store import Store, new_run_id
 Progress = Callable[[str, float, str], None]
 
 
+def canonical_json(value: Any) -> str:
+    """JSON with sorted keys and no spaces, so equal values give equal text."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def config_key(fields: dict[str, Any]) -> tuple[str, str]:
+    """``(config_hash, config_json)``: the sha256 of the canonical JSON of ``fields``."""
+    text = canonical_json(fields)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest(), text
+
+
+def params_hash(params: Any) -> str:
+    """The first 16 hex characters of the sha256 of the canonical parameters JSON."""
+    return hashlib.sha256(canonical_json(params).encode("utf-8")).hexdigest()[:16]
+
+
+def engine_version() -> str:
+    """``vector_trading.__version__``, read when a run starts."""
+    import vector_trading
+
+    return str(vector_trading.__version__)
+
+
+def run_inputs(
+    kind: str,
+    spec: Any,
+    request: dict[str, Any],
+    dataset_id: str,
+    fingerprint: str,
+    profile_id: str,
+    profile: Any,
+    config: Any,
+    risk: Any,
+) -> dict[str, Any]:
+    """What goes into ``config_hash`` for every kind (Spec 12 section 5.2). The kind, the
+    dataset and profile names, the symbols, the end of the range and the sectors are added
+    because they change the result too. Callers add parameters or grid, constraint and split."""
+    window = request.get("range") or {}
+    return {
+        "kind": kind,
+        "alpha": spec.name,
+        "source_sha": spec.source_hash or registry.source_hash(request.get("source") or ""),
+        "dataset": dataset_id,
+        "data_fingerprint": fingerprint,
+        "profile_id": profile_id,
+        "profile": profile.to_dict(),
+        "config": config.to_dict(),
+        "risk": risk.to_dict(),
+        "symbols": window.get("symbols"),
+        "to": window.get("to"),
+        "sectors": request.get("sectors") or None,
+        "engine_version": engine_version(),
+    }
+
+
 def _iso(value: Any) -> Any:
     return value.strftime("%Y-%m-%dT%H:%M:%SZ") if isinstance(value, datetime) else value
 
 
-def _table(columns: dict[str, list[Any]] | None) -> dict[str, list[Any]] | None:
+def iso_table(columns: dict[str, list[Any]] | None) -> dict[str, list[Any]] | None:
     if columns is None:
         return None
     return {k: [_iso(v) for v in values] for k, values in columns.items()}
@@ -107,6 +169,18 @@ def precheck(
     return config.check_samples
 
 
+def _reused(store: Store, config_hash: str, params: Any) -> dict[str, Any] | None:
+    """The stored result of a succeeded backtest with this hash, marked ``reused``."""
+    found = store.find_by_config_hash(config_hash, "backtest")
+    if found is None:
+        return None
+    try:
+        body = json.loads(store.get_artifact(found, params_hash(params), "main", "result"))
+    except StoreError:
+        return None
+    return {**body, "run_id": found, "reused": True}
+
+
 def run_backtest(
     settings: Settings,
     store: Store,
@@ -114,8 +188,13 @@ def run_backtest(
     cancel: Any = None,
     progress: Progress | None = None,
     run_id: str | None = None,
+    reuse: bool = False,
 ) -> dict[str, Any]:
-    """Run one backtest and store it. Returns ``{run_id, metrics, ...}``."""
+    """Run one backtest and store it. Returns ``{run_id, metrics, ...}``.
+
+    With ``reuse`` a stored run is looked up by ``config_hash`` first, and when a succeeded one
+    exists its result is returned with ``reused: True`` and nothing runs (Spec 12 section 5.2).
+    """
     report: Progress = progress or (lambda stage, percent, label: None)
     token = cancel or _core.CancelToken()
     run_id = run_id or new_run_id()
@@ -125,6 +204,28 @@ def run_backtest(
     profile_id = request.get("profile") or "binance_spot"
     info = data_service.dataset_info(settings, dataset_id)
     save = request.get("save", True)
+    version = engine_version()
+    report("load", 5.0, dataset_id)
+    failure: Exception | None = None
+    key: tuple[str, str] | None = None
+    try:
+        df, trading = window_service.load_window(settings, dataset_id, request)
+        profile = profile_service.get_profile(settings, profile_id)
+        config = _core.BacktestConfig.from_dict(trading)
+        risk = _core.RiskConfig.from_dict(request.get("risk") or {})
+        params = resolve_params(spec, request.get("params"))
+        inputs = run_inputs(
+            "backtest", spec, request, dataset_id, info["fingerprint"], profile_id, profile,
+            config, risk,
+        )  # fmt: skip
+        key = config_key({**inputs, "params": params, "split": None})
+    except Exception as exc:  # recorded as the run's failure below
+        failure = exc
+    if reuse and save and key is not None:
+        found = _reused(store, key[0], params)
+        if found is not None:
+            report("done", 100.0, f"reused run {found['run_id']}")
+            return found
     if save:
         store.create_run(
             run_id,
@@ -135,21 +236,20 @@ def run_backtest(
             dataset=dataset_id,
             dataset_fingerprint=info["fingerprint"],
             profile=profile_id,
+            config_hash=key[0] if key else None,
+            config_json=key[1] if key else None,
+            engine_version=version,
         )
     try:
-        report("load", 5.0, dataset_id)
+        if failure is not None:
+            raise failure
         token.check()
-        df, trading = window_service.load_window(settings, dataset_id, request)
-        profile = profile_service.get_profile(settings, profile_id)
-        config = _core.BacktestConfig.from_dict(trading)
-        risk = _core.RiskConfig.from_dict(request.get("risk") or {})
         report("check", 15.0, "look-ahead pre-check")
         token.check()
         check_bars = precheck(settings, request, config)
         report("alpha", 25.0, spec.name)
         token.check()
         started = time.monotonic()
-        params = resolve_params(spec, request.get("params"))
         weights = evaluate(spec, df, params)
         alpha_ms = int((time.monotonic() - started) * 1000)
         report("simulate", 55.0, f"alpha evaluated in {alpha_ms} ms")
@@ -167,12 +267,33 @@ def run_backtest(
         report("store", 90.0, "")
         diagnostics = {**result.diagnostics, "alpha_ms": alpha_ms}
         series = {
-            "equity": _table(result.equity),
-            "trades": _table(result.trades),
-            "positions": _table(result.positions),
+            "equity": iso_table(result.equity),
+            "trades": iso_table(result.trades),
+            "positions": iso_table(result.positions),
         }
         duration = int((time.monotonic() - began) * 1000)
+        out = {
+            "run_id": run_id,
+            "alpha": spec.name,
+            "alpha_name": spec.name,
+            "dataset": dataset_id,
+            "profile": profile_id,
+            "params": params,
+            "data_fingerprint": info["fingerprint"],
+            "engine_version": version,
+            "currency": profile.currency,
+            "period": _period(result),
+            "metrics": result.metrics,
+            "trades_count": int(result.metrics["trades"] or 0),
+            "diagnostics": diagnostics,
+            "events": result.events,
+            "assumptions": result.assumptions(),
+            "duration_ms": duration,
+            "saved": bool(save),
+            "equity": series["equity"] if not save else None,
+        }
         if save:
+            body = canonical_json({k: v for k, v in out.items() if k != "equity"})
             store.finish_run(
                 run_id,
                 "succeeded",
@@ -181,24 +302,10 @@ def run_backtest(
                 diagnostics=diagnostics,
                 events=result.events,
                 series={k: v for k, v in series.items() if v is not None},
+                artifacts=[(params_hash(params), "main", "result", "json", body.encode("utf-8"))],
             )
         report("done", 100.0, "")
-        return {
-            "run_id": run_id,
-            "alpha": spec.name,
-            "dataset": dataset_id,
-            "profile": profile_id,
-            "params": params,
-            "currency": profile.currency,
-            "period": _period(result),
-            "metrics": result.metrics,
-            "trades_count": int(result.metrics["trades"] or 0),
-            "diagnostics": diagnostics,
-            "assumptions": result.assumptions(),
-            "duration_ms": duration,
-            "saved": bool(save),
-            "equity": series["equity"] if not save else None,
-        }
+        return out
     except BaseException as exc:
         if save:
             cancelled = type(exc).__name__ == "CancelledError"

@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import io
+import time
 from typing import Any
+
+import polars as pl
 
 from vector_trading import _core
 from vector_trading.errors import ConfigError
-from vector_trading.host import evaluate
+from vector_trading.host import evaluate, resolve_params
 from vector_trading.services import backtest as backtest_service
+from vector_trading.services import data as data_service
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import window as window_service
 from vector_trading.services.backtest import Progress
 from vector_trading.services.settings import Settings
+from vector_trading.services.store import Store, new_run_id
 
 #: The only risk fields the raw variant keeps: the mandate.
 MANDATE = ("position_mode", "max_gross_leverage")
@@ -30,34 +36,131 @@ def _benchmark_weights(df: Any, benchmark: str) -> Any:
     )
 
 
+def _parquet(columns: dict[str, list[Any]]) -> bytes:
+    """A table as Parquet with zstd compression (the ``parquet+zstd`` artifact format)."""
+    buffer = io.BytesIO()
+    pl.DataFrame(columns).write_parquet(buffer, compression="zstd")
+    return buffer.getvalue()
+
+
 def compare_backtest(
     settings: Settings,
     request: dict[str, Any],
     benchmark: str | None = None,
     cancel: Any = None,
     progress: Progress | None = None,
+    store: Store | None = None,
 ) -> dict[str, Any]:
-    """Run the alpha raw and managed, and a benchmark, on one panel. Nothing is stored."""
+    """Run the alpha raw and managed, and a benchmark, on one panel.
+
+    With a ``store`` the comparison is stored as one run of kind ``compare``: its ``raw``,
+    ``managed`` and ``benchmark`` variants are artifacts (Spec 12 section 5.3), each a ``result``
+    JSON and its ``equity``, ``trades`` and ``positions`` tables. Without one nothing is stored.
+    """
     report: Progress = progress or (lambda stage, percent, label: None)
     token = cancel or _core.CancelToken()
+    began = time.monotonic()
     spec = backtest_service.resolve_alpha(settings, request)
     dataset_id = backtest_service.dataset_for(settings, spec, request)
+    profile_id = request.get("profile") or "binance_spot"
     report("load", 5.0, dataset_id)
     df, trading = window_service.load_window(settings, dataset_id, request)
-    profile = profile_service.get_profile(settings, request.get("profile") or "binance_spot")
+    profile = profile_service.get_profile(settings, profile_id)
     config = _core.BacktestConfig.from_dict(trading)
     user_risk = dict(request.get("risk") or {})
     raw_risk = {k: v for k, v in user_risk.items() if k in MANDATE}
     sectors = request.get("sectors") or None
+    symbols = sorted(set(df["symbol"].to_list()))
+    chosen = benchmark or ("equal_weight" if len(symbols) > 1 else f"buy_hold:{symbols[0]}")
+    run_id: str | None = None
+    params = resolve_params(spec, request.get("params"))
+    tag = backtest_service.params_hash(params)
+    if store is not None:
+        info = data_service.dataset_info(settings, dataset_id)
+        inputs = backtest_service.run_inputs(
+            "compare", spec, request, dataset_id, info["fingerprint"], profile_id, profile,
+            config, _core.RiskConfig.from_dict(user_risk),
+        )  # fmt: skip
+        key = backtest_service.config_key(
+            {**inputs, "params": params, "split": None, "benchmark": chosen}
+        )
+        run_id = new_run_id()
+        store.create_run(
+            run_id, "compare", {**request, "benchmark": chosen}, alpha=spec.name,
+            source_hash=inputs["source_sha"], dataset=dataset_id,
+            dataset_fingerprint=info["fingerprint"], profile=profile_id, config_hash=key[0],
+            config_json=key[1], engine_version=inputs["engine_version"],
+        )  # fmt: skip
+    try:
+        variants, tables = _simulate_variants(
+            df, request, spec, profile, config, user_risk, raw_risk, sectors, chosen, token,
+            report,
+        )  # fmt: skip
+        result: dict[str, Any] = {
+            "alpha": spec.name,
+            "dataset": dataset_id,
+            "profile": profile_id,
+            "benchmark": chosen,
+            "variants": variants,
+        }
+        if store is not None and run_id is not None:
+            artifacts = []
+            for name, body in variants.items():
+                text = backtest_service.canonical_json(body).encode("utf-8")
+                artifacts.append((tag, name, "result", "json", text))
+                for kind, columns in tables[name].items():
+                    artifacts.append((tag, name, kind, "parquet+zstd", _parquet(columns)))
+            managed = variants["managed"]
+            store.finish_run(
+                run_id,
+                "succeeded",
+                int((time.monotonic() - began) * 1000),
+                metrics=managed["metrics"],
+                diagnostics={
+                    **managed["diagnostics"],
+                    "benchmark": chosen,
+                    "variants": list(variants),
+                },
+                events=managed["events"],
+                artifacts=artifacts,
+            )
+            result = {"run_id": run_id, "params_hash": tag, **result}
+        report("done", 100.0, "")
+        return result
+    except BaseException as exc:
+        if store is not None and run_id is not None:
+            cancelled = type(exc).__name__ == "CancelledError"
+            store.finish_run(
+                run_id,
+                "cancelled" if cancelled else "failed",
+                int((time.monotonic() - began) * 1000),
+                error=None if cancelled else f"{type(exc).__name__}: {exc}",
+            )
+        raise
+
+
+def _simulate_variants(
+    df: Any,
+    request: dict[str, Any],
+    spec: Any,
+    profile: Any,
+    config: Any,
+    user_risk: dict[str, Any],
+    raw_risk: dict[str, Any],
+    sectors: Any,
+    chosen: str,
+    token: Any,
+    report: Progress,
+) -> tuple[dict[str, Any], dict[str, dict[str, dict[str, list[Any]]]]]:
+    """``(variants, tables)``: each variant's metrics, diagnostics and events, and its tables."""
     report("alpha", 20.0, spec.name)
     weights = evaluate(spec, df, request.get("params"))
     variants: dict[str, Any] = {}
+    tables: dict[str, dict[str, dict[str, list[Any]]]] = {}
     plan: list[tuple[str, Any, dict[str, Any]]] = [
         ("raw", weights, raw_risk),
         ("managed", weights, user_risk),
     ]
-    symbols = sorted(set(df["symbol"].to_list()))
-    chosen = benchmark or ("equal_weight" if len(symbols) > 1 else f"buy_hold:{symbols[0]}")
     if chosen != "none":
         plan.append(("benchmark", _benchmark_weights(df, chosen), raw_risk))
     for i, (name, w, risk) in enumerate(plan):
@@ -77,11 +180,13 @@ def compare_backtest(
             "diagnostics": result.diagnostics,
             "events": result.events,
         }
-    report("done", 100.0, "")
-    return {
-        "alpha": spec.name,
-        "dataset": dataset_id,
-        "profile": request.get("profile") or "binance_spot",
-        "benchmark": chosen,
-        "variants": variants,
-    }
+        tables[name] = {
+            kind: table
+            for kind, table in (
+                ("equity", backtest_service.iso_table(result.equity)),
+                ("trades", backtest_service.iso_table(result.trades)),
+                ("positions", backtest_service.iso_table(result.positions)),
+            )
+            if table is not None
+        }
+    return variants, tables

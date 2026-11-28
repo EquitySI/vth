@@ -334,6 +334,23 @@ def _iso(value: Any) -> str:
     return str(value.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
 
+def _reused(store: Store, config_hash: str) -> dict[str, Any] | None:
+    """The result of a succeeded optimization with this hash, marked ``reused``."""
+    found = store.find_by_config_hash(config_hash, "optimization")
+    if found is None:
+        return None
+    run = store.get_run(found)
+    steps = store.get_series(found, "steps") or []
+    best = next((s for s in steps if s.get("eligible") and s.get("rank") is not None), None)
+    return {
+        "run_id": found,
+        "summary": run["metrics"],
+        "best_params": best["params"] if best else None,
+        "duration_ms": run["duration_ms"],
+        "reused": True,
+    }
+
+
 def run_optimization(
     settings: Settings,
     store: Store,
@@ -341,8 +358,13 @@ def run_optimization(
     cancel: Any = None,
     progress: Progress | None = None,
     run_id: str | None = None,
+    reuse: bool = False,
 ) -> dict[str, Any]:
-    """Run a grid search and store it as a run of kind ``optimization``."""
+    """Run a grid search and store it as a run of kind ``optimization``.
+
+    With ``reuse`` a succeeded run with the same ``config_hash`` is returned with
+    ``reused: True`` instead (Spec 12 section 5.2).
+    """
     report: Progress = progress or (lambda stage, percent, label: None)
     token = cancel or _core.CancelToken()
     run_id = run_id or new_run_id()
@@ -367,15 +389,50 @@ def run_optimization(
     dataset_id = backtest_service.dataset_for(settings, spec, request)
     profile_id = request.get("profile") or "binance_spot"
     info = data_service.dataset_info(settings, dataset_id)
-    store.create_run(
-        run_id, "optimization", request, alpha=spec.name, dataset=dataset_id,
-        dataset_fingerprint=info["fingerprint"], profile=profile_id,
-    )  # fmt: skip
+    failure: Exception | None = None
+    key: tuple[str, str] | None = None
     try:
         df, base_config = window_service.load_window(settings, dataset_id, request)
         profile = profile_service.get_profile(settings, profile_id)
         risk = _core.RiskConfig.from_dict(request.get("risk") or {})
-        start = _core.BacktestConfig.from_dict(base_config).start
+        whole = _core.BacktestConfig.from_dict(base_config)
+        inputs = backtest_service.run_inputs(
+            "optimization", spec, request, dataset_id, info["fingerprint"], profile_id, profile,
+            whole, risk,
+        )  # fmt: skip
+        split = {
+            "no_split": no_split,
+            "test_frac": test_frac,
+            "test_start": request.get("test_start"),
+        }
+        key = backtest_service.config_key(
+            {
+                **inputs,
+                "grid": request.get("grid") or {},
+                "combinations": combos,
+                "constraint": request.get("constraint"),
+                "split": split,
+                "objective": objective,
+                "min_trades": min_trades,
+            }
+        )
+    except Exception as exc:  # recorded as the run's failure below
+        failure = exc
+    if reuse and key is not None:
+        found = _reused(store, key[0])
+        if found is not None:
+            report("done", 100.0, f"reused run {found['run_id']}")
+            return found
+    store.create_run(
+        run_id, "optimization", request, alpha=spec.name, dataset=dataset_id,
+        dataset_fingerprint=info["fingerprint"], profile=profile_id,
+        config_hash=key[0] if key else None, config_json=key[1] if key else None,
+        engine_version=backtest_service.engine_version(),
+    )  # fmt: skip
+    try:
+        if failure is not None:
+            raise failure
+        start = whole.start
         times = sorted(t for t in set(df["datetime"].to_list()) if start is None or t >= start)
         split_at: int | None = None
         if not no_split:
