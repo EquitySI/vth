@@ -255,7 +255,7 @@ section 7) does the same without writing a file.
 ## 6. CLI
 
 ```bash
-pbt alphas list [--alphas-dir DIR] [--json]
+pbt alphas list [--json]                          # alphas in VT_ALPHAS_DIR
 pbt alphas show sample_momentum [--json]          # description, parameters, lookback, file, source hash
 pbt alphas new my_alpha                           # writes alphas/my_alpha.py from a template
 pbt alphas lint alphas/my_alpha.py                # import check only, no import

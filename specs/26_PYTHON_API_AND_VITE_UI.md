@@ -474,8 +474,10 @@ decides a foreign origin (section 4.7, **Export paths**).
 two backtests overlap in Rust and interleave only in the user's Python alpha. A job has a
 `CancelToken`, a bounded event buffer (last 500 events, replayed to a late subscriber) and a state:
 `queued`, `running`, `succeeded`, `failed`, `cancelled`. Jobs live in memory; the stored result
-(a run) is durable in SQLite. On start-up, runs left `running` are marked `failed` with
-`interrupted`.
+(a run) is durable in SQLite. A run's row is inserted as `running` when its job starts and gets
+one end update when it ends; after that it is never updated. Every open of the store (the server at
+start-up, the CLI at its first store access) marks runs left `running` as `failed` with
+`interrupted` ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.1, D-96).
 
 ### 5.2 Alpha files
 
@@ -490,11 +492,16 @@ two backtests overlap in Rust and interleave only in the user's Python alpha. A 
 
 ### 5.3 Store
 
-One SQLite file (`data/vt.sqlite`, WAL mode). Tables: `runs` (id, kind, alpha, source_hash,
-params_json, dataset, dataset_fingerprint, profile, request_json, metrics_json, diagnostics_json,
-state, created, duration_ms), `run_series` (run_id, name, payload as compressed JSON or Parquet
-bytes: equity, trades, positions, weights), and the optimization tables of Spec 12. Schema changes
-are versioned SQL files applied at start-up.
+One SQLite file, `<VT_HOME>/data/vt.sqlite` or the file `VT_DB_PATH` names, in WAL mode. Today it
+has the version 1 tables of [Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.3: `runs` (id,
+kind, alpha, source_hash, dataset, dataset_fingerprint, profile, state, created, duration_ms,
+request_json, metrics_json, diagnostics_json, events_json, error) and `run_series` (run_id, name,
+payload as zlib-compressed JSON: equity, trades, positions, or the steps of an optimization). The
+contract (D-96, not built) adds version 2: `schema_migrations`, the `runs` columns config_hash,
+config_json and engine_version, and the tables `run_steps` and `run_artifacts`. Numbered SQL files
+in `vector_trading/services/migrations/` are applied when the store opens; a database without
+`schema_migrations` that has exactly the version 1 tables is treated as version 1 and upgraded in
+place, and an unknown shape raises `StoreError` (Spec 12 section 5.5).
 
 ### 5.6 Library and pool (`library.py`, `pool.py`)
 

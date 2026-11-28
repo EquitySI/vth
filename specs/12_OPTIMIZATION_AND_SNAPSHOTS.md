@@ -149,33 +149,89 @@ def optimize(
 `OptimizationResult` has `steps` (list of step records), `best`, `overfit` (section 3.1),
 `ranking_table()`, `to_dict()`.
 
-## 5. Snapshot store (`store/snapshots.py`)
+## 5. Run store (`vector_trading/services/store.py`)
+
+[D-96](24_DECISIONS_AND_OPEN_QUESTIONS.md) settles this contract. Each part says what today's code
+does and what later work builds.
 
 ### 5.1 Design
 
-- One SQLite file, by default `./alpha.sqlite3`. Opened in WAL mode so a reader (for example the
-  web UI) can list runs while the CLI writes.
-- A run and all its steps and artifacts are written in **one transaction** when the run finishes.
-  A crashed run leaves nothing behind.
-- Rows are never updated. The only destructive operation is `delete_run`, called by an explicit
-  user command.
-- The schema is created and upgraded by numbered SQL files in `crates/vt-io/migrations/`. On open, missing
-  migrations are applied in order. A database with a newer schema than the code raises `StoreError`.
+- **Location.** One SQLite file, `<VT_HOME>/data/vt.sqlite`, where `VT_HOME` defaults to the current
+  directory. The env var `VT_DB_PATH` names another file. `--home DIR` sets the home and ignores
+  `VT_DB_PATH` ([Spec 02](02_ARCHITECTURE.md) section 6). The file is opened in WAL mode with
+  `PRAGMA foreign_keys = ON`, so a reader (for example the web UI) can list runs while another
+  process writes. Built today.
+- **Lifecycle.** Built today ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 5.1):
+  1. When a run starts, its `runs` row is inserted with `state = 'running'` and `created`.
+  2. When it ends, that row gets one end update: `state` becomes `succeeded`, `failed` or
+     `cancelled`, with `duration_ms`, the metrics, diagnostics, events and `error`. Its series, steps
+     and artifacts are written in the same transaction.
+  3. Every open of the store marks each row still `running` as `failed` with
+     `error = 'interrupted'`. A crashed run therefore leaves a failed row and no series.
+  These are the only writes to a row. After its end update a row is never updated. The only
+  destructive operation is `delete_run`, called by an explicit user command, and it removes the
+  run's series, steps and artifacts with it (`ON DELETE CASCADE`). Today step 3 also runs when
+  another process still runs a job, so that run shows `failed` until its end update replaces it.
+- **Versions.** Contract, not built: the schema is made and upgraded by numbered SQL files
+  `vector_trading/services/migrations/NNNN_<name>.sql`, and each applied version is a row of
+  `schema_migrations`. `0001` is the version 1 baseline of section 5.3, so a new file and an
+  upgraded file reach the same shape. On open the store follows section 5.5. Today the store runs
+  `CREATE TABLE IF NOT EXISTS` for the version 1 tables and has no version table.
+  `crates/vt-io/migrations/0001_init.sql` is read by no store code and is not version 1 of this
+  store.
 
 ### 5.2 Identity and reproducibility
 
-| Field | Definition |
-|---|---|
-| `id` | 16 random hex characters. Any unique prefix of at least 4 characters is accepted wherever a run id is expected. |
-| `config_hash` | sha256 of the canonical JSON of: alpha name, alpha source sha, parameters or grid, constraint, profile dict, `BacktestConfig`, `RiskConfig`, split settings, data fingerprint, engine version |
-| `data_fingerprint` | `"vt1:" + sha256(...)` of the file content (files up to 256 MB) or of size plus first and last 64 MB (larger files); see `data/fingerprint.py` |
-| `engine_version` | `vector_trading.__version__` |
+| Field | Definition | Today |
+|---|---|---|
+| `id` | 16 random hex characters. Any unique prefix of at least 4 characters is accepted wherever a run id is expected. | `r_` (backtest) or `o_` (optimization) plus 8 hex characters, matched exactly. Stored ids keep their form, and a prefix lookup matches them too. |
+| `kind` | `backtest`, `optimize` or `compare`. `optimization` is an alias of `optimize`: stored rows keep the value, and the store and its readers report and filter it as `optimize`. New rows write `optimize`. | `backtest` and `optimization` are written; `compare` is not stored. |
+| `config_hash` | sha256 of the canonical JSON of: alpha name, alpha source sha, parameters or grid, constraint, profile dict, `BacktestConfig`, `RiskConfig`, split settings, data fingerprint, engine version. Stored with that JSON as `config_json`. | Not stored. |
+| `data_fingerprint` | `"vt1:" + sha256(...)` of the file content (files up to 256 MB) or of size plus first and last 64 MB (larger files), stored in the column `dataset_fingerprint`. | The first 16 hex characters of the sha256 of the file, without `vt1:`. Stored values keep that form. |
+| `engine_version` | `vector_trading.__version__` | Not stored. |
 
 Reuse: before running, `pbt backtest` and `pbt optimize` look up `config_hash`. If a run with the
 same hash exists, the stored result is printed with a notice (`reused run 3fa2...`) and nothing is
-recomputed. `--rerun` forces a new run.
+recomputed. `--rerun` forces a new run. A run stored before version 2 has no `config_hash`, so it
+is never reused. Not built today.
 
-### 5.3 Schema (`crates/vt-io/migrations/0001_init.sql`)
+### 5.3 Schema
+
+**Version 1, the baseline.** The tables and columns that today's code creates: run
+`Store(path)` and `sqlite_master` lists the tables `runs` and `run_series`, the indexes `runs_alpha`
+and `runs_created`, and the automatic primary key indexes.
+
+```sql
+CREATE TABLE runs (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,                  -- 'backtest' | 'optimization' today
+    alpha TEXT,
+    source_hash TEXT,
+    dataset TEXT,
+    dataset_fingerprint TEXT,
+    profile TEXT,
+    state TEXT NOT NULL,                 -- 'running' | 'succeeded' | 'failed' | 'cancelled'
+    created TEXT NOT NULL,               -- ISO-8601 UTC, '%Y-%m-%dT%H:%M:%SZ'
+    duration_ms INTEGER,
+    request_json TEXT NOT NULL,
+    metrics_json TEXT,
+    diagnostics_json TEXT,
+    events_json TEXT,
+    error TEXT
+);
+CREATE INDEX runs_alpha ON runs(alpha);
+CREATE INDEX runs_created ON runs(created DESC);
+CREATE TABLE run_series (
+    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,                  -- 'equity' | 'trades' | 'positions' | 'steps'
+    payload BLOB NOT NULL,               -- zlib-compressed JSON
+    PRIMARY KEY (run_id, name)
+);
+```
+
+**Version 2, the contract.** Not built. It only adds: no table, column or row of version 1 is
+dropped, renamed, rewritten or moved. Every added `runs` column may be `NULL`, which is its value
+for a run stored before version 2.
 
 ```sql
 CREATE TABLE schema_migrations (
@@ -183,32 +239,10 @@ CREATE TABLE schema_migrations (
     applied_at  TEXT NOT NULL
 );
 
-CREATE TABLE runs (
-    id                TEXT PRIMARY KEY,
-    kind              TEXT NOT NULL CHECK (kind IN ('backtest','optimize','compare')),
-    created_at        TEXT NOT NULL,          -- ISO-8601 UTC
-    alpha_name        TEXT NOT NULL,
-    alpha_source_sha  TEXT NOT NULL,
-    profile_id        TEXT NOT NULL,
-    data_path         TEXT NOT NULL,
-    data_fingerprint  TEXT NOT NULL,
-    data_start        TEXT NOT NULL,
-    data_end          TEXT NOT NULL,
-    symbols           INTEGER NOT NULL,
-    bar_interval      TEXT NOT NULL,
-    engine_version    TEXT NOT NULL,
-    config_hash       TEXT NOT NULL,
-    config_json       TEXT NOT NULL,          -- everything that went into config_hash
-    objective         TEXT,                   -- NULL for kind = 'backtest'
-    combinations      INTEGER NOT NULL DEFAULT 1,
-    split_at          TEXT,                   -- first test bar; NULL when not split
-    best_params_hash  TEXT,
-    overfit_json      TEXT,                   -- section 3.1; NULL when not an optimization
-    checked           INTEGER NOT NULL,       -- 1 if the prefix pre-check ran and passed
-    unsafe_imports    INTEGER NOT NULL DEFAULT 0,
-    seconds           REAL NOT NULL,
-    note              TEXT
-);
+ALTER TABLE runs ADD COLUMN config_hash TEXT;
+ALTER TABLE runs ADD COLUMN config_json TEXT;      -- everything that went into config_hash
+ALTER TABLE runs ADD COLUMN engine_version TEXT;
+CREATE INDEX idx_runs_config_hash ON runs(config_hash);
 
 CREATE TABLE run_steps (
     run_id            TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -242,22 +276,32 @@ CREATE TABLE run_artifacts (
     PRIMARY KEY (run_id, params_hash, variant, artifact_type)
 );
 
-CREATE INDEX idx_runs_alpha_created ON runs(alpha_name, created_at);
-CREATE INDEX idx_runs_config_hash   ON runs(config_hash);
-CREATE INDEX idx_steps_run_rank     ON run_steps(run_id, rank);
+CREATE INDEX idx_steps_run_rank ON run_steps(run_id, rank);
 ```
 
-A single backtest is stored as a run with one step (`idx = 0`). A comparison is stored as one run
-with one step and artifacts for the variants `raw`, `managed` and `benchmark`.
+Where a run's data lives:
+
+| Data | Table |
+|---|---|
+| Run facts, state and timing | `runs`, columns of version 1 plus those of version 2 |
+| Series of a backtest (`equity`, `trades`, `positions`) | `run_series`, as today |
+| Steps of an optimization stored before version 2 | `run_series` row `steps`, kept and still read |
+| Steps of an optimization from version 2 on | `run_steps`, one row per combination |
+| Artifacts of an optimization step and the `raw`, `managed` and `benchmark` variants of a comparison | `run_artifacts` |
+
+`kind` has no `CHECK` constraint: SQLite cannot add one to an existing table without copying every
+row into a new table. The store checks the value it writes instead.
 
 ### 5.4 Python API
 
+The canonical class name is `SnapshotStore` ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) section 8).
+Today the class is `Store(path)` with `create_run` (step 1 of the lifecycle), `finish_run` (step 2),
+`get_run` (exact id), `list_runs`, `backtest_summaries`, `get_series` and `delete_run`. The
+contract adds:
+
 ```python
 class SnapshotStore:
-    def __init__(self, path: str = "alpha.sqlite3"): ...
-    def save_backtest(self, result: BacktestResult, *, note: str | None = None) -> str: ...
-    def save_comparison(self, result: ComparisonResult, *, note: str | None = None) -> str: ...
-    def save_optimization(self, result: OptimizationResult, *, note: str | None = None) -> str: ...
+    def __init__(self, path: Path): ...                                    # Settings.db_path
     def find_by_config_hash(self, config_hash: str) -> str | None: ...
     def get_run(self, run_id: str) -> RunRecord: ...                       # accepts a unique prefix
     def list_runs(self, *, alpha=None, profile=None, kind=None, since=None,
@@ -265,17 +309,34 @@ class SnapshotStore:
     def list_steps(self, run_id, *, order_by="rank", descending=False, min_trades=None,
                    eligible_only=False, page=1, page_size=20) -> Page[StepRecord]: ...
     def get_artifact(self, run_id, params_hash, variant, artifact_type) -> bytes: ...
-    def delete_run(self, run_id: str) -> None: ...
 ```
 
 `Page` has `items`, `page`, `page_size`, `total`. `order_by` accepts only known column names
-(checked against a fixed list, never interpolated from user text).
+(checked against a fixed list, never interpolated from user text). `list_steps` reads `run_steps`,
+or the `steps` series of a run stored before version 2.
 
-### 5.5 Existing prototype databases
+### 5.5 Opening an existing database
 
-A database created by the prototype has a different schema and no `schema_migrations` table. On
-open, the store raises `StoreError` telling the user to move or delete the file. No automatic
-conversion is provided; the old data lacks the fields needed for reproducibility.
+Contract, not built. On open the store reads `sqlite_master`, ignoring indexes and tables whose
+names start with `sqlite_`, and does the first case that applies:
+
+| The file | The store |
+|---|---|
+| does not exist, or has no table | applies every migration from `0001` |
+| has `schema_migrations` with a version newer than the code knows | raises `StoreError` and changes nothing |
+| has `schema_migrations`, and its tables and their column names are those of its recorded version | applies the missing migrations |
+| has no `schema_migrations`, a `runs` table with exactly the 15 version 1 column names (in any order), at most a `run_series` table with exactly its 3 version 1 column names, and no other table | treats it as version 1: records version 1, creates `run_series` if missing, then applies `0002` and later |
+| anything else | raises `StoreError` naming the file and saying to move it or set `VT_DB_PATH`, and changes nothing |
+
+The last case covers the prototype's database (`runs` with `created_at` and `alpha_name`)
+and a file that `scripts/seed_smoke_data.py` made from `crates/vt-io/migrations/0001_init.sql`: its
+`schema_migrations` records version 1, but its `runs` table has no `state` column. No automatic
+conversion is provided for either.
+
+Before the first migration on a file that has tables, the store copies the file next to itself as
+`<file name>.v<version>.bak` with SQLite's backup API; an existing copy of that name is kept. The
+whole upgrade runs in one transaction, so a failure leaves the file at its old version. The upgrade
+runs before step 3 of the lifecycle.
 
 ## 6. CLI
 
@@ -307,7 +368,7 @@ Train 2021-01-04 .. 2024-06-28 | Test 2024-07-01 .. 2025-12-31 | 60 combinations
 
 Rank correlation train vs test: 0.18
 WARNING: ranking does not hold out of sample; treat the best parameters as untrustworthy.
-Saved run 3fa2c81e0b7d4a66 to alpha.sqlite3
+Saved run 3fa2c81e0b7d4a66 to data/vt.sqlite
 ```
 
 ## 7. Acceptance checklist

@@ -228,9 +228,10 @@ own `package.json` under `web/`.
 
 | Item | Default | Override |
 |---|---|---|
-| Snapshot database | `./alpha.sqlite3` | `--database PATH` or env `VT_DATABASE` |
-| Alpha directory | `./alphas` | `--alphas-dir PATH` or env `VT_ALPHAS_DIR` |
-| User profiles directory | `./profiles` | `--profiles-dir PATH` or env `VT_PROFILES_DIR` |
+| Home | the current directory | env `VT_HOME`, or `--home DIR`, which also ignores the three variables below |
+| Run store database | `<VT_HOME>/data/vt.sqlite` | env `VT_DB_PATH` ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.1) |
+| Alpha directory | `<VT_HOME>/alphas` | env `VT_ALPHAS_DIR` |
+| User profiles directory | `<VT_HOME>/profiles` | env `VT_PROFILES_DIR` |
 | Default data panel | `./data/sample_crypto_panel.parquet` | `--data PATH` |
 | Paper trading state database (M5) | `./paper.sqlite3` | `--state PATH` |
 
