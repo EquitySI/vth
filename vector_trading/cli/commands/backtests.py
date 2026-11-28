@@ -31,6 +31,16 @@ def metrics_table(metrics: dict[str, Any]) -> str:
     return render.record(pairs)
 
 
+Rerun = Annotated[
+    bool, typer.Option("--rerun", help="Do not reuse an identical stored run; run it again.")
+]
+
+
+def _reuse_notice(env: Env, result: dict[str, Any]) -> None:
+    if result.get("reused"):
+        env.notice(f"reused run {result['run_id']} (identical inputs; --rerun runs it again)")
+
+
 def _events_line(events: list[dict[str, Any]]) -> str:
     if not events:
         return ""
@@ -77,6 +87,7 @@ def add(app: typer.Typer) -> None:
             bool, typer.Option("--no-check", help="Skip the look-ahead pre-check.")
         ] = False,
         no_save: Annotated[bool, typer.Option("--no-save", help="Do not store the run.")] = False,
+        rerun: Rerun = False,
     ) -> Result:
         """Run one backtest and store it."""
         from vector_trading.services import backtest as backtest_service
@@ -107,12 +118,15 @@ def add(app: typer.Typer) -> None:
             spec = backtest_service.resolve_alpha(env.settings, request)
             backtest_service.require_data(spec, request)
         result = backtest_service.run_backtest(
-            env.settings, env.store, request, cancel=env.cancel, progress=_progress(env)
+            env.settings,
+            env.store,
+            request,
+            cancel=env.cancel,
+            progress=_progress(env),
+            reuse=not rerun,
         )
-        events: list[dict[str, Any]] = []
-        if result["saved"]:
-            run = env.store.get_run(result["run_id"]) or {}
-            events = run.get("events") or []
+        _reuse_notice(env, result)
+        events: list[dict[str, Any]] = result.get("events") or []
         data = {**{k: v for k, v in result.items() if k != "equity"}, "events": events}
 
         def text() -> str:
@@ -190,7 +204,12 @@ def add(app: typer.Typer) -> None:
             flags=flags,
         )
         data = compare_service.compare_backtest(
-            env.settings, request, benchmark, cancel=env.cancel, progress=_progress(env)
+            env.settings,
+            request,
+            benchmark,
+            cancel=env.cancel,
+            progress=_progress(env),
+            store=env.store,
         )
 
         def text() -> str:
@@ -215,7 +234,7 @@ def add(app: typer.Typer) -> None:
                     ("benchmark", data["benchmark"]),
                 ]
             )
-            return render.join(head, render.table(rows, columns))
+            return render.join(head, render.table(rows, columns), f"run {data['run_id']}")
 
         return Result("vt.compare.v1", data, text)
 
@@ -404,6 +423,7 @@ def add(app: typer.Typer) -> None:
         trailing_stop: c.Trailing = None,
         stop_execution: c.StopExec = None,
         max_drawdown: c.MaxDd = None,
+        rerun: Rerun = False,
     ) -> Result:
         """Sweep alpha parameters with a train/test split."""
         from vector_trading.services import backtest as backtest_service
@@ -453,15 +473,17 @@ def add(app: typer.Typer) -> None:
             backtest_service.require_data(
                 backtest_service.resolve_alpha(env.settings, request), request
             )
-        run_id = new_run_id()
         result = optimize_service.run_optimization(
             env.settings,
             env.store,
             request,
             cancel=env.cancel,
             progress=_progress(env),
-            run_id=run_id,
+            run_id=new_run_id(),
+            reuse=not rerun,
         )
+        _reuse_notice(env, result)
+        run_id = result["run_id"]
         steps = env.store.get_series(run_id, "steps") or []
         shown = sorted((s for s in steps if s.get("rank") is not None), key=lambda s: s["rank"])[
             : max(top, 1)

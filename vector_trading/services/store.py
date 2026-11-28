@@ -27,6 +27,13 @@ CREATE TABLE schema_migrations (
 
 SORTABLE = {"created", "alpha", "duration_ms", "dataset", "profile"}
 
+#: The kinds the store writes (Spec 12 section 5.2). ``optimization`` is what optimizations
+#: still write; ``optimize`` is its alias.
+KINDS = frozenset({"backtest", "optimization", "optimize", "compare"})
+
+#: One stored artifact: ``(params_hash, variant, artifact_type, format, blob)``.
+Artifact = tuple[str, str, str, str, bytes]
+
 
 def new_run_id() -> str:
     """A new run id: 16 random hex characters (Spec 12 section 5.2)."""
@@ -228,10 +235,15 @@ class Store:
                 raise StoreError(f"database error: {exc}. Check the database file.") from exc
 
     def create_run(self, run_id: str, kind: str, request: dict[str, Any], **facts: Any) -> None:
+        if kind not in KINDS:
+            raise StoreError(
+                f"run kind '{kind}' is unknown. Use one of {', '.join(sorted(KINDS))}."
+            )
         with self._tx() as c:
             c.execute(
                 "INSERT INTO runs (id, kind, alpha, source_hash, dataset, dataset_fingerprint, "
-                "profile, state, created, request_json) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "profile, state, created, request_json, config_hash, config_json, "
+                "engine_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     run_id,
                     kind,
@@ -243,8 +255,26 @@ class Store:
                     "running",
                     datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     json.dumps(request),
+                    facts.get("config_hash"),
+                    facts.get("config_json"),
+                    facts.get("engine_version"),
                 ),
             )
+
+    def find_by_config_hash(self, config_hash: str, kind: str) -> str | None:
+        """The newest succeeded run of ``kind`` with this ``config_hash``, or ``None``.
+
+        A failed, cancelled, interrupted or still running run is never returned, and a run
+        stored before version 2 has no ``config_hash``, so it never matches.
+        """
+        alias = "optimize" if kind == "optimization" else kind
+        with self._tx() as c:
+            row = c.execute(
+                "SELECT id FROM runs WHERE config_hash=? AND state='succeeded' "
+                "AND kind IN (?, ?) ORDER BY created DESC, rowid DESC LIMIT 1",
+                (config_hash, kind, alias),
+            ).fetchone()
+        return str(row[0]) if row else None
 
     def finish_run(
         self,
@@ -256,6 +286,7 @@ class Store:
         events: list[Any] | None = None,
         series: dict[str, Any] | None = None,
         error: str | None = None,
+        artifacts: list[Artifact] | None = None,
     ) -> None:
         with self._tx() as c:
             c.execute(
@@ -277,6 +308,12 @@ class Store:
                     "INSERT OR REPLACE INTO run_series (run_id, name, payload) VALUES (?,?,?)",
                     (run_id, name, blob),
                 )
+            for params_hash, variant, artifact_type, fmt, data in artifacts or []:
+                c.execute(
+                    "INSERT OR REPLACE INTO run_artifacts (run_id, params_hash, variant, "
+                    "artifact_type, format, blob) VALUES (?,?,?,?,?,?)",
+                    (run_id, params_hash, variant, artifact_type, fmt, data),
+                )
 
     @staticmethod
     def _row(row: sqlite3.Row) -> dict[str, Any]:
@@ -294,6 +331,8 @@ class Store:
                 "duration_ms",
                 "error",
                 "dataset_fingerprint",
+                "config_hash",
+                "engine_version",
             )
         }
         out["request"] = json.loads(row["request_json"])
@@ -402,6 +441,36 @@ class Store:
                 "SELECT payload FROM run_series WHERE run_id=? AND name=?", (found, name)
             ).fetchone()
         return json.loads(zlib.decompress(row["payload"])) if row else None
+
+    def list_artifacts(self, run_id: str) -> list[dict[str, str]]:
+        """``{params_hash, variant, artifact_type, format}`` of each artifact of a run."""
+        with self._tx() as c:
+            found = self._resolve(c, run_id)
+            rows = c.execute(
+                "SELECT params_hash, variant, artifact_type, format FROM run_artifacts "
+                "WHERE run_id=? ORDER BY params_hash, variant, artifact_type",
+                (found,),
+            ).fetchall()
+        return [
+            {k: r[k] for k in ("params_hash", "variant", "artifact_type", "format")} for r in rows
+        ]
+
+    def get_artifact(
+        self, run_id: str, params_hash: str, variant: str, artifact_type: str
+    ) -> bytes:
+        """One stored artifact; ``StoreError`` when the run has none of that name."""
+        with self._tx() as c:
+            found = self._resolve(c, run_id)
+            row = c.execute(
+                "SELECT blob FROM run_artifacts WHERE run_id=? AND params_hash=? AND variant=? "
+                "AND artifact_type=?",
+                (found, params_hash, variant, artifact_type),
+            ).fetchone()
+        if row is None:
+            raise StoreError(
+                f"run '{run_id}' has no '{artifact_type}' artifact of variant '{variant}'."
+            )
+        return bytes(row[0])
 
     def delete_run(self, run_id: str) -> bool:
         with self._tx() as c:

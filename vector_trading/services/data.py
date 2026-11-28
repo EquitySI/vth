@@ -81,12 +81,27 @@ def _read(path: Path) -> pl.DataFrame:
         raise DataError(f"cannot read {path.name}: {exc}. Check that it is a valid file.") from exc
 
 
-def _fingerprint(path: Path) -> str:
+#: A file up to this size is hashed whole (Spec 14 section 5).
+WHOLE_FILE_LIMIT = 256 << 20
+#: A larger file is hashed by its size and this many bytes from each end.
+END_BYTES = 64 << 20
+
+
+def fingerprint_file(path: Path) -> str:
+    """``"vt1:" + sha256`` of the file, or of its size and its first and last 64 MiB when it
+    is over 256 MiB (Spec 14 section 5). The size enters as 8 big-endian bytes."""
     digest = hashlib.sha256()
+    size = path.stat().st_size
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()[:16]
+        if size <= WHOLE_FILE_LIMIT:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        else:
+            digest.update(size.to_bytes(8, "big"))
+            digest.update(handle.read(END_BYTES))
+            handle.seek(size - END_BYTES)
+            digest.update(handle.read(END_BYTES))
+    return "vt1:" + digest.hexdigest()
 
 
 def _utc_ns(column: pl.Series) -> list[int]:
@@ -161,7 +176,7 @@ def dataset_info(settings: Settings, dataset_id: str) -> dict[str, Any]:
         "file": path.name,
         "size_bytes": path.stat().st_size,
         "modified": datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat(),
-        "fingerprint": _fingerprint(path),
+        "fingerprint": fingerprint_file(path),
         "rows": frame.height,
         "valid": not missing,
         "problems": [f"missing column '{c}'" for c in missing],
