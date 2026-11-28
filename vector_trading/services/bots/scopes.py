@@ -485,6 +485,7 @@ FATHER_DENY: frozenset[str] = frozenset(
         "chat harnesses set",
         "data inspect",
         "data validate",
+        "profiles init",
         "bots schedules daemon",
         "bots schedules run-due",
     }

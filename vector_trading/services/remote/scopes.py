@@ -299,6 +299,7 @@ REFUSED: frozenset[str] = frozenset(
         "runs delete",
         "runs export",
         "profiles calendar",
+        "profiles init",
         "profiles validate",
         "ohlcv catalog",
         "ohlcv query",
