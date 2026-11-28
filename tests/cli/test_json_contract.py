@@ -239,6 +239,26 @@ def test_the_output_validates_against_its_schema_file(
     assert not problems, problems
 
 
+#: The runs the sample home already holds: run again, they are reused.
+REUSED_RUNS: dict[str, tuple[str, ...]] = {
+    "vt.backtest.v1": ("backtest", "-a", "sample_momentum", "-d", "sample_panel"),
+    "vt.optimize.v1": (
+        "optimize", "-a", "sample_momentum", "-d", "sample_panel", "-g", "lookback=10..20:10",
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("schema_id", sorted(REUSED_RUNS))
+def test_a_reused_run_validates_and_says_so(
+    schema_id: str, sample: dict[str, Any], fresh: Cli
+) -> None:
+    envelope = fresh.data(*REUSED_RUNS[schema_id])
+    assert envelope["data"]["reused"] is True
+    assert envelope["data"]["run_id"] in (sample["run"], sample["opt"])
+    problems = _problems(schema_id, envelope)
+    assert not problems, problems
+
+
 def test_an_error_envelope_validates_against_the_error_schema(fresh: Cli) -> None:
     result = fresh("backtest", "-a", "nope", "-d", "sample_panel")
     assert result.exit_code == 1

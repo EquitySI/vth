@@ -19,6 +19,8 @@
     "data": {
       "type": "object",
       "required": [
+        "run_id",
+        "params_hash",
         "alpha",
         "dataset",
         "profile",
@@ -26,6 +28,12 @@
         "variants"
       ],
       "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "params_hash": {
+          "type": "string"
+        },
         "alpha": {
           "type": "string"
         },
@@ -318,6 +326,21 @@
         "symbol": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "price": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "level": {
+          "type": [
+            "number",
             "null"
           ]
         }

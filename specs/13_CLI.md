@@ -207,6 +207,7 @@ Additional flags. `vth backtest --help` is the full list; the code is
 | `--max-drawdown`, `--daily-loss` | - | Override the breakers |
 | `--no-check` | off | Skip the look-ahead pre-check |
 | `--no-save` | off | Do not store the run |
+| `--rerun` | off | Do not reuse an identical stored run; run it again (also on `optimize`) |
 
 Flags of the M1 design that do not exist:
 
@@ -219,7 +220,7 @@ Flags of the M1 design that do not exist:
 - `--benchmark`: not built on `backtest`; `vth compare --benchmark` has it.
 - `--out`: use `vth runs export`.
 - `--curve-points`: use `vth runs series`.
-- `--note` and `--rerun`: not built.
+- `--note`: not built.
 
 Examples, after `vth data sample` has written the dataset `sample_panel`:
 
@@ -282,11 +283,11 @@ and `runs series`, have no file yet.
 
 | Schema | Command | Required `data` fields |
 |---|---|---|
-| `vt.backtest.v1` | `backtest` | `run_id`, `alpha`, `dataset`, `profile`, `params`, `currency`, `period {start, end, bars}`, `metrics {}` (the 19 keys of `metrics list`), `trades_count`, `diagnostics {bars, check_bars, checked, fill_at, interval, rejection_counts, rule_counts, symbols, too_short}`, `assumptions [str]`, `duration_ms`, `saved`, `events [{datetime, type, ...}]` |
-| `vt.compare.v1` | `compare` | `alpha`, `dataset`, `profile`, `benchmark`, `variants {raw, managed, benchmark}`, each `{metrics, diagnostics, events}`; `benchmark` is absent with `--benchmark none` |
+| `vt.backtest.v1` | `backtest` | `run_id`, `alpha`, `alpha_name`, `dataset`, `data_fingerprint`, `engine_version`, `profile`, `params`, `currency`, `period {start, end, bars}`, `metrics {}` (the 19 keys of `metrics list`), `trades_count`, `diagnostics {bars, check_bars, checked, fill_at, interval, rejection_counts, rule_counts, symbols, too_short}`, `assumptions [str]`, `duration_ms`, `saved`, `events [{datetime, type, ...}]`; `reused: true` when an identical stored run was reused |
+| `vt.compare.v1` | `compare` | `run_id`, `params_hash`, `alpha`, `dataset`, `profile`, `benchmark`, `variants {raw, managed, benchmark}`, each `{metrics, diagnostics, events}`; `benchmark` is absent with `--benchmark none` |
 | `vt.check.v1` | `check` | `ok`, `alpha`, `params`, `data_fingerprint`, `prefix_status`, `prefix_bars_tested`, `prefix_mismatches`, `lookback_status`, `lookback_measured`, `lookback_declared`, `worst_difference`, `alpha_eval_seconds`, `rows_checked`, `message`, `causal` |
-| `vt.optimize.v1` | `optimize` | `run_id`, `summary {combinations, in_sample_only, rank_correlation, best_train, best_test, test_percentile_of_best, warning, objective, split_time}`, `best_params`, `duration_ms`, `steps [{index, params, train, train_metrics, test, test_metrics, eligible, rank}]` |
-| `vt.runs.list.v1` | `runs list` | `total`, `page`, `page_size`, `items [{id, kind, alpha, source_hash, dataset, profile, state, created, duration_ms, error, dataset_fingerprint, request, metrics, diagnostics, events}]` |
+| `vt.optimize.v1` | `optimize` | `run_id`, `summary {combinations, in_sample_only, rank_correlation, best_train, best_test, test_percentile_of_best, warning, objective, split_time}`, `best_params`, `duration_ms`, `steps [{index, params, train, train_metrics, test, test_metrics, eligible, rank}]`; `reused: true` as for `backtest` |
+| `vt.runs.list.v1` | `runs list` | `total`, `page`, `page_size`, `items [{id, kind, alpha, source_hash, dataset, profile, state, created, duration_ms, error, dataset_fingerprint, config_hash, engine_version, request, metrics, diagnostics, events}]` |
 | `vt.runs.show.v1` | `runs show` | `run` (one item of `runs list`) |
 | `vt.alphas.list.v1` | `alphas list` | `items [{name, description, file, source_hash, params, error}]`; an alpha that loaded also has `data`, `lookback` and `tags` |
 | `vt.alphas.show.v1` | `alphas show` | `name`, `description`, `file`, `source_hash`, `params [{name, type, default, choices}]`, `path`, `etag` |
@@ -310,13 +311,13 @@ and `runs series`, have no file yet.
 
 Where today's output differs from the M1 design of this table:
 
-- `vt.backtest.v1` has no `reused` and no `equity_curve`; `vth runs series ID --what equity`
+- `vt.backtest.v1` and `vt.optimize.v1` have `reused` only when they reused a stored run, not
+  `false` otherwise. `vt.backtest.v1` has no `equity_curve`; `vth runs series ID --what equity`
   gives the curve. A stop event has `symbol`, `reason`, `price` and `level`.
-- `vt.compare.v1` has no `run_id`: a comparison is not stored.
 - `vt.optimize.v1` holds the overfitting summary in `summary`; it has no top-level `alpha`,
   `profile`, `objective`, `split`, `combinations` or `eligible`.
 - An item of `vt.runs.list.v1` is the stored run: `created` instead of `created_at`, `kind` is
-  `backtest` or `optimization`, and an optimization keeps its summary in `metrics`.
+  `backtest`, `optimization` or `compare`, and an optimization keeps its summary in `metrics`.
 - `vt.alphas.list.v1` has no top-level `errors`: a file that fails to load is an item whose
   `error` is set.
 - An item of `vt.data.list.v1` has `id`, `file` and `modified` instead of `name`, `path` and
