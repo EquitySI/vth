@@ -148,8 +148,10 @@ Mutations, guarded commands, refusals and scheduled runs are recorded in `<home>
 ## Development
 
 ```bash
-make check                                          # Rust fmt, clippy and tests; ruff, mypy, pytest
+make check                                          # Rust fmt, clippy, tests, cargo deny; ruff, mypy, pytest
 pytest tests/test_readme_commands.py                # runs every vth command of this README
 ```
 
-`AGENTS.md` lists the reading order and the review rules.
+`make check` needs cargo-deny 0.20.2 (`cargo install --locked --version 0.20.2 cargo-deny`);
+without it the check fails with that install command. `AGENTS.md` lists the reading order and the
+review rules.
