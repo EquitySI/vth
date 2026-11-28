@@ -498,8 +498,8 @@ kind, alpha, source_hash, dataset, dataset_fingerprint, profile, state, created,
 request_json, metrics_json, diagnostics_json, events_json, error) and `run_series` (run_id, name,
 payload as zlib-compressed JSON: equity, trades, positions, or the steps of an optimization). The
 contract (D-96, not built) adds version 2: `schema_migrations`, the `runs` columns config_hash,
-config_json and engine_version, and the tables `run_steps` and `run_artifacts`. Numbered SQL files
-in `vector_trading/services/migrations/` are applied when the store opens; a database without
+config_json and engine_version, and the tables `run_steps` and `run_artifacts`. Under it, numbered
+SQL files in `vector_trading/services/migrations/` are applied when the store opens; a database without
 `schema_migrations` that has exactly the version 1 tables is treated as version 1 and upgraded in
 place, and an unknown shape raises `StoreError` (Spec 12 section 5.5).
 
