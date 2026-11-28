@@ -401,3 +401,38 @@ def test_exec_errors_keep_their_own_code_and_exit() -> None:
     error, code = error_info(ExecutionUnfilled("short", details=report))
     assert (error["code"], code) == ("EXEC_UNFILLED", 1)
     assert error["details"] == report
+
+
+PLAN_FIELDS = (
+    "index",
+    "client_order_id",
+    "due_at",
+    "qty",
+    "price_rule",
+    "price",
+    "reference_price",
+)
+
+
+def run_report(out: Out) -> dict[str, Any]:
+    document = envelope(out)
+    if document["ok"]:
+        return document["data"]
+    return document["error"]["details"]
+
+
+def test_a_live_run_repeats_the_dry_run_plan(pbt: Pbt) -> None:
+    """Spec 35 §13: a live run of a dry-run parent keeps every slice's plan and the plan hash."""
+    add_account(pbt, cap="100000")
+    dry_out = run(pbt)
+    assert dry_out.code == 0, dry_out.stdout + dry_out.stderr
+    dry = run_report(dry_out)
+    live = run_report(run(pbt, live=True))
+    assert dry["dry_run"] is True and live["dry_run"] is False
+    assert live["parent_id"] == dry["parent_id"]
+    assert live["journal"]["plan_hash"] == dry["journal"]["plan_hash"]
+    assert len(live["slices"]) == len(dry["slices"]) == 2
+    for dry_slice, live_slice in zip(dry["slices"], live["slices"], strict=True):
+        assert {key: live_slice[key] for key in PLAN_FIELDS} == {
+            key: dry_slice[key] for key in PLAN_FIELDS
+        }

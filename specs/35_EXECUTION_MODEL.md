@@ -131,7 +131,7 @@ async def run(parent: ParentOrder, *, dry_run: bool = True) -> dict[str, Any]
   `services/live.py` also uses, the touch through `service.quote(target, symbol, at=at)` (C21), and closed bars
   through `services/ohlcv.bars`. Bars become `Decimal(repr(x))` at that boundary and nowhere else; no
   float reaches a model.
-- A source that returns a future or out-of-order bar, a non-`Decimal` money field or a `Quote` at or
+- A source that returns a future or out-of-order bar, a non-`Decimal` money field or a `Quote`
   after `at` is refused before the algorithm sees it (`EXEC_PARAM`, zero sends), never reordered
   silently.
 - `home` is the same `Settings.home` (`VT_HOME`) the service uses; the journal lives under it
@@ -370,7 +370,7 @@ asserts zero `service.submit` calls and the named error.
 |---|---|---|
 | `parent_id`, `attempt` | string, int | identity |
 | `state` | enum | `PLANNED`, `RUNNING`, `DONE`, `EXPIRED`, `STOPPED` |
-| `algo`, `profile` | string | the algorithm and `touch` or `uniform` |
+| `algo`, `profile` | string | the algorithm and `touch`, `uniform` or `volume` |
 | `connector`, `account`, `symbol`, `side`, `qty` | strings | the parent |
 | `window` | object | `start`, `end`, `interval|null`; `interval` in seconds when present |
 | `filled_qty`, `unfilled_qty` | string | reconciled at the end |
@@ -479,7 +479,7 @@ is a data statement, not a connector limitation.
 | `tests/python/test_execution_algos.py` | Table-driven plans on `ScriptedSource`: TWAP sum equals `qty` with the remainder on the last slice; VWAP reads only bars with `end <= window.start`, refuses fewer than 3 sessions, honours `fallback=twap`; best-bid-ask join/take/clamp and tick rounding; `EXEC_SLICE_TOO_SMALL` names the largest workable `n`; `Wait` is never in the past. |
 | `tests/python/test_execution_runtime.py` | `test_execution_runtime_only_calls_service` (removing the call turns it red); a dry run sends nothing and exits 0; a halt mid-window leaves zero writes after it; a cap refusal skips one slice and keeps the later ones; a duplicate with the same content continues and with different content stops; a rerun repeats ids; the truncated plan row test (zero sends, `EXEC_PARENT_CONFLICT`, `plan_unreadable`); `reference_price` is recorded per child. |
 | `tests/python/test_exec_plugins.py` | A fixture algorithm package loads; a broken package, a collision and a reserved name are `EXEC_PLUGIN`; each `lint_algo` refusal is red; a direct-submit attempt has no service in scope. |
-| `tests/cli/test_exec.py` | A TWAP dry run against the fake asserts the report; a live run of the same parent differs only in `plan_status`/`duplicate`; `--live` without a cap refuses and sends nothing; `EXEC_UNFILLED` is exit 1 with `ok: false` and the report in `error.details`; a best-bid-ask warning names the environment that answered and refuses `EXEC_NO_QUOTE` when that half does not declare the flag. |
+| `tests/cli/test_exec.py` | A TWAP dry run against the fake asserts the report; a live run of the same parent repeats each slice's `index`, `client_order_id`, `due_at`, `qty`, `price_rule`, `price` and `reference_price` and the `journal.plan_hash`, while only the mode, `attempt` and the outcome may differ (`dry_run`, `state`, `filled_qty`, `unfilled_qty`, `halted`, `totals`, `errors`, and each slice's `plan_status`, `order_status`, `filled_qty`, `duplicate`, `would_submit` and `error`); `--live` without a cap refuses and sends nothing; `EXEC_UNFILLED` is exit 1 with `ok: false` and the report in `error.details`; a best-bid-ask warning names the environment that answered and refuses `EXEC_NO_QUOTE` when that half does not declare the flag. |
 | `tests/python/test_connector_contract.py` | Behaviour 29 (C22) for every connector whose `supports_quote` is true, and the `False` flag plus the `None` quote for the others. |
 
 Checklist:
