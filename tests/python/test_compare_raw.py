@@ -57,6 +57,8 @@ PROTECTIVE: dict[str, dict[str, Any]] = {
     "daily_loss_limit_pct": {"daily_loss_limit_pct": 0.05},
 }
 SECTORS = {"S": "one"}
+#: A mandate whose two fields both differ from their defaults, so losing either one shows.
+MANDATE: dict[str, Any] = {"position_mode": "LONG_ONLY", "max_gross_leverage": 0.5}
 
 
 def setup_value(key: str, text: str) -> Any:
@@ -153,8 +155,31 @@ def test_the_raw_variant_ignores_all_protective_fields_at_once(settings: Setting
 
 
 def test_the_raw_variant_keeps_the_mandate(settings: Settings) -> None:
-    mandate = {"position_mode": "LONG_ONLY", "max_gross_leverage": 0.5}
     baseline = variants(settings, {})
-    kept = variants(settings, {**mandate, "stop_loss_pct": 0.02})
+    kept = variants(settings, {**MANDATE, "stop_loss_pct": 0.02})
     assert kept["raw"] != baseline["raw"]
-    assert json.loads(kept["raw"])["metrics"] == plain(settings, mandate)
+    assert json.loads(kept["raw"])["metrics"] == plain(settings, MANDATE)
+
+
+def test_the_engine_gets_the_mandate_alone_for_the_raw_variant(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The results alone can hide a change of the raw config: a leaked ``atr_stop_mult`` takes
+    the default period of 14, which this panel never fills, and ``LONG_ONLY`` changes nothing on
+    a long-only profile. So the ``RiskConfig`` of each simulation is compared too."""
+    risk = dict(MANDATE)
+    for values in PROTECTIVE.values():
+        risk.update(values)
+    handed: list[dict[str, Any]] = []
+    simulate = _core.simulate
+
+    def keep(*args: Any, **kwargs: Any) -> Any:
+        handed.append(kwargs["risk"].to_dict())
+        return simulate(*args, **kwargs)
+
+    monkeypatch.setattr(_core, "simulate", keep)
+    variants(settings, risk)
+    raw, managed = (_core.RiskConfig.from_dict(c).to_dict() for c in (MANDATE, risk))
+    default = _core.RiskConfig().to_dict()
+    assert all(managed[k] != default[k] for k in risk), "a lost or leaked field must show"
+    assert handed == [raw, managed]
