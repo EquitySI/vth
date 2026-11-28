@@ -8,6 +8,7 @@
 use pyo3::prelude::*;
 
 mod backtest;
+mod calendar;
 mod config;
 mod convert;
 mod dataframe;
@@ -59,6 +60,7 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<store::PyStore>()?;
     m.add_class::<simulator::PySimulator>()?;
     m.add_class::<config::PyMarketProfile>()?;
+    m.add_class::<calendar::PyTradingCalendar>()?;
     m.add_class::<config::PyRiskConfig>()?;
     m.add_class::<config::PyBacktestConfig>()?;
     m.add_class::<backtest::PyBacktestResult>()?;
