@@ -14,7 +14,7 @@
 | # | Decision |
 |---|---|
 | D-58 | **Downloading is Python** (`httpx`), not Rust. A download is network-bound and changes with every vendor; the Rust core only ever sees a finished Parquet panel. |
-| D-59 | **Sources are plug-ins** behind one small interface (`Source`): `markets`, `groups`, `symbols`, `plan`, `fetch`. Built in: `vietnam`, `binance`, `yahoo` (global), `synthetic` (offline). `register_source()` adds another. |
+| D-59 | **Sources are plug-ins** behind one small interface (`Source`): `markets`, `groups`, `symbols`, `plan`, `fetch`. Built in: `dnse`, `vietnam`, `binance`, `okx`, `bybit`, `hyperliquid`, `dex` (GeckoTerminal pools), `yahoo` (global), `synthetic` (offline). `register_source()` adds another. |
 | D-60 | **Vietnam is first-class.** The `vietnam` source lists HOSE, HNX, UPCOM, ETFs, VN30 futures and indices, with the baskets investors actually use (VN30, VN100, HNX30, ...). Every market and symbol carries `tradable`: an index is data only, a covered warrant is excluded by default. Built-in Vietnamese market profiles are provided. |
 | D-61 | **Datasets are Parquet** `{id}.parquet` plus a sidecar `{id}.meta.json` recording source, market, interval, symbols, scale and the request, so a dataset can be **refreshed** and so every number has a provenance. |
 
@@ -26,6 +26,12 @@ Columns `datetime` (bar **end**, UTC), `symbol`, `open`, `high`, `low`, `close`,
 | Source | Bar end | Price unit |
 |---|---|---|
 | `binance` | open time + interval (UTC) | quote asset (USDT) |
+| `okx` | open time + interval (UTC); daily bars ask OKX for `1Dutc`, the day that starts 00:00 UTC | USDT |
+| `bybit` | open time + interval (UTC) | USDT |
+| `hyperliquid` | open time + interval (UTC) | USDC |
+| `dex` | open time + interval (UTC) | USD (the price of the pool's base token) |
+| `dnse` intraday | bar start + 1 minute | stocks VND (the vendor sends thousands; multiplied by 1,000); futures and indices points |
+| `dnse` daily | the trading day's close, 15:00 Asia/Ho_Chi_Minh (08:00 UTC) | as intraday |
 | `vietnam` intraday | bar start + resolution | VND (the vendor sends thousands; multiplied by 1,000) |
 | `vietnam` daily | the day's close, 15:00 Asia/Ho_Chi_Minh (08:00 UTC) | VND |
 | `yahoo` daily | 00:00 UTC of the next day (so symbols of different exchanges line up) | listing currency |
@@ -85,8 +91,9 @@ polls four times per bar (between 15 s and 5 min). Each poll
 1. merges the bars that closed since the last one into `{id}.parquet` (nothing is written when nothing
    changed) and emits `bar` `{new_bars, last, bars[...]}`;
 2. emits `quote` `{quotes: [{symbol, price, change_pct, volume, session, at}]}` with the vendor's
-   latest prices (the Vietnam market uses the exchange snapshot in VND, Binance the 24-hour ticker, the
-   others the close of the newest one-minute bar).
+   latest prices (the Vietnam market uses the exchange snapshot in VND, Binance the 24-hour ticker,
+   OKX, Bybit, Hyperliquid and DEX the snapshots of section 6c, the others the close of the newest
+   one-minute bar).
 
 A failed poll is logged and retried; five in a row end the feed. `POST /datasets/{id}/live` starts a
 feed (one per dataset), `GET` reports it, `DELETE` stops it, `GET /datasets/{id}/quotes` returns the
@@ -268,6 +275,119 @@ call and into the dataset file, and one `bar` event reports them; a bar still fo
 prices. A broken link is retried; five failures in a row end the feed. A source that pushes bars sets
 `streams = True`; the others are polled as before.
 
+## 6c. Crypto sources: OKX, Bybit, Hyperliquid and DEX pools
+
+Four sources read public crypto market data over HTTPS, with no key and no login
+(`vector_trading/services/sources/okx.py`, `bybit.py`, `hyperliquid.py`, `dex.py`). Each serves
+`1m` and `1d`; the panel resamples other sizes (section 6a).
+
+| Source | Market | Symbols | Panel name |
+|---|---|---|---|
+| `okx` | `spot-usdt` | OKX spot ids, `BTC-USDT` | the id |
+| `okx` | `perp-usdt` | USDT-margined linear swaps, `BTC-USDT-SWAP` | the id (it already differs from the spot id) |
+| `bybit` | `spot-usdt` | `BTCUSDT` | the symbol |
+| `bybit` | `perp-usdt` | USDT-margined linear perpetuals, `BTCUSDT` | `BTCUSDT.PERP` (suffix `.PERP`) |
+| `hyperliquid` | `perp-usdc` | coin names, `BTC`, mixed case kept (`kPEPE`) | `BTC.PERP` (suffix `.PERP`) |
+| `hyperliquid` | `spot-usdc` | USDC pairs, `HYPE/USDC`, or the vendor's `@<index>` | the symbol |
+| `dex` | `pools` | `<network>:<pool_address>`, `eth:0x88e6...`; the network is lower-cased, the address keeps its case | the symbol |
+
+Each source has a `MAJORS` group; `dex` has trending-pool groups instead (`trending` for all networks,
+then `eth`, `solana`, `base`, `arbitrum`, `bsc`, `polygon_pos`).
+
+**Units.** A bar ends at its open time plus the interval (section 2). Volume is in the base asset:
+column 5 of an OKX spot candle, column 6 (`volCcy`, base coin rather than contracts) of an OKX swap
+candle, column 5 of a Bybit kline, `v` of a Hyperliquid candle. GeckoTerminal sends USD volume; the
+`dex` source divides it by the bar's close, an estimate in base tokens.
+
+**OKX**, host `www.okx.com`:
+
+| Purpose | Request |
+|---|---|
+| Symbol list (kept for 1 hour) | `GET /api/v5/public/instruments?instType=` with `SPOT` or `SWAP` |
+| Bars | `GET /api/v5/market/history-candles?instId=&bar=&after=&limit=100`, `bar` `1m` or `1Dutc`, `after` the chunk's end in Unix milliseconds. A chunk is 100 bars. When it returns nothing, or the chunk ends within the last two days and its newest bar is older than two bars before the chunk's end (or now), the same query goes to `GET /api/v5/market/candles`. |
+| Quotes | `GET /api/v5/market/tickers?instType=` |
+
+**Bybit**, host `api.bybit.com`:
+
+| Purpose | Request |
+|---|---|
+| Symbol list (kept for 1 hour) | `GET /v5/market/instruments-info?category=&limit=1000`, `category` `spot` or `linear`, then each further page with `&cursor=` |
+| Bars | `GET /v5/market/kline?category=&symbol=&interval=&start=&end=&limit=1000`, `interval` `1` or `D`, `start` the chunk's start and `end` its end minus 1, in Unix milliseconds. A chunk is 1,000 bars. |
+| Quotes | `GET /v5/market/tickers?category=` |
+
+**Hyperliquid**, host `api.hyperliquid.xyz`: every request is `POST /info` with a JSON body and no
+query string.
+
+| Purpose | Body |
+|---|---|
+| Symbol list (kept for 1 hour) | `{"type": "meta"}` (perpetuals), `{"type": "spotMeta"}` (spot pairs and token names) |
+| Bars | `{"type": "candleSnapshot", "req": {"coin", "interval", "startTime", "endTime"}}`, `interval` `1m` or `1d`, times in Unix milliseconds (`endTime` is the chunk's end minus 1). `coin` is the perpetual's name, or for spot the vendor's coin id found through `spotMeta`. The vendor keeps 5,000 candles per coin and interval, so a chunk is 5,000 bars, and a start before now minus 5,000 bars is moved there when the range ends after it (the job log says so). An answer of HTTP 500 with the body `null` means an unknown symbol and is not retried. |
+| Quotes | `{"type": "metaAndAssetCtxs"}` (perpetuals: mid price, else mark, else oracle; change against the previous day; daily notional volume), `{"type": "allMids"}` (spot: mid price only; `spotMeta` first when a coin id is not known yet) |
+
+**DEX pools**, host `api.geckoterminal.com`, every path under `/api/v2`:
+
+| Purpose | Request |
+|---|---|
+| Symbol list (not kept) | `GET /networks/trending_pools`, `GET /networks/{network}/trending_pools`, or with a search text `GET /search/pools?query=` plus `&network=` when a network group is chosen; each with `include=base_token,quote_token,dex`. The search text is sent as typed. |
+| Bars | `GET /networks/{network}/pools/{pool}/ohlcv/{minute\|day}?aggregate=1&before_timestamp=&limit=1000&currency=usd`, `before_timestamp` the chunk's end in Unix seconds minus 1. A chunk is 1,000 bars. The public API serves the last 180 days: an earlier start is moved to now minus 180 days (the job log says so), and a range that ends by then is refused. |
+| Quotes | `GET /networks/{network}/pools/{pool}` for one pool, `GET /networks/{network}/pools/multi/{pool,pool,...}` for up to 30 pools of one network |
+
+The network and the pool address go into the URL path, so they are checked first: a network is
+lower-case letters, digits, `_` and `-`; an address is letters, digits, `_`, `.`, `-` and `:`, and
+not `.` or `..`.
+
+**What is sent.** The four sources send only the fields of the tables above: the symbol
+(instrument id, coin or pool address), the interval, the time range of a chunk, the page size and
+cursor, the market's category or instrument type, the network and the search text. They set the
+headers `Accept: application/json` and
+`User-Agent: vector-trading/0.1 (research; +<project repository URL>)` (`USER_AGENT` in
+`vector_trading/services/sources/base.py`); a Hyperliquid request adds
+`Content-Type: application/json` and `Content-Length` for its JSON body. No key, login, account or
+wallet data is sent. Spec 36 section 3.2 (D-93) gives a published build the user agent
+`vth/<version> (research; +<public repository URL>)`; the code does not send it yet. As for the
+`vietnam` source (section 6), the HTTP library also sends `Host`, `Accept-Encoding` and
+`Connection`, sends back a cookie that a host set on the same client, and follows a redirect to the
+address it names.
+
+**Spacing.** Every request is retried up to four times on a network error and on HTTP 429, 500,
+502, 503 and 504 (section 3). `dex` waits at least 2.1 s between requests and, after a 429, 5, 10,
+20 and then 30 s, or longer when `Retry-After` asks (at most 30 s). OKX (0.12 s), Bybit and
+Hyperliquid (0.1 s) set a minimum delay only on a client they create themselves, as for a symbol
+list; a download hands every source one client without a delay (`run_download` in
+`services/downloads.py`), so during a download only `dex` requests are spaced.
+
+## 6d. Panel names of a download (CDATA-02)
+
+A download can give its symbols other names in the panel, and take symbols of several sources
+(`services/downloads.py`).
+
+* **`symbol_map`** `{vendor symbol: name}` names single symbols; **`symbol_template`** names the
+  others with the placeholders `{symbol}`, `{source}` and `{market}` (`{symbol}_{source}`); a symbol
+  that neither names keeps the vendor's symbol. Another placeholder is an error.
+* A new name is trimmed and upper-cased and must match `^[A-Z0-9][A-Z0-9_.-]{0,63}$`. Keeping the
+  vendor symbol is allowed whatever its characters (`^GSPC`, `eth:0x88e6...`, `HYPE/USDC`), so a
+  template that keeps a `:` or a `/` is refused: name such symbols with `symbol_map`.
+* Symbols and map keys are spelled the source's way (`normalize_symbol`): upper case, except that
+  `hyperliquid` keeps mixed-case coins and `@` ids and `dex` lower-cases only the network.
+* **`legs`** is a list of `{source, market, symbols, symbol_map, symbol_template, scale, start}`
+  (`source`, `market` and `symbols` required), one per source and market. A request with legs sets
+  none of `source`, `market`, `symbols`, `symbol_map` or `scale` outside them; a `symbol_template`
+  outside them is every leg's default. All legs share `interval` and `end`. At most 500 symbols per
+  download.
+* **One name, one feed.** A panel name belongs to one `(source, market, vendor symbol)`. Two feeds
+  under one name are an error, also in `merge` mode against the feeds the dataset already holds. The
+  API checks it before it queues the job (a 422), and `run_download` checks it again before the
+  first request, so a collision costs no request.
+* **Sidecar.** One leg keeps the single-source sidecar, with `symbol_map` when a name changed. Several
+  legs are recorded as `source` `composite`, market `multi`, `symbols` the panel names and `legs` the
+  records, each with its vendor `symbols`, `symbol_map` and `assigned_symbols`. A dataset with several
+  legs has one bar size. Refresh re-runs each leg under its own names from its own newest bar; the
+  live feed of a dataset with several legs is always polled, even when one vendor can push bars. The
+  OHLCV store gets each leg under its own source and market.
+* **Merge rename.** `POST /datasets/merge` takes `rename_map` `{dataset id: prefix}` (`"BYBIT_"`) or
+  `{dataset id: {symbol: name}}`; new names follow the rule above, and a name a rename gives must come
+  from one symbol of one dataset.
+
 ## 7. UI
 
 * **New alpha** (`/alphas/new`): *Select datasets* (every stored series, an instrument at a bar size, filtered by market, bar size and search; tick any), *Transform & merge* (panel bar size, clock, read-at per instrument, max age, period; the panel is previewed as it is built with a badge per instrument: as stored, resampled from, stamped from), *Alpha code* (a readable random name with a re-roll, a template, the generated source with the data block tinted). Create opens Alpha Studio on the alpha's own data.
@@ -294,5 +414,7 @@ retry on 429 and 5xx, skipped symbols, cancellation. Services and routes are tes
 | DATA-05 | Routes, schemas, OpenAPI |
 | DATA-06 | Vietnamese profiles |
 | DATA-07 | Realtime: quotes, closed-bar rule, live feed job |
+| CDATA-01 | `okx`, `bybit`, `hyperliquid` and `dex` sources (section 6c) |
+| CDATA-02 | Download legs, `symbol_map`, `symbol_template` and merge `rename_map` (section 6d) |
 | WEB-D1 | Download page, jobs tray |
 | WEB-D2 | Dataset viewer: data, stats, chart, merge |
