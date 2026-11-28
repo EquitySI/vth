@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-import uuid
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -15,7 +14,7 @@ from vector_trading.services import data as data_service
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import window as window_service
 from vector_trading.services.settings import Settings
-from vector_trading.services.store import Store
+from vector_trading.services.store import Store, new_run_id
 
 Progress = Callable[[str, float, str], None]
 
@@ -119,7 +118,7 @@ def run_backtest(
     """Run one backtest and store it. Returns ``{run_id, metrics, ...}``."""
     report: Progress = progress or (lambda stage, percent, label: None)
     token = cancel or _core.CancelToken()
-    run_id = run_id or "r_" + uuid.uuid4().hex[:8]
+    run_id = run_id or new_run_id()
     began = time.monotonic()
     spec = resolve_alpha(settings, request)
     dataset_id = dataset_for(settings, spec, request)

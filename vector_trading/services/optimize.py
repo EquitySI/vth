@@ -14,7 +14,6 @@ import itertools
 import math
 import operator
 import time
-import uuid
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -27,7 +26,7 @@ from vector_trading.services import data as data_service
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import window as window_service
 from vector_trading.services.settings import Settings
-from vector_trading.services.store import Store
+from vector_trading.services.store import Store, new_run_id
 
 Progress = Callable[[str, float, str], None]
 Combo = dict[str, Any]
@@ -346,7 +345,7 @@ def run_optimization(
     """Run a grid search and store it as a run of kind ``optimization``."""
     report: Progress = progress or (lambda stage, percent, label: None)
     token = cancel or _core.CancelToken()
-    run_id = run_id or "o_" + uuid.uuid4().hex[:8]
+    run_id = run_id or new_run_id()
     began = time.monotonic()
     objective = request.get("objective") or "sharpe_ratio"
     if objective not in OBJECTIVES:

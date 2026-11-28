@@ -11,16 +11,13 @@ import typer
 from vector_trading.cli import render
 from vector_trading.cli.commands import common as c
 from vector_trading.cli.runner import Env, Result, cmd, dumps
-from vector_trading.errors import AlphaNotFoundError, ConfigError
+from vector_trading.errors import AlphaNotFoundError, ConfigError, StoreError
 
 runs_app = typer.Typer(help="Stored runs.", no_args_is_help=True)
 
 
 def _run(env: Env, run_id: str) -> dict[str, Any]:
-    run = env.store.get_run(run_id)
-    if run is None:
-        raise AlphaNotFoundError(f"run '{run_id}' was not found. List them with: vth runs list.")
-    found: dict[str, Any] = run
+    found: dict[str, Any] = env.store.get_run(run_id)
     return found
 
 
@@ -149,7 +146,7 @@ def add(app: typer.Typer) -> None:
     def runs_delete(env: Env, run_id: str) -> Result:
         """Delete a stored run."""
         if not env.store.delete_run(run_id):
-            raise AlphaNotFoundError(f"run '{run_id}' was not found.")
+            raise StoreError(f"run '{run_id}' was not found.")
         return Result("vt.runs.delete.v1", {"deleted": run_id}, f"Deleted {run_id}")
 
     @cmd(runs_app, "compare", "vt.runs.compare.v1", group="runs")

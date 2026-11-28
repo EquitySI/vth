@@ -99,7 +99,7 @@ def test_backtest_text_ends_with_assumptions_then_run_id(
     out = ready(*ARGS)
     assert out.code == 0, out.stderr + out.stdout
     lines = out.stdout.rstrip("\n").split("\n")
-    match = re.fullmatch(r"run (r_[0-9a-f]{8})", lines[-1])
+    match = re.fullmatch(r"run ([0-9a-f]{16})", lines[-1])
     assert match, lines[-1]
     block = ["Assumptions", *expected]
     assert lines[-len(block) - 2 : -2] == block

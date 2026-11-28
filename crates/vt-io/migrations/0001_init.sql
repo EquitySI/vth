@@ -1,8 +1,7 @@
--- 0001_init.sql: schema of the snapshot store (alpha.sqlite3).
--- Source of truth: specs/12_OPTIMIZATION_AND_SNAPSHOTS.md section 5.3.
--- Applied by the store on open (numbered files, in order). The runner records each applied
--- version in schema_migrations. Connections use WAL mode and PRAGMA foreign_keys = ON.
--- Rows are immutable; the only destructive operation is delete_run (ON DELETE CASCADE).
+-- 0001_init.sql: an early draft of the snapshot store schema, read only by
+-- scripts/seed_smoke_data.py. No store code applies it, and it is not version 1 of the run store
+-- (Spec 12 section 5.1). The run store's migrations are vector_trading/services/migrations/; it
+-- refuses a file made from this one with StoreError (Spec 12 section 5.5).
 
 CREATE TABLE schema_migrations (
     version     INTEGER PRIMARY KEY,
