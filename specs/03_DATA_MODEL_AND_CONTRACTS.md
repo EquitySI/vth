@@ -51,8 +51,10 @@ All market data, in research and paper trading, has this shape. It is a long tab
 - If the input file has date-only values, the loader converts them using the profile
   (`load_data(path, profile=...)`).
 - The **bar interval** is inferred from the most common gap between consecutive rows of a symbol and
-  stored on the `DataFrame` as `df.interval` (`"1d"`, `"1h"`, `"5m"`, `"1m"`). It can be forced with
-  `--interval`.
+  stored on the `DataFrame` as `df.interval` (`"1d"`, `"60m"`, `"5m"`, `"1m"`). Bar sizes are minutes
+  and days ([D-67](24_DECISIONS_AND_OPEN_QUESTIONS.md)): an hour is `"60m"`. The hour spellings
+  `"1h"`, `"2h"`, `"4h"` and `"12h"` are still accepted and stored as `"60m"`, `"120m"`, `"240m"` and
+  `"720m"`. It can be forced with `--interval`.
 - The **start time** of an intraday bar is `datetime - interval`. The start time of a daily bar is
   the open of the first session of that trading day.
 

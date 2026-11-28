@@ -260,6 +260,6 @@ nightly, not on every pull request.
 
 - [ ] The directory layout in section 2 exists, with crate roots, module docstrings (`//!`) and the thin Python package.
 - [ ] The architecture test fails when a crate or module depends on a higher one or on a forbidden crate, and when `vt-core` or `vt-frame` call `std::fs`, `std::env` or a clock.
-- [ ] `pip install` of the wheel installs no Python dependencies; `pip install -e ".[dev]"` builds the extension through maturin.
+- [ ] `pip install` of the wheel installs only the Python dependencies listed in `pyproject.toml`, which the Python application layer needs while [D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md) holds ([D-94](24_DECISIONS_AND_OPEN_QUESTIONS.md)); `pip install -e ".[dev]"` builds the extension through maturin.
 - [ ] `pbt version` and `pbt --help` do not import user alpha code.
 - [ ] Every extension point in section 4 has one worked example in the repository.
