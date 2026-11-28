@@ -449,7 +449,10 @@ def test_server_profile_routes_cannot_read_outside_profiles(
     from fastapi.testclient import TestClient
 
     from vector_trading.server.app import create_app
+    from vector_trading.services import completion
 
+    # The app starts a Jedi warm-up thread; left running at exit it reports a crashed subprocess.
+    monkeypatch.setattr(completion, "warm_up", lambda: None)
     monkeypatch.delenv("VT_SCHEDULER", raising=False)
     monkeypatch.chdir(research_home.home.parent / "outside")
     headers = {"Sec-Fetch-Site": "same-origin", "Host": "localhost:8000"}
