@@ -337,3 +337,17 @@ def test_bot_show_reads_profile_files_only_inside_the_profiles_dir(
         _reference(env, str(outside))
     assert _reference(env, str(inside)) == str(inside.resolve())
     assert _reference(env, "binance_spot") == "binance_spot"
+
+
+def test_gateway_never_runs_init(tmp_path: Path) -> None:
+    from vector_trading.cli import runner
+    from vector_trading.cli.main import root_command
+
+    settings = _settings(tmp_path / "home")
+    target = tmp_path / "written.yaml"
+    argv = ["profiles", "init", "-o", str(target)]
+
+    result = runner.run_in_process(root_command(), argv, shared=runner.Shared(settings))
+
+    assert result["error"]["code"] == "USAGE"
+    assert not target.exists()
