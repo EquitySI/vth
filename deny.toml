@@ -1,0 +1,43 @@
+# Dependency policy of the Rust workspace (Spec 19 section 1, Spec 25 section 5.1).
+# `make check` runs `cargo deny check bans licenses sources`, which needs no network.
+# CI also runs `cargo deny check advisories`, which fetches the RustSec advisory database.
+
+[graph]
+# Check the dependencies of every feature (vt-py's optional `interop` too) on every target.
+all-features = true
+
+[advisories]
+ignore = []
+
+[licenses]
+# Exactly the licences today's tree needs; a crate under any other licence fails the check.
+# A crate under an `OR` expression passes when one of its choices is listed here.
+allow = [
+    "Apache-2.0", # polars-arrow, sqlparser (Apache-2.0 only)
+    "Apache-2.0 WITH LLVM-exception", # target-lexicon, ar_archive_writer
+    "BSD-3-Clause", # subtle, snap, brotli
+    "BSL-1.0", # xxhash-rust
+    "ISC", # ring, rustls-webpki, untrusted
+    "MIT", # the workspace crates, polars-arrow, brotli
+    "Unicode-3.0", # unicode-ident, the icu_* crates
+    "Zlib", # foldhash, slotmap, zlib-rs
+]
+confidence-threshold = 0.93
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+# A dependency without a version requirement is refused; the workspace's own path crates
+# (publish = false) are allowed.
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+# crates.io is the only source: any other registry and every git dependency fail the check.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

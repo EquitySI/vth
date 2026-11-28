@@ -2,7 +2,8 @@ name: ci
 
 # Validation only; nothing is built for distribution here (release.yml does that).
 #   - a push to main runs the unit tests only (the `test` job)
-#   - a pull request also runs lint, types and the Rust checks
+#   - a pull request also runs lint, types, the Rust checks, the dependency policy and Rust coverage
+#   - the stubs are checked against the built extension in the `test` job, on both events
 "on":
   push:
     branches: [main]
@@ -116,6 +117,68 @@ jobs:
       - name: Tests
         run: cargo test --workspace
 
+  # Dependency policy (deny.toml). advisories fetches the RustSec database from GitHub; it is the
+  # only step here that needs the network beyond crates.io.
+  deny:
+    name: deny
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.98.1"
+
+      - name: Cache the build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install cargo-deny
+        run: cargo install --locked --version 0.20.2 cargo-deny
+
+      - name: Bans, licences and sources
+        run: cargo deny check bans licenses sources
+
+      - name: Advisories
+        run: cargo deny check advisories
+
+  # Line coverage floors of Spec 20 section 8 (make coverage-rust).
+  coverage:
+    name: coverage
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.98.1"
+          components: llvm-tools-preview
+
+      - name: Cache the build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install cargo-llvm-cov
+        run: cargo install --locked --version 0.9.1 cargo-llvm-cov
+
+      - name: Coverage floors
+        run: make coverage-rust
+
   test:
     name: test (${{ matrix.python-version }})
     timeout-minutes: 30
@@ -147,6 +210,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e '.[dev]'
+
+      - name: Check the stubs against the extension (mypy.stubtest)
+        run: make check-stubs
 
       - name: Run unit and integration tests with coverage
         run: |
