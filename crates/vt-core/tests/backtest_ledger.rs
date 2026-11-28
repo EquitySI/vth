@@ -166,6 +166,37 @@ fn an_increase_off_by_binary_noise_is_filled_without_a_rejection() {
     assert!(result.diagnostics.rejection_counts.is_empty());
 }
 
+/// day 1: decide BUY 59.95 (10_000 * 0.5995 / 100).
+/// day 2: fill 59.95 at 100, fee 5.995, cash 3_999.005, equity 9_994.005. Target
+///        9_994.005 * 0.4 / 100 = 39.976 -> 39.97; the change 39.97 - 59.95 is
+///        -19.980000000000004 in binary.
+/// day 3: fill -19.98 on the lot grid, leaving 39.97. Last bar: no decision.
+#[test]
+fn a_partial_reduction_is_filled_on_the_lot_grid() {
+    let quotes = [
+        ("A", 1, 100.0, 100.0, 1e9),
+        ("A", 2, 100.0, 100.0, 1e9),
+        ("A", 3, 100.0, 100.0, 1e9),
+    ];
+    let weights = [Some(0.5995), Some(0.4), Some(0.4)];
+    let result = run(&quotes, &weights, &config()).unwrap();
+    let fills: Vec<(i64, f64)> = result
+        .trades
+        .iter()
+        .map(|t| {
+            let sign = if t.fill.side == OrderSide::Sell {
+                -1.0
+            } else {
+                1.0
+            };
+            (t.fill.timestamp, sign * t.fill.qty)
+        })
+        .collect();
+    assert_eq!(fills, [(2 * DAY, 59.95), (3 * DAY, -19.98)]);
+    let held: f64 = fills.iter().map(|f| f.1).sum();
+    assert!(close(held, 39.97), "{held}");
+}
+
 #[test]
 fn no_fill_happens_on_its_decision_bar() {
     let result = run(&one_symbol(), &all(1.0, 4), &config()).unwrap();

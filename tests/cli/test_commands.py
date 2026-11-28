@@ -470,3 +470,51 @@ def test_signal_with_holdings_sells_what_the_alpha_no_longer_wants(
         ).code
         == 1
     )
+
+
+def test_signal_with_off_grid_holdings_orders_whole_lots_of_them(
+    ready: Callable[..., Any], home: Path
+) -> None:
+    from decimal import Decimal
+
+    from vector_trading.connectors.models import Constraints, OrderRequest, OrderType, Side
+
+    # Half of equity at most, so that a symbol held at four times its target is partly sold.
+    args = ("signal", "-a", "sample_momentum", "-d", "sample_panel")
+    args += ("--risk", '{"max_asset_weight": 0.5}', "--json")
+    base = ok(ready(*args))
+    wanted = {i["symbol"]: i["delta_qty"] for i in base["intents"] if i["delta_qty"] > 0}
+    unwanted = sorted(t["symbol"] for t in base["targets"] if not t["target_weight"])
+    assert wanted and unwanted, base
+    kept = sorted(wanted)[0]
+    exited = unwanted[0]
+    # Off the 0.00001 grid of binance_spot, as a venue position after a fee in the base asset.
+    held = {kept: Decimal(f"{4 * wanted[kept]:.5f}") + Decimal("0.00000003")}
+    held[exited] = Decimal("0.07765227")
+    holdings = home / "off_grid.csv"
+    holdings.write_text("symbol,qty\n" + "".join(f"{s},{q}\n" for s, q in held.items()))
+    out = ok(ready(*args, "--holdings", str(holdings)))
+    orders = {i["symbol"]: i["delta_qty"] for i in out["intents"]}
+    assert orders[exited] < 0 and orders[kept] < 0, out
+    assert Decimal(str(-orders[kept])) < held[kept], out
+    prices = {t["symbol"]: t["price"] for t in out["targets"]}
+    for symbol, delta in orders.items():
+        constraints = Constraints(
+            symbol=symbol,
+            tick_size=Decimal("0.01"),
+            step_size=Decimal("0.00001"),
+            min_qty=Decimal("0.00001"),
+            max_qty=Decimal("0"),
+            min_notional=Decimal("0"),
+        )
+        request = OrderRequest(
+            client_order_id=f"t-{symbol}",
+            symbol=symbol,
+            side=Side.BUY if delta > 0 else Side.SELL,
+            type=OrderType.MARKET,
+            qty=Decimal(str(abs(delta))),
+        )
+        price = Decimal(str(prices[symbol]))
+        assert constraints.ok(request, market_price=price) == [], (symbol, delta)
+        if delta < 0 and symbol in held:
+            assert Decimal(str(-delta)) <= held[symbol], (symbol, delta)
