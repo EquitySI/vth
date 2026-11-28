@@ -1,0 +1,191 @@
+"""The services trading period acts like ``BacktestConfig.start`` (Spec 10 section 3): the alpha
+sees every bar before ``range.from``, so indicators are warm when the account starts trading."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytest.importorskip(
+    "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
+)
+
+from typer.testing import CliRunner
+
+from vector_trading.cli.main import app
+from vector_trading.services import backtest as backtest_service
+from vector_trading.services import check as check_service
+from vector_trading.services import compare as compare_service
+from vector_trading.services import data as data_service
+from vector_trading.services import optimize as optimize_service
+from vector_trading.services import window as window_service
+from vector_trading.services.settings import Settings, load_settings
+from vector_trading.services.store import Store
+
+ALPHA = """
+from vector_trading import DataFrame, Series, register_alpha, ta
+
+
+@register_alpha(name="warm_sma", description="Long once a 20-bar SMA exists")
+def warm_sma(df: DataFrame, window: int = 20) -> Series:
+    return ta.ts_sma(df["close"], window=window).notna() * 1.0
+"""
+
+FIRST = datetime(2024, 1, 1, 1, tzinfo=UTC)
+BARS = 200
+T_INDEX = 60
+T = FIRST + timedelta(hours=T_INDEX)
+T_TEXT = T.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    (tmp_path / "alphas").mkdir()
+    (tmp_path / "alphas" / "warm_sma.py").write_text(ALPHA)
+    return tmp_path
+
+
+@pytest.fixture
+def settings(home: Path) -> Settings:
+    settings = load_settings({"VT_HOME": str(home)}).ensure()
+    data_service.generate_sample(settings, symbols=1, bars_per_symbol=BARS)
+    return settings
+
+
+def request(**extra: Any) -> dict[str, Any]:
+    return {"alpha": "warm_sma", "dataset": "sample_panel", **extra}
+
+
+def backtest(settings: Settings, **extra: Any) -> dict[str, Any]:
+    store = Store(settings.db_path)
+    out = backtest_service.run_backtest(settings, store, request(**extra))
+    return {
+        "out": out,
+        "equity": store.get_series(out["run_id"], "equity"),
+        "trades": store.get_series(out["run_id"], "trades"),
+    }
+
+
+# ---- the helper ------------------------------------------------------------------------------
+
+
+def test_from_becomes_the_config_start() -> None:
+    config = window_service.trading_config(request(range={"from": T_TEXT}))
+    assert config == {"start": T_TEXT}
+
+
+def test_a_config_start_wins_over_from() -> None:
+    later = "2024-01-05T00:00:00Z"
+    config = window_service.trading_config(
+        request(range={"from": T_TEXT}, config={"start": later, "slippage_bps": 1.0})
+    )
+    assert config == {"start": later, "slippage_bps": 1.0}
+
+
+def test_from_is_written_as_iso_utc() -> None:
+    for given in ("2024-01-03", "2024-01-03T00:00:00+00:00", "2024-01-03T07:00:00+07:00"):
+        config = window_service.trading_config(request(range={"from": given}))
+        assert config == {"start": "2024-01-03T00:00:00Z"}
+
+
+def test_no_range_leaves_the_config_as_given() -> None:
+    given = {"initial_cash": 5_000.0}
+    assert window_service.trading_config(request(config=given)) == given
+    assert window_service.trading_config(request(range={"to": T_TEXT})) == {}
+
+
+def test_the_panel_keeps_every_bar_before_from_and_none_after_to(settings: Settings) -> None:
+    to = FIRST + timedelta(hours=150)
+    df, _ = window_service.load_window(
+        settings,
+        "sample_panel",
+        request(range={"from": T_TEXT, "to": to.strftime("%Y-%m-%dT%H:%M:%SZ")}),
+    )
+    times = df["datetime"].to_list()
+    assert min(times) == FIRST
+    assert max(times) == to
+
+
+# ---- the services ----------------------------------------------------------------------------
+
+
+def test_range_from_equals_config_start(settings: Settings) -> None:
+    by_range = backtest(settings, range={"from": T_TEXT})
+    by_config = backtest(settings, config={"start": T_TEXT})
+    assert by_range["equity"] == by_config["equity"]
+    assert by_range["trades"] == by_config["trades"]
+    assert by_range["out"]["metrics"] == by_config["out"]["metrics"]
+    assert by_range["out"]["period"]["start"] == T_TEXT
+
+
+def test_the_first_fill_after_from_is_on_the_next_bar(settings: Settings) -> None:
+    run = backtest(settings, range={"from": T_TEXT})
+    first_fill = run["trades"]["datetime"][0]
+    assert first_fill == (T + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_compare_with_from_equals_compare_with_config_start(settings: Settings) -> None:
+    by_range = compare_service.compare_backtest(settings, request(range={"from": T_TEXT}))
+    by_config = compare_service.compare_backtest(settings, request(config={"start": T_TEXT}))
+    for name in ("raw", "managed", "benchmark"):
+        assert by_range["variants"][name]["metrics"] == by_config["variants"][name]["metrics"]
+    assert by_range["variants"]["raw"]["diagnostics"]["bars"] == BARS - T_INDEX
+
+
+def test_the_prefix_check_evaluates_on_all_loaded_data(settings: Settings) -> None:
+    with_from = check_service.check_alpha(settings, request(range={"from": T_TEXT}))
+    without = check_service.check_alpha(settings, request())
+    assert with_from["causal"] is True
+    assert with_from["rows_checked"] == without["rows_checked"]
+
+
+def optimize(settings: Settings, **extra: Any) -> dict[str, Any]:
+    store = Store(settings.db_path)
+    out = optimize_service.run_optimization(
+        settings, store, request(grid={"window": [20]}, **extra)
+    )
+    run = store.get_run(out["run_id"]) or {}
+    return {"summary": out["summary"], "diagnostics": run.get("diagnostics")}
+
+
+@pytest.mark.parametrize("extra", [{"range": {"from": T_TEXT}}, {"config": {"start": T_TEXT}}])
+def test_the_optimizer_splits_the_bars_from_start_on(
+    settings: Settings, extra: dict[str, Any]
+) -> None:
+    trading = BARS - T_INDEX
+    split = T + timedelta(hours=int(trading * (1 - 0.3)))
+    run = optimize(settings, **extra)
+    assert run["summary"]["split_time"] == split.strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert run["diagnostics"]["bars"] == trading
+
+
+# ---- the command line ------------------------------------------------------------------------
+
+
+def pbt(home: Path, *args: str) -> dict[str, Any]:
+    result = CliRunner().invoke(app, [*args, "--json", "--home", str(home)])
+    assert result.exit_code == 0, result.stderr
+    data: dict[str, Any] = json.loads(result.stdout)["data"]
+    return data
+
+
+def test_pbt_backtest_from_equals_config_start(settings: Settings, home: Path) -> None:
+    args = ("backtest", "-a", "warm_sma", "-d", "sample_panel")
+    by_from = pbt(home, *args, "--from", T_TEXT)
+    by_config = pbt(home, *args, "--config", json.dumps({"start": T_TEXT}))
+    assert by_from["metrics"] == by_config["metrics"]
+    assert by_from["period"] == by_config["period"]
+    assert by_from["period"]["start"] == T_TEXT
+    store = Store(settings.db_path)
+    trades = store.get_series(by_from["run_id"], "trades") or {}
+    assert trades["datetime"][0] == (T + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_pbt_optimize_from_splits_the_bars_from_start_on(settings: Settings, home: Path) -> None:
+    out = pbt(home, "optimize", "-a", "warm_sma", "-d", "sample_panel", "--from", T_TEXT)
+    split = T + timedelta(hours=int((BARS - T_INDEX) * (1 - 0.3)))
+    assert out["summary"]["split_time"] == split.strftime("%Y-%m-%dT%H:%M:%SZ")
