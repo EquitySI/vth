@@ -30,6 +30,13 @@ Re-entry (Spec 09, 4.5): after the stop the symbol is blocked; its weight is for
 (`STOPPED`). The block lifts on the first decision where at least `stop_cooldown_bars` bars have
 passed since the stop and the raw weight was 0 (or of the other sign) on some bar after the stop.
 
+**A zero change is no rejection.** When the target quantity equals the held quantity, nothing is
+recorded: here the decisions of days 4 to 7, 10 and 11 (target 0, held 0). Spec 03, section 5
+(`RejectCode`), says that a rejection tells "why a wanted trade was reduced or dropped", and a
+zero change is no wanted trade. The pseudocode of Spec 08, section 4.2, read literally, would
+record `BELOW_TOLERANCE` for it, because a value of 0 is below the tolerance. This set follows
+Spec 03, by the decision recorded on issue #344; a later spec task corrects the pseudocode.
+
 With weight 1.0 the target is `equity / close` while the account holds `(equity - cash) / close`,
 so the wanted change is worth about the cash, about 20 here, which stays below the tolerance of
 about 25: no rebalancing while a position is held.
@@ -137,3 +144,8 @@ Realized -806.7664 - 461.628731016 = -1,268.395131016. Fees 9.9699825 + 9.163216
 - Rejections: `NO_CASH` 4 (days 1, 2, 8, 9), `BELOW_TOLERANCE` 3 (days 2, 3, 9).
 - Rules: 11 decisions: `STOPPED` 5 (days 4, 5, 6, 10, 11), `NONE` 6.
 - Events: 2 `STOP` events (days 4 and 10).
+
+**Unit of the `rule` rows.** `rule_counts` counts positions-frame rows (one per symbol with a
+bar, on each decision), `NONE` included, by the decision recorded on issue #344. Spec 09,
+section 3.4, still words it as "how many bar times each rule changed at least one weight"; a
+later spec task corrects that wording. With one symbol there is one row per decision.

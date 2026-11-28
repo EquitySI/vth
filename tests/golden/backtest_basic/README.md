@@ -45,7 +45,7 @@ equity         = cash + sum(qty * close)                                       (
 drawdown       = equity / peak - 1, peak starts at initial_cash                (Spec 10, 11)
 gross_exposure = sum(|qty * close|) / equity,   net_exposure = sum(qty * close) / equity
 target qty     = round_down(weight * equity / close, 0.01)                     (Spec 08, 4.2)
-tolerance      = 0.0025 * equity: a change worth less is skipped (BELOW_TOLERANCE)
+tolerance      = 0.0025 * equity: a non-zero change worth less is skipped (BELOW_TOLERANCE)
 max_open_qty   = (equity * 1 * 0.998 - gross) / (price * 1.001)                (Spec 08, 3.4)
 volume cap     = round_down(0.1 * volume - already filled on the bar, 0.01)    (Spec 10, 4.3)
 ```
@@ -53,6 +53,14 @@ volume cap     = round_down(0.1 * volume - already filled on the bar, 0.01)    (
 Fill checks in order: volume cap, affordability (only when the fill price is above the decision
 close and the order increases exposure), size floors (Spec 10, section 11). Quantities are lot
 multiples, so their differences are exact decimals (59.95 - 40 = 19.95).
+
+**A zero change is no rejection.** When the target quantity equals the held quantity, nothing is
+recorded: here `C` on the decisions of days 2 to 11 and `A` on those of days 7 to 11 (target 0,
+held 0). Spec 03, section 5 (`RejectCode`), says that a rejection tells "why a wanted trade was
+reduced or dropped", and a zero change is no wanted trade. The pseudocode of Spec 08, section
+4.2, read literally, would record `BELOW_TOLERANCE` for it, because a value of 0 is below the
+tolerance. This set follows Spec 03, by the decision recorded on issue #344; a later spec task
+corrects the pseudocode.
 
 The default `RiskConfig` only applies the mandate: long only and gross 1.0. No weight here is
 negative and no bar's weights sum above 1.0, so every positions-frame rule is `NONE`.
@@ -90,10 +98,10 @@ Orders: `O000001` A +42.85, `O000002` B +60, `O000003` C +30.
   **6,995.99925025**. `F000001`.
 - **B**: volume cap 0.1 * 400 = 40 < 60: `VOLUME_CAP` (wanted 60, allowed 40). Price 50.025.
   Affordability: equity at the last closes 6,995.99925025 + 42.85 * 70 = 9,995.49925025,
-  room 9,995.49925025 * 0.998 - 2,999.5 = 6,976.0053, / (50.025 * 1.001) = 139.31 >= 40.
+  room 9,995.49925025 * 0.998 - 2,999.5 = 6,976.0083, / (50.025 * 1.001) = 139.31 >= 40.
   Fill 40, value 2,001, fee 2.001, cash **4,992.99825025**. `F000002`.
 - **C**: volume cap 0.1 * 4 = 0.4: `VOLUME_CAP` (wanted 30, allowed 0.4). Affordability passes
-  (room 4,973.008, 496.55 units). Size floor: 0.4 * 10.005 = 4.002 < 5: `BELOW_MIN_NOTIONAL`
+  (room 4,973.013, 496.55 units). Size floor: 0.4 * 10.005 = 4.002 < 5: `BELOW_MIN_NOTIONAL`
   (wanted 30, allowed 0). No fill.
 
 Mark: positions A 42.85 * 70 = 2,999.50 and B 40 * 50 = 2,000.00, positions value **4,999.50**,
@@ -107,7 +115,7 @@ Decision (tolerance 0.0025 * 9,992.49825025 = 24.98):
 - B: 0.3 * 9,992.49825025 / 50 = 59.9550 -> 59.95, delta 59.95 - 40 = +19.95, value 997.50.
   Room 9,992.49825025 * 0.998 - 4,999.5 = 4,973.0133, / (50 * 1.001) = 99.36 >= 19.95.
   The unfilled part of day 1 is not carried; this order comes from the real account.
-- C: target 0, held 0: nothing.
+- C: target 0, held 0: a zero change, so no rejection (see "Rules used").
 
 Order: `O000004` B +19.95.
 
@@ -207,3 +215,8 @@ Realized: 82.65765 + 177.39798 = 260.05563. Unrealized: 100.43 * (53 - 50.025) =
 - Rejections: `VOLUME_CAP` 2 (B and C on day 2), `BELOW_MIN_NOTIONAL` 1 (C on day 2),
   `BELOW_TOLERANCE` 11 (A on days 2 to 5, B on days 3, 4, 5, 7, 8, 10, 11).
 - Rules: 11 decisions (days 1 to 11) times 3 symbols = 33 positions-frame rows, all `NONE`.
+
+**Unit of the `rule` rows.** `rule_counts` counts positions-frame rows (one per symbol with a
+bar, on each decision), `NONE` included, by the decision recorded on issue #344. Spec 09,
+section 3.4, still words it as "how many bar times each rule changed at least one weight"; a
+later spec task corrects that wording.

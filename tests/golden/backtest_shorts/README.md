@@ -24,9 +24,10 @@ realized on a reduction: -dq * (p - a0)
 a trade that crosses zero is split into its reduction and its increase         (Spec 08, 4.2)
 ```
 
-A short sale fills below the decision close (sell slippage), so the affordability check of the
-fill model does not apply to it (Spec 10, section 11: only when the fill price is above the
-decision price).
+In this panel every open equals the close before it, so with the sell slippage each short sale
+fills below its decision close, and the affordability check of the fill model does not apply to
+it (Spec 10, section 11: only when the fill price is above the decision price). After a gap up a
+short sale could fill above the decision close, and the check would apply.
 
 ## Bar by bar (2026-02-01 to 2026-02-08)
 
@@ -136,3 +137,8 @@ Realized 589.70 + 807.74854 = 1,397.44854. Fees 10.005 + 10.5947 + 10.57880795 +
 
 - Rejections: `BELOW_TOLERANCE` 1 (day 2), `NO_CASH` 2 (days 5 and 6).
 - Rules: 7 decisions, one symbol: `NONE` 5 (days 1 to 4 and 7), `GROSS_SCALE` 2 (days 5 and 6).
+
+**Unit of the `rule` rows.** `rule_counts` counts positions-frame rows (one per symbol with a
+bar, on each decision), `NONE` included, by the decision recorded on issue #344. Spec 09,
+section 3.4, still words it as "how many bar times each rule changed at least one weight"; a
+later spec task corrects that wording. With one symbol there is one row per decision.
