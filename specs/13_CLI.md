@@ -24,8 +24,8 @@ The command is `vth` (`vector_trading.cli.main:main`).
 The old name `pbt` stays as an alias until 0.3.0. <!-- legacy name until 0.3.0 -->
 The alias prints one notice line on stderr, only when stderr is a terminal and the command has
 no `--json` or `--ndjson` ([Spec 36](36_PRODUCT_NAMES.md) section 3). `pyproject.toml` installs
-both console scripts: `vth` runs `main` and `pbt` runs `legacy_main`
-([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 4). <!-- legacy name until 0.3.0 -->
+both console scripts ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 4): `vth` runs `main`
+and `pbt` runs `legacy_main`. <!-- legacy name until 0.3.0 -->
 
 ## 2. Command tree
 
