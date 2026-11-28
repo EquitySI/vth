@@ -1,6 +1,6 @@
 """``backtest``, ``check``, ``optimize`` and ``compare`` (Spec 28 section 4.2)."""
 
-import json
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
@@ -39,6 +39,56 @@ Rerun = Annotated[
 def _reuse_notice(env: Env, result: dict[str, Any]) -> None:
     if result.get("reused"):
         env.notice(f"reused run {result['run_id']} (identical inputs; --rerun runs it again)")
+
+
+EXPERIMENT_KEYS = (
+    "alpha", "source", "data", "profile", "start", "end", "symbols", "objective",
+    "min_trades", "test_frac", "test_start", "no_split", "max_combos", "top_k_artifacts",
+    "grid", "constraint", "backtest", "risk",
+)  # fmt: skip
+_MAPPINGS = ("grid", "backtest", "risk")
+
+
+def _is_experiment(value: str | None) -> bool:
+    """``--config`` of ``optimize`` names an experiment file when it is a ``.yaml`` or ``.yml``
+    path; JSON, ``@file`` and ``-`` keep their meaning (the backtest config)."""
+    return (
+        value is not None
+        and not value.startswith(("@", "{", "-"))
+        and value.lower().endswith((".yaml", ".yml"))
+    )
+
+
+def _experiment(path: str) -> dict[str, Any]:
+    """The experiment file of Spec 12 section 2.4, read with the safe YAML loader."""
+    import yaml
+
+    try:
+        loaded = yaml.safe_load(Path(path).read_text())
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigError(f"--config: cannot read the experiment file {path}: {exc}") from exc
+    if loaded is None:
+        loaded = {}
+    if not isinstance(loaded, dict):
+        raise ConfigError(f"--config: the experiment file {path} must be a mapping of keys.")
+    unknown = sorted(str(k) for k in loaded if k not in EXPERIMENT_KEYS)
+    if unknown:
+        raise ConfigError(
+            f"--config: the experiment file {path} has unknown keys {', '.join(unknown)}. "
+            f"Use only {', '.join(EXPERIMENT_KEYS)}."
+        )
+    for key in _MAPPINGS:
+        if key in loaded and not isinstance(loaded[key], dict):
+            raise ConfigError(f"--config: '{key}' in {path} must be a mapping of keys.")
+    return loaded
+
+
+def _csv_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return ",".join(str(v) for v in value)
+    return str(value)
 
 
 def _events_line(events: list[dict[str, Any]]) -> str:
@@ -334,15 +384,16 @@ def add(app: typer.Typer) -> None:
         alpha: str | None,
         source: str | None,
         dataset: str | None,
-        profile: str,
+        profile: str | None,
         grid: list[str] | None,
         constraint: str | None,
-        objective: str,
-        min_trades: int,
-        test_frac: float,
+        objective: str | None,
+        min_trades: int | None,
+        test_frac: float | None,
         test_start: str | None,
         no_split: bool,
-        max_combos: int,
+        max_combos: int | None,
+        top_k_artifacts: int | None,
         start: str | None,
         end: str | None,
         symbols: str | None,
@@ -351,40 +402,53 @@ def add(app: typer.Typer) -> None:
         sectors: str | None,
         flags: dict[str, Any],
     ) -> dict[str, Any]:
+        """The optimize request: the experiment file (when ``--config`` names a ``.yaml`` or
+        ``.yml`` file) with the flags over it, then the defaults of Spec 13 section 4.4."""
+        exp: dict[str, Any] = {}
+        if _is_experiment(config):
+            exp = _experiment(str(config))
+            config = None
+
+        def pick(flag: Any, name: str, default: Any = None) -> Any:
+            return flag if flag is not None else exp.get(name, default)
+
+        listed = exp.get("symbols")
         request = c.run_request(
             env,
-            alpha=alpha,
-            source=source,
-            dataset=dataset,
-            profile=profile,
+            alpha=pick(alpha, "alpha"),
+            source=pick(source, "source"),
+            dataset=pick(dataset, "data"),
+            profile=pick(profile, "profile", "binance_spot"),
             param=None,
-            start=start,
-            end=end,
-            symbols=symbols,
+            start=pick(start, "start"),
+            end=pick(end, "end"),
+            symbols=symbols if symbols is not None else _csv_text(listed),
             config=config,
             risk=risk,
             sectors=sectors,
             flags=flags,
         )
-        grid_spec: dict[str, Any] = {}
+        request["config"] = {**exp.get("backtest", {}), **request["config"]}
+        request["risk"] = {**exp.get("risk", {}), **request["risk"]}
+        grid_spec: dict[str, Any] = dict(exp.get("grid", {}))
         for item in grid or []:
             key, sep, raw = item.partition("=")
             if not sep:
                 raise ConfigError(
                     f"grid '{item}' must look like name=values. Example: fast=8..16:2."
                 )
-            raw = raw.strip()
-            grid_spec[key.strip()] = json.loads(raw) if raw.startswith("[") else raw
+            grid_spec[key.strip()] = raw.strip()
         request.pop("params", None)
         request.update(
             grid=grid_spec,
-            constraint=constraint,
-            objective=objective,
-            min_trades=min_trades,
-            test_frac=test_frac,
-            test_start=test_start,
-            no_split=no_split,
-            max_combos=max_combos,
+            constraint=pick(constraint, "constraint"),
+            objective=pick(objective, "objective", "sharpe_ratio"),
+            min_trades=pick(min_trades, "min_trades", 10),
+            test_frac=pick(test_frac, "test_frac", 0.3),
+            test_start=pick(test_start, "test_start"),
+            no_split=no_split or bool(exp.get("no_split", False)),
+            max_combos=pick(max_combos, "max_combos", 5000),
+            top_k_artifacts=pick(top_k_artifacts, "top_k_artifacts", 5),
         )
         return request
 
@@ -394,17 +458,35 @@ def add(app: typer.Typer) -> None:
         alpha: c.Alpha = None,
         source: c.Source = None,
         dataset: c.Dataset = None,
-        profile: c.Profile = "binance_spot",
+        profile: Annotated[
+            str | None,
+            typer.Option("--profile", "-p", help="Market profile id (default binance_spot)."),
+        ] = None,
         grid: Annotated[
-            list[str] | None, typer.Option("--grid", "-g", help="name=8..16:2 or name=[1,2,3].")
+            list[str] | None,
+            typer.Option("--grid", "-g", help="name=8..16:2, name=[1,2,3] or name=[a,b]."),
         ] = None,
         constraint: Annotated[str | None, typer.Option(help="For example 'fast < slow'.")] = None,
-        objective: Annotated[str, typer.Option(help="Metric to rank by.")] = "sharpe_ratio",
-        min_trades: int = 0,
-        test_frac: Annotated[float, typer.Option(help="Share of bars kept for testing.")] = 0.3,
+        objective: Annotated[
+            str | None,
+            typer.Option(help="Metric to rank by: any key of vth metrics list (sharpe_ratio)."),
+        ] = None,
+        min_trades: Annotated[
+            int | None,
+            typer.Option(help="Fewest training fills of an eligible step (default 10)."),
+        ] = None,
+        test_frac: Annotated[
+            float | None, typer.Option(help="Share of bars kept for testing (default 0.3).")
+        ] = None,
         test_start: Annotated[str | None, typer.Option(help="Test period start.")] = None,
         no_split: Annotated[bool, typer.Option("--no-split", help="Rank on all bars.")] = False,
-        max_combos: int = 5000,
+        max_combos: Annotated[
+            int | None, typer.Option(help="Most combinations to run (default 5000).")
+        ] = None,
+        top_k_artifacts: Annotated[
+            int | None,
+            typer.Option(help="Top steps whose equity and trades are stored (default 5)."),
+        ] = None,
         top: Annotated[int, typer.Option(help="Rows of the ranking to print.")] = 10,
         preview: Annotated[
             bool, typer.Option("--preview", help="Only count and sample the combinations.")
@@ -412,7 +494,14 @@ def add(app: typer.Typer) -> None:
         start: c.From = None,
         end: c.To = None,
         symbols: c.Symbols = None,
-        config: c.Config = None,
+        config: Annotated[
+            str | None,
+            typer.Option(
+                "--config",
+                help="Experiment file (.yaml or .yml; flags override it), or the backtest "
+                "config as JSON, @file or - (stdin).",
+            ),
+        ] = None,
         risk: c.RiskArg = None,
         sectors: c.Sectors = None,
         position_mode: c.PositionMode = None,
@@ -445,6 +534,7 @@ def add(app: typer.Typer) -> None:
             test_start,
             no_split,
             max_combos,
+            top_k_artifacts,
             start,
             end,
             symbols,
@@ -484,20 +574,36 @@ def add(app: typer.Typer) -> None:
         )
         _reuse_notice(env, result)
         run_id = result["run_id"]
+        summary = result["summary"]
         steps = env.store.get_series(run_id, "steps") or []
         shown = sorted((s for s in steps if s.get("rank") is not None), key=lambda s: s["rank"])[
             : max(top, 1)
         ]
-        data = {**{k: v for k, v in result.items() if k != "steps"}, "steps": shown}
+        failed = [
+            {"index": s["index"], "params": s["params"], "error": s["error"]}
+            for s in steps
+            if s.get("error")
+        ]
+        label = summary.get("label")
+        data = {
+            **{k: v for k, v in result.items() if k != "steps"},
+            "objective": summary.get("objective"),
+            "in_sample_only": bool(summary.get("in_sample_only")),
+            "label": label,
+            "steps": shown,
+            "failed": failed,
+        }
 
         def text() -> str:
-            summary = result["summary"]
+            split = label if label else f"train/test, test from {summary.get('split_time')}"
             head = render.record(
                 [
                     ("run", run_id),
-                    ("alpha", result.get("alpha") or alpha),
-                    ("objective", objective),
+                    ("alpha", result.get("alpha")),
+                    ("objective", summary.get("objective")),
+                    ("split", split),
                     ("combinations", summary.get("combinations")),
+                    ("eligible", summary.get("eligible")),
                     ("best_params", result["best_params"]),
                     ("rank_correlation", summary.get("rank_correlation")),
                 ]
@@ -509,21 +615,32 @@ def add(app: typer.Typer) -> None:
                     "train": s.get("train"),
                     "test": s.get("test"),
                     "trades": s.get("trades"),
+                    "eligible": "yes" if s.get("eligible") else "no",
                 }
                 for s in shown
             ]
-            table = render.table(
-                rows,
-                [
-                    ("rank", "Rank", "r"),
-                    ("params", "Params", "l"),
-                    ("train", "Train", "r"),
-                    ("test", "Test", "r"),
-                    ("trades", "Trades", "r"),
-                ],
-            )
+            columns = [
+                ("rank", "Rank", "r"),
+                ("params", "Params", "l"),
+                ("train", "Train", "r"),
+                ("test", "Test", "r"),
+                ("trades", "Trades", "r"),
+                ("eligible", "Eligible", "l"),
+            ]
+            if label:
+                columns = [col for col in columns if col[0] != "test"]
+            title = f"Ranking (top {len(shown)}{', ' + label if label else ''})"
+            errors = ""
+            if failed:
+                errors = "Failed combinations\n" + render.table(
+                    failed,
+                    [("index", "Step", "r"), ("params", "Params", "l"), ("error", "Error", "l")],
+                )
             return render.join(
-                head, table, render.warning(summary["warning"]) if summary.get("warning") else ""
+                head,
+                title + "\n" + render.table(rows, columns),
+                errors,
+                render.warning(summary["warning"]) if summary.get("warning") else "",
             )
 
         return Result("vt.optimize.v1", data, text)

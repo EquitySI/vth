@@ -1,0 +1,532 @@
+"""The optimize runner and ``vth optimize`` (Spec 12 sections 2 to 4, Spec 13 section 4.4).
+
+One test per item of the "Done when" of issue 353: any metric is an objective, a raising
+combination is stored with its error, ineligible steps rank after eligible ones, ``min_trades``
+defaults to 10, strings in lists, the experiment YAML file, the "in-sample only" label, top-k
+artifacts, the full metric set per step and the pre-check on the first and best combinations.
+Reuse of a stored run (Spec 12 section 5.2) is checked against these new inputs too.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import sqlite3
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+import pytest
+from typer.testing import CliRunner
+
+pytest.importorskip(
+    "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
+)
+
+from vector_trading import _core
+from vector_trading.cli.main import app
+from vector_trading.errors import ConfigError, LookaheadBiasError
+from vector_trading.host import registry
+from vector_trading.services import backtest as backtest_service
+from vector_trading.services import check as check_service
+from vector_trading.services import data as data_service
+from vector_trading.services import optimize as optimize_service
+from vector_trading.services.settings import Settings, load_settings
+from vector_trading.services.store import Store
+from vector_trading.ta import clear_custom
+
+pytestmark = pytest.mark.integration
+
+ALPHA = """
+from vector_trading import register_alpha, ta
+
+
+@register_alpha(name="probe")
+def probe(df, window: int = 10, mode: str = "fast"):
+    if window == 13:
+        raise RuntimeError("boom on window 13")
+    if window == 0:
+        return df["close"] * 0.0
+    ranks = ta.cs_rank(df["close"].pct_change(window))
+    return (ranks >= 0.5) * 1.0
+
+
+def row_count(x):
+    return x * 0.0 + float(len(x))
+
+
+if "ts_row_count" not in ta.CUSTOM:
+    ta.register_ta("ts_row_count")(row_count)
+
+
+@register_alpha(name="peek")
+def peek(df, window: int = 1):
+    # The weight is the number of rows the operator sees: it changes when later bars exist.
+    return ta.ts_row_count(df["close"]) * float(window)
+"""
+
+DATASET = "runner_panel"
+METRICS = [name for name, _ in _core.metrics_catalog()]
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Iterator[Path]:
+    registry.clear()
+    clear_custom()
+    (tmp_path / "alphas").mkdir()
+    (tmp_path / "alphas" / "probe.py").write_text(ALPHA)
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    data_service.generate_sample(settings, DATASET, symbols=4, bars_per_symbol=400)
+    yield tmp_path
+    registry.clear()
+
+
+@pytest.fixture
+def settings(home: Path) -> Settings:
+    return load_settings({"VT_HOME": str(home)}).ensure()
+
+
+@pytest.fixture
+def store(settings: Settings) -> Iterator[Store]:
+    opened = Store(settings.db_path)
+    yield opened
+    opened.close()
+
+
+def _request(**changes: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {"alpha": "probe", "dataset": DATASET, "grid": {"window": [5, 10]}}
+    base.update(changes)
+    return base
+
+
+def _optimize(settings: Settings, store: Store, **changes: Any) -> dict[str, Any]:
+    return optimize_service.run_optimization(settings, store, _request(**changes))
+
+
+def _steps(store: Store, run_id: str) -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = store.get_series(run_id, "steps") or []
+    return steps
+
+
+def _config_json(settings: Settings, run_id: str) -> dict[str, Any]:
+    conn = sqlite3.connect(settings.db_path)
+    try:
+        row = conn.execute("SELECT config_json FROM runs WHERE id=?", (run_id,)).fetchone()
+    finally:
+        conn.close()
+    loaded: dict[str, Any] = json.loads(row[0])
+    return loaded
+
+
+@pytest.fixture
+def vth(home: Path) -> Callable[..., Any]:
+    runner = CliRunner()
+
+    def run(*args: str) -> Any:
+        return runner.invoke(app, [*args, "--home", str(home)])
+
+    return run
+
+
+OPT = ("optimize", "-a", "probe", "-d", DATASET)
+
+
+def _data(out: Any) -> dict[str, Any]:
+    assert out.exit_code == 0, out.stdout + out.stderr
+    data: dict[str, Any] = json.loads(out.stdout)["data"]
+    return data
+
+
+def _error(out: Any) -> dict[str, Any]:
+    error: dict[str, Any] = json.loads(out.stdout)["error"]
+    return error
+
+
+# ---- 1. any Spec 10 section 5 metric is an objective -----------------------------------------
+
+
+def test_max_drawdown_is_an_objective(settings: Settings, store: Store) -> None:
+    out = _optimize(settings, store, objective="max_drawdown")
+    assert out["summary"]["objective"] == "max_drawdown"
+    for step in _steps(store, out["run_id"]):
+        assert step["train"] == step["train_metrics"]["max_drawdown"]
+        assert step["test"] == step["test_metrics"]["max_drawdown"]
+
+
+def test_every_catalog_metric_is_accepted_and_an_unknown_one_is_not(
+    settings: Settings, store: Store
+) -> None:
+    assert set(optimize_service.OBJECTIVES) == set(METRICS)
+    with pytest.raises(ConfigError, match="objective 'nope' is unknown"):
+        _optimize(settings, store, objective="nope")
+
+
+def test_cli_accepts_max_drawdown(vth: Callable[..., Any]) -> None:
+    data = _data(vth(*OPT, "-g", "window=[5,10]", "--objective", "max_drawdown", "--json"))
+    assert data["summary"]["objective"] == "max_drawdown"
+
+
+# ---- 2. a raising combination is stored with its error, the sweep continues ------------------
+
+
+def test_a_raising_combination_gives_one_step_with_error_and_the_rest_ranked(
+    settings: Settings, store: Store
+) -> None:
+    out = _optimize(settings, store, grid={"window": [10, 13, 20]}, min_trades=0)
+    assert store.get_run(out["run_id"])["state"] == "succeeded"
+    steps = {s["params"]["window"]: s for s in _steps(store, out["run_id"])}
+    failed = steps[13]
+    assert failed["rank"] is None and failed["eligible"] is False
+    assert "boom on window 13" in failed["error"]
+    assert failed["train"] is None and failed["train_metrics"] is None
+    assert sorted(steps[w]["rank"] for w in (10, 20)) == [1, 2]
+    assert steps[10]["error"] is None and steps[20]["error"] is None
+
+
+def test_cli_a_raising_combination_does_not_stop_the_sweep(vth: Callable[..., Any]) -> None:
+    out = vth(*OPT, "-g", "window=[10,13,20]", "--min-trades", "0")
+    assert out.exit_code == 0, out.stdout + out.stderr
+    assert "boom on window 13" in out.stdout
+
+
+# ---- 3. ineligible steps rank after eligible ones; rank NULL only on error -------------------
+
+
+def test_rank_steps_puts_ineligible_after_eligible_and_breaks_ties_by_index() -> None:
+    def step(index: int, train: float | None, eligible: bool, error: str | None = None) -> Any:
+        return {"index": index, "train": train, "eligible": eligible, "error": error}
+
+    steps = [
+        step(0, 9.0, False),
+        step(1, 1.0, True),
+        step(2, None, False),
+        step(3, 2.0, True),
+        step(4, None, False, "RuntimeError: x"),
+        step(5, 2.0, True),
+        step(6, 5.0, False),
+    ]
+    ranked = optimize_service.rank_steps(steps)
+    assert [s["index"] for s in ranked] == [3, 5, 1, 0, 6, 2, 4]
+    assert [s["rank"] for s in ranked] == [1, 2, 3, 4, 5, 6, None]
+
+
+def test_ineligible_steps_have_ranks_after_the_eligible_ones(
+    settings: Settings, store: Store
+) -> None:
+    # window 0 never trades: drawdown 0 is the best objective, but it is ineligible.
+    out = _optimize(
+        settings, store, grid={"window": [0, 5, 10]}, objective="max_drawdown", min_trades=1
+    )
+    steps = sorted(_steps(store, out["run_id"]), key=lambda s: s["rank"])
+    flat = next(s for s in steps if s["params"]["window"] == 0)
+    assert flat["eligible"] is False and flat["train"] == 0.0
+    assert all(s["rank"] is not None for s in steps)
+    assert steps[-1] is flat
+    assert all(s["eligible"] for s in steps[:-1])
+    assert all(s["train"] < flat["train"] for s in steps[:-1])
+    assert out["best_params"] != {"window": 0}
+
+
+# ---- 4. min_trades defaults to 10 ------------------------------------------------------------
+
+
+def test_min_trades_defaults_to_10(
+    settings: Settings, store: Store, vth: Callable[..., Any]
+) -> None:
+    out = _optimize(settings, store, grid={"window": [0, 5]}, objective="total_return")
+    assert _config_json(settings, out["run_id"])["min_trades"] == 10
+    steps = {s["params"]["window"]: s for s in _steps(store, out["run_id"])}
+    assert steps[0]["trades"] == 0 and steps[0]["eligible"] is False
+    assert steps[5]["trades"] >= 10 and steps[5]["eligible"] is True
+    cli = _data(vth(*OPT, "-g", "window=[0,7]", "--objective", "total_return", "--json"))
+    assert _config_json(settings, cli["run_id"])["min_trades"] == 10
+
+
+# ---- 5. strings in lists ---------------------------------------------------------------------
+
+
+def test_cli_accepts_strings_in_a_list(vth: Callable[..., Any], settings: Settings) -> None:
+    data = _data(vth(*OPT, "-g", "mode=[fast,slow]", "--top", "5", "--json"))
+    assert sorted(s["params"]["mode"] for s in data["steps"]) == ["fast", "slow"]
+    quoted = _data(vth(*OPT, "-g", 'mode=["fast","slow"]', "--rerun", "--json"))
+    assert sorted(s["params"]["mode"] for s in quoted["steps"]) == ["fast", "slow"]
+
+
+# ---- 6. the experiment YAML file -------------------------------------------------------------
+
+
+def _experiment(home: Path, body: str) -> str:
+    path = home / "sweep.yaml"
+    path.write_text(body)
+    return str(path)
+
+
+EXPERIMENT = f"""
+alpha: probe
+data: {DATASET}
+objective: total_return
+min_trades: 0
+test_frac: 0.4
+grid:
+  window: [5, 10]
+constraint: "window > 1"
+top_k_artifacts: 1
+backtest:
+  slippage_bps: 7
+risk:
+  max_gross_leverage: 0.5
+"""
+
+
+def test_the_experiment_file_runs_and_flags_override_it(
+    vth: Callable[..., Any], home: Path, settings: Settings
+) -> None:
+    path = _experiment(home, EXPERIMENT)
+    data = _data(vth("optimize", "--config", path, "--json"))
+    stored = _config_json(settings, data["run_id"])
+    assert stored["alpha"] == "probe" and stored["dataset"] == DATASET
+    assert stored["objective"] == "total_return" and stored["min_trades"] == 0
+    assert stored["split"]["test_frac"] == 0.4 and stored["constraint"] == "window > 1"
+    assert stored["top_k_artifacts"] == 1
+    assert stored["config"]["slippage_bps"] == 7.0
+    assert stored["risk"]["max_gross_leverage"] == 0.5
+    assert [c["window"] for c in stored["combinations"]] == [5, 10]
+
+    over = _data(
+        vth(
+            "optimize",
+            "--config",
+            path,
+            "--objective",
+            "cagr",
+            "--min-trades",
+            "3",
+            "-g",
+            "window=[7]",
+            "--test-frac",
+            "0.3",
+            "--max-gross-leverage",
+            "0.8",
+            "--json",
+        )
+    )
+    stored = _config_json(settings, over["run_id"])
+    assert stored["objective"] == "cagr" and stored["min_trades"] == 3
+    assert stored["split"]["test_frac"] == 0.3
+    assert [c["window"] for c in stored["combinations"]] == [7]
+    assert stored["risk"]["max_gross_leverage"] == 0.8
+    assert stored["config"]["slippage_bps"] == 7.0
+
+
+def test_the_experiment_file_rejects_an_unknown_key(vth: Callable[..., Any], home: Path) -> None:
+    path = _experiment(home, EXPERIMENT + "surprise: 1\n")
+    out = vth("optimize", "--config", path, "--json")
+    assert out.exit_code == 1
+    error = _error(out)
+    assert error["code"] == "CONFIG_ERROR" and "surprise" in error["message"]
+
+
+def test_the_experiment_file_is_loaded_safely(vth: Callable[..., Any], home: Path) -> None:
+    path = _experiment(home, "alpha: !!python/object/apply:os.system ['true']\n")
+    out = vth("optimize", "--config", path, "--json")
+    assert out.exit_code == 1 and _error(out)["code"] == "CONFIG_ERROR"
+    assert "cannot read the experiment file" in _error(out)["message"]
+
+
+def test_json_config_keeps_its_meaning(vth: Callable[..., Any], settings: Settings) -> None:
+    data = _data(vth(*OPT, "-g", "window=[5]", "--config", '{"slippage_bps": 9}', "--json"))
+    assert _config_json(settings, data["run_id"])["config"]["slippage_bps"] == 9.0
+
+
+# ---- 7. no_split is labelled "in-sample only" in text and JSON -------------------------------
+
+
+def test_no_split_is_labelled_in_sample_only_in_text_and_json(
+    vth: Callable[..., Any],
+) -> None:
+    args = (*OPT, "-g", "window=[5,10]", "--no-split")
+    text = vth(*args)
+    assert text.exit_code == 0, text.stdout + text.stderr
+    assert "in-sample only" in text.stdout
+    data = _data(vth(*args, "--json"))
+    assert data["reused"] is True
+    assert data["in_sample_only"] is True and data["label"] == "in-sample only"
+    assert data["summary"]["label"] == "in-sample only"
+    again = vth(*args)
+    assert "reused run" in again.stderr and "in-sample only" in again.stdout
+    split = _data(vth(*OPT, "-g", "window=[5,10]", "--json"))
+    assert split["in_sample_only"] is False and split["label"] is None
+    assert "in-sample" not in vth(*OPT, "-g", "window=[5,10]").stdout
+
+
+# ---- 8. equity and trades of the top top_k_artifacts steps, both periods ---------------------
+
+
+def test_top_k_artifacts_are_present(settings: Settings, store: Store) -> None:
+    out = _optimize(settings, store, grid={"window": [3, 5, 10]}, top_k_artifacts=2)
+    ranked = sorted(_steps(store, out["run_id"]), key=lambda s: s["rank"])
+    expected = {backtest_service.params_hash(s["params"]) for s in ranked[:2]}
+    stored = store.list_artifacts(out["run_id"])
+    assert {a["params_hash"] for a in stored} == expected
+    for tag in expected:
+        kinds = {(a["variant"], a["artifact_type"]) for a in stored if a["params_hash"] == tag}
+        assert kinds == {("train", "equity"), ("train", "trades"), ("test", "equity"),
+                         ("test", "trades")}  # fmt: skip
+        for variant in ("train", "test"):
+            blob = store.get_artifact(out["run_id"], tag, variant, "equity")
+            assert pl.read_parquet(io.BytesIO(blob)).height > 0
+    assert all(a["format"] == "parquet+zstd" for a in stored)
+
+
+def test_top_k_artifacts_defaults_to_5_and_no_split_stores_main(
+    settings: Settings, store: Store, vth: Callable[..., Any]
+) -> None:
+    grid = {"window": [2, 3, 4, 5, 6, 7]}
+    out = _optimize(settings, store, grid=grid, no_split=True)
+    stored = store.list_artifacts(out["run_id"])
+    assert len({a["params_hash"] for a in stored}) == 5
+    assert {a["variant"] for a in stored} == {"main"}
+    assert "--top-k-artifacts" in vth("optimize", "--help").stdout
+
+
+# ---- 9. the full metric set of both periods --------------------------------------------------
+
+
+def test_each_step_keeps_the_full_metric_set(settings: Settings, store: Store) -> None:
+    out = _optimize(settings, store)
+    for step in _steps(store, out["run_id"]):
+        assert list(step["train_metrics"]) == METRICS
+        assert list(step["test_metrics"]) == METRICS
+
+
+# ---- 10. the pre-check runs on the first and on the best-ranked combination ------------------
+
+
+@pytest.fixture
+def checks(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """The parameters of every real prefix-test call."""
+    seen: list[dict[str, Any]] = []
+    real = check_service.run_check
+
+    def counted(settings: Settings, request: dict[str, Any]) -> Any:
+        seen.append(dict(request.get("params") or {}))
+        return real(settings, request)
+
+    monkeypatch.setattr(check_service, "run_check", counted)
+    return seen
+
+
+def test_the_pre_check_runs_exactly_twice(
+    settings: Settings, store: Store, checks: list[dict[str, Any]]
+) -> None:
+    # objective trades: window 0 never trades, so the first combination is not the best.
+    out = _optimize(
+        settings, store, grid={"window": [0, 3, 5, 10]}, objective="trades", min_trades=0
+    )
+    best = next(s for s in _steps(store, out["run_id"]) if s["rank"] == 1)
+    assert best["params"] != {"window": 0}
+    assert checks == [{"window": 0}, best["params"]]
+    run = store.get_run(out["run_id"])
+    assert [c["params"] for c in run["diagnostics"]["prechecks"]] == checks
+
+
+def test_the_pre_check_runs_once_when_the_first_is_the_best(
+    settings: Settings, store: Store, checks: list[dict[str, Any]]
+) -> None:
+    out = _optimize(settings, store, grid={"window": [5, 0]}, objective="trades", min_trades=0)
+    best = next(s for s in _steps(store, out["run_id"]) if s["rank"] == 1)
+    assert best["params"] == {"window": 5}
+    assert checks == [{"window": 5}]
+
+
+def test_the_pre_check_is_skipped_with_check_off(
+    settings: Settings, store: Store, checks: list[dict[str, Any]]
+) -> None:
+    _optimize(settings, store, config={"check": False})
+    assert checks == []
+
+
+def test_a_failed_pre_check_fails_the_run_before_the_sweep(
+    settings: Settings, store: Store, checks: list[dict[str, Any]]
+) -> None:
+    with pytest.raises(LookaheadBiasError, match="Look-ahead pre-check: FAIL"):
+        _optimize(settings, store, alpha="peek", grid={"window": [1, 2]})
+    assert checks == [{"window": 1}]
+    total, runs = store.list_runs()
+    assert total == 1 and runs[0]["state"] == "failed"
+    assert "LookaheadBiasError" in runs[0]["error"]
+
+
+def test_cli_a_failed_pre_check_exits_3(vth: Callable[..., Any]) -> None:
+    out = vth("optimize", "-a", "peek", "-d", DATASET, "-g", "window=[1,2]", "--json")
+    assert out.exit_code == 3, out.stdout + out.stderr
+
+
+# ---- reuse and --rerun with the new inputs ---------------------------------------------------
+
+
+def test_a_run_stored_by_the_old_runner_is_not_reused(settings: Settings, store: Store) -> None:
+    first = _optimize(settings, store)
+    fields = _config_json(settings, first["run_id"])
+    old = {k: v for k, v in fields.items() if k not in ("runner", "top_k_artifacts")}
+    old_hash, old_json = backtest_service.config_key(old)
+    store.create_run("a" * 16, "optimization", _request(), config_hash=old_hash,
+                     config_json=old_json)  # fmt: skip
+    steps = [{"index": 0, "params": {"window": 5}, "train": 1.0, "test": 1.0, "trades": 20,
+              "eligible": True, "rank": 1,
+              "train_metrics": {"total_return": 0.1, "sharpe_ratio": 1.0, "max_drawdown": -0.1,
+                                "trades": 20}}]  # fmt: skip
+    store.finish_run("a" * 16, "succeeded", 1, metrics={"objective": "sharpe_ratio"},
+                     series={"steps": steps})  # fmt: skip
+    assert fields["runner"] != old.get("runner")
+    again = optimize_service.run_optimization(settings, store, _request(), reuse=True)
+    assert again["run_id"] in (first["run_id"],) and again["run_id"] != "a" * 16
+    fresh = optimize_service.run_optimization(
+        settings, store, _request(grid={"window": [6]}), reuse=True
+    )
+    assert "reused" not in fresh
+
+
+NEW_INPUTS: dict[str, dict[str, Any]] = {
+    "min_trades": {"min_trades": 3},
+    "top_k_artifacts": {"top_k_artifacts": 1},
+    "objective": {"objective": "max_drawdown"},
+    "constraint": {"constraint": "window > 5"},
+    "split": {"no_split": True},
+}
+
+
+@pytest.mark.parametrize("name", list(NEW_INPUTS))
+def test_a_request_that_changes_what_is_stored_is_not_reused(
+    name: str, settings: Settings, store: Store
+) -> None:
+    first = optimize_service.run_optimization(settings, store, _request(), reuse=True)
+    second = optimize_service.run_optimization(
+        settings, store, _request(**NEW_INPUTS[name]), reuse=True
+    )
+    assert "reused" not in second and second["run_id"] != first["run_id"]
+
+
+def test_a_changed_experiment_file_value_is_not_reused(vth: Callable[..., Any], home: Path) -> None:
+    path = _experiment(home, EXPERIMENT)
+    first = _data(vth("optimize", "--config", path, "--json"))
+    same = _data(vth("optimize", "--config", path, "--json"))
+    assert same["reused"] is True and same["run_id"] == first["run_id"]
+    _experiment(home, EXPERIMENT.replace("top_k_artifacts: 1", "top_k_artifacts: 2"))
+    changed = _data(vth("optimize", "--config", path, "--json"))
+    assert "reused" not in changed and changed["run_id"] != first["run_id"]
+    overridden = _data(vth("optimize", "--config", path, "--top-k-artifacts", "1", "--json"))
+    assert overridden["reused"] is True and overridden["run_id"] == first["run_id"]
+
+
+def test_cli_reuse_notice_and_rerun_still_work(vth: Callable[..., Any]) -> None:
+    args = (*OPT, "-g", "window=[5,10]")
+    first = _data(vth(*args, "--json"))
+    again = vth(*args)
+    assert again.exit_code == 0 and f"reused run {first['run_id']}" in again.stderr
+    reused = _data(vth(*args, "--json"))
+    assert reused["reused"] is True and reused["steps"] == first["steps"]
+    assert reused["alpha"] == "probe" and reused["summary"] == first["summary"]
+    rerun = _data(vth(*args, "--rerun", "--json"))
+    assert rerun["run_id"] != first["run_id"] and "reused" not in rerun

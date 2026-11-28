@@ -10,6 +10,7 @@ sample.
 from __future__ import annotations
 
 import ast
+import io
 import itertools
 import math
 import operator
@@ -17,8 +18,10 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+import polars as pl
+
 from vector_trading import _core
-from vector_trading.errors import ConfigError
+from vector_trading.errors import CancelledError, ConfigError, LookaheadBiasError
 from vector_trading.host import evaluate
 from vector_trading.host.registry import AlphaSpec, ParamSpec
 from vector_trading.services import backtest as backtest_service
@@ -31,15 +34,15 @@ from vector_trading.services.store import Store, new_run_id
 Progress = Callable[[str, float, str], None]
 Combo = dict[str, Any]
 
-OBJECTIVES = (
-    "sharpe_ratio",
-    "sortino_ratio",
-    "calmar_ratio",
-    "total_return",
-    "cagr",
-    "profit_factor",
-    "win_rate",
-)
+#: Every metric of Spec 10 section 5 can be the objective (Spec 12 section 4).
+OBJECTIVES = tuple(name for name, _ in _core.metrics_catalog())
+
+#: The form of what an optimization stores: full metric sets, every non-error step ranked, an
+#: ``error`` per step, top-k artifacts and the pre-check. It is part of ``config_hash``, so a run
+#: stored in an older form is never reused as one of this form.
+RUNNER = 2
+
+IN_SAMPLE_ONLY = "in-sample only"
 
 
 # ---- grid ------------------------------------------------------------------------------------
@@ -327,11 +330,47 @@ def overfit_indicators(
     }
 
 
+# ---- ranking ---------------------------------------------------------------------------------
+
+
+def _rank_key(step: Mapping[str, Any]) -> tuple[bool, bool, bool, float, int]:
+    train = step["train"]
+    return (
+        step.get("error") is not None,
+        not step["eligible"],
+        train is None,
+        -train if train is not None else 0.0,
+        step["index"],
+    )
+
+
+def rank_steps(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The steps in rank order (Spec 12 section 4): eligible steps by training objective, larger
+    first, then the ineligible ones the same way (a ``null`` objective last), ties broken by step
+    index. Every step gets ``rank`` 1, 2, ... except a step with an ``error``: it comes last with
+    ``rank = None``."""
+    ranked = sorted(steps, key=_rank_key)
+    position = 0
+    for step in ranked:
+        if step.get("error") is None:
+            position += 1
+            step["rank"] = position
+        else:
+            step["rank"] = None
+    return ranked
+
+
 # ---- runner ----------------------------------------------------------------------------------
 
 
 def _iso(value: Any) -> str:
     return str(value.strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
+def _parquet(columns: dict[str, list[Any]]) -> bytes:
+    buffer = io.BytesIO()
+    pl.DataFrame(columns).write_parquet(buffer, compression="zstd")
+    return buffer.getvalue()
 
 
 def _reused(store: Store, config_hash: str) -> dict[str, Any] | None:
@@ -341,14 +380,39 @@ def _reused(store: Store, config_hash: str) -> dict[str, Any] | None:
         return None
     run = store.get_run(found)
     steps = store.get_series(found, "steps") or []
-    best = next((s for s in steps if s.get("eligible") and s.get("rank") is not None), None)
+    best = next((s for s in steps if s.get("eligible") and s.get("rank") == 1), None)
     return {
         "run_id": found,
+        "alpha": run["alpha"],
         "summary": run["metrics"],
         "best_params": best["params"] if best else None,
         "duration_ms": run["duration_ms"],
         "reused": True,
     }
+
+
+def _count(request: Mapping[str, Any], key: str, default: int) -> int:
+    value = request.get(key)
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ConfigError(f"{key} must be a whole number >= 0, got {value!r}.")
+    return value
+
+
+def _precheck(
+    settings: Settings,
+    request: dict[str, Any],
+    config: _core.BacktestConfig,
+    index: int,
+    params: Combo,
+    done: list[dict[str, Any]],
+) -> None:
+    """The prefix pre-check of one combination; records it in ``done`` when it ran."""
+    if not config.check:
+        return
+    bars = backtest_service.precheck(settings, {**request, "params": params}, config)
+    done.append({"index": index, "params": params, "bars": bars})
 
 
 def run_optimization(
@@ -360,7 +424,13 @@ def run_optimization(
     run_id: str | None = None,
     reuse: bool = False,
 ) -> dict[str, Any]:
-    """Run a grid search and store it as a run of kind ``optimization``.
+    """Run a grid search and store it as a run of kind ``optimization`` (Spec 12 section 4).
+
+    Each step keeps the full metric set of both periods. A combination that raises is stored
+    with its ``error`` and the sweep goes on. The prefix pre-check runs on the first combination
+    before the sweep and on the best-ranked one after it (once when they are the same); a
+    failed pre-check raises :class:`LookaheadBiasError` and the run is stored as failed. Equity
+    and trades of the top ``top_k_artifacts`` steps are stored as artifacts.
 
     With ``reuse`` a succeeded run with the same ``config_hash`` is returned with
     ``reused: True`` instead (Spec 12 section 5.2).
@@ -378,7 +448,8 @@ def run_optimization(
     no_split = bool(request.get("no_split", False))
     if not no_split and not 0.05 <= test_frac <= 0.7:
         raise ConfigError(f"test_frac must be between 0.05 and 0.7, got {test_frac}.")
-    min_trades = int(request.get("min_trades", 0))
+    min_trades = _count(request, "min_trades", 10)
+    top_k = _count(request, "top_k_artifacts", 5)
     spec = backtest_service.resolve_alpha(settings, request)
     combos = expand_grid(
         spec,
@@ -414,6 +485,8 @@ def run_optimization(
                 "split": split,
                 "objective": objective,
                 "min_trades": min_trades,
+                "top_k_artifacts": top_k,
+                "runner": RUNNER,
             }
         )
     except Exception as exc:  # recorded as the run's failure below
@@ -455,46 +528,91 @@ def run_optimization(
             k: _core.BacktestConfig.from_dict({**v, "check": False}) for k, v in periods.items()
         }
 
+        prechecks: list[dict[str, Any]] = []
+        first_error: str | None = None
+        report("check", 0.0, "look-ahead pre-check")
+        try:
+            _precheck(settings, request, whole, 0, combos[0], prechecks)
+        except (LookaheadBiasError, CancelledError):
+            raise
+        except Exception as exc:  # the first combination's own error, stored in its step
+            first_error = f"{type(exc).__name__}: {exc}"
+
         steps: list[dict[str, Any]] = []
+        kept: list[tuple[tuple[bool, bool, bool, float, int], dict[str, Any]]] = []
         for index, params in enumerate(combos):
             token.check()
             report("search", 100.0 * index / len(combos), f"{index + 1}/{len(combos)} {params}")
-            weights = evaluate(spec, df, params)
-            row: dict[str, Any] = {"index": index, "params": params}
-            for name, config in configs.items():
-                metrics = _core.simulate(
-                    df,
-                    weights,
-                    profile,
-                    config=config,
-                    risk=risk,
-                    cancel=token,
-                    sectors=request.get("sectors") or None,
-                ).metrics
+            row: dict[str, Any] = {
+                "index": index,
+                "params": params,
+                "error": first_error if index == 0 else None,
+                "train": None,
+                "test": None,
+                "train_metrics": None,
+                "test_metrics": None,
+                "trades": None,
+                "eligible": False,
+            }
+            results: dict[str, Any] = {}
+            if row["error"] is None:
+                try:
+                    weights = evaluate(spec, df, params)
+                    for name, config in configs.items():
+                        results[name] = _core.simulate(
+                            df,
+                            weights,
+                            profile,
+                            config=config,
+                            risk=risk,
+                            cancel=token,
+                            sectors=request.get("sectors") or None,
+                        )
+                except CancelledError:
+                    raise
+                except Exception as exc:  # stored in the step; the sweep goes on
+                    row["error"] = f"{type(exc).__name__}: {exc}"
+                    results = {}
+            for name, result in results.items():
+                metrics = dict(result.metrics)
                 row[name] = metrics.get(objective)
-                row[f"{name}_metrics"] = {
-                    k: metrics.get(k)
-                    for k in ("total_return", "sharpe_ratio", "max_drawdown", "trades")
-                }
-            trades = row["train_metrics"].get("trades") or 0
-            row["trades"] = trades
-            row["eligible"] = row["train"] is not None and trades >= min_trades
-            row.setdefault("test", None)
+                row[f"{name}_metrics"] = metrics
+            if results:
+                trades = row["train_metrics"].get("trades") or 0
+                row["trades"] = trades
+                row["eligible"] = row["train"] is not None and trades >= min_trades
             steps.append(row)
-        ranked = sorted(
-            steps,
-            key=lambda s: (
-                not s["eligible"],
-                -(s["train"] if s["train"] is not None else -math.inf),
-            ),
-        )
-        for rank, step in enumerate(ranked, 1):
-            step["rank"] = rank if step["eligible"] else None
+            if top_k and row["error"] is None:
+                kept.append((_rank_key(row), results))
+                kept.sort(key=lambda pair: pair[0])
+                del kept[top_k:]
+        ranked = rank_steps(steps)
+        best = ranked[0] if ranked and ranked[0]["rank"] == 1 else None
+        if best is not None and not any(c["index"] == best["index"] for c in prechecks):
+            token.check()
+            report("check", 100.0, "look-ahead pre-check of the best step")
+            _precheck(settings, request, whole, best["index"], best["params"], prechecks)
+
+        artifacts: list[tuple[str, str, str, str, bytes]] = []
+        for (*_, index), results in kept:
+            tag = backtest_service.params_hash(combos[index])
+            for name, result in results.items():
+                variant = "main" if no_split else name
+                for kind in ("equity", "trades"):
+                    table = backtest_service.iso_table(getattr(result, kind))
+                    if table is not None:
+                        artifacts.append((tag, variant, kind, "parquet+zstd", _parquet(table)))
+
         summary = overfit_indicators(ranked, len(combos), no_split)
         summary.update(
             {
                 "objective": objective,
+                "label": IN_SAMPLE_ONLY if no_split else None,
                 "split_time": _iso(times[split_at]) if split_at is not None else None,
+                "min_trades": min_trades,
+                "eligible": sum(1 for s in ranked if s["eligible"]),
+                "errors": sum(1 for s in ranked if s["error"] is not None),
+                "top_k_artifacts": top_k,
             }
         )
         duration = int((time.monotonic() - began) * 1000)
@@ -503,19 +621,21 @@ def run_optimization(
             "succeeded",
             duration,
             metrics=summary,
-            diagnostics={"bars": len(times), "combinations": len(combos)},
+            diagnostics={"bars": len(times), "combinations": len(combos), "prechecks": prechecks},
             series={"steps": ranked},
+            artifacts=artifacts,
         )
         report("done", 100.0, "")
-        best = next((s for s in ranked if s["eligible"]), None)
+        chosen = next((s for s in ranked if s["eligible"]), None)
         return {
             "run_id": run_id,
+            "alpha": spec.name,
             "summary": summary,
-            "best_params": best["params"] if best else None,
+            "best_params": chosen["params"] if chosen else None,
             "duration_ms": duration,
         }
     except BaseException as exc:
-        cancelled = type(exc).__name__ == "CancelledError"
+        cancelled = isinstance(exc, CancelledError)
         store.finish_run(
             run_id, "cancelled" if cancelled else "failed", int((time.monotonic() - began) * 1000),
             error=None if cancelled else f"{type(exc).__name__}: {exc}",
