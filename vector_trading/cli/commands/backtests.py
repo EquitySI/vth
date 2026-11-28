@@ -46,7 +46,10 @@ EXPERIMENT_KEYS = (
     "min_trades", "test_frac", "test_start", "no_split", "max_combos", "top_k_artifacts",
     "grid", "constraint", "backtest", "risk",
 )  # fmt: skip
-_MAPPINGS = ("grid", "backtest", "risk")
+_TEXT = ("alpha", "source", "data", "profile", "objective", "constraint", "start", "end",
+         "test_start")  # fmt: skip
+_WHOLE = ("min_trades", "max_combos", "top_k_artifacts")
+_SCALAR = (str, int, float, bool)
 
 
 def _is_experiment(value: str | None) -> bool:
@@ -59,12 +62,62 @@ def _is_experiment(value: str | None) -> bool:
     )
 
 
+def _plain(value: Any) -> bool:
+    """A value JSON can hold: text, numbers, booleans, null, lists and text-keyed mappings."""
+    if value is None or isinstance(value, _SCALAR):
+        return True
+    if isinstance(value, list):
+        return all(_plain(v) for v in value)
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and _plain(v) for k, v in value.items())
+    return False
+
+
+def _value_problem(key: str, value: Any) -> str | None:
+    """What is wrong with one key of the experiment file, or ``None``. ``null`` is the same as
+    leaving the key out. The types are those the matching flag accepts."""
+    if value is None:
+        return None
+    if key in _TEXT:
+        return None if isinstance(value, str) else "must be text"
+    if key in _WHOLE:
+        whole = isinstance(value, int) and not isinstance(value, bool)
+        return None if whole else "must be a whole number"
+    if key == "test_frac":
+        number = isinstance(value, int | float) and not isinstance(value, bool)
+        return None if number else "must be a number"
+    if key == "no_split":
+        return None if isinstance(value, bool) else "must be true or false"
+    if key == "symbols":
+        listed = isinstance(value, list) and all(isinstance(v, str) for v in value)
+        return None if isinstance(value, str) or listed else "must be a list of symbols or text"
+    if key == "grid":
+        if not isinstance(value, dict):
+            return "must be a mapping of parameter names to values"
+        for name, values in value.items():
+            items = values if isinstance(values, list) else [values]
+            if not isinstance(name, str) or not all(isinstance(v, _SCALAR) for v in items):
+                return "must map each parameter name to a value, a list of values or a spec"
+        return None
+    if not isinstance(value, dict) or not _plain(value):
+        return "must be a mapping of keys to text, numbers, booleans or lists"
+    return None
+
+
 def _experiment(path: str) -> dict[str, Any]:
-    """The experiment file of Spec 12 section 2.4, read with the safe YAML loader."""
+    """The experiment file of Spec 12 section 2.4, read with the safe YAML loader. An unquoted
+    date or timestamp stays the text written in the file, as the same value given by its flag."""
     import yaml
 
+    class TextDates(yaml.SafeLoader):
+        pass
+
+    TextDates.yaml_implicit_resolvers = {
+        first: [(tag, rx) for tag, rx in resolvers if tag != "tag:yaml.org,2002:timestamp"]
+        for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
     try:
-        loaded = yaml.safe_load(Path(path).read_text())
+        loaded = yaml.load(Path(path).read_text(), Loader=TextDates)  # noqa: S506 - a SafeLoader
     except (OSError, yaml.YAMLError) as exc:
         raise ConfigError(f"--config: cannot read the experiment file {path}: {exc}") from exc
     if loaded is None:
@@ -77,10 +130,11 @@ def _experiment(path: str) -> dict[str, Any]:
             f"--config: the experiment file {path} has unknown keys {', '.join(unknown)}. "
             f"Use only {', '.join(EXPERIMENT_KEYS)}."
         )
-    for key in _MAPPINGS:
-        if key in loaded and not isinstance(loaded[key], dict):
-            raise ConfigError(f"--config: '{key}' in {path} must be a mapping of keys.")
-    return loaded
+    for key, value in loaded.items():
+        problem = _value_problem(key, value)
+        if problem:
+            raise ConfigError(f"--config: '{key}' in {path} {problem}, got {value!r}.")
+    return {k: v for k, v in loaded.items() if v is not None}
 
 
 def _csv_text(value: Any) -> str | None:
