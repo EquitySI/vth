@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import fnmatch
 import importlib.util
 import json
 import re
+import shutil
+import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -184,13 +188,15 @@ def test_web_workflow_structure() -> None:
 
     assert "push" not in triggers, "a push to main runs the unit tests only (ci.yml)"
     pr_paths = triggers.get("pull_request", {}).get("paths", [])
-    assert any("web/**" in p for p in pr_paths)
-    assert any("cli/schemas/**" in p for p in pr_paths)
+    assert pr_paths == ["web/**", ".github/workflows/web.yml"]
 
     web_job = data.get("jobs", {}).get("web", {})
     steps = web_job.get("steps", [])
     step_runs = "\n".join(s.get("run", "") for s in steps)
-    assert "npm run check" in step_runs
+    assert step_runs.count("npm run check") == 1
+    assert "npm ci" in step_runs
+    assert "npm install" not in step_runs, "npm ci alone fails on a lock mismatch"
+    assert "npm test" not in step_runs, "npm run check already runs the tests"
 
 
 def test_docs_workflow_structure() -> None:
@@ -206,7 +212,7 @@ def test_docs_workflow_structure() -> None:
     docs_job = data.get("jobs", {}).get("docs", {})
     steps = docs_job.get("steps", [])
     step_runs = "\n".join(s.get("run", "") for s in steps)
-    assert "pbt" in step_runs or "vector_trading" in step_runs
+    assert "vth --help" in step_runs
 
 
 def test_coverage_gate_thresholds_match_spec() -> None:
@@ -374,3 +380,79 @@ def test_the_run_guard_catches_every_spelling_of_an_event_or_input_value(run: st
 def test_the_run_guard_allows_values_the_workflow_declares() -> None:
     run = 'cp "apps/${{ matrix.binary }}" "$RUNNER_TEMP/github-${{ matrix.file }}"'
     assert not _event_or_input_expressions(run)
+
+
+FALLBACK = re.compile(r"\|\|\s*(?:true|echo)\b")
+PIP_EXTRAS = re.compile(r"pip install -e ['\"]?\.\[([^\]]*)\]")
+NPM_RUN = re.compile(r"npm run ([\w:-]+)")
+PYTEST_MARKER_LINE = re.compile(r"^\s*pytest -m .* tests/")
+
+
+def _runs(filename: str) -> list[str]:
+    return [step.get("run", "") for step in _steps(_load_workflow(filename))]
+
+
+def test_no_run_step_hides_a_failure() -> None:
+    for filename in WORKFLOW_FILES:
+        for run in _runs(filename):
+            assert not FALLBACK.search(run), f"{filename}: {run.strip()}"
+
+
+def test_every_installed_extra_exists_in_pyproject() -> None:
+    pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    extras = set(pyproject["project"]["optional-dependencies"])
+    for filename in WORKFLOW_FILES:
+        for run in _runs(filename):
+            for group in PIP_EXTRAS.findall(run):
+                for extra in group.split(","):
+                    assert extra.strip() in extras, f"{filename}: .[{group}]"
+
+
+def test_every_npm_script_the_web_workflow_runs_exists() -> None:
+    package = json.loads(Path("web/package.json").read_text(encoding="utf-8"))
+    runs = "\n".join(_runs("web.yml"))
+    scripts = NPM_RUN.findall(runs)
+    assert scripts
+    for script in scripts:
+        assert script in package["scripts"], script
+
+
+def test_every_web_workflow_path_matches_a_tracked_file() -> None:
+    git = shutil.which("git")
+    assert git is not None, "needs git"
+    tracked = subprocess.run(
+        [git, "ls-files"], capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    paths = _load_workflow("web.yml")["on"]["pull_request"]["paths"]
+    for pattern in paths:
+        assert any(fnmatch.fnmatchcase(name, pattern) for name in tracked), pattern
+
+
+def test_nightly_pytest_steps_fail_unless_no_test_has_the_marker() -> None:
+    lines = [
+        line
+        for run in _runs("nightly.yml")
+        for line in run.splitlines()
+        if PYTEST_MARKER_LINE.match(line)
+    ]
+    assert len(lines) == 4
+    for line in lines:
+        assert line.rstrip().endswith("|| test $? -eq 5"), line.strip()
+
+
+def test_release_tui_files_are_named_vth_tui() -> None:
+    rows = _load_workflow("release.yml")["jobs"]["tui"]["strategy"]["matrix"]["include"]
+    files = {row["os"]: row["file"] for row in rows}
+    assert files == {
+        "ubuntu-latest": "vth-tui-linux-x86_64",
+        "macos-latest": "vth-tui-macos-arm64",
+        "windows-latest": "vth-tui-windows-x86_64.exe",
+    }
+    for row in rows:
+        expected = "vth-tui.exe" if row["os"] == "windows-latest" else "vth-tui"
+        assert row["binary"] == expected, row
+
+
+def test_release_notes_name_the_product() -> None:
+    text = (WORKFLOWS_DIR / "release.yml").read_text(encoding="utf-8")
+    assert 'f"Vector Trading Harness {tag}"' in text
