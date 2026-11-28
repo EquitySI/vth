@@ -299,6 +299,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "profiles show": (("binance_spot",), None),
     "profiles validate": ((str(PROFILE_FILE),), None),
     "profiles calendar": (("binance_spot", "--from", "2026-03-01", "--to", "2026-03-07"), None),
+    "profiles init": (("-o", f"{HOME_DIR}/profiles/contract.yaml", "--extends", "binance_spot"), None),
     "metrics list": ((), None),
     "ta list": (("-q", "rsi"), None),
     "series-api": ((), None),
