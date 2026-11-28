@@ -20,7 +20,7 @@ names no other channel. Do not post anything about the problem in public.
 
 ## What to include
 
-- The affected component (for example the Rust core, the Python package, the `pbt` CLI, the
+- The affected component (for example the Rust core, the Python package, the `vth` CLI, the
   server, or the web, desktop or mobile app) and the version or commit.
 - What an attacker can do, and what they need first (local access, a network position, a
   crafted alpha or data file, valid credentials).

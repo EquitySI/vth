@@ -8,7 +8,7 @@
 | **Amends** | [Spec 26](26_PYTHON_API_AND_VITE_UI.md) sections 2, 3, 4.7, 4.8 and 7 (the export-path Origin rule), [Spec 30](30_MOBILE_REMOTE.md) sections 2 (M-4), 3.1, 3.2, 3.10, 4.2 and 7, [Spec 28](28_CLI_CORE_AND_CLIENTS.md) sections 3 and 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
 | **Related** | [Spec 33](33_LIVE_CONNECTORS.md) D7 and D11, [Spec 35](35_EXECUTION_MODEL.md) section 11, [Spec 15](15_PAPER_TRADING.md), [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 7 (error body) |
 
-A user starts `pbt serve`, creates an export key, and connects another web app to a live stream of
+A user starts `vth serve`, creates an export key, and connects another web app to a live stream of
 changes (SSE) or an AI client to the same server (MCP). This spec fixes every name, number, field
 and answer of that export before any code is written.
 
@@ -24,7 +24,7 @@ and answer of that export before any code is written.
 * **Not a login.** An export key opens the paths under `/api/v1/export/` and nothing else. A
   device token ([Spec 30](30_MOBILE_REMOTE.md)) never opens an export path, and `--allow-origin`
   is not used for export clients.
-* **One prefix.** Everything is under `/api/v1/export/`, in the server that `pbt serve` already
+* **One prefix.** Everything is under `/api/v1/export/`, in the server that `vth serve` already
   starts, in both modes. No new dependency, service or port.
 * **Owner decisions** (recorded in D-90):
   * OD-1: the owner chose that MCP may also act, as separate work with its own CCR. This spec and
@@ -51,7 +51,7 @@ and answer of that export before any code is written.
   stored.
 * The store is `<home>/export/keys.sqlite3`. `export_dir(home)` is `<home>/export`, mode 0700; the
   file is mode 0600. Each call opens a short-lived connection under a lock, as the device store
-  does. Only `pbt export keys create` creates the file; no request does.
+  does. Only `vth export keys create` creates the file; no request does.
 
 ```sql
 CREATE TABLE IF NOT EXISTS keys (
@@ -382,7 +382,7 @@ sends without an `Origin` do not count when the browser sends Fetch Metadata. St
 **Failure limit:** 10 failures per client address in 60 s lock that address for 60 s; the answer is
 then 429 `EXPORT_RATE_LIMITED` with `Retry-After`. Failures are counted in memory. The address,
 here and in the usage rows, is the TCP peer address; `X-Forwarded-For` is never read. So
-`pbt serve`, in both modes, and `pbt ui` start uvicorn with `proxy_headers=False`, as
+`vth serve`, in both modes, and `vth ui` start uvicorn with `proxy_headers=False`, as
 [Spec 30](30_MOBILE_REMOTE.md) section 3.1 does for remote mode. Without it, uvicorn takes the
 client address from that header when the peer is `127.0.0.1`, so a local program or proxy would
 choose the address.
@@ -411,7 +411,7 @@ strings; `problems` is `[]`.
 | 400 | `KEY_IN_URL_REFUSED` | `?key=` on an export path other than `GET` events | `{}` | | `send the key in the Authorization header` |
 | 400 | `EXPORT_KEY_CONFLICT` | header key and query key differ | `{}` | | `the key in the URL and the key in the Authorization header differ` |
 | 400 | `TOPIC_UNKNOWN` | a `topics` name outside `TOPICS` | `{"topic"}` | | `unknown topic '<t>'; topics: orders, accounts, executions, paper, runs` |
-| 401 | `EXPORT_KEY_REQUIRED` | no key | `{}` | `WWW-Authenticate: Bearer` | `an export key is required; create one with: pbt export keys create NAME` |
+| 401 | `EXPORT_KEY_REQUIRED` | no key | `{}` | `WWW-Authenticate: Bearer` | `an export key is required; create one with: vth export keys create NAME` |
 | 401 | `EXPORT_KEY_INVALID` | unknown, revoked, expired or malformed key (one answer for all) | `{}` | `WWW-Authenticate: Bearer` | `the export key is not valid` |
 | 403 | `ORIGIN_NOT_ALLOWED` | step 1, a preflight from an unlisted origin | `{"origin"}` | | `no export key allows requests from pages on <origin>` |
 | 403 | `ORIGIN_NOT_ALLOWED` | step 5 | `{"origin"}` | | `this key does not allow requests from pages on <origin>` |
@@ -1093,7 +1093,7 @@ fixed; the ones named here are the only ones a client may rely on.
   matches its `Host`, so it passes as the server's own origin and the key's list of origins does not
   apply to it. It still needs a valid key; for such a page the key is the only barrier, as for a
   program that is not a browser.
-* Recommended for another machine: `pbt serve --remote --tls`, with the pinned self-signed
+* Recommended for another machine: `vth serve --remote --tls`, with the pinned self-signed
   certificate trusted by the client. Other ways: an SSH tunnel or a VPN to a local-mode server, or a
   reverse proxy with a real certificate that forwards only `/api/v1/export/`. Local mode with
   `--allow-remote` on a LAN address is not recommended: the whole gateway has no login.
@@ -1104,11 +1104,11 @@ fixed; the ones named here are the only ones a client may rely on.
 
 | Client | Where it reaches | How it sends the key |
 |---|---|---|
-| `serve` banner | prints `  live export: <base>/api/v1/export/events (create a key: pbt export keys create NAME)` and `  MCP: <base>/api/v1/export/mcp (header Authorization: Bearer <key>)`, in both modes | none |
+| `serve` banner | prints `  live export: <base>/api/v1/export/events (create a key: vth export keys create NAME)` and `  MCP: <base>/api/v1/export/mcp (header Authorization: Bearer <key>)`, in both modes | none |
 | Browser `EventSource` on a listed origin | events | `?key=` |
 | `fetch`-based SSE reader | events | header (a CORS preflight, which 5.4 answers) |
 | MCP client with a static header | mcp | header |
-| Web UI page "Connections" (same origin) | the gateway: `export keys create`, `list`, `show`, `revoke` | shows a new key once, masked until revealed, in component state only (never the query cache, browser storage or the URL), with copy buttons for the SSE URL with the key (only while the result has `events_with_key`), the SSE URL plus the header, the `curl` line and the MCP config; lists the keys with their usage and offers Revoke; after creation it shows the URLs without the key; in the desktop app the addresses are those of `http://127.0.0.1:8000`, with "start the server with `pbt serve`" |
+| Web UI page "Connections" (same origin) | the gateway: `export keys create`, `list`, `show`, `revoke` | shows a new key once, masked until revealed, in component state only (never the query cache, browser storage or the URL), with copy buttons for the SSE URL with the key (only while the result has `events_with_key`), the SSE URL plus the header, the `curl` line and the MCP config; lists the keys with their usage and offers Revoke; after creation it shows the URLs without the key; in the desktop app the addresses are those of `http://127.0.0.1:8000`, with "start the server with `vth serve`" |
 | Phone, bots | refused / denied | none |
 
 ## 9. Tests
