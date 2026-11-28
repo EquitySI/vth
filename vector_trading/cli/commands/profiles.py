@@ -116,7 +116,7 @@ def add(app: typer.Typer) -> None:
         result.exit_code = 0 if data["valid"] else 1
         return result
 
-    @cmd(profiles_app, "init", "vt.profiles.init.v1", group="profiles")
+    @cmd(profiles_app, "init", "vt.profiles.init.v1", group="profiles", gateway=False)
     def profiles_init(
         env: Env,
         output: Annotated[Path, typer.Option("--output", "-o", help="The new YAML file.")],
