@@ -4,9 +4,14 @@ The command decides one bar and sends it; there is no loop and no scheduler. The
 service owns the live guard, so this module contributes no switch of its own: ``--dry-run`` is
 the default and ``--live`` clears it. The command is not registered in the desktop/gateway
 allow-list; a live send runs on the machine that holds the credentials.
+
+``live drift`` only reads: the account's order audit and the paper state (``mode=ro``). It
+builds no connector service and calls no venue. Its ``--db`` names a file, so only a person at
+the terminal may pass it.
 """
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
@@ -24,8 +29,8 @@ from vector_trading.cli.runner import (
 live_app = typer.Typer(help="One-shot live execution: one bar, one decision.", no_args_is_help=True)
 
 
-def _bar(text: str | None) -> datetime | None:
-    """``--bar`` as an aware UTC datetime; naive input is UTC."""
+def _bar(text: str | None, label: str = "--bar") -> datetime | None:
+    """``--bar`` (or ``label``) as an aware UTC datetime; naive input is UTC."""
     from vector_trading.errors import ConfigError
 
     if not text:
@@ -34,7 +39,7 @@ def _bar(text: str | None) -> datetime | None:
         value = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError as exc:
         raise ConfigError(
-            f"--bar '{text}' is not an ISO-8601 datetime. Example: 2024-01-11T00:00:00Z."
+            f"{label} '{text}' is not an ISO-8601 datetime. Example: 2024-01-11T00:00:00Z."
         ) from exc
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
@@ -94,6 +99,85 @@ def _text(data: dict[str, Any]) -> str:
         blocks.append("Errors\n" + errors)
     if data["dry_run"]:
         blocks.append("Dry run: nothing was sent. Add --live to send the orders.")
+    return render.join(*blocks)
+
+
+def _bps(value: float | None) -> str:
+    return "unknown" if value is None else f"{value:+.2f}"
+
+
+def _drift_text(data: dict[str, Any]) -> str:
+    from vector_trading.cli import render
+
+    summary = data["summary"]
+    slippage = summary["arrival_slippage_bps"]
+    latency = summary["latency"]
+    outcomes = data["outcomes"]
+    fills = data["fills"]
+    head = render.record(
+        [
+            ("account", data["account"]),
+            ("alert", f"{data['alert']['state']} (threshold {data['threshold_bps']} bps)"),
+            ("orders", f"{summary['orders']} ({summary['sent']} sent)"),
+            ("measured", slippage["measured"]),
+            ("arrival slippage bps (weighted)", _bps(slippage["weighted_bps"])),
+            ("arrival slippage bps (mean)", _bps(slippage["mean_bps"])),
+            ("arrival slippage bps (worst)", _bps(slippage["worst_bps"])),
+            (
+                "submit latency ms (median/p95)",
+                f"{latency['median_ms'] if latency['median_ms'] is not None else 'unknown'}"
+                f" / {latency['p95_ms'] if latency['p95_ms'] is not None else 'unknown'}",
+            ),
+            ("submits", f"{outcomes['submits']} ({outcomes['dry_run']} dry run not counted)"),
+            ("implementation shortfall", fills["reason"]),
+            ("fill rate", fills["reason"]),
+            ("fee delta", fills["reason"]),
+            ("tracking error", fills["reason"]),
+        ]
+    )
+    symbols = render.table(
+        [
+            {
+                "symbol": row["symbol"],
+                "orders": row["orders"],
+                "measured": row["measured"],
+                "weighted": _bps(row["weighted_bps"]),
+                "worst": _bps(row["worst_bps"]),
+                "alert": "unknown" if row["alert"] is None else ("ALERT" if row["alert"] else "ok"),
+            }
+            for row in data["symbols"]
+        ],
+        [
+            ("symbol", "Symbol", "l"),
+            ("orders", "Orders", "r"),
+            ("measured", "Measured", "r"),
+            ("weighted", "Weighted bps", "r"),
+            ("worst", "Worst bps", "r"),
+            ("alert", "Alert", "l"),
+        ],
+    )
+    orders = render.table(
+        [
+            {
+                "at": row["at"],
+                "symbol": row["symbol"],
+                "side": row["side"],
+                "slippage": _bps(row["arrival_slippage_bps"]),
+                "why": row["unknown_reason"] or "",
+            }
+            for row in data["orders"]
+        ],
+        [
+            ("at", "At", "l"),
+            ("symbol", "Symbol", "l"),
+            ("side", "Side", "l"),
+            ("slippage", "Arrival bps", "r"),
+            ("why", "Unknown because", "l"),
+        ],
+    )
+    blocks = [head, "Symbols\n" + symbols, "Orders\n" + orders]
+    if data["notes"]:
+        blocks.append("\n".join(data["notes"]))
     return render.join(*blocks)
 
 
@@ -158,5 +242,42 @@ def add(app: typer.Typer) -> None:
         else:
             code = EXIT_OK
         return Result("vt.live.run.v1", data, _text(data), exit_code=code)
+
+    @cmd(live_app, "drift", "vt.live.drift.v1", group="live")
+    def live_drift(
+        env: Env,
+        target: Annotated[str, typer.Argument(help="The account, written <connector>:<account>.")],
+        threshold_bps: Annotated[
+            float,
+            typer.Option(help="Weighted arrival slippage (bps) above which a symbol alerts."),
+        ] = 25.0,
+        since: Annotated[
+            str | None,
+            typer.Option("--since", help="Only orders at or after this time (ISO 8601 UTC)."),
+        ] = None,
+        limit: Annotated[int, typer.Option(help="Newest orders to list (1 to 500).")] = 50,
+        db: Annotated[
+            str | None,
+            typer.Option(
+                "--db", help="Paper state file (default: <data dir>/paper.sqlite3); read only."
+            ),
+        ] = None,
+    ) -> Result:
+        """Read-only drift of one account: decision price against the venue quote at submit."""
+        from vector_trading.services import drift
+
+        paper_db = env.settings.data_dir / "paper.sqlite3"
+        if db is not None:
+            c.local_file(db, "--db", "PATH", "Leave --db out to read the default paper state.")
+            paper_db = Path(db)
+        data = drift.drift_report(
+            env.settings.home,
+            target,
+            paper_db=paper_db,
+            threshold_bps=threshold_bps,
+            since=_bar(since, "--since"),
+            limit=limit,
+        )
+        return Result("vt.live.drift.v1", data, _drift_text(data))
 
     app.add_typer(live_app, name="live")
