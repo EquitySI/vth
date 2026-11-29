@@ -70,10 +70,6 @@
       "required": [
         "combinations",
         "in_sample_only",
-        "rank_correlation",
-        "best_train",
-        "best_test",
-        "test_percentile_of_best",
         "warning",
         "objective",
         "split_time"
@@ -126,7 +122,45 @@
           "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
         }
       },
-      "additionalProperties": true
+      "additionalProperties": true,
+      "description": "The overfitting summary (Spec 12 section 3.1). A split run (`in_sample_only` false) has the train/test comparison fields; a `--no-split` run has no test period, so its `split_time` is null and it has the comparison fields only as null.",
+      "if": {
+        "properties": {
+          "in_sample_only": {
+            "const": true
+          }
+        },
+        "required": [
+          "in_sample_only"
+        ]
+      },
+      "then": {
+        "properties": {
+          "rank_correlation": {
+            "type": "null"
+          },
+          "best_train": {
+            "type": "null"
+          },
+          "best_test": {
+            "type": "null"
+          },
+          "test_percentile_of_best": {
+            "type": "null"
+          },
+          "split_time": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "rank_correlation",
+          "best_train",
+          "best_test",
+          "test_percentile_of_best"
+        ]
+      }
     },
     "step": {
       "type": "object",
