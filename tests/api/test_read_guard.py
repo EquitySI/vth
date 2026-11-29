@@ -39,6 +39,10 @@ OUTSIDE_API = {
     "/redoc",
     "/assets",
     "/{path:path}",
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/{rest:path}",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/oauth-authorization-server/{rest:path}",
 }
 SERVED = [
     "/healthz",
@@ -49,6 +53,13 @@ SERVED = [
     "/assets/app.js",
     "/",
     "/runs/some-run",
+]
+#: The OAuth discovery routes, as concrete paths: 404 JSON in both modes (Spec 38 section 7.3).
+DISCOVERY = [
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/x",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/oauth-authorization-server/x",
 ]
 FETCH_SITES = {
     "cross-site": "fetch_site_cross_site",
@@ -210,10 +221,10 @@ def test_the_routes_outside_api_only_serve(
     _WATCH["events"] = []
     _WATCH["on"] = True
     try:
-        answers = {path: ui.get(path, headers=CROSS).status_code for path in SERVED}
+        answers = {path: ui.get(path, headers=CROSS).status_code for path in [*SERVED, *DISCOVERY]}
     finally:
         _WATCH["on"] = False
-    assert answers == dict.fromkeys(SERVED, 200)
+    assert answers == {**dict.fromkeys(SERVED, 200), **dict.fromkeys(DISCOVERY, 404)}
     assert _WATCH["events"] == []
     assert no_network == []
     assert _snapshot(home) == before
@@ -349,6 +360,14 @@ def test_every_remote_read_needs_a_token(home: Path) -> None:
         }
     )
     assert "/api/v1/remote/me" in reads and "/api/v1/cli/commands" in reads
+    assert set(DISCOVERY) <= set(reads)
     with TestClient(app) as client:
         for path in reads:
+            if path in DISCOVERY:
+                continue
             assert client.get(path, headers=CROSS).status_code == 401, path
+        for path in DISCOVERY:
+            resp = client.get(path, headers=CROSS)
+            assert resp.status_code == 404, path
+            assert resp.headers["content-type"] == "application/json"
+            assert resp.json()["error"]["kind"] == "NOT_FOUND"
