@@ -17,29 +17,38 @@ curves.
 
 ## 2. Test layout
 
-Almost all tests are Rust ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 13). Python tests exist
-only for what is Python: the playbook alphas, the alpha host seam, the stubs and the `pbt` launcher.
+The Rust crates are tested with `cargo test`; the Python application layer ([D-97](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
+the alpha host and the binding are tested with `pytest` ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)
+section 13). This is the layout today:
 
 ```
-crates/<crate>/
+crates/<crate>/                    # vt-core, vt-frame, vt-io, vt-py
 ├── src/**/*.rs                    # unit tests next to the code (#[cfg(test)]), one block per module
-├── tests/                         # integration tests: architecture.rs, golden.rs, properties.rs,
-│                                  #   invariants.rs (vt-app), json_schemas.rs and cli_*.rs (vt-cli)
-├── fixtures/                      # panel builders, fake accounts, fake alphas (FnAlpha), fixed clock
-└── benches/                       # criterion benchmarks
+└── tests/                         # integration tests, vt-core and vt-frame only:
+                                   #   vt-core: purity.rs, golden.rs, backtest_ledger.rs, metrics.rs,
+                                   #     account_properties.rs, calendar_edges.rs
+                                   #   vt-frame: purity.rs, properties.rs, ta_operators.rs,
+                                   #     ta_reference.rs, ta_memory.rs
 
-tests/
-├── python/                        # pytest: playbook alphas, host and decorator rules, stubs,
-│   │                              #   console script end to end (subprocess), perf
-│   ├── conftest.py                # registry reset, temp dirs
-│   └── test_*.py                  # one file per concern
-├── golden/                        # stored expected outputs with their explanation, read by both suites
+tests/                             # pytest (testpaths = ["tests"] in pyproject.toml)
+├── conftest.py                    # the golden fixture, loopback TestClient
+├── test_*.py                      # repository checks: names, CI workflows, compose files, README
+│                                  #   commands, setup script, file size
+├── python/                        # Series and DataFrame from Python, alpha host, services, bots,
+│                                  #   chat drivers, connectors, execution, schedules; panels.py helpers
+├── cli/                           # commands through the Typer app in a temporary home (conftest.py)
+├── api/                           # the server's routes through TestClient (conftest.py)
+├── services/                      # service tests that need no server or CLI
+├── golden/                        # stored expected outputs with their README.md, read by both suites
 │   ├── ta/                        # reference indicator values
-│   ├── backtest_basic/
-│   └── ...
-├── fixtures/                      # small data files; tests/fixtures/alphas/leaky.py
-└── reference/                     # optional Python oracle of the ledger (not shipped)
+│   ├── backtest_basic/  backtest_shorts/  backtest_stops/
+│   └── connector_valuation/
+└── stubtest_allowlist.txt         # allowlist of make check-stubs
 ```
+
+There is no `tests/fixtures/` directory, no `tests/reference/` oracle, no benchmark directory and no
+Rust test-helper crate today: fixtures live in the conftest files and next to the tests that use
+them (section 7).
 
 Rule: **one test block or file per source module**, same relative path. Two developers working on two
 modules never edit the same test file; in Rust the unit tests of a module live in that module's
@@ -86,8 +95,11 @@ Property tests use the `PROPTEST_CASES` environment variable (default 256, night
 
 ## 4. System invariants
 
-These are tested in `crates/vt-app/tests/invariants.rs` (Rust fake alphas) and `tests/python/test_invariants.py` (playbook alphas) over several alphas, profiles and random
-seeds. A change that breaks one is wrong, whatever else it improves.
+These are to be tested over several alphas, profiles and random seeds; the suite is not written yet
+([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 13). Today some are checked on their own:
+I1 and I5 by property tests in `crates/vt-core/tests/account_properties.rs`, the prefix property of
+I4 for `Series` in `crates/vt-frame/tests/properties.rs` and for alphas through the check service in
+`tests/python/test_prefix_check.py`. A change that breaks one is wrong, whatever else it improves.
 
 | # | Invariant |
 |---|---|
@@ -134,51 +146,54 @@ golden directory. CI never needs TA-Lib.
 
 ## 7. Fixtures
 
-Rust fixtures live in the `vt-testkit` dev-only crate. Python tests use small helpers in
-`tests/python/` only where a Python test needs them.
+There is no shared fixture crate or fixture directory. Fixtures live next to the tests that use them:
 
-| Fixture | Content |
-|---|---|
-| `tiny_panel` | 2 symbols x 10 daily bars with round numbers, written out in the fixture file so tests can state expected values |
-| `make_panel(symbols, bars, seed, interval)` | Synthetic panel from the sample generator |
-| `trend_panel`, `flat_panel`, `gap_panel` | One symbol each with a known shape, for stops and fills |
-| `unbalanced_panel` | A late listing and a halt |
-| `test_profile`, `test_profile_short` | Minimal profiles with simple numbers (lot 0.01, min notional 5, fee 10 bps); the second allows shorts and leverage 2 |
-| `FakeAccount` | In-memory `Account` with scripted answers, for reconciler tests |
-| `FnAlpha` | A Rust closure used as an alpha (`AlphaProvider`), so backtest, check, optimize and the CLI are tested without Python |
-| `FixedClock` | A clock returning a set time |
-| `tests/fixtures/alphas/leaky.py` and a Rust `LeakyAlpha` | An alpha that normalizes by a whole-sample statistic, used to prove that the prefix test fails when it should |
-| `clean_registries` (autouse, Python) / registry reset helper (Rust) | Clears alpha, operator and profile registrations made by a test |
-| `store` | `SnapshotStore` on a temp file |
+| Fixture | Where | Content |
+|---|---|---|
+| `golden` | `tests/conftest.py` | Compares a value with a file under `tests/golden/`; rewrites it only with `--update-golden` or `UPDATE_GOLDEN=1` |
+| `loopback_test_client` (autouse) | `tests/conftest.py` | Every `TestClient` calls a loopback base URL |
+| `home`, `pbt` | `tests/cli/conftest.py` | A temporary home and a runner of the CLI in process | <!-- kept name (Spec 36): the test fixture -->
+| `home`, `client`, `sample` | `tests/api/conftest.py` | The server on a temporary home with the sample data |
+| `no_leaked_background_jobs` (autouse) | `tests/api/conftest.py` | Fails a test that leaves a background job running |
+| `make_panel`, `two_symbols`, `only_a` | `tests/python/panels.py` | Small hand-written panels for the `Series` and `DataFrame` tests |
+| A leaky alpha | `tests/python/test_prefix_check.py` | An alpha that normalizes by a whole-sample statistic, to prove that the prefix test fails when it should |
+| Rust fake alphas and panels | the test files of `crates/vt-core/tests/` and `crates/vt-frame/tests/` | Built in each file, for example the golden scenarios of `golden.rs` |
 
 Tests must not use real market data. Only the committed synthetic sample and fixtures.
 
 ## 8. Coverage
 
-| Crate | Minimum line coverage (`cargo llvm-cov`) |
-|---|---|
-| `vt-core`, `vt-frame`, `vt-app` | 90% |
-| `vt-io` | 85% |
-| `vt-cli` | 75% |
-| Paper trading code (from M5) | 80% |
+| Code | Minimum line coverage | Checked by |
+|---|---|---|
+| `vt-core`, `vt-frame` | 90% | `make coverage-rust` (`cargo llvm-cov` per crate) |
+| `vt-io` | 85% | `make coverage-rust` |
+| The package `vector_trading/` as a whole | 85% | `.github/workflows/check_coverage.py` on `pytest --cov` output |
+| Its subpackages named in `check_coverage.py` (for example `cli` 75%) | the floor listed there | `.github/workflows/check_coverage.py` |
 
-**[CI]** The build fails below these numbers. Coverage is a floor, not a goal: a module at 100%
-without the invariants of section 4 is not well tested. Python files have no coverage gate; the
-playbook alphas must run.
+**[CI]** The `rust` job of `ci.yml` runs `make coverage-rust` and the `test` job runs
+`check_coverage.py`; a pull request fails below these numbers. `make check` runs neither. Coverage is
+a floor, not a goal: a module at 100% without the invariants of section 4 is not well tested.
 
 ## 9. CI pipeline
 
-| Job | Trigger | Steps |
-|---|---|---|
-| `rust` | Every push | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo deny check`, `cargo llvm-cov` gate |
-| `build` | Every push, Linux, macOS, Windows | `maturin build` (abi3), install the wheel in a clean virtual environment with no other packages, `pbt version`, `pbt backtest -a sample_momentum` |
-| `python` | Every push, Python 3.11 and 3.12 | `maturin develop`, `ruff format --check`, `ruff check`, `mypy`, `mypy.stubtest`, `pytest -m "not slow and not perf and not reference and not network"` |
-| `contracts` | Every push | Architecture tests (crate and module rules, forbidden `std` calls and crates), public API and stubs test, JSON schema tests, no order endpoint in the tree |
-| `web` | When `web/` or `vt-cli/schemas/` changes | `npm run check`, unit tests, type generation check |
-| `nightly` | Daily | `slow`, `perf`, `criterion` benchmarks with baseline comparison, the large proptest profile, end-to-end flows |
-| `docs` | When `README.md` or `skills/` changes | Runs every documented command |
+The workflows are in `.github/workflows/`. `ci.yml` is the gate of every pull request:
 
-A pull request needs all push-triggered jobs green and one approving review from the owning lane.
+| Workflow, job | Trigger | Steps |
+|---|---|---|
+| `ci.yml` `lint` | Pull request | `ruff format --check .`, `ruff check .` |
+| `ci.yml` `types` | Pull request | `mypy vector_trading` |
+| `ci.yml` `rust` | Pull request | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check bans licenses sources`, `make coverage-rust`, `cargo deny check advisories` |
+| `ci.yml` `test` | Pull request and push to `main`, Python 3.12 | `pip install -e '.[dev]'` (builds the extension), `make check-stubs`, `pytest -m "not slow and not perf and not reference and not network"` with coverage, `check_coverage.py` |
+| `nightly.yml` | Daily and by hand | `pytest` with `slow`, with `perf`, with the large `hypothesis` profile and with `integration`; the tests on Python 3.11 |
+| `web.yml` | Pull request that changes `web/` | `npm ci`, `npm run check` |
+| `docs.yml` | Pull request that changes `README.md` or `skills/` | `vth --help` and an import of the package |
+| `apps-tui.yml`, `apps-desktop.yml` | Pull request that changes `apps/tui/` or `apps/desktop/` | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (`--lib` for the desktop app) of that app |
+| `release.yml` | A pushed `v*` tag, or by hand (dry run by default) | Build the wheels, the desktop installers and the terminal UI binaries and attach them to a GitHub release |
+| `mobile-release.yml` | A published release or a pushed `mobile-v*` tag | Build the phone app and attach it to the release |
+
+`make check` runs the steps of `lint`, `types` and `rust` without the coverage floors and the
+advisories, and `pytest` without the stubs and the coverage gate (Spec 19 section 1). A pull request
+needs the triggered jobs green and one approving review from the owning lane.
 
 ## 10. Performance tests
 
@@ -206,7 +221,7 @@ deleted within two working days. It is never marked "retry".
 ## 13. Acceptance checklist
 
 - [ ] The layout of section 2 exists and CI runs the jobs of section 9.
-- [ ] The fixtures of section 7 exist and are documented in `tests/fixtures/README.md`.
+- [ ] The fixtures of section 7 exist where that section says.
 - [ ] The invariant suites cover I1 to I10.
 - [ ] Operators and playbook alphas are enumerated automatically for I4.
 - [ ] Coverage gates are enforced.

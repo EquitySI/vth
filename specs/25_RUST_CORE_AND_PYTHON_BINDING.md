@@ -6,7 +6,7 @@
 | **Milestone** | M0 (workspace, binding, spike, error mapping), then each lane delivers its Rust modules in its own milestone |
 | **Owner lane** | RS (new), with FND |
 | **Code** | `Cargo.toml`, `crates/`, `vector_trading/` (the Python package: alpha host, services, CLI, server), `rust-toolchain.toml` |
-| **Decisions** | [D-46 to D-51](24_DECISIONS_AND_OPEN_QUESTIONS.md) (they replace D-39 to D-41), amended by [D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the application layer stays Python for now) |
+| **Decisions** | [D-46 to D-51](24_DECISIONS_AND_OPEN_QUESTIONS.md) (they replace D-39 to D-41), amended by [D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the application layer stays Python for now), [D-94](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the wheel's Python runtime dependencies) and [D-97](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the Python application layer and the four crates) |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [02 Architecture](02_ARCHITECTURE.md) |
 
 ---
@@ -113,8 +113,8 @@ vth/
 └── tests/
     ├── python/                   # binding, Series, bot, chat and connector tests (section 13)
     ├── cli/                      # commands through the Typer app (Spec 13 section 8)
-    ├── golden/                   # planned, not written yet: stored expected outputs
-    └── fixtures/
+    ├── api/  services/           # the server's routes; services without the server
+    └── golden/                   # stored expected outputs: backtest_*, connector_valuation, ta
 ```
 
 `pyproject.toml` uses `maturin` (mixed layout, `abi3`) and is to define two console scripts: `vth`,
@@ -200,8 +200,9 @@ registry names from `vector_trading/host/` and `vector_trading/ta/`. `_core` its
 | Console scripts (not in the public list) | `vector_trading.cli.main:main` (`vth`) and `vector_trading.cli.main:legacy_main` (the alias until 0.3.0, [Spec 36](36_PRODUCT_NAMES.md)) | A Typer app ([Spec 13](13_CLI.md)); the `vth` script and `legacy_main` are not built yet (section 4) |
 
 Type stubs: `_core.pyi` describes the extension for IDEs and `mypy`; there is no
-`vector_trading/__init__.pyi`. Checking the stubs in CI with `mypy.stubtest`, so that they cannot
-drift (task `RS-09`), is not set up yet.
+`vector_trading/__init__.pyi`. The `test` job of CI checks the stubs against the built extension
+with `make check-stubs` (`mypy.stubtest`, allowlist `tests/stubtest_allowlist.txt`), so that they
+cannot drift (task `RS-09`).
 
 The contract between the core and the user's Python is the alpha host of section 7, not a list of
 functions.
@@ -333,15 +334,16 @@ the prefix test. Running it twice in the invariants suite is planned; that suite
 |---|---|---|
 | Rust unit tests | next to the code (`#[cfg(test)]`) | Worked examples E1 to E10 ([Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md)), W1 to W9 ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md)), `Series` semantics ([Spec 04](04_SERIES_AND_DATAFRAME_API.md) section 11, two-symbol isolation), indicators against reference values, metrics, calendar, store |
 | Property tests | `proptest` | The properties of [Spec 20](20_TESTING_AND_QUALITY.md) section 5, plus the prefix property of every operator and every kernel against a slow reference |
-| Golden tests | planned: `tests/golden/` | Not written yet: [Spec 10](10_BACKTEST_ENGINE.md) section 9 scenarios and stored snapshots of the CLI's text and JSON output |
+| Golden tests | `tests/golden/` | The backtest scenarios `backtest_basic`, `backtest_shorts` and `backtest_stops` ([Spec 10](10_BACKTEST_ENGINE.md) section 9), read by `crates/vt-core/tests/golden.rs` and `tests/python/test_golden_parity.py`; the indicator reference values in `ta/`; the connector valuation day in `connector_valuation/`. Stored snapshots of the CLI's text and JSON output are not written yet |
 | CLI tests | `tests/cli/` | The command groups, all but `update` (tested in `tests/services/test_updater.py`), through the Typer app in process on a temporary home: text output, `--json` envelopes, the error codes and exit codes (`SCHEDULE_LIMIT` is checked in `tests/python/test_bots_authority.py` instead), NDJSON events, the cancel path ([Spec 13](13_CLI.md) section 8). Not every command is run, and no test runs each `--json` command |
-| Alpha host and Python tests | `tests/python/` | `Series` and `DataFrame` from Python (two-thread isolation of the guard), GIL release and the rules of `register_ta`. Some playbook alphas are evaluated in `tests/api/`, and `tests/cli/` runs `check` on `sample_momentum`. Not set up: a test that runs every playbook alpha through `check`, and a `mypy.stubtest` run. End-to-end runs of the command in a subprocess are in `tests/cli/`, as `python -m vector_trading.cli.main`; a test of the installed console script, and one where SIGTERM gives exit code 4, are not written yet |
+| Alpha host and Python tests | `tests/python/` | `Series` and `DataFrame` from Python (two-thread isolation of the guard), GIL release and the rules of `register_ta`. Some playbook alphas are evaluated in `tests/api/`, and `tests/cli/` runs `check` on `sample_momentum`. Not set up: a test that runs every playbook alpha through `check`. The stubs are checked by `make check-stubs` (section 6). End-to-end runs of the command in a subprocess are in `tests/cli/`, as `python -m vector_trading.cli.main`; a test of the installed console script, and one where SIGTERM gives exit code 4, are not written yet |
 | Determinism | Rust and Python | Byte-identical outputs, thread-count invariance, platform agreement |
 | Invariants I1 to I10 | `tests/python/` | Not written as a suite yet: [Spec 20](20_TESTING_AND_QUALITY.md) section 4 asks for them on the real stack with the playbook alphas. I9 also needs the JSON Schema files, which do not exist ([Spec 13](13_CLI.md) section 5) |
 | Benchmarks | not written yet | Budgets of section 14 |
 
-Coverage: the targets for `cargo llvm-cov` are at least 90% for `vt-core` and `vt-frame` and 85%
-for `vt-io`; no job runs it yet. Python line coverage has a gate: the `test` job of CI runs
+Coverage: `cargo llvm-cov` must report at least 90% for `vt-core` and `vt-frame` and 85% for
+`vt-io`; the `rust` job of CI runs `make coverage-rust`, which fails below them. Python line
+coverage has a gate: the `test` job of CI runs
 `.github/workflows/check_coverage.py`, which asks for at least 85% of the whole package and a
 minimum for each package it names (75% for `cli`).
 
@@ -373,7 +375,7 @@ as an independent oracle for property tests; it is not shipped.
 - [ ] `maturin develop` builds `vector_trading._core`; `vth version` prints the version without importing any user alpha.
 - [ ] `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo deny check` pass in CI.
 - [ ] The crate purity rules of section 5.1 are enforced by tests (a forbidden dependency or a `std::fs` call in `vt-core` fails the build).
-- [ ] The wheel has no Python runtime dependency; `pip install` of the wheel in a clean environment runs `vth backtest -a sample_momentum`.
+- [ ] The wheel's Python runtime dependencies are exactly the packages under `dependencies` in `pyproject.toml` ([D-94](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-97](24_DECISIONS_AND_OPEN_QUESTIONS.md)); `pip install` of the wheel in a clean environment runs `vth backtest -a sample_momentum`.
 - [ ] A playbook alpha written in Python runs through `backtest`, `check` and `optimize --jobs 4` with identical results for `jobs=1` and `jobs=4`.
 - [ ] A Rust fake alpha runs the same flows without Python in `cargo test`.
 - [ ] A custom operator registered with `@register_ta` works in another strategy; a Python alpha that loops over rows or calls `to_list()` is stopped with `BannedMethodError`.
