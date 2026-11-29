@@ -173,6 +173,12 @@ export const en = {
   "state.cancelled": "cancelled",
   "jobProgress.stop": "Stop",
 
+  // run again instead of reusing a stored run (--rerun)
+  "rerun.label": "Run again",
+  "rerun.hint": "Off: a stored run with identical inputs is reused. On: always a new run.",
+  "rerun.reused": "Reused stored run {id}: same inputs, nothing recomputed. Tick Run again for a new run.",
+  "rerun.open": "Open run",
+
   // metrics grid
   "metric.total_return": "Total return",
   "metric.cagr": "CAGR",

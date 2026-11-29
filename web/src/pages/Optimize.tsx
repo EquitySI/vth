@@ -10,6 +10,7 @@ import { useAlphas, useDatasets, useProfiles } from "../api/hooks";
 import { useJobStream } from "../api/sse";
 import { Heatmap } from "../components/Heatmap";
 import { JobProgress } from "../components/JobProgress";
+import { RerunToggle, ReusedNotice } from "../components/RerunControl";
 import { Page } from "../components/Layout";
 import { WALK_DEFAULT, type WalkForm, WalkForwardFields, WalkForwardPanel, walkBody, walkOf, walkProblem } from "../components/WalkForward";
 import { rich, useI18n } from "../lib/i18n";
@@ -54,6 +55,7 @@ export function Optimize() {
   const [grid, setGrid] = useState<Record<string, string>>({});
   const [risk, setRisk] = useState<RiskForm>({});
   const [walk, setWalk] = useState<WalkForm>(WALK_DEFAULT);
+  const [rerun, setRerun] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [sort, setSort] = useState("rank");
@@ -101,7 +103,7 @@ export function Optimize() {
   const start = async () => {
     setError("");
     try {
-      setJobId(startOptimize(body, `optimize ${alpha}`));
+      setJobId(startOptimize({ ...body, rerun }, `optimize ${alpha}`));
     } catch (e) {
       setError(errorText(e));
     }
@@ -214,6 +216,7 @@ export function Optimize() {
           <div className={`text-sm ${preview.data?.problem ? "text-bad" : "text-muted"}`}>
             {preview.data ? (preview.data.problem ?? t("optimize.combinations", { n: preview.data.combinations })) : t("optimize.addRange")}
           </div>
+          <RerunToggle checked={rerun} onChange={setRerun} disabled={job.state === "queued" || job.state === "running"} />
           <button className="btn btn-primary w-full justify-center" disabled={!preview.data || !!preview.data.problem || preview.data.combinations === 0 || !!walkInvalid} onClick={() => void start()}>
             <Play size={14} /> {t("optimize.run")}
           </button>
@@ -221,6 +224,7 @@ export function Optimize() {
             view={job}
             onCancel={() => jobId && cancelJob(jobId)}
           />
+          <ReusedNotice view={job} />
           {(error || job.error) && <pre className="whitespace-pre-wrap text-sm text-bad">{error || job.error?.message}</pre>}
           {past.data && past.data.runs.length > 0 && (
             <Field label={t("optimize.previous")}>

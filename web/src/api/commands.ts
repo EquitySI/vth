@@ -133,9 +133,17 @@ function runArgv(command: string, b: RunBody): (string | number | false | null |
   ];
 }
 
-/** Starts a backtest job; `onDone` gets the job with `result.run_id`. */
-export const startBacktest = (b: RunBody, label: string, onDone?: DoneHook) =>
-  startJob("backtest", label, runArgv("backtest", b), { stdin: b.source ?? undefined, onDone });
+/** Off by default: an identical stored run is reused (`result.reused`); on, `--rerun` runs it again. */
+export interface Rerun {
+  rerun?: boolean;
+}
+
+/** The argv of a backtest job: `runArgv` plus `--rerun` when asked. */
+export const backtestArgv = (b: RunBody & Rerun) => [...runArgv("backtest", b), ...flag("rerun", b.rerun)];
+
+/** Starts a backtest job; `onDone` gets the job with `result.run_id` (and `result.reused`). */
+export const startBacktest = (b: RunBody & Rerun, label: string, onDone?: DoneHook) =>
+  startJob("backtest", label, backtestArgv(b), { stdin: b.source ?? undefined, onDone });
 
 export const startCheck = (b: RunBody, label: string, onDone?: DoneHook) =>
   startJob("check", label, runArgv("check", { ...b, profile: undefined, config: undefined, risk: undefined }), {
@@ -174,8 +182,11 @@ function optimizeArgv(b: OptimizeBody) {
   ];
 }
 
-export const startOptimize = (b: OptimizeBody, label: string, onDone?: DoneHook) =>
-  startJob("optimization", label, optimizeArgv(b), { stdin: b.source ?? undefined, onDone });
+/** The argv of an optimization job: `optimizeArgv` plus `--rerun` when asked (never on the preview). */
+export const optimizeJobArgv = (b: OptimizeBody & Rerun) => [...optimizeArgv(b), ...flag("rerun", b.rerun)];
+
+export const startOptimize = (b: OptimizeBody & Rerun, label: string, onDone?: DoneHook) =>
+  startJob("optimization", label, optimizeJobArgv(b), { stdin: b.source ?? undefined, onDone });
 
 export const optimizePreview = (b: OptimizeBody) =>
   run<Schemas["OptimizePreview"]>([...optimizeArgv(b), "--preview"], b.source ?? undefined);
