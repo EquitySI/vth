@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import ConfigError, StoreError
+from vector_trading.services.series import compressed
 
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
 MIN_PREFIX = 4
@@ -358,6 +359,7 @@ class Store:
     ) -> None:
         """The end update of a run (Spec 12 section 5.1, step 2) in one transaction: its state
         and results, its series, its artifacts and its ``run_steps`` rows."""
+        blobs = compressed(series or {})
         with self._tx() as c:
             c.execute(
                 "UPDATE runs SET state=?, duration_ms=?, metrics_json=?, diagnostics_json=?, "
@@ -372,8 +374,7 @@ class Store:
                     run_id,
                 ),
             )
-            for name, payload in (series or {}).items():
-                blob = zlib.compress(json.dumps(payload).encode("utf-8"), 6)
+            for name, blob in blobs:
                 c.execute(
                     "INSERT OR REPLACE INTO run_series (run_id, name, payload) VALUES (?,?,?)",
                     (run_id, name, blob),
