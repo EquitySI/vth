@@ -340,8 +340,9 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "ohlcv delete": (("--symbols", "NOPE"), None),
     "ohlcv sync": ((), None),
     "serve": (("--host", "auto"), None),
-    # The guard refuses the bind of ui and the program of tui; both end as an INTERNAL error
-    # envelope. A real bind failure inside uvicorn exits 3 with nothing on stdout (see the PR).
+    # The guard refuses the bind of ui and the program of tui; both end as an error envelope.
+    # A real bind failure inside uvicorn is a CONFIG_ERROR envelope
+    # (tests/cli/test_json_contract_gaps.py).
     "ui": (("--port", "8000", "--no-open"), None),
     "tui": (("--binary", "/nonexistent/vth-tui"), None),
     "paper start": (("-a", "nope", "--feed", "dataset:sample_panel"), None),

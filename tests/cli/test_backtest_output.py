@@ -56,7 +56,7 @@ def test_run_backtest_returns_the_five_keys(vt_home: Path, monkeypatch: pytest.M
     out = backtest_service.run_backtest(settings, Store(settings.db_path), request)
 
     assert set(out) >= NEW_KEYS
-    assert "reused" not in out and "equity_curve" not in out
+    assert "reused" not in out and "equity_curve" in out
     (result,) = results
     assert out["assumptions"] == result.assumptions()
     assert all(isinstance(line, str) for line in out["assumptions"])
@@ -85,7 +85,7 @@ def test_backtest_json_has_the_new_keys(ready: Callable[..., Out]) -> None:
     assert out.code == 0, out.stderr + out.stdout
     data = out.json()["data"]
     assert set(data) >= NEW_KEYS
-    assert "reused" not in data and "equity_curve" not in data
+    assert "reused" not in data and "equity_curve" in data
     assert data["assumptions"] and all(isinstance(a, str) for a in data["assumptions"])
     assert data["trades_count"] == data["metrics"]["trades"]
     assert data["period"]["bars"] > 0

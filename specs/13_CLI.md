@@ -283,7 +283,7 @@ and `runs series`, have no file yet.
 
 | Schema | Command | Required `data` fields |
 |---|---|---|
-| `vt.backtest.v1` | `backtest` | `run_id`, `alpha`, `alpha_name`, `dataset`, `data_fingerprint`, `engine_version`, `profile`, `params`, `currency`, `period {start, end, bars}`, `metrics {}` (the 19 keys of `metrics list`), `trades_count`, `diagnostics {bars, check_bars, checked, fill_at, interval, rejection_counts, rule_counts, symbols, too_short}`, `assumptions [str]`, `duration_ms`, `saved`, `events [{datetime, type, ...}]`; `reused: true` when an identical stored run was reused |
+| `vt.backtest.v1` | `backtest` | `run_id`, `alpha`, `alpha_name`, `dataset`, `data_fingerprint`, `engine_version`, `profile`, `params`, `currency`, `period {start, end, bars}`, `metrics {}` (the 19 keys of `metrics list`), `trades_count`, `diagnostics {bars, check_bars, checked, fill_at, interval, rejection_counts, rule_counts, symbols, too_short}`, `assumptions [str]`, `duration_ms`, `saved`, `events [{datetime, type, ...}]`, `equity_curve [[datetime, equity, drawdown]]`; `reused: true` when an identical stored run was reused |
 | `vt.compare.v1` | `compare` | `run_id`, `params_hash`, `alpha`, `dataset`, `profile`, `benchmark`, `variants {raw, managed, benchmark}`, each `{metrics, diagnostics, events}`; `benchmark` is absent with `--benchmark none` |
 | `vt.check.v1` | `check` | `ok`, `alpha`, `params`, `data_fingerprint`, `prefix_status`, `prefix_bars_tested`, `prefix_mismatches`, `lookback_status`, `lookback_measured`, `lookback_declared`, `worst_difference`, `alpha_eval_seconds`, `rows_checked`, `message`, `causal` |
 | `vt.optimize.v1` | `optimize` | `run_id`, `summary {combinations, in_sample_only, rank_correlation, best_train, best_test, test_percentile_of_best, warning, objective, split_time}`, `best_params`, `duration_ms`, `steps [{index, params, train, train_metrics, test, test_metrics, eligible, rank}]`; `reused: true` as for `backtest` |
@@ -312,8 +312,9 @@ and `runs series`, have no file yet.
 Where today's output differs from the M1 design of this table:
 
 - `vt.backtest.v1` and `vt.optimize.v1` have `reused` only when they reused a stored run, not
-  `false` otherwise. `vt.backtest.v1` has no `equity_curve`; `vth runs series ID --what equity`
-  gives the curve. A stop event has `symbol`, `reason`, `price` and `level`.
+  `false` otherwise. `vt.backtest.v1` has `equity_curve`, at most 500 `[datetime, equity,
+  drawdown]` points with the first and last kept; `vth runs series ID --what equity` gives the
+  whole curve. A stop event has `symbol`, `reason`, `price` and `level`.
 - `vt.optimize.v1` holds the overfitting summary in `summary`; it has no top-level `alpha`,
   `profile`, `objective`, `split`, `combinations` or `eligible`.
 - An item of `vt.runs.list.v1` is the stored run: `created` instead of `created_at`, `kind` is
@@ -321,9 +322,8 @@ Where today's output differs from the M1 design of this table:
 - `vt.alphas.list.v1` has no top-level `errors`: a file that fails to load is an item whose
   `error` is set.
 - An item of `vt.data.list.v1` has `id`, `file` and `modified` instead of `name`, `path` and
-  `updated_at`; `modified` is written with microseconds and `+00:00`.
-- `vt.data.inspect.v1` writes `start` and `end` as `2024-01-01 01:00:00+00:00`, not as ISO
-  8601 with `Z`, and has no `symbol_list`, `interval` or `fingerprint`.
+  `updated_at`.
+- `vt.data.inspect.v1` has no `symbol_list`, `interval` or `fingerprint`.
 - An item of `vt.profiles.list.v1` is `{id, builtin, file, profile, valid, problems}`.
 - `vt.version.v1` has `engine` instead of `polars`.
 - `vt.data.fetch.v1` is not printed: there is no `data fetch`; `data download` prints
@@ -383,9 +383,9 @@ it today:
   sockets and child processes, so a command that needs the network, a server or another program
   ends with an error envelope. It also validates the commands of section 5 against their schema
   files.
-- Known gap: when uvicorn cannot start the server (seen with `--port -1`), `vth ui --json` and
-  `vth serve --json` exit 3 with nothing on stdout, because uvicorn exits the process before the
-  runner can print the error envelope.
+- When uvicorn cannot start the server, such as on a port already in use, `vth ui --json` and
+  `vth serve --json` print a `CONFIG_ERROR` envelope and exit 1; a `--port` outside 1 to 65535 is
+  refused the same way before any server starts.
 
 ## 9. Acceptance checklist
 
@@ -393,8 +393,7 @@ it today:
 - [ ] `vth version` runs in under 0.3 s (no heavy imports at start-up).
 - [ ] Every command in the tree supports `--json` and its output validates against its schema file.
   Today every registered command takes `--json`, the commands of section 5 validate against their
-  files, and the other schema ids have no file; `ui` and `serve` break the rule in the case of
-  section 8.
+  files, and the other schema ids have no file.
 - [ ] Exit codes follow section 3.4 for every error class.
 - [ ] `--ndjson` on `optimize` emits `start`, at least one `progress`, and a final `result`.
 - [ ] Nothing but the result is ever written to stdout.

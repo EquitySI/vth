@@ -63,13 +63,15 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
         },
         "end": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
         }
       },
       "additionalProperties": true
