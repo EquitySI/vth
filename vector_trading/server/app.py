@@ -38,6 +38,7 @@ from vector_trading.server.routes import (
     connectors,
     data,
     export,
+    live,
     ohlcv,
     optimizations,
     runs,
@@ -222,6 +223,7 @@ def create_app(
         v1 = APIRouter(prefix="/api/v1")
         v1.include_router(cli.router)
         v1.include_router(connectors.router)
+        v1.include_router(live.router)  # GET /api/v1/live/drift, read only
         v1.include_router(export.router)
         v1.include_router(export.catch_all)  # after every other export route
         for router in (
