@@ -93,9 +93,23 @@ def _iso(value: Any) -> Any:
 
 
 def iso_table(columns: dict[str, list[Any]] | None) -> dict[str, list[Any]] | None:
+    """``columns`` with every datetime as ISO text. Each distinct datetime is formatted once:
+    the positions frame repeats each bar time once per symbol."""
     if columns is None:
         return None
-    return {k: [_iso(v) for v in values] for k, values in columns.items()}
+    texts: dict[tuple[datetime, Any], str] = {}
+
+    def iso(value: datetime) -> str:
+        key = (value, value.tzinfo)  # equal instants in different zones format differently
+        text = texts.get(key)
+        if text is None:
+            text = texts[key] = _iso(value)
+        return text
+
+    return {
+        k: [iso(v) if isinstance(v, datetime) else v for v in values]
+        for k, values in columns.items()
+    }
 
 
 #: Most points of ``equity_curve`` in a backtest result (Spec 13 section 5).
