@@ -867,6 +867,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn refill_rebuilds_the_map_when_as_many_symbols_are_different_ones() {
+        let mut map = BTreeMap::new();
+        refill(&mut map, [("A", 1.0), ("B", 2.0)].into_iter());
+        // Two entries every time: only the symbols, or their order, change.
+        let steps = [
+            [("A", 3.0), ("C", 4.0)],
+            [("B", 5.0), ("C", 6.0)],
+            [("C", 7.0), ("B", 8.0)],
+        ];
+        for items in steps {
+            refill(&mut map, items.into_iter());
+            let want: BTreeMap<String, f64> =
+                items.iter().map(|(s, v)| ((*s).to_owned(), *v)).collect();
+            assert_eq!(map, want, "after {items:?}");
+        }
+    }
+
     /// Every subset of five keys, as sorted lists without repeats.
     fn key_sets() -> Vec<Vec<&'static str>> {
         let keys = ["A", "AB", "B", "C", "D"];

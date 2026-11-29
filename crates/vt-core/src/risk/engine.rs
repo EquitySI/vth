@@ -437,6 +437,20 @@ mod tests {
     }
 
     #[test]
+    fn the_first_bar_of_a_new_symbol_starts_its_atr() {
+        let config = RiskConfig {
+            atr_stop_period: 2,
+            ..RiskConfig::default()
+        };
+        let mut engine = engine(config);
+        engine.on_bar_close(1, &bars(10.0, 11.0, 9.0, 10.0), 1000.0);
+        engine.on_bar_close(2, &bars(11.0, 12.0, 10.0, 11.0), 1000.0); // TR 2
+        assert_eq!(engine.atr_of("A"), None);
+        engine.on_bar_close(3, &bars(13.0, 14.0, 11.0, 13.0), 1000.0); // TR 3
+        assert_eq!(engine.atr_of("A"), Some(2.5));
+    }
+
+    #[test]
     fn w8_a_stopped_symbol_is_re_entered_only_after_the_alpha_lets_go() {
         let config = RiskConfig {
             stop_loss_pct: Some(0.05),
