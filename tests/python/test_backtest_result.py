@@ -231,7 +231,7 @@ def test_a_symlinked_target_is_replaced_and_its_target_kept(tmp_path: Path) -> N
 def test_a_failed_export_raises_and_leaves_no_partial_file(tmp_path: Path) -> None:
     (tmp_path / "trades.parquet").mkdir()
     result = _simulate(1.0)
-    with pytest.raises(_core.DataError, match="trades.parquet"):
+    with pytest.raises(_core.DataError, match=r"trades\.parquet"):
         result.to_parquet(tmp_path)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["equity.parquet", "trades.parquet"]
 
