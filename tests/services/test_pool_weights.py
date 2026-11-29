@@ -61,6 +61,16 @@ class FakeStore:
         return self.series.get(run_id)
 
 
+class Wiped(FakeStore):
+    """``bb``'s equity falls to 0 on 2024-01-03 and comes back: returns -1, NaN, inf after it."""
+
+    def get_series(self, run_id: str, what: str) -> dict[str, list[Any]] | None:
+        if run_id == "run_bb":
+            days = [f"2024-01-{d:02d}T23:59:59Z" for d in range(1, 8)]
+            return {"datetime": days, "equity": [100.0, 110.0, 0.0, 0.0, 50.0, 55.0, 60.0]}
+        return super().get_series(run_id, what)
+
+
 def _build(names: list[str], returns: Any = None, **kw: Any) -> dict[str, Any]:
     store: Any = FakeStore(returns or RETURNS)
     return pool.build(store, names, **kw)
@@ -316,3 +326,112 @@ def test_the_weighted_output_validates_against_the_pool_schema(kw: dict[str, Any
     assert not problems, problems
     if kw:
         assert "portfolio" in data
+
+
+# -- non-finite and rounding-noise edges (review of 1ed0cda) ---------------------------------------
+
+
+def _finite_json(out: Any) -> None:
+    assert all(math.isfinite(f) for f in _floats(out))
+    json.dumps(out, allow_nan=False)
+
+
+@pytest.mark.parametrize(
+    ("custom", "expected"),
+    [
+        ({"aa": 1e308, "bb": 1e308}, {"aa": 0.5, "bb": 0.5}),  # the plain sum overflows
+        ({"aa": 5e-324, "bb": 5e-324}, {"aa": 0.5, "bb": 0.5}),  # subnormal
+        ({"aa": 3e300, "bb": 1e300}, {"aa": 0.75, "bb": 0.25}),
+        ({"aa": 1.0, "bb": 1e-12}, {"aa": 1 / (1 + 1e-12), "bb": 1e-12 / (1 + 1e-12)}),
+    ],
+)
+def test_extreme_custom_weights_normalise_without_overflow(
+    custom: dict[str, float], expected: dict[str, float]
+) -> None:
+    out = _build(["aa", "bb"], custom=custom, suggest=False)
+    port = out["portfolio"]
+    assert port["weights"] == pytest.approx(expected, rel=1e-12)
+    assert all(w > 0 for w in port["weights"].values())
+    _finite_json(out)
+
+
+@pytest.mark.parametrize("custom", [{"aa": 1e300, "bb": 1e-300}, {"aa": 1.0, "bb": 1e-13}])
+def test_weights_too_far_apart_are_refused(custom: dict[str, float]) -> None:
+    with pytest.raises(ConfigError, match="bb is less than 1e-12 of the largest"):
+        _build(["aa", "bb"], custom=custom)
+
+
+@pytest.mark.parametrize("kw", [{"weights": "equal"}, {"weights": "inverse-vol"},
+                                {"custom": {"aa": 1, "bb": 1}}])  # fmt: skip
+def test_an_equity_that_reaches_zero_is_refused_with_its_date(kw: dict[str, Any]) -> None:
+    store: Any = Wiped(RETURNS)
+    with pytest.raises(ConfigError, match="equity of bb falls to 0 or below on 2024-01-03"):
+        pool.build(store, ["aa", "bb"], **kw)
+
+
+def test_the_old_call_on_an_equity_that_reaches_zero_is_main_s() -> None:
+    """Main gives NaN there (``members[1].total_return``); the old call keeps it. The golden was
+    written by main 9effd6e's ``pool.py`` and is compared as JSON text, NaN included."""
+    store: Any = Wiped(RETURNS)
+    path = Path(__file__).resolve().parents[1] / "golden" / "pool_main" / "wiped.json"
+    expected = json.loads(path.read_text("utf-8"))
+    actual = pool.build(store, ["aa", "bb"])
+    assert json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
+    assert "NaN" in json.dumps(actual)
+
+
+FLAT = {**RETURNS, "ff": (0, [0.001] * 8)}  # constant non-zero: its std is rounding noise
+HEDGE = {**RETURNS, "nn": (0, [-r for r in RETURNS["aa"][1]])}  # aa's exact opposite
+
+
+def test_constant_returns_have_zero_volatility_for_inverse_vol() -> None:
+    with pytest.raises(ConfigError, match="volatility of ff is zero"):
+        _build(["aa", "ff"], returns=FLAT, weights="inverse-vol")
+
+
+def test_rounding_noise_gives_no_sharpe_or_vol_in_the_table() -> None:
+    port = _build(["aa", "ff"], returns=FLAT, weights="equal", suggest=False)["portfolio"]
+    ff = next(r for r in port["table"] if r["alpha"] == "ff")
+    assert ff["sharpe"] is None and ff["vol"] == 0.0
+    aa = next(r for r in port["table"] if r["alpha"] == "aa")
+    assert aa["sharpe"] == pytest.approx(_sharpe(RETURNS["aa"][1]))
+    _finite_json(port)
+
+
+def test_the_old_call_keeps_main_s_sharpe_on_constant_returns() -> None:
+    """``_sharpe`` is unchanged for the old call: main reports the noise Sharpe of ``ff``."""
+    old = _build(["aa", "ff"], returns=FLAT, suggest=False)
+    ff = next(m for m in old["members"] if m["alpha"] == "ff")
+    assert ff["sharpe"] is not None and abs(ff["sharpe"]) > 1e6
+
+
+def test_a_perfect_hedge_has_no_ratio_sharpe_or_vol_from_noise() -> None:
+    port = _build(["aa", "nn"], returns=HEDGE, weights="equal", suggest=False)["portfolio"]
+    div = port["diversification"]
+    assert div["ratio"] is None and div["portfolio_vol"] is None
+    assert "offset each other" in div["reason"]
+    assert port["stats"]["sharpe"] is None and port["stats"]["vol"] == 0.0
+    assert all(abs(e) < 1e-12 for e in port["equity"])
+    rows = {r["alpha"]: r for r in port["table"]}
+    assert rows["nn"]["sharpe"] == pytest.approx(_sharpe([-r for r in RETURNS["aa"][1]]))
+    _finite_json(port)
+
+
+LOW = {
+    "lo": (0, [1e-6, 1.1e-6, 0.9e-6, 1.05e-6, 0.95e-6, 1e-6, 1.02e-6, 0.98e-6]),
+    "ti": (0, [1e-9, -1e-9, 2e-9, 0.0, 1e-9, -2e-9, 1e-9, 0.5e-9]),
+}
+
+
+def test_ordinary_low_volatility_is_not_taken_for_noise() -> None:
+    """The tolerance is 1e-9 of the mean absolute daily return: these series move by 2% to 150%
+    of it, far above float rounding (about 1e-16 of it)."""
+    out = _build(["lo", "ti"], returns=LOW, weights="inverse-vol", suggest=False)
+    port = out["portfolio"]
+    inv = {n: 1 / statistics.stdev(LOW[n][1]) for n in LOW}
+    assert port["weights"] == pytest.approx({n: v / sum(inv.values()) for n, v in inv.items()})
+    for row in port["table"]:
+        assert row["sharpe"] == pytest.approx(_sharpe(LOW[row["alpha"]][1]), rel=1e-6)
+        assert row["vol"] == pytest.approx(statistics.stdev(LOW[row["alpha"]][1]) * math.sqrt(YEAR))
+    assert port["diversification"]["ratio"] is not None
+    assert port["stats"]["sharpe"] is not None and port["stats"]["vol"] > 0

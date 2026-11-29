@@ -205,6 +205,11 @@ def _mean_abs(matrix: list[list[dict[str, Any]]], i: int) -> float | None:
 
 METHODS = ("equal", "inverse-vol", "custom")
 MIN_WEIGHTED = 2
+#: A standard deviation at most this share of the series' mean absolute daily return is float
+#: rounding (``pct_change`` of float64 equity errs by about 1e-16 of a return), not volatility.
+NOISE = 1e-9
+#: The smallest weight kept, as a share of the largest; below it a weight would round to 0.
+MIN_RATIO = 1e-12
 RULE = (
     "union: each day is weighted over the alphas that have a return that day, their weights "
     "renormalised to sum to 1"
@@ -270,6 +275,16 @@ def _std(values: pl.Series) -> float | None:
     return _clean(values.std())
 
 
+def _vol(values: pl.Series, scale: float | None = None) -> float | None:
+    """Sample std, 0.0 when it is rounding noise (at most ``NOISE`` of ``scale``, by default the
+    mean absolute value), or None with fewer than 2 values."""
+    std = _std(values)
+    if std is None:
+        return None
+    level = float(values.abs().mean()) if scale is None else scale  # type: ignore[arg-type]
+    return 0.0 if std <= NOISE * level else std
+
+
 def _annual(std: float | None) -> float | None:
     return None if std is None else _clean(std * math.sqrt(YEAR))
 
@@ -284,7 +299,7 @@ def _nominal(
     else:
         raw = {}
         for m, f in frames.items():
-            std = _std(f["r"])
+            std = _vol(f["r"])
             if std is None:
                 raise ConfigError(
                     f"inverse-vol: the volatility of {m} is undefined (fewer than 2 daily "
@@ -296,8 +311,16 @@ def _nominal(
                     "Use equal or custom weights."
                 )
             raw[m] = 1.0 / std
-    total = sum(raw.values())
-    return {m: v / total for m, v in raw.items()}
+    top = max(raw.values())  # divide by the largest first: the plain sum can overflow
+    scaled = {m: v / top for m, v in raw.items()}
+    for m, v in scaled.items():
+        if v < MIN_RATIO:
+            raise ConfigError(
+                f"the weight of {m} is less than {MIN_RATIO:g} of the largest weight, so it "
+                "would round to 0. Leave the alpha out or use closer weights."
+            )
+    total = sum(scaled.values())
+    return {m: v / total for m, v in scaled.items()}
 
 
 def _diversification(wide: pl.DataFrame, w: dict[str, float]) -> dict[str, Any]:
@@ -317,19 +340,42 @@ def _diversification(wide: pl.DataFrame, w: dict[str, float]) -> dict[str, Any]:
         out["reason"] = f"fewer than 2 days where all {len(members)} alphas have a return ({days})"
         return out
     port = both.select(pl.sum_horizontal(*[pl.col(m) * w[m] for m in members]))[:, 0]
-    stds = [_std(both[m]) for m in members]
-    pstd = _std(port)
-    if any(s is None for s in stds) or not pstd:
+    size = both.select(pl.sum_horizontal(*[pl.col(m).abs() * w[m] for m in members]))[:, 0]
+    stds = [_vol(both[m]) for m in members]
+    pstd = _vol(port, float(size.mean()))  # type: ignore[arg-type]
+    if any(s is None for s in stds) or pstd is None:
         out["reason"] = "the combined return does not move on the shared days (volatility 0)"
+        return out
+    if pstd == 0.0:
+        out["reason"] = (
+            "the combined return does not move beyond float rounding on the shared days "
+            "(volatility 0): the alphas offset each other"
+        )
         return out
     avg = sum(w[m] * s for m, s in zip(members, stds, strict=True) if s is not None)
     out.update(ratio=_clean(avg / pstd), weighted_vol=_annual(avg), portfolio_vol=_annual(pstd))
     return out
 
 
-def _row(ret: pl.Series, dates: pl.Series) -> dict[str, Any]:
+def _row(ret: pl.Series, dates: pl.Series, scale: float | None = None) -> dict[str, Any]:
+    """``_stats`` plus the annual volatility; no Sharpe when the volatility is 0 or noise."""
     curve = (1 + ret).cum_prod() - 1
-    return {**_stats(ret, curve, dates), "vol": _annual(_std(ret))}
+    stats = _stats(ret, curve, dates)
+    vol = _vol(ret, scale)
+    if not vol:
+        stats["sharpe"] = None
+    return {**stats, "vol": _annual(vol)}
+
+
+def _check_equity(frames: dict[str, pl.DataFrame]) -> None:
+    """A return of -100% or worse, or a non-finite one, means the equity reached 0 or below."""
+    for m, f in frames.items():
+        bad = f.filter(~pl.col("r").is_finite() | (pl.col("r") <= -1))
+        if bad.height:
+            raise ConfigError(
+                f"the equity of {m} falls to 0 or below on {bad['d'][0]}: its daily returns "
+                "after that day are not defined. Leave it out of the weighted pool."
+            )
 
 
 def _portfolio(
@@ -344,18 +390,18 @@ def _portfolio(
         raise ConfigError(
             f"weights need at least {MIN_WEIGHTED} alphas with a backtest, got {len(frames)}."
         )
+    _check_equity(frames)
     w = _nominal(frames, method, custom)
     members = list(w)
     wide = _wide(frames)
     active = [pl.col(m).is_not_null() for m in members]
+    weight = pl.sum_horizontal(
+        *[a.cast(pl.Float64) * w[m] for a, m in zip(active, members, strict=True)]
+    )
     daily = wide.select(
         "d",
-        (
-            pl.sum_horizontal(*[pl.col(m) * w[m] for m in members])
-            / pl.sum_horizontal(
-                *[a.cast(pl.Float64) * w[m] for a, m in zip(active, members, strict=True)]
-            )
-        ).alias("r"),
+        (pl.sum_horizontal(*[pl.col(m) * w[m] for m in members]) / weight).alias("r"),
+        (pl.sum_horizontal(*[pl.col(m).abs() * w[m] for m in members]) / weight).alias("a"),
         pl.sum_horizontal(*[a.cast(pl.Int32) for a in active]).alias("n"),
     )
     ret = daily["r"]
@@ -375,7 +421,7 @@ def _portfolio(
         "drawdown": [_clean(v) for v in drawdown],
         "alphas_per_day": [int(n) for n in daily["n"]],
         "stats": {
-            **_row(ret, daily["d"]),
+            **_row(ret, daily["d"], float(daily["a"].mean())),  # type: ignore[arg-type]
             "alphas": len(members),
             "overlap_days": int((daily["n"] == len(members)).sum()),
         },

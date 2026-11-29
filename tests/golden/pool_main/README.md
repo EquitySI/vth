@@ -10,3 +10,8 @@ the test's `FakeStore(RETURNS)` with the alphas `aa, bb, cc, dd` (`output.json`,
 `ee`) and `aa, cc` with `suggest=False` (`no_suggest.json`). The JSON is written with sorted keys
 and a two-space indent, as the `golden` fixture writes it. Do not rewrite them with
 `--update-golden` unless the old pool call is meant to change.
+
+`wiped.json` is main's result on the test's `Wiped` store (`bb`'s equity falls to 0 on
+2024-01-03), written the same way by `make_golden_wiped`'s call of main's `build(..., ["aa", "bb"])`.
+Main gives `NaN` there (`bb`'s member `total_return` and the pool's `total_return`); the old call
+keeps it, so the test compares the JSON text with `NaN` included.

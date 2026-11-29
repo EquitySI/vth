@@ -1,0 +1,130 @@
+{
+  "alphas": [
+    "aa",
+    "bb"
+  ],
+  "candidates": 3,
+  "counts": [
+    [
+      8,
+      6
+    ],
+    [
+      6,
+      6
+    ]
+  ],
+  "curves": {
+    "aa": [
+      0.010000000000000009,
+      -0.010199999999999987,
+      0.019494000000000122,
+      0.019494000000000122,
+      0.02968894000000022,
+      0.019392050600000266,
+      0.03977989161200024,
+      0.050177690528120156
+    ],
+    "bb": [
+      0.10000000000000009,
+      -1.0,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "dates": [
+    "2024-01-02",
+    "2024-01-03",
+    "2024-01-04",
+    "2024-01-05",
+    "2024-01-06",
+    "2024-01-07",
+    "2024-01-08",
+    "2024-01-09"
+  ],
+  "matrix": [
+    [
+      1.0,
+      null
+    ],
+    [
+      null,
+      null
+    ]
+  ],
+  "members": [
+    {
+      "alpha": "aa",
+      "days": 8,
+      "mean_abs_corr": null,
+      "run": "run_aa",
+      "sharpe": 6.2087801578853785,
+      "total_return": 0.050177690528120156
+    },
+    {
+      "alpha": "bb",
+      "days": 6,
+      "mean_abs_corr": null,
+      "run": "run_bb",
+      "sharpe": null,
+      "total_return": NaN
+    }
+  ],
+  "missing": [],
+  "pool": {
+    "annual_return": null,
+    "curve": [
+      0.05499999999999994,
+      -0.4830500000000001,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "days": 8,
+    "end": "2024-01-09",
+    "mdd": -0.51,
+    "sharpe": null,
+    "start": "2024-01-02",
+    "total_return": NaN
+  },
+  "runs": {
+    "aa": "run_aa",
+    "bb": "run_bb"
+  },
+  "suggestions": [
+    {
+      "alpha": "dd",
+      "max_corr": 0.1633396519441425,
+      "mean_abs_corr": 0.1633396519441425,
+      "pool_corr": null,
+      "run": "run_dd",
+      "sharpe": 1.0,
+      "total_return": null
+    },
+    {
+      "alpha": "ee",
+      "max_corr": 0.4365491846003009,
+      "mean_abs_corr": 0.4365491846003009,
+      "pool_corr": null,
+      "run": "run_ee",
+      "sharpe": 1.0,
+      "total_return": null
+    },
+    {
+      "alpha": "cc",
+      "max_corr": 0.8247621221537363,
+      "mean_abs_corr": 0.8247621221537363,
+      "pool_corr": null,
+      "run": "run_cc",
+      "sharpe": 1.0,
+      "total_return": null
+    }
+  ]
+}
