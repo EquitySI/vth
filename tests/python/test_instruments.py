@@ -612,3 +612,164 @@ def test_the_experiment_file_key(home: Path, vth: Callable[..., Any]) -> None:
     exp.write_text(f"alpha: inst_hold\ndata: {DATASET}\ninstruments: [{path}]\ngrid: {{}}\n")
     code, out = vth("optimize", "--config", str(exp))
     assert out["error"]["code"] == "CONFIG_ERROR" and "instruments" in out["error"]["message"]
+
+
+# ---- the header and rows of a file ------------------------------------------------------------
+
+#: Cell values the header errors must never repeat.
+CELLS = ("500", "4242", "AAA")
+
+HEADERS: dict[str, tuple[str, str]] = {
+    "repeated size column": (
+        "symbol,lot_size,lot_size\nAAA,4242,500\n",
+        "column 'lot_size' appears 2 times",
+    ),
+    "repeated extra column": ("symbol,note,note\nAAA,4242,500\n", "column 'note' appears 2 times"),
+    "repeated symbol column": ("symbol,symbol\nAAA,500\n", "column 'symbol' appears 2 times"),
+    "two unnamed columns": ("symbol,,\nAAA,4242,500\n", "column '' appears 2 times"),
+    "size with a leading space": (
+        "symbol,lot_size, lot_size\nAAA,4242,500\n",
+        "column ' lot_size' looks like 'lot_size'",
+    ),
+    "symbol with a leading space": (
+        "symbol, symbol\nAAA,500\n",
+        "column ' symbol' looks like 'symbol'",
+    ),
+    "size in another case": (
+        "symbol,Lot_Size\nAAA,500\n",
+        "column 'Lot_Size' looks like 'lot_size'",
+    ),
+    "symbol in another case": ("Symbol,lot_size\nAAA,500\n", "column 'Symbol' looks like 'symbol'"),
+    "sector with spaces": ("symbol, Sector \nAAA,500\n", "column ' Sector ' looks like 'sector'"),
+    "spaced words": (
+        "symbol,Min Notional\nAAA,500\n",
+        "column 'Min Notional' looks like 'min_notional'",
+    ),
+    "tick_size in another case": ("symbol,TICK_SIZE\nAAA,500\n", "looks like 'tick_size'"),
+    "short row": ("symbol,lot_size\nAAA\n", "line 2 has 1 fields, the header has 2"),
+    "long row": ("symbol,lot_size\nAAA,4242,500\n", "line 2 has 3 fields, the header has 2"),
+    "not utf-8": ("symbol,sector\nAAA,caf\xe9\n", "is not UTF-8 text"),
+    "nul byte": ("symbol,lot_size\nAAA,4\x0042\n", "is not a valid CSV file"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(HEADERS))
+def test_a_bad_header_or_row_is_a_config_error(home: Path, case: str) -> None:
+    text, message = HEADERS[case]
+    path = home / "header.csv"
+    path.write_bytes(text.encode("latin-1"))
+    with pytest.raises(ConfigError, match=message) as caught:
+        instruments_service.read_instruments(path)
+    shown = str(caught.value).replace(str(path), "")
+    assert not any(cell in shown for cell in CELLS if cell not in message), shown
+
+
+def test_header_problems_are_config_errors_through_the_command(
+    home: Path, vth: Callable[..., Any]
+) -> None:
+    for name, (text, _) in sorted(HEADERS.items()):
+        path = home / "h.csv"
+        path.write_bytes(text.encode("latin-1"))
+        code, out = vth("backtest", *run_args(path))
+        assert code != 0 and out["error"]["code"] == "CONFIG_ERROR", (name, out)
+
+
+def test_allowed_header_shapes(home: Path) -> None:
+    cases = {
+        "bom": "﻿symbol,lot_size\nAAA,7\n",
+        "crlf": "symbol,lot_size\r\nAAA,7\r\n",
+        "quoted": '"symbol","lot_size"\n"AAA","7"\n',
+        "one unnamed column": "symbol,lot_size,\nAAA,7,\n",
+        "other extra columns": "symbol,lot_size,Note,LOT\nAAA,7,x,y\n",
+        "blank lines": "symbol,lot_size\n\nAAA,7\n\n",
+    }
+    for name, text in cases.items():
+        path = home / f"{name.replace(' ', '_')}.csv"
+        path.write_text(text, encoding="utf-8")
+        out = instruments_service.read_instruments(path)
+        assert out["rows"] == {"AAA": {"lot_size": 7.0}}, name
+
+
+def _parquet_with_two(path: Path, name: str) -> None:
+    """A Parquet file with two columns named ``name`` (polars cannot write one: the footer of a
+    file with a placeholder name is patched, same length)."""
+    buffer = io.BytesIO()
+    placeholder = name[:-1] + "#"
+    pl.DataFrame({"symbol": ["AAA"], placeholder: [500.0], name: [4242.0]}).write_parquet(buffer)
+    path.write_bytes(buffer.getvalue().replace(placeholder.encode(), name.encode()))
+
+
+def test_parquet_header_problems(home: Path) -> None:
+    path = home / "dup.parquet"
+    _parquet_with_two(path, "lot_size")
+    with pytest.raises(ConfigError, match="more than one column named 'lot_size'") as caught:
+        instruments_service.read_instruments(path)
+    assert "500" not in str(caught.value) and "4242" not in str(caught.value)
+    path = home / "case.parquet"
+    pl.DataFrame({"symbol": ["AAA"], "Lot_Size": [500.0]}).write_parquet(path)
+    with pytest.raises(ConfigError, match="column 'Lot_Size' looks like 'lot_size'"):
+        instruments_service.read_instruments(path)
+    path = home / "cat.parquet"
+    pl.DataFrame(
+        {"symbol": ["AAA"], "sector": ["x"]},
+        schema={"symbol": pl.Categorical, "sector": pl.Categorical},
+    ).write_parquet(path)
+    assert instruments_service.read_instruments(path)["rows"] == {"AAA": {"sector": "x"}}
+
+
+# ---- the sector warning in plain output -------------------------------------------------------
+
+WARNED = "max_sector_weight does not apply to 2 symbols with no sector: BBB, CCC."
+
+
+@pytest.fixture
+def plain(home: Path) -> Callable[..., Any]:
+    runner = CliRunner()
+
+    def run(*args: str) -> Any:
+        return runner.invoke(app, [*args, "--home", str(home)])
+
+    return run
+
+
+def _schema_problems(envelope: dict[str, Any]) -> list[str]:
+    from jsonschema import Draft202012Validator
+
+    schemas = Path(__file__).resolve().parents[2] / "vector_trading" / "cli" / "schemas"
+    schema = json.loads((schemas / f"{envelope['schema']}.json").read_text("utf-8"))
+    return [e.message for e in Draft202012Validator(schema).iter_errors(envelope)]
+
+
+def test_the_sector_warning_is_in_plain_and_json_output(
+    home: Path, plain: Callable[..., Any], vth: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = table(home / "part.csv", [{"symbol": "AAA", "sector": "x"}])
+    risk = ["--risk", json.dumps({"max_sector_weight": 0.3})]
+    sweep = ["-g", "w=[0.2,0.3]", "--min-trades", "0"]
+    out = plain("backtest", *run_args(path), *risk)
+    assert out.exit_code == 0 and WARNED in out.stdout, out.stdout
+    out = plain("compare", *run_args(path), *risk, "--benchmark", "none")
+    assert out.exit_code == 0 and WARNED in out.stdout, out.stdout
+    monkeypatch.setenv("VT_MAX_JOBS", "1")
+    new = plain("optimize", *run_args(path), *risk, *sweep, "--jobs", "3")
+    assert new.exit_code == 0 and WARNED in new.stdout, new.stdout
+    assert "--jobs 3 is above VT_MAX_JOBS=1" in new.stdout
+    reused = plain("optimize", *run_args(path), *risk, *sweep)
+    assert reused.exit_code == 0 and "reused run" in reused.stderr, reused.stderr
+    assert WARNED in reused.stdout, reused.stdout
+    for command, extra in (
+        ("backtest", []),
+        ("compare", ["--benchmark", "none"]),
+        ("optimize", sweep),
+        ("optimize", [*sweep, "--rerun"]),
+    ):
+        code, envelope = vth(command, *run_args(path), *risk, *extra)
+        assert code == 0 and _schema_problems(envelope) == [], (command, envelope)
+        assert WARNED in json.dumps(envelope), command
+
+
+def test_no_warning_without_the_cap(home: Path, plain: Callable[..., Any]) -> None:
+    path = table(home / "part.csv", [{"symbol": "AAA", "sector": "x"}])
+    for command, extra in (("compare", ["--benchmark", "none"]), ("optimize", ["-g", "w=[0.2]"])):
+        out = plain(command, *run_args(path), *extra)
+        assert out.exit_code == 0 and "max_sector_weight" not in out.stdout, (command, out.stdout)
