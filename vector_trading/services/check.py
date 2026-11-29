@@ -143,21 +143,37 @@ def _stamp(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-class _Alpha:
-    """The alpha bound to its parameters and the loaded panel."""
+def _given(spec: Any, params: dict[str, Any] | None) -> dict[str, Any]:
+    """The parameters the caller gave, without a value that is the default object of the loaded
+    module itself (the optimizer passes ``spec.defaults``): that one is taken from each fresh
+    module, which gives an equal value."""
+    defaults = spec.defaults
+    return {
+        name: value
+        for name, value in (params or {}).items()
+        if not (name in defaults and value is defaults[name])
+    }
 
-    def __init__(self, spec: Any, panel: Any, params: dict[str, Any]) -> None:
+
+class _Alpha:
+    """The alpha bound to the parameters its caller gave and the loaded panel. ``params`` are
+    the resolved parameters the report shows."""
+
+    def __init__(self, spec: Any, panel: Any, given: dict[str, Any] | None) -> None:
         self.spec = spec
         self.panel = panel
-        self.params = params
+        self.params = resolve_params(spec, given)
+        self.given = _given(spec, given)
         self.times: list[datetime] = sorted(set(panel["datetime"].to_list()))
 
     def rows(self, df: Any) -> list[tuple[datetime, str, float | None]]:
         """``(datetime, symbol, weight)`` for every row of ``alpha(df)``. The alpha runs on a
         copy of ``df``, so a column it writes never reaches the slices of a later run, and is
-        loaded again from its source, so a value it keeps in its module never reaches one."""
+        loaded again from its source, so a value it keeps in its module never reaches one. The
+        defaults come from that new module (a default value object is part of the module); the
+        parameters the caller gave keep their values."""
         frame = df.slice_time()
-        weights = evaluate(registry.fresh(self.spec), frame, self.params).to_list()
+        weights = evaluate(registry.fresh(self.spec), frame, self.given).to_list()
         times = frame["datetime"].to_list()
         return list(zip(times, frame["symbol"].to_list(), weights, strict=True))
 
@@ -309,7 +325,7 @@ def run_check(settings: Settings, request: dict[str, Any]) -> CheckReport:
     spec = backtest_service.resolve_alpha(settings, request)
     dataset = backtest_service.dataset_for(settings, spec, request)
     panel, _ = window_service.load_window(settings, dataset, request)
-    alpha = _Alpha(spec, panel, resolve_params(spec, request.get("params")))
+    alpha = _Alpha(spec, panel, request.get("params"))
     began = time.perf_counter()
     full = {(when, symbol): value for when, symbol, value in alpha.rows(panel)}
     eval_seconds = time.perf_counter() - began

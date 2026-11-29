@@ -18,7 +18,7 @@ pytest.importorskip(
 
 from vector_trading import register_alpha, ta
 from vector_trading.errors import LookaheadBiasError
-from vector_trading.host import registry
+from vector_trading.host import evaluate, registry, resolve_params
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import check as check_service
 from vector_trading.services import data as data_service
@@ -75,6 +75,35 @@ OPERATOR_STATE = HEADER + (
     "    return ta.ts_first_rows(df['close'])\n"
 )
 
+# Keeps the value of the first call on the default value object of a parameter.
+STR_DEFAULT = HEADER + (
+    "class Box(str):\n"
+    "    pass\n\n"
+    "@register_alpha(name='str_default')\n"
+    "def str_default(df: DataFrame, tag: str = Box('a')) -> Series:\n"
+    "    if not hasattr(tag, 'v'):\n"
+    "        tag.v = float(len(df))\n"
+    "    return df['close'] * 0.0 + tag.v\n"
+)
+
+# The same, with a second parameter for an optimizer grid.
+GRID_DEFAULT = HEADER + (
+    "class Box(str):\n"
+    "    pass\n\n"
+    "@register_alpha(name='grid_default')\n"
+    "def grid_default(df: DataFrame, n: int = 1, tag: str = Box('a')) -> Series:\n"
+    "    if not hasattr(tag, 'v'):\n"
+    "        tag.v = float(len(df))\n"
+    "    return df['close'] * 0.0 + tag.v * n\n"
+)
+
+# A causal alpha whose weight is its parameter.
+SCALED = HEADER + (
+    "@register_alpha(name='scaled')\n"
+    "def scaled(df: DataFrame, k: float = 1.0) -> Series:\n"
+    "    return (df['close'] > ta.ts_sma(df['close'], 20)) * k\n"
+)
+
 # A causal alpha with a custom operator registered as Spec 11 shows it (no guard).
 CORRECT = HEADER + (
     "@register_ta('ts_trend')\n"
@@ -90,8 +119,10 @@ STATEFUL = {
     "function_attribute": FUNCTION_ATTRIBUTE,
     "closure": CLOSURE,
     "operator_state": OPERATOR_STATE,
+    "str_default": STR_DEFAULT,
+    "grid_default": GRID_DEFAULT,
 }
-ALPHAS = {**STATEFUL, "correct": CORRECT}
+ALPHAS = {**STATEFUL, "correct": CORRECT, "scaled": SCALED}
 
 
 @pytest.fixture(autouse=True)
@@ -183,6 +214,46 @@ def test_the_check_passes_a_correct_alpha(settings: Settings) -> None:
     assert report.ok()
 
 
+def test_the_check_fails_a_default_value_alpha_given_its_loaded_defaults(
+    settings: Settings,
+) -> None:
+    registry.discover_alphas(settings.alphas_dir)
+    defaults = registry.get_alpha("str_default").defaults
+
+    report = check_service.run_check(
+        settings, request("str_default", params=defaults, check={"lookback": False})
+    )
+
+    assert report.prefix_status == "FAIL", report.message
+    assert report.params == {"tag": "a"}
+
+
+def test_the_check_reports_the_default_params_of_a_default_value_alpha(
+    settings: Settings,
+) -> None:
+    report = check(settings, "str_default")
+
+    assert report.params == {"tag": "a"}
+
+
+def test_every_evaluation_runs_with_the_params_the_caller_gave(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    used: list[Any] = []
+
+    def spy(spec: Any, df: Any, params: Any = None) -> Any:
+        used.append(resolve_params(spec, params)["k"])
+        return evaluate(spec, df, params)
+
+    monkeypatch.setattr(check_service, "evaluate", spy)
+    report = check_service.run_check(settings, request("scaled", params={"k": 2}))
+
+    assert report.prefix_status == "PASS", report.message
+    assert report.params == {"k": 2.0}
+    assert used
+    assert set(used) == {2.0}
+
+
 def test_the_check_command_passes_a_correct_alpha(settings: Settings) -> None:
     out = vth(settings.home, "check", "-a", "correct", "-d", "sample_panel", "--json")
 
@@ -207,6 +278,16 @@ def test_the_backtest_command_exits_3_on_an_alpha_that_keeps_a_module_list(
     settings: Settings,
 ) -> None:
     out = vth(settings.home, "backtest", "-a", "module_list", "-d", "sample_panel", "--json")
+
+    assert out.returncode == EXIT_CHECK, out.stdout + out.stderr
+    assert '"LOOKAHEAD"' in out.stdout
+
+
+def test_the_optimize_pre_check_refuses_a_default_value_alpha(settings: Settings) -> None:
+    out = vth(
+        settings.home, "optimize", "-a", "grid_default", "-d", "sample_panel", "-g", "n=[1,2]",
+        "--json",
+    )  # fmt: skip
 
     assert out.returncode == EXIT_CHECK, out.stdout + out.stderr
     assert '"LOOKAHEAD"' in out.stdout
