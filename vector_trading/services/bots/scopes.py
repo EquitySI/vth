@@ -673,11 +673,17 @@ _BOTS_CREATE_FORBIDDEN_OPTIONS: frozenset[str] = frozenset({"--arg", "--platform
 #: Parameters the Father may not set on any command: ``--home`` (Spec 31 section 5.3 step 2).
 _FATHER_BLOCKED_EVERYWHERE: frozenset[str] = frozenset({"home"})
 
-#: Parameters that write a file where the Father names it, by command path (step 3). They are
-#: parameter names, not option strings: the command's own parser maps every spelling (``-o PATH``,
-#: ``-oPATH``, ``--out=PATH``, a later alias) to the parameter.
+#: Parameters that open or write a file where the Father names it, by command path (step 3). They
+#: are parameter names, not option strings: the command's own parser maps every spelling (``-o
+#: PATH``, ``-oPATH``, ``--out=PATH``, a later alias) to the parameter. ``--db`` of the paper
+#: commands opens, creates or changes the SQLite file it names and writes ``STOP`` beside it.
 _FATHER_BLOCKED_PARAMS: Mapping[str, frozenset[str]] = {
     "runs export": frozenset({"out"}),
+    "paper status": frozenset({"db"}),
+    "paper pause": frozenset({"db"}),
+    "paper resume": frozenset({"db"}),
+    "paper stop": frozenset({"db"}),
+    "paper table": frozenset({"db"}),
 }
 
 
