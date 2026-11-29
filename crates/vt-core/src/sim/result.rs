@@ -1,15 +1,18 @@
 //! The data a backtest returns (Spec 10, section 6): tables, metrics, diagnostics, events and the
 //! configuration that produced them.
 //!
-//! `summary()` and the assumptions text are in `summary.rs`. Parquet export and the Python-facing
-//! table objects belong to `vt-io` and `vt-py`.
+//! `summary()` and the assumptions text are in `summary.rs`. The tables are built here as Polars
+//! frames in memory; writing them to Parquet files belongs to `vt-io`, the Python-facing objects to
+//! `vt-py`.
 
 use std::collections::BTreeMap;
 
+use polars::prelude::{Column, DataFrame, NamedFrom, Series};
 use serde_json::{json, Map, Value};
 
+use crate::error::{VtError, VtResult};
 use crate::metrics::Metrics;
-use crate::panel::format_ns;
+use crate::panel::{datetime_series, format_ns};
 use crate::profile::MarketProfile;
 use crate::risk::config::RiskConfig;
 use crate::schema::{COL_DATETIME, COL_SYMBOL};
@@ -109,11 +112,52 @@ pub struct BacktestResult {
     pub risk: RiskConfig,
     /// Market profile used.
     pub profile: MarketProfile,
+    /// Name of the alpha that produced the weights; `None` when the caller did not say.
+    pub alpha_name: Option<String>,
+    /// The alpha parameters used, as a JSON object (empty when the caller did not say).
+    pub params: Value,
+    /// Fingerprint of the input data; `None` when the caller did not say.
+    pub data_fingerprint: Option<String>,
+    /// Version of the engine that ran the backtest ([`ENGINE_VERSION`]).
+    pub engine_version: String,
 }
+
+/// The engine version a result records: the version of this crate, compiled in.
+pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The tables `to_parquet` writes, with the file each one goes to.
+pub const PARQUET_TABLES: [(&str, &str); 3] = [
+    ("equity", "equity.parquet"),
+    ("trades", "trades.parquet"),
+    ("positions", "positions.parquet"),
+];
+
+/// The JSON file `to_parquet` writes next to the tables.
+pub const RESULT_JSON_FILE: &str = "result.json";
 
 /// A finite number as JSON, `null` otherwise (JSON has no NaN or infinity).
 pub fn number(x: f64) -> Value {
     serde_json::Number::from_f64(x).map_or(Value::Null, Value::Number)
+}
+
+fn frame_err(table: &str, e: impl std::fmt::Display) -> VtError {
+    VtError::internal(format!("cannot build the {table} table: {e}."))
+}
+
+fn f64_column<T>(name: &str, rows: &[T], f: impl Fn(&T) -> f64) -> Column {
+    Series::new(name.into(), rows.iter().map(f).collect::<Vec<f64>>()).into()
+}
+
+fn str_column<T>(name: &str, rows: &[T], f: impl Fn(&T) -> &str) -> Column {
+    Series::new(name.into(), rows.iter().map(f).collect::<Vec<&str>>()).into()
+}
+
+fn time_column<T>(name: &str, rows: &[T], f: impl Fn(&T) -> DateTimeNs) -> VtResult<Column> {
+    Ok(datetime_series(name, rows.iter().map(f).collect())?.into())
+}
+
+fn frame(table: &str, height: usize, columns: Vec<Column>) -> VtResult<DataFrame> {
+    DataFrame::new(height, columns).map_err(|e| frame_err(table, e))
 }
 
 fn column<T>(rows: &[T], f: impl Fn(&T) -> Value) -> Value {
@@ -200,6 +244,86 @@ impl BacktestResult {
         ]
     }
 
+    /// Equity table as a frame: `datetime` is `Datetime(ns, UTC)`, the rest `Float64`.
+    pub fn equity_frame(&self) -> VtResult<DataFrame> {
+        let rows = &self.equity;
+        frame(
+            "equity",
+            rows.len(),
+            vec![
+                time_column(COL_DATETIME, rows, |r| r.datetime)?,
+                f64_column("cash", rows, |r| r.cash),
+                f64_column("positions_value", rows, |r| r.positions_value),
+                f64_column("equity", rows, |r| r.equity),
+                f64_column("drawdown", rows, |r| r.drawdown),
+                f64_column("gross_exposure", rows, |r| r.gross_exposure),
+                f64_column("net_exposure", rows, |r| r.net_exposure),
+            ],
+        )
+    }
+
+    /// Trades table as a frame, columns as in [`Self::trades_columns`]; `pnl` is null for
+    /// opening fills.
+    pub fn trades_frame(&self) -> VtResult<DataFrame> {
+        let rows = &self.trades;
+        let pnl: Vec<Option<f64>> = rows.iter().map(|r| r.pnl).collect();
+        frame(
+            "trades",
+            rows.len(),
+            vec![
+                time_column(COL_DATETIME, rows, |r| r.fill.timestamp)?,
+                str_column(COL_SYMBOL, rows, |r| &r.fill.symbol),
+                str_column("side", rows, |r| r.fill.side.as_str()),
+                f64_column("qty", rows, |r| r.fill.qty),
+                f64_column("price", rows, |r| r.fill.price),
+                f64_column("value", rows, |r| r.fill.value()),
+                f64_column("fee", rows, |r| r.fill.fee),
+                Series::new("pnl".into(), pnl).into(),
+                str_column("reason", rows, |r| r.fill.reason.as_str()),
+                str_column("fill_id", rows, |r| &r.fill.fill_id),
+                str_column("client_id", rows, |r| &r.fill.client_id),
+            ],
+        )
+    }
+
+    /// Positions frame, or `None` when it was not recorded.
+    pub fn positions_frame(&self) -> VtResult<Option<DataFrame>> {
+        let Some(rows) = self.positions.as_ref() else {
+            return Ok(None);
+        };
+        frame(
+            "positions",
+            rows.len(),
+            vec![
+                time_column(COL_DATETIME, rows, |r| r.datetime)?,
+                str_column(COL_SYMBOL, rows, |r| &r.symbol),
+                f64_column("raw_weight", rows, |r| r.raw_weight),
+                f64_column("target_weight", rows, |r| r.target_weight),
+                f64_column("price", rows, |r| r.price),
+                time_column("price_time", rows, |r| r.price_time)?,
+                str_column("rule", rows, |r| r.rule.as_str()),
+            ],
+        )
+        .map(Some)
+    }
+
+    /// The `result.json` that `to_parquet` writes: [`Self::to_dict`] without the three tables
+    /// that go to Parquet files, plus `files`, the file of each table (`null` for a positions
+    /// frame that was not recorded).
+    pub fn result_json(&self) -> VtResult<String> {
+        let mut dict = self.to_dict();
+        let mut files = Map::new();
+        if let Value::Object(map) = &mut dict {
+            for (table, file) in PARQUET_TABLES {
+                let present = !map.remove(table).is_some_and(|v| v.is_null());
+                let name = if present { json!(file) } else { Value::Null };
+                files.insert(table.to_owned(), name);
+            }
+            map.insert("files".to_owned(), Value::Object(files));
+        }
+        serde_json::to_string_pretty(&dict).map_err(|e| frame_err(RESULT_JSON_FILE, e))
+    }
+
     /// Equity table as a JSON object of columns; datetimes are ISO UTC strings.
     pub fn equity_table(&self) -> Value {
         table(self.equity_columns())
@@ -250,6 +374,176 @@ impl BacktestResult {
             "config": serde_json::to_value(&self.config).unwrap_or(Value::Null),
             "risk": self.risk.to_dict(),
             "profile": self.profile.to_dict(),
+            "alpha_name": self.alpha_name,
+            "params": self.params,
+            "data_fingerprint": self.data_fingerprint,
+            "engine_version": self.engine_version,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use polars::prelude::{DataType, TimeUnit, TimeZone};
+
+    use super::*;
+    use crate::metrics::MetricsInput;
+    use crate::types::{OrderSide, ReasonCode};
+
+    const T0: DateTimeNs = 1_700_000_000_000_000_000;
+
+    fn result(positions: Option<Vec<PositionRow>>, trades: Vec<TradeRow>) -> BacktestResult {
+        let metrics = MetricsInput::new(10_000.0, 0.0, 365, "UTC", &[], &[], 0.0);
+        BacktestResult {
+            equity: vec![EquityRow {
+                datetime: T0,
+                cash: 9_000.0,
+                positions_value: 1_000.0,
+                equity: 10_000.0,
+                drawdown: 0.0,
+                gross_exposure: 0.1,
+                net_exposure: 0.1,
+            }],
+            trades,
+            positions,
+            rejections: Vec::new(),
+            metrics: Metrics::compute(&metrics),
+            diagnostics: Diagnostics {
+                checked: false,
+                check_bars: 0,
+                rule_counts: BTreeMap::new(),
+                rejection_counts: BTreeMap::new(),
+                bars: 1,
+                symbols: 1,
+                interval: "1h".to_owned(),
+                fill_at: FillAt::NextOpen,
+                too_short: true,
+            },
+            events: Vec::new(),
+            config: BacktestConfig::default(),
+            risk: RiskConfig::default(),
+            profile: MarketProfile::from_dict(&json!({
+                "market_id": "test", "currency": "USDT", "timezone": "UTC",
+                "trading_sessions": ["00:00-24:00"], "trading_days_per_year": 365,
+                "allow_short": false, "lot_size": 0.01, "taker_fee_bps": 10.0
+            }))
+            .unwrap(),
+            alpha_name: Some("mom".to_owned()),
+            params: json!({"lookback": 5}),
+            data_fingerprint: Some("vt1:abc".to_owned()),
+            engine_version: ENGINE_VERSION.to_owned(),
+        }
+    }
+
+    fn trade(pnl: Option<f64>) -> TradeRow {
+        TradeRow {
+            fill: Fill {
+                fill_id: "f1".to_owned(),
+                client_id: "c1".to_owned(),
+                symbol: "BTC".to_owned(),
+                side: OrderSide::Buy,
+                qty: 2.0,
+                price: 50.0,
+                fee: 0.1,
+                timestamp: T0,
+                reason: ReasonCode::Rebalance,
+            },
+            pnl,
+        }
+    }
+
+    fn utc() -> DataType {
+        DataType::Datetime(TimeUnit::Nanoseconds, Some(TimeZone::UTC))
+    }
+
+    fn dtypes(frame: &DataFrame) -> Vec<(String, DataType)> {
+        frame
+            .columns()
+            .iter()
+            .map(|c| (c.name().to_string(), c.dtype().clone()))
+            .collect()
+    }
+
+    #[test]
+    fn the_frames_have_the_table_columns_and_dtypes() {
+        let r = result(Some(Vec::new()), vec![trade(None)]);
+        let equity = r.equity_frame().unwrap();
+        let names: Vec<&str> = r.equity_columns().iter().map(|(n, _)| *n).collect();
+        assert_eq!(
+            dtypes(&equity)
+                .iter()
+                .map(|(n, _)| n.as_str())
+                .collect::<Vec<_>>(),
+            names
+        );
+        assert_eq!(dtypes(&equity)[0].1, utc());
+        assert!(dtypes(&equity)[1..]
+            .iter()
+            .all(|(_, t)| *t == DataType::Float64));
+        let trades = r.trades_frame().unwrap();
+        let types: Vec<DataType> = dtypes(&trades).into_iter().map(|(_, t)| t).collect();
+        assert_eq!(
+            types,
+            vec![
+                utc(),
+                DataType::String,
+                DataType::String,
+                DataType::Float64,
+                DataType::Float64,
+                DataType::Float64,
+                DataType::Float64,
+                DataType::Float64,
+                DataType::String,
+                DataType::String,
+                DataType::String,
+            ]
+        );
+        assert_eq!(trades.height(), 1);
+        assert_eq!(trades.column("pnl").unwrap().null_count(), 1);
+        assert_eq!(
+            trades.column("value").unwrap().f64().unwrap().get(0),
+            Some(100.0)
+        );
+    }
+
+    #[test]
+    fn empty_tables_keep_their_columns_and_dtypes() {
+        let r = result(Some(Vec::new()), Vec::new());
+        let trades = r.trades_frame().unwrap();
+        assert_eq!(trades.height(), 0);
+        assert_eq!(trades.width(), r.trades_columns().len());
+        assert_eq!(trades.column(COL_DATETIME).unwrap().dtype(), &utc());
+        let positions = r.positions_frame().unwrap().unwrap();
+        assert_eq!(positions.height(), 0);
+        assert_eq!(positions.column("price_time").unwrap().dtype(), &utc());
+        assert!(result(None, Vec::new())
+            .positions_frame()
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn to_dict_carries_the_run_identity() {
+        let d = result(None, Vec::new()).to_dict();
+        assert_eq!(d["alpha_name"], json!("mom"));
+        assert_eq!(d["params"], json!({"lookback": 5}));
+        assert_eq!(d["data_fingerprint"], json!("vt1:abc"));
+        assert_eq!(d["engine_version"], json!(ENGINE_VERSION));
+    }
+
+    #[test]
+    fn result_json_is_to_dict_without_the_parquet_tables() {
+        let r = result(None, Vec::new());
+        let parsed: Value = serde_json::from_str(&r.result_json().unwrap()).unwrap();
+        let mut expected = r.to_dict();
+        let map = expected.as_object_mut().unwrap();
+        for (table, _) in PARQUET_TABLES {
+            map.remove(table);
+        }
+        map.insert(
+            "files".to_owned(),
+            json!({"equity": "equity.parquet", "trades": "trades.parquet", "positions": null}),
+        );
+        assert_eq!(parsed, expected);
     }
 }

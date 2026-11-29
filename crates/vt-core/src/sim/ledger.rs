@@ -22,7 +22,7 @@ use crate::rules::{Instruments, SymbolRules};
 use crate::schema::{COL_CLOSE, COL_HIGH, COL_LOW, COL_OPEN, COL_VOLUME};
 use crate::sim::config::BacktestConfig;
 use crate::sim::fills::Bar;
-use crate::sim::result::{BacktestResult, Diagnostics, PositionRow, TradeRow};
+use crate::sim::result::{BacktestResult, Diagnostics, PositionRow, TradeRow, ENGINE_VERSION};
 use crate::sim::step::{PassThrough, Simulator, StepInput};
 use crate::types::DateTimeNs;
 
@@ -258,5 +258,9 @@ pub fn run_backtest(
         config: input.config.clone(),
         risk: input.risk.clone(),
         profile: input.profile.clone(),
+        alpha_name: None,
+        params: serde_json::Value::Object(serde_json::Map::new()),
+        data_fingerprint: None,
+        engine_version: ENGINE_VERSION.to_owned(),
     })
 }

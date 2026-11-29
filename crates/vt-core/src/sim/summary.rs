@@ -259,6 +259,10 @@ mod tests {
             config: BacktestConfig::default(),
             risk,
             profile: profile(allow_short),
+            alpha_name: None,
+            params: json!({}),
+            data_fingerprint: None,
+            engine_version: String::new(),
         }
     }
 
