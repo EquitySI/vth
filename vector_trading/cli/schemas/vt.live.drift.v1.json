@@ -1,0 +1,435 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.live.drift.v1.json",
+  "title": "vt.live.drift.v1",
+  "description": "Read-only drift of one live account: `vth live drift <connector>:<account> --json`. Fill-based metrics are null because venue fills are not stored.",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.live.drift.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "account",
+        "since",
+        "threshold_bps",
+        "audit_found",
+        "paper_found",
+        "alert",
+        "summary",
+        "outcomes",
+        "fills",
+        "symbols",
+        "orders",
+        "notes",
+        "at"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "threshold_bps": {
+          "type": "number",
+          "minimum": 0
+        },
+        "audit_found": {
+          "type": "boolean"
+        },
+        "paper_found": {
+          "type": "boolean"
+        },
+        "alert": {
+          "type": "object",
+          "required": [
+            "state",
+            "threshold_bps",
+            "symbols"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "state": {
+              "enum": [
+                "ok",
+                "alert",
+                "unknown"
+              ]
+            },
+            "threshold_bps": {
+              "type": "number",
+              "minimum": 0
+            },
+            "symbols": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "summary": {
+          "type": "object",
+          "required": [
+            "orders",
+            "sent",
+            "arrival_slippage_bps",
+            "latency"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "orders": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sent": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "arrival_slippage_bps": {
+              "type": "object",
+              "required": [
+                "measured",
+                "mean_bps",
+                "weighted_bps",
+                "worst_bps"
+              ],
+              "additionalProperties": true,
+              "properties": {
+                "measured": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "mean_bps": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "weighted_bps": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "worst_bps": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "latency": {
+              "type": "object",
+              "required": [
+                "median_ms",
+                "p95_ms",
+                "max_ms"
+              ],
+              "additionalProperties": true,
+              "properties": {
+                "median_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "p95_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "max_ms": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "outcomes": {
+          "type": "object",
+          "required": [
+            "submits",
+            "dry_run",
+            "sent",
+            "not_sent",
+            "duplicate",
+            "statuses",
+            "errors"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "submits": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dry_run": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sent": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_sent": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "duplicate": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "statuses": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "errors": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "fills": {
+          "type": "object",
+          "required": [
+            "state",
+            "reason",
+            "implementation_shortfall_bps",
+            "fill_rate",
+            "fee_delta",
+            "tracking_error_bps"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "state": {
+              "const": "unknown"
+            },
+            "reason": {
+              "const": "unknown: fills not stored"
+            },
+            "implementation_shortfall_bps": {
+              "type": "null"
+            },
+            "fill_rate": {
+              "type": "null"
+            },
+            "fee_delta": {
+              "type": "null"
+            },
+            "tracking_error_bps": {
+              "type": "null"
+            }
+          }
+        },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "symbol",
+              "orders",
+              "sent",
+              "measured",
+              "mean_bps",
+              "weighted_bps",
+              "worst_bps",
+              "latency_median_ms",
+              "alert"
+            ],
+            "additionalProperties": true,
+            "properties": {
+              "symbol": {
+                "type": "string"
+              },
+              "orders": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sent": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "measured": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "mean_bps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "weighted_bps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "worst_bps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "latency_median_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "alert": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "orders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "at",
+              "client_order_id",
+              "symbol",
+              "side",
+              "qty",
+              "bar",
+              "sent",
+              "status",
+              "error_code",
+              "latency_ms",
+              "decision_price",
+              "decision_source",
+              "arrival_price",
+              "arrival_slippage_bps",
+              "unknown_reason"
+            ],
+            "additionalProperties": true,
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "client_order_id": {
+                "type": "string"
+              },
+              "symbol": {
+                "type": "string"
+              },
+              "side": {
+                "type": "string"
+              },
+              "qty": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "bar": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sent": {
+                "type": "boolean"
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "error_code": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "latency_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "decision_price": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "decision_source": {
+                "enum": [
+                  "paper_bar",
+                  "reference_price",
+                  null
+                ]
+              },
+              "arrival_price": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "arrival_slippage_bps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "unknown_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "at": {
+          "type": "string"
+        }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true
+}
