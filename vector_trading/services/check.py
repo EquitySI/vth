@@ -153,9 +153,12 @@ class _Alpha:
         self.times: list[datetime] = sorted(set(panel["datetime"].to_list()))
 
     def rows(self, df: Any) -> list[tuple[datetime, str, float | None]]:
-        """``(datetime, symbol, weight)`` for every row of ``alpha(df)``."""
-        weights = evaluate(self.spec, df, self.params).to_list()
-        return list(zip(df["datetime"].to_list(), df["symbol"].to_list(), weights, strict=True))
+        """``(datetime, symbol, weight)`` for every row of ``alpha(df)``. The alpha runs on a
+        copy of ``df``, so a column it writes never reaches the slices of a later run."""
+        frame = df.slice_time()
+        weights = evaluate(self.spec, frame, self.params).to_list()
+        times = frame["datetime"].to_list()
+        return list(zip(times, frame["symbol"].to_list(), weights, strict=True))
 
     def at(self, first: int | None, last: int) -> dict[str, float | None]:
         """The weights at bar ``last`` of the alpha run on bars ``first..last``, by symbol."""

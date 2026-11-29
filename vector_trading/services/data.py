@@ -301,14 +301,17 @@ def load_panel(
     start: str | None = None,
     end: str | None = None,
 ) -> Any:
-    """The dataset as a Rust ``DataFrame`` (cached by file, modified time and range)."""
+    """The dataset as a Rust ``DataFrame`` (cached by file, modified time and range).
+
+    Every call returns its own copy of the cached panel (the columns are shared, not copied),
+    so a column an alpha writes or replaces never reaches a later caller."""
     path = _path(settings, dataset_id)
     key = (str(path), path.stat().st_mtime_ns, tuple(symbols or ()), start, end)
     if key not in _PANELS:
         if len(_PANELS) >= 4:
             _PANELS.pop(next(iter(_PANELS)))
         _PANELS[key] = to_panel(read_frame(settings, dataset_id, symbols, start, end))
-    return _PANELS[key]
+    return _PANELS[key].slice_time()
 
 
 def preview(settings: Settings, dataset_id: str, symbol: str | None, limit: int) -> dict[str, Any]:
