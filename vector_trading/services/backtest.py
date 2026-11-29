@@ -16,7 +16,7 @@ from vector_trading.errors import (
     LookaheadBiasError,
     StoreError,
 )
-from vector_trading.host import evaluate, get_alpha, load_source, registry, resolve_params
+from vector_trading.host import combine, evaluate, get_alpha, load_source, registry, resolve_params
 from vector_trading.services import data as data_service
 from vector_trading.services import instruments as instruments_service
 from vector_trading.services import profiles as profile_service
@@ -107,8 +107,26 @@ def _period(result: Any) -> dict[str, Any]:
     }
 
 
+def _resolve_combine(settings: Settings, request: dict[str, Any]) -> Any:
+    """The blend of a ``combine`` request (``backtest --combine``, Spec 10 section 7). Its
+    components are alpha names, loaded again from the alphas directory with the import check
+    on; nothing else may choose the code that runs."""
+    for key, what in (("source", "an alpha file"), ("params", "alpha parameters")):
+        if request.get(key):
+            raise ConfigError(f"--combine takes no {what}: the components run with their defaults.")
+    if request.get("unsafe_imports"):
+        raise ConfigError("--combine runs only alphas that pass the import check.")
+    raw = request["combine"]
+    weights = combine.parse_combine(raw) if isinstance(raw, str) else combine.weights_of(raw)
+    registry.discover_alphas(settings.alphas_dir)
+    return combine.combined_spec(weights)
+
+
 def resolve_alpha(settings: Settings, request: dict[str, Any]) -> Any:
-    """The alpha to run: the unsaved ``source`` if given, otherwise the registered file."""
+    """The alpha to run: the blend of ``combine`` if given, the unsaved ``source`` if given,
+    otherwise the registered file."""
+    if request.get("combine") is not None:
+        return _resolve_combine(settings, request)
     name = request.get("alpha")
     source = request.get("source")
     unsafe = request.get("unsafe_imports") is True  # set only by a person's own CLI call
