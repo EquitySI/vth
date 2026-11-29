@@ -31,6 +31,7 @@ import {
 import { isPaperStale } from "./stale";
 import { usePollChain } from "./polling";
 import { EquityChart } from "./EquityChart";
+import { DriftCard } from "./DriftCard";
 
 type TableTab = "fills" | "decisions" | "events";
 
@@ -220,6 +221,7 @@ export function PaperScreen() {
           title={t.paper.noSessionTitle}
           description={t.paper.noSessionDescription}
         />
+        <DriftCard transport={transport} />
       </View>
     );
   }
@@ -646,6 +648,8 @@ export function PaperScreen() {
             <TableContent table={tableData} tab={selectedTab} />
           </View>
         </Card>
+
+        <DriftCard transport={transport} />
       </ScrollView>
 
       {/* Control Confirm Dialog */}

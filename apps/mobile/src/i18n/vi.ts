@@ -345,6 +345,31 @@ export const vi: Translations = {
     decisionTargetLine: (target: string, raw: string) =>
       `Target: ${target} (Raw: ${raw})`,
   },
+  drift: {
+    title: "Drift & slippage",
+    subtitle: "Chỉ đọc: giá close lúc quyết định so với quote của sàn lúc submit.",
+    account: "Tài khoản",
+    noAccount: "Không có tài khoản connector trên PC này.",
+    noOrders: "Chưa có lệnh thật nào được ghi cho tài khoản này.",
+    failed: "Không tải được drift",
+    notAvailableFromPhone: "Không dùng được từ điện thoại",
+    stateOk: "ok",
+    stateAlert: "alert",
+    stateUnknown: "unknown",
+    alertBanner: (symbols: string, threshold: number) =>
+      `Arrival slippage trên ${threshold} bps: ${symbols}`,
+    weighted: "Arrival slippage (bps, có trọng số)",
+    worst: "Tệ nhất (bps)",
+    latency: "Latency submit median / p95",
+    orders: "Lệnh",
+    ordersValue: (measured: number, sent: number, submits: number) =>
+      `${measured} đo được / ${sent} đã gửi (${submits} lần submit)`,
+    shortfall: "Implementation shortfall",
+    fillRate: "Fill rate",
+    feeDelta: "Fee delta",
+    tracking: "Tracking error",
+    unknownFills: "unknown: fills not stored",
+  },
   connectors: {
     loadingAccounts: "Đang tải tài khoản connector...",
     unpairedTitle: "Điện thoại này chưa được ghép nối",

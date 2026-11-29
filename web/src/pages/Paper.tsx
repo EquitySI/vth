@@ -7,6 +7,7 @@ import { useAlphas, useDatasets, usePaperStatus, useProfiles } from "../api/hook
 import { cancelJob, useJobs } from "../api/jobs";
 import { Chart } from "../components/Chart";
 import { Page } from "../components/Layout";
+import { DriftCard } from "../components/paper/DriftCard";
 import { markup } from "../components/RichText";
 import { useI18n } from "../lib/i18n";
 import { type RiskForm, RiskPanel, riskBody } from "../components/RiskPanel";
@@ -166,6 +167,7 @@ export function Paper() {
               </div>
             </>
           )}
+          <DriftCard />
         </div>
       </div>
     </Page>

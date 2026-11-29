@@ -346,6 +346,31 @@ export const en: Translations = {
     decisionTargetLine: (target: string, raw: string) =>
       `Target: ${target} (Raw: ${raw})`,
   },
+  drift: {
+    title: "Drift & slippage",
+    subtitle: "Read only: decision close against the venue quote at submit.",
+    account: "Account",
+    noAccount: "No connector account on this PC.",
+    noOrders: "No real order recorded for this account.",
+    failed: "Failed to load drift",
+    notAvailableFromPhone: "Not available from the phone",
+    stateOk: "ok",
+    stateAlert: "alert",
+    stateUnknown: "unknown",
+    alertBanner: (symbols: string, threshold: number) =>
+      `Arrival slippage above ${threshold} bps: ${symbols}`,
+    weighted: "Arrival slippage (bps, weighted)",
+    worst: "Worst (bps)",
+    latency: "Submit latency median / p95",
+    orders: "Orders",
+    ordersValue: (measured: number, sent: number, submits: number) =>
+      `${measured} measured of ${sent} sent (${submits} submits)`,
+    shortfall: "Implementation shortfall",
+    fillRate: "Fill rate",
+    feeDelta: "Fee delta",
+    tracking: "Tracking error",
+    unknownFills: "unknown: fills not stored",
+  },
   connectors: {
     loadingAccounts: "Loading connector accounts...",
     unpairedTitle: "This phone is not paired",
