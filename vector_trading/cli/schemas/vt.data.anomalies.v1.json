@@ -1,0 +1,563 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.data.anomalies.v1.json",
+  "title": "vt.data.anomalies.v1",
+  "description": "Spread of symbol A against B in bps, bar coverage, volume share and flagged bars of one dataset (read-only): `vth data anomalies ID --a A --b B --json`.",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.data.anomalies.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "dataset",
+        "a",
+        "b",
+        "start",
+        "end",
+        "interval",
+        "thresholds",
+        "method",
+        "coverage",
+        "spread",
+        "volume",
+        "health",
+        "zscore",
+        "anomalies",
+        "series"
+      ],
+      "properties": {
+        "dataset": {
+          "type": "string"
+        },
+        "a": {
+          "type": "string"
+        },
+        "b": {
+          "type": "string"
+        },
+        "start": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "interval": {
+          "type": "object",
+          "required": [
+            "a",
+            "b"
+          ],
+          "properties": {
+            "a": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "b": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        "thresholds": {
+          "type": "object",
+          "required": [
+            "pct",
+            "z"
+          ],
+          "properties": {
+            "pct": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "z": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "additionalProperties": true
+        },
+        "method": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "coverage": {
+          "type": "object",
+          "required": [
+            "a_bars",
+            "b_bars",
+            "both",
+            "only_a",
+            "only_b",
+            "first_shared",
+            "last_shared"
+          ],
+          "properties": {
+            "a_bars": {
+              "type": "integer"
+            },
+            "b_bars": {
+              "type": "integer"
+            },
+            "both": {
+              "type": "integer"
+            },
+            "only_a": {
+              "type": "integer"
+            },
+            "only_b": {
+              "type": "integer"
+            },
+            "first_shared": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "last_shared": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        "spread": {
+          "type": "object",
+          "required": [
+            "bars",
+            "excluded",
+            "mean",
+            "std",
+            "min",
+            "p05",
+            "median",
+            "p95",
+            "max",
+            "mean_abs",
+            "reason",
+            "std_reason"
+          ],
+          "properties": {
+            "bars": {
+              "type": "integer"
+            },
+            "excluded": {
+              "type": "object",
+              "required": [
+                "invalid_price",
+                "non_finite"
+              ],
+              "properties": {
+                "invalid_price": {
+                  "type": "integer"
+                },
+                "non_finite": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": true
+            },
+            "mean": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "std": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "min": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "p05": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "median": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "p95": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "max": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "mean_abs": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "std_reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        "volume": {
+          "type": "object",
+          "required": [
+            "bars",
+            "a_total",
+            "b_total",
+            "share_a",
+            "ratio_a_to_b",
+            "reason"
+          ],
+          "properties": {
+            "bars": {
+              "type": "integer"
+            },
+            "a_total": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "b_total": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "share_a": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "ratio_a_to_b": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        "health": {
+          "type": "object",
+          "required": [
+            "a",
+            "b"
+          ],
+          "properties": {
+            "a": {
+              "type": "object",
+              "required": [
+                "bars",
+                "duplicate_bars",
+                "invalid_price_bars",
+                "zero_volume_bars",
+                "null_volume_bars",
+                "negative_volume_bars",
+                "flat_bars"
+              ],
+              "properties": {
+                "bars": {
+                  "type": "integer"
+                },
+                "duplicate_bars": {
+                  "type": "integer"
+                },
+                "invalid_price_bars": {
+                  "type": "integer"
+                },
+                "zero_volume_bars": {
+                  "type": "integer"
+                },
+                "null_volume_bars": {
+                  "type": "integer"
+                },
+                "negative_volume_bars": {
+                  "type": "integer"
+                },
+                "flat_bars": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": true
+            },
+            "b": {
+              "type": "object",
+              "required": [
+                "bars",
+                "duplicate_bars",
+                "invalid_price_bars",
+                "zero_volume_bars",
+                "null_volume_bars",
+                "negative_volume_bars",
+                "flat_bars"
+              ],
+              "properties": {
+                "bars": {
+                  "type": "integer"
+                },
+                "duplicate_bars": {
+                  "type": "integer"
+                },
+                "invalid_price_bars": {
+                  "type": "integer"
+                },
+                "zero_volume_bars": {
+                  "type": "integer"
+                },
+                "null_volume_bars": {
+                  "type": "integer"
+                },
+                "negative_volume_bars": {
+                  "type": "integer"
+                },
+                "flat_bars": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": true
+        },
+        "zscore": {
+          "type": "object",
+          "required": [
+            "available",
+            "look_ahead",
+            "note",
+            "reason"
+          ],
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "look_ahead": {
+              "const": true
+            },
+            "note": {
+              "type": "string"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        "anomalies": {
+          "type": "object",
+          "required": [
+            "total",
+            "by_kind",
+            "truncated",
+            "items"
+          ],
+          "properties": {
+            "total": {
+              "type": "integer"
+            },
+            "by_kind": {
+              "type": "object",
+              "required": [
+                "spike",
+                "wick",
+                "zero_volume",
+                "flat",
+                "spread_z"
+              ],
+              "properties": {
+                "spike": {
+                  "type": "integer"
+                },
+                "wick": {
+                  "type": "integer"
+                },
+                "zero_volume": {
+                  "type": "integer"
+                },
+                "flat": {
+                  "type": "integer"
+                },
+                "spread_z": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": true
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "datetime",
+                  "symbol",
+                  "kind",
+                  "value",
+                  "threshold",
+                  "known_at_bar"
+                ],
+                "properties": {
+                  "datetime": {
+                    "type": "string"
+                  },
+                  "symbol": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "enum": [
+                      "spike",
+                      "wick",
+                      "zero_volume",
+                      "flat",
+                      "spread_z"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "threshold": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "known_at_bar": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": true
+              }
+            }
+          },
+          "additionalProperties": true
+        },
+        "series": {
+          "type": "object",
+          "required": [
+            "total",
+            "step",
+            "datetime",
+            "close",
+            "low",
+            "high"
+          ],
+          "properties": {
+            "total": {
+              "type": "integer"
+            },
+            "step": {
+              "type": "integer"
+            },
+            "datetime": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "close": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "low": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "high": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true
+}

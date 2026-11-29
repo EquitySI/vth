@@ -68,6 +68,7 @@ the **file**, so the same bars with a different compression give a different val
 | `data show NAME` | M2 | no | no |
 | `data preview NAME` | M2 | no | no |
 | `data refresh NAME` | M2 | **yes** | yes |
+| `data anomalies NAME --a A --b B` | CDATA-04 | no | no |
 
 Extra flag for the dataset commands (not a global option) **[proposed]**: `--data-dir DIR` (default
 `./data`) on `list`, `show`, `preview`, `refresh`.
@@ -497,9 +498,99 @@ and the output path of the dataset.
 
 Examples: `pbt data refresh binance_1h`, `pbt data refresh binance_1h --append --ndjson`.
 
+## 11. `vth data anomalies NAME --a A --b B`
+
+**Purpose.** Compare two symbols of one stored dataset, for example the same coin named per venue
+(`BTC_BINANCE` and `BTC_HL`, see `data merge --rename` and the download symbol map): the close spread
+in basis points, which bars each side has, the volume share and bars worth a second look. It only
+reads the dataset: no file is written, rewritten or deleted, and nothing is fetched.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--a A` | required | Symbol A, matched exactly (case sensitive). |
+| `--b B` | required | Symbol B, the reference of the spread; must differ from A. |
+| `--from DATE`, `--to DATE` | whole dataset | Period, a date or an ISO datetime in UTC, both ends included. |
+| `--threshold-pct P` | `10` | Spike and wick threshold in percent; a finite number above 0. |
+| `--z-threshold Z` | `4` | Spread z-score threshold; a finite number above 0. |
+| `--max-points N` | `500` | Spread series points, 10 to 5,000; the series is thinned beyond that. |
+| `--max-anomalies N` | `200` | Flagged bars listed, 1 to 1,000; `total` and `by_kind` count them all. |
+
+**Definitions.**
+
+- Spread: `spread_bps = (A - B) / B * 10000` on the close, on bars of A and B with exactly the same
+  UTC timestamp (inner join). A shared bar whose close is missing, NaN, zero or negative on either
+  side is left out and counted in `spread.excluded.invalid_price`; a spread too large to represent is
+  counted in `spread.excluded.non_finite`. Statistics: mean, sample standard deviation, min, 5th
+  percentile, median, 95th percentile, max and mean absolute spread.
+- Coverage: a full join on the timestamp gives the bars only in A, only in B and in both.
+- Volume: over shared bars with a valid volume (present, finite, not negative) on both sides,
+  `share_a = sum(A) / (sum(A) + sum(B))` and `ratio_a_to_b = sum(A) / sum(B)`. Venues count volume in
+  their own units, so compare volumes only when both use the same unit.
+- Flags, each with its timestamp, symbol and value:
+  `spike` when `|close / previous close - 1| * 100 > P`; `wick` when the longer wick beyond the
+  open-close body, as a percent of the body edge, is `> P`; `zero_volume` when the volume is 0; `flat`
+  when open, high, low and close are equal. These use only that bar and the one before, so they were
+  known when the bar closed (`known_at_bar: true`).
+- `spread_z`: `z = (spread - mean) / std` with the mean and standard deviation of the **whole selected
+  period**, flagged when `|z| > Z`. It uses later bars: it was not known at that bar's time
+  (`known_at_bar: false`, `zscore.look_ahead: true`). With fewer than two shared bars, or a spread
+  whose standard deviation is below `1e-9 * max(|mean|, 1)` (a constant spread plus float rounding
+  noise), there is no z-score and `zscore.reason` says why.
+
+A flag marks a bar to check, not proof of wrong data. A spread is not a tradable arbitrage: it ignores
+fees, funding, latency, order book depth and different quote currencies.
+
+**Edges.** A repeated timestamp within a symbol keeps its first row in file order (joins stay one to
+one) and is counted in `health.<side>.duplicate_bars`. Two symbols with different bar lengths are a
+`CONFIG_ERROR`; a symbol with a single bar has no bar length (`interval` is `null`). A number that
+cannot be computed is `null` next to a `reason`, never NaN or infinity.
+
+**Size.** The scan keeps only the two symbols and the period, pushed down into a Parquet file, so
+memory grows with the rows of A and B, not with the dataset (a CSV dataset is read whole first, as
+every dataset read does). Measured on the sample generator at 8 symbols of 200,000 one-hour bars
+(1.6 million rows, a 66 MB file): peak RSS 294 MB in 0.8 s, where `data stats` on the same dataset
+peaks at 806 MB; at 20,000 bars per symbol, 152 MB. The list of flagged bars and the series are
+capped as above; the series keeps, per bucket of `step` bars, the last spread and the lowest and
+highest, so a spike stays visible.
+
+Example, on two sample datasets named as two venues (run on a temporary home with no network):
+
+```console
+$ vth data sample ven_a --symbols 1 --bars 2000 --seed 7
+$ vth data sample ven_b --symbols 1 --bars 2000 --seed 8
+$ vth data merge ven_a ven_b --rename ven_a:BTCUSDT=BTC_BINANCE --rename ven_b:BTCUSDT=BTC_HL --save-as venues
+$ vth data anomalies venues --a BTC_BINANCE --b BTC_HL --threshold-pct 3 --max-anomalies 3
+## Spread of BTC_BINANCE against BTC_HL (venues)
+
+- Bars: 2000 shared, 0 only in BTC_BINANCE, 0 only in BTC_HL
+- Spread bps: mean 5,421.70, std 3,165.06, min -3,698.93, median 5,302.41, max 18,468.98 over 2000 bars
+- Volume share of BTC_BINANCE: 0.4994
+- Flagged bars: 174 (spike 168, wick 1, zero_volume 0, flat 0, spread_z 5)
+
+| Time (UTC) | Symbol | Flag | Value | Known at the bar |
+|---|---|---|---:|---|
+| 2024-01-02T14:00:00Z | BTC_BINANCE | spike | 3.0510 | yes |
+| 2024-01-02T19:00:00Z | BTC_BINANCE | spike | -3.2646 | yes |
+| 2024-01-04T05:00:00Z | BTC_BINANCE | spike | 3.0429 | yes |
+
+Showing 3 of 174 flagged bars.
+...
+$ vth data anomalies venues --a BTC_BINANCE --b BTC_OKX
+Error [CONFIG_ERROR]: dataset 'venues' has no symbol 'BTC_OKX'. It has: BTC_BINANCE, BTC_HL.
+```
+
+The two sample symbols are independent random walks, so their large spread is the generator's, not a
+market's. JSON (`vt.data.anomalies.v1`): `coverage`, `spread`, `volume`, `health.a`/`health.b`,
+`zscore`, `anomalies` (`total`, `by_kind`, `truncated`, `items`) and `series` (`total`, `step`,
+`datetime`, `close`, `low`, `high`), with the definitions above in `method`. The server route
+`GET /api/v1/datasets/{id}/anomalies?a=A&b=B` takes the same values as query parameters (`from`, `to`,
+`threshold_pct`, `z_threshold`, `max_points`, `max_anomalies`) and returns the same document. Who may
+run it is the same as for `data query`: the desktop app, the web app and the Father may; a paired
+phone and ordinary bots may not (in remote mode the route is a 404, like `/stats`).
+
 ---
 
-## 11. Errors in this group
+## 12. Errors in this group
 
 | Situation | `error.code` | Exit |
 |---|---|---|
@@ -508,7 +599,7 @@ Examples: `pbt data refresh binance_1h`, `pbt data refresh binance_1h --append -
 | Bad profile for `--profile` | `PROFILE_INVALID` | 1 |
 | Cancelled | `CANCELLED` | 4 |
 
-## 12. Tests
+## 13. Tests
 
 Recorded responses only; **no network in CI** (`tests/fixtures/binance/`; a `network`-marked test may
 call the real service by hand). Required: pagination, closed-bar filter, bar-end stamping, filters to

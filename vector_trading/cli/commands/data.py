@@ -304,6 +304,32 @@ def add(app: typer.Typer) -> None:
         out = dataset_query.stats(env.settings, dataset_id, c.csv(symbols), start, end)
         return Result("vt.data.stats.v1", out, render.generic(out))
 
+    @cmd(data_app, "anomalies", "vt.data.anomalies.v1", group="data")
+    def data_anomalies(
+        env: Env,
+        dataset_id: str,
+        a: Annotated[str, typer.Option("--a", help="Symbol A, for example BTC_BINANCE.")],
+        b: Annotated[str, typer.Option("--b", help="Symbol B, the reference of the spread.")],
+        start: Annotated[str | None, typer.Option("--from")] = None,
+        end: Annotated[str | None, typer.Option("--to")] = None,
+        threshold_pct: Annotated[
+            float, typer.Option(help="Spike and wick threshold in percent.")
+        ] = 10.0,
+        z_threshold: Annotated[
+            float, typer.Option(help="Spread z-score threshold (uses the whole period).")
+        ] = 4.0,
+        max_points: int = 500,
+        max_anomalies: int = 200,
+    ) -> Result:
+        """Spread of symbol A against B in bps and flagged bars of one dataset (read-only)."""
+        from vector_trading.services import dataset_compare
+
+        out = dataset_compare.compare(
+            env.settings, dataset_id, a, b, start=start, end=end, threshold_pct=threshold_pct,
+            z_threshold=z_threshold, max_points=max_points, max_anomalies=max_anomalies,
+        )  # fmt: skip
+        return Result("vt.data.anomalies.v1", out, lambda: dataset_compare.text(out))
+
     @cmd(data_app, "values", "vt.data.values.v1", group="data")
     def data_values(
         env: Env,

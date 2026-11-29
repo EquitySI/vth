@@ -22,7 +22,7 @@ from vector_trading.server.schemas import (
     SymbolModel,
     ValueCount,
 )
-from vector_trading.services import dataset_query, downloads
+from vector_trading.services import dataset_compare, dataset_query, downloads
 from vector_trading.services.sources import describe_sources, get_source
 
 router = APIRouter(tags=["data sources"])
@@ -207,6 +207,36 @@ def values(
     ctx: Context = Depends(get_context),
 ) -> list[dict[str, Any]]:
     return dataset_query.values(ctx.settings, dataset_id, column, q, limit)
+
+
+@router.get("/datasets/{dataset_id}/anomalies")
+def anomalies(
+    dataset_id: str,
+    a: str = Query(..., min_length=1, max_length=dataset_compare.MAX_SYMBOL),
+    b: str = Query(..., min_length=1, max_length=dataset_compare.MAX_SYMBOL),
+    from_: str | None = Query(None, alias="from", max_length=40),
+    to: str | None = Query(None, max_length=40),
+    threshold_pct: float = Query(10.0, gt=0),
+    z_threshold: float = Query(4.0, gt=0),
+    max_points: int = Query(500, ge=dataset_compare.POINTS[0], le=dataset_compare.POINTS[1]),
+    max_anomalies: int = Query(
+        200, ge=dataset_compare.ANOMALIES[0], le=dataset_compare.ANOMALIES[1]
+    ),
+    ctx: Context = Depends(get_context),
+) -> dict[str, Any]:
+    """Read-only spread of symbol A against B and flagged bars of one dataset (CDATA-04)."""
+    return dataset_compare.compare(
+        ctx.settings,
+        dataset_id,
+        a,
+        b,
+        start=from_,
+        end=to,
+        threshold_pct=threshold_pct,
+        z_threshold=z_threshold,
+        max_points=max_points,
+        max_anomalies=max_anomalies,
+    )
 
 
 @router.post("/datasets/merge", response_model=MergeResult)

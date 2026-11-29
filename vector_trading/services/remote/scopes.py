@@ -286,6 +286,7 @@ REFUSED: frozenset[str] = frozenset(
         "data inspect",
         "data validate",
         "data query",
+        "data anomalies",
         "data values",
         "data bars",
         "runs delete",

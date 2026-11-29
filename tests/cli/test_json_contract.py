@@ -194,6 +194,9 @@ SCHEMA_RUNS: dict[str, tuple[str, ...]] = {
     "vt.data.list.v1": ("data", "list"),
     "vt.data.show.v1": ("data", "show", "sample_panel"),
     "vt.data.preview.v1": ("data", "preview", "sample_panel", "--limit", "3"),
+    "vt.data.anomalies.v1": (
+        "data", "anomalies", "sample_panel", "--a", "BTCUSDT", "--b", "ETHUSDT",
+    ),
     "vt.signal.v1": ("signal", "-a", "sample_momentum", "-d", "sample_panel"),
     "vt.paper.status.v1": ("paper", "status"),
     "vt.exec.run.v1": (
@@ -323,6 +326,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "data query": (("sample_panel", "--columns", "symbol,close", "--limit", "2"), None),
     "data bars": (("sample_panel", "--symbol", "BTCUSDT", "--max-points", "20"), None),
     "data stats": (("sample_panel",), None),
+    "data anomalies": (("sample_panel", "--a", "BTCUSDT", "--b", "ETHUSDT"), None),
     "data values": (("sample_panel", "symbol"), None),
     "data merge": (("sample_panel", "sample_panel", "--save-as", "both"), None),
     "data delete": (("sample_panel",), None),

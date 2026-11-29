@@ -588,6 +588,7 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "check",
         "compare",
         "config show",
+        "data anomalies",
         "data bars",
         "data list",
         "data merge",

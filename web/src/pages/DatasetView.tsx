@@ -6,14 +6,15 @@ import { errorText } from "../api/client";
 import { datasetMeta, datasetQuery, datasetStats, mergeDatasets, startRefresh } from "../api/commands";
 import { useDatasets } from "../api/hooks";
 import { Candles } from "../components/Candles";
+import { CompareHealth } from "../components/CompareHealth";
 import { DataTable, fmt } from "../components/DataTable";
 import { Page } from "../components/Layout";
 import { LiveButton, LiveTab } from "../components/Live";
 import { useI18n, type MessageKey } from "../lib/i18n";
 import { COMPOSITE } from "./Datasets";
 
-type Tab = "data" | "stats" | "chart" | "merge" | "live";
-const TAB_KEY: Record<Tab, MessageKey> = { data: "datasetView.tabData", stats: "datasetView.tabStats", chart: "datasetView.tabChart", merge: "datasetView.tabMerge", live: "datasetView.tabLive" };
+type Tab = "data" | "stats" | "chart" | "compare" | "merge" | "live";
+const TAB_KEY: Record<Tab, MessageKey> = { data: "datasetView.tabData", stats: "datasetView.tabStats", chart: "datasetView.tabChart", compare: "datasetView.tabCompare", merge: "datasetView.tabMerge", live: "datasetView.tabLive" };
 const OPS = ["eq", "ne", "gt", "ge", "lt", "le", "in", "not_in", "between", "contains", "starts_with", "is_null", "not_null"];
 
 interface Filter { column: string; op: string; value: string }
@@ -86,14 +87,15 @@ export function DatasetView() {
         {notice && <span className="text-accent">{notice}</span>}
       </div>
       {legs.length > 0 && <LegsTable legs={legs} />}
-      <div className="mb-4 flex border-b border-line text-sm">
-        {((info.refreshable ? ["data", "stats", "chart", "merge", "live"] : ["data", "stats", "chart", "merge"]) as Tab[]).map((tabId) => (
+      <div className="mb-4 flex overflow-x-auto whitespace-nowrap border-b border-line text-sm">
+        {((info.refreshable ? ["data", "stats", "chart", "compare", "merge", "live"] : ["data", "stats", "chart", "compare", "merge"]) as Tab[]).map((tabId) => (
           <button key={tabId} className={`px-4 py-1.5 capitalize ${tab === tabId ? "border-b-2 border-accent text-fg" : "text-muted"}`} onClick={() => setTab(tabId)}>{t(TAB_KEY[tabId])}</button>
         ))}
       </div>
       {tab === "data" && <DataTab id={id} symbols={info.symbols} />}
       {tab === "stats" && <StatsTab id={id} />}
       {tab === "chart" && <ChartTab id={id} symbols={info.symbols} />}
+      {tab === "compare" && <CompareHealth id={id} symbols={info.symbols} />}
       {tab === "live" && <LiveTab id={id} />}
       {tab === "merge" && <MergeTab id={id} others={(datasets.data ?? []).filter((d) => d.id !== id && d.valid).map((d) => d.id)} onSaved={() => void qc.invalidateQueries({ queryKey: ["datasets"] })} />}
     </Page>

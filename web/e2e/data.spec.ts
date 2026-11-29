@@ -111,3 +111,27 @@ test("a download is kept live: the feed runs, shows prices and can be stopped", 
   await expect(page.getByRole("button", { name: /Go live/ })).toBeVisible();
     await cli(request, ["data", "delete", "synthetic_random-walk_1d"]);
 });
+
+test("compare & health: spread and flagged bars of two venue-named symbols", async ({ page, request }) => {
+  await download(request, "e2e_cmp_a", ["ALPHA"]);
+  await download(request, "e2e_cmp_b", ["BRAVO"]);
+  const merged = await cli(request, ["data", "merge", "e2e_cmp_a", "e2e_cmp_b", "--rename", "e2e_cmp_a:ALPHA=BTC_BINANCE", "--rename", "e2e_cmp_b:BRAVO=BTC_HL", "--save-as", "e2e_venues"]);
+  expect(merged.ok()).toBeTruthy();
+  await page.goto("/datasets/e2e_venues");
+  await page.getByRole("button", { name: "compare & health" }).click();
+  await expect(page.getByLabel("Symbol A")).toHaveValue("BTC_BINANCE");
+  await expect(page.getByLabel("Symbol B (reference)")).toHaveValue("BTC_HL");
+  await page.getByLabel("Spike and wick threshold (%)").fill("2");
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(page.getByText(/^Flagged bars: \d+$/)).toBeVisible();
+  await expect(page.getByText("Shared bars", { exact: true })).toBeVisible();
+  await expect(page.locator("canvas").first()).toBeVisible();
+  await expect(page.getByText(/it was not known at that bar's time/)).toBeVisible();
+  await shot(page, "compare-health");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("button", { name: "Compare", exact: true })).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+  await shot(page, "compare-health-phone");
+  for (const id of ["e2e_cmp_a", "e2e_cmp_b", "e2e_venues"]) await cli(request, ["data", "delete", id]);
+});
