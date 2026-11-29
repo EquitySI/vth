@@ -15,9 +15,11 @@ import itertools
 import json
 import math
 import operator
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from datetime import UTC, datetime
 from typing import Any
 
 import polars as pl
@@ -374,6 +376,32 @@ def _iso(value: Any) -> str:
     return str(value.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
 
+#: A ``test_start`` the text comparison before offsets were read already split right.
+_ISO_UTC = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+
+
+def split_instant(text: str) -> datetime | None:
+    """The UTC instant a ``test_start`` with a time zone offset (``Z``, ``+07:00``) names, or
+    ``None`` when it has no offset: such a value is compared as text with the bar times."""
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.astimezone(UTC)
+
+
+def _split_key(no_split: bool, test_frac: float, test_start: str | None) -> dict[str, Any]:
+    """The split part of ``config_hash``. A ``test_start`` whose offset moved the split since
+    offsets are read also gets its instant, so a run stored with the old split is not reused."""
+    split: dict[str, Any] = {"no_split": no_split, "test_frac": test_frac, "test_start": test_start}
+    instant = split_instant(test_start) if test_start else None
+    if instant is not None and not _ISO_UTC.fullmatch(str(test_start).replace("+00:00", "Z")):
+        split["test_start_utc"] = _iso(instant)
+    return split
+
+
 def _parquet(columns: dict[str, list[Any]]) -> bytes:
     buffer = io.BytesIO()
     pl.DataFrame(columns).write_parquet(buffer, compression="zstd")
@@ -612,11 +640,7 @@ def run_optimization(
             "optimization", spec, request, dataset_id, info["fingerprint"], profile_id, profile,
             whole, risk,
         )  # fmt: skip
-        split = {
-            "no_split": no_split,
-            "test_frac": test_frac,
-            "test_start": request.get("test_start"),
-        }
+        split = _split_key(no_split, test_frac, request.get("test_start"))
         key = backtest_service.config_key(
             {
                 **inputs,
@@ -654,8 +678,12 @@ def run_optimization(
         split_at: int | None = None
         if not no_split:
             if request.get("test_start"):
-                cut = request["test_start"].replace("+00:00", "Z")
-                split_at = next((i for i, t in enumerate(times) if _iso(t) >= cut), None)
+                instant = split_instant(request["test_start"])
+                if instant is None:
+                    cut = request["test_start"].replace("+00:00", "Z")
+                    split_at = next((i for i, t in enumerate(times) if _iso(t) >= cut), None)
+                else:
+                    split_at = next((i for i, t in enumerate(times) if t >= instant), None)
             else:
                 split_at = int(len(times) * (1 - test_frac))
             if split_at is None or not 10 <= split_at <= len(times) - 10:
