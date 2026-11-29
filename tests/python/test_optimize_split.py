@@ -13,12 +13,14 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from typer.testing import CliRunner
 
@@ -28,6 +30,7 @@ pytest.importorskip(
 
 from vector_trading.cli.main import app
 from vector_trading.host import registry
+from vector_trading.server.app import create_app
 from vector_trading.services import data as data_service
 from vector_trading.services import optimize as optimize_service
 from vector_trading.services.settings import Settings, load_settings
@@ -240,6 +243,8 @@ FIRST_TEST_BAR = [
     ("2024-03-01T12:00:00", "2024-03-01T12:00:00Z"),
     ("2024-03-01 12:00:00", "2024-03-01T00:00:00Z"),
     ("2024-03-01", "2024-03-01T00:00:00Z"),
+    ("2024-03-01T12:00:00z", "2024-03-01T12:00:00Z"),
+    ("2024-03-01 12:00:00z", "2024-03-01T12:00:00Z"),
 ]
 
 
@@ -278,6 +283,47 @@ def test_the_flag_and_the_experiment_file_split_at_the_instant(
     assert json.loads(out.stdout)["data"]["summary"]["split_time"] == first
 
 
+# ---- an offset that takes the instant out of the datetime range -----------------------------
+
+OUT_OF_RANGE = ["0001-01-01T00:00:00+07:00", "9999-12-31T23:00:00-07:00"]
+TOO_FEW_BARS = "the train/test split leaves fewer than 10 bars on one side. Change test_frac."
+
+
+@pytest.mark.parametrize("text", OUT_OF_RANGE)
+def test_an_instant_out_of_range_is_the_ordinary_split_refusal_in_the_cli(
+    text: str, home: Path
+) -> None:
+    out = CliRunner().invoke(app, [*OPT, "--test-start", text, "--json", "--home", str(home)])
+    assert out.exit_code == 1, out.stdout + out.stderr
+    error = json.loads(out.stdout)["error"]
+    assert error["code"] == "CONFIG_ERROR" and error["message"] == TOO_FEW_BARS
+
+
+@pytest.mark.parametrize("text", OUT_OF_RANGE)
+def test_an_instant_out_of_range_is_the_ordinary_split_refusal_in_the_api(
+    text: str, settings: Settings
+) -> None:
+    body = {
+        "alpha": "probe",
+        "dataset": DATASET,
+        "grid": {"window": [5]},
+        "min_trades": 0,
+        "test_start": text,
+    }
+    with TestClient(create_app(settings, web_dist=settings.home / "no_ui")) as client:
+        started = client.post("/api/v1/optimizations", json=body)
+        assert started.status_code < 300, started.text
+        deadline = time.monotonic() + 120
+        job: dict[str, Any] = {}
+        while time.monotonic() < deadline:
+            job = client.get(f"/api/v1/jobs/{started.json()['job_id']}").json()
+            if job["state"] in ("succeeded", "failed", "cancelled"):
+                break
+            time.sleep(0.05)
+    assert job["state"] == "failed"
+    assert job["error"] == {"kind": "ConfigError", "message": TOO_FEW_BARS}
+
+
 # ---- a run stored before offsets were honoured -----------------------------------------------
 
 
@@ -296,6 +342,7 @@ def _stored_before_the_fix(
     [
         ("2024-03-01 12:00:00+00:00", "2024-03-01T00:00:00Z", "2024-03-01T12:00:00Z"),
         ("2024-03-01T12:00:00+07:00", "2024-03-01T12:00:00Z", "2024-03-01T05:00:00Z"),
+        ("2024-03-01T12:00:00z", "2024-03-01T13:00:00Z", "2024-03-01T12:00:00Z"),
     ],
 )
 def test_a_run_split_at_the_wrong_moment_is_not_reused(

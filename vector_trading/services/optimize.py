@@ -19,7 +19,7 @@ import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from datetime import UTC, datetime
+from datetime import MINYEAR, UTC, datetime
 from typing import Any
 
 import polars as pl
@@ -381,15 +381,24 @@ _ISO_UTC = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
 
 def split_instant(text: str) -> datetime | None:
-    """The UTC instant a ``test_start`` with a time zone offset (``Z``, ``+07:00``) names, or
-    ``None`` when it has no offset: such a value is compared as text with the bar times."""
+    """The UTC instant a ``test_start`` with a time zone offset (``Z``, ``z``, ``+07:00``) names,
+    or ``None`` when it has no offset: such a value is compared as text with the bar times. An
+    instant before year 1 or after year 9999 in UTC is the first or the last ``datetime``, so
+    it splits before or after every bar."""
+    if text.endswith("z"):
+        text = text[:-1] + "Z"
     try:
         parsed = datetime.fromisoformat(text)
     except ValueError:
         return None
     if parsed.tzinfo is None:
         return None
-    return parsed.astimezone(UTC)
+    try:
+        return parsed.astimezone(UTC)
+    except OverflowError:
+        if parsed.year == MINYEAR:
+            return datetime.min.replace(tzinfo=UTC)
+        return datetime.max.replace(tzinfo=UTC)
 
 
 def _split_key(no_split: bool, test_frac: float, test_start: str | None) -> dict[str, Any]:
