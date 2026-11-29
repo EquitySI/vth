@@ -9,6 +9,7 @@ import { Alphas } from "./pages/Alphas";
 import { Bots } from "./pages/Bots";
 import { BotWorkspace } from "./pages/BotWorkspace";
 import { Chat } from "./pages/Chat";
+import { Connections } from "./pages/Connections";
 import { Connectors } from "./pages/Connectors";
 import { DatasetView } from "./pages/DatasetView";
 import { Datasets } from "./pages/Datasets";
@@ -53,6 +54,7 @@ const router = createBrowserRouter([
       { path: "/optimize/:id", element: <Optimize /> },
       { path: "/paper", element: <Paper /> },
       { path: "/connectors", element: <Connectors /> },
+      { path: "/connections", element: <Connections /> },
       { path: "/runs", element: <Runs /> },
       { path: "/runs/:id", element: <RunDetail /> },
       { path: "/ohlcv", element: <Ohlcv /> },

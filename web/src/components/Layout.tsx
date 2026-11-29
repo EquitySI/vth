@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Bot, BookOpen,
-  Code2, Database, FlaskConical, History, Home, Layers, Monitor, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw,
+  Code2, Database, FlaskConical, History, Home, Layers, Link2, Monitor, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw,
   Plug, Radio, SlidersHorizontal, Sun, ArrowUpCircle,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -21,6 +21,7 @@ const NAV: { to: string; label: MessageKey; icon: typeof Home }[] = [
   { to: "/runs", label: "nav.runs", icon: History },
   { to: "/paper", label: "nav.paper", icon: Radio },
   { to: "/connectors", label: "nav.connectors", icon: Plug },
+  { to: "/connections", label: "nav.connections", icon: Link2 },
   { to: "/ohlcv", label: "nav.ohlcv", icon: Layers },
   { to: "/datasets", label: "nav.datasets", icon: Database },
   { to: "/profiles", label: "nav.profiles", icon: SlidersHorizontal },
