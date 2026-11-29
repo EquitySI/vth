@@ -595,7 +595,7 @@ def test_cli_every_runs_reader_handles_a_compare_run(
     assert vth("runs", "steps", compared).exit_code == 1
     side_by_side = _data(vth("runs", "compare", compared, backtest, "--json"))
     assert set(side_by_side["metrics"]) == {compared, backtest}
-    assert _data(vth("runs", "delete", compared, "--json"))["deleted"] == compared
+    assert _data(vth("runs", "delete", compared, "--yes", "--json"))["deleted"] == compared
     conn = sqlite3.connect(settings.db_path)
     try:
         left = conn.execute("SELECT COUNT(*) FROM run_artifacts WHERE run_id=?", (compared,))
