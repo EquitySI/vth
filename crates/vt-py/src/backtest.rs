@@ -4,9 +4,10 @@
 //! made from `data`) and returns a read-only result. It evaluates no alpha and runs no pre-check:
 //! the caller that ran the look-ahead pre-check passes `check_bars`, and the result records it.
 //! Table attributes are dictionaries of column lists; datetime columns hold timezone-aware UTC
-//! `datetime` objects.
+//! `datetime` objects. `to_parquet` hands the files to `vt-io`, the only crate that writes them.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
@@ -124,6 +125,39 @@ impl PyBacktestResult {
         PyMarketProfile(self.0.profile.clone())
     }
 
+    /// Name of the alpha that produced the weights, or `None` when `simulate` was not told.
+    #[getter]
+    fn alpha_name(&self) -> Option<String> {
+        self.0.alpha_name.clone()
+    }
+
+    /// The alpha parameters used (empty when `simulate` was not told).
+    #[getter]
+    fn params<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        json_to_py(py, &self.0.params)
+    }
+
+    /// Fingerprint of the input data, or `None` when `simulate` was not told.
+    #[getter]
+    fn data_fingerprint(&self) -> Option<String> {
+        self.0.data_fingerprint.clone()
+    }
+
+    /// Version of the engine that ran the backtest.
+    #[getter]
+    fn engine_version(&self) -> String {
+        self.0.engine_version.clone()
+    }
+
+    /// Writes `equity.parquet`, `trades.parquet`, `positions.parquet` (when the positions frame
+    /// was recorded) and `result.json` directly in `directory`, creating it when missing. Each
+    /// file replaces an older one of the same name atomically; other files are left alone. The
+    /// GIL is released while writing.
+    fn to_parquet(&self, py: Python<'_>, directory: PathBuf) -> VtPyResult<()> {
+        py.detach(|| vt_io::write_backtest_result(&directory, &self.0))?;
+        Ok(())
+    }
+
     /// Text report: period, equity, metrics and the assumptions.
     fn summary(&self) -> String {
         self.0.summary()
@@ -227,14 +261,15 @@ pub(crate) fn instruments_from_dict(obj: &Bound<'_, PyAny>) -> VtPyResult<Instru
 /// default to their defaults; `instruments` is a dict of per-symbol size overrides and defaults
 /// to the instruments table attached to `data`; `sectors` maps symbols to sectors for
 /// `max_sector_weight`. `check_bars` is the number of bars of a look-ahead pre-check the caller
-/// ran and passed; the result then reports `checked` and says so in its assumptions. The GIL is
-/// released while the ledger runs.
+/// ran and passed; the result then reports `checked` and says so in its assumptions.
+/// `alpha_name`, `params` and `data_fingerprint` are recorded on the result as given, for
+/// reproducibility. The GIL is released while the ledger runs.
 #[pyfunction]
 #[allow(
     clippy::too_many_arguments,
     reason = "the Python signature of simulate lists every optional input"
 )]
-#[pyo3(signature = (data, weights, profile, config=None, risk=None, instruments=None, cancel=None, sectors=None, check_bars=None))]
+#[pyo3(signature = (data, weights, profile, config=None, risk=None, instruments=None, cancel=None, sectors=None, check_bars=None, alpha_name=None, params=None, data_fingerprint=None))]
 pub fn simulate(
     data: &Bound<'_, PyDataFrame>,
     weights: &PySeries,
@@ -245,6 +280,9 @@ pub fn simulate(
     cancel: Option<&PyCancelToken>,
     sectors: Option<BTreeMap<String, String>>,
     check_bars: Option<u32>,
+    alpha_name: Option<String>,
+    params: Option<&Bound<'_, PyDict>>,
+    data_fingerprint: Option<String>,
 ) -> VtPyResult<PyBacktestResult> {
     if check_bars == Some(0) {
         return Err(PyVt::Vt(VtError::config(
@@ -260,6 +298,10 @@ pub fn simulate(
              operations on data's columns.",
         )));
     }
+    let params = match params {
+        Some(dict) => py_to_json(dict.as_any())?,
+        None => Value::Object(serde_json::Map::new()),
+    };
     let weight_values = weights.0.f64_values()?;
     let profile = profile_from(profile)?;
     let config = config_from(config)?;
@@ -292,5 +334,8 @@ pub fn simulate(
         result.diagnostics.checked = true;
         result.diagnostics.check_bars = bars;
     }
+    result.alpha_name = alpha_name;
+    result.params = params;
+    result.data_fingerprint = data_fingerprint;
     Ok(PyBacktestResult(result))
 }
