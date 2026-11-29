@@ -196,7 +196,7 @@ def test_runs_list_show_export_compare_delete(ready: Callable[..., Any]) -> None
     csv_out = ready("runs", "export", a, "--what", "trades")
     assert csv_out.stdout.startswith("datetime,symbol,side")
     assert "total_return" in ready("runs", "compare", a, b).stdout
-    assert ok(ready("runs", "delete", a, "--json"))["deleted"] == a
+    assert ok(ready("runs", "delete", a, "--yes", "--json"))["deleted"] == a
     assert ready("runs", "show", a).code == 1
 
 
