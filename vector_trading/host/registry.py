@@ -348,6 +348,9 @@ def load_source(
     module.__file__ = filename
     code = compile(source, filename, "exec")
     sys.modules[module.__name__] = module
+    digest = source_hash(source)
+    LOADED[digest] = (filename, source, unsafe_imports)  # before it runs: a failed load ran too
+    before = dict(_custom())
     try:
         with _collecting() as found:
             try:
@@ -361,13 +364,13 @@ def load_source(
                 ) from exc
     finally:
         sys.modules.pop(module.__name__, None)
+        _record_operators(before, module.__dict__, digest)
     names = [spec.name for spec in found]
     twice = sorted({n for n in names if names.count(n) > 1})
     if twice:
         raise DuplicateAlphaError(
             f"alpha '{twice[0]}' is registered twice in {filename}. Rename one of them."
         )
-    digest = source_hash(source)
     for spec in found:
         spec.file = filename if filename != "<editor>" else None
         spec.source_hash = digest
@@ -405,6 +408,49 @@ def _restore_operators(operators: dict[str, Callable[..., Any]]) -> None:
             _custom()[name] = fn
             vars(ta)[name] = fn
             ta.__all__.append(name)
+
+
+#: Every source text this process loaded, by digest: ``(file name, text, unsafe_imports)``. Kept
+#: in memory only, so the reuse identity can check what each load could reach (Spec 12 5.2).
+LOADED: dict[str, tuple[str, str, bool]] = {}
+#: Each custom operator object a checked load created: ``id -> (object, digest of that source)``.
+_MADE: dict[int, tuple[Callable[..., Any], str]] = {}
+#: The digests each custom operator name was created from in this process.
+_NAMES: dict[str, set[str]] = {}
+
+
+def _record_operators(before: dict[str, Any], scope: dict[str, Any], digest: str) -> None:
+    """Record the operators a load registered: only a plain function whose globals are the
+    module that ran this source counts as made by it; anything else stays unrecorded, so its
+    source cannot be identified. Reads no attribute a user class can intercept."""
+    for name, fn in _custom().items():
+        if before.get(name) is fn or id(fn) in _MADE:
+            continue
+        if type(fn) is types.FunctionType and fn.__globals__ is scope:
+            _MADE[id(fn)] = (fn, digest)
+            _NAMES.setdefault(name, set()).add(digest)
+
+
+def operator_sources() -> tuple[list[tuple[str, str | None, set[str]]], dict[str, Any]]:
+    """``(operators, loaded)``: every custom operator name of this process (with an operator
+    name on ``ta`` that is no registered operator) as ``(name, digest or None, the digests that
+    name was created from)``, sorted by name, and :data:`LOADED`. ``None`` is an operator no
+    checked load created. Under the lock of :func:`fresh`, so a reload is never seen halfway."""
+    with _FRESH:
+        custom = _custom()
+        builtin = vars(ta)["_SPECS"]
+        stray = {
+            n: f for n, f in vars(ta).items()
+            if n.startswith(("ts_", "cs_", "tf_", "cdl_")) and n not in builtin
+            and custom.get(n) is not f
+        }  # fmt: skip
+        rows: list[tuple[str, str | None, set[str]]] = []
+        for name in sorted({*custom, *stray}):
+            fn = stray.get(name, custom.get(name))
+            made = _MADE.get(id(fn))
+            known = made[1] if made is not None and made[0] is fn and name not in stray else None
+            rows.append((name, known, set(_NAMES.get(name, ()))))
+        return rows, dict(LOADED)
 
 
 def fresh(spec: AlphaSpec) -> AlphaSpec:
@@ -471,5 +517,8 @@ def discover_alphas(directory: Path | str, *, unsafe_imports: bool = False) -> d
 
 
 def clear() -> None:
-    """Forget every registered alpha (test fixtures)."""
+    """Forget every registered alpha and every load recorded (test fixtures)."""
     ALPHAS.clear()
+    LOADED.clear()
+    _MADE.clear()
+    _NAMES.clear()
