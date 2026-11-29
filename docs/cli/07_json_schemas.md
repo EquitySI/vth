@@ -179,6 +179,7 @@ A 3-element array `[datetime: dt, equity: num, drawdown: num]`. Drawdown is a ne
 |---|---|---|
 | `run_id` | `str?` | Stored run id; `null` with `--no-save` |
 | `reused` | `bool` | The stored result was reused (`--rerun` to force a new run) |
+| `not_reused` | `str` | Present only when this run will never be reused: a custom operator whose source cannot be identified, or an operator set that changed during the run (Spec 12 §5.2) |
 | `alpha` | `str` | Alpha name (`combo(a=0.4,b=0.6)` for `--combine` **[proposed]**) |
 | `params` | `obj` | Parameters used (defaults plus `--set`) |
 | `profile` | `str` | Profile id |
@@ -233,6 +234,7 @@ The `CheckReport` fields ([Spec 06](../../specs/06_CAUSALITY_AND_PARITY.md) §7)
 |---|---|---|
 | `run_id` | `str?` | |
 | `reused` | `bool` | |
+| `not_reused` | `str` | As in `vt.backtest.v1` |
 | `alpha` | `str` | |
 | `profile` | `str` | |
 | `objective` | `str` | Metric key |
