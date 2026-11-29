@@ -13,7 +13,13 @@ import { JobProgress } from "../components/JobProgress";
 import { Page } from "../components/Layout";
 import { rich, useI18n } from "../lib/i18n";
 
-const OBJECTIVES = ["sharpe_ratio", "sortino_ratio", "calmar_ratio", "total_return", "cagr", "profit_factor", "win_rate"];
+// Every metric of Spec 10 section 5, the objectives the optimizer accepts.
+const OBJECTIVES = [
+  "total_return", "cagr", "annual_volatility", "sharpe_ratio", "sortino_ratio", "max_drawdown",
+  "max_drawdown_days", "calmar_ratio", "var_95", "trades", "round_trips", "win_rate",
+  "profit_factor", "avg_win_loss_ratio", "turnover", "avg_gross_exposure", "avg_net_exposure",
+  "fees_paid", "fee_rate",
+];
 const fmt = (v: unknown, na: string, digits = 3) => (typeof v === "number" ? v.toFixed(digits) : na);
 
 interface Step {
@@ -39,7 +45,8 @@ export function Optimize() {
   const [dataset, setDataset] = useState("");
   const [profile, setProfile] = useState("binance_spot");
   const [objective, setObjective] = useState("sharpe_ratio");
-  const [minTrades, setMinTrades] = useState(5);
+  const [minTrades, setMinTrades] = useState(10);
+  const [topK, setTopK] = useState("");
   const [testFrac, setTestFrac] = useState(0.3);
   const [noSplit, setNoSplit] = useState(false);
   const [constraint, setConstraint] = useState("");
@@ -68,10 +75,11 @@ export function Optimize() {
       min_trades: minTrades,
       test_frac: testFrac,
       no_split: noSplit,
+      top_k_artifacts: topK.trim() === "" ? undefined : Number(topK),
       constraint: constraint || null,
       grid: Object.fromEntries(Object.entries(grid).filter(([, v]) => v.trim() !== "")),
     }),
-    [alpha, dataset, profile, objective, minTrades, testFrac, noSplit, constraint, grid, risk],
+    [alpha, dataset, profile, objective, minTrades, testFrac, noSplit, topK, constraint, grid, risk],
   );
 
   const preview = useQuery({
@@ -190,6 +198,9 @@ export function Optimize() {
             </Field>
             <label className="flex items-center gap-2 pb-1.5 text-sm"><input type="checkbox" checked={noSplit} onChange={(e) => setNoSplit(e.target.checked)} /> {t("optimize.inSampleOnly")}</label>
           </div>
+          <Field label={t("optimize.topK")}>
+            <input className="input" type="number" min={0} step={1} placeholder={t("optimize.topKPlaceholder")} title={t("optimize.topKHint")} value={topK} onChange={(e) => setTopK(e.target.value)} />
+          </Field>
           <RiskPanel value={risk} onChange={setRisk} />
           <div className={`text-sm ${preview.data?.problem ? "text-bad" : "text-muted"}`}>
             {preview.data ? (preview.data.problem ?? t("optimize.combinations", { n: preview.data.combinations })) : t("optimize.addRange")}
