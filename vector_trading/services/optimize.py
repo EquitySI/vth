@@ -31,7 +31,7 @@ from vector_trading.services import instruments as instruments_service
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import window as window_service
 from vector_trading.services.settings import Settings
-from vector_trading.services.store import Store, new_run_id
+from vector_trading.services.store import Store, new_run_id, step_row
 
 Progress = Callable[[str, float, str], None]
 Combo = dict[str, Any]
@@ -421,7 +421,8 @@ def effective_jobs(settings: Settings, jobs: int) -> int:
     return min(jobs, max(1, settings.max_jobs))
 
 
-Step = tuple[dict[str, Any], dict[str, Any]]
+#: What one combination gives: its step record, its results by period and the seconds it took.
+Step = tuple[dict[str, Any], dict[str, Any], float]
 
 
 def _sweep(
@@ -429,7 +430,7 @@ def _sweep(
     threads: int,
     hand_out: Callable[[int, Combo], None],
     run: Callable[[int, Combo], Step],
-    keep: Callable[[dict[str, Any], dict[str, Any]], None],
+    keep: Callable[[dict[str, Any], dict[str, Any], float], None],
 ) -> None:
     """Run every combination: ``hand_out`` in the calling thread before a combination is handed
     out, ``run`` on one of ``threads`` threads (in the calling thread when 1), ``keep`` in the
@@ -505,7 +506,9 @@ def run_optimization(
     with its ``error`` and the sweep goes on. The prefix pre-check runs on the first combination
     before the sweep and on the best-ranked one after it (once when they are the same); a
     failed pre-check raises :class:`LookaheadBiasError` and the run is stored as failed. Equity
-    and trades of the top ``top_k_artifacts`` steps are stored as artifacts.
+    and trades of the top ``top_k_artifacts`` steps are stored as artifacts. Every step is stored
+    twice in the run's end update: in the ``steps`` series that the readers read, and as a
+    ``run_steps`` row with the seconds it took (Spec 12 section 5.3).
 
     With ``reuse`` a succeeded run with the same ``config_hash`` is returned with
     ``reused: True`` instead (Spec 12 section 5.2).
@@ -624,6 +627,7 @@ def run_optimization(
             first_error = f"{type(exc).__name__}: {exc}"
 
         steps: list[dict[str, Any]] = []
+        seconds: dict[int, float] = {}
         kept: list[tuple[tuple[bool, bool, bool, float, int], dict[str, Any]]] = []
 
         def hand_out(index: int, params: Combo) -> None:
@@ -632,6 +636,7 @@ def run_optimization(
 
         def run(index: int, params: Combo) -> Step:
             token.check()
+            started = time.monotonic()
             row: dict[str, Any] = {
                 "index": index,
                 "params": params,
@@ -672,10 +677,11 @@ def run_optimization(
                 trades = row["train_metrics"].get("trades") or 0
                 row["trades"] = trades
                 row["eligible"] = row["train"] is not None and trades >= min_trades
-            return row, results
+            return row, results, time.monotonic() - started
 
-        def keep(row: dict[str, Any], results: dict[str, Any]) -> None:
+        def keep(row: dict[str, Any], results: dict[str, Any], took: float) -> None:
             steps.append(row)
+            seconds[row["index"]] = took
             if top_k and row["error"] is None:
                 kept.append((_rank_key(row), results))
                 kept.sort(key=lambda pair: pair[0])
@@ -728,6 +734,15 @@ def run_optimization(
             diagnostics=diagnostics,
             series={"steps": ranked},
             artifacts=artifacts,
+            steps=[
+                step_row(
+                    step,
+                    backtest_service.params_hash(step["params"]),
+                    backtest_service.canonical_json(step["params"]),
+                    seconds[step["index"]],
+                )
+                for step in ranked
+            ],
         )
         report("done", 100.0, "")
         chosen = next((s for s in ranked if s["eligible"]), None)

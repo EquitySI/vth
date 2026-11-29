@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import secrets
 import sqlite3
 import threading
@@ -64,6 +65,26 @@ KINDS = frozenset({"backtest", "optimization", "optimize", "compare"})
 
 #: One stored artifact: ``(params_hash, variant, artifact_type, format, blob)``.
 Artifact = tuple[str, str, str, str, bytes]
+
+#: The columns of a ``run_steps`` row after ``run_id``, in the order they are written.
+STEP_ROW_COLUMNS = (
+    "idx",
+    "params_hash",
+    "params_json",
+    "error",
+    "eligible",
+    "rank",
+    "seconds",
+    *STEP_METRICS,
+    "metrics_json",
+    *(f"test_{m}" for m in STEP_TEST_METRICS),
+    "test_metrics_json",
+)
+
+INSERT_STEP = (
+    f"INSERT INTO run_steps (run_id, {', '.join(STEP_ROW_COLUMNS)}) "  # noqa: S608 - fixed names
+    f"VALUES (?{', ?' * len(STEP_ROW_COLUMNS)})"
+)
 
 
 def new_run_id() -> str:
@@ -139,6 +160,47 @@ def step_value(step: dict[str, Any], column: str) -> Any:
     if column.startswith("test_"):
         return (step.get("test_metrics") or {}).get(column[len("test_") :])
     return (step.get("train_metrics") or {}).get(column)
+
+
+def _finite(value: Any) -> Any:
+    """``value`` with NaN and infinity as ``None``, in lists and dicts too (Spec 03 section 10)."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(v) for v in value]
+    return value
+
+
+def _metrics_json(metrics: dict[str, Any]) -> str:
+    return json.dumps(_finite(metrics), sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def step_row(
+    step: dict[str, Any], params_hash: str, params_json: str, seconds: float
+) -> dict[str, Any]:
+    """The ``run_steps`` row of one ranked step record (Spec 12 section 5.3).
+
+    A step with an ``error`` has no metrics: its metric columns are ``NULL`` and its
+    ``metrics_json`` is ``{}``. The test columns are ``NULL`` when the step has no test metrics
+    (no split, or an error).
+    """
+    train = step.get("train_metrics") or {}
+    test = step.get("test_metrics")
+    return {
+        "idx": step["index"],
+        "params_hash": params_hash,
+        "params_json": params_json,
+        "error": step.get("error"),
+        "eligible": int(bool(step.get("eligible"))),
+        "rank": step.get("rank"),
+        "seconds": seconds,
+        **{m: _finite(train.get(m)) for m in STEP_METRICS},
+        "metrics_json": _metrics_json(train),
+        **{f"test_{m}": _finite((test or {}).get(m)) for m in STEP_TEST_METRICS},
+        "test_metrics_json": _metrics_json(test) if test is not None else None,
+    }
 
 
 def _check_page(page: int, page_size: int) -> None:
@@ -280,6 +342,9 @@ class Store:
             except sqlite3.Error as exc:
                 self._conn.rollback()
                 raise StoreError(f"database error: {exc}. Check the database file.") from exc
+            except BaseException:
+                self._conn.rollback()
+                raise
 
     def create_run(self, run_id: str, kind: str, request: dict[str, Any], **facts: Any) -> None:
         if kind not in KINDS:
@@ -334,7 +399,12 @@ class Store:
         series: dict[str, Any] | None = None,
         error: str | None = None,
         artifacts: list[Artifact] | None = None,
+        steps: list[dict[str, Any]] | None = None,
     ) -> None:
+        """The end update of a run (Spec 12 section 5.1, step 2): its state and results, its
+        series, artifacts and ``run_steps`` rows (made by :func:`step_row`), in one transaction.
+        """
+        rows = [(run_id, *(row[c] for c in STEP_ROW_COLUMNS)) for row in steps or []]
         with self._tx() as c:
             c.execute(
                 "UPDATE runs SET state=?, duration_ms=?, metrics_json=?, diagnostics_json=?, "
@@ -361,6 +431,7 @@ class Store:
                     "artifact_type, format, blob) VALUES (?,?,?,?,?,?)",
                     (run_id, params_hash, variant, artifact_type, fmt, data),
                 )
+            c.executemany(INSERT_STEP, rows)
 
     @staticmethod
     def _row(row: sqlite3.Row) -> dict[str, Any]:
