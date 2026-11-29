@@ -291,6 +291,25 @@ def test_alpha_code_cannot_turn_the_check_off_itself(tmp_path: Path) -> None:
         load_file(tmp_path / "leaky.py", unsafe_imports=True)
 
 
+def test_a_request_flag_alone_cannot_turn_the_check_off(tmp_path: Path) -> None:
+    """A request dict with ``unsafe_imports: true`` (as a server or bot caller could send)
+    reaches ``resolve_alpha`` without the CLI's grant: the load is still refused."""
+    from vector_trading.errors import AlphaNotFoundError
+    from vector_trading.services import backtest as backtest_service
+
+    (tmp_path / "leaky.py").write_text(LEAKY.replace("probe", "leaky"))
+    settings = Settings(
+        home=tmp_path, data_dir=tmp_path, alphas_dir=tmp_path, profiles_dir=tmp_path,
+        db_path=tmp_path / "vt.sqlite", max_jobs=1, max_upload_mb=10,
+    )  # fmt: skip
+    with pytest.raises(AlphaImportError, match="turned off only"):
+        backtest_service.resolve_alpha(settings, {"source": LEAKY, "unsafe_imports": True})
+    with pytest.raises(AlphaNotFoundError):
+        backtest_service.resolve_alpha(settings, {"alpha": "leaky", "unsafe_imports": True})
+    assert "turned off only" in registry.discover_alphas(tmp_path, unsafe_imports=True)["leaky.py"]
+    assert registry.ALPHAS == {}
+
+
 @pytest.mark.usefixtures("granted")
 def test_the_unsafe_setting_loads_and_is_kept_by_fresh(tmp_path: Path) -> None:
     (spec,) = load_source(LEAKY, unsafe_imports=True)
