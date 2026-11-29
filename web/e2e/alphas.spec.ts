@@ -54,6 +54,27 @@ test("library: search, filter, tick into the pool, compare and open a dialog", a
   await expect(page.getByText("The pool is empty.")).toBeVisible();
 });
 
+test("pool: combine with equal, Inverse Vol and custom weights", async ({ page }) => {
+  await page.goto("/alphas?tab=pool&pool=e2e_second,sample_momentum");
+  const combiner = page.getByTestId("combiner");
+  await expect(combiner.getByText("Risk: combined and each alpha on its own days")).toBeVisible({ timeout: 20_000 });
+  await expect(combiner.getByText("Diversification ratio", { exact: true })).toBeVisible();
+  await expect(combiner.getByLabel("Weight of e2e_second")).toHaveValue("50.0");
+  await expect(combiner.getByText(/Turnover reduction is not shown/)).toBeVisible();
+  // the preset fills the editor with the weights the server fitted, and says they are in-sample
+  await combiner.getByRole("button", { name: "Inverse Vol" }).click();
+  await expect(combiner.getByText(/in-sample, not out of sample/)).toBeVisible({ timeout: 20_000 });
+  await expect(combiner.getByLabel("Weight of e2e_second")).not.toHaveValue("50.0");
+  // own weights: a bad one is refused before asking, a good one is applied
+  await combiner.getByLabel("Weight of e2e_second").fill("-1");
+  await expect(combiner.getByRole("button", { name: "Apply custom weights" })).toBeDisabled();
+  await combiner.getByLabel("Weight of e2e_second").fill("3");
+  await combiner.getByLabel("Weight of sample_momentum").fill("1");
+  await combiner.getByRole("button", { name: "Apply custom weights" }).click();
+  await expect(combiner.locator("table.grid tbody tr").filter({ hasText: "e2e_second" })).toContainText("75.0%", { timeout: 20_000 });
+  await expect(combiner.getByText(/in-sample, not out of sample/)).toHaveCount(0);
+});
+
 test("the theme switch sets light and dark and the menu collapses", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Light", exact: true }).click();
