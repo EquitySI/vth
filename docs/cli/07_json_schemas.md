@@ -18,7 +18,7 @@ illustrative.
 | Rule | Detail |
 |---|---|
 | Where the schema files live | `vector_trading/cli/schemas/`, JSON Schema draft 2020-12. File name = schema id plus `.json`: `vt.backtest.v1` is `vt.backtest.v1.json`. Each file describes the whole envelope (`ok`, `schema`, `data`, optional `warnings`). |
-| Which ids have a file | `vt.backtest.v1`, `vt.compare.v1`, `vt.check.v1`, `vt.optimize.v1`, `vt.runs.list.v1`, `vt.runs.show.v1`, `vt.alphas.list.v1`, `vt.alphas.show.v1`, `vt.profiles.list.v1`, `vt.profiles.show.v1`, `vt.profiles.validate.v1`, `vt.data.inspect.v1`, `vt.data.validate.v1`, `vt.data.list.v1`, `vt.data.show.v1`, `vt.data.preview.v1`, `vt.signal.v1`, `vt.paper.status.v1`, `vt.exec.run.v1`, `vt.ta.list.v1`, `vt.metrics.list.v1`, `vt.version.v1` and `vt.error.v1`. The other ids have none yet. |
+| Which ids have a file | `vt.backtest.v1`, `vt.compare.v1`, `vt.check.v1`, `vt.optimize.v1`, `vt.runs.list.v1`, `vt.runs.show.v1`, `vt.alphas.list.v1`, `vt.alphas.show.v1`, `vt.profiles.list.v1`, `vt.profiles.show.v1`, `vt.profiles.validate.v1`, `vt.data.inspect.v1`, `vt.data.validate.v1`, `vt.data.list.v1`, `vt.data.show.v1`, `vt.data.preview.v1`, `vt.signal.v1`, `vt.paper.status.v1`, `vt.exec.run.v1`, `vt.live.drift.v1`, `vt.ta.list.v1`, `vt.metrics.list.v1`, `vt.version.v1` and `vt.error.v1`. The other ids have none yet. |
 | What validates them | `tests/cli/test_json_contract.py` runs the command of each file on a temporary home with the sample panel and validates its `--json` output with the `jsonschema` package (a `dev` dependency). It also runs every registered command with `--json` and checks that stdout is exactly one JSON document and that stderr holds no JSON. |
 | Strictness | Every object lists as `required` the fields the command prints today. Objects set `"additionalProperties": true` so that fields can be added within `v1`. |
 | Compatibility | Adding a field is allowed within `v1`. Removing or renaming a field, or changing its meaning, needs `v2` and a contract change request ([Spec 21](../../specs/21_TEAM_WORKFLOW.md) §6). A change to a command's output changes its schema file in the same pull request. |
@@ -496,6 +496,17 @@ are decimal strings and every datetime ends in `Z`.
 - A dry run sets `dry_run: true`, `state: "PLANNED"`, `would_submit` from the guard and
   `order_status: null`; it exits 0. An `EXPIRED` run is not this schema on stdout: the command prints
   `vt.error.v1` with `error.code: "EXEC_UNFILLED"` and this whole document under `error.details`.
+
+### 4.46 `vt.live.drift.v1` **[spec]**
+
+The read-only drift of one account from `vth live drift` ([Spec 33](../../specs/33_LIVE_CONNECTORS.md)
+§10.2, [12_live.md](12_live.md) §7). Prices and quantities are decimal strings; bps are numbers rounded
+to 4 decimals; every unknown metric is `null`, never `0`.
+
+`{account: str, since: dt?, threshold_bps: num, audit_found: bool, paper_found: bool, alert: {state: enum(ok,alert,unknown), threshold_bps: num, symbols: list[str]}, summary: {orders: int, sent: int, arrival_slippage_bps: Slippage, latency: {median_ms: int?, p95_ms: int?, max_ms: int?}}, outcomes: {submits: int, dry_run: int, sent: int, not_sent: int, duplicate: int, statuses: obj, errors: obj}, fills: {state: "unknown", reason: "unknown: fills not stored", implementation_shortfall_bps: null, fill_rate: null, fee_delta: null, tracking_error_bps: null}, symbols: list[Slippage + {symbol: str, orders: int, sent: int, latency_median_ms: int?, alert: bool?}], orders: list[DriftOrder], notes: list[str], at: dt}`.
+
+- `Slippage = {measured: int, mean_bps: num?, weighted_bps: num?, worst_bps: num?}`.
+- `DriftOrder = {at: dt, client_order_id: str, symbol: str, side: str, qty: str?, bar: dt?, sent: bool, status: str?, error_code: str?, latency_ms: int?, decision_price: str?, decision_source: enum(paper_bar,reference_price)?, arrival_price: str?, arrival_slippage_bps: num?, unknown_reason: str?}`, newest first.
 
 ## 5. The dataset sidecar `vt.dataset.v1`
 

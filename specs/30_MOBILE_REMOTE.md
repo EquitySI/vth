@@ -489,6 +489,7 @@ only where listed.
 | `connectors instruments` | 1 (`<connector>` or `<connector>:<account>`) | `--search str` | `vt.connectors.instruments.v1` |
 | `connectors orders` | 1 (`<connector>:<account>`) | `--open flag` | `vt.connectors.orders.v1` |
 | `connectors fills` | 1 (`<connector>:<account>`) | `--since str` | `vt.connectors.fills.v1` |
+| `live drift` | 1 (`<connector>:<account>`) | `--threshold-bps str`, `--since str`, `--limit int` (no `--db`) | `vt.live.drift.v1` |
 | `runs list` | 0 | `--alpha str`, `--dataset str`, `--profile str`, `--kind str`, `--state str`, `--sort str`, `--asc flag`, `--page int`, `--page-size int` | `vt.runs.list.v1` |
 | `runs show` | 1 (`run_id`) | none | `vt.runs.show.v1` |
 | `runs series` | 1 (`run_id`) | `--what str`, `--max-points int`, `--symbol str`, `--page int`, `--page-size int` | `vt.runs.series.v1` |

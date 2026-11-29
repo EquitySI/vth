@@ -353,6 +353,32 @@ on the gateway).
 
 `pbt live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N [--max-orders-per-bar N] [--bar ISO8601] [--profile ID] [--dry-run|--live]` decides exactly one closed bar through the same `signal_bar` path as `pbt signal`, seeds `_core.Simulator` with the connector's `account()` cash and positions, lets that simulator apply `max_order_value`/`max_orders_per_bar` (section 7 of [Spec 15](15_PAPER_TRADING.md)), re-checks every `pending()` intent against the connector's normalized instrument constraints (D10) and submits it through `ConnectorService.submit` with `dry_run` unless `--live` is given. The decision bar, including the default newest one, must be within `2 x interval` of `clock()`; the run's own sizing and local notional checks use that bar's close as the reference price, which the report records on every intent and order. The close reaches `ConnectorService.submit` as `reference_price`, a floor only: the service values each MARKET order at the venue touch (D8), `orders[].order_value` is that value, an order without a usable touch is refused and stops a real run, and a venue fill may differ from either. There is no loop and no scheduler; `client_order_id` is `<connector>-<account>-<bar_epoch>-<symbol>-<n>`, so a repeat on the same bar returns `duplicate: true` (D9). It refuses a missing account, an unauthenticated session, a missing or non-finite/not-positive `--max-order-value`, and a decision bar older than `2 x interval`; the connector service remains the only live guard (D8, C7), so a refused halt, `live_enabled` or account cap is reported in `errors` at submit, never by a second command check. It writes `vt.live.run.v1` with `{bar, alpha, account, dry_run, limits, intents, accepted, rejected, orders, errors, at}`.
 
+### 10.2 `vth live drift` (read only)
+
+`vth live drift <connector>:<account> [--threshold-bps N] [--since ISO8601] [--limit N] [--db PATH]`
+compares the decision price of each real order with the venue touch at submit and writes
+`vt.live.drift.v1` with `{account, since, threshold_bps, audit_found, paper_found, alert, summary,
+outcomes, fills, symbols, orders, notes, at}`. It reads two stores and changes neither: the order audit
+`<home>/connectors/<connector>-<account>.orders.jsonl` (D8) and the paper state (`paper.sqlite3`,
+opened with SQLite `mode=ro`, never through the paper engine's connection, which creates the schema).
+It builds no `ConnectorService`, reads no credential and calls no venue. A missing audit or paper file
+is reported in `notes` and is not created. `--db` names a file, so only a person at the terminal may
+pass it; the gateway, a bot and the phone cannot. Access is that of `connectors fills`: gateway, the
+phone's rule (one target, no `--db`), the Father (not `--db`), not a bot's platform read rules.
+`GET /api/v1/live/drift?account=<connector>:<account>[&threshold_bps=N&since=ISO&limit=N]` returns the
+same data in local mode only and takes no file path.
+
+| Metric | Definition |
+|---|---|
+| order | One `client_order_id` of an audit `submit` row with `dry_run: false`; its first row with `sent: true` (else its first row) is measured. A dry-run row is only counted in `outcomes.dry_run`. |
+| decision price | The close of the decision bar for the order's symbol. The bar is the epoch in a `live run` id `<connector>-<account>-<bar_epoch>-<symbol>-<n>`; the close is read from the paper `bars` table. Without that bar, the audit's `risk.price` when `risk.price_source` is `reference_price` (the run's decision close). Otherwise unknown. |
+| arrival price | The venue touch the service read at submit, `risk.quote`: the ask for a BUY, the bid for a SELL. |
+| arrival slippage (bps) | `side x (arrival - decision) / decision x 10000`, side +1 for a BUY and -1 for a SELL; positive is a cost. Unknown (`null`, with `unknown_reason`) when the order was not sent or either price is unknown or not positive; nothing is divided by zero. |
+| mean, weighted, worst (bps) | Over the measured orders: the plain mean, the mean weighted by `qty x decision price`, and the largest value. `null` when no order was measured. |
+| latency (ms) | The audit's `latency_ms` of the submits with `sent: true`: the guard, the touch read and the venue write until the acknowledgement. Median, p95 (nearest rank) and max. It is not time to fill. |
+| alert | A symbol alerts when its weighted slippage is above `threshold_bps` (default 25). The report is `alert` when any symbol alerts, `unknown` when no order was measured, else `ok`. |
+| implementation shortfall, fill rate, fee delta, tracking error | Always `null` with `fills.reason: "unknown: fills not stored"`: venue fills (price, quantity, fee) are not stored, and the command makes no venue call to fetch them. |
+
 ## 11. Waves, review rule
 
 | Wave | Cards | Gate |

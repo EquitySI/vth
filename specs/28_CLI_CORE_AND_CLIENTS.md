@@ -135,6 +135,7 @@ exists, has its text and JSON form and a test.
 | bots schedules | `bots schedules run-due`, `daemon` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 10.12; not gateway commands) | | | [x] |
 | connectors | `connectors list`, `show`, `add`, `accounts`, `auth`, `enable`, `disable`, `halt`, `resume`, `remove`, `doctor`, `account`, `instruments`, `submit`, `cancel`, `orders`, `fills` ([Spec 33](33_LIVE_CONNECTORS.md) section 10) | G | | [x] |
 | exec | `exec run` ([Spec 35](35_EXECUTION_MODEL.md) section 13; dry run by default, `--live` sends) | G | | [x] |
+| live | `live drift` (read only: the order audit and the paper state, no venue call; [Spec 33](33_LIVE_CONNECTORS.md) section 10.2) | G | | [x] |
 | export | `export keys create`, `list`, `show`, `revoke` ([Spec 38](38_LIVE_EXPORT.md)) | G | | [ ] |
 | export | `export act list` (`vt.export.act.grants.v1`), `export act revoke` (`vt.export.act.revoke.v1`), `export actions list` (`vt.export.actions.v1`), `show` and `deny` (`vt.export.action.v1`), `log` (`vt.export.actions.log.v1`) ([Spec 38](38_LIVE_EXPORT.md) section 7.4) | G | | [ ] |
 | export | `export act grant` (`vt.export.act.grant.v1`) and `export actions confirm` (`vt.export.action.v1`): not through the gateway; they run only in a terminal ([Spec 38](38_LIVE_EXPORT.md) sections 7.4.1 and 7.4.3) | | | [ ] |
