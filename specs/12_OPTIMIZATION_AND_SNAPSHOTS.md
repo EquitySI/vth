@@ -292,6 +292,9 @@ every kind (backtest, optimize, compare; `services/backtest.py` `run_inputs`):
   anything the walk cannot follow counts); and any error while building the identity. The walk applies to
   every loaded source, not only to operator files, because another file that writes to an
   operator (`ta.ts_k.k = 3`) or reads the engine's internals changes what an operator does.
+- The records of what each load made live as long as the process. A test fixture that forgets
+  the alphas (`registry.clear()`) but keeps an operator keeps the record of that operator; the
+  next load that starts with no custom operator drops them, as a fresh process would.
 - Nothing runs to build it: no user code, no file read, no source text or secret stored (names
   and digests only). It costs one pass over the custom operators and one cached AST walk per
   loaded source.

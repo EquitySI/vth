@@ -349,8 +349,10 @@ def load_source(
     code = compile(source, filename, "exec")
     sys.modules[module.__name__] = module
     digest = source_hash(source)
-    LOADED[digest] = (filename, source, unsafe_imports)  # before it runs: a failed load ran too
     before = dict(_custom())
+    if _STALE and not before:  # a fixture cleared both registries: a fresh start
+        _forget_loads()
+    LOADED[digest] = (filename, source, unsafe_imports)  # before it runs: a failed load ran too
     try:
         with _collecting() as found:
             try:
@@ -417,6 +419,15 @@ LOADED: dict[str, tuple[str, str, bool]] = {}
 _MADE: dict[int, tuple[Callable[..., Any], str]] = {}
 #: The digests each custom operator name was created from in this process.
 _NAMES: dict[str, set[str]] = {}
+#: Set by ``clear`` while an operator is still registered: the records go at the next fresh load.
+_STALE: list[bool] = []
+
+
+def _forget_loads() -> None:
+    LOADED.clear()
+    _MADE.clear()
+    _NAMES.clear()
+    _STALE.clear()
 
 
 def _record_operators(before: dict[str, Any], scope: dict[str, Any], digest: str) -> None:
@@ -517,8 +528,10 @@ def discover_alphas(directory: Path | str, *, unsafe_imports: bool = False) -> d
 
 
 def clear() -> None:
-    """Forget every registered alpha and every load recorded (test fixtures)."""
+    """Forget every registered alpha (test fixtures). The loads recorded stay while a custom
+    operator they made is registered, and go at the next load that starts with none."""
     ALPHAS.clear()
-    LOADED.clear()
-    _MADE.clear()
-    _NAMES.clear()
+    if _custom():
+        _STALE[:] = [True]
+    else:
+        _forget_loads()
