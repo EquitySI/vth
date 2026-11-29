@@ -522,6 +522,22 @@ def _check_bots(home: Path, texts: list[str]) -> None:
     print(f"  bots audit log {len(lines)} lines, no chat text")
 
 
+def _check_bot_sessions(milestones: dict[str, Any]) -> None:
+    """The Bot screen's argv lists the bot's sessions in ``data.items`` (Spec 31 section 9.2)."""
+    listed = milestones.get("bots: sessions list ok")
+    if listed is None:
+        raise E2EFailure("the Node runner did not list the sessions of the bot")
+    if listed.get("bot") != E2E_BOT_ID:
+        raise E2EFailure(f"the session list reported another bot: {listed.get('bot')}")
+    total = listed.get("total")
+    if not isinstance(total, int) or total < 1:
+        raise E2EFailure(f"the session list of the bot is empty: {listed}")
+    chat = milestones.get(f"bots: chat with {E2E_BOT_ID} ok") or {}
+    if listed.get("session_id") != chat.get("session_id"):
+        raise E2EFailure("the session list does not hold the session of the bot chat")
+    print("  bots: sessions list ok")
+
+
 def _check_schedules(milestones: dict[str, Any]) -> None:
     """The phone lists the bot's schedules and cannot add one (Spec 32 section 14.3)."""
     listed = milestones.get("schedules: list ok")
@@ -581,6 +597,7 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
 
         print("  checking the bot of the home")
         _check_bots(home, [chat_text, slow_text])
+        _check_bot_sessions(milestones)
         _check_schedules(milestones)
 
         print("  stopping the server")

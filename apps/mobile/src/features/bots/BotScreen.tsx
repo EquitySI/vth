@@ -35,6 +35,7 @@ export function BotScreen() {
 
   const [bot, setBot] = useState<BotInfo | null>(null);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
   const tRef = useRef(t);
 
   useEffect(() => {
@@ -56,10 +57,16 @@ export function BotScreen() {
 
       setBot(botRes.data as BotInfo);
 
-      if (sessionsRes.ok && Array.isArray(sessionsRes.data)) {
-        setSessions(sessionsRes.data as ChatSession[]);
+      // `chat sessions list` answers `data: {items: [...]}` (vt.chat.sessions.list.v1).
+      const items = sessionsRes.ok
+        ? (sessionsRes.data as { items?: unknown } | undefined)?.items
+        : undefined;
+      if (Array.isArray(items)) {
+        setSessions(items as ChatSession[]);
+        setSessionsError(null);
       } else {
         setSessions([]);
+        setSessionsError(sessionsRes.error?.message || tRef.current.bots.requestFailed);
       }
 
       setError(null);
@@ -284,7 +291,15 @@ export function BotScreen() {
           {t.bots.chatSessions}
         </Text>
 
-        {sessions.length === 0 ? (
+        {sessionsError ? (
+          <Card testID="sessions-error-card">
+            <ErrorState
+              message={sessionsError}
+              onRetry={loadData}
+              testID="sessions-error-state"
+            />
+          </Card>
+        ) : sessions.length === 0 ? (
           <Card testID="no-sessions-card">
             <Text
               style={[
