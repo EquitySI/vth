@@ -203,6 +203,7 @@ SCHEMA_RUNS: dict[str, tuple[str, ...]] = {
         "exec", "run", "--account", "fake:main", "--symbol", "BTCUSDT", "--side", "buy",
         "--qty", "0.301", "--algo", "twap", "--window", WINDOW, "--interval", "30m",
     ),
+    "vt.live.drift.v1": ("live", "drift", "fake:main"),
     "vt.ta.list.v1": ("ta", "list"),
     "vt.metrics.list.v1": ("metrics", "list"),
     "vt.version.v1": ("version",),
@@ -441,6 +442,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "connectors orders": (("fake:main",), None),
     "connectors fills": (("fake:main",), None),
     "live run": (("--connector", "fake:main", "-a", "sample_momentum", "-d", "sample_panel"), None),
+    "live drift": (("fake:main",), None),
     "exec run": (
         ("--account", "fake:main", "--symbol", "BTCUSDT", "--side", "buy", "--qty", "0.301",
          "--algo", "twap", "--window", WINDOW, "--interval", "30m"),
