@@ -8,29 +8,17 @@ import threading
 import unicodedata
 import webbrowser
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
 from vector_trading.product import LEGACY_TUI_PROG, TUI_PROG
-from vector_trading.services.origins import parse_host_list, parse_origin_list
-from vector_trading.services.remote import pairing, remote_dir
-from vector_trading.services.remote.address import (
-    BANNER_NETWORK_LINES,
-    auto_select_address,
-    classify,
-)
-from vector_trading.services.remote.link import build_link
-from vector_trading.services.remote.server_json import (
-    is_server_live,
-    read_server_json,
-    remove_server_json,
-    write_server_json,
-)
-from vector_trading.services.remote.store import PairCode, RemoteStore
 from vector_trading.version import __version__
+
+if TYPE_CHECKING:
+    from vector_trading.services.remote.store import PairCode
 
 
 def _local(host: str, allow_remote: bool) -> None:
@@ -73,6 +61,8 @@ def _run_server(env: Env, host: str, port: int, reload: bool) -> None:
 def _allow_lists(allow_host: list[str], allow_origin: list[str]) -> tuple[list[str], list[str]]:
     """Merge the options with ``VT_ALLOWED_HOSTS`` and ``VT_ALLOWED_ORIGINS``, check every entry
     and write the merged, sorted lists back for the app factory (Spec 26 section 4.7)."""
+    from vector_trading.services.origins import parse_host_list, parse_origin_list
+
     hosts = parse_host_list(os.environ.get("VT_ALLOWED_HOSTS", ""))
     origins = parse_origin_list(os.environ.get("VT_ALLOWED_ORIGINS", ""))
     for item in allow_host:
@@ -98,11 +88,15 @@ def _format_banner(
     port: int,
     active_devices_count: int,
     candidates: list[tuple[str, str]],
-    pair_code: PairCode | None = None,
+    pair_code: "PairCode | None" = None,
     *,
     scheme: str = "http",
     fingerprint: str | None = None,
 ) -> str:
+    from vector_trading.services.remote import pairing
+    from vector_trading.services.remote.address import BANNER_NETWORK_LINES, classify
+    from vector_trading.services.remote.link import build_link
+
     host_disp = f"[{advertised_host}]" if ":" in advertised_host else advertised_host
     url = f"{scheme}://{host_disp}:{port}"
     net_cls = classify(advertised_host)
@@ -205,6 +199,16 @@ def add(app: typer.Typer) -> None:
     ) -> Result:
         """Start the gateway and the web UI (one process)."""
         import ipaddress
+
+        from vector_trading.services.remote import remote_dir
+        from vector_trading.services.remote.address import auto_select_address, classify
+        from vector_trading.services.remote.server_json import (
+            is_server_live,
+            read_server_json,
+            remove_server_json,
+            write_server_json,
+        )
+        from vector_trading.services.remote.store import PairCode, RemoteStore
 
         # The app factory starts the scheduler from this variable (Spec 32 section 8.2); the
         # explicit flag wins over an inherited value.

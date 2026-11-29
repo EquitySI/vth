@@ -21,23 +21,15 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
 from vector_trading.cli import render
 from vector_trading.cli.runner import Env, Result, cmd
-from vector_trading.services.bots._lock import bots_lock
-from vector_trading.services.bots.authority import actor_name, origin_of, require_target
-from vector_trading.services.bots.errors import (
-    BotForbidden,
-    ScheduleBusy,
-    ScheduleInvalid,
-)
-from vector_trading.services.bots.model import load_bot
-from vector_trading.services.bots.paths import bots_root, scheduler_file
-from vector_trading.services.bots.schedule_model import RunBusy, RunRequest
-from vector_trading.services.bots.schedule_store import ScheduleStore
+
+if TYPE_CHECKING:
+    from vector_trading.services.bots.schedule_store import ScheduleStore
 
 logger = logging.getLogger("vector_trading.schedules")
 
@@ -53,8 +45,11 @@ def _clock() -> datetime:
     return datetime.now(UTC)
 
 
-def _store(env: Env) -> ScheduleStore:
+def _store(env: Env) -> "ScheduleStore":
     """The schedule store of the home of this call."""
+    from vector_trading.services.bots.authority import actor_name, origin_of
+    from vector_trading.services.bots.schedule_store import ScheduleStore
+
     return ScheduleStore(
         env.settings.home,
         _clock,
@@ -65,6 +60,8 @@ def _store(env: Env) -> ScheduleStore:
 
 def _parse_now(text: str) -> datetime:
     """``--now``: an absolute UTC time written ``YYYY-MM-DDTHH:MM:SSZ`` (10.2)."""
+    from vector_trading.services.bots.errors import ScheduleInvalid
+
     if _UTC_TEXT_RE.match(text) is None:
         raise ScheduleInvalid(f"invalid time '{text}': use YYYY-MM-DDTHH:MM:SSZ", reason="time")
     try:
@@ -144,6 +141,8 @@ def _run_due_text(data: dict[str, Any]) -> str:
 
 def _holder_text(root: Path) -> str:
     """The message of a scheduler lock that another process holds (Spec 32 section 10.12)."""
+    from vector_trading.services.bots.paths import scheduler_file
+
     try:
         payload = json.loads(scheduler_file(root).read_text(encoding="utf-8"))
         pid = int(payload["pid"])
@@ -192,6 +191,12 @@ def add(app: typer.Typer) -> None:
         schedule_id: Annotated[str, typer.Argument(help="Schedule id.")],
     ) -> Result:
         """Run one schedule now and wait for it."""
+        from vector_trading.services.bots._lock import bots_lock
+        from vector_trading.services.bots.authority import actor_name, require_target
+        from vector_trading.services.bots.errors import BotForbidden, ScheduleBusy
+        from vector_trading.services.bots.model import load_bot
+        from vector_trading.services.bots.paths import bots_root
+        from vector_trading.services.bots.schedule_model import RunBusy, RunRequest
         from vector_trading.services.bots.schedule_runner import Runner
 
         root = bots_root(env.settings.home)
@@ -326,6 +331,8 @@ def add(app: typer.Typer) -> None:
     )
     def schedules_daemon(env: Env) -> Result:
         """Run the scheduler loop in the foreground until SIGINT or SIGTERM."""
+        from vector_trading.services.bots.errors import ScheduleBusy
+        from vector_trading.services.bots.paths import bots_root
         from vector_trading.services.bots.schedule_runner import Runner
         from vector_trading.services.bots.scheduler import Scheduler, utc_now
 
