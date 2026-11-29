@@ -34,8 +34,10 @@ from vector_trading import _core
 from vector_trading.cli.main import app
 from vector_trading.errors import CancelledError, ConfigError
 from vector_trading.host import evaluate, registry
+from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
 from vector_trading.services import optimize as optimize_service
+from vector_trading.services import window as window_service
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import Store
 from vector_trading.ta import clear_custom
@@ -95,6 +97,15 @@ def writer(df, window: int = 10):
         raise RuntimeError("saw the column another combination wrote")
     df["momentum"] = df["close"].pct_change(window)
     return (ta.cs_rank(df["momentum"]) >= 0.5) * 1.0
+
+
+@register_alpha(name="ema_writer")
+def ema_writer(df, window: int = 10):
+    # Writes its indicator once and reads it back: a df that already holds "x" gives the
+    # weights of whichever window wrote it.
+    if "x" not in df.columns:
+        df["x"] = ta.ts_ema(df["close"], span=window)
+    return (df["close"] > df["x"]) * 1.0
 """
 
 
@@ -259,8 +270,8 @@ def test_jobs_does_not_change_the_hash_and_a_run_is_reused_across_jobs(
 def test_a_column_written_by_one_combination_is_not_seen_by_the_next(
     settings: Settings, store: Store
 ) -> None:
-    # check: false because the look-ahead pre-check (services/check.py) still hands the alpha
-    # one shared panel; that is not this runner's code.
+    # check: false: this alpha raises when it finds its own column, and the look-ahead pre-check
+    # (services/check.py, not this runner) evaluates it twice on one shared panel.
     request = _request(grid={"window": [5, 10, 20]}, config={"check": False})
     out = optimize_service.run_optimization(settings, store, {**request, "alpha": "writer"})
     steps = _steps(store, out["run_id"])
@@ -295,6 +306,82 @@ def test_a_sweep_stored_by_the_shared_frame_runner_is_not_reused(
     again = optimize_service.run_optimization(settings, store, dict(request), reuse=True)
     assert "reused" not in again and again["run_id"] != old["run_id"]
     assert json.loads(_row(settings, again["run_id"])["config_json"])["runner"] > 2
+
+
+RESULT_KEYS = ("error", "train", "test", "train_metrics", "test_metrics", "trades", "eligible")
+EMA_WINDOWS = [5, 20, 50]
+
+
+def _ema_request(**changes: Any) -> dict[str, Any]:
+    request = {**_request(grid={"window": EMA_WINDOWS}), "alpha": "ema_writer", "min_trades": 0}
+    request.update(changes)
+    return request
+
+
+def _alone(settings: Settings, store: Store) -> dict[int, dict[str, Any]]:
+    """Each window run as a sweep of one combination, from an empty panel cache (as in a fresh
+    process) and with no pre-check, so nothing else has evaluated the alpha on its panel."""
+    found: dict[int, dict[str, Any]] = {}
+    for window in EMA_WINDOWS:
+        data_service._PANELS.clear()
+        request = _ema_request(grid={"window": [window]}, config={"check": False})
+        out = optimize_service.run_optimization(settings, store, request)
+        step = _steps(store, out["run_id"])[0]
+        found[window] = {k: step[k] for k in RESULT_KEYS}
+    data_service._PANELS.clear()
+    windows = {json.dumps(v["train_metrics"], sort_keys=True) for v in found.values()}
+    assert len(windows) == len(EMA_WINDOWS)  # the windows really give different results
+    return found
+
+
+def _by_window(store: Store, run_id: str) -> dict[int, dict[str, Any]]:
+    return {s["params"]["window"]: {k: s[k] for k in RESULT_KEYS} for s in _steps(store, run_id)}
+
+
+@pytest.mark.parametrize("jobs", [1, 4])
+def test_with_the_pre_check_each_step_equals_its_combination_run_alone(
+    settings: Settings, store: Store, jobs: int
+) -> None:
+    """The pre-check evaluates the alpha on the cached panel; the column it writes there must
+    not reach the sweep's combinations."""
+    alone = _alone(settings, store)
+    out = optimize_service.run_optimization(settings, store, _ema_request(), jobs=jobs)
+    assert _by_window(store, out["run_id"]) == alone
+    assert json.loads(_row(settings, out["run_id"])["diagnostics_json"])["prechecks"]
+
+
+@pytest.mark.parametrize("jobs", [1, 4])
+def test_after_a_backtest_in_the_same_process_each_step_equals_its_combination_run_alone(
+    settings: Settings, store: Store, jobs: int
+) -> None:
+    """A long-lived process (the web gateway) keeps the cached panel a backtest wrote into."""
+    alone = _alone(settings, store)
+    backtest_service.run_backtest(
+        settings,
+        store,
+        {
+            "alpha": "ema_writer",
+            "dataset": DATASET,
+            "params": {"window": 10},
+            "config": {"check": False},
+        },
+    )
+    for check in (False, True):
+        request = _ema_request(config={"check": check})
+        out = optimize_service.run_optimization(settings, store, request, jobs=jobs)
+        assert _by_window(store, out["run_id"]) == alone
+
+
+def test_the_sweep_panel_is_the_panel_of_load_window(settings: Settings) -> None:
+    request = _request(range={"symbols": ["BTCUSDT", "ETHUSDT"], "to": "2024-01-12T00:00:00Z"})
+    request["range"]["from"] = "2024-01-03T00:00:00Z"
+    cached, config = window_service.load_window(settings, DATASET, request)
+    own, own_config = optimize_service.sweep_window(settings, DATASET, request)
+    assert own is not cached and own_config == config
+    assert own.columns == cached.columns and len(own) == len(cached)
+    for name in cached.columns:
+        assert own[name].to_list() == cached[name].to_list()
+    assert own.symbols == cached.symbols and own.interval == cached.interval
 
 
 # ---- the combinations really run at the same time ---------------------------------------------
