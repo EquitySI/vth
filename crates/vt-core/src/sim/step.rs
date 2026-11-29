@@ -121,6 +121,107 @@ pub struct Simulator {
     peak_equity: f64,
     order_seq: u64,
     fill_seq: u64,
+    /// Per-bar buffers, refilled by every step (see [`refill`]) so that their keys are not
+    /// allocated again on each bar. They carry nothing from one step to the next.
+    closes: Prices,
+    risk_bars: BTreeMap<String, RiskBar>,
+    targets: BTreeMap<String, f64>,
+}
+
+/// Makes `map` hold exactly `items`, as `items.collect()` would: one entry per key, the last
+/// value of a repeated key. When the keys are the ones `map` already holds, in the same order,
+/// only the values are overwritten and no key is allocated.
+pub(crate) fn refill<'k, V, I>(map: &mut BTreeMap<String, V>, items: I)
+where
+    I: Iterator<Item = (&'k str, V)> + Clone,
+{
+    let same_keys = map
+        .keys()
+        .map(String::as_str)
+        .eq(items.clone().map(|(key, _)| key));
+    if same_keys {
+        for (slot, (_, value)) in map.values_mut().zip(items) {
+            *slot = value;
+        }
+    } else {
+        map.clear();
+        for (key, value) in items {
+            map.insert(key.to_owned(), value);
+        }
+    }
+}
+
+/// Sets `map[key] = value` for every item, as a loop of `insert` would. `items` must be sorted by
+/// key without repeats; the existing keys are then found by one forward walk and only new keys are
+/// allocated.
+fn assign_sorted<'k, V>(
+    map: &mut BTreeMap<String, V>,
+    items: impl Iterator<Item = (&'k String, V)>,
+) {
+    let mut new_keys = Vec::new();
+    let mut slots = map.iter_mut().peekable();
+    for (key, value) in items {
+        while slots.next_if(|(slot_key, _)| *slot_key < key).is_some() {}
+        match slots.peek_mut() {
+            Some((slot_key, slot)) if *slot_key == key => **slot = value,
+            _ => new_keys.push((key, value)),
+        }
+    }
+    for (key, value) in new_keys {
+        map.insert(key.clone(), value);
+    }
+}
+
+/// The keys of two sorted sequences without repeats, merged into one sorted sequence without
+/// repeats (what concatenating, sorting and deduplicating them gives).
+fn sorted_union<'k>(
+    a: impl IntoIterator<Item = &'k str>,
+    b: impl IntoIterator<Item = &'k str>,
+) -> Vec<&'k str> {
+    let mut out = Vec::new();
+    let mut a = a.into_iter().peekable();
+    for key in b {
+        while let Some(first) = a.next_if(|first| *first < key) {
+            out.push(first);
+        }
+        // A key of both sequences is kept once.
+        let _ = a.next_if_eq(&key);
+        out.push(key);
+    }
+    out.extend(a);
+    out
+}
+
+/// Reads a map at keys that only increase, by walking it forward once.
+struct Cursor<'m, V> {
+    entries: std::iter::Peekable<std::collections::btree_map::Iter<'m, String, V>>,
+}
+
+impl<'m, V> Cursor<'m, V> {
+    fn new(map: &'m BTreeMap<String, V>) -> Cursor<'m, V> {
+        Cursor {
+            entries: map.iter().peekable(),
+        }
+    }
+
+    /// `map.get(key)`, for a `key` greater than the one of the previous call.
+    fn get(&mut self, key: &str) -> Option<&'m V> {
+        while self.entries.next_if(|(k, _)| k.as_str() < key).is_some() {}
+        match self.entries.peek() {
+            Some((k, value)) if k.as_str() == key => Some(*value),
+            _ => None,
+        }
+    }
+}
+
+/// The raw prices of a bar, as the risk engine reads them.
+fn risk_bar(bar: &Bar) -> RiskBar {
+    RiskBar {
+        open: bar.open,
+        high: bar.high,
+        low: bar.low,
+        close: bar.close,
+    }
 }
 
 impl Simulator {
@@ -152,6 +253,9 @@ impl Simulator {
             last_close_time: BTreeMap::new(),
             order_seq: 0,
             fill_seq: 0,
+            closes: Prices::new(),
+            risk_bars: BTreeMap::new(),
+            targets: BTreeMap::new(),
         })
     }
 
@@ -261,31 +365,35 @@ impl Simulator {
     pub fn step(&mut self, input: &StepInput<'_>) -> StepOutput {
         let mut trades = Vec::new();
         let mut rejections = Vec::new();
+        let mut risk_bars = std::mem::take(&mut self.risk_bars);
+        if self.risk.is_some() {
+            let bars = input.bars.iter();
+            refill(
+                &mut risk_bars,
+                bars.map(|(s, bar)| (s.as_str(), risk_bar(bar))),
+            );
+        }
 
         if self.config.fill_at == FillAt::NextOpen {
             self.execute_pending(input, &mut trades, &mut rejections);
             self.sync_risk();
         }
-        self.run_stops(input, &mut trades);
+        self.run_stops(input.time, &risk_bars, &mut trades);
         if self.config.fill_at == FillAt::NextClose {
             self.execute_pending(input, &mut trades, &mut rejections);
             self.sync_risk();
         }
 
-        let closes: Prices = input
-            .bars
-            .iter()
-            .map(|(symbol, bar)| (symbol.clone(), bar.close))
-            .collect();
+        let mut closes = std::mem::take(&mut self.closes);
+        let bars = input.bars.iter();
+        refill(&mut closes, bars.map(|(s, bar)| (s.as_str(), bar.close)));
         self.account.mark(&closes);
-        for (symbol, price) in &closes {
-            self.last_close.insert(symbol.clone(), *price);
-            self.last_close_time.insert(symbol.clone(), input.time);
-        }
+        assign_sorted(&mut self.last_close, closes.iter().map(|(s, p)| (s, *p)));
+        let times = closes.keys().map(|s| (s, input.time));
+        assign_sorted(&mut self.last_close_time, times);
         let equity = self.equity_row(input.time);
         if let Some(risk) = self.risk.as_mut() {
-            let bars = risk_bars(input.bars);
-            risk.on_bar_close(input.time, &bars, equity.equity);
+            risk.on_bar_close(input.time, &risk_bars, equity.equity);
         }
 
         let mut positions = Vec::new();
@@ -294,6 +402,8 @@ impl Simulator {
         } else {
             self.decide(input, &closes, &mut rejections, &mut positions);
         }
+        self.closes = closes;
+        self.risk_bars = risk_bars;
         StepOutput {
             equity,
             trades,
@@ -310,9 +420,14 @@ impl Simulator {
     }
 
     /// Step 2: closes the positions whose stop or target this bar crossed (`INTRABAR` model).
-    fn run_stops(&mut self, input: &StepInput<'_>, trades: &mut Vec<TradeRow>) {
+    fn run_stops(
+        &mut self,
+        time: DateTimeNs,
+        risk_bars: &BTreeMap<String, RiskBar>,
+        trades: &mut Vec<TradeRow>,
+    ) {
         let exits = match self.risk.as_ref() {
-            Some(risk) => risk.intrabar_exits(&risk_bars(input.bars)),
+            Some(risk) => risk.intrabar_exits(risk_bars),
             None => return,
         };
         for exit in exits {
@@ -338,7 +453,7 @@ impl Simulator {
                 qty,
                 price,
                 fee,
-                timestamp: input.time,
+                timestamp: time,
                 reason: exit.reason,
             };
             let effect =
@@ -351,7 +466,7 @@ impl Simulator {
             // An order decided on the previous bar must not reopen what the stop just closed.
             self.pending.retain(|order| order.symbol != exit.symbol);
             if let Some(risk) = self.risk.as_mut() {
-                risk.stop_executed(input.time, &exit, price);
+                risk.stop_executed(time, &exit, price);
             }
         }
         self.sync_risk();
@@ -450,10 +565,11 @@ impl Simulator {
                 .pipeline
                 .apply(input.time, input.raw_weights, &self.account, closes),
         };
-        let targets: BTreeMap<String, f64> = allowed
-            .iter()
-            .map(|(symbol, t)| (symbol.clone(), t.weight))
-            .collect();
+        let mut targets = std::mem::take(&mut self.targets);
+        refill(
+            &mut targets,
+            allowed.iter().map(|(s, t)| (s.as_str(), t.weight)),
+        );
         let settings = ReconcileConfig {
             rebalance_tolerance_pct: self.config.rebalance_tolerance_pct,
             cash_buffer_pct: self.config.cash_buffer_pct,
@@ -466,6 +582,7 @@ impl Simulator {
             &settings,
             input.time,
         );
+        self.targets = targets;
         rejections.extend(rejected);
         let intents = self.apply_order_limits(input.time, closes, intents);
         for intent in intents {
@@ -491,16 +608,23 @@ impl Simulator {
             risk.finish_decision();
         }
 
-        let mut universe: Vec<&str> = input.raw_weights.keys().map(String::as_str).collect();
-        universe.extend(allowed.keys().map(String::as_str));
-        universe.extend(self.account.positions().keys().map(String::as_str));
-        universe.sort_unstable();
-        universe.dedup();
+        let universe = sorted_union(
+            sorted_union(
+                input.raw_weights.keys().map(String::as_str),
+                allowed.keys().map(String::as_str),
+            ),
+            self.account.positions().keys().map(String::as_str),
+        );
+        // `universe` is sorted, so each map is read by one forward walk instead of a search.
+        let mut last_close = Cursor::new(&self.last_close);
+        let mut last_close_time = Cursor::new(&self.last_close_time);
+        let mut allowed = Cursor::new(&allowed);
+        let mut raw = Cursor::new(input.raw_weights);
+        positions.reserve(universe.len());
         for symbol in universe {
-            let (Some(&price), Some(&price_time)) = (
-                self.last_close.get(symbol),
-                self.last_close_time.get(symbol),
-            ) else {
+            let (Some(&price), Some(&price_time)) =
+                (last_close.get(symbol), last_close_time.get(symbol))
+            else {
                 continue;
             };
             let target = allowed.get(symbol).copied().unwrap_or(TargetWeight {
@@ -510,7 +634,7 @@ impl Simulator {
             positions.push(PositionRow {
                 datetime: input.time,
                 symbol: symbol.to_owned(),
-                raw_weight: input.raw_weights.get(symbol).copied().unwrap_or(0.0),
+                raw_weight: raw.get(symbol).copied().unwrap_or(0.0),
                 target_weight: target.weight,
                 price,
                 price_time,
@@ -518,21 +642,6 @@ impl Simulator {
             });
         }
     }
-}
-
-/// The raw prices of every bar of this time, as the risk engine reads them.
-fn risk_bars(bars: &BTreeMap<String, Bar>) -> BTreeMap<String, RiskBar> {
-    bars.iter()
-        .map(|(symbol, bar)| {
-            let converted = RiskBar {
-                open: bar.open,
-                high: bar.high,
-                low: bar.low,
-                close: bar.close,
-            };
-            (symbol.clone(), converted)
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -736,6 +845,119 @@ mod tests {
             .iter()
             .any(|r| r.code == crate::types::RejectCode::NoPrice));
         assert!(out.trades.is_empty());
+    }
+
+    #[test]
+    fn refill_gives_the_map_collect_would_build() {
+        let collect = |items: &[(&str, f64)]| -> BTreeMap<String, f64> {
+            items.iter().map(|(s, v)| ((*s).to_owned(), *v)).collect()
+        };
+        let mut map = BTreeMap::new();
+        let steps: [&[(&str, f64)]; 6] = [
+            &[("A", 1.0), ("B", 2.0)],
+            &[("A", 3.0), ("B", 4.0)],
+            &[("A", 5.0)],
+            &[("A", 6.0), ("C", 7.0)],
+            &[("C", 8.0), ("A", 9.0), ("C", 10.0)],
+            &[],
+        ];
+        for items in steps {
+            refill(&mut map, items.iter().copied());
+            assert_eq!(map, collect(items), "after {items:?}");
+        }
+    }
+
+    /// Every subset of five keys, as sorted lists without repeats.
+    fn key_sets() -> Vec<Vec<&'static str>> {
+        let keys = ["A", "AB", "B", "C", "D"];
+        (0..32u32)
+            .map(|mask| {
+                keys.iter()
+                    .enumerate()
+                    .filter(|(i, _)| mask & (1 << i) != 0)
+                    .map(|(_, k)| *k)
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn numbered(keys: &[&str], base: f64) -> BTreeMap<String, f64> {
+        keys.iter()
+            .enumerate()
+            .map(|(i, k)| ((*k).to_owned(), base + i as f64))
+            .collect()
+    }
+
+    #[test]
+    fn sorted_union_is_sort_and_dedup_of_both() {
+        for a in key_sets() {
+            for b in key_sets() {
+                let mut want: Vec<&str> = a.iter().chain(&b).copied().collect();
+                want.sort_unstable();
+                want.dedup();
+                assert_eq!(sorted_union(a.iter().copied(), b.iter().copied()), want);
+            }
+        }
+    }
+
+    #[test]
+    fn assign_sorted_is_a_loop_of_insert() {
+        for old in key_sets() {
+            for new in key_sets() {
+                let mut want = numbered(&old, 0.0);
+                let items = numbered(&new, 100.0);
+                for (k, v) in &items {
+                    want.insert(k.clone(), *v);
+                }
+                let mut got = numbered(&old, 0.0);
+                assign_sorted(&mut got, items.iter().map(|(k, v)| (k, *v)));
+                assert_eq!(got, want, "{old:?} then {new:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn cursor_reads_what_get_reads() {
+        for keys in key_sets() {
+            let map = numbered(&keys, 0.0);
+            for asked in key_sets() {
+                let mut cursor = Cursor::new(&map);
+                for key in &asked {
+                    assert_eq!(cursor.get(key), map.get(*key), "{keys:?} at {key}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_symbol_that_loses_its_bar_has_no_close_on_the_next_bar() {
+        let mut sim = simulator(&zero_slippage());
+        let w = weights(&[("A", 0.4), ("B", 0.4)]);
+        let both = bars(&[("A", bar(100.0, 100.0)), ("B", bar(50.0, 50.0))]);
+        for time in 1..=2 {
+            sim.step(&StepInput {
+                time,
+                bars: &both,
+                raw_weights: &w,
+                last: false,
+            });
+        }
+        assert!(sim.account().position_qty("B") > 0.0);
+        let out = sim.step(&StepInput {
+            time: 3,
+            bars: &bars(&[("A", bar(100.0, 100.0))]),
+            raw_weights: &w,
+            last: false,
+        });
+        let no_price: Vec<&str> = out
+            .rejections
+            .iter()
+            .filter(|r| r.code == crate::types::RejectCode::NoPrice)
+            .map(|r| r.symbol.as_str())
+            .collect();
+        assert_eq!(no_price, ["B"], "B is held and has no close on bar 3");
+        let b_row = out.positions.iter().find(|p| p.symbol == "B").unwrap();
+        assert_eq!(b_row.price_time, 2, "B is valued at its bar-2 close");
     }
 
     #[test]
