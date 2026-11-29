@@ -324,6 +324,10 @@
     "stream": false
   },
   {
+    "name": "data anomalies",
+    "stream": false
+  },
+  {
     "name": "data bars",
     "stream": false
   },

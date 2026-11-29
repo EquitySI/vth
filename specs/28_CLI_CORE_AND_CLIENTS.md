@@ -116,7 +116,7 @@ exists, has its text and JSON form and a test.
 | profiles | `profiles list`, `show`, `validate`, `calendar` | G | | [x] |
 | catalog | `ta list`, `series-api`, `metrics list` (the Rust registry, bound as `_core.metrics_catalog`) | G | | [x] |
 | sources | `sources list`, `groups`, `symbols` | G | | [x] |
-| datasets | `data list`, `show`, `preview`, `query`, `stats`, `values`, `bars`, `merge`, `delete`, `sample`, `import` (path or base64 on stdin), `inspect`, `validate` (the last two read any path, so they are CLI only) | G | | [x] |
+| datasets | `data list`, `show`, `preview`, `query`, `stats`, `anomalies`, `values`, `bars`, `merge`, `delete`, `sample`, `import` (path or base64 on stdin), `inspect`, `validate` (the last two read any path, so they are CLI only) | G | | [x] |
 | datasets | `data download`, `data refresh` | G | S | [x] |
 | datasets | `data live` (feed in the foreground), `data quotes` | G | S | [x] |
 | store | `ohlcv catalog`, `query`, `bars`, `panel`, `delete`, `sync` | G | | [x] |

@@ -260,6 +260,52 @@ export const datasetMeta = async (id: string) => (await run<{ recipe: Obj | null
 export const datasetStats = (id: string) => run<Obj>(["data", "stats", id]);
 export const datasetBars = (id: string, symbol: string, maxPoints = 600) =>
   run<Record<string, (string | number)[]>>(["data", "bars", id, "--symbol", symbol, "--max-points", maxPoints]);
+
+// -- spread and anomalies of two symbols (`vth data anomalies`, CDATA-04) ----------------------
+
+export type AnomalyKind = "spike" | "wick" | "zero_volume" | "flat" | "spread_z";
+
+export interface SymbolHealth {
+  bars: number;
+  duplicate_bars: number;
+  invalid_price_bars: number;
+  zero_volume_bars: number;
+  null_volume_bars: number;
+  negative_volume_bars: number;
+  flat_bars: number;
+}
+
+/** The `data` of `vth data anomalies`: a number is `null` with a `reason` when it cannot be computed. */
+export interface SpreadAnomalies {
+  dataset: string;
+  a: string;
+  b: string;
+  interval: { a: string | null; b: string | null };
+  thresholds: { pct: number; z: number };
+  coverage: { a_bars: number; b_bars: number; both: number; only_a: number; only_b: number; first_shared: string | null; last_shared: string | null };
+  spread: {
+    bars: number; excluded: { invalid_price: number; non_finite: number };
+    mean: number | null; std: number | null; min: number | null; p05: number | null; median: number | null;
+    p95: number | null; max: number | null; mean_abs: number | null; reason: string | null; std_reason: string | null;
+  };
+  volume: { bars: number; a_total: number | null; b_total: number | null; share_a: number | null; ratio_a_to_b: number | null; reason: string | null };
+  health: { a: SymbolHealth; b: SymbolHealth };
+  zscore: { available: boolean; look_ahead: true; note: string; reason: string | null };
+  anomalies: {
+    total: number; by_kind: Record<AnomalyKind, number>; truncated: boolean;
+    items: { datetime: string; symbol: string | null; kind: AnomalyKind; value: number | null; threshold: number | null; known_at_bar: boolean }[];
+  };
+  series: { total: number; step: number; datetime: string[]; close: (number | null)[]; low: (number | null)[]; high: (number | null)[] };
+}
+
+export interface AnomaliesRequest { a: string; b: string; from?: string; to?: string; thresholdPct?: number; zThreshold?: number; maxPoints?: number; maxAnomalies?: number }
+
+export const datasetAnomaliesArgv = (id: string, r: AnomaliesRequest): string[] => [
+  "data", "anomalies", id, "--a", r.a, "--b", r.b, ...opt("from", r.from), ...opt("to", r.to),
+  ...opt("threshold-pct", r.thresholdPct), ...opt("z-threshold", r.zThreshold),
+  ...opt("max-points", r.maxPoints), ...opt("max-anomalies", r.maxAnomalies),
+];
+export const datasetAnomalies = (id: string, r: AnomaliesRequest) => run<SpreadAnomalies>(datasetAnomaliesArgv(id, r));
 export const datasetQuery = (id: string, b: Obj) =>
   run<Schemas["QueryResult"]>([
     "data", "query", id, ...opt("columns", (b.columns as string[] | undefined)?.join(",")),
