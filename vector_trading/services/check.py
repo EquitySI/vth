@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from vector_trading import ta
@@ -166,23 +166,43 @@ class _Alpha:
         self.given = _given(spec, given)
         self.times: list[datetime] = sorted(set(panel["datetime"].to_list()))
 
-    def rows(self, df: Any) -> list[tuple[datetime, str, float | None]]:
-        """``(datetime, symbol, weight)`` for every row of ``alpha(df)``. The alpha runs on a
-        copy of ``df``, so a column it writes never reaches the slices of a later run, and is
-        loaded again from its source, so a value it keeps in its module never reaches one. The
-        defaults come from that new module (a default value object is part of the module); the
-        parameters the caller gave keep their values."""
+    def run(self, df: Any) -> tuple[Any, Any]:
+        """``(frame, weights)``: ``alpha(frame)`` on ``frame``, a copy of ``df``, so a column the
+        alpha writes never reaches the slices of a later run. The alpha is loaded again from its
+        source, so a value it keeps in its module never reaches one. The defaults come from that
+        new module (a default value object is part of the module); the parameters the caller
+        gave keep their values."""
         frame = df.slice_time()
-        weights = evaluate(registry.fresh(self.spec), frame, self.given).to_list()
+        return frame, evaluate(registry.fresh(self.spec), frame, self.given)
+
+    def rows(self, df: Any) -> list[tuple[datetime, str, float | None]]:
+        """``(datetime, symbol, weight)`` for every row of ``alpha(df)`` (see :meth:`run`)."""
+        frame, weights = self.run(df)
+        values = weights.to_list()
         times = frame["datetime"].to_list()
-        return list(zip(times, frame["symbol"].to_list(), weights, strict=True))
+        return list(zip(times, frame["symbol"].to_list(), values, strict=True))
 
     def at(self, first: int | None, last: int) -> dict[str, float | None]:
-        """The weights at bar ``last`` of the alpha run on bars ``first..last``, by symbol."""
+        """The weights at bar ``last`` of the alpha run on bars ``first..last``, by symbol.
+
+        Only the rows of that bar are kept, chosen by their UTC nanoseconds, so the datetimes of
+        the other rows are never made into Python objects. The slice ends at ``moment``, so a
+        row is at ``moment`` exactly when its nanoseconds are those of ``moment``."""
         start = None if first is None else self.times[first]
         moment = self.times[last]
-        rows = self.rows(self.panel.slice_time(start=start, end=moment))
-        return {symbol: value for when, symbol, value in rows if when == moment}
+        frame, weights = self.run(self.panel.slice_time(start=start, end=moment))
+        values = weights.to_list()
+        at_moment = (frame["datetime"] == _nanoseconds(moment)).to_list()
+        rows = zip(at_moment, frame["symbol"].to_list(), values, strict=True)
+        return {symbol: value for keep, symbol, value in rows if keep}
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _nanoseconds(moment: datetime) -> int:
+    """UTC nanoseconds of an aware ``datetime``, as the engine reads one."""
+    return (moment - _EPOCH) // timedelta(microseconds=1) * 1_000
 
 
 @dataclass(frozen=True)

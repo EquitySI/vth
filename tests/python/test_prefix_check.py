@@ -363,3 +363,41 @@ def test_a_bad_lookback_is_a_config_error(bad: dict[str, Any]) -> None:
 def test_bad_tags_are_a_config_error(bad: Any) -> None:
     with pytest.raises(ConfigError, match="tags"):
         registry.register_alpha("bad_tags", tags=bad)
+
+
+# ---- the weights at one bar ------------------------------------------------------------------
+
+
+def test_the_weights_at_a_bar_are_those_of_its_rows_in_the_whole_run() -> None:
+    """``at`` keeps the rows of one bar by their nanoseconds: the same symbols and values as the
+    rows of that bar in ``rows``, also on a panel where symbols start late and skip bars."""
+    from vector_trading import _core
+    from vector_trading.host import load_source
+
+    hour = 3_600_000_000_000
+    start = 1_704_070_800_000_000_000
+    plan = {"A": range(60), "B": range(10, 60, 2), "C": [*range(5, 30), *range(40, 60)]}
+    rows = [(s, start + h * hour, 100.0 + h + i) for i, s in enumerate(plan) for h in plan[s]]
+    close = [r[2] for r in rows]
+    panel = _core._panel_from_columns(
+        {
+            "datetime": [r[1] for r in rows],
+            "symbol": [r[0] for r in rows],
+            "open": close,
+            "high": [c + 1.0 for c in close],
+            "low": [c - 1.0 for c in close],
+            "close": close,
+            "volume": [10.0] * len(rows),
+        },
+        interval="1h",
+    )
+    (spec,) = load_source(SMA.replace("20)", "3)"), "<test>")
+    alpha = check_service._Alpha(spec, panel, None)
+    for last in range(len(alpha.times)):
+        moment = alpha.times[last]
+        for first in (None, max(0, last - 4)):
+            start_at = None if first is None else alpha.times[first]
+            slice_rows = alpha.rows(panel.slice_time(start=start_at, end=moment))
+            want = {symbol: value for when, symbol, value in slice_rows if when == moment}
+            assert alpha.at(first, last) == want
+            assert set(want) == {s for s in plan if moment in {alpha.times[h] for h in plan[s]}}
