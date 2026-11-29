@@ -159,6 +159,12 @@ describe("export key calls", () => {
     ]);
   });
 
+  it("keeps the name as the positional argument right after create", () => {
+    expect(createArgv({ name: "-feed", topics: ["orders"], origins: [], expiresDays: null, base: "http://127.0.0.1:8000" })).toEqual([
+      "export", "keys", "create", "-feed", "--topic=orders", "--base-url=http://127.0.0.1:8000",
+    ]);
+  });
+
   it("reads one origin per line", () => {
     expect(parseOrigins(" http://a.example \r\n\n http://b.example:3000\n")).toEqual(["http://a.example", "http://b.example:3000"]);
   });

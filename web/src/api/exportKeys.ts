@@ -83,7 +83,8 @@ export const connectionBase = (): string => (isDesktop() ? DESKTOP_BASE : window
 
 export const maskedKey = (hint: string): string => `vtk_…${hint}`;
 
-/** Options use the `--name=value` form, so a value that starts with `-` stays a value. */
+/** Options use the `--name=value` form. The name is positional, so a name that starts with `-` gets a
+ *  command-line usage error before the server's name check, and nothing is created. */
 export function createArgv(input: CreateInput): string[] {
   return [
     "export", "keys", "create", input.name,
