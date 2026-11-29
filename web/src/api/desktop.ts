@@ -32,3 +32,46 @@ export async function pickFile(): Promise<string | null> {
   const chosen = await open({ directory: false, multiple: false });
   return typeof chosen === "string" ? chosen : null;
 }
+
+/** What `app_check_update` answers: the app version and, when one is published, the newer one. */
+export interface DesktopUpdateStatus {
+  current_version: string;
+  available: boolean;
+  version: string | null;
+  date: string | null;
+  body: string | null;
+}
+
+/** One event of `app_install_update`; `content_length` is null when the server does not send it. */
+export interface DesktopUpdateEvent {
+  event: "started" | "progress" | "finished";
+  content_length: number | null;
+  downloaded: number;
+  chunk_length?: number;
+}
+
+export interface DesktopInstallResult {
+  installed: boolean;
+  version: string;
+  restart_required: boolean;
+}
+
+/** Asks the app's updater whether a newer release is published. It installs nothing. */
+export async function appCheckUpdate(): Promise<DesktopUpdateStatus> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<DesktopUpdateStatus>("app_check_update");
+}
+
+/** Downloads, verifies and installs the newer release; `onEvent` gets the download progress. */
+export async function appInstallUpdate(onEvent: (e: DesktopUpdateEvent) => void): Promise<DesktopInstallResult> {
+  const { Channel, invoke } = await import("@tauri-apps/api/core");
+  const channel = new Channel<DesktopUpdateEvent>();
+  channel.onmessage = onEvent;
+  return invoke<DesktopInstallResult>("app_install_update", { onEvent: channel });
+}
+
+/** Ends the running `vth` calls and relaunches the app. */
+export async function appRestart(): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("app_restart");
+}

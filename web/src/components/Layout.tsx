@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Bot, BookOpen,
   Code2, Database, FlaskConical, History, Home, Layers, Monitor, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw,
-  Plug, Radio, SlidersHorizontal, Sun,
+  Plug, Radio, SlidersHorizontal, Sun, ArrowUpCircle,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
@@ -12,6 +12,7 @@ import { useJobs } from "../api/jobs";
 import { LOCALES, useI18n, type Locale, type MessageKey } from "../lib/i18n";
 import { useThemePref, type Pref } from "../lib/theme";
 import { JobsTray } from "./JobsTray";
+import { UpdateDialog, useInstalling, useUpdateCheck } from "./UpdateDialog";
 
 const NAV: { to: string; label: MessageKey; icon: typeof Home }[] = [
   { to: "/", label: "nav.overview", icon: Home },
@@ -56,10 +57,24 @@ function TopBar() {
   const running = jobs.filter((j) => j.state === "running" || j.state === "queued");
   const live = running.filter((j) => j.kind === "live").length;
   const busy = running.length - live;
+  const update = useUpdateCheck();
+  const installing = useInstalling();
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const current = update.data?.current ?? health.data?.version;
+  const newer = update.data?.available ? update.data.latest : null;
   return (
     <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-bg/90 px-6 py-2.5 backdrop-blur">
       <div className="min-w-0 flex-1 truncate text-muted">{here ? t(here.label) : "Vector Trading Harness"}</div>
       <span className="chip" title={t("topbar.pbtAnswers")}><i className={`swatch !mr-0 ${health.isError ? "bg-bad" : "bg-good"}`} style={{ borderRadius: 99 }} /> {health.isError ? t("topbar.offline") : "vth"}</span>
+      <button
+        className={`chip ${newer || installing ? "on" : ""}`}
+        title={newer ? t("update.availableTitle", { version: newer }) : t("update.check")}
+        aria-label={newer ? t("update.button", { version: newer }) : t("update.check")}
+        onClick={() => setUpdateOpen(true)}
+      >
+        <ArrowUpCircle size={12} /> {newer ? t("update.button", { version: newer }) : current ? `v${current}` : t("update.short")}
+      </button>
+      {updateOpen && <UpdateDialog onClose={() => setUpdateOpen(false)} />}
       <span className={`chip ${live ? "on" : ""}`} title={t("topbar.liveTitle")}>{t("topbar.live", { n: live })}</span>
       <span className={`chip ${busy ? "on" : ""}`} title={t("topbar.jobsTitle")}>{t("topbar.jobs", { n: busy })}</span>
       <div className="seg" role="group" aria-label={t("topbar.language")}>

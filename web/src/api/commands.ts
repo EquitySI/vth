@@ -10,6 +10,36 @@ const nonEmpty = (o?: Obj) => !!o && Object.keys(o).length > 0;
 
 export const versionInfo = () => run<{ version: string; engine: string; python: string }>(["version"]);
 
+// -- update (`vth update check`, `vth update install`) ----------------------------------------
+
+/** `pip_wheel` can install itself; `editable_git` is a developer checkout; `frozen_sidecar` ships with the app. */
+export type InstallMode = "pip_wheel" | "editable_git" | "frozen_sidecar";
+
+export interface UpdateCheck {
+  current_version: string;
+  latest_version: string | null;
+  update_available: boolean;
+  install_mode: InstallMode;
+  release_url: string | null;
+  published_at: string | null;
+  notes: string;
+}
+
+export interface UpdateOutcome {
+  updated: boolean;
+  version: string;
+  restart_required: boolean;
+  install_mode: InstallMode;
+  message: string;
+}
+
+/** Asks the server whether a newer release is published; `force` skips its 15-minute cache. */
+export const updateCheck = (force = false) => run<UpdateCheck>(["update", "check", ...flag("force", force)]);
+
+/** Starts `vth update install` as a job; its `result` is an `UpdateOutcome`. */
+export const startUpdateInstall = (label: string, onDone?: DoneHook) =>
+  startJob("update", label, ["update", "install"], { onDone });
+
 // -- alphas, editor ---------------------------------------------------------------------------
 
 export const alphasList = async () => (await run<{ items: Schemas["AlphaModel"][] }>(["alphas", "list"])).items;

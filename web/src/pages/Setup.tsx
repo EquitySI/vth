@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { appSetConfig, appStatus, pickFile, pickFolder } from "../api/desktop";
 import { Page } from "../components/Layout";
+import { UpdateDialog, useUpdateCheck } from "../components/UpdateDialog";
 import { rich, useI18n } from "../lib/i18n";
 
 /** Desktop only: where `vth` is and where the data lives. Shown first when `vth` is not found. */
@@ -14,6 +15,8 @@ export function Setup() {
   const [cli, setCli] = useState("");
   const [home, setHome] = useState("");
   const [note, setNote] = useState("");
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const update = useUpdateCheck();
 
   useEffect(() => {
     if (status.data) {
@@ -61,6 +64,15 @@ export function Setup() {
           {note && <span className="text-sm text-muted">{note}</span>}
         </div>
       </div>
+      <div className="card max-w-2xl space-y-3 p-4">
+        <h2 className="font-semibold">{t("setup.updates")}</h2>
+        <p className="text-sm text-muted">{t("setup.updatesSub")}</p>
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <button className="btn" onClick={() => setUpdateOpen(true)}>{t("update.check")}</button>
+          {update.data && <span className="text-muted">{update.data.available && update.data.latest ? t("update.available", { version: update.data.latest }) : t("update.currentIs", { version: update.data.current })}</span>}
+        </div>
+      </div>
+      {updateOpen && <UpdateDialog onClose={() => setUpdateOpen(false)} />}
     </Page>
   );
 }
