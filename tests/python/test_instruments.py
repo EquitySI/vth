@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sqlite3
+import subprocess
+import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -526,10 +530,28 @@ def test_parquet_columns_must_have_the_right_type(home: Path) -> None:
 
 
 @pytest.fixture
-def vth(home: Path) -> Callable[..., Any]:
+def typed(monkeypatch: pytest.MonkeyPatch) -> Callable[[list[str]], None]:
+    """Run the next command as a local call: ``argv`` typed by a person at this terminal.
+
+    It sets this process's argv and answers runner's terminal test with yes; the gateway, bot
+    and server conditions are the real ones. The real terminal case is in ``_terminal`` below.
+    """
+    from vector_trading.cli import runner as cli_runner
+
+    def establish(argv: list[str]) -> None:
+        monkeypatch.delenv("VT_BOT_ID", raising=False)
+        monkeypatch.setattr(sys, "argv", ["vth", *argv])
+        monkeypatch.setattr(cli_runner, "_leads_terminal", lambda: True)
+
+    return establish
+
+
+@pytest.fixture
+def vth(home: Path, typed: Callable[[list[str]], None]) -> Callable[..., Any]:
     runner = CliRunner()
 
     def run(*args: str) -> Any:
+        typed([*args, "--home", str(home), "--json"])
         result = runner.invoke(app, [*args, "--home", str(home), "--json"])
         return result.exit_code, json.loads(result.stdout) if result.stdout.strip() else {}
 
@@ -723,10 +745,11 @@ WARNED = "max_sector_weight does not apply to 2 symbols with no sector: BBB, CCC
 
 
 @pytest.fixture
-def plain(home: Path) -> Callable[..., Any]:
+def plain(home: Path, typed: Callable[[list[str]], None]) -> Callable[..., Any]:
     runner = CliRunner()
 
     def run(*args: str) -> Any:
+        typed([*args, "--home", str(home)])
         return runner.invoke(app, [*args, "--home", str(home)])
 
     return run
@@ -850,3 +873,427 @@ def test_unicode_line_separators_are_text_not_line_ends(home: Path, char: str) -
         "A": {"sector": f"te{char}ch", "lot_size": 7.0},
         "B": {"sector": f"ba{char}nk", "lot_size": 2.0},
     }
+
+
+# ---- what the reader opens: a regular file, at most MAX_BYTES ---------------------------------
+
+
+def test_the_size_cap_is_64_mib() -> None:
+    assert instruments_service.MAX_BYTES == 64 * 1024 * 1024
+
+
+@pytest.mark.parametrize("suffix", [".csv", ".parquet"])
+def test_a_file_over_the_cap_is_refused(home: Path, suffix: str) -> None:
+    path = home / f"big{suffix}"
+    with path.open("wb") as handle:
+        handle.truncate(instruments_service.MAX_BYTES + 1)  # sparse: no disk used
+    with pytest.raises(ConfigError, match="larger than 64 MiB"):
+        instruments_service.read_instruments(path)
+
+
+def test_the_cap_counts_the_bytes_read_not_the_stat_size(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    status = Path("/proc/self/status")
+    if not status.is_file() or status.stat().st_size != 0:
+        pytest.skip("needs a /proc file whose stat size is 0")
+    link = home / "proc.csv"
+    link.symlink_to(status)
+    monkeypatch.setattr(instruments_service, "MAX_BYTES", 100)
+    with pytest.raises(ConfigError, match="larger than"):
+        instruments_service.read_instruments(link)
+
+
+def _writer(path: Path) -> threading.Thread:
+    """A writer that opens ``path`` and closes it at once, so no read of the FIFO can hang."""
+
+    def write() -> None:
+        with path.open("wb"):
+            pass
+
+    thread = threading.Thread(target=write, daemon=True)
+    thread.start()
+    return thread
+
+
+@pytest.mark.parametrize("target", ["fifo", "/dev/zero", "/dev/null"])
+@pytest.mark.parametrize("suffix", [".csv", ".parquet"])
+def test_only_a_regular_file_is_read(home: Path, target: str, suffix: str) -> None:
+    path = home / f"special{suffix}"
+    writer = None
+    if target == "fifo":
+        os.mkfifo(path)
+        writer = _writer(path)
+    else:
+        if not Path(target).exists():
+            pytest.skip(f"{target} is missing")
+        path.symlink_to(target)
+    try:
+        with pytest.raises(ConfigError, match="is not a regular file"):
+            instruments_service.read_instruments(path)
+    finally:
+        if writer is not None:
+            # Release the writer if the reader never opened the FIFO.
+            os.close(os.open(path, os.O_RDONLY | os.O_NONBLOCK))
+            writer.join(timeout=10)
+            assert not writer.is_alive()
+
+
+def test_a_link_to_a_regular_file_is_read(home: Path) -> None:
+    real = table(home / "real.csv", LOT)
+    link = home / "link.csv"
+    link.symlink_to(real)
+    assert instruments_service.read_instruments(link)["rows"] == {"AAA": {"lot_size": 7.0}}
+
+
+# ---- who may name a table: only a person's own command line, as an outside --profile ----------
+
+#: The refusal of ``--instruments`` and of the experiment key, for every caller but a local one.
+FLAG_REFUSED = "--instruments is read only on a command a person types on their own terminal"
+KEY_REFUSED = "the experiment key 'instruments' is read only when a person types --config"
+
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a shell with job control starts it.
+TERMINAL = """\
+import os, pty, signal, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], sys.argv[1:])
+signal.signal(signal.SIGTERM, lambda *_: os.kill(pid, signal.SIGTERM))
+while True:
+    try:
+        chunk = os.read(fd, 65536)
+    except OSError:
+        break
+    if not chunk:
+        break
+    os.write(1, chunk)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+# A program that starts vth as its child, as the terminal UI and the desktop app do.
+CHILD = "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)"
+
+VTH = str(Path(sys.executable).parent / "vth")
+
+
+def _env(home: Path, **extra: str) -> dict[str, str]:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("VT_") and k not in {"HOME", "XDG_CONFIG_HOME"}
+    }
+    return {**env, "VT_HOME": str(home), "HOME": str(home), **extra}
+
+
+def _terminal(
+    home: Path, *args: str, via: tuple[str, ...] = (), **extra: str
+) -> subprocess.CompletedProcess[str]:
+    """``vth <args> --json --quiet`` typed on a terminal (``via`` starts it as a child)."""
+    command = [sys.executable, "-c", TERMINAL, *via, VTH, *args, "--json", "--quiet"]
+    return subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        env=_env(home, **extra),
+        cwd=home,
+        stdin=subprocess.DEVNULL,
+        timeout=180,
+    )
+
+
+def _no_terminal(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """``vth <args> --json`` started by a script: a new session, so no terminal at all."""
+    return subprocess.run(
+        [VTH, *args, "--json", "--quiet"],
+        capture_output=True,
+        text=True,
+        env=_env(home),
+        cwd=home,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+        timeout=180,
+    )
+
+
+def _envelope(result: subprocess.CompletedProcess[str]) -> Any:
+    lines = [line.strip() for line in result.stdout.splitlines()]
+    return json.loads([line for line in lines if line.startswith('{"ok"')][-1])
+
+
+def _writers(path: Path, stop: threading.Event) -> threading.Thread:
+    """Writers that open and close the FIFO ``path`` until ``stop``, so no read of it hangs."""
+
+    def write() -> None:
+        while not stop.is_set():
+            with path.open("wb"):
+                pass
+
+    thread = threading.Thread(target=write, daemon=True)
+    thread.start()
+    return thread
+
+
+def _secret_table(home: Path) -> Path:
+    """A valid table whose sector cells hold :data:`MARKER`, so a leak is visible."""
+    return table(home / "secret.csv", [{"symbol": "AAA", "lot_size": 7, "sector": MARKER}])
+
+
+def _refused(out: Any, message: str = FLAG_REFUSED) -> None:
+    assert out["ok"] is False, out
+    assert out["error"]["code"] == "CONFIG_ERROR", out["error"]
+    assert message in out["error"]["message"], out["error"]
+    assert MARKER not in json.dumps(out)
+
+
+def _settings_of(home: Path) -> Settings:
+    return Settings(
+        home=home, data_dir=home / "data", alphas_dir=home / "alphas",
+        profiles_dir=home / "profiles", db_path=home / "data" / "vt.sqlite", max_jobs=1,
+        max_upload_mb=10,
+    )  # fmt: skip
+
+
+def _boom_args(path: Path) -> list[str]:
+    """Run arguments with an alpha that fails if it runs, so a refusal is seen to come first."""
+    args = ["-a", "inst_boom", "-d", DATASET, "-p", PROFILE, "--config", json.dumps(CONFIG)]
+    return [*args, "--instruments", str(path)]
+
+
+def test_a_call_that_is_not_local_is_refused_without_touching_the_file(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A CliRunner call is not this process's typed command line: refused for every file."""
+    opened: list[str] = []
+    real = instruments_service.read_instruments
+    monkeypatch.setattr(
+        instruments_service, "read_instruments", lambda p: opened.append(str(p)) or real(p)
+    )
+    locked = table(home / "locked.csv", LOT)
+    locked.chmod(0)
+    fifo = home / "fifo.csv"
+    os.mkfifo(fifo)
+    stop = threading.Event()
+    writer = _writers(fifo, stop)
+    files = [_secret_table(home), home / "missing.csv", locked, fifo, home / "data"]
+    runner = CliRunner()
+    messages = set()
+    try:
+        for command in ("backtest", "compare", "optimize"):
+            for path in files:
+                argv = [command, *_boom_args(path), "--home", str(home), "--json"]
+                out = json.loads(runner.invoke(app, argv).stdout)
+                _refused(out)
+                messages.add(out["error"]["message"])
+    finally:
+        stop.set()
+        while writer.is_alive():
+            os.close(os.open(fifo, os.O_RDONLY | os.O_NONBLOCK))
+            writer.join(timeout=0.1)
+    assert len(messages) == 1, messages
+    assert opened == []
+    assert runs(_settings_of(home)) == 0
+
+
+def test_the_gateway_is_refused_even_when_the_terminal_typed_the_path(
+    home: Path, typed: Callable[[list[str]], None]
+) -> None:
+    from vector_trading.cli import runner
+    from vector_trading.cli.main import root_command
+
+    path = _secret_table(home)
+    exp = home / "exp.yaml"
+    exp.write_text(f"alpha: inst_boom\ndata: {DATASET}\ninstruments: {path}\ngrid: {{}}\n")
+    shared = runner.Shared(_settings_of(home))
+    for argv, message in (
+        (["backtest", *_boom_args(path), "--json"], FLAG_REFUSED),
+        (["compare", *_boom_args(path), "--json"], FLAG_REFUSED),
+        (["optimize", *_boom_args(path), "--json"], FLAG_REFUSED),
+        (["optimize", "--config", str(exp), "--json"], KEY_REFUSED),
+    ):
+        typed(argv)  # the same argv on this terminal: the gateway call still wins
+        _refused(runner.run_in_process(root_command(), argv, shared=shared), message)
+    assert runs(_settings_of(home)) == 0
+
+
+def test_a_bot_is_refused(home: Path, typed: Callable[[list[str]], None]) -> None:
+    path = _secret_table(home)
+    argv = ["backtest", *_boom_args(path), "--home", str(home), "--json"]
+    typed(argv)
+    os.environ["VT_BOT_ID"] = "father"
+    try:
+        out = json.loads(CliRunner().invoke(app, argv).stdout)
+    finally:
+        del os.environ["VT_BOT_ID"]
+    _refused(out)
+    assert runs(_settings_of(home)) == 0
+
+
+def test_a_bot_on_a_real_terminal_is_refused(home: Path) -> None:
+    path = _secret_table(home)
+    assert _no_terminal(home, "bots", "list").returncode == 0  # creates the Father bot
+    result = _terminal(home, "backtest", *_boom_args(path), VT_BOT_ID="father")
+    assert result.returncode != 0, result.stdout + result.stderr
+    _refused(_envelope(result))
+    assert MARKER not in result.stderr
+    assert runs(_settings_of(home)) == 0
+
+
+def test_a_script_without_a_terminal_is_refused(home: Path) -> None:
+    path = _secret_table(home)
+    result = _no_terminal(home, "backtest", *_boom_args(path))
+    assert result.returncode == 1, result.stdout + result.stderr
+    _refused(_envelope(result))
+    assert MARKER not in result.stderr
+
+
+def test_a_program_that_starts_vth_on_a_terminal_is_refused(home: Path) -> None:
+    path = _secret_table(home)
+    result = _terminal(home, "backtest", *_boom_args(path), via=(sys.executable, "-c", CHILD))
+    assert result.returncode == 1, result.stdout + result.stderr
+    _refused(_envelope(result))
+    assert runs(_settings_of(home)) == 0
+
+
+def test_the_server_never_reads_a_table(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from vector_trading.server.app import create_app
+    from vector_trading.services import completion
+
+    monkeypatch.setattr(completion, "warm_up", lambda: None)
+    monkeypatch.delenv("VT_SCHEDULER", raising=False)
+    opened: list[str] = []
+    real = instruments_service.read_instruments
+    monkeypatch.setattr(
+        instruments_service, "read_instruments", lambda p: opened.append(str(p)) or real(p)
+    )
+    path = _secret_table(home)
+    settings = _settings_of(home).ensure()
+    headers = {"Sec-Fetch-Site": "same-origin", "Host": "localhost:8000"}
+    with TestClient(create_app(settings, scheduler=False)) as client:
+        cli = client.post(
+            "/api/v1/cli",
+            json={"argv": ["backtest", *_boom_args(path), "--json"]},
+            headers=headers,
+        ).json()
+        started = client.post(
+            "/api/v1/backtests",
+            json={"alpha": "inst_hold", "dataset": DATASET, "profile": PROFILE,
+                  "config": CONFIG, "instruments": str(path), "save": True},
+            headers=headers,
+        )  # fmt: skip
+        job_id = started.json()["job_id"]
+        import time
+
+        deadline = time.monotonic() + 60
+        job: dict[str, Any] = {}
+        while time.monotonic() < deadline:
+            job = client.get(f"/api/v1/jobs/{job_id}", headers=headers).json()
+            if job.get("state") not in ("queued", "running"):
+                break
+            time.sleep(0.1)
+    _refused(cli)
+    # The REST request has no instruments field: the key is dropped and no file is read.
+    assert job.get("state") == "succeeded", job
+    assert MARKER not in json.dumps(job)
+    assert opened == []
+    with sqlite3.connect(settings.db_path) as db:
+        configs = [row[0] for row in db.execute("SELECT config_json FROM runs")]
+    assert configs and all("instruments" not in json.loads(c) for c in configs)
+
+
+def test_the_phone_gateway_refuses_the_commands(home: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from vector_trading.server.app import create_app
+    from vector_trading.server.remote import RemoteConfig, RemoteState
+
+    path = _secret_table(home)
+    settings = _settings_of(home).ensure()
+    app_ = create_app(settings, remote=RemoteConfig(name="pc", host="127.0.0.1", port=8765))
+    with TestClient(app_) as client:
+        state: RemoteState = app_.state.remote
+        code = state.store.create_code(ttl_seconds=300).code
+        token = client.post(
+            "/api/v1/remote/pair", json={"code": code, "device_name": "phone", "platform": "ios"}
+        ).json()["token"]
+        for command in ("backtest", "compare", "optimize"):
+            answer = client.post(
+                "/api/v1/cli",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"argv": [command, *_boom_args(path), "--json"]},
+            )
+            assert answer.status_code == 403, answer.text
+            assert answer.json()["error"]["kind"] == "FORBIDDEN_COMMAND"
+            assert MARKER not in answer.text
+    assert runs(_settings_of(home)) == 0
+
+
+def test_a_person_on_a_real_terminal_may_name_a_table(home: Path) -> None:
+    path = table(home / "inst.csv", LOT)
+    run = ["-a", "inst_hold", "-d", DATASET, "-p", PROFILE, "--config", json.dumps(CONFIG)]
+    result = _terminal(home, "backtest", *run, "--instruments", str(path))
+    assert result.returncode == 0, result.stdout + result.stderr
+    run_id = _envelope(result)["data"]["run_id"]
+    store = Store(home / "data" / "vt.sqlite")
+    assert all(multiple_of(q, 7.0) for q in fills(store.get_series(run_id, "trades"), "AAA"))
+    for command, extra in (("compare", ["--benchmark", "none"]), ("optimize", ["-g", "w=[0.3]"])):
+        result = _terminal(home, command, *run, *extra, "--instruments", str(path))
+        assert result.returncode == 0, (command, result.stdout + result.stderr)
+
+
+def test_a_person_on_a_real_terminal_may_use_the_experiment_key(home: Path) -> None:
+    path = table(home / "inst.csv", SECTORS)
+    exp = home / "exp.yaml"
+    exp.write_text(
+        f"alpha: inst_hold\ndata: {DATASET}\nprofile: {PROFILE}\ninstruments: {path}\n"
+        "grid:\n  w: [0.3]\nmin_trades: 0\nbacktest:\n  check: false\n"
+        "risk:\n  max_sector_weight: 0.3\n"
+    )
+    result = _terminal(home, "optimize", "--config", str(exp))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _envelope(result)["data"]["failed"] == []
+    for refused in (
+        _terminal(home, "optimize", "--config", str(exp), via=(sys.executable, "-c", CHILD)),
+        _no_terminal(home, "optimize", "--config", str(exp)),
+    ):
+        assert refused.returncode == 1, refused.stdout + refused.stderr
+        _refused(_envelope(refused), KEY_REFUSED)
+
+
+def test_the_key_needs_the_experiment_file_typed(
+    home: Path, typed: Callable[[list[str]], None]
+) -> None:
+    path = _secret_table(home)
+    exp = home / "exp.yaml"
+    exp.write_text(f"alpha: inst_boom\ndata: {DATASET}\ninstruments: {path}\ngrid: {{}}\n")
+    argv = ["optimize", "--config", str(exp), "--home", str(home), "--json"]
+    typed(["optimize", "--config", "other.yaml", "--home", str(home), "--json"])
+    _refused(json.loads(CliRunner().invoke(app, argv).stdout), KEY_REFUSED)
+    typed(["optimize", str(path), "--home", str(home), "--json"])  # the table typed, not --config
+    _refused(json.loads(CliRunner().invoke(app, argv).stdout), KEY_REFUSED)
+
+
+def test_the_flag_needs_its_own_value_typed(home: Path, typed: Callable[[list[str]], None]) -> None:
+    path = _secret_table(home)
+    argv = ["backtest", *_boom_args(path), "--home", str(home), "--json"]
+    typed(["backtest", *_boom_args(home / "other.csv"), "--home", str(home), "--json"])
+    _refused(json.loads(CliRunner().invoke(app, argv).stdout))
+
+
+def test_commands_without_a_table_are_unchanged_for_every_caller(home: Path) -> None:
+    from vector_trading.cli import runner
+    from vector_trading.cli.main import root_command
+
+    run = ["-a", "inst_hold", "-d", DATASET, "-p", PROFILE, "--config", json.dumps(CONFIG)]
+    answer = runner.run_in_process(
+        root_command(), ["backtest", *run, "--json"], shared=runner.Shared(_settings_of(home))
+    )
+    assert answer["ok"] is True, answer
+    out = json.loads(
+        CliRunner().invoke(app, ["backtest", *run, "--home", str(home), "--json"]).stdout
+    )
+    assert out["ok"] is True, out
+    result = _no_terminal(home, "backtest", *run)
+    assert result.returncode == 0, result.stdout + result.stderr

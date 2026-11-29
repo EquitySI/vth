@@ -17,6 +17,7 @@ import io
 import math
 import os
 import re
+import stat
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,9 @@ KNOWN = (SYMBOL, SECTOR, *NUMBERS)
 SHOWN = 40
 #: The most symbols a warning names.
 NAMED = 10
+
+#: The largest file read, in bytes. Counted on the bytes read, not on the size ``stat`` gives.
+MAX_BYTES = 64 * 1024 * 1024
 
 
 def _shown(value: Any) -> str:
@@ -79,14 +83,45 @@ def _line_break(value: str) -> bool:
     return "\n" in value or "\r" in value
 
 
-def _csv_frame(path: Path, label: str) -> pl.DataFrame:
+def _cap() -> str:
+    mib = 1024 * 1024
+    return f"{MAX_BYTES // mib} MiB" if MAX_BYTES % mib == 0 else f"{MAX_BYTES} bytes"
+
+
+def _not_regular(label: str) -> ConfigError:
+    return ConfigError(f"{label} is not a regular file. Give the path of a CSV or Parquet file.")
+
+
+def _read(path: Path, label: str) -> bytes:
+    """The bytes of a regular file, at most :data:`MAX_BYTES`. The file is opened without
+    blocking, so a FIFO or a device found after the check is refused, not waited on."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise _not_regular(label)
+        chunks: list[bytes] = []
+        size = 0
+        while chunk := os.read(fd, min(1024 * 1024, MAX_BYTES + 1 - size)):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > MAX_BYTES:
+                raise ConfigError(
+                    f"{label} is larger than {_cap()}. Keep only the symbols you trade."
+                )
+    finally:
+        os.close(fd)
+    return b"".join(chunks)
+
+
+def _csv_frame(data: bytes, label: str) -> pl.DataFrame:
     """A CSV file as a table of text columns, read with the standard parser in strict mode: a
     quoted value that is never closed or text after a closing quote is an error, not a merged
     row. Only CR and LF end a line. Blank lines are skipped; a row with another number of fields
     than the header is an error (polars would fill or rename silently). A line break inside a
     ``symbol`` or ``sector`` value is refused: it is what a quote that hides rows leaves."""
     try:
-        text = path.read_bytes().decode("utf-8-sig")
+        text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise ConfigError(f"{label} is not UTF-8 text. Save it as UTF-8.") from None
     if "\x00" in text:
@@ -138,11 +173,11 @@ def _check_line_breaks(header: list[str], record: list[str], line: int, label: s
         )
 
 
-def _parquet_frame(path: Path, label: str) -> pl.DataFrame:
+def _parquet_frame(data: bytes, label: str) -> pl.DataFrame:
     """A Parquet file as stored. The format can hold two columns with one name; polars refuses
     to read such a file, and the error names the column."""
     try:
-        frame = pl.read_parquet(path)
+        frame = pl.read_parquet(io.BytesIO(data))
     except pl.exceptions.DuplicateError as exc:
         found = re.search(r"column with name '(.*)' has more than one occurrence", str(exc))
         name = f" named '{_shown(found.group(1))}'" if found else " with one name"
@@ -164,6 +199,8 @@ def _frame(path: Path) -> pl.DataFrame:
         raise ConfigError(f"{label} does not exist. Give the path of a CSV or Parquet file.")
     if path.is_dir():
         raise ConfigError(f"{label} is a directory. Give the path of a CSV or Parquet file.")
+    if not path.is_file():
+        raise _not_regular(label)
     if not os.access(path, os.R_OK):
         raise ConfigError(f"{label} cannot be read (permission denied).")
     suffix = path.suffix.lower()
@@ -173,11 +210,12 @@ def _frame(path: Path) -> pl.DataFrame:
             "Use a .csv or .parquet file."
         )
     try:
-        if suffix == ".csv":
-            return _csv_frame(path, label)
-        return _parquet_frame(path, label)
+        data = _read(path, label)
     except OSError as exc:
         raise ConfigError(f"{label} cannot be read ({exc.strerror or 'read error'}).") from None
+    if suffix == ".csv":
+        return _csv_frame(data, label)
+    return _parquet_frame(data, label)
 
 
 def _text(column: pl.Series, label: str) -> list[str | None]:
