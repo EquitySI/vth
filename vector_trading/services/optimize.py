@@ -584,6 +584,140 @@ def sweep_window(
     return data_service.to_panel(frame), window_service.trading_config(request)
 
 
+# ---- walk-forward ----------------------------------------------------------------------------
+
+WALK_FORWARD_MODES = ("rolling", "expanding")
+WALK_FORWARD_KEYS = ("mode", "window_bars", "step_bars", "embargo_bars")
+
+#: Fewest bars of a training window and of a test fold, as for each side of a train/test split.
+MIN_FOLD_BARS = 10
+
+WALK_FORWARD_LABEL = "walk-forward"
+
+
+def walk_forward_options(request: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The checked ``walk_forward`` options of a request, or ``None`` when it has none (a run
+    with a single train/test split, whose result and ``config_hash`` stay as they were)."""
+    raw = request.get("walk_forward")
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ConfigError(
+            "walk_forward must be a mapping of mode, window_bars, step_bars and embargo_bars."
+        )
+    unknown = sorted(str(k) for k in raw if k not in WALK_FORWARD_KEYS)
+    if unknown:
+        raise ConfigError(
+            f"walk_forward has unknown keys {', '.join(unknown)}. "
+            f"Use only {', '.join(WALK_FORWARD_KEYS)}."
+        )
+    mode = raw.get("mode") or "rolling"
+    if mode not in WALK_FORWARD_MODES:
+        raise ConfigError(
+            f"walk_forward mode '{mode}' is unknown. Use {' or '.join(WALK_FORWARD_MODES)}."
+        )
+    options: dict[str, Any] = {"mode": mode}
+    for key, least in (("window_bars", MIN_FOLD_BARS), ("step_bars", MIN_FOLD_BARS)):
+        if raw.get(key) is None:
+            raise ConfigError(f"walk_forward needs {key}, a whole number >= {least}.")
+        options[key] = _count(raw, key, least)
+        if options[key] < least:
+            raise ConfigError(f"walk_forward {key} must be >= {least}, got {options[key]}.")
+    options["embargo_bars"] = _count(raw, "embargo_bars", 0)
+    if request.get("no_split"):
+        raise ConfigError("walk_forward and no_split cannot be used together. Pick one.")
+    if request.get("test_start"):
+        raise ConfigError(
+            "walk_forward and test_start cannot be used together: the folds set the test periods."
+        )
+    return options
+
+
+def walk_forward_folds(
+    bars: int, mode: str, window_bars: int, step_bars: int, embargo_bars: int
+) -> list[dict[str, int]]:
+    """The folds over ``bars`` bar positions, in time order. Fold ``k`` trains on
+    ``[train_start, train_end)`` (the last ``window_bars`` bars when rolling, every bar from the
+    first when expanding), skips ``embargo_bars`` bars and tests on the next ``step_bars`` bars
+    ``[test_start, test_end)``; the next fold moves ``step_bars`` on, so the test periods follow
+    each other without a gap or an overlap. Only whole folds are made: the last bars that do not
+    fill a test period are not used. Raises :class:`ConfigError` when not one fold fits."""
+    need = window_bars + embargo_bars + step_bars
+    if bars < need:
+        raise ConfigError(
+            f"walk-forward needs at least window_bars + embargo_bars + step_bars = {need} bars, "
+            f"the range has {bars}. Lower them or widen the range."
+        )
+    folds = []
+    train_end = window_bars
+    while train_end + embargo_bars + step_bars <= bars:
+        test_start = train_end + embargo_bars
+        folds.append(
+            {
+                "train_start": 0 if mode == "expanding" else train_end - window_bars,
+                "train_end": train_end,
+                "test_start": test_start,
+                "test_end": test_start + step_bars,
+            }
+        )
+        train_end += step_bars
+    return folds
+
+
+def fold_stability(
+    chosen: Sequence[Combo | None],
+    objectives: Sequence[Sequence[float | None]],
+    names: Sequence[str],
+) -> dict[str, Any]:
+    """How far the choice holds from one fold to the next, from each fold's chosen parameters
+    (``None`` when it chose none) and the training objective of every combination in each fold
+    (``None`` when not eligible). ``stability_score`` is the share of consecutive folds that chose
+    the same parameters, ``param_changes`` counts how often each parameter's chosen value
+    changed, and ``rank_stability`` is the mean Spearman correlation of the objectives between
+    consecutive folds. A score is ``None`` when it is undefined (fewer than two consecutive folds
+    with a choice, or no correlation)."""
+    both = [(a, b) for a, b in itertools.pairwise(chosen) if a is not None and b is not None]
+    score = sum(1 for a, b in both if a == b) / len(both) if both else None
+    changes = {n: sum(1 for a, b in both if a.get(n) != b.get(n)) for n in names}
+    rhos = []
+    for x, y in itertools.pairwise(objectives):
+        common = [(a, b) for a, b in zip(x, y, strict=True) if a is not None and b is not None]
+        rho = spearman([a for a, _ in common], [b for _, b in common])
+        if rho is not None:
+            rhos.append(rho)
+    return {
+        "stability_score": score,
+        "param_changes": changes,
+        "rank_stability": sum(rhos) / len(rhos) if rhos else None,
+    }
+
+
+def _concat(tables: Sequence[Mapping[str, list[Any]]]) -> dict[str, list[Any]]:
+    columns: dict[str, list[Any]] = {}
+    for table in tables:
+        for name, values in table.items():
+            columns.setdefault(name, []).extend(values)
+    return columns
+
+
+def stitch_equity(tables: Sequence[Mapping[str, list[Any]]]) -> dict[str, list[Any]]:
+    """The test equity tables of the folds one after the other, with ``drawdown`` taken again
+    over the whole stitched curve (``equity / running peak - 1``). The folds run on chained cash,
+    so the curve has no jump between them."""
+    columns = _concat(tables)
+    if "equity" in columns and "drawdown" in columns:
+        peak = -math.inf
+        drawdown: list[float | None] = []
+        for value in columns["equity"]:
+            if value is None or not math.isfinite(value):
+                drawdown.append(None)
+                continue
+            peak = max(peak, value)
+            drawdown.append(value / peak - 1.0 if peak > 0 else 0.0)
+        columns["drawdown"] = drawdown
+    return columns
+
+
 def _precheck(
     settings: Settings,
     request: dict[str, Any],
@@ -597,6 +731,267 @@ def _precheck(
         return
     bars = backtest_service.precheck(settings, {**request, "params": params}, config)
     done.append({"index": index, "params": params, "bars": bars})
+
+
+def _mean(values: Sequence[float | None]) -> float | None:
+    known = [v for v in values if v is not None and math.isfinite(v)]
+    return sum(known) / len(known) if known else None
+
+
+#: Runs the ledger: ``(panel, weights, config dict) -> BacktestResult``.
+Simulate = Callable[[Any, Any, dict[str, Any]], Any]
+
+
+def _walk_forward(
+    folds: list[dict[str, int]],
+    times: Sequence[Any],
+    df: Any,
+    spec: AlphaSpec,
+    combos: Sequence[Combo],
+    base_config: dict[str, Any],
+    initial_cash: float,
+    simulate: Simulate,
+    objective: str,
+    min_trades: int,
+    threads: int,
+    token: Any,
+    report: Progress,
+) -> dict[str, Any]:
+    """Walk-forward over ``folds`` (Spec 12 section 3.2).
+
+    Each fold ranks every combination on its training window with a panel cut at the window's
+    last bar, so no bar after it (the embargo, the test period, later folds) reaches the alpha,
+    the ledger or the choice. Its first eligible step is its choice. Then each choice is tested
+    on its fold's test period with a panel cut at the period's last bar, the folds in time order
+    on chained cash: a fold starts with the equity the fold before it ended with. A fold with no
+    eligible step, or whose choice raises on the test period, holds no position there."""
+    total = len(combos) * len(folds)
+    seconds = dict.fromkeys(range(len(combos)), 0.0)
+    records: list[dict[str, Any]] = []
+    objectives: list[list[float | None]] = []
+    last: list[dict[str, Any]] = []
+    for number, fold in enumerate(folds, 1):
+        first, cut = times[fold["train_start"]], times[fold["train_end"] - 1]
+        panel = df.slice_time(None, cut)
+        config = {**base_config, "start": _iso(first), "end": _iso(cut)}
+        rows: list[dict[str, Any]] = []
+
+        def hand_out(index: int, params: Combo, number: int = number) -> None:
+            token.check()
+            done = (number - 1) * len(combos) + index
+            report(
+                "search",
+                100.0 * done / total,
+                f"fold {number}/{len(folds)} {index + 1}/{len(combos)} {params}",
+            )
+
+        def run(index: int, params: Combo, panel: Any = panel, config: Any = config) -> Step:
+            token.check()
+            started = time.monotonic()
+            row: dict[str, Any] = {
+                "index": index, "params": params, "error": None, "train": None, "test": None,
+                "train_metrics": None, "test_metrics": None, "trades": None, "eligible": False,
+            }  # fmt: skip
+            try:
+                frame = panel.slice_time()  # its own DataFrame: df['x'] = ... stays in it
+                result = simulate(frame, evaluate(spec, frame, params), config)
+            except CancelledError:
+                raise
+            except Exception as exc:  # stored in the step; the sweep goes on
+                row["error"] = f"{type(exc).__name__}: {exc}"
+            else:
+                metrics = dict(result.metrics)
+                trades = metrics.get("trades") or 0
+                row.update(train=metrics.get(objective), train_metrics=metrics, trades=trades)
+                row["eligible"] = row["train"] is not None and trades >= min_trades
+            return row, {}, time.monotonic() - started
+
+        def keep(
+            row: dict[str, Any], _results: dict[str, Any], took: float, rows: list[Any] = rows
+        ) -> None:
+            rows.append(row)
+            seconds[row["index"]] += took
+
+        _sweep(combos, threads, hand_out, run, keep)
+        rows.sort(key=lambda row: row["index"])
+        objectives.append([r["train"] if r["eligible"] else None for r in rows])
+        last = rank_steps(rows)
+        chosen = next((r for r in last if r["eligible"]), None)
+        records.append(
+            {
+                "fold": number,
+                "train_start": _iso(first),
+                "train_end": _iso(cut),
+                "train_bars": fold["train_end"] - fold["train_start"],
+                "test_start": _iso(times[fold["test_start"]]),
+                "test_end": _iso(times[fold["test_end"] - 1]),
+                "test_bars": fold["test_end"] - fold["test_start"],
+                "index": chosen["index"] if chosen else None,
+                "params": chosen["params"] if chosen else None,
+                "train": chosen["train"] if chosen else None,
+                "test": None,
+                "test_metrics": None,
+                "eligible": sum(1 for r in rows if r["eligible"]),
+                "errors": sum(1 for r in rows if r["error"] is not None),
+                "error": None,
+                "start_equity": None,
+                "end_equity": None,
+            }
+        )
+
+    cash = initial_cash
+    equity: list[dict[str, list[Any]]] = []
+    trades: list[dict[str, list[Any]]] = []
+    for record, fold in zip(records, folds, strict=True):
+        token.check()
+        report("test", 100.0, f"fold {record['fold']}/{len(folds)} out of sample")
+        if cash <= 0:
+            record["error"] = "no equity is left to test this fold"
+            continue
+        panel = df.slice_time(None, times[fold["test_end"] - 1])
+        weights = None
+        if record["params"] is not None:
+            try:
+                weights = evaluate(spec, panel, record["params"])
+            except CancelledError:
+                raise
+            except Exception as exc:  # the fold holds no position; the error is stored
+                record["error"] = f"{type(exc).__name__}: {exc}"
+        held = weights is not None
+        if weights is None:
+            weights = panel["close"] * 0.0
+        config = {
+            **base_config,
+            "start": record["test_start"],
+            "end": record["test_end"],
+            "initial_cash": cash,
+        }
+        result = simulate(panel, weights, config)
+        metrics = _finite(dict(result.metrics))
+        record["test_metrics"] = metrics
+        record["test"] = metrics.get(objective) if held else None
+        curve = backtest_service.iso_table(result.equity) or {}
+        record["start_equity"] = cash
+        if curve.get("equity"):
+            cash = curve["equity"][-1]
+        record["end_equity"] = cash
+        equity.append(curve)
+        trades.append(backtest_service.iso_table(result.trades) or {})
+
+    stitched = stitch_equity(equity)
+    values = [v for v in stitched.get("equity", []) if v is not None]
+    drawdowns = [v for v in stitched.get("drawdown", []) if v is not None]
+    tested = [r["test"] for r in records]
+    names = list(combos[0]) if combos else []
+    stability = fold_stability([r["params"] for r in records], objectives, names)
+    return {
+        "steps": last,
+        "seconds": seconds,
+        "equity": stitched,
+        "trades": _concat(trades),
+        "best_params": records[-1]["params"],
+        "best_train": _mean([r["train"] for r in records]),
+        "best_test": _mean(tested),
+        "split_time": records[0]["test_start"],
+        "walk_forward": {
+            "folds": records,
+            "evaluations": total,
+            "oos_start": records[0]["test_start"],
+            "oos_end": records[-1]["test_end"],
+            "oos_bars": sum(r["test_bars"] for r in records),
+            "unused_bars": len(times) - folds[-1]["test_end"],
+            "oos_total_return": values[-1] / initial_cash - 1.0 if values else None,
+            "oos_max_drawdown": min(drawdowns) if drawdowns else None,
+            "mean_test": _mean(tested),
+            "positive_test_folds": sum(1 for t in tested if t is not None and t > 0),
+            **stability,
+        },
+    }
+
+
+def _finish_walk_forward(
+    settings: Settings,
+    store: Store,
+    request: dict[str, Any],
+    run_id: str,
+    spec: AlphaSpec,
+    walk: dict[str, Any],
+    walked: dict[str, Any],
+    prechecks: list[dict[str, Any]],
+    whole: _core.BacktestConfig,
+    combos: Sequence[Combo],
+    objective: str,
+    min_trades: int,
+    bars: int,
+    warnings: list[str],
+    began: float,
+    token: Any,
+    report: Progress,
+) -> dict[str, Any]:
+    """Pre-check the last fold's choice, then store a walk-forward run: its summary with the
+    folds, the steps of the last fold's ranking, and the stitched out-of-sample ``equity`` and
+    ``trades`` series. No step artifacts are stored."""
+    steps: list[dict[str, Any]] = walked["steps"]
+    best = steps[0] if steps and steps[0]["rank"] == 1 else None
+    if best is not None and not any(c["index"] == best["index"] for c in prechecks):
+        token.check()
+        report("check", 100.0, "look-ahead pre-check of the best step")
+        _precheck(settings, request, whole, best["index"], best["params"], prechecks)
+    best_train, best_test = walked["best_train"], walked["best_test"]
+    warning = None
+    if (
+        best_train is not None
+        and best_test is not None
+        and (best_train > 0 and best_test < 0.5 * best_train)
+    ):
+        warning = "Ranking does not hold out of sample; treat the best parameters as untrustworthy."
+    summary: dict[str, Any] = {
+        "combinations": len(combos),
+        "in_sample_only": False,
+        "rank_correlation": None,
+        "best_train": best_train,
+        "best_test": best_test,
+        "test_percentile_of_best": None,
+        "warning": warning,
+        "objective": objective,
+        "label": None,
+        "split_time": walked["split_time"],
+        "min_trades": min_trades,
+        "eligible": sum(1 for s in steps if s["eligible"]),
+        "errors": sum(1 for s in steps if s["error"] is not None),
+        "top_k_artifacts": 0,
+        "walk_forward": {**walk, **walked["walk_forward"]},
+    }
+    summary = _finite(summary)
+    duration = int((time.monotonic() - began) * 1000)
+    diagnostics: dict[str, Any] = {
+        "bars": bars,
+        "combinations": len(combos),
+        "folds": len(walked["walk_forward"]["folds"]),
+        "prechecks": prechecks,
+    }
+    if warnings:
+        diagnostics["warnings"] = warnings
+    store.finish_run(
+        run_id,
+        "succeeded",
+        duration,
+        metrics=summary,
+        diagnostics=diagnostics,
+        series={"steps": steps, "equity": walked["equity"], "trades": walked["trades"]},
+        steps=_step_rows(steps, walked["seconds"]),
+    )
+    report("done", 100.0, "")
+    out: dict[str, Any] = {
+        "run_id": run_id,
+        "alpha": spec.name,
+        "summary": summary,
+        "best_params": walked["best_params"],
+        "duration_ms": duration,
+    }
+    if warnings:
+        out["warnings"] = warnings
+    return out
 
 
 def run_optimization(
@@ -647,12 +1042,14 @@ def run_optimization(
         split_instant(test_start)
     min_trades = _count(request, "min_trades", 10)
     top_k = _count(request, "top_k_artifacts", 5)
+    walk = walk_forward_options(request)
+    max_combos = int(request.get("max_combos", 5000))
     spec = backtest_service.resolve_alpha(settings, request)
     combos = expand_grid(
         spec,
         request.get("grid") or {},
         request.get("constraint"),
-        int(request.get("max_combos", 5000)),
+        max_combos,
     )
     dataset_id = backtest_service.dataset_for(settings, spec, request)
     profile_id = request.get("profile") or "binance_spot"
@@ -669,19 +1066,20 @@ def run_optimization(
             whole, risk,
         )  # fmt: skip
         split = _split_key(no_split, test_frac, test_start)
-        key = backtest_service.config_key(
-            {
-                **inputs,
-                "grid": request.get("grid") or {},
-                "combinations": combos,
-                "constraint": request.get("constraint"),
-                "split": split,
-                "objective": objective,
-                "min_trades": min_trades,
-                "top_k_artifacts": top_k,
-                "runner": RUNNER,
-            }
-        )
+        fields = {
+            **inputs,
+            "grid": request.get("grid") or {},
+            "combinations": combos,
+            "constraint": request.get("constraint"),
+            "split": split,
+            "objective": objective,
+            "min_trades": min_trades,
+            "top_k_artifacts": top_k,
+            "runner": RUNNER,
+        }
+        if walk is not None:  # a run without it keeps the hash it always had
+            fields["walk_forward"] = walk
+        key = backtest_service.config_key(fields)
     except Exception as exc:  # recorded as the run's failure below
         failure = exc
     if reuse and key is not None:
@@ -704,7 +1102,22 @@ def run_optimization(
         start = whole.start
         times = sorted(t for t in set(df["datetime"].to_list()) if start is None or t >= start)
         split_at: int | None = None
-        if not no_split:
+        folds: list[dict[str, int]] = []
+        if walk is not None:
+            folds = walk_forward_folds(
+                len(times),
+                walk["mode"],
+                walk["window_bars"],
+                walk["step_bars"],
+                walk["embargo_bars"],
+            )
+            if len(combos) * len(folds) > max_combos:
+                raise ConfigError(
+                    f"walk-forward runs {len(combos)} combinations on {len(folds)} folds, "
+                    f"{len(combos) * len(folds)} evaluations, more than max_combos={max_combos}. "
+                    "Narrow the grid, raise step_bars or raise max_combos deliberately."
+                )
+        elif not no_split:
             if test_start:
                 instant = split_instant(test_start)
                 split_at = next((i for i, t in enumerate(times) if t >= instant), None)
@@ -733,6 +1146,29 @@ def run_optimization(
             raise
         except Exception as exc:  # the first combination's own error, stored in its step
             first_error = f"{type(exc).__name__}: {exc}"
+
+        if walk is not None:
+
+            def simulate(frame: Any, weights: Any, config: dict[str, Any]) -> Any:
+                return _core.simulate(
+                    frame,
+                    weights,
+                    profile,
+                    config=_core.BacktestConfig.from_dict({**config, "check": False}),
+                    risk=risk,
+                    instruments=sizes,
+                    cancel=token,
+                    sectors=sectors,
+                )
+
+            walked = _walk_forward(
+                folds, times, df, spec, combos, base_config, whole.initial_cash, simulate,
+                objective, min_trades, threads, token, report,
+            )  # fmt: skip
+            return _finish_walk_forward(
+                settings, store, request, run_id, spec, walk, walked, prechecks, whole, combos,
+                objective, min_trades, len(times), warnings, began, token, report,
+            )  # fmt: skip
 
         steps: list[dict[str, Any]] = []
         seconds: dict[int, float] = {}

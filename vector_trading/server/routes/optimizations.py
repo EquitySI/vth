@@ -1,4 +1,4 @@
-"""Optimizations: grid search with a train/test split (Spec 12)."""
+"""Optimizations: grid search with a train/test split or walk-forward folds (Spec 12)."""
 
 from __future__ import annotations
 
@@ -21,6 +21,16 @@ from vector_trading.services.store import new_run_id
 
 router = APIRouter(tags=["optimizations"])
 
+
+def _request(body: OptimizeRequest) -> dict[str, Any]:
+    """The request of a body. ``walk_forward`` is left out when not given, so a run without it
+    stores the request (and so the identity) it always had."""
+    request = body.model_dump(by_alias=True)
+    if request.get("walk_forward") is None:
+        request.pop("walk_forward", None)
+    return request
+
+
 SORTS = {"rank", "train", "test", "trades"}
 
 
@@ -33,14 +43,14 @@ def _run(ctx: Context, run_id: str) -> dict[str, Any]:
 
 @router.post("/optimizations/preview", response_model=OptimizePreview)
 def preview(body: OptimizeRequest, ctx: Context = Depends(get_context)) -> dict[str, Any]:
-    return optimize_service.preview(ctx.settings, body.model_dump(by_alias=True))
+    return optimize_service.preview(ctx.settings, _request(body))
 
 
 @router.post("/optimizations", response_model=JobStarted, status_code=202)
 def start(body: OptimizeRequest, ctx: Context = Depends(get_context)) -> JobStarted:
     if not body.alpha and not body.source:
         raise ConfigError("send an 'alpha' name or the editor 'source' to optimize.")
-    request = body.model_dump(by_alias=True)
+    request = _request(body)
     if not body.dataset:
         spec = backtest_service.resolve_alpha(ctx.settings, request)
         backtest_service.require_data(spec, request)
@@ -59,14 +69,16 @@ def start(body: OptimizeRequest, ctx: Context = Depends(get_context)) -> JobStar
             progress=progress,
             run_id=run_id,
         )
-        return {
-            "run_id": result["run_id"],
-            "summary": {
-                "best_params": result["best_params"],
-                "rank_correlation": result["summary"].get("rank_correlation"),
-                "warning": result["summary"].get("warning"),
-            },
+        summary = {
+            "best_params": result["best_params"],
+            "rank_correlation": result["summary"].get("rank_correlation"),
+            "warning": result["summary"].get("warning"),
         }
+        walked = result["summary"].get("walk_forward")
+        if walked is not None:
+            summary["folds"] = len(walked["folds"])
+            summary["stability_score"] = walked["stability_score"]
+        return {"run_id": result["run_id"], "summary": summary}
 
     job = ctx.jobs.submit("optimization", f"optimize {body.alpha or 'editor'}", work)
     return JobStarted(job_id=job.id, run_id=run_id)

@@ -44,7 +44,7 @@ def _reuse_notice(env: Env, result: dict[str, Any]) -> None:
 EXPERIMENT_KEYS = (
     "alpha", "source", "data", "profile", "start", "end", "symbols", "objective",
     "min_trades", "test_frac", "test_start", "no_split", "max_combos", "top_k_artifacts",
-    "jobs", "grid", "constraint", "backtest", "risk", "instruments",
+    "jobs", "grid", "constraint", "backtest", "risk", "instruments", "walk_forward",
 )  # fmt: skip
 _TEXT = ("alpha", "source", "data", "profile", "objective", "constraint", "start", "end",
          "test_start", "instruments")  # fmt: skip
@@ -153,6 +153,43 @@ def _experiment(path: str) -> dict[str, Any]:
         if problem:
             raise ConfigError(f"--config: '{key}' in {path} {problem}, got {value!r}.")
     return {k: v for k, v in loaded.items() if v is not None}
+
+
+def _folds_text(walked: dict[str, Any]) -> str:
+    """The walk-forward folds (Spec 12 section 3.2): each fold's choice and its out-of-sample
+    objective, then the stability of the choice."""
+    rows = [
+        {
+            "fold": f["fold"],
+            "train": f"{f['train_start'][:16]} .. {f['train_end'][:16]}",
+            "test": f"{f['test_start'][:16]} .. {f['test_end'][:16]}",
+            "params": f["params"] if f["params"] is not None else "none eligible",
+            "train_obj": f["train"],
+            "test_obj": f["test"],
+        }
+        for f in walked["folds"]
+    ]
+    table = render.table(
+        rows,
+        [
+            ("fold", "Fold", "r"),
+            ("train", "Train", "l"),
+            ("test", "Test", "l"),
+            ("params", "Chosen params", "l"),
+            ("train_obj", "Train", "r"),
+            ("test_obj", "Test", "r"),
+        ],
+    )
+    stability = render.record(
+        [
+            ("stability_score", walked.get("stability_score")),
+            ("rank_stability", walked.get("rank_stability")),
+            ("oos_total_return", walked.get("oos_total_return")),
+            ("oos_max_drawdown", walked.get("oos_max_drawdown")),
+            ("positive_test_folds", walked.get("positive_test_folds")),
+        ]
+    )
+    return "Walk-forward folds\n" + table + "\n" + stability
 
 
 def _csv_text(value: Any) -> str | None:
@@ -520,9 +557,12 @@ def add(app: typer.Typer) -> None:
         flags: dict[str, Any],
         instruments: str | None = None,
         unsafe: bool = False,
+        walk: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """The optimize request: the experiment file (when ``--config`` names a ``.yaml`` or
-        ``.yml`` file) with the flags over it, then the defaults of Spec 13 section 4.4."""
+        ``.yml`` file) with the flags over it, then the defaults of Spec 13 section 4.4.
+        ``walk`` holds the walk-forward flags given (``None`` values left out); with none given
+        and no ``walk_forward`` in the file the request has no ``walk_forward`` key."""
         exp: dict[str, Any] = {}
         experiment: str | None = None
         if _is_experiment(config):
@@ -577,6 +617,14 @@ def add(app: typer.Typer) -> None:
             top_k_artifacts=pick(top_k_artifacts, "top_k_artifacts", 5),
             jobs=pick(jobs, "jobs", 1),
         )
+        given = {k: v for k, v in (walk or {}).items() if v is not None}
+        if given or exp.get("walk_forward") is not None:
+            if "mode" not in given and exp.get("walk_forward") is None:
+                raise ConfigError(
+                    "--window-bars, --step-bars and --embargo-bars need --walk-forward rolling "
+                    "or --walk-forward expanding."
+                )
+            request["walk_forward"] = {**(exp.get("walk_forward") or {}), **given}
         return request
 
     @cmd(app, "optimize", "vt.optimize.v1", stream=True)
@@ -622,6 +670,26 @@ def add(app: typer.Typer) -> None:
                 help="Combinations run at once, on threads (default 1, at most VT_MAX_JOBS).",
             ),
         ] = None,
+        walk_forward: Annotated[
+            str | None,
+            typer.Option(
+                "--walk-forward",
+                help="Walk-forward folds instead of one split: rolling or expanding training "
+                "windows.",
+            ),
+        ] = None,
+        window_bars: Annotated[
+            int | None,
+            typer.Option(help="Walk-forward: bars of each training window (at least 10)."),
+        ] = None,
+        step_bars: Annotated[
+            int | None,
+            typer.Option(help="Walk-forward: bars of each test fold; folds move on by this."),
+        ] = None,
+        embargo_bars: Annotated[
+            int | None,
+            typer.Option(help="Walk-forward: bars skipped between training and test (0)."),
+        ] = None,
         top: Annotated[int, typer.Option(help="Rows of the ranking to print.")] = 10,
         preview: Annotated[
             bool, typer.Option("--preview", help="Only count and sample the combinations.")
@@ -651,7 +719,7 @@ def add(app: typer.Typer) -> None:
         rerun: Rerun = False,
         unsafe_imports: c.UnsafeImports = False,
     ) -> Result:
-        """Sweep alpha parameters with a train/test split."""
+        """Sweep alpha parameters with a train/test split or walk-forward folds."""
         from vector_trading.services import backtest as backtest_service
         from vector_trading.services import optimize as optimize_service
         from vector_trading.services.store import new_run_id
@@ -682,6 +750,12 @@ def add(app: typer.Typer) -> None:
             flags,
             instruments,
             unsafe_imports,
+            {
+                "mode": walk_forward,
+                "window_bars": window_bars,
+                "step_bars": step_bars,
+                "embargo_bars": embargo_bars,
+            },
         )
         threads = request.pop("jobs")
         if preview:
@@ -736,8 +810,15 @@ def add(app: typer.Typer) -> None:
             "failed": failed,
         }
 
+        walked = summary.get("walk_forward")
+
         def text() -> str:
             split = label if label else f"train/test, test from {summary.get('split_time')}"
+            if walked:
+                split = (
+                    f"walk-forward {walked['mode']}, {len(walked['folds'])} folds, "
+                    f"out of sample from {walked['oos_start']}"
+                )
             head = render.record(
                 [
                     ("run", run_id),
@@ -778,8 +859,12 @@ def add(app: typer.Typer) -> None:
                     failed,
                     [("index", "Step", "r"), ("params", "Params", "l"), ("error", "Error", "l")],
                 )
+            if walked:
+                title = f"Ranking of the last training window (top {len(shown)})"
+                columns = [col for col in columns if col[0] != "test"]
             return render.join(
                 head,
+                _folds_text(walked) if walked else "",
                 title + "\n" + render.table(rows, columns),
                 errors,
                 render.warning(summary["warning"]) if summary.get("warning") else "",
