@@ -1,0 +1,494 @@
+"""A failing ``data import`` leaves the dataset of the same id as it was (issue 466).
+
+The import is checked in a temporary file next to the dataset and put in place only when the
+loader accepts it, so the old file keeps its bytes, fingerprint and listing whether the import
+fails on its content, its size, its name, a write or an interrupt. This holds for a person's own
+path import, standard input, the gateway and the upload route.
+"""
+
+from __future__ import annotations
+
+import base64
+import errno
+import hashlib
+import io
+import json
+import os
+import resource
+import stat
+import subprocess
+import sys
+import threading
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+import pytest
+
+pytest.importorskip(
+    "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
+)
+
+from vector_trading.errors import ConfigError, DataError
+from vector_trading.services import data
+from vector_trading.services.settings import Settings
+
+pytestmark = pytest.mark.integration
+
+VTH = str(Path(sys.executable).parent / "vth")
+REFUSED = "cannot name a file here"
+JUNK = b"this is not a panel file"
+START = datetime(2026, 1, 1, 0, 1, tzinfo=UTC)
+MINUTE = timedelta(minutes=1)
+
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, so it is a person's own local call (the
+# ``local`` helper of tests/cli/test_data_validate.py). Its stdout and stderr stay apart.
+TERMINAL = """\
+import os, pty, sys
+out, err = os.dup(1), os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(err, 2)
+    os.execv(sys.argv[1], sys.argv[1:])
+os.close(out)
+os.close(err)
+while True:
+    try:
+        if not os.read(fd, 65536):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    for name in ("data", "alphas", "profiles"):
+        (tmp_path / name).mkdir()
+    return tmp_path
+
+
+@pytest.fixture
+def settings(home: Path) -> Settings:
+    return Settings(
+        home=home, data_dir=home / "data", alphas_dir=home / "alphas",
+        profiles_dir=home / "profiles", db_path=home / "data" / "vt.sqlite", max_jobs=1,
+        max_upload_mb=1,
+    ).ensure()  # fmt: skip
+
+
+def _panel(bars: int, price: float = 100.0) -> pl.DataFrame:
+    rows: dict[str, list[Any]] = {k: [] for k in data.REQUIRED}
+    for i in range(bars):
+        for j, symbol in enumerate(("AAA", "BBB")):
+            close = price + i + j
+            rows["datetime"].append(START + MINUTE * i)
+            rows["symbol"].append(symbol)
+            rows["open"].append(close)
+            rows["high"].append(close + 1)
+            rows["low"].append(close - 1)
+            rows["close"].append(close)
+            rows["volume"].append(1000.0)
+    return pl.DataFrame(rows)
+
+
+def _bytes(frame: pl.DataFrame, suffix: str) -> bytes:
+    buffer = io.BytesIO()
+    if suffix == ".parquet":
+        frame.write_parquet(buffer)
+    else:
+        frame.write_csv(buffer)
+    return buffer.getvalue()
+
+
+GOOD = {s: _bytes(_panel(30), s) for s in (".parquet", ".csv")}
+OTHER = {s: _bytes(_panel(40, 200.0), s) for s in (".parquet", ".csv")}
+NOT_PANEL = {s: _bytes(_panel(30).drop("volume"), s) for s in (".parquet", ".csv")}
+
+
+def _env(home: Path) -> dict[str, str]:
+    environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+    environ["HOME"] = str(home)
+    return environ
+
+
+def _vth(
+    home: Path, *args: str, stdin: str | None = None, **kw: Any
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [VTH, *args, "--home", str(home)], input=stdin, capture_output=True, text=True,
+        env=_env(home), timeout=600, stdin=None if stdin is not None else subprocess.DEVNULL, **kw,
+    )  # fmt: skip
+
+
+def _local(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """``vth`` typed by a person on a real pseudo-terminal."""
+    return subprocess.run(
+        [sys.executable, "-c", TERMINAL, VTH, *args, "--home", str(home)], capture_output=True,
+        text=True, env=_env(home), stdin=subprocess.DEVNULL, timeout=600,
+    )  # fmt: skip
+
+
+def _files(home: Path) -> dict[str, bytes]:
+    """Every file in the data directory (a leftover temporary would show here)."""
+    paths = sorted((home / "data").iterdir())
+    kept = [p for p in paths if p.is_file() and not p.name.startswith("vt.sqlite")]
+    return {p.name: p.read_bytes() for p in kept}
+
+
+def _show(home: Path, dataset_id: str = "keep") -> dict[str, Any]:
+    done = _vth(home, "data", "show", dataset_id, "--json")
+    assert done.returncode == 0, done.stdout + done.stderr
+    out: dict[str, Any] = json.loads(done.stdout)["data"]
+    return out
+
+
+def _sha(content: bytes) -> str:
+    return "vt1:" + hashlib.sha256(content).hexdigest()
+
+
+def _keep(home: Path, suffix: str = ".parquet") -> tuple[dict[str, bytes], dict[str, Any]]:
+    """A good dataset ``keep`` imported by stdin; its files and what ``data show`` reports."""
+    content = GOOD[suffix]
+    text = base64.b64encode(content).decode() if suffix == ".parquet" else content.decode()
+    packed = ("--base64",) if suffix == ".parquet" else ()
+    done = _vth(
+        home, "data", "import", "-", "--id", "keep", "--filename", f"k{suffix}", *packed,
+        stdin=text,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr
+    shown = _show(home)
+    assert shown["fingerprint"] == _sha(content)
+    return _files(home), shown
+
+
+def _unchanged(home: Path, before: tuple[dict[str, bytes], dict[str, Any]]) -> None:
+    files, shown = before
+    assert _files(home) == files
+    assert _show(home) == shown
+    listed = json.loads(_vth(home, "data", "list", "--json").stdout)["data"]
+    assert "keep" in json.dumps(listed)
+
+
+# ---- the issue's functional test: path (a person's terminal) and stdin, real vth -------------
+
+
+@pytest.mark.parametrize("suffix", [".parquet", ".csv"])
+def test_a_bad_file_by_path_keeps_the_dataset(home: Path, suffix: str) -> None:
+    before = _keep(home, suffix)
+    bad = home / f"bad{suffix}"
+    bad.write_bytes(JUNK if suffix == ".parquet" else NOT_PANEL[suffix])
+    done = _local(home, "data", "import", str(bad), "--id", "keep", "--json")
+    assert done.returncode != 0
+    error = json.loads(done.stdout)["error"]
+    assert REFUSED not in error["message"]  # it reached the file, not the caller check
+    assert error["code"] == "DATA_ERROR", error
+    assert ".tmp" not in error["message"]
+    _unchanged(home, before)
+
+
+@pytest.mark.parametrize("suffix", [".parquet", ".csv"])
+def test_a_bad_file_by_stdin_keeps_the_dataset(home: Path, suffix: str) -> None:
+    before = _keep(home, suffix)
+    argv: tuple[str, ...] = ()
+    text = NOT_PANEL[".csv"].decode()
+    if suffix == ".parquet":
+        argv, text = ("--base64",), base64.b64encode(JUNK).decode()
+    done = _vth(
+        home, "data", "import", "-", "--id", "keep", "--filename", f"b{suffix}", *argv, "--json",
+        stdin=text,
+    )  # fmt: skip
+    assert done.returncode != 0
+    assert json.loads(done.stdout)["error"]["code"] == "DATA_ERROR"
+    _unchanged(home, before)
+
+
+def test_the_error_names_the_dataset_file_not_a_temporary(home: Path) -> None:
+    before = _keep(home)
+    done = _vth(
+        home, "data", "import", "-", "--id", "keep", "--filename", "b.parquet", "--base64",
+        "--json", stdin=base64.b64encode(JUNK).decode(),
+    )  # fmt: skip
+    message = json.loads(done.stdout)["error"]["message"]
+    assert message.startswith("cannot read keep.parquet: ")
+    _unchanged(home, before)
+
+
+def test_a_write_that_fails_part_way_keeps_the_dataset(home: Path) -> None:
+    """A file size limit stops the write of a valid, larger panel half way (as a full disk
+    does); the old dataset keeps its bytes."""
+    before = _keep(home)
+    big = _bytes(_panel(3000), ".parquet")
+    limit = len(GOOD[".parquet"]) * 2
+    assert len(big) > limit
+
+    def cap() -> None:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+
+    done = _vth(
+        home, "data", "import", "-", "--id", "keep", "--filename", "b.parquet", "--base64",
+        "--json", stdin=base64.b64encode(big).decode(), preexec_fn=cap,
+    )  # fmt: skip
+    assert done.returncode != 0, done.stdout
+    _unchanged(home, before)
+
+
+# ---- the gateway and the upload route -------------------------------------------------------
+
+
+def test_the_gateway_keeps_the_dataset(home: Path, settings: Settings) -> None:
+    from vector_trading.cli import runner
+    from vector_trading.cli.main import root_command
+
+    before = _keep(home)
+    argv = ["data", "import", "-", "--id", "keep", "--filename", "x.parquet", "--base64"]
+    shared = runner.Shared(settings)
+    out = runner.run_in_process(
+        root_command(), [*argv, "--json"], shared=shared, stdin=base64.b64encode(JUNK).decode()
+    )
+    assert out["ok"] is False and out["error"]["code"] == "DATA_ERROR", out
+    _unchanged(home, before)
+
+
+@pytest.fixture
+def client(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    from fastapi.testclient import TestClient
+
+    from vector_trading.server.app import create_app
+    from vector_trading.services import completion
+
+    monkeypatch.setattr(completion, "warm_up", lambda: None)
+    monkeypatch.delenv("VT_SCHEDULER", raising=False)
+    monkeypatch.delenv("VT_BOT_ID", raising=False)
+    with TestClient(create_app(settings, scheduler=False)) as test_client:
+        test_client.headers.update({"Sec-Fetch-Site": "same-origin", "Host": "localhost:8000"})
+        yield test_client
+
+
+def _upload(client: Any, name: str, content: bytes) -> Any:
+    return client.post(
+        "/api/v1/datasets/upload", data={"dataset_id": "keep"},
+        files={"file": (name, content, "application/octet-stream")},
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [("x.parquet", JUNK), ("x.parquet", NOT_PANEL[".parquet"]), ("x.csv", NOT_PANEL[".csv"])],
+)
+def test_the_upload_route_keeps_the_dataset(
+    home: Path, client: Any, name: str, content: bytes
+) -> None:
+    before = _keep(home)
+    answer = _upload(client, name, content)
+    assert answer.status_code == 422, answer.text
+    _unchanged(home, before)
+    assert client.get("/api/v1/datasets/keep").json()["fingerprint"] == before[1]["fingerprint"]
+
+
+def test_the_upload_route_still_replaces_with_a_good_file(home: Path, client: Any) -> None:
+    _keep(home)
+    answer = _upload(client, "x.parquet", OTHER[".parquet"])
+    assert answer.status_code == 201, answer.text
+    assert answer.json()["fingerprint"] == _sha(OTHER[".parquet"])
+    assert _files(home) == {"keep.parquet": OTHER[".parquet"]}
+
+
+# ---- every failure of the service, both suffixes --------------------------------------------
+
+
+def _seed(settings: Settings, suffix: str) -> dict[str, bytes]:
+    data.save_upload(settings, "keep", f"k{suffix}", GOOD[suffix])
+    return _files(settings.home)
+
+
+FAILURES = [
+    pytest.param("x.parquet", JUNK, DataError, id="bad-parquet"),
+    pytest.param("x.csv", JUNK + b"\n1,2\n", DataError, id="bad-csv"),
+    pytest.param("x.parquet", NOT_PANEL[".parquet"], DataError, id="not-a-panel-parquet"),
+    pytest.param("x.csv", NOT_PANEL[".csv"], DataError, id="not-a-panel-csv"),
+    pytest.param("x.txt", GOOD[".csv"], DataError, id="wrong-suffix"),
+    pytest.param("x.parquet", b"0" * 1_000_001, DataError, id="too-large"),
+]
+
+
+@pytest.mark.parametrize("existing", [".parquet", ".csv"])
+@pytest.mark.parametrize(("name", "content", "error"), FAILURES)
+def test_every_failure_keeps_the_dataset(
+    settings: Settings, existing: str, name: str, content: bytes, error: type[Exception]
+) -> None:
+    before = _seed(settings, existing)
+    info = data.dataset_info(settings, "keep")
+    with pytest.raises(error):
+        data.save_upload(settings, "keep", name, content)
+    assert _files(settings.home) == before
+    assert data.dataset_info(settings, "keep") == info
+
+
+def test_a_bad_id_writes_nothing(settings: Settings) -> None:
+    before = _seed(settings, ".parquet")
+    with pytest.raises(ConfigError):
+        data.save_upload(settings, "../keep", "x.parquet", GOOD[".parquet"])
+    assert _files(settings.home) == before
+
+
+def test_the_size_limit_and_its_message_are_unchanged(settings: Settings) -> None:
+    with pytest.raises(DataError, match=r"^the file is larger than 1 MB\.$"):
+        data.save_upload(settings, "keep", "x.csv", b"x" * 1_000_001)
+    assert _files(settings.home) == {}
+
+
+@pytest.mark.parametrize("raised", [KeyboardInterrupt, SystemExit, MemoryError])
+def test_an_interrupt_during_the_check_keeps_the_dataset(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, raised: type[BaseException]
+) -> None:
+    before = _seed(settings, ".parquet")
+
+    def stop(*args: Any, **kwargs: Any) -> Any:
+        raise raised()
+
+    monkeypatch.setattr(data, "to_panel", stop)
+    with pytest.raises(raised):
+        data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
+    assert _files(settings.home) == before
+
+
+@pytest.mark.parametrize(
+    ("owner", "name"), [(os, "replace"), (data, "fingerprint_file"), (data, "_utc_ns")]
+)
+def test_a_failure_before_the_file_is_in_place_keeps_the_dataset(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, owner: Any, name: str
+) -> None:
+    """The replace itself, or the facts of the new file, fails (a full disk, a bug)."""
+    before = _seed(settings, ".parquet")
+    calls = [0]
+    real = getattr(owner, name)
+
+    def full(*args: Any, **kwargs: Any) -> Any:
+        calls[0] += 1
+        if name == "_utc_ns" and calls[0] == 1:  # the check's own call; the facts' call fails
+            return real(*args, **kwargs)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(owner, name, full)
+    with pytest.raises(OSError, match="No space left"):
+        data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
+    monkeypatch.undo()
+    assert _files(settings.home) == before
+
+
+# ---- the temporary: never seen, never left, the very bytes installed ------------------------
+
+
+def test_the_temporary_is_never_listed_read_or_cached(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(settings, ".parquet")
+    seen: list[Any] = []
+    check = data.to_panel
+
+    def watch(frame: pl.DataFrame, *args: Any, **kwargs: Any) -> Any:
+        if seen:  # the panel cache's own call below
+            return check(frame, *args, **kwargs)
+        assert len(list(settings.data_dir.iterdir())) == 2  # the dataset and the temporary
+        seen.append([d["id"] for d in data.list_datasets(settings)])
+        seen.append(data.dataset_info(settings, "keep")["fingerprint"])
+        data.load_panel(settings, "keep")
+        seen.append(sorted({key[0] for key in data._PANELS}))
+        return check(frame, *args, **kwargs)
+
+    monkeypatch.setattr(data, "to_panel", watch)
+    data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
+    keep = str(settings.data_dir / "keep.parquet")
+    assert seen == [["keep"], _sha(GOOD[".parquet"]), [keep]]
+    assert _files(settings.home) == {"keep.parquet": OTHER[".parquet"]}
+
+
+def test_success_installs_the_checked_bytes_and_clears_the_cache(settings: Settings) -> None:
+    _seed(settings, ".parquet")
+    assert len(data.load_panel(settings, "keep")) == 60
+    info = data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
+    assert info == data.dataset_info(settings, "keep")
+    assert info["fingerprint"] == _sha(OTHER[".parquet"]) and info["file"] == "keep.parquet"
+    assert info["rows"] == 80
+    assert len(data.load_panel(settings, "keep")) == 80
+    assert _files(settings.home) == {"keep.parquet": OTHER[".parquet"]}
+
+
+def test_two_imports_of_one_id_at_once_leave_one_whole_file(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(settings, ".parquet")
+    check = data.to_panel
+    calls: list[int] = []
+
+    def meanwhile(frame: pl.DataFrame, *args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:  # the first import is half way: a second one runs to the end
+            worker = threading.Thread(
+                target=data.save_upload, args=(settings, "keep", "y.parquet", GOOD[".parquet"])
+            )
+            worker.start()
+            worker.join()
+            assert _files(settings.home) == {"keep.parquet": GOOD[".parquet"], **_temp(settings)}
+        return check(frame, *args, **kwargs)
+
+    monkeypatch.setattr(data, "to_panel", meanwhile)
+    data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
+    assert len(calls) == 2
+    assert _files(settings.home) == {"keep.parquet": OTHER[".parquet"]}
+
+
+def _temp(settings: Settings) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in settings.data_dir.iterdir() if p.name.endswith(".tmp")}
+
+
+# ---- what the old direct write gave: modes and a symlinked dataset ---------------------------
+
+
+@pytest.fixture
+def umask() -> Iterator[None]:
+    old = os.umask(0o027)
+    try:
+        yield
+    finally:
+        os.umask(old)
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+def test_a_new_dataset_gets_the_umask_mode(settings: Settings, umask: None) -> None:
+    data.save_upload(settings, "keep", "x.parquet", GOOD[".parquet"])
+    assert _mode(settings.data_dir / "keep.parquet") == 0o640
+
+
+def test_an_existing_dataset_keeps_its_mode(settings: Settings, umask: None) -> None:
+    _seed(settings, ".parquet")
+    os.chmod(settings.data_dir / "keep.parquet", 0o604)
+    data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
+    assert _mode(settings.data_dir / "keep.parquet") == 0o604
+
+
+def test_a_symlinked_dataset_stays_a_link_to_the_new_bytes(settings: Settings) -> None:
+    store = settings.home / "store"
+    store.mkdir()
+    real = store / "real.parquet"
+    real.write_bytes(GOOD[".parquet"])
+    link = settings.data_dir / "keep.parquet"
+    link.symlink_to(real)
+    with pytest.raises(DataError):
+        data.save_upload(settings, "keep", "x.parquet", JUNK)
+    assert real.read_bytes() == GOOD[".parquet"] and link.is_symlink()
+    info = data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
+    assert link.is_symlink() and os.readlink(link) == str(real)
+    assert real.read_bytes() == OTHER[".parquet"]
+    assert info["file"] == "keep.parquet" and info["fingerprint"] == _sha(OTHER[".parquet"])
+    assert sorted(p.name for p in store.iterdir()) == ["real.parquet"]
+    assert sorted(p.name for p in settings.data_dir.iterdir()) == ["keep.parquet"]
