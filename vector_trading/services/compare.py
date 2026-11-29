@@ -51,12 +51,15 @@ def compare_backtest(
     cancel: Any = None,
     progress: Progress | None = None,
     store: Store | None = None,
+    results: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run the alpha raw and managed, and a benchmark, on one panel.
 
     With a ``store`` the comparison is stored as one run of kind ``compare``: its ``raw``,
     ``managed`` and ``benchmark`` variants are artifacts (Spec 12 section 5.3), each a ``result``
     JSON and its ``equity``, ``trades`` and ``positions`` tables. Without one nothing is stored.
+    A ``results`` mapping receives each variant's ``BacktestResult`` by variant name (the public
+    ``compare()``); the returned dict is the same with or without it.
     """
     report: Progress = progress or (lambda stage, percent, label: None)
     token = cancel or _core.CancelToken()
@@ -96,7 +99,7 @@ def compare_backtest(
     try:
         variants, tables = _simulate_variants(
             df, request, spec, profile, config, user_risk, raw_risk, sectors, chosen, token,
-            report,
+            report, results,
         )  # fmt: skip
         result: dict[str, Any] = {
             "alpha": spec.name,
@@ -156,6 +159,7 @@ def _simulate_variants(
     chosen: str,
     token: Any,
     report: Progress,
+    results: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, dict[str, dict[str, list[Any]]]]]:
     """``(variants, tables)``: each variant's metrics, diagnostics and events, and its tables."""
     report("alpha", 20.0, spec.name)
@@ -182,6 +186,8 @@ def _simulate_variants(
             cancel=token,
             sectors=sectors if name != "benchmark" else None,
         )
+        if results is not None:
+            results[name] = result
         variants[name] = {
             "metrics": result.metrics,
             "diagnostics": result.diagnostics,
