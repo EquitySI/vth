@@ -287,8 +287,9 @@ every kind (backtest, optimize, compare; `services/backtest.py` `run_inputs`):
   any source loaded with `--unsafe-imports`; any source loaded in the process that reaches past
   the alpha API (an AST walk of the text: `vector_trading` only as `ta`, `register_alpha`,
   `register_ta`, `DataFrame`, `Series`; `ta` only to call an operator or for `register_ta` and
-  `Series`; an operator only called; no `getattr`, `setattr`, `vars` and the like; anything the
-  walk cannot follow counts); and any error while building the identity. The walk applies to
+  `Series`; an operator only called; `ta.CUSTOM` only as `"<name>" in ta.CUSTOM` or `not in`,
+  the guard alpha files use before `register_ta`; no `getattr`, `setattr`, `vars` and the like;
+  anything the walk cannot follow counts); and any error while building the identity. The walk applies to
   every loaded source, not only to operator files, because another file that writes to an
   operator (`ta.ts_k.k = 3`) or reads the engine's internals changes what an operator does.
 - Nothing runs to build it: no user code, no file read, no source text or secret stored (names
@@ -317,6 +318,19 @@ The web UI (Studio and Optimize) has a **Run again** box, off by default, that a
 shows which stored run was reused from the result's `reused` and `run_id` fields. In the TUI, `r`
 on the Alphas screen reuses and `F` adds `--rerun`; the job line says `reused stored run <id>`.
 Both go through the same `vth backtest` / `vth optimize` commands (the web through the gateway).
+Below the `md` width the Studio side panel stacks under the editor, so the box and the notice fit
+on a phone.
+
+Checked (temporary home, `vth data sample`, network cut with `unshare -rn`, server on
+127.0.0.1 only): `vth backtest -a uses_op -d sample_panel --json` twice gives the same run with
+`reused: true` and the notice `reused run <id> (identical inputs; --rerun runs it again)`; after
+a constant in the operator's own file changed, the next run is new with a different
+`total_return` (0.043630, then -0.074452); an operator registered as a callable object runs
+again every time with `not_reused`; `--rerun` gives a new run. The same sequence through
+`POST /api/v1/cli/stream` and `POST /api/v1/cli` on `vth serve` (the path the web uses) reuses,
+reruns, and after the file changed and the server restarted gives a new run. Tests:
+`tests/python/test_operator_identity.py`, `web/src/components/RerunControl.test.tsx`,
+`cargo test` in `apps/tui`.
 
 ### 5.3 Schema
 

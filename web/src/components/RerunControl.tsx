@@ -32,7 +32,7 @@ export function ReusedNotice({ view, link }: { view: Pick<JobView, "state" | "re
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded border border-line bg-panel2 px-2 py-1.5 text-xs">
       <History size={12} className="shrink-0 text-accent" />
-      <span className="min-w-0 break-all">{t("rerun.reused", { id })}</span>
+      <span className="min-w-0 break-words">{t("rerun.reused", { id })}</span>
       {link && <Link className="text-accent" to={link(id)}>{t("rerun.open")}</Link>}
     </div>
   );

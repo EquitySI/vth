@@ -224,8 +224,8 @@ export function Studio() {
   if (!name) return <AlphaPicker onPick={(n) => nav(`/alphas/${n}`)} />;
 
   return (
-    <div className="flex h-full">
-      <div className="flex min-w-0 flex-1 flex-col">
+    <div className="flex h-full flex-col overflow-auto md:flex-row md:overflow-hidden">
+      <div className="flex min-h-[32rem] min-w-0 flex-1 flex-col md:min-h-0">
         <div className="flex items-center justify-between border-b border-line px-4 py-2">
           <div className="flex items-center gap-2">
             <Link to="/alphas" className="text-muted hover:text-fg">{t("nav.alphas")}</Link>
@@ -337,7 +337,7 @@ export function Studio() {
         </div>
       </div>
 
-      <aside className="w-72 shrink-0 space-y-4 overflow-auto border-l border-line bg-panel p-4">
+      <aside className="w-full shrink-0 space-y-4 border-t border-line bg-panel p-4 md:w-72 md:overflow-auto md:border-l md:border-t-0">
         <div>
           <div className="mb-1 text-xs font-medium uppercase text-muted">{t("studio.data")}</div>
           {datasets.data?.length || recipe ? (
