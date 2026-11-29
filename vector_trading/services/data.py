@@ -433,6 +433,11 @@ def save_upload(
         # shadowed by it: the facts are then the Parquet's, as ``dataset_info`` gives them.
         info = None if shadowed else _facts(dataset_id, temp, target)
         os.replace(temp, final)
+    except OSError as exc:
+        if exc.filename != str(temp):
+            raise
+        # Name the dataset file, as a direct write of it would, not the temporary.
+        raise type(exc)(exc.errno, exc.strerror, str(target)) from exc
     finally:
         temp.unlink(missing_ok=True)
     _PANELS.clear()

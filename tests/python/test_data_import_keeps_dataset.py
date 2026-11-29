@@ -486,9 +486,96 @@ def test_a_symlinked_dataset_stays_a_link_to_the_new_bytes(settings: Settings) -
     with pytest.raises(DataError):
         data.save_upload(settings, "keep", "x.parquet", JUNK)
     assert real.read_bytes() == GOOD[".parquet"] and link.is_symlink()
+    assert os.readlink(link) == str(real)
+    assert sorted(p.name for p in store.iterdir()) == ["real.parquet"]
+    assert sorted(p.name for p in settings.data_dir.iterdir()) == ["keep.parquet"]
     info = data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
     assert link.is_symlink() and os.readlink(link) == str(real)
     assert real.read_bytes() == OTHER[".parquet"]
     assert info["file"] == "keep.parquet" and info["fingerprint"] == _sha(OTHER[".parquet"])
     assert sorted(p.name for p in store.iterdir()) == ["real.parquet"]
     assert sorted(p.name for p in settings.data_dir.iterdir()) == ["keep.parquet"]
+
+
+def test_a_dangling_link_gets_the_file_where_it_points(settings: Settings) -> None:
+    """As the direct write did: the link's target is created when its directory exists."""
+    store = settings.home / "store"
+    store.mkdir()
+    link = settings.data_dir / "keep.parquet"
+    link.symlink_to(store / "gone.parquet")
+    info = data.save_upload(settings, "keep", "x.parquet", GOOD[".parquet"])
+    assert link.is_symlink() and (store / "gone.parquet").read_bytes() == GOOD[".parquet"]
+    assert info["fingerprint"] == _sha(GOOD[".parquet"])
+    assert sorted(p.name for p in store.iterdir()) == ["gone.parquet"]
+
+
+def test_a_dangling_link_without_its_directory_is_an_error_naming_the_dataset(
+    settings: Settings,
+) -> None:
+    link = settings.data_dir / "keep.parquet"
+    link.symlink_to(settings.home / "nodir" / "gone.parquet")
+    with pytest.raises(FileNotFoundError) as caught:
+        data.save_upload(settings, "keep", "x.parquet", GOOD[".parquet"])
+    assert caught.value.filename == str(link)
+    assert link.is_symlink() and not (settings.home / "nodir").exists()
+    assert sorted(p.name for p in settings.data_dir.iterdir()) == ["keep.parquet"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only directory")
+def test_a_link_into_a_read_only_directory_is_an_error_and_keeps_the_data(
+    settings: Settings,
+) -> None:
+    store = settings.home / "store"
+    store.mkdir()
+    real = store / "real.parquet"
+    real.write_bytes(GOOD[".parquet"])
+    link = settings.data_dir / "keep.parquet"
+    link.symlink_to(real)
+    store.chmod(0o555)
+    try:
+        with pytest.raises(PermissionError) as caught:
+            data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
+    finally:
+        store.chmod(0o755)
+    assert caught.value.filename == str(link)
+    assert real.read_bytes() == GOOD[".parquet"] and link.is_symlink()
+    assert sorted(p.name for p in store.iterdir()) == ["real.parquet"]
+    assert sorted(p.name for p in settings.data_dir.iterdir()) == ["keep.parquet"]
+
+
+KILLED = """
+import os, signal, sys
+from pathlib import Path
+from vector_trading.services import data
+from vector_trading.services.settings import Settings
+
+home = Path(sys.argv[1])
+settings = Settings(
+    home=home, data_dir=home / "data", alphas_dir=home / "alphas",
+    profiles_dir=home / "profiles", db_path=home / "data" / "vt.sqlite", max_jobs=1,
+    max_upload_mb=1,
+)
+data.to_panel = lambda *args, **kwargs: os.kill(os.getpid(), signal.SIGKILL)
+data.save_upload(settings, "keep", "x.parquet", Path(sys.argv[2]).read_bytes())
+"""
+
+
+def test_a_killed_import_keeps_the_dataset_and_leaves_only_a_hidden_temporary(
+    settings: Settings,
+) -> None:
+    """SIGKILL during the check: the dataset is kept; the temporary stays, hidden from the
+    datasets, until removed (or reused by an import with the same process and thread id)."""
+    before = _seed(settings, ".parquet")
+    upload = settings.home / "upload.parquet"
+    upload.write_bytes(OTHER[".parquet"])
+    done = subprocess.run(
+        [sys.executable, "-c", KILLED, str(settings.home), str(upload)],
+        env=_env(settings.home), capture_output=True, timeout=600,
+    )  # fmt: skip
+    assert done.returncode == -9, done.stderr
+    left = {k: v for k, v in _files(settings.home).items() if k not in before}
+    assert list(left) == [n for n in left if n.startswith(".keep.parquet.") and n.endswith(".tmp")]
+    assert len(left) == 1
+    assert {k: v for k, v in _files(settings.home).items() if k in before} == before
+    assert [d["id"] for d in data.list_datasets(settings)] == ["keep"]
+    assert data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])["rows"] == 80
