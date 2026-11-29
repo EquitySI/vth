@@ -234,11 +234,14 @@ def run_backtest(
     progress: Progress | None = None,
     run_id: str | None = None,
     reuse: bool = False,
+    results: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run one backtest and store it. Returns ``{run_id, metrics, ...}``.
 
     With ``reuse`` a stored run is looked up by ``config_hash`` first, and when a succeeded one
     exists its result is returned with ``reused: True`` and nothing runs (Spec 12 section 5.2).
+    A ``results`` mapping receives the ``BacktestResult`` as ``"main"`` (the public
+    ``backtest()``); the returned dict is the same with or without it.
     """
     report: Progress = progress or (lambda stage, percent, label: None)
     token = cancel or _core.CancelToken()
@@ -314,6 +317,8 @@ def run_backtest(
             params=params,
             data_fingerprint=info["fingerprint"],
         )
+        if results is not None:
+            results["main"] = result
         report("store", 90.0, "")
         warnings = instruments_service.sector_warnings(request, df["symbol"].to_list())
         diagnostics = {**result.diagnostics, "alpha_ms": alpha_ms}
