@@ -187,3 +187,40 @@ def test_pool_refuses_nan_and_infinite_weights(client: TestClient, seeded: str) 
             "/api/v1/alphas/pool", content=raw, headers={"content-type": "application/json"}
         )
         assert r.status_code == 422, r.text
+
+
+def test_pool_weights_whose_sum_overflows_answer_200(client: TestClient, seeded: str) -> None:
+    a, b = NAMES[0], NAMES[1]
+    ok = client.post("/api/v1/alphas/pool", json={"alphas": [a, b], "custom": {a: 1e308, b: 1e308}})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["portfolio"]["weights"] == {a: 0.5, b: 0.5}
+    apart = {"alphas": [a, b], "custom": {a: 1e300, b: 1e-300}}
+    bad = client.post("/api/v1/alphas/pool", json=apart)
+    assert bad.status_code == 422 and "1e-12" in bad.json()["error"]["message"]
+
+
+def test_pool_weights_refuse_an_equity_at_zero(
+    client: TestClient, seeded: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import polars as pl
+
+    from vector_trading.services import pool
+
+    real = pool._daily
+    run_id = client.post("/api/v1/alphas/pool", json={"alphas": [NAMES[1]]}).json()["runs"][
+        NAMES[1]
+    ]
+
+    def daily(store: Any, rid: str) -> Any:
+        frame = real(store, rid)
+        if rid != run_id or frame is None:
+            return frame
+        r = frame["r"].to_list()
+        r[2:5] = [-1.0, float("nan"), float("inf")]
+        return frame.with_columns(pl.Series("r", r))
+
+    monkeypatch.setattr(pool, "_daily", daily)
+    body = {"alphas": NAMES[:2], "weights": "inverse-vol", "suggest": False}
+    r = client.post("/api/v1/alphas/pool", json=body)
+    assert r.status_code == 422, r.text
+    assert f"equity of {NAMES[1]} falls to 0 or below" in r.json()["error"]["message"]

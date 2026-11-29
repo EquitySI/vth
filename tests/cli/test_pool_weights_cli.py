@@ -135,3 +135,43 @@ def test_scopes_treat_the_weighted_call_as_the_pool_call() -> None:
     assert [e for e in allow if e["name"] == "alphas pool"] == [
         {"name": "alphas pool", "stream": False}
     ]
+
+
+def _wipe(monkeypatch: pytest.MonkeyPatch, alpha_run: str) -> None:
+    """``alpha_run``'s daily returns as if its equity fell to 0 on its third day."""
+    import polars as pl
+
+    from vector_trading.services import pool
+
+    real = pool._daily
+
+    def daily(store: Any, run_id: str) -> Any:
+        frame = real(store, run_id)
+        if run_id != alpha_run or frame is None:
+            return frame
+        r = frame["r"].to_list()
+        r[2:5] = [-1.0, float("nan"), float("inf")]
+        return frame.with_columns(pl.Series("r", r))
+
+    monkeypatch.setattr(pool, "_daily", daily)
+
+
+def test_weights_whose_sum_overflows_normalise(two: Callable[..., Any]) -> None:
+    big = ["--weight", "sample_momentum=1e308", "--weight", "pooled_two=1e308"]
+    out = two("alphas", "pool", "sample_momentum", "pooled_two", *big, "--json")
+    port = _ok(out)["data"]["portfolio"]
+    assert port["weights"] == {"sample_momentum": 0.5, "pooled_two": 0.5}
+    assert "NaN" not in out.stdout and "Infinity" not in out.stdout
+    apart = ["--weight", "sample_momentum=1e300", "--weight", "pooled_two=1e-300"]
+    bad = two("alphas", "pool", "sample_momentum", "pooled_two", *apart, "--json")
+    assert bad.code != 0 and "less than 1e-12 of the largest" in bad.json()["error"]["message"]
+
+
+def test_an_equity_at_zero_is_refused_on_the_command_line(
+    two: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_id = _ok(two("alphas", "pool", "pooled_two", "--json"))["data"]["runs"]["pooled_two"]
+    _wipe(monkeypatch, run_id)
+    out = two("alphas", "pool", "sample_momentum", "pooled_two", "--weights", "equal", "--json")
+    assert out.code != 0
+    assert "equity of pooled_two falls to 0 or below" in out.json()["error"]["message"]
