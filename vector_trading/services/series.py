@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import zlib
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -17,11 +18,23 @@ def compressed(series: dict[str, Any]) -> list[tuple[str, bytes]]:
         return []
     largest_first = sorted(series, key=lambda name: -_values(series[name]))
     with ThreadPoolExecutor(max_workers=len(series), thread_name_prefix="vt-series") as pool:
-        futures = {
-            name: pool.submit(zlib.compress, json.dumps(series[name]).encode("utf-8"), 6)
+        blobs = {
+            name: _compressing(pool, json.dumps(series[name]).encode("utf-8"))
             for name in largest_first
         }
-        return [(name, futures[name].result()) for name in series]
+        return [(name, blobs[name]()) for name in series]
+
+
+def _compressing(pool: ThreadPoolExecutor, text: bytes) -> Callable[[], bytes]:
+    """Starts compressing ``text`` on a thread of ``pool``; the call returned gives the bytes.
+    A pool takes no work once the main thread has ended, while the interpreter still waits
+    for a job that is storing its run, and when no thread can start: then ``text`` is
+    compressed here."""
+    try:
+        return pool.submit(zlib.compress, text, 6).result
+    except RuntimeError:
+        blob = zlib.compress(text, 6)
+        return lambda: blob
 
 
 def _values(payload: Any) -> int:
