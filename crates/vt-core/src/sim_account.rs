@@ -131,7 +131,7 @@ impl SimAccount {
     pub fn mark(&mut self, prices: &Prices) {
         for (symbol, price) in prices {
             if price.is_finite() && *price > 0.0 {
-                self.last_price.insert(symbol.clone(), *price);
+                set_price(&mut self.last_price, symbol, *price);
             }
         }
     }
@@ -193,24 +193,37 @@ impl SimAccount {
         if flat {
             self.positions.remove(symbol);
         } else {
-            self.positions.insert(
-                symbol.to_owned(),
-                Position {
-                    qty: new_qty,
-                    avg_price: new_avg,
-                },
-            );
+            let position = Position {
+                qty: new_qty,
+                avg_price: new_avg,
+            };
+            match self.positions.get_mut(symbol) {
+                Some(slot) => *slot = position,
+                None => {
+                    self.positions.insert(symbol.to_owned(), position);
+                }
+            }
         }
         self.cash -= dq * price + fee;
         self.realized_pnl += realized;
         self.fees_paid += fee;
         if price.is_finite() && price > 0.0 {
-            self.last_price.insert(symbol.to_owned(), price);
+            set_price(&mut self.last_price, symbol, price);
         }
         TradeEffect {
             realized,
             fee,
             reduces: opposite,
+        }
+    }
+}
+
+/// Sets `prices[symbol] = price`, allocating the key only when the symbol is new.
+fn set_price(prices: &mut BTreeMap<String, f64>, symbol: &str, price: f64) {
+    match prices.get_mut(symbol) {
+        Some(slot) => *slot = price,
+        None => {
+            prices.insert(symbol.to_owned(), price);
         }
     }
 }

@@ -59,8 +59,8 @@ fn clean(product: f64, step: f64) -> f64 {
 }
 
 /// A quantity change of one symbol that survived the filters.
-struct Trade {
-    symbol: String,
+struct Trade<'a> {
+    symbol: &'a str,
     delta: f64,
     price: f64,
     rules: TradingRules,
@@ -177,7 +177,7 @@ pub fn reconcile<A: Account + Clone>(
             }
         }
         trades.push(Trade {
-            symbol: symbol.to_owned(),
+            symbol,
             delta,
             price,
             rules: r,
@@ -188,7 +188,7 @@ pub fn reconcile<A: Account + Clone>(
     let mut reductions: Vec<(&Trade, f64)> = Vec::new();
     let mut increases: Vec<(&Trade, f64)> = Vec::new();
     for trade in &trades {
-        let position = account.position_qty(&trade.symbol);
+        let position = account.position_qty(trade.symbol);
         let reducing = position != 0.0 && (position > 0.0) != (trade.delta > 0.0);
         if reducing {
             let part = trade.delta.signum() * trade.delta.abs().min(position.abs());
@@ -202,34 +202,37 @@ pub fn reconcile<A: Account + Clone>(
         }
     }
 
+    if trades.is_empty() {
+        return (intents, rejections);
+    }
     let mut copy = account.clone();
     for (trade, qty) in reductions {
         intents.push(OrderIntent {
-            symbol: trade.symbol.clone(),
+            symbol: trade.symbol.to_owned(),
             delta_qty: qty,
             reason: ReasonCode::Rebalance,
         });
-        simulate_fill(&mut copy, &trade.symbol, qty, trade.price, at);
+        simulate_fill(&mut copy, trade.symbol, qty, trade.price, at);
     }
     for (trade, wanted) in increases {
         let side = side_of(wanted);
         if side == OrderSide::Sell && !copy.profile().allow_short {
             rejections.push(rejection(
                 at,
-                &trade.symbol,
+                trade.symbol,
                 wanted,
                 0.0,
                 RejectCode::NoShort,
             ));
             continue;
         }
-        let room = copy.max_open_qty(&trade.symbol, side, trade.price, prices);
+        let room = copy.max_open_qty(trade.symbol, side, trade.price, prices);
         let allowed = round_toward_zero(wanted.abs().min(room), trade.rules.lot_size);
         if allowed < round_toward_zero(wanted.abs(), trade.rules.lot_size) {
             let signed = allowed.copysign(wanted);
             rejections.push(rejection(
                 at,
-                &trade.symbol,
+                trade.symbol,
                 wanted,
                 signed,
                 RejectCode::NoCash,
@@ -241,11 +244,11 @@ pub fn reconcile<A: Account + Clone>(
         if ok {
             let signed = allowed.copysign(wanted);
             intents.push(OrderIntent {
-                symbol: trade.symbol.clone(),
+                symbol: trade.symbol.to_owned(),
                 delta_qty: signed,
                 reason: ReasonCode::Rebalance,
             });
-            simulate_fill(&mut copy, &trade.symbol, signed, trade.price, at);
+            simulate_fill(&mut copy, trade.symbol, signed, trade.price, at);
         }
     }
     (intents, rejections)
