@@ -11,6 +11,7 @@ import os
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -19,6 +20,7 @@ from typing import Any
 import pytest
 
 from vector_trading.connectors import registry
+from vector_trading.connectors.credentials import FileStore
 from vector_trading.connectors.errors import OrderRejected
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import (
@@ -1057,3 +1059,128 @@ def test_default_sources_read_the_home_and_feed_every_change(
     assert feed.dropped == 0
     assert CANARY not in "".join(event.to_json() for event in events)
     assert CANARY not in caplog.text
+
+
+# ------------------------------------------------------------------------------------ links
+
+posix_only = pytest.mark.skipif(os.name != "posix", reason="links and FIFOs as POSIX makes them")
+
+
+@posix_only
+def test_runs_database_through_a_link(tmp_path: Path, home: Path) -> None:
+    disk = tmp_path / "disk"
+    disk.mkdir()
+    Store(disk / "vt.sqlite").close()
+    link = home / "vt.sqlite"
+    link.symlink_to(disk / "vt.sqlite")
+    source = RunsSource(link)
+    assert source.poll(NOW) == []
+
+    store = Store(link)
+    _run(store, "r-1")
+    store.close()
+
+    assert [(kind, data["id"]) for kind, _, data in source.poll(NOW)] == [("run.created", "r-1")]
+    assert [data["id"] for _, _, data in source.recent(5, None)] == ["r-1"]
+    assert sorted(path.name for path in home.iterdir()) == ["vt.sqlite"]
+    assert "vt.sqlite-wal" in {path.name for path in disk.iterdir()}
+
+
+@posix_only
+def test_paper_database_through_a_link_and_a_replaced_or_retargeted_target(
+    tmp_path: Path, home: Path
+) -> None:
+    disk = tmp_path / "disk"
+    _paper_rows(disk / "a.sqlite3", 0, 3)
+    link = home / "paper.sqlite3"
+    link.symlink_to(disk / "a.sqlite3")
+    source = PaperSource(link)
+    assert source.poll(NOW) == []
+
+    _paper_rows(link, 3, 1, session=False)
+    fills = [d["fill_id"] for k, _, d in source.poll(NOW) if k == "paper.fill"]
+    assert fills == ["f-3"]
+
+    _paper_rows(disk / "fresh.sqlite3", 100, 1)
+    os.replace(disk / "fresh.sqlite3", disk / "a.sqlite3")
+    replaced = [d["fill_id"] for k, _, d in source.poll(NOW) if k == "paper.fill"]
+    assert replaced == ["f-100"]
+
+    _paper_rows(disk / "b.sqlite3", 200, 1)
+    link.unlink()
+    link.symlink_to(disk / "b.sqlite3")
+    retargeted = [d["fill_id"] for k, _, d in source.poll(NOW) if k == "paper.fill"]
+    assert retargeted == ["f-200"]
+    assert sorted(path.name for path in home.iterdir()) == ["paper.sqlite3"]
+
+
+@posix_only
+@pytest.mark.parametrize("target", ["missing", "fifo", "directory"])
+def test_database_link_to_nothing_a_fifo_or_a_directory_gives_nothing(
+    tmp_path: Path, home: Path, target: str
+) -> None:
+    aim = tmp_path / target
+    if target == "fifo":
+        os.mkfifo(aim)
+    elif target == "directory":
+        aim.mkdir()
+    for name, source_class in (("paper.sqlite3", PaperSource), ("vt.sqlite", RunsSource)):
+        link = home / name
+        link.symlink_to(aim)
+        source = source_class(link)
+        with _sql_trace() as statements:
+            assert source.poll(NOW) == []
+            assert source.poll(NOW) == []
+            assert source.recent(5, None) == []
+        assert statements == []
+
+
+@posix_only
+def test_accounts_see_a_linked_halt_file_and_a_linked_document(
+    tmp_path: Path, accounts_home: Path
+) -> None:
+    home = accounts_home
+    root = home / "connectors"
+    disk = tmp_path / "disk"
+    disk.mkdir()
+    (root / "fake-main.halt").symlink_to(disk / "fake-main.halt")
+    os.replace(root / "ghost-one.enc", disk / "ghost-one.enc")
+    (root / "ghost-one.enc").symlink_to(disk / "ghost-one.enc")
+    source = AccountsSource(_service_factory(home, []), root)
+    assert source.poll(NOW) == []
+
+    (disk / "fake-main.halt").write_text("{}", encoding="utf-8")
+    halted = source.poll(NOW)
+    key = (root / "key").read_text(encoding="ascii").strip()
+    other = FileStore(disk, env={"VT_CONNECTORS_KEY": key})
+    document = other.load("ghost", "one")
+    assert document is not None
+    other.save(replace(document, max_order_value=Decimal("77"), updated_at=T0 + timedelta(days=1)))
+    changed = source.poll(NOW)
+
+    assert [(kind, data["account"]) for kind, _, data in halted] == [
+        ("account.halted", "fake:main")
+    ]
+    assert [(kind, data["account"], data["max_order_value"]) for kind, _, data in changed] == [
+        ("account.changed", "ghost:one", "77")
+    ]
+
+
+@posix_only
+def test_a_linked_journal_is_not_read_and_is_logged_once_without_its_path(
+    tmp_path: Path, root: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    disk = tmp_path / "disk"
+    disk.mkdir()
+    _write_order(disk, "fake:main", "elsewhere", T0)
+    (root / "fake-main.orders.jsonl").symlink_to(disk / "fake-main.orders.jsonl")
+    source = OrdersSource(root)
+    source.poll(NOW)
+    _write_order(disk, "fake:main", "later", T0)
+
+    with caplog.at_level(logging.WARNING):
+        assert source.poll(NOW) == []
+        assert source.poll(NOW) == []
+
+    assert caplog.text.count("export source orders does not read a journal that is a link") == 1
+    assert str(tmp_path) not in caplog.text
