@@ -55,7 +55,16 @@ def _uvicorn(host: str, port: int, **options: Any) -> None:
 def _run_server(env: Env, host: str, port: int, reload: bool) -> None:
     if env.settings.home:
         os.environ["VT_HOME"] = str(env.settings.home)
-    _uvicorn(host, port, reload=reload)
+    _uvicorn(host, port, reload=reload, proxy_headers=False)
+
+
+def _export_line(scheme: str, host: str, port: int) -> str:
+    """The banner line of the live export stream (Spec 38 section 8.1)."""
+    shown = f"[{host}]" if ":" in host else host
+    return (
+        f"  live export: {scheme}://{shown}:{port}/api/v1/export/events "
+        "(create a key: vth export keys create NAME)"
+    )
 
 
 def _allow_lists(allow_host: list[str], allow_origin: list[str]) -> tuple[list[str], list[str]]:
@@ -240,6 +249,7 @@ def add(app: typer.Typer) -> None:
                 err=True,
             )
             typer.echo(_access_line(hosts, origins), err=True)
+            typer.echo(_export_line("http", final_host, final_port), err=True)
             _run_server(env, final_host, final_port, reload)
             return Result("vt.serve.v1", {"host": final_host, "port": final_port}, "")
 
@@ -364,6 +374,8 @@ def add(app: typer.Typer) -> None:
             fingerprint=tls_cert.fingerprint if tls_cert is not None else None,
         )
         typer.echo(banner_text, err=True)
+        scheme = "https" if tls_cert is not None else "http"
+        typer.echo(_export_line(scheme, advertised_host, final_port), err=True)
 
         # Step 7: Run uvicorn
         try:
