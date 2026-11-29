@@ -123,10 +123,10 @@ exists, has its text and JSON form and a test.
 | paper | `signal` (with `--holdings`) | G | | [x] |
 | paper | `paper start` | G | S | [x] |
 | paper | `paper status`, `pause`, `resume`, `stop`, `table` | G | | [x] |
-| chat | `chat harnesses`, `chat harnesses set`, `chat models`, `chat reasoning` | G | | [ ] |
-| chat | `chat sessions list`, `chat sessions show`, `chat sessions new`, `chat sessions rename`, `chat sessions delete` | G | | [ ] |
-| chat | `chat search` | G | | [ ] |
-| chat | `chat send` | G | S | [ ] |
+| chat | `chat harnesses`, `chat harnesses set`, `chat models`, `chat reasoning` | G | | [x] |
+| chat | `chat sessions list`, `chat sessions show`, `chat sessions new`, `chat sessions rename`, `chat sessions delete` | G | | [x] |
+| chat | `chat search` | G | | [x] |
+| chat | `chat send` | G | S | [x] |
 | remote | `remote pair`, `remote devices`, `remote revoke`, `remote status`; `serve --remote` ([Spec 30](30_MOBILE_REMOTE.md) section 5) | | | [x] |
 | bots | `bots list`, `show`, `create`, `edit`, `enable`, `disable`, `delete`, `move`, `audit`; `bots agent show`, `set`, `reset`; `bots skills list`, `show`, `set`, `delete`; `bots memory list`, `show`, `set`, `append`, `delete`; `bots files list`, `read`, `write`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.3) | G | | [x] |
 | departments | `departments list`, `show`, `create`, `edit`, `delete` ([Spec 31](31_BOT_MODE.md) section 7.4) | G | | [x] |
@@ -183,11 +183,11 @@ loop and a draw function per widget is the idiomatic way to write a Rust TUI.
 
 - [x] APP-00 `apps/desktop/src-tauri`: window, tray menu, single instance, window state
 - [x] APP-01 The webview loads the built `web/dist`; the transport is chosen at runtime (the Tauri commands). A gateway started by the app is not built: the app always spawns `pbt`
-- [x] APP-02 Tauri commands (`pbt_run`, `pbt_stream`, `pbt_cancel`, `app_status`, `app_set_config`; no `gateway_*` commands): `pbt_run(argv)` -> envelope, `pbt_stream(argv, channel)` -> events, `pbt_cancel(call_id)`, `gateway_start/stop/status`; argv is checked against the command allow-list of section 4.2, so the webview cannot run anything else
+- [x] APP-02 Tauri commands (`pbt_run`, `pbt_stream`, `pbt_cancel`, `app_status`, `app_set_config`, and the updater's `app_check_update`, `app_install_update`, `app_restart`; no `gateway_*` commands): `pbt_run(argv)` -> envelope, `pbt_stream(argv, channel)` -> events, `pbt_cancel(call_id)`; argv is checked against the command allow-list of section 4.2, so the webview cannot run anything else
 - [x] APP-03 The `pbt` executable is found by setting, `VT_PBT`, `PATH`, then a development `.venv`; the Setup page opens first when it is missing. A bundled sidecar is open (APP-07)
 - [x] APP-04 Data directory: the app's own data directory by default, changeable in Setup and stored in the app config
 - [x] APP-05 Capabilities file grants only what is used (shell scoped to `pbt`, dialog for the data directory); CSP set
-- [x] APP-06 `tauri build` produces a deb on Linux (built here: 7 MiB; the window was run headless under Xvfb); `.github/workflows/apps.yml` builds the bundles on Linux, macOS and Windows. The workflow has not run yet; AppImage, dmg and msi are untested
+- [x] APP-06 `tauri build` produces a deb on Linux (built here: 7 MiB; the window was run headless under Xvfb); `.github/workflows/release.yml` builds the bundles on Linux, macOS and Windows, and `.github/workflows/apps-desktop.yml` checks the Rust code on Linux. No release has been built yet; AppImage, dmg and msi are untested
 - [x] APP-07 Docs: build prerequisites per OS (`apps/desktop/README.md`) and `apps/desktop/scripts/build_sidecar.py` (PyInstaller, merged with `tauri.sidecar.conf.json`); the app finds a sidecar next to its executable
 
 ## 6. Order of work
@@ -202,5 +202,5 @@ loop and a draw function per widget is the idiomatic way to write a Rust TUI.
 
 - [x] Every command of section 4.2 has `--help` tested; behaviour tests cover all except the ones that need a vendor network (`data download`, `refresh`, `live`, `quotes`, `sources groups`, `sources symbols`), which have mock-transport tests in `tests/api`.
 - [x] Tests list the command tree and fail when a command is missing from this document (`test_every_registered_command_is_in_the_spec`) or from the desktop allow-list (`test_the_allowlist_file_matches_the_registry`).
-- [x] Nothing under `web/src` (apart from the generated `schema.d.ts` types), `apps/tui` or `apps/desktop` calls a REST path other than `/api/v1/cli`.
-- [x] `make check-all` runs the Python (with the CLI tests), Rust, web and client tests; `make check` stays Python only.
+- [x] Nothing under `web/src`, `apps/tui` or `apps/desktop` calls a REST path other than `/api/v1/cli`.
+- [x] `make check-all` runs the Python (with the CLI tests), Rust, web and client tests; `make check` runs the Rust core and Python gates (format, lint, types, tests, `cargo deny`), not the web or client tests.

@@ -66,7 +66,7 @@ stricter rules.
 | `vt-frame/src/ta/mod.rs` | TA lead only. Operators register themselves. |
 | `tests/python/conftest.py`, `vt-testkit` | FND and QA. A lane that needs a new shared fixture asks QA; lane-private fixtures live in the lane's own test module. |
 | `specs/03_*.md` and `specs/25_*.md` section 6 | Changes only through a contract change request. |
-| `specs/23_TASK_BOARD.md` | Everyone ticks only their own task line, in the pull request that completes it. The PM is the only one who adds, removes or reorders tasks. |
+| `specs/23_TASK_BOARD.md` | The history of the first plan ([Q-12](24_DECISIONS_AND_OPEN_QUESTIONS.md)): nobody ticks it or adds tasks to it. New work is a GitHub issue. |
 | `CHANGELOG.md` | Not edited by hand in feature pull requests; generated from commit messages at release. |
 
 ## 4. How conflicts are avoided by design
@@ -97,13 +97,14 @@ stricter rules.
 | Claim | Developer | Puts their name on the task in the tracker. One task per developer at a time (an AI agent session counts as one developer). |
 | Branch | Developer | `git switch -c <lane>/<task-id>-<short-title>` from current `main`, for example `acc/ACC-04-reconciler` |
 | Work | Developer | Follows [Spec 19](19_CODING_RULES.md). Pushes at least daily. Rebases on `main` daily. |
-| Pull request | Developer | Uses the template in section 7. Ticks the task on the board in the same pull request. |
+| Pull request | Developer | Uses the template in section 7. Links its GitHub issue with `Closes #<n>`, so that the merge closes it. |
 | Review | Lane lead | Within one working day. Uses the checklist in section 8. |
 | Merge | Lane lead | Squash merge. Branch deleted. |
 | Blocked | Developer | Writes the reason and what is needed on the task, tells the PM, and takes another task. |
 
-The task board in [Spec 23](23_TASK_BOARD.md) is the starting list. Teams usually copy it into an
-issue tracker (one issue per task id) and keep the spec file as the master list of what exists.
+GitHub issues are the task tracker ([Q-12](24_DECISIONS_AND_OPEN_QUESTIONS.md)): one issue per task, with its owned files and its
+"done when" check, and the tracker is the master list of open work. The task board in
+[Spec 23](23_TASK_BOARD.md) is the history of the first plan; it is not ticked or extended.
 
 ### 5.1 Definition of ready
 
@@ -161,7 +162,7 @@ None.   <!-- or list each with the reason; that lane's lead must review -->
 
 ## Checklist
 - [ ] Definition of done (spec 19, section 16)
-- [ ] Task ticked on the board
+- [ ] The GitHub issue is linked with `Closes #<n>`
 ```
 
 ## 8. Review checklist
@@ -279,7 +280,7 @@ Rules of thumb:
 | A question about a spec | An issue labelled `question` linking the spec section. The answer goes into the spec, not only into the issue. |
 | A decision | Recorded in [Spec 24](24_DECISIONS_AND_OPEN_QUESTIONS.md) with a date |
 | A bug | An issue with a failing test or exact reproduction steps |
-| Progress | The board. No separate status documents. |
+| Progress | The GitHub issues and their pull requests. No separate status documents. |
 
 Rule of thumb: if a developer had to ask, the spec was unclear. Fix the spec.
 

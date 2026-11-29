@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53): the UI is Vite + React on a Python FastAPI server, not Next.js over the CLI. Kept for the page and input rules, which still apply. |
+| **Status** | **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. |
 | **Milestone** | M4 |
 | **Owner lane** | WEB |
 | **Code** | `web/` |

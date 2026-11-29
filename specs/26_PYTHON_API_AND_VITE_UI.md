@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. **Supersedes** [Spec 16](16_WEB_UI.md) (Next.js calling the CLI) and decisions D-06 and D-07 ([D-52 to D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| **Status** | Ready. **Supersedes** [Spec 16](16_WEB_UI.md) (Next.js calling the CLI) and decisions D-06 and D-07 ([D-52 to D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Amended by [D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the browser reaches the core through the gateway) and [D-97](24_DECISIONS_AND_OPEN_QUESTIONS.md) (hand-written API types). |
 | **Milestone** | M3 (API and core service layer), M4 (UI) |
 | **Owner lane** | API (new), WEB |
 | **Code** | `vector_trading/services/`, `vector_trading/server/`, `web/` (Vite) |
@@ -13,20 +13,25 @@
 ## 1. Decision in one paragraph
 
 The research UI talks to a **Python FastAPI server that runs in the same process as the Rust core**
-(`vector_trading._core`, through PyO3). There is no CLI in the request path, so there is no process
-start-up per action (the old design paid 0.3 to 1 s per call), and a long run reports progress and
-accepts cancellation through the same `CancelToken` the library uses. The user's alphas are
-Python, so the one process that must import Python code is the Python process anyway. The front
-end is a **Vite + React + TypeScript** single-page app; its types are generated from the server's
-OpenAPI document. The `pbt` CLI stays (Spec 13) and calls the same service layer; it is not used by the
-server.
+(`vector_trading._core`, through PyO3). The browser reaches the core through the **gateway**
+([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 3):
+`POST /api/v1/cli` runs one `vth` command in the server's process and returns its `--json`
+envelope, and `POST /api/v1/cli/stream` streams its `--ndjson` events. So the CLI is in the request
+path, but as an in-process call of the same runner: there is no process start-up per action (the
+old design paid 0.3 to 1 s per call), and a long run reports progress and accepts cancellation
+through the same `CancelToken` the library uses. The user's alphas are Python, so the one process
+that must import Python code is the Python process anyway. The front end is a **Vite + React +
+TypeScript** single-page app; its API types are written by hand in `web/src/api/`
+([D-97](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) WEB-03). The REST
+routes of section 4 other than the gateway and the connectors are marked `deprecated` in OpenAPI;
+they stay until the tests in `tests/api` that use them move to the service or CLI level, then go.
 
 ```
  Browser (Vite, React, TS)                    Python process (uvicorn, 127.0.0.1)                Rust (in-process)
 ┌─────────────────────────┐  HTTP/JSON + SSE ┌────────────────────────────────────┐   PyO3    ┌────────────────────┐
 │ pages, Monaco editor,   │ ───────────────► │ server/   FastAPI routes (thin)    │ ────────► │ vector_trading._core│
 │ charts, TanStack Query  │ ◄─────────────── │ services/ data, alphas, backtest,  │           │ Series, DataFrame, │
-│ types from openapi.json │                  │           optimize, store, jobs,   │           │ ta, simulate,      │
+│ hand-written API types  │                  │           optimize, store, jobs,   │           │ ta, simulate,      │
 └─────────────────────────┘                  │           catalog, completion      │           │ CancelToken        │
                                              │ host/     alpha + operator registry│           └────────────────────┘
                                              └────────────────────────────────────┘
@@ -38,7 +43,7 @@ server.
 |---|---|
 | 1 | **No trading logic in routes or in TypeScript.** A route validates input, calls one `services` function and returns its result. Trading rules live in Rust ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)). |
 | 2 | **One service layer.** `vector_trading.services` is used by the server, the CLI and tests. A feature exists once. |
-| 3 | **The API is versioned** (`/api/v1`), described by OpenAPI 3.1 at `/openapi.json`, with Swagger UI at `/docs`. TypeScript types are generated (`npm run gen:api`); hand-written copies of API types are not allowed. |
+| 3 | **The API is versioned** (`/api/v1`), described by OpenAPI 3.1 at `/openapi.json`, with Swagger UI at `/docs`. TypeScript API types are written by hand in `web/src/api/` (`types.ts`, `bots-types.ts`, `schedules-types.ts`; [D-97](24_DECISIONS_AND_OPEN_QUESTIONS.md)); a page imports them and never re-declares them. The pages call the gateway (`/api/v1/cli`); the other routes under `/api/v1` except the connectors (`/api/v1/connectors`) are marked `deprecated` ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | 4 | **Every long action is a job** (backtest, check, optimize, download). The route returns `202` with a job id; progress and the result come from the job endpoints (section 6). |
 | 5 | **Errors have one shape** (section 7) and map the error tree of [Spec 03 section 9](03_DATA_MODEL_AND_CONTRACTS.md). |
 | 6 | **Local, single user.** The server binds `127.0.0.1` by default, has no login, runs the user's own alpha code and refuses a foreign Host or Origin and, in local mode, cross-site reads of `/api/` (section 4.7); on `/api/v1/export/` an export key decides instead ([Spec 38](38_LIVE_EXPORT.md)). Alpha files are written only inside the alphas directory, with validated names (section 5.2). Binding to another address needs `--allow-remote` and prints a warning. |
@@ -660,7 +665,7 @@ These checks are static (`ast`); the authoritative proof of causality is still t
 |---|---|
 | Build | Vite, React 19, TypeScript strict, pnpm or npm with a committed lock file |
 | Routing | React Router (data router) |
-| Server state | TanStack Query; types from `openapi-typescript` (`npm run gen:api`) and a typed `fetch` client (`openapi-fetch`) |
+| Server state | TanStack Query; the gateway client `web/src/api/cli.ts` (`run`, `stream`) with the hand-written types of `web/src/api/` (rule 3) |
 | Editor | `@monaco-editor/react` (Monaco loaded from the bundle, no CDN) |
 | Charts | TradingView Lightweight Charts for price, equity and drawdown; a small SVG heatmap for optimization grids |
 | Styling | Tailwind CSS with design tokens (dark and light), `lucide-react` icons |
@@ -744,7 +749,7 @@ web/
 ├── package.json  vite.config.ts  tsconfig.json  index.html  tailwind.config.ts
 ├── src/
 │   ├── main.tsx  router.tsx
-│   ├── api/            # generated types (schema.d.ts), client.ts, hooks per resource, sse.ts
+│   ├── api/            # hand-written types (types.ts, ...), cli.ts (gateway client), hooks.ts, sse.ts
 │   ├── editor/         # Monaco setup, completion/hover/signature providers, markers
 │   ├── features/       # alphas, runs, datasets, profiles, optimize, jobs
 │   ├── components/     # Chart, MetricsGrid, DataTable, ParamForm, JobProgress
@@ -770,7 +775,7 @@ The built app (`web/dist`) is served by the FastAPI process (`StaticMount`) so a
 ## 11. Tests
 
 * **Service tests** (pytest): every service function with the sample panel; the job manager (states, cancel, replay); the store; lint and completion with fixed buffers.
-* **API contract tests**: FastAPI `TestClient`; every route's success and error shape; the generated `openapi.json` is committed and a test fails when the code and the file differ.
+* **API contract tests**: FastAPI `TestClient`; every route's success and error shape. `web/openapi.json` is written on request by `scripts/export_openapi.py web/openapi.json`; no test compares it with the app, and no type is generated from it.
 * **Autocomplete tests**: a table of `(buffer, cursor) -> expected labels` for `df.`, `ta.`, `df["`, keyword arguments and the `@register_alpha` parameters.
 * **Front end**: Vitest for providers and hooks; Playwright for the flows of section 9.4 against a server started with the sample data.
 
@@ -779,7 +784,7 @@ The built app (`web/dist`) is served by the FastAPI process (`StaticMount`) so a
 - [ ] `uvicorn` starts one process serving `/healthz`, `/docs`, `/api/v1/*` and the built UI.
 - [ ] A backtest started from the UI streams progress, can be cancelled, and is stored and listed.
 - [ ] A new alpha can be created, edited with completion and diagnostics, saved and run without leaving the page.
-- [ ] `openapi.json` is committed and the TypeScript types are generated from it; CI fails on a difference.
+- [ ] The pages call the core through the gateway client and import the hand-written API types ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) WEB-00 and WEB-03).
 - [ ] No route contains trading logic; no TypeScript file computes a metric.
 - [ ] The CLI and the server call the same `services` functions.
 

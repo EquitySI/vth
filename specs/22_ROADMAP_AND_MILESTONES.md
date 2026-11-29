@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready |
+| **Status** | Ready. No milestone has been accepted yet: `specs/acceptance/` holds only `prototype_audit.md` and no version is tagged. The records of section 6 are written when a release is cut. GitHub issues track the work ([Q-12](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | **Audience** | Project manager first; everyone for orientation |
 | **Related** | [23 Task board](23_TASK_BOARD.md), [21 Team workflow](21_TEAM_WORKFLOW.md), [24 Decisions](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
 
@@ -287,7 +287,7 @@ assumptions block. They are what makes the numbers worth reading.
 
 ## 6. Milestone acceptance procedure
 
-1. All tasks of the milestone are ticked on the board.
+1. All GitHub issues of the milestone are closed ([Q-12](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 2. QA runs the acceptance walk-through ([Spec 20](20_TESTING_AND_QUALITY.md), section 11) and writes
    `specs/acceptance/M<n>.md`.
 3. The demo script of the milestone runs on a clean checkout, executed by someone who did not
