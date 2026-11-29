@@ -62,9 +62,27 @@ if "ts_row_count" not in ta.CUSTOM:
 @register_alpha(name="peek")
 def peek(df, window: int = 1):
     return ta.ts_row_count(df["close"]) * float(window)
+
+
+SEEN = set()
+
+
+@register_alpha(name="once")
+def once(df, window: int = 5):
+    # Fails the first time it sees window 7 only: two copies of one parameter set differ.
+    if window == 7 and window not in SEEN:
+        SEEN.add(window)
+        raise RuntimeError("first call of window 7")
+    ranks = ta.cs_rank(df["close"].pct_change(window))
+    return (ranks >= 0.5) * 1.0
 """
 
+#: 400 hourly bars: the training period has fewer than 20 daily returns, so the ratio metrics are
+#: null (Spec 10 section 5) and every objective is null.
 DATASET = "steps_panel"
+#: 400 daily bars: long enough for the ratio metrics.
+DAILY = "steps_daily"
+RATIOS = ("sharpe_ratio", "sortino_ratio", "calmar_ratio")
 GRID = {"window": [5, 13, 10, 20]}
 HEADERS = {"Sec-Fetch-Site": "same-origin", "Host": "localhost:8000"}
 
@@ -96,6 +114,9 @@ def home(tmp_path: Path) -> Iterator[Path]:
     (tmp_path / "alphas").mkdir()
     (tmp_path / "alphas" / "probe.py").write_text(ALPHA)
     data_service.generate_sample(_settings(tmp_path), DATASET, symbols=4, bars_per_symbol=400)
+    data_service.generate_sample(
+        _settings(tmp_path), DAILY, symbols=4, bars_per_symbol=400, interval="1d"
+    )
     yield tmp_path
     registry.clear()
 
@@ -183,11 +204,38 @@ def test_a_split_sweep_writes_one_row_per_step(settings: Settings, store: Store)
     assert failed[0]["rank"] is None and failed[0]["eligible"] == 0
     assert failed[0]["metrics_json"] == "{}" and failed[0]["test_metrics_json"] is None
     assert all(failed[0][m] is None for m in STEP_METRICS)
-    ranked = sorted(r["rank"] for r in rows if r["error"] is None)
-    assert ranked == [1, 2, 3]
     ok = [r for r in rows if r["error"] is None]
-    assert all(r["test_metrics_json"] is not None and r["sharpe_ratio"] is not None for r in ok)
-    assert all(r["test_trades"] is not None for r in ok)
+    # The hourly panel is too short for ratios: each is null, so each objective is null, every
+    # step is ineligible and the steps rank by index (Spec 10 section 5, Spec 12 section 4).
+    assert [(r["idx"], r["rank"], r["eligible"]) for r in ok] == [(0, 1, 0), (2, 2, 0), (3, 3, 0)]
+    for row in ok:
+        assert [row[m] for m in RATIOS] == [None, None, None]
+        assert [row[f"test_{m}"] for m in ("sharpe_ratio",)] == [None]
+        train, test = json.loads(row["metrics_json"]), json.loads(row["test_metrics_json"])
+        assert [train[m] for m in RATIOS] == [None, None, None]
+        assert test["sharpe_ratio"] is None
+        assert row["trades"] == train["trades"] > 0
+        assert row["test_trades"] == test["trades"] > 0
+        assert row["cagr"] == train["cagr"] and isinstance(row["cagr"], float)
+        assert row["test_cagr"] == test["cagr"] and isinstance(row["test_cagr"], float)
+
+
+def test_a_daily_sweep_stores_its_ratio_metrics(settings: Settings, store: Store) -> None:
+    result = optimize_service.run_optimization(
+        settings, store, _request(dataset=DAILY), run_id="o_daily001"
+    )
+    rows = _rows(settings.db_path, result["run_id"])
+    _assert_rows_match_series(rows, _series(store, result["run_id"]))
+    ok = [r for r in rows if r["error"] is None]
+    assert len(ok) == 3
+    for row in ok:
+        train = json.loads(row["metrics_json"])
+        assert row["sharpe_ratio"] == train["sharpe_ratio"]
+        assert isinstance(row["sharpe_ratio"], float) and math.isfinite(row["sharpe_ratio"])
+        assert isinstance(row["test_sharpe_ratio"], float)
+        assert row["eligible"] == 1
+    by_sharpe = sorted(ok, key=lambda r: (-r["sharpe_ratio"], r["idx"]))
+    assert [r["rank"] for r in by_sharpe] == [1, 2, 3]
 
 
 def test_an_unsplit_sweep_leaves_the_test_columns_null(settings: Settings, store: Store) -> None:
@@ -226,6 +274,63 @@ def test_the_command_line_sweep_stores_rows_that_readers_show(home: Path) -> Non
     shown = runner.invoke(app, ["runs", "steps", run_id, "--home", str(home), "--json"])
     assert shown.exit_code == 0, shown.output
     assert len(json.loads(shown.stdout)["data"]["steps"]) == 3
+
+
+# ---- a grid that repeats a parameter set (decision on issue 439: first occurrence) ---------
+
+REPEATED = {"window": [5, 13, 10, 5, 13, 20]}
+
+
+@pytest.mark.parametrize("no_split", [False, True], ids=["split", "no_split"])
+def test_a_repeated_parameter_set_stores_its_first_occurrence(
+    settings: Settings, store: Store, no_split: bool
+) -> None:
+    stored = []
+    for jobs in (1, 4):
+        run_id = f"o_rep{int(no_split)}{jobs:04d}"
+        optimize_service.run_optimization(
+            settings, store, _request(grid=REPEATED, no_split=no_split), run_id=run_id, jobs=jobs
+        )
+        steps = _series(store, run_id)
+        rows = _rows(settings.db_path, run_id)
+        assert [s["index"] for s in sorted(steps, key=lambda s: s["index"])] == [0, 1, 2, 3, 4, 5]
+        assert [(s["index"], s["rank"]) for s in steps] == [
+            (0, 1), (2, 2), (3, 3), (5, 4), (1, None), (4, None)
+        ]  # fmt: skip
+        firsts = [s for s in steps if s["index"] in (0, 1, 2, 5)]
+        _assert_rows_match_series(rows, firsts)
+        assert [(r["idx"], r["rank"], json.loads(r["params_json"])) for r in rows] == [
+            (0, 1, {"window": 5}),
+            (1, None, {"window": 13}),
+            (2, 2, {"window": 10}),
+            (5, 4, {"window": 20}),
+        ]
+        assert rows[1]["error"].endswith("RuntimeError: boom on window 13")
+        hashes = {r["params_hash"] for r in rows}
+        assert {a["params_hash"] for a in store.list_artifacts(run_id)} == hashes - {
+            rows[1]["params_hash"]
+        }
+        stored.append(
+            [{k: v for k, v in r.items() if k not in ("run_id", "seconds")} for r in rows]
+        )
+    assert stored[0] == stored[1]
+
+
+def test_copies_of_one_parameter_set_that_differ_store_the_first_as_it_ran(
+    settings: Settings, store: Store
+) -> None:
+    request = _request(alpha="once", grid={"window": [7, 5, 7]}, config={"check": False})
+    optimize_service.run_optimization(settings, store, request, run_id="o_once0001")
+    steps = sorted(_series(store, "o_once0001"), key=lambda s: s["index"])
+    assert steps[0]["error"].endswith("RuntimeError: first call of window 7")
+    assert steps[2]["error"] is None and steps[2]["rank"] == 2
+    rows = _rows(settings.db_path, "o_once0001")
+    assert [(r["idx"], r["rank"]) for r in rows] == [(0, None), (1, 1)]
+    _assert_rows_match_series(rows, steps[:2])
+    # The artifacts of window 7 are those of step 2, the copy that ran: they are keyed by the
+    # parameter set, not by the step.
+    seven = backtest_service.params_hash({"window": 7})
+    assert seven in {a["params_hash"] for a in store.list_artifacts("o_once0001")}
 
 
 # ---- runs that end without steps -------------------------------------------------------------

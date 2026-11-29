@@ -462,6 +462,20 @@ def _sweep(
         pool.shutdown(wait=True)
 
 
+def _step_rows(steps: list[dict[str, Any]], seconds: dict[int, float]) -> list[dict[str, Any]]:
+    """The ``run_steps`` rows of ranked steps: one per parameter set, from the step with its
+    lowest index. ``run_steps`` keys a parameter set by ``params_hash`` and a grid may repeat
+    one, so a repeat is left out there and kept in the ``steps`` series; the row keeps its own
+    ``idx`` and ``rank``."""
+    rows: dict[str, dict[str, Any]] = {}
+    for step in sorted(steps, key=lambda s: s["index"]):
+        tag = backtest_service.params_hash(step["params"])
+        if tag not in rows:
+            text = backtest_service.canonical_json(step["params"])
+            rows[tag] = step_row(step, tag, text, seconds[step["index"]])
+    return list(rows.values())
+
+
 def sweep_window(
     settings: Settings, dataset_id: str, request: dict[str, Any]
 ) -> tuple[Any, dict[str, Any]]:
@@ -507,8 +521,8 @@ def run_optimization(
     before the sweep and on the best-ranked one after it (once when they are the same); a
     failed pre-check raises :class:`LookaheadBiasError` and the run is stored as failed. Equity
     and trades of the top ``top_k_artifacts`` steps are stored as artifacts. Every step is stored
-    twice in the run's end update: in the ``steps`` series that the readers read, and as a
-    ``run_steps`` row with the seconds it took (Spec 12 section 5.3).
+    in the run's end update in the ``steps`` series that the readers read, and each parameter set
+    as a ``run_steps`` row with the seconds it took (Spec 12 section 5.3, :func:`_step_rows`).
 
     With ``reuse`` a succeeded run with the same ``config_hash`` is returned with
     ``reused: True`` instead (Spec 12 section 5.2).
@@ -734,15 +748,7 @@ def run_optimization(
             diagnostics=diagnostics,
             series={"steps": ranked},
             artifacts=artifacts,
-            steps=[
-                step_row(
-                    step,
-                    backtest_service.params_hash(step["params"]),
-                    backtest_service.canonical_json(step["params"]),
-                    seconds[step["index"]],
-                )
-                for step in ranked
-            ],
+            steps=_step_rows(steps, seconds),
         )
         report("done", 100.0, "")
         chosen = next((s for s in ranked if s["eligible"]), None)
