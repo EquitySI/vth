@@ -773,3 +773,80 @@ def test_no_warning_without_the_cap(home: Path, plain: Callable[..., Any]) -> No
     for command, extra in (("compare", ["--benchmark", "none"]), ("optimize", ["-g", "w=[0.2]"])):
         out = plain(command, *run_args(path), *extra)
         assert out.exit_code == 0 and "max_sector_weight" not in out.stdout, (command, out.stdout)
+
+
+# ---- quotes and line ends: no row is merged or dropped ----------------------------------------
+
+#: Cell values the quote errors must never repeat.
+QUOTED_CELLS = ("tech", "bank", "500")
+
+QUOTES: dict[str, tuple[str, str]] = {
+    "unterminated quote hides rows": (
+        'symbol,lot_size,sector\nA,1,"tech\nB,500,bank\nC,500,bank\n',
+        "the record that starts on line 2 has a quoted value that is never closed",
+    ),
+    "unterminated quote at the end": (
+        'symbol,sector\nA,"tech',
+        "the record that starts on line 2 has a quoted value that is never closed",
+    ),
+    "text after a closing quote": (
+        'symbol,sector\nA,"te"ch\n',
+        "the record that starts on line 2 has text after a closing quote",
+    ),
+    "space after a closing quote": (
+        'symbol,sector\nA,"tech" \nB,bank\n',
+        "the record that starts on line 2 has text after a closing quote",
+    ),
+    "closed quote hides rows in sector": (
+        'symbol,lot_size,sector\nA,1,"tech\nB,500,bank"\n',
+        "sector of 'A' holds a line break",
+    ),
+    "closed quote hides rows in symbol": (
+        'symbol,lot_size\n"A\nB",500\n',
+        "line 2: a symbol holds a line break",
+    ),
+    "short row after a multi-line record": (
+        'symbol,lot_size,note\nA,1,"x\ny"\nB,500\n',
+        "line 4 has 2 fields, the header has 3",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(QUOTES))
+def test_a_broken_quote_is_a_config_error(home: Path, case: str) -> None:
+    text, message = QUOTES[case]
+    path = home / "quotes.csv"
+    path.write_text(text, encoding="utf-8", newline="")
+    with pytest.raises(ConfigError, match=message) as caught:
+        instruments_service.read_instruments(path)
+    shown = str(caught.value).replace(str(path), "")
+    assert not any(cell in shown for cell in QUOTED_CELLS), shown
+
+
+def test_valid_quotes_and_line_ends_keep_every_row(home: Path) -> None:
+    want = {"A": {"sector": "x", "lot_size": 7.0}, "B": {"sector": "y", "lot_size": 2.0}}
+    cases = {
+        "lf": "symbol,sector,lot_size\nA,x,7\nB,y,2\n",
+        "crlf": "symbol,sector,lot_size\r\nA,x,7\r\nB,y,2\r\n",
+        "cr": "symbol,sector,lot_size\rA,x,7\rB,y,2\r",
+        "no final line end": "symbol,sector,lot_size\nA,x,7\nB,y,2",
+        "quoted comma and newline": 'symbol,sector,lot_size,note\nA,x,7,"a,b"\nB,y,2,"c\r\nd"\n',
+        "escaped quote": 'symbol,sector,lot_size,note\nA,x,7,"say ""hi"""\nB,y,2,\n',
+        "quoted values": '"symbol","sector","lot_size"\n"A","x","7"\n"B","y","2"\n',
+    }
+    for name, text in cases.items():
+        path = home / "ends.csv"
+        path.write_text(text, encoding="utf-8", newline="")
+        assert instruments_service.read_instruments(path)["rows"] == want, name
+
+
+@pytest.mark.parametrize("char", ["\u2028", "\u2029", "\x85", "\x1c", "\x1e", "\x0b", "\x0c"])
+def test_unicode_line_separators_are_text_not_line_ends(home: Path, char: str) -> None:
+    path = home / "sep.csv"
+    text = f'symbol,sector,lot_size,note\nA,te{char}ch,7,"n{char}o"\nB,"ba{char}nk",2,x\n'
+    path.write_text(text, encoding="utf-8", newline="")
+    rows = instruments_service.read_instruments(path)["rows"]
+    assert rows == {
+        "A": {"sector": f"te{char}ch", "lot_size": 7.0},
+        "B": {"sector": f"ba{char}nk", "lot_size": 2.0},
+    }

@@ -13,6 +13,7 @@ v1). The stored request and ``config_hash`` hold this content, never only the pa
 from __future__ import annotations
 
 import csv
+import io
 import math
 import os
 import re
@@ -67,38 +68,74 @@ def _check_header(names: list[str], label: str) -> None:
             )
 
 
+#: What ``csv.Error`` means in strict mode, without repeating the parser's text.
+_QUOTE_PROBLEMS = (
+    ("end of data", "has a quoted value that is never closed"),
+    ("expected after", "has text after a closing quote"),
+)
+
+
+def _line_break(value: str) -> bool:
+    return "\n" in value or "\r" in value
+
+
 def _csv_frame(path: Path, label: str) -> pl.DataFrame:
-    """A CSV file as a table of text columns. Blank lines are skipped; a row with another number
-    of fields than the header is an error (polars would fill or rename silently)."""
+    """A CSV file as a table of text columns, read with the standard parser in strict mode: a
+    quoted value that is never closed or text after a closing quote is an error, not a merged
+    row. Only CR and LF end a line. Blank lines are skipped; a row with another number of fields
+    than the header is an error (polars would fill or rename silently). A line break inside a
+    ``symbol`` or ``sector`` value is refused: it is what a quote that hides rows leaves."""
     try:
         text = path.read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError:
         raise ConfigError(f"{label} is not UTF-8 text. Save it as UTF-8.") from None
     if "\x00" in text:
         raise ConfigError(f"{label} is not a valid CSV file (it holds a NUL byte).")
-    reader = csv.reader(text.splitlines(keepends=True))
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     header: list[str] | None = None
     records: list[list[str]] = []
-    try:
-        for record in reader:
-            if not record:
-                continue
-            if header is None:
-                header = record
-                _check_header(header, label)
-            elif len(record) != len(header):
-                raise ConfigError(
-                    f"{label}: line {reader.line_num} has {len(record)} fields, the header has "
-                    f"{len(header)}. Give every row one value per column (empty is allowed)."
-                )
-            else:
-                records.append(record)
-    except csv.Error:
-        raise ConfigError(f"{label} is not a valid CSV file (line {reader.line_num}).") from None
+    while True:
+        first = reader.line_num + 1
+        try:
+            record = next(reader)
+        except StopIteration:
+            break
+        except csv.Error as exc:
+            reason = next(
+                (meaning for key, meaning in _QUOTE_PROBLEMS if key in str(exc)), "is not valid CSV"
+            )
+            raise ConfigError(
+                f"{label}: the record that starts on line {first} {reason}. Close every quote "
+                'and write a quote inside a quoted value as "".'
+            ) from None
+        if not record:
+            continue
+        if header is None:
+            header = record
+            _check_header(header, label)
+            continue
+        if len(record) != len(header):
+            raise ConfigError(
+                f"{label}: line {first} has {len(record)} fields, the header has "
+                f"{len(header)}. Give every row one value per column (empty is allowed)."
+            )
+        _check_line_breaks(header, record, first, label)
+        records.append(record)
     if header is None:
         raise ConfigError(f"{label} is empty. Write a header row with a 'symbol' column.")
     columns = {name: [r[i] for r in records] for i, name in enumerate(header)}
     return pl.DataFrame(columns, schema={name: pl.String for name in header})
+
+
+def _check_line_breaks(header: list[str], record: list[str], line: int, label: str) -> None:
+    fix = "Check the quotes on that line: a quote left open joins the next rows into one value."
+    if SYMBOL in header and _line_break(record[header.index(SYMBOL)]):
+        raise ConfigError(f"{label}: line {line}: a symbol holds a line break. {fix}")
+    if SECTOR in header and _line_break(record[header.index(SECTOR)]):
+        symbol = record[header.index(SYMBOL)].strip() if SYMBOL in header else "?"
+        raise ConfigError(
+            f"{label}: line {line}: the sector of '{_shown(symbol)}' holds a line break. {fix}"
+        )
 
 
 def _parquet_frame(path: Path, label: str) -> pl.DataFrame:
