@@ -16,6 +16,7 @@ from vector_trading.host import (
     load_file,
     register_alpha,
 )
+from vector_trading.host.combine import combine_alphas
 from vector_trading.ta import register_ta
 from vector_trading.version import __version__
 
@@ -38,6 +39,7 @@ __all__ = [
     "RiskConfig",
     "Series",
     "__version__",
+    "combine_alphas",
     "discover_alphas",
     "errors",
     "evaluate",

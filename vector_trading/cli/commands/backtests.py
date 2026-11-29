@@ -174,6 +174,27 @@ def _events_line(events: list[dict[str, Any]]) -> str:
     return "Risk events: " + "; ".join(parts) if parts else ""
 
 
+def _combine_weights(
+    combine: str | None,
+    alpha: str | None,
+    source: str | None,
+    param: list[str] | None,
+    unsafe: bool,
+) -> dict[str, float] | None:
+    """The weights of ``--combine`` (Spec 10 section 7), or ``None`` without it. A blend names
+    registered alphas only, so it takes no other alpha, file, parameter or ``--unsafe-imports``."""
+    if combine is None:
+        return None
+    from vector_trading.host import combine as blend
+
+    for given, flag in ((alpha, "--alpha"), (source, "--source"), (param, "--param")):
+        if given:
+            raise ConfigError(f"--combine cannot be used with {flag}: it names the alphas itself.")
+    if unsafe:
+        raise ConfigError("--combine runs only alphas that pass the import check.")
+    return blend.parse_combine(combine)
+
+
 def add(app: typer.Typer) -> None:
     @cmd(app, "backtest", "vt.backtest.v1", stream=True)
     def backtest(
@@ -212,11 +233,24 @@ def add(app: typer.Typer) -> None:
         no_save: Annotated[bool, typer.Option("--no-save", help="Do not store the run.")] = False,
         rerun: Rerun = False,
         unsafe_imports: c.UnsafeImports = False,
+        combine: Annotated[
+            str | None,
+            typer.Option(
+                "--combine",
+                help="Blend registered alphas, each scaled to gross 1: name=weight,... "
+                "(for example a=0.4,b=0.6).",
+            ),
+        ] = None,
     ) -> Result:
         """Run one backtest and store it."""
         from vector_trading.services import backtest as backtest_service
 
         flags = {k: v for k, v in locals().items() if k in c._RISK_FLAGS}
+        weights = _combine_weights(combine, alpha, source, param, unsafe_imports)
+        if weights is not None:
+            from vector_trading.host.combine import label
+
+            alpha = label(weights)
         request = c.run_request(
             env,
             alpha=alpha,
@@ -237,6 +271,8 @@ def add(app: typer.Typer) -> None:
             instruments=instruments,
             unsafe=unsafe_imports,
         )
+        if weights is not None:
+            request["combine"] = weights
         if no_check:
             request["config"]["check"] = False
         request["save"] = not no_save
