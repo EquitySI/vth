@@ -24,6 +24,7 @@ import { Chart } from "../components/Chart";
 import { JobProgress } from "../components/JobProgress";
 import { MetricsGrid } from "../components/MetricsGrid";
 import { ParamForm } from "../components/ParamForm";
+import { RerunToggle, ReusedNotice } from "../components/RerunControl";
 import { type RiskForm, RiskPanel, riskBody } from "../components/RiskPanel";
 import { monaco } from "../editor/monaco";
 import { type Diagnostic, registerProviders, setMarkers } from "../editor/providers";
@@ -57,6 +58,7 @@ export function Studio() {
   const [checkId, setCheckId] = useState<string | null>(null);
   const [compareId, setCompareId] = useState<string | null>(null);
   const [risk, setRisk] = useState<RiskForm>({});
+  const [rerun, setRerun] = useState(false);
   const editor = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
 
   const dirty = source.data ? text !== source.data.source : false;
@@ -145,7 +147,7 @@ export function Studio() {
     try {
       setJobId(
         startBacktest(
-          { alpha: name, source: text, dataset: dataset || undefined, profile, params, config: { initial_cash: Number(capital) }, risk: riskBody(risk) },
+          { alpha: name, source: text, dataset: dataset || undefined, profile, params, config: { initial_cash: Number(capital) }, risk: riskBody(risk), rerun },
           `backtest ${name}`,
         ),
       );
@@ -319,6 +321,7 @@ export function Studio() {
                 <CompareTable result={compare.result} />
               ) : run.data ? (
                 <div className="space-y-3">
+                  <ReusedNotice view={job} />
                   <div className="flex items-center justify-between">
                     <span className="text-muted">{t("studio.runLine", { id: run.data.id, ms: run.data.duration_ms ?? "–" })}</span>
                     <Link className="text-accent" to={`/runs/${run.data.id}`}>{t("studio.openRun")}</Link>
@@ -369,6 +372,7 @@ export function Studio() {
         </div>
         <RiskPanel value={risk} onChange={setRisk} />
         <div className="space-y-2">
+          <RerunToggle checked={rerun} onChange={setRerun} disabled={job.state === "queued" || job.state === "running"} />
           <button className="btn btn-primary w-full justify-center" onClick={() => void start()} disabled={!canRun || errors > 0} title="Ctrl+Enter">
             <Play size={14} /> {t("studio.runBacktest")}
           </button>
@@ -379,6 +383,7 @@ export function Studio() {
             {t("studio.compareRisk")}
           </button>
           <JobProgress view={job} onCancel={() => void cancel()} />
+          <ReusedNotice view={job} link={(id) => `/runs/${id}`} />
         </div>
       </aside>
     </div>

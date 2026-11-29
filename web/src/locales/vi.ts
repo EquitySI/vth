@@ -174,6 +174,12 @@ export const vi: Messages = {
   "state.cancelled": "đã hủy",
   "jobProgress.stop": "Dừng",
 
+  // chạy lại thay vì dùng lại run đã lưu (--rerun)
+  "rerun.label": "Chạy lại",
+  "rerun.hint": "Tắt: dùng lại run đã lưu có cùng đầu vào. Bật: luôn chạy run mới.",
+  "rerun.reused": "Đã dùng lại run đã lưu {id}: cùng đầu vào, không tính lại. Chọn Chạy lại để có run mới.",
+  "rerun.open": "Mở run",
+
   // metrics grid
   "metric.total_return": "Total return",
   "metric.cagr": "CAGR",
