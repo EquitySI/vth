@@ -215,17 +215,25 @@ def dataset_for(settings: Settings, spec: Any, request: dict[str, Any]) -> str:
 
 
 def precheck(
-    settings: Settings, request: dict[str, Any], config: _core.BacktestConfig
+    settings: Settings,
+    request: dict[str, Any],
+    config: _core.BacktestConfig,
+    panel: Any = None,
+    fingerprint: str | None = None,
 ) -> int | None:
     """The prefix test of Spec 06 on ``config.check_samples`` bars, before anything is simulated.
     Returns the bars it sampled, or ``None`` when ``config.check`` is off or the panel is too
-    short to test. Raises :class:`LookaheadBiasError` when the alpha uses future data."""
+    short to test. Raises :class:`LookaheadBiasError` when the alpha uses future data. ``panel``
+    and ``fingerprint``, when given, are the loaded window of ``request`` and the fingerprint of
+    its dataset (see :func:`check.run_check`)."""
     if not config.check:
         return None
     from vector_trading.services import check as check_service
 
     options = {"samples": config.check_samples, "lookback": False}
-    report = check_service.run_check(settings, {**request, "check": options})
+    report = check_service.run_check(
+        settings, {**request, "check": options}, panel=panel, fingerprint=fingerprint
+    )
     if report.prefix_status == "FAIL":
         bad = report.prefix_mismatches[0]
         raise LookaheadBiasError(
@@ -327,7 +335,7 @@ def run_backtest(
         token.check()
         report("check", 15.0, "look-ahead pre-check")
         token.check()
-        check_bars = precheck(settings, request, config)
+        check_bars = precheck(settings, request, config, panel=df, fingerprint=info["fingerprint"])
         report("alpha", 25.0, spec.name)
         token.check()
         started = time.monotonic()

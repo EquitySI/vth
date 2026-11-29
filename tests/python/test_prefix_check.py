@@ -401,3 +401,54 @@ def test_the_weights_at_a_bar_are_those_of_its_rows_in_the_whole_run() -> None:
             want = {symbol: value for when, symbol, value in slice_rows if when == moment}
             assert alpha.at(first, last) == want
             assert set(want) == {s for s in plan if moment in {alpha.times[h] for h in plan[s]}}
+
+
+def test_the_whole_run_read_at_some_bars_is_that_of_all_its_rows() -> None:
+    """``rows_at`` gives the rows of ``rows`` at the asked bars, also rows a few nanoseconds
+    after a bar, which Python's microseconds put at that bar."""
+    from vector_trading import _core
+    from vector_trading.host import load_source
+
+    hour = 3_600_000_000_000
+    start = 1_704_070_800_000_000_000
+    times = [start + h * hour for h in range(40)]
+    late = {7: 999, 21: 1_000, 30: 1}  # nanoseconds after the bar, for symbol B
+    rows = [("A", t) for t in times] + [("B", t + late.get(h, 0)) for h, t in enumerate(times)]
+    close = [100.0 + i % 17 for i in range(len(rows))]
+    panel = _core._panel_from_columns(
+        {
+            "datetime": [r[1] for r in rows],
+            "symbol": [r[0] for r in rows],
+            "open": close,
+            "high": [c + 1.0 for c in close],
+            "low": [c - 1.0 for c in close],
+            "close": close,
+            "volume": [10.0] * len(rows),
+        },
+        interval="1h",
+    )
+    (spec,) = load_source(SMA.replace("20)", "3)"), "<test>")
+    alpha = check_service._Alpha(spec, panel, None)
+    every = {(when, symbol): value for when, symbol, value in alpha.rows(panel)}
+    for picked in ([], [0], [7, 21, 30], list(range(len(alpha.times)))):
+        moments = [alpha.times[i] for i in picked]
+        want = {key: value for key, value in every.items() if key[0] in moments}
+        assert alpha.rows_at(panel, moments) == want
+
+
+@pytest.mark.parametrize(("source", "alpha"), [(SMA, "sma_ratio"), (LEAKY, "leaky")])
+def test_a_check_on_a_given_panel_reports_as_one_that_loads_it(
+    settings: Settings, source: str, alpha: str
+) -> None:
+    request = {"alpha": alpha, "source": source, "dataset": "sample_panel"}
+    for check in ({"samples": 5, "lookback": False}, {"samples": 40}, {"full": True}):
+        loaded = check_service.run_check(settings, {**request, "check": check}).to_dict()
+        panel, _ = window_service.load_window(settings, "sample_panel", request)
+        fingerprint = data_service.dataset_info(settings, "sample_panel")["fingerprint"]
+        given = check_service.run_check(
+            settings, {**request, "check": check}, panel=panel, fingerprint=fingerprint
+        ).to_dict()
+        for report in (loaded, given):
+            report.pop("alpha_eval_seconds")
+        assert given == loaded
+        assert loaded["prefix_status"] == ("PASS" if alpha == "sma_ratio" else "FAIL")

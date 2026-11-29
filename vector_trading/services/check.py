@@ -27,6 +27,8 @@ LOOKBACK_SAMPLES = 10
 MAX_MISMATCHES = 20
 #: The sampled part of the timeline (Spec 06 section 3.2).
 SAMPLE_FROM, SAMPLE_TO = 0.40, 0.95
+#: Up to this many tested bars, the whole run's weights are read at those bars only.
+FEW_BARS = 32
 
 
 @dataclass(frozen=True)
@@ -182,6 +184,25 @@ class _Alpha:
         times = frame["datetime"].to_list()
         return list(zip(times, frame["symbol"].to_list(), values, strict=True))
 
+    def rows_at(self, df: Any, moments: list[datetime]) -> dict[tuple[datetime, str], float | None]:
+        """The weights of ``alpha(df)`` (see :meth:`run`) at ``moments``, by ``(moment,
+        symbol)``: the rows of :meth:`rows` whose datetime is one of ``moments``, a later row
+        of the same key winning. A row's datetime is its UTC nanoseconds truncated to the
+        microsecond, so it is ``moment`` when its nanoseconds are those of ``moment`` up to
+        999 more; only those rows are made into Python objects."""
+        frame, weights = self.run(df)
+        values = weights.to_list()
+        symbols = frame["symbol"].to_list()
+        times = frame["datetime"]
+        found: dict[tuple[datetime, str], float | None] = {}
+        for moment in moments:
+            ns = _nanoseconds(moment)
+            keep = ((times >= ns) & (times <= ns + 999)).to_list()
+            for at_moment, symbol, value in zip(keep, symbols, values, strict=True):
+                if at_moment:
+                    found[(moment, symbol)] = value
+        return found
+
     def at(self, first: int | None, last: int) -> dict[str, float | None]:
         """The weights at bar ``last`` of the alpha run on bars ``first..last``, by symbol.
 
@@ -214,11 +235,27 @@ class _Prefix:
     first: Mismatch | None
 
 
-def _prefix_test(
-    alpha: _Alpha, full: dict[tuple[datetime, str], float | None], options: CheckOptions
-) -> _Prefix:
+def _tested(alpha: _Alpha, options: CheckOptions) -> list[int]:
+    """The bar indices the prefix test runs at."""
     bars = len(alpha.times)
-    tested = list(range(bars)) if options.full else sample_indices(bars, options.samples)
+    return list(range(bars)) if options.full else sample_indices(bars, options.samples)
+
+
+def _full_weights(
+    alpha: _Alpha, panel: Any, tested: list[int]
+) -> dict[tuple[datetime, str], float | None]:
+    """The whole run's weights by ``(datetime, symbol)``, at least at the ``tested`` bars."""
+    if len(tested) > FEW_BARS:
+        return {(when, symbol): value for when, symbol, value in alpha.rows(panel)}
+    return alpha.rows_at(panel, [alpha.times[index] for index in tested])
+
+
+def _prefix_test(
+    alpha: _Alpha,
+    full: dict[tuple[datetime, str], float | None],
+    tested: list[int],
+    options: CheckOptions,
+) -> _Prefix:
     if not tested:
         return _Prefix("SKIP", 0, 0, (), None)
     mismatches: list[Mismatch] = []
@@ -338,18 +375,27 @@ def _lookback_message(
     )
 
 
-def run_check(settings: Settings, request: dict[str, Any]) -> CheckReport:
+def run_check(
+    settings: Settings,
+    request: dict[str, Any],
+    panel: Any = None,
+    fingerprint: str | None = None,
+) -> CheckReport:
     """Run the prefix test and the lookback measurement on all loaded data. ``request`` is a
-    run request; its optional ``check`` mapping holds the :class:`CheckOptions`."""
+    run request; its optional ``check`` mapping holds the :class:`CheckOptions`. A caller that
+    has loaded the window of ``request`` already passes it as ``panel``, with the fingerprint of
+    its dataset, so neither is read again."""
     options = CheckOptions.from_request(request)
     spec = backtest_service.resolve_alpha(settings, request)
     dataset = backtest_service.dataset_for(settings, spec, request)
-    panel, _ = window_service.load_window(settings, dataset, request)
+    if panel is None:
+        panel, _ = window_service.load_window(settings, dataset, request)
     alpha = _Alpha(spec, panel, request.get("params"))
+    tested = _tested(alpha, options)
     began = time.perf_counter()
-    full = {(when, symbol): value for when, symbol, value in alpha.rows(panel)}
+    full = _full_weights(alpha, panel, tested)
     eval_seconds = time.perf_counter() - began
-    prefix = _prefix_test(alpha, full, options)
+    prefix = _prefix_test(alpha, full, tested, options)
     declared = spec.lookback
     found = _Lookback("SKIP", None, None, None)
     if options.lookback:
@@ -361,7 +407,11 @@ def run_check(settings: Settings, request: dict[str, Any]) -> CheckReport:
     return CheckReport(
         alpha=spec.name,
         params=alpha.params,
-        data_fingerprint=data_service.dataset_info(settings, dataset)["fingerprint"],
+        data_fingerprint=(
+            fingerprint
+            if fingerprint is not None
+            else data_service.dataset_info(settings, dataset)["fingerprint"]
+        ),
         prefix_status=prefix.status,
         prefix_bars_tested=prefix.bars_tested,
         prefix_mismatches=prefix.mismatches,
