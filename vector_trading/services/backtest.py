@@ -263,6 +263,9 @@ def run_backtest(
             cancel=token,
             sectors=request.get("sectors") or None,
             check_bars=check_bars,
+            alpha_name=spec.name,
+            params=params,
+            data_fingerprint=info["fingerprint"],
         )
         report("store", 90.0, "")
         diagnostics = {**result.diagnostics, "alpha_ms": alpha_ms}
@@ -275,11 +278,11 @@ def run_backtest(
         out = {
             "run_id": run_id,
             "alpha": spec.name,
-            "alpha_name": spec.name,
+            "alpha_name": result.alpha_name,
             "dataset": dataset_id,
             "profile": profile_id,
-            "params": params,
-            "data_fingerprint": info["fingerprint"],
+            "params": result.params,
+            "data_fingerprint": result.data_fingerprint,
             "engine_version": version,
             "currency": profile.currency,
             "period": _period(result),
