@@ -15,6 +15,7 @@ import math
 import os
 import random
 import re
+import stat
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -70,15 +71,17 @@ def write_text_atomic(path: Path, text: str) -> None:
         temp.unlink(missing_ok=True)
 
 
-def _read(path: Path) -> pl.DataFrame:
+def _read(path: Path, shown: Path | None = None) -> pl.DataFrame:
+    """Read ``path`` as the dataset file ``shown`` (its type and the name in errors)."""
+    shown = shown or path
     try:
-        if path.suffix == ".parquet":
+        if shown.suffix == ".parquet":
             # One read of the whole file: Polars opens a path twice (footer, then data), and a
             # live feed may replace the file in between.
             return pl.read_parquet(io.BytesIO(path.read_bytes()))
         return pl.read_csv(path)
     except Exception as exc:
-        raise DataError(f"cannot read {path.name}: {exc}. Check that it is a valid file.") from exc
+        raise DataError(f"cannot read {shown.name}: {exc}. Check that it is a valid file.") from exc
 
 
 #: A file up to this size is hashed whole (Spec 14 section 5).
@@ -205,11 +208,16 @@ def _provenance(path: Path) -> dict[str, Any]:
 def dataset_info(settings: Settings, dataset_id: str) -> dict[str, Any]:
     """Facts about a dataset: rows, symbols, interval, period, size and fingerprint."""
     path = _path(settings, dataset_id)
-    frame = _read(path)
+    return _facts(dataset_id, path, path)
+
+
+def _facts(dataset_id: str, path: Path, shown: Path) -> dict[str, Any]:
+    """``dataset_info`` of the file ``path`` as the dataset file ``shown``."""
+    frame = _read(path, shown)
     missing = [c for c in REQUIRED if c not in frame.columns]
     info: dict[str, Any] = {
         "id": dataset_id,
-        "file": path.name,
+        "file": shown.name,
         "size_bytes": path.stat().st_size,
         "modified": datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat(),
         "fingerprint": fingerprint_file(path),
@@ -220,7 +228,7 @@ def dataset_info(settings: Settings, dataset_id: str) -> dict[str, Any]:
         "interval": None,
         "start": None,
         "end": None,
-        **_provenance(path),
+        **_provenance(shown),
     }
     if missing:
         return info
@@ -397,7 +405,12 @@ def generate_sample(
 def save_upload(
     settings: Settings, dataset_id: str, filename: str, content: bytes
 ) -> dict[str, Any]:
-    """Store an uploaded Parquet or CSV file after checking that the loader accepts it."""
+    """Store an uploaded Parquet or CSV file after checking that the loader accepts it.
+
+    The file is written and checked as a temporary next to the dataset and then renamed over it,
+    so a failing import leaves a dataset of the same id as it was. A symlinked dataset stays a
+    link: the file it points to is replaced. The file keeps an existing file's mode; a new one
+    gets the umask's."""
     suffix = Path(filename).suffix.lower()
     if suffix not in (".parquet", ".csv"):
         raise DataError(
@@ -409,14 +422,34 @@ def save_upload(
         raise DataError(f"the file is larger than {settings.max_upload_mb} MB.")
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     target = settings.data_dir / f"{dataset_id}{suffix}"
-    target.write_bytes(content)
+    final = Path(os.path.realpath(target)) if target.is_symlink() else target
+    temp = final.with_name(f".{final.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    shadowed = suffix == ".csv" and (settings.data_dir / f"{dataset_id}.parquet").is_file()
     try:
-        to_panel(_read(target))
-    except Exception:
-        target.unlink(missing_ok=True)
-        raise
+        _write_new(temp, content, final)
+        to_panel(_read(temp, target))
+        # The facts come from the checked file before it replaces the dataset, so nothing that
+        # can fail runs after the old file is gone. A CSV beside a Parquet of the same id is
+        # shadowed by it: the facts are then the Parquet's, as ``dataset_info`` gives them.
+        info = None if shadowed else _facts(dataset_id, temp, target)
+        os.replace(temp, final)
+    finally:
+        temp.unlink(missing_ok=True)
     _PANELS.clear()
-    return dataset_info(settings, dataset_id)
+    return info if info is not None else dataset_info(settings, dataset_id)
+
+
+def _write_new(temp: Path, content: bytes, final: Path) -> None:
+    """Write ``content`` to the new file ``temp`` with the mode of ``final`` if it exists, else
+    the umask's (as a direct write of ``final`` would give)."""
+    temp.unlink(missing_ok=True)  # a leftover of a killed import with this process id
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    with os.fdopen(os.open(temp, flags, 0o666), "wb") as handle:
+        if final.exists():
+            os.fchmod(handle.fileno(), stat.S_IMODE(final.stat().st_mode))
+        handle.write(content)
+        handle.flush()
+        os.fsync(handle.fileno())
 
 
 def delete_dataset(settings: Settings, dataset_id: str) -> None:
