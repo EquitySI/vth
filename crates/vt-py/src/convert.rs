@@ -101,8 +101,10 @@ pub fn json_to_py<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'py, Py
 
 /// `datetime.fromtimestamp(0, timezone.utc)`, made once: a `datetime` never changes.
 static EPOCH: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
-/// `datetime.timedelta`.
-static TIMEDELTA: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+/// `datetime.datetime`.
+static DATETIME: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+/// `datetime.timezone.utc`.
+static UTC: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 
 fn epoch(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
     let epoch = EPOCH.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
@@ -117,14 +119,48 @@ fn epoch(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
 }
 
 /// UTC nanoseconds to a timezone-aware `datetime` (microsecond precision, truncated).
+///
+/// `datetime(year, month, day, hour, minute, second, microsecond, timezone.utc)` with the fields
+/// of the microsecond `ns` is in, the value of `epoch + timedelta(microseconds=ns // 1000)`.
 pub fn ns_to_datetime<'py>(py: Python<'py>, ns: DateTimeNs) -> PyResult<Bound<'py, PyAny>> {
-    let epoch = epoch(py)?;
-    // timedelta(days, seconds, microseconds): the same value as timedelta(microseconds=...).
-    let delta =
-        TIMEDELTA
-            .import(py, "datetime", "timedelta")?
-            .call1((0, 0, ns.div_euclid(1_000)))?;
-    epoch.call_method1("__add__", (delta,))
+    let micros = ns.div_euclid(1_000);
+    let (year, month, day) = civil_from_days(micros.div_euclid(MICROS_PER_DAY));
+    let of_day = micros.rem_euclid(MICROS_PER_DAY);
+    let seconds = of_day / 1_000_000;
+    let utc = UTC.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("datetime")?
+            .getattr("timezone")?
+            .getattr("utc")?
+            .unbind())
+    })?;
+    DATETIME.import(py, "datetime", "datetime")?.call1((
+        year,
+        month,
+        day,
+        seconds / 3_600,
+        seconds / 60 % 60,
+        seconds % 60,
+        of_day % 1_000_000,
+        utc.bind(py),
+    ))
+}
+
+const MICROS_PER_DAY: i64 = 86_400_000_000;
+
+/// `(year, month, day)` of the proleptic Gregorian date `days` after 1970-01-01 (Howard
+/// Hinnant's `civil_from_days`).
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day)
 }
 
 /// A timezone-aware `datetime`, an ISO string (`2026-03-02T07:45:00Z`) or an integer of UTC
