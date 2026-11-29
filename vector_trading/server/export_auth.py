@@ -271,6 +271,18 @@ def _foreign_origin(request: Request) -> str | None:
     return origin if isinstance(origin, str) else None
 
 
+def _cross_site(request: Request) -> bool:
+    """A wrong key that another site's page sent without an ``Origin``, by Fetch Metadata.
+
+    Such a failure is not counted (Spec 38 section 5.3): the request has no ``Origin`` and its
+    ``Sec-Fetch-Site`` headers are present and are not exactly one ``same-origin``. A browser
+    sets that header itself; a page cannot change it."""
+    if request.headers.getlist("origin"):
+        return False
+    sites = request.headers.getlist("sec-fetch-site")
+    return bool(sites) and sites != ["same-origin"]
+
+
 def _route(request: Request) -> str:
     route = request.scope.get("route")
     path = getattr(route, "path", None)
@@ -303,12 +315,13 @@ async def require_key(request: Request) -> ExportKey:
     if presented is None:
         raise _unauthorized("EXPORT_KEY_REQUIRED", REQUIRED_MSG)
 
-    # 4. Unknown, revoked, expired or malformed: one answer, one failure.
+    # 4. Unknown, revoked, expired or malformed: one answer, one failure unless cross-site.
     now = auth.now()
     store = auth.get_key_store()
     key = None if store is None else await anyio.to_thread.run_sync(store.verify, presented, now)
     if store is None or key is None:
-        auth.limiter.failure(address)
+        if not _cross_site(request):
+            auth.limiter.failure(address)
         raise _unauthorized("EXPORT_KEY_INVALID", INVALID_MSG)
 
     # 5. A foreign origin the key does not list.
