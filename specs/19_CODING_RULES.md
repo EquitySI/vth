@@ -9,11 +9,14 @@
 Each rule has a short reason. Rules marked **[CI]** are checked automatically. The others are
 checked in review.
 
-**Which language these rules cover.** Almost all code is Rust ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md)).
-Sections 2 to 16 state the rules in their general form; section 17 gives the Rust spelling and is the one
-reviewers apply to `crates/`. The Python spelling (type hints, `ruff`, `mypy`) applies only to the small
-amount of Python in the repository: the alpha files in `alphas/`, `tests/python/`, the package
-launcher and stubs in `vector_trading/`, and `scripts/`.
+**Which language these rules cover.** The computation is Rust ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md));
+the application layer around it is Python over `_core` ([D-57, D-97](24_DECISIONS_AND_OPEN_QUESTIONS.md)):
+the CLI (`vector_trading/cli/`), the server (`vector_trading/server/`), the services
+(`vector_trading/services/`), the venue connectors (`vector_trading/connectors/`) and the alpha host
+(`vector_trading/host/`). Sections 2 to 16 state the rules in their general form; section 17 gives
+the Rust spelling and is the one reviewers apply to `crates/`. The Python spelling (type hints,
+`ruff`, `mypy`) applies to every Python file in the repository: `vector_trading/`, the alpha files in
+`alphas/`, `tests/` and `scripts/`.
 
 ---
 
@@ -24,12 +27,12 @@ launcher and stubs in `vector_trading/`, and `scripts/`.
 | `cargo fmt`, `cargo clippy` | Rust formatting and lint (`-D warnings`). Never argue about style; the formatter decides. | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` |
 | `cargo test`, `cargo deny` | Rust tests and dependency policy | `cargo test`, `cargo deny check` |
 | `maturin` | Builds the Rust workspace into `vector_trading._core` and installs `pbt` | `maturin develop` |
-| `ruff format`, `ruff check` | Formatting (line length 100) and lint of the Python files (`alphas/`, `tests/python/`, launcher, `scripts/`) | `ruff format .`, `ruff check .` |
-| `mypy` | Type checking of the Python files and the stubs (`mypy.stubtest`) | `mypy vector_trading tests/python` |
+| `ruff format`, `ruff check` | Formatting (line length 100) and lint of every Python file | `ruff format .`, `ruff check .` |
+| `mypy` | Type checking of the package (strict), and the stubs against the built extension (`mypy.stubtest`) | `mypy vector_trading`, `make check-stubs` |
 | `pytest` | Python tests | `pytest` |
 | `pre-commit` | Runs format, lint and a fast test subset before each commit | `pre-commit install` |
 
-One command runs everything CI runs: `make check` (Rust and Python: format check, lint, types, build of the extension, tests). Rust rules are in section 17 and in [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 5.
+One command runs the local gate: `make check` (Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check bans licenses sources`; Python: `ruff format --check .`, `ruff check .`, `mypy vector_trading`, `pytest`). It does not build the extension: run `maturin develop` (or `make install`) first after a change to a crate. CI (`.github/workflows/ci.yml`) also checks the stubs, the coverage floors and the advisories ([Spec 20](20_TESTING_AND_QUALITY.md) section 9). Rust rules are in section 17 and in [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 5.
 
 **[CI]** A pull request that fails any of these cannot be merged.
 
@@ -45,7 +48,7 @@ One command runs everything CI runs: `make check` (Rust and Python: format check
 | Percent-named fields hold fractions: `stop_loss_pct = 0.05` means 5%. `_bps` fields hold basis points: `15.0` means 0.15%. | One convention everywhere |
 | Every module starts with a one-paragraph docstring saying what it owns. | A new developer finds the right file |
 | Every Python module defines `__all__`; every Rust module exposes only what is `pub`. | Makes the public surface explicit |
-| Guidelines: functions under 60 lines, files under 400 lines. A file over 600 lines must be split in the same pull request. | Small files mean fewer merge conflicts |
+| Guidelines: functions under 60 lines, files under 400 lines, no file over 600 lines. **[CI]** for the Python files of `vector_trading/`: `tests/test_file_size.py` fails a file over 600 lines unless it is one of the known exceptions listed there (the files that were over 600 lines on 2026-11-29). A new file over 600 lines is split in the same pull request; the list only shrinks. | Small files mean fewer merge conflicts |
 | No commented-out code. No `TODO` without a task id: `# TODO(ENG-12): add a second benchmark`. | Dead code and anonymous TODOs rot |
 
 ## 3. Architecture rules
@@ -53,11 +56,11 @@ One command runs everything CI runs: `make check` (Rust and Python: format check
 | Rule | Reason |
 |---|---|
 | Import only from the same crate and module layer or a lower one ([Spec 02](02_ARCHITECTURE.md), section 1.1). **[CI]** | Keeps lanes independent |
-| The Python package `vector_trading/` contains only the launcher, lazy re-exports and stubs. No logic. **[CI]** Carve-out: `vector_trading/connectors/` holds the connector contract, the registry, the sandbox halves of venues with their wire mappings and the fake venues ([Spec 33](33_LIVE_CONNECTORS.md), [Spec 34](34_SANDBOX_LIVE_SPLIT.md)); `vector_trading/services/execution/` holds the execution scheduler ([Spec 35](35_EXECUTION_MODEL.md)); none of them contains a risk, accounting or market rule. | Everything else is Rust (D-46) |
-| Market rules, accounting, risk, the ledger, indicators, the data layer and the CLI are implemented in Rust only. Python code in the repository is alpha code or test code. (review) | One implementation of everything (D-46, D-43) |
-| No `pandas` and no `numpy` anywhere in the repository's Python files. Network crates only in `vt-io`'s Binance modules. **[CI]** | Decisions D-08, D-34 |
-| Disk, network and database access only in `vt-io` (and in `vt-cli` for printing and environment). `vt-core` and `vt-frame` are pure. **[CI]** | Everything else is pure computation and trivially testable |
-| Environment variables are read only in `vt-cli`. Library functions take explicit arguments. | No hidden inputs |
+| The Python package `vector_trading/` holds the application layer ([D-97](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the CLI, the server, the services (orchestration, downloads, the run store, paper trading, bots, chat, export), the venue connectors with the fake venues ([Spec 33](33_LIVE_CONNECTORS.md), [Spec 34](34_SANDBOX_LIVE_SPLIT.md)), the execution scheduler ([Spec 35](35_EXECUTION_MODEL.md)), the alpha host and the stubs. None of it contains a market, risk or accounting rule. (review) | The rules exist once, in Rust (D-43); the application layer stays Python while D-57 holds |
+| Market rules, accounting, risk, the ledger, indicators and the OHLCV store are implemented in Rust only (`vt-core`, `vt-frame`, `vt-io`). (review) | One implementation of every rule (D-43, D-97) |
+| No `pandas` and no `numpy` anywhere in the repository's Python files. No crate of the workspace makes network calls: downloads and venue calls are Python ([D-58](24_DECISIONS_AND_OPEN_QUESTIONS.md), D-97), and the purity tests of `vt-core` and `vt-frame` refuse network crates. | Decisions D-08, D-34 |
+| `vt-core` and `vt-frame` are pure: no disk, network, database, process, environment or clock. **[CI]** (`crates/vt-core/tests/purity.rs`, `crates/vt-frame/tests/purity.rs`). In Rust, `vt-io` is the only crate that touches disk; in Python, the services, the server, the CLI and the connectors do. | Everything else is pure computation and trivially testable |
+| The application's paths and limits (`VT_HOME`, `VT_DATA_DIR`, `VT_ALPHAS_DIR`, `VT_PROFILES_DIR`, `VT_DB_PATH`, `VT_MAX_JOBS`, `VT_MAX_UPLOAD_MB`) are read once, in `vector_trading/services/settings.py`; other variables are read where a command, the server or a chat driver starts. Rust crates read no environment. Below those entry points, functions take explicit arguments. | No hidden inputs |
 | Public names, fields and JSON keys come from [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md). Changing one needs a contract change request. | Other lanes depend on them |
 
 ## 4. Data and Polars
@@ -137,9 +140,9 @@ One command runs everything CI runs: `make check` (Rust and Python: format check
 
 | Rule |
 |---|
-| No `eval`, `exec`, `pickle`, `yaml.load` without `SafeLoader`. **[CI]** |
+| No `eval`, `exec`, `pickle`, `yaml.load` without `SafeLoader`. **[CI]** (`ruff` rules `S`; an exception needs a `noqa` with its reason). The one allowed `exec` is in `vector_trading/host/registry.py`, which runs the user's own alpha file ([D-56](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7). |
 | SQL uses parameters. Column names used in `ORDER BY` are checked against a fixed list. |
-| Processes are started only by `crates/vt-cli/src/commands/ui.rs` and `web/src/lib/pbt.ts`, always with an argument list. |
+| Shipped code starts processes only with an argument list, never through a shell, and only in: the chat drivers (`vector_trading/services/chat/drivers/`), the schedule runner (`vector_trading/services/bots/schedule_runner.py`), the updater (`vector_trading/services/updater.py`, `pip`), `vth tui` (`vector_trading/cli/commands/serve.py`), the editor completion (Jedi's own helper process, `vector_trading/services/completion.py`) and the clients that run the CLI (`apps/desktop/src-tauri/src/runner.rs`, `apps/tui/src/backend.rs`). The crates start none. Tests and the development scripts in `scripts/` may start tools. |
 | The code uses no credentials in version 1. If a custom broker needs any, they come from environment variables, in `paper/brokers/` only. |
 | Files are written only where the user asked. |
 
@@ -170,8 +173,8 @@ Every pull request that changes behaviour adds or changes tests. Rules are in
 |---|
 | `strict` TypeScript. No `any`. |
 | ESLint and Prettier with the repository config; `npm run check` must pass. |
-| No trading formulas. No direct database access. No `child_process` outside `lib/pbt.ts`. |
-| API types are imported from `types.gen.ts`, never re-declared. |
+| No trading formulas. No direct database access. No `child_process`: the browser reaches the CLI through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| API types are written by hand in `web/src/api/` (`types.ts`, `bots-types.ts`, `schedules-types.ts`; [D-97](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) WEB-03) and imported from there, never re-declared. |
 | One component per file; page-specific components live next to the page. |
 
 ## 15. Examples
@@ -230,7 +233,7 @@ A task is done when all of these are true:
 - [ ] Public names match [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md).
 - [ ] Docstrings exist for new public functions.
 - [ ] The spec was updated if behaviour differs from what it said.
-- [ ] The task board entry is ticked in the same pull request.
+- [ ] The pull request closes its GitHub issue (`Closes #<n>`); GitHub issues are the task tracker and the task board of [Spec 23](23_TASK_BOARD.md) is not ticked ([Q-12](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ## 17. Rust (`crates/`)
 
