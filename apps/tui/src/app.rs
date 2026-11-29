@@ -574,9 +574,15 @@ impl App {
             Msg::JobEnded { id, result } => {
                 if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
                     match &result {
-                        Ok(_) => {
+                        Ok(data) => {
                             job.state = JobState::Done;
                             job.percent = 100.0;
+                            let id = data.get("run_id").and_then(Value::as_str);
+                            if let Some(note) = reuse_note(data) {
+                                job.note = note;
+                            } else if let Some(id) = id.filter(|id| !id.is_empty()) {
+                                job.note = format!("new run {id}");
+                            }
                         }
                         Err(e) if e.starts_with("CANCELLED") => job.state = JobState::Cancelled,
                         Err(e) => {
@@ -588,6 +594,9 @@ impl App {
                         "{}: {}",
                         job.label,
                         match job.state {
+                            JobState::Done if job.note.starts_with("reused") => {
+                                format!("done, {}", job.note)
+                            }
                             JobState::Done => "done".to_owned(),
                             JobState::Cancelled => "cancelled".to_owned(),
                             _ => job.note.clone(),
@@ -1029,7 +1038,8 @@ impl App {
                 self.source_view = None;
             }
             KeyCode::Enter => self.open(backend, tx),
-            KeyCode::Char('r') => self.run_selected(backend, tx),
+            KeyCode::Char('r') => self.run_selected(backend, tx, false),
+            KeyCode::Char('F') => self.run_selected(backend, tx, true),
             KeyCode::Char('c') => self.cancel_latest(),
             _ => {}
         }
@@ -1578,8 +1588,9 @@ impl App {
         true
     }
 
-    /// `r` on the Alphas screen: backtest the selected alpha as a job.
-    fn run_selected(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>) {
+    /// `r` on the Alphas screen: backtest the selected alpha as a job; an identical stored run
+    /// is reused. `F` (`rerun`) adds `--rerun`, so it always runs again.
+    fn run_selected(&mut self, backend: &Arc<dyn Backend>, tx: &Sender<Msg>, rerun: bool) {
         if self.screen() != Screen::Alphas {
             return;
         }
@@ -1596,7 +1607,13 @@ impl App {
         if !dataset.is_empty() {
             argv.extend(["-d".to_owned(), dataset]);
         }
-        self.start_job(format!("backtest {name}"), argv, backend, tx);
+        let label = if rerun {
+            argv.push("--rerun".to_owned());
+            format!("backtest {name} --rerun")
+        } else {
+            format!("backtest {name}")
+        };
+        self.start_job(label, argv, backend, tx);
     }
 
     pub fn start_job(
@@ -2003,6 +2020,21 @@ pub fn summary(app: &App) -> Value {
     })
 }
 
+/// The notice of a finished job whose result reused a stored run: read from the result's own
+/// `reused` and `run_id` fields, never from log text.
+pub fn reuse_note(data: &Value) -> Option<String> {
+    if data.get("reused").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let id = data
+        .get("run_id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())?;
+    Some(format!(
+        "reused stored run {id} (identical inputs; F runs it again)"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2298,6 +2330,14 @@ mod tests {
                 }));
             }
             on_event(json!({"event": "progress", "percent": 50.0, "label": "half"}));
+            if words.first() == Some(&"backtest") {
+                // a stored run with identical inputs is reused unless --rerun is given
+                return Ok(if words.contains(&"--rerun") {
+                    json!({"run_id": "r_10"})
+                } else {
+                    json!({"run_id": "r_9", "reused": true})
+                });
+            }
             Ok(json!({"run_id": "r_9"}))
         }
     }
@@ -2508,6 +2548,67 @@ mod tests {
         assert_eq!(app.jobs.len(), 1);
         assert_eq!(app.jobs[0].state, JobState::Done);
         assert!(screen_text(&app).contains("backtest momo"));
+    }
+
+    #[test]
+    fn r_reuses_an_identical_run_and_the_job_names_the_stored_run() {
+        let app = session(&[KeyCode::Char('2'), KeyCode::Char('r'), KeyCode::Char('8')]);
+        assert_eq!(app.jobs[0].state, JobState::Done);
+        assert!(
+            app.jobs[0].note.contains("reused stored run r_9"),
+            "{}",
+            app.jobs[0].note
+        );
+        assert!(
+            app.status.contains("reused stored run r_9"),
+            "{}",
+            app.status
+        );
+        assert!(screen_text(&app).contains("reused stored run r_9"));
+    }
+
+    #[test]
+    fn capital_f_runs_the_backtest_again_with_rerun() {
+        let app = session(&[KeyCode::Char('2'), KeyCode::Char('F'), KeyCode::Char('8')]);
+        assert_eq!(app.jobs.len(), 1);
+        assert_eq!(app.jobs[0].state, JobState::Done);
+        assert!(
+            app.jobs[0].label.contains("--rerun"),
+            "{}",
+            app.jobs[0].label
+        );
+        assert_eq!(app.jobs[0].note, "new run r_10");
+        assert!(!screen_text(&app).contains("reused"));
+    }
+
+    #[test]
+    fn capital_f_outside_the_alphas_screen_starts_nothing() {
+        let app = session(&[KeyCode::Char('1'), KeyCode::Char('F')]);
+        assert!(app.jobs.is_empty());
+    }
+
+    #[test]
+    fn reuse_note_reads_only_the_structured_field() {
+        let reused = json!({"run_id": "r_1", "reused": true});
+        assert_eq!(
+            reuse_note(&reused).as_deref(),
+            Some("reused stored run r_1 (identical inputs; F runs it again)")
+        );
+        assert_eq!(reuse_note(&json!({"run_id": "r_1"})), None);
+        assert_eq!(
+            reuse_note(&json!({"run_id": "r_1", "reused": "true"})),
+            None
+        );
+        assert_eq!(reuse_note(&json!({"reused": true})), None);
+        assert_eq!(reuse_note(&json!({"log": "reused run r_1"})), None);
+    }
+
+    #[test]
+    fn the_alphas_title_and_the_help_name_the_rerun_key() {
+        let app = session(&[KeyCode::Char('2')]);
+        assert!(screen_text(&app).contains("F = run again"));
+        let app = session(&[KeyCode::Char('?')]);
+        assert!(screen_text(&app).contains("--rerun"));
     }
 
     #[test]

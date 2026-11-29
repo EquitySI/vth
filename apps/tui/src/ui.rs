@@ -227,7 +227,7 @@ fn alphas(frame: &mut Frame, area: Rect, app: &App) {
         frame,
         area,
         &format!(
-            "Alphas ({})  Enter = source, r = backtest",
+            "Alphas ({})  Enter = source, r = backtest, F = run again",
             app.visible().len()
         ),
         &["Alpha", "Runs", "Return", "Sharpe", "Max DD"],
@@ -1068,6 +1068,7 @@ fn help(frame: &mut Frame) {
         "Esc                    close detail / exit typing mode",
         "/                      filter the list or search chat",
         "r                      backtest alpha (Alphas) / reload (Chat)",
+        "F                      backtest, never reuse a run (--rerun)",
         "c                      stop job or cancel chat stream",
         "R                      reload the screen",
         "Paper: p u s S         pause, resume, stop, stop and flatten",
