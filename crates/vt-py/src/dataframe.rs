@@ -3,13 +3,14 @@
 use polars::prelude::{Column, DataFrame as PlFrame, NamedFrom, Series as PlSeries};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyTuple};
+use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 use vt_core::error::VtError;
-use vt_core::panel::datetime_series;
+use vt_core::panel::{datetime_series, format_ns, panel_problems as find_problems};
 use vt_core::schema::{COL_DATETIME, COL_SYMBOL};
 use vt_frame::blocked::blocked_call;
 use vt_frame::{DataFrame, Values};
 
+use crate::backtest::profile_from;
 use crate::convert::{datetime_to_ns, ns_to_datetime, values_to_py};
 use crate::errors::{PyVt, VtPyResult};
 use crate::series::{interop_missing, PySeries};
@@ -338,4 +339,91 @@ pub fn _panel_from_columns(
     let interval = interval.map(str::to_owned);
     let df = py.detach(move || DataFrame::normalize(&frame, interval.as_deref()))?;
     Ok(PyDataFrame(df))
+}
+
+/// A table for [`panel_problems`] that keeps cells of the wrong type: a column whose non-null
+/// cells are all text stays text (the Rust rules decide which cells parse); otherwise
+/// `datetime` holds UTC nanoseconds or datetimes and every other column holds numbers.
+fn lenient_frame(columns: &Bound<'_, PyDict>) -> VtPyResult<PlFrame> {
+    let mut built: Vec<Column> = Vec::new();
+    let mut height = 0usize;
+    for (key, value) in columns.iter() {
+        let name: String = key.extract()?;
+        let items: Vec<Bound<'_, PyAny>> = value.try_iter()?.collect::<PyResult<_>>()?;
+        height = items.len();
+        let text = items
+            .iter()
+            .all(|i| i.is_none() || i.is_instance_of::<PyString>());
+        let series: PlSeries = if text {
+            let values: Vec<Option<String>> = items
+                .iter()
+                .map(|i| {
+                    if i.is_none() {
+                        Ok(None)
+                    } else {
+                        i.extract().map(Some)
+                    }
+                })
+                .collect::<PyResult<_>>()?;
+            PlSeries::new(name.as_str().into(), values)
+        } else if name == COL_DATETIME {
+            let mut ns: Vec<Option<i64>> = Vec::with_capacity(items.len());
+            for item in &items {
+                ns.push(if item.is_none() {
+                    None
+                } else {
+                    Some(datetime_to_ns(item)?)
+                });
+            }
+            PlSeries::new(name.as_str().into(), ns)
+        } else {
+            let numbers: Vec<Option<f64>> = items
+                .iter()
+                .map(|i| {
+                    if i.is_none() {
+                        Ok(None)
+                    } else {
+                        i.extract::<f64>().map(Some)
+                    }
+                })
+                .collect::<PyResult<_>>()?;
+            PlSeries::new(name.as_str().into(), numbers)
+        };
+        built.push(series.into());
+    }
+    PlFrame::new(height, built).map_err(|e| {
+        VtError::data(format!(
+            "cannot build the table: {e}. Pass columns of equal length."
+        ))
+        .into()
+    })
+}
+
+/// Every problem of a raw panel by the rules of Spec 14, section 4, errors and warnings, as
+/// dicts `{rule, severity, symbol, datetime, message}` (`datetime` is ISO UTC text or None).
+///
+/// `columns` holds column lists as `_panel_from_columns` takes them, except that a column of
+/// text is kept as text so that a cell of the wrong type is reported, not raised. The calendar
+/// rules run only with a `profile` (a `MarketProfile` or a dict of its fields).
+#[pyfunction]
+#[pyo3(signature = (columns, profile=None))]
+pub fn panel_problems<'py>(
+    py: Python<'py>,
+    columns: &Bound<'py, PyDict>,
+    profile: Option<&Bound<'py, PyAny>>,
+) -> VtPyResult<Bound<'py, PyList>> {
+    let frame = lenient_frame(columns)?;
+    let profile = profile.map(profile_from).transpose()?;
+    let problems = py.detach(move || find_problems(&frame, profile.as_ref()))?;
+    let out = PyList::empty(py);
+    for problem in problems {
+        let item = PyDict::new(py);
+        item.set_item("rule", problem.rule)?;
+        item.set_item("severity", problem.severity.as_str())?;
+        item.set_item("symbol", problem.symbol)?;
+        item.set_item("datetime", problem.datetime.map(format_ns))?;
+        item.set_item("message", problem.message)?;
+        out.append(item)?;
+    }
+    Ok(out)
 }

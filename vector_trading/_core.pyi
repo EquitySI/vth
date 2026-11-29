@@ -62,6 +62,7 @@ __all__ = [
     "_panel_from_columns",
     "errors",
     "metrics_catalog",
+    "panel_problems",
     "panel_seconds",
     "schedule_check",
     "schedule_local_to_utc",
@@ -807,6 +808,12 @@ class Store:
     ) -> tuple[dict[str, list[Any]], int]: ...
     def catalog(self) -> dict[str, list[Any]]: ...
     def panel(self, selection_: Mapping[str, Any]) -> tuple[DataFrame, list[dict[str, Any]]]: ...
+
+def panel_problems(
+    columns: Mapping[str, list[Any]], profile: MarketProfile | Mapping[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """Every error and warning of a raw panel (Spec 14 section 4), errors first: dicts
+    ``{rule, severity, symbol, datetime, message}``."""
 
 def panel_seconds(interval: str) -> int: ...
 
