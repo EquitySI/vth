@@ -615,12 +615,12 @@ def test_typed_profile_needs_every_local_condition(monkeypatch: pytest.MonkeyPat
     assert runner._typed_profile("optimize", kwargs) == path
     monkeypatch.setattr(sys, "argv", ["vth", "backtest", f"-p{path}"])
     assert runner._typed_profile("paper start", kwargs) == path
-    monkeypatch.setattr(sys, "argv", ["vth", "serve"])
-    assert runner._typed_profile("backtest", kwargs) is None
-    monkeypatch.setattr(sys, "argv", ["vth", "backtest", "--profile", path])
     monkeypatch.setenv("VT_BOT_ID", "father")
     assert runner._typed_profile("backtest", kwargs) is None
     monkeypatch.delenv("VT_BOT_ID")
+    monkeypatch.setattr(sys, "argv", ["vth", "serve"])
+    assert runner._typed_profile("backtest", kwargs) is None
+    monkeypatch.setattr(sys, "argv", ["vth", "backtest", "--profile", path])
     token = runner._CALL.set(runner.Call(capture=True))
     try:
         assert runner._typed_profile("backtest", kwargs) is None
@@ -739,9 +739,7 @@ def test_children_bots_and_detached_processes_stay_limited(research_home: Settin
 
     _sealed(_terminal(home, *run, via=(sys.executable, "-c", CHILD)))
     _sealed(_terminal(home, *run, VT_BOT_ID="father"))
-    _sealed(_terminal(home, "paper", "start", "-a", "sma_ratio", "--feed",
-                      "dataset:sample_panel", "--max-order-value", "2000", "--profile", keys,
-                      via=(sys.executable, "-c", CHILD)))  # fmt: skip
+    _sealed(_terminal(home, *PAPER, "--profile", keys, via=(sys.executable, "-c", CHILD)))
     _sealed(detached)
 
 
