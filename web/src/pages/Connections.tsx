@@ -23,7 +23,7 @@ export function Connections() {
       <Addresses base={base} />
       <section aria-label={t("connections.newKey")} className="card flex flex-col gap-3 p-4">
         <h2 className="font-semibold">{t("connections.newKey")}</h2>
-        {created && <OneTimePanel created={created} onClose={() => setCreated(null)} />}
+        {created && <OneTimePanel key={created.id} created={created} onClose={() => setCreated(null)} />}
         <NewKeyForm base={base} onCreated={setCreated} />
       </section>
       <Keys />
@@ -77,7 +77,8 @@ function Addresses({ base }: { base: string }) {
   );
 }
 
-/** The new key, once: masked until Reveal, in the snippets too. Closing it drops the key. */
+/** The new key, once: masked until Reveal, in the snippets too. Closing it drops the key. It is keyed by
+ *  the key id, so a second create starts a fresh, masked panel. */
 function OneTimePanel({ created, onClose }: { created: NewKey; onClose: () => void }) {
   const { t } = useI18n();
   const [revealed, setRevealed] = useState(false);
@@ -128,10 +129,11 @@ function NewKeyForm({ base, onCreated }: { base: string; onCreated: (key: NewKey
     setError("");
     try {
       const key = await createKey({ name: name.trim(), topics, origins: parseOrigins(origins), expiresDays: days.trim() ? Number(days) : null, base });
+      // The new row is listed even when its key is dropped, so it can still be revoked.
+      void qc.invalidateQueries({ queryKey: keyQueries.list });
       if (!alive.current) return;
       onCreated(key);
       setName("");
-      void qc.invalidateQueries({ queryKey: keyQueries.list });
     } catch (err) {
       if (alive.current) setError(errorText(err));
     } finally {

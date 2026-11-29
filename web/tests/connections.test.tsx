@@ -59,10 +59,11 @@ const fail = (code: string, message: string): Envelope => ({ ok: false, schema: 
 
 let seen: string[][] = [];
 let onCreate: () => Envelope | Promise<Envelope> = () => ok(created(), "vt.export.key.v1");
+let listed = [ROW, OLD];
 
 function answer(argv: string[]): Envelope | Promise<Envelope> {
   const path = argv.slice(0, 3).join(" ");
-  if (path === "export keys list") return ok({ keys: [ROW, OLD] });
+  if (path === "export keys list") return ok({ keys: listed });
   if (path === "export keys create") return onCreate();
   if (path === "export keys show") return ok({ ...ROW, uses: [{ ip: "10.0.0.5", origin: "", user_agent: "mcp-client/1", route: "/api/v1/export/mcp", first_seen: "2026-11-30T08:30:00Z", last_seen: "2026-11-30T09:00:00Z", count: 3 }] }, "vt.export.key.v1");
   if (path === "export keys revoke") return ok({ revoked: 1, ids: [ROW.id] }, "vt.export.revoke.v1");
@@ -79,9 +80,9 @@ const transport: Transport = {
 
 const sent = (...prefix: string[]) => seen.filter((argv) => prefix.every((part, i) => argv[i] === part));
 
-function setup(locale: "en" | "vi" = "en") {
+function setup(locale: "en" | "vi" = "en", staleTime = 0) {
   localStorage.setItem(LOCALE_KEY, locale);
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } });
   const router = createMemoryRouter(
     [{ element: <Layout />, children: [{ path: "/connections", element: <Connections /> }, { path: "/", element: <p>home</p> }] }],
     { initialEntries: ["/connections"] },
@@ -120,6 +121,7 @@ beforeEach(() => {
   seen = [];
   desktop.on = false;
   onCreate = () => ok(created(), "vt.export.key.v1");
+  listed = [ROW, OLD];
   localStorage.clear();
   sessionStorage.clear();
   setTransport(transport);
@@ -291,6 +293,41 @@ describe("Connections page", () => {
     await act(() => router.navigate("/"));
     expect(await screen.findByText("home")).toBeInTheDocument();
     expect(keptAnywhere(qc, router)).toEqual([]);
+  });
+
+  it("starts every new key masked, with no state of the panel it replaces", async () => {
+    const KEY2 = `vtk_${"made".repeat(9)}upqrst9`;
+    setup();
+    await createKey();
+    const first = within(await panel());
+    fireEvent.click(first.getByRole("button", { name: "Reveal" }));
+    fireEvent.click(first.getByRole("button", { name: "Copy curl line" }));
+    await waitFor(() => expect(first.getByText("Copied")).toBeInTheDocument());
+    const second = created();
+    onCreate = () => ok({ ...JSON.parse(JSON.stringify(second).split(KEY).join(KEY2)), id: "k_1111111111", name: "second", hint: "rst9" }, "vt.export.key.v1");
+    await createKey({ name: "second" });
+    await waitFor(() => expect(screen.getByText("Key second")).toBeInTheDocument());
+    const box = within(await panel());
+    expect(box.getByRole("button", { name: "Reveal" })).toBeInTheDocument();
+    expect(box.queryByRole("button", { name: "Hide" })).toBeNull();
+    expect(box.queryByText("Copied")).toBeNull();
+    expect(document.body.innerHTML).not.toContain(KEY2);
+    expect(document.body.innerHTML).not.toContain(KEY);
+    expect(box.getAllByText(/vtk_…rst9/).length).toBeGreaterThan(1);
+  });
+
+  it("lists a key whose create answered after the user left, so it can be revoked", async () => {
+    let release: (e: Envelope) => void = () => {};
+    onCreate = () => new Promise<Envelope>((resolve) => { release = resolve; });
+    const { router } = setup("en", 5000);
+    await createKey({ name: "late-key" });
+    await waitFor(() => expect(sent("export", "keys", "create").length).toBe(1));
+    await act(() => router.navigate("/"));
+    listed = [{ ...ROW, id: "k_2222222222", name: "late-key" }, ROW, OLD];
+    await act(async () => release(ok(created(), "vt.export.key.v1")));
+    await act(() => router.navigate("/connections"));
+    expect(await screen.findByRole("button", { name: "Revoke late-key" })).toBeInTheDocument();
+    expect(document.body.innerHTML).not.toContain(KEY);
   });
 
   it("drops a create that answers after the user left", async () => {
