@@ -16,10 +16,24 @@ def downsample(columns: dict[str, list[Any]], key: str, max_points: int) -> dict
     keep: set[int] = {0, n - 1}
     for start in range(0, n, size):
         end = min(n, start + size)
-        window = [(values[i], i) for i in range(start, end) if values[i] is not None]
         keep.update({start, end - 1})
-        if window:
-            keep.add(min(window)[1])
-            keep.add(max(window)[1])
+        keep.update(_extremes(values, start, end))
     rows = sorted(keep)
     return {name: [col[i] for i in rows] for name, col in columns.items()}
+
+
+def _extremes(values: list[Any], start: int, end: int) -> tuple[int, ...]:
+    """The rows of the minimum and the maximum of ``values[start:end]``, ``None`` left out: of
+    equal minima the first, of equal maxima the last."""
+    bucket = values[start:end]
+    if None not in bucket:
+        low = min(bucket)
+        high = max(bucket)
+        # A NaN is not equal to itself, so it cannot be found by value: take the slow path.
+        if low == low and high == high:
+            last = len(bucket) - 1 - bucket[::-1].index(high)
+            return (start + bucket.index(low), start + last)
+    window = [(values[i], i) for i in range(start, end) if values[i] is not None]
+    if not window:
+        return ()
+    return (min(window)[1], max(window)[1])
