@@ -314,6 +314,16 @@ export const argv = {
     return args;
   },
 
+  /** Read-only drift of one account: the order audit and the paper state, no venue call. */
+  liveDrift(key: string, thresholdBps?: number): string[] {
+    const args = ["live", "drift"];
+    if (thresholdBps !== undefined) {
+      args.push("--threshold-bps", String(thresholdBps));
+    }
+    args.push("--json", "--", key);
+    return args;
+  },
+
   // Version
   version(): string[] {
     return ["version"];

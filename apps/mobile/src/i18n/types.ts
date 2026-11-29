@@ -316,6 +316,29 @@ export interface Translations {
     fillFeeLine: (fee: string, pnl?: string) => string;
     decisionTargetLine: (target: string, raw: string) => string;
   };
+  drift: {
+    title: string;
+    subtitle: string;
+    account: string;
+    noAccount: string;
+    noOrders: string;
+    failed: string;
+    notAvailableFromPhone: string;
+    stateOk: string;
+    stateAlert: string;
+    stateUnknown: string;
+    alertBanner: (symbols: string, threshold: number) => string;
+    weighted: string;
+    worst: string;
+    latency: string;
+    orders: string;
+    ordersValue: (measured: number, sent: number, submits: number) => string;
+    shortfall: string;
+    fillRate: string;
+    feeDelta: string;
+    tracking: string;
+    unknownFills: string;
+  };
   connectors: {
     loadingAccounts: string;
     unpairedTitle: string;
