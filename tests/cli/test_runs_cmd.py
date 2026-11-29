@@ -1,0 +1,508 @@
+"""The ``runs`` flags of Spec 13 section 4.5 and the store reads behind them.
+
+Every test seeds a store in a temporary home with ``HOME`` and ``VT_HOME`` pointing there; no
+data is loaded and nothing is downloaded.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+import pytest
+from typer.testing import CliRunner
+
+from vector_trading.cli.commands import runs as runs_cmd
+from vector_trading.cli.main import app, root_command
+from vector_trading.cli.runner import Shared, run_in_process
+from vector_trading.errors import ConfigError
+from vector_trading.services.backtest import params_hash
+from vector_trading.services.settings import load_settings
+from vector_trading.services.store import STEP_COLUMNS, Store
+
+BACKTEST = "aaaa1111bbbb2222"
+OPTIMIZATION = "cccc3333dddd4444"
+COMPARE = "eeee5555ffff6666"
+TIMES = ["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", "2026-01-03T00:00:00Z"]
+
+
+def _parquet(columns: dict[str, list[Any]]) -> bytes:
+    buffer = io.BytesIO()
+    pl.DataFrame(columns).write_parquet(buffer, compression="zstd")
+    return buffer.getvalue()
+
+
+def _equity(start: float) -> dict[str, list[Any]]:
+    return {"datetime": TIMES, "equity": [start, start + 1.0, start + 2.0]}
+
+
+def _step(index: int, rank: int, train: float, test: float, trades: int, eligible: bool) -> Any:
+    return {
+        "index": index,
+        "params": {"lookback": 10 * (index + 1)},
+        "error": None,
+        "train": train,
+        "test": test,
+        "train_metrics": {"sharpe_ratio": train, "trades": trades, "cagr": train / 10},
+        "test_metrics": {"sharpe_ratio": test, "trades": trades // 2},
+        "trades": trades,
+        "eligible": eligible,
+        "rank": rank,
+    }
+
+
+#: Three steps: rank 1 has the best train but the worst test objective.
+STEPS = [
+    _step(0, 1, 2.0, 0.1, 40, True),
+    _step(1, 2, 1.5, 0.9, 35, True),
+    _step(2, 3, 1.0, 0.5, 10, False),
+]
+
+
+def _seed(db: Path) -> None:
+    store = Store(db)
+    store.create_run(BACKTEST, "backtest", {"alpha": "a1"}, alpha="a1", dataset="d1")
+    store.finish_run(
+        BACKTEST,
+        "succeeded",
+        5,
+        metrics={"total_return": 0.1, "sharpe_ratio": 1.0},
+        series={
+            "equity": _equity(100.0),
+            "trades": {"datetime": TIMES[:1], "symbol": ["BTC"], "side": ["buy"]},
+        },
+        artifacts=[(params_hash({}), "main", "result", "json", b'{"ok": true}')],
+    )
+    store.create_run(OPTIMIZATION, "optimization", {"alpha": "a1"}, alpha="a1", dataset="d1")
+    artifacts = []
+    for step, start in ((STEPS[0], 200.0), (STEPS[1], 300.0)):
+        tag = params_hash(step["params"])
+        artifacts.append((tag, "train", "equity", "parquet+zstd", _parquet(_equity(start))))
+        artifacts.append((tag, "test", "equity", "parquet+zstd", _parquet(_equity(start + 50))))
+    store.finish_run(
+        OPTIMIZATION,
+        "succeeded",
+        7,
+        metrics={"objective": "sharpe_ratio"},
+        series={"steps": STEPS},
+        artifacts=artifacts,
+    )
+    store.create_run(COMPARE, "compare", {"alpha": "a1"}, alpha="a1", dataset="d1")
+    tag = params_hash({"lookback": 10})
+    store.finish_run(
+        COMPARE,
+        "succeeded",
+        9,
+        metrics={"total_return": 0.2},
+        artifacts=[
+            (tag, name, "equity", "parquet+zstd", _parquet(_equity(start)))
+            for name, start in (("raw", 400.0), ("managed", 500.0), ("benchmark", 600.0))
+        ]
+        + [(tag, "managed", "result", "json", b'{"variant": "managed"}')],
+    )
+    store.close()
+    conn = sqlite3.connect(db)
+    for run_id, created in (
+        (BACKTEST, "2026-01-01T00:00:00Z"),
+        (OPTIMIZATION, "2026-02-01T00:00:00Z"),
+        (COMPARE, "2026-03-01T12:00:00Z"),
+    ):
+        conn.execute("UPDATE runs SET created=? WHERE id=?", (created, run_id))
+    conn.commit()
+    conn.close()
+
+
+@pytest.fixture
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    for name in list(os.environ):
+        if name.startswith("VT_"):
+            monkeypatch.delenv(name)
+    home = tmp_path / "vt"
+    (home / "alphas").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("VT_HOME", str(home))
+    _seed(load_settings({"VT_HOME": str(home)}).db_path)
+    return home
+
+
+@pytest.fixture
+def db(home: Path) -> Path:
+    return load_settings({"VT_HOME": str(home)}).db_path
+
+
+@pytest.fixture
+def store(db: Path) -> Iterator[Store]:
+    opened = Store(db)
+    yield opened
+    opened.close()
+
+
+@pytest.fixture
+def vth(home: Path) -> Callable[..., Any]:
+    runner = CliRunner()
+
+    def run(*args: str, input: str | None = None) -> Any:
+        return runner.invoke(app, ["runs", *args, "--home", str(home)], input=input)
+
+    return run
+
+
+def _envelope(result: Any) -> dict[str, Any]:
+    """The JSON envelope: the last stdout line (the runner echoes typed input before it)."""
+    document: dict[str, Any] = json.loads(result.stdout.splitlines()[-1])
+    return document
+
+
+def _data(result: Any) -> Any:
+    assert result.exit_code == 0, result.stdout + result.stderr
+    document = _envelope(result)
+    assert document["ok"] is True
+    return document["data"]
+
+
+def _error(result: Any) -> dict[str, Any]:
+    document = _envelope(result)
+    assert document["ok"] is False
+    error: dict[str, Any] = document["error"]
+    return error
+
+
+def _ids(store: Store) -> set[str]:
+    return {r["id"] for r in store.list_runs(page_size=100)[1]}
+
+
+# ---- store: runs list --since and paging -------------------------------------------------------
+
+
+def test_store_since_keeps_runs_created_on_or_after_it(store: Store) -> None:
+    total, rows = store.list_runs(since="2026-02-01T00:00:00Z")
+    assert total == 2
+    assert [r["id"] for r in rows] == [COMPARE, OPTIMIZATION]
+
+
+def test_store_since_is_bound_not_spliced_into_the_sql(store: Store) -> None:
+    assert store.list_runs(since="9999' OR 1=1 --")[0] == 0
+    assert len(_ids(store)) == 3
+
+
+@pytest.mark.parametrize(("page", "page_size"), [(0, 20), (1, 0), (1, -1)])
+def test_store_list_runs_refuses_a_page_below_one(store: Store, page: int, page_size: int) -> None:
+    with pytest.raises(ConfigError):
+        store.list_runs(page=page, page_size=page_size)
+
+
+# ---- store: the steps behind runs show -----------------------------------------------------------
+
+
+def test_store_steps_default_to_rank_order(store: Store) -> None:
+    total, steps = store.list_steps(OPTIMIZATION)
+    assert total == 3
+    assert [s["rank"] for s in steps] == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    ("column", "descending", "ranks"),
+    [
+        ("test_sharpe_ratio", False, [1, 3, 2]),
+        ("test_sharpe_ratio", True, [2, 3, 1]),
+        ("sharpe_ratio", True, [1, 2, 3]),
+        ("trades", False, [3, 2, 1]),
+        ("idx", True, [3, 2, 1]),
+    ],
+)
+def test_store_steps_order_by_a_step_column(
+    store: Store, column: str, descending: bool, ranks: list[int]
+) -> None:
+    _, steps = store.list_steps(OPTIMIZATION, order_by=column, descending=descending)
+    assert [s["rank"] for s in steps] == ranks
+
+
+def test_store_steps_without_a_value_come_last_in_both_directions(store: Store) -> None:
+    for descending in (False, True):
+        _, steps = store.list_steps(OPTIMIZATION, order_by="win_rate", descending=descending)
+        assert [s["rank"] for s in steps] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("column", ["created", "rank; DROP TABLE runs", "params", ""])
+def test_store_steps_refuse_a_column_that_is_not_a_step_column(store: Store, column: str) -> None:
+    with pytest.raises(ConfigError, match="not a step column"):
+        store.list_steps(OPTIMIZATION, order_by=column)
+    assert column not in STEP_COLUMNS
+    assert len(_ids(store)) == 3
+
+
+def test_store_steps_filter_trades_and_eligibility_and_page(store: Store) -> None:
+    assert [s["rank"] for s in store.list_steps(OPTIMIZATION, min_trades=30)[1]] == [1, 2]
+    assert [s["rank"] for s in store.list_steps(OPTIMIZATION, eligible_only=True)[1]] == [1, 2]
+    total, steps = store.list_steps(OPTIMIZATION, page=2, page_size=2)
+    assert total == 3
+    assert [s["rank"] for s in steps] == [3]
+
+
+def test_store_get_step_finds_a_rank(store: Store) -> None:
+    found = store.get_step(OPTIMIZATION, 2)
+    assert found is not None and found["index"] == 1
+    assert store.get_step(OPTIMIZATION, 9) is None
+
+
+# ---- --since parsing ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "created"),
+    [
+        ("2026-02-01", "2026-02-01T00:00:00Z"),
+        ("2026-02-01T09:30:00Z", "2026-02-01T09:30:00Z"),
+        ("2026-02-01T09:30:00+02:00", "2026-02-01T07:30:00Z"),
+    ],
+)
+def test_since_reads_a_date_or_an_aware_datetime_as_utc(value: str, created: str) -> None:
+    assert runs_cmd._since(value) == created
+
+
+@pytest.mark.parametrize("value", ["2026-02-01T09:30:00", "yesterday", "' OR 1=1 --"])
+def test_since_refuses_a_naive_datetime_or_text(value: str) -> None:
+    with pytest.raises(ConfigError):
+        runs_cmd._since(value)
+
+
+# ---- runs list ----------------------------------------------------------------------------------
+
+
+def test_list_since_shows_only_newer_runs(vth: Callable[..., Any]) -> None:
+    data = _data(vth("list", "--since", "2026-03-01", "--json"))
+    assert data["total"] == 1
+    assert [r["id"] for r in data["items"]] == [COMPARE]
+
+
+def test_list_since_refuses_a_naive_datetime(vth: Callable[..., Any]) -> None:
+    result = vth("list", "--since", "2026-03-01T00:00:00", "--json")
+    assert result.exit_code == 1
+    assert _error(result)["code"] == "CONFIG_ERROR"
+
+
+def test_list_pages(vth: Callable[..., Any]) -> None:
+    data = _data(vth("list", "--page", "2", "--page-size", "2", "--json"))
+    assert (data["total"], data["page"], data["page_size"]) == (3, 2, 2)
+    assert [r["id"] for r in data["items"]] == [BACKTEST]
+    assert vth("list", "--page-size", "0").exit_code == 2
+
+
+# ---- runs show ----------------------------------------------------------------------------------
+
+
+def test_show_order_by_and_min_trades_as_in_the_spec_example(vth: Callable[..., Any]) -> None:
+    data = _data(
+        vth("show", "cccc", "--order-by", "test_sharpe_ratio", "--min-trades", "30", "--json")
+    )
+    assert data["run"]["id"] == OPTIMIZATION
+    steps = data["steps"]
+    assert (steps["total"], steps["order_by"], steps["desc"]) == (2, "test_sharpe_ratio", False)
+    assert [s["rank"] for s in steps["items"]] == [1, 2]
+
+
+def test_show_desc(vth: Callable[..., Any]) -> None:
+    data = _data(vth("show", OPTIMIZATION, "--order-by", "test_sharpe_ratio", "--desc", "--json"))
+    assert [s["rank"] for s in data["steps"]["items"]] == [2, 3, 1]
+
+
+def test_show_order_by_refuses_an_unknown_column(vth: Callable[..., Any]) -> None:
+    result = vth("show", OPTIMIZATION, "--order-by", "rank desc; DROP TABLE runs", "--json")
+    assert result.exit_code == 1
+    assert _error(result)["code"] == "CONFIG_ERROR"
+    assert _data(vth("list", "--json"))["total"] == 3
+
+
+def test_show_eligible_only(vth: Callable[..., Any]) -> None:
+    data = _data(vth("show", OPTIMIZATION, "--eligible-only", "--json"))
+    assert [s["rank"] for s in data["steps"]["items"]] == [1, 2]
+
+
+def test_show_pages_the_steps(vth: Callable[..., Any]) -> None:
+    data = _data(vth("show", OPTIMIZATION, "--page", "2", "--page-size", "1", "--json"))
+    steps = data["steps"]
+    assert (steps["total"], steps["page"], steps["page_size"]) == (3, 2, 1)
+    assert [s["rank"] for s in steps["items"]] == [2]
+    text = vth("show", OPTIMIZATION, "--page-size", "1").stdout
+    assert "3 steps, page 1 (next: --page 2)" in text
+
+
+def test_show_with_curve_includes_the_best_steps_equity(vth: Callable[..., Any]) -> None:
+    data = _data(vth("show", OPTIMIZATION, "--with-curve", "--json"))
+    assert data["curve"]["train"] == _equity(200.0)
+    assert data["curve"]["test"] == _equity(250.0)
+    assert "curve" not in _data(vth("show", OPTIMIZATION, "--json"))
+    assert _data(vth("show", BACKTEST, "--with-curve", "--json"))["curve"] == {
+        "main": _equity(100.0)
+    }
+    assert (
+        "Curve: test 3 points, train 3 points" in vth("show", OPTIMIZATION, "--with-curve").stdout
+    )
+
+
+def test_show_a_backtest_has_no_steps(vth: Callable[..., Any]) -> None:
+    data = _data(vth("show", BACKTEST, "--json"))
+    assert data["run"]["id"] == BACKTEST
+    assert "steps" not in data
+
+
+# ---- runs export --------------------------------------------------------------------------------
+
+
+def test_export_the_spec_example_writes_the_test_curve_of_step_one(
+    vth: Callable[..., Any], tmp_path: Path
+) -> None:
+    out = tmp_path / "equity.parquet"
+    args = ("--what", "equity", "--step", "1", "--variant", "test", "-o", str(out))
+    data = _data(vth("export", "cccc", *args, "--json"))
+    assert data == {"path": str(out), "what": "equity"}
+    assert pl.read_parquet(out).to_dict(as_series=False) == _equity(250.0)
+
+
+def test_export_step_picks_another_rank(vth: Callable[..., Any]) -> None:
+    result = vth("export", OPTIMIZATION, "--step", "2", "--variant", "train", "--format", "json")
+    assert result.exit_code == 0, result.stdout
+    assert json.loads(result.stdout) == _equity(300.0)
+    missing = vth("export", OPTIMIZATION, "--step", "3", "--variant", "train", "--json")
+    assert _error(missing)["code"] == "STORE_ERROR"
+
+
+def test_export_variant_is_required_when_a_step_has_several(vth: Callable[..., Any]) -> None:
+    result = vth("export", OPTIMIZATION, "--json")
+    assert _error(result)["code"] == "CONFIG_ERROR"
+    assert "test, train" in _error(result)["message"]
+    bad = vth("export", OPTIMIZATION, "--variant", "nope", "--json")
+    assert _error(bad)["code"] == "CONFIG_ERROR"
+
+
+def test_export_variant_defaults_to_managed_on_a_comparison(vth: Callable[..., Any]) -> None:
+    result = vth("export", COMPARE, "--format", "csv")
+    assert result.exit_code == 0, result.stdout
+    assert result.stdout.splitlines()[1] == "2026-01-01T00:00:00Z,500.0"
+    raw = vth("export", COMPARE, "--variant", "raw", "--format", "json")
+    assert json.loads(raw.stdout) == _equity(400.0)
+    result_json = vth("export", COMPARE, "--what", "result", "--variant", "managed")
+    assert json.loads(result_json.stdout) == {"variant": "managed"}
+    whole = vth("export", COMPARE, "--what", "result")
+    assert json.loads(whole.stdout)["id"] == COMPARE
+
+
+def test_export_format_parquet_of_a_backtest_series(
+    vth: Callable[..., Any], tmp_path: Path
+) -> None:
+    out = tmp_path / "trades.parquet"
+    result = vth("export", BACKTEST, "--what", "trades", "--format", "parquet", "-o", str(out))
+    assert result.exit_code == 0, result.stdout
+    assert pl.read_parquet(out).to_dict(as_series=False)["symbol"] == ["BTC"]
+
+
+def test_export_format_parquet_needs_a_file_and_a_table(vth: Callable[..., Any]) -> None:
+    assert _error(vth("export", BACKTEST, "--format", "parquet", "--json"))["code"] == (
+        "CONFIG_ERROR"
+    )
+    result = vth("export", BACKTEST, "--what", "result", "--format", "parquet", "-o", "x", "--json")
+    assert _error(result)["code"] == "CONFIG_ERROR"
+    assert _error(vth("export", BACKTEST, "--format", "xml", "--json"))["code"] == "CONFIG_ERROR"
+
+
+def test_export_a_backtest_has_one_step(vth: Callable[..., Any]) -> None:
+    assert _error(vth("export", BACKTEST, "--step", "2", "--json"))["code"] == "CONFIG_ERROR"
+    assert vth("export", BACKTEST, "--step", "0").exit_code == 2
+
+
+def test_export_writes_nothing_without_out(vth: Callable[..., Any], tmp_path: Path) -> None:
+    before = sorted(p.name for p in tmp_path.iterdir())
+    result = vth("export", BACKTEST, "--what", "equity")
+    assert result.stdout.startswith("datetime,equity\n")
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+
+# ---- runs delete --------------------------------------------------------------------------------
+
+
+def test_delete_without_yes_and_no_terminal_deletes_nothing(
+    vth: Callable[..., Any], store: Store
+) -> None:
+    result = vth("delete", BACKTEST, "--json")
+    assert result.exit_code == 1
+    assert _error(result)["code"] == "CONFIG_ERROR"
+    assert "--yes" in _error(result)["message"]
+    assert BACKTEST in _ids(store)
+
+
+def test_delete_yes_deletes_the_run_a_prefix_names(vth: Callable[..., Any], store: Store) -> None:
+    assert _data(vth("delete", "aaaa", "--yes", "--json")) == {"deleted": BACKTEST}
+    assert BACKTEST not in _ids(store)
+
+
+def test_delete_asks_on_a_terminal(
+    vth: Callable[..., Any], store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runs_cmd, "_can_prompt", lambda env: True)
+    refused = vth("delete", BACKTEST, "--json", input="n\n")
+    assert refused.exit_code == 4
+    assert _error(refused)["code"] == "CANCELLED"
+    assert BACKTEST in _ids(store)
+    assert f"Delete run {BACKTEST}" in refused.stderr
+    assert _data(vth("delete", BACKTEST, "--json", input="y\n")) == {"deleted": BACKTEST}
+    assert BACKTEST not in _ids(store)
+
+
+def test_delete_through_the_gateway_needs_yes(home: Path, store: Store) -> None:
+    shared = Shared(settings=load_settings({"VT_HOME": str(home)}).ensure(), store=store)
+    refused = run_in_process(root_command(), ["runs", "delete", BACKTEST], shared=shared)
+    assert refused["ok"] is False
+    assert refused["error"]["code"] == "CONFIG_ERROR"
+    assert BACKTEST in _ids(store)
+
+
+# ---- the real command line ----------------------------------------------------------------------
+
+
+def _cli(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+    env.update({"HOME": str(home.parent), "VT_HOME": str(home)})
+    return subprocess.run(
+        [sys.executable, "-m", "vector_trading.cli.main", "runs", *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        timeout=120,
+        check=False,
+    )
+
+
+def test_cli_list_since_show_order_by_and_export(home: Path, tmp_path: Path) -> None:
+    listed = _cli(home, "list", "--since", "2026-02-01", "--json")
+    assert listed.returncode == 0, listed.stderr
+    assert json.loads(listed.stdout)["data"]["total"] == 2
+    shown = _cli(home, "show", "cccc", "--order-by", "test_sharpe_ratio", "--desc", "--json")
+    assert shown.returncode == 0, shown.stderr
+    assert [s["rank"] for s in json.loads(shown.stdout)["data"]["steps"]["items"]] == [2, 3, 1]
+    out = tmp_path / "equity.parquet"
+    exported = _cli(home, "export", "cccc", "--step", "1", "--variant", "test", "-o", str(out))
+    assert exported.returncode == 0, exported.stderr
+    assert pl.read_parquet(out)["equity"].to_list() == [250.0, 251.0, 252.0]
+
+
+def test_cli_delete_refuses_without_yes_then_deletes_with_it(home: Path, db: Path) -> None:
+    refused = _cli(home, "delete", BACKTEST)
+    assert refused.returncode == 1
+    assert "--yes" in refused.stderr
+    deleted = _cli(home, "delete", BACKTEST, "--yes", "--json")
+    assert deleted.returncode == 0, deleted.stderr
+    assert json.loads(deleted.stdout)["data"] == {"deleted": BACKTEST}
+    conn = sqlite3.connect(db)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM runs WHERE id=?", (BACKTEST,)).fetchone() == (0,)
+    finally:
+        conn.close()
