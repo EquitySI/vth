@@ -423,6 +423,36 @@ def test_forwarded_headers_do_not_change_the_address(setup: Setup, client: TestC
     assert client.get(PROBE, headers=_bearer(setup.keys["plain"])).status_code == 429
 
 
+@pytest.mark.parametrize(
+    "sites", [["cross-site"], ["same-site"], ["none"], ["bogus"], ["same-origin", "same-origin"]]
+)
+def test_cross_site_failures_by_fetch_metadata_are_not_counted(
+    setup: Setup, client: TestClient, sites: list[str]
+) -> None:
+    headers = [("authorization", f"Bearer {WRONG}")] + [("sec-fetch-site", s) for s in sites]
+    for _ in range(20):
+        assert client.post(PROBE, headers=headers).status_code == 401
+    assert len(setup.auth.limiter) == 0
+    assert client.get(PROBE, headers=_bearer(setup.keys["plain"])).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [],
+        [("sec-fetch-site", "same-origin")],
+        [("sec-fetch-site", "cross-site"), ("origin", APP_ORIGIN)],
+    ],
+)
+def test_failures_without_cross_site_fetch_metadata_are_counted(
+    setup: Setup, client: TestClient, extra: list[tuple[str, str]]
+) -> None:
+    headers = [("authorization", f"Bearer {WRONG}"), *extra]
+    for _ in range(10):
+        assert client.post(PROBE, headers=headers).status_code == 401
+    assert client.get(PROBE, headers=_bearer(setup.keys["plain"])).status_code == 429
+
+
 def test_the_limiter_forgets_what_is_over() -> None:
     clock = Clock()
     limiter = FailureLimiter(clock=clock, max_addresses=100)
@@ -457,7 +487,7 @@ def test_no_request_creates_the_key_file(tmp_path: Path, mode: str) -> None:
             ("GET", PROBE, {"Origin": UNLISTED}, 403),
             ("POST", PROBE, {**_bearer(WRONG), "Origin": UNLISTED}, 403),
             ("OPTIONS", PROBE, {"Origin": UNLISTED, "Access-Control-Request-Method": "GET"}, 403),
-            ("GET", "/api/v1/export/other", _bearer(WRONG), 404),
+            ("GET", "/api/v1/export/other", _bearer(WRONG), 401),
         ]
         for method, url, headers, status in cases:
             resp = client.request(method, url, headers=headers)
@@ -515,12 +545,12 @@ def test_bad_origins_on_export_paths_get_the_guards_403(
     assert setup.keys["app"] not in resp.text
 
 
-def test_a_trailing_slash_redirects_without_running_the_route(
+def test_a_trailing_slash_gets_the_key_check_without_running_the_route(
     setup: Setup, client: TestClient
 ) -> None:
     resp = client.get(PROBE + "/", headers={"Origin": APP_ORIGIN}, follow_redirects=False)
-    assert resp.status_code == 307
-    assert resp.headers["location"].endswith(PROBE)
+    assert resp.status_code == 401
+    assert _error(resp)["kind"] == "EXPORT_KEY_REQUIRED"
     store = setup.auth.get_key_store()
     assert store is not None
     assert all(not store.uses(k.id) for k in store.list())
@@ -582,7 +612,8 @@ def test_a_websocket_on_the_prefix_is_judged_as_elsewhere(setup: Setup) -> None:
 def test_dot_segments_reach_no_route_outside_the_prefix(setup: Setup) -> None:
     headers = [(b"origin", APP_ORIGIN.encode()), (b"content-type", b"application/json")]
     sent = anyio.run(_raw, setup.app, "/api/v1/export/../cli", headers)
-    assert _status(sent) in (404, 405)
+    assert _status(sent) == 401
+    assert json.loads(sent[1]["body"])["error"]["kind"] == "EXPORT_KEY_REQUIRED"
 
 
 def test_a_percent_encoded_prefix_is_judged_on_the_decoded_path(setup: Setup) -> None:
