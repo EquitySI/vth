@@ -120,6 +120,9 @@
             "null"
           ],
           "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+        },
+        "walk_forward": {
+          "$ref": "#/$defs/walk_forward"
         }
       },
       "additionalProperties": true,
@@ -219,6 +222,204 @@
         }
       },
       "additionalProperties": true
+    },
+    "walk_forward": {
+      "type": "object",
+      "description": "Present only on a walk-forward run (Spec 12 section 3.2): the folds in time order, each with the parameters its training window chose (null when no step was eligible) and their objective on its test period, then the stitched out-of-sample totals and the stability of the choice.",
+      "required": [
+        "mode",
+        "window_bars",
+        "step_bars",
+        "embargo_bars",
+        "folds",
+        "evaluations",
+        "oos_start",
+        "oos_end",
+        "oos_bars",
+        "stability_score",
+        "rank_stability",
+        "param_changes"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "rolling",
+            "expanding"
+          ]
+        },
+        "window_bars": {
+          "type": "integer",
+          "minimum": 10
+        },
+        "step_bars": {
+          "type": "integer",
+          "minimum": 10
+        },
+        "embargo_bars": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evaluations": {
+          "type": "integer"
+        },
+        "oos_start": {
+          "$ref": "#/$defs/time"
+        },
+        "oos_end": {
+          "$ref": "#/$defs/time"
+        },
+        "oos_bars": {
+          "type": "integer"
+        },
+        "unused_bars": {
+          "type": "integer"
+        },
+        "oos_total_return": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "oos_max_drawdown": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "mean_test": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "positive_test_folds": {
+          "type": "integer"
+        },
+        "stability_score": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "rank_stability": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "param_changes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "folds": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/fold"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "fold": {
+      "type": "object",
+      "required": [
+        "fold",
+        "train_start",
+        "train_end",
+        "test_start",
+        "test_end",
+        "params",
+        "train",
+        "test"
+      ],
+      "properties": {
+        "fold": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "train_start": {
+          "$ref": "#/$defs/time"
+        },
+        "train_end": {
+          "$ref": "#/$defs/time"
+        },
+        "test_start": {
+          "$ref": "#/$defs/time"
+        },
+        "test_end": {
+          "$ref": "#/$defs/time"
+        },
+        "train_bars": {
+          "type": "integer"
+        },
+        "test_bars": {
+          "type": "integer"
+        },
+        "index": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "params": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "train": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "test": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "test_metrics": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "eligible": {
+          "type": "integer"
+        },
+        "errors": {
+          "type": "integer"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_equity": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "end_equity": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "time": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
     }
   }
 }

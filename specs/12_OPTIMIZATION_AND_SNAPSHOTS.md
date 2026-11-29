@@ -118,8 +118,77 @@ Reported once per optimization run:
 | `test_percentile_of_best` | Where the top-ranked step's test objective sits among all steps' test objectives |
 | `warning` | Text shown when `rank_correlation < 0.2` or `best_test < 0.5 * best_train`: "Ranking does not hold out of sample; treat the best parameters as untrustworthy." |
 
-More advanced methods (walk-forward, deflated Sharpe ratio, combinatorial cross-validation) are
-backlog items (`OPT-12`).
+More advanced methods (deflated Sharpe ratio, combinatorial cross-validation) are backlog items
+(`OPT-12`). Walk-forward is section 3.2.
+
+### 3.2 Walk-forward (`vector_trading/services/optimize.py`, issue 249)
+
+Instead of one split, the request's `walk_forward` option (CLI `--walk-forward`,
+`--window-bars`, `--step-bars`, `--embargo-bars`; experiment file key `walk_forward`) ranks the
+grid again on a sequence of past windows and trades each window's choice on the bars that follow
+it.
+
+| Option | Meaning |
+|---|---|
+| `mode` | `rolling` (default): each training window is the last `window_bars` bars. `expanding`: every training window starts at the first bar. |
+| `window_bars` | Bars of the first training window (of every window when rolling). At least 10. |
+| `step_bars` | Bars of each test fold. The next fold moves on by the same count, so the test folds follow each other without a gap or an overlap. At least 10. |
+| `embargo_bars` | Bars skipped between each training window and its test fold (default 0). They belong to neither. |
+
+Bar positions count the bar times from the run's `start` (`--from`); fold `k` (from 0) trains on
+`[t, t + window_bars)` with `t = k * step_bars` when rolling and `[0, k * step_bars + window_bars)`
+when expanding, and tests on the `step_bars` bars after the embargo. Only whole folds are made;
+the last bars that do not fill a test fold are not used (`unused_bars`). Fewer bars than
+`window_bars + embargo_bars + step_bars` fail the run with a `ConfigError` that states both counts.
+`walk_forward` cannot be combined with `no_split` or `test_start`; `test_frac` is ignored.
+
+Procedure:
+
+1. **Choose, fold by fold.** For each fold the panel is cut at the last bar of its training
+   window; every combination is evaluated on that cut panel and the ledger runs on the training
+   window with fresh initial cash. The steps are ranked as in section 4 (eligibility, ties by step
+   index), and the first eligible step is the fold's choice; a fold with no eligible step chooses
+   none. No bar after the training window (the embargo, the test fold, later folds) reaches the
+   alpha, the ledger or the choice, even for an alpha that is not causal.
+2. **Test, in time order on chained cash.** Each choice is evaluated on the panel cut at the last
+   bar of its test fold and the ledger runs on the test fold. The first fold starts with the
+   configured initial cash, every later fold with the equity the fold before it ended with, so
+   the stitched curve has no jump. A fold that chose nothing, or whose choice raises on the test
+   fold, holds no position there. Positions are not carried from one fold to the next: each fold
+   starts flat, which treats the end of a fold as a close at the last mark without fees.
+3. **Cap.** `combinations x folds` training evaluations must not exceed `max_combos`; otherwise
+   the run fails with a `ConfigError` before any fold is evaluated. The progress label names the
+   fold, and the cancel token is checked before every combination of every fold and before every
+   test fold: a cancelled run is stored as `cancelled` with no series.
+
+What is stored for a walk-forward run (kind `optimization`):
+
+| Data | Where |
+|---|---|
+| Folds: training and test periods, bar counts, the chosen step index and parameters, the training objective of the choice, its test objective and full test metrics, counts of eligible and failed steps, start and end equity, an `error` | `metrics.walk_forward.folds` |
+| `stability_score` (share of consecutive folds with a choice on both sides that chose the same parameters), `param_changes` (per parameter, how often its chosen value changed), `rank_stability` (mean Spearman correlation of the eligible steps' training objectives between consecutive folds) | `metrics.walk_forward` |
+| `oos_start`, `oos_end`, `oos_bars`, `oos_total_return` and `oos_max_drawdown` of the stitched curve, `mean_test`, `positive_test_folds`, `evaluations`, `unused_bars` and the four options | `metrics.walk_forward` |
+| The stitched out-of-sample equity (drawdown taken again over the whole curve) and the trades of every test fold | `run_series` rows `equity` and `trades`, read by `vth runs series` like a backtest's |
+| The ranking of the **last** training window: the steps whose first eligible step is `best_params`, the parameters to trade next | `run_series` row `steps` and `run_steps` (test columns `NULL`) |
+
+The summary keeps the fields of section 3.1: `rank_correlation` and `test_percentile_of_best` are
+`null`, `best_train` and `best_test` are the mean training and test objectives of the folds'
+choices, `split_time` is the first out-of-sample bar, and `warning` follows the
+`best_test < 0.5 * best_train` rule. No step artifacts are stored (`top_k_artifacts` is 0).
+
+Identity: `walk_forward` is added to the `config_hash` fields only when it is given, and the API
+leaves it out of the stored request when it is not, so a run made without it keeps the result,
+the request and the `config_hash` it had before this option existed.
+
+Decisions taken here, the safest where the issue left a choice:
+
+- The alpha is evaluated again per fold on a cut panel rather than once on the whole panel as
+  the train/test split does: it costs `combinations x folds` evaluations but makes the
+  no-look-ahead guarantee hold by construction, not only for causal alphas.
+- `max_combos` caps `combinations x folds`, not only combinations: the cap bounds the work.
+- Only whole test folds: a short last fold would give the noisiest metrics the most weight.
+- Folds without a choice hold no position rather than borrowing the best ineligible step.
+- `step_bars` and `window_bars` have the same 10-bar floor as each side of a split.
 
 ## 4. Runner (`optimize/runner.py`)
 
@@ -166,7 +235,7 @@ does and what later work builds.
   2. When it ends, that row gets one end update: `state` becomes `succeeded`, `failed` or
      `cancelled`, with `duration_ms`, the metrics, diagnostics, events and `error`. Its
      `run_series` rows (a backtest's `equity`, `trades` and `positions`, or an optimization's
-     `steps`) are written in the same transaction.
+     `steps`, plus a walk-forward optimization's `equity` and `trades`) are written in the same transaction.
   3. Every open of the store marks each row still `running` as `failed` with
      `error = 'interrupted'`. A crashed run therefore leaves a failed row and no series.
   These are the only writes to a row. After its end update a row is never updated. The only
@@ -391,6 +460,8 @@ Saved run 3fa2c81e0b7d4a66 to data/vt.sqlite
 - [ ] Changing one byte of the data file changes `data_fingerprint` and therefore `config_hash`.
 - [ ] `get_run` accepts a unique prefix and raises `StoreError` for an ambiguous or unknown one.
 - [ ] Opening a prototype-format database raises the documented `StoreError`.
+- [x] Walk-forward: no bar after a fold's training window (embargo included) changes its choice, and no bar after a fold's test period changes its out-of-sample points (tested with an alpha that is not causal).
+- [x] Walk-forward: too few bars, `combinations x folds` over `max_combos`, ties and cancellation are covered; a run without `walk_forward` keeps its result and `config_hash`.
 - [ ] Performance target for a 50-combination sweep in [Spec 02](02_ARCHITECTURE.md), section 7 is met.
 
 ## 8. Tasks

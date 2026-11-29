@@ -265,6 +265,17 @@ class ProfileRow(Out):
     profile: dict[str, Any] | None = None
 
 
+class WalkForward(BaseModel):
+    """Walk-forward options of an optimization (Spec 12 section 3.2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["rolling", "expanding"] = "rolling"
+    window_bars: int = Field(ge=10, description="bars of each training window (rolling)")
+    step_bars: int = Field(ge=10, description="bars of each test fold; folds move on by this")
+    embargo_bars: int = Field(0, ge=0, description="bars skipped between training and test")
+
+
 class OptimizeRequest(BaseModel):
     alpha: str | None = None
     source: str | None = None
@@ -286,6 +297,11 @@ class OptimizeRequest(BaseModel):
     range: DateRange | None = None
     risk: dict[str, Any] = Field(default_factory=dict)
     config: dict[str, Any] = Field(default_factory=dict)
+    walk_forward: WalkForward | None = Field(
+        None,
+        description="walk-forward folds instead of one train/test split; combinations x folds "
+        "count against max_combos",
+    )
 
 
 class OptimizePreview(Out):
