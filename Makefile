@@ -1,4 +1,4 @@
-.PHONY: install format lint types test check check-stubs coverage-rust check-rust check-web check-apps check-all mobile-e2e clean lock
+.PHONY: install format lint types test check check-stubs coverage-rust check-rust check-web check-apps check-all mobile-e2e perf clean lock
 
 VENV_DIR ?= .venv
 VENV_BIN := $(if $(wildcard $(VENV_DIR)/bin),$(VENV_DIR)/bin/,)
@@ -123,6 +123,17 @@ coverage-rust:
 		echo "Running: $(CARGO) llvm-cov --package $$crate --summary-only --fail-under-lines $$min"; \
 		$(CARGO) llvm-cov --package $$crate --summary-only --fail-under-lines $$min || status=1; \
 	done; \
+	exit $$status
+
+# The performance budgets (Spec 20 section 10): the ledger benchmarks, then the Python timings,
+# each the best of three against its budget times VT_PERF_FACTOR (default 1.0). Not part of
+# `check`: the timings need a quiet machine and the release build of the extension.
+perf:
+	@status=0; \
+	echo "Running: $(CARGO) bench -p vt-core --bench ledger"; \
+	$(CARGO) bench -p vt-core --bench ledger || status=1; \
+	echo "Running: $(PYTEST) -m perf -s tests/python/test_perf.py"; \
+	$(PYTEST) -m perf -s tests/python/test_perf.py || status=1; \
 	exit $$status
 
 clean:

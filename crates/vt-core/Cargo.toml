@@ -18,6 +18,12 @@ chrono = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
+# The ledger benchmarks of Spec 25 section 14 (Spec 20 section 10). No plots and no rayon.
+criterion = { version = "0.5.1", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "ledger"
+harness = false
 
 [lints]
 workspace = true
