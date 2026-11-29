@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
+import sys
 import zlib
 from pathlib import Path
 from typing import Any
@@ -63,3 +65,39 @@ def test_a_series_that_is_not_json_stores_nothing_of_the_run(store: Store, tmp_p
 def test_no_series_stores_none(store: Store, tmp_path: Path) -> None:
     store.finish_run("r_series01", "failed", 5, error="boom")
     assert stored(tmp_path / "runs.sqlite3", "r_series01") == []
+
+
+# A job still storing its run when the server shuts down: the main thread has ended and the
+# interpreter is waiting for the job's thread, so no thread pool takes new work.
+AT_SHUTDOWN = """
+import sys, threading, time
+from vector_trading.services.store import Store
+
+store = Store(__import__("pathlib").Path(sys.argv[1]))
+
+def job():
+    while threading.main_thread().is_alive():
+        time.sleep(0.01)
+    time.sleep(0.2)
+    series = {"equity": {"equity": [1.0, 1.5]}, "trades": {"qty": []}}
+    store.finish_run("r_series01", "succeeded", 5, series=series)
+
+threading.Thread(target=job).start()
+"""
+
+
+def test_a_run_stored_while_the_process_shuts_down_keeps_its_series(
+    store: Store, tmp_path: Path
+) -> None:
+    path = tmp_path / "runs.sqlite3"
+    done = subprocess.run(
+        [sys.executable, "-c", AT_SHUTDOWN, str(path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "Error" not in done.stderr, done.stderr
+    expected = one_by_one({"equity": {"equity": [1.0, 1.5]}, "trades": {"qty": []}})
+    assert stored(path, "r_series01") == list(expected.items())
+    assert store.get_run("r_series01")["state"] == "succeeded"

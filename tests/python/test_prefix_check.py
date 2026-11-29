@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +15,7 @@ pytest.importorskip(
 )
 
 from vector_trading import ta
-from vector_trading.errors import ConfigError
+from vector_trading.errors import ConfigError, DataError
 from vector_trading.host import registry
 from vector_trading.services import check as check_service
 from vector_trading.services import data as data_service
@@ -436,6 +438,57 @@ def test_the_whole_run_read_at_some_bars_is_that_of_all_its_rows() -> None:
         assert alpha.rows_at(panel, moments) == want
 
 
+HOUR = 3_600_000_000_000
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        -(2**63),  # the first nanosecond, which is not a whole microsecond
+        (2**63 - 1) // 1000 * 1000 - 9 * HOUR,  # ends at the last whole microsecond
+        2**63 - 1 - 9 * HOUR,  # ends at the last nanosecond
+    ],
+)
+def test_the_bars_at_the_ends_of_the_nanosecond_range_are_read(first: int) -> None:
+    """At either end of the nanosecond range, ``rows_at`` and ``at`` give what reading all
+    the rows of the same run gives at a bar, a refused slice included."""
+    from vector_trading import _core
+    from vector_trading.host import load_source
+
+    close = [100.0 + i for i in range(10)]
+    panel = _core._panel_from_columns(
+        {
+            "datetime": [first + i * HOUR for i in range(10)],
+            "symbol": ["A"] * 10,
+            "open": close,
+            "high": [c + 1.0 for c in close],
+            "low": [c - 1.0 for c in close],
+            "close": close,
+            "volume": [10.0] * 10,
+        },
+        interval="1h",
+    )
+    (spec,) = load_source(SMA.replace("20)", "3)"), "<test>")
+    alpha = check_service._Alpha(spec, panel, None)
+    every = {(when, symbol): value for when, symbol, value in alpha.rows(panel)}
+    assert len(every) == 10
+    assert alpha.rows_at(panel, alpha.times) == every
+
+    def by_all_rows(moment: datetime) -> dict[str, float | None]:
+        sliced = alpha.rows(panel.slice_time(end=moment))
+        return {symbol: value for when, symbol, value in sliced if when == moment}
+
+    def outcome(read: Callable[[], Any]) -> Any:
+        try:
+            return read()
+        except DataError as exc:  # a slice that ends before its first bar holds none
+            return str(exc)
+
+    for last, moment in enumerate(alpha.times):
+        want = outcome(partial(by_all_rows, moment))
+        assert outcome(partial(alpha.at, None, last)) == want
+
+
 @pytest.mark.parametrize(("source", "alpha"), [(SMA, "sma_ratio"), (LEAKY, "leaky")])
 def test_a_check_on_a_given_panel_reports_as_one_that_loads_it(
     settings: Settings, source: str, alpha: str
@@ -464,3 +517,13 @@ def test_a_given_window_is_used_only_inside_its_block(settings: Settings) -> Non
     assert inside.data_fingerprint == "given"
     assert second.data_fingerprint == real
     assert after.data_fingerprint == real
+
+
+def test_a_window_no_check_read_is_dropped_with_its_block(settings: Settings) -> None:
+    request = {"alpha": "sma_ratio", "source": SMA, "dataset": "sample_panel"}
+    real = data_service.dataset_info(settings, "sample_panel")["fingerprint"]
+    panel, _ = window_service.load_window(settings, "sample_panel", request)
+    refused = {**request, "check": {"samples": 0}}  # refused before the window is read
+    with pytest.raises(ConfigError), check_service.loaded_window(panel, "given"):
+        check_service.run_check(settings, refused)
+    assert check_service.run_check(settings, request).data_fingerprint == real

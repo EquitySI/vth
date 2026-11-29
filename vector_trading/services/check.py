@@ -190,17 +190,15 @@ class _Alpha:
     def rows_at(self, df: Any, moments: list[datetime]) -> dict[tuple[datetime, str], float | None]:
         """The weights of ``alpha(df)`` (see :meth:`run`) at ``moments``, by ``(moment,
         symbol)``: the rows of :meth:`rows` whose datetime is one of ``moments``, a later row
-        of the same key winning. A row's datetime is its UTC nanoseconds truncated to the
-        microsecond, so it is ``moment`` when its nanoseconds are those of ``moment`` up to
-        999 more; only those rows are made into Python objects."""
+        of the same key winning. Only those rows are made into Python objects (see
+        :func:`_rows_of_bar`)."""
         frame, weights = self.run(df)
         values = weights.to_list()
         symbols = frame["symbol"].to_list()
         times = frame["datetime"]
         found: dict[tuple[datetime, str], float | None] = {}
         for moment in moments:
-            ns = _nanoseconds(moment)
-            keep = ((times >= ns) & (times <= ns + 999)).to_list()
+            keep = _rows_of_bar(times, moment)
             for at_moment, symbol, value in zip(keep, symbols, values, strict=True):
                 if at_moment:
                     found[(moment, symbol)] = value
@@ -209,19 +207,33 @@ class _Alpha:
     def at(self, first: int | None, last: int) -> dict[str, float | None]:
         """The weights at bar ``last`` of the alpha run on bars ``first..last``, by symbol.
 
-        Only the rows of that bar are kept, chosen by their UTC nanoseconds, so the datetimes of
-        the other rows are never made into Python objects. The slice ends at ``moment``, so a
-        row is at ``moment`` exactly when its nanoseconds are those of ``moment``."""
+        Only the rows of that bar are kept, chosen by their UTC nanoseconds (see
+        :func:`_rows_of_bar`), so the datetimes of the other rows are never made into Python
+        objects."""
         start = None if first is None else self.times[first]
         moment = self.times[last]
         frame, weights = self.run(self.panel.slice_time(start=start, end=moment))
         values = weights.to_list()
-        at_moment = (frame["datetime"] == _nanoseconds(moment)).to_list()
+        at_moment = _rows_of_bar(frame["datetime"], moment)
         rows = zip(at_moment, frame["symbol"].to_list(), values, strict=True)
         return {symbol: value for keep, symbol, value in rows if keep}
 
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+#: The first and last UTC nanosecond a frame holds, and compares its datetimes with.
+_FIRST_NS, _LAST_NS = -(2**63), 2**63 - 1
+
+
+def _rows_of_bar(times: Any, moment: datetime) -> list[bool]:
+    """For each row of the datetime column ``times``, whether its datetime is ``moment``. A
+    row's datetime is its UTC nanoseconds truncated to the microsecond, so it is ``moment``
+    when its nanoseconds are those of ``moment`` or up to 999 more. Both ends are kept inside
+    the range of a frame: the microsecond of a bar at either end reaches past it."""
+    ns = _nanoseconds(moment)
+    keep: list[bool] = (
+        (times >= max(ns, _FIRST_NS)) & (times <= min(ns + 999, _LAST_NS))
+    ).to_list()
+    return keep
 
 
 def _nanoseconds(moment: datetime) -> int:
