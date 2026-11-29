@@ -5,6 +5,7 @@ Text is the default output; ``--json`` prints one envelope and ``--ndjson`` prin
 and the services load when a command runs.
 """
 
+import copy
 import sys
 from typing import Any
 
@@ -65,6 +66,38 @@ def root_command() -> Any:
     return typer.main.get_command(app)
 
 
+def app_for(argv: list[str]) -> typer.Typer:
+    """The root app with only the top-level command or group that ``argv`` starts with.
+
+    Building a command reads the signature of every function under it, so a run builds only the
+    branch it uses. Anything else gets the whole tree: no arguments, an option first (``--help``)
+    or a name that is not registered, so help and errors stay those of the full app.
+    """
+    if not argv or argv[0].startswith("-"):
+        return app
+    name = argv[0]
+    commands = [
+        c
+        for c in app.registered_commands
+        if (c.name or typer.main.get_command_name(getattr(c.callback, "__name__", ""))) == name
+    ]
+    groups = [g for g in app.registered_groups if g.name == name]
+    if len(commands) + len(groups) != 1:
+        return app
+    branch = copy.copy(app)
+    branch.registered_commands = commands
+    branch.registered_groups = groups
+    # Typer turns an app of one command into that command; a callback keeps it a group, as the
+    # whole tree is, so ``vth version`` still parses as the group ``vth`` and its command.
+    branch.info = copy.copy(app.info)
+    branch.info.callback = _no_root_work
+    return branch
+
+
+def _no_root_work() -> None:
+    """The callback of a branch app: the root group does nothing of its own."""
+
+
 def main() -> None:
     """Console entry point: install the cancel handlers, then run."""
     import os
@@ -93,7 +126,7 @@ def main() -> None:
     guard.enforce(argv, os.environ)
     exit_code = 0
     try:
-        app(prog_name=PROG)
+        app_for(argv)(prog_name=PROG)
     except SystemExit as exc:
         if exc.code is None:
             exit_code = 0
