@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -375,19 +378,31 @@ def _lookback_message(
     )
 
 
-def run_check(
-    settings: Settings,
-    request: dict[str, Any],
-    panel: Any = None,
-    fingerprint: str | None = None,
-) -> CheckReport:
+_LOADED: ContextVar[tuple[Any, str] | None] = ContextVar("check_loaded_window", default=None)
+
+
+@contextmanager
+def loaded_window(panel: Any, fingerprint: str) -> Iterator[None]:
+    """Inside this block :func:`run_check` uses ``panel`` as the loaded window of its request
+    and ``fingerprint`` as that of its dataset, instead of reading either again. Only a caller
+    that has just loaded the window of the very request it checks uses it."""
+    token = _LOADED.set((panel, fingerprint))
+    try:
+        yield
+    finally:
+        _LOADED.reset(token)
+
+
+def run_check(settings: Settings, request: dict[str, Any]) -> CheckReport:
     """Run the prefix test and the lookback measurement on all loaded data. ``request`` is a
-    run request; its optional ``check`` mapping holds the :class:`CheckOptions`. A caller that
-    has loaded the window of ``request`` already passes it as ``panel``, with the fingerprint of
-    its dataset, so neither is read again."""
+    run request; its optional ``check`` mapping holds the :class:`CheckOptions`. Inside
+    :func:`loaded_window` the given window and fingerprint are used, so neither is read again."""
     options = CheckOptions.from_request(request)
     spec = backtest_service.resolve_alpha(settings, request)
     dataset = backtest_service.dataset_for(settings, spec, request)
+    loaded = _LOADED.get()
+    _LOADED.set(None)
+    panel, fingerprint = (None, None) if loaded is None else loaded
     if panel is None:
         panel, _ = window_service.load_window(settings, dataset, request)
     alpha = _Alpha(spec, panel, request.get("params"))
