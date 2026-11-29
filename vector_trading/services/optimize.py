@@ -39,9 +39,9 @@ Combo = dict[str, Any]
 OBJECTIVES = tuple(name for name, _ in _core.metrics_catalog())
 
 #: The form of what an optimization stores: full metric sets, every non-error step ranked, an
-#: ``error`` per step, top-k artifacts and the pre-check; from 3 each combination gets its own
-#: DataFrame. It is part of ``config_hash``, so a run stored in an older form is never reused as
-#: one of this form.
+#: ``error`` per step, top-k artifacts and the pre-check; from 3 the sweep reads its own panel and
+#: each combination gets its own copy of it. It is part of ``config_hash``, so a run stored in an
+#: older form is never reused as one of this form.
 RUNNER = 3
 
 #: Name prefix of the threads of a parallel sweep.
@@ -456,6 +456,19 @@ def _sweep(
         pool.shutdown(wait=True)
 
 
+def sweep_window(
+    settings: Settings, dataset_id: str, request: dict[str, Any]
+) -> tuple[Any, dict[str, Any]]:
+    """The panel and config of :func:`window_service.load_window`, but read for this sweep alone
+    and not taken from the panel cache: the pre-check, a backtest or another sweep evaluate
+    alphas on the cached panel, and a column an alpha writes there stays on it."""
+    window = request.get("range") or {}
+    frame = data_service.read_frame(
+        settings, dataset_id, window.get("symbols"), None, window.get("to")
+    )
+    return data_service.to_panel(frame), window_service.trading_config(request)
+
+
 def _precheck(
     settings: Settings,
     request: dict[str, Any],
@@ -494,7 +507,8 @@ def run_optimization(
 
     ``jobs`` (capped at ``settings.max_jobs``) combinations run at once, on threads of this
     process (D-44); what is stored does not depend on it. Each combination gets its own shallow
-    copy of the DataFrame. ``progress`` is called from the calling thread only.
+    copy of the sweep's own panel (:func:`sweep_window`), which no evaluation outside the sweep
+    can have written to. ``progress`` is called from the calling thread only.
     """
     threads = effective_jobs(settings, _jobs(jobs))
     report: Progress = progress or (lambda stage, percent, label: None)
@@ -525,7 +539,7 @@ def run_optimization(
     failure: Exception | None = None
     key: tuple[str, str] | None = None
     try:
-        df, base_config = window_service.load_window(settings, dataset_id, request)
+        df, base_config = sweep_window(settings, dataset_id, request)
         profile = profile_service.get_profile(settings, profile_id)
         risk = _core.RiskConfig.from_dict(request.get("risk") or {})
         whole = _core.BacktestConfig.from_dict(base_config)
