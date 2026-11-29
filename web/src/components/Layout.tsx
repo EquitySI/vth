@@ -62,7 +62,9 @@ function TopBar() {
   const [updateOpen, setUpdateOpen] = useState(false);
   const current = update.data?.current ?? health.data?.version;
   const newer = update.data?.available ? update.data.latest : null;
+  // The dialog sits beside the header: its backdrop blur would clip a fixed overlay inside it.
   return (
+    <>
     <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-bg/90 px-6 py-2.5 backdrop-blur">
       <div className="min-w-0 flex-1 truncate text-muted">{here ? t(here.label) : "Vector Trading Harness"}</div>
       <span className="chip" title={t("topbar.pbtAnswers")}><i className={`swatch !mr-0 ${health.isError ? "bg-bad" : "bg-good"}`} style={{ borderRadius: 99 }} /> {health.isError ? t("topbar.offline") : "vth"}</span>
@@ -74,7 +76,6 @@ function TopBar() {
       >
         <ArrowUpCircle size={12} /> {newer ? t("update.button", { version: newer }) : current ? `v${current}` : t("update.short")}
       </button>
-      {updateOpen && <UpdateDialog onClose={() => setUpdateOpen(false)} />}
       <span className={`chip ${live ? "on" : ""}`} title={t("topbar.liveTitle")}>{t("topbar.live", { n: live })}</span>
       <span className={`chip ${busy ? "on" : ""}`} title={t("topbar.jobsTitle")}>{t("topbar.jobs", { n: busy })}</span>
       <div className="seg" role="group" aria-label={t("topbar.language")}>
@@ -90,6 +91,8 @@ function TopBar() {
       <button className="iconbtn border border-line" title={t("topbar.refreshTitle")} aria-label={t("topbar.refresh")} onClick={() => void qc.invalidateQueries()}><RefreshCw size={14} /></button>
       <span className="num w-[68px] text-right text-muted">{clock}</span>
     </header>
+    {updateOpen && <UpdateDialog onClose={() => setUpdateOpen(false)} />}
+    </>
   );
 }
 

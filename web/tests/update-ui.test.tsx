@@ -138,6 +138,8 @@ describe("the browser flow (vth update on the server)", () => {
   it("shows current and latest versions and the notes as plain text with a safe link", async () => {
     renderLayout();
     fireEvent.click(await screen.findByRole("button", { name: "Update 0.3.0" }));
+    // The header's backdrop blur would clip a fixed overlay rendered inside it.
+    expect(document.querySelector("header")?.contains(dialog())).toBe(false);
     expect(within(dialog()).getByTestId("update-current")).toHaveTextContent("0.2.0");
     expect(within(dialog()).getByTestId("update-latest")).toHaveTextContent("0.3.0");
     const notes = within(dialog()).getByTestId("update-notes");
