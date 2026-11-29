@@ -1,6 +1,9 @@
 """Every command group: a text form, a --json envelope and the main error paths (Spec 28 CLI-05)."""
 
+import os
 import shutil
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -87,7 +90,55 @@ def test_check_passes_for_a_causal_alpha(ready: Callable[..., Any]) -> None:
     assert data["ok"] is True
 
 
-def test_the_guard_blocks_a_whole_column_statistic(ready: Callable[..., Any], home: Path) -> None:
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a shell with job control starts it, so
+# it is a person's own local call (issue 456). Its standard output and error stay this
+# process's pipes.
+TERMINAL = """\
+import os, pty, sys
+out, err = os.dup(1), os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(err, 2)
+    os.execv(sys.argv[1], sys.argv[1:])
+os.close(out)
+os.close(err)
+while True:
+    try:
+        if not os.read(fd, 65536):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
+@pytest.fixture
+def local(home: Path) -> Callable[..., Any]:
+    """``pbt``, but typed by a person on a real terminal (the same ``Out`` result)."""
+    vth = str(Path(sys.executable).parent / "vth")
+
+    from tests.cli.conftest import Out as Result
+
+    def run(*args: str) -> Result:
+        environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+        done = subprocess.run(
+            [sys.executable, "-c", TERMINAL, vth, *args, "--home", str(home)],
+            capture_output=True,
+            text=True,
+            env=environ,
+            stdin=subprocess.DEVNULL,
+            timeout=600,
+        )
+        return Result(done.returncode, done.stdout, done.stderr)
+
+    return run
+
+
+def test_the_guard_blocks_a_whole_column_statistic(
+    ready: Callable[..., Any], local: Callable[..., Any], home: Path
+) -> None:
     leaky = home / "leaky.py"
     leaky.write_text(
         "from vector_trading import DataFrame, Series, register_alpha\n\n"
@@ -95,7 +146,7 @@ def test_the_guard_blocks_a_whole_column_statistic(ready: Callable[..., Any], ho
         "def leaky(df: DataFrame) -> Series:\n"
         "    return df['close'] / df['close'].mean() - 1\n"
     )
-    out = ready("check", "--source", str(leaky), "-a", "leaky", "-d", "sample_panel", "--json")
+    out = local("check", "--source", str(leaky), "-a", "leaky", "-d", "sample_panel", "--json")
     assert out.code == 1
     assert out.json()["error"]["code"] == "BANNED_METHOD"
 
