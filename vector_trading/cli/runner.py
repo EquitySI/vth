@@ -110,6 +110,61 @@ class Call:
 
 _CALL: ContextVar[Call | None] = ContextVar("vt_cli_call", default=None)
 
+#: Commands whose ``--profile`` may name a file outside the profiles directory on the local
+#: command line (Spec 07 section 6).
+LOCAL_PROFILE_COMMANDS = frozenset({"backtest", "compare", "optimize", "paper start"})
+
+#: The ``--profile`` a person typed for the running command (see :func:`local_profile`).
+_LOCAL_PROFILE: ContextVar[str | None] = ContextVar("vt_cli_local_profile", default=None)
+
+
+def local_profile() -> str | None:
+    """The ``--profile`` the person at this terminal typed for the running command, else None.
+
+    It is set only by :func:`cmd` for a command of :data:`LOCAL_PROFILE_COMMANDS` that runs as
+    this process's own command line, with no gateway call, no ``VT_BOT_ID``, in the foreground
+    of its terminal (:func:`_leads_terminal`), and only when the value is in this process's
+    argv. The gateway, the server and its job threads, a bot and every process another program
+    starts get None, so their profile paths stay inside the profiles directory.
+    """
+    return _LOCAL_PROFILE.get()
+
+
+def _leads_terminal() -> bool:
+    """True when this process leads the foreground process group of its controlling terminal.
+
+    A shell with job control gives each command line its own process group and puts it in the
+    foreground. A child that another program starts stays in that program's group, and a child
+    started in a new session has no terminal. Windows has no process groups: always False.
+    """
+    if os.name != "posix":
+        return False
+    try:
+        tty = os.open("/dev/tty", os.O_RDONLY | os.O_NOCTTY)
+    except OSError:
+        return False
+    try:
+        return os.getpgrp() == os.getpid() == os.tcgetpgrp(tty)
+    except OSError:
+        return False
+    finally:
+        os.close(tty)
+
+
+def _typed_profile(name: str, kwargs: dict[str, Any]) -> str | None:
+    """The ``--profile`` of a command a person started on this terminal, else None."""
+    profile = kwargs.get("profile")
+    if name not in LOCAL_PROFILE_COMMANDS or not isinstance(profile, str):
+        return None
+    if _CALL.get() is not None or os.environ.get("VT_BOT_ID"):
+        return None
+    typed = sys.argv[1:]
+    forms = (profile, f"--profile={profile}", f"-p{profile}")
+    if not any(form in typed for form in forms):
+        return None
+    return profile if _leads_terminal() else None
+
+
 #: Name -> spec of every registered command (``"data list"``), for the gateway and the docs test.
 REGISTRY: dict[str, "CommandSpec"] = {}
 
@@ -443,7 +498,11 @@ def cmd(
             mode = "ndjson" if ndjson_out else "json" if json_out else base.mode
             call = dataclasses.replace(base, mode=mode, quiet=quiet or base.quiet)
             env = Env(call, home, qualified)
-            return _execute(fn, env, qualified, args, kwargs)
+            local = _LOCAL_PROFILE.set(_typed_profile(qualified, kwargs))
+            try:
+                return _execute(fn, env, qualified, args, kwargs)
+            finally:
+                _LOCAL_PROFILE.reset(local)
 
         wrapper.__signature__ = signature.replace(  # type: ignore[attr-defined]
             parameters=[*params, *extra]
