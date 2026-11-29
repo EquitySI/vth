@@ -416,36 +416,50 @@ def add(app: typer.Typer) -> None:
                 raise ConfigError(f"file '{path}' does not exist.")
             content, name = path.read_bytes(), filename or path.name
         info = data.save_upload(env.settings, dataset_id, name, content)
+        problems = data.panel_problems(data.read_frame(env.settings, info["id"]))
+        for line in data.warning_lines(problems):
+            env.notice(line)
         return Result("vt.data.import.v1", info, f"Imported {info['id']}: {info['rows']} rows")
 
     @cmd(data_app, "validate", "vt.data.validate.v1", group="data", gateway=False)
     def data_validate(
-        env: Env, target: Annotated[str, typer.Argument(help="A dataset id or a file path.")]
+        env: Env,
+        target: Annotated[str, typer.Argument(help="A dataset id or a file path.")],
+        profile: Annotated[
+            str | None,
+            typer.Option(
+                "--profile", help="Market profile id; adds the session and trading-day checks."
+            ),
+        ] = None,
     ) -> Result:
-        """Check that a panel file or dataset satisfies the panel rules; list every problem."""
+        """Check a panel file or dataset against every panel rule; list errors and warnings."""
         import polars as pl
 
-        from vector_trading.services import data
+        from vector_trading.services import data, profiles
 
         path = Path(target)
         if path.is_file():
             frame = pl.read_parquet(path) if path.suffix == ".parquet" else pl.read_csv(path)
         else:
             frame = data.read_frame(env.settings, target)
-        problems: list[str] = []
-        try:
-            data.to_panel(frame)
-        except Exception as exc:
-            found = getattr(exc, "problems", None) or [str(exc)]
-            problems = [str(p) for p in found]
-        out = {"valid": not problems, "problems": problems[:100], "problem_count": len(problems)}
-        text = (
-            "Valid."
-            if not problems
-            else "Invalid:\n" + "\n".join(f"  - {p}" for p in problems[:100])
-        )
-        result = Result("vt.data.validate.v1", out, text)
-        result.exit_code = 0 if not problems else 1
+        market = profiles.get_profile(env.settings, profile) if profile else None
+        problems = data.panel_problems(frame, market)
+        errors = sum(1 for p in problems if p["severity"] == "error")
+        out = {
+            "valid": errors == 0,
+            "problems": problems[:100],
+            "problem_count": len(problems),
+            "error_count": errors,
+            "warning_count": len(problems) - errors,
+        }
+        lines = [f"  - {p['severity']} {p['rule']}: {p['message']}" for p in problems[:100]]
+        if len(problems) > 100:
+            lines.append(f"  ... {len(problems) - 100} more")
+        head = "Valid." if not errors else f"Invalid: {errors} error(s)."
+        if len(problems) > errors:
+            head += f" {len(problems) - errors} warning(s)."
+        result = Result("vt.data.validate.v1", out, "\n".join([head, *lines]))
+        result.exit_code = 0 if not errors else 1
         return result
 
     @cmd(data_app, "inspect", "vt.data.inspect.v1", group="data", gateway=False)

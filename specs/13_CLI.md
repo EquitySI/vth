@@ -295,7 +295,7 @@ and `runs series`, have no file yet.
 | `vt.profiles.show.v1` | `profiles show` | The profile: `market_id`, `description`, `currency`, `timezone`, `trading_sessions`, `weekmask`, `holidays`, `trading_days_per_year`, `allow_short`, `max_leverage`, `lot_size`, `min_qty`, `min_notional`, `tick_size`, `taker_fee_bps`, `maker_fee_bps` |
 | `vt.profiles.validate.v1` | `profiles validate` | `valid`, `problems`, `profile`; an invalid file is a `vt.error.v1` |
 | `vt.data.inspect.v1` | `data inspect` | `path`, `rows`, `columns [{name, dtype, nulls}]`, `symbols`, `start`, `end` |
-| `vt.data.validate.v1` | `data validate` | `valid`, `problems`, `problem_count`; an invalid panel is a `vt.error.v1` |
+| `vt.data.validate.v1` | `data validate` | `valid` (no error), `problems [{rule, severity, symbol, datetime, message}]` (the first 100, errors first), `problem_count`, `error_count`, `warning_count`; an invalid panel has `valid: false` and exit code 1, a target that cannot be read is a `vt.error.v1` |
 | `vt.data.list.v1` | `data list` | `items [{id, file, size_bytes, modified, fingerprint, rows, valid, problems, symbols [str], interval, start, end, source, market, refreshable, live}]` |
 | `vt.data.show.v1` | `data show` | One item of `data list` plus `columns [{name, dtype}]` and `recipe` |
 | `vt.data.preview.v1` | `data preview` | `columns [str]`, `rows [[...]]`, `total` |

@@ -143,6 +143,42 @@ def to_panel(frame: pl.DataFrame, interval: str | None = None) -> Any:
     return _core._panel_from_columns(columns, interval=interval)
 
 
+def panel_problems(frame: pl.DataFrame, profile: Any = None) -> list[dict[str, Any]]:
+    """Every error and warning of a raw panel by the Rust rules (Spec 14, section 4).
+
+    Each problem is ``{rule, severity, symbol, datetime, message}``, errors first. The calendar
+    warnings run only with a ``profile``. The columns are only converted here: a datetime column
+    becomes UTC nanoseconds (naive means UTC, as in ``to_panel``), the symbol and any column that
+    is neither numeric nor text become text, so that the Rust rules see every cell.
+    """
+    columns: dict[str, list[Any]] = {}
+    for name in [*REQUIRED, "adj_factor"]:
+        if name not in frame.columns:
+            continue
+        column = frame[name]
+        if isinstance(column.dtype, pl.Datetime):
+            if column.dtype.time_zone is None:
+                column = column.dt.replace_time_zone("UTC")
+            columns[name] = column.dt.epoch("ns").to_list()
+        elif name == "symbol" or not (column.dtype.is_numeric() or column.dtype == pl.String):
+            columns[name] = column.cast(pl.String, strict=False).to_list()
+        else:
+            columns[name] = column.to_list()
+    return list(_core.panel_problems(columns, profile))
+
+
+def warning_lines(problems: list[dict[str, Any]]) -> list[str]:
+    """One line per warning rule: the rule, how many bars it flags and the first message."""
+    by_rule: dict[str, list[dict[str, Any]]] = {}
+    for problem in problems:
+        if problem["severity"] == "warning":
+            by_rule.setdefault(problem["rule"], []).append(problem)
+    return [
+        f"Warning: {rule}: {len(found)} found; first: {found[0]['message']}"
+        for rule, found in by_rule.items()
+    ]
+
+
 def _provenance(path: Path) -> dict[str, Any]:
     """Source facts from the sidecar written by a download or a merge (see ``downloads``)."""
     sidecar = path.with_name(f"{path.stem}.meta.json")
