@@ -134,6 +134,32 @@ describe("Optimize page", () => {
     expect(argv).toEqual([...BASE, "--min-trades", "10", ...SPLIT, "--top-k-artifacts", "0"]);
   });
 
+  it("sends the walk-forward options instead of the test fraction", async () => {
+    renderPage();
+    expect(screen.queryByText("Window bars")).toBeNull();
+    fireEvent.change(control("Validation") as HTMLSelectElement, { target: { value: "walk" } });
+    expect(screen.queryByText("Test fraction")).toBeNull();
+    fireEvent.change(control("Walk-forward window") as HTMLSelectElement, { target: { value: "expanding" } });
+    fireEvent.change(field("Window bars"), { target: { value: "300" } });
+    fireEvent.change(field("Embargo bars"), { target: { value: "5" } });
+    const argv = await run();
+    const expected = [
+      ...BASE, "--min-trades", "10",
+      "--walk-forward", "expanding", "--window-bars", "300", "--step-bars", "100", "--embargo-bars", "5",
+    ];
+    expect(lastPreview()).toEqual([...expected, "--preview"]);
+    expect(argv).toEqual(expected);
+  });
+
+  it("refuses to run a walk-forward window under 10 bars", async () => {
+    renderPage();
+    fireEvent.change(control("Validation") as HTMLSelectElement, { target: { value: "walk" } });
+    fireEvent.change(field("Step bars"), { target: { value: "5" } });
+    await fillGrid();
+    expect(screen.getByText(/step_bars/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Run optimization/ })).toBeDisabled();
+  });
+
   it("drops the top-k flag again when the field is cleared", async () => {
     renderPage();
     fireEvent.change(field("Top-k artifacts"), { target: { value: "3" } });

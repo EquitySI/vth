@@ -7,6 +7,7 @@ import { Chart } from "../components/Chart";
 import { Page } from "../components/Layout";
 import { stateLabel } from "../components/JobProgress";
 import { MetricsGrid } from "../components/MetricsGrid";
+import { WalkForwardPanel, walkOf } from "../components/WalkForward";
 import { useI18n } from "../lib/i18n";
 
 export function RunDetail() {
@@ -39,6 +40,7 @@ export function RunDetail() {
   if (!run.data) return <Page title={t("runDetail.title")}>{t("runDetail.notFound")}</Page>;
   const r = run.data;
   const request = r.request as { alpha?: string; params?: Record<string, unknown> };
+  const walk = walkOf(r.metrics as Record<string, unknown> | null);
 
   return (
     <Page
@@ -56,8 +58,12 @@ export function RunDetail() {
         {request.params && Object.keys(request.params).length > 0 && ` · ${JSON.stringify(request.params)}`}
       </div>
       {r.error && <pre className="mb-4 whitespace-pre-wrap text-sm text-bad">{r.error}</pre>}
-      <MetricsGrid metrics={r.metrics} />
-      <div className="card mt-4 p-3"><div className="mb-1 text-xs text-muted">{t("shared.equity")}</div><Chart lines={lines} height={280} /></div>
+      {walk ? (
+        <WalkForwardPanel walk={walk} objective={String((r.metrics as Record<string, unknown>).objective ?? "")} />
+      ) : (
+        <MetricsGrid metrics={r.metrics} />
+      )}
+      <div className="card mt-4 p-3"><div className="mb-1 text-xs text-muted">{walk ? t("runDetail.oosEquity") : t("shared.equity")}</div><Chart lines={lines} height={280} /></div>
       <div className="mt-3 grid gap-3 lg:grid-cols-2">
         <div className="card p-3"><div className="mb-1 text-xs text-muted">{t("shared.drawdown")}</div><Chart lines={dd} height={180} /></div>
         <div className="card p-3"><div className="mb-1 text-xs text-muted">{t("shared.grossExposure")}</div><Chart lines={exposure} height={180} /></div>

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { errorText } from "../api/client";
 import { getRun, optimizationSteps, optimizePreview, runsList, startBacktest, startOptimize } from "../api/commands";
 import { cancelJob } from "../api/jobs";
@@ -11,6 +11,7 @@ import { useJobStream } from "../api/sse";
 import { Heatmap } from "../components/Heatmap";
 import { JobProgress } from "../components/JobProgress";
 import { Page } from "../components/Layout";
+import { WALK_DEFAULT, type WalkForm, WalkForwardFields, WalkForwardPanel, walkBody, walkOf, walkProblem } from "../components/WalkForward";
 import { rich, useI18n } from "../lib/i18n";
 
 // Every metric of Spec 10 section 5, the objectives the optimizer accepts.
@@ -52,6 +53,7 @@ export function Optimize() {
   const [constraint, setConstraint] = useState("");
   const [grid, setGrid] = useState<Record<string, string>>({});
   const [risk, setRisk] = useState<RiskForm>({});
+  const [walk, setWalk] = useState<WalkForm>(WALK_DEFAULT);
   const [jobId, setJobId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [sort, setSort] = useState("rank");
@@ -73,13 +75,14 @@ export function Optimize() {
       objective,
       risk: riskBody(risk),
       min_trades: minTrades,
-      test_frac: testFrac,
-      no_split: noSplit,
+      test_frac: walk.enabled ? undefined : testFrac,
+      no_split: noSplit && !walk.enabled,
+      walk_forward: walkBody(walk),
       top_k_artifacts: topK.trim() === "" ? undefined : Number(topK),
       constraint: constraint || null,
       grid: Object.fromEntries(Object.entries(grid).filter(([, v]) => v.trim() !== "")),
     }),
-    [alpha, dataset, profile, objective, minTrades, testFrac, noSplit, topK, constraint, grid, risk],
+    [alpha, dataset, profile, objective, minTrades, testFrac, noSplit, topK, constraint, grid, risk, walk],
   );
 
   const preview = useQuery({
@@ -120,6 +123,8 @@ export function Optimize() {
   });
 
   const summary = run.data?.metrics as Record<string, unknown> | null | undefined;
+  const walked = walkOf(summary);
+  const walkInvalid = walkProblem(walk);
   const steps = (results.data?.steps ?? []) as unknown as Step[];
   const swept = Object.keys((run.data?.request as { grid?: Record<string, unknown> } | undefined)?.grid ?? {});
   const cells = useMemo(
@@ -192,12 +197,16 @@ export function Optimize() {
               <input className="input" type="number" min={0} value={minTrades} onChange={(e) => setMinTrades(Number(e.target.value))} />
             </Field>
           </div>
-          <div className="grid grid-cols-2 items-end gap-2">
-            <Field label={t("optimize.testFraction")}>
-              <input className="input" type="number" step={0.05} min={0.05} max={0.7} disabled={noSplit} value={testFrac} onChange={(e) => setTestFrac(Number(e.target.value))} />
-            </Field>
-            <label className="flex items-center gap-2 pb-1.5 text-sm"><input type="checkbox" checked={noSplit} onChange={(e) => setNoSplit(e.target.checked)} /> {t("optimize.inSampleOnly")}</label>
-          </div>
+          <WalkForwardFields value={walk} onChange={setWalk} />
+          {!walk.enabled && (
+            <div className="grid grid-cols-2 items-end gap-2">
+              <Field label={t("optimize.testFraction")}>
+                <input className="input" type="number" step={0.05} min={0.05} max={0.7} disabled={noSplit} value={testFrac} onChange={(e) => setTestFrac(Number(e.target.value))} />
+              </Field>
+              <label className="flex items-center gap-2 pb-1.5 text-sm"><input type="checkbox" checked={noSplit} onChange={(e) => setNoSplit(e.target.checked)} /> {t("optimize.inSampleOnly")}</label>
+            </div>
+          )}
+          {walkInvalid && <div className="text-sm text-bad">{t("optimize.walkInvalid", { field: walkInvalid })}</div>}
           <Field label={t("optimize.topK")}>
             <input className="input" type="number" min={0} step={1} placeholder={t("optimize.topKPlaceholder")} title={t("optimize.topKHint")} value={topK} onChange={(e) => setTopK(e.target.value)} />
           </Field>
@@ -205,7 +214,7 @@ export function Optimize() {
           <div className={`text-sm ${preview.data?.problem ? "text-bad" : "text-muted"}`}>
             {preview.data ? (preview.data.problem ?? t("optimize.combinations", { n: preview.data.combinations })) : t("optimize.addRange")}
           </div>
-          <button className="btn btn-primary w-full justify-center" disabled={!preview.data || !!preview.data.problem || preview.data.combinations === 0} onClick={() => void start()}>
+          <button className="btn btn-primary w-full justify-center" disabled={!preview.data || !!preview.data.problem || preview.data.combinations === 0 || !!walkInvalid} onClick={() => void start()}>
             <Play size={14} /> {t("optimize.run")}
           </button>
           <JobProgress
@@ -228,9 +237,11 @@ export function Optimize() {
           {id && summary && (
             <div className="card p-4">
               <div className="mb-2 text-sm font-medium">
-                {t("optimize.summaryHead", { alpha: String(run.data?.alpha ?? ""), dataset: String(run.data?.dataset ?? ""), objective: String(summary.objective) })} {summary.in_sample_only ? t("optimize.summaryInSample") : t("optimize.summaryTestFrom", { time: String(summary.split_time).slice(0, 16) })}
+                {t("optimize.summaryHead", { alpha: String(run.data?.alpha ?? ""), dataset: String(run.data?.dataset ?? ""), objective: String(summary.objective) })}{" "}
+                {walked ? t("optimize.summaryWalk", { time: String(summary.split_time).slice(0, 16) }) : summary.in_sample_only ? t("optimize.summaryInSample") : t("optimize.summaryTestFrom", { time: String(summary.split_time).slice(0, 16) })}
+                {walked && <Link className="ml-2 text-accent" to={`/runs/${id}`}>{t("optimize.walkOpenCurve")}</Link>}
               </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              {!walked && <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                 {[
                   [t("optimize.statCombinations"), String(summary.combinations)],
                   [t("optimize.statRankCorr"), fmt(summary.rank_correlation, na, 2)],
@@ -240,10 +251,11 @@ export function Optimize() {
                 ].map(([label, value]) => (
                   <div key={label} className="rounded-md bg-panel2 px-3 py-2"><div className="text-xs text-muted">{label}</div><div className="text-lg font-semibold">{value}</div></div>
                 ))}
-              </div>
+              </div>}
               {Boolean(summary.warning) && <div className="mt-3 rounded-md border border-warn/50 bg-warn/10 px-3 py-2 text-sm text-warn">{String(summary.warning)}</div>}
             </div>
           )}
+          {walked && <WalkForwardPanel walk={walked} objective={String(summary?.objective ?? "")} />}
           {cells.length > 0 && (
             <div className="card p-4">
               <div className="mb-2 text-xs text-muted">{t("optimize.heatCaption", { x: swept[0]!, y: swept[1]! })}</div>
