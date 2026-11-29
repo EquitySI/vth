@@ -6,6 +6,7 @@ import { colorOf, DASH, num, pct, tone } from "../../lib/format";
 import { useI18n } from "../../lib/i18n";
 import { Chart, type Line } from "../Chart";
 import { Empty, Loading, Stat } from "../ui";
+import { Combiner } from "./Combiner";
 
 type Pool = Schemas["PoolResult"];
 
@@ -102,6 +103,7 @@ export function PoolPanel({ pool, onPool, onOpen }: { pool: string[]; onPool: (i
               </tbody>
             </table>
           </section>
+          <Combiner key={d.alphas.join(",")} base={d} />
           <section className="card overflow-x-auto">
             <h3 className="px-4 pt-3 font-semibold">{t("pool.suggest")} <span className="font-normal text-muted">{d.candidates ? t("pool.candidates", { n: d.candidates }) : ""}</span></h3>
             {d.suggestions.length === 0 ? <div className="p-4 text-muted">{t("pool.noSuggestions")}</div> : (

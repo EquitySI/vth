@@ -52,6 +52,47 @@ export const lintSource = (source: string) =>
 export const suggestName = () => run<{ name: string }>(["alphas", "suggest-name"]);
 export const libraryRows = async () => (await run<{ items: Schemas["LibraryRow"][] }>(["alphas", "library"])).items;
 export const poolOf = (alphas: string[]) => run<Schemas["PoolResult"]>(["alphas", "pool", ...alphas]);
+
+// -- the weighted pool (`vth alphas pool A B --weights ...`, PORT-00) ------------------------
+
+export type WeightMethod = "equal" | "inverse-vol" | "custom";
+
+export interface PoolFigures {
+  days: number;
+  sharpe: number | null;
+  annual_return: number | null;
+  total_return: number;
+  mdd: number;
+  start: string | null;
+  end: string | null;
+  vol: number | null;
+}
+
+/** The `portfolio` of a weighted pool call: research output, not a tradable result. */
+export interface PoolPortfolio {
+  method: WeightMethod;
+  weights: Record<string, number>;
+  rule: string;
+  in_sample: boolean;
+  dates: string[];
+  equity: (number | null)[];
+  drawdown: (number | null)[];
+  alphas_per_day: number[];
+  stats: PoolFigures & { alphas: number; overlap_days: number };
+  diversification: { ratio: number | null; weighted_vol: number | null; portfolio_vol: number | null; days: number; alphas: number; reason: string | null };
+  table: (PoolFigures & { alpha: string; weight: number })[];
+  turnover: { value: null; reason: string };
+  notes: string[];
+}
+
+/** The argv of a weighted pool call; custom weights go as repeated `--weight alpha=value`. */
+export function weightedPoolArgv(alphas: string[], method: WeightMethod, custom?: Record<string, number>): string[] {
+  const extra = method === "custom" ? alphas.flatMap((a) => ["--weight", `${a}=${custom?.[a] ?? ""}`]) : ["--weights", method];
+  return ["alphas", "pool", ...alphas, "--no-suggest", ...extra];
+}
+
+export const weightedPool = (alphas: string[], method: WeightMethod, custom?: Record<string, number>) =>
+  run<Schemas["PoolResult"] & { portfolio: PoolPortfolio }>(weightedPoolArgv(alphas, method, custom));
 export const newAlphaPreview = (b: { name?: string | null; template: string; data?: Obj | null }) =>
   run<Schemas["AlphaPreview"]>(["alphas", "new", ...(b.name ? [b.name] : []), "--template", b.template, "--show", ...opt("data", b.data ? json(b.data) : "")]);
 export const createAlpha = (b: { name?: string | null; template: string; data?: Obj | null }) =>

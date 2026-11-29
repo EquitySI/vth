@@ -216,6 +216,109 @@ envelope whose `details` is `{"file": "alphas/bad.py", "valid": false, "problems
 
 ---
 
+## A5. `vth alphas pool NAME...` (weighted pool, PORT-00)
+
+Compares alphas by the daily returns of their latest successful backtest (or `--run alpha=run_id`):
+the correlation of each pair on the days both have, each alpha's return and Sharpe, the equal-weight
+pool, and the alphas outside the pool that move least with it. Read-only: it starts, promotes or
+trades nothing.
+
+```bash
+vth alphas pool A B [C ...] [--run A=RUN_ID] [--no-suggest]
+                  [--weights equal|inverse-vol|custom] [--weight A=W ...] [--json]
+```
+
+Without `--weights` and `--weight` the result is the same as before (schema `vt.alphas.pool.v1`).
+With them the data also has `portfolio`, the alphas combined:
+
+| Option | Weights |
+|---|---|
+| `--weights equal` | `1/n` each |
+| `--weights inverse-vol` | `1 / std` of each alpha's daily returns over its **whole** history, scaled to sum to 1 |
+| `--weight A=W` (repeat; `--weights custom` optional) | your positive numbers, scaled to sum to 1 |
+
+Rules:
+
+- 2 to 40 alphas, each named once. With custom weights every alpha has exactly one weight, each a
+  finite number above 0 (leave an alpha out instead of giving it 0); an alpha without a successful
+  backtest is an error. With `equal` and `inverse-vol` it is listed in `missing` and the rest are
+  weighted, if 2 or more remain.
+- `inverse-vol` refuses an alpha whose volatility is zero or undefined (fewer than 2 daily
+  returns).
+- Different history lengths use the **union** of days: each day is weighted over the alphas that
+  have a return that day, their weights scaled to sum to 1. `alphas_per_day` gives the count for
+  every day and `stats.overlap_days` the days that have all of them.
+- The diversification ratio is weighted average volatility / combined volatility on the days every
+  alpha has a return (`diversification.days`); with fewer than 2 such days it is null with a
+  `reason`.
+- Sharpe is the mean / sample std of daily returns times sqrt(252), as for the pool. No NaN or
+  infinity is printed: a figure that cannot be computed is null.
+
+What the figures are not:
+
+- `inverse-vol` weights are fitted on the same period that the figures measure, so they use that
+  period's future: those figures are **in-sample, not out of sample** (`in_sample: true`).
+  Correlations describe the period shown; they are not a forecast.
+- The combined curve mixes the equity curves of separate backtests. It ignores netting of positions
+  between alphas, shared fees and capacity, so it is not a tradable result and does not show that
+  combining improves returns. Turnover is **not computed** (`turnover.value` is null): equity
+  curves cannot tell how the alphas' trades would net.
+
+On a temporary home (`vth data sample --bars 400`, two backtested alphas), the old call:
+
+```text
+$ vth alphas pool sample_momentum second_alpha
+Alpha            Run               Days  Return  Sharpe  Mean |corr|
+sample_momentum  4963becc19017389    16  0.0029  0.4479       0.7569
+second_alpha     b22a8b5a1f97fb88    16  0.0348  1.2753       0.7569
+
+days           16
+sharpe         0.8125
+annual_return  0.3893
+total_return   0.0211
+mdd            -0.1249
+start          2024-01-02
+end            2024-01-17
+```
+
+Inverse-volatility weights (the pool part is printed first, then the combined table):
+
+```text
+$ vth alphas pool sample_momentum second_alpha third_alpha --weights inverse-vol --no-suggest
+Alpha                   Weight  Days  Return  Sharpe  Vol (yr)   Max DD
+combined (inverse-vol)    100%    16  +2.47%  0.9192    60.74%  -11.40%
+sample_momentum         38.26%    16  +0.29%  0.4479    84.69%  -17.12%
+second_alpha            61.74%    16  +3.48%  1.2753    52.48%   -9.78%
+
+diversification ratio    1.0669
+ratio days (all alphas)  16
+alphas a day             2..2
+rule                     union: each day is weighted over the alphas that have a return that day, their weights renormalised to sum to 1
+turnover                 Not computed: the pool reads only equity curves. Combined turnover needs the alphas' positions, and netting between alphas cannot be seen in their equity.
+
+Inverse-volatility weights are fitted on the same period that the figures measure: they use that period's future, so these figures are in-sample, not out of sample.
+Correlations and the diversification ratio are measured on the whole period shown; they describe that period and are not a forecast.
+The combined curve mixes the stored equity curves of separate backtests. It ignores netting of positions between alphas, shared fees and capacity, so it is not a tradable result and says nothing about whether combining improves returns.
+```
+
+`third_alpha` had no successful backtest there, so it was left out and listed in `missing`.
+Custom weights need a backtest for every alpha, and a weight of 0 is refused:
+
+```text
+$ vth alphas pool sample_momentum second_alpha third_alpha --weight sample_momentum=2 --weight second_alpha=1 --weight third_alpha=1 --no-suggest
+Error [CONFIG_ERROR]: no successful backtest: third_alpha. Run them first.
+$ vth alphas pool sample_momentum second_alpha --weight sample_momentum=0 --weight second_alpha=1
+Error [CONFIG_ERROR]: the weight of sample_momentum must be positive, got 0.0; leave the alpha out instead of giving it 0.
+```
+
+The web page (Alphas, Pool tab) shows the same call: a weight editor with **Equal**,
+**Inverse Vol** and your own weights, the combined curve against each alpha, its drawdown and a
+risk table. The route `POST /api/v1/alphas/pool` takes `weights` (`equal`, `inverse-vol`,
+`custom`) and `custom` (`{"alpha": weight}`, at most 40) next to `alphas`, `runs` and `suggest`.
+
+
+---
+
 # Part B. `pbt profiles`
 
 A **market profile** describes the venue rules the simulation needs (quantity step, minimum order
