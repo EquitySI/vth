@@ -199,8 +199,7 @@ def list_profiles(settings: Settings) -> list[dict[str, Any]]:
 
 
 def _typed_locally(reference: str) -> bool:
-    """True when the person at this terminal typed ``reference`` as the running command's
-    ``--profile`` (``runner.local_profile``); False for every other caller."""
+    """True when ``reference`` is the ``--profile`` a person typed (``runner.local_profile``)."""
     from vector_trading.cli import runner
 
     return reference == runner.local_profile()
