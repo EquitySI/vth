@@ -79,7 +79,7 @@ SPLIT_KEYS = {
     "kind", "alpha", "source_sha", "dataset", "data_fingerprint", "profile_id", "profile",
     "config", "risk", "symbols", "to", "sectors", "engine_version", "grid", "combinations",
     "constraint",
-    "split", "objective", "min_trades", "top_k_artifacts", "runner",
+    "split", "objective", "min_trades", "top_k_artifacts", "runner", "operators",
 }  # fmt: skip
 BARS = 300
 

@@ -39,6 +39,8 @@ Rerun = Annotated[
 def _reuse_notice(env: Env, result: dict[str, Any]) -> None:
     if result.get("reused"):
         env.notice(f"reused run {result['run_id']} (identical inputs; --rerun runs it again)")
+    elif result.get("not_reused"):
+        env.notice(f"run {result['run_id']} is not reused next time: {result['not_reused']}")
 
 
 EXPERIMENT_KEYS = (

@@ -438,8 +438,13 @@ def _reused(store: Store, config_hash: str) -> dict[str, Any] | None:
     found = store.find_by_config_hash(config_hash, "optimization")
     if found is None:
         return None
-    run = store.get_run(found)
-    steps = store.get_series(found, "steps") or []
+    try:
+        run = store.get_run(found)
+        steps = store.get_series(found, "steps") or []
+    except Exception:  # an unreadable run is never reused
+        return None
+    if backtest_service.never_reuse(run):
+        return None
     best = next((s for s in steps if s.get("eligible") and s.get("rank") == 1), None)
     out = {
         "run_id": found,
@@ -909,6 +914,15 @@ def _walk_forward(
     }
 
 
+def _reuse_note(inputs: Any, run_id: str, diagnostics: dict[str, Any]) -> str | None:
+    """Mark ``diagnostics`` never to be reused when the custom operators changed during the run
+    (written by the same ``finish_run`` that ends it) and say why the run is not reusable."""
+    changed = backtest_service.operators_changed((inputs or {}).get("operators"), run_id)
+    if changed:
+        diagnostics["reuse"] = f"never: {changed}"
+    return changed or backtest_service.operators_problem(inputs)
+
+
 def _finish_walk_forward(
     settings: Settings,
     store: Store,
@@ -927,6 +941,7 @@ def _finish_walk_forward(
     began: float,
     token: Any,
     report: Progress,
+    inputs: Any = None,
 ) -> dict[str, Any]:
     """Pre-check the last fold's choice, then store a walk-forward run: its summary with the
     folds, the steps of the last fold's ranking, and the stitched out-of-sample ``equity`` and
@@ -972,6 +987,7 @@ def _finish_walk_forward(
     }
     if warnings:
         diagnostics["warnings"] = warnings
+    note = _reuse_note(inputs, run_id, diagnostics)
     store.finish_run(
         run_id,
         "succeeded",
@@ -991,6 +1007,8 @@ def _finish_walk_forward(
     }
     if warnings:
         out["warnings"] = warnings
+    if note:
+        out["not_reused"] = note
     return out
 
 
@@ -1056,6 +1074,7 @@ def run_optimization(
     info = data_service.dataset_info(settings, dataset_id)
     failure: Exception | None = None
     key: tuple[str, str] | None = None
+    inputs: dict[str, Any] | None = None
     try:
         df, base_config = sweep_window(settings, dataset_id, request)
         profile = profile_service.get_profile(settings, profile_id)
@@ -1063,7 +1082,7 @@ def run_optimization(
         whole = _core.BacktestConfig.from_dict(base_config)
         inputs = backtest_service.run_inputs(
             "optimization", spec, request, dataset_id, info["fingerprint"], profile_id, profile,
-            whole, risk,
+            whole, risk, run_id,
         )  # fmt: skip
         split = _split_key(no_split, test_frac, test_start)
         fields = {
@@ -1167,7 +1186,7 @@ def run_optimization(
             )  # fmt: skip
             return _finish_walk_forward(
                 settings, store, request, run_id, spec, walk, walked, prechecks, whole, combos,
-                objective, min_trades, len(times), warnings, began, token, report,
+                objective, min_trades, len(times), warnings, began, token, report, inputs,
             )  # fmt: skip
 
         steps: list[dict[str, Any]] = []
@@ -1270,6 +1289,7 @@ def run_optimization(
         }
         if warnings:
             diagnostics["warnings"] = warnings
+        note = _reuse_note(inputs, run_id, diagnostics)
         store.finish_run(
             run_id,
             "succeeded",
@@ -1291,6 +1311,8 @@ def run_optimization(
         }
         if warnings:
             out["warnings"] = warnings
+        if note:
+            out["not_reused"] = note
         return out
     except BaseException as exc:
         cancelled = isinstance(exc, CancelledError)

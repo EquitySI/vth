@@ -81,15 +81,15 @@ def compare_backtest(
     params = resolve_params(spec, request.get("params"))
     tag = backtest_service.params_hash(params)
     if store is not None:
+        run_id = new_run_id()
         info = data_service.dataset_info(settings, dataset_id)
         inputs = backtest_service.run_inputs(
             "compare", spec, request, dataset_id, info["fingerprint"], profile_id, profile,
-            config, _core.RiskConfig.from_dict(user_risk),
+            config, _core.RiskConfig.from_dict(user_risk), run_id,
         )  # fmt: skip
         key = backtest_service.config_key(
             {**inputs, "params": params, "split": None, "benchmark": chosen}
         )
-        run_id = new_run_id()
         store.create_run(
             run_id, "compare", {**request, "benchmark": chosen}, alpha=spec.name,
             source_hash=inputs["source_sha"], dataset=dataset_id,

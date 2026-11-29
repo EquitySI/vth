@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import time
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
-from vector_trading import _core
+from vector_trading import _core, ta
 from vector_trading.errors import (
     AlphaNotFoundError,
     ConfigError,
     LookaheadBiasError,
-    StoreError,
 )
 from vector_trading.host import combine, evaluate, get_alpha, load_source, registry, resolve_params
 from vector_trading.services import data as data_service
@@ -61,11 +62,14 @@ def run_inputs(
     profile: Any,
     config: Any,
     risk: Any,
+    run_id: str = "",
 ) -> dict[str, Any]:
     """What goes into ``config_hash`` for every kind (Spec 12 section 5.2). The kind, the
     dataset and profile names, the symbols, the end of the range, the sectors and the content
     of the instruments table (only when one is given) are added because they change the result
-    too. Callers add parameters or grid, constraint and split."""
+    too, and so do the custom operators (:func:`operator_identity`, made unique by ``run_id``
+    when their source cannot be identified). Callers add parameters or grid, constraint and
+    split."""
     window = request.get("range") or {}
     inputs = {
         "kind": kind,
@@ -81,11 +85,178 @@ def run_inputs(
         "to": window.get("to"),
         "sectors": request.get("sectors") or None,
         "engine_version": engine_version(),
+        "operators": operator_identity(run_id)[0],
     }
     table = instruments_service.hash_input(request)
     if table is not None:
         inputs["instruments"] = table
     return inputs
+
+
+#: The names of ``vector_trading`` a source may use and keep its operators identified.
+ALPHA_API = frozenset({"ta", "register_alpha", "register_ta", "DataFrame", "Series"})
+_PURE = frozenset({"math", "typing", "__future__"})
+#: Builtins that reach an attribute or a name the walk cannot follow.
+_REACH = frozenset(
+    {"getattr", "setattr", "delattr", "hasattr", "vars", "globals", "locals", "eval", "exec",
+     "compile", "open", "__import__"}
+)  # fmt: skip
+_WALKED: dict[str, str | None] = {}
+#: How an imported name may be used: ``ta`` to call operators, a class freely, a function as is.
+_KIND = {"ta": "ta", "Series": "class", "DataFrame": "class"}
+
+
+def _is_operator(name: str) -> bool:
+    return name.startswith(("ts_", "cs_", "tf_", "cdl_")) or name in ta.__all__
+
+
+def _bindings(tree: ast.AST) -> tuple[dict[str, str], str | None]:
+    """``{name: "root" | "ta" | "op" | "api"}`` bound by the imports of ``tree``, or a problem."""
+    bound: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name.split(".")[0] in _PURE:
+                    continue
+                if a.name not in ("vector_trading", "vector_trading.ta"):
+                    return bound, f"it imports {a.name}"
+                if a.asname and a.name == "vector_trading.ta":
+                    bound[a.asname] = "ta"
+                else:
+                    bound[a.asname or "vector_trading"] = "root"
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                return bound, "it uses a relative import"
+            if module.split(".")[0] in _PURE:
+                continue
+            for a in node.names:
+                name = a.asname or a.name
+                ta_api = module == "vector_trading.ta" and a.name in ("register_ta", "Series")
+                if ta_api or (module == "vector_trading" and a.name in ALPHA_API):
+                    bound[name] = _KIND.get(a.name, "api")
+                elif module == "vector_trading.ta" and _is_operator(a.name):
+                    bound[name] = "op"
+                else:
+                    return bound, f"it imports {module}.{a.name}"
+    return bound, None
+
+
+def operator_source_problem(source: str) -> str | None:
+    """Why a source reaches past the alpha API (what no digest covers), or ``None``: only the
+    names of :data:`ALPHA_API`, ``ta`` to call operators, operators called; nothing else."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return "it cannot be parsed"
+    bound, problem = _bindings(tree)
+    if problem:
+        return problem
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in _REACH:
+            return f"it uses {node.id}"
+        if isinstance(node, ast.Name) and node.id in bound:
+            if not isinstance(node.ctx, ast.Load):
+                return f"it rebinds {node.id}"
+            problem = _use(node, bound[node.id], parents)
+            if problem:
+                return problem
+    return None
+
+
+def _use(node: ast.AST, kind: str, parents: dict[ast.AST, ast.AST]) -> str | None:
+    """A problem with one use of an imported name of kind ``root``, ``ta``, ``op`` or ``api``."""
+    up = parents.get(node)
+    if kind == "class":
+        return None
+    if kind == "api":
+        return f"it reads {ast.unparse(up)}" if isinstance(up, ast.Attribute) else None
+    if kind == "op":
+        ok = isinstance(up, ast.Call) and up.func is node
+        return None if ok else f"it uses the operator {ast.unparse(node)} as a value"
+    if not isinstance(up, ast.Attribute) or up.value is not node:
+        return f"it uses {ast.unparse(node)} as a value"
+    if kind == "root":
+        if up.attr not in ALPHA_API:
+            return f"it reads {ast.unparse(up)}"
+        return _use(up, _KIND.get(up.attr, "api"), parents)
+    if up.attr in ("register_ta", "Series"):
+        return _use(up, _KIND.get(up.attr, "api"), parents)
+    if up.attr == "CUSTOM" and _guard(up, parents.get(up)):
+        return None
+    if _is_operator(up.attr):
+        return _use(up, "op", parents)
+    return f"it reads {ast.unparse(up)}"
+
+
+def _guard(node: ast.AST, up: ast.AST | None) -> bool:
+    """``"ts_x" (not) in ta.CUSTOM``: the guard before ``register_ta``, which refuses a name."""
+    ops = isinstance(up, ast.Compare) and up.comparators == [node] and up.ops
+    word = isinstance(up, ast.Compare) and isinstance(up.left, ast.Constant) and up.left.value
+    in_ = all(isinstance(o, ast.In | ast.NotIn) for o in ops or ())
+    return bool(ops) and isinstance(word, str) and in_
+
+
+def _operators_problem(
+    rows: list[tuple[str, str | None, set[str]]], loaded: dict[str, Any]
+) -> str | None:
+    for name, digest, made in rows:
+        if digest is None:
+            return f"custom operator {name} was not made by a checked load of an alpha file"
+        if len(made) > 1:
+            return f"custom operator {name} was created from two different sources in this process"
+    for digest, (filename, source, unsafe) in sorted(loaded.items()):
+        name = Path(filename).name
+        if unsafe:
+            return f"{name} was loaded with --unsafe-imports"
+        if digest not in _WALKED:
+            _WALKED[digest] = operator_source_problem(source)
+        if _WALKED[digest]:
+            return f"{name} may read or change past the custom operators: {_WALKED[digest]}"
+    return None
+
+
+def operator_identity(run_id: str = "") -> tuple[Any, str | None]:
+    """``(value, problem)`` for ``config_hash`` (Spec 12 5.2): ``[[name, digest of the source
+    that created it]]`` and ``None``; else ``{"unidentified": why, "run": run_id}`` (unique)
+    and why. An error counts as unidentified. It reads only the loads recorded in memory."""
+    try:
+        rows, loaded = registry.operator_sources()
+        problem = _operators_problem(rows, loaded) if rows else None
+    except Exception as exc:  # never reuse on an error
+        rows, problem = [], f"building the custom operator identity failed ({type(exc).__name__})"
+    if problem is None:
+        return [[name, digest] for name, digest, _ in rows], None
+    return {"unidentified": problem, "run": run_id}, problem
+
+
+def operators_changed(before: Any, run_id: str) -> str | None:
+    """Why the custom operator set after a run is not the one ``before`` it, or ``None``."""
+    if not isinstance(before, list):
+        return None
+    after, problem = operator_identity(run_id)
+    if after == before:
+        return None
+    if problem is None:
+        moved = {(n, d) for n, d in before} ^ {(n, d) for n, d in after}
+        problem = "added, removed or replaced: " + ", ".join(sorted({n for n, _ in moved}))
+    return (
+        f"the custom operator set changed during the run ({problem}); its config_hash names the "
+        "set at the start of the run, and it is never reused"
+    )
+
+
+def operators_problem(inputs: dict[str, Any] | None) -> str | None:
+    """Why a run with these ``run_inputs`` cannot be reused, or ``None``."""
+    value = (inputs or {}).get("operators")
+    return str(value["unidentified"]) if isinstance(value, dict) else None
+
+
+def never_reuse(run: dict[str, Any] | None) -> bool:
+    """A stored run with the never-reuse mark or without readable diagnostics (fail closed)."""
+    diagnostics = (run or {}).get("diagnostics")
+    return not isinstance(diagnostics, dict) or "reuse" in diagnostics
 
 
 def _iso(value: Any) -> Any:
@@ -257,8 +428,10 @@ def _reused(store: Store, config_hash: str, params: Any) -> dict[str, Any] | Non
     if found is None:
         return None
     try:
+        if never_reuse(store.get_run(found)):
+            return None
         body = json.loads(store.get_artifact(found, params_hash(params), "main", "result"))
-    except StoreError:
+    except Exception:  # an unreadable run is never reused
         return None
     if "equity_curve" not in body:
         # A run stored before the field existed: build it from the stored equity series.
@@ -300,6 +473,7 @@ def run_backtest(
     report("load", 5.0, dataset_id)
     failure: Exception | None = None
     key: tuple[str, str] | None = None
+    inputs: dict[str, Any] | None = None
     try:
         df, trading = window_service.load_window(settings, dataset_id, request)
         profile = profile_service.get_profile(settings, profile_id)
@@ -308,7 +482,7 @@ def run_backtest(
         params = resolve_params(spec, request.get("params"))
         inputs = run_inputs(
             "backtest", spec, request, dataset_id, info["fingerprint"], profile_id, profile,
-            config, risk,
+            config, risk, run_id,
         )  # fmt: skip
         key = config_key({**inputs, "params": params, "split": None})
     except Exception as exc:  # recorded as the run's failure below
@@ -365,6 +539,9 @@ def run_backtest(
         report("store", 90.0, "")
         warnings = instruments_service.sector_warnings(request, df["symbol"].to_list())
         diagnostics = {**result.diagnostics, "alpha_ms": alpha_ms}
+        changed = operators_changed((inputs or {}).get("operators"), run_id)
+        if changed:
+            diagnostics["reuse"] = f"never: {changed}"
         texts: dict[int, _Texts] = {}
         series = {
             "equity": iso_table(result.equity, texts),
@@ -395,6 +572,8 @@ def run_backtest(
         }
         if warnings:
             out["warnings"] = warnings
+        if changed or operators_problem(inputs):
+            out["not_reused"] = changed or operators_problem(inputs)
         if save:
             body = canonical_json({k: v for k, v in out.items() if k != "equity"})
             store.finish_run(
