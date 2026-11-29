@@ -42,13 +42,19 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 #: The only modules an alpha may import (Spec 11 section 4), by their top-level name.
 ALLOWED_IMPORTS = frozenset({"vector_trading", "math", "typing", "__future__"})
 
-#: Builtins an alpha may not call or use as a value (Spec 11 section 4; ``locals`` and a bare
-#: ``vars()`` give the same as ``globals``).
-BANNED_CALLS = frozenset({"eval", "exec", "compile", "open", "__import__", "globals", "locals"})
+#: Builtins an alpha may not call or use as a value (Spec 11 section 4; ``locals`` gives the same
+#: as ``globals``, and ``vars`` reads an object's ``__dict__``).
+BANNED_CALLS = frozenset(
+    {"eval", "exec", "compile", "open", "__import__", "globals", "locals", "vars"}
+)
 
-#: Builtins refused when their first argument is a module, or when used as a value (Spec 11
-#: section 4 names ``getattr``; the others read or change a module's attributes the same way).
-MODULE_CALLS = frozenset({"getattr", "setattr", "delattr", "vars"})
+#: Builtins refused on a module (Spec 11 section 4 names ``getattr``; the others read or change a
+#: module's attributes the same way), as a value, or with a name that is not a literal text
+#: without a leading ``_``.
+MODULE_CALLS = frozenset({"getattr", "setattr", "delattr", "hasattr"})
+
+#: Members of the allowed modules that evaluate text as code (string annotations).
+EVAL_MEMBERS = ("get_type_hints", "ForwardRef", "evaluate_forward_ref")
 
 #: Module-level names that hand out the builtins or the import machinery.
 BANNED_NAMES = frozenset({"__builtins__", "__loader__", "__spec__"})
@@ -339,6 +345,21 @@ def _member(owner: Any, name: str) -> Any:
     return None
 
 
+def _evaluates(value: Any) -> bool:
+    """True when ``value`` is a ``typing`` member that evaluates text as code."""
+    return any(
+        value is getattr(typing, name, None) for name in EVAL_MEMBERS if hasattr(typing, name)
+    )
+
+
+def _star_names(owner: Any) -> list[str]:
+    """The names ``from owner import *`` binds."""
+    names = getattr(owner, "__all__", None)
+    if names is None:
+        names = [n for n in vars(owner) if not n.startswith("_")]
+    return [str(n) for n in names]
+
+
 def _outside(value: Any) -> str | None:
     """The name of ``value`` when it is a module outside the allowed list, else None."""
     if isinstance(value, types.ModuleType):
@@ -353,7 +374,9 @@ class _Checker:
 
     Names bound by an import (and plain ``a = b`` copies of them) are followed to the real
     objects of the allowed modules, so a module outside the list reached through an allowed one
-    (``typing.sys``, a ``vector_trading`` module's ``os``) is refused like an import of it.
+    (``typing.sys``, a ``vector_trading`` module's ``os``) is refused like an import of it. A
+    module may only be read as ``module.name`` or copied with ``a = module``: passing, storing or
+    returning it, or assigning to its attributes, is refused, so the names stay traceable.
     Bindings ignore scope: a name bound to a module anywhere counts everywhere.
     """
 
@@ -398,7 +421,12 @@ class _Checker:
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 owner = _resolve(node.module)
                 for alias in node.names:
-                    if owner is not None and alias.name != "*":
+                    if owner is None:
+                        continue
+                    if alias.name == "*":
+                        for name in _star_names(owner):
+                            self.bind(name, _member(owner, name))
+                    else:
                         self.bind(alias.asname or alias.name, _member(owner, alias.name))
         changed = True
         while changed:  # plain copies (r = registry), until nothing new is bound
@@ -439,7 +467,12 @@ class _Checker:
                 )  # fmt: skip
         if isinstance(node, ast.ImportFrom) and node.module:
             owner = _resolve(node.module)
+            if owner is None:
+                return
             for alias in node.names:
+                if alias.name == "*":
+                    self._star(node, owner)
+                    continue
                 if alias.name.startswith("_"):
                     self.add(
                         node, "private-access",
@@ -447,9 +480,29 @@ class _Checker:
                         "starting with _ are not part of the alpha API.",
                     )  # fmt: skip
                     continue
-                reached = _outside(_member(owner, alias.name)) if owner is not None else None
-                if reached:
-                    self._reached(node, reached, f"{node.module}.{alias.name}")
+                self._member_problem(
+                    node, _member(owner, alias.name), f"{node.module}.{alias.name}"
+                )
+
+    def _star(self, node: ast.ImportFrom, owner: Any) -> None:
+        for name in _star_names(owner):
+            if self._member_problem(node, _member(owner, name), f"{node.module}.{name}"):
+                return
+
+    def _member_problem(self, node: ast.AST, value: Any, path: str) -> bool:
+        """Report ``value`` (reached as ``path``) when it is a module outside the list or a
+        member that evaluates text; True when reported."""
+        reached = _outside(value)
+        if reached:
+            self._reached(node, reached, path)
+            return True
+        if _evaluates(value):
+            self.add(
+                node, "banned-call",
+                f"'{path}' is not allowed in an alpha: it evaluates text as code, as eval() does.",
+            )  # fmt: skip
+            return True
+        return False
 
     def _reached(self, node: ast.AST, module: str, path: str) -> None:
         self.add(
@@ -474,16 +527,23 @@ class _Checker:
         if name in BANNED_CALLS:
             self.add(node, "banned-call", f"{name}() is not allowed in an alpha.")
             return
-        if not call.args:
-            if name == "vars":
-                self.add(node, "banned-call", "vars() is not allowed in an alpha.")
-            return
-        first = call.args[0]
-        if any(isinstance(v, types.ModuleType) for v in self.value(first)):
+        if call.args and any(isinstance(v, types.ModuleType) for v in self.value(call.args[0])):
             self.add(
                 node, "banned-call",
                 f"{name}() on a module is not allowed in an alpha: use the module's names "
                 "directly.",
+            )  # fmt: skip
+            return
+        attr = call.args[1] if len(call.args) > 1 else None
+        if not (
+            isinstance(attr, ast.Constant)
+            and isinstance(attr.value, str)
+            and not attr.value.startswith("_")
+        ):
+            self.add(
+                node, "banned-call",
+                f"{name}() in an alpha needs the attribute name as literal text that does not "
+                "start with _.",
             )  # fmt: skip
 
     def attribute(self, node: ast.Attribute) -> None:
@@ -494,11 +554,47 @@ class _Checker:
                 "not part of the alpha API.",
             )  # fmt: skip
             return
-        for owner in self.value(node.value):
-            reached = _outside(_member(owner, node.attr))
-            if reached:
-                self._reached(node, reached, ast.unparse(node))
+        owners = self.value(node.value)
+        if not isinstance(node.ctx, ast.Load) and any(
+            isinstance(o, types.ModuleType) for o in owners
+        ):
+            self.add(
+                node, "module-access",
+                f"changing '{ast.unparse(node)}' is not allowed in an alpha: a module's names "
+                "are read only.",
+            )  # fmt: skip
+            return
+        for owner in owners:
+            if self._member_problem(node, _member(owner, node.attr), ast.unparse(node)):
                 return
+
+    def module_value(self, node: ast.Name | ast.Attribute, parents: dict[ast.AST, ast.AST]) -> None:
+        """Refuse a module used other than as ``module.name`` or in ``a = module``."""
+        if not isinstance(node.ctx, ast.Load):
+            return
+        if not any(isinstance(v, types.ModuleType) for v in self.value(node)):
+            return
+        parent = parents.get(node)
+        if isinstance(parent, ast.Attribute) and parent.value is node:
+            return
+        if (
+            isinstance(parent, ast.Assign)
+            and parent.value is node
+            and len(parent.targets) == 1
+            and isinstance(parent.targets[0], ast.Name)
+        ):
+            return
+        if (
+            isinstance(parent, ast.Call)
+            and isinstance(parent.func, ast.Name)
+            and parent.func.id in MODULE_CALLS | BANNED_CALLS
+        ):
+            return  # reported as the call
+        self.add(
+            node, "module-access",
+            f"the module '{ast.unparse(node)}' may only be read as {ast.unparse(node)}.name in "
+            "an alpha, not passed, stored or returned.",
+        )  # fmt: skip
 
     def run(self) -> list[ImportProblem]:
         self.collect()
@@ -512,8 +608,10 @@ class _Checker:
                 self.import_(node)
             elif isinstance(node, ast.Name):
                 self.check_name(node, parents)
+                self.module_value(node, parents)
             elif isinstance(node, ast.Attribute):
                 self.attribute(node)
+                self.module_value(node, parents)
         return sorted(self.problems, key=lambda p: (p.line, p.column, p.end_line, p.end_column))
 
 
@@ -560,12 +658,28 @@ def _collecting() -> Iterator[list[AlphaSpec]]:
         _COLLECT.reset(token)
 
 
+#: Set once by the CLI when a person typed ``--unsafe-imports`` (``commands/common.py``); until
+#: then ``unsafe_imports=True`` is refused, so alpha code cannot turn the check off itself.
+_unsafe_granted = False
+
+
+def _grant_unsafe_imports() -> None:
+    global _unsafe_granted
+    _unsafe_granted = True
+
+
 def load_source(
     source: str, filename: str = "<editor>", *, unsafe_imports: bool = False
 ) -> list[AlphaSpec]:
     """Execute alpha ``source`` in a fresh module and return what it registers, **without**
     changing the global registry (used to run unsaved editor text and to validate a save).
-    The import check runs first unless ``unsafe_imports`` (``--unsafe-imports``) is True."""
+    The import check runs first unless ``unsafe_imports`` (``--unsafe-imports``) is True, which
+    this process accepts only after the CLI granted it (:func:`_grant_unsafe_imports`)."""
+    if unsafe_imports and not _unsafe_granted:
+        raise AlphaImportError(
+            f"{filename}: the import check is turned off only by --unsafe-imports (or "
+            "VT_UNSAFE_IMPORTS=1) on a command a person types on their own terminal."
+        )
     if not unsafe_imports:
         check_imports(source, filename)
     module = types.ModuleType(f"_alpha_{source_hash(source)}")
