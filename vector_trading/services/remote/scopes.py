@@ -38,17 +38,9 @@ GLOBAL_FLAGS: Mapping[str, OptionKind] = {"--json": "flag", "--quiet": "flag"}
 # The allowed command paths from Spec 30 section 4.1
 MOBILE: Mapping[str, Rule] = {
     "version": Rule("version", 0, 0, {}),
-    "update check": Rule("update check", 0, 0, {"--force": "flag", "--prerelease": "flag"}),
-    "update install": Rule(
-        "update install",
-        0,
-        0,
-        {
-            "--force": "flag",
-            "--prerelease": "flag",
-            "--ndjson": "flag",
-        },
-    ),
+    # The PC update: only the options the app sends; a pre-release is chosen at the PC.
+    "update check": Rule("update check", 0, 0, {"--force": "flag"}),
+    "update install": Rule("update install", 0, 0, {"--force": "flag", "--ndjson": "flag"}),
     "runs list": Rule(
         "runs list",
         0,

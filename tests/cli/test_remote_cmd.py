@@ -678,3 +678,19 @@ def test_serve_remote_tls_real_session(home: Path) -> None:
             proc.wait()
 
     assert not (remote_dir(home) / "server.json").exists()
+
+
+def test_serve_banner_phone_line_is_the_spec_text() -> None:
+    """The banner's phone line names everything a phone can make the PC do (Spec 30 §5.4)."""
+    from vector_trading.cli.commands.serve import _format_banner
+
+    spec = (Path(__file__).resolve().parents[2] / "specs/30_MOBILE_REMOTE.md").read_text()
+    section = spec.split("### 5.4 ", 1)[1].split("### 5.5 ", 1)[0]
+    wanted = [line for line in section.splitlines() if line.startswith("  phone  ")]
+    banner = _format_banner("workstation", "127.0.0.1", 8765, 0, [("127.0.0.1", "loopback")])
+    got = [line for line in banner.splitlines() if line.startswith("  phone  ")]
+    assert got == wanted
+    assert got == [
+        "  phone      watch runs, datasets, paper trading and connectors, control paper "
+        "trading, chat, update the PC; nothing else"
+    ]

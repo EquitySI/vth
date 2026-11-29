@@ -143,13 +143,31 @@ The server enforces a `mobile` scope; the app never decides what is allowed.
 | Paper | `paper status`, `paper table`, `paper pause`, `paper resume`, `paper stop [--flatten]` |
 | Bots | `bots list`, `bots show`, `bots memory list`, `bots memory show`, `departments list`; `bots schedules list`, `show`, `runs`, `pause`, `resume`, `run`, `status`; chat with a bot (`chat send --bot`, `chat sessions new --bot`, `chat sessions list --bot`) |
 | Chat | `chat harnesses list`, `chat models`, `chat reasoning`, sessions list/show/new/rename/delete, `chat search`, `chat send` |
+| Connectors | `connectors list`, `show`, `accounts`, `doctor`, `account`, `instruments [--search]`, `orders [--open]`, `fills [--since]` (the Connectors tab, shown only when the PC has an account) |
+| PC update | `update check --force`, `update install --force --ndjson` (Settings -> Update PC) |
 | Meta | `version` |
 
+The connector commands only read from the venue, but the PC calls the venue with the account's
+stored key: `account`, `orders`, `fills` and `doctor` authenticate with it and may rewrite the
+account file (for example to clear a session the venue refused), and `instruments` uses the
+account's stored fields (DNSE signs that request with the key). Orders, cancels, halts and every
+account or auth change are refused.
+
+The PC update installs the newest published release on the PC. The phone's commands cannot ask for
+a pre-release: `--prerelease` is refused from the phone; choose a pre-release at the PC. The PC
+checks the wheel against `SHA256SUMS.txt` only when the release carries that file; otherwise it
+installs it and says `SHA256 not verified`. The PC asks `api.github.com` for the release and
+downloads it from GitHub; the app asks `api.github.com` for its own APK release.
+
 Refused by the server: everything else, including `backtest`, `optimize`, `signal`, `paper start`,
-`runs delete`, dataset changes and downloads, `chat harnesses set` (harness `extra_args` would run
-code on the PC), path options such as `--db`/`--home`/`--out`, short options and `--opt=value`.
+`runs delete`, dataset changes and dataset downloads, connector writes, `chat harnesses set`
+(harness `extra_args` would run code on the PC), path options such as `--db`/`--home`/`--out`,
+short options and `--opt=value`.
 There is no request `stdin` in remote mode. A device can run at most four streaming calls at once.
-The phone cannot create, edit, move or delete bots or departments, and cannot read a bot's instructions, skills or files. While you chat with the Father from the phone, the Father can run only the commands the phone can run. The phone can pause, resume and run a schedule but cannot create, change or delete one.
+The phone cannot create, edit, move or delete bots or departments, and cannot read a bot's instructions, skills or files. While you chat with the Father from the phone, the Father can run only the command paths the phone can run plus a few bot commands (Spec 31 section 5.3 step 7); it may run `update check --prerelease` (a check), but `update install` always needs you to run it. The phone can pause, resume and run a schedule but cannot create, change or delete one.
+
+A chat runs an agent CLI on the PC as your user, with a shell. The server's rules limit the
+commands the phone sends, not what that agent does on the PC (Spec 31 section 4.2).
 
 There are no push notifications and no cloud relay: the app refreshes while it is open.
 
