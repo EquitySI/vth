@@ -3461,6 +3461,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "polars",
+ "serde_json",
  "tempfile",
  "vt-core",
  "vt-frame",
