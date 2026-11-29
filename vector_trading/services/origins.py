@@ -23,6 +23,14 @@ HOST_KIND = "HOST_NOT_ALLOWED"
 ORIGIN_KIND = "ORIGIN_NOT_ALLOWED"
 READ_KIND = "CROSS_SITE_REQUEST"
 
+#: Paths under this prefix take an export key, which decides a foreign origin (Spec 38 section 5).
+EXPORT_PREFIX = "/api/v1/export/"
+#: OAuth discovery paths an MCP client asks for; outside the prefix, they only answer 404.
+OAUTH_DISCOVERY_PREFIXES = (
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-authorization-server",
+)
+
 _FETCH_SITE_REASONS = {
     "cross-site": "fetch_site_cross_site",
     "same-site": "fetch_site_same_site",
@@ -66,6 +74,20 @@ class Refusal:
     kind: str
     reason: str
     value: str
+
+
+@dataclass(frozen=True)
+class Defer:
+    """A foreign origin on an export path: not refused here, the export key check decides.
+
+    ``origin`` is the ``Origin`` as :func:`parse_origin` reads it."""
+
+    origin: str
+
+
+def is_export_path(path: str) -> bool:
+    """True when the router path starts with ``EXPORT_PREFIX``, compared exactly and with case."""
+    return path.startswith(EXPORT_PREFIX)
 
 
 def _printable_ascii(value: str) -> bool:
@@ -247,7 +269,9 @@ def _judge_host(rules: CallerRules, hosts: list[str]) -> tuple[HostHeader | None
     return host, None
 
 
-def _judge_origin(rules: CallerRules, host: HostHeader, origins: list[str]) -> Refusal | None:
+def _judge_origin(
+    rules: CallerRules, host: HostHeader, origins: list[str], export: bool
+) -> Refusal | Defer | None:
     if not origins:
         return None
     if len(origins) > 1:
@@ -262,8 +286,11 @@ def _judge_origin(rules: CallerRules, host: HostHeader, origins: list[str]) -> R
     own = origin_host.name == host.name and _effective_port(scheme, origin_host) == (
         _effective_port(scheme, host)
     )
-    if own or parse_origin(value) in rules.origins:
+    origin = parse_origin(value)
+    if own or origin in rules.origins:
         return None
+    if export and origin is not None:
+        return Defer(origin)
     return Refusal(403, ORIGIN_KIND, "origin_not_listed", _value(origins))
 
 
@@ -289,26 +316,36 @@ def judge(
     hosts: list[str],
     origins: list[str],
     read: ReadRequest | None = None,
-) -> Refusal | None:
+    path: str | None = None,
+) -> Refusal | Defer | None:
     """Decide a request: Host count and syntax, Host name, Origin, then the read rule when
-    ``rules.check_reads`` and ``read`` is given. ``None`` lets the request through."""
+    ``rules.check_reads`` and ``read`` is given. ``None`` lets the request through.
+
+    ``path`` is the router path of an HTTP request; ``None`` (a websocket handshake, or no path)
+    is never an export path. On an export path a well-formed foreign ``Origin`` gives
+    :class:`Defer` instead of a refusal; every other outcome is the same as on any path."""
     host, refusal = _judge_host(rules, hosts)
     if host is None:
         return refusal
-    refusal = _judge_origin(rules, host, origins)
-    if refusal is not None:
-        return refusal
+    export = path is not None and is_export_path(path)
+    outcome = _judge_origin(rules, host, origins, export)
+    if outcome is not None:
+        return outcome
     if rules.check_reads and read is not None:
         return _judge_read(host, bool(origins), read)
     return None
 
 
 __all__ = [
+    "EXPORT_PREFIX",
+    "OAUTH_DISCOVERY_PREFIXES",
     "CallerRules",
+    "Defer",
     "HostHeader",
     "ReadRequest",
     "Refusal",
     "host_authority",
+    "is_export_path",
     "is_loopback_literal",
     "judge",
     "parse_host_header",

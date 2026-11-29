@@ -16,8 +16,10 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
+from starlette._utils import get_route_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from vector_trading.services.origins import OAUTH_DISCOVERY_PREFIXES, is_export_path
 from vector_trading.services.remote import audit, pairing, store
 from vector_trading.version import __version__
 
@@ -102,6 +104,12 @@ def _is_public_route(method: str, path: str) -> bool:
     return bool(method == "POST" and path == "/api/v1/remote/pair")
 
 
+def _is_export_route(path: str) -> bool:
+    """An export path or an OAuth discovery path: the export key check decides, or 404
+    (Spec 38 section 8). ``path`` is the router path, never ``scope["path"]``."""
+    return is_export_path(path) or path.startswith(OAUTH_DISCOVERY_PREFIXES)
+
+
 def _is_table_route(method: str, path: str) -> bool:
     if _is_public_route(method, path):
         return True
@@ -144,6 +152,11 @@ class RemoteAuthMiddleware:
 
         # 1. Public route check
         if _is_public_route(method, path):
+            await self.app(scope, receive, send)
+            return
+
+        # Export and discovery paths take no device token and write no device audit line.
+        if _is_export_route(get_route_path(scope)):
             await self.app(scope, receive, send)
             return
 

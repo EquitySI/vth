@@ -13,6 +13,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from vector_trading.server.remote import make_error_body
 from vector_trading.services.origins import (
     CallerRules,
+    Defer,
     ReadRequest,
     Refusal,
     judge,
@@ -141,11 +142,19 @@ class OriginGuardMiddleware:
         path = scope.get("path", "")
         read = None
         # The router's own path: ``path`` without ``root_path`` (a root path or a parent mount).
-        if _is_api(get_route_path(scope)) and (kind == "websocket" or method in ("GET", "HEAD")):
+        route_path = get_route_path(scope)
+        if _is_api(route_path) and (kind == "websocket" or method in ("GET", "HEAD")):
             read = ReadRequest(fetch_sites=sites, marked=marked)
 
-        refusal = judge(self.rules, hosts, origins, read)
+        # Only an HTTP request can be deferred to the export key check (Spec 38 section 5.3).
+        refusal = judge(
+            self.rules, hosts, origins, read, path=route_path if kind == "http" else None
+        )
         if refusal is None:
+            await self.app(scope, receive, send)
+            return
+        if isinstance(refusal, Defer):
+            scope.setdefault("state", {})["vt_foreign_origin"] = refusal.origin
             await self.app(scope, receive, send)
             return
 
