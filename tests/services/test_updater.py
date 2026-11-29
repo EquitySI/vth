@@ -442,11 +442,96 @@ def test_a_wheel_install_downloads_verifies_and_runs_pip(monkeypatch: pytest.Mon
     assert percents == sorted(percents)
 
 
-def test_a_release_without_checksums_installs_and_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+def assert_nothing_installed(hub: GitHub, pip: Pip, error: Exception) -> None:
+    assert pip.commands == []
+    assert "sig=" not in str(error)
+    assert "nothing was installed" in str(error)
+    assert not any(url.startswith(CDN) for url in hub.requests)  # the wheel was not fetched
+
+
+def test_a_release_without_checksums_is_refused_before_any_download(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     use_mode(monkeypatch, "pip_wheel")
-    result = install(published(sums=None), Pip())
-    assert result["updated"] is True
-    assert "SHA256 not verified" in result["message"]
+    hub, pip = published(sums=None), Pip()
+    with pytest.raises(DataError, match=r"has no SHA256SUMS\.txt") as caught:
+        install(hub, pip)
+    assert_nothing_installed(hub, pip, caught.value)
+    assert all(url.startswith("https://api.github.com/") for url in hub.requests)
+    assert "release page" in str(caught.value)
+
+
+def test_a_forced_reinstall_without_checksums_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    name = host_wheel(__version__)
+    hub = GitHub(latest=release(f"v{__version__}", assets={name: BASE + name}))
+    hub.files[BASE + name] = WHEEL_BYTES
+    pip = Pip()
+    with pytest.raises(DataError, match=r"has no SHA256SUMS\.txt"):
+        install(hub, pip, force=True)
+    assert pip.commands == []
+    assert all(url.startswith("https://api.github.com/") for url in hub.requests)
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        b"",
+        f"{'1' * 64}  other.deb\n".encode(),
+        f"SHA256 ({host_wheel()}) = {hashlib.sha256(WHEEL_BYTES).hexdigest()}\n".encode(),
+        f"{hashlib.sha256(WHEEL_BYTES).hexdigest()}  {host_wheel()}".encode()[:40],
+    ],
+    ids=["empty", "other-files-only", "bsd-format", "truncated"],
+)
+def test_checksums_without_the_wheel_are_refused_before_the_wheel_download(
+    monkeypatch: pytest.MonkeyPatch, listing: bytes
+) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    hub, pip = published(), Pip()
+    hub.files[BASE + "SHA256SUMS.txt"] = listing
+    with pytest.raises(DataError, match="has no entry for") as caught:
+        install(hub, pip)
+    assert_nothing_installed(hub, pip, caught.value)
+
+
+@pytest.mark.parametrize("good_first", [True, False])
+def test_conflicting_lines_for_the_wheel_are_refused(
+    monkeypatch: pytest.MonkeyPatch, good_first: bool
+) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    hub, pip = published(), Pip()
+    good = f"{hashlib.sha256(WHEEL_BYTES).hexdigest()}  {host_wheel()}\n"
+    bad = f"{'0' * 64}  ./{host_wheel()}\n"
+    hub.files[BASE + "SHA256SUMS.txt"] = (good + bad if good_first else bad + good).encode()
+    with pytest.raises(DataError, match="different digests") as caught:
+        install(hub, pip)
+    assert_nothing_installed(hub, pip, caught.value)
+
+
+def test_a_repeated_identical_line_still_installs(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    hub, pip = published(), Pip()
+    digest = hashlib.sha256(WHEEL_BYTES).hexdigest()
+    hub.files[BASE + "SHA256SUMS.txt"] = (
+        f"{digest}  {host_wheel()}\n{digest.upper()} *{host_wheel()}\r\n".encode()
+    )
+    assert install(hub, pip)["updated"] is True
+    assert pip.contents == [WHEEL_BYTES]
+
+
+def test_two_checksum_assets_are_refused_before_any_download(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    hub, pip = published(), Pip()
+    assert hub.latest is not None
+    hub.latest["assets"].append(
+        {"name": "SHA256SUMS.txt", "browser_download_url": BASE + "x/SHA256SUMS.txt", "size": 1}
+    )
+    with pytest.raises(DataError, match=r"more than one SHA256SUMS\.txt") as caught:
+        install(hub, pip)
+    assert_nothing_installed(hub, pip, caught.value)
+    assert all(url.startswith("https://api.github.com/") for url in hub.requests)
 
 
 @pytest.mark.parametrize(
@@ -555,8 +640,11 @@ def test_up_to_date_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_force_reinstalls_the_current_version(monkeypatch: pytest.MonkeyPatch) -> None:
     use_mode(monkeypatch, "pip_wheel")
     name = host_wheel(__version__)
-    hub = GitHub(latest=release(f"v{__version__}", assets={name: BASE + name}))
+    sums = f"{hashlib.sha256(WHEEL_BYTES).hexdigest()}  {name}\n".encode()
+    assets = {name: BASE + name, "SHA256SUMS.txt": BASE + "SHA256SUMS.txt"}
+    hub = GitHub(latest=release(f"v{__version__}", assets=assets))
     hub.files[BASE + name] = WHEEL_BYTES
+    hub.files[BASE + "SHA256SUMS.txt"] = sums
     pip = Pip()
     assert install(hub, pip, force=True)["updated"] is True
     assert pip.commands[0][5:7] == ["--force-reinstall", "--no-deps"]
@@ -694,6 +782,25 @@ def test_cli_install_streams_the_steps(cli: Any, monkeypatch: pytest.MonkeyPatch
     assert len(pip.commands) == 1
 
 
+def test_cli_install_refuses_an_unverifiable_release(
+    cli: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    pip = Pip()
+    real = updater.install_update
+    monkeypatch.setattr(updater, "install_update", lambda *a, **kw: real(*a, **kw, run=pip))
+    assert cli.hub.latest is not None
+    cli.hub.latest["assets"] = [a for a in cli.hub.latest["assets"] if a["name"].endswith(".whl")]
+    out = cli("update", "install", "--force", "--ndjson")
+    assert out.exit_code == 1, out.output
+    last = json.loads(out.stdout.splitlines()[-1])
+    assert last["event"] == "error"
+    assert last["error"]["code"] == "DATA_ERROR"
+    assert "has no SHA256SUMS.txt" in last["error"]["message"]
+    assert "sig=" not in out.output
+    assert pip.commands == []
+
+
 def test_cli_install_guides_a_checkout(cli: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     use_mode(monkeypatch, "editable_git")
     out = cli("update", "install")
@@ -786,6 +893,28 @@ def test_post_install_reports_a_failed_job(
     job = finished_job(client, started.json()["job_id"])
     assert job["state"] == "failed"
     assert job["error"]["kind"] == "DataError"
+
+
+def test_post_install_fails_the_job_for_an_unverifiable_release(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, hub: GitHub
+) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    pip = Pip()
+    real = updater.install_update
+    monkeypatch.setattr(
+        updater,
+        "install_update",
+        lambda *a, **kw: real(*a, **kw, run=pip, transport=hub.transport),
+    )
+    assert hub.latest is not None
+    hub.latest["assets"] = [a for a in hub.latest["assets"] if a["name"].endswith(".whl")]
+    started = client.post("/api/v1/system/update/install", json={})
+    job = finished_job(client, started.json()["job_id"])
+    assert job["state"] == "failed", job
+    assert job["error"]["kind"] == "DataError"
+    assert "has no SHA256SUMS.txt" in job["error"]["message"]
+    assert "sig=" not in json.dumps(job)
+    assert pip.commands == []
 
 
 def test_post_install_needs_a_json_body(client: TestClient) -> None:

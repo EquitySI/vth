@@ -155,8 +155,9 @@ account or auth change are refused.
 
 The PC update installs the newest published release on the PC. The phone's commands cannot ask for
 a pre-release: `--prerelease` is refused from the phone; choose a pre-release at the PC. The PC
-checks the wheel against `SHA256SUMS.txt` only when the release carries that file; otherwise it
-installs it and says `SHA256 not verified`. The PC asks `api.github.com` for the release and
+installs the wheel only when the release's `SHA256SUMS.txt` names it with a matching SHA256; a
+release without that file or the wheel's line is refused and nothing is installed. The PC asks
+`api.github.com` for the release and
 downloads it from GitHub; the app asks `api.github.com` for its own APK release.
 
 Refused by the server: everything else, including `backtest`, `optimize`, `signal`, `paper start`,
