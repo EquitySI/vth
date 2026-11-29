@@ -203,6 +203,27 @@ export const paperControl = (action: "pause" | "resume" | "stop", flatten = fals
   run<PaperStatus>(["paper", action, ...flag("flatten", flatten)]);
 export const paperTable = (name: "equity" | "fills" | "decisions" | "events", limit = 500) =>
   run<{ name: string; columns: Record<string, (string | number | null)[]> }>(["paper", "table", name, "--limit", limit]);
+/** `vt.live.drift.v1` (`vth live drift`, read only). Every `null` metric is unknown, never zero. */
+export interface DriftSlippage { measured: number; mean_bps: number | null; weighted_bps: number | null; worst_bps: number | null }
+export interface LiveDrift {
+  account: string;
+  since: string | null;
+  threshold_bps: number;
+  audit_found: boolean;
+  paper_found: boolean;
+  alert: { state: "ok" | "alert" | "unknown"; threshold_bps: number; symbols: string[] };
+  summary: { orders: number; sent: number; arrival_slippage_bps: DriftSlippage; latency: { median_ms: number | null; p95_ms: number | null; max_ms: number | null } };
+  outcomes: { submits: number; dry_run: number; sent: number; not_sent: number; duplicate: number; statuses: Record<string, number>; errors: Record<string, number> };
+  fills: { state: "unknown"; reason: string; implementation_shortfall_bps: null; fill_rate: null; fee_delta: null; tracking_error_bps: null };
+  symbols: (DriftSlippage & { symbol: string; orders: number; sent: number; latency_median_ms: number | null; alert: boolean | null })[];
+  orders: { at: string; client_order_id: string; symbol: string; side: string; arrival_slippage_bps: number | null; unknown_reason: string | null }[];
+  notes: string[];
+  at: string;
+}
+
+export const liveDrift = (account: string, thresholdBps: number) =>
+  run<LiveDrift>(["live", "drift", account, "--threshold-bps", thresholdBps]);
+
 export const startPaper = (
   b: { alpha: string; dataset: string; profile: string; maxOrderValue: number; follow: boolean; newSession: boolean; risk?: Obj },
   onDone?: DoneHook,
