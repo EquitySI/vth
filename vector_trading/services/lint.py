@@ -1,4 +1,5 @@
-"""Static diagnostics for alpha source (Spec 26 section 8.4). Cheap, ``ast`` only."""
+"""Static diagnostics for alpha source (Spec 26 section 8.4). Cheap, ``ast`` only: the source is
+never run. The import errors are the load-time check's own (``registry.import_problems``)."""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ import inspect
 from typing import Any
 
 from vector_trading import _core, ta
-from vector_trading.host.registry import BANNED_IMPORTS
+from vector_trading.host.registry import import_problems
 
 Diagnostic = dict[str, Any]
 
@@ -50,30 +51,20 @@ def lint(source: str) -> list[Diagnostic]:
     operators = {s["name"]: s for s in ta.list_operators()}
     blocked = _core.ta.blocked_methods()
 
-    for node in ast.walk(tree):
-        modules: list[str] = []
-        if isinstance(node, ast.Import):
-            modules = [a.name for a in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            modules = [node.module]
-        for module in modules:
-            if module.split(".")[0] in BANNED_IMPORTS:
-                out.append(
-                    _d(
-                        node,
-                        "error",
-                        "banned-import",
-                        f"import of '{module}' is not allowed: {BANNED_IMPORTS[module.split('.')[0]]}.",
-                    )
-                )
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id in ("open", "exec", "eval", "__import__")
-        ):
-            out.append(
-                _d(node, "error", "banned-call", f"{node.func.id}() is not allowed in an alpha.")
-            )
+    # The load-time import check (Spec 11 section 4), one diagnostic per problem it finds.
+    for problem in import_problems(tree):
+        out.append(
+            {
+                "line": problem.line,
+                "column": problem.column,
+                "end_line": problem.end_line,
+                "end_column": problem.end_column,
+                "severity": "error",
+                "code": problem.code,
+                "message": problem.message,
+                "fix": None,
+            }
+        )
 
     alphas = [
         n
