@@ -4,7 +4,8 @@
 
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple, PyType};
 use serde_json::{Map, Number, Value};
 use vt_core::error::VtError;
 use vt_core::panel::parse_iso_utc;
@@ -98,23 +99,31 @@ pub fn json_to_py<'py>(py: Python<'py>, value: &Value) -> PyResult<Bound<'py, Py
     })
 }
 
-fn epoch<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-    let datetime = py.import("datetime")?;
-    let utc = datetime.getattr("timezone")?.getattr("utc")?;
-    datetime
-        .getattr("datetime")?
-        .call_method1("fromtimestamp", (0, utc))
+/// `datetime.fromtimestamp(0, timezone.utc)`, made once: a `datetime` never changes.
+static EPOCH: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+/// `datetime.timedelta`.
+static TIMEDELTA: PyOnceLock<Py<PyType>> = PyOnceLock::new();
+
+fn epoch(py: Python<'_>) -> PyResult<&Bound<'_, PyAny>> {
+    let epoch = EPOCH.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        let datetime = py.import("datetime")?;
+        let utc = datetime.getattr("timezone")?.getattr("utc")?;
+        let epoch = datetime
+            .getattr("datetime")?
+            .call_method1("fromtimestamp", (0, utc))?;
+        Ok(epoch.unbind())
+    })?;
+    Ok(epoch.bind(py))
 }
 
 /// UTC nanoseconds to a timezone-aware `datetime` (microsecond precision, truncated).
 pub fn ns_to_datetime<'py>(py: Python<'py>, ns: DateTimeNs) -> PyResult<Bound<'py, PyAny>> {
     let epoch = epoch(py)?;
-    let kwargs = PyDict::new(py);
-    kwargs.set_item("microseconds", ns.div_euclid(1_000))?;
-    let delta = py
-        .import("datetime")?
-        .getattr("timedelta")?
-        .call((), Some(&kwargs))?;
+    // timedelta(days, seconds, microseconds): the same value as timedelta(microseconds=...).
+    let delta =
+        TIMEDELTA
+            .import(py, "datetime", "timedelta")?
+            .call1((0, 0, ns.div_euclid(1_000)))?;
     epoch.call_method1("__add__", (delta,))
 }
 
