@@ -104,6 +104,24 @@ def _value_problem(key: str, value: Any) -> str | None:
     return None
 
 
+def _local_experiment(path: str) -> None:
+    """Refuse the experiment file ``path`` unless a person typed ``--config path`` on this
+    terminal (runner's caller check, as for every file a caller names). The file is not touched
+    first, so the error is the same whether it exists or not."""
+    from vector_trading.cli import runner
+
+    if runner._typed_local((path,)):
+        return
+    raise ConfigError(
+        "--config: an experiment file is read only on a command a person types on their own "
+        "terminal, as --config FILE, and so are the files it names (the experiment key "
+        "'instruments' is read only when a person types --config FILE on their own terminal); "
+        "the gateway, the server and its jobs, bots, the phone and programs that start vth "
+        "cannot name a file here. Give the optimize options as flags and the backtest config "
+        "as JSON text."
+    )
+
+
 def _experiment(path: str) -> dict[str, Any]:
     """The experiment file of Spec 12 section 2.4, read with the safe YAML loader. An unquoted
     date or timestamp stays the text written in the file, as the same value given by its flag."""
@@ -468,6 +486,7 @@ def add(app: typer.Typer) -> None:
         experiment: str | None = None
         if _is_experiment(config):
             experiment = str(config)
+            _local_experiment(experiment)
             exp = _experiment(experiment)
             config = None
 
@@ -491,6 +510,7 @@ def add(app: typer.Typer) -> None:
             flags=flags,
             instruments=pick(instruments, "instruments"),
             instruments_from=experiment if instruments is None else None,
+            source_from=experiment if source is None else None,
         )
         request["config"] = {**exp.get("backtest", {}), **request["config"]}
         request["risk"] = {**exp.get("risk", {}), **request["risk"]}

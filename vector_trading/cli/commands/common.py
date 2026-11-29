@@ -44,10 +44,52 @@ def parse_params(items: list[str] | None) -> dict[str, Any]:
     return params
 
 
+#: The commands whose ``@file`` options still read any path for every caller: the money path of
+#: ``live run`` and ``signal``, left as it was (issue 459). Every other command is limited.
+READ_ANY_FILE = frozenset({"live run", "signal"})
+
+#: Who may name a file for the reads :func:`local_file` limits: only the person at the terminal.
+_NOT_LOCAL_FILE = (
+    "the gateway, the server and its jobs, bots, the phone and programs that start vth "
+    "cannot name a file here."
+)
+
+
+def local_file(value: str, label: str, form: str, fix: str) -> None:
+    """Refuse to read the file ``value`` names unless a person typed it on this terminal.
+
+    It is runner's caller check (``runner._typed_local``): no gateway call, no ``VT_BOT_ID``,
+    this process's own command line in the foreground of its terminal, and ``value`` typed in
+    this process's argv as a word of its own (so ``--opt=VALUE`` is refused). The file is not
+    touched before this check, so the error is the same whether it exists or not.
+    """
+    from vector_trading.cli import runner
+
+    if runner._typed_local((value,)):
+        return
+    raise ConfigError(
+        f"{label} names a file only on a command a person types on their own terminal, as "
+        f"{label} {form}; {_NOT_LOCAL_FILE} {fix}"
+    )
+
+
+def _option_file(env: Env, value: str, label: str) -> None:
+    """The caller check of an ``@file`` given to ``label``, for every command but
+    :data:`READ_ANY_FILE` (``env.command`` is the running command, set by ``runner.cmd``)."""
+    if env.command in READ_ANY_FILE:
+        return
+    local_file(value, label, "@FILE", "Pass the value as JSON text, or as - on standard input.")
+
+
 def json_arg(env: Env, value: str | None, label: str) -> Any:
-    """A JSON value given inline, as ``@file`` or as ``-`` (standard input)."""
+    """A JSON value given inline, as ``@file`` or as ``-`` (standard input).
+
+    An ``@file`` is read only on a local call (:func:`_option_file`).
+    """
     if value is None:
         return None
+    if value.startswith("@"):
+        _option_file(env, value, label)
     try:
         if value == "-":
             return json.loads(env.stdin_text())
@@ -152,12 +194,14 @@ _RISK_FLAGS = {
 
 
 def read_mapping(env: Env, value: str | None, label: str) -> dict[str, Any]:
-    """A mapping from JSON text, ``@file.json``, ``@file.yaml`` or ``-``."""
+    """A mapping from JSON text, ``@file.json``, ``@file.yaml`` or ``-``; an ``@file`` only on a
+    local call (:func:`_option_file`)."""
     if value is None:
         return {}
     if value.startswith("@") and value.lower().endswith((".yaml", ".yml")):
         import yaml
 
+        _option_file(env, value, label)
         try:
             loaded = yaml.safe_load(Path(value[1:]).read_text())
         except (OSError, yaml.YAMLError) as exc:
@@ -202,6 +246,27 @@ def local_instruments(env: Env, path: str, experiment: str | None = None) -> Non
     )
 
 
+def _local_source(source: str, experiment: str | None) -> None:
+    """Refuse the alpha file ``source`` unless a person typed it (or, for the experiment key
+    ``source``, the experiment file given to ``--config``) on this terminal."""
+    if experiment is None:
+        local_file(
+            source,
+            "--source",
+            "FILE",
+            "Pass the source as --source - on standard input, or run a saved alpha with --alpha.",
+        )
+        return
+    from vector_trading.cli import runner
+
+    if runner._typed_local((experiment,)):
+        return
+    raise ConfigError(
+        "the experiment key 'source' is read only when a person types --config FILE on their "
+        f"own terminal; {_NOT_LOCAL_FILE} Pass the alpha with the experiment key 'alpha'."
+    )
+
+
 def run_request(
     env: Env,
     *,
@@ -222,16 +287,24 @@ def run_request(
     flags: dict[str, Any] | None = None,
     instruments: str | None = None,
     instruments_from: str | None = None,
+    source_from: str | None = None,
 ) -> dict[str, Any]:
     """The request dict the services take, from the options of a run command.
 
-    ``instruments_from`` is the experiment file an ``instruments`` key came from (None for the
-    flag). The table is read only on a local call (:func:`local_instruments`).
+    ``instruments_from`` and ``source_from`` are the experiment file an ``instruments`` or
+    ``source`` key came from (None for the flag). The instruments table, the alpha file and
+    every ``@file`` are read only on a local call (:func:`local_instruments`,
+    :func:`local_file`); all of them are checked before any file is read.
     """
     if not alpha and source is None:
         raise ConfigError("name an alpha with --alpha, or an alpha file with --source.")
     if instruments is not None:
         local_instruments(env, instruments, instruments_from)
+    if source is not None and source != "-":
+        _local_source(source, source_from)
+    for label, given in (("--config", config), ("--risk", risk), ("--sectors", sectors)):
+        if given is not None and given.startswith("@"):
+            _option_file(env, given, label)
     cfg = read_mapping(env, config, "--config")
     for key, value in (
         ("initial_cash", initial_cash),

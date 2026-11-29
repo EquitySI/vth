@@ -151,18 +151,29 @@ def _leads_terminal() -> bool:
         os.close(tty)
 
 
+def _typed_local(forms: tuple[str, ...]) -> bool:
+    """True when a person typed one of ``forms`` on this terminal as a word of the command line.
+
+    It needs no gateway call, no ``VT_BOT_ID``, one of ``forms`` in this process's own argv and
+    this process in the foreground of its terminal (:func:`_leads_terminal`). Every caller check
+    of a path the caller names (``--profile``, ``--instruments``, ``--source``, ``@file``) is
+    this one.
+    """
+    if _CALL.get() is not None or os.environ.get("VT_BOT_ID"):
+        return False
+    typed = sys.argv[1:]
+    if not any(form in typed for form in forms):
+        return False
+    return _leads_terminal()
+
+
 def _typed_profile(name: str, kwargs: dict[str, Any]) -> str | None:
     """The ``--profile`` of a command a person started on this terminal, else None."""
     profile = kwargs.get("profile")
     if name not in LOCAL_PROFILE_COMMANDS or not isinstance(profile, str):
         return None
-    if _CALL.get() is not None or os.environ.get("VT_BOT_ID"):
-        return None
-    typed = sys.argv[1:]
     forms = (profile, f"--profile={profile}", f"-p{profile}")
-    if not any(form in typed for form in forms):
-        return None
-    return profile if _leads_terminal() else None
+    return profile if _typed_local(forms) else None
 
 
 #: Name -> spec of every registered command (``"data list"``), for the gateway and the docs test.
