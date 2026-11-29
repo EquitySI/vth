@@ -8,7 +8,7 @@ import { argv } from "../src/api/argv";
 import { createHttpTransport } from "../src/api/http";
 import { RemoteError, unwrap } from "../src/api/errors";
 import type { CliEvent, Envelope, Transport } from "../src/api/transport";
-import type { BotsList, SchedulesList, SendResult } from "../src/api/types";
+import type { BotsList, ChatSession, SchedulesList, SendResult } from "../src/api/types";
 import { normalizeCrockfordCode, parsePairLink } from "../src/features/pair/link";
 import {
   cancelCall,
@@ -186,6 +186,26 @@ async function main(): Promise<void> {
     milestone(`bots: chat with ${e2eBot} ok`, {
       bot: e2eBot,
       call_id: botCallId,
+      session_id: botSendResult.session?.id,
+    });
+
+    // The Bot screen's argv (Spec 31 section 9.2): the sessions are in `data.items`.
+    const sessionsEnvelope = (await transport.run(
+      argv.chatSessionsList(50, e2eBot)
+    )) as Envelope<{ items?: unknown }>;
+    const sessionsData = unwrap(sessionsEnvelope);
+    check(
+      Array.isArray(sessionsData.items),
+      "chat sessions list --bot returned no data.items array"
+    );
+    const sessionItems = sessionsData.items as ChatSession[];
+    check(
+      sessionItems.some((s) => s.id === botSendResult.session?.id && s.bot_id === e2eBot),
+      `chat sessions list --bot ${e2eBot} does not hold the new session`
+    );
+    milestone("bots: sessions list ok", {
+      bot: e2eBot,
+      total: sessionItems.length,
       session_id: botSendResult.session?.id,
     });
 

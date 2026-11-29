@@ -10,6 +10,7 @@ import type {
   ScheduleDetail,
   SchedulesRuns,
 } from "../../../api/types";
+import type { Envelope } from "../../../api/transport";
 
 export const mockFatherBot: BotInfo = {
   id: "father",
@@ -192,6 +193,13 @@ export const mockScheduledSession: ChatSession = {
   bot_id: "analyst",
   schedule_id: "morning-report",
 };
+
+/** The envelope of `chat sessions list` as the server sends it (`vt.chat.sessions.list.v1`). */
+export function sessionsListEnvelope(
+  items: ChatSession[],
+): Envelope<{ items: ChatSession[] }> {
+  return { ok: true, schema: "vt.chat.sessions.list.v1", data: { items } };
+}
 
 // Spec 32 Section 10.3 (ScheduleInfo) and 10.13 (list and runs envelopes).
 export const mockMorningSchedule: ScheduleDetail = {

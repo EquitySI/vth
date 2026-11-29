@@ -8,7 +8,9 @@ import {
   mockHelperBot,
   mockBotSession,
   mockScheduledSession,
+  sessionsListEnvelope,
 } from "./fixtures";
+import { formatTime } from "../../runs/format";
 
 const mockRouter = {
   push: jest.fn(),
@@ -82,7 +84,7 @@ describe("BotScreen (Spec 31 Section 9.2)", () => {
         return Promise.resolve({ ok: true, data: mockAnalystBot });
       }
       if (args[0] === "chat" && args[1] === "sessions" && args[2] === "list") {
-        return Promise.resolve({ ok: true, data: [mockBotSession, mockScheduledSession] });
+        return Promise.resolve(sessionsListEnvelope([mockBotSession, mockScheduledSession]));
       }
       return Promise.resolve({ ok: false });
     });
@@ -106,6 +108,7 @@ describe("BotScreen (Spec 31 Section 9.2)", () => {
       expect(getByTestId("session-row-s_bot_1")).toBeTruthy();
       expect(getByText("Weekly Alpha review")).toBeTruthy();
       expect(getByText("4 msg")).toBeTruthy();
+      expect(getByText(formatTime(mockBotSession.updated_at))).toBeTruthy();
 
       // A session started by a schedule carries the Scheduled badge
       expect(getByTestId("session-row-s_8f2a1c3d")).toBeTruthy();
@@ -113,29 +116,39 @@ describe("BotScreen (Spec 31 Section 9.2)", () => {
       expect(queryByTestId("badge-scheduled-s_bot_1")).toBeNull();
     });
 
+    expect(mockTransport.run).toHaveBeenCalledWith([
+      "chat",
+      "sessions",
+      "list",
+      "--limit",
+      "50",
+      "--bot",
+      "analyst",
+    ]);
+
     // Tap New chat button
-    fireEvent.press(getByTestId("new-chat-button"));
+    await fireEvent.press(getByTestId("new-chat-button"));
     expect(mockRouter.push).toHaveBeenCalledWith({
       pathname: "/(tabs)/bots/[id]/chat",
       params: { id: "analyst" },
     });
 
     // Tap Memory button
-    fireEvent.press(getByTestId("memory-button"));
+    await fireEvent.press(getByTestId("memory-button"));
     expect(mockRouter.push).toHaveBeenCalledWith({
       pathname: "/(tabs)/bots/[id]/memory",
       params: { id: "analyst" },
     });
 
     // Tap Schedules button
-    fireEvent.press(getByTestId("schedules-button"));
+    await fireEvent.press(getByTestId("schedules-button"));
     expect(mockRouter.push).toHaveBeenCalledWith({
       pathname: "/(tabs)/bots/[id]/schedules",
       params: { id: "analyst" },
     });
 
     // Tap session row
-    fireEvent.press(getByTestId("session-row-s_bot_1"));
+    await fireEvent.press(getByTestId("session-row-s_bot_1"));
     expect(mockRouter.push).toHaveBeenCalledWith({
       pathname: "/(tabs)/bots/[id]/chat",
       params: { id: "analyst", session: "s_bot_1" },
@@ -149,7 +162,7 @@ describe("BotScreen (Spec 31 Section 9.2)", () => {
         return Promise.resolve({ ok: true, data: mockHelperBot });
       }
       if (args[0] === "chat" && args[1] === "sessions" && args[2] === "list") {
-        return Promise.resolve({ ok: true, data: [] });
+        return Promise.resolve(sessionsListEnvelope([]));
       }
       return Promise.resolve({ ok: false });
     });
@@ -164,7 +177,36 @@ describe("BotScreen (Spec 31 Section 9.2)", () => {
     });
 
     // Pressing disabled button does nothing
-    fireEvent.press(getByTestId("new-chat-button"));
+    await fireEvent.press(getByTestId("new-chat-button"));
     expect(mockRouter.push).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "a failed list",
+      { ok: false, schema: "", error: { code: "INTERNAL", message: "store is locked" } },
+      "store is locked",
+    ],
+    ["data that is not {items: [...]}", { ok: true, schema: "x", data: [mockBotSession] }, "The request failed."],
+  ])("shows the sessions error state, not an empty list, for %s", async (_label, envelope, text) => {
+    (mockTransport.run as jest.Mock).mockImplementation((args: string[]) => {
+      if (args[0] === "bots" && args[1] === "show") {
+        return Promise.resolve({ ok: true, data: mockAnalystBot });
+      }
+      if (args[0] === "chat" && args[1] === "sessions" && args[2] === "list") {
+        return Promise.resolve(envelope);
+      }
+      return Promise.resolve({ ok: false });
+    });
+
+    const { getByTestId, getByText, queryByTestId } = await renderWithTheme(<BotScreen />);
+
+    await waitFor(() => {
+      expect(getByTestId("bot-name")).toBeTruthy();
+      expect(getByTestId("sessions-error-state")).toBeTruthy();
+      expect(getByText(text)).toBeTruthy();
+    });
+    expect(queryByTestId("no-sessions-card")).toBeNull();
+    expect(queryByTestId("session-row-s_bot_1")).toBeNull();
   });
 });
