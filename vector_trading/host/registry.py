@@ -4,7 +4,8 @@ An alpha is a function ``alpha(df, **params) -> Series`` in a Python file. Regis
 its parameters (name, type, default) read from the signature, so the UI can build a form without
 per-alpha code. Loading a file first checks its imports statically (no pandas, numpy, files,
 network or processes), then executes it in a fresh module; the previous registration of that
-file is replaced only when the new one loads.
+file is replaced only when the new one loads. :func:`fresh` loads a registered alpha again from
+the source it was loaded from, for a run that must not see values kept by an earlier one.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import hashlib
 import inspect
 import re
 import sys
+import threading
 import types
 import typing
 from collections.abc import Callable, Iterator, Sequence
@@ -23,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from vector_trading import ta
 from vector_trading.errors import (
     AlphaImportError,
     AlphaNotFoundError,
@@ -74,6 +77,8 @@ class AlphaSpec:
     lookback: int | None = None  # declared lookback in bars (Spec 06 section 4.3)
     tags: tuple[str, ...] = ()
     extra: dict[str, Any] = field(default_factory=dict)
+    # The source text the alpha was loaded from; None for an alpha registered by an import.
+    _source: str | None = field(default=None, repr=False, compare=False)
 
     @property
     def defaults(self) -> dict[str, Any]:
@@ -291,7 +296,67 @@ def load_source(source: str, filename: str = "<editor>") -> list[AlphaSpec]:
     for spec in found:
         spec.file = filename if filename != "<editor>" else None
         spec.source_hash = digest
+        spec._source = source
     return found
+
+
+_FRESH = threading.RLock()
+
+
+def _custom() -> dict[str, Callable[..., Any]]:
+    """``ta.CUSTOM``, the custom operator registry (the ``ta`` stub does not list it)."""
+    return typing.cast(dict[str, Callable[..., Any]], vars(ta)["CUSTOM"])
+
+
+def _own_operators(module: str | None) -> dict[str, Callable[..., Any]]:
+    """The custom operators whose function was defined in the alpha module ``module``."""
+    if module is None:
+        return {}
+    return {n: f for n, f in _custom().items() if getattr(f, "__module__", None) == module}
+
+
+def _forget_operators(names: Sequence[str]) -> None:
+    for name in names:
+        _custom().pop(name, None)
+        vars(ta).pop(name, None)
+        if name in ta.__all__:
+            ta.__all__.remove(name)
+
+
+def _restore_operators(operators: dict[str, Callable[..., Any]]) -> None:
+    for name, fn in operators.items():
+        if name not in _custom():
+            _custom()[name] = fn
+            vars(ta)[name] = fn
+            ta.__all__.append(name)
+
+
+def fresh(spec: AlphaSpec) -> AlphaSpec:
+    """``spec`` loaded again by :func:`load_source` from the source text it was loaded from
+    (never from the file on disk), in a new module. No value an earlier run kept in the module,
+    a function attribute, a closure or a custom operator defined in that module reaches a run of
+    the returned spec. The custom operators defined in the module are registered again from the
+    new module; the alpha registry is not changed. An alpha registered by an import, not loaded
+    from source, is returned as it is."""
+    source = spec._source
+    if source is None:
+        return spec
+    filename = spec.file or "<editor>"
+    with _FRESH:
+        own = _own_operators(spec.module)
+        _forget_operators(list(own))
+        try:
+            found = load_source(source, filename)
+        except Exception:
+            _restore_operators(own)
+            raise
+    for again in found:
+        if again.name == spec.name:
+            return again
+    raise AlphaImportError(
+        f"{filename}: loading the alpha again registered no alpha '{spec.name}'. An alpha must "
+        "register the same alphas every time its file is loaded."
+    )
 
 
 def load_file(path: Path | str) -> list[AlphaSpec]:

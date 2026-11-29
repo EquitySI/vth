@@ -15,7 +15,7 @@ from typing import Any
 
 from vector_trading import ta
 from vector_trading.errors import ConfigError
-from vector_trading.host import evaluate, resolve_params
+from vector_trading.host import evaluate, registry, resolve_params
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
 from vector_trading.services import window as window_service
@@ -154,9 +154,10 @@ class _Alpha:
 
     def rows(self, df: Any) -> list[tuple[datetime, str, float | None]]:
         """``(datetime, symbol, weight)`` for every row of ``alpha(df)``. The alpha runs on a
-        copy of ``df``, so a column it writes never reaches the slices of a later run."""
+        copy of ``df``, so a column it writes never reaches the slices of a later run, and is
+        loaded again from its source, so a value it keeps in its module never reaches one."""
         frame = df.slice_time()
-        weights = evaluate(self.spec, frame, self.params).to_list()
+        weights = evaluate(registry.fresh(self.spec), frame, self.params).to_list()
         times = frame["datetime"].to_list()
         return list(zip(times, frame["symbol"].to_list(), weights, strict=True))
 
