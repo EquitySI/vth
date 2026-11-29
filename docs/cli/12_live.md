@@ -149,3 +149,33 @@ the machine that holds the connector credentials. `pbt signal` remains the read-
 parity reference: with the same account and bar and a non-binding `--max-order-value`, both produce the
 same target weights and quantities; a binding cap reduces the live quantities in the Rust simulator
 (and is covered by its own test).
+
+## 7. Drift: `vth live drift` (read only)
+
+```text
+vth live drift <connector>:<account> [--threshold-bps N] [--since ISO8601] [--limit N] [--db PATH] [--json]
+```
+
+`vth live drift` reports how far the venue price at submit was from the decision bar's close, per order
+and per symbol, with an alert when a symbol's weighted slippage is above `--threshold-bps` (default 25).
+It only reads: the account's order audit and the paper state (`paper.sqlite3`, opened with SQLite
+`mode=ro`). It builds no connector service, reads no credential and calls no venue; a missing file is
+reported in `notes` and is not created. Venue fills are not stored, so implementation shortfall, fill
+rate, fee delta and tracking error read `unknown: fills not stored`, never `0`.
+
+| Metric | Definition |
+|---|---|
+| order | One `client_order_id` of an audit `submit` row with `dry_run: false`; its first row with `sent: true` (else its first row) is measured. A dry-run row is only counted in `outcomes.dry_run`. |
+| decision price | The close of the decision bar for the order's symbol. The bar is the epoch in a `live run` id `<connector>-<account>-<bar_epoch>-<symbol>-<n>`; the close is read from the paper `bars` table. Without that bar, the audit's `risk.price` when `risk.price_source` is `reference_price` (the run's decision close). Otherwise unknown. |
+| arrival price | The venue touch the service read at submit, `risk.quote`: the ask for a BUY, the bid for a SELL. |
+| arrival slippage (bps) | `side x (arrival - decision) / decision x 10000`, side +1 for a BUY and -1 for a SELL; positive is a cost. Unknown (`null`, with `unknown_reason`) when the order was not sent or either price is unknown or not positive; nothing is divided by zero. |
+| mean, weighted, worst (bps) | Over the measured orders: the plain mean, the mean weighted by `qty x decision price`, and the largest value. `null` when no order was measured. |
+| latency (ms) | The audit's `latency_ms` of the submits with `sent: true`: the guard, the touch read and the venue write until the acknowledgement. Median, p95 (nearest rank) and max. It is not time to fill. |
+| alert | A symbol alerts when its weighted slippage is above `threshold_bps` (default 25). The report is `alert` when any symbol alerts, `unknown` when no order was measured, else `ok`. |
+| implementation shortfall, fill rate, fee delta, tracking error | Always `null` with `fills.reason: "unknown: fills not stored"`: venue fills (price, quantity, fee) are not stored, and the command makes no venue call to fetch them. |
+
+The gateway, the web UI's Paper page and the phone may run it, as they may run `connectors fills`.
+`--db` reads another paper file, so only a person at the terminal may pass it; the phone's rule has no
+`--db` and the Father may not set it. `GET /api/v1/live/drift?account=<connector>:<account>` returns the
+same data in local mode only. Output: `vt.live.drift.v1` ([07_json_schemas.md](07_json_schemas.md)
+§4.46).
