@@ -69,8 +69,10 @@ def parse_combine(text: str) -> dict[str, float]:
 
 
 def label(weights: Mapping[str, float]) -> str:
-    """The name a run of the blend is stored under, such as ``combine:a=0.4,b=0.6``."""
-    return "combine:" + ",".join(f"{name}={weights[name]!r}" for name in sorted(weights))
+    """The name a run of the blend is stored under, such as ``combo(a=0.4,b=0.6)``
+    (``docs/cli/02_run_commands.md``)."""
+    pairs = ",".join(f"{name}={weights[name]!r}" for name in sorted(weights))
+    return f"combo({pairs})"
 
 
 def _blend(names: dict[str, float], normalize: bool) -> Callable[[Any], Any]:
