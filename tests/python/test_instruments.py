@@ -453,7 +453,7 @@ def test_read_keeps_symbol_and_the_four_columns(home: Path) -> None:
     assert "do not copy" not in json.dumps(out)
 
 
-SECRET = "s3cret-cell"  # noqa: S105 - a marker cell, not a password
+MARKER = "s3cret-cell"
 
 BAD: dict[str, tuple[str, str]] = {
     "duplicate symbol": ("symbol,lot_size,note\nAAA,1,s3cret-cell\nAAA,2,x\n", "more than one row"),
@@ -477,7 +477,7 @@ def test_bad_input_is_a_clear_config_error(home: Path, case: str) -> None:
     path.write_text(text)
     with pytest.raises(ConfigError, match=message) as caught:
         instruments_service.read_instruments(path)
-    assert SECRET not in str(caught.value)
+    assert MARKER not in str(caught.value)
 
 
 def test_bad_files_are_config_errors(home: Path) -> None:
@@ -493,7 +493,7 @@ def test_bad_files_are_config_errors(home: Path) -> None:
     for path, message in cases.items():
         with pytest.raises(ConfigError, match=message) as caught:
             instruments_service.read_instruments(path)
-        assert SECRET not in str(caught.value)
+        assert MARKER not in str(caught.value)
 
 
 def test_an_unreadable_file_is_a_config_error(home: Path) -> None:
