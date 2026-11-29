@@ -2,7 +2,9 @@
 
 import csv
 import io
+import json
 import sys
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -11,14 +13,131 @@ import typer
 from vector_trading.cli import render
 from vector_trading.cli.commands import common as c
 from vector_trading.cli.runner import Env, Result, cmd, dumps
-from vector_trading.errors import AlphaNotFoundError, ConfigError, StoreError
+from vector_trading.errors import AlphaNotFoundError, CancelledError, ConfigError, StoreError
 
 runs_app = typer.Typer(help="Stored runs.", no_args_is_help=True)
+
+TABLES = ("equity", "trades", "positions")
+VARIANTS = ("main", "train", "test", "raw", "managed", "benchmark")
+FORMATS = ("parquet", "csv", "json")
+OPTIMIZATION_KINDS = ("optimization", "optimize")
+MAX_PAGE_SIZE = 1000
+
+_PAGE = Annotated[int, typer.Option(min=1, help="Page number, from 1.")]
+_PAGE_SIZE = Annotated[int, typer.Option(min=1, max=MAX_PAGE_SIZE, help="Rows per page.")]
 
 
 def _run(env: Env, run_id: str) -> dict[str, Any]:
     found: dict[str, Any] = env.store.get_run(run_id)
     return found
+
+
+def _since(value: str) -> str:
+    """A ``--since`` DATE as the ``created`` text it compares with, in UTC.
+
+    A date is the start of that day in UTC; a date and time needs its offset (``Z`` or
+    ``+HH:MM``).
+    """
+    try:
+        day = date.fromisoformat(value)
+    except ValueError:
+        pass
+    else:
+        return f"{day.isoformat()}T00:00:00Z"
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        moment = None
+    if moment is None or moment.tzinfo is None:
+        raise ConfigError(
+            f"--since '{value}' is not a date (2026-01-31) or a date and time with its offset "
+            "(2026-01-31T09:00:00Z)."
+        )
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _can_prompt(env: Env) -> bool:
+    """A prompt needs a person: a terminal on stdin and no gateway or piped input."""
+    if env.call.capture or env.call.stdin is not None:
+        return False
+    stream = sys.stdin
+    return stream is not None and stream.isatty()
+
+
+def _columns(blob: bytes) -> dict[str, list[Any]]:
+    import polars as pl
+
+    columns: dict[str, list[Any]] = pl.read_parquet(io.BytesIO(blob)).to_dict(as_series=False)
+    return columns
+
+
+def _parquet(columns: dict[str, list[Any]]) -> bytes:
+    import polars as pl
+
+    buffer = io.BytesIO()
+    pl.DataFrame(columns).write_parquet(buffer, compression="zstd")
+    return buffer.getvalue()
+
+
+def _step_hash(env: Env, run: dict[str, Any], rank: int) -> str:
+    """The ``params_hash`` of the run's step of this rank: the key of its artifacts."""
+    if run["kind"] in OPTIMIZATION_KINDS:
+        from vector_trading.services.backtest import params_hash
+
+        step = env.store.get_step(run["id"], rank)
+        if step is None:
+            raise StoreError(f"run '{run['id']}' has no step of rank {rank}.")
+        return params_hash(step["params"])
+    if rank != 1:
+        raise ConfigError(f"a {run['kind']} run has one step: --step must be 1.")
+    hashes: list[str] = sorted({a["params_hash"] for a in env.store.list_artifacts(run["id"])})
+    if len(hashes) != 1:
+        raise StoreError(f"run '{run['id']}' has no stored artifacts.")
+    return hashes[0]
+
+
+def _artifact(
+    env: Env, run: dict[str, Any], what: str, rank: int, variant: str | None
+) -> tuple[str, bytes]:
+    """``(format, blob)`` of one artifact of a step: ``json`` or ``parquet+zstd``.
+
+    Without ``variant`` it is the step's only variant, else its ``main`` or ``managed`` one.
+    """
+    tag = _step_hash(env, run, rank)
+    stored = [a for a in env.store.list_artifacts(run["id"]) if a["params_hash"] == tag]
+    variants = sorted({a["variant"] for a in stored})
+    if variant is None:
+        choices = (
+            variants if len(variants) == 1 else [v for v in ("main", "managed") if v in variants]
+        )
+        if not choices:
+            raise ConfigError(
+                f"run '{run['id']}' has the variants {', '.join(variants) or 'none'}: pick one "
+                "with --variant."
+            )
+        variant = choices[0]
+    blob = env.store.get_artifact(run["id"], tag, variant, what)
+    fmt = next(a["format"] for a in stored if (a["variant"], a["artifact_type"]) == (variant, what))
+    return fmt, blob
+
+
+def _curve(env: Env, run: dict[str, Any]) -> dict[str, dict[str, list[Any]]]:
+    """The best step's equity curve of each stored variant (a backtest: its own curve)."""
+    if run["kind"] == "backtest":
+        equity = env.store.get_series(run["id"], "equity")
+        return {"main": equity} if equity is not None else {}
+    tags = [a for a in env.store.list_artifacts(run["id"]) if a["artifact_type"] == "equity"]
+    if not tags:
+        return {}
+    try:
+        tag = _step_hash(env, run, 1)
+    except StoreError:
+        return {}
+    return {
+        a["variant"]: _columns(env.store.get_artifact(run["id"], tag, a["variant"], "equity"))
+        for a in tags
+        if a["params_hash"] == tag and a["format"].startswith("parquet")
+    }
 
 
 def _rows_csv(table: dict[str, list[Any]]) -> str:
@@ -29,6 +148,44 @@ def _rows_csv(table: dict[str, list[Any]]) -> str:
     for i in range(len(next(iter(table.values()), []))):
         writer.writerow([table[k][i] for k in columns])
     return out.getvalue()
+
+
+def _steps_text(
+    steps: list[dict[str, Any]], order_by: str, total: int, page: int, page_size: int
+) -> str:
+    from vector_trading.services.store import step_value
+
+    rows = [
+        {
+            "rank": s.get("rank"),
+            "params": s.get("params"),
+            "train": s.get("train"),
+            "test": s.get("test"),
+            "trades": s.get("trades"),
+            "order": step_value(s, order_by),
+        }
+        for s in steps
+    ]
+    columns = [
+        ("rank", "Rank", "r"),
+        ("params", "Params", "l"),
+        ("train", "Train", "r"),
+        ("test", "Test", "r"),
+        ("trades", "Trades", "r"),
+    ]
+    if order_by not in ("rank", "train", "test", "trades"):
+        columns.append(("order", order_by, "r"))
+    footer = f"{total} steps, page {page}" + (
+        f" (next: --page {page + 1})" if page * page_size < total else ""
+    )
+    return render.join("Steps\n" + render.table(rows, columns), footer)
+
+
+def _curve_line(curve: dict[str, dict[str, list[Any]]]) -> str:
+    if not curve:
+        return "Curve: none stored"
+    parts = [f"{name} {len(table.get('datetime', []))} points" for name, table in curve.items()]
+    return "Curve: " + ", ".join(parts)
 
 
 def add(app: typer.Typer) -> None:
@@ -44,12 +201,25 @@ def add(app: typer.Typer) -> None:
         state: Annotated[str | None, typer.Option(help="succeeded, failed, cancelled.")] = None,
         sort: Annotated[str, typer.Option()] = "created",
         asc: Annotated[bool, typer.Option("--asc", help="Oldest first.")] = False,
-        page: int = 1,
-        page_size: int = 20,
+        since: Annotated[
+            str | None,
+            typer.Option(help="Only runs created on or after this UTC date or date and time."),
+        ] = None,
+        page: _PAGE = 1,
+        page_size: _PAGE_SIZE = 20,
     ) -> Result:
         """List stored runs, newest first."""
         total, rows = env.store.list_runs(
-            alpha, dataset, profile, kind, state, sort, not asc, page, page_size
+            alpha,
+            dataset,
+            profile,
+            kind,
+            state,
+            sort,
+            not asc,
+            page,
+            page_size,
+            since=_since(since) if since is not None else None,
         )
         shown = []
         for r in rows:
@@ -86,11 +256,44 @@ def add(app: typer.Typer) -> None:
         return Result("vt.runs.list.v1", data, render.join(table, footer))
 
     @cmd(runs_app, "show", "vt.runs.show.v1", group="runs")
-    def runs_show(env: Env, run_id: str) -> Result:
-        """Show one run: its request, metrics, diagnostics and risk events."""
+    def runs_show(
+        env: Env,
+        run_id: str,
+        order_by: Annotated[
+            str, typer.Option("--order-by", help="Step column to order by (rank, test_cagr, ...).")
+        ] = "rank",
+        desc: Annotated[bool, typer.Option("--desc", help="Largest first.")] = False,
+        min_trades: Annotated[int, typer.Option(min=0, help="Steps with this many trades.")] = 0,
+        eligible_only: Annotated[
+            bool, typer.Option("--eligible-only", help="Only eligible steps.")
+        ] = False,
+        page: _PAGE = 1,
+        page_size: _PAGE_SIZE = 25,
+        with_curve: Annotated[
+            bool, typer.Option("--with-curve", help="Include the best step's equity curve.")
+        ] = False,
+    ) -> Result:
+        """Show one run: its request, metrics, diagnostics, risk events and ranked steps."""
         from vector_trading.cli.commands.backtests import _events_line, metrics_table
 
         run = _run(env, run_id)
+        data: dict[str, Any] = {"run": run}
+        steps_text = ""
+        if run["kind"] in OPTIMIZATION_KINDS:
+            total, steps = env.store.list_steps(
+                run["id"], order_by, desc, min_trades, eligible_only, page, page_size
+            )
+            data["steps"] = {
+                "total": total,
+                "page": page,
+                "page_size": page_size,
+                "order_by": order_by,
+                "desc": desc,
+                "items": steps,
+            }
+            steps_text = _steps_text(steps, order_by, total, page, page_size)
+        if with_curve:
+            data["curve"] = _curve(env, run)
         metrics = run.get("metrics") or {}
         head = render.record(
             [
@@ -108,46 +311,98 @@ def add(app: typer.Typer) -> None:
             head,
             ("Metrics\n" + metrics_table(metrics)) if metrics else "",
             _events_line(run.get("events") or []),
+            steps_text,
+            _curve_line(data["curve"]) if with_curve else "",
         )
-        return Result("vt.runs.show.v1", {"run": run}, text)
+        return Result("vt.runs.show.v1", data, text)
 
     @cmd(runs_app, "export", "vt.runs.export.v1", group="runs")
     def runs_export(
         env: Env,
         run_id: str,
         what: Annotated[str, typer.Option(help="equity, trades, positions or result.")] = "equity",
+        step: Annotated[
+            int, typer.Option(min=1, help="Rank of the optimization step (default: the best).")
+        ] = 1,
+        variant: Annotated[
+            str | None,
+            typer.Option(help="main, train, test, raw, managed or benchmark."),
+        ] = None,
         out: Annotated[
             Path | None, typer.Option("--out", "-o", help="File (default: stdout).")
         ] = None,
-        fmt: Annotated[str, typer.Option("--format", help="csv or json.")] = "csv",
+        fmt: Annotated[
+            str | None,
+            typer.Option(
+                "--format", help="parquet, csv or json (default: from the -o suffix, else csv)."
+            ),
+        ] = None,
     ) -> Result:
         """Write one table of a run (or the whole result) to a file or stdout."""
-        run = _run(env, run_id)
-        if what == "result":
-            payload: Any = run
-        elif what in ("equity", "trades", "positions"):
-            payload = env.store.get_series(run_id, what)
-            if payload is None:
-                raise AlphaNotFoundError(f"run '{run_id}' has no '{what}' table.")
-        else:
+        if fmt is None:
+            suffix = out.suffix.lstrip(".").lower() if out is not None else ""
+            fmt = suffix if suffix in FORMATS else "csv"
+        if what not in (*TABLES, "result"):
             raise ConfigError(f"'{what}' is unknown. Use equity, trades, positions or result.")
-        if fmt not in ("csv", "json"):
-            raise ConfigError("--format must be csv or json.")
-        text = dumps(payload) if fmt == "json" or what == "result" else _rows_csv(payload)
+        if fmt not in FORMATS:
+            raise ConfigError("--format must be parquet, csv or json.")
+        if variant is not None and variant not in VARIANTS:
+            raise ConfigError(f"--variant must be one of {', '.join(VARIANTS)}.")
+        if fmt == "parquet" and out is None:
+            raise ConfigError("--format parquet writes a file: give it with -o FILE.")
+        if fmt == "parquet" and what == "result":
+            raise ConfigError("the result is a JSON document: use --format json.")
+        run = _run(env, run_id)
+        stored: Any
+        if what == "result" and variant is None and step == 1:
+            stored = run
+        elif run["kind"] == "backtest" and variant in (None, "main"):
+            if step != 1:
+                raise ConfigError("a backtest run has one step: --step must be 1.")
+            if what == "result":
+                stored = run
+            else:
+                stored = env.store.get_series(run["id"], what)
+                if stored is None:
+                    raise AlphaNotFoundError(f"run '{run_id}' has no '{what}' table.")
+        else:
+            kind, blob = _artifact(env, run, what, step, variant)
+            if kind.startswith("parquet"):
+                stored = blob if fmt == "parquet" else _columns(blob)
+            else:
+                stored = json.loads(blob)
+        if fmt == "parquet":
+            body = stored if isinstance(stored, bytes) else _parquet(stored)
+        elif fmt == "json" or what == "result":
+            body = dumps(stored).encode("utf-8")
+        else:
+            body = _rows_csv(stored).encode("utf-8")
         if out is not None:
-            out.write_text(text)
+            out.write_bytes(body)
             return Result("vt.runs.export.v1", {"path": str(out), "what": what}, f"Wrote {out}")
+        text = body.decode("utf-8")
         if env.mode == "text":
             sys.stdout.write(text if text.endswith("\n") else text + "\n")
             return Result("vt.runs.export.v1", {"what": what}, "")
         return Result("vt.runs.export.v1", {"what": what, "content": text}, "")
 
     @cmd(runs_app, "delete", "vt.runs.delete.v1", group="runs")
-    def runs_delete(env: Env, run_id: str) -> Result:
-        """Delete a stored run."""
-        if not env.store.delete_run(run_id):
+    def runs_delete(
+        env: Env,
+        run_id: str,
+        yes: Annotated[bool, typer.Option("--yes", help="Delete without a prompt.")] = False,
+    ) -> Result:
+        """Delete a stored run; asks first unless --yes is given."""
+        run = _run(env, run_id)
+        found = run["id"]
+        if not yes:
+            if not _can_prompt(env):
+                raise ConfigError(f"pass --yes to delete run '{found}' without a prompt.")
+            if not typer.confirm(f"Delete run {found} ({run['kind']})?", err=True):
+                raise CancelledError("nothing was deleted.")
+        if not env.store.delete_run(found):
             raise StoreError(f"run '{run_id}' was not found.")
-        return Result("vt.runs.delete.v1", {"deleted": run_id}, f"Deleted {run_id}")
+        return Result("vt.runs.delete.v1", {"deleted": found}, f"Deleted {found}")
 
     @cmd(runs_app, "compare", "vt.runs.compare.v1", group="runs")
     def runs_compare(

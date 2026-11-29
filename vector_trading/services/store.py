@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from vector_trading.errors import StoreError
+from vector_trading.errors import ConfigError, StoreError
 
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
 MIN_PREFIX = 4
@@ -26,6 +26,37 @@ CREATE TABLE schema_migrations (
 """
 
 SORTABLE = {"created", "alpha", "duration_ms", "dataset", "profile"}
+
+#: The training metrics a step stores, as the ``run_steps`` columns (Spec 12 section 5.3).
+STEP_METRICS = (
+    "sharpe_ratio",
+    "sortino_ratio",
+    "calmar_ratio",
+    "cagr",
+    "total_return",
+    "annual_volatility",
+    "max_drawdown",
+    "win_rate",
+    "profit_factor",
+    "trades",
+    "turnover",
+    "fee_rate",
+)
+
+#: The test metrics a step stores as ``run_steps`` columns, without their ``test_`` prefix.
+STEP_TEST_METRICS = ("sharpe_ratio", "cagr", "total_return", "max_drawdown", "trades")
+
+#: Every column ``runs show --order-by`` accepts: ``rank``, ``idx``, ``eligible``, the train
+#: and test objective, and the metric columns of ``run_steps``.
+STEP_COLUMNS = (
+    "rank",
+    "idx",
+    "eligible",
+    "train",
+    "test",
+    *STEP_METRICS,
+    *(f"test_{m}" for m in STEP_TEST_METRICS),
+)
 
 #: The kinds the store writes (Spec 12 section 5.2). ``optimization`` is what optimizations
 #: still write; ``optimize`` is its alias.
@@ -97,6 +128,22 @@ def _expected_shapes(migrations: list[tuple[int, str]]) -> dict[int, Shape]:
         return shapes
     finally:
         conn.close()
+
+
+def step_value(step: dict[str, Any], column: str) -> Any:
+    """The value of one ``STEP_COLUMNS`` column in a stored step."""
+    if column in ("rank", "eligible", "train", "test"):
+        return step.get(column)
+    if column == "idx":
+        return step.get("index")
+    if column.startswith("test_"):
+        return (step.get("test_metrics") or {}).get(column[len("test_") :])
+    return (step.get("train_metrics") or {}).get(column)
+
+
+def _check_page(page: int, page_size: int) -> None:
+    if page < 1 or page_size < 1:
+        raise ConfigError(f"page and page size start at 1, got {page} and {page_size}.")
 
 
 def _now() -> str:
@@ -391,7 +438,14 @@ class Store:
         descending: bool = True,
         page: int = 1,
         page_size: int = 20,
+        since: str | None = None,
     ) -> tuple[int, list[dict[str, Any]]]:
+        """One page of runs and the count of all that match.
+
+        ``since`` is a ``created`` value (``YYYY-MM-DDTHH:MM:SSZ``): only runs created at or
+        after it match.
+        """
+        _check_page(page, page_size)
         where, args = [], []
         for column, value in (
             ("alpha", alpha),
@@ -403,6 +457,9 @@ class Store:
             if value:
                 where.append(f"{column}=?")
                 args.append(value)
+        if since is not None:
+            where.append("created>=?")
+            args.append(since)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         order = sort if sort in SORTABLE else "created"
         direction = "DESC" if descending else "ASC"
@@ -413,7 +470,7 @@ class Store:
             ).fetchone()[0]
             rows = c.execute(
                 f"SELECT * FROM runs{clause} ORDER BY {order} {direction} LIMIT ? OFFSET ?",  # noqa: S608
-                [*args, page_size, (max(1, page) - 1) * page_size],
+                [*args, page_size, (page - 1) * page_size],
             ).fetchall()
         return total, [self._row(r) for r in rows]
 
@@ -441,6 +498,46 @@ class Store:
                 "SELECT payload FROM run_series WHERE run_id=? AND name=?", (found, name)
             ).fetchone()
         return json.loads(zlib.decompress(row["payload"])) if row else None
+
+    def list_steps(
+        self,
+        run_id: str,
+        order_by: str = "rank",
+        descending: bool = False,
+        min_trades: int = 0,
+        eligible_only: bool = False,
+        page: int = 1,
+        page_size: int = 25,
+    ) -> tuple[int, list[dict[str, Any]]]:
+        """One page of the steps of an optimization and the count of all that match.
+
+        ``order_by`` is one of ``STEP_COLUMNS``. A step without a value for it comes last in
+        either direction; equal values keep the step order.
+        """
+        if order_by not in STEP_COLUMNS:
+            raise ConfigError(
+                f"--order-by '{order_by}' is not a step column. Use one of "
+                f"{', '.join(STEP_COLUMNS)}."
+            )
+        _check_page(page, page_size)
+        steps: list[dict[str, Any]] = self.get_series(run_id, "steps") or []
+        kept = [
+            s
+            for s in steps
+            if (s.get("trades") or 0) >= min_trades and (s.get("eligible") or not eligible_only)
+        ]
+        kept.sort(key=lambda s: s.get("index") or 0)
+        valued = [s for s in kept if step_value(s, order_by) is not None]
+        missing = [s for s in kept if step_value(s, order_by) is None]
+        valued.sort(key=lambda s: step_value(s, order_by), reverse=descending)
+        ordered = valued + missing
+        start = (page - 1) * page_size
+        return len(ordered), ordered[start : start + page_size]
+
+    def get_step(self, run_id: str, rank: int) -> dict[str, Any] | None:
+        """The step of an optimization with this rank, or ``None``."""
+        steps: list[dict[str, Any]] = self.get_series(run_id, "steps") or []
+        return next((s for s in steps if s.get("rank") == rank), None)
 
     def list_artifacts(self, run_id: str) -> list[dict[str, str]]:
         """``{params_hash, variant, artifact_type, format}`` of each artifact of a run."""
