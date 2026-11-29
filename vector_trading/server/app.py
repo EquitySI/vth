@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from vector_trading.connectors.service import ConnectorService
@@ -28,6 +28,7 @@ from vector_trading.server.remote import (
     RemoteAuthMiddleware,
     RemoteConfig,
     RemoteState,
+    make_error_body,
 )
 from vector_trading.server.remote import (
     router as remote_router,
@@ -39,6 +40,7 @@ from vector_trading.server.routes import (
     data,
     export,
     live,
+    mcp,
     ohlcv,
     optimizations,
     runs,
@@ -52,7 +54,12 @@ from vector_trading.services.export import Feed
 from vector_trading.services.export.sources import default_sources
 from vector_trading.services.export_keys import export_dir
 from vector_trading.services.jobs import JobManager
-from vector_trading.services.origins import CallerRules, parse_host_list, parse_origin_list
+from vector_trading.services.origins import (
+    OAUTH_DISCOVERY_PREFIXES,
+    CallerRules,
+    parse_host_list,
+    parse_origin_list,
+)
 from vector_trading.services.remote import remote_dir
 from vector_trading.services.remote.audit import AuditLog
 from vector_trading.services.remote.pairing import RateLimiter
@@ -63,6 +70,18 @@ from vector_trading.services.store import Store
 from vector_trading.version import __version__
 
 DEV_ORIGINS = ["http://127.0.0.1:5173", "http://localhost:5173"]
+
+
+async def _no_oauth() -> JSONResponse:
+    """There is no OAuth authorization server: 404 JSON, never the web UI (Spec 38 7.3)."""
+    body = make_error_body("NOT_FOUND", "this server has no OAuth authorization server")
+    return JSONResponse(body, status_code=404)
+
+
+def _add_oauth_discovery(app: FastAPI) -> None:
+    for prefix in OAUTH_DISCOVERY_PREFIXES:
+        for path in (prefix, f"{prefix}/{{rest:path}}"):
+            app.add_api_route(path, _no_oauth, methods=["GET"], include_in_schema=False)
 
 
 def create_app(
@@ -188,8 +207,10 @@ def create_app(
         v1.include_router(cli.router)  # gateway /api/v1/cli/*
         v1.include_router(remote_router)  # /api/v1/remote/*
         v1.include_router(export.router)  # /api/v1/export/*, key holders only
+        v1.include_router(mcp.router)  # /api/v1/export/mcp, key holders only
         v1.include_router(export.catch_all)  # after every other export route
         app.include_router(v1)
+        _add_oauth_discovery(app)
         # Note: no CORS middleware, no deprecated REST routes, no static files in remote mode
     else:
         # Normal mode wiring
@@ -225,6 +246,7 @@ def create_app(
         v1.include_router(connectors.router)
         v1.include_router(live.router)  # GET /api/v1/live/drift, read only
         v1.include_router(export.router)
+        v1.include_router(mcp.router)
         v1.include_router(export.catch_all)  # after every other export route
         for router in (
             service.api,
@@ -237,6 +259,7 @@ def create_app(
         ):
             v1.include_router(router, deprecated=True)
         app.include_router(v1)
+        _add_oauth_discovery(app)  # before the web UI fallback
 
         if web_dist is not None:
             dist = web_dist
