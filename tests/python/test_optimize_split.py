@@ -1,9 +1,9 @@
 """The train/test split of ``vth optimize`` (Spec 12 section 3) and its JSON (Spec 13 section 5).
 
 ``--no-split`` output validates against ``vt.optimize.v1`` while split output keeps every check it
-had. A ``--test-start`` with a time zone offset, from the flag or the experiment file, splits at the
-instant it names; one without an offset splits where it did before. A run stored before offsets
-were honoured is not reused for a request whose split moved.
+had. A ``--test-start``, from the flag or the experiment file, splits at the instant it names: one
+without ``Z``, ``UTC`` or an offset is UTC, and any other zone name or spelling is refused. A run
+stored before every form was read as an instant is not reused for a request whose split moved.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -29,6 +30,7 @@ pytest.importorskip(
 )
 
 from vector_trading.cli.main import app
+from vector_trading.errors import ConfigError
 from vector_trading.host import registry
 from vector_trading.server.app import create_app
 from vector_trading.services import data as data_service
@@ -228,7 +230,7 @@ def test_no_split_output_with_null_comparison_fields_validates(
     assert _problems(envelope) == []
 
 
-# ---- --test-start: an offset names an instant; no offset splits as before --------------------
+# ---- --test-start: every form names an instant; without a zone it is UTC --------------------
 
 FIRST_TEST_BAR = [
     ("2024-03-01 12:00:00+00:00", "2024-03-01T12:00:00Z"),
@@ -241,10 +243,18 @@ FIRST_TEST_BAR = [
     ("2024-03-01T12:00:00Z", "2024-03-01T12:00:00Z"),
     ("2024-03-01 12:00:00Z", "2024-03-01T12:00:00Z"),
     ("2024-03-01T12:00:00", "2024-03-01T12:00:00Z"),
-    ("2024-03-01 12:00:00", "2024-03-01T00:00:00Z"),
+    ("2024-03-01 12:00:00", "2024-03-01T12:00:00Z"),
+    ("2024-03-01 12:00", "2024-03-01T12:00:00Z"),
+    ("2024-03-01T12:30:00", "2024-03-01T13:00:00Z"),
     ("2024-03-01", "2024-03-01T00:00:00Z"),
+    ("2024-03-01z", "2024-03-01T00:00:00Z"),
+    ("2024-03-01Z", "2024-03-01T00:00:00Z"),
+    ("2024-03-01 UTC", "2024-03-01T00:00:00Z"),
     ("2024-03-01T12:00:00z", "2024-03-01T12:00:00Z"),
     ("2024-03-01 12:00:00z", "2024-03-01T12:00:00Z"),
+    ("2024-03-01 12:00:00 UTC", "2024-03-01T12:00:00Z"),
+    ("2024-03-01T12:00:00UTC", "2024-03-01T12:00:00Z"),
+    ("2024-03-01 12:00:00 +07:00", "2024-03-01T05:00:00Z"),
 ]
 
 
@@ -262,6 +272,9 @@ def test_test_start_gives_the_exact_first_test_bar(
     [
         ("2024-03-01 12:00:00+00:00", "2024-03-01T12:00:00Z"),
         ("2024-03-01T12:00:00+07:00", "2024-03-01T05:00:00Z"),
+        ("2024-03-01 12:00:00", "2024-03-01T12:00:00Z"),
+        ("2024-03-01 12:00:00 UTC", "2024-03-01T12:00:00Z"),
+        ("2024-03-01z", "2024-03-01T00:00:00Z"),
     ],
 )
 def test_the_flag_and_the_experiment_file_split_at_the_instant(
@@ -281,6 +294,50 @@ def test_the_flag_and_the_experiment_file_split_at_the_instant(
     out = local("optimize", "--config", str(path), "--json", "--rerun")
     assert out.exit_code == 0, out.stdout + out.stderr
     assert json.loads(out.stdout)["data"]["summary"]["split_time"] == first
+
+
+# ---- another zone name or spelling is refused, never guessed ---------------------------------
+
+REFUSED = [
+    "2024-03-01 12:00:00 EST",
+    "2024-03-01 12:00:00 GMT",
+    "2024-03-01 12:00:00 Asia/Ho_Chi_Minh",
+    "2024-03-01T12:00:00 Utc",
+    "2024-03-01T12",
+    "20240301",
+    "2024-13-01",
+    "1 March 2024",
+]
+
+
+@pytest.mark.parametrize("text", REFUSED)
+def test_another_zone_or_spelling_is_refused_and_nothing_is_stored(
+    text: str, settings: Settings, store: Store
+) -> None:
+    request = {"alpha": "probe", "dataset": DATASET, "grid": {"window": [5]}, "test_start": text}
+    with pytest.raises(ConfigError, match="is not a time this run can read"):
+        optimize_service.run_optimization(settings, store, request)
+    assert store.list_runs()[0] == 0
+
+
+@pytest.mark.parametrize("text", ["2024-03-01 12:00:00 EST", "2024-03-01T12"])
+def test_another_zone_or_spelling_is_a_config_error_in_the_cli(text: str, home: Path) -> None:
+    out = CliRunner().invoke(app, [*OPT, "--test-start", text, "--json", "--home", str(home)])
+    assert out.exit_code == 1, out.stdout + out.stderr
+    error = json.loads(out.stdout)["error"]
+    assert error["code"] == "CONFIG_ERROR" and f"'{text}'" in error["message"]
+
+
+def test_a_test_start_is_not_read_without_a_split(settings: Settings, store: Store) -> None:
+    request = {
+        "alpha": "probe",
+        "dataset": DATASET,
+        "grid": {"window": [5]},
+        "no_split": True,
+        "test_start": "2024-03-01 12:00:00 EST",
+    }
+    out = optimize_service.run_optimization(settings, store, request)
+    assert out["summary"]["split_time"] is None
 
 
 # ---- an offset that takes the instant out of the datetime range -----------------------------
@@ -324,22 +381,41 @@ def test_an_instant_out_of_range_is_the_ordinary_split_refusal_in_the_api(
     assert job["error"] == {"kind": "ConfigError", "message": TOO_FEW_BARS}
 
 
-# ---- a run stored before offsets were honoured -----------------------------------------------
+# ---- a run stored before every form was read as an instant ----------------------------------
 
 
 def _stored_before_the_fix(
-    monkeypatch: pytest.MonkeyPatch, settings: Settings, store: Store, request: dict[str, Any]
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Settings,
+    store: Store,
+    request: dict[str, Any],
+    old: str,
 ) -> dict[str, Any]:
-    """The run the code before this fix stored: the offset is not read, so the split and the
-    ``config_hash`` are the old ones."""
+    """The run the code before this fix stored: it compared ``test_start`` as text with the bar
+    times, so it split at ``old`` and its ``config_hash`` holds no instant."""
+    instant = datetime.fromisoformat(old)
     with monkeypatch.context() as patch:
-        patch.setattr(optimize_service, "split_instant", lambda text: None)
+        patch.setattr(optimize_service, "split_instant", lambda text: instant)
+        patch.setattr(
+            optimize_service,
+            "_split_key",
+            lambda no_split, frac, start: {
+                "no_split": no_split,
+                "test_frac": frac,
+                "test_start": start,
+            },
+        )
         return optimize_service.run_optimization(settings, store, request)
 
 
+# ``old`` is where the text comparison split: a space or ``z`` sorts before ``T``, so it split at
+# the start or the end of the day instead of the named instant.
 @pytest.mark.parametrize(
     ("text", "old", "new"),
     [
+        ("2024-03-01 12:00:00", "2024-03-01T00:00:00Z", "2024-03-01T12:00:00Z"),
+        ("2024-03-01z", "2024-03-02T00:00:00Z", "2024-03-01T00:00:00Z"),
+        ("2024-03-01 12:00:00 UTC", "2024-03-01T00:00:00Z", "2024-03-01T12:00:00Z"),
         ("2024-03-01 12:00:00+00:00", "2024-03-01T00:00:00Z", "2024-03-01T12:00:00Z"),
         ("2024-03-01T12:00:00+07:00", "2024-03-01T12:00:00Z", "2024-03-01T05:00:00Z"),
         ("2024-03-01T12:00:00z", "2024-03-01T13:00:00Z", "2024-03-01T12:00:00Z"),
@@ -354,7 +430,7 @@ def test_a_run_split_at_the_wrong_moment_is_not_reused(
     store: Store,
 ) -> None:
     request = {"alpha": "probe", "dataset": DATASET, "grid": {"window": [5]}, "test_start": text}
-    stale = _stored_before_the_fix(monkeypatch, settings, store, request)
+    stale = _stored_before_the_fix(monkeypatch, settings, store, request, old)
     assert stale["summary"]["split_time"] == old
     out = optimize_service.run_optimization(settings, store, request, reuse=True)
     assert "reused" not in out and out["run_id"] != stale["run_id"]
@@ -362,14 +438,19 @@ def test_a_run_split_at_the_wrong_moment_is_not_reused(
 
 
 @pytest.mark.parametrize(
-    "text",
-    ["2024-03-01T12:00:00Z", "2024-03-01T12:00:00+00:00", "2024-03-01 12:00:00", "2024-03-01"],
+    ("text", "split"),
+    [
+        ("2024-03-01T12:00:00Z", "2024-03-01T12:00:00Z"),
+        ("2024-03-01T12:00:00+00:00", "2024-03-01T12:00:00Z"),
+        ("2024-03-01T12:00:00", "2024-03-01T12:00:00Z"),
+        ("2024-03-01", "2024-03-01T00:00:00Z"),
+    ],
 )
 def test_a_run_whose_split_did_not_move_is_still_reused(
-    text: str, monkeypatch: pytest.MonkeyPatch, settings: Settings, store: Store
+    text: str, split: str, monkeypatch: pytest.MonkeyPatch, settings: Settings, store: Store
 ) -> None:
     request = {"alpha": "probe", "dataset": DATASET, "grid": {"window": [5]}, "test_start": text}
-    before = _stored_before_the_fix(monkeypatch, settings, store, request)
+    before = _stored_before_the_fix(monkeypatch, settings, store, request, split)
     out = optimize_service.run_optimization(settings, store, request, reuse=True)
     assert out["reused"] is True and out["run_id"] == before["run_id"]
-    assert out["summary"]["split_time"] == before["summary"]["split_time"]
+    assert out["summary"]["split_time"] == before["summary"]["split_time"] == split

@@ -376,23 +376,40 @@ def _iso(value: Any) -> str:
     return str(value.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
 
-#: A ``test_start`` the text comparison before offsets were read already split right.
-_ISO_UTC = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+#: The ``test_start`` forms Spec 12 reads: a date, or a date and a time after ``T`` or a space,
+#: then optionally ``Z``, ``UTC`` or a ``+HH:MM`` offset. A value without one is UTC, the zone of
+#: every bar time; any other zone name is refused, never guessed.
+_TEST_START = re.compile(
+    r"(?P<date>\d{4}-\d{2}-\d{2})"
+    r"(?:[T ](?P<time>\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?))?"
+    r"\s*(?P<zone>[Zz]|UTC|utc|[+-]\d{2}:?\d{2})?"
+)
+
+#: The ``test_start`` forms whose split never moved: the text comparison used before every form
+#: was read as an instant already split them at the instant they name.
+_SPLIT_UNMOVED = re.compile(r"\d{4}-\d{2}-\d{2}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|\+00:00)?")
 
 
-def split_instant(text: str) -> datetime | None:
-    """The UTC instant a ``test_start`` with a time zone offset (``Z``, ``z``, ``+07:00``) names,
-    or ``None`` when it has no offset: such a value is compared as text with the bar times. An
-    instant before year 1 or after year 9999 in UTC is the first or the last ``datetime``, so
-    it splits before or after every bar."""
-    if text.endswith("z"):
-        text = text[:-1] + "Z"
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        return None
+def split_instant(text: str) -> datetime:
+    """The UTC instant a ``test_start`` names. A value without ``Z``, ``UTC`` or an offset is UTC.
+    An instant before year 1 or after year 9999 in UTC is the first or the last ``datetime``, so
+    it splits before or after every bar. Raises :class:`ConfigError` for any other spelling."""
+    found = _TEST_START.fullmatch(text.strip())
+    parsed: datetime | None = None
+    if found is not None:
+        zone = found["zone"] or "+00:00"
+        if zone.upper() in ("Z", "UTC"):
+            zone = "+00:00"
+        try:
+            parsed = datetime.fromisoformat(f"{found['date']}T{found['time'] or '00:00'}{zone}")
+        except ValueError:
+            parsed = None
+    if parsed is None:
+        raise ConfigError(
+            f"test_start '{text}' is not a time this run can read. Write YYYY-MM-DD or "
+            "YYYY-MM-DDTHH:MM:SS, optionally followed by Z, UTC or an offset such as +07:00; "
+            "a value without one is UTC."
+        )
     try:
         return parsed.astimezone(UTC)
     except OverflowError:
@@ -402,12 +419,11 @@ def split_instant(text: str) -> datetime | None:
 
 
 def _split_key(no_split: bool, test_frac: float, test_start: str | None) -> dict[str, Any]:
-    """The split part of ``config_hash``. A ``test_start`` whose offset moved the split since
-    offsets are read also gets its instant, so a run stored with the old split is not reused."""
+    """The split part of ``config_hash``. A ``test_start`` whose split moved since every form is
+    read as an instant also gets that instant, so a run stored with the old split is not reused."""
     split: dict[str, Any] = {"no_split": no_split, "test_frac": test_frac, "test_start": test_start}
-    instant = split_instant(test_start) if test_start else None
-    if instant is not None and not _ISO_UTC.fullmatch(str(test_start).replace("+00:00", "Z")):
-        split["test_start_utc"] = _iso(instant)
+    if test_start and not no_split and not _SPLIT_UNMOVED.fullmatch(test_start):
+        split["test_start_utc"] = _iso(split_instant(test_start))
     return split
 
 
@@ -626,6 +642,9 @@ def run_optimization(
     no_split = bool(request.get("no_split", False))
     if not no_split and not 0.05 <= test_frac <= 0.7:
         raise ConfigError(f"test_frac must be between 0.05 and 0.7, got {test_frac}.")
+    test_start = request.get("test_start")
+    if test_start and not no_split:
+        split_instant(test_start)
     min_trades = _count(request, "min_trades", 10)
     top_k = _count(request, "top_k_artifacts", 5)
     spec = backtest_service.resolve_alpha(settings, request)
@@ -649,7 +668,7 @@ def run_optimization(
             "optimization", spec, request, dataset_id, info["fingerprint"], profile_id, profile,
             whole, risk,
         )  # fmt: skip
-        split = _split_key(no_split, test_frac, request.get("test_start"))
+        split = _split_key(no_split, test_frac, test_start)
         key = backtest_service.config_key(
             {
                 **inputs,
@@ -686,13 +705,9 @@ def run_optimization(
         times = sorted(t for t in set(df["datetime"].to_list()) if start is None or t >= start)
         split_at: int | None = None
         if not no_split:
-            if request.get("test_start"):
-                instant = split_instant(request["test_start"])
-                if instant is None:
-                    cut = request["test_start"].replace("+00:00", "Z")
-                    split_at = next((i for i, t in enumerate(times) if _iso(t) >= cut), None)
-                else:
-                    split_at = next((i for i, t in enumerate(times) if t >= instant), None)
+            if test_start:
+                instant = split_instant(test_start)
+                split_at = next((i for i, t in enumerate(times) if t >= instant), None)
             else:
                 split_at = int(len(times) * (1 - test_frac))
             if split_at is None or not 10 <= split_at <= len(times) - 10:
