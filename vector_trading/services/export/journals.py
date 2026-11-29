@@ -54,6 +54,20 @@ def _regular(path: Path) -> os.stat_result | None:
     return info if stat.S_ISREG(info.st_mode) else None
 
 
+def _regular_target(path: Path) -> os.stat_result | None:
+    """The ``stat`` of ``path``, following links, when the target is a regular file.
+
+    For the stores the application itself reaches through a link (a data folder or database
+    moved to another disk and linked back); a dangling link, a FIFO or a directory gives
+    ``None``.
+    """
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return info if stat.S_ISREG(info.st_mode) else None
+
+
 def _open_rb(path: Path) -> int:
     flags = os.O_RDONLY
     for name in ("O_BINARY", "O_NOFOLLOW", "O_NONBLOCK"):
@@ -234,16 +248,30 @@ class _LogOnce:
 
 class _JournalTails:
     """The tails of every ``*<suffix>`` file under ``root``: present at the first poll means
-    starting at the end, appearing later means starting at 0, removed means forgotten."""
+    starting at the end, appearing later means starting at 0, removed means forgotten.
 
-    def __init__(self, root: Path, suffix: str) -> None:
+    A journal that is a link is never read, because its content becomes events: it is left out
+    and logged once, without its path.
+    """
+
+    def __init__(self, root: Path, suffix: str, topic: str) -> None:
         self.root = Path(root)
         self.suffix = suffix
         self.tails: dict[str, JsonlTail] = {}
         self._started = False
+        self._topic = topic
+        self._linked_logged = False
+
+    def _linked(self, name: str) -> bool:
+        if not (self.root / name).is_symlink():
+            return False
+        if not self._linked_logged:
+            self._linked_logged = True
+            logger.warning("export source %s does not read a journal that is a link", self._topic)
+        return True
 
     def refresh(self) -> list[str]:
-        names = _listing(self.root, self.suffix)
+        names = [name for name in _listing(self.root, self.suffix) if not self._linked(name)]
         for name in names:
             if name not in self.tails:
                 self.tails[name] = JsonlTail(self.root / name, start_at_end=not self._started)
@@ -267,7 +295,7 @@ class OrdersSource:
     interval_s = 1.0
 
     def __init__(self, connectors_root: Path) -> None:
-        self._journals = _JournalTails(connectors_root, _ORDERS)
+        self._journals = _JournalTails(connectors_root, _ORDERS, self.topic)
         self.dropped = 0
 
     @property
@@ -354,7 +382,7 @@ class ExecutionsSource:
     interval_s = 1.0
 
     def __init__(self, connectors_root: Path, accounts: Callable[[], Iterable[str]]) -> None:
-        self._journals = _JournalTails(connectors_root, _EXEC)
+        self._journals = _JournalTails(connectors_root, _EXEC, self.topic)
         self._accounts = accounts
         self._resolved: dict[str, str] = {}
         self._tried: dict[str, tuple[int, Signature]] = {}
@@ -448,10 +476,11 @@ class ExecutionsSource:
 
 def _signature(root: Path) -> Signature:
     """The sorted ``(name, mtime_ns, size, inode)`` of every ``*.enc`` and ``*.halt`` under
-    ``root``; the inode catches an atomic replace within one timestamp tick."""
+    ``root``, of the link target where one is a link, as ``store.list()`` and ``halt_path()``
+    read them; the inode catches an atomic replace within one timestamp tick."""
     entries: list[tuple[str, int, int, int]] = []
     for name in _listing(root, ".enc") + _listing(root, ".halt"):
-        info = _regular(root / name)
+        info = _regular_target(root / name)
         if info is not None:
             entries.append((name, info.st_mtime_ns, info.st_size, info.st_ino))
     return tuple(sorted(entries))

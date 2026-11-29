@@ -39,7 +39,7 @@ from vector_trading.services.export.journals import (
     OrdersSource,
     Signature,
     _LogOnce,
-    _regular,
+    _regular_target,
     _signature,
 )
 from vector_trading.services.settings import Settings
@@ -240,7 +240,7 @@ class PaperSource:
         self.dropped = 0
 
     def poll(self, now: datetime) -> list[Change]:
-        info = _regular(self.db_path)
+        info = _regular_target(self.db_path)
         if info is None:
             if self._marks is None:
                 self._marks = dict.fromkeys(_PAPER_COLUMNS, 0)
@@ -297,7 +297,7 @@ class PaperSource:
     def recent(self, limit: int, account: str | None) -> list[Change]:
         """The latest session, the last ``limit`` fills, the last equity row and the control
         row; ``account`` is not used, paper has none."""
-        if _regular(self.db_path) is None:
+        if _regular_target(self.db_path) is None:
             return []
         changes: list[Change] = []
         try:
@@ -343,7 +343,7 @@ class RunsSource:
         self._log = _LogOnce(self.topic)
 
     def poll(self, now: datetime) -> list[Change]:
-        if _regular(self.db_path) is None:
+        if _regular_target(self.db_path) is None:
             if self._window is None:
                 self._window = {}
             return []
@@ -374,7 +374,7 @@ class RunsSource:
     def recent(self, limit: int, account: str | None) -> list[Change]:
         """The newest ``limit`` runs as ``run.created``, oldest first; the second argument is
         the alpha to keep, as a bound value."""
-        if limit <= 0 or _regular(self.db_path) is None:
+        if limit <= 0 or _regular_target(self.db_path) is None:
             return []
         try:
             with _read_only(self.db_path) as conn:
