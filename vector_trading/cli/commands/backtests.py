@@ -44,11 +44,11 @@ def _reuse_notice(env: Env, result: dict[str, Any]) -> None:
 EXPERIMENT_KEYS = (
     "alpha", "source", "data", "profile", "start", "end", "symbols", "objective",
     "min_trades", "test_frac", "test_start", "no_split", "max_combos", "top_k_artifacts",
-    "grid", "constraint", "backtest", "risk",
+    "jobs", "grid", "constraint", "backtest", "risk",
 )  # fmt: skip
 _TEXT = ("alpha", "source", "data", "profile", "objective", "constraint", "start", "end",
          "test_start")  # fmt: skip
-_WHOLE = ("min_trades", "max_combos", "top_k_artifacts")
+_WHOLE = ("min_trades", "max_combos", "top_k_artifacts", "jobs")
 _SCALAR = (str, int, float, bool)
 
 
@@ -448,6 +448,7 @@ def add(app: typer.Typer) -> None:
         no_split: bool,
         max_combos: int | None,
         top_k_artifacts: int | None,
+        jobs: int | None,
         start: str | None,
         end: str | None,
         symbols: str | None,
@@ -503,6 +504,7 @@ def add(app: typer.Typer) -> None:
             no_split=no_split or bool(exp.get("no_split", False)),
             max_combos=pick(max_combos, "max_combos", 5000),
             top_k_artifacts=pick(top_k_artifacts, "top_k_artifacts", 5),
+            jobs=pick(jobs, "jobs", 1),
         )
         return request
 
@@ -540,6 +542,14 @@ def add(app: typer.Typer) -> None:
         top_k_artifacts: Annotated[
             int | None,
             typer.Option(help="Top steps whose equity and trades are stored (default 5)."),
+        ] = None,
+        jobs: Annotated[
+            int | None,
+            typer.Option(
+                "--jobs",
+                "-j",
+                help="Combinations run at once, on threads (default 1, at most VT_MAX_JOBS).",
+            ),
         ] = None,
         top: Annotated[int, typer.Option(help="Rows of the ranking to print.")] = 10,
         preview: Annotated[
@@ -589,6 +599,7 @@ def add(app: typer.Typer) -> None:
             no_split,
             max_combos,
             top_k_artifacts,
+            jobs,
             start,
             end,
             symbols,
@@ -597,6 +608,7 @@ def add(app: typer.Typer) -> None:
             sectors,
             flags,
         )
+        threads = request.pop("jobs")
         if preview:
             sample = optimize_service.preview(env.settings, request)
             preview_text = render.join(
@@ -625,6 +637,7 @@ def add(app: typer.Typer) -> None:
             progress=_progress(env),
             run_id=new_run_id(),
             reuse=not rerun,
+            jobs=threads,
         )
         _reuse_notice(env, result)
         run_id = result["run_id"]
@@ -697,4 +710,11 @@ def add(app: typer.Typer) -> None:
                 render.warning(summary["warning"]) if summary.get("warning") else "",
             )
 
-        return Result("vt.optimize.v1", data, text)
+        warnings = []
+        capped = optimize_service.effective_jobs(env.settings, threads)
+        if capped < threads:
+            warnings.append(
+                f"--jobs {threads} is above VT_MAX_JOBS={env.settings.max_jobs}: the sweep runs "
+                f"on {capped} threads."
+            )
+        return Result("vt.optimize.v1", data, text, warnings=warnings)

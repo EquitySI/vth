@@ -16,6 +16,7 @@ import math
 import operator
 import time
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Any
 
 import polars as pl
@@ -38,9 +39,13 @@ Combo = dict[str, Any]
 OBJECTIVES = tuple(name for name, _ in _core.metrics_catalog())
 
 #: The form of what an optimization stores: full metric sets, every non-error step ranked, an
-#: ``error`` per step, top-k artifacts and the pre-check. It is part of ``config_hash``, so a run
-#: stored in an older form is never reused as one of this form.
-RUNNER = 2
+#: ``error`` per step, top-k artifacts and the pre-check; from 3 each combination gets its own
+#: DataFrame. It is part of ``config_hash``, so a run stored in an older form is never reused as
+#: one of this form.
+RUNNER = 3
+
+#: Name prefix of the threads of a parallel sweep.
+SWEEP_THREAD = "vt-sweep"
 
 IN_SAMPLE_ONLY = "in-sample only"
 
@@ -400,6 +405,57 @@ def _count(request: Mapping[str, Any], key: str, default: int) -> int:
     return value
 
 
+def _jobs(jobs: Any) -> int:
+    if isinstance(jobs, bool) or not isinstance(jobs, int) or jobs < 1:
+        raise ConfigError(f"jobs must be a whole number >= 1, got {jobs!r}.")
+    return jobs
+
+
+def effective_jobs(settings: Settings, jobs: int) -> int:
+    """The threads a sweep runs on: ``jobs`` capped at ``settings.max_jobs`` (at least 1)."""
+    return min(jobs, max(1, settings.max_jobs))
+
+
+Step = tuple[dict[str, Any], dict[str, Any]]
+
+
+def _sweep(
+    combos: Sequence[Combo],
+    threads: int,
+    hand_out: Callable[[int, Combo], None],
+    run: Callable[[int, Combo], Step],
+    keep: Callable[[dict[str, Any], dict[str, Any]], None],
+) -> None:
+    """Run every combination: ``hand_out`` in the calling thread before a combination is handed
+    out, ``run`` on one of ``threads`` threads (in the calling thread when 1), ``keep`` in the
+    calling thread with each result as it finishes. At most ``threads`` combinations are handed
+    out and not yet kept. Anything ``run`` raises ends the sweep: nothing more is handed out,
+    the running combinations finish, no thread is left, and the error is raised here."""
+    if threads == 1:
+        for index, params in enumerate(combos):
+            hand_out(index, params)
+            keep(*run(index, params))
+        return
+    pending: dict[Future[Step], int] = {}
+    todo = iter(enumerate(combos))
+    pool = ThreadPoolExecutor(max_workers=threads, thread_name_prefix=SWEEP_THREAD)
+    try:
+        while True:
+            while len(pending) < threads and (item := next(todo, None)) is not None:
+                hand_out(*item)
+                pending[pool.submit(run, *item)] = item[0]
+            if not pending:
+                return
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in sorted(done, key=pending.__getitem__):
+                del pending[future]
+                keep(*future.result())
+    finally:
+        for future in pending:
+            future.cancel()
+        pool.shutdown(wait=True)
+
+
 def _precheck(
     settings: Settings,
     request: dict[str, Any],
@@ -423,6 +479,7 @@ def run_optimization(
     progress: Progress | None = None,
     run_id: str | None = None,
     reuse: bool = False,
+    jobs: int = 1,
 ) -> dict[str, Any]:
     """Run a grid search and store it as a run of kind ``optimization`` (Spec 12 section 4).
 
@@ -434,7 +491,12 @@ def run_optimization(
 
     With ``reuse`` a succeeded run with the same ``config_hash`` is returned with
     ``reused: True`` instead (Spec 12 section 5.2).
+
+    ``jobs`` (capped at ``settings.max_jobs``) combinations run at once, on threads of this
+    process (D-44); what is stored does not depend on it. Each combination gets its own shallow
+    copy of the DataFrame. ``progress`` is called from the calling thread only.
     """
+    threads = effective_jobs(settings, _jobs(jobs))
     report: Progress = progress or (lambda stage, percent, label: None)
     token = cancel or _core.CancelToken()
     run_id = run_id or new_run_id()
@@ -540,9 +602,13 @@ def run_optimization(
 
         steps: list[dict[str, Any]] = []
         kept: list[tuple[tuple[bool, bool, bool, float, int], dict[str, Any]]] = []
-        for index, params in enumerate(combos):
+
+        def hand_out(index: int, params: Combo) -> None:
             token.check()
             report("search", 100.0 * index / len(combos), f"{index + 1}/{len(combos)} {params}")
+
+        def run(index: int, params: Combo) -> Step:
+            token.check()
             row: dict[str, Any] = {
                 "index": index,
                 "params": params,
@@ -557,10 +623,11 @@ def run_optimization(
             results: dict[str, Any] = {}
             if row["error"] is None:
                 try:
-                    weights = evaluate(spec, df, params)
+                    frame = df.slice_time()  # its own DataFrame: df['x'] = ... stays in it
+                    weights = evaluate(spec, frame, params)
                     for name, config in configs.items():
                         results[name] = _core.simulate(
-                            df,
+                            frame,
                             weights,
                             profile,
                             config=config,
@@ -581,11 +648,17 @@ def run_optimization(
                 trades = row["train_metrics"].get("trades") or 0
                 row["trades"] = trades
                 row["eligible"] = row["train"] is not None and trades >= min_trades
+            return row, results
+
+        def keep(row: dict[str, Any], results: dict[str, Any]) -> None:
             steps.append(row)
             if top_k and row["error"] is None:
                 kept.append((_rank_key(row), results))
                 kept.sort(key=lambda pair: pair[0])
                 del kept[top_k:]
+
+        _sweep(combos, threads, hand_out, run, keep)
+        steps.sort(key=lambda step: step["index"])
         ranked = rank_steps(steps)
         best = ranked[0] if ranked and ranked[0]["rank"] == 1 else None
         if best is not None and not any(c["index"] == best["index"] for c in prechecks):
