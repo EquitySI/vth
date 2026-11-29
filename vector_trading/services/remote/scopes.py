@@ -243,6 +243,10 @@ MOBILE: Mapping[str, Rule] = {
     "connectors instruments": Rule("connectors instruments", 1, 1, {"--search": "str"}),
     "connectors orders": Rule("connectors orders", 1, 1, {"--open": "flag"}),
     "connectors fills": Rule("connectors fills", 1, 1, {"--since": "str"}),
+    # Read only, the access of `connectors fills`; no --db, so the phone never names a file.
+    "live drift": Rule(
+        "live drift", 1, 1, {"--threshold-bps": "str", "--since": "str", "--limit": "int"}
+    ),
 }
 
 # Exactly the refused command paths from Spec 30 section 4.2

@@ -526,6 +526,7 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "connectors instruments",
         "connectors orders",
         "connectors fills",
+        "live drift",
         "alphas library",
         "alphas lint",
         "alphas list",
@@ -685,6 +686,7 @@ _FATHER_BLOCKED_PARAMS: Mapping[str, frozenset[str]] = {
     "paper resume": frozenset({"db"}),
     "paper stop": frozenset({"db"}),
     "paper table": frozenset({"db"}),
+    "live drift": frozenset({"db"}),
 }
 
 
