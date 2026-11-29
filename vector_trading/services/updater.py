@@ -4,8 +4,9 @@ Owns three things: how this copy was installed (:func:`detect_install_mode`), wh
 release exists (:func:`check_update`, cached in memory for 15 minutes) and, for a wheel
 installation only, downloading and installing it (:func:`install_update`). A source checkout and
 the frozen desktop sidecar are never modified. A download starts at a release-asset URL of the
-project's own repository, may be redirected only to GitHub's asset hosts, and is checked against
-``SHA256SUMS.txt`` when the release carries one. pip is given the downloaded file, never a URL.
+project's own repository and may be redirected only to GitHub's asset hosts. A wheel is installed
+only when the release's ``SHA256SUMS.txt`` names it and its SHA256 matches; a release without that
+file is refused before any download. pip is given the downloaded file, never a URL.
 """
 
 from __future__ import annotations
@@ -346,14 +347,25 @@ def _download(
 
 
 def _expected_sha256(text: str, name: str) -> str:
-    """The digest of ``name`` in a ``sha256sum`` listing; a missing entry is an error."""
+    """The digest of ``name`` in a ``sha256sum`` listing; no entry or two digests is an error."""
+    found = set()
     for line in text.splitlines():
         parts = line.split(maxsplit=1)
         if len(parts) != 2 or not _SHA256.match(parts[0]):
             continue
         if parts[1].strip().removeprefix("*").removeprefix("./") == name:
-            return parts[0].lower()
-    raise DataError(f"{CHECKSUMS_NAME} has no entry for {name}; nothing was installed.")
+            found.add(parts[0].lower())
+    if len(found) > 1:
+        raise DataError(
+            f"{CHECKSUMS_NAME} lists {name} with different digests, so it cannot be verified; "
+            "nothing was installed. Report it to the maintainers of the release."
+        )
+    if not found:
+        raise DataError(
+            f"{CHECKSUMS_NAME} has no entry for {name}, so it cannot be verified; "
+            "nothing was installed. Report it to the maintainers of the release."
+        )
+    return found.pop()
 
 
 # -- wheel selection ------------------------------------------------------------------------------
@@ -461,11 +473,15 @@ def _install_release(
     transport: httpx.BaseTransport | None,
     run: Callable[..., Any],
 ) -> str:
-    """Download, verify and pip-install the wheel of ``version``; returns the final message."""
+    """Download, verify and pip-install the wheel of ``version``; returns the final message.
+
+    Nothing is installed unless ``SHA256SUMS.txt`` of the release names the wheel with the digest
+    of the downloaded file. The listing is read before the wheel is downloaded.
+    """
     wheel = _select_wheel(assets, version)
-    sums = next((a for a in assets if a["name"] == CHECKSUMS_NAME), None)
+    sums = _checksums_asset(assets, version, wheel["name"])
     for asset in (wheel, sums):  # reject a bad address before any request
-        if asset is not None and not is_trusted_asset_url(asset["url"]):
+        if not is_trusted_asset_url(asset["url"]):
             raise _untrusted(asset["url"])
 
     def on_bytes(size: int, total: int) -> None:
@@ -475,26 +491,40 @@ def _install_release(
     with tempfile.TemporaryDirectory(prefix="vt-update-") as folder, _asset_client(transport) as c:
         # The name matched _WHEEL_NAME, which has no path separator.
         path = Path(folder) / wheel["name"]
+        listing = Path(folder) / CHECKSUMS_NAME
+        report("downloading", 10.0, CHECKSUMS_NAME)
+        _download(c, sums["url"], listing, MAX_CHECKSUMS_BYTES, cancel)
+        expected = _expected_sha256(listing.read_text(errors="replace"), wheel["name"])
         report("downloading", 10.0, wheel["name"])
         actual = _download(c, wheel["url"], path, MAX_WHEEL_BYTES, cancel, on_bytes)
         report("verifying", 70.0, "checking the download")
-        if sums is not None:
-            listing = Path(folder) / CHECKSUMS_NAME
-            _download(c, sums["url"], listing, MAX_CHECKSUMS_BYTES, cancel)
-            expected = _expected_sha256(listing.read_text(errors="replace"), wheel["name"])
-            if actual != expected:
-                raise DataError(
-                    f"checksum mismatch for {wheel['name']}: expected {expected}, got {actual}. "
-                    "Nothing was installed; retry the download."
-                )
+        if actual != expected:
+            raise DataError(
+                f"checksum mismatch for {wheel['name']}: expected {expected}, got {actual}. "
+                "Nothing was installed; retry the download."
+            )
         if cancel is not None:
             cancel.check()
         report("installing", 80.0, f"pip install {wheel['name']}")
         _pip_install(path, reinstall=compare_versions(version, __version__) == 0, run=run)
-    checked = (
-        "SHA256 verified." if sums is not None else f"No {CHECKSUMS_NAME}: SHA256 not verified."
-    )
-    return f"Installed {version}. Restart pbt to use it. {checked}"
+    return f"Installed {version}. Restart pbt to use it. SHA256 verified."
+
+
+def _checksums_asset(assets: list[dict[str, Any]], version: str, wheel: str) -> dict[str, Any]:
+    """The one ``SHA256SUMS.txt`` of the release; none or several is an error."""
+    found = [a for a in assets if a["name"] == CHECKSUMS_NAME]
+    if len(found) > 1:
+        raise DataError(
+            f"release {version} has more than one {CHECKSUMS_NAME}, so {wheel} cannot be "
+            "verified; nothing was installed. Report it to the maintainers of the release."
+        )
+    if not found:
+        raise DataError(
+            f"release {version} has no {CHECKSUMS_NAME}, so {wheel} cannot be verified; "
+            "nothing was installed. Wait for a release that publishes it, or download the wheel "
+            "from the release page, check it yourself and install it with pip."
+        )
+    return found[0]
 
 
 def _pip_install(wheel: Path, *, reinstall: bool, run: Callable[..., Any]) -> None:
