@@ -169,6 +169,23 @@ def test_an_unchanged_operator_in_another_file_reuses(
     assert _operators(settings, first["run_id"]) == [["ts_k", digest]]
 
 
+GUARDED = (
+    "K = 2.0\n\n\ndef ts_k(s):\n    return s * K - s * s * K\n\n\n"
+    "if 'ts_k' not in ta.CUSTOM:\n    ta.register_ta('ts_k')(ts_k)\n"
+)
+
+
+def test_an_operator_kept_when_only_the_alphas_are_cleared_still_reuses(
+    home: Path, settings: Settings, store: Store
+) -> None:
+    (home / "alphas" / "ops.py").write_text(HEAD + GUARDED)
+    first = _backtest(settings, store)
+    registry.clear()  # alphas forgotten, ts_k still registered: as a fixture that keeps operators
+    second = _backtest(settings, store)
+    assert second["reused"] is True and second["run_id"] == first["run_id"], second
+    assert _operators(settings, first["run_id"]) == [["ts_k", registry.source_hash(HEAD + GUARDED)]]
+
+
 # ---- a changed operator source never reuses -----------------------------------------------------
 
 
