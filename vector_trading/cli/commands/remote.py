@@ -8,11 +8,6 @@ import typer
 from vector_trading.cli import render
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
-from vector_trading.services.remote import pairing, remote_dir
-from vector_trading.services.remote.address import classify
-from vector_trading.services.remote.link import build_link
-from vector_trading.services.remote.server_json import is_server_live, read_server_json
-from vector_trading.services.remote.store import RemoteStore
 
 remote_app = typer.Typer(help="Manage remote companion devices and pairing.", no_args_is_help=True)
 
@@ -37,6 +32,12 @@ def add(app: typer.Typer) -> None:
         ] = None,
     ) -> Result:
         """Create a pairing code and link for a phone."""
+        from vector_trading.services.remote import pairing, remote_dir
+        from vector_trading.services.remote.address import classify
+        from vector_trading.services.remote.link import build_link
+        from vector_trading.services.remote.server_json import is_server_live, read_server_json
+        from vector_trading.services.remote.store import RemoteStore
+
         if ttl < 60 or ttl > 3600:
             raise ConfigError("--ttl must be between 60 and 3600 seconds")
         if label is not None and len(label) > 64:
@@ -131,6 +132,9 @@ def add(app: typer.Typer) -> None:
     @cmd(remote_app, "devices", "vt.remote.devices.v1", group="remote", gateway=False)
     def devices_cmd(env: Env) -> Result:
         """List all paired devices, newest first."""
+        from vector_trading.services.remote import remote_dir
+        from vector_trading.services.remote.store import RemoteStore
+
         r_dir = remote_dir(env.settings.home)
         store = RemoteStore(r_dir / "remote.sqlite3")
         dev_list = store.devices()
@@ -192,6 +196,9 @@ def add(app: typer.Typer) -> None:
         all: Annotated[bool, typer.Option("--all", help="Revoke all active devices.")] = False,
     ) -> Result:
         """Revoke a paired device by ID or all active devices."""
+        from vector_trading.services.remote import remote_dir
+        from vector_trading.services.remote.store import RemoteStore
+
         if (device_id is None and not all) or (device_id is not None and all):
             raise ConfigError("pass a device id or --all")
 
@@ -237,6 +244,11 @@ def add(app: typer.Typer) -> None:
     @cmd(remote_app, "status", "vt.remote.status.v1", group="remote", gateway=False)
     def status_cmd(env: Env) -> Result:
         """Show status of the remote server and paired devices."""
+        from vector_trading.services.remote import remote_dir
+        from vector_trading.services.remote.address import classify
+        from vector_trading.services.remote.server_json import is_server_live, read_server_json
+        from vector_trading.services.remote.store import RemoteStore
+
         server_info = read_server_json(env.settings.home)
         is_live = server_info is not None and is_server_live(server_info, home=env.settings.home)
 

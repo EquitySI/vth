@@ -20,14 +20,11 @@ import typer
 
 from vector_trading.cli import render
 from vector_trading.cli.runner import Env, Result, cmd
-from vector_trading.services.bots.authority import authorized
-from vector_trading.services.bots.departments import Departments
-from vector_trading.services.bots.errors import BotForbidden, BotInvalid, DepartmentNotFound
-from vector_trading.services.bots.paths import bots_root
-from vector_trading.services.bots.store import UNSET, BotStore
 
 if TYPE_CHECKING:
     from vector_trading.services.bots.content import BotContent
+    from vector_trading.services.bots.departments import Departments
+    from vector_trading.services.bots.store import BotStore
 
 bots_app = typer.Typer(
     help="Bots: named agents that work in their own directory.", no_args_is_help=True
@@ -70,12 +67,16 @@ def _origin(env: Env) -> str:
 class _Services:
     """The store and the departments of one home."""
 
-    store: BotStore
-    departments: Departments
+    store: "BotStore"
+    departments: "Departments"
 
 
 def _services(env: Env) -> _Services:
     """The services of the home of this call, with the Father in place."""
+    from vector_trading.services.bots.departments import Departments
+    from vector_trading.services.bots.paths import bots_root
+    from vector_trading.services.bots.store import BotStore
+
     home = env.settings.home
     departments = Departments(bots_root(home), _clock)
     store = BotStore(
@@ -98,6 +99,8 @@ def _content(env: Env) -> "BotContent":
 
 def _stdin(env: Env, marker: str) -> str:
     """The content of a write: standard input when the positional is ``-``."""
+    from vector_trading.services.bots.errors import BotInvalid
+
     if marker != "-":
         raise BotInvalid("the content is read from standard input", reason="stdin")
     return env.stdin_text()
@@ -155,6 +158,8 @@ def add(app: typer.Typer) -> None:
         ] = False,
     ) -> Result:
         """List the bots: the Father, then the departments, then the unassigned ones."""
+        from vector_trading.services.bots.errors import BotInvalid, DepartmentNotFound
+
         if department is not None and unassigned:
             raise BotInvalid("use either --department or --unassigned, not both", reason="options")
         services = _services(env)
@@ -242,6 +247,8 @@ def add(app: typer.Typer) -> None:
         ] = None,
     ) -> Result:
         """Create a bot with its directory, its instructions and its memory index."""
+        from vector_trading.services.bots.authority import authorized
+
         services = _services(env)
         guard = (
             authorized(env.settings.home, "bots create", department, "department")
@@ -297,6 +304,9 @@ def add(app: typer.Typer) -> None:
         ] = False,
     ) -> Result:
         """Change the configuration of a bot."""
+        from vector_trading.services.bots.authority import authorized
+        from vector_trading.services.bots.store import UNSET
+
         store = _services(env).store
         with authorized(env.settings.home, "bots edit", bot_id, "member"):
             info = store.edit(
@@ -319,6 +329,8 @@ def add(app: typer.Typer) -> None:
     @cmd(bots_app, "enable", "vt.bots.state.v1", group="bots")
     def bots_enable(env: Env, bot_id: Annotated[str, typer.Argument(help="Bot id.")]) -> Result:
         """Enable a bot."""
+        from vector_trading.services.bots.authority import authorized
+
         store = _services(env).store
         with authorized(env.settings.home, "bots enable", bot_id, "member"):
             info = store.set_enabled(bot_id, True)
@@ -327,6 +339,8 @@ def add(app: typer.Typer) -> None:
     @cmd(bots_app, "disable", "vt.bots.state.v1", group="bots")
     def bots_disable(env: Env, bot_id: Annotated[str, typer.Argument(help="Bot id.")]) -> Result:
         """Disable a bot."""
+        from vector_trading.services.bots.authority import authorized
+
         store = _services(env).store
         with authorized(env.settings.home, "bots disable", bot_id, "member"):
             info = store.set_enabled(bot_id, False)
@@ -343,6 +357,8 @@ def add(app: typer.Typer) -> None:
         ] = False,
     ) -> Result:
         """Delete a bot; the directory goes to the trash unless ``--purge`` is given."""
+        from vector_trading.services.bots.authority import authorized
+
         services = _services(env)
         # The store takes the bot out of its department and moves its directory in one lock.
         with authorized(env.settings.home, "bots delete", bot_id, "member"):
@@ -371,6 +387,9 @@ def add(app: typer.Typer) -> None:
         ] = False,
     ) -> Result:
         """Move a bot into a department or out of every one."""
+        from vector_trading.services.bots.authority import authorized
+        from vector_trading.services.bots.errors import BotForbidden, BotInvalid
+
         if department is not None and unassigned:
             raise BotInvalid("use either --department or --unassigned, not both", reason="options")
         if department is None and not unassigned:
@@ -436,6 +455,8 @@ def add(app: typer.Typer) -> None:
         ] = None,
     ) -> Result:
         """Write the instructions of a bot from standard input."""
+        from vector_trading.services.bots.authority import authorized
+
         text = _stdin(env, source)
         content = _content(env)
         with authorized(env.settings.home, "bots agent set", bot_id, "member"):
@@ -449,6 +470,8 @@ def add(app: typer.Typer) -> None:
         env: Env, bot_id: Annotated[str, typer.Argument(help="Bot id.")]
     ) -> Result:
         """Write the default instructions of a bot."""
+        from vector_trading.services.bots.authority import authorized
+
         content = _content(env)
         with authorized(env.settings.home, "bots agent reset", bot_id, "member"):
             data = content.agent_reset(bot_id)
@@ -505,6 +528,8 @@ def add(app: typer.Typer) -> None:
         ] = None,
     ) -> Result:
         """Write one skill of a bot from standard input."""
+        from vector_trading.services.bots.authority import authorized
+
         text = _stdin(env, source)
         content = _content(env)
         with authorized(env.settings.home, "bots skills set", bot_id, "self-or-member"):
@@ -518,6 +543,8 @@ def add(app: typer.Typer) -> None:
         skill: Annotated[str, typer.Argument(help="Skill name.")],
     ) -> Result:
         """Delete one skill of a bot."""
+        from vector_trading.services.bots.authority import authorized
+
         content = _content(env)
         with authorized(env.settings.home, "bots skills delete", bot_id, "self-or-member"):
             data = content.skills_delete(bot_id, skill)
@@ -572,6 +599,8 @@ def add(app: typer.Typer) -> None:
         ] = None,
     ) -> Result:
         """Write one memory file of a bot from standard input."""
+        from vector_trading.services.bots.authority import authorized
+
         text = _stdin(env, source)
         content = _content(env)
         with authorized(env.settings.home, "bots memory set", bot_id, "self-or-member"):
@@ -588,6 +617,8 @@ def add(app: typer.Typer) -> None:
         ] = "MEMORY.md",
     ) -> Result:
         """Append one dated note to a memory file of a bot."""
+        from vector_trading.services.bots.authority import authorized
+
         content = _content(env)
         with authorized(env.settings.home, "bots memory append", bot_id, "self-or-member"):
             data = content.memory_append(bot_id, text, file=file)
@@ -600,6 +631,8 @@ def add(app: typer.Typer) -> None:
         file: Annotated[str, typer.Argument(help="Memory file name.")],
     ) -> Result:
         """Delete one memory file of a bot."""
+        from vector_trading.services.bots.authority import authorized
+
         content = _content(env)
         with authorized(env.settings.home, "bots memory delete", bot_id, "self-or-member"):
             data = content.memory_delete(bot_id, file)
@@ -660,6 +693,8 @@ def add(app: typer.Typer) -> None:
         ] = None,
     ) -> Result:
         """Write one file of a bot from standard input."""
+        from vector_trading.services.bots.authority import authorized
+
         content = _stdin(env, source)
         service = _content(env)
         with authorized(env.settings.home, "bots files write", bot_id, "self-or-member"):
@@ -676,6 +711,8 @@ def add(app: typer.Typer) -> None:
         ] = False,
     ) -> Result:
         """Delete one file or directory of a bot."""
+        from vector_trading.services.bots.authority import authorized
+
         content = _content(env)
         with authorized(env.settings.home, "bots files delete", bot_id, "self-or-member"):
             data = content.files_delete(bot_id, path, recursive=recursive)
@@ -697,6 +734,8 @@ def add(app: typer.Typer) -> None:
         ] = None,
     ) -> Result:
         """Show the audit log of the bots, newest lines first."""
+        from vector_trading.services.bots.errors import BotInvalid
+
         if not 1 <= limit <= MAX_AUDIT_LINES:
             raise BotInvalid(
                 f"the limit must be between 1 and {MAX_AUDIT_LINES} lines",

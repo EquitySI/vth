@@ -80,7 +80,7 @@ def test_remote_pair_reads_live_server_json(pbt: Callable[..., Out], home: Path)
 
     from unittest.mock import patch
 
-    with patch("vector_trading.cli.commands.remote.is_server_live", return_value=True):
+    with patch("vector_trading.services.remote.server_json.is_server_live", return_value=True):
         data = ok(pbt("remote", "pair", "--json"))
         assert data["host"] == "100.101.102.103"
         assert data["name"] == "mock-pc"
@@ -110,7 +110,7 @@ def test_remote_pair_reads_the_fingerprint_of_a_live_https_server(
 
     from unittest.mock import patch
 
-    with patch("vector_trading.cli.commands.remote.is_server_live", return_value=True):
+    with patch("vector_trading.services.remote.server_json.is_server_live", return_value=True):
         text = pbt("remote", "pair")
         assert text.code == 0
         assert f"&fp={fingerprint}" in text.stdout
@@ -139,7 +139,7 @@ def test_remote_pair_refuses_https_without_a_fingerprint(
 
     from unittest.mock import patch
 
-    with patch("vector_trading.cli.commands.remote.is_server_live", return_value=True):
+    with patch("vector_trading.services.remote.server_json.is_server_live", return_value=True):
         res = pbt("remote", "pair")
         assert res.code == 1
         assert "did not publish a certificate fingerprint" in (res.stderr + res.stdout)
@@ -273,7 +273,7 @@ def test_remote_status_not_running_and_running(pbt: Callable[..., Out], home: Pa
 
     from unittest.mock import patch
 
-    with patch("vector_trading.cli.commands.remote.is_server_live", return_value=True):
+    with patch("vector_trading.services.remote.server_json.is_server_live", return_value=True):
         running_data = ok(pbt("remote", "status", "--json"))
         assert running_data["running"] is True
         assert running_data["server"]["pid"] == 12345
@@ -301,7 +301,7 @@ def test_remote_status_shows_the_tls_fingerprint(pbt: Callable[..., Out], home: 
 
     from unittest.mock import patch
 
-    with patch("vector_trading.cli.commands.remote.is_server_live", return_value=True):
+    with patch("vector_trading.services.remote.server_json.is_server_live", return_value=True):
         data = ok(pbt("remote", "status", "--json"))
         assert data["server"]["url"] == "https://192.168.1.20:8765"
         assert data["server"]["fp"] == fingerprint
