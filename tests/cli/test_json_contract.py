@@ -187,7 +187,7 @@ SCHEMA_RUNS: dict[str, tuple[str, ...]] = {
     "vt.alphas.show.v1": ("alphas", "show", "sample_momentum"),
     "vt.profiles.list.v1": ("profiles", "list"),
     "vt.profiles.show.v1": ("profiles", "show", "binance_spot"),
-    "vt.profiles.validate.v1": ("profiles", "validate", str(PROFILE_FILE)),
+    "vt.profiles.validate.v1": ("profiles", "validate", f"{HOME_DIR}/profiles/{PROFILE_FILE.name}"),
     "vt.data.inspect.v1": ("data", "inspect", f"{HOME_DIR}/data/sample_panel.parquet"),
     "vt.data.validate.v1": ("data", "validate", "sample_panel"),
     "vt.data.list.v1": ("data", "list"),
@@ -230,6 +230,9 @@ def test_the_output_validates_against_its_schema_file(
 ) -> None:
     if schema_id == "vt.paper.status.v1":
         fresh.data(*PAPER_START)
+    if schema_id == "vt.profiles.validate.v1":
+        (fresh.home / "profiles").mkdir(exist_ok=True)
+        shutil.copy(PROFILE_FILE, fresh.home / "profiles" / PROFILE_FILE.name)
     args = _argv(SCHEMA_RUNS[schema_id], sample, fresh.home)
     envelope = fresh.data(*args)
     assert envelope["schema"] == schema_id

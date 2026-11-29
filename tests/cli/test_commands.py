@@ -230,7 +230,8 @@ def test_editor_completion(ready: Callable[..., Any]) -> None:
 def test_profiles_and_catalog(ready: Callable[..., Any], home: Path) -> None:
     assert "binance_spot" in ready("profiles", "list").stdout
     assert ok(ready("profiles", "show", "binance_spot", "--json"))["market_id"] == "binance_spot"
-    bad = home / "bad.yaml"
+    bad = home / "profiles" / "bad.yaml"
+    bad.parent.mkdir(exist_ok=True)
     bad.write_text("market_id: x\n")
     out = ready("profiles", "validate", str(bad), "--json")
     assert out.code == 1 and out.json()["data"]["valid"] is False
