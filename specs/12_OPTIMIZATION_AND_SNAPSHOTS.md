@@ -267,6 +267,57 @@ same hash exists, the stored result is printed with a notice (`reused run 3fa2..
 recomputed. `--rerun` forces a new run. A run stored before version 2 has no `config_hash`, so it
 is never reused. Not built today.
 
+**Custom operators in `config_hash` (built).** `config_json` has one more key, `operators`, for
+every kind (backtest, optimize, compare; `services/backtest.py` `run_inputs`):
+
+- `[]` when the process has no custom operator; an alpha with only built-in operators keeps
+  reusing.
+- `[[name, digest], ...]` sorted by name: every `@register_ta` operator present when the run
+  starts (not only the ones the alpha calls), each with the 16-hex sha256 of the source text that
+  `registry.load_source` executed to create that exact object. The digest comes from memory, not
+  from the file on disk, so a long-running process (server, gateway jobs) records the code that
+  ran even after the file changed on disk; a new process that loads the new file gets a new hash.
+  A change to an operator's file (a constant, a default, a closure, a helper function in that
+  file) therefore gives a new run.
+- `{"unidentified": why, "run": run_id}` when one operator's source cannot be identified: the hash
+  is unique, so the run is stored but runs again every time. Unidentified: an operator no checked
+  load created (registered in a REPL, a script or a package; a callable object or a partial, as
+  only a plain function whose globals are the loaded module counts); an operator name on `ta`
+  that is not a registered operator; a name created from two different sources in one process;
+  any source loaded with `--unsafe-imports`; any source loaded in the process that reaches past
+  the alpha API (an AST walk of the text: `vector_trading` only as `ta`, `register_alpha`,
+  `register_ta`, `DataFrame`, `Series`; `ta` only to call an operator or for `register_ta` and
+  `Series`; an operator only called; no `getattr`, `setattr`, `vars` and the like; anything the
+  walk cannot follow counts); and any error while building the identity. The walk applies to
+  every loaded source, not only to operator files, because another file that writes to an
+  operator (`ta.ts_k.k = 3`) or reads the engine's internals changes what an operator does.
+- Nothing runs to build it: no user code, no file read, no source text or secret stored (names
+  and digests only). It costs one pass over the custom operators and one cached AST walk per
+  loaded source.
+
+The result of a run that cannot be reused carries `not_reused` (why), and the CLI prints
+`run <id> is not reused next time: <why>`. After a backtest or an optimization the identity is
+built again; when the operator set changed during the run (an operator registered lazily inside
+the alpha, a reload in another thread), the run still succeeds, its `config_hash` names the set at
+the start of the run, and `diagnostics.reuse` holds `never: the custom operator set changed during
+the run (...)`. That mark is written by the same `finish_run` update that sets the state
+`succeeded`, so no succeeded row exists without it. Reuse (backtest `_reused`, optimize `_reused`,
+the only callers of `find_by_config_hash`; compare never reuses) skips a run with that mark, a run
+whose diagnostics are missing or unreadable, and a run that is not `succeeded`. Every run stored
+before this key existed has a different hash and runs again once.
+
+Not covered (alpha-level, no custom operator involved): an alpha file that imports the engine's
+internals (`from vector_trading.host import registry` passes the import check) and calls another
+alpha or reads a file, and an alpha loaded with `--unsafe-imports` that imports a helper module,
+keep reusing when that other source changes. With a custom operator present, the walk above makes
+such a process unidentified. Mutable state kept between runs in one process is not source and is
+not part of the identity.
+
+The web UI (Studio and Optimize) has a **Run again** box, off by default, that adds `--rerun`, and
+shows which stored run was reused from the result's `reused` and `run_id` fields. In the TUI, `r`
+on the Alphas screen reuses and `F` adds `--rerun`; the job line says `reused stored run <id>`.
+Both go through the same `vth backtest` / `vth optimize` commands (the web through the gateway).
+
 ### 5.3 Schema
 
 **Version 1, the baseline.** The tables and columns that today's code creates: run
@@ -457,6 +508,7 @@ Saved run 3fa2c81e0b7d4a66 to data/vt.sqlite
 - [ ] `jobs=4` gives the same result object as `jobs=1`.
 - [ ] Saving is atomic: a simulated crash in the middle of `save_optimization` leaves the database unchanged.
 - [ ] Re-running an identical command reuses the stored run; `--rerun` creates a new one.
+- [x] A changed custom operator source gives a new run; an unidentifiable one runs again every time (`tests/python/test_operator_identity.py`).
 - [ ] Changing one byte of the data file changes `data_fingerprint` and therefore `config_hash`.
 - [ ] `get_run` accepts a unique prefix and raises `StoreError` for an ambiguous or unknown one.
 - [ ] Opening a prototype-format database raises the documented `StoreError`.

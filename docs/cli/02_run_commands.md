@@ -100,7 +100,11 @@ Fields of `RiskConfig` with no flag (`max_sector_weight`, `atr_stop_mult`, `atr_
 4. **Reuse check.** Unless `--rerun` or `--no-save`: compute `config_hash`
    ([Spec 12](../../specs/12_OPTIMIZATION_AND_SNAPSHOTS.md) §5.2) and call
    `store.find_by_config_hash`. If a run exists, print the stored result with the stderr notice
-   `reused run <id>` and `reused: true`, and stop.
+   `reused run <id>` and `reused: true`, and stop. `config_hash` includes the custom operators
+   (`operators`, Spec 12 §5.2): a changed operator file gives a new run. When an operator's source
+   cannot be identified, or the operator set changed during the run, the run is stored but never
+   reused: the result carries `not_reused` and stderr says `run <id> is not reused next time: ...`.
+   A stored run marked `diagnostics.reuse`, or with unreadable diagnostics, is never reused.
 5. Call `backtest(...)` (or `compare(...)` with `--compare`). The engine runs the prefix pre-check
    (5 bars) first; on failure it raises `LookaheadBiasError` and nothing is simulated (exit 3).
 6. Unless `--no-save`: `store.save_backtest(result, note=...)` (`save_comparison` for `--compare`),
