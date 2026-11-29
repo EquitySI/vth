@@ -309,10 +309,23 @@ def _collecting() -> Iterator[list[AlphaSpec]]:
 #: then ``unsafe_imports=True`` is refused, so alpha code cannot turn the check off itself.
 _unsafe_granted = False
 
+#: The name prefix of the module each alpha source runs in.
+_ALPHA_MODULE = "_alpha_"
+
 
 def _grant_unsafe_imports() -> None:
     global _unsafe_granted
     _unsafe_granted = True
+
+
+def _alpha_on_stack() -> bool:
+    """True when a frame of alpha code (a module :func:`load_source` made) is on the stack."""
+    frame: types.FrameType | None = sys._getframe(1)
+    while frame is not None:
+        if str(frame.f_globals.get("__name__", "")).startswith(_ALPHA_MODULE):
+            return True
+        frame = frame.f_back
+    return False
 
 
 def load_source(
@@ -327,9 +340,13 @@ def load_source(
             f"{filename}: the import check is turned off only by --unsafe-imports (or "
             "VT_UNSAFE_IMPORTS=1) on a command a person types on their own terminal."
         )
+    if unsafe_imports and _alpha_on_stack():
+        raise AlphaImportError(
+            f"{filename}: alpha code cannot load source with the import check off."
+        )
     if not unsafe_imports:
         check_imports(source, filename)
-    module = types.ModuleType(f"_alpha_{source_hash(source)}")
+    module = types.ModuleType(f"{_ALPHA_MODULE}{source_hash(source)}")
     module.__file__ = filename
     code = compile(source, filename, "exec")
     sys.modules[module.__name__] = module

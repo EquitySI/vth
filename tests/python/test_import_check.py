@@ -128,7 +128,7 @@ REFUSED: list[tuple[str, str, int, str]] = [
     ("aug-module-attr", "import math\nmath.pi += 1\n", 2, "read only"),
     ("del-module-attr", "import math\ndel math.pi\n", 2, "read only"),
     ("getattr-dynamic", "def a(df, n='x'):\n    return getattr(df, n)\n", 2, "literal text"),
-    ("getattr-private", "def a(df):\n    return getattr(df, '__class__')\n", 2, "literal"),
+    ("getattr-private", "def a(df):\n    return getattr(df, '__class__')\n", 2, "'__class__'"),
     ("vars-object", "def a(df):\n    return vars(df)\n", 2, "vars"),
     (
         "reexport-dotted",
@@ -147,6 +147,64 @@ REFUSED: list[tuple[str, str, int, str]] = [
         "def f():\n    from vector_trading.host import registry\n    return registry.hashlib\n",
         3,
         "'hashlib'",
+    ),
+    # attributes read by name outside an ast.Attribute: class patterns and format fields
+    (
+        "pattern-keyword",
+        "import math\nmatch math.floor:\n    case object(__doc__=d):\n        pass\n",
+        3,
+        "class pattern",
+    ),
+    ("pattern-positional", "match 1:\n    case int(x):\n        pass\n", 2, "class pattern"),
+    (
+        "pattern-nested",
+        "match [1]:\n    case [object(real=r)]:\n        pass\n",
+        2,
+        "class pattern",
+    ),
+    ("format-private", "x = '{0.__class__}'.format(1)\n", 1, "'__class__'"),
+    ("format-index-private", "x = '{0[a].__doc__}'.format_map({})\n", 1, "'__doc__'"),
+    ("format-frame", "x = '{0.gi_frame}'.format(1)\n", 1, "'gi_frame'"),
+    ("format-dynamic", "def f(s, x):\n    return s.format(x)\n", 2, "format"),
+    ("format-unbound", "f = str.format\n", 1, "format"),
+    ("format-getattr", "f = getattr('{0.__class__}', 'format')\n", 1, "format"),
+    # frames, generators, coroutines and tracebacks reach the builtins
+    (
+        "generator-frame",
+        "def g():\n    yield\ng().gi_frame.f_builtins['open']\n",
+        3,
+        "'gi_frame'",
+    ),
+    ("frame-builtins", "def f(x):\n    return x.f_builtins\n", 2, "'f_builtins'"),
+    ("frame-globals", "def f(x):\n    return x.f_globals\n", 2, "'f_globals'"),
+    ("frame-back", "def f(x):\n    return x.f_back\n", 2, "'f_back'"),
+    ("coroutine-frame", "async def c():\n    pass\nc().cr_frame\n", 3, "'cr_frame'"),
+    ("traceback-frame", "def f(t):\n    return t.tb_frame\n", 2, "'tb_frame'"),
+    ("getattr-frame", "def f(x):\n    return getattr(x, 'gi_frame')\n", 2, "'gi_frame'"),
+    # objects of modules outside the list, re-exported by allowed ones
+    ("foreign-from", "from vector_trading.services.settings import Path\n", 1, "'pathlib'"),
+    (
+        "foreign-attr",
+        "from vector_trading.services import settings\nsettings.Path\n",
+        2,
+        "'pathlib'",
+    ),
+    ("foreign-typing", "from typing import defaultdict\n", 1, "'collections'"),
+    # other ways to import or reach the builtins by name
+    (
+        "private-keyword",
+        "from vector_trading.host import registry\n"
+        "registry.AlphaSpec(name='x', description='', fn=len, params=[], _unsafe=True)\n",
+        2,
+        "'_unsafe'",
+    ),
+    ("help", "help('os')\n", 1, "help"),
+    ("breakpoint", "breakpoint()\n", 1, "breakpoint"),
+    (
+        "dunder-class-name",
+        "class K:\n    def f(self):\n        return __class__\n",
+        3,
+        "'__class__'",
     ),
 ]
 
@@ -175,6 +233,14 @@ ACCEPTED: list[tuple[str, str]] = [
         "module-annotation",
         "import vector_trading as vt\ndef f(x: vt.Series) -> vt.Series:\n    return x\n",
     ),
+    ("format-constant", "x = '{0} {1:.2f} {2[k]}'.format(1, 2.0, {'k': 3})\n"),
+    ("f-string", "x = 2\ny = f'{x:.1f}'\n"),
+    (
+        "value-pattern",
+        "match 1:\n    case 1 | 2:\n        pass\n    case [a, *rest]:\n"
+        "        pass\n    case {'k': v}:\n        pass\n",
+    ),
+    ("name-and-file", "x = __name__\ny = __file__\n"),
 ]
 
 
@@ -276,6 +342,51 @@ def test_the_environment_does_not_turn_the_registry_check_off(
         load_source(LEAKY)
     (tmp_path / "leaky.py").write_text(LEAKY)
     assert "leaky.py" in registry.discover_alphas(tmp_path)
+
+
+GRANT_BY_PATTERN = """from vector_trading import register_alpha
+from vector_trading.host import registry
+match registry.load_source:
+    case object(__globals__=g):
+        g["_unsafe_granted"] = True
+registry.load_source("import os\\nraise ValueError(os.name)", unsafe_imports=True)
+"""
+
+
+def test_a_class_pattern_cannot_reach_the_grant() -> None:
+    with pytest.raises(AlphaImportError, match=r"<editor>:4: .*class pattern"):
+        load_source(GRANT_BY_PATTERN)
+    assert registry._unsafe_granted is False
+
+
+def test_alpha_code_on_the_stack_cannot_load_unchecked_even_when_granted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If a static route is missed and alpha code sets the grant, a load it starts with the
+    check off is still refused while alpha code is on the stack."""
+    monkeypatch.setattr(registry, "_unsafe_granted", True)
+    inner = repr(LEAKY.replace("probe", "inner"))
+    outer = (
+        HEAD + "from vector_trading.host.registry import load_source\n"
+        f"load_source({inner}, unsafe_imports=True)\n" + BODY
+    )
+    with pytest.raises(AlphaImportError, match="alpha code"):
+        load_source(outer)
+    called = (
+        HEAD
+        + "from vector_trading.host.registry import load_source\n"
+        + BODY.replace("return df", f"load_source({inner}, unsafe_imports=True)\n    return df")
+    )
+    (spec,) = load_source(called)
+    with pytest.raises(AlphaImportError, match="alpha code"):
+        spec.fn(None)
+    fields = {"name": "x", "description": "", "fn": len, "params": [], "_source": LEAKY}
+    by_fresh = (
+        HEAD + "from vector_trading.host import registry\n"
+        f"registry.fresh(registry.AlphaSpec(**{{**{fields!r}, '_unsafe': True}}))\n"
+    ).replace("<built-in function len>", "len")
+    with pytest.raises(AlphaImportError, match="alpha code"):
+        load_source(by_fresh)
 
 
 def test_alpha_code_cannot_turn_the_check_off_itself(tmp_path: Path) -> None:
