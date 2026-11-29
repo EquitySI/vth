@@ -92,24 +92,42 @@ def _iso(value: Any) -> Any:
     return value.strftime("%Y-%m-%dT%H:%M:%SZ") if isinstance(value, datetime) else value
 
 
-def iso_table(columns: dict[str, list[Any]] | None) -> dict[str, list[Any]] | None:
-    """``columns`` with every datetime as ISO text. Each distinct datetime is formatted once:
-    the positions frame repeats each bar time once per symbol."""
+def iso_table(
+    columns: dict[str, list[Any]] | None, texts: dict[int, _Texts] | None = None
+) -> dict[str, list[Any]] | None:
+    """``columns`` with every datetime as ISO text and every other value as it is. ``texts``
+    keeps the text of each datetime already formatted, by time zone, for the next table."""
     if columns is None:
         return None
-    texts: dict[tuple[datetime, Any], str] = {}
+    known: dict[int, _Texts] = {} if texts is None else texts
+    return {k: _iso_column(values, known) for k, values in columns.items()}
 
-    def iso(value: datetime) -> str:
-        key = (value, value.tzinfo)  # equal instants in different zones format differently
-        text = texts.get(key)
-        if text is None:
-            text = texts[key] = _iso(value)
+
+class _Texts(dict[Any, Any]):
+    """The ISO text of each datetime of one ``tzinfo`` object, made once per distinct value."""
+
+    def __missing__(self, value: Any) -> Any:
+        text = self[value] = _iso(value)
         return text
 
-    return {
-        k: [iso(v) if isinstance(v, datetime) else v for v in values]
-        for k, values in columns.items()
-    }
+
+def _iso_column(values: list[Any], texts: dict[int, _Texts]) -> list[Any]:
+    """One column of :func:`iso_table`. A column of only datetimes with one ``tzinfo`` object
+    (and ``None``) formats each distinct datetime once: the positions frame repeats each bar
+    time once per symbol, and two datetimes with the same ``tzinfo`` object are equal only when
+    their dates and clock times are, which is all the text shows. ``texts`` holds these texts by
+    the ``id`` of the ``tzinfo``; its datetimes keep that object alive, so the id names no other
+    zone. Any other column with a datetime formats value by value; a column without one is
+    copied."""
+    kinds = set(map(type, values))
+    if not any(issubclass(kind, datetime) for kind in kinds):
+        return list(values)
+    if kinds <= {datetime, type(None)}:
+        zones = {id(value.tzinfo) for value in values if value is not None}
+        if len(zones) == 1:
+            known = texts.setdefault(zones.pop(), _Texts())
+            return list(map(known.__getitem__, values))
+    return [_iso(value) for value in values]
 
 
 #: Most points of ``equity_curve`` in a backtest result (Spec 13 section 5).
@@ -336,10 +354,11 @@ def run_backtest(
         report("store", 90.0, "")
         warnings = instruments_service.sector_warnings(request, df["symbol"].to_list())
         diagnostics = {**result.diagnostics, "alpha_ms": alpha_ms}
+        texts: dict[int, _Texts] = {}
         series = {
-            "equity": iso_table(result.equity),
-            "trades": iso_table(result.trades),
-            "positions": iso_table(result.positions),
+            "equity": iso_table(result.equity, texts),
+            "trades": iso_table(result.trades, texts),
+            "positions": iso_table(result.positions, texts),
         }
         duration = int((time.monotonic() - began) * 1000)
         out = {
