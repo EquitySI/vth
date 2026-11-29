@@ -69,8 +69,8 @@ everything else (README, code comments, the skill file).
 | # | Document | What it defines | Status | Milestone |
 |---|---|---|---|---|
 | 15 | [Paper trading](15_PAPER_TRADING.md) | Feeds (replay, Binance), buffer, simulated broker, loop, order checks, state and control, custom feed and broker extension | Ready | M5 |
-| 16 | [Web UI](16_WEB_UI.md) | Next.js app that calls the CLI: bridge, jobs, pages (including datasets with download, progress and cancel), input rules | Draft | M4 |
-| 17 | [Terminal UI](17_TERMINAL_UI.md) | Optional two-screen monitor | Deferred | M6 |
+| 16 | [Web UI](16_WEB_UI.md) | The first web UI plan (a Next.js app that calls the CLI); its page and input rules still apply | Superseded by [26](26_PYTHON_API_AND_VITE_UI.md) | M4 |
+| 17 | [Terminal UI](17_TERMINAL_UI.md) | The first terminal UI plan (an optional two-screen monitor); the terminal UI is built as `apps/tui` | Superseded by [28](28_CLI_CORE_AND_CLIENTS.md) section 5.1 | M6 |
 | 18 | [Agent skill and setup](18_AGENT_SKILL_AND_SETUP.md) | `setup.sh`, the agent skill, README requirements | Ready | M0, M3 |
 | 29 | [Chat harnesses and agent CLI drivers](29_CHAT_HARNESSES.md) | Chat with coding agent CLIs (Antigravity first, others planned); detection, config, sessions SQLite, streaming send, CLI commands, web and TUI clients | Ready | M3, M4, M5 |
 | 30 | [Mobile remote companion app](30_MOBILE_REMOTE.md) | Mobile companion app (iOS, Android) as a remote for the PC server: pairing, device tokens, `vth serve --remote`, the `mobile` command scope, watching runs, alphas, datasets and paper trading, paper pause, resume and stop, chat | Ready | M4, M5 |
@@ -89,7 +89,7 @@ everything else (README, code comments, the skill file).
 | 20 | [Testing and quality](20_TESTING_AND_QUALITY.md) | Test layout, required tests per kind of code, system invariants, golden tests, coverage, CI | Ready |
 | 21 | [Team workflow](21_TEAM_WORKFLOW.md) | Lanes and file ownership, hot files, task lifecycle, contract change requests, pull request and review checklists, working with AI developers | Ready |
 | 22 | [Roadmap and milestones](22_ROADMAP_AND_MILESTONES.md) | Seven milestones with goals, exit criteria, demo scripts, effort, cut order | Ready |
-| 23 | [Task board](23_TASK_BOARD.md) | 185 tasks in 18 lanes with size, dependencies, owned files and a "done when" check; start order; critical path | Living |
+| 23 | [Task board](23_TASK_BOARD.md) | The first plan: 185 tasks in 19 lanes with size, dependencies, owned files and a "done when" check; start order; critical path. Not ticked since GitHub issues became the task tracker ([Q-12](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | Superseded by GitHub issues |
 | 24 | [Decisions and open questions](24_DECISIONS_AND_OPEN_QUESTIONS.md) | Decision log, questions for the project manager, risks | Living |
 
 ## 3. Status meanings
@@ -101,6 +101,7 @@ everything else (README, code comments, the skill file).
 | **Deferred** | Not planned for now. Kept so the idea is not lost. |
 | **Living** | Updated continuously by its owner. |
 | **Frozen** | Changes only through a contract change request ([21](21_TEAM_WORKFLOW.md), section 6). |
+| **Superseded** | Replaced by the document or tool named next to it. Kept as a record, and for the rules it still holds where the replacing document says so. Do not start tasks from it. |
 
 ## 4. Structure of a feature spec
 

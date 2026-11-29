@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Living document. The project manager owns the list. |
-| **How to use** | Pick a task whose dependencies are done, follow [Spec 21](21_TEAM_WORKFLOW.md), tick the box in the pull request that completes it. |
+| **Status** | **Superseded by GitHub issues** ([Q-12](24_DECISIONS_AND_OPEN_QUESTIONS.md); status meanings in [Spec 00](00_INDEX.md) section 3). This board is the history of the first plan: its boxes show what was ticked until GitHub issues became the task tracker, and it is not ticked or extended any more. |
+| **How to use** | Read it for the first plan's task ids, dependencies, owned files and checks. To work, take a GitHub issue and follow [Spec 21](21_TEAM_WORKFLOW.md) section 5; the pull request closes the issue and leaves this board unchanged. |
 | **Related** | [22 Roadmap](22_ROADMAP_AND_MILESTONES.md), [21 Team workflow](21_TEAM_WORKFLOW.md), [19 Coding rules](19_CODING_RULES.md) |
 
 ---
@@ -12,7 +12,7 @@
 
 | Column | Meaning |
 |---|---|
-| Box | `[ ]` open, `[x]` done. Ticked only in the pull request that completes the task. |
+| Box | `[ ]` open, `[x]` done, as last ticked before GitHub issues replaced the board. A box left open does not mean the work is missing: the GitHub issues and the code say what is built. |
 | ID | Lane code and number. Used in branch names, commit scopes and `TODO(ID)` comments. |
 | Task | What to build. The detail is in the spec section named in the lane header or in the row. |
 | MS | Milestone (`M0` to `M6`). See [Spec 22](22_ROADMAP_AND_MILESTONES.md). |

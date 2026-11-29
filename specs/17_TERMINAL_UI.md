@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Deferred. Optional. Do not start before M5 is accepted. |
+| **Status** | **Superseded by [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.1** ([D-72](24_DECISIONS_AND_OPEN_QUESTIONS.md); status meanings in [Spec 00](00_INDEX.md) section 3): the terminal UI is built as `apps/tui` (Rust, `ratatui` and `crossterm`), a client of the CLI outside the core workspace, started by `vth tui`. The rows below and the rest of this spec describe the first plan and are kept as a record. |
 | **Milestone** | M6 |
 | **Owner lane** | TUI |
 | **Code** | `crates/vt-cli/src/tui/` (Rust, behind the cargo feature `tui`) |
