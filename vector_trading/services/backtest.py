@@ -21,6 +21,7 @@ from vector_trading.services import data as data_service
 from vector_trading.services import instruments as instruments_service
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import window as window_service
+from vector_trading.services.series import downsample
 from vector_trading.services.settings import Settings
 from vector_trading.services.store import Store, new_run_id
 
@@ -95,6 +96,19 @@ def iso_table(columns: dict[str, list[Any]] | None) -> dict[str, list[Any]] | No
     if columns is None:
         return None
     return {k: [_iso(v) for v in values] for k, values in columns.items()}
+
+
+#: Most points of ``equity_curve`` in a backtest result (Spec 13 section 5).
+CURVE_POINTS = 500
+
+
+def equity_curve(equity: dict[str, list[Any]], max_points: int = CURVE_POINTS) -> list[list[Any]]:
+    """``[datetime, equity, drawdown]`` points of an ISO equity table, thinned to at most
+    ``max_points``; the first and last points are always kept."""
+    columns = {k: equity.get(k, []) for k in ("datetime", "equity", "drawdown")}
+    thinned = downsample(columns, "equity", max_points)
+    points = zip(thinned["datetime"], thinned["equity"], thinned["drawdown"], strict=True)
+    return [list(point) for point in points]
 
 
 def _period(result: Any) -> dict[str, Any]:
@@ -203,6 +217,12 @@ def _reused(store: Store, config_hash: str, params: Any) -> dict[str, Any] | Non
         body = json.loads(store.get_artifact(found, params_hash(params), "main", "result"))
     except StoreError:
         return None
+    if "equity_curve" not in body:
+        # A run stored before the field existed: build it from the stored equity series.
+        series = store.get_series(found, "equity")
+        if series is None:
+            return None
+        body["equity_curve"] = equity_curve(series)
     return {**body, "run_id": found, "reused": True}
 
 
@@ -318,6 +338,7 @@ def run_backtest(
             "trades_count": int(result.metrics["trades"] or 0),
             "diagnostics": diagnostics,
             "events": result.events,
+            "equity_curve": equity_curve(series["equity"] or {}),
             "assumptions": [*result.assumptions(), *warnings],
             "duration_ms": duration,
             "saved": bool(save),

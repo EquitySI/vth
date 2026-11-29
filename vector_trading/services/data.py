@@ -219,7 +219,7 @@ def _facts(dataset_id: str, path: Path, shown: Path) -> dict[str, Any]:
         "id": dataset_id,
         "file": shown.name,
         "size_bytes": path.stat().st_size,
-        "modified": datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat(),
+        "modified": _iso(path.stat().st_mtime_ns),
         "fingerprint": fingerprint_file(path),
         "rows": frame.height,
         "valid": not missing,
@@ -254,7 +254,22 @@ def _facts(dataset_id: str, path: Path, shown: Path) -> dict[str, Any]:
 
 
 def _iso(ns: int) -> str:
-    return datetime.fromtimestamp(ns / 1e9, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """UTC nanoseconds as ISO 8601 with ``Z``, to the second (Spec 13 section 5)."""
+    return datetime.fromtimestamp(ns // 1_000_000_000, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def iso_range(column: pl.Series) -> tuple[str | None, str | None]:
+    """First and last time of a ``datetime`` column as ISO 8601 with ``Z``; nulls are skipped.
+
+    A column that holds no times, or times that cannot be read as UTC, gives ``(None, None)``.
+    """
+    try:
+        ns = _utc_ns(column.drop_nulls())
+    except (DataError, pl.exceptions.PolarsError):
+        return None, None
+    if not ns:
+        return None, None
+    return _iso(min(ns)), _iso(max(ns))
 
 
 def list_datasets(settings: Settings) -> list[dict[str, Any]]:

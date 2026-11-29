@@ -478,6 +478,8 @@ def add(app: typer.Typer) -> None:
         """Schema, rows, symbols and date range of a Parquet or CSV file."""
         import polars as pl
 
+        from vector_trading.services import data
+
         if not path.is_file():
             raise ConfigError(f"file '{path}' does not exist.")
         frame = pl.read_parquet(path) if path.suffix == ".parquet" else pl.read_csv(path)
@@ -492,7 +494,7 @@ def add(app: typer.Typer) -> None:
         if "symbol" in frame.columns:
             out["symbols"] = frame["symbol"].n_unique()
         if "datetime" in frame.columns:
-            out["start"], out["end"] = str(frame["datetime"].min()), str(frame["datetime"].max())
+            out["start"], out["end"] = data.iso_range(frame["datetime"])
         text = render.join(
             render.record([(k, v) for k, v in out.items() if k != "columns"]),
             render.table(

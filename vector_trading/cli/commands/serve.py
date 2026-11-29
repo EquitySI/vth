@@ -8,7 +8,7 @@ import threading
 import unicodedata
 import webbrowser
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -41,14 +41,33 @@ def _local(host: str, allow_remote: bool) -> None:
         )
 
 
-def _run_server(env: Env, host: str, port: int, reload: bool) -> None:
+def _check_port(port: int) -> None:
+    if not 1 <= port <= 65535:
+        raise ConfigError("--port must be between 1 and 65535")
+
+
+def _uvicorn(host: str, port: int, **options: Any) -> None:
+    """Run the app with uvicorn. uvicorn exits the process when the server cannot start; that
+    becomes a ``ConfigError``, so ``--json`` still prints one error envelope (Spec 13 section 8)."""
     import uvicorn
 
+    try:
+        uvicorn.run(
+            "vector_trading.server.app:create_app", host=host, port=port, factory=True, **options
+        )
+    except SystemExit as exc:
+        if exc.code in (None, 0):
+            raise
+        raise ConfigError(
+            f"the server could not start on {host}:{port}; the log above gives the cause, such as "
+            "a port already in use. Stop the program on that port or pass another --port."
+        ) from None
+
+
+def _run_server(env: Env, host: str, port: int, reload: bool) -> None:
     if env.settings.home:
         os.environ["VT_HOME"] = str(env.settings.home)
-    uvicorn.run(
-        "vector_trading.server.app:create_app", host=host, port=port, factory=True, reload=reload
-    )
+    _uvicorn(host, port, reload=reload)
 
 
 def _allow_lists(allow_host: list[str], allow_origin: list[str]) -> tuple[list[str], list[str]]:
@@ -187,8 +206,6 @@ def add(app: typer.Typer) -> None:
         """Start the gateway and the web UI (one process)."""
         import ipaddress
 
-        import uvicorn
-
         # The app factory starts the scheduler from this variable (Spec 32 section 8.2); the
         # explicit flag wins over an inherited value.
         if no_scheduler:
@@ -211,6 +228,7 @@ def add(app: typer.Typer) -> None:
 
             final_host = host if host is not None else "127.0.0.1"
             final_port = port if port is not None else 8000
+            _check_port(final_port)
             _local(final_host, allow_remote)
             typer.echo(
                 f"Vector Trading Harness on http://{final_host}:{final_port} "
@@ -230,8 +248,7 @@ def add(app: typer.Typer) -> None:
             raise ConfigError("--reload is not allowed with --remote")
 
         final_port = port if port is not None else 8765
-        if not (1 <= final_port <= 65535):
-            raise ConfigError("--port must be between 1 and 65535")
+        _check_port(final_port)
 
         if name is None:
             server_name = socket.gethostname()[:64]
@@ -346,11 +363,9 @@ def add(app: typer.Typer) -> None:
 
         # Step 7: Run uvicorn
         try:
-            uvicorn.run(
-                "vector_trading.server.app:create_app",
-                host=bind_host,
-                port=final_port,
-                factory=True,
+            _uvicorn(
+                bind_host,
+                final_port,
                 reload=False,
                 proxy_headers=False,
                 server_header=False,
@@ -371,6 +386,7 @@ def add(app: typer.Typer) -> None:
         ] = False,
     ) -> Result:
         """Start the gateway and open the web UI in the browser."""
+        _check_port(port)
         url = f"http://127.0.0.1:{port}"
         if not no_open:
             threading.Timer(1.5, lambda: webbrowser.open(url)).start()
