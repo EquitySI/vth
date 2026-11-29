@@ -51,10 +51,17 @@ def probe(df, w: float = 1.0):
 
 
 @pytest.fixture(autouse=True)
-def _clean() -> Iterator[None]:
+def _clean(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     registry.clear()
+    monkeypatch.setattr(registry, "_unsafe_granted", False)
     yield
     registry.clear()
+
+
+@pytest.fixture
+def granted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As after a person typed --unsafe-imports (``commands/common.py`` grants it)."""
+    monkeypatch.setattr(registry, "_unsafe_granted", True)
 
 
 # -- what the check refuses ----------------------------------------------------------------------
@@ -101,6 +108,27 @@ REFUSED: list[tuple[str, str, int, str]] = [
     ("from-typing-sys", "from typing import sys\n", 1, "'sys'"),
     ("reexport-attr", "from vector_trading.host import registry as r\nr.sys\n", 2, "'sys'"),
     ("reexport-from", "from vector_trading.host.registry import sys\n", 1, "'sys'"),
+    ("module-default", "from vector_trading import ta\ndef f(m=ta):\n    return m\n", 2, "'ta'"),
+    ("module-in-list", "import typing\nms = [typing]\n", 2, "'typing'"),
+    ("module-returned", "import typing\ndef g():\n    return typing\n", 3, "'typing'"),
+    ("module-walrus", "import typing\n(t := typing).sys\n", 2, "'typing'"),
+    ("module-for", "import typing\nfor t in [typing]:\n    pass\n", 2, "'typing'"),
+    ("module-annassign", "import typing\nt: object = typing\n", 2, "'typing'"),
+    ("module-tuple", "import typing\na, b = typing, 1\n", 2, "'typing'"),
+    ("star-reexport", "from vector_trading.host.registry import *\n", 1, "is the module"),
+    ("get-type-hints", "import typing\ntyping.get_type_hints\n", 2, "evaluates text"),
+    ("from-forwardref", "from typing import ForwardRef\n", 1, "evaluates text"),
+    (
+        "set-module-attr",
+        "from vector_trading.host import registry\nregistry.ALLOWED_IMPORTS = frozenset()\n",
+        2,
+        "read only",
+    ),
+    ("aug-module-attr", "import math\nmath.pi += 1\n", 2, "read only"),
+    ("del-module-attr", "import math\ndel math.pi\n", 2, "read only"),
+    ("getattr-dynamic", "def a(df, n='x'):\n    return getattr(df, n)\n", 2, "literal text"),
+    ("getattr-private", "def a(df):\n    return getattr(df, '__class__')\n", 2, "literal"),
+    ("vars-object", "def a(df):\n    return vars(df)\n", 2, "vars"),
     (
         "reexport-dotted",
         "import vector_trading.host.registry\nvector_trading.host.registry.re\n",
@@ -137,10 +165,15 @@ ACCEPTED: list[tuple[str, str]] = [
     ("math", "import math\nx = math.log(2.0)\n"),
     ("typing", "from typing import Literal\nimport typing\nT = typing.Any\n"),
     ("vector-trading", "import vector_trading as vt\nfrom vector_trading import ta, Series\n"),
-    ("getattr-value", "def f(x):\n    return getattr(x, 'close', None)\n"),
-    ("vars-value", "def f(x):\n    return vars(x)\n"),
     ("name-dunder", "x = __name__\n"),
     ("submodule", "from vector_trading import ta\nta.cs_rank\n"),
+    ("getattr-literal", "def f(x):\n    return getattr(x, 'close', None)\n"),
+    ("hasattr-literal", "def f(x):\n    return hasattr(x, 'close')\n"),
+    ("module-copy", "import vector_trading as vt\nt = vt.ta\nr = t.cs_rank\n"),
+    (
+        "module-annotation",
+        "import vector_trading as vt\ndef f(x: vt.Series) -> vt.Series:\n    return x\n",
+    ),
 ]
 
 
@@ -244,6 +277,21 @@ def test_the_environment_does_not_turn_the_registry_check_off(
     assert "leaky.py" in registry.discover_alphas(tmp_path)
 
 
+def test_alpha_code_cannot_turn_the_check_off_itself(tmp_path: Path) -> None:
+    inner = repr(LEAKY.replace("probe", "inner"))
+    outer = (
+        HEAD + "from vector_trading.host.registry import load_source\n"
+        f"load_source({inner}, unsafe_imports=True)\n" + BODY
+    )
+    check_imports(outer, "outer.py")  # a vector_trading function: the static check passes
+    with pytest.raises(AlphaImportError, match="turned off only by --unsafe-imports"):
+        load_source(outer)
+    (tmp_path / "leaky.py").write_text(LEAKY)
+    with pytest.raises(AlphaImportError, match="turned off only"):
+        load_file(tmp_path / "leaky.py", unsafe_imports=True)
+
+
+@pytest.mark.usefixtures("granted")
 def test_the_unsafe_setting_loads_and_is_kept_by_fresh(tmp_path: Path) -> None:
     (spec,) = load_source(LEAKY, unsafe_imports=True)
     assert registry.fresh(spec).name == "probe"

@@ -290,11 +290,13 @@ def unsafe_imports(env: Env, flag: bool) -> bool:
     that start vth.
     """
     from vector_trading.cli import runner
+    from vector_trading.host import registry
 
     if env.command not in UNSAFE_IMPORT_COMMANDS:
         return False
     if flag:
         if runner._typed_local(("--unsafe-imports",)):
+            registry._grant_unsafe_imports()
             return True
         raise ConfigError(
             "--unsafe-imports works only on a command a person types on their own terminal; "
@@ -306,7 +308,10 @@ def unsafe_imports(env: Env, flag: bool) -> bool:
         return False
     if runner._CALL.get() is not None or os.environ.get("VT_BOT_ID"):
         return False
-    return runner._leads_terminal()
+    if not runner._leads_terminal():
+        return False
+    registry._grant_unsafe_imports()
+    return True
 
 
 def run_request(
