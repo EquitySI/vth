@@ -505,7 +505,7 @@ def test_an_unreadable_file_is_a_config_error(home: Path) -> None:
     except PermissionError:
         pass
     try:
-        with pytest.raises(ConfigError, match="cannot be read"):
+        with pytest.raises(ConfigError, match="cannot be read \\(permission denied\\)"):
             instruments_service.read_instruments(path)
     finally:
         path.chmod(0o644)
