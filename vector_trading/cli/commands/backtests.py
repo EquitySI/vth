@@ -344,7 +344,7 @@ def add(app: typer.Typer) -> None:
             )
             return render.join(head, render.table(rows, columns), f"run {data['run_id']}")
 
-        return Result("vt.compare.v1", data, text)
+        return Result("vt.compare.v1", data, text, warnings=list(data.get("warnings") or []))
 
     @cmd(app, "check", "vt.check.v1", stream=True)
     def check(
@@ -718,7 +718,7 @@ def add(app: typer.Typer) -> None:
                 render.warning(summary["warning"]) if summary.get("warning") else "",
             )
 
-        warnings = []
+        warnings = list(result.get("warnings") or [])
         capped = optimize_service.effective_jobs(env.settings, threads)
         if capped < threads:
             warnings.append(

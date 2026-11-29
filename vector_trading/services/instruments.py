@@ -12,8 +12,11 @@ v1). The stored request and ``config_hash`` hold this content, never only the pa
 
 from __future__ import annotations
 
+import csv
 import math
 import os
+import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +32,8 @@ SIZES = ("lot_size", "min_qty", "min_notional")
 NUMBERS = (*SIZES, "tick_size")
 #: The columns kept in the request and in ``config_hash``, besides ``symbol``.
 KEPT = (SECTOR, *SIZES)
+#: Every column name the reader knows; a header equal to one except for case or spaces is an error.
+KNOWN = (SYMBOL, SECTOR, *NUMBERS)
 #: The longest file value an error message repeats.
 SHOWN = 40
 #: The most symbols a warning names.
@@ -38,6 +43,81 @@ NAMED = 10
 def _shown(value: Any) -> str:
     text = str(value)
     return text if len(text) <= SHOWN else text[: SHOWN - 3] + "..."
+
+
+def _near(name: str) -> str:
+    """``name`` without case and surrounding spaces, inner spaces as ``_``."""
+    return "_".join(name.lower().split())
+
+
+def _check_header(names: list[str], label: str) -> None:
+    """Refuse a repeated column name and a name that differs from a known column only by case or
+    spaces; other extra columns are allowed. The errors name headers, never a cell."""
+    repeated = sorted((name, count) for name, count in Counter(names).items() if count > 1)
+    if repeated:
+        listed = "; ".join(f"column '{_shown(n)}' appears {c} times" for n, c in repeated)
+        raise ConfigError(f"{label}: {listed}. Give every column its own name.")
+    near = {_near(k): k for k in KNOWN}
+    for name in names:
+        expected = near.get(_near(name))
+        if expected is not None and name != expected:
+            raise ConfigError(
+                f"{label}: column '{_shown(name)}' looks like '{expected}'. Rename it to "
+                f"'{expected}' (exact case, no spaces) or to a name the table does not use."
+            )
+
+
+def _csv_frame(path: Path, label: str) -> pl.DataFrame:
+    """A CSV file as a table of text columns. Blank lines are skipped; a row with another number
+    of fields than the header is an error (polars would fill or rename silently)."""
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ConfigError(f"{label} is not UTF-8 text. Save it as UTF-8.") from None
+    if "\x00" in text:
+        raise ConfigError(f"{label} is not a valid CSV file (it holds a NUL byte).")
+    reader = csv.reader(text.splitlines(keepends=True))
+    header: list[str] | None = None
+    records: list[list[str]] = []
+    try:
+        for record in reader:
+            if not record:
+                continue
+            if header is None:
+                header = record
+                _check_header(header, label)
+            elif len(record) != len(header):
+                raise ConfigError(
+                    f"{label}: line {reader.line_num} has {len(record)} fields, the header has "
+                    f"{len(header)}. Give every row one value per column (empty is allowed)."
+                )
+            else:
+                records.append(record)
+    except csv.Error:
+        raise ConfigError(f"{label} is not a valid CSV file (line {reader.line_num}).") from None
+    if header is None:
+        raise ConfigError(f"{label} is empty. Write a header row with a 'symbol' column.")
+    columns = {name: [r[i] for r in records] for i, name in enumerate(header)}
+    return pl.DataFrame(columns, schema={name: pl.String for name in header})
+
+
+def _parquet_frame(path: Path, label: str) -> pl.DataFrame:
+    """A Parquet file as stored. The format can hold two columns with one name; polars refuses
+    to read such a file, and the error names the column."""
+    try:
+        frame = pl.read_parquet(path)
+    except pl.exceptions.DuplicateError as exc:
+        found = re.search(r"column with name '(.*)' has more than one occurrence", str(exc))
+        name = f" named '{_shown(found.group(1))}'" if found else " with one name"
+        raise ConfigError(
+            f"{label} has more than one column{name}. Give every column its own name."
+        ) from None
+    except OSError as exc:
+        raise ConfigError(f"{label} cannot be read ({exc.strerror or 'read error'}).") from None
+    except Exception:  # polars reports a malformed file with several error types
+        raise ConfigError(f"{label} is not a valid Parquet file.") from None
+    _check_header(list(frame.columns), label)
+    return frame
 
 
 def _frame(path: Path) -> pl.DataFrame:
@@ -57,18 +137,15 @@ def _frame(path: Path) -> pl.DataFrame:
         )
     try:
         if suffix == ".csv":
-            return pl.read_csv(path, infer_schema=False)
-        return pl.read_parquet(path)
-    except pl.exceptions.NoDataError:
-        raise ConfigError(f"{label} is empty. Write a header row with a 'symbol' column.") from None
+            return _csv_frame(path, label)
+        return _parquet_frame(path, label)
     except OSError as exc:
         raise ConfigError(f"{label} cannot be read ({exc.strerror or 'read error'}).") from None
-    except Exception:  # polars reports a malformed file with several error types
-        kind = "CSV" if suffix == ".csv" else "Parquet"
-        raise ConfigError(f"{label} is not a valid {kind} file.") from None
 
 
 def _text(column: pl.Series, label: str) -> list[str | None]:
+    if isinstance(column.dtype, pl.Categorical | pl.Enum):
+        column = column.cast(pl.String)
     if column.dtype not in (pl.String, pl.Null):
         raise ConfigError(f"{label}: column '{column.name}' must be text, got {column.dtype}.")
     return [None if v is None or not str(v).strip() else str(v).strip() for v in column]
@@ -102,8 +179,7 @@ def read_instruments(path: str | Path) -> dict[str, Any]:
     file = Path(path)
     label = f"--instruments: {file}"
     frame = _frame(file)
-    names = [str(n).strip() for n in frame.columns]
-    frame.columns = names
+    names = list(frame.columns)
     if SYMBOL not in names:
         raise ConfigError(f"{label} has no '{SYMBOL}' column. Its first row must name the columns.")
     if frame.height == 0:
