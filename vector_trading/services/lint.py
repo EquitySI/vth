@@ -38,6 +38,24 @@ def _is_register_alpha(deco: ast.expr) -> bool:
     )
 
 
+def _registered_operators(tree: ast.AST) -> set[str]:
+    """The names of the ``@register_ta("name")`` decorators in the file, read from the text:
+    the operators the file adds to ``ta`` when it loads."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        for deco in node.decorator_list:
+            if not isinstance(deco, ast.Call):
+                continue
+            named = isinstance(deco.func, ast.Name) and deco.func.id == "register_ta"
+            given = [*deco.args[:1], *(k.value for k in deco.keywords if k.arg == "name")]
+            for value in given if named else ():
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    names.add(value.value)
+    return names
+
+
 def lint(source: str) -> list[Diagnostic]:
     """Diagnostics for ``source``, cheapest first: syntax, imports, registration, names, patterns."""
     try:
@@ -49,6 +67,7 @@ def lint(source: str) -> list[Diagnostic]:
         return [_d(spot, "error", "syntax", f"syntax error: {exc.msg}")]
     out: list[Diagnostic] = []
     operators = {s["name"]: s for s in ta.list_operators()}
+    own = _registered_operators(tree)
     blocked = _core.ta.blocked_methods()
 
     # The load-time import check (Spec 11 section 4), one diagnostic per problem it finds.
@@ -124,7 +143,7 @@ def lint(source: str) -> list[Diagnostic]:
             and node.value.id == "ta"
         ):
             spec = operators.get(node.attr)
-            if spec is None:
+            if spec is None and node.attr not in own:
                 close = [n for n in sorted(operators) if n.startswith(node.attr)][
                     :3
                 ] or difflib.get_close_matches(node.attr, list(operators), n=3, cutoff=0.6)

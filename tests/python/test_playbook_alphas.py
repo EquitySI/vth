@@ -195,3 +195,33 @@ def test_relative_strength_never_holds_the_benchmark(settings: Settings) -> None
     }
     assert held
     assert "BTCUSDT" not in held
+
+
+CUSTOM_OPERATOR = (
+    "from vector_trading import DataFrame, Series, register_alpha, register_ta, ta\n\n"
+    "@register_ta({name})\n"
+    "def ts_spread(x: Series, window: int = 5) -> Series:\n"
+    "    return x - ta.ts_sma(x, window)\n\n"
+    "@register_alpha('spread')\n"
+    "def spread(df: DataFrame) -> Series:\n"
+    "    return ta.ts_spread(df['close'])\n"
+)
+
+
+@pytest.mark.parametrize("decorator", ["'ts_spread'", "name='ts_spread'"])
+def test_lint_knows_an_operator_the_file_registers(decorator: str) -> None:
+    from vector_trading.services import lint
+
+    diagnostics = lint.lint(CUSTOM_OPERATOR.format(name=decorator))
+
+    assert diagnostics == []
+    assert "ts_spread" not in ta.CUSTOM
+
+
+def test_lint_still_refuses_an_operator_nobody_registers() -> None:
+    from vector_trading.services import lint
+
+    source = CUSTOM_OPERATOR.format(name="'ts_spread'").replace("ta.ts_spread(", "ta.ts_sprea(")
+
+    codes = [d["code"] for d in lint.lint(source)]
+    assert codes == ["unknown-operator"]
