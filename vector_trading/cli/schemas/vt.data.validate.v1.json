@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "vt.data.validate.v1.json",
   "title": "vt.data.validate.v1",
-  "description": "A valid dataset or file: `vth data validate TARGET --json` (an invalid one is `vt.error.v1`).",
+  "description": "Every problem of a dataset or file: `vth data validate TARGET [--profile ID] --json`. An invalid panel has `valid: false` and exit code 1; a target that cannot be read is `vt.error.v1`.",
   "type": "object",
   "required": [
     "ok",
@@ -21,22 +21,82 @@
       "required": [
         "valid",
         "problems",
-        "problem_count"
+        "problem_count",
+        "error_count",
+        "warning_count"
       ],
       "properties": {
         "valid": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "True when no problem is an error."
         },
         "problems": {
           "type": "array",
+          "maxItems": 100,
+          "description": "The first 100 problems, errors first.",
           "items": {
-            "type": [
-              "object",
-              "string"
-            ]
+            "type": "object",
+            "required": [
+              "rule",
+              "severity",
+              "symbol",
+              "datetime",
+              "message"
+            ],
+            "properties": {
+              "rule": {
+                "enum": [
+                  "missing_column",
+                  "wrong_type",
+                  "null_value",
+                  "duplicate_key",
+                  "non_positive_price",
+                  "high_low_order",
+                  "negative_volume",
+                  "unsupported_adj_factor",
+                  "empty_panel",
+                  "mixed_interval",
+                  "outside_session",
+                  "non_trading_day",
+                  "price_jump",
+                  "stale_symbol",
+                  "short_history"
+                ]
+              },
+              "severity": {
+                "enum": [
+                  "error",
+                  "warning"
+                ]
+              },
+              "symbol": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "datetime": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Bar end, ISO UTC."
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": true
           }
         },
         "problem_count": {
+          "type": "integer",
+          "description": "Every problem, not only the first 100."
+        },
+        "error_count": {
+          "type": "integer"
+        },
+        "warning_count": {
           "type": "integer"
         }
       },
