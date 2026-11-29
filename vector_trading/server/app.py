@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from vector_trading.connectors.service import ConnectorService
 from vector_trading.errors import ConfigError
 from vector_trading.host import discover_alphas
 from vector_trading.server import errors
@@ -36,6 +37,7 @@ from vector_trading.server.routes import (
     cli,
     connectors,
     data,
+    export,
     ohlcv,
     optimizations,
     runs,
@@ -45,6 +47,8 @@ from vector_trading.server.routes import (
 from vector_trading.server.schemas import ErrorResponse
 from vector_trading.services import completion
 from vector_trading.services.bots.scheduler import SchedulerThread
+from vector_trading.services.export import Feed
+from vector_trading.services.export.sources import default_sources
 from vector_trading.services.export_keys import export_dir
 from vector_trading.services.jobs import JobManager
 from vector_trading.services.origins import CallerRules, parse_host_list, parse_origin_list
@@ -128,9 +132,13 @@ def create_app(
         if start_scheduler:
             scheduler_thread = SchedulerThread(cfg.home, host="serve")
             scheduler_thread.start()
+        # Built here, started by the first export request that passes the key check.
+        feed = Feed(default_sources(cfg, lambda: ConnectorService(cfg.home)))
+        app.state.export_feed = feed
         try:
             yield
         finally:
+            feed.stop()
             if scheduler_thread is not None:
                 scheduler_thread.stop()
             ctx.jobs.shutdown()
@@ -157,6 +165,7 @@ def create_app(
     app.state.remote = remote_state
     app.state.export_auth = export_auth
     app.state.get_key_store = export_auth.get_key_store
+    app.state.export_streams = export.StreamLimits()
 
     if remote_state is not None:
         # Remote mode wiring (Spec 30 §3.1, §3.2)
@@ -177,6 +186,8 @@ def create_app(
         v1 = APIRouter(prefix="/api/v1")
         v1.include_router(cli.router)  # gateway /api/v1/cli/*
         v1.include_router(remote_router)  # /api/v1/remote/*
+        v1.include_router(export.router)  # /api/v1/export/*, key holders only
+        v1.include_router(export.catch_all)  # after every other export route
         app.include_router(v1)
         # Note: no CORS middleware, no deprecated REST routes, no static files in remote mode
     else:
@@ -211,6 +222,8 @@ def create_app(
         v1 = APIRouter(prefix="/api/v1")
         v1.include_router(cli.router)
         v1.include_router(connectors.router)
+        v1.include_router(export.router)
+        v1.include_router(export.catch_all)  # after every other export route
         for router in (
             service.api,
             alphas.router,
