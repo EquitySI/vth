@@ -2,8 +2,9 @@
 
 An alpha is a function ``alpha(df, **params) -> Series`` in a Python file. Registration records
 its parameters (name, type, default) read from the signature, so the UI can build a form without
-per-alpha code. Loading a file first checks its imports statically (no pandas, numpy, files,
-network or processes), then executes it in a fresh module; the previous registration of that
+per-alpha code. Loading a file first checks its source statically (Spec 11 section 4: only
+``vector_trading``, ``math``, ``typing`` and ``__future__`` imports, no banned calls, no ``_``
+attributes), then executes it in a fresh module; the previous registration of that
 file is replaced only when the new one loads. :func:`fresh` loads a registered alpha again from
 the source it was loaded from, for a run that must not see values kept by an earlier one.
 """
@@ -13,6 +14,7 @@ from __future__ import annotations
 import ast
 import contextvars
 import hashlib
+import importlib
 import inspect
 import re
 import sys
@@ -27,6 +29,7 @@ from typing import Any
 
 from vector_trading import ta
 from vector_trading.errors import (
+    AlphaError,
     AlphaImportError,
     AlphaNotFoundError,
     ConfigError,
@@ -34,22 +37,21 @@ from vector_trading.errors import (
 )
 from vector_trading.host import recipe as recipe_mod
 
-NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
+NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
-#: Modules an alpha may not import (Spec 11 section 4: alphas are pure functions of ``df``).
-BANNED_IMPORTS = {
-    "pandas": "use the Series and DataFrame passed to the alpha; pandas is not allowed",
-    "numpy": "use Series methods and ta operators; numpy is not allowed",
-    "os": "an alpha must not touch the file system or the environment",
-    "sys": "an alpha must not touch the interpreter",
-    "subprocess": "an alpha must not start processes",
-    "socket": "an alpha must not use the network",
-    "requests": "an alpha must not use the network",
-    "httpx": "an alpha must not use the network",
-    "urllib": "an alpha must not use the network",
-    "pathlib": "an alpha must not touch the file system",
-    "shutil": "an alpha must not touch the file system",
-}
+#: The only modules an alpha may import (Spec 11 section 4), by their top-level name.
+ALLOWED_IMPORTS = frozenset({"vector_trading", "math", "typing", "__future__"})
+
+#: Builtins an alpha may not call or use as a value (Spec 11 section 4; ``locals`` and a bare
+#: ``vars()`` give the same as ``globals``).
+BANNED_CALLS = frozenset({"eval", "exec", "compile", "open", "__import__", "globals", "locals"})
+
+#: Builtins refused when their first argument is a module, or when used as a value (Spec 11
+#: section 4 names ``getattr``; the others read or change a module's attributes the same way).
+MODULE_CALLS = frozenset({"getattr", "setattr", "delattr", "vars"})
+
+#: Module-level names that hand out the builtins or the import machinery.
+BANNED_NAMES = frozenset({"__builtins__", "__loader__", "__spec__"})
 
 
 @dataclass(frozen=True)
@@ -79,10 +81,33 @@ class AlphaSpec:
     extra: dict[str, Any] = field(default_factory=dict)
     # The source text the alpha was loaded from; None for an alpha registered by an import.
     _source: str | None = field(default=None, repr=False, compare=False)
+    # True when the source was loaded with the import check off (--unsafe-imports).
+    _unsafe: bool = field(default=False, repr=False, compare=False)
 
     @property
     def defaults(self) -> dict[str, Any]:
         return {p.name: p.default for p in self.params}
+
+    def bind(self, **overrides: Any) -> Callable[[Any], Any]:
+        """``alpha(df)`` with the defaults and ``overrides``; text values (from the CLI) are
+        converted by the declared type (Spec 11 section 2)."""
+        by_name = {p.name: p for p in self.params}
+        unknown = sorted(set(overrides) - set(by_name))
+        if unknown:
+            valid = ", ".join(sorted(by_name)) or "none"
+            raise AlphaError(
+                f"alpha '{self.name}' has no parameter {', '.join(map(repr, unknown))}. "
+                f"Valid parameters: {valid}."
+            )
+        values = self.defaults
+        for key, raw in overrides.items():
+            values[key] = _convert(by_name[key], raw)
+        fn = self.fn
+
+        def bound(df: Any) -> Any:
+            return fn(df, **values)
+
+        return bound
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -98,6 +123,41 @@ class AlphaSpec:
                 for p in self.params
             ],
         }
+
+
+_TRUE = frozenset({"true", "1", "yes", "on"})
+_FALSE = frozenset({"false", "0", "no", "off"})
+
+
+def _convert(param: ParamSpec, raw: Any) -> Any:
+    """``raw`` as the declared type of ``param``; ``ConfigError`` when it does not convert."""
+    kind = param.type
+    try:
+        if kind == "choice":
+            for choice in param.choices or ():
+                if raw == choice or (isinstance(raw, str) and raw == str(choice)):
+                    return choice
+        elif isinstance(raw, str):
+            text = raw.strip()
+            if kind == "int":
+                return int(text)
+            if kind == "float":
+                return float(text)
+            if kind == "bool" and text.lower() in _TRUE | _FALSE:
+                return text.lower() in _TRUE
+            if kind == "str":
+                return raw
+        elif isinstance(raw, bool):
+            if kind == "bool":
+                return raw
+        elif kind == "int" and isinstance(raw, int):
+            return raw
+        elif kind == "float" and isinstance(raw, int | float):
+            return float(raw)
+    except ValueError:
+        pass
+    allowed = f" One of: {', '.join(map(str, param.choices or ()))}." if kind == "choice" else ""
+    raise ConfigError(f"parameter '{param.name}' expects {kind}, got {raw!r}.{allowed}")
 
 
 ALPHAS: dict[str, AlphaSpec] = {}
@@ -125,8 +185,8 @@ def _param_type(annotation: Any, default: Any) -> tuple[str, tuple[Any, ...] | N
         return "float", None
     if isinstance(default, str):
         return "str", None
-    raise ConfigError(
-        f"alpha parameter has unsupported type {annotation!r}. Use int, float, bool, str or "
+    raise AlphaError(
+        f"has unsupported type {annotation!r}. Use int, float, bool, str or "
         "Literal[...] with a default so the parameter form can be built."
     )
 
@@ -142,11 +202,14 @@ def params_of(fn: Callable[..., Any]) -> list[ParamSpec]:
     out: list[ParamSpec] = []
     for p in parameters[1:]:
         if p.default is inspect.Parameter.empty:
-            raise ConfigError(
+            raise AlphaError(
                 f"alpha parameter '{p.name}' has no default. Give every parameter after df a "
                 f"default, for example {p.name}: int = 20."
             )
-        kind, choices = _param_type(p.annotation, p.default)
+        try:
+            kind, choices = _param_type(p.annotation, p.default)
+        except AlphaError as exc:
+            raise AlphaError(f"alpha parameter '{p.name}' {exc}") from None
         out.append(ParamSpec(p.name, kind, p.default, choices))
     return out
 
@@ -192,7 +255,7 @@ def register_alpha(
         if not NAME_RE.match(alpha_name):
             raise ConfigError(
                 f"alpha name '{alpha_name}' is invalid. Use lower-case letters, digits and "
-                "underscores, starting with a letter (2 to 64 characters)."
+                "underscores, starting with a letter."
             )
         spec = AlphaSpec(
             name=alpha_name,
@@ -208,12 +271,22 @@ def register_alpha(
         if collector is not None:
             collector.append(spec)
         else:
-            if alpha_name in ALPHAS:
-                raise DuplicateAlphaError(f"alpha '{alpha_name}' is already registered.")
+            here = _code_file(fn)
+            known = ALPHAS.get(alpha_name)
+            if known is not None and (known.file or _code_file(known.fn)) != here:
+                raise DuplicateAlphaError(
+                    f"alpha '{alpha_name}' is registered in {known.file or _code_file(known.fn)} "
+                    f"and again in {here}. Rename one of them."
+                )
             ALPHAS[alpha_name] = spec
         return fn
 
     return decorator
+
+
+def _code_file(fn: Callable[..., Any]) -> str:
+    code = getattr(fn, "__code__", None)
+    return str(code.co_filename) if code is not None else "<unknown>"
 
 
 def get_alpha(name: str) -> AlphaSpec:
@@ -232,28 +305,244 @@ def list_alphas() -> list[AlphaSpec]:
     return [ALPHAS[n] for n in sorted(ALPHAS)]
 
 
+@dataclass(frozen=True)
+class ImportProblem:
+    """One thing the import check refuses, where it is and the lint code it reports as."""
+
+    line: int
+    column: int
+    end_line: int
+    end_column: int
+    code: str  # "banned-import" | "banned-call" | "private-access" | "module-access"
+    message: str
+
+
+def _resolve(module: str) -> Any:
+    """The module ``module`` under an allowed top-level name, imported, or None."""
+    if module.split(".")[0] not in ALLOWED_IMPORTS:
+        return None
+    try:
+        return importlib.import_module(module)
+    except ImportError:
+        return None
+
+
+def _member(owner: Any, name: str) -> Any:
+    """``owner.name`` read without running code, or a submodule of a package; None when
+    absent."""
+    try:
+        return inspect.getattr_static(owner, name)
+    except AttributeError:
+        pass
+    if isinstance(owner, types.ModuleType):
+        return _resolve(f"{owner.__name__}.{name}")
+    return None
+
+
+def _outside(value: Any) -> str | None:
+    """The name of ``value`` when it is a module outside the allowed list, else None."""
+    if isinstance(value, types.ModuleType):
+        name = value.__name__
+        if name.split(".")[0] not in ALLOWED_IMPORTS:
+            return name
+    return None
+
+
+class _Checker:
+    """Walk one parsed source and collect every :class:`ImportProblem`.
+
+    Names bound by an import (and plain ``a = b`` copies of them) are followed to the real
+    objects of the allowed modules, so a module outside the list reached through an allowed one
+    (``typing.sys``, a ``vector_trading`` module's ``os``) is refused like an import of it.
+    Bindings ignore scope: a name bound to a module anywhere counts everywhere.
+    """
+
+    def __init__(self, tree: ast.Module) -> None:
+        self.tree = tree
+        self.bound: dict[str, list[Any]] = {}
+        self.problems: list[ImportProblem] = []
+
+    def add(self, node: ast.AST, code: str, message: str) -> None:
+        line = getattr(node, "lineno", 1)
+        col = getattr(node, "col_offset", 0)
+        self.problems.append(
+            ImportProblem(
+                line, col, getattr(node, "end_lineno", line) or line,
+                getattr(node, "end_col_offset", col + 1) or col + 1, code, message,
+            )
+        )  # fmt: skip
+
+    def bind(self, name: str, value: Any) -> None:
+        if value is not None:
+            self.bound.setdefault(name, []).append(value)
+
+    def value(self, node: ast.expr) -> list[Any]:
+        """The objects an expression may be: a bound name and its attributes, else []."""
+        if isinstance(node, ast.Name):
+            return self.bound.get(node.id, [])
+        if isinstance(node, ast.Attribute):
+            out = [_member(owner, node.attr) for owner in self.value(node.value)]
+            return [v for v in out if v is not None]
+        return []
+
+    def collect(self) -> None:
+        nodes = list(ast.walk(self.tree))
+        for node in nodes:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    target = _resolve(alias.name)
+                    if alias.asname:
+                        self.bind(alias.asname, target)
+                    else:
+                        self.bind(alias.name.split(".")[0], _resolve(alias.name.split(".")[0]))
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                owner = _resolve(node.module)
+                for alias in node.names:
+                    if owner is not None and alias.name != "*":
+                        self.bind(alias.asname or alias.name, _member(owner, alias.name))
+        changed = True
+        while changed:  # plain copies (r = registry), until nothing new is bound
+            changed = False
+            for node in nodes:
+                if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                    target = node.targets[0]
+                    if isinstance(target, ast.Name) and not self.bound.get(target.id):
+                        found = self.value(node.value)
+                        if found:
+                            self.bound[target.id] = found
+                            changed = True
+
+    def import_(self, node: ast.Import | ast.ImportFrom) -> None:
+        if isinstance(node, ast.ImportFrom) and node.level > 0:
+            self.add(
+                node, "banned-import",
+                "a relative import is not allowed in an alpha: import only vector_trading, "
+                "math, typing or __future__.",
+            )  # fmt: skip
+            return
+        modules = (
+            [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+        )
+        for module in modules:
+            if module.split(".")[0] not in ALLOWED_IMPORTS:
+                self.add(
+                    node, "banned-import",
+                    f"import of '{module}' is not allowed in an alpha: import only "
+                    "vector_trading, math, typing or __future__ (vth --unsafe-imports turns "
+                    "this check off).",
+                )  # fmt: skip
+            elif any(part.startswith("_") for part in module.split(".")[1:]):
+                self.add(
+                    node, "private-access",
+                    f"import of '{module}' is not allowed in an alpha: names starting with _ "
+                    "are not part of the alpha API.",
+                )  # fmt: skip
+        if isinstance(node, ast.ImportFrom) and node.module:
+            owner = _resolve(node.module)
+            for alias in node.names:
+                if alias.name.startswith("_"):
+                    self.add(
+                        node, "private-access",
+                        f"'{alias.name}' from '{node.module}' is not allowed in an alpha: names "
+                        "starting with _ are not part of the alpha API.",
+                    )  # fmt: skip
+                    continue
+                reached = _outside(_member(owner, alias.name)) if owner is not None else None
+                if reached:
+                    self._reached(node, reached, f"{node.module}.{alias.name}")
+
+    def _reached(self, node: ast.AST, module: str, path: str) -> None:
+        self.add(
+            node, "module-access",
+            f"'{path}' is the module '{module}', which is not allowed in an alpha: import only "
+            "vector_trading, math, typing or __future__.",
+        )  # fmt: skip
+
+    def check_name(self, node: ast.Name, parents: dict[ast.AST, ast.AST]) -> None:
+        name = node.id
+        if not isinstance(node.ctx, ast.Load):
+            return
+        if name in BANNED_NAMES:
+            self.add(node, "private-access", f"'{name}' is not allowed in an alpha.")
+            return
+        if name not in BANNED_CALLS and name not in MODULE_CALLS:
+            return
+        call = parents.get(node)
+        if not isinstance(call, ast.Call) or call.func is not node:
+            self.add(node, "banned-call", f"'{name}' is not allowed in an alpha as a value.")
+            return
+        if name in BANNED_CALLS:
+            self.add(node, "banned-call", f"{name}() is not allowed in an alpha.")
+            return
+        if not call.args:
+            if name == "vars":
+                self.add(node, "banned-call", "vars() is not allowed in an alpha.")
+            return
+        first = call.args[0]
+        if any(isinstance(v, types.ModuleType) for v in self.value(first)):
+            self.add(
+                node, "banned-call",
+                f"{name}() on a module is not allowed in an alpha: use the module's names "
+                "directly.",
+            )  # fmt: skip
+
+    def attribute(self, node: ast.Attribute) -> None:
+        if node.attr.startswith("_"):
+            self.add(
+                node, "private-access",
+                f"attribute '{node.attr}' is not allowed in an alpha: names starting with _ are "
+                "not part of the alpha API.",
+            )  # fmt: skip
+            return
+        for owner in self.value(node.value):
+            reached = _outside(_member(owner, node.attr))
+            if reached:
+                self._reached(node, reached, ast.unparse(node))
+                return
+
+    def run(self) -> list[ImportProblem]:
+        self.collect()
+        parents = {
+            child: parent
+            for parent in ast.walk(self.tree)
+            for child in ast.iter_child_nodes(parent)
+        }
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Import | ast.ImportFrom):
+                self.import_(node)
+            elif isinstance(node, ast.Name):
+                self.check_name(node, parents)
+            elif isinstance(node, ast.Attribute):
+                self.attribute(node)
+        return sorted(self.problems, key=lambda p: (p.line, p.column, p.end_line, p.end_column))
+
+
+def import_problems(source: str | ast.Module) -> list[ImportProblem]:
+    """Every problem the import check finds in ``source`` (parsed), in source order.
+
+    ``check_imports`` raises on the first; ``services/lint.py`` reports each one.
+    Raises ``SyntaxError`` when ``source`` text does not parse.
+    """
+    tree = source if isinstance(source, ast.Module) else ast.parse(source)
+    return _Checker(tree).run()
+
+
 def check_imports(source: str, filename: str = "<alpha>") -> None:
-    """Raise ``AlphaImportError`` when the source cannot be parsed or imports a banned module."""
+    """Raise ``AlphaImportError`` when the source cannot be parsed or breaks the import check
+    (Spec 11 section 4), naming the line of the first problem. A lint, not a sandbox (D-13)."""
     try:
         tree = ast.parse(source, filename=filename)
     except SyntaxError as exc:
         raise AlphaImportError(
             f"{filename}:{exc.lineno}: syntax error: {exc.msg}. Fix the syntax and save again."
         ) from exc
-    for node in ast.walk(tree):
-        modules: list[str] = []
-        if isinstance(node, ast.Import):
-            modules = [a.name for a in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-            modules = [node.module]
-        for module in modules:
-            root = module.split(".")[0]
-            if root in BANNED_IMPORTS:
-                line = getattr(node, "lineno", 1)
-                raise AlphaImportError(
-                    f"{filename}:{line}: import of '{module}' is not allowed in an alpha: "
-                    f"{BANNED_IMPORTS[root]}."
-                )
+    problems = import_problems(tree)
+    if problems:
+        first = problems[0]
+        more = f" (and {len(problems) - 1} more; vth alphas lint lists them)"
+        raise AlphaImportError(
+            f"{filename}:{first.line}: {first.message}" + (more if len(problems) > 1 else "")
+        )
 
 
 def source_hash(source: str) -> str:
@@ -271,10 +560,14 @@ def _collecting() -> Iterator[list[AlphaSpec]]:
         _COLLECT.reset(token)
 
 
-def load_source(source: str, filename: str = "<editor>") -> list[AlphaSpec]:
+def load_source(
+    source: str, filename: str = "<editor>", *, unsafe_imports: bool = False
+) -> list[AlphaSpec]:
     """Execute alpha ``source`` in a fresh module and return what it registers, **without**
-    changing the global registry (used to run unsaved editor text and to validate a save)."""
-    check_imports(source, filename)
+    changing the global registry (used to run unsaved editor text and to validate a save).
+    The import check runs first unless ``unsafe_imports`` (``--unsafe-imports``) is True."""
+    if not unsafe_imports:
+        check_imports(source, filename)
     module = types.ModuleType(f"_alpha_{source_hash(source)}")
     module.__file__ = filename
     code = compile(source, filename, "exec")
@@ -283,7 +576,7 @@ def load_source(source: str, filename: str = "<editor>") -> list[AlphaSpec]:
         with _collecting() as found:
             try:
                 exec(code, module.__dict__)  # noqa: S102 - the user's own alpha code (Spec 26, D-56)
-            except (AlphaImportError, ConfigError, DuplicateAlphaError):
+            except (AlphaError, ConfigError):
                 raise
             except Exception as exc:
                 raise AlphaImportError(
@@ -292,11 +585,18 @@ def load_source(source: str, filename: str = "<editor>") -> list[AlphaSpec]:
                 ) from exc
     finally:
         sys.modules.pop(module.__name__, None)
+    names = [spec.name for spec in found]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        raise DuplicateAlphaError(
+            f"alpha '{twice[0]}' is registered twice in {filename}. Rename one of them."
+        )
     digest = source_hash(source)
     for spec in found:
         spec.file = filename if filename != "<editor>" else None
         spec.source_hash = digest
         spec._source = source
+        spec._unsafe = unsafe_imports
     return found
 
 
@@ -333,11 +633,12 @@ def _restore_operators(operators: dict[str, Callable[..., Any]]) -> None:
 
 def fresh(spec: AlphaSpec) -> AlphaSpec:
     """``spec`` loaded again by :func:`load_source` from the source text it was loaded from
-    (never from the file on disk), in a new module. No value an earlier run kept in the module,
-    a function attribute, a closure or a custom operator defined in that module reaches a run of
-    the returned spec. The custom operators defined in the module are registered again from the
-    new module; the alpha registry is not changed. An alpha registered by an import, not loaded
-    from source, is returned as it is."""
+    (never from the file on disk), in a new module, with the import check as it was loaded
+    (on, unless the spec was loaded with ``unsafe_imports``). No value an earlier run kept in
+    the module, a function attribute, a closure or a custom operator defined in that module
+    reaches a run of the returned spec. The custom operators defined in the module are
+    registered again from the new module; the alpha registry is not changed. An alpha registered
+    by an import, not loaded from source, is returned as it is."""
     source = spec._source
     if source is None:
         return spec
@@ -346,7 +647,7 @@ def fresh(spec: AlphaSpec) -> AlphaSpec:
         own = _own_operators(spec.module)
         _forget_operators(list(own))
         try:
-            found = load_source(source, filename)
+            found = load_source(source, filename, unsafe_imports=spec._unsafe)
         except Exception:
             _restore_operators(own)
             raise
@@ -359,17 +660,18 @@ def fresh(spec: AlphaSpec) -> AlphaSpec:
     )
 
 
-def load_file(path: Path | str) -> list[AlphaSpec]:
+def load_file(path: Path | str, *, unsafe_imports: bool = False) -> list[AlphaSpec]:
     """Load an alpha file and register its alphas, replacing that file's earlier registration.
     On any error the previous registration stays."""
     path = Path(path)
     source = path.read_text(encoding="utf-8")
-    found = load_source(source, filename=str(path))
+    found = load_source(source, filename=str(path), unsafe_imports=unsafe_imports)
     names = [s.name for s in found]
     for other, spec in ALPHAS.items():
         if other in names and spec.file != str(path):
+            first = spec.file or _code_file(spec.fn)
             raise DuplicateAlphaError(
-                f"alpha '{other}' is already registered from {spec.file}. Rename one of them."
+                f"alpha '{other}' is registered in {first} and again in {path}. Rename one of them."
             )
     for stale in [n for n, s in ALPHAS.items() if s.file == str(path)]:
         ALPHAS.pop(stale)
@@ -378,7 +680,7 @@ def load_file(path: Path | str) -> list[AlphaSpec]:
     return found
 
 
-def discover_alphas(directory: Path | str) -> dict[str, str]:
+def discover_alphas(directory: Path | str, *, unsafe_imports: bool = False) -> dict[str, str]:
     """Load every ``*.py`` file in ``directory``; returns ``{file name: error text}`` for the
     files that failed (the others are registered)."""
     errors: dict[str, str] = {}
@@ -386,7 +688,7 @@ def discover_alphas(directory: Path | str) -> dict[str, str]:
         if path.name.startswith("_"):
             continue
         try:
-            load_file(path)
+            load_file(path, unsafe_imports=unsafe_imports)
         except Exception as exc:
             errors[path.name] = str(exc)
     return errors

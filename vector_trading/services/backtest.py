@@ -111,8 +111,9 @@ def resolve_alpha(settings: Settings, request: dict[str, Any]) -> Any:
     """The alpha to run: the unsaved ``source`` if given, otherwise the registered file."""
     name = request.get("alpha")
     source = request.get("source")
+    unsafe = request.get("unsafe_imports") is True  # set only by a person's own CLI call
     if source:
-        found = load_source(source, "<editor>")
+        found = load_source(source, "<editor>", unsafe_imports=unsafe)
         if not found:
             raise AlphaNotFoundError(
                 "the editor text registers no alpha. Decorate a function with @register_alpha."
@@ -122,7 +123,7 @@ def resolve_alpha(settings: Settings, request: dict[str, Any]) -> Any:
     if not name:
         raise ConfigError("a backtest needs an 'alpha' name or a 'source'.")
     if name not in registry.ALPHAS:
-        registry.discover_alphas(settings.alphas_dir)
+        registry.discover_alphas(settings.alphas_dir, unsafe_imports=unsafe)
     return get_alpha(name)
 
 

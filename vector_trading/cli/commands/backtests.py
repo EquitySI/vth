@@ -211,6 +211,7 @@ def add(app: typer.Typer) -> None:
         ] = False,
         no_save: Annotated[bool, typer.Option("--no-save", help="Do not store the run.")] = False,
         rerun: Rerun = False,
+        unsafe_imports: c.UnsafeImports = False,
     ) -> Result:
         """Run one backtest and store it."""
         from vector_trading.services import backtest as backtest_service
@@ -234,6 +235,7 @@ def add(app: typer.Typer) -> None:
             slippage_bps=slippage_bps,
             flags=flags,
             instruments=instruments,
+            unsafe=unsafe_imports,
         )
         if no_check:
             request["config"]["check"] = False
@@ -386,6 +388,7 @@ def add(app: typer.Typer) -> None:
         ] = False,
         atol: Annotated[float, typer.Option("--atol", help="Absolute tolerance.")] = 1e-9,
         rtol: Annotated[float, typer.Option("--rtol", help="Relative tolerance.")] = 1e-6,
+        unsafe_imports: c.UnsafeImports = False,
     ) -> Result:
         """Prefix test and lookback measurement (Spec 06): exit 3 unless the report is ok."""
         from vector_trading.services import check as check_service
@@ -403,6 +406,7 @@ def add(app: typer.Typer) -> None:
             config=None,
             risk=None,
             sectors=None,
+            unsafe=unsafe_imports,
         )
         request["check"] = {
             "samples": samples,
@@ -479,6 +483,7 @@ def add(app: typer.Typer) -> None:
         sectors: str | None,
         flags: dict[str, Any],
         instruments: str | None = None,
+        unsafe: bool = False,
     ) -> dict[str, Any]:
         """The optimize request: the experiment file (when ``--config`` names a ``.yaml`` or
         ``.yml`` file) with the flags over it, then the defaults of Spec 13 section 4.4."""
@@ -511,6 +516,7 @@ def add(app: typer.Typer) -> None:
             instruments=pick(instruments, "instruments"),
             instruments_from=experiment if instruments is None else None,
             source_from=experiment if source is None else None,
+            unsafe=unsafe,
         )
         request["config"] = {**exp.get("backtest", {}), **request["config"]}
         request["risk"] = {**exp.get("risk", {}), **request["risk"]}
@@ -607,6 +613,7 @@ def add(app: typer.Typer) -> None:
         stop_execution: c.StopExec = None,
         max_drawdown: c.MaxDd = None,
         rerun: Rerun = False,
+        unsafe_imports: c.UnsafeImports = False,
     ) -> Result:
         """Sweep alpha parameters with a train/test split."""
         from vector_trading.services import backtest as backtest_service
@@ -638,6 +645,7 @@ def add(app: typer.Typer) -> None:
             sectors,
             flags,
             instruments,
+            unsafe_imports,
         )
         threads = request.pop("jobs")
         if preview:

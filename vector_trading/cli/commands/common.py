@@ -1,6 +1,7 @@
 """Option types and helpers shared by the command modules."""
 
 import json
+import os
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -139,6 +140,13 @@ Param = Annotated[
 From = Annotated[str | None, typer.Option("--from", help="First bar, YYYY-MM-DD or ISO.")]
 To = Annotated[str | None, typer.Option("--to", help="Last bar, YYYY-MM-DD or ISO.")]
 Symbols = Annotated[str | None, typer.Option("--symbols", help="Comma-separated symbols.")]
+UnsafeImports = Annotated[
+    bool,
+    typer.Option(
+        "--unsafe-imports",
+        help="Turn the strategy import check off (only on a command you type yourself).",
+    ),
+]
 Config = Annotated[
     str | None, typer.Option("--config", help="Backtest config as JSON, @file or - (stdin).")
 ]
@@ -267,6 +275,40 @@ def _local_source(source: str, experiment: str | None) -> None:
     )
 
 
+#: The commands whose run may turn the import check off (Spec 13 section 4.1).
+UNSAFE_IMPORT_COMMANDS = frozenset({"backtest", "check", "optimize"})
+
+
+def unsafe_imports(env: Env, flag: bool) -> bool:
+    """True when this run turns the strategy import check off (Spec 11 section 4).
+
+    ``--unsafe-imports`` or ``VT_UNSAFE_IMPORTS=1`` count only on a command of
+    :data:`UNSAFE_IMPORT_COMMANDS` a person typed on their own terminal: no gateway call, no
+    ``VT_BOT_ID``, this process in the foreground of its terminal (``runner._typed_local``).
+    The flag from any other caller is refused; the environment from any other caller is
+    ignored, so the check stays on for the gateway, the server, the phone, bots and programs
+    that start vth.
+    """
+    from vector_trading.cli import runner
+
+    if env.command not in UNSAFE_IMPORT_COMMANDS:
+        return False
+    if flag:
+        if runner._typed_local(("--unsafe-imports",)):
+            return True
+        raise ConfigError(
+            "--unsafe-imports works only on a command a person types on their own terminal; "
+            "the gateway, the server and its jobs, bots, the phone and programs that start vth "
+            "cannot turn the import check off. Remove the flag and import only vector_trading, "
+            "math, typing or __future__."
+        )
+    if os.environ.get("VT_UNSAFE_IMPORTS") != "1":
+        return False
+    if runner._CALL.get() is not None or os.environ.get("VT_BOT_ID"):
+        return False
+    return runner._leads_terminal()
+
+
 def run_request(
     env: Env,
     *,
@@ -288,16 +330,20 @@ def run_request(
     instruments: str | None = None,
     instruments_from: str | None = None,
     source_from: str | None = None,
+    unsafe: bool = False,
 ) -> dict[str, Any]:
     """The request dict the services take, from the options of a run command.
 
     ``instruments_from`` and ``source_from`` are the experiment file an ``instruments`` or
     ``source`` key came from (None for the flag). The instruments table, the alpha file and
     every ``@file`` are read only on a local call (:func:`local_instruments`,
-    :func:`local_file`); all of them are checked before any file is read.
+    :func:`local_file`); all of them are checked before any file is read. ``unsafe`` is the
+    ``--unsafe-imports`` flag; a run that turns the import check off (:func:`unsafe_imports`)
+    has ``unsafe_imports: True`` in its request, which is stored with the run.
     """
     if not alpha and source is None:
         raise ConfigError("name an alpha with --alpha, or an alpha file with --source.")
+    off = unsafe_imports(env, unsafe)
     if instruments is not None:
         local_instruments(env, instruments, instruments_from)
     if source is not None and source != "-":
@@ -326,6 +372,8 @@ def run_request(
         "config": cfg,
         "risk": risk_cfg,
     }
+    if off:
+        request["unsafe_imports"] = True
     if source is not None:
         try:
             request["source"] = env.stdin_text() if source == "-" else Path(source).read_text()

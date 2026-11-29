@@ -1,0 +1,573 @@
+"""The import check of Spec 11 section 4 and its off switch (issue 356).
+
+A strategy's source is parsed and checked before it runs, on every load path: a file, inline
+source, the editor, ``vth alphas lint``, the server, the gateway and the look-ahead check's
+fresh load (``registry.fresh``). Imports outside ``vector_trading``, ``math``, ``typing`` and
+``__future__`` are refused, as are the banned calls and ``_`` attributes. The check is a lint,
+not a sandbox (D-13): these tests show which routes it refuses, not that none is left.
+
+``--unsafe-imports`` (on ``backtest``, ``check`` and ``optimize``) and ``VT_UNSAFE_IMPORTS=1``
+turn it off only for a command a person typed on their own terminal; the run then records
+``unsafe_imports: true``. The gateway, the server, a bot and a program that starts ``vth``
+cannot turn it off, and ``paper`` has no such flag.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+import pytest
+
+pytest.importorskip(
+    "vector_trading._core", reason="the Rust extension is not built (see crates/vt-py)"
+)
+
+from typer.testing import CliRunner
+
+from vector_trading.cli.main import app
+from vector_trading.errors import AlphaImportError
+from vector_trading.host import registry
+from vector_trading.host.registry import check_imports, load_file, load_source
+from vector_trading.services import lint
+from vector_trading.services.settings import Settings
+
+ROOT = Path(__file__).resolve().parents[2]
+HEAD = "from vector_trading import register_alpha\n"
+BODY = """
+
+@register_alpha("probe")
+def probe(df, w: float = 1.0):
+    return df["close"] * 0.0 + w
+"""
+
+
+@pytest.fixture(autouse=True)
+def _clean() -> Iterator[None]:
+    registry.clear()
+    yield
+    registry.clear()
+
+
+# -- what the check refuses ----------------------------------------------------------------------
+
+# (id, source, the line the error names, a fragment of the message)
+REFUSED: list[tuple[str, str, int, str]] = [
+    ("import-polars", "import polars\n", 1, "'polars'"),
+    ("import-numpy", "x = 1\nimport numpy as np\n", 2, "'numpy'"),
+    ("import-os", "import os\n", 1, "'os'"),
+    ("import-os-path", "import os.path\n", 1, "'os.path'"),
+    ("from-os", "from os import path\n", 1, "'os'"),
+    ("import-json", "import json\n", 1, "'json'"),
+    ("import-builtins", "import builtins\n", 1, "'builtins'"),
+    ("relative", "from . import sibling\n", 1, "relative"),
+    ("relative-named", "from .sibling import x\n", 1, "relative"),
+    ("nested-import", "def f():\n    import os\n", 2, "'os'"),
+    ("class-import", "class K:\n    import socket\n", 2, "'socket'"),
+    ("open", "open('/dev/null')\n", 1, "open"),
+    ("eval", "eval('1')\n", 1, "eval"),
+    ("exec", "exec('x = 1')\n", 1, "exec"),
+    ("compile", "compile('1', 'f', 'eval')\n", 1, "compile"),
+    ("dunder-import", "__import__('os')\n", 1, "__import__"),
+    ("globals", "g = globals()\n", 1, "globals"),
+    ("locals", "g = locals()\n", 1, "locals"),
+    ("vars-no-arg", "g = vars()\n", 1, "vars"),
+    ("eval-alias", "f = eval\nf('1')\n", 1, "eval"),
+    ("open-as-value", "fs = [open]\n", 1, "open"),
+    ("lambda-eval", "f = lambda s: eval(s)\n", 1, "eval"),
+    ("nested-open", "def f():\n    def g():\n        return open('x')\n", 3, "open"),
+    ("builtins-name", "b = __builtins__\n", 1, "__builtins__"),
+    ("builtins-subscript", "__builtins__['exec']('x = 1')\n", 1, "__builtins__"),
+    ("loader", "x = __loader__\n", 1, "__loader__"),
+    ("getattr-module", "import math\ngetattr(math, 'pi')\n", 2, "getattr"),
+    ("getattr-ta", "from vector_trading import ta\ngetattr(ta, 'cs_rank')\n", 2, "getattr"),
+    ("vars-module", "import math\nvars(math)\n", 2, "vars"),
+    ("setattr-module", "import math\nsetattr(math, 'pi', 3)\n", 2, "setattr"),
+    ("getattr-alias", "g = getattr\n", 1, "getattr"),
+    ("private-attr", "from vector_trading import ta\nta._core\n", 2, "'_core'"),
+    ("dunder-attr", "from vector_trading import ta\nta.cs_rank.__globals__\n", 2, "__globals__"),
+    ("class-escape", "x = ().__class__.__bases__\n", 1, "__class__"),
+    ("from-private", "from vector_trading import _core\n", 1, "'_core'"),
+    ("import-private", "import vector_trading._core\n", 1, "'vector_trading._core'"),
+    ("typing-sys", "import typing\ntyping.sys.modules\n", 2, "'sys'"),
+    ("from-typing-sys", "from typing import sys\n", 1, "'sys'"),
+    ("reexport-attr", "from vector_trading.host import registry as r\nr.sys\n", 2, "'sys'"),
+    ("reexport-from", "from vector_trading.host.registry import sys\n", 1, "'sys'"),
+    (
+        "reexport-dotted",
+        "import vector_trading.host.registry\nvector_trading.host.registry.re\n",
+        2,
+        "'re'",
+    ),
+    (
+        "reexport-alias",
+        "from vector_trading.host import registry\nr = registry\nr.sys\n",
+        3,
+        "'sys'",
+    ),
+    (
+        "reexport-nested",
+        "def f():\n    from vector_trading.host import registry\n    return registry.hashlib\n",
+        3,
+        "'hashlib'",
+    ),
+]
+
+
+@pytest.mark.parametrize(("source", "line", "fragment"), [r[1:] for r in REFUSED],
+                         ids=[r[0] for r in REFUSED])  # fmt: skip
+def test_the_check_refuses_naming_the_line(source: str, line: int, fragment: str) -> None:
+    with pytest.raises(AlphaImportError) as caught:
+        check_imports(source, "probe.py")
+    message = str(caught.value)
+    assert message.startswith(f"probe.py:{line}:"), message
+    assert fragment in message
+
+
+ACCEPTED: list[tuple[str, str]] = [
+    ("future", "from __future__ import annotations\n"),
+    ("math", "import math\nx = math.log(2.0)\n"),
+    ("typing", "from typing import Literal\nimport typing\nT = typing.Any\n"),
+    ("vector-trading", "import vector_trading as vt\nfrom vector_trading import ta, Series\n"),
+    ("getattr-value", "def f(x):\n    return getattr(x, 'close', None)\n"),
+    ("vars-value", "def f(x):\n    return vars(x)\n"),
+    ("name-dunder", "x = __name__\n"),
+    ("submodule", "from vector_trading import ta\nta.cs_rank\n"),
+]
+
+
+@pytest.mark.parametrize("source", [a[1] for a in ACCEPTED], ids=[a[0] for a in ACCEPTED])
+def test_the_check_accepts(source: str) -> None:
+    check_imports(HEAD + source + BODY, "ok.py")
+
+
+PLAYBOOK = sorted((ROOT / "alphas").glob("*.py"))
+
+
+@pytest.mark.parametrize("path", PLAYBOOK, ids=[p.name for p in PLAYBOOK])
+def test_every_playbook_file_is_accepted(path: Path) -> None:
+    check_imports(path.read_text(), str(path))
+    assert [d for d in lint.lint(path.read_text()) if d["severity"] == "error"] == []
+
+
+def test_the_playbook_is_there() -> None:
+    assert len(PLAYBOOK) >= 5
+
+
+def test_a_syntax_error_names_the_line() -> None:
+    with pytest.raises(AlphaImportError, match=r"probe\.py:2: syntax error"):
+        check_imports("x = 1\ndef (:\n", "probe.py")
+
+
+def test_every_problem_is_counted_in_the_error() -> None:
+    with pytest.raises(AlphaImportError, match="and 2 more"):
+        check_imports("import os\nimport sys\nopen('x')\n", "probe.py")
+
+
+# -- lint reports what the load-time check refuses -----------------------------------------------
+
+CHECK_CODES = {"banned-import", "banned-call", "private-access", "module-access"}
+
+
+@pytest.mark.parametrize("source", [r[1] for r in REFUSED], ids=[r[0] for r in REFUSED])
+def test_lint_reports_the_same_problems_as_the_check(source: str) -> None:
+    problems = registry.import_problems(source)
+    found = [(d["line"], d["message"]) for d in lint.lint(source) if d["code"] in CHECK_CODES]
+    assert found == [(p.line, p.message) for p in problems]
+    assert problems
+    with pytest.raises(AlphaImportError) as caught:
+        check_imports(source, "f.py")
+    assert str(caught.value).startswith(f"f.py:{problems[0].line}: {problems[0].message}")
+
+
+def test_lint_is_quiet_where_the_check_accepts() -> None:
+    for _, source in ACCEPTED:
+        assert [d for d in lint.lint(HEAD + source + BODY) if d["code"] in CHECK_CODES] == []
+
+
+def test_vth_alphas_lint_reports_the_check(tmp_path: Path) -> None:
+    path = tmp_path / "leaky_io.py"
+    path.write_text(HEAD + "import polars\n" + BODY + "\nopen('/dev/null')\n")
+    result = CliRunner().invoke(
+        app, ["alphas", "lint", "-", "--json", "--home", str(tmp_path)], input=path.read_text()
+    )
+    out = json.loads(result.stdout)
+    codes = {(d["line"], d["code"]) for d in out["data"]["diagnostics"]}
+    assert (2, "banned-import") in codes
+    assert (9, "banned-call") in codes
+    assert result.exit_code == 1
+
+
+# -- every load path checks ----------------------------------------------------------------------
+
+RAN = "raise RuntimeError('the alpha ran')\n"
+LEAKY = HEAD + "import json\n" + BODY
+
+
+def test_load_source_refuses_before_running_the_file() -> None:
+    with pytest.raises(AlphaImportError, match="'os'") as caught:
+        load_source(HEAD + "import os\n" + RAN + BODY, "<editor>")
+    assert "ran" not in str(caught.value)
+
+
+def test_load_file_refuses_and_keeps_the_registry(tmp_path: Path) -> None:
+    path = tmp_path / "leaky.py"
+    path.write_text(LEAKY)
+    with pytest.raises(AlphaImportError, match="'json'"):
+        load_file(path)
+    assert registry.ALPHAS == {}
+
+
+def test_discovery_reports_the_refused_file_and_loads_the_rest(tmp_path: Path) -> None:
+    (tmp_path / "leaky.py").write_text(LEAKY)
+    (tmp_path / "good.py").write_text(HEAD + BODY.replace("probe", "good"))
+    errors = registry.discover_alphas(tmp_path)
+    assert "'json'" in errors["leaky.py"]
+    assert list(registry.ALPHAS) == ["good"]
+
+
+def test_the_environment_does_not_turn_the_registry_check_off(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("VT_UNSAFE_IMPORTS", "1")
+    with pytest.raises(AlphaImportError):
+        load_source(LEAKY)
+    (tmp_path / "leaky.py").write_text(LEAKY)
+    assert "leaky.py" in registry.discover_alphas(tmp_path)
+
+
+def test_the_unsafe_setting_loads_and_is_kept_by_fresh(tmp_path: Path) -> None:
+    (spec,) = load_source(LEAKY, unsafe_imports=True)
+    assert registry.fresh(spec).name == "probe"
+    path = tmp_path / "leaky.py"
+    path.write_text(LEAKY)
+    assert [s.name for s in load_file(path, unsafe_imports=True)] == ["probe"]
+    registry.clear()
+    assert registry.discover_alphas(tmp_path, unsafe_imports=True) == {}
+
+
+def test_fresh_checks_the_kept_source_again() -> None:
+    (spec,) = load_source(HEAD + BODY)
+    swapped = dataclasses.replace(spec, _source=HEAD + "import os\n" + RAN + BODY)
+    with pytest.raises(AlphaImportError, match="'os'"):
+        registry.fresh(swapped)
+
+
+# -- the off switch: who may turn the check off --------------------------------------------------
+
+DATASET = "ic_panel"
+PROFILE = "ic_spot"
+SYMBOLS = ("AAA", "BBB", "CCC")
+CONFIG = json.dumps({"initial_cash": 10000.0, "fill_at": "NEXT_OPEN", "check": False})
+PROFILE_YAML = f"""market_id: {PROFILE}
+currency: USDT
+timezone: UTC
+trading_sessions: ["00:00-24:00"]
+trading_days_per_year: 365
+allow_short: false
+max_leverage: 1.0
+lot_size: 0.01
+min_notional: 5.0
+taker_fee_bps: 10.0
+"""
+OFF = "turn the import check off"
+
+
+def _panel() -> pl.DataFrame:
+    rows = []
+    for day in range(40):
+        month, date = (1, day + 1) if day < 31 else (2, day - 30)
+        for i, symbol in enumerate(SYMBOLS):
+            price = 100.0 * (1.0 + 0.01 * (i + 1)) ** day
+            rows.append((f"2026-{month:02d}-{date:02d}T00:00:00Z", symbol, price, price * 1.01,
+                         price * 0.99, price, 1e9))  # fmt: skip
+    frame = pl.DataFrame(
+        rows, schema=["datetime", "symbol", "open", "high", "low", "close", "volume"], orient="row"
+    )
+    return frame.with_columns(pl.col("datetime").str.to_datetime(time_zone="UTC"))
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Path:
+    for name in ("data", "alphas", "profiles"):
+        (tmp_path / name).mkdir()
+    _panel().write_parquet(tmp_path / "data" / f"{DATASET}.parquet")
+    (tmp_path / "profiles" / f"{PROFILE}.yaml").write_text(PROFILE_YAML)
+    (tmp_path / "alphas" / "leaky.py").write_text(LEAKY.replace("probe", "leaky"))
+    return tmp_path
+
+
+def _settings(home: Path) -> Settings:
+    return Settings(
+        home=home, data_dir=home / "data", alphas_dir=home / "alphas",
+        profiles_dir=home / "profiles", db_path=home / "data" / "vt.sqlite", max_jobs=1,
+        max_upload_mb=10,
+    )  # fmt: skip
+
+
+def _requests(home: Path) -> list[dict[str, Any]]:
+    path = home / "data" / "vt.sqlite"
+    if not path.exists():
+        return []
+    conn = sqlite3.connect(path)
+    try:
+        rows = conn.execute("SELECT request_json FROM runs ORDER BY rowid").fetchall()
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        conn.close()
+    return [json.loads(r[0]) for r in rows]
+
+
+@pytest.fixture
+def typed(monkeypatch: pytest.MonkeyPatch) -> Callable[[list[str]], None]:
+    """Make ``argv`` this process's command line on a terminal it leads (a local call)."""
+    from vector_trading.cli import runner
+
+    def establish(argv: list[str]) -> None:
+        monkeypatch.delenv("VT_BOT_ID", raising=False)
+        monkeypatch.setattr(sys, "argv", ["vth", *argv])
+        monkeypatch.setattr(runner, "_leads_terminal", lambda: True)
+
+    return establish
+
+
+@pytest.fixture(autouse=True)
+def _no_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VT_UNSAFE_IMPORTS", raising=False)
+    monkeypatch.delenv("VT_BOT_ID", raising=False)
+
+
+BACKTEST = ["backtest", "-a", "probe", "-s", "-", "-d", DATASET, "-p", PROFILE, "--config", CONFIG]
+CHECK = ["check", "-a", "probe", "-s", "-", "-d", DATASET, "--samples", "3", "--no-lookback"]
+OPTIMIZE = ["optimize", "-a", "probe", "-s", "-", "-d", DATASET, "-p", PROFILE, "-g",
+            "w=[1.0,2.0]", "--no-split", "--min-trades", "0"]  # fmt: skip
+
+
+def _invoke(home: Path, argv: list[str], source: str = LEAKY) -> dict[str, Any]:
+    result = CliRunner().invoke(app, [*argv, "--home", str(home), "--json"], input=source)
+    out: dict[str, Any] = json.loads(result.stdout.strip().splitlines()[-1])
+    return out
+
+
+def _gateway(home: Path, argv: list[str], source: str = LEAKY) -> dict[str, Any]:
+    from vector_trading.cli import runner
+    from vector_trading.cli.main import root_command
+
+    shared = runner.Shared(_settings(home).ensure())
+    return runner.run_in_process(root_command(), [*argv, "--json"], shared=shared, stdin=source)
+
+
+def _import_refused(out: dict[str, Any]) -> None:
+    assert out["ok"] is False, out
+    assert out["error"]["code"] == "ALPHA_IMPORT", out
+    assert "'json'" in out["error"]["message"]
+
+
+def _off_refused(out: dict[str, Any]) -> None:
+    assert out["ok"] is False, out
+    assert out["error"]["code"] == "CONFIG_ERROR", out
+    assert OFF in out["error"]["message"]
+
+
+@pytest.mark.integration
+def test_without_the_flag_a_run_refuses_the_import(home: Path, typed: Any) -> None:
+    typed(BACKTEST)
+    _import_refused(_invoke(home, BACKTEST))
+    assert _requests(home) == []
+
+
+@pytest.mark.integration
+def test_a_person_turns_the_check_off_and_the_run_records_it(home: Path, typed: Any) -> None:
+    argv = [*BACKTEST, "--unsafe-imports"]
+    typed(argv)
+    out = _invoke(home, argv)
+    assert out["ok"] is True, out
+    (stored,) = _requests(home)
+    assert stored["unsafe_imports"] is True
+
+
+@pytest.mark.integration
+def test_a_checked_run_records_no_unsafe_flag(home: Path, typed: Any) -> None:
+    typed(BACKTEST)
+    assert _invoke(home, BACKTEST, HEAD + BODY)["ok"] is True
+    (stored,) = _requests(home)
+    assert "unsafe_imports" not in stored
+
+
+@pytest.mark.integration
+def test_the_environment_turns_it_off_for_a_person(
+    home: Path, typed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    typed(BACKTEST)
+    monkeypatch.setenv("VT_UNSAFE_IMPORTS", "1")
+    assert _invoke(home, BACKTEST)["ok"] is True
+    (stored,) = _requests(home)
+    assert stored["unsafe_imports"] is True
+
+
+@pytest.mark.integration
+def test_the_flag_works_for_check_and_optimize(home: Path, typed: Any) -> None:
+    for argv in (CHECK, OPTIMIZE):
+        typed(argv)
+        _import_refused(_invoke(home, argv))
+        flagged = [*argv, "--unsafe-imports"]
+        typed(flagged)
+        out = _invoke(home, flagged)
+        assert out["ok"] is True, out
+
+
+@pytest.mark.integration
+def test_the_flag_reaches_an_alpha_in_the_alphas_directory(home: Path, typed: Any) -> None:
+    argv = ["backtest", "-a", "leaky", "-d", DATASET, "-p", PROFILE, "--config", CONFIG]
+    typed(argv)
+    assert _invoke(home, argv)["ok"] is False
+    registry.clear()
+    typed([*argv, "--unsafe-imports"])
+    assert _invoke(home, [*argv, "--unsafe-imports"])["ok"] is True
+
+
+@pytest.mark.integration
+def test_a_flag_not_typed_on_a_terminal_is_refused(home: Path) -> None:
+    _off_refused(_invoke(home, [*BACKTEST, "--unsafe-imports"]))  # pytest leads no terminal
+    assert _requests(home) == []
+
+
+@pytest.mark.integration
+def test_the_gateway_cannot_turn_it_off(
+    home: Path, typed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    argv = [*BACKTEST, "--unsafe-imports"]
+    typed(argv)  # the same argv typed on this terminal: the gateway call still wins
+    _off_refused(_gateway(home, argv))
+    monkeypatch.setenv("VT_UNSAFE_IMPORTS", "1")
+    typed(BACKTEST)
+    _import_refused(_gateway(home, BACKTEST))  # the environment is ignored: the check stays on
+    assert _requests(home) == []
+
+
+@pytest.mark.integration
+def test_a_bot_cannot_turn_it_off(home: Path, typed: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    argv = [*BACKTEST, "--unsafe-imports"]
+    typed(argv)
+    monkeypatch.setenv("VT_BOT_ID", "father")
+    out = _invoke(home, argv)
+    assert out["ok"] is False
+    if out["error"]["code"] != "BOT_CONFIRM_REQUIRED":  # the bot guard may ask first
+        _off_refused(out)
+    typed(BACKTEST)  # clears VT_BOT_ID: set it again below
+    monkeypatch.setenv("VT_BOT_ID", "father")
+    monkeypatch.setenv("VT_UNSAFE_IMPORTS", "1")
+    out = _invoke(home, BACKTEST)
+    assert out["ok"] is False, out
+    if out["error"]["code"] != "BOT_CONFIRM_REQUIRED":
+        _import_refused(out)
+    assert _requests(home) == []
+
+
+@pytest.mark.integration
+def test_the_server_cannot_turn_it_off(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from vector_trading.server.app import create_app
+    from vector_trading.services import completion
+
+    monkeypatch.setattr(completion, "warm_up", lambda: None)
+    monkeypatch.delenv("VT_SCHEDULER", raising=False)
+    monkeypatch.setenv("VT_UNSAFE_IMPORTS", "1")
+    headers = {"Sec-Fetch-Site": "same-origin", "Host": "localhost:8000"}
+    with TestClient(create_app(_settings(home).ensure(), scheduler=False)) as client:
+        answer = client.post(
+            "/api/v1/backtests",
+            json={"alpha": "probe", "source": LEAKY, "unsafe_imports": True},
+            headers=headers,
+        )
+        assert answer.status_code >= 400, answer.text
+        assert "'json'" in answer.text
+        via_cli = client.post(
+            "/api/v1/cli",
+            json={"argv": [*BACKTEST, "--unsafe-imports", "--json"], "stdin": LEAKY},
+            headers=headers,
+        )
+        assert via_cli.json()["ok"] is False
+        assert OFF in via_cli.json()["error"]["message"]
+    assert _requests(home) == []
+
+
+@pytest.mark.integration
+def test_paper_has_no_flag_and_refuses_the_import(
+    home: Path, typed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paper = ["paper", "start", "-a", "leaky", "-p", PROFILE, "--feed", f"dataset:{DATASET}",
+             "--max-order-value", "1000"]  # fmt: skip
+    usage = CliRunner().invoke(app, [*paper, "--unsafe-imports", "--home", str(home)])
+    assert usage.exit_code == 2
+    typed(paper)
+    monkeypatch.setenv("VT_UNSAFE_IMPORTS", "1")
+    out = _invoke(home, paper)
+    assert out["ok"] is False, out
+    assert out["error"]["code"] in {"ALPHA_IMPORT", "ALPHA_NOT_FOUND"}, out
+
+
+# -- real processes: a person's terminal and a script ---------------------------------------------
+
+TERMINAL = """\
+import os, pty, sys
+out, err = os.dup(1), os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(err, 2)
+    os.execv(sys.argv[1], sys.argv[1:])
+os.close(out)
+os.close(err)
+while True:
+    try:
+        if not os.read(fd, 65536):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+VTH = str(Path(sys.executable).parent / "vth")
+
+
+def _env(home: Path) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VT_") and k != "HOME"}
+    return {**env, "VT_HOME": str(home), "HOME": str(home)}
+
+
+def _last(result: subprocess.CompletedProcess[str]) -> Any:
+    lines = [line.strip() for line in result.stdout.splitlines()]
+    return json.loads([line for line in lines if line.startswith('{"ok"')][-1])
+
+
+@pytest.mark.integration
+def test_on_a_real_terminal_the_flag_works_and_a_script_is_refused(home: Path) -> None:
+    source = home / "outside" / "leaky_src.py"
+    source.parent.mkdir()
+    source.write_text(LEAKY)
+    argv = ["backtest", "-a", "probe", "-s", str(source), "-d", DATASET, "-p", PROFILE,
+            "--config", CONFIG, "--unsafe-imports", "--json", "--quiet"]  # fmt: skip
+    script = subprocess.run(
+        [VTH, *argv], capture_output=True, text=True, env=_env(home), cwd=home,
+        stdin=subprocess.DEVNULL, start_new_session=True, timeout=300,
+    )  # fmt: skip
+    assert script.returncode == 1, script.stdout + script.stderr
+    assert _last(script)["ok"] is False
+    assert _requests(home) == []
+    local = subprocess.run(
+        [sys.executable, "-c", TERMINAL, VTH, *argv], capture_output=True, text=True,
+        env=_env(home), cwd=home, stdin=subprocess.DEVNULL, timeout=300,
+    )  # fmt: skip
+    assert local.returncode == 0, local.stdout + local.stderr
+    (stored,) = _requests(home)
+    assert stored["unsafe_imports"] is True
