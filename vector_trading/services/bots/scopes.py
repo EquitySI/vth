@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -669,6 +670,16 @@ _BOTS_EDIT_FORBIDDEN_OPTIONS: frozenset[str] = frozenset(
 )
 _BOTS_CREATE_FORBIDDEN_OPTIONS: frozenset[str] = frozenset({"--arg", "--platform-access"})
 
+#: Parameters the Father may not set on any command: ``--home`` (Spec 31 section 5.3 step 2).
+_FATHER_BLOCKED_EVERYWHERE: frozenset[str] = frozenset({"home"})
+
+#: Parameters that write a file where the Father names it, by command path (step 3). They are
+#: parameter names, not option strings: the command's own parser maps every spelling (``-o PATH``,
+#: ``-oPATH``, ``--out=PATH``, a later alias) to the parameter.
+_FATHER_BLOCKED_PARAMS: Mapping[str, frozenset[str]] = {
+    "runs export": frozenset({"out"}),
+}
+
 
 def _ensure_registry() -> None:
     """Ensure ``runner.REGISTRY`` is populated."""
@@ -1022,6 +1033,47 @@ def check_head(
     return parsed.path
 
 
+@functools.cache
+def _command_tree() -> Any:
+    """The command object of the whole tree, built once per process."""
+    from vector_trading.cli.main import root_command
+
+    return root_command()
+
+
+def _command_of(path: str) -> Any | None:
+    """The command object of ``path``, or ``None`` when the tree has no such command."""
+    node = _command_tree()
+    for word in path.split():
+        commands = getattr(node, "commands", None)
+        if commands is None or word not in commands:
+            return None
+        node = commands[word]
+    return node
+
+
+def _father_blocked_option(path: str, tail: list[str]) -> str | None:
+    """The first blocked option the Father passes, as the command's own parser reads ``tail``.
+
+    Returns the parameter's long option name, or ``""`` when the parser cannot read ``tail``
+    (fail closed: such a command is refused, not passed on).
+    """
+    command = _command_of(path)
+    if command is None:
+        return ""
+    blocked = _FATHER_BLOCKED_EVERYWHERE | _FATHER_BLOCKED_PARAMS.get(path, frozenset())
+    try:
+        ctx = command.context_class(command, info_name=path.split()[-1], **command.context_settings)
+        given, _args, _order = command.make_parser(ctx).parse_args(args=list(tail))
+    except Exception:  # any parse error: the command cannot run as the Father wrote it
+        return ""
+    for param in command.params:
+        if param.name in blocked and param.name in given:
+            long_names = [opt for opt in param.opts if opt.startswith("--")]
+            return str(long_names[0] if long_names else param.opts[0])
+    return None
+
+
 def _option_before_dd(tail: list[str], names: frozenset[str]) -> str | None:
     """Return the first matching option name from ``names`` (or its ``=`` form) before ``--``."""
     for elem in tail:
@@ -1094,6 +1146,12 @@ def check_father(argv: list[str], origin: str = "local") -> str:
         if bad_opt is not None:
             raise bot_forbidden("father", path, "option", option=bad_opt)
 
+    # 3a. The same rules as the command's parser reads them: every spelling and alias of a
+    # blocked option (``-o PATH``, ``-oPATH``). A tail it cannot read is refused in step 7a.
+    blocked_opt = _father_blocked_option(path, tail)
+    if blocked_opt:
+        raise bot_forbidden("father", path, "option", option=blocked_opt)
+
     # 4. Path chat send: must contain --bot X (or --bot=X) with X != "father".
     if path == "chat send" and not _has_valid_chat_send_bot(tail):
         raise BotForbidden(
@@ -1157,6 +1215,10 @@ def check_father(argv: list[str], origin: str = "local") -> str:
     # 7. Origin remote and path not in REMOTE_ALLOWED: BOT_CONFIRM_REQUIRED reason remote.
     if origin == "remote" and path not in REMOTE_ALLOWED:
         raise remote_confirm(path)
+
+    # 7a. Fail closed: the parser could not tell which options the tail sets.
+    if blocked_opt == "":
+        raise bot_forbidden("father", path, "option")
 
     # 8. Return the path.
     return path
