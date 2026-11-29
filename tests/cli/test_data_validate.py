@@ -6,6 +6,9 @@ stderr line per warning rule.
 """
 
 import json
+import os
+import subprocess
+import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,6 +21,52 @@ SCHEMA = Path(__file__).parents[2] / "vector_trading/cli/schemas/vt.data.validat
 COLUMNS = ["datetime", "symbol", "open", "high", "low", "close", "volume"]
 START = datetime(2024, 1, 1, 1, tzinfo=UTC)  # a Monday
 HOUR = timedelta(hours=1)
+
+
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a shell with job control starts it, so
+# it is a person's own local call (issues 456 and 458). Its standard output and error stay this
+# process's pipes, apart from each other.
+TERMINAL = """\
+import os, pty, sys
+out, err = os.dup(1), os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(err, 2)
+    os.execv(sys.argv[1], sys.argv[1:])
+os.close(out)
+os.close(err)
+while True:
+    try:
+        if not os.read(fd, 65536):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
+@pytest.fixture
+def local(home: Path) -> Callable[..., Any]:
+    """``pbt``, but typed by a person on a real terminal (the same ``Out`` result)."""
+    vth = str(Path(sys.executable).parent / "vth")
+
+    from tests.cli.conftest import Out
+
+    def run(*args: str) -> Out:
+        environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+        done = subprocess.run(
+            [sys.executable, "-c", TERMINAL, vth, *args, "--home", str(home)],
+            capture_output=True,
+            text=True,
+            env=environ,
+            stdin=subprocess.DEVNULL,
+            timeout=600,
+        )
+        return Out(done.returncode, done.stdout, done.stderr)
+
+    return run
 
 
 def iso(when: datetime) -> str:
@@ -240,9 +289,9 @@ def test_a_valid_file_with_warnings_is_valid_and_lists_them(
 
 
 def test_import_prints_one_stderr_line_per_warning_rule(
-    pbt: Callable[..., Any], home: Path
+    local: Callable[..., Any], home: Path
 ) -> None:
-    out = pbt("data", "import", str(warned(home)), "--id", "warned")
+    out = local("data", "import", str(warned(home)), "--id", "warned")
     assert out.code == 0, out.stderr
     lines = [line for line in out.stderr.splitlines() if line.startswith("Warning:")]
     assert len(lines) == 2
@@ -253,11 +302,11 @@ def test_import_prints_one_stderr_line_per_warning_rule(
 
 @pytest.mark.parametrize("mode", [(), ("--json",)])
 def test_import_of_an_invalid_file_still_fails_fast(
-    pbt: Callable[..., Any], home: Path, mode: tuple[str, ...]
+    local: Callable[..., Any], home: Path, mode: tuple[str, ...]
 ) -> None:
     rows = bars()
     rows[5]["volume"] = -1
-    out = pbt("data", "import", str(write(home, rows)), "--id", "bad", *mode)
+    out = local("data", "import", str(write(home, rows)), "--id", "bad", *mode)
     assert out.code != 0
     assert not (home / "data" / "bad.csv").exists()
 

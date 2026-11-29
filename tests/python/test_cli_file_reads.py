@@ -1,17 +1,19 @@
-"""Who may make ``vth`` read a file by a path it names (issue 456).
+"""Who may make ``vth`` read a file by a path it names (issues 456 and 458).
 
 ``--source FILE``, every ``@file`` of the two shared option readers (``--config``,
 ``--sectors``, ``--risk``, ``data query --filters``, ``data download --legs``, ``--selection``,
-``alphas new --data``) and the optimize experiment file with its ``source`` key are read only
-on a person's own local call: the command line of a process that leads the foreground of its
-terminal, with no gateway call and no ``VT_BOT_ID``. The gateway (web, TUI), the server, bots
-and programs that start ``vth`` are refused before the file is touched, with no file content,
-before the alpha runs and before a run is stored. Inline JSON and ``-`` (stdin) keep working
-for every caller. The ``live`` and ``signal`` commands keep their reads for every caller.
+``alphas new --data``), the optimize experiment file with its ``source`` key and the file of
+``data import FILE`` are read only on a person's own local call: the command line of a process
+that leads the foreground of its terminal, with no gateway call and no ``VT_BOT_ID``. The
+gateway (web, TUI), the server, bots and programs that start ``vth`` are refused before the
+file is touched, with no file content, before the alpha runs and before a run or a dataset is
+stored. Inline JSON and ``-`` (stdin) keep working for every caller. The ``live`` and
+``signal`` commands keep their reads for every caller.
 """
 
 from __future__ import annotations
 
+import base64
 import builtins
 import io
 import json
@@ -176,6 +178,11 @@ def _json_secret() -> str:
     return json.dumps({MARKER: 1})
 
 
+def _panel_secret() -> str:
+    """A valid panel whose one symbol is MARKER: imported, every answer about it shows MARKER."""
+    return _panel_csv().replace(SYMBOLS[0], MARKER)
+
+
 def _opt_experiment(word: str) -> list[str]:
     return ["optimize", "--config", word]
 
@@ -267,6 +274,13 @@ CASES = [
         "legs.json",
         json.dumps([{MARKER: 1}]),
         lambda w: ["data", "download", "--id", "fr_dl", "--legs", w],
+    ),
+    Case(
+        "data-import",
+        "panel.csv",
+        _panel_secret(),
+        lambda w: ["data", "import", w, "--id", "fr_leak"],
+        word=str,
     ),
     Case(
         "ohlcv-query-selection",
@@ -497,6 +511,82 @@ def test_inline_json_and_stdin_work_for_the_gateway(home: Path) -> None:
     assert query["ok"] is True and query["data"]["total"] == BARS, query
 
 
+# ---- data import FILE (issue 458): a refused import stores nothing, stdin keeps working ------
+
+IMPORT = next(c for c in CASES if c.id == "data-import")
+
+
+def _datasets(home: Path) -> list[str]:
+    return sorted(p.name for p in (home / "data").iterdir() if p.suffix in (".csv", ".parquet"))
+
+
+def _parquet_base64() -> str:
+    buffer = io.BytesIO()
+    pl.read_csv(io.StringIO(_panel_csv())).with_columns(
+        pl.col("datetime").str.to_datetime(time_zone="UTC")
+    ).write_parquet(buffer)
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
+def _import_stdin(home: Path, word: str, dataset: str, *options: str, stdin: str) -> Any:
+    from vector_trading.cli import runner
+    from vector_trading.cli.main import root_command
+
+    shared = runner.Shared(_settings(home).ensure())
+    argv = ["data", "import", word, "--id", dataset, *options, "--json"]
+    return runner.run_in_process(root_command(), argv, shared=shared, stdin=stdin)
+
+
+def test_a_refused_import_stores_no_dataset(
+    home: Path, monkeypatch: pytest.MonkeyPatch, touched: list[str]
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from vector_trading.server.app import create_app
+    from vector_trading.services import completion
+
+    path = _secret_file(home, IMPORT)
+    argv = IMPORT.argv(str(path))
+    before = _datasets(home)
+    monkeypatch.setattr(completion, "warm_up", lambda: None)
+    monkeypatch.delenv("VT_SCHEDULER", raising=False)
+    monkeypatch.delenv("VT_BOT_ID", raising=False)
+    headers = {"Sec-Fetch-Site": "same-origin", "Host": "localhost:8000"}
+    touched.clear()
+    _refused(_gateway(home, [*argv, "--json"]))
+    with TestClient(create_app(_settings(home).ensure(), scheduler=False)) as client:
+        answer = client.post("/api/v1/cli", json={"argv": [*argv, "--json"]}, headers=headers)
+        assert MARKER not in answer.text
+        _refused(answer.json())
+        job = client.post("/api/v1/cli/stream", json={"argv": [*argv, "--json"]}, headers=headers)
+        assert MARKER not in job.text
+        _refused(json.loads(job.text.strip().splitlines()[-1]))
+    monkeypatch.setenv("VT_BOT_ID", "father")
+    _refused(_invoke(home, argv))
+    assert touched == []
+    assert _datasets(home) == before
+
+
+@pytest.mark.parametrize("word", ["./-", "/dev/stdin", "/proc/self/fd/0"])
+def test_a_standard_input_look_alike_is_a_path(home: Path, word: str) -> None:
+    before = _datasets(home)
+    out = _import_stdin(home, word, "fr_leak", "--filename", "p.csv", stdin=_panel_secret())
+    _refused(out)
+    assert _datasets(home) == before
+
+
+def test_an_import_on_standard_input_works_for_the_gateway(home: Path) -> None:
+    text = _import_stdin(home, "-", "fr_csv", "--filename", "p.csv", stdin=_panel_csv())
+    assert text["ok"] is True, text
+    assert text["data"]["rows"] == BARS * len(SYMBOLS)
+    packed = _import_stdin(
+        home, "-", "fr_pq", "--filename", "p.parquet", "--base64", stdin=_parquet_base64()
+    )
+    assert packed["ok"] is True, packed
+    assert packed["data"]["rows"] == BARS * len(SYMBOLS)
+    assert {"fr_csv.csv", "fr_pq.parquet"} <= set(_datasets(home))
+
+
 # ---- real processes: a person's terminal, a script, a program that starts vth, a bot ----------
 
 # Runs argv[1:] as the command line of a new terminal: the child leads its session and the
@@ -652,6 +742,43 @@ def test_a_person_may_name_data_and_alpha_files(home: Path) -> None:
     picked = _local(home, "ohlcv", "query", "--selection", f"@{selection}")
     assert picked.returncode == 1
     assert "'zz9'" in _envelope(picked)["error"]["message"]
+
+
+def test_a_person_may_import_a_data_file(home: Path) -> None:
+    panel = _write(home, "panel.csv", _panel_secret())
+    result = _local(home, "data", "import", str(panel), "--id", "fr_mine")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert MARKER in _envelope(result)["data"]["symbols"]
+    assert (home / "data" / "fr_mine.csv").read_text() == _panel_secret()
+    packed = home / "outside" / "panel.parquet"
+    packed.write_bytes(base64.b64decode(_parquet_base64()))
+    result = _local(home, "data", "import", str(packed), "--id", "fr_mine_pq")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (home / "data" / "fr_mine_pq.parquet").exists()
+
+
+def test_a_script_imports_on_standard_input_but_not_by_path(home: Path) -> None:
+    path = _secret_file(home, IMPORT)
+    before = _datasets(home)
+    for result in (
+        _script(home, *IMPORT.argv(str(path))),
+        _local(home, *IMPORT.argv(str(path)), via=(sys.executable, "-c", CHILD)),
+    ):
+        assert result.returncode == 1, result.stdout + result.stderr
+        _refused(_envelope(result))
+        assert MARKER not in result.stderr
+    assert _datasets(home) == before
+    for options, stdin in (
+        (("--filename", "p.csv"), _panel_csv()),
+        (("--filename", "p.parquet", "--base64"), _parquet_base64()),
+    ):
+        done = subprocess.run(
+            [VTH, "data", "import", "-", "--id", "fr_piped", *options, "--json", "--quiet"],
+            input=stdin, capture_output=True, text=True, env=_env(home), cwd=home,
+            start_new_session=True, timeout=300,
+        )  # fmt: skip
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert _envelope(done)["data"]["rows"] == BARS * len(SYMBOLS)
 
 
 # ---- live and signal keep their reads for every caller (money path, issue 459) ---------------
