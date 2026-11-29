@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import io
 import itertools
+import json
 import math
 import operator
 import time
@@ -31,7 +32,7 @@ from vector_trading.services import instruments as instruments_service
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import window as window_service
 from vector_trading.services.settings import Settings
-from vector_trading.services.store import Store, new_run_id, step_row
+from vector_trading.services.store import STEP_METRICS, STEP_TEST_METRICS, Store, new_run_id
 
 Progress = Callable[[str, float, str], None]
 Combo = dict[str, Any]
@@ -460,6 +461,47 @@ def _sweep(
         for future in pending:
             future.cancel()
         pool.shutdown(wait=True)
+
+
+def _finite(value: Any) -> Any:
+    """``value`` with NaN and infinity as ``None``, in lists and dicts too (Spec 03 section 10)."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(v) for v in value]
+    return value
+
+
+def _metrics_json(metrics: dict[str, Any]) -> str:
+    return json.dumps(_finite(metrics), sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def step_row(
+    step: dict[str, Any], params_hash: str, params_json: str, seconds: float
+) -> dict[str, Any]:
+    """The ``run_steps`` row of one ranked step record (Spec 12 section 5.3).
+
+    A step with an ``error`` has no metrics: its metric columns are ``NULL`` and its
+    ``metrics_json`` is ``{}``. The test columns are ``NULL`` when the step has no test metrics
+    (no split, or an error).
+    """
+    train = step.get("train_metrics") or {}
+    test = step.get("test_metrics")
+    return {
+        "idx": step["index"],
+        "params_hash": params_hash,
+        "params_json": params_json,
+        "error": step.get("error"),
+        "eligible": int(bool(step.get("eligible"))),
+        "rank": step.get("rank"),
+        "seconds": seconds,
+        **{m: _finite(train.get(m)) for m in STEP_METRICS},
+        "metrics_json": _metrics_json(train),
+        **{f"test_{m}": _finite((test or {}).get(m)) for m in STEP_TEST_METRICS},
+        "test_metrics_json": _metrics_json(test) if test is not None else None,
+    }
 
 
 def _step_rows(steps: list[dict[str, Any]], seconds: dict[int, float]) -> list[dict[str, Any]]:
