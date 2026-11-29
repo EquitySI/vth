@@ -81,8 +81,15 @@ def test_building_a_branch_registers_nothing_new_and_changes_no_tree() -> None:
     assert len(top_level_names()) == len(set(top_level_names()))
 
 
-#: Loaded by the ``remote`` and ``serve`` commands when they run, not when ``vth`` starts.
+#: Loaded by the bots, departments, schedules, remote and serve commands when they run, not
+#: when ``vth`` starts.
 RUN_TIME_MODULES = [
+    "vector_trading.services.bots.authority",
+    "vector_trading.services.bots.departments",
+    "vector_trading.services.bots.model",
+    "vector_trading.services.bots.schedule_store",
+    "vector_trading.services.bots.store",
+    "vector_trading.services.chat",
     "vector_trading.services.remote.address",
     "vector_trading.services.remote.link",
     "vector_trading.services.remote.pairing",
@@ -93,8 +100,7 @@ RUN_TIME_MODULES = [
 
 def test_starting_registers_every_command_and_loads_no_command_services(tmp_path: Path) -> None:
     """A new process that imports the CLI has the whole registry the bot and remote scopes
-    read, and has not loaded the services the ``remote`` and ``serve`` commands import when
-    they run."""
+    read, and has not loaded the services its commands import when they run."""
     code = (
         "import json, sys\n"
         "import vector_trading.cli.main\n"
@@ -109,5 +115,13 @@ def test_starting_registers_every_command_and_loads_no_command_services(tmp_path
     started = json.loads(done.stdout)
     assert started["loaded"] == []
     assert started["commands"] == sorted(runner.REGISTRY)
-    for name in ("remote pair", "remote status", "serve", "bots edit", "bots schedules run"):
+    for name in (
+        "remote pair",
+        "remote status",
+        "serve",
+        "bots edit",
+        "bots schedules add",
+        "bots schedules run",
+        "departments create",
+    ):
         assert name in started["commands"]

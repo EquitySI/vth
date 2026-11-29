@@ -17,50 +17,16 @@ from collections.abc import Mapping, Sequence
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
 import typer
 
 from vector_trading.cli import render
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.product import PROG
-from vector_trading.services.bots._lock import is_locked
-from vector_trading.services.bots.authority import actor_name, authorized, origin_of
-from vector_trading.services.bots.errors import BotConfirmRequired, ScheduleInvalid
-from vector_trading.services.bots.ids import check_schedule_id
-from vector_trading.services.bots.model import load_bot
-from vector_trading.services.bots.paths import (
-    list_bot_ids,
-    lock_path,
-    runs_file,
-    scheduler_file,
-)
-from vector_trading.services.bots.schedule_model import (
-    DEFAULT_CATCHUP_MINUTES,
-    DEFAULT_TIMEOUT_MINUTES,
-    UNSET,
-    Unset,
-    check_harness,
-    check_misfire,
-    check_model,
-    check_prompt,
-    check_reasoning,
-    check_session,
-    merge_run_lines,
-    read_prompt_file,
-)
-from vector_trading.services.bots.schedule_store import ScheduleStore
-from vector_trading.services.bots.store import BotStore
-from vector_trading.services.bots.triggers import (
-    TriggerInput,
-    build_trigger,
-    fires_per_day,
-    local_text,
-    next_runs,
-    parse_count,
-    parse_minutes,
-    trigger_text,
-)
+
+if TYPE_CHECKING:
+    from vector_trading.services.bots.schedule_store import ScheduleStore
 
 schedules_app = typer.Typer(
     help="Schedules: prompts that run as chat turns of a bot at set times.", no_args_is_help=True
@@ -84,6 +50,8 @@ def _clock() -> datetime:
 
 def _origin(env: Env) -> str:
     """Where the command comes from: ``local``, ``remote`` or ``schedule``."""
+    from vector_trading.services.bots.authority import origin_of
+
     shared = env.shared
     if shared is not None:
         extra = getattr(shared, "extra", None) or {}
@@ -93,8 +61,11 @@ def _origin(env: Env) -> str:
     return origin_of(os.environ)
 
 
-def _store(env: Env) -> ScheduleStore:
+def _store(env: Env) -> "ScheduleStore":
     """The schedule store of the home of this call."""
+    from vector_trading.services.bots.authority import actor_name
+    from vector_trading.services.bots.schedule_store import ScheduleStore
+
     return ScheduleStore(
         env.settings.home,
         _clock,
@@ -103,8 +74,11 @@ def _store(env: Env) -> ScheduleStore:
     )
 
 
-def _ensure_home(env: Env) -> ScheduleStore:
+def _ensure_home(env: Env) -> "ScheduleStore":
     """Create the chief of staff when missing, then return the schedule store."""
+    from vector_trading.services.bots.authority import actor_name
+    from vector_trading.services.bots.store import BotStore
+
     home = env.settings.home
     BotStore(
         home,
@@ -117,6 +91,8 @@ def _ensure_home(env: Env) -> ScheduleStore:
 
 def _require_bot(root: Path, bot_id: str) -> None:
     """Raise ``BOT_NOT_FOUND``/``BOT_INVALID`` unless the bot exists and is readable."""
+    from vector_trading.services.bots.model import load_bot
+
     load_bot(root / bot_id)
 
 
@@ -155,11 +131,15 @@ def _zone_of(trigger: Mapping[str, Any], fallback: str) -> str:
 
 def _next_lines(detail: Mapping[str, Any], zone: str) -> list[str]:
     """The ``2026-11-23 09:00 (Asia/Ho_Chi_Minh)`` lines of a ScheduleDetail."""
+    from vector_trading.services.bots.triggers import local_text
+
     return [f"{local_text(str(moment), zone)} ({zone})" for moment in detail["next_runs"]]
 
 
 def _detail_text(detail: Mapping[str, Any], settings: Mapping[str, Any]) -> str:
     """The record and the next runs of one ScheduleDetail (Spec 32 section 10.5)."""
+    from vector_trading.services.bots.triggers import local_text
+
     zone = _zone_of(detail["trigger"], str(settings["default_timezone"]))
     next_at = detail["next_run_at"]
     record = render.record(
@@ -207,6 +187,9 @@ def _prompt(
     required: bool,
 ) -> str | None:
     """The prompt from ``-`` or ``--prompt-file`` (Spec 32 sections 10.6 and 10.7)."""
+    from vector_trading.services.bots.errors import ScheduleInvalid
+    from vector_trading.services.bots.schedule_model import check_prompt, read_prompt_file
+
     if marker is not None and marker != "-":
         raise ScheduleInvalid(
             "the prompt is read from standard input ('-') or from --prompt-file",
@@ -239,6 +222,9 @@ def _gate(
     dry_run: bool,
 ) -> None:
     """The bot-actor frequency gate (Spec 32 sections 10.6 and 10.7)."""
+    from vector_trading.services.bots.errors import BotConfirmRequired
+    from vector_trading.services.bots.triggers import fires_per_day
+
     if dry_run or not os.environ.get("VT_BOT_ID", "").strip():
         return
     per_day = fires_per_day(trigger)
@@ -361,6 +347,8 @@ def _edit_argv(
 
 def _parse_limit(text: str) -> int:
     """``--max-concurrent``: a whole number from 1 to 4 (Spec 32 section 10.11)."""
+    from vector_trading.services.bots.errors import ScheduleInvalid
+
     if _LIMIT_RE.match(text) is None or not 1 <= int(text) <= 4:
         raise ScheduleInvalid(
             "the maximum number of concurrent runs must be 1 to 4", reason="limit"
@@ -378,6 +366,10 @@ def _run_lines(path: Path) -> list[str]:
 
 def _active_runs(root: Path) -> list[dict[str, Any]]:
     """Runs whose last line is ``running`` while the bot's run lock is held (10.11)."""
+    from vector_trading.services.bots._lock import is_locked
+    from vector_trading.services.bots.paths import list_bot_ids, lock_path, runs_file
+    from vector_trading.services.bots.schedule_model import merge_run_lines
+
     active: list[dict[str, Any]] = []
     for bot_id in list_bot_ids(root):
         if not is_locked(lock_path(root, f"run-{bot_id}")):
@@ -399,6 +391,8 @@ def _active_runs(root: Path) -> list[dict[str, Any]]:
 
 def _holder(root: Path) -> dict[str, Any] | None:
     """The heartbeat of the running scheduler, or null when it cannot be read."""
+    from vector_trading.services.bots.paths import scheduler_file
+
     try:
         payload = json.loads(scheduler_file(root).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -438,6 +432,9 @@ def add(app: typer.Typer) -> None:
         ] = None,
     ) -> Result:
         """List the schedules of the home."""
+        from vector_trading.services.bots._lock import is_locked
+        from vector_trading.services.bots.paths import lock_path
+
         store = _store(env)
         items = store.list(bot_id=bot_id, department=department, status=status)
         settings = store.settings()
@@ -546,6 +543,24 @@ def add(app: typer.Typer) -> None:
         ] = False,
     ) -> Result:
         """Create a schedule of one bot."""
+        from vector_trading.services.bots.authority import authorized
+        from vector_trading.services.bots.ids import check_schedule_id
+        from vector_trading.services.bots.schedule_model import (
+            DEFAULT_CATCHUP_MINUTES,
+            DEFAULT_TIMEOUT_MINUTES,
+            check_harness,
+            check_misfire,
+            check_model,
+            check_reasoning,
+            check_session,
+        )
+        from vector_trading.services.bots.triggers import (
+            TriggerInput,
+            build_trigger,
+            local_text,
+            parse_minutes,
+        )
+
         store = _ensure_home(env)
         root = store.root
         _require_bot(root, bot_id)
@@ -683,6 +698,20 @@ def add(app: typer.Typer) -> None:
         ] = False,
     ) -> Result:
         """Change a schedule."""
+        from vector_trading.services.bots.authority import authorized
+        from vector_trading.services.bots.errors import ScheduleInvalid
+        from vector_trading.services.bots.ids import check_schedule_id
+        from vector_trading.services.bots.schedule_model import (
+            UNSET,
+            Unset,
+            check_harness,
+            check_misfire,
+            check_model,
+            check_reasoning,
+            check_session,
+        )
+        from vector_trading.services.bots.triggers import TriggerInput, build_trigger, parse_minutes
+
         store = _store(env)
         root = store.root
         _require_bot(root, bot_id)
@@ -795,6 +824,9 @@ def add(app: typer.Typer) -> None:
         ] = False,
     ) -> Result:
         """Pause one schedule, or every schedule."""
+        from vector_trading.services.bots.authority import authorized
+        from vector_trading.services.bots.errors import ScheduleInvalid
+
         if all_schedules:
             if bot_id is not None or schedule_id is not None:
                 raise ScheduleInvalid("--all takes no bot or schedule id", reason="options")
@@ -831,6 +863,10 @@ def add(app: typer.Typer) -> None:
         ] = False,
     ) -> Result:
         """Resume one schedule, or every schedule."""
+        from vector_trading.services.bots.authority import authorized
+        from vector_trading.services.bots.errors import ScheduleInvalid
+        from vector_trading.services.bots.triggers import local_text
+
         if all_schedules:
             if bot_id is not None or schedule_id is not None:
                 raise ScheduleInvalid("--all takes no bot or schedule id", reason="options")
@@ -870,6 +906,8 @@ def add(app: typer.Typer) -> None:
         schedule_id: Annotated[str, typer.Argument(help="Schedule id.")],
     ) -> Result:
         """Delete one schedule; its run history stays."""
+        from vector_trading.services.bots.authority import authorized
+
         store = _store(env)
         with authorized(env.settings.home, "bots schedules delete", bot_id, "self-or-member"):
             outcome = store.delete(bot_id, schedule_id)
@@ -901,6 +939,16 @@ def add(app: typer.Typer) -> None:
         ] = None,
     ) -> Result:
         """Preview the fire times of a trigger without saving anything."""
+        from vector_trading.services.bots.triggers import (
+            TriggerInput,
+            build_trigger,
+            fires_per_day,
+            local_text,
+            next_runs,
+            parse_count,
+            trigger_text,
+        )
+
         store = _store(env)
         settings = store.settings()
         chosen = 5 if count is None else parse_count(count)
@@ -926,6 +974,9 @@ def add(app: typer.Typer) -> None:
     @cmd(schedules_app, "status", "vt.bots.schedules.status.v1", group="bots schedules")
     def schedules_status(env: Env) -> Result:
         """Show the scheduler, its heartbeat and the schedules of the home."""
+        from vector_trading.services.bots._lock import is_locked
+        from vector_trading.services.bots.paths import lock_path
+
         store = _store(env)
         root = store.root
         settings = store.settings()

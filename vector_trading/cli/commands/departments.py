@@ -3,22 +3,24 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
 from vector_trading.cli import render
 from vector_trading.cli.runner import Env, Result, cmd
-from vector_trading.services.bots.departments import Department, Departments
-from vector_trading.services.bots.errors import DepartmentNotFound
 
 departments_app = typer.Typer(help="Departments: the groups of bots.", no_args_is_help=True)
+
+if TYPE_CHECKING:
+    from vector_trading.services.bots.departments import Department, Departments
 
 __all__ = ["add"]
 
 
 def _service(env: Env) -> Departments:
     """The departments of the home of this call."""
+    from vector_trading.services.bots.departments import Departments
     from vector_trading.services.bots.paths import bots_root
 
     return Departments(bots_root(env.settings.home), lambda: datetime.now(UTC))
@@ -85,6 +87,8 @@ def add(app: typer.Typer) -> None:
         department_id: Annotated[str, typer.Argument(help="Department id.")],
     ) -> Result:
         """Show one department and its members."""
+        from vector_trading.services.bots.errors import DepartmentNotFound
+
         service = _service(env)
         content = service.load()
         dept = next((d for d in content.departments if d.id == department_id), None)
