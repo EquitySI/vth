@@ -1,8 +1,10 @@
-"""The Father writes no file through any spelling of a blocked option (Spec 31 section 5.3)."""
+"""The Father opens or writes no file it names through any blocked option (Spec 31 section 5.3)."""
 
 from __future__ import annotations
 
+import hashlib
 import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +13,7 @@ from typing import Any
 import pytest
 
 from vector_trading.cli.main import root_command
+from vector_trading.services import paper
 from vector_trading.services.bots.errors import BotForbidden
 from vector_trading.services.bots.scopes import (
     FATHER_ALLOWED,
@@ -18,6 +21,8 @@ from vector_trading.services.bots.scopes import (
     check_father,
     check_head,
 )
+from vector_trading.services.remote.errors import CommandForbidden
+from vector_trading.services.remote.scopes import MOBILE, parse
 from vector_trading.services.settings import load_settings
 from vector_trading.services.store import Store
 
@@ -240,3 +245,214 @@ def test_the_father_writes_no_file_with_a_rejected_spelling(
 
     assert done.returncode != 0
     assert _files(cwd, out) == []
+
+
+# -- paper --db (BSC-02) --------------------------------------------------------------------------
+
+#: The paper commands on ``FATHER_ALLOWED`` and the arguments each needs to run.
+PAPER: dict[str, list[str]] = {
+    "paper status": [],
+    "paper pause": [],
+    "paper resume": [],
+    "paper stop": [],
+    "paper table": ["equity"],
+}
+
+#: Spellings the parser reads as the ``db`` parameter. ``DB`` stands for the database path.
+DB_ACCEPTED = {
+    "--db PATH": ["--db", "DB"],
+    "--db=PATH": ["--db=DB"],
+    "--db after --json": ["--json", "--db", "DB"],
+    "--db repeated": ["--db", "DB.first", "--db", "DB"],
+    "--db first": ["@FIRST", "--db", "DB"],
+}
+
+#: Spellings the parser refuses: abbreviated long options and a missing value.
+DB_REJECTED = {
+    "--d PATH": ["--d", "DB"],
+    "--d=PATH": ["--d=DB"],
+    "--db without a value": ["--db"],
+}
+
+#: After ``--`` the option is a positional: no ``db`` is set and the command refuses the extras.
+DB_AFTER_DD = ["--", "--db", "DB"]
+
+ORIGINS = ["local", "remote", "schedule"]
+
+
+def _paper_argv(path: str, spelling: list[str], db: str) -> list[str]:
+    tail = [elem.replace("DB", db) for elem in spelling]
+    if "@FIRST" in tail:
+        tail.remove("@FIRST")
+        return [*path.split(), *tail, *PAPER[path]]
+    return [*path.split(), *PAPER[path], *tail]
+
+
+def _paper_message(path: str) -> str:
+    return f"'{path}' is not allowed for bot 'father' (option)"
+
+
+@pytest.mark.parametrize("origin", ORIGINS)
+@pytest.mark.parametrize("spelling", list(DB_ACCEPTED.values()), ids=list(DB_ACCEPTED))
+@pytest.mark.parametrize("path", list(PAPER))
+def test_father_is_refused_every_accepted_spelling_of_db(
+    path: str, spelling: list[str], origin: str
+) -> None:
+    with pytest.raises(BotForbidden) as exc:
+        check_father(_paper_argv(path, spelling, "x.sqlite3"), origin)
+
+    assert str(exc.value) == _paper_message(path)
+    assert exc.value.details == {
+        "command": path,
+        "reason": "option",
+        "bot": "father",
+        "option": "--db",
+    }
+
+
+@pytest.mark.parametrize("spelling", list(DB_REJECTED.values()), ids=list(DB_REJECTED))
+@pytest.mark.parametrize("path", list(PAPER))
+def test_father_is_refused_a_paper_tail_the_parser_cannot_read(
+    path: str, spelling: list[str]
+) -> None:
+    with pytest.raises(BotForbidden) as exc:
+        check_father(_paper_argv(path, spelling, "x.sqlite3"), "local")
+
+    assert str(exc.value) == _paper_message(path)
+    assert exc.value.details.get("option") in (None, "--db")
+
+
+@pytest.mark.parametrize("path", list(PAPER))
+def test_father_after_double_dash_sets_no_db(path: str) -> None:
+    assert check_father(_paper_argv(path, DB_AFTER_DD, "x.sqlite3"), "local") == path
+
+
+@pytest.mark.parametrize("path", list(PAPER))
+def test_father_is_refused_every_alias_of_db(path: str) -> None:
+    param = _params_of(path)["db"]
+
+    assert getattr(param, "envvar", None) is None
+    for opt in [*param.opts, *param.secondary_opts]:
+        forms = [[opt, "x"], [f"{opt}=x"]] if opt.startswith("--") else [[opt, "x"], [f"{opt}x"]]
+        for form in forms:
+            with pytest.raises(BotForbidden) as exc:
+                check_father([*path.split(), *PAPER[path], *form], "local")
+            assert exc.value.details["option"] == "--db", form
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["paper", "status"],
+        ["paper", "status", "--json"],
+        ["paper", "pause"],
+        ["paper", "resume", "--clear-breaker"],
+        ["paper", "stop", "--flatten"],
+        ["paper", "table", "fills", "--limit", "5"],
+        ["paper", "table", "--", "--db"],
+    ],
+)
+def test_father_may_run_paper_without_db(argv: list[str]) -> None:
+    assert check_father(argv, "local") == " ".join(argv[:2])
+
+
+@pytest.mark.parametrize("spelling", list(DB_ACCEPTED.values()), ids=list(DB_ACCEPTED))
+@pytest.mark.parametrize("path", list(PAPER))
+def test_worker_head_and_phone_scopes_refuse_paper_db(path: str, spelling: list[str]) -> None:
+    argv = _paper_argv(path, spelling, "x.sqlite3")
+    bot = {"id": "scout", "platform_access": "read"}
+    head = {"id": "lead", "platform_access": "read"}
+
+    with pytest.raises(BotForbidden):
+        check_bot(argv, bot)
+    with pytest.raises(BotForbidden):
+        check_head(argv, head, "research", ["scout"])
+    with pytest.raises(CommandForbidden):
+        parse(argv, MOBILE)
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _foreign_db(path: Path) -> None:
+    """A database that is not a paper state file: one table, one row."""
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE keep (v TEXT)")
+        conn.execute("INSERT INTO keep VALUES ('x')")
+    conn.close()
+
+
+@pytest.fixture(scope="module")
+def paper_home(home: Path) -> Path:
+    """The temporary home with a paper state file at its default place."""
+    settings = load_settings({"VT_HOME": str(home / "vt")}).ensure()
+    with paper.connect(paper.default_db(settings)):
+        pass
+    return home
+
+
+@pytest.mark.parametrize("spelling", [["--db", "DB"], ["--db=DB"]], ids=["--db PATH", "--db=PATH"])
+@pytest.mark.parametrize("path", list(PAPER))
+def test_the_father_neither_changes_nor_creates_the_chosen_db(
+    paper_home: Path, work: tuple[Path, Path], path: str, spelling: list[str]
+) -> None:
+    cwd, out = work
+    chosen = out / "foreign.sqlite3"
+    _foreign_db(chosen)
+    before = _digest(chosen)
+    missing = out / "new" / "made.sqlite3"
+
+    for target in (chosen, missing):
+        done = _vth(paper_home, _paper_argv(path, spelling, str(target)), bot="father", cwd=cwd)
+        output = done.stdout + done.stderr
+        assert done.returncode == 1, output
+        assert "BOT_FORBIDDEN" in output
+        assert _paper_message(path) in output
+
+    assert _digest(chosen) == before
+    assert _files(cwd, out) == [chosen]
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [*DB_REJECTED.values(), DB_AFTER_DD],
+    ids=[*DB_REJECTED, "-- --db PATH"],
+)
+@pytest.mark.parametrize("path", list(PAPER))
+def test_the_father_changes_no_db_with_a_rejected_spelling(
+    paper_home: Path, work: tuple[Path, Path], path: str, spelling: list[str]
+) -> None:
+    cwd, out = work
+    chosen = out / "foreign.sqlite3"
+    _foreign_db(chosen)
+    before = _digest(chosen)
+
+    done = _vth(paper_home, _paper_argv(path, spelling, str(chosen)), bot="father", cwd=cwd)
+
+    assert done.returncode != 0, done.stdout + done.stderr
+    assert _digest(chosen) == before
+    assert _files(cwd, out) == [chosen]
+
+
+@pytest.mark.parametrize("path", list(PAPER))
+def test_the_father_runs_paper_on_the_default_db(
+    paper_home: Path, work: tuple[Path, Path], path: str
+) -> None:
+    cwd, out = work
+
+    done = _vth(paper_home, [*path.split(), *PAPER[path]], bot="father", cwd=cwd)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _files(cwd, out) == []
+
+
+def test_the_user_still_chooses_the_db(paper_home: Path, work: tuple[Path, Path]) -> None:
+    cwd, out = work
+    chosen = out / "paper.sqlite3"
+    with paper.connect(chosen):
+        pass
+
+    done = _vth(paper_home, ["paper", "status", "--db", str(chosen)], bot=None, cwd=cwd)
+
+    assert done.returncode == 0, done.stdout + done.stderr
