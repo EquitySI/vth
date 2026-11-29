@@ -9,7 +9,11 @@ use std::collections::BTreeMap;
 
 use polars::prelude::*;
 
+use chrono::{DateTime, Utc};
+
+use crate::calendar::TradingCalendar;
 use crate::error::{VtError, VtResult};
+use crate::profile::MarketProfile;
 use crate::schema::{
     COL_ADJ_FACTOR, COL_CLOSE, COL_DATETIME, COL_HIGH, COL_LOW, COL_OPEN, COL_SYMBOL, COL_VOLUME,
     REQUIRED_COLUMNS,
@@ -437,6 +441,670 @@ fn check_adj_factor(
     Ok(())
 }
 
+/// Whether a problem rejects the panel or only flags it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    /// The loader rejects the panel.
+    Error,
+    /// The panel loads; the problem is reported.
+    Warning,
+}
+
+impl Severity {
+    /// `"error"` or `"warning"`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        }
+    }
+}
+
+/// The validation rules of Spec 14, section 4, in report order.
+pub const PANEL_RULES: [(&str, Severity); 15] = [
+    ("missing_column", Severity::Error),
+    ("wrong_type", Severity::Error),
+    ("null_value", Severity::Error),
+    ("duplicate_key", Severity::Error),
+    ("non_positive_price", Severity::Error),
+    ("high_low_order", Severity::Error),
+    ("negative_volume", Severity::Error),
+    ("unsupported_adj_factor", Severity::Error),
+    ("empty_panel", Severity::Error),
+    ("mixed_interval", Severity::Warning),
+    ("outside_session", Severity::Warning),
+    ("non_trading_day", Severity::Warning),
+    ("price_jump", Severity::Warning),
+    ("stale_symbol", Severity::Warning),
+    ("short_history", Severity::Warning),
+];
+
+/// Share of gaps that may differ from the inferred interval before `mixed_interval` fires.
+pub const MIXED_INTERVAL_SHARE: f64 = 0.05;
+/// Largest one-bar close change, as a fraction, before `price_jump` fires.
+pub const PRICE_JUMP_LIMIT: f64 = 0.5;
+/// Most panel bars a symbol's last bar may lie before the panel end before `stale_symbol` fires.
+pub const STALE_SYMBOL_BARS: usize = 20;
+/// Fewest bars a symbol needs before `short_history` stops firing.
+pub const SHORT_HISTORY_BARS: usize = 60;
+
+/// One problem of a panel: the rule, its severity, the symbol and bar end it concerns (when it
+/// concerns one) and a message with the fix.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelProblem {
+    /// Rule id from [`PANEL_RULES`].
+    pub rule: &'static str,
+    /// Severity of the rule.
+    pub severity: Severity,
+    /// Symbol of the row, when the row has one.
+    pub symbol: Option<String>,
+    /// Bar end of the row in UTC nanoseconds, when the row has a readable one.
+    pub datetime: Option<DateTimeNs>,
+    /// What is wrong and how to fix it.
+    pub message: String,
+}
+
+/// A cell read leniently: a value, a null, or a value of the wrong type.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Cell<T> {
+    Value(T),
+    Null,
+    Bad,
+}
+
+impl<T: Copy> Cell<T> {
+    fn value(self) -> Option<T> {
+        match self {
+            Cell::Value(v) => Some(v),
+            Cell::Null | Cell::Bad => None,
+        }
+    }
+}
+
+fn null_or_bad<T>(series: &Series) -> Vec<Cell<T>> {
+    series
+        .is_null()
+        .iter()
+        .map(|null| {
+            if null == Some(true) {
+                Cell::Null
+            } else {
+                Cell::Bad
+            }
+        })
+        .collect()
+}
+
+/// Bar ends as UTC nanoseconds from a datetime (a naive one is read as UTC), integer
+/// (nanoseconds) or ISO text column; any other cell is `Bad`.
+fn lenient_times(series: &Series) -> Vec<Cell<DateTimeNs>> {
+    let scale = match series.dtype() {
+        DataType::Datetime(TimeUnit::Nanoseconds, _) => 1,
+        DataType::Datetime(TimeUnit::Microseconds, _) => 1_000,
+        DataType::Datetime(TimeUnit::Milliseconds, _) => 1_000_000,
+        DataType::String => {
+            return match series.str() {
+                Ok(text) => text
+                    .iter()
+                    .map(|cell| match cell {
+                        None => Cell::Null,
+                        Some(t) => parse_iso_utc(t).map_or(Cell::Bad, Cell::Value),
+                    })
+                    .collect(),
+                Err(_) => null_or_bad(series),
+            };
+        }
+        dtype if dtype.is_integer() => {
+            return match series.cast(&DataType::Int64) {
+                Ok(cast) => match cast.i64() {
+                    Ok(values) => values
+                        .iter()
+                        .map(|v| v.map_or(Cell::Null, Cell::Value))
+                        .collect(),
+                    Err(_) => null_or_bad(series),
+                },
+                Err(_) => null_or_bad(series),
+            };
+        }
+        _ => return null_or_bad(series),
+    };
+    match series.datetime() {
+        Ok(dt) => dt
+            .phys
+            .iter()
+            .map(|v| match v {
+                None => Cell::Null,
+                Some(v) => v.checked_mul(scale).map_or(Cell::Bad, Cell::Value),
+            })
+            .collect(),
+        Err(_) => null_or_bad(series),
+    }
+}
+
+/// Symbols as text; an empty symbol counts as a null.
+fn lenient_symbols(series: &Series) -> Vec<Cell<String>> {
+    let text = match series.dtype() {
+        DataType::String => series.clone(),
+        _ => match series.cast(&DataType::String) {
+            Ok(cast) => cast,
+            Err(_) => return null_or_bad(series),
+        },
+    };
+    match text.str() {
+        Ok(values) => values
+            .iter()
+            .map(|cell| match cell {
+                None | Some("") => Cell::Null,
+                Some(s) => Cell::Value(s.to_owned()),
+            })
+            .collect(),
+        Err(_) => null_or_bad(series),
+    }
+}
+
+/// Numbers as `f64` from a numeric or text column; text that is not a number is `Bad`.
+fn lenient_numbers(series: &Series) -> Vec<Cell<f64>> {
+    if series.dtype().is_primitive_numeric() {
+        return match series.cast(&DataType::Float64) {
+            Ok(cast) => match cast.f64() {
+                Ok(values) => values
+                    .iter()
+                    .map(|v| v.map_or(Cell::Null, Cell::Value))
+                    .collect(),
+                Err(_) => null_or_bad(series),
+            },
+            Err(_) => null_or_bad(series),
+        };
+    }
+    match series.str() {
+        Ok(text) => text
+            .iter()
+            .map(|cell| match cell {
+                None => Cell::Null,
+                Some(t) => t.trim().parse::<f64>().map_or(Cell::Bad, Cell::Value),
+            })
+            .collect(),
+        Err(_) => null_or_bad(series),
+    }
+}
+
+fn rule_severity(rule: &str) -> Severity {
+    PANEL_RULES
+        .iter()
+        .find(|(name, _)| *name == rule)
+        .map_or(Severity::Error, |(_, severity)| *severity)
+}
+
+fn rule_rank(rule: &str) -> usize {
+    PANEL_RULES
+        .iter()
+        .position(|(name, _)| *name == rule)
+        .unwrap_or(PANEL_RULES.len())
+}
+
+/// ` (symbol 'A', datetime 2024-01-01T00:00:00Z)`, or the part that is known.
+fn place(symbol: Option<&str>, datetime: Option<DateTimeNs>) -> String {
+    match (symbol, datetime) {
+        (Some(s), Some(t)) => format!(" (symbol '{s}', datetime {})", format_ns(t)),
+        (Some(s), None) => format!(" (symbol '{s}')"),
+        (None, Some(t)) => format!(" (datetime {})", format_ns(t)),
+        (None, None) => String::new(),
+    }
+}
+
+fn problem(
+    rule: &'static str,
+    symbol: Option<&str>,
+    datetime: Option<DateTimeNs>,
+    what: &str,
+    fix: &str,
+) -> PanelProblem {
+    PanelProblem {
+        rule,
+        severity: rule_severity(rule),
+        symbol: symbol.map(str::to_owned),
+        datetime,
+        message: format!("{what}{}. {fix}", place(symbol, datetime)),
+    }
+}
+
+/// The columns of a panel, read leniently; a missing column is `None`.
+struct LenientPanel {
+    times: Option<Vec<Cell<DateTimeNs>>>,
+    symbols: Option<Vec<Cell<String>>>,
+    prices: Vec<(&'static str, Option<Vec<Cell<f64>>>)>,
+    adj_factor: Option<Vec<Cell<f64>>>,
+}
+
+impl LenientPanel {
+    fn read(frame: &DataFrame) -> LenientPanel {
+        let numbers = |name: &str| {
+            frame
+                .column(name)
+                .ok()
+                .map(|c| lenient_numbers(c.as_materialized_series()))
+        };
+        LenientPanel {
+            times: frame
+                .column(COL_DATETIME)
+                .ok()
+                .map(|c| lenient_times(c.as_materialized_series())),
+            symbols: frame
+                .column(COL_SYMBOL)
+                .ok()
+                .map(|c| lenient_symbols(c.as_materialized_series())),
+            prices: [COL_OPEN, COL_HIGH, COL_LOW, COL_CLOSE, COL_VOLUME]
+                .into_iter()
+                .map(|name| (name, numbers(name)))
+                .collect(),
+            adj_factor: numbers(COL_ADJ_FACTOR),
+        }
+    }
+
+    fn time(&self, row: usize) -> Option<DateTimeNs> {
+        self.times
+            .as_ref()
+            .and_then(|t| t.get(row))
+            .and_then(|c| c.value())
+    }
+
+    fn symbol(&self, row: usize) -> Option<&str> {
+        match self.symbols.as_ref().and_then(|s| s.get(row)) {
+            Some(Cell::Value(s)) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    fn price(&self, name: &str, row: usize) -> Option<f64> {
+        self.prices
+            .iter()
+            .find(|(n, _)| *n == name)
+            .and_then(|(_, values)| values.as_ref())
+            .and_then(|values| values.get(row))
+            .and_then(|c| c.value())
+    }
+}
+
+/// One symbol's clean bars (readable key, first of a duplicated key): bar end and close.
+type SymbolBars<'a> = (&'a str, Vec<(DateTimeNs, Option<f64>)>);
+
+/// Every problem of a panel by the rules of Spec 14, section 4: the errors that
+/// [`validate_panel`] stops at, each listed, and the warnings. The frame may be unsorted and its
+/// columns may have any type; rows are read in `(symbol, datetime)` order. The calendar rules
+/// (`outside_session`, `non_trading_day`) run only with a `profile`, which also lets
+/// `mixed_interval` skip non-trading days and session breaks. Problems come in the order of
+/// [`PANEL_RULES`], then of the rows. A profile whose calendar does not build is a `ConfigError`.
+pub fn panel_problems(
+    frame: &DataFrame,
+    profile: Option<&MarketProfile>,
+) -> VtResult<Vec<PanelProblem>> {
+    let calendar = profile.map(TradingCalendar::new).transpose()?;
+    let mut out = Vec::new();
+    for name in REQUIRED_COLUMNS {
+        if frame.column(name).is_err() {
+            out.push(problem(
+                "missing_column",
+                None,
+                None,
+                &format!("required column '{name}' is missing"),
+                &format!(
+                    "Add the column or rename it (required: {}).",
+                    REQUIRED_COLUMNS.join(", ")
+                ),
+            ));
+        }
+    }
+    if frame.height() == 0 {
+        out.push(problem(
+            "empty_panel",
+            None,
+            None,
+            "the panel has no rows",
+            "Load a file that contains at least one bar.",
+        ));
+        return Ok(out);
+    }
+    let panel = LenientPanel::read(frame);
+    let mut order: Vec<usize> = (0..frame.height()).collect();
+    order.sort_by_key(|&row| {
+        let (symbol, time) = (panel.symbol(row), panel.time(row));
+        (symbol.is_none() || time.is_none(), symbol, time, row)
+    });
+    let mut clean: Vec<SymbolBars<'_>> = Vec::new();
+    let mut previous: Option<(&str, DateTimeNs)> = None;
+    for &row in &order {
+        let (symbol, time) = (panel.symbol(row), panel.time(row));
+        cell_problems(&panel, row, symbol, time, &mut out);
+        row_problems(&panel, row, symbol, time, &mut out);
+        let (Some(symbol), Some(time)) = (symbol, time) else {
+            continue;
+        };
+        if previous == Some((symbol, time)) {
+            out.push(problem(
+                "duplicate_key",
+                Some(symbol),
+                Some(time),
+                "duplicate (symbol, datetime) key",
+                "Keep one row per symbol and bar end.",
+            ));
+            continue;
+        }
+        previous = Some((symbol, time));
+        let close = panel.price(COL_CLOSE, row);
+        match clean.last_mut() {
+            Some((last, bars)) if *last == symbol => bars.push((time, close)),
+            _ => clean.push((symbol, vec![(time, close)])),
+        }
+    }
+    warnings(&clean, calendar.as_ref(), &mut out)?;
+    out.sort_by_key(|p| rule_rank(p.rule));
+    Ok(out)
+}
+
+/// `wrong_type` and `null_value` of the cells of one row.
+fn cell_problems(
+    panel: &LenientPanel,
+    row: usize,
+    symbol: Option<&str>,
+    time: Option<DateTimeNs>,
+    out: &mut Vec<PanelProblem>,
+) {
+    let cell = |values: &Option<Vec<Cell<_>>>| values.as_ref().and_then(|v| v.get(row)).map(unit);
+    let mut kinds: Vec<(&str, Option<Cell<()>>, bool)> = vec![
+        (
+            COL_DATETIME,
+            panel.times.as_ref().and_then(|v| v.get(row)).map(unit),
+            true,
+        ),
+        (
+            COL_SYMBOL,
+            panel.symbols.as_ref().and_then(|v| v.get(row)).map(unit),
+            true,
+        ),
+    ];
+    for (name, values) in &panel.prices {
+        kinds.push((*name, cell(values), true));
+    }
+    kinds.push((COL_ADJ_FACTOR, cell(&panel.adj_factor), false));
+    for (name, cell, required) in kinds {
+        match cell {
+            Some(Cell::Bad) => out.push(problem(
+                "wrong_type",
+                symbol,
+                time,
+                &format!("column '{name}' holds a value of the wrong type"),
+                "Datetimes are UTC timestamps or ISO text ending in Z, symbols are text, \
+                 prices and volume are numbers.",
+            )),
+            Some(Cell::Null) if required => out.push(problem(
+                "null_value",
+                symbol,
+                time,
+                &format!("null or empty value in required column '{name}'"),
+                "Drop or fill the row.",
+            )),
+            _ => {}
+        }
+    }
+}
+
+fn unit<T>(cell: &Cell<T>) -> Cell<()> {
+    match cell {
+        Cell::Value(_) => Cell::Value(()),
+        Cell::Null => Cell::Null,
+        Cell::Bad => Cell::Bad,
+    }
+}
+
+/// The price, volume and `adj_factor` rules of one row.
+fn row_problems(
+    panel: &LenientPanel,
+    row: usize,
+    symbol: Option<&str>,
+    time: Option<DateTimeNs>,
+    out: &mut Vec<PanelProblem>,
+) {
+    let get = |name: &str| panel.price(name, row);
+    for name in [COL_OPEN, COL_HIGH, COL_LOW, COL_CLOSE] {
+        if let Some(value) = get(name) {
+            if !(value.is_finite() && value > 0.0) {
+                out.push(problem(
+                    "non_positive_price",
+                    symbol,
+                    time,
+                    &format!("{name} {value} is not a finite price above 0"),
+                    "Prices must be finite and > 0.",
+                ));
+            }
+        }
+    }
+    if let (Some(open), Some(high), Some(low), Some(close)) =
+        (get(COL_OPEN), get(COL_HIGH), get(COL_LOW), get(COL_CLOSE))
+    {
+        if high < open.max(close) || low > open.min(close) {
+            out.push(problem(
+                "high_low_order",
+                symbol,
+                time,
+                &format!("high {high} and low {low} do not contain open {open} and close {close}"),
+                "Fix the bar so that low <= min(open, close) and high >= max(open, close).",
+            ));
+        }
+    }
+    if let Some(volume) = get(COL_VOLUME) {
+        if !(volume.is_finite() && volume >= 0.0) {
+            out.push(problem(
+                "negative_volume",
+                symbol,
+                time,
+                &format!("volume {volume} is negative or not finite"),
+                "Volume must be finite and >= 0.",
+            ));
+        }
+    }
+    if let Some(values) = &panel.adj_factor {
+        let value = values.get(row).copied();
+        let unsupported = match value {
+            Some(Cell::Value(v)) => v != 1.0,
+            Some(Cell::Null) => true,
+            Some(Cell::Bad) | None => false,
+        };
+        if unsupported {
+            out.push(problem(
+                "unsupported_adj_factor",
+                symbol,
+                time,
+                "adj_factor other than 1.0 is not supported in this version",
+                "Use already adjusted prices without the column.",
+            ));
+        }
+    }
+}
+
+const DAY_NS: i64 = 86_400 * NANOS_PER_SECOND;
+
+fn utc(ns: DateTimeNs) -> DateTime<Utc> {
+    DateTime::from_timestamp_nanos(ns)
+}
+
+/// True when a gap from the bar ending `prev` to the bar ending `cur` only skips closed time:
+/// non-trading days between daily bars, or a session break before an intraday bar that opens a
+/// session.
+fn gap_is_a_break(
+    calendar: &TradingCalendar,
+    prev: DateTimeNs,
+    cur: DateTimeNs,
+    interval: i64,
+) -> bool {
+    if interval >= DAY_NS {
+        let first = calendar
+            .trading_date(utc(prev.saturating_sub(1)))
+            .succ_opt();
+        let last = calendar.trading_date(utc(cur.saturating_sub(1))).pred_opt();
+        return match (first, last) {
+            (Some(first), Some(last)) => calendar
+                .trading_days(first, last)
+                .is_ok_and(|days| days.is_empty()),
+            _ => false,
+        };
+    }
+    let before_start = cur.saturating_sub(interval).saturating_sub(1);
+    calendar.is_open(utc(before_start)).is_ok_and(|open| !open)
+}
+
+/// The warning rules over the clean bars of each symbol.
+fn warnings(
+    clean: &[SymbolBars<'_>],
+    calendar: Option<&TradingCalendar>,
+    out: &mut Vec<PanelProblem>,
+) -> VtResult<()> {
+    if clean.is_empty() {
+        return Ok(());
+    }
+    let mut times = Vec::new();
+    let mut names = Vec::new();
+    for (symbol, bars) in clean {
+        for (time, _) in bars {
+            times.push(*time);
+            names.push((*symbol).to_owned());
+        }
+    }
+    let label = infer_interval(&times, &names);
+    let interval = interval_to_ns(&label)?;
+    mixed_interval(clean, calendar, &label, interval, out);
+    if let Some(calendar) = calendar {
+        calendar_warnings(clean, calendar, interval, out)?;
+    }
+    for (symbol, bars) in clean {
+        for pair in bars.windows(2) {
+            let [(_, Some(prev)), (time, Some(close))] = pair else {
+                continue;
+            };
+            let change = close / prev - 1.0;
+            if prev.is_finite() && *prev > 0.0 && change.abs() > PRICE_JUMP_LIMIT {
+                out.push(problem(
+                    "price_jump",
+                    Some(*symbol),
+                    Some(*time),
+                    &format!(
+                        "close changes by {:.0}% in one bar, from {prev} to {close}",
+                        change * 100.0
+                    ),
+                    "Check the bar for bad data.",
+                ));
+            }
+        }
+    }
+    let grid: std::collections::BTreeSet<DateTimeNs> = times.iter().copied().collect();
+    let total = grid.len();
+    for (symbol, bars) in clean {
+        if let Some((last, _)) = bars.last() {
+            let after = total.saturating_sub(grid.range(..=*last).count());
+            if after > STALE_SYMBOL_BARS {
+                out.push(problem(
+                    "stale_symbol",
+                    Some(*symbol),
+                    Some(*last),
+                    &format!(
+                        "the last bar of the symbol is {after} panel bars before the panel end"
+                    ),
+                    "Check that the symbol still trades, or drop it.",
+                ));
+            }
+        }
+        if bars.len() < SHORT_HISTORY_BARS {
+            let first = bars.first().map(|(t, _)| *t);
+            out.push(problem(
+                "short_history",
+                Some(*symbol),
+                first,
+                &format!(
+                    "the symbol has {} bars, fewer than {SHORT_HISTORY_BARS}",
+                    bars.len()
+                ),
+                "Load a longer history or expect its rolling values to start late.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn mixed_interval(
+    clean: &[SymbolBars<'_>],
+    calendar: Option<&TradingCalendar>,
+    label: &str,
+    interval: i64,
+    out: &mut Vec<PanelProblem>,
+) {
+    let mut gaps = 0usize;
+    let mut odd = 0usize;
+    let mut first: Option<(&str, DateTimeNs)> = None;
+    for (symbol, bars) in clean {
+        for pair in bars.windows(2) {
+            let [(prev, _), (cur, _)] = pair else {
+                continue;
+            };
+            gaps += 1;
+            let differs = cur - prev != interval
+                && !calendar.is_some_and(|c| gap_is_a_break(c, *prev, *cur, interval));
+            if differs {
+                odd += 1;
+                first = first.or(Some((*symbol, *cur)));
+            }
+        }
+    }
+    let Some((symbol, time)) = first else {
+        return;
+    };
+    let share = odd as f64 / gaps as f64;
+    if share > MIXED_INTERVAL_SHARE {
+        out.push(problem(
+            "mixed_interval",
+            Some(symbol),
+            Some(time),
+            &format!(
+                "{odd} of {gaps} gaps ({:.1}%) differ from the inferred interval {label}; \
+                 the first ends here",
+                share * 100.0
+            ),
+            "Resample the panel to one interval or fill the missing bars.",
+        ));
+    }
+}
+
+/// `non_trading_day` for every bar, and `outside_session` for intraday bars of a trading day.
+fn calendar_warnings(
+    clean: &[SymbolBars<'_>],
+    calendar: &TradingCalendar,
+    interval: i64,
+    out: &mut Vec<PanelProblem>,
+) -> VtResult<()> {
+    for (symbol, bars) in clean {
+        for (time, _) in bars {
+            let last_instant = utc(time.saturating_sub(1));
+            let date = calendar.trading_date(last_instant);
+            if !calendar.is_trading_day(date) {
+                out.push(problem(
+                    "non_trading_day",
+                    Some(*symbol),
+                    Some(*time),
+                    &format!("the bar falls on {date}, not a trading day of the profile"),
+                    "Drop the bar or check the profile's weekmask and holidays.",
+                ));
+            } else if interval < DAY_NS && !calendar.is_open(last_instant)? {
+                out.push(problem(
+                    "outside_session",
+                    Some(*symbol),
+                    Some(*time),
+                    "the bar ends outside the profile's trading sessions",
+                    "Drop the bar or check the profile's trading_sessions and timezone.",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Standard interval labels and their length in seconds, smallest first.
 const INTERVALS: [(&str, i64); 14] = [
     ("1s", 1),
@@ -789,5 +1457,359 @@ mod tests {
             "2026-03-03T00:00:00Z"
         );
         assert_eq!(format_ns(-NANOS_PER_SECOND), "1969-12-31T23:59:59Z");
+    }
+
+    // -- panel_problems (Spec 14, section 4) ----------------------------------------------------
+
+    const D: i64 = 24 * H;
+
+    /// `n` clean bars per symbol, `step` apart, the first ending at `step`.
+    fn bars(symbols: &[&'static str], n: i64, step: i64) -> Rows {
+        let mut rows = Rows {
+            times: vec![],
+            symbols: vec![],
+            open: vec![],
+            high: vec![],
+            low: vec![],
+            close: vec![],
+            volume: vec![],
+        };
+        for symbol in symbols {
+            for i in 1..=n {
+                rows.times.push(i * step);
+                rows.symbols.push(*symbol);
+                rows.open.push(10.0);
+                rows.high.push(11.0);
+                rows.low.push(9.0);
+                rows.close.push(10.0);
+                rows.volume.push(1.0);
+            }
+        }
+        rows
+    }
+
+    fn found(f: &DataFrame, profile: Option<&MarketProfile>) -> Vec<PanelProblem> {
+        panel_problems(f, profile).unwrap()
+    }
+
+    /// `(symbol, datetime)` of every problem of `rule`.
+    fn only(problems: &[PanelProblem], rule: &str) -> Vec<(Option<String>, Option<i64>)> {
+        problems
+            .iter()
+            .filter(|p| p.rule == rule)
+            .map(|p| (p.symbol.clone(), p.datetime))
+            .collect()
+    }
+
+    fn bar(symbol: &str, ns: i64) -> (Option<String>, Option<i64>) {
+        (Some(symbol.to_owned()), Some(ns))
+    }
+
+    fn severity_of(problems: &[PanelProblem], rule: &str) -> Severity {
+        problems.iter().find(|p| p.rule == rule).unwrap().severity
+    }
+
+    fn calendar_profile(sessions: &[&str], weekmask: &str, holidays: &[&str]) -> MarketProfile {
+        let value = serde_json::json!({
+            "market_id": "test_market",
+            "currency": "USD",
+            "timezone": "UTC",
+            "trading_sessions": sessions,
+            "weekmask": weekmask,
+            "holidays": holidays,
+            "trading_days_per_year": 250,
+            "allow_short": false,
+            "lot_size": 1.0,
+            "taker_fee_bps": 1.0,
+        });
+        MarketProfile::from_dict(&value).unwrap()
+    }
+
+    #[test]
+    fn a_clean_long_panel_has_no_problems() {
+        assert_eq!(found(&frame(&bars(&["A", "B"], 60, H)), None), vec![]);
+    }
+
+    #[test]
+    fn missing_column_problem_has_no_bar() {
+        let f = frame(&bars(&["A"], 60, H)).drop("volume").unwrap();
+        let problems = found(&f, None);
+        assert_eq!(only(&problems, "missing_column"), vec![(None, None)]);
+        assert_eq!(severity_of(&problems, "missing_column"), Severity::Error);
+        assert!(
+            problems[0].message.contains("'volume'"),
+            "{}",
+            problems[0].message
+        );
+    }
+
+    #[test]
+    fn wrong_type_names_symbol_and_datetime() {
+        let mut f = frame(&bars(&["A"], 60, H));
+        let mut text: Vec<String> = vec!["10".to_owned(); 60];
+        text[1] = "ten".to_owned();
+        f.replace("close", Column::from(Series::new("close".into(), text)))
+            .unwrap();
+        let problems = found(&f, None);
+        assert_eq!(only(&problems, "wrong_type"), vec![bar("A", 2 * H)]);
+        assert_eq!(severity_of(&problems, "wrong_type"), Severity::Error);
+    }
+
+    #[test]
+    fn wrong_type_in_the_datetime_column_names_the_symbol() {
+        let mut f = frame(&bars(&["A"], 60, H));
+        let mut text: Vec<String> = (1..=60).map(|i| format_ns(i * H)).collect();
+        text[0] = "yesterday".to_owned();
+        f.replace(
+            "datetime",
+            Column::from(Series::new("datetime".into(), text)),
+        )
+        .unwrap();
+        let problems = found(&f, None);
+        assert_eq!(
+            only(&problems, "wrong_type"),
+            vec![(Some("A".to_owned()), None)]
+        );
+    }
+
+    #[test]
+    fn null_value_names_symbol_and_datetime() {
+        let mut f = frame(&bars(&["A"], 60, H));
+        let mut close: Vec<Option<f64>> = vec![Some(10.0); 60];
+        close[3] = None;
+        f.replace("close", Column::from(Series::new("close".into(), close)))
+            .unwrap();
+        let problems = found(&f, None);
+        assert_eq!(only(&problems, "null_value"), vec![bar("A", 4 * H)]);
+        assert_eq!(severity_of(&problems, "null_value"), Severity::Error);
+    }
+
+    #[test]
+    fn duplicate_key_names_symbol_and_datetime() {
+        let mut rows = bars(&["A"], 60, H);
+        rows.times[1] = H;
+        let problems = found(&frame(&rows), None);
+        assert_eq!(only(&problems, "duplicate_key"), vec![bar("A", H)]);
+        assert_eq!(severity_of(&problems, "duplicate_key"), Severity::Error);
+    }
+
+    #[test]
+    fn non_positive_price_names_symbol_and_datetime() {
+        let mut rows = bars(&["A"], 60, H);
+        rows.low[2] = 0.0;
+        let problems = found(&frame(&rows), None);
+        assert_eq!(only(&problems, "non_positive_price"), vec![bar("A", 3 * H)]);
+        assert_eq!(
+            severity_of(&problems, "non_positive_price"),
+            Severity::Error
+        );
+    }
+
+    #[test]
+    fn high_low_order_names_symbol_and_datetime() {
+        let mut rows = bars(&["A"], 60, H);
+        rows.high[4] = 9.5;
+        rows.low[6] = 10.5;
+        let problems = found(&frame(&rows), None);
+        assert_eq!(
+            only(&problems, "high_low_order"),
+            vec![bar("A", 5 * H), bar("A", 7 * H)]
+        );
+        assert_eq!(severity_of(&problems, "high_low_order"), Severity::Error);
+    }
+
+    #[test]
+    fn negative_volume_names_symbol_and_datetime() {
+        let mut rows = bars(&["A"], 60, H);
+        rows.volume[5] = -1.0;
+        let problems = found(&frame(&rows), None);
+        assert_eq!(only(&problems, "negative_volume"), vec![bar("A", 6 * H)]);
+        assert_eq!(severity_of(&problems, "negative_volume"), Severity::Error);
+    }
+
+    #[test]
+    fn unsupported_adj_factor_names_symbol_and_datetime() {
+        let mut f = frame(&bars(&["A"], 60, H));
+        let mut adj = vec![1.0; 60];
+        adj[7] = 0.5;
+        f.with_column(Column::from(Series::new("adj_factor".into(), adj)))
+            .unwrap();
+        let problems = found(&f, None);
+        assert_eq!(
+            only(&problems, "unsupported_adj_factor"),
+            vec![bar("A", 8 * H)]
+        );
+        assert_eq!(
+            severity_of(&problems, "unsupported_adj_factor"),
+            Severity::Error
+        );
+    }
+
+    #[test]
+    fn empty_panel_is_the_only_problem() {
+        let f = frame(&bars(&["A"], 60, H)).head(Some(0));
+        let problems = found(&f, None);
+        assert_eq!(problems.len(), 1);
+        assert_eq!(only(&problems, "empty_panel"), vec![(None, None)]);
+        assert_eq!(severity_of(&problems, "empty_panel"), Severity::Error);
+    }
+
+    #[test]
+    fn mixed_interval_names_the_first_odd_gap() {
+        let mut rows = bars(&["A"], 60, H);
+        // gaps 50 to 55 are two hours: 6 of 59 gaps, more than 5%
+        for (i, time) in rows.times.iter_mut().enumerate().skip(50) {
+            *time += H * (i.min(55) as i64 - 49);
+        }
+        let first = rows.times[50];
+        let problems = found(&frame(&rows), None);
+        assert_eq!(only(&problems, "mixed_interval"), vec![bar("A", first)]);
+        assert_eq!(severity_of(&problems, "mixed_interval"), Severity::Warning);
+        // 2 odd gaps of 59 stay under 5%
+        let mut few = bars(&["A"], 60, H);
+        for (i, time) in few.times.iter_mut().enumerate().skip(50) {
+            *time += H * (i.min(51) as i64 - 49);
+        }
+        assert_eq!(only(&found(&frame(&few), None), "mixed_interval"), vec![]);
+    }
+
+    /// Daily bars of the weekdays of 13 weeks from Monday 1970-01-05, each stamped at the next
+    /// midnight (the close of a 00:00-24:00 session).
+    fn weekday_bars() -> Rows {
+        let mut rows = bars(&[], 0, D);
+        for day in (4..4 + 91).filter(|d| (d - 4) % 7 < 5) {
+            rows.times.push((day + 1) * D);
+            rows.symbols.push("A");
+            rows.open.push(10.0);
+            rows.high.push(11.0);
+            rows.low.push(9.0);
+            rows.close.push(10.0);
+            rows.volume.push(1.0);
+        }
+        rows
+    }
+
+    #[test]
+    fn mixed_interval_skips_weekends_and_session_breaks_with_a_profile() {
+        let f = frame(&weekday_bars());
+        assert_eq!(
+            only(&found(&f, None), "mixed_interval"),
+            vec![bar("A", 12 * D)]
+        );
+        let weekdays = calendar_profile(&["00:00-24:00"], "1111100", &[]);
+        assert_eq!(found(&f, Some(&weekdays)), vec![]);
+        // hourly bars of a 09:00-12:00 session on 30 days: the overnight gaps are breaks
+        let mut rows = bars(&[], 0, H);
+        for day in 0..30 {
+            for hour in [10, 11, 12] {
+                rows.times.push(day * D + hour * H);
+                rows.symbols.push("A");
+                rows.open.push(10.0);
+                rows.high.push(11.0);
+                rows.low.push(9.0);
+                rows.close.push(10.0);
+                rows.volume.push(1.0);
+            }
+        }
+        let f = frame(&rows);
+        assert_eq!(
+            only(&found(&f, None), "mixed_interval"),
+            vec![bar("A", D + 10 * H)]
+        );
+        let morning = calendar_profile(&["09:00-12:00"], "1111111", &[]);
+        assert_eq!(found(&f, Some(&morning)), vec![]);
+    }
+
+    #[test]
+    fn outside_session_names_symbol_and_datetime() {
+        let rows = bars(&["A"], 60, H);
+        let profile = calendar_profile(&["00:00-12:00", "13:00-24:00"], "1111111", &[]);
+        let problems = found(&frame(&rows), Some(&profile));
+        // the bar ending at 13:00 covers 12:00-13:00, the closed hour
+        assert_eq!(
+            only(&problems, "outside_session"),
+            vec![bar("A", 13 * H), bar("A", D + 13 * H)]
+        );
+        assert_eq!(severity_of(&problems, "outside_session"), Severity::Warning);
+        assert_eq!(only(&found(&frame(&rows), None), "outside_session"), vec![]);
+    }
+
+    #[test]
+    fn non_trading_day_names_symbol_and_datetime() {
+        // 1970-01-01 is a Thursday: day 1 is Friday (a holiday here), day 2 Saturday
+        let mut rows = bars(&["A"], 3, D);
+        rows.times = vec![D, 2 * D, 3 * D];
+        let profile = calendar_profile(&["00:00-24:00"], "1111100", &["1970-01-02"]);
+        let problems = found(&frame(&rows), Some(&profile));
+        assert_eq!(
+            only(&problems, "non_trading_day"),
+            vec![bar("A", 2 * D), bar("A", 3 * D)]
+        );
+        assert_eq!(severity_of(&problems, "non_trading_day"), Severity::Warning);
+        assert_eq!(only(&found(&frame(&rows), None), "non_trading_day"), vec![]);
+    }
+
+    #[test]
+    fn price_jump_names_symbol_and_datetime() {
+        let mut rows = bars(&["A"], 60, H);
+        rows.close[10] = 16.0;
+        rows.high[10] = 16.0;
+        let problems = found(&frame(&rows), None);
+        assert_eq!(only(&problems, "price_jump"), vec![bar("A", 11 * H)]);
+        assert_eq!(severity_of(&problems, "price_jump"), Severity::Warning);
+    }
+
+    /// Symbol `A` with `a` bars and symbol `B` with `b` bars, hourly from the same start.
+    fn two(a: i64, b: i64) -> DataFrame {
+        let mut rows = bars(&["A"], a, H);
+        let other = bars(&["B"], b, H);
+        rows.times.extend(other.times);
+        rows.symbols.extend(other.symbols);
+        rows.open.extend(other.open);
+        rows.high.extend(other.high);
+        rows.low.extend(other.low);
+        rows.close.extend(other.close);
+        rows.volume.extend(other.volume);
+        frame(&rows)
+    }
+
+    #[test]
+    fn stale_symbol_names_the_last_bar() {
+        let problems = found(&two(81, 60), None);
+        assert_eq!(only(&problems, "stale_symbol"), vec![bar("B", 60 * H)]);
+        assert_eq!(severity_of(&problems, "stale_symbol"), Severity::Warning);
+        // 20 bars before the panel end is not stale yet
+        assert_eq!(only(&found(&two(80, 60), None), "stale_symbol"), vec![]);
+    }
+
+    #[test]
+    fn short_history_names_the_first_bar() {
+        let problems = found(&two(59, 60), None);
+        assert_eq!(only(&problems, "short_history"), vec![bar("A", H)]);
+        assert_eq!(severity_of(&problems, "short_history"), Severity::Warning);
+    }
+
+    #[test]
+    fn unsorted_input_is_read_in_key_order_and_errors_come_first() {
+        let mut rows = bars(&["A"], 59, H);
+        rows.volume[3] = -1.0;
+        let f = frame(&rows).reverse();
+        let problems = found(&f, None);
+        let rules: Vec<&str> = problems.iter().map(|p| p.rule).collect();
+        assert_eq!(rules, vec!["negative_volume", "short_history"]);
+        assert_eq!(only(&problems, "negative_volume"), vec![bar("A", 4 * H)]);
+    }
+
+    #[test]
+    fn validate_panel_still_fails_fast_on_the_first_problem() {
+        let mut rows = bars(&["A"], 60, H);
+        rows.volume[1] = -1.0;
+        rows.volume[2] = -1.0;
+        assert_eq!(
+            found(&frame(&rows), None).len(),
+            2,
+            "panel_problems lists both rows"
+        );
+        assert!(validate_panel(&frame(&rows)).is_err());
     }
 }
