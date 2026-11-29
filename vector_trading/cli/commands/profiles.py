@@ -1,12 +1,13 @@
 """``profiles``, ``ta`` and ``series-api`` (Spec 28 section 4.2)."""
 
 import os
+import sys
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from vector_trading.cli import render
+from vector_trading.cli import render, runner
 from vector_trading.cli.commands import common as c
 from vector_trading.cli.runner import Env, Result, cmd
 
@@ -15,11 +16,19 @@ ta_app = typer.Typer(help="Technical analysis operators.", no_args_is_help=True)
 metrics_app = typer.Typer(help="Backtest metrics.", no_args_is_help=True)
 
 
-def _local(env: Env) -> bool:
-    """True for a person on the local command line: not the gateway (a phone, the browser or the
-    desktop app) and not a bot. Only they may name a profile file outside the profiles directory
-    (Spec 30 section 4, Spec 31 section 5)."""
-    return not env.call.capture and not os.environ.get("VT_BOT_ID")
+def _local(env: Env, typed: str) -> bool:
+    """True when ``typed`` comes from a person on the local command line, as for ``--profile``.
+
+    The same local call as ``runner.local_profile``: no gateway call, no ``VT_BOT_ID``, the value
+    is in this process's own argv, and this process leads the foreground process group of its
+    terminal. Only that call may name a profile file outside the profiles directory (Spec 30
+    section 4, Spec 31 section 5); every other caller fails closed.
+    """
+    if env.call.capture or runner._CALL.get() is not None or os.environ.get("VT_BOT_ID"):
+        return False
+    if typed not in sys.argv[1:]:
+        return False
+    return runner._leads_terminal()
 
 
 def _notice_override(env: Env, profile_id: str) -> None:
@@ -78,7 +87,9 @@ def add(app: typer.Typer) -> None:
         from vector_trading.services import profiles
 
         _notice_override(env, profile_id)
-        data = profiles.get_profile(env.settings, profile_id, any_path=_local(env)).to_dict()
+        data = profiles.get_profile(
+            env.settings, profile_id, any_path=_local(env, profile_id)
+        ).to_dict()
         return Result(
             "vt.profiles.show.v1",
             data,
@@ -92,7 +103,7 @@ def add(app: typer.Typer) -> None:
         """Validate a profile file and list every problem."""
         from vector_trading.services import profiles
 
-        if file != "-" and not _local(env):
+        if file != "-" and not _local(env, file):
             file = str(profiles.profile_path(env.settings, file))
         text_in = c.text_arg(env, "-" if file == "-" else f"@{file}")
         data = profiles.validate_yaml(text_in, env.settings)
@@ -140,7 +151,7 @@ def add(app: typer.Typer) -> None:
         if last < first or (last - first).days > 3660:
             raise ConfigError("--to must not be before --from, and the range at most 10 years.")
         _notice_override(env, profile_id)
-        profile = profiles.get_profile(env.settings, profile_id, any_path=_local(env))
+        profile = profiles.get_profile(env.settings, profile_id, any_path=_local(env, profile_id))
         days = _core.TradingCalendar(profile).trading_days(first.isoformat(), last.isoformat())
         data = {
             "profile": profile_id,

@@ -290,10 +290,10 @@ def test_cli_show_and_validate_a_path_with_extends(tmp_path: Path) -> None:
 def test_cli_rejects_cycle_and_same_market_id(tmp_path: Path) -> None:
     _write(tmp_path / "profiles", "a.yaml", "extends: b\nmarket_id: a\n")
     _write(tmp_path / "profiles", "b.yaml", "extends: a\nmarket_id: b\n")
-    _write(tmp_path, "same.yaml", "extends: binance_spot\nmarket_id: binance_spot\n")
+    _write(tmp_path / "profiles", "same.yaml", "extends: binance_spot\nmarket_id: binance_spot\n")
 
     cycle = _vth(tmp_path, "profiles", "show", "a", "--json")
-    same = _vth(tmp_path, "profiles", "validate", "same.yaml", "--json")
+    same = _vth(tmp_path, "profiles", "validate", "profiles/same.yaml", "--json")
 
     assert cycle.returncode == 1
     assert _json(cycle)["error"]["code"] == "PROFILE_INVALID"
@@ -462,12 +462,17 @@ def test_local_user_may_still_show_and_validate_any_path(research_home: Settings
     home = research_home.home
     keys = str(_outside(research_home)[0])
 
-    checked = _vth(home, "profiles", "validate", keys, "--json")
+    refused = _vth(home, "profiles", "validate", keys, "--json")
+    checked = _terminal(home, "profiles", "validate", keys)
     inside = _write(research_home.profiles_dir, "mine.yaml", LONG_SHORT)
-    shown = _vth(home, "profiles", "show", str(inside), "--json")
+    shown = _terminal(home, "profiles", "show", str(inside))
 
+    assert refused.returncode == 1
+    _refused(_json(refused))
+    assert "api_token" not in refused.stdout + refused.stderr
+    assert "PROBE-" not in refused.stdout + refused.stderr
     assert checked.returncode == 1
-    assert any("api_token" in p for p in _json(checked)["data"]["problems"])
+    assert any("api_token" in p for p in _envelope(checked)["data"]["problems"])
     assert shown.returncode == 0, shown.stderr
 
 
