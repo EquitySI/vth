@@ -526,3 +526,320 @@ def test_gateway_never_runs_init(tmp_path: Path) -> None:
 
     assert result["error"]["code"] == "USAGE"
     assert not target.exists()
+
+
+# -- the local command line: a person's own --profile may name any file (SGA-15b) ---------------
+
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a shell with job control starts it.
+TERMINAL = """\
+import os, pty, signal, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(sys.argv[1], sys.argv[1:])
+signal.signal(signal.SIGTERM, lambda *_: os.kill(pid, signal.SIGTERM))
+while True:
+    try:
+        chunk = os.read(fd, 65536)
+    except OSError:
+        break
+    if not chunk:
+        break
+    os.write(1, chunk)
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+# A program that starts vth as its child, as the terminal UI and the desktop app do.
+CHILD = "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)"
+
+VTH = str(Path(sys.executable).parent / "vth")
+RUN = ["-a", "sma_ratio", "-d", "sample_panel"]
+PAPER = ["paper", "start", "-a", "sma_ratio", "--feed", "dataset:sample_panel",
+         "--max-order-value", "2000"]  # fmt: skip
+
+
+def _env(home: Path, **extra: str) -> dict[str, str]:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("VT_") and k not in {"HOME", "XDG_CONFIG_HOME"}
+    }
+    return {**env, "VT_HOME": str(home), "HOME": str(home), **extra}
+
+
+def _terminal(
+    home: Path, *args: str, via: tuple[str, ...] = (), **extra: str
+) -> subprocess.CompletedProcess[str]:
+    """``vth <args> --json --quiet`` typed on a terminal (``via`` starts it as a child)."""
+    command = [sys.executable, "-c", TERMINAL, *via, VTH, *args, "--json", "--quiet"]
+    return subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        env=_env(home, **extra),
+        cwd=home,
+        stdin=subprocess.DEVNULL,
+        timeout=180,
+    )
+
+
+def _envelope(result: subprocess.CompletedProcess[str]) -> Any:
+    lines = [line.strip() for line in result.stdout.splitlines()]
+    return json.loads([line for line in lines if line.startswith('{"ok"')][-1])
+
+
+def _elsewhere(settings: Settings, name: str, text: str) -> Path:
+    return _write(settings.home.parent / "elsewhere", name, text)
+
+
+def _sealed(result: subprocess.CompletedProcess[str]) -> None:
+    """Refused for the path, and nothing of the file in any output."""
+    assert result.returncode == 1, result.stdout + result.stderr
+    _refused(_envelope(result))
+    assert "PROBE-" not in result.stdout + result.stderr
+
+
+def test_typed_profile_needs_every_local_condition(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vector_trading.cli import runner
+
+    path = "/elsewhere/mine.yaml"
+    monkeypatch.delenv("VT_BOT_ID", raising=False)
+    monkeypatch.setattr(runner, "_leads_terminal", lambda: True)
+    monkeypatch.setattr(sys, "argv", ["vth", "backtest", "--profile", path])
+    kwargs: dict[str, Any] = {"profile": path}
+
+    assert runner._typed_profile("backtest", kwargs) == path
+    assert runner._typed_profile("live run", kwargs) is None
+    assert runner._typed_profile("backtest", {"profile": None}) is None
+    monkeypatch.setattr(sys, "argv", ["vth", "backtest", f"--profile={path}"])
+    assert runner._typed_profile("optimize", kwargs) == path
+    monkeypatch.setattr(sys, "argv", ["vth", "backtest", f"-p{path}"])
+    assert runner._typed_profile("paper start", kwargs) == path
+    monkeypatch.setattr(sys, "argv", ["vth", "serve"])
+    assert runner._typed_profile("backtest", kwargs) is None
+    monkeypatch.setattr(sys, "argv", ["vth", "backtest", "--profile", path])
+    monkeypatch.setenv("VT_BOT_ID", "father")
+    assert runner._typed_profile("backtest", kwargs) is None
+    monkeypatch.delenv("VT_BOT_ID")
+    token = runner._CALL.set(runner.Call(capture=True))
+    try:
+        assert runner._typed_profile("backtest", kwargs) is None
+    finally:
+        runner._CALL.reset(token)
+    monkeypatch.setattr(runner, "_leads_terminal", lambda: False)
+    assert runner._typed_profile("backtest", kwargs) is None
+
+
+def test_only_the_typed_reference_may_leave_the_profiles_directory(tmp_path: Path) -> None:
+    from vector_trading.cli import runner
+
+    settings = _settings(tmp_path / "home")
+    typed = _write(tmp_path, "typed.yaml", LONG_SHORT)
+    other = _write(tmp_path, "other.yaml", PROBES["keys.yaml"])
+
+    token = runner._LOCAL_PROFILE.set(str(typed))
+    try:
+        assert profiles.get_profile(settings, str(typed)).allow_short is True
+        with pytest.raises(ConfigError, match="outside the profiles directory") as refused:
+            profiles.get_profile(settings, str(other))
+    finally:
+        runner._LOCAL_PROFILE.reset(token)
+    assert "PROBE-" not in str(refused.value)
+    with pytest.raises(ConfigError, match="outside the profiles directory"):
+        profiles.get_profile(settings, str(typed))
+
+
+def test_large_and_binary_profile_files_are_not_read(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    big = _write(settings.profiles_dir, "big.yaml", "x: PROBE-BIG\n" * 200_000)
+    binary = settings.profiles_dir / "binary.yaml"
+    binary.write_bytes(b"\xff\xfePROBE-BIN")
+
+    with pytest.raises(ConfigError, match="larger than") as large:
+        profiles.get_profile(settings, str(big))
+    with pytest.raises(ConfigError, match="not UTF-8") as undecoded:
+        profiles.get_profile(settings, str(binary))
+    assert "PROBE-" not in str(large.value) + str(undecoded.value)
+
+
+def test_local_terminal_loads_an_outside_profile_on_every_run_command(
+    research_home: Settings,
+) -> None:
+    home = research_home.home
+    path = str(_elsewhere(research_home, "longshort.yaml", LONG_SHORT))
+    _write(home, "tilde.yaml", LONG_SHORT)
+
+    runs = {
+        "backtest": _terminal(home, "backtest", *RUN, "--no-save", "--profile", path),
+        "backtest --profile=": _terminal(home, "backtest", *RUN, "--no-save", f"--profile={path}"),
+        "backtest ~": _terminal(home, "backtest", *RUN, "--no-save", "-p", "~/tilde.yaml"),
+        "compare": _terminal(home, "compare", *RUN, "--profile", path),
+        "optimize": _terminal(
+            home, "optimize", *RUN, "--profile", path, "--grid", "window=[10,20]", "--no-split"
+        ),
+        "paper start": _terminal(
+            home, *PAPER, "--profile", path, "--db", str(home / "paper.sqlite3")
+        ),
+    }
+
+    for name, result in runs.items():
+        assert result.returncode == 0, (name, result.stdout[-2000:])
+        assert _envelope(result)["ok"] is True, name
+
+
+def test_local_terminal_reads_only_the_profile_it_typed(research_home: Settings) -> None:
+    home = research_home.home
+    keys = str(_outside(research_home)[0])
+    experiment = _write(home, "exp.yaml", f"profile: {keys}\ngrid:\n  window: [10, 20]\n")
+    child = _write(research_home.profiles_dir, "child.yaml",
+                   f"extends: {keys}\nmarket_id: child\n")  # fmt: skip
+
+    from_config = _terminal(home, "optimize", *RUN, "--config", str(experiment), "--no-split")
+    extended = _terminal(home, "backtest", *RUN, "--no-save", "--profile", str(child))
+
+    _sealed(from_config)
+    assert extended.returncode == 1
+    assert _envelope(extended)["error"]["code"] == "PROFILE_INVALID"
+    assert "PROBE-" not in extended.stdout + extended.stderr
+
+
+def test_local_terminal_errors_for_directories_devices_and_large_files(
+    research_home: Settings,
+) -> None:
+    home = research_home.home
+    folder = home.parent / "elsewhere" / "folder.yaml"
+    folder.mkdir(parents=True)
+    big = _elsewhere(research_home, "big.yaml", "x: PROBE-BIG\n" * 200_000)
+    base = ["backtest", *RUN, "--no-save", "--profile"]
+
+    for target, message in ((folder, "was not found"), (Path(os.devnull), "was not found"),
+                            (big, "larger than")):  # fmt: skip
+        result = _terminal(home, *base, str(target))
+        assert result.returncode == 1, result.stdout
+        error = _envelope(result)["error"]
+        assert error["code"] == "CONFIG_ERROR" and message in error["message"], error
+        assert "PROBE-" not in result.stdout
+
+
+def test_children_bots_and_detached_processes_stay_limited(research_home: Settings) -> None:
+    home = research_home.home
+    keys = str(_outside(research_home)[0])
+    assert _vth(home, "bots", "list", "--json").returncode == 0  # creates the Father
+    run = ["backtest", *RUN, "--no-save", "--profile", keys]
+    detached = subprocess.run(
+        [VTH, *run, "--json"],
+        capture_output=True,
+        text=True,
+        env=_env(home, VT_LOCAL="1", VT_BOT_ORIGIN="local", VT_BOT_ID=""),
+        cwd=home,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+        timeout=180,
+    )
+
+    _sealed(_terminal(home, *run, via=(sys.executable, "-c", CHILD)))
+    _sealed(_terminal(home, *run, VT_BOT_ID="father"))
+    _sealed(_terminal(home, "paper", "start", "-a", "sma_ratio", "--feed",
+                      "dataset:sample_panel", "--max-order-value", "2000", "--profile", keys,
+                      via=(sys.executable, "-c", CHILD)))  # fmt: skip
+    _sealed(detached)
+
+
+def test_gateway_argv_and_a_local_host_cannot_widen_the_limit(
+    research_home: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vector_trading.cli import runner
+
+    keys = str(_outside(research_home)[0])
+    inside = str(_write(research_home.profiles_dir, "mine.yaml", LONG_SHORT))
+    base = ["backtest", *RUN, "--no-save"]
+    forms = [
+        [*base, f"--profile={keys}"],
+        [*base, f"-p{keys}"],
+        [*base, "--profile", inside, "--profile", keys],
+        [*base, "--profile", keys, "--"],
+        ["optimize", *RUN, "--profile", keys, "--grid", "window=[10,20]", "--no-split"],
+        [*PAPER, "--profile", keys, "--db", str(research_home.home / "p.sqlite3")],
+    ]
+    odd = [
+        [*base, "--profile", keys, "--local"],
+        [*base, "--prof", keys],
+        [*base, "--profile", "--json", keys],
+    ]
+
+    # The host process itself was typed on a terminal with this very --profile.
+    monkeypatch.setattr(runner, "_leads_terminal", lambda: True)
+    monkeypatch.setattr(sys, "argv", ["vth", *base, "--profile", keys])
+    monkeypatch.delenv("VT_BOT_ID", raising=False)
+    token = runner._LOCAL_PROFILE.set(keys)
+    try:
+        answers = [_gateway(research_home, argv) for argv in forms]
+        others = [_gateway(research_home, argv) for argv in odd]
+    finally:
+        runner._LOCAL_PROFILE.reset(token)
+
+    for answer in answers:
+        _refused(answer)
+    for answer in others:
+        assert answer["ok"] is False
+        _no_probe(answer)
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port: int = sock.getsockname()[1]
+        return port
+
+
+def test_server_started_on_a_terminal_stays_limited(research_home: Settings) -> None:
+    import signal
+    import time
+
+    import httpx
+
+    home = research_home.home
+    keys = str(_outside(research_home)[0])
+    port = _free_port()
+    url = f"http://127.0.0.1:{port}"
+    headers = {"Sec-Fetch-Site": "same-origin", "Host": f"localhost:{port}"}
+    command = [sys.executable, "-c", TERMINAL, VTH, "serve", "--host", "127.0.0.1",
+               "--port", str(port), "--no-scheduler"]  # fmt: skip
+    server = subprocess.Popen(
+        command,
+        env=_env(home),
+        cwd=home.parent / "outside",
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    try:
+        deadline = time.monotonic() + 90
+        while True:
+            try:
+                httpx.get(f"{url}/healthz", headers=headers, timeout=2)
+                break
+            except httpx.TransportError:
+                assert time.monotonic() < deadline and server.poll() is None
+                time.sleep(0.3)
+        with httpx.Client(base_url=url, headers=headers, timeout=120) as client:
+            gateway = client.post("/api/v1/cli", json={"argv": [
+                "backtest", *RUN, "--no-save", "--profile", keys]}).json()  # fmt: skip
+            shown = client.get("/api/v1/profiles/keys.yaml")
+            started = client.post("/api/v1/backtests", json={
+                "alpha": "sma_ratio", "dataset": "sample_panel", "save": False,
+                "profile": keys}).json()  # fmt: skip
+            job = _finished(client, started["job_id"], {})
+    finally:
+        server.send_signal(signal.SIGTERM)
+        output = server.communicate(timeout=60)[0].decode(errors="replace")
+
+    _refused(gateway)
+    assert shown.status_code >= 400
+    _no_probe(shown.json())
+    assert job["state"] != "done", job
+    _no_probe(job)
+    assert "outside the profiles directory" in json.dumps(job)
+    assert "PROBE-" not in output

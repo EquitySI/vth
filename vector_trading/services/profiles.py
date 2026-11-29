@@ -21,6 +21,8 @@ from vector_trading.services.settings import Settings
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / "profiles"
 EXTENDS = "extends"
 PROFILE_SUFFIXES = (".yaml", ".yml")
+#: The largest profile file that is read; a profile is a few hundred bytes.
+MAX_PROFILE_BYTES = 1 << 20
 
 
 @dataclass(frozen=True)
@@ -53,9 +55,16 @@ def _mapping(text: str) -> dict[str, Any]:
 
 def _read(path: Path) -> str:
     try:
-        return path.read_text()
+        with path.open("rb") as handle:
+            data = handle.read(MAX_PROFILE_BYTES + 1)
     except OSError as exc:
         raise ConfigError(f"cannot read profile file {path}: {exc}") from exc
+    if len(data) > MAX_PROFILE_BYTES:
+        raise ConfigError(f"profile file {path} is larger than {MAX_PROFILE_BYTES} bytes.")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"profile file {path} is not UTF-8 text.") from exc
 
 
 def _declared_id(path: Path) -> str:
@@ -189,16 +198,25 @@ def list_profiles(settings: Settings) -> list[dict[str, Any]]:
     return out
 
 
+def _typed_locally(reference: str) -> bool:
+    """True when the person at this terminal typed ``reference`` as the running command's
+    ``--profile`` (``runner.local_profile``); False for every other caller."""
+    from vector_trading.cli import runner
+
+    return reference == runner.local_profile()
+
+
 def profile_path(settings: Settings, reference: str, *, any_path: bool = False) -> Path:
     """The file ``reference`` names, resolved; the one place a profile path is accepted.
 
     By default the file must be inside the profiles directory, after symlinks and ``..`` are
     resolved, so a gateway, bot or server caller cannot read other files of this machine.
-    ``any_path`` is only for a person on the local command line.
+    ``any_path`` is only for a person on the local command line, and so is a ``--profile`` that
+    person typed for ``backtest``, ``compare``, ``optimize`` or ``paper start``.
     """
     directory = settings.profiles_dir
     path = Path(reference).expanduser()
-    if not any_path and not _inside(path, directory):
+    if not (any_path or _typed_locally(reference)) and not _inside(path, directory):
         raise ConfigError(
             f"profile file '{reference}' is outside the profiles directory {directory}; "
             "put it there and give its id or its path."
