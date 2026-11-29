@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, Response
+from pydantic import Field
 
 from vector_trading.host import get_alpha
 from vector_trading.server.context import Context, get_context
@@ -16,6 +17,7 @@ from vector_trading.server.schemas import (
     JobStarted,
     LibraryRow,
     NewAlpha,
+    Out,
     PoolRequest,
     PoolResult,
     SaveResult,
@@ -30,6 +32,77 @@ from vector_trading.services import check, library, lint, pool
 router = APIRouter(tags=["alphas"])
 
 
+class WeightedPoolRequest(PoolRequest):
+    """The pool request with the optional weights (PORT-00); without them it is the old call."""
+
+    weights: Literal["equal", "inverse-vol", "custom"] | None = Field(
+        None, description="also combine the alphas: equal, inverse-vol or custom weights"
+    )
+    custom: dict[str, float] | None = Field(
+        None, max_length=40, description="alpha to weight for custom (positive, normalised)"
+    )
+
+
+class PortfolioStats(Out):
+    days: int
+    sharpe: float | None = None
+    annual_return: float | None = None
+    total_return: float
+    mdd: float
+    start: str | None = None
+    end: str | None = None
+    vol: float | None = None
+    alphas: int
+    overlap_days: int
+
+
+class PortfolioRow(Out):
+    alpha: str
+    weight: float
+    days: int
+    sharpe: float | None = None
+    annual_return: float | None = None
+    total_return: float
+    mdd: float
+    start: str | None = None
+    end: str | None = None
+    vol: float | None = None
+
+
+class Diversification(Out):
+    ratio: float | None = None
+    weighted_vol: float | None = None
+    portfolio_vol: float | None = None
+    days: int
+    alphas: int
+    reason: str | None = None
+
+
+class Turnover(Out):
+    value: float | None = None
+    reason: str
+
+
+class Portfolio(Out):
+    method: str
+    weights: dict[str, float]
+    rule: str
+    in_sample: bool
+    dates: list[str]
+    equity: list[float | None]
+    drawdown: list[float | None]
+    alphas_per_day: list[int]
+    stats: PortfolioStats
+    diversification: Diversification
+    table: list[PortfolioRow]
+    turnover: Turnover
+    notes: list[str]
+
+
+class WeightedPoolResult(PoolResult):
+    portfolio: Portfolio
+
+
 @router.get("/alphas", response_model=list[AlphaModel])
 def list_alphas(ctx: Context = Depends(get_context)) -> list[dict[str, Any]]:
     return alpha_service.list_all(ctx.settings)
@@ -41,10 +114,19 @@ def alpha_library(ctx: Context = Depends(get_context)) -> list[dict[str, Any]]:
     return library.library(ctx.settings, ctx.store)
 
 
-@router.post("/alphas/pool", response_model=PoolResult)
-def alpha_pool(body: PoolRequest, ctx: Context = Depends(get_context)) -> dict[str, Any]:
-    """Compare alphas as a pool: correlation, curves, equal-weight pool and what adds least."""
-    return pool.build(ctx.store, body.alphas, body.runs, body.suggest)
+@router.post(
+    "/alphas/pool",
+    response_model=None,
+    responses={200: {"model": WeightedPoolResult, "description": "portfolio only with weights"}},
+)
+def alpha_pool(body: WeightedPoolRequest, ctx: Context = Depends(get_context)) -> dict[str, Any]:
+    """Compare alphas as a pool: correlation, curves, equal-weight pool and what adds least.
+    With ``weights`` or ``custom`` it also combines them (``portfolio``); read-only."""
+    out = pool.build(
+        ctx.store, body.alphas, body.runs, body.suggest, weights=body.weights, custom=body.custom
+    )
+    model = WeightedPoolResult if "portfolio" in out else PoolResult
+    return model.model_validate(out).model_dump(mode="json")
 
 
 @router.get("/alphas/suggest-name", response_model=SuggestedName)

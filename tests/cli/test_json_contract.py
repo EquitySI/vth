@@ -185,6 +185,7 @@ SCHEMA_RUNS: dict[str, tuple[str, ...]] = {
     "vt.runs.show.v1": ("runs", "show", RUN_ID),
     "vt.alphas.list.v1": ("alphas", "list"),
     "vt.alphas.show.v1": ("alphas", "show", "sample_momentum"),
+    "vt.alphas.pool.v1": ("alphas", "pool", "sample_momentum"),
     "vt.profiles.list.v1": ("profiles", "list"),
     "vt.profiles.show.v1": ("profiles", "show", "binance_spot"),
     "vt.profiles.validate.v1": ("profiles", "validate", f"{HOME_DIR}/profiles/{PROFILE_FILE.name}"),

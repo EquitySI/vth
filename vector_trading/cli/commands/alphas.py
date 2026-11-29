@@ -20,6 +20,73 @@ def _params(row: dict[str, Any]) -> str:
     return ", ".join(f"{p['name']}={p['default']!r}" for p in row.get("params", []))
 
 
+def _weights(items: list[str]) -> dict[str, float]:
+    """``alpha=weight`` options as a dict; a repeated alpha or a value that is no number fails."""
+    out: dict[str, float] = {}
+    for item in items:
+        key, sep, value = item.rpartition("=")
+        if not sep or not key:
+            raise ConfigError(f"--weight takes alpha=weight, got {item!r}.")
+        if key in out:
+            raise ConfigError(f"--weight names {key} more than once.")
+        try:
+            out[key] = float(value)
+        except ValueError:
+            raise ConfigError(f"the weight of {key} must be a number, got {value!r}.") from None
+    return out
+
+
+def _portfolio_text(port: dict[str, Any]) -> str:
+    stats = port["stats"]
+    div = port["diversification"]
+    rows = [
+        {
+            "alpha": r["alpha"],
+            "weight": render.pct(r["weight"], signed=False),
+            "days": r["days"],
+            "total_return": render.pct(r["total_return"]),
+            "sharpe": r["sharpe"],
+            "vol": render.pct(r["vol"], signed=False),
+            "mdd": render.pct(r["mdd"], signed=False),
+        }
+        for r in port["table"]
+    ]
+    combined = {
+        "alpha": f"combined ({port['method']})",
+        "weight": "100%",
+        "days": stats["days"],
+        "total_return": render.pct(stats["total_return"]),
+        "sharpe": stats["sharpe"],
+        "vol": render.pct(stats["vol"], signed=False),
+        "mdd": render.pct(stats["mdd"], signed=False),
+    }
+    ratio = div["ratio"] if div["ratio"] is not None else f"- ({div['reason']})"
+    return render.join(
+        render.table(
+            [combined, *rows],
+            [
+                ("alpha", "Alpha", "l"),
+                ("weight", "Weight", "r"),
+                ("days", "Days", "r"),
+                ("total_return", "Return", "r"),
+                ("sharpe", "Sharpe", "r"),
+                ("vol", "Vol (yr)", "r"),
+                ("mdd", "Max DD", "r"),
+            ],
+        ),
+        render.record(
+            [
+                ("diversification ratio", ratio),
+                ("ratio days (all alphas)", div["days"]),
+                ("alphas a day", f"{min(port['alphas_per_day'])}..{max(port['alphas_per_day'])}"),
+                ("rule", port["rule"]),
+                ("turnover", port["turnover"]["reason"]),
+            ]
+        ),
+        "\n".join(port["notes"]),
+    )
+
+
 def add(app: typer.Typer) -> None:
     app.add_typer(alphas_app, name="alphas")
     app.add_typer(editor_app, name="editor")
@@ -228,6 +295,16 @@ def add(app: typer.Typer) -> None:
             list[str] | None, typer.Option("--run", help="alpha=run_id (repeat).")
         ] = None,
         no_suggest: Annotated[bool, typer.Option("--no-suggest")] = False,
+        weights: Annotated[
+            str | None,
+            typer.Option(
+                "--weights", help="equal, inverse-vol or custom: also combine the alphas."
+            ),
+        ] = None,
+        weight: Annotated[
+            list[str] | None,
+            typer.Option("--weight", help="alpha=weight for --weights custom (repeat)."),
+        ] = None,
     ) -> Result:
         """Compare alphas as a pool: correlation of daily returns and the equal-weight pool."""
         from vector_trading.services import pool
@@ -236,7 +313,10 @@ def add(app: typer.Typer) -> None:
         for item in run or []:
             key, _, value = item.partition("=")
             runs[key] = value
-        data = pool.build(env.store, names, runs or None, not no_suggest)
+        custom = _weights(weight) if weight else None
+        data = pool.build(
+            env.store, names, runs or None, not no_suggest, weights=weights, custom=custom
+        )
         members = data.get("members", [])
         text = render.join(
             render.table(
@@ -254,6 +334,8 @@ def add(app: typer.Typer) -> None:
                 [(k, v) for k, v in (data.get("pool") or {}).items() if not isinstance(v, list)]
             ),
         )
+        if "portfolio" in data:
+            text = render.join(text, _portfolio_text(data["portfolio"]))
         return Result("vt.alphas.pool.v1", data, text)
 
     @cmd(alphas_app, "suggest-name", "vt.alphas.name.v1", group="alphas")

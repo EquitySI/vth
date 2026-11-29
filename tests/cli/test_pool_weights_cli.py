@@ -1,0 +1,137 @@
+"""``vth alphas pool`` with weights (PORT-00): the options, the text and the scopes that see them.
+
+The command runs in process on a temporary home with the sample panel. The scope checks show the
+new options are treated as the pool call is today: refused on the phone and for an ordinary bot,
+allowed for the Father, and listed once for the desktop app.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from jsonschema import Draft202012Validator
+from typer.testing import CliRunner
+
+from vector_trading.cli.main import app
+from vector_trading.host import registry
+from vector_trading.services.bots import scopes as bot_scopes
+from vector_trading.services.bots.errors import BotForbidden
+from vector_trading.services.remote import scopes as remote_scopes
+from vector_trading.services.remote.errors import CommandForbidden
+
+
+@dataclass
+class Out:
+    code: int
+    stdout: str
+    stderr: str
+
+    def json(self) -> Any:
+        return json.loads(self.stdout)
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SCHEMA = ROOT / "vector_trading" / "cli" / "schemas" / "vt.alphas.pool.v1.json"
+WEIGHTED = ["alphas", "pool", "sample_momentum", "pooled_two", "--weights", "inverse-vol"]
+CUSTOM = ["alphas", "pool", "sample_momentum", "pooled_two", "--weight", "sample_momentum=2"]
+
+
+@pytest.fixture(scope="module")
+def two(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Callable[..., Out]]:
+    """One home for the module with the sample panel and two backtested alphas."""
+    home = tmp_path_factory.mktemp("pool_weights")
+    (home / "alphas").mkdir()
+    (home / "alphas" / "sample_momentum.py").write_text(
+        (ROOT / "alphas" / "sample_momentum.py").read_text("utf-8"), "utf-8"
+    )
+    runner = CliRunner()
+
+    def run(*args: str) -> Out:
+        result = runner.invoke(app, [*args, "--home", str(home)])
+        return Out(result.exit_code, result.stdout, result.stderr)
+
+    registry.clear()  # alphas of other modules' homes carry the same names
+    for argv in (
+        ("data", "sample", "--bars", "400"),
+        ("alphas", "new", "pooled_two", "--template", "momentum"),
+        ("backtest", "-a", "sample_momentum", "-d", "sample_panel"),
+        ("backtest", "-a", "pooled_two", "-d", "sample_panel", "-P", "lookback=30"),
+    ):
+        assert run(*argv, "--json").code == 0
+    yield run
+    registry.clear()
+
+
+def _ok(out: Any) -> dict[str, Any]:
+    assert out.code == 0, out.stdout + out.stderr
+    envelope: dict[str, Any] = out.json()
+    return envelope
+
+
+@pytest.mark.parametrize("method", ["equal", "inverse-vol"])
+def test_the_methods_validate_against_the_schema(two: Callable[..., Any], method: str) -> None:
+    argv = ["alphas", "pool", "sample_momentum", "pooled_two", "--weights", method, "--json"]
+    envelope = _ok(two(*argv))
+    validator = Draft202012Validator(json.loads(SCHEMA.read_text("utf-8")))
+    assert not [e.message for e in validator.iter_errors(envelope)]
+    port = envelope["data"]["portfolio"]
+    assert port["method"] == method and port["in_sample"] == (method == "inverse-vol")
+
+
+def test_custom_weights_from_the_command_line(two: Callable[..., Any]) -> None:
+    port = _ok(two(*CUSTOM, "--weight", "pooled_two=1", "--json"))["data"]["portfolio"]
+    assert port["method"] == "custom"
+    assert port["weights"] == pytest.approx({"sample_momentum": 2 / 3, "pooled_two": 1 / 3})
+    plain = _ok(two("alphas", "pool", "sample_momentum", "pooled_two", "--json"))["data"]
+    assert "portfolio" not in plain
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        (["--weight", "pooled_two=x"], "must be a number"),
+        (["--weight", "sample_momentum=1"], "more than once"),
+        (["--weight", "pooled_two"], "alpha=weight"),
+        (["--weight", "pooled_two=nan"], "finite"),
+        (["--weight", "pooled_two=-1"], "positive"),
+        (["--weight", "pooled_two=1", "--weights", "equal"], "only with the custom"),
+    ],
+)
+def test_bad_weights_fail_with_an_error_envelope(
+    two: Callable[..., Any], extra: list[str], message: str
+) -> None:
+    out = two(*CUSTOM, *extra, "--json")
+    assert out.code != 0
+    assert message in out.json()["error"]["message"]
+
+
+def test_the_text_output_says_what_the_figures_are(two: Callable[..., Any]) -> None:
+    out = two(*WEIGHTED)
+    assert out.code == 0, out.stderr
+    assert "combined (inverse-vol)" in out.stdout and "diversification ratio" in out.stdout
+    assert "in-sample, not out of sample" in out.stdout
+    assert "Not computed" in out.stdout  # turnover
+
+
+def test_scopes_treat_the_weighted_call_as_the_pool_call() -> None:
+    argv = [*WEIGHTED, "--weight", "pooled_two=1"]
+    with pytest.raises(CommandForbidden):
+        remote_scopes.check(argv)  # the phone: refused as "alphas pool" is today
+    with pytest.raises(CommandForbidden):
+        remote_scopes.check(["alphas", "pool", "sample_momentum"])
+    assert bot_scopes.check_father(argv) == "alphas pool"
+    assert bot_scopes.check_father(["alphas", "pool", "x"]) == "alphas pool"
+    for call in (argv, ["alphas", "pool", "x"]):
+        with pytest.raises(BotForbidden):
+            bot_scopes.check_bot(call, {"id": "analyst", "platform_access": "read"})
+    with pytest.raises(BotForbidden):
+        bot_scopes.check_father([*argv, "--home", "elsewhere"])
+    allow = json.loads((ROOT / "apps/desktop/src-tauri/allowlist.json").read_text("utf-8"))
+    assert [e for e in allow if e["name"] == "alphas pool"] == [
+        {"name": "alphas pool", "stream": False}
+    ]

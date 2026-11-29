@@ -1,0 +1,527 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.alphas.pool.v1.json",
+  "title": "vt.alphas.pool.v1",
+  "description": "Alphas compared as a pool: `vth alphas pool A B ... --json`. With `--weights` or `--weight` the data also has `portfolio`, the weighted pool (in-sample research output, not a tradable result).",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.alphas.pool.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "alphas",
+        "runs",
+        "missing",
+        "matrix",
+        "counts",
+        "dates",
+        "curves",
+        "pool",
+        "members",
+        "suggestions"
+      ],
+      "properties": {
+        "alphas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "runs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "matrix": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          }
+        },
+        "counts": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "dates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "curves": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          }
+        },
+        "pool": {
+          "type": "object",
+          "required": [
+            "curve",
+            "days",
+            "total_return",
+            "mdd"
+          ],
+          "properties": {
+            "curve": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "days": {
+              "type": "integer"
+            },
+            "sharpe": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "annual_return": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "total_return": {
+              "type": "number"
+            },
+            "mdd": {
+              "type": "number"
+            },
+            "start": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "end": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/member"
+          }
+        },
+        "suggestions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/suggestion"
+          }
+        },
+        "candidates": {
+          "type": "integer"
+        },
+        "portfolio": {
+          "$ref": "#/$defs/portfolio"
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "member": {
+      "type": "object",
+      "required": [
+        "alpha",
+        "run",
+        "days",
+        "total_return",
+        "sharpe",
+        "mean_abs_corr"
+      ],
+      "properties": {
+        "alpha": {
+          "type": "string"
+        },
+        "run": {
+          "type": "string"
+        },
+        "days": {
+          "type": "integer"
+        },
+        "total_return": {
+          "type": "number"
+        },
+        "sharpe": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "mean_abs_corr": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "suggestion": {
+      "type": "object",
+      "required": [
+        "alpha",
+        "run",
+        "max_corr",
+        "mean_abs_corr",
+        "pool_corr"
+      ],
+      "properties": {
+        "alpha": {
+          "type": "string"
+        },
+        "run": {
+          "type": "string"
+        },
+        "sharpe": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "total_return": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "max_corr": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "mean_abs_corr": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "pool_corr": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "portfolio": {
+      "type": "object",
+      "required": [
+        "method",
+        "weights",
+        "rule",
+        "in_sample",
+        "dates",
+        "equity",
+        "drawdown",
+        "alphas_per_day",
+        "stats",
+        "diversification",
+        "table",
+        "turnover",
+        "notes"
+      ],
+      "properties": {
+        "method": {
+          "enum": [
+            "equal",
+            "inverse-vol",
+            "custom"
+          ]
+        },
+        "weights": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1
+          }
+        },
+        "rule": {
+          "type": "string"
+        },
+        "in_sample": {
+          "type": "boolean"
+        },
+        "dates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "equity": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "drawdown": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "alphas_per_day": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "stats": {
+          "type": "object",
+          "required": [
+            "days",
+            "sharpe",
+            "total_return",
+            "mdd",
+            "vol",
+            "alphas",
+            "overlap_days"
+          ],
+          "properties": {
+            "days": {
+              "type": "integer"
+            },
+            "sharpe": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "annual_return": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "total_return": {
+              "type": "number"
+            },
+            "mdd": {
+              "type": "number"
+            },
+            "start": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "end": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "vol": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "alphas": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "overlap_days": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": true
+        },
+        "diversification": {
+          "type": "object",
+          "required": [
+            "ratio",
+            "weighted_vol",
+            "portfolio_vol",
+            "days",
+            "alphas",
+            "reason"
+          ],
+          "properties": {
+            "ratio": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "weighted_vol": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "portfolio_vol": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "days": {
+              "type": "integer"
+            },
+            "alphas": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": true
+        },
+        "table": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "alpha",
+              "weight",
+              "days",
+              "sharpe",
+              "total_return",
+              "mdd",
+              "vol"
+            ],
+            "properties": {
+              "alpha": {
+                "type": "string"
+              },
+              "weight": {
+                "type": "number"
+              },
+              "days": {
+                "type": "integer"
+              },
+              "sharpe": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "annual_return": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "total_return": {
+                "type": "number"
+              },
+              "mdd": {
+                "type": "number"
+              },
+              "start": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "end": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "vol": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": true
+          }
+        },
+        "turnover": {
+          "type": "object",
+          "required": [
+            "value",
+            "reason"
+          ],
+          "properties": {
+            "value": {
+              "type": "null"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": true
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

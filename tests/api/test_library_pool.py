@@ -114,3 +114,76 @@ def test_pool_can_use_a_chosen_run(client: TestClient, seeded: str) -> None:
         "/api/v1/alphas/pool", json={"alphas": ["alp_fast"], "runs": {"alp_fast": older}}
     ).json()
     assert chosen["runs"]["alp_fast"] == older != latest["runs"]["alp_fast"]
+
+
+# -- the weighted pool (PORT-00) ------------------------------------------------------------------
+
+
+def test_pool_without_weights_answers_as_main_did(client: TestClient, seeded: str) -> None:
+    """Main's route validated ``pool.build`` through ``PoolResult``: same keys, no portfolio."""
+    from vector_trading.server.schemas import PoolResult
+    from vector_trading.services import pool
+
+    for body in ({"alphas": NAMES}, {"alphas": NAMES[:2], "suggest": False}):
+        got = client.post("/api/v1/alphas/pool", json=body).json()
+        ctx = client.app.state.ctx  # type: ignore[attr-defined]
+        expected = PoolResult.model_validate(
+            pool.build(ctx.store, body["alphas"], None, body.get("suggest", True))
+        ).model_dump(mode="json")
+        assert got == expected and "portfolio" not in got
+        assert set(got) == set(PoolResult.model_fields)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"weights": "equal"},
+        {"weights": "inverse-vol"},
+        {"custom": {n: 1 + k for k, n in enumerate(NAMES)}},
+    ],
+)
+def test_pool_with_weights_adds_the_portfolio(
+    client: TestClient, seeded: str, extra: dict[str, Any]
+) -> None:
+    out = client.post("/api/v1/alphas/pool", json={"alphas": NAMES, "suggest": False, **extra})
+    assert out.status_code == 200, out.text
+    port = out.json()["portfolio"]
+    assert sum(port["weights"].values()) == pytest.approx(1.0)
+    assert len(port["dates"]) == len(port["equity"]) == len(port["drawdown"]) > 10
+    assert port["equity"][-1] == pytest.approx(port["stats"]["total_return"])
+    assert port["turnover"]["value"] is None and port["in_sample"] == (
+        extra.get("weights") == "inverse-vol"
+    )
+    assert [r["alpha"] for r in port["table"]] == NAMES
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [
+        ({"alphas": [f"a{k}" for k in range(41)], "weights": "equal"}, 422),
+        ({"alphas": NAMES, "custom": {f"a{k}": 1.0 for k in range(41)}}, 422),
+        ({"alphas": NAMES, "weights": "median"}, 422),
+        ({"alphas": NAMES[:1], "weights": "equal"}, 422),
+        ({"alphas": NAMES[:2], "custom": {NAMES[0]: -1.0, NAMES[1]: 1.0}}, 422),
+        ({"alphas": NAMES[:2], "custom": {NAMES[0]: 1.0}}, 422),
+        ({"alphas": NAMES[:2], "custom": {NAMES[0]: "x", NAMES[1]: 1.0}}, 422),
+        ({"alphas": NAMES[:2], "weights": "equal", "path": "/etc/passwd"}, 200),
+    ],
+)
+def test_pool_weights_input_limits(
+    client: TestClient, seeded: str, body: dict[str, Any], status: int
+) -> None:
+    r = client.post("/api/v1/alphas/pool", json=body)
+    assert r.status_code == status, r.text
+    if status == 422:
+        assert "error" in r.json()
+
+
+def test_pool_refuses_nan_and_infinite_weights(client: TestClient, seeded: str) -> None:
+    for value in ("NaN", "Infinity"):
+        a, b = NAMES[0], NAMES[1]
+        raw = f'{{"alphas": ["{a}", "{b}"], "custom": {{"{a}": {value}, "{b}": 1}}}}'
+        r = client.post(
+            "/api/v1/alphas/pool", content=raw, headers={"content-type": "application/json"}
+        )
+        assert r.status_code == 422, r.text
