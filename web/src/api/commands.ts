@@ -152,6 +152,7 @@ export interface OptimizeBody extends RunBody {
   no_split?: boolean;
   max_combos?: number;
   top_k_artifacts?: number;
+  walk_forward?: { mode: "rolling" | "expanding"; window_bars: number; step_bars: number; embargo_bars: number } | null;
 }
 
 function optimizeArgv(b: OptimizeBody) {
@@ -166,6 +167,10 @@ function optimizeArgv(b: OptimizeBody) {
     ...flag("no-split", b.no_split),
     ...opt("max-combos", b.max_combos),
     ...opt("top-k-artifacts", b.top_k_artifacts),
+    ...opt("walk-forward", b.walk_forward?.mode),
+    ...opt("window-bars", b.walk_forward?.window_bars),
+    ...opt("step-bars", b.walk_forward?.step_bars),
+    ...opt("embargo-bars", b.walk_forward?.embargo_bars),
   ];
 }
 
