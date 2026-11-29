@@ -321,6 +321,7 @@ def test_compare_holds_three_results(home: Path, panel: Any) -> None:
     table = found.table()
     assert "sharpe_ratio" in table
     assert table.splitlines()[0].split() == ["metric", "raw", "managed", "benchmark"]
+    assert all(line == line.rstrip() for line in table.splitlines())
 
 
 def test_check_alpha_reports_the_prefix_test(home: Path, panel: Any) -> None:
