@@ -579,3 +579,116 @@ def test_a_killed_import_keeps_the_dataset_and_leaves_only_a_hidden_temporary(
     assert {k: v for k, v in _files(settings.home).items() if k in before} == before
     assert [d["id"] for d in data.list_datasets(settings)] == ["keep"]
     assert data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])["rows"] == 80
+
+
+# ---- what a direct write refused stays refused, before anything is written -------------------
+
+ROOT = pytest.mark.skipif(os.geteuid() == 0, reason="root writes a read-only file")
+
+
+def _tree(*folders: Path) -> dict[str, tuple[int, bytes | str]]:
+    """Name, mode and bytes (or link text) of every entry of ``folders``."""
+    out: dict[str, tuple[int, bytes | str]] = {}
+    for folder in folders:
+        for p in sorted(folder.iterdir()):
+            if p.name.startswith("vt.sqlite"):
+                continue
+            mode = p.lstat().st_mode
+            body: bytes | str = os.readlink(p) if p.is_symlink() else b""
+            if stat.S_ISREG(mode):
+                body = p.read_bytes()
+            out[str(p)] = (mode, body)
+    return out
+
+
+@ROOT
+@pytest.mark.parametrize("content", [OTHER[".parquet"], JUNK], ids=["good", "bad"])
+def test_a_read_only_dataset_is_refused_and_kept(settings: Settings, content: bytes) -> None:
+    _seed(settings, ".parquet")
+    target = settings.data_dir / "keep.parquet"
+    target.chmod(0o444)
+    before = _tree(settings.data_dir)
+    with pytest.raises(PermissionError) as caught:
+        data.save_upload(settings, "keep", "x.parquet", content)
+    assert caught.value.filename == str(target)
+    assert _tree(settings.data_dir) == before
+
+
+@ROOT
+def test_a_link_to_a_read_only_file_is_refused_and_kept(settings: Settings) -> None:
+    store = settings.home / "store"
+    store.mkdir()
+    real = store / "real.parquet"
+    real.write_bytes(GOOD[".parquet"])
+    real.chmod(0o444)
+    link = settings.data_dir / "keep.parquet"
+    link.symlink_to(real)
+    before = _tree(settings.data_dir, store)
+    with pytest.raises(PermissionError) as caught:
+        data.save_upload(settings, "keep", "x.parquet", OTHER[".parquet"])
+    assert caught.value.filename == str(link)
+    assert _tree(settings.data_dir, store) == before
+
+
+def test_a_symlink_loop_is_refused_and_kept(settings: Settings) -> None:
+    link = settings.data_dir / "keep.parquet"
+    link.symlink_to("keep.parquet")
+    with pytest.raises(OSError, match="Too many levels of symbolic links") as caught:
+        data.save_upload(settings, "keep", "x.parquet", GOOD[".parquet"])
+    assert caught.value.errno == errno.ELOOP and caught.value.filename == str(link)
+    assert link.is_symlink() and os.readlink(link) == "keep.parquet"
+    assert [p.name for p in settings.data_dir.iterdir()] == ["keep.parquet"]
+
+
+def test_a_directory_with_the_dataset_name_is_refused_and_kept(settings: Settings) -> None:
+    folder = settings.data_dir / "keep.parquet"
+    folder.mkdir()
+    (folder / "inside").write_bytes(b"kept")
+    with pytest.raises(IsADirectoryError) as caught:
+        data.save_upload(settings, "keep", "x.parquet", GOOD[".parquet"])
+    assert caught.value.filename == str(folder)
+    assert (folder / "inside").read_bytes() == b"kept"
+    assert [p.name for p in settings.data_dir.iterdir()] == ["keep.parquet"]
+
+
+def test_a_fifo_without_a_reader_is_refused_and_kept(settings: Settings) -> None:
+    """The direct write blocked on it for ever; it is now an error that names the file."""
+    fifo = settings.data_dir / "keep.parquet"
+    os.mkfifo(fifo)
+    with pytest.raises(OSError, match="No such device or address") as caught:
+        data.save_upload(settings, "keep", "x.parquet", GOOD[".parquet"])
+    assert caught.value.errno == errno.ENXIO and caught.value.filename == str(fifo)
+    assert stat.S_ISFIFO(fifo.lstat().st_mode)
+    assert [p.name for p in settings.data_dir.iterdir()] == ["keep.parquet"]
+
+
+def test_a_fifo_with_a_reader_is_not_a_dataset_file(settings: Settings) -> None:
+    fifo = settings.data_dir / "keep.parquet"
+    os.mkfifo(fifo)
+    reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        with pytest.raises(DataError, match=r"^'keep\.parquet' is not a regular file\. "):
+            data.save_upload(settings, "keep", "x.parquet", GOOD[".parquet"])
+    finally:
+        os.close(reader)
+    assert stat.S_ISFIFO(fifo.lstat().st_mode)
+    assert [p.name for p in settings.data_dir.iterdir()] == ["keep.parquet"]
+
+
+def test_a_csv_shadowed_by_a_broken_parquet_is_kept(settings: Settings) -> None:
+    """The import's answer is the Parquet's facts; when they fail, the CSV is not replaced."""
+    _seed(settings, ".csv")
+    (settings.data_dir / "keep.parquet").write_bytes(JUNK)
+    before = _files(settings.home)
+    with pytest.raises(DataError, match=r"^cannot read keep\.parquet: "):
+        data.save_upload(settings, "keep", "x.csv", OTHER[".csv"])
+    assert _files(settings.home) == before
+
+
+def test_a_csv_beside_a_parquet_answers_the_parquet_facts(settings: Settings) -> None:
+    _seed(settings, ".csv")
+    data.save_upload(settings, "keep", "x.parquet", GOOD[".parquet"])
+    info = data.save_upload(settings, "keep", "x.csv", OTHER[".csv"])
+    assert info == data.dataset_info(settings, "keep")
+    assert info["file"] == "keep.parquet" and info["fingerprint"] == _sha(GOOD[".parquet"])
+    assert _files(settings.home) == {"keep.csv": OTHER[".csv"], "keep.parquet": GOOD[".parquet"]}

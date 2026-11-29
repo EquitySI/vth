@@ -410,7 +410,7 @@ def save_upload(
     The file is written and checked as a temporary next to the dataset and then renamed over it,
     so a failing import leaves a dataset of the same id as it was. A symlinked dataset stays a
     link: the file it points to is replaced. The file keeps an existing file's mode; a new one
-    gets the umask's."""
+    gets the umask's. A dataset file that a direct write could not open is refused first."""
     suffix = Path(filename).suffix.lower()
     if suffix not in (".parquet", ".csv"):
         raise DataError(
@@ -425,13 +425,14 @@ def save_upload(
     final = Path(os.path.realpath(target)) if target.is_symlink() else target
     temp = final.with_name(f".{final.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     shadowed = suffix == ".csv" and (settings.data_dir / f"{dataset_id}.parquet").is_file()
+    _writable(target)
     try:
         _write_new(temp, content, final)
         to_panel(_read(temp, target))
-        # The facts come from the checked file before it replaces the dataset, so nothing that
-        # can fail runs after the old file is gone. A CSV beside a Parquet of the same id is
-        # shadowed by it: the facts are then the Parquet's, as ``dataset_info`` gives them.
-        info = None if shadowed else _facts(dataset_id, temp, target)
+        # The facts come before the rename, so nothing that can fail runs after the old file is
+        # gone. A CSV beside a Parquet of the same id is shadowed by it: the facts are then the
+        # Parquet's, as ``dataset_info`` gives them.
+        info = dataset_info(settings, dataset_id) if shadowed else _facts(dataset_id, temp, target)
         os.replace(temp, final)
     except OSError as exc:
         if exc.filename != str(temp):
@@ -441,7 +442,25 @@ def save_upload(
     finally:
         temp.unlink(missing_ok=True)
     _PANELS.clear()
-    return info if info is not None else dataset_info(settings, dataset_id)
+    return info
+
+
+def _writable(target: Path) -> None:
+    """Refuse, before anything is written, what a direct write of ``target`` refused: a
+    read-only, immutable or append-only file, a symlink loop, a directory. The file is opened
+    for writing but not truncated; a dangling link is allowed (the write created its file)."""
+    if not os.path.lexists(target):
+        return
+    try:
+        handle = os.open(target, os.O_WRONLY | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return
+    try:
+        regular = stat.S_ISREG(os.fstat(handle).st_mode)
+    finally:
+        os.close(handle)
+    if not regular:
+        raise DataError(f"'{target.name}' is not a regular file. Remove it or use another id.")
 
 
 def _write_new(temp: Path, content: bytes, final: Path) -> None:
