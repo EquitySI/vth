@@ -34,6 +34,7 @@ from vector_trading.errors import (
     DuplicateAlphaError,
 )
 from vector_trading.host import recipe as recipe_mod
+from vector_trading.host.import_check import _ALPHA_MODULE
 from vector_trading.host.import_check import check_imports as check_imports
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -308,9 +309,6 @@ def _collecting() -> Iterator[list[AlphaSpec]]:
 #: Set once by the CLI when a person typed ``--unsafe-imports`` (``commands/common.py``); until
 #: then ``unsafe_imports=True`` is refused, so alpha code cannot turn the check off itself.
 _unsafe_granted = False
-
-#: The name prefix of the module each alpha source runs in.
-_ALPHA_MODULE = "_alpha_"
 
 
 def _grant_unsafe_imports() -> None:

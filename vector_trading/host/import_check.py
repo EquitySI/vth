@@ -59,6 +59,9 @@ FRAME_ATTRS = frozenset(
     }
 )  # fmt: skip
 
+#: The name prefix of the module each alpha source runs in (``registry.load_source``).
+_ALPHA_MODULE = "_alpha_"
+
 #: ``str`` methods that read attributes named in their text (``"{0.attr}"``).
 FORMAT_ATTRS = frozenset({"format", "format_map"})
 
@@ -152,6 +155,8 @@ def _outside(value: Any) -> str | None:
         name = str(getattr(value, "__module__", None) or "builtins")
     else:
         name = type(value).__module__
+    if name.startswith(_ALPHA_MODULE):
+        return None  # defined by alpha code, which this check has read (a custom operator)
     if name == "builtins":
         banned = (getattr(builtins, n, None) for n in BANNED_CALLS | MODULE_CALLS)
         return "builtins" if any(value is b for b in banned) else None

@@ -258,6 +258,20 @@ def test_every_playbook_file_is_accepted(path: Path) -> None:
     assert [d for d in lint.lint(path.read_text()) if d["severity"] == "error"] == []
 
 
+def test_a_custom_operator_an_alpha_registered_is_accepted() -> None:
+    from vector_trading.ta import clear_custom
+
+    operator = (
+        "from vector_trading import ta\n\n\ndef ts_ic_probe(x):\n    return x\n\n\n"
+        "if 'ts_ic_probe' not in ta.CUSTOM:\n    ta.register_ta('ts_ic_probe')(ts_ic_probe)\n"
+    )
+    try:
+        load_source(operator + HEAD + BODY)
+        check_imports(HEAD + "from vector_trading import ta\nf = ta.ts_ic_probe\n" + BODY)
+    finally:
+        clear_custom()
+
+
 def test_the_playbook_is_there() -> None:
     assert len(PLAYBOOK) >= 5
 
