@@ -11,9 +11,13 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import polars as pl
@@ -130,6 +134,51 @@ def vth(home: Path) -> Callable[..., Any]:
 
 
 OPT = ("optimize", "-a", "probe", "-d", DATASET)
+
+
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a shell with job control starts it, so
+# it is a person's own local call (issue 456). Its standard output and error stay this
+# process's pipes.
+TERMINAL = """\
+import os, pty, sys
+out, err = os.dup(1), os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(err, 2)
+    os.execv(sys.argv[1], sys.argv[1:])
+os.close(out)
+os.close(err)
+while True:
+    try:
+        if not os.read(fd, 65536):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
+@pytest.fixture
+def local(home: Path) -> Callable[..., Any]:
+    """``vth <args> --home HOME`` typed by a person on a real terminal (``vth`` keeps the same
+    result shape: ``exit_code``, ``stdout``, ``stderr``)."""
+    vth_path = str(Path(sys.executable).parent / "vth")
+
+    def run(*args: str, **env: str) -> Any:
+        environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+        done = subprocess.run(
+            [sys.executable, "-c", TERMINAL, vth_path, *args, "--home", str(home)],
+            capture_output=True,
+            text=True,
+            env={**environ, **env},
+            stdin=subprocess.DEVNULL,
+            timeout=600,
+        )
+        return SimpleNamespace(exit_code=done.returncode, stdout=done.stdout, stderr=done.stderr)
+
+    return run
 
 
 def _data(out: Any) -> dict[str, Any]:
@@ -280,10 +329,10 @@ risk:
 
 
 def test_the_experiment_file_runs_and_flags_override_it(
-    vth: Callable[..., Any], home: Path, settings: Settings
+    local: Callable[..., Any], home: Path, settings: Settings
 ) -> None:
     path = _experiment(home, EXPERIMENT)
-    data = _data(vth("optimize", "--config", path, "--json"))
+    data = _data(local("optimize", "--config", path, "--json"))
     stored = _config_json(settings, data["run_id"])
     assert stored["alpha"] == "probe" and stored["dataset"] == DATASET
     assert stored["objective"] == "total_return" and stored["min_trades"] == 0
@@ -294,7 +343,7 @@ def test_the_experiment_file_runs_and_flags_override_it(
     assert [c["window"] for c in stored["combinations"]] == [5, 10]
 
     over = _data(
-        vth(
+        local(
             "optimize",
             "--config",
             path,
@@ -319,17 +368,17 @@ def test_the_experiment_file_runs_and_flags_override_it(
     assert stored["config"]["slippage_bps"] == 7.0
 
 
-def test_the_experiment_file_rejects_an_unknown_key(vth: Callable[..., Any], home: Path) -> None:
+def test_the_experiment_file_rejects_an_unknown_key(local: Callable[..., Any], home: Path) -> None:
     path = _experiment(home, EXPERIMENT + "surprise: 1\n")
-    out = vth("optimize", "--config", path, "--json")
+    out = local("optimize", "--config", path, "--json")
     assert out.exit_code == 1
     error = _error(out)
     assert error["code"] == "CONFIG_ERROR" and "surprise" in error["message"]
 
 
-def test_the_experiment_file_is_loaded_safely(vth: Callable[..., Any], home: Path) -> None:
+def test_the_experiment_file_is_loaded_safely(local: Callable[..., Any], home: Path) -> None:
     path = _experiment(home, "alpha: !!python/object/apply:os.system ['true']\n")
-    out = vth("optimize", "--config", path, "--json")
+    out = local("optimize", "--config", path, "--json")
     assert out.exit_code == 1 and _error(out)["code"] == "CONFIG_ERROR"
     assert "cannot read the experiment file" in _error(out)["message"]
 
@@ -508,15 +557,17 @@ def test_a_request_that_changes_what_is_stored_is_not_reused(
     assert "reused" not in second and second["run_id"] != first["run_id"]
 
 
-def test_a_changed_experiment_file_value_is_not_reused(vth: Callable[..., Any], home: Path) -> None:
+def test_a_changed_experiment_file_value_is_not_reused(
+    local: Callable[..., Any], home: Path
+) -> None:
     path = _experiment(home, EXPERIMENT)
-    first = _data(vth("optimize", "--config", path, "--json"))
-    same = _data(vth("optimize", "--config", path, "--json"))
+    first = _data(local("optimize", "--config", path, "--json"))
+    same = _data(local("optimize", "--config", path, "--json"))
     assert same["reused"] is True and same["run_id"] == first["run_id"]
     _experiment(home, EXPERIMENT.replace("top_k_artifacts: 1", "top_k_artifacts: 2"))
-    changed = _data(vth("optimize", "--config", path, "--json"))
+    changed = _data(local("optimize", "--config", path, "--json"))
     assert "reused" not in changed and changed["run_id"] != first["run_id"]
-    overridden = _data(vth("optimize", "--config", path, "--top-k-artifacts", "1", "--json"))
+    overridden = _data(local("optimize", "--config", path, "--top-k-artifacts", "1", "--json"))
     assert overridden["reused"] is True and overridden["run_id"] == first["run_id"]
 
 
@@ -554,10 +605,10 @@ grid:
     ],
 )
 def test_an_unquoted_date_is_the_text_of_its_flag(
-    line: str, flags: tuple[str, str], vth: Callable[..., Any], home: Path, settings: Settings
+    line: str, flags: tuple[str, str], local: Callable[..., Any], home: Path, settings: Settings
 ) -> None:
     key, _, text = line.partition(": ")
-    unquoted = _data(vth("optimize", "--config", _experiment(home, BASE + line), "--json"))
+    unquoted = _data(local("optimize", "--config", _experiment(home, BASE + line), "--json"))
     stored = _config_json(settings, unquoted["run_id"])
     if key == "test_start":
         assert stored["split"]["test_start"] == text
@@ -566,23 +617,25 @@ def test_an_unquoted_date_is_the_text_of_its_flag(
     else:
         assert stored["config"]["start"] is not None
     quoted_file = _experiment(home, BASE + f'{key}: "{text}"')
-    quoted = _data(vth("optimize", "--config", quoted_file, "--json"))
+    quoted = _data(local("optimize", "--config", quoted_file, "--json"))
     assert quoted["reused"] is True and quoted["run_id"] == unquoted["run_id"]
-    by_flag = _data(vth("optimize", "--config", _experiment(home, BASE), *flags, "--json"))
+    by_flag = _data(local("optimize", "--config", _experiment(home, BASE), *flags, "--json"))
     assert by_flag["reused"] is True and by_flag["run_id"] == unquoted["run_id"]
 
 
-def test_no_split_must_be_a_yaml_boolean(vth: Callable[..., Any], home: Path) -> None:
+def test_no_split_must_be_a_yaml_boolean(local: Callable[..., Any], home: Path) -> None:
     for text in ('"false"', "no_thanks", "0"):
-        out = vth("optimize", "--config", _experiment(home, BASE + f"no_split: {text}"), "--json")
+        out = local("optimize", "--config", _experiment(home, BASE + f"no_split: {text}"), "--json")
         assert out.exit_code == 1, out.stdout
         error = _error(out)
         assert error["code"] == "CONFIG_ERROR" and "'no_split'" in error["message"]
     split = _data(
-        vth("optimize", "--config", _experiment(home, BASE + "no_split: false"), "--json")
+        local("optimize", "--config", _experiment(home, BASE + "no_split: false"), "--json")
     )
     assert split["in_sample_only"] is False
-    whole = _data(vth("optimize", "--config", _experiment(home, BASE + "no_split: true"), "--json"))
+    whole = _data(
+        local("optimize", "--config", _experiment(home, BASE + "no_split: true"), "--json")
+    )
     assert whole["in_sample_only"] is True and whole["label"] == "in-sample only"
 
 
@@ -617,13 +670,13 @@ BAD_VALUES = [
 
 @pytest.mark.parametrize(("key", "value"), BAD_VALUES)
 def test_a_wrong_value_type_in_the_file_is_a_config_error_naming_the_key(
-    key: str, value: str, vth: Callable[..., Any], home: Path
+    key: str, value: str, local: Callable[..., Any], home: Path
 ) -> None:
     kept = [line for line in BASE.splitlines() if not line.startswith(f"{key}:")]
     if key == "grid":
         kept = [line for line in kept if not line.startswith("  window")]
     path = _experiment(home, "\n".join(kept) + f"\n{key}: {value}\n")
-    out = vth("optimize", "--config", path, "--json")
+    out = local("optimize", "--config", path, "--json")
     assert out.exit_code == 1, out.stdout + out.stderr
     error = _error(out)
     assert error["code"] == "CONFIG_ERROR", error

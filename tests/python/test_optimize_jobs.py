@@ -21,6 +21,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import IO, Any
 
 import pytest
@@ -580,6 +581,51 @@ def vth(home: Path) -> Callable[..., Any]:
 OPT = ("optimize", "-a", "probe", "-d", DATASET, "-g", "window=[5,10,13,20]", "--json")
 
 
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a shell with job control starts it, so
+# it is a person's own local call (issue 456). Its standard output and error stay this
+# process's pipes.
+TERMINAL = """\
+import os, pty, sys
+out, err = os.dup(1), os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(err, 2)
+    os.execv(sys.argv[1], sys.argv[1:])
+os.close(out)
+os.close(err)
+while True:
+    try:
+        if not os.read(fd, 65536):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
+@pytest.fixture
+def local(home: Path) -> Callable[..., Any]:
+    """``vth <args> --home HOME`` typed by a person on a real terminal, with ``vth``'s
+    ``VT_MAX_JOBS`` and result shape (``exit_code``, ``stdout``, ``stderr``)."""
+    vth_path = str(Path(sys.executable).parent / "vth")
+
+    def run(*args: str, **env: str) -> Any:
+        environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+        done = subprocess.run(
+            [sys.executable, "-c", TERMINAL, vth_path, *args, "--home", str(home)],
+            capture_output=True,
+            text=True,
+            env={**environ, "VT_MAX_JOBS": "4", **env},  # as the vth fixture
+            stdin=subprocess.DEVNULL,
+            timeout=600,
+        )
+        return SimpleNamespace(exit_code=done.returncode, stdout=done.stdout, stderr=done.stderr)
+
+    return run
+
+
 def _data(out: Any) -> dict[str, Any]:
     assert out.exit_code == 0, out.stdout + out.stderr
     data: dict[str, Any] = json.loads(out.stdout)["data"]
@@ -622,23 +668,23 @@ def test_cli_jobs_above_max_jobs_runs_capped_with_a_warning(vth: Callable[..., A
     assert any("--jobs 16" in w and "2" in w for w in envelope.get("warnings", []))
 
 
-def test_cli_the_experiment_file_accepts_jobs(home: Path, vth: Callable[..., Any]) -> None:
+def test_cli_the_experiment_file_accepts_jobs(home: Path, local: Callable[..., Any]) -> None:
     path = home / "sweep.yaml"
     path.write_text("alpha: probe\ndata: jobs_panel\njobs: 3\ngrid:\n  window: '[5,10,20]'\n")
-    from_file = _data(vth("optimize", "--config", str(path), "--json", "--rerun"))
+    from_file = _data(local("optimize", "--config", str(path), "--json", "--rerun"))
     by_flag = _data(
-        vth("optimize", "-a", "probe", "-d", DATASET, "-g", "window=[5,10,20]", "--json")
+        local("optimize", "-a", "probe", "-d", DATASET, "-g", "window=[5,10,20]", "--json")
     )
     assert by_flag["run_id"] == from_file["run_id"] and by_flag["reused"] is True
 
 
 @pytest.mark.parametrize("value", ["1.5", "true", "'2'"])
 def test_cli_the_experiment_file_refuses_jobs_that_is_not_whole(
-    home: Path, vth: Callable[..., Any], value: str
+    home: Path, local: Callable[..., Any], value: str
 ) -> None:
     path = home / "sweep.yaml"
     path.write_text(f"alpha: probe\ndata: jobs_panel\njobs: {value}\ngrid:\n  window: [5]\n")
-    out = vth("optimize", "--config", str(path), "--json")
+    out = local("optimize", "--config", str(path), "--json")
     assert out.exit_code == 1
     assert "'jobs'" in json.loads(out.stdout)["error"]["message"]
 

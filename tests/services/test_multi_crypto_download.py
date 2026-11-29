@@ -7,7 +7,10 @@ synthetic source both serve ``BTCUSDT``.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
+import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -908,6 +911,47 @@ def pbt(settings: Settings, *args: str, stdin: str | None = None) -> tuple[int, 
 DATES = ("--start", "2024-01-01", "--end", "2024-02-01")
 
 
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a shell with job control starts it, so
+# it is a person's own local call (issue 456). Its standard output and error stay this
+# process's pipes.
+TERMINAL = """\
+import os, pty, sys
+out, err = os.dup(1), os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(err, 2)
+    os.execv(sys.argv[1], sys.argv[1:])
+os.close(out)
+os.close(err)
+while True:
+    try:
+        if not os.read(fd, 65536):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
+def local_pbt(settings: Settings, *args: str) -> tuple[int, dict[str, Any]]:
+    """``pbt``, but typed by a person on a real terminal."""
+    home = str(settings.data_dir.parent)
+    vth = str(pathlib.Path(sys.executable).parent / "vth")
+    environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+    done = subprocess.run(
+        [sys.executable, "-c", TERMINAL, vth, *args, "--json", "--home", home],
+        capture_output=True,
+        text=True,
+        env=environ,
+        stdin=subprocess.DEVNULL,
+        timeout=600,
+    )
+    assert done.stdout, done.stdout + done.stderr
+    return done.returncode, json.loads(done.stdout)
+
+
 def test_cli_downloads_legs_then_refreshes_quotes_and_goes_live(
     settings: Settings, tmp_path: pathlib.Path
 ) -> None:
@@ -918,17 +962,17 @@ def test_cli_downloads_legs_then_refreshes_quotes_and_goes_live(
     spec = tmp_path / "legs.json"
     spec.write_text(json.dumps(legs))
     for source_of_legs in (json.dumps(legs), f"@{spec}"):
-        code, out = pbt(
+        code, out = local_pbt(
             settings, "data", "download", "--id", "mix", "--legs", source_of_legs, *DATES
         )
         assert code == 0, out
         assert out["data"]["symbols"] == ["A_ONE", "BRAVO"]
     assert meta_of(settings, "mix")["source"] == "composite"
-    code, out = pbt(settings, "data", "refresh", "mix")
+    code, out = local_pbt(settings, "data", "refresh", "mix")
     assert code == 0 and out["data"]["symbols"] == ["A_ONE", "BRAVO"], out
-    code, out = pbt(settings, "data", "quotes", "mix")
+    code, out = local_pbt(settings, "data", "quotes", "mix")
     assert code == 0 and sorted(r["symbol"] for r in out["data"]["items"]) == ["A_ONE", "BRAVO"]
-    code, out = pbt(settings, "data", "live", "mix", "--max-polls", "1")
+    code, out = local_pbt(settings, "data", "live", "mix", "--max-polls", "1")
     assert code == 0 and out["data"]["polls"] == 1, out
     assert set(read(settings, "mix")["symbol"]) == {"A_ONE", "BRAVO"}
 
