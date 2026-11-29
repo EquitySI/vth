@@ -431,7 +431,7 @@ def test_non_finite_numbers_are_stored_as_null() -> None:
                           "nested": [1.0, -math.inf]},
         "test_metrics": {"sharpe_ratio": -math.inf, "trades": 0},
     }  # fmt: skip
-    row = store_module.step_row(step, "abcd" * 4, '{"window":5}', 0.25)
+    row = optimize_service.step_row(step, "abcd" * 4, '{"window":5}', 0.25)
     assert row["sharpe_ratio"] is None and row["cagr"] is None and row["trades"] == 4
     assert row["test_sharpe_ratio"] is None and row["test_trades"] == 0
     assert json.loads(row["metrics_json"]) == {
