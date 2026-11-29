@@ -13,6 +13,7 @@ from vector_trading.errors import ConfigError
 from vector_trading.host import evaluate, resolve_params
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
+from vector_trading.services import instruments as instruments_service
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import window as window_service
 from vector_trading.services.backtest import Progress
@@ -60,6 +61,7 @@ def compare_backtest(
     report: Progress = progress or (lambda stage, percent, label: None)
     token = cancel or _core.CancelToken()
     began = time.monotonic()
+    instruments_service.require_columns(request)
     spec = backtest_service.resolve_alpha(settings, request)
     dataset_id = backtest_service.dataset_for(settings, spec, request)
     profile_id = request.get("profile") or "binance_spot"
@@ -69,7 +71,7 @@ def compare_backtest(
     config = _core.BacktestConfig.from_dict(trading)
     user_risk = dict(request.get("risk") or {})
     raw_risk = {k: v for k, v in user_risk.items() if k in MANDATE}
-    sectors = request.get("sectors") or None
+    sectors = instruments_service.sectors_of(request)
     symbols = sorted(set(df["symbol"].to_list()))
     chosen = benchmark or ("equal_weight" if len(symbols) > 1 else f"buy_hold:{symbols[0]}")
     run_id: str | None = None
@@ -103,6 +105,9 @@ def compare_backtest(
             "benchmark": chosen,
             "variants": variants,
         }
+        warnings = instruments_service.sector_warnings(request, symbols)
+        if warnings:
+            result["warnings"] = warnings
         if store is not None and run_id is not None:
             artifacts = []
             for name, body in variants.items():
@@ -155,6 +160,7 @@ def _simulate_variants(
     """``(variants, tables)``: each variant's metrics, diagnostics and events, and its tables."""
     report("alpha", 20.0, spec.name)
     weights = evaluate(spec, df, request.get("params"))
+    sizes = instruments_service.size_rules(request)
     variants: dict[str, Any] = {}
     tables: dict[str, dict[str, dict[str, list[Any]]]] = {}
     plan: list[tuple[str, Any, dict[str, Any]]] = [
@@ -172,6 +178,7 @@ def _simulate_variants(
             profile,
             config=config,
             risk=_core.RiskConfig.from_dict(risk),
+            instruments=sizes,
             cancel=token,
             sectors=sectors if name != "benchmark" else None,
         )
