@@ -1,5 +1,5 @@
 """Static diagnostics for alpha source (Spec 26 section 8.4). Cheap, ``ast`` only: the source is
-never run. The import errors are the load-time check's own (``registry.import_problems``)."""
+never run. The import errors are the load-time check's own (``host/import_check.py``)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import inspect
 from typing import Any
 
 from vector_trading import _core, ta
-from vector_trading.host.registry import import_problems
+from vector_trading.host.import_check import import_problems
 
 Diagnostic = dict[str, Any]
 
