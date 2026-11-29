@@ -13,6 +13,7 @@ v1). The stored request and ``config_hash`` hold this content, never only the pa
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,8 @@ def _frame(path: Path) -> pl.DataFrame:
         raise ConfigError(f"{label} does not exist. Give the path of a CSV or Parquet file.")
     if path.is_dir():
         raise ConfigError(f"{label} is a directory. Give the path of a CSV or Parquet file.")
+    if not os.access(path, os.R_OK):
+        raise ConfigError(f"{label} cannot be read (permission denied).")
     suffix = path.suffix.lower()
     if suffix not in (".csv", ".parquet"):
         raise ConfigError(
