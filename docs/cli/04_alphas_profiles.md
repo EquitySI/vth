@@ -244,7 +244,15 @@ Rules:
   backtest is an error. With `equal` and `inverse-vol` it is listed in `missing` and the rest are
   weighted, if 2 or more remain.
 - `inverse-vol` refuses an alpha whose volatility is zero or undefined (fewer than 2 daily
-  returns).
+  returns). A standard deviation of at most 1e-9 of the alpha's mean absolute daily return is
+  float rounding (constant returns, for example) and counts as zero.
+- Weights are divided by the largest before they are summed, so very large numbers do not
+  overflow; a weight below 1e-12 of the largest is refused, because it would round to 0.
+- An alpha whose equity falls to 0 or below (a daily return of -100% or worse, or a non-finite
+  one) is refused with the date: its returns after that day are not defined.
+- Where the combined return does not move beyond float rounding (alphas that offset each other
+  exactly), the diversification ratio is null with a reason and the combined Sharpe is null with
+  volatility 0. The same holds for an alpha's own row in the table.
 - Different history lengths use the **union** of days: each day is weighted over the alphas that
   have a return that day, their weights scaled to sum to 1. `alphas_per_day` gives the count for
   every day and `stats.overlap_days` the days that have all of them.
