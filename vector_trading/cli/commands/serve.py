@@ -59,11 +59,12 @@ def _run_server(env: Env, host: str, port: int, reload: bool) -> None:
 
 
 def _export_line(scheme: str, host: str, port: int) -> str:
-    """The banner line of the live export stream (Spec 38 section 8.1)."""
+    """The banner lines of the live export stream and the MCP endpoint (Spec 38 section 8.1)."""
     shown = f"[{host}]" if ":" in host else host
+    base = f"{scheme}://{shown}:{port}/api/v1/export"
     return (
-        f"  live export: {scheme}://{shown}:{port}/api/v1/export/events "
-        "(create a key: vth export keys create NAME)"
+        f"  live export: {base}/events (create a key: vth export keys create NAME)\n"
+        f"  MCP: {base}/mcp (header Authorization: Bearer <key>)"
     )
 
 
