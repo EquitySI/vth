@@ -99,23 +99,17 @@ def _step_hash(env: Env, run: dict[str, Any], rank: int) -> str:
 def _artifact(
     env: Env, run: dict[str, Any], what: str, rank: int, variant: str | None
 ) -> tuple[str, bytes]:
-    """``(format, blob)`` of one artifact of a step: ``json`` or ``parquet+zstd``.
-
-    Without ``variant`` it is the step's only variant, else its ``main`` or ``managed`` one.
-    """
+    """``(format, blob)`` of one artifact of a step; without ``variant``, its only variant."""
     tag = _step_hash(env, run, rank)
     stored = [a for a in env.store.list_artifacts(run["id"]) if a["params_hash"] == tag]
     variants = sorted({a["variant"] for a in stored})
     if variant is None:
-        choices = (
-            variants if len(variants) == 1 else [v for v in ("main", "managed") if v in variants]
-        )
-        if not choices:
+        if len(variants) != 1:
             raise ConfigError(
                 f"run '{run['id']}' has the variants {', '.join(variants) or 'none'}: pick one "
                 "with --variant."
             )
-        variant = choices[0]
+        variant = variants[0]
     blob = env.store.get_artifact(run["id"], tag, variant, what)
     fmt = next(a["format"] for a in stored if (a["variant"], a["artifact_type"]) == (variant, what))
     return fmt, blob

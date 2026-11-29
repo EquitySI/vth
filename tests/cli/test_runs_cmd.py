@@ -383,10 +383,11 @@ def test_export_variant_is_required_when_a_step_has_several(vth: Callable[..., A
     assert _error(bad)["code"] == "CONFIG_ERROR"
 
 
-def test_export_variant_defaults_to_managed_on_a_comparison(vth: Callable[..., Any]) -> None:
-    result = vth("export", COMPARE, "--format", "csv")
-    assert result.exit_code == 0, result.stdout
-    assert result.stdout.splitlines()[1] == "2026-01-01T00:00:00Z,500.0"
+def test_export_variant_of_a_comparison(vth: Callable[..., Any]) -> None:
+    assert _error(vth("export", COMPARE, "--json"))["code"] == "CONFIG_ERROR"
+    managed = vth("export", COMPARE, "--variant", "managed", "--format", "csv")
+    assert managed.exit_code == 0, managed.stdout
+    assert managed.stdout.splitlines()[1] == "2026-01-01T00:00:00Z,500.0"
     raw = vth("export", COMPARE, "--variant", "raw", "--format", "json")
     assert json.loads(raw.stdout) == _equity(400.0)
     result_json = vth("export", COMPARE, "--what", "result", "--variant", "managed")
