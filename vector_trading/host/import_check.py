@@ -10,8 +10,11 @@ is a lint, not a sandbox (D-13).
 from __future__ import annotations
 
 import ast
+import builtins
 import importlib
 import inspect
+import re
+import string
 import types
 import typing
 from dataclasses import dataclass
@@ -24,9 +27,13 @@ ALLOWED_IMPORTS = frozenset({"vector_trading", "math", "typing", "__future__"})
 
 #: Builtins an alpha may not call or use as a value (Spec 11 section 4; ``locals`` gives the same
 #: as ``globals``, and ``vars`` reads an object's ``__dict__``).
+#: ``help`` and ``breakpoint`` import modules by name (pydoc, pdb).
 BANNED_CALLS = frozenset(
-    {"eval", "exec", "compile", "open", "__import__", "globals", "locals", "vars"}
-)
+    {
+        "eval", "exec", "compile", "open", "__import__", "globals", "locals", "vars", "help",
+        "breakpoint",
+    }
+)  # fmt: skip
 
 #: Builtins refused on a module (Spec 11 section 4 names ``getattr``; the others read or change a
 #: module's attributes the same way), as a value, or with a name that is not a literal text
@@ -36,8 +43,54 @@ MODULE_CALLS = frozenset({"getattr", "setattr", "delattr", "hasattr"})
 #: Members of the allowed modules that evaluate text as code (string annotations).
 EVAL_MEMBERS = ("get_type_hints", "ForwardRef", "evaluate_forward_ref")
 
-#: Module-level names that hand out the builtins or the import machinery.
-BANNED_NAMES = frozenset({"__builtins__", "__loader__", "__spec__"})
+#: The only ``__dunder__`` names an alpha may read; the others (``__builtins__``,
+#: ``__loader__``, ``__spec__``, ``__class__``, ...) hand out the builtins or internals.
+ALLOWED_DUNDERS = frozenset({"__name__", "__doc__", "__file__"})
+
+#: Attributes of frames, generators, coroutines, async generators and tracebacks: they reach a
+#: running frame, whose ``f_builtins`` and ``f_globals`` hold every builtin and module global.
+FRAME_ATTRS = frozenset(
+    {
+        "gi_frame", "gi_code", "gi_yieldfrom", "gi_suspended",
+        "cr_frame", "cr_code", "cr_await", "cr_origin", "cr_suspended",
+        "ag_frame", "ag_code", "ag_await",
+        "f_back", "f_builtins", "f_globals", "f_locals", "f_code", "f_trace", "f_generator",
+        "tb_frame", "tb_next",
+    }
+)  # fmt: skip
+
+#: ``str`` methods that read attributes named in their text (``"{0.attr}"``).
+FORMAT_ATTRS = frozenset({"format", "format_map"})
+
+
+def _bad_attribute(name: str) -> str | None:
+    """Why reading attribute ``name`` is refused, or None."""
+    if name.startswith("_"):
+        return (
+            f"attribute '{name}' is not allowed in an alpha: names starting with _ are not "
+            "part of the alpha API."
+        )
+    if name in FRAME_ATTRS:
+        return (
+            f"attribute '{name}' is not allowed in an alpha: it reaches a running frame and "
+            "its builtins."
+        )
+    return None
+
+
+def _format_attributes(text: str) -> list[str]:
+    """The attribute names the format fields of ``text`` read (``"{0.a[k].b}"`` -> a, b)."""
+    try:
+        parsed = list(string.Formatter().parse(text))
+    except ValueError:
+        return []  # the call fails at run time
+    found: list[str] = []
+    for _, field, spec, _ in parsed:
+        if field:
+            found += re.findall(r"\.([^.\[]*)", re.sub(r"\[[^\]]*\]", "[]", field))
+        if spec:
+            found += _format_attributes(spec)
+    return found
 
 
 @dataclass(frozen=True)
@@ -90,12 +143,19 @@ def _star_names(owner: Any) -> list[str]:
 
 
 def _outside(value: Any) -> str | None:
-    """The name of ``value`` when it is a module outside the allowed list, else None."""
+    """The module outside the allowed list that ``value`` is or comes from, else None: the
+    module itself, a function or class defined there (``pathlib.Path`` re-exported by a
+    ``vector_trading`` module), an instance of such a class, or a banned builtin."""
     if isinstance(value, types.ModuleType):
         name = value.__name__
-        if name.split(".")[0] not in ALLOWED_IMPORTS:
-            return name
-    return None
+    elif inspect.isclass(value) or inspect.isroutine(value):
+        name = str(getattr(value, "__module__", None) or "builtins")
+    else:
+        name = type(value).__module__
+    if name == "builtins":
+        banned = (getattr(builtins, n, None) for n in BANNED_CALLS | MODULE_CALLS)
+        return "builtins" if any(value is b for b in banned) else None
+    return name if name.split(".")[0] not in ALLOWED_IMPORTS else None
 
 
 class _Checker:
@@ -223,7 +283,7 @@ class _Checker:
         member that evaluates text; True when reported."""
         reached = _outside(value)
         if reached:
-            self._reached(node, reached, path)
+            self._reached(node, reached, path, isinstance(value, types.ModuleType))
             return True
         if _evaluates(value):
             self.add(
@@ -233,10 +293,11 @@ class _Checker:
             return True
         return False
 
-    def _reached(self, node: ast.AST, module: str, path: str) -> None:
+    def _reached(self, node: ast.AST, module: str, path: str, is_module: bool = True) -> None:
+        what = "is the module" if is_module else "comes from the module"
         self.add(
             node, "module-access",
-            f"'{path}' is the module '{module}', which is not allowed in an alpha: import only "
+            f"'{path}' {what} '{module}', which is not allowed in an alpha: import only "
             "vector_trading, math, typing or __future__.",
         )  # fmt: skip
 
@@ -244,10 +305,9 @@ class _Checker:
         name = node.id
         if not isinstance(node.ctx, ast.Load):
             return
-        if name in BANNED_NAMES:
-            self.add(node, "private-access", f"'{name}' is not allowed in an alpha.")
-            return
         if name not in BANNED_CALLS and name not in MODULE_CALLS:
+            if name.startswith("__") and name.endswith("__") and name not in ALLOWED_DUNDERS:
+                self.add(node, "private-access", f"'{name}' is not allowed in an alpha.")
             return
         call = parents.get(node)
         if not isinstance(call, ast.Call) or call.func is not node:
@@ -264,24 +324,25 @@ class _Checker:
             )  # fmt: skip
             return
         attr = call.args[1] if len(call.args) > 1 else None
-        if not (
-            isinstance(attr, ast.Constant)
-            and isinstance(attr.value, str)
-            and not attr.value.startswith("_")
-        ):
+        if not (isinstance(attr, ast.Constant) and isinstance(attr.value, str)):
             self.add(
                 node, "banned-call",
-                f"{name}() in an alpha needs the attribute name as literal text that does not "
-                "start with _.",
+                f"{name}() in an alpha needs the attribute name as literal text.",
             )  # fmt: skip
+            return
+        reason = _bad_attribute(attr.value)
+        if reason is None and attr.value in FORMAT_ATTRS:
+            reason = f"attribute '{attr.value}' is allowed in an alpha only on literal text."
+        if reason:
+            self.add(node, "private-access", f"{name}(): {reason}")
 
-    def attribute(self, node: ast.Attribute) -> None:
-        if node.attr.startswith("_"):
-            self.add(
-                node, "private-access",
-                f"attribute '{node.attr}' is not allowed in an alpha: names starting with _ are "
-                "not part of the alpha API.",
-            )  # fmt: skip
+    def attribute(self, node: ast.Attribute, parents: dict[ast.AST, ast.AST]) -> None:
+        reason = _bad_attribute(node.attr)
+        if reason:
+            self.add(node, "private-access", reason)
+            return
+        if node.attr in FORMAT_ATTRS:
+            self.format_call(node, parents)
             return
         owners = self.value(node.value)
         if not isinstance(node.ctx, ast.Load) and any(
@@ -296,6 +357,31 @@ class _Checker:
         for owner in owners:
             if self._member_problem(node, _member(owner, node.attr), ast.unparse(node)):
                 return
+
+    def format_call(self, node: ast.Attribute, parents: dict[ast.AST, ast.AST]) -> None:
+        """``str.format`` and ``format_map`` read the attributes their fields name: allowed only
+        as a call on literal text whose fields read no refused attribute."""
+        call = parents.get(node)
+        text = node.value.value if isinstance(node.value, ast.Constant) else None
+        if not (isinstance(text, str) and isinstance(call, ast.Call) and call.func is node):
+            self.add(
+                node, "private-access",
+                f".{node.attr}() is allowed in an alpha only as a call on literal text, because "
+                "its fields read attributes by name. Use an f-string.",
+            )  # fmt: skip
+            return
+        for name in _format_attributes(text):
+            reason = _bad_attribute(name)
+            if reason:
+                self.add(node, "private-access", f"format field: {reason}")
+                return
+
+    def pattern(self, node: ast.MatchClass) -> None:
+        self.add(
+            node, "private-access",
+            "a class pattern is not allowed in an alpha: it reads attributes by name (keywords "
+            "and __match_args__). Use isinstance() and plain attributes.",
+        )  # fmt: skip
 
     def module_value(self, node: ast.Name | ast.Attribute, parents: dict[ast.AST, ast.AST]) -> None:
         """Refuse a module used other than as ``module.name`` or in ``a = module``."""
@@ -339,8 +425,16 @@ class _Checker:
                 self.check_name(node, parents)
                 self.module_value(node, parents)
             elif isinstance(node, ast.Attribute):
-                self.attribute(node)
+                self.attribute(node, parents)
                 self.module_value(node, parents)
+            elif isinstance(node, ast.MatchClass):
+                self.pattern(node)
+            elif isinstance(node, ast.keyword) and node.arg and node.arg.startswith("_"):
+                self.add(
+                    node, "private-access",
+                    f"keyword '{node.arg}' is not allowed in an alpha: names starting with _ "
+                    "are not part of the alpha API.",
+                )  # fmt: skip
         return sorted(self.problems, key=lambda p: (p.line, p.column, p.end_line, p.end_column))
 
 
