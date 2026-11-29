@@ -111,11 +111,14 @@ def ema_writer(df, window: int = 10):
 
 
 @pytest.fixture
-def home(tmp_path: Path) -> Iterator[Path]:
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     registry.clear()
     clear_custom()
     (tmp_path / "alphas").mkdir()
     (tmp_path / "alphas" / "probe.py").write_text(ALPHA)
+    # ALPHA imports threading, outside the Spec 11 allowlist: load it as --unsafe-imports does.
+    monkeypatch.setattr(registry, "_unsafe_granted", True)
+    registry.discover_alphas(tmp_path / "alphas", unsafe_imports=True)
     settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
     data_service.generate_sample(settings, DATASET, symbols=4, bars_per_symbol=400)
     yield tmp_path
@@ -671,9 +674,21 @@ def test_cli_jobs_above_max_jobs_runs_capped_with_a_warning(vth: Callable[..., A
 def test_cli_the_experiment_file_accepts_jobs(home: Path, local: Callable[..., Any]) -> None:
     path = home / "sweep.yaml"
     path.write_text("alpha: probe\ndata: jobs_panel\njobs: 3\ngrid:\n  window: '[5,10,20]'\n")
-    from_file = _data(local("optimize", "--config", str(path), "--json", "--rerun"))
+    from_file = _data(
+        local("optimize", "--config", str(path), "--json", "--rerun", "--unsafe-imports")
+    )
     by_flag = _data(
-        local("optimize", "-a", "probe", "-d", DATASET, "-g", "window=[5,10,20]", "--json")
+        local(
+            "optimize",
+            "-a",
+            "probe",
+            "-d",
+            DATASET,
+            "-g",
+            "window=[5,10,20]",
+            "--json",
+            "--unsafe-imports",
+        )
     )
     assert by_flag["run_id"] == from_file["run_id"] and by_flag["reused"] is True
 

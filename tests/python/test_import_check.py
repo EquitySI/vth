@@ -36,6 +36,7 @@ from typer.testing import CliRunner
 from vector_trading.cli.main import app
 from vector_trading.errors import AlphaImportError
 from vector_trading.host import registry
+from vector_trading.host.import_check import import_problems
 from vector_trading.host.registry import check_imports, load_file, load_source
 from vector_trading.services import lint
 from vector_trading.services.settings import Settings
@@ -120,7 +121,7 @@ REFUSED: list[tuple[str, str, int, str]] = [
     ("from-forwardref", "from typing import ForwardRef\n", 1, "evaluates text"),
     (
         "set-module-attr",
-        "from vector_trading.host import registry\nregistry.ALLOWED_IMPORTS = frozenset()\n",
+        "from vector_trading.host import import_check\nimport_check.ALLOWED_IMPORTS = frozenset()\n",
         2,
         "read only",
     ),
@@ -212,7 +213,7 @@ CHECK_CODES = {"banned-import", "banned-call", "private-access", "module-access"
 
 @pytest.mark.parametrize("source", [r[1] for r in REFUSED], ids=[r[0] for r in REFUSED])
 def test_lint_reports_the_same_problems_as_the_check(source: str) -> None:
-    problems = registry.import_problems(source)
+    problems = import_problems(source)
     found = [(d["line"], d["message"]) for d in lint.lint(source) if d["code"] in CHECK_CODES]
     assert found == [(p.line, p.message) for p in problems]
     assert problems
