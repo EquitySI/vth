@@ -1,8 +1,34 @@
-"""Thinning of long series for charts (Spec 26 rule 8)."""
+"""Stored run series: their compressed form, and their thinning for charts (Spec 26 rule 8)."""
 
 from __future__ import annotations
 
+import json
+import zlib
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+
+
+def compressed(series: dict[str, Any]) -> list[tuple[str, bytes]]:
+    """``(name, zlib of the JSON)`` of each series, in the order of ``series``. The texts are
+    made one after the other, the one with the most values first; zlib does not hold the GIL,
+    so each text is compressed on its own thread while the next one is made. The bytes are
+    those of compressing them one by one."""
+    if not series:
+        return []
+    largest_first = sorted(series, key=lambda name: -_values(series[name]))
+    with ThreadPoolExecutor(max_workers=len(series), thread_name_prefix="vt-series") as pool:
+        futures = {
+            name: pool.submit(zlib.compress, json.dumps(series[name]).encode("utf-8"), 6)
+            for name in largest_first
+        }
+        return [(name, futures[name].result()) for name in series]
+
+
+def _values(payload: Any) -> int:
+    """The number of values of a table of columns; 0 for any other payload."""
+    if not isinstance(payload, dict):
+        return 0
+    return sum(len(column) for column in payload.values() if isinstance(column, list))
 
 
 def downsample(columns: dict[str, list[Any]], key: str, max_points: int) -> dict[str, list[Any]]:
