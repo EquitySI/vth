@@ -465,8 +465,10 @@ def add(app: typer.Typer) -> None:
         """The optimize request: the experiment file (when ``--config`` names a ``.yaml`` or
         ``.yml`` file) with the flags over it, then the defaults of Spec 13 section 4.4."""
         exp: dict[str, Any] = {}
+        experiment: str | None = None
         if _is_experiment(config):
-            exp = _experiment(str(config))
+            experiment = str(config)
+            exp = _experiment(experiment)
             config = None
 
         def pick(flag: Any, name: str, default: Any = None) -> Any:
@@ -488,6 +490,7 @@ def add(app: typer.Typer) -> None:
             sectors=sectors,
             flags=flags,
             instruments=pick(instruments, "instruments"),
+            instruments_from=experiment if instruments is None else None,
         )
         request["config"] = {**exp.get("backtest", {}), **request["config"]}
         request["risk"] = {**exp.get("risk", {}), **request["risk"]}

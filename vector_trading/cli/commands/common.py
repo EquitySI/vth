@@ -169,6 +169,39 @@ def read_mapping(env: Env, value: str | None, label: str) -> dict[str, Any]:
     return loaded
 
 
+#: Who may name an instruments table: only the person at the terminal (as an outside --profile).
+_NOT_LOCAL = (
+    "the gateway, the server and its jobs, bots, the phone and programs that start vth "
+    "cannot name an instruments table."
+)
+
+
+def local_instruments(env: Env, path: str, experiment: str | None = None) -> None:
+    """Refuse the instruments table ``path`` unless a person typed it on this terminal.
+
+    It reuses runner's check for an outside ``--profile`` (``runner._typed_profile``): no
+    gateway call, no ``VT_BOT_ID``, this process's own command line in the foreground of its
+    terminal, and the value typed in this process's argv as a word of its own. For the flag,
+    that value is ``path``; for the experiment key it is the experiment file given to
+    ``--config``. The file is not touched before this check, so the error is the same whether
+    it exists or not.
+    """
+    from vector_trading.cli import runner
+
+    value = path if experiment is None else experiment
+    if runner._typed_profile(env.command, {"profile": value}) == value:
+        return
+    if experiment is not None:
+        raise ConfigError(
+            "the experiment key 'instruments' is read only when a person types --config FILE "
+            f"on their own terminal; {_NOT_LOCAL}"
+        )
+    raise ConfigError(
+        "--instruments is read only on a command a person types on their own terminal, as "
+        f"--instruments PATH; {_NOT_LOCAL}"
+    )
+
+
 def run_request(
     env: Env,
     *,
@@ -188,10 +221,17 @@ def run_request(
     slippage_bps: float | None = None,
     flags: dict[str, Any] | None = None,
     instruments: str | None = None,
+    instruments_from: str | None = None,
 ) -> dict[str, Any]:
-    """The request dict the services take, from the options of a run command."""
+    """The request dict the services take, from the options of a run command.
+
+    ``instruments_from`` is the experiment file an ``instruments`` key came from (None for the
+    flag). The table is read only on a local call (:func:`local_instruments`).
+    """
     if not alpha and source is None:
         raise ConfigError("name an alpha with --alpha, or an alpha file with --source.")
+    if instruments is not None:
+        local_instruments(env, instruments, instruments_from)
     cfg = read_mapping(env, config, "--config")
     for key, value in (
         ("initial_cash", initial_cash),
