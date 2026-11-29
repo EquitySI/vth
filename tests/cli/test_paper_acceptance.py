@@ -6,8 +6,11 @@ and no network.
 
 import json
 import logging
+import os
 import shutil
 import sqlite3
+import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +25,52 @@ from vector_trading.services.settings import Settings, load_settings
 
 ALPHAS = Path(__file__).resolve().parents[2] / "alphas"
 MARKER = "vt-marker-7f3c1e9a-not-a-real-secret"
+
+
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a shell with job control starts it, so
+# it is a person's own local call (issues 456 and 458). Its standard output and error stay this
+# process's pipes, apart from each other.
+TERMINAL = """\
+import os, pty, sys
+out, err = os.dup(1), os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(err, 2)
+    os.execv(sys.argv[1], sys.argv[1:])
+os.close(out)
+os.close(err)
+while True:
+    try:
+        if not os.read(fd, 65536):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
+@pytest.fixture
+def local(home: Path) -> Callable[..., Any]:
+    """``pbt``, but typed by a person on a real terminal (the same ``Out`` result)."""
+    vth = str(Path(sys.executable).parent / "vth")
+
+    from tests.cli.conftest import Out
+
+    def run(*args: str) -> Out:
+        environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+        done = subprocess.run(
+            [sys.executable, "-c", TERMINAL, vth, *args, "--home", str(home)],
+            capture_output=True,
+            text=True,
+            env=environ,
+            stdin=subprocess.DEVNULL,
+            timeout=600,
+        )
+        return Out(done.returncode, done.stdout, done.stderr)
+
+    return run
 
 
 @pytest.fixture(autouse=True)
@@ -111,7 +160,7 @@ def test_the_buffer_skips_repeated_and_earlier_batches_and_keeps_its_capacity(
 
 
 def test_signal_for_the_last_bar_equals_the_backtest_decision(
-    pbt: Callable[..., Any], home: Path
+    pbt: Callable[..., Any], local: Callable[..., Any], home: Path
 ) -> None:
     shutil.copy(ALPHAS / "sample_momentum.py", home / "alphas" / "sample_momentum.py")
     assert pbt("data", "sample", "--bars", "240").code == 0
@@ -120,7 +169,7 @@ def test_signal_for_the_last_bar_equals_the_backtest_decision(
     full = pl.read_parquet(home / "data" / "sample_panel.parquet")
     head = home / "sample_head.parquet"
     full.filter(pl.col("datetime") < full["datetime"].max()).write_parquet(head)
-    assert pbt("data", "import", str(head), "--id", "sample_head").code == 0
+    assert local("data", "import", str(head), "--id", "sample_head").code == 0
     signal = pbt("signal", "-a", "sample_momentum", "-d", "sample_head", "--json")
     assert signal.code == 0, signal.stderr
     decision = signal.json()["data"]

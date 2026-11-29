@@ -390,7 +390,12 @@ def add(app: typer.Typer) -> None:
     @cmd(data_app, "import", "vt.data.import.v1", group="data")
     def data_import(
         env: Env,
-        source: Annotated[str, typer.Argument(help="A .parquet or .csv path, or - for stdin.")],
+        source: Annotated[
+            str,
+            typer.Argument(
+                help="A .parquet or .csv path (on your own terminal only), or - for stdin."
+            ),
+        ],
         dataset_id: Annotated[str, typer.Option("--id", help="Dataset id to write.")],
         filename: Annotated[
             str | None, typer.Option(help="Name of the file (sets the type).")
@@ -411,6 +416,12 @@ def add(app: typer.Typer) -> None:
             content = base64.b64decode(raw) if base64_input else raw.encode()
             name = filename
         else:
+            c.local_file(
+                source,
+                "data import",
+                "FILE",
+                "Pass the file as - on standard input with --filename (and --base64 for Parquet).",
+            )
             path = Path(source)
             if not path.is_file():
                 raise ConfigError(f"file '{path}' does not exist.")
