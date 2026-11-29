@@ -1022,8 +1022,9 @@ as a plain phone chat can today (Spec 30); 4.2 applies.
 
 ### 9.2 Screens
 
-A new tab **Bots** between Paper and Chat (tabs: Home, Runs, Paper, Bots, Chat, Settings; at 320
-points each tab is 53 points wide, above the 44-point target).
+A new tab **Bots** between Paper and Chat (tabs: Home, Runs, Paper, Connectors (only when an
+account exists, Spec 30 CCR PHN-01), Bots, Chat, Settings; at 320 points each of the seven tabs is
+45.7 points wide, above the 44-point target).
 
 ```text
 apps/mobile/app/(tabs)/bots/index.tsx          -> features/bots/BotsScreen

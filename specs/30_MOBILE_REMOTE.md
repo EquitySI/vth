@@ -26,13 +26,17 @@ A phone app (iOS and Android) that **watches** and **asks**; the PC does all the
 - The phone **pairs** once with a one-time code (QR code, link or typed) and keeps a revocable device
   token.
 - Through the existing gateway (Spec 28 section 3) the phone runs a fixed set of `pbt` commands: it
-  watches runs, alphas, datasets and paper trading, pauses, resumes or stops paper trading, and
-  chats with the agent CLIs installed on the PC (Spec 29).
+  watches runs, alphas, datasets, paper trading and the connector accounts (reads only), pauses,
+  resumes or stops paper trading, chats with the agent CLIs installed on the PC (Spec 29), and
+  starts the PC update (`update check`, `update install`: the newest published release, 4.1).
 
 ### 1.2 Non-goals (v1)
 
-- No editing of alphas, no downloads or dataset changes, no backtest, compare, check or optimize
-  launch, no `paper start`, no settings or harness configuration.
+- No editing of alphas, no dataset downloads or dataset changes, no backtest, compare, check or
+  optimize launch, no `paper start`, no settings or harness configuration, no connector account,
+  auth, live-guard or order command (4.2). The one download the phone may start is the PC update:
+  `update install` installs the newest published release on the PC. The phone's commands cannot
+  ask for a pre-release (4.3); a pre-release is chosen at the PC.
 - No push notifications, no cloud relay, no access from the public internet by default.
 - No offline cache of server data on the phone (a screen shows what it fetched while open).
 - No multi-server switching: one paired PC at a time.
@@ -475,6 +479,16 @@ only where listed.
 | Command path | Positionals | Allowed options | Schema |
 |---|---|---|---|
 | `version` | 0 | none | `vt.version.v1` |
+| `update check` | 0 | `--force flag` | `vt.update.check.v1` |
+| `update install` | 0 | `--force flag`, `--ndjson flag` | `vt.update.install.v1` (streamed) |
+| `connectors list` | 0 | none | `vt.connectors.list.v1` |
+| `connectors accounts` | 0 | none | `vt.connectors.accounts.v1` |
+| `connectors show` | 1 (`connector_id`) | none | `vt.connectors.show.v1` |
+| `connectors doctor` | 1 (`<connector>:<account>`) | none | `vt.connectors.doctor.v1` |
+| `connectors account` | 1 (`<connector>:<account>`) | none | `vt.connectors.account.v1` |
+| `connectors instruments` | 1 (`<connector>` or `<connector>:<account>`) | `--search str` | `vt.connectors.instruments.v1` |
+| `connectors orders` | 1 (`<connector>:<account>`) | `--open flag` | `vt.connectors.orders.v1` |
+| `connectors fills` | 1 (`<connector>:<account>`) | `--since str` | `vt.connectors.fills.v1` |
 | `runs list` | 0 | `--alpha str`, `--dataset str`, `--profile str`, `--kind str`, `--state str`, `--sort str`, `--asc flag`, `--page int`, `--page-size int` | `vt.runs.list.v1` |
 | `runs show` | 1 (`run_id`) | none | `vt.runs.show.v1` |
 | `runs series` | 1 (`run_id`) | `--what str`, `--max-points int`, `--symbol str`, `--page int`, `--page-size int` | `vt.runs.series.v1` |
@@ -507,6 +521,8 @@ only where listed.
 | `chat send` | exactly 2 (`target`, `text`, section 6.12) | `--new flag`, `--harness str`, `--model str`, `--reasoning str`, `--ndjson flag` | `vt.chat.send.v1` |
 
 > Amended by [Spec 31](31_BOT_MODE.md) section 9.1 (bots and departments rows) and by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1 (`bots schedules list`, `show`, `runs`, `pause`, `resume`, `run`, `status`).
+>
+> Amended by CCR PHN-01 (issue #385, owner decision 2026-11-27): the `update check` and `update install` rows (the app's Settings "Update PC" control, which sends `update check --force` and `update install --force --ndjson`) and the eight `connectors` read rows (the Connectors tab, [Spec 33](33_LIVE_CONNECTORS.md) D11). Every other `connectors` command stays in 4.2. What these rows send off the PC is in section 7.
 
 ### 4.2 Refused commands
 
@@ -556,6 +572,7 @@ later is refused until someone adds it to one of the two lists on purpose; a tes
 | `alphas library` | allowed | read only; it is the alpha list with metrics the Alphas screen shows |
 | `profiles list`, `profiles show` | allowed | read only; the epic lists them (no v1 screen uses them) |
 | `--help`, `-h` | refused (`option` / `syntax`) | the gateway refuses help anyway |
+| `update check --prerelease`, `update install --prerelease` | refused (`option`; `--prerelease=...` gives `syntax`) | a pre-release is chosen at the PC (CCR PHN-01). The Father in a phone chat may still run `update check --prerelease`, a check only: `REMOTE_ALLOWED` takes the command paths of `MOBILE`, not its option rules ([Spec 31](31_BOT_MODE.md) 5.3 step 7); `update install` is always refused to the Father by its confirm gate (`FATHER_CONFIRM`) |
 | request `stdin` | refused | no allowed command needs it; see 3.9 |
 
 ### 4.4 Resolution and parsing algorithm
@@ -736,7 +753,7 @@ The banner lists every candidate with its class and marks the chosen one.
 VectorTrading remote server "workstation" on http://100.101.102.103:8765
   network    VPN address: traffic is encrypted by the VPN
   devices    1 paired (list them with: pbt remote devices)
-  phone      watch runs, datasets and paper trading, control paper trading, chat; nothing else
+  phone      watch runs, datasets, paper trading and connectors, control paper trading, chat, update the PC; nothing else
   addresses  100.101.102.103 vpn (chosen), 192.168.1.20 lan, 127.0.0.1 loopback
 ```
 
@@ -1050,7 +1067,7 @@ apps/mobile/
     _layout.tsx                               # providers (theme, connection); redirects to /pair when unpaired
     +native-intent.tsx                        # rewrites vtpair:// URLs to /pair?link=<encoded> (#49 stub, #51)
     pair.tsx
-    (tabs)/_layout.tsx                        # tabs: Home, Runs, Paper, Chat, Settings
+    (tabs)/_layout.tsx                        # tabs: Home, Runs, Paper, Connectors (only when an account exists), Chat, Settings
     (tabs)/index.tsx                          # Home
     (tabs)/runs/index.tsx  (tabs)/runs/[id].tsx  (tabs)/runs/compare.tsx
     (tabs)/paper.tsx
@@ -1847,6 +1864,8 @@ work from 320-point-wide phones to tablets (lists become two columns at 700 poin
 | Active attacker on the LAN presenting its own certificate in TLS mode | the platform trust store refuses a certificate the phone does not trust, so the request fails before it is sent; the app does not compare `fp` with the certificate (5.9.2); pinning is issue #78 | Python side only: `tests/cli/test_remote_cmd.py::test_serve_remote_tls_real_session` (a Python client trusting another certificate is refused). No app test; not run on a phone (8.4) |
 | Pairing code brute force | 2^40 codes; TTL 300 s (max 3600); single use; 5 failures per address per minute then a 60 s lock; 30 failures server-wide per minute then a 60 s lock; one error for wrong, used and expired | `tests/python/test_remote_pairing.py::test_rate_limit_locks_after_five_failures`, `::test_server_wide_lock`, `tests/api/test_remote_pair.py::test_wrong_used_and_expired_codes_give_same_error` |
 | Malicious paired phone (run arbitrary commands) | server-side allow-list over the registry; REST routes, web UI and docs not mounted; no `stdin`; at most 4 streams; audit | `tests/python/test_remote_scopes.py` (whole registry), `tests/api/test_remote_auth.py::test_rest_routes_are_not_mounted`, `::test_stdin_is_refused`, `::test_stream_limit` |
+| A paired phone updates the PC (`update check`, `update install`, CCR PHN-01) | the phone's rules take only `--force` and `--ndjson`, so the phone's commands cannot ask for a pre-release (4.3); `update check` sends `GET https://api.github.com/repos/<repository>/releases/latest` and, when that is not a stable release of this product, `GET .../releases?per_page=100`, with the program's user agent and no token or user data (`vector_trading/services/updater.py:43-44`, `:191-215`; `USER_AGENT` at `vector_trading/services/sources/base.py:17`); `update install` downloads the chosen wheel and, when the release has one, `SHA256SUMS.txt`, starting only at a release-asset URL of that repository on `github.com` and following redirects only to GitHub's asset hosts, each hop checked before it is requested (`updater.py:271-278`, `:299-345`); the wheel is checked against `SHA256SUMS.txt` **only when the release carries that file**: without it the install goes on and its message says `SHA256 not verified` (`updater.py:479-495`), so the checksum is not an unconditional mitigation; pip is then given the downloaded file with `--upgrade`, so it may fetch that wheel's dependencies from the package index pip is configured with (`updater.py:500-505`); a source checkout and the desktop sidecar are never changed (`updater.py:433-437`); one audit line per call (3.10). The Father in a phone chat may run `update check --prerelease` (a check) but never `update install` (4.3). **Stated gap:** a phone chat runs an agent CLI on the PC as the user, with a shell; asked in chat it can install anything, a pre-release included, outside these rules ([Spec 31](31_BOT_MODE.md) sections 4.2 and 9.1). The app itself also asks `https://api.github.com/repos/<repository>/releases/latest` for its own APK check (`apps/mobile/src/features/settings/updateControl.ts:77-78`) | `tests/api/test_remote_gateway.py::test_phone_cannot_install_a_prerelease` (403 `option`, the updater never called), `tests/python/test_remote_scopes.py::test_phone_cannot_ask_for_a_prerelease`, `::test_father_from_a_phone_may_check_but_never_installs_a_prerelease`; `tests/services/test_updater.py::test_untrusted_addresses`, `::test_an_untrusted_redirect_is_never_requested`, `::test_a_bad_checksum_stops_before_pip`, `::test_a_release_without_checksums_installs_and_says_so` |
+| A paired phone makes the PC call a venue with the stored key (the eight `connectors` reads, CCR PHN-01) | the eight rows call only the venue's read methods (`vector_trading/connectors/service.py:759-801`, `:848-918`); every add, auth, enable, disable, halt, resume, remove, submit and cancel command stays in `REFUSED` (4.2); `connectors list`, `show` and `accounts` make no venue call; one audit line per call (3.10). They are **not read-only on the PC**: `account`, `orders`, `fills` and `doctor` authenticate with the stored key through `ensure_authenticated` (`service.py:572-579`, `:899-902`), which can rewrite the account file (it clears a session the venue refuses, records a refreshed session and drops an expired pending step, `vector_trading/connectors/auth.py:219-267`); `instruments` builds the connector from the account's stored fields: Binance and OKX ask a public endpoint without the key (`connectors/venues/binance/base.py:380`, `connectors/venues/okx/base.py:378`), DNSE signs the request with the stored API key (`connectors/venues/dnse/base.py:247-276`, `:550-565`) | `tests/python/test_remote_scopes.py::test_registry_coverage_and_disjointness` (the write commands are in `REFUSED`), `::test_spec_4_1_lists_the_update_and_connector_rules` |
 | Replay of a pairing request | a code is redeemed once in a transaction | `tests/python/test_remote_store.py::test_code_is_single_use`, `::test_concurrent_redeem_gives_one_device` |
 | Replay of API requests with a sniffed token | same as a stolen token; a VPN prevents the sniffing (TLS mode only when the phone trusts the certificate, 5.9.3) | as above |
 | Reverse proxy or VPN serve tool making requests look local | no loopback exemption; uvicorn `proxy_headers=False`, so `X-Forwarded-For` is ignored for the rate limit and the audit | `tests/api/test_remote_auth.py::test_loopback_needs_a_token`, `::test_forwarded_for_is_ignored` |

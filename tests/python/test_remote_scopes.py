@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -312,3 +313,107 @@ def test_parse_returns_parsed_positionals_and_options() -> None:
     assert parsed.path == "bots files write"
     assert parsed.positionals == ("analyst", "notes/a.txt", "-")
     assert parsed.options == {"--base64": True, "--if-match": "deadbeef", "--json": True}
+
+
+_REPO = Path(__file__).resolve().parents[2]
+
+#: The paths a paired phone may run that touch the network or the PC install (Spec 30 §4.1).
+_UPDATE_AND_CONNECTOR_PATHS = (
+    "update check",
+    "update install",
+    "connectors list",
+    "connectors accounts",
+    "connectors show",
+    "connectors doctor",
+    "connectors account",
+    "connectors instruments",
+    "connectors orders",
+    "connectors fills",
+)
+
+
+def _app_argv(name: str) -> list[str]:
+    """The argv constant ``name`` the phone app sends (``updateControl.ts``)."""
+    source = (_REPO / "apps/mobile/src/features/settings/updateControl.ts").read_text()
+    found = re.search(rf"export const {name} = \[([^\]]*)\] as const;", source)
+    assert found is not None, name
+    return re.findall(r'"([^"]*)"', found.group(1))
+
+
+def test_phone_update_rules_take_only_the_options_the_app_sends() -> None:
+    """A pre-release is chosen at the PC: the phone's update rules have no ``--prerelease``."""
+    assert dict(MOBILE["update check"].options) == {"--force": "flag"}
+    assert dict(MOBILE["update install"].options) == {"--force": "flag", "--ndjson": "flag"}
+    assert check(_app_argv("PC_CHECK_ARGV")) == "update check"
+    assert check(_app_argv("PC_INSTALL_ARGV")) == "update install"
+
+
+@pytest.mark.parametrize(
+    ("argv", "reason", "option"),
+    [
+        (["update", "install", "--prerelease"], "option", "--prerelease"),
+        (["update", "install", "--force", "--ndjson", "--prerelease"], "option", "--prerelease"),
+        (["update", "install", "--prerelease", "--force", "--ndjson"], "option", "--prerelease"),
+        (["update", "install", "--json", "--prerelease"], "option", "--prerelease"),
+        (["update", "install", "--pre"], "option", "--pre"),
+        (["update", "install", "--prerelease=true"], "syntax", None),
+        (["update", "install", "--force", "--prerelease=1"], "syntax", None),
+        (["update", "install", "--", "--prerelease"], "positional", None),
+        (["update", "install", "--force", "--force"], "repeated", "--force"),
+        (["update", "check", "--prerelease"], "option", "--prerelease"),
+        (["update", "check", "--force", "--prerelease"], "option", "--prerelease"),
+        (["update", "check", "--prerelease=yes"], "syntax", None),
+    ],
+)
+def test_phone_cannot_ask_for_a_prerelease(
+    argv: list[str], reason: str, option: str | None
+) -> None:
+    with pytest.raises(CommandForbidden) as exc:
+        check(argv)
+    assert exc.value.command == " ".join(argv[:2])
+    assert exc.value.reason == reason
+    assert exc.value.option == option
+
+
+def _spec_4_1_rows() -> dict[str, str]:
+    """Command path -> allowed options cell of the Spec 30 §4.1 table."""
+    text = (_REPO / "specs/30_MOBILE_REMOTE.md").read_text()
+    section = text.split("### 4.1 ", 1)[1].split("### 4.2 ", 1)[0]
+    rows: dict[str, str] = {}
+    for line in section.splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) == 4 and cells[0].startswith("`"):
+            rows[cells[0].strip("`")] = cells[2]
+    return rows
+
+
+def test_spec_4_1_lists_the_update_and_connector_rules() -> None:
+    """Spec 30 §4.1 and ``MOBILE`` are one list for the PC update and the connector reads."""
+    rows = _spec_4_1_rows()
+    for path in _UPDATE_AND_CONNECTOR_PATHS:
+        assert path in rows, path
+        written = set(re.findall(r"`(--[a-z-]+) (?:flag|int|str)`", rows[path]))
+        assert written == set(MOBILE[path].options), path
+
+
+def test_father_from_a_phone_may_check_but_never_installs_a_prerelease() -> None:
+    """The Father in a phone chat (Spec 31 §5.3 step 7) takes ``MOBILE``'s paths, not its options.
+
+    So it may still run ``update check --prerelease``, a check only; ``update install`` with any
+    options is refused by its confirm gate before the origin rule, and the user's phone cannot
+    send ``--prerelease`` (Spec 30 §4.3).
+    """
+    from vector_trading.services.bots.errors import BotConfirmRequired
+    from vector_trading.services.bots.scopes import REMOTE_ALLOWED, check_father
+
+    assert {"update check", "update install"} <= REMOTE_ALLOWED
+    assert check_father(["update", "check", "--prerelease"], "remote") == "update check"
+    for argv in (
+        ["update", "install", "--prerelease"],
+        ["update", "install", "--force", "--ndjson"],
+    ):
+        with pytest.raises(BotConfirmRequired) as exc:
+            check_father(argv, "remote")
+        assert exc.value.details == {"command": "update install", "reason": "confirm"}
+    with pytest.raises(CommandForbidden):
+        check(["update", "install", "--prerelease"])

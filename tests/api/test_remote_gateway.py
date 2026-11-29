@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -242,3 +243,95 @@ def test_revocation_cancels_running_stream(tmp_path: Path) -> None:
             assert stream_token.cancelled
         finally:
             stop_watcher.set()
+
+
+class _Updater:
+    """Stands in for the updater: records each call, never reaches the network."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def check_update(self, http: Any, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(("check", kwargs))
+        return {
+            "current_version": "1.0.0",
+            "latest_version": "1.0.0",
+            "update_available": False,
+            "install_mode": "wheel",
+            "release_url": None,
+            "published_at": None,
+            "notes": "",
+            "assets": [],
+        }
+
+    def install_update(self, http: Any, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(("install", kwargs))
+        return {
+            "updated": False,
+            "version": "1.0.0",
+            "restart_required": False,
+            "install_mode": "wheel",
+            "message": "Already up to date (1.0.0).",
+        }
+
+
+def test_phone_cannot_install_a_prerelease(tmp_path: Path, monkeypatch: Any) -> None:
+    """``update install --prerelease`` from the phone: 403 ``option``, the updater never runs.
+
+    The options the app sends (``--force --ndjson``) still reach the updater, without a
+    pre-release (Spec 30 §4.1, §4.3).
+    """
+    from vector_trading.services import updater
+
+    fake = _Updater()
+    monkeypatch.setattr(updater, "check_update", fake.check_update)
+    monkeypatch.setattr(updater, "install_update", fake.install_update)
+    settings = load_settings({"VT_HOME": str(tmp_path)}).ensure()
+    cfg = RemoteConfig(name="workstation", host="127.0.0.1", port=8765)
+    app = create_app(settings, remote=cfg)
+
+    with TestClient(app) as client:
+        _, token = _pair_device(client, app)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        for route in ("/api/v1/cli", "/api/v1/cli/stream"):
+            for argv in (
+                ["update", "install", "--prerelease"],
+                ["update", "install", "--force", "--ndjson", "--prerelease"],
+                ["update", "check", "--force", "--prerelease"],
+            ):
+                resp = client.post(route, headers=headers, json={"argv": argv})
+                assert resp.status_code == 403, (route, argv, resp.text)
+                body = resp.json()
+                assert body["error"]["kind"] == "FORBIDDEN_COMMAND"
+                command = " ".join(argv[:2])
+                assert body["error"]["message"] == (
+                    f"'{command}' is not allowed from a phone (option)"
+                )
+                assert body["error"]["details"] == {
+                    "command": command,
+                    "reason": "option",
+                    "option": "--prerelease",
+                }
+        assert fake.calls == []
+
+        refusals = [
+            json.loads(line)
+            for line in app.state.remote.audit_log.path.read_text().splitlines()
+            if '"FORBIDDEN_COMMAND"' in line
+        ]
+        assert len(refusals) == 6
+        assert {row["reason"] for row in refusals} == {"option"}
+
+        resp = client.post(
+            "/api/v1/cli/stream",
+            headers=headers,
+            json={"argv": ["update", "install", "--force", "--ndjson"]},
+        )
+        assert resp.status_code == 200
+        events = [json.loads(line) for line in resp.text.splitlines() if line]
+        assert events[-1]["event"] == "result"
+        kind, kwargs = fake.calls[-1]
+        assert kind == "install"
+        assert kwargs["include_prerelease"] is False
+        assert kwargs["force"] is True
