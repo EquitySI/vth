@@ -80,6 +80,7 @@ export interface OptimizeBody extends RunBody {
   test_start?: string | null;
   no_split?: boolean;
   max_combos?: number;
+  top_k_artifacts?: number;
 }
 
 function optimizeArgv(b: OptimizeBody) {
@@ -93,6 +94,7 @@ function optimizeArgv(b: OptimizeBody) {
     ...opt("test-start", b.test_start),
     ...flag("no-split", b.no_split),
     ...opt("max-combos", b.max_combos),
+    ...opt("top-k-artifacts", b.top_k_artifacts),
   ];
 }
 
