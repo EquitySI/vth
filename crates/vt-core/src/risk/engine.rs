@@ -245,10 +245,14 @@ impl RiskEngine {
         }
         let period = self.config.atr_stop_period;
         for (symbol, bar) in bars {
-            self.atr
-                .entry(symbol.clone())
-                .or_default()
-                .update(bar, period);
+            match self.atr.get_mut(symbol) {
+                Some(tracker) => tracker.update(bar, period),
+                None => self
+                    .atr
+                    .entry(symbol.clone())
+                    .or_default()
+                    .update(bar, period),
+            }
         }
         for (symbol, block) in &mut self.state.blocked {
             if !self.fresh.contains(symbol) {
