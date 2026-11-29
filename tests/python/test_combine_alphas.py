@@ -213,7 +213,7 @@ def test_the_backtest_service_runs_a_combine_request(settings: Settings) -> None
         settings, store, combine_request({"trend": 0.4, "reversal": 0.6})
     )
 
-    assert result["alpha"] == "combine:reversal=0.6,trend=0.4"
+    assert result["alpha"] == "combo(reversal=0.6,trend=0.4)"
     assert result["diagnostics"]["checked"] is True
     assert result["metrics"]["trades"] > 0
 
@@ -320,7 +320,7 @@ def test_backtest_combine_runs_a_backtest(settings: Settings) -> None:
 
     assert out.returncode == 0, out.stdout + out.stderr
     data = json.loads(out.stdout)["data"]
-    assert data["alpha"] == "combine:reversal=0.6,trend=0.4"
+    assert data["alpha"] == "combo(reversal=0.6,trend=0.4)"
     assert data["diagnostics"]["checked"] is True
     assert data["saved"] is True
 
@@ -388,7 +388,7 @@ def test_the_gateway_runs_a_blend_of_checked_alphas(settings: Settings) -> None:
     )  # fmt: skip
 
     assert out["ok"] is True, out
-    assert out["data"]["alpha"] == "combine:reversal=0.6,trend=0.4"
+    assert out["data"]["alpha"] == "combo(reversal=0.6,trend=0.4)"
 
 
 @pytest.mark.parametrize(
