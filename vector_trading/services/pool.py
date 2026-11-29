@@ -3,7 +3,12 @@
 The inputs are the equity curves of each alpha's latest successful backtest (or a run the caller
 names). Everything is computed from daily returns with Polars: the correlation of each pair on the
 days both have, each alpha's compounded return, the equal-weight pool (the mean return of the
-alphas that traded the day) and the alphas outside the pool that move least with it."""
+alphas that traded the day) and the alphas outside the pool that move least with it.
+
+With ``weights`` or ``custom`` the result also has a ``portfolio``: the pool weighted equally, by
+inverse volatility or by the caller's weights, with its equity, drawdown, Sharpe, diversification
+ratio and a table of each alpha on its own days. A call without them returns what it always
+did."""
 
 from __future__ import annotations
 
@@ -94,8 +99,12 @@ def build(
     runs: dict[str, str] | None = None,
     suggest: bool = True,
     candidates: int = 12,
+    weights: str | None = None,
+    custom: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Correlation, curves, pool statistics and suggestions for the alphas ``names``."""
+    weighted = weights is not None or custom is not None
+    method = _check_options(names, weights, custom) if weighted else ""
     names = list(dict.fromkeys(names))
     if not names:
         raise ConfigError("the pool is empty. Tick alphas in the library to compare them.")
@@ -182,9 +191,198 @@ def build(
         rows.sort(key=lambda r: r["mean_abs_corr"])
         out["suggestions"] = rows[:candidates]
         out["candidates"] = len(rows)
+    if weighted:
+        out["portfolio"] = _portfolio(own, method, custom, missing)
     return out
 
 
 def _mean_abs(matrix: list[list[dict[str, Any]]], i: int) -> float | None:
     rest = [abs(c["r"]) for j, c in enumerate(matrix[i]) if j != i and c["r"] is not None]
     return sum(rest) / len(rest) if rest else None
+
+
+# -- the weighted pool (PORT-00) ----------------------------------------------------------------
+
+METHODS = ("equal", "inverse-vol", "custom")
+MIN_WEIGHTED = 2
+RULE = (
+    "union: each day is weighted over the alphas that have a return that day, their weights "
+    "renormalised to sum to 1"
+)
+IN_SAMPLE = (
+    "Inverse-volatility weights are fitted on the same period that the figures measure: they use "
+    "that period's future, so these figures are in-sample, not out of sample."
+)
+CORRELATION = (
+    "Correlations and the diversification ratio are measured on the whole period shown; they "
+    "describe that period and are not a forecast."
+)
+CURVES = (
+    "The combined curve mixes the stored equity curves of separate backtests. It ignores netting "
+    "of positions between alphas, shared fees and capacity, so it is not a tradable result and "
+    "says nothing about whether combining improves returns."
+)
+TURNOVER = (
+    "Not computed: the pool reads only equity curves. Combined turnover needs the alphas' "
+    "positions, and netting between alphas cannot be seen in their equity."
+)
+
+
+def _check_options(names: list[str], weights: str | None, custom: dict[str, float] | None) -> str:
+    """The weight method, or a ConfigError that names what is wrong with the options."""
+    method = weights or "custom"
+    if method not in METHODS:
+        raise ConfigError(f"unknown weight method {method!r}: use {', '.join(METHODS)}.")
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        raise ConfigError(f"an alpha is named more than once: {', '.join(twice)}.")
+    if len(names) < MIN_WEIGHTED:
+        raise ConfigError(f"weights need at least {MIN_WEIGHTED} alphas, got {len(names)}.")
+    if len(names) > MAX_POOL:
+        raise ConfigError(f"a pool compares at most {MAX_POOL} alphas, got {len(names)}.")
+    if method != "custom":
+        if custom:
+            raise ConfigError("weight values are taken only with the custom method.")
+        return method
+    if not custom:
+        raise ConfigError("the custom method needs a weight for every alpha (alpha=weight).")
+    extra = [k for k in custom if k not in names]
+    if extra:
+        raise ConfigError(f"weights for alphas not in the pool: {', '.join(extra)}.")
+    absent = [n for n in names if n not in custom]
+    if absent:
+        raise ConfigError(f"no weight for: {', '.join(absent)}.")
+    for name, value in custom.items():
+        if not isinstance(value, int | float) or not math.isfinite(value):
+            raise ConfigError(f"the weight of {name} must be a finite number, got {value!r}.")
+        if value <= 0:
+            raise ConfigError(
+                f"the weight of {name} must be positive, got {value!r}; leave the alpha out "
+                "instead of giving it 0."
+            )
+    return method
+
+
+def _std(values: pl.Series) -> float | None:
+    """Sample standard deviation (as ``_sharpe``), or None with fewer than 2 values."""
+    if values.len() < 2:
+        return None
+    return _clean(values.std())
+
+
+def _annual(std: float | None) -> float | None:
+    return None if std is None else _clean(std * math.sqrt(YEAR))
+
+
+def _nominal(
+    frames: dict[str, pl.DataFrame], method: str, custom: dict[str, float] | None
+) -> dict[str, float]:
+    if method == "equal":
+        raw = {m: 1.0 for m in frames}
+    elif method == "custom":
+        raw = {m: float((custom or {})[m]) for m in frames}
+    else:
+        raw = {}
+        for m, f in frames.items():
+            std = _std(f["r"])
+            if std is None:
+                raise ConfigError(
+                    f"inverse-vol: the volatility of {m} is undefined (fewer than 2 daily "
+                    "returns). Use equal or custom weights."
+                )
+            if std == 0.0:
+                raise ConfigError(
+                    f"inverse-vol: the volatility of {m} is zero, 1/volatility is undefined. "
+                    "Use equal or custom weights."
+                )
+            raw[m] = 1.0 / std
+    total = sum(raw.values())
+    return {m: v / total for m, v in raw.items()}
+
+
+def _diversification(wide: pl.DataFrame, w: dict[str, float]) -> dict[str, Any]:
+    """Weighted average volatility / portfolio volatility on the days every alpha has."""
+    members = list(w)
+    both = wide.drop_nulls(members)
+    days = both.height
+    out: dict[str, Any] = {
+        "ratio": None,
+        "weighted_vol": None,
+        "portfolio_vol": None,
+        "days": days,
+        "alphas": len(members),
+        "reason": None,
+    }
+    if days < 2:
+        out["reason"] = f"fewer than 2 days where all {len(members)} alphas have a return ({days})"
+        return out
+    port = both.select(pl.sum_horizontal(*[pl.col(m) * w[m] for m in members]))[:, 0]
+    stds = [_std(both[m]) for m in members]
+    pstd = _std(port)
+    if any(s is None for s in stds) or not pstd:
+        out["reason"] = "the combined return does not move on the shared days (volatility 0)"
+        return out
+    avg = sum(w[m] * s for m, s in zip(members, stds, strict=True) if s is not None)
+    out.update(ratio=_clean(avg / pstd), weighted_vol=_annual(avg), portfolio_vol=_annual(pstd))
+    return out
+
+
+def _row(ret: pl.Series, dates: pl.Series) -> dict[str, Any]:
+    curve = (1 + ret).cum_prod() - 1
+    return {**_stats(ret, curve, dates), "vol": _annual(_std(ret))}
+
+
+def _portfolio(
+    frames: dict[str, pl.DataFrame],
+    method: str,
+    custom: dict[str, float] | None,
+    missing: list[str],
+) -> dict[str, Any]:
+    if method == "custom" and missing:
+        raise ConfigError(f"no successful backtest: {', '.join(missing)}. Run them first.")
+    if len(frames) < MIN_WEIGHTED:
+        raise ConfigError(
+            f"weights need at least {MIN_WEIGHTED} alphas with a backtest, got {len(frames)}."
+        )
+    w = _nominal(frames, method, custom)
+    members = list(w)
+    wide = _wide(frames)
+    active = [pl.col(m).is_not_null() for m in members]
+    daily = wide.select(
+        "d",
+        (
+            pl.sum_horizontal(*[pl.col(m) * w[m] for m in members])
+            / pl.sum_horizontal(
+                *[a.cast(pl.Float64) * w[m] for a, m in zip(active, members, strict=True)]
+            )
+        ).alias("r"),
+        pl.sum_horizontal(*[a.cast(pl.Int32) for a in active]).alias("n"),
+    )
+    ret = daily["r"]
+    curve = (1 + ret).cum_prod() - 1
+    level = 1 + curve
+    drawdown = level / level.cum_max() - 1
+    notes = [CORRELATION, CURVES]
+    if method == "inverse-vol":
+        notes.insert(0, IN_SAMPLE)
+    return {
+        "method": method,
+        "weights": w,
+        "rule": RULE,
+        "in_sample": method == "inverse-vol",
+        "dates": [str(d) for d in daily["d"]],
+        "equity": [_clean(v) for v in curve],
+        "drawdown": [_clean(v) for v in drawdown],
+        "alphas_per_day": [int(n) for n in daily["n"]],
+        "stats": {
+            **_row(ret, daily["d"]),
+            "alphas": len(members),
+            "overlap_days": int((daily["n"] == len(members)).sum()),
+        },
+        "diversification": _diversification(wide, w),
+        "table": [
+            {"alpha": m, "weight": w[m], **_row(frames[m]["r"], frames[m]["d"])} for m in members
+        ],
+        "turnover": {"value": None, "reason": TURNOVER},
+        "notes": notes,
+    }
