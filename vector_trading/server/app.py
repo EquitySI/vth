@@ -18,7 +18,10 @@ from fastapi.staticfiles import StaticFiles
 from vector_trading.errors import ConfigError
 from vector_trading.host import discover_alphas
 from vector_trading.server import errors
+from vector_trading.server.access_log import install_access_log_filter
 from vector_trading.server.context import Context
+from vector_trading.server.export_auth import KEY_FILE, ExportAuth, ExportCorsMiddleware
+from vector_trading.server.export_auth import install_errors as install_export_errors
 from vector_trading.server.origin_guard import OriginGuardMiddleware
 from vector_trading.server.remote import (
     RemoteAuthMiddleware,
@@ -42,6 +45,7 @@ from vector_trading.server.routes import (
 from vector_trading.server.schemas import ErrorResponse
 from vector_trading.services import completion
 from vector_trading.services.bots.scheduler import SchedulerThread
+from vector_trading.services.export_keys import export_dir
 from vector_trading.services.jobs import JobManager
 from vector_trading.services.origins import CallerRules, parse_host_list, parse_origin_list
 from vector_trading.services.remote import remote_dir
@@ -76,6 +80,9 @@ def create_app(
     ``VT_ALLOWED_ORIGINS``. Remote mode reads neither.
     """
     cfg = (settings or load_settings()).ensure()
+    install_access_log_filter()
+    # The key check reads <home>/export/keys.sqlite3 once it exists; no request creates it.
+    export_auth = ExportAuth(export_dir(cfg.home) / KEY_FILE)
 
     # Determine remote configuration (Spec 30 §3.1)
     if remote is None:
@@ -148,10 +155,13 @@ def create_app(
         },
     )
     app.state.remote = remote_state
+    app.state.export_auth = export_auth
+    app.state.get_key_store = export_auth.get_key_store
 
     if remote_state is not None:
         # Remote mode wiring (Spec 30 §3.1, §3.2)
         app.add_middleware(RemoteAuthMiddleware, remote_state=remote_state)
+        app.add_middleware(ExportCorsMiddleware, auth=export_auth)
         # The guard is added last, so it runs first (Spec 26 section 4.7).
         app.add_middleware(
             OriginGuardMiddleware,
@@ -162,6 +172,7 @@ def create_app(
             audit=remote_state.audit_log,
         )
         errors.install(app)
+        install_export_errors(app)
         app.include_router(service.root)  # GET /healthz
         v1 = APIRouter(prefix="/api/v1")
         v1.include_router(cli.router)  # gateway /api/v1/cli/*
@@ -182,6 +193,7 @@ def create_app(
             allow_methods=["*"],
             allow_headers=["*"],
         )
+        app.add_middleware(ExportCorsMiddleware, auth=export_auth)
         # The guard is added last, so it runs first (Spec 26 section 4.7).
         app.add_middleware(
             OriginGuardMiddleware,
@@ -194,6 +206,7 @@ def create_app(
             remote=False,
         )
         errors.install(app)
+        install_export_errors(app)
         app.include_router(service.root)
         v1 = APIRouter(prefix="/api/v1")
         v1.include_router(cli.router)
