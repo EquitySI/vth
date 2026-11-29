@@ -445,10 +445,22 @@ def test_a_check_on_a_given_panel_reports_as_one_that_loads_it(
         loaded = check_service.run_check(settings, {**request, "check": check}).to_dict()
         panel, _ = window_service.load_window(settings, "sample_panel", request)
         fingerprint = data_service.dataset_info(settings, "sample_panel")["fingerprint"]
-        given = check_service.run_check(
-            settings, {**request, "check": check}, panel=panel, fingerprint=fingerprint
-        ).to_dict()
+        with check_service.loaded_window(panel, fingerprint):
+            given = check_service.run_check(settings, {**request, "check": check}).to_dict()
         for report in (loaded, given):
             report.pop("alpha_eval_seconds")
         assert given == loaded
         assert loaded["prefix_status"] == ("PASS" if alpha == "sma_ratio" else "FAIL")
+
+
+def test_a_given_window_is_used_only_inside_its_block(settings: Settings) -> None:
+    request = {"alpha": "sma_ratio", "source": SMA, "dataset": "sample_panel"}
+    real = data_service.dataset_info(settings, "sample_panel")["fingerprint"]
+    panel, _ = window_service.load_window(settings, "sample_panel", request)
+    with check_service.loaded_window(panel, "given"):
+        inside = check_service.run_check(settings, request)
+        second = check_service.run_check(settings, request)
+    after = check_service.run_check(settings, request)
+    assert inside.data_fingerprint == "given"
+    assert second.data_fingerprint == real
+    assert after.data_fingerprint == real

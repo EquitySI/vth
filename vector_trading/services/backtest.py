@@ -231,9 +231,12 @@ def precheck(
     from vector_trading.services import check as check_service
 
     options = {"samples": config.check_samples, "lookback": False}
-    report = check_service.run_check(
-        settings, {**request, "check": options}, panel=panel, fingerprint=fingerprint
-    )
+    checked = {**request, "check": options}
+    if panel is None or fingerprint is None:
+        report = check_service.run_check(settings, checked)
+    else:
+        with check_service.loaded_window(panel, fingerprint):
+            report = check_service.run_check(settings, checked)
     if report.prefix_status == "FAIL":
         bad = report.prefix_mismatches[0]
         raise LookaheadBiasError(
