@@ -44,10 +44,10 @@ def _reuse_notice(env: Env, result: dict[str, Any]) -> None:
 EXPERIMENT_KEYS = (
     "alpha", "source", "data", "profile", "start", "end", "symbols", "objective",
     "min_trades", "test_frac", "test_start", "no_split", "max_combos", "top_k_artifacts",
-    "jobs", "grid", "constraint", "backtest", "risk",
+    "jobs", "grid", "constraint", "backtest", "risk", "instruments",
 )  # fmt: skip
 _TEXT = ("alpha", "source", "data", "profile", "objective", "constraint", "start", "end",
-         "test_start")  # fmt: skip
+         "test_start", "instruments")  # fmt: skip
 _WHOLE = ("min_trades", "max_combos", "top_k_artifacts", "jobs")
 _SCALAR = (str, int, float, bool)
 
@@ -171,6 +171,7 @@ def add(app: typer.Typer) -> None:
         config: c.Config = None,
         risk: c.RiskArg = None,
         sectors: c.Sectors = None,
+        instruments: c.Instruments = None,
         initial_cash: c.InitialCash = None,
         fill_at: c.FillAt = None,
         slippage_bps: c.Slippage = None,
@@ -214,6 +215,7 @@ def add(app: typer.Typer) -> None:
             fill_at=fill_at,
             slippage_bps=slippage_bps,
             flags=flags,
+            instruments=instruments,
         )
         if no_check:
             request["config"]["check"] = False
@@ -271,6 +273,7 @@ def add(app: typer.Typer) -> None:
         config: c.Config = None,
         risk: c.RiskArg = None,
         sectors: c.Sectors = None,
+        instruments: c.Instruments = None,
         position_mode: c.PositionMode = None,
         max_gross_leverage: c.MaxGross = None,
         max_asset_weight: c.MaxAsset = None,
@@ -306,6 +309,7 @@ def add(app: typer.Typer) -> None:
             risk=risk,
             sectors=sectors,
             flags=flags,
+            instruments=instruments,
         )
         data = compare_service.compare_backtest(
             env.settings,
@@ -456,6 +460,7 @@ def add(app: typer.Typer) -> None:
         risk: str | None,
         sectors: str | None,
         flags: dict[str, Any],
+        instruments: str | None = None,
     ) -> dict[str, Any]:
         """The optimize request: the experiment file (when ``--config`` names a ``.yaml`` or
         ``.yml`` file) with the flags over it, then the defaults of Spec 13 section 4.4."""
@@ -482,6 +487,7 @@ def add(app: typer.Typer) -> None:
             risk=risk,
             sectors=sectors,
             flags=flags,
+            instruments=pick(instruments, "instruments"),
         )
         request["config"] = {**exp.get("backtest", {}), **request["config"]}
         request["risk"] = {**exp.get("risk", {}), **request["risk"]}
@@ -568,6 +574,7 @@ def add(app: typer.Typer) -> None:
         ] = None,
         risk: c.RiskArg = None,
         sectors: c.Sectors = None,
+        instruments: c.Instruments = None,
         position_mode: c.PositionMode = None,
         max_gross_leverage: c.MaxGross = None,
         max_asset_weight: c.MaxAsset = None,
@@ -607,6 +614,7 @@ def add(app: typer.Typer) -> None:
             risk,
             sectors,
             flags,
+            instruments,
         )
         threads = request.pop("jobs")
         if preview:

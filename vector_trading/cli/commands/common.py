@@ -106,6 +106,14 @@ RiskArg = Annotated[
 Sectors = Annotated[
     str | None, typer.Option("--sectors", help="Symbol to sector map as JSON or @file.")
 ]
+Instruments = Annotated[
+    str | None,
+    typer.Option(
+        "--instruments",
+        help="Instruments table, CSV or Parquet: symbol and any of sector, lot_size, min_qty, "
+        "min_notional.",
+    ),
+]
 InitialCash = Annotated[float | None, typer.Option("--initial-cash")]
 FillAt = Annotated[str | None, typer.Option("--fill-at", help="NEXT_OPEN or NEXT_CLOSE.")]
 Slippage = Annotated[float | None, typer.Option("--slippage-bps")]
@@ -179,6 +187,7 @@ def run_request(
     fill_at: str | None = None,
     slippage_bps: float | None = None,
     flags: dict[str, Any] | None = None,
+    instruments: str | None = None,
 ) -> dict[str, Any]:
     """The request dict the services take, from the options of a run command."""
     if not alpha and source is None:
@@ -214,4 +223,8 @@ def run_request(
         request["range"] = window
     if sectors is not None:
         request["sectors"] = read_mapping(env, sectors, "--sectors")
+    if instruments is not None:
+        from vector_trading.services.instruments import read_instruments
+
+        request["instruments"] = read_instruments(instruments)
     return request

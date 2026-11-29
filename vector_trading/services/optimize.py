@@ -27,6 +27,7 @@ from vector_trading.host import evaluate
 from vector_trading.host.registry import AlphaSpec, ParamSpec
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
+from vector_trading.services import instruments as instruments_service
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import window as window_service
 from vector_trading.services.settings import Settings
@@ -386,7 +387,7 @@ def _reused(store: Store, config_hash: str) -> dict[str, Any] | None:
     run = store.get_run(found)
     steps = store.get_series(found, "steps") or []
     best = next((s for s in steps if s.get("eligible") and s.get("rank") == 1), None)
-    return {
+    out = {
         "run_id": found,
         "alpha": run["alpha"],
         "summary": run["metrics"],
@@ -394,6 +395,10 @@ def _reused(store: Store, config_hash: str) -> dict[str, Any] | None:
         "duration_ms": run["duration_ms"],
         "reused": True,
     }
+    warnings = (run.get("diagnostics") or {}).get("warnings")
+    if warnings:
+        out["warnings"] = warnings
+    return out
 
 
 def _count(request: Mapping[str, Any], key: str, default: int) -> int:
@@ -515,6 +520,7 @@ def run_optimization(
     token = cancel or _core.CancelToken()
     run_id = run_id or new_run_id()
     began = time.monotonic()
+    instruments_service.require_columns(request)
     objective = request.get("objective") or "sharpe_ratio"
     if objective not in OBJECTIVES:
         raise ConfigError(
@@ -581,6 +587,9 @@ def run_optimization(
     try:
         if failure is not None:
             raise failure
+        warnings = instruments_service.sector_warnings(request, df["symbol"].to_list())
+        sizes = instruments_service.size_rules(request)
+        sectors = instruments_service.sectors_of(request)
         start = whole.start
         times = sorted(t for t in set(df["datetime"].to_list()) if start is None or t >= start)
         split_at: int | None = None
@@ -646,8 +655,9 @@ def run_optimization(
                             profile,
                             config=config,
                             risk=risk,
+                            instruments=sizes,
                             cancel=token,
-                            sectors=request.get("sectors") or None,
+                            sectors=sectors,
                         )
                 except CancelledError:
                     raise
@@ -703,24 +713,34 @@ def run_optimization(
             }
         )
         duration = int((time.monotonic() - began) * 1000)
+        diagnostics: dict[str, Any] = {
+            "bars": len(times),
+            "combinations": len(combos),
+            "prechecks": prechecks,
+        }
+        if warnings:
+            diagnostics["warnings"] = warnings
         store.finish_run(
             run_id,
             "succeeded",
             duration,
             metrics=summary,
-            diagnostics={"bars": len(times), "combinations": len(combos), "prechecks": prechecks},
+            diagnostics=diagnostics,
             series={"steps": ranked},
             artifacts=artifacts,
         )
         report("done", 100.0, "")
         chosen = next((s for s in ranked if s["eligible"]), None)
-        return {
+        out: dict[str, Any] = {
             "run_id": run_id,
             "alpha": spec.name,
             "summary": summary,
             "best_params": chosen["params"] if chosen else None,
             "duration_ms": duration,
         }
+        if warnings:
+            out["warnings"] = warnings
+        return out
     except BaseException as exc:
         cancelled = isinstance(exc, CancelledError)
         store.finish_run(

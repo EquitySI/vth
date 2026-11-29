@@ -18,6 +18,7 @@ from vector_trading.errors import (
 )
 from vector_trading.host import evaluate, get_alpha, load_source, registry, resolve_params
 from vector_trading.services import data as data_service
+from vector_trading.services import instruments as instruments_service
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import window as window_service
 from vector_trading.services.settings import Settings
@@ -61,10 +62,11 @@ def run_inputs(
     risk: Any,
 ) -> dict[str, Any]:
     """What goes into ``config_hash`` for every kind (Spec 12 section 5.2). The kind, the
-    dataset and profile names, the symbols, the end of the range and the sectors are added
-    because they change the result too. Callers add parameters or grid, constraint and split."""
+    dataset and profile names, the symbols, the end of the range, the sectors and the content
+    of the instruments table (only when one is given) are added because they change the result
+    too. Callers add parameters or grid, constraint and split."""
     window = request.get("range") or {}
-    return {
+    inputs = {
         "kind": kind,
         "alpha": spec.name,
         "source_sha": spec.source_hash or registry.source_hash(request.get("source") or ""),
@@ -79,6 +81,10 @@ def run_inputs(
         "sectors": request.get("sectors") or None,
         "engine_version": engine_version(),
     }
+    table = instruments_service.hash_input(request)
+    if table is not None:
+        inputs["instruments"] = table
+    return inputs
 
 
 def _iso(value: Any) -> Any:
@@ -199,6 +205,7 @@ def run_backtest(
     token = cancel or _core.CancelToken()
     run_id = run_id or new_run_id()
     began = time.monotonic()
+    instruments_service.require_columns(request)
     spec = resolve_alpha(settings, request)
     dataset_id = dataset_for(settings, spec, request)
     profile_id = request.get("profile") or "binance_spot"
@@ -260,14 +267,16 @@ def run_backtest(
             profile,
             config=config,
             risk=risk,
+            instruments=instruments_service.size_rules(request),
             cancel=token,
-            sectors=request.get("sectors") or None,
+            sectors=instruments_service.sectors_of(request),
             check_bars=check_bars,
             alpha_name=spec.name,
             params=params,
             data_fingerprint=info["fingerprint"],
         )
         report("store", 90.0, "")
+        warnings = instruments_service.sector_warnings(request, df["symbol"].to_list())
         diagnostics = {**result.diagnostics, "alpha_ms": alpha_ms}
         series = {
             "equity": iso_table(result.equity),
@@ -290,11 +299,13 @@ def run_backtest(
             "trades_count": int(result.metrics["trades"] or 0),
             "diagnostics": diagnostics,
             "events": result.events,
-            "assumptions": result.assumptions(),
+            "assumptions": [*result.assumptions(), *warnings],
             "duration_ms": duration,
             "saved": bool(save),
             "equity": series["equity"] if not save else None,
         }
+        if warnings:
+            out["warnings"] = warnings
         if save:
             body = canonical_json({k: v for k, v in out.items() if k != "equity"})
             store.finish_run(
