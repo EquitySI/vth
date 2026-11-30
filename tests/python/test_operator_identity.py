@@ -359,8 +359,12 @@ def test_the_source_walk_accepts_the_alpha_api() -> None:
      "import vector_trading\nX = vector_trading.host\n"],
 )  # fmt: skip
 def test_an_operator_file_that_reaches_internals_runs_again(
-    line: str, home: Path, settings: Settings, store: Store
+    line: str, home: Path, settings: Settings, store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from vector_trading.host.import_check import import_problems
+
+    assert import_problems(HEAD + line)  # the import check refuses it (Spec 11 section 4.1)
+    monkeypatch.setattr(registry, "check_imports", lambda source, filename="": None)
     _ops(home, IDENTIFIED["lambda"] + line, 2.0)
     _twice_unidentified(settings, store)
 
