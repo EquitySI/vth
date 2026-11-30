@@ -88,11 +88,15 @@ and fees are not counted.
 
 ## 4. Idempotency
 
-The bar epoch is part of the id, so restarting inside one bar repeats the ids. The venue returns the
-existing acknowledgement with `duplicate: true` for an identical request, and `ORDER_DUPLICATE` for
-the same id with different content. The bundled `fake` keeps its order book in
-`$VT_HOME/connectors/fake-<account>.fake.json`, so two separate command invocations prove the
-same.
+The bar epoch is part of the id, so restarting inside one bar repeats the ids. Within one `$VT_HOME`
+and one `<connector>:<account>` name, the connector service hands each id to the venue at most once
+(Spec 33 section 5.6). An identical repeat gets the first acknowledgement with `duplicate: true`; its
+`status` is the one the venue gave at the first send, so check the venue (`pbt connectors orders`,
+`fills`) for the current status. A repeat whose first send has no recorded answer is `ORDER_UNKNOWN`
+and the same id with different content is `ORDER_DUPLICATE`; for both, reconcile at the venue first
+and use a new id only once the venue shows no order for this one. The bundled `fake` keeps its order
+book in `$VT_HOME/connectors/fake-<account>.fake.json`, so two separate command invocations show the
+book does not grow.
 
 The staleness guard compares the decision bar with the wall clock. The bundled `vth data sample`
 panel ends in 2024, so it is **refused today**; use a current dataset. The test suite injects a clock
