@@ -1076,3 +1076,96 @@ def test_a_state_without_a_readable_since_claims_nothing(
     journal.path.parent.mkdir(parents=True)
     journal.state_path.write_bytes(content)
     assert journal.state() == FillState(None, None)
+
+
+# ------------------------------------------------------------------ calls POSIX and Windows both have
+
+
+def test_the_journal_needs_no_pread_and_no_fchmod(
+    journal: FillJournal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows has neither ``os.pread`` nor (before 3.13) ``os.fchmod``: a write, a cached rescan,
+    a torn line and a read must work without them."""
+    monkeypatch.delattr(journal_module.os, "pread", raising=False)
+    monkeypatch.delattr(journal_module.os, "fchmod", raising=False)
+    assert record(journal, None, page(1, 2, cursor="2")) == 2
+    assert record(journal, "2", page(2, 3, cursor="3")) == 1
+    with journal.path.open("ab") as handle:
+        handle.write(b'{"v":1,"fill_id":"f4"')
+    assert record(journal, "3", page(4, cursor="4")) == 1
+    journal_module._TAILS.clear()
+    assert record(journal, "4", page(1, 4, 5, cursor="5")) == 1
+    rows, unreadable = journal.read()
+    assert [row["fill_id"] for row in rows] == ["f1", "f2", "f3", "f4", "f5"]
+    assert unreadable == 1
+    assert journal.state().cursor == "5"
+    empty_at(journal, T0 + timedelta(minutes=1), "5")
+    assert claim(journal) == (None, T0 + timedelta(minutes=1))
+
+
+# ------------------------------------------------------------------ a damaged line inside a claim
+
+
+def claimed(journal: FillJournal) -> FillJournal:
+    record(journal, None, page(1, 2, cursor="2"))
+    empty_at(journal, T0 + timedelta(minutes=1), "2")
+    assert claim(journal) == (None, T0 + timedelta(minutes=1))
+    return journal
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [(b'"fill_id":"f1",', b'"fill_id":"f1";'), (b'"qty":"0.0100"', b'"qty":"0.0101"')],
+)
+def test_a_line_damaged_after_the_claim_ends_the_claim_and_keeps_the_cursor(
+    journal: FillJournal, old: bytes, new: bytes
+) -> None:
+    claimed(journal)
+    journal.path.write_bytes(journal.path.read_bytes().replace(old, new, 1))
+    assert journal.state() == FillState("2", None, None, "f2")
+    journal_module._TAILS.clear()
+    empty_at(journal, T0 + timedelta(minutes=2), "2")
+    if old == b'"fill_id":"f1",':
+        assert claim(journal) == (None, None)
+        assert journal.read()[1] == 1
+    else:
+        assert claim(journal) == (None, T0 + timedelta(minutes=2))
+
+
+def test_an_unreadable_line_appended_after_the_claim_ends_it_at_the_next_state(
+    journal: FillJournal,
+) -> None:
+    claimed(journal)
+    with journal.path.open("ab") as handle:
+        handle.write(b"not a fill\n")
+    assert claim(journal) == (None, T0 + timedelta(minutes=1))
+    empty_at(journal, T0 + timedelta(minutes=2), "2")
+    assert claim(journal) == (None, None)
+
+
+def test_a_cut_line_this_code_ended_is_excused_and_the_claim_stands(
+    journal: FillJournal,
+) -> None:
+    claimed(journal)
+    offset = journal.path.stat().st_size
+    with journal.path.open("ab") as handle:
+        handle.write(b'{"v":1,"fill_id":"f3","cli')
+    assert record(journal, "2", page(3, cursor="3")) == 1
+    stored = json.loads(journal.state_path.read_bytes())
+    assert stored["excused"] == [offset]
+    assert stored["bytes"] == journal.path.stat().st_size
+    empty_at(journal, T0 + timedelta(minutes=3), "3")
+    assert claim(journal) == (None, T0 + timedelta(minutes=3))
+    assert journal.read()[1] == 1
+
+
+def test_a_cut_line_repaired_by_a_read_that_moves_nothing_is_still_excused(
+    journal: FillJournal,
+) -> None:
+    claimed(journal)
+    offset = journal.path.stat().st_size
+    with journal.path.open("ab") as handle:
+        handle.write(b'{"v":1,"fi')
+    assert record(journal, "0", page(7, cursor="9")) == 1
+    assert json.loads(journal.state_path.read_bytes())["excused"] == [offset]
+    assert pos(journal) == ("2", T0 + timedelta(minutes=1))
