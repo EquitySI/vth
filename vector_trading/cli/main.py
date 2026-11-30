@@ -6,7 +6,10 @@ and the services load when a command runs.
 """
 
 import copy
+import importlib
+import inspect
 import sys
+import types
 from typing import Any
 
 import typer
@@ -46,34 +49,22 @@ class _RootGroup(TyperGroup):
 
 
 def _defer_coercion(command: Any) -> None:
-    """Gives every Typer parameter of ``command`` and its subcommands a :class:`_FirstValue`.
+    """Gives every single-value Typer parameter of ``command`` and its subcommands, and each
+    ``--help`` option, a :class:`_FirstValue` in place of the coercion Typer would build first.
 
     Typer builds a parameter's coercion, a pydantic ``TypeAdapter``, when the parameter is first
     processed, even for a value of ``None`` that the coercion returns untouched; the first
     adapter imports pydantic, which costs a run such as ``vth version`` more than its own work.
-    A Typer without these internals keeps its own behaviour.
+    Only a Typer whose internals behave as :func:`_typer_internals` checks is changed, and only a
+    parameter :func:`_defer_param` accepts; any other Typer or parameter keeps its own coercion.
     """
-    try:
-        from typer._coercion import RuntimeParam, build_runtime_param
-        from typer.core import _TyperParameter
-    except ImportError:
+    internals = _typer_internals()
+    if internals is None:
         return
-
-    class _FirstValue(RuntimeParam):
-        """Coerces as the parameter's own coercion does, built on the first value that is not
-        ``None`` (``RuntimeParam.coerce`` answers ``None`` before it coerces anything)."""
-
-        def _coerce_value(self, value: Any, param: Any, ctx: Any) -> Any:
-            built = build_runtime_param(param.type_descriptor)
-            param._runtime_param = built
-            return built._coerce_value(value, param=param, ctx=ctx)
+    build, typer_param = internals
 
     def defer(param: Any) -> None:
-        if isinstance(param, _TyperParameter) and param._runtime_param is None:
-            descriptor = param.type_descriptor
-            param._runtime_param = _FirstValue(
-                parameter_info=descriptor.parameter_info, annotation=descriptor.annotation
-            )
+        _defer_param(param, build, typer_param)
 
     def help_option_of(get_help_option: Any) -> Any:
         """The command's ``--help`` option, made on its first use: deferred as well."""
@@ -89,11 +80,97 @@ def _defer_coercion(command: Any) -> None:
     def walk(node: Any) -> None:
         for param in node.params:
             defer(param)
-        node.get_help_option = help_option_of(node.get_help_option)
+        if callable(getattr(node, "get_help_option", None)):
+            node.get_help_option = help_option_of(node.get_help_option)
         for sub in getattr(node, "commands", {}).values():
             walk(sub)
 
     walk(command)
+
+
+def _typer_internals() -> tuple[Any, Any] | None:
+    """``(build_runtime_param, _TyperParameter)`` when this Typer has the behaviour the deferral
+    relies on, else ``None``: ``build_runtime_param`` takes one descriptor, a parameter has
+    ``get_runtime_param``, ``RuntimeParam.coerce`` answers ``None`` for a single-value parameter
+    without coercing it (checked by calling it), and no coercion class replaces ``coerce``."""
+    try:
+        coercion = importlib.import_module("typer._coercion")
+        typer_param = importlib.import_module("typer.core")._TyperParameter
+        build = coercion.build_runtime_param
+        runtime = coercion.RuntimeParam
+        arguments = list(inspect.signature(build).parameters.values())
+        positional = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        if len(arguments) != 1 or arguments[0].kind not in positional:
+            return None
+        if not callable(getattr(typer_param, "get_runtime_param", None)):
+            return None
+        kinds = [k for k in vars(coercion).values() if isinstance(k, type)]
+        if any(issubclass(k, runtime) and k is not runtime and "coerce" in vars(k) for k in kinds):
+            return None
+        if not _answers_none_untouched(runtime):
+            return None
+    except Exception:  # any other Typer keeps its own coercion
+        return None
+    return build, typer_param
+
+
+def _answers_none_untouched(runtime: Any) -> bool:
+    """Whether ``runtime.coerce`` returns ``None`` for the value ``None`` of a single-value
+    parameter without calling the coercion itself (a call to it raises here)."""
+
+    class Probe(runtime):  # type: ignore[misc]
+        def _coerce_value(self, *args: Any, **kwargs: Any) -> Any:
+            raise LookupError("coerced")
+
+    probe = object.__new__(Probe)
+    single = types.SimpleNamespace(multiple=False, nargs=1)
+    return probe.coerce(None, param=single, ctx=None) is None
+
+
+def _defer_param(param: Any, build: Any, typer_param: Any) -> None:
+    """Gives ``param`` a :class:`_FirstValue` when it is a single-value Typer parameter with a
+    type descriptor and no coercion built yet, and keeps it only when ``get_runtime_param``
+    hands it back; otherwise ``param`` is left as it was."""
+    try:
+        if not isinstance(param, typer_param) or "_runtime_param" not in vars(param):
+            return
+        if param._runtime_param is not None or not hasattr(param, "type_descriptor"):
+            return
+        if param.multiple is not False or param.nargs != 1:
+            return
+        deferred = _FirstValue(param, build)
+        param._runtime_param = deferred
+        if param.get_runtime_param() is not deferred and param._runtime_param is deferred:
+            param._runtime_param = None
+    except Exception:  # a parameter this check cannot read keeps its own coercion
+        if "_runtime_param" in vars(param) and isinstance(param._runtime_param, _FirstValue):
+            param._runtime_param = None
+
+
+class _FirstValue:
+    """The coercion of one parameter until its first value that is not ``None``: ``None``
+    stays ``None`` (as Typer's own coercion answers it, see :func:`_answers_none_untouched`);
+    any other value, and any other use, builds Typer's own coercion of the parameter, keeps it
+    on the parameter and hands the call to it unchanged."""
+
+    __slots__ = ("_build", "_param")
+
+    def __init__(self, param: Any, build: Any) -> None:
+        self._param = param
+        self._build = build
+
+    def _own(self) -> Any:
+        built = self._build(self._param.type_descriptor)
+        self._param._runtime_param = built
+        return built
+
+    def coerce(self, value: Any, *args: Any, **kwargs: Any) -> Any:
+        if value is None:
+            return None
+        return self._own().coerce(value, *args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._own(), name)
 
 
 app = typer.Typer(
