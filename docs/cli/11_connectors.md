@@ -131,7 +131,7 @@ failing check named in `details.guard` (or `details.field`):
 | `valuation` | A trusted price (Spec 33 D8): a BUY LIMIT is valued at its limit; every other order needs a usable venue touch, which the service reads itself. A SELL LIMIT is valued at `max(limit, bid)`, a MARKET order at the ask (BUY) or bid (SELL), or at `--reference-price P` when that is higher. Without a usable touch the order is refused with `details.reason`: `unsupported` (the connector has no touch), `missing`, `symbol`, `inverted`, `stale` (more than 5 s from the clock) or `inexact`. |
 | `constraints` | Tick, step, min/max quantity and min notional of the instrument. |
 | `order_value` | `qty x` the trusted price at most the cap. |
-| `max_orders_per_day`, `max_notional_per_day` | The optional daily caps (UTC day). |
+| `max_orders_per_day`, `max_notional_per_day` | The optional daily caps (UTC day). They count every send of the day at its own value, not each id once: an id an older release sent twice (a rejected id resent) counts twice. See Spec 33 section 5.6. |
 | `send_journal` | The account's send journal reads and writes cleanly; listed only when it fails, and then nothing is sent (Spec 33 section 5.6). |
 | `order_audit` | For an id the send journal does not hold: every line of the order audit is a complete row, or a person has checked it. Listed only when it fails, and then this call sends nothing (Spec 33 section 5.6). |
 

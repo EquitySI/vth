@@ -221,12 +221,21 @@ whose date is the cap day, `order_value` the trusted value of D8 (a decimal stri
   acknowledgement is not refreshed: its `status` is the one the venue gave at the first send (a
   `NEW` may have filled since), so status comes from reconciliation. `binance` and `okx` used to
   look a repeated id up at the venue; they no longer see the repeat.
-- **Daily caps.** `max_orders_per_day` and `max_notional_per_day` count every id in the journal
-  (plus the legacy audit rows above) whose `at` falls on the current UTC day, at its recorded value,
-  whatever its outcome: a send killed by `SIGKILL`, a timeout, an unknown answer and a venue
-  refusal all count. The check and the reservation run under the one lock, so two processes cannot
-  both take the last slot. A line without a value (`order_value: null`, only from a hand repair)
-  makes `max_notional_per_day` refuse until it is repaired.
+- **Daily caps.** `max_orders_per_day` and `max_notional_per_day` count sends, not ids: every
+  journal line, and every audit `submit` row with `sent: true`, whose `at` falls on the current UTC
+  day, each at its own recorded value, whatever its outcome: a send killed by `SIGKILL`, a timeout,
+  an unknown answer and a venue refusal all count. A release from before the journal could send a
+  rejected id again (CAP-04), so each of its rows is a send of its own, on its own day; an id that
+  later enters the journal (a hand repair) keeps those rows. The one row not counted is the row this
+  release writes for a journal line's own send: for an id the journal holds, the first such row
+  whose `at` is not before the line's (a clock stepped back between the two makes it count once
+  more, never less). A row an older release writes after the line, sharing the home, counts too;
+  that release does not read the journal and keeps its own counting, so it can still resend and
+  overshoot. `sent: false` rows (repeat answers, refusals, dry runs) and ids readable only in a
+  damaged audit line do not count. The check and the reservation run under the one lock, so two
+  processes cannot both take the last slot. A send without a value (`order_value: null`, only from
+  a hand repair, or an older row without `risk.order_value`) makes `max_notional_per_day` refuse
+  that day until it is repaired.
 - **Uses up the id.** Every error `connector.submit` raises after the reservation uses up the id
   and counts toward the caps, also when the venue received nothing. The ones a connector can raise
   before its order request leaves, per core connector:

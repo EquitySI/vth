@@ -20,7 +20,9 @@ file is opened in binary mode and read with ``lseek`` and ``read`` only, so it h
 bytes on every platform.
 
 The audit rows of an older home (written before this file existed) still hold their ids: a
-``submit`` row with ``sent: true`` reserves its id with the row's request and order value.
+``submit`` row with ``sent: true`` reserves its id with the row's request and order value. An
+older release could send one id again after a rejection, so the daily caps count each such row on
+its own day and at its own value (``counted_sends``), not only the first one.
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ __all__ = [
     "JOURNAL_VERSION",
     "Reservation",
     "SendJournal",
+    "counted_sends",
     "reservations",
     "same_order",
     "stored_ack",
@@ -236,6 +239,35 @@ def reservations(
             _legacy_value(row),
             request if isinstance(request, dict) else None,
         )
+    return found
+
+
+def counted_sends(
+    journal: Mapping[str, Reservation], audit_rows: Iterable[Mapping[str, Any]]
+) -> list[Reservation]:
+    """Every send the daily caps count, each on its own day at its own value (CAP-04).
+
+    Each journal line is one send. Each audit ``submit`` row with ``sent: true`` is one send
+    too: an older release could resend an id the venue had rejected, and each time reached the
+    venue. The one row left out is the row this release wrote for a journal line's own send:
+    for an id the journal holds, the first such row whose ``at`` is not before the line's. A
+    row before the line (an older release's, the id entering the journal later by a repair)
+    or a further row after it (an older release sharing the home) still counts.
+    """
+    found = list(journal.values())
+    matched: set[str] = set()
+    for row in audit_rows:
+        if row.get("action") != "submit" or not row.get("sent"):
+            continue
+        order_id = str(row.get("client_order_id") or "")
+        if not order_id:
+            continue
+        at = str(row.get("at", ""))
+        line = journal.get(order_id)
+        if line is not None and order_id not in matched and at >= line.at:
+            matched.add(order_id)
+            continue
+        found.append(Reservation(order_id, at, _legacy_value(row), None))
     return found
 
 
