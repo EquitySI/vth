@@ -155,10 +155,11 @@ account or auth change are refused.
 
 The PC update installs the newest published release on the PC. The phone's commands cannot ask for
 a pre-release: `--prerelease` is refused from the phone; choose a pre-release at the PC. The PC
-installs the wheel only when the release's `SHA256SUMS.txt` names it with a matching SHA256; a
-release without that file or the wheel's line is refused and nothing is installed. The PC asks
-`api.github.com` for the release and
-downloads it from GitHub; the app asks `api.github.com` for its own APK release.
+installs a release only when its `SHA256SUMS.txt` carries the owner's signature, checked against a
+key built into vth, and the wheel and every dependency match their SHA256 in that file; anything
+else is refused and nothing is installed. An older release is never installed. The PC asks
+`api.github.com` for the release and downloads it from GitHub; the dependencies come, pinned by
+hash, from the package index pip uses. The app asks `api.github.com` for its own APK release.
 
 Refused by the server: everything else, including `backtest`, `optimize`, `signal`, `paper start`,
 `runs delete`, dataset changes and dataset downloads, connector writes, `chat harnesses set`
