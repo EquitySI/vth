@@ -15,6 +15,7 @@ __all__ = [
     "AccountHalted",
     "AuthFailed",
     "AuthRequired",
+    "CallerGone",
     "ChallengeExpired",
     "ConnectorConfigError",
     "ConnectorEnvironmentUnavailable",
@@ -272,3 +273,13 @@ class UnknownOrderState(ConnectorError):
             message,
             details={} if client_order_id is None else {"client_order_id": client_order_id},
         )
+
+
+class CallerGone(ConnectorError):
+    """The caller of a submit disconnected before the order was sent; nothing was sent."""
+
+    code = "CANCELLED"
+    exit_code = 4
+
+    def __init__(self, message: str, *, client_order_id: str) -> None:
+        super().__init__(message, details={"client_order_id": client_order_id})

@@ -120,9 +120,11 @@ def _service(env: Env, clock: Callable[[], datetime] | None = None) -> "Connecto
 
     home = Path(env.settings.home)
     store = FileStore(home / "connectors", env=os.environ)
+    # A gateway call whose HTTP caller left sends no order (CAP-05); a terminal passes None.
+    gone = env.gone
     if clock is None:
-        return ConnectorService(home, store=store, overrides=_overrides())
-    return ConnectorService(home, store=store, clock=clock, overrides=_overrides())
+        return ConnectorService(home, store=store, overrides=_overrides(), abandoned=gone)
+    return ConnectorService(home, store=store, clock=clock, overrides=_overrides(), abandoned=gone)
 
 
 def _cancelled() -> Exception:

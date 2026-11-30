@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from vector_trading.connectors import registry
 from vector_trading.connectors.errors import ConnectorNotFound
 from vector_trading.connectors.service import AccountRef, ConnectorService
+from vector_trading.server.caller import watch_caller
 from vector_trading.server.context import Context, get_context
 
 router = APIRouter(prefix="/connectors", tags=["connectors"])
@@ -165,14 +166,18 @@ async def submit_order(
     connector: str,
     account: str,
     body: OrderBody,
+    request: Request,
     service: ConnectorService = Depends(get_service),
 ) -> dict[str, Any]:
-    return await service.submit(
-        _target(connector, account),
-        body.order,
-        dry_run=body.dry_run,
-        reference_price=body.reference_price,
-    )
+    """Submit; an order whose caller disconnects before it is sent is not sent (``CANCELLED``)."""
+    async with watch_caller(request) as gone:
+        return await service.submit(
+            _target(connector, account),
+            body.order,
+            dry_run=body.dry_run,
+            reference_price=body.reference_price,
+            abandoned=gone,
+        )
 
 
 @router.get("/accounts/{connector}/{account}/orders")
