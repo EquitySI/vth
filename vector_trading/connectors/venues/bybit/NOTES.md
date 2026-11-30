@@ -54,7 +54,7 @@ upgradable".
 All pages under <https://bybit-exchange.github.io/docs/v5/>, read **2026-11-30**:
 
 - <https://bybit-exchange.github.io/docs/v5/guide> — Integration Guidance (signing, headers,
-  timestamp rule, examples)
+  timestamp rule, examples, the mainnet and testnet key pages)
 - <https://bybit-exchange.github.io/docs/v5/demo> — Demo Trading Service
 - <https://bybit-exchange.github.io/docs/v5/order/create-order> — Place Order
 - <https://bybit-exchange.github.io/docs/v5/order/cancel-order> — Cancel Order
@@ -93,10 +93,35 @@ the skew.
 
 ## Auth steps
 
-One `credentials` step: `api_key` (text), `api_secret` (secret). Keys come from the Bybit website
-in **Demo Trading → API** (the page: switch to Demo Trading, then the user avatar → API). `auth()`
-verifies with a signed wallet read. Bybit does not report the key's permissions on the endpoints
+One `credentials` step: `api_key` (text), `api_secret` (secret). `auth()` verifies with a signed
+wallet read. Bybit does not report the key's permissions on the endpoints
 this half calls, so `doctor()` proves Read only and reports Trade as not proven.
+
+### Key text for both environments
+
+The `LIVE` half carries this descriptor unchanged, so the key help, the auth step, the description,
+the capability notes and the error messages name the key of each environment and never say `LIVE`
+is not served. No code picks a message by environment; each string is true for both. They rest on
+these sentences, read **2026-11-30**:
+
+- *Demo Trading Service*, "Create API Key": "You need to log in to your mainnet account; Switch to
+  Demo Trading, please note it is an independent account for demo trading only, and it has its own
+  user ID; Hover the mouse on user avatar, then click "API" to generate api key and secret". This
+  is the `SANDBOX` key.
+- *Demo Trading Service*, "Tips": "Please note that demo trading is an isolated module. When you
+  create the key from demo trading, please use above domain to connect." (`api-demo.bybit.com`).
+- *Integration Guidance*, "Authentication": "Please visit Bybit's testnet or mainnet to generate an
+  API key", the mainnet link being <https://www.bybit.com/app/user/api-management>, and "Mainnet
+  (both endpoints are available): https://api.bybit.com https://api.bytick.com". This is the
+  `LIVE` key; the half declares only `api.bybit.com`. The key help names that page, the one link in
+  the text.
+- *Error Codes*: "10003 API key is invalid. Check whether the key and domain are matched, there
+  are 4 env: mainnet, testnet, mainnet-demo, testnet-demo". So the help says to use each key only
+  with its own environment. No page says which other host refuses a key, so no text claims it.
+- *Error Codes*: "10028 The API can only be accessed by unified account users." and "100028 The
+  API cannot be accessed by unified account users." The half always reads
+  `accountType=UNIFIED`, so the account-type message says it needs a unified account in both
+  environments.
 
 ## Orders
 
@@ -197,7 +222,7 @@ values). Success is HTTP 200 **and** an integer `retCode` of `0`.
 | order rule (qty, price, amount) | see `ERROR_TABLE` | submit: `OrderRejected` |
 | parameter | 10001, 10017, 170105, 170115, 170116, 170117, 170130 | submit/cancel: `OrderRejected` |
 | symbol | 10029, 170121 | submit/cancel: `OrderRejected`; read: `ConnectorConfigError` |
-| account type | 10028, 100028 | `ConnectorConfigError` (demo trading needs a unified account) |
+| account type | 10028, 100028 | `ConnectorConfigError` (the half needs a unified account, `SANDBOX` and `LIVE`) |
 
 Any code not in the table is `ORDER_UNKNOWN` on a write and `VenueUnavailable` on a read.
 

@@ -213,8 +213,8 @@ def auth_error(kind: Kind, code: int) -> AuthFailed:
             details=details,
         )
     return AuthFailed(
-        f"Bybit rejected the API key or its signature ({code}). A SANDBOX account needs a key "
-        "created in Demo Trading; check that api_key and api_secret belong to the same key and "
-        "that the key has not expired.",
+        f"Bybit rejected the API key or its signature ({code}). Use a key created for this "
+        "account's environment (a Demo Trading key for SANDBOX, a mainnet key for LIVE); check "
+        "that api_key and api_secret belong to the same key and that the key has not expired.",
         details=details,
     )

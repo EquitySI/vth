@@ -36,8 +36,11 @@ _CREDENTIAL_FIELDS = (
         kind=FieldKind.TEXT,
         required=True,
         help=(
-            "A Bybit demo trading API key: switch to Demo Trading in Bybit, then create the "
-            "key there with Read and Orders permissions. A mainnet or testnet key does not work."
+            "A Bybit API key with Read and Orders permissions, created for this account's "
+            "environment. SANDBOX (demo trading): log in to Bybit, switch to Demo Trading, then "
+            "create the key from the avatar menu, API. LIVE (mainnet): create the key at "
+            "https://www.bybit.com/app/user/api-management. Use each key only with the "
+            "environment it was created for; a testnet key is for neither."
         ),
     ),
     FieldSpec(
@@ -57,7 +60,8 @@ class BybitSandbox(BybitBase):
     name: ClassVar[str] = "Bybit"
     description: ClassVar[str] = (
         "Bybit v5 spot trading over REST with an HMAC-SHA256 key: market and limit orders, "
-        "balances, open orders and fills. Sandbox is Bybit demo trading on its own REST host."
+        "balances, open orders and fills. SANDBOX is Bybit demo trading on its own REST host; "
+        "LIVE is Bybit mainnet. Each environment takes a key created for it."
     )
     version: ClassVar[str] = "0.1.0"
     contract_revision: ClassVar[int] = CONTRACT_REVISION  # REQ:contract-revision
@@ -68,8 +72,9 @@ class BybitSandbox(BybitBase):
             kind=AuthKind.CREDENTIALS,
             title="API key and secret",
             description=(
-                "Enter the demo trading key and secret. They are checked with one signed "
-                "wallet-balance read before the account is marked authenticated."
+                "Enter the API key and secret created for this account's environment: a Demo "
+                "Trading key for SANDBOX, a mainnet key for LIVE. They are checked with one "
+                "signed wallet-balance read before the account is marked authenticated."
             ),
             fields=_CREDENTIAL_FIELDS,
         ),
@@ -86,7 +91,8 @@ class BybitSandbox(BybitBase):
         instrument_source="venue",
         notes=(
             "SPOT only, UNIFIED account. SANDBOX is Bybit demo trading on "
-            "https://api-demo.bybit.com; LIVE is https://api.bybit.com and is not served here. "
+            "https://api-demo.bybit.com with a Demo Trading key; LIVE is Bybit mainnet on "
+            "https://api.bybit.com with a mainnet key. "
             "client_order_id is sent unchanged as orderLinkId (1 to 36 of A-Z a-z 0-9 - _). "
             "A MARKET qty is always the base quantity (marketUnit=baseCoin). Spot has no day "
             "order: tif DAY is sent as GTC and the ack says so. The touch is GET "

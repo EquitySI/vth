@@ -979,3 +979,69 @@ def test_clock_offset_corrects_a_slow_machine() -> None:
         venue.run(venue.connector.account())
     finally:
         venue.close()
+
+
+# ------------------------------------------------------------- text for SANDBOX and LIVE
+# The LIVE half carries this descriptor unchanged, so every string a user is shown must give the
+# right key for each environment and never say LIVE is not served.
+
+_KEY_PAGE = "https://www.bybit.com/app/user/api-management"
+
+
+def _descriptor_texts() -> dict[str, str]:
+    (step,) = BybitSandbox.auth_steps
+    help_by_field = {field.name: field.help for field in BybitSandbox.fields}
+    return {
+        "description": BybitSandbox.description,
+        "api_key help": help_by_field["api_key"],
+        "credentials step": step.description,
+        "notes": BybitSandbox.capabilities.notes,
+    }
+
+
+@pytest.mark.parametrize("name", ["description", "api_key help", "credentials step", "notes"])
+def test_descriptor_text_names_each_environment(name: str) -> None:
+    text = _descriptor_texts()[name]
+    assert "SANDBOX" in text and "LIVE" in text
+    assert "not served" not in text
+    assert "does not work" not in text
+
+
+def test_key_help_says_which_key_each_environment_takes() -> None:
+    text = _descriptor_texts()["api_key help"]
+    assert "Demo Trading" in text
+    assert "mainnet" in text
+    assert _KEY_PAGE in text
+    assert "Read and Orders" in text
+
+
+def test_auth_step_names_both_keys() -> None:
+    text = _descriptor_texts()["credentials step"]
+    assert "Demo Trading key for SANDBOX" in text
+    assert "mainnet key for LIVE" in text
+
+
+def test_notes_give_both_hosts_without_refusing_live() -> None:
+    text = _descriptor_texts()["notes"]
+    assert "https://api-demo.bybit.com" in text
+    assert "LIVE is Bybit mainnet on https://api.bybit.com" in text
+
+
+@pytest.mark.parametrize("code", [10003, 10004, 10007, 33004, -2015])
+def test_a_rejected_key_names_the_key_of_each_environment(code: int) -> None:
+    error = wire.map_error(200, code, None, wire.Context.READ)
+    assert type(error) is AuthFailed
+    text = str(error)
+    assert "Demo Trading key for SANDBOX" in text
+    assert "mainnet key for LIVE" in text
+    assert "A SANDBOX account needs" not in text
+
+
+@pytest.mark.parametrize("code", [10028, 100028])
+def test_an_account_type_refusal_is_right_for_both_environments(code: int) -> None:
+    error = wire.map_error(200, code, None, wire.Context.READ)
+    assert type(error) is ConnectorConfigError
+    text = str(error)
+    assert "unified trading account (UTA)" in text
+    assert "SANDBOX and LIVE" in text
+    assert "Demo trading needs" not in text
