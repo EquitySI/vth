@@ -480,7 +480,7 @@ any check fails, and the command then exits 3 with this document (like `vt.check
 
 ### 4.45 `vt.exec.run.v1` **[spec]**
 
-One parent order from `pbt exec run` ([Spec 35](../../specs/35_EXECUTION_MODEL.md) §11,
+One parent order from `vth exec run` ([Spec 35](../../specs/35_EXECUTION_MODEL.md) §11,
 [13_exec.md](13_exec.md)). The runtime returns the document unchanged; prices, quantities and weights
 are decimal strings and every datetime ends in `Z`.
 

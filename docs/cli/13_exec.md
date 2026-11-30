@@ -1,4 +1,4 @@
-# 13. Execution: `pbt exec run`
+# 13. Execution: `vth exec run`
 
 Sources: [Spec 35](../../specs/35_EXECUTION_MODEL.md) §13 (the CLI), §11 (report and journal) and
 §10 (failure semantics); [Spec 33](../../specs/33_LIVE_CONNECTORS.md) for the live guard, the caps and
@@ -6,7 +6,7 @@ the order audit. Conventions (envelope, streams, exit codes) are in
 [01_conventions.md](01_conventions.md); the JSON fields are in
 [07_json_schemas.md](07_json_schemas.md) §4.45.
 
-`pbt exec run` takes **one parent order** — symbol, side, total quantity, optional limit or limit cap,
+`vth exec run` takes **one parent order** — symbol, side, total quantity, optional limit or limit cap,
 window, algorithm and options — plans it into slices, persists the plan and advances it. Every child
 reaches a venue only through `ConnectorService.submit`, so the halt file, `live_enabled`, the caps,
 the daily caps, the lock, the idempotent client ids and the order audit apply unchanged. The command
@@ -14,7 +14,7 @@ owns no guard and no algorithm: it parses flags, derives the parent id, builds t
 the report.
 
 ```text
-pbt exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
+vth exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
              --algo market|limit|best-bid-ask|twap|vwap --window START/END
              [--interval 5m] [--limit-price D] [--parent-id ID]
              [--touch join|take] [--lookback-days N] [--fallback twap]
@@ -126,17 +126,17 @@ failed".
 A connector error that stops a live run is a **report**, not an empty failure: the command produced
 the `vt.exec.run.v1` document and the exit code carries the cause. Read `errors[-1].code` and
 `errors[-1].details`, and the slice rows for what was sent. This is the same convention as
-`pbt live run` ([12_live.md](12_live.md) §2).
+`vth live run` ([12_live.md](12_live.md) §2).
 
 ## 6. Worked example: a dry TWAP plan
 
 The fake account needs only credentials and a cap; a dry run sends nothing.
 
 ```bash
-pbt connectors add fake --account main --env sandbox --fields-file -
-pbt connectors auth fake:main
-pbt connectors enable fake:main --max-order-value 100000
-pbt exec run --account fake:main --symbol BTCUSDT --side buy --qty 0.301 \
+vth connectors add fake --account main --env sandbox --fields-file -
+vth connectors auth fake:main
+vth connectors enable fake:main --max-order-value 100000
+vth exec run --account fake:main --symbol BTCUSDT --side buy --qty 0.301 \
   --algo twap --window 2026-01-05T09:00:00Z/2026-01-05T10:00:00Z --interval 30m --json
 ```
 
@@ -231,7 +231,7 @@ wrote has `dry_run: true` and `sent: false`, and the fake's order book is empty.
 Add `--live`; nothing else changes.
 
 ```bash
-pbt exec run --account fake:main --symbol BTCUSDT --side buy --qty 0.01 --algo limit \
+vth exec run --account fake:main --symbol BTCUSDT --side buy --qty 0.01 --algo limit \
   --limit-price 31000 --window 2026-01-05T09:00:00Z/2026-01-05T09:30:00Z --live --json
 ```
 
@@ -261,21 +261,10 @@ report is `STOPPED` with that error, one audit row has `sent: false`, and the co
 `best-bid-ask` needs a venue touch. The touch comes from the **half serving the account's
 environment**: a connector declares one with `Capabilities.supports_quote`, and the command reads it
 through `ConnectorService.quote`; the report's `profile` is `touch`. The command's help names the
-rule, and every `best-bid-ask` run names the environment that answered in its warning:
+rule, and every `best-bid-ask` run names the environment that answered in its warning.
 
-| Connector | Touch endpoint (core `SANDBOX` half) | `supports_quote` |
-|---|---|---|
-| `fake` | in-memory, five ticks either side of the mark | true on both environments (one class) |
-| `binance` | `GET /api/v3/ticker/bookTicker` (public; no venue timestamp, stamped at the caller's reading) | `true` on `SANDBOX`; `false` on `LIVE` until CNX-05 in `EquitySI/vth-connector-contrib-oss` |
-| `okx` | `GET /api/v5/market/ticker` (public; `ts` is the quote's `at`) | `true` on `SANDBOX`; `false` on `LIVE` until CNX-05 in `EquitySI/vth-connector-contrib-oss` |
-| `dnse` | `GET /price/{symbol}/quotes/latest` (signed market data; G1 depth, thousands of VND scaled to VND, GMT+7 `time` is `at`) | `true` on `SANDBOX`; `false` on `LIVE` until CNX-05 in `EquitySI/vth-connector-contrib-oss` |
-
-The core `SANDBOX` halves ship here. The `LIVE` halves live in the external
-`vector-trading-connectors` distribution (`EquitySI/vth-connector-contrib-oss`) and do not declare
-the flag yet, so a `LIVE` `best-bid-ask` run against those venues refuses with `EXEC_NO_QUOTE`
-(`details.reason: "unsupported"`, the environment named in the CLI warning) and sends nothing; the
-core half's touch does not cross the environment fence. The refusal is correct, and the promise is
-about the half.
+The table of connectors, their touch endpoints and their `supports_quote` per half is in
+[11_connectors.md](11_connectors.md) §6, so a new venue is added in one place.
 
 A half whose `supports_quote` is false is never asked: the run refuses with `EXEC_NO_QUOTE`
 (`details.reason: "unsupported"`), `STOPPED`, exit `1`, and nothing is submitted. A declared touch
@@ -298,8 +287,8 @@ The journal is internal. It is not a CLI schema; use the report.
 
 ## 10. Surfaces
 
-`pbt exec run` is gateway-enabled (it appears in the desktop allow-list) like
-`pbt connectors submit`: a client can plan a dry run or ask the service to send. The service, not the
+`vth exec run` is gateway-enabled (it appears in the desktop allow-list) like
+`vth connectors submit`: a client can plan a dry run or ask the service to send. The service, not the
 transport, decides: `--live` still needs the account's cap and passes every guard. A run that needs a
 terminal-only prompt does not exist here; the command never prompts.
 

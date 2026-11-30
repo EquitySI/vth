@@ -1,4 +1,4 @@
-# 05. Data: `pbt data`
+# 05. Data: `vth data`
 
 Sources: [Spec 14](../../specs/14_DATA_LOADING_AND_INGESTION.md) (all sections);
 [Spec 03](../../specs/03_DATA_MODEL_AND_CONTRACTS.md) §1, §2, §5.1; [Spec 13](../../specs/13_CLI.md) §3.5, §5.
@@ -76,9 +76,9 @@ Extra flag for the dataset commands (not a global option) **[proposed]**: `--dat
 ### 1.5 Vietnam market data hosts
 
 A command that fetches from the `vietnam` source calls one or both of two SSI iBoard hosts
-([Spec 27](../../specs/27_DATA_SOURCES_AND_DATASET_TOOLS.md) §6): `pbt data download` with that
-source (`--source vietnam`, or a `--legs` entry that names it), `pbt sources symbols vietnam` on the
-`hose`, `hnx` or `upcom` market, `pbt paper start --feed live:vietnam:MARKET:SYMBOLS[:INTERVAL]`,
+([Spec 27](../../specs/27_DATA_SOURCES_AND_DATASET_TOOLS.md) §6): `vth data download` with that
+source (`--source vietnam`, or a `--legs` entry that names it), `vth sources symbols vietnam` on the
+`hose`, `hnx` or `upcom` market, `vth paper start --feed live:vietnam:MARKET:SYMBOLS[:INTERVAL]`,
 and `data refresh`, `data live` or `data quotes` on a dataset it made. The server's source and
 download routes call them the same way.
 
@@ -96,7 +96,7 @@ The endpoints are **unofficial**, and they may change or stop answering without 
 
 ---
 
-## 2. `pbt data inspect FILE`
+## 2. `vth data inspect FILE`
 
 **Purpose.** Fast facts about a data file. It reads Parquet metadata and summary statistics, not every
 row (a 1 GB file returns in under 2 seconds).
@@ -161,7 +161,7 @@ Errors: missing file or unreadable schema -> `DATA_ERROR`.
 
 ---
 
-## 3. `pbt data validate FILE`
+## 3. `vth data validate FILE`
 
 **Purpose.** Full panel validation with a problem report.
 
@@ -228,7 +228,7 @@ The table lists at most the first **100** problems; when there are more, the lin
 
 ---
 
-## 4. `pbt data convert FILE`
+## 4. `vth data convert FILE`
 
 **Purpose.** Normalize a CSV or Parquet file to the panel format and save it as Parquet.
 
@@ -255,11 +255,11 @@ Markdown: a `## Converted data/panel.parquet` record table (`Input`, `Output`, `
           "fingerprint": "vt1:..."}}
 ```
 
-Example: `pbt data convert input.csv -o data/panel.parquet --profile binance_spot`.
+Example: `vth data convert input.csv -o data/panel.parquet --profile binance_spot`.
 
 ---
 
-## 5. `pbt data sample`
+## 5. `vth data sample`
 
 **Purpose.** Generate the synthetic sample panel so everything works offline from the first minute.
 
@@ -278,7 +278,7 @@ UTC bars stamped at their end; geometric Brownian motion with a common market fa
 log-normal volume plus `quote_volume` and `trades` columns; one symbol starts late and one has a
 12-bar gap; per-symbol `lot_size`, `min_qty`, `min_notional`, `tick_size` in the instruments table. The
 generator is part of the Rust core and uses its own seeded PRNG and `libm` (never NumPy), so the
-same seed gives an **identical table** on every machine (the Parquet bytes also depend on the writer version). It passes `pbt data validate` with zero errors
+same seed gives an **identical table** on every machine (the Parquet bytes also depend on the writer version). It passes `vth data validate` with zero errors
 and writes a sidecar with `source: sample`.
 
 Markdown: `## Sample data` record table (`Output`, `Instruments`, `Rows`, `Symbols`, `Interval`,
@@ -291,11 +291,11 @@ Markdown: `## Sample data` record table (`Output`, `Instruments`, `Rows`, `Symbo
           "start": "2025-01-01T01:00:00Z", "end": "2025-06-30T00:00:00Z", "fingerprint": "vt1:..."}}
 ```
 
-Example: `pbt data sample -o data/sample_crypto_panel.parquet --seed 7`.
+Example: `vth data sample -o data/sample_crypto_panel.parquet --seed 7`.
 
 ---
 
-## 6. `pbt data fetch binance`
+## 6. `vth data fetch binance`
 
 **Purpose.** Download **public** Binance klines and symbol filters into a Parquet panel with progress
 and cancel. Only public market-data endpoints are used: no API key, no account endpoint, nothing
@@ -369,7 +369,7 @@ stderr shows the bar (terminal only): `[#####---------------]  26.4%  BTCUSDT`. 
 | Appended | false |
 | Validation problems | 0 |
 
-Refresh later with: pbt data refresh binance_1h
+Refresh later with: vth data refresh binance_1h
 ```
 
 ### 6.5 JSON and NDJSON
@@ -400,15 +400,15 @@ NDJSON (`--ndjson`):
 ### 6.6 Examples
 
 ```bash
-pbt data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h \
+vth data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h \
     --from 2025-01-01 --to 2025-07-01 -o data/binance_1h.parquet \
     --instruments-out data/binance_instruments.parquet --ndjson
-pbt data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h -o data/binance_1h.parquet --append
+vth data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h -o data/binance_1h.parquet --append
 ```
 
 ---
 
-## 7. `pbt data list`
+## 7. `vth data list`
 
 **Purpose.** The datasets in the data directory with their metadata. Reads only the top level of the
 directory; every `*.parquet` file is listed, with or without a sidecar.
@@ -443,13 +443,13 @@ JSON (`vt.data.list.v1`):
 
 `refreshable` is true when the dataset has a recipe. `modified` is an additive field **[proposed]**.
 
-## 8. `pbt data show NAME`
+## 8. `vth data show NAME`
 
 **Purpose.** One dataset: metadata, columns, how it was downloaded.
 
 Markdown: the list row as a `| Field | Value |` table, `### Columns` (`Column | Type`), `### Recipe` (the
 exact command that recreates it, in a `text` code block such as
-`pbt data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h --from 2025-01-01 -o data/binance_1h.parquet`)
+`vth data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h --from 2025-01-01 -o data/binance_1h.parquet`)
 and `### Symbols`. A dataset without a recipe prints `Recipe: none (source: sample)`.
 
 JSON (`vt.data.show.v1`): the `vt.data.list.v1` item plus `columns [{name, dtype}]`, `recipe` (the sidecar's
@@ -457,7 +457,7 @@ recipe object, or `null`), `fingerprint` and `symbol_list`.
 
 Errors: unknown name or a name containing a separator or `..` -> `DATA_ERROR`.
 
-## 9. `pbt data preview NAME`
+## 9. `vth data preview NAME`
 
 **Purpose.** The first rows of a dataset, paged.
 
@@ -468,7 +468,7 @@ Errors: unknown name or a name containing a separator or `..` -> `DATA_ERROR`.
 | `--symbol S` | none | Only rows of this symbol (`total` counts matching rows). |
 
 Markdown: heading `## Preview: binance_1h`, a table with the dataset's columns, and the footer
-`Showing rows 1 to 20 of 8688. Next page: pbt data preview binance_1h --offset 20`.
+`Showing rows 1 to 20 of 8688. Next page: vth data preview binance_1h --offset 20`.
 
 JSON (`vt.data.preview.v1`): rows are arrays in column order; datetimes are ISO strings; NaN is `null`.
 
@@ -479,7 +479,7 @@ JSON (`vt.data.preview.v1`): rows are arrays in column order; datetimes are ISO 
           "limit": 20, "offset": 0, "total": 8688}}
 ```
 
-## 10. `pbt data refresh NAME`
+## 10. `vth data refresh NAME`
 
 **Purpose.** **Download the dataset's snapshot again** using the recipe in its sidecar (`end: null`
 means the new latest closed bar) and replace the dataset atomically on success.
@@ -491,12 +491,12 @@ means the new latest closed bar) and replace the dataset atomically on success.
 | (global) `--ndjson` | off | Progress events as in section 6. |
 
 A dataset without a recipe (`sample`, `import`, `unknown`) is refused with `DATA_ERROR` whose message
-says how to create one: `pbt data fetch binance ... -o data/NAME.parquet`. Progress, cancel and
+says how to create one: `vth data fetch binance ... -o data/NAME.parquet`. Progress, cancel and
 atomic replacement behave exactly as in sections 6.2 and 6.3: after a cancel or failure the existing
 dataset is untouched. The result document is `vt.data.fetch.v1` with `appended` reflecting `--append`
 and the output path of the dataset.
 
-Examples: `pbt data refresh binance_1h`, `pbt data refresh binance_1h --append --ndjson`.
+Examples: `vth data refresh binance_1h`, `vth data refresh binance_1h --append --ndjson`.
 
 ## 11. `vth data anomalies NAME --a A --b B`
 

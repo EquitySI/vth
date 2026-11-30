@@ -9,7 +9,7 @@ Tags: **[spec]** / **[proposed]** ([legend](README.md#2-legend)). Numbers are il
 
 # Part A. Catalog commands (M1, M2)
 
-## A1. `pbt version`
+## A1. `vth version`
 
 Must run in **under 0.2 seconds**. The values are compile-time constants of the Rust build (package
 version, Polars crate version) plus the interpreter version passed by the launcher; it reads no files.
@@ -33,9 +33,9 @@ JSON (`vt.version.v1`):
 {"ok": true, "schema": "vt.version.v1", "data": {"version": "0.1.0", "python": "3.11.9", "polars": "1.12.0"}}
 ```
 
-`pbt --version` is not defined by the spec; `pbt version` is the command.
+`vth --version` is not defined by the spec; `vth version` is the command.
 
-## A2. `pbt ta list`
+## A2. `vth ta list`
 
 Prints the operator catalog with the metadata of `@ta_op` ([Spec 05](../../specs/05_TA_OPERATOR_CATALOG.md) §3). The
 causality checker uses `memory` to explain its findings. The command lists the operators that are
@@ -72,10 +72,10 @@ JSON (`vt.ta.list.v1`); `params` entries are `{name, default}` **[proposed shape
 
 Items are sorted by name. There is no filter flag; use `jq` (`select(.kind=="cs")`).
 
-## A3. `pbt metrics list`
+## A3. `vth metrics list`
 
 Prints the metric registry (`METRICS` in the Rust core, `crates/vt-core/src/metrics.rs`, exposed by the library): the key, and a one-line description. The
-keys are valid values for `pbt optimize --objective` and for `pbt runs show --order-by` (for the
+keys are valid values for `vth optimize --objective` and for `vth runs show --order-by` (for the
 step columns). Larger is better for every objective (`max_drawdown` is negative, so larger means shallower).
 
 The registry holds exactly these keys at M1 ([Spec 10](../../specs/10_BACKTEST_ENGINE.md) §5; descriptions are
@@ -110,28 +110,30 @@ JSON (`vt.metrics.list.v1`): `{"items": [{"key": "sharpe_ratio", "description": 
 
 # Part B. Web UI (M4)
 
-## B1. `pbt ui`
+## B1. `vth ui`
 
-Starts the local web dashboard. The web app contains no trading logic: it only calls `pbt` with
-`--json`/`--ndjson` ([Spec 16](../../specs/16_WEB_UI.md)). `ui` returns no data document; it is a launcher
-and a long-running process, so it has no `--json` output **[proposed]**.
+Starts the server on `127.0.0.1` and opens the web UI in the browser
+(`vector_trading/cli/commands/serve.py`, with `vth tui` and `vth serve`). The web app contains no
+trading logic: it calls the same commands through the server's gateway
+([Spec 28](../../specs/28_CLI_CORE_AND_CLIENTS.md)).
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--port N` | `3000` | Port. |
-| `--host HOST` | `127.0.0.1` | Bind address. Anything other than localhost prints a warning on stderr and requires `--i-understand`. |
-| `--i-understand` | off | Acknowledge the warning for a non-local host. |
-| `--open` | off | Open the browser. |
+| `--port N` | `8000` | Port, 1 to 65535. |
+| `--no-open` | off | Do not open the browser. |
 
 Behaviour:
 
-1. Check that Node is installed and that `web/` has been built. If not, print the **exact command that
-   fixes it** (for example `cd web && npm install && npm run build`) and exit 1 with `CONFIG_ERROR`.
-2. Start `npm run start` in `web/` with an **argument list** (never a shell string) and the environment
-   `PBT_BIN` (path of this `pbt`), `VT_PROJECT_ROOT` (the working directory), `PORT`, `HOSTNAME`.
-   Only `crates/vt-cli/src/commands/ui.rs` (and the web bridge) may start processes.
-3. Print `Web UI: http://127.0.0.1:3000` on **stderr**, forward `SIGINT`/`SIGTERM` to the child, and exit
-   with the child's exit code.
+1. Print `Vector Trading Harness on http://127.0.0.1:<port>` on **stderr** and, unless
+   `--no-open`, open that URL in the browser after 1.5 seconds.
+2. Serve the API and the built web app from the same process (uvicorn) until it is stopped. The
+   server reads the web app from `vector_trading/webui/` in an installed wheel and from `web/dist`
+   in a source checkout (`vector_trading/server/app.py`).
+3. When the server stops, the result is the `vt.ui.v1` document, `{"url": "http://127.0.0.1:<port>"}`.
+
+`vth ui` binds only to `127.0.0.1`; `vth serve` takes `--host` and the access options of
+[`docs/server_access.md`](../server_access.md). `vth tui` starts the separate `vth-tui` program
+(found on `PATH`, `pbt-tui` as the fallback until 0.3.0, or `--binary PATH`). <!-- legacy name until 0.3.0 -->
 
 Development alternative: `cd web && npm install && npm run dev`.
 
@@ -143,7 +145,7 @@ Safety statement ([Spec 15](../../specs/15_PAPER_TRADING.md) §1, decision D-26)
 to any exchange**, including a test network. `signal` places nothing; `paper` fills orders in a
 simulator. Only public market data is ever downloaded.
 
-## C1. `pbt signal`
+## C1. `vth signal`
 
 **Purpose.** One-shot. Evaluate the alpha on a data file and print the target weights and the order
 intents for the **latest bar**, given a holdings file. It is also the integration point for a user
@@ -215,9 +217,9 @@ JSON (`vt.signal.v1`; `rejections` use the `Rejection` fields of Spec 03 §5):
 
 With `--out`, a `positions_output` field names the file **[proposed additive field]**.
 
-Example: `pbt signal --alpha cs_momentum --data data/crypto_1h.parquet --profile binance_spot --holdings holdings.csv --cash 10000 --json --out positions.parquet`
+Example: `vth signal --alpha cs_momentum --data data/crypto_1h.parquet --profile binance_spot --holdings holdings.csv --cash 10000 --json --out positions.parquet`
 
-## C2. `pbt paper`
+## C2. `vth paper`
 
 **Purpose.** Run the same alpha on bars as they close and turn its targets into **simulated** orders on
 one simulated account. A paper track record can be compared with the backtest.
@@ -228,7 +230,7 @@ that file; the loop reads it every iteration and at least once a second while wa
 network port is opened.** Creating a file named `STOP` next to the state database also stops the
 session.
 
-### `pbt paper start`
+### `vth paper start`
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -248,7 +250,7 @@ session.
 known (measured or declared) and the feed can supply that much history, and `--max-order-value` is
 given. Only `fill_at: next_open` is supported. On restart with an existing state file it reloads the
 account and risk state, seeds the buffer, writes a `RESTART` event and continues; a halted drawdown
-breaker stays halted until `pbt paper resume --clear-breaker`.
+breaker stays halted until `vth paper resume --clear-breaker`.
 
 The command runs until the replay ends, the feed fails, or the session is stopped. At the end it prints
 the final `vt.paper.status.v1` document **[proposed]**. With `--ndjson`: `start` (`command: paper.start`),
@@ -256,7 +258,7 @@ one `progress` per processed bar (`stage: bar`, `label`: the bar datetime, `done
 `total: null` for a live feed), `notice` for session events (`STALE_BAR`, `ORDER_REJECTED`, `ALPHA_ERROR`,
 ...), then `result` **[proposed]**. `SIGTERM` is the same as `paper stop`.
 
-### `pbt paper status`
+### `vth paper status`
 
 Prints the current state; works while the session runs in another process.
 
@@ -302,7 +304,7 @@ JSON (`vt.paper.status.v1`; the nested shapes are **[proposed]**):
           "open_orders": [], "breaker": {"state": "none", "since": null}}}
 ```
 
-### `pbt paper pause`, `pbt paper resume [--clear-breaker]`, `pbt paper stop [--flatten]`
+### `vth paper pause`, `vth paper resume [--clear-breaker]`, `vth paper stop [--flatten]`
 
 Each writes the `control` row and returns at once. `stop --flatten` closes all positions in the simulator
 first. `resume --clear-breaker` also clears a halted drawdown breaker. A missing state file is
@@ -320,16 +322,16 @@ Markdown: `## Paper session stopped` with the same fields as a record table.
 ### Examples
 
 ```bash
-pbt paper start --alpha cs_momentum --profile binance_spot --feed replay:data/crypto_1h.parquet \
+vth paper start --alpha cs_momentum --profile binance_spot --feed replay:data/crypto_1h.parquet \
                 --from 2025-01-01 --speed max --cash 10000 --max-order-value 2000
-pbt paper start --alpha trend_atr --profile binance_spot --feed binance:BTCUSDT,ETHUSDT,SOLUSDT \
+vth paper start --alpha trend_atr --profile binance_spot --feed binance:BTCUSDT,ETHUSDT,SOLUSDT \
                 --interval 1h --cash 10000 --max-order-value 2000
-pbt paper status --json
-pbt paper stop --flatten
+vth paper status --json
+vth paper stop --flatten
 ```
 
 # Part D. Deferred
 
-`pbt tui` (the optional two-screen terminal monitor, [Spec 17](../../specs/17_TERMINAL_UI.md), M6) is not in
+`vth tui` (the optional two-screen terminal monitor, [Spec 17](../../specs/17_TERMINAL_UI.md), M6) is not in
 the command tree of Spec 13. If implemented it prints a clear hint when the `tui` feature is
 missing.

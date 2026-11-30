@@ -6,35 +6,37 @@ Tags: **[spec]** is stated in a spec; **[proposed]** fills a gap (see [10_open_p
 ## 1. Invocation
 
 ```
-pbt <command> [subcommand] [ARGUMENTS] [FLAGS]
+vth <command> [subcommand] [ARGUMENTS] [FLAGS]
 ```
 
-- The console script is `pbt = vector_trading.cli.main:app` (`pyproject.toml`).
+- The console script is `vth = vector_trading.cli.main:main` (`pyproject.toml`). The alias
+  `pbt` runs `vector_trading.cli.main:legacy_main` until 0.3.0. <!-- legacy name until 0.3.0 -->
 - Global options (section 2) are accepted **after the command name** on every command:
-  `pbt backtest -a sample_momentum --json`. Also accepting them before the command name is allowed
+  `vth backtest -a sample_momentum --json`. Also accepting them before the command name is allowed
   but not required **[proposed]**.
 - Short flags exist only where a table says so. Flags taking a value accept `--flag VALUE` and
   `--flag=VALUE`.
-- `--help` works on every group and command; `pbt --help` lists the command tree and must start in
+- `--help` works on every group and command; `vth --help` lists the command tree and must start in
   well under a second (no heavy imports at start-up).
 
 ## 2. Global options
 
 | Option | Env variable | Default | Meaning |
 |---|---|---|---|
-| `--json` | - | off | Print exactly **one JSON document** on stdout instead of Markdown. |
+| `--json` | - | off | Print exactly **one JSON document** on stdout instead of text. |
 | `--ndjson` | - | off | Long commands only: print **one JSON event per line** on stdout, ending with a `result` or `error` event. |
-| `--database PATH` | `VT_DATABASE` | `./alpha.sqlite3` | Snapshot store (SQLite). |
-| `--alphas-dir PATH` | `VT_ALPHAS_DIR` | `./alphas` | Where alphas are discovered. |
-| `--profiles-dir PATH` | `VT_PROFILES_DIR` | `./profiles` | Where user profiles are found. |
-| `--quiet` | - | off | Suppress progress output on stderr. |
-| `--no-color` | `NO_COLOR` | off | No colours on stderr (stdout never has colours). |
-| `--debug` | - | off | With `--json`: put the traceback of an unexpected error in `error.details.traceback`. Otherwise the traceback goes to stderr. (Named in Spec 13 §3.4; missing from its §3.1 table.) |
+| `--home PATH` | `VT_HOME` | the current directory | Data directory. It holds `data/`, `alphas/`, `profiles/` and the store `data/vt.sqlite`. |
+| `--quiet` | - | off | No progress on stderr. |
+
+The runner (`vector_trading/cli/runner.py`, `cmd`) adds these four options to every command. The
+directories can also be set one by one with `VT_DATA_DIR`, `VT_ALPHAS_DIR`, `VT_PROFILES_DIR` and
+`VT_DB_PATH` (`vector_trading/services/settings.py`); `--home` drops those four for the command.
+`VT_DEBUG` set puts the traceback of an unexpected error in `error.details.traceback`.
 
 Rules:
 
-- Precedence: **flag > environment variable > default**. Environment variables are read only in
-  `crates/vt-cli/`; library functions always get explicit arguments.
+- Precedence: **flag > environment variable > default**. The directory variables are read in one
+  place, `load_settings` in `vector_trading/services/settings.py`.
 - `--json` and `--ndjson` together is a `CONFIG_ERROR` **[proposed]**. `--ndjson` on a command that is
   not listed in section 8 is a `CONFIG_ERROR` **[proposed]**.
 - `VT_UNSAFE_IMPORTS=1` is equivalent to `--unsafe-imports` on the commands that load a strategy
@@ -42,20 +44,20 @@ Rules:
 - Relative paths resolve against the current working directory.
 - The database file is opened **lazily**: a command that does not read or write runs
   (`data`, `alphas`, `profiles`, `ta`, `metrics`, `version`, `check`, `backtest --no-save`) never
-  creates `alpha.sqlite3` **[proposed]**.
+  creates the store `data/vt.sqlite` **[proposed]**.
 
 ## 3. Streams
 
 | Stream | Content |
 |---|---|
-| **stdout** | The result: Markdown (default), one JSON document (`--json`), or JSON lines (`--ndjson`). Nothing else. No colour codes. |
+| **stdout** | The result: plain text (default), one JSON document (`--json`), or JSON lines (`--ndjson`). Nothing else. No colour codes. |
 | **stderr** | Progress bar (only when stderr is a terminal and not `--quiet`), notices, warnings, errors, log lines. |
 
 Library code logs with `logging.getLogger(__name__)`; the CLI attaches handlers that write to
-**stderr**. There is no `print()` anywhere in `vector_trading/`; the CLI writes through the console
-writers of `crates/vt-cli/src/output.rs`.
+**stderr**. The CLI writes results through the runner (`vector_trading/cli/runner.py`), which formats text
+with `vector_trading/cli/render.py`.
 
-A script can therefore always do `pbt ... --json | jq`, and an agent can read the default output as
+A script can therefore always do `vth ... --json | jq`, and an agent can read the default output as
 it is.
 
 ## 4. The JSON envelope
@@ -117,13 +119,13 @@ The CLI maps the class to an exit code and an `error.code`:
 | 1 | | other `AlphaError` (for example an unknown `--set` name) | `ALPHA_ERROR` | `{}` **[proposed]** |
 | 1 | | `PaperError` | `PAPER_ERROR` | `{}` **[proposed]** |
 | 1 | | Usage error from the argument parser (unknown flag, missing value) | `CONFIG_ERROR` | `{}` **[proposed]** |
-| 2 | Unexpected failure (a bug) | any other exception | `INTERNAL` | `{"traceback": "..."}` only with `--json --debug` |
+| 2 | Unexpected failure (a bug) | any other exception | `INTERNAL` | `{"traceback": "..."}` only with `VT_DEBUG` set |
 | 3 | A check failed | `LookaheadBiasError` | `LOOKAHEAD` | first mismatch: `{"datetime", "symbol", "full_value", "prefix_value"}` |
-| 3 | | `pbt check` report not ok | `CHECK_FAILED` | the whole `vt.check.v1` data |
+| 3 | | `vth check` report not ok | `CHECK_FAILED` | the whole `vt.check.v1` data |
 | 4 | Cancelled by the user | `CancelledError` | `CANCELLED` | `{}` |
 | 5 | A retryable connector or venue failure: wait, reconcile, retry ([Spec 33](../../specs/33_LIVE_CONNECTORS.md) section 6, C6) | `RateLimited` | `CONNECTOR_RATE_LIMITED` | `{"retry_after"}` (seconds) |
 | 5 | | `VenueUnavailable` | `VENUE_UNAVAILABLE` | `{"retry_after"}` or `{"cause"}` (the exception class name only) |
-| 5 | | `UnknownOrderState` | `ORDER_UNKNOWN` | `{"client_order_id"}`; reconcile with `pbt connectors orders` and `fills` before retrying |
+| 5 | | `UnknownOrderState` | `ORDER_UNKNOWN` | `{"client_order_id"}`; reconcile with `vth connectors orders` and `fills` before retrying |
 
 Mapping rules:
 
@@ -146,40 +148,41 @@ Mapping rules:
 
 ### 5.1 Error rendering
 
-Markdown mode, on **stderr** ([Spec 13](../../specs/13_CLI.md) §6):
+Text mode, on **stderr** ([Spec 13](../../specs/13_CLI.md) §6):
 
 ```
 Error [PROFILE_INVALID]: profile 'x' is invalid (2 problems)
   - lot_size: must be > 0, got 0
   - trading_sessions[1]: '9am-5pm' is not HH:MM-HH:MM
-Fix: correct the fields above, then run `pbt profiles validate x.yaml`.
+Fix: correct the fields above, then run `vth profiles validate x.yaml`.
 ```
 
 - Line 1: `Error [CODE]: message`.
 - Optional detail lines (`  - field: message`) when `details.problems` exists **[proposed]**.
 - Last line: `Fix: ...`. It is `error.details.fix` when the library provides one, else this default per
-  code **[proposed]**:
+  code **[proposed]**. The runner prints no `Fix:` line yet (`_text_error` in
+  `vector_trading/cli/runner.py`):
 
 | Code | Default `Fix:` text |
 |---|---|
-| `CONFIG_ERROR` | `check the flag or file named above; see 'pbt <command> --help'.` |
-| `PROFILE_INVALID` | `correct the listed fields; check with 'pbt profiles validate FILE'.` |
-| `DATA_ERROR` | `check the data file with 'pbt data validate FILE'.` |
-| `ALPHA_NOT_FOUND` | `run 'pbt alphas list' to see the registered names.` |
+| `CONFIG_ERROR` | `check the flag or file named above; see 'vth <command> --help'.` |
+| `PROFILE_INVALID` | `correct the listed fields; check with 'vth profiles validate FILE'.` |
+| `DATA_ERROR` | `check the data file with 'vth data validate FILE'.` |
+| `ALPHA_NOT_FOUND` | `run 'vth alphas list' to see the registered names.` |
 | `ALPHA_DUPLICATE` | `rename one alpha or delete the duplicate file.` |
-| `ALPHA_IMPORT` | `use only the allowed imports; see 'pbt alphas lint FILE'.` |
+| `ALPHA_IMPORT` | `use only the allowed imports; see 'vth alphas lint FILE'.` |
 | `ALPHA_OUTPUT` | `return a Series built from df with finite values.` |
 | `BANNED_METHOD` | `use the per-symbol rolling or ta.cs_* equivalent.` |
-| `STORE_ERROR` | `check the --database path or choose a run id from 'pbt runs list'.` |
-| `ALPHA_ERROR` | `run 'pbt alphas show NAME' to see the valid parameters.` |
-| `PAPER_ERROR` | `see the message above and 'pbt paper status'.` |
+| `STORE_ERROR` | `check the --home path or choose a run id from 'vth runs list'.` |
+| `ALPHA_ERROR` | `run 'vth alphas show NAME' to see the valid parameters.` |
+| `PAPER_ERROR` | `see the message above and 'vth paper status'.` |
 | `LOOKAHEAD` | `fix the alpha so it uses only past data; never pass --no-check to hide this.` |
-| `CHECK_FAILED` | `fix the alpha or raise its declared lookback, then re-run 'pbt check'.` |
+| `CHECK_FAILED` | `fix the alpha or raise its declared lookback, then re-run 'vth check'.` |
 | `CANCELLED` | `(no fix line; the stderr text is just 'Cancelled.')` |
 | `CONNECTOR_RATE_LIMITED` | `wait details.retry_after seconds, then retry.` |
-| `VENUE_UNAVAILABLE` | `retry later; run 'pbt connectors doctor <connector>:<account>' if it keeps failing.` |
-| `ORDER_UNKNOWN` | `reconcile with 'pbt connectors orders' and 'pbt connectors fills' before sending again.` |
-| `INTERNAL` | `this is a bug; re-run with --debug and report the traceback.` |
+| `VENUE_UNAVAILABLE` | `retry later; run 'vth connectors doctor <connector>:<account>' if it keeps failing.` |
+| `ORDER_UNKNOWN` | `reconcile with 'vth connectors orders' and 'vth connectors fills' before sending again.` |
+| `INTERNAL` | `this is a bug; re-run with VT_DEBUG=1 and report the traceback.` |
 
 JSON mode: the error envelope is printed on **stdout** and nothing is written to stderr except
 notices and log lines.
@@ -193,13 +196,13 @@ accident.
 
 ## 7. Report commands: `check`, `validate`, `lint` **[proposed]**
 
-Some commands produce a *report* about something that can fail (`pbt check`, `pbt data validate`,
-`pbt profiles validate`, `pbt alphas lint`). The specs give each report its own schema
+Some commands produce a *report* about something that can fail (`vth check`, `vth data validate`,
+`vth profiles validate`, `vth alphas lint`). The specs give each report its own schema
 (`vt.check.v1`, `vt.data.validate.v1`, `vt.profiles.validate.v1`) **and** an error code
 (`CHECK_FAILED`, `DATA_ERROR`, `PROFILE_INVALID`). This document combines them as follows so that
 `ok` always mirrors the exit code:
 
-| Report result | Exit | stdout, `--json` | stdout, Markdown | stderr |
+| Report result | Exit | stdout, `--json` | stdout, text | stderr |
 |---|---|---|---|---|
 | Passes (warnings allowed) | 0 | `ok: true`, schema `vt.<x>.v1`, `valid: true` / `ok: true` | the report | notices |
 | Fails | 1 (`3` for check) | `ok: false`, `vt.error.v1`, `error.details` = the **whole report** (the same fields as the data document, with `valid`/`ok` set to false) | the report (so a reader sees the table) | `Error [CODE]: ...` |
@@ -273,18 +276,21 @@ Data download (`ProgressEvent` fields of [Spec 03](../../specs/03_DATA_MODEL_AND
 
 - A bar is drawn on **stderr**: `[##########----------]  50.0%  BTCUSDT`. Not in a pipe, not with
   `--quiet`, not with `--json` unless stderr itself is a terminal (stdout is unaffected either way).
-  `indicatif` is used only for this bar.
-- `Ctrl-C` and `SIGTERM` set the command's `CancelToken` (`crates/vt-cli/src/signals.rs`). The command stops at the
+  The runner draws it (`Env.progress` in `vector_trading/cli/runner.py`).
+- `Ctrl-C` and `SIGTERM` set the command's `CancelToken` (the handlers of `main` in
+  `vector_trading/cli/main.py`). The command stops at the
   next safe point (**within 2 seconds**), deletes its temporary files, leaves existing outputs
   untouched, prints `Cancelled.` on stderr and exits with code **4**. A second `Ctrl-C` exits at once.
 - The web UI's cancel button sends `SIGTERM`, so it takes the same path.
 - Only the CLI installs signal handlers. Library functions accept optional `progress` and `cancel`
   arguments ([Spec 03](../../specs/03_DATA_MODEL_AND_CONTRACTS.md) §5.1).
 
-## 10. Markdown output rules
+## 10. Markdown output rules (the original design)
 
-Applies to every command that returns data ([Spec 13](../../specs/13_CLI.md) §6). The renderers live
-in `crates/vt-cli/src/markdown.rs` as **pure functions** (data in, string out) with golden tests.
+The CLI prints plain text, not Markdown ([Spec 28](../../specs/28_CLI_CORE_AND_CLIENTS.md) §2, which
+supersedes the Markdown default). `vector_trading/cli/render.py` formats it as aligned tables and
+`key  value` blocks with pure functions. This section is the Markdown design of Spec 13 §6, kept
+for reference; the number formats of 10.2 are the design, not a description of `render.py`.
 
 ### 10.1 Structure
 
@@ -297,11 +303,11 @@ in `crates/vt-cli/src/markdown.rs` as **pure functions** (data in, string out) w
 | Warnings | A block `> **Warning:** text`, placed after the table it refers to. |
 | Forbidden | HTML, colour codes, box-drawing characters, emoji. |
 | End of output | Exactly one trailing newline. |
-| Paging | A footer line: `Page 1 of 3 (57 items). Next page: pbt runs list --page 2` (the command repeats the user's flags). |
+| Paging | A footer line: `Page 1 of 3 (57 items). Next page: vth runs list --page 2` (the command repeats the user's flags). |
 
 ### 10.2 Number and value formats
 
-One place formats numbers: `crates/vt-cli/src/output.rs` (the only place besides the reconciler where rounding
+In the design, one place formats numbers (the only place besides the reconciler where rounding
 happens; [Spec 19](../../specs/19_CODING_RULES.md) §5). The values below are **[spec]** where the rule
 is "two decimals, a sign for returns, thousands separators, ISO 8601 UTC", and **[proposed]** for the
 exact patterns.
