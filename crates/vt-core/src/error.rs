@@ -2,7 +2,8 @@
 //!
 //! Library code returns `VtError` for every condition a user can cause. The message has three parts:
 //! what is wrong, the offending value, how to fix it. `vt-py` turns each kind into the Python
-//! exception class of the same name; `vt-cli` maps kinds to exit codes and JSON error codes.
+//! exception class of the same name; the CLI runner (`vector_trading/cli/runner.py`) maps those
+//! classes to exit codes and JSON error codes.
 
 use std::collections::BTreeMap;
 use std::fmt;

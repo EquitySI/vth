@@ -1,7 +1,7 @@
-# Cargo workspace of VectorTrading (Spec 25, section 4).
+# Cargo workspace of Vector Trading Harness (Spec 25, section 4).
 #
-# Only the crates that exist are members. The crates vt-io, vt-app and vt-cli are added by their
-# lanes (RS lane edits this file; see Spec 21, section 3.1).
+# The members are the four Rust crates of the core. The CLI is Python (`vector_trading/cli/`) and
+# has no crate.
 [workspace]
 resolver = "2"
 members = ["crates/vt-core", "crates/vt-frame", "crates/vt-io", "crates/vt-py"]
