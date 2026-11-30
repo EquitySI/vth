@@ -13,7 +13,7 @@ from vector_trading.errors import (
     InternalError,
     VectorTradingError,
 )
-from vector_trading.host.registry import AlphaSpec
+from vector_trading.host.registry import AlphaSpec, _alpha_code_ran
 
 
 def resolve_params(spec: AlphaSpec, given: dict[str, Any] | None) -> dict[str, Any]:
@@ -57,6 +57,7 @@ def evaluate(spec: AlphaSpec, df: Any, params: dict[str, Any] | None = None) -> 
     resolved = resolve_params(spec, params)
     with _core._alpha_eval():
         try:
+            _alpha_code_ran()
             result = spec.fn(df, **resolved)
         except (VectorTradingError, InternalError):
             raise

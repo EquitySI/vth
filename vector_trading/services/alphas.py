@@ -87,7 +87,7 @@ def _path_of(settings: Settings, name: str) -> Path:
 
 def list_all(settings: Settings) -> list[dict[str, Any]]:
     """Every alpha file with its registered alphas or its last import error."""
-    errors = registry.discover_alphas(settings.alphas_dir)
+    errors = registry.rediscover(settings.alphas_dir)
     rows: list[dict[str, Any]] = []
     seen_files: set[str] = set()
     for spec in registry.list_alphas():
