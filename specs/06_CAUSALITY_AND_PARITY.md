@@ -97,7 +97,8 @@ reach the next evaluation, so the comparison of section 3.1 compares two indepen
   group flag (Windows). The parent's `sys.path` is sent as absolute directory names, because `-I`
   drops `PYTHONPATH` and the current directory.
 - **Environment.** The child keeps `PATH`, `HOME`, the Windows system and temporary-directory
-  variables, `LANG`, `LANGUAGE`, `TZ`, `LC_*` and the `VT_` variables that place the home and
+  variables, `LANG`, `LANGUAGE`, `TZ`, `LC_*`, the thread limits `POLARS_MAX_THREADS` and
+  `RAYON_NUM_THREADS`, and the `VT_` variables that place the home and
   restrict a bot: `VT_HOME`, `VT_ALPHAS_DIR`, `VT_DATA_DIR`, `VT_DB_PATH`, `VT_PROFILES_DIR`,
   `VT_BOT_ID`, `VT_BOT_ORIGIN`, `VT_BOT_DIR`, `VT_UNSAFE_IMPORTS`, `VT_DEBUG`. Nothing else
   passes: no `VT_CONNECTORS_KEY` or `VT_CONNECTORS_<CONNECTOR>_<FIELD>`, no `VT_CONNECTORS`, no
@@ -111,10 +112,15 @@ reach the next evaluation, so the comparison of section 3.1 compares two indepen
   inside a function, in `__main__`, or not a Python function) is refused when it is the alpha
   under test (`ConfigError`: define it in a file of the alphas directory or at the top level of
   an importable module) and is replaced by a stand-in that raises when another alpha calls it.
-- **Panel and parameters.** The panel is sent exactly: every column with its type, `datetime` as
-  UTC nanoseconds, numbers as 8-byte floats with a validity mask (null and NaN stay apart), the
-  order and the interval. A column of another type is refused. A parameter passes only when it
-  is a plain number, text or boolean whose JSON round trip gives the same value of the same type.
+- **Panel and parameters.** The panel is sent exactly, as one byte string made and read in Rust
+  (`_core._panel_to_bytes`, `_core._panel_from_bytes`, private): every column with its type
+  (`datetime` as UTC nanoseconds, text, 8-byte floats and integers, booleans), a validity byte per
+  row so null and NaN stay apart, the row order and, in the header, the interval and the row
+  count. The child checks the bytes again: the header, every length against the row count, the
+  validity bytes, that a null holds nothing, the text offsets and UTF-8, nothing after the last
+  column, and every rule of a panel (columns, sort order); anything else is `DataError`, and a
+  row count other than the header's is refused. A parameter passes only when it is a plain
+  number, text or boolean whose JSON round trip gives the same value of the same type.
 - **Result.** The child writes one JSON object to its original standard output (what the alpha
   prints goes to standard error, which the child inherits). The parent reads at most 1 MiB plus
   40 bytes per row, runs nothing of it, and accepts only `{dtype, weights, seconds}` with the
@@ -125,8 +131,20 @@ reach the next evaluation, so the comparison of section 3.1 compares two indepen
   weights are `AlphaOutputError`. No report and no run is stored as passed. Cancelling kills the
   children; a child exits as soon as its standard input closes, so a parent killed with `SIGKILL`
   leaves none behind.
-- **Parallelism.** Up to `min(4, CPUs)` children run at once; results are used in order, and a
-  caller that stops early (the lookback measurement) stops the later children.
+- **Parallelism.** Up to `min(4, CPUs, VT_MAX_JOBS)` children run at once (a `VT_MAX_JOBS` that
+  is not a positive integer counts as 1); results are used in order, and a caller that stops early
+  (the lookback measurement) stops the later children. A frame is cut from the panel only when a
+  child is about to take it, so the parent holds the frames of the running children, not all of
+  them.
+- **Resource limits** (`vector_trading/host/child_limits.py`). A parent with a CPU-time or data
+  limit (`RLIMIT_CPU`, `RLIMIT_DATA`; an evaluation step sets both) runs one child at a time and
+  gives each child only what it has left: the CPU seconds of its soft limit minus its own and its
+  finished children's CPU time, less 1 s it keeps for its own work, and the bytes of its data limit
+  minus its own data size (`VmData` on Linux, the peak resident size elsewhere). The child lowers
+  its soft and hard limits to those before any alpha code loads, so it cannot raise them again;
+  the parent and its children together stay within the parent's limits. A parent without such a
+  limit passes none and the children keep what they inherit. Nothing left, or a limit that cannot
+  be set, is `AlphaError`, never a pass. Windows has neither limit and skips this.
 
 ### 3.6 Parity of the run with a fresh process
 
@@ -170,12 +188,44 @@ look-ahead branch in the backtest.
 - **It is not a sandbox.** The child runs the alpha with the user's rights, home and bot
   restrictions; it is isolated from the parent's memory, not from the machine.
 - **Cost.** Each evaluation pays a process start and a reload of the alphas (see section 9).
-- **Limits of a chat turn's evaluation step** (Spec 29 section 9.5): its CPU-time and data-size
-  limits are per process, so they bound each evaluation process (up to `min(4, CPUs)` at once),
-  not the step and its processes together. The step's wall-clock limit still bounds the whole
-  check: its evaluation processes run in their own process group, which the step's group kill
-  does not reach, and each exits as soon as the step that started it is gone (its standard input
-  closes).
+- **Limits of a chat turn's evaluation step** (Spec 29 section 9.5). The step keeps its limits
+  (60 s for a check, 120 s for a backtest, its CPU time, 2 GiB of data, nice 10, 2 threads); none
+  was changed. Under them the check runs one child at a time, each child gets only the CPU time and
+  data the step has left and keeps the step's thread limits (see section 3.5), so the step and its
+  children together stay within the step's CPU and data limits. The step's wall-clock limit bounds
+  the whole check: the children run in their own process group, which the step's group kill does
+  not reach, and each exits as soon as the step that started it is gone (its standard input
+  closes). A step check that runs out of time is recorded as `timeout` with the reason
+  `check time limit (60 s)` and no result, and `vth alphas evals` shows it so; nothing of it is
+  stored or reused as passed.
+- **Breaking effect: the evaluation step's check fits less data.** Fresh processes make the check
+  slower, and the step's 60 s are unchanged, so its check now first runs out of time between
+  640,000 and 800,000 rows on the host below, where it passed up to at least 1,600,000 rows
+  before. About 500,000 rows keep 20 s or more. The step's backtest and every path without a time
+  limit (`vth check`, `vth backtest`, the server, optimize) are only slower. Measured with the real
+  step code on an AMD Ryzen 5 3600 (12 CPUs, 31 GiB), a shared host at load average 7 to 22,
+  network cut; the sample panel of 8 symbols of hourly bars (5 x 1,500 for the first row); the
+  alpha compares `close` with `ts_sma(close, 20)`; one run each. Wall time in seconds and the peak
+  resident memory of the step and its processes together in MiB; the numbers depend on the
+  machine and its load:
+
+  | Rows | Check before | Check after | Backtest before | Backtest after |
+  |---|---|---|---|---|
+  | 7,500 | 1.1 / 113 | 5.1 / 145 | 0.9 / 119 | 1.4 / 151 |
+  | 40,000 | 1.5 / 133 | 7.2 / 188 | 1.5 / 169 | 2.4 / 179 |
+  | 160,000 | 4.5 / 195 | 15.8 / 337 | 4.0 / 303 | 6.2 / 338 |
+  | 400,000 | 10.5 / 344 | 35.6 / 619 | 8.6 / 576 | 14.3 / 630 |
+  | 520,000 | | 40.7 / 756 | | |
+  | 640,000 | | 52.6 / 894 | | |
+  | 800,000 | 21.7 / 610 | out of time (46 of 54 evaluations) | 16.7 / 997 | 22.5 / 1,067 |
+  | 1,200,000 | 32.0 / 856 | out of time (31 of 54) | 23.7 / 1,196 | 36.1 / 1,435 |
+  | 1,600,000 | 53.2 / 1,104 | out of time (22 of 54) | 30.5 / 1,561 | 41.6 / 1,846 |
+
+  At 800,000 rows one full-size evaluation process takes about 1.4 s: 0.18 s to write the panel,
+  0.42 s to read and check it again in the child, 0.10 s for the alpha, about 0.3 s to send the
+  weights back as JSON and check them, the rest the process and the pipes. Possible speed-up, not
+  built: send the weights back as bytes too (about 0.25 s less per full-size process; estimated,
+  not enough for 800,000 rows with 20 s left).
 
 ## 4. Lookback measurement
 
@@ -304,35 +354,36 @@ the first).
 
 These were counted in a run (a counter on every evaluation process): 7 for a backtest; 16
 (`9 + 7`) and 23 (`9 + 14`) for a 9-trial optimization; 54 (`36 + 4 + 14`) for a 9-trial,
-4-fold walk-forward; 1,501 and 5,001 for `--full` on 1,500 and 5,000 bar times; 60 and 61 for the
+4-fold walk-forward; 1,501 and 5,001 for `--full` on 1,500 and 5,000 bar times; 58 and 59 for the
 default `vth check`.
 
-Measured on an AMD Ryzen 5 3600 (12 CPUs, 31 GiB), a shared host at load average 10 to 13 (one
-`--full` run at 15), network cut. The panel is the generated sample panel; the alpha is two
-`ts_sma` compared; the grid is 3 x 3 = 9 trials; walk-forward is rolling with 4 folds. Median of 3
-runs in seconds, before (the code without fresh processes) and after:
+Measured on an AMD Ryzen 5 3600 (12 CPUs, 31 GiB), a shared host at load average 11 to 21,
+network cut. The panel is the generated sample panel; the alpha is two `ts_sma` compared; the
+grid is 3 x 3 = 9 trials; walk-forward is rolling with 4 folds. Median of 4 runs in seconds (3 for
+a run with the check off, 1 for `--full`), before (the code without fresh processes) and after:
 
 | Run | 5 x 1,500 bars: before | after | 8 x 5,000 bars: before | after |
 |---|---|---|---|---|
-| `vth check` (default) | 0.32 | 1.75 (5.4x) | 0.97 | 4.25 (4.4x) |
-| backtest, check off | 0.14 | 0.13 | 0.48 | 0.52 |
-| backtest, check on | 0.20 | 0.51 (2.5x) | 0.63 | 1.40 (2.2x) |
-| optimize, check off | 0.38 | 0.35 | 1.33 | 1.54 |
-| optimize, check on | 0.40 | 1.56 (3.9x) | 1.58 | 5.20 (3.3x) |
-| walk-forward, check off | 0.38 | 0.40 | 1.58 | 1.86 |
-| walk-forward, check on | 0.55 | 4.69 (8.6x) | 2.42 | 9.80 (4.1x) |
-| `vth check --full` (one run) | 5.12 | 29.38 (5.7x) | 86.0 | 374.4 (4.4x) |
+| `vth check` (default) | 0.38 | 2.15 (5.7x) | 1.29 | 2.57 (2.0x) |
+| backtest, check off | 0.15 | 0.16 | 0.49 | 0.49 |
+| backtest, check on | 0.19 | 0.50 (2.6x) | 0.71 | 1.12 (1.6x) |
+| optimize, check off | 0.46 | 0.43 | 1.81 | 1.61 |
+| optimize, check on | 0.51 | 1.78 (3.5x) | 2.25 | 4.20 (1.9x) |
+| walk-forward, check off | 0.49 | 0.48 | 2.04 | 1.56 |
+| walk-forward, check on | 0.60 | 5.39 (9.0x) | 2.39 | 7.46 (3.1x) |
+| `vth check --full` (one run) | 8.69 | 34.28 (3.9x) | 82.25 | 180.70 (2.2x) |
 
-With the check on, optimize and walk-forward were 3.3x to 8.6x slower in these runs; a run with the
-check off costs about the same as before. One added process costs about 0.06 s of wall time on the
-smaller panel and 0.15 s on the larger one (the added time of the counted optimize and walk-forward
-runs over their added processes). **Extrapolation, not measured:** an optimization of 100 trials
-would add about 114 processes, or 7 to 17 s; one of 1,000 trials about 1,014 processes, or 60 to
-150 s.
+With the check on, optimize and walk-forward were 1.9x to 9.0x slower in these runs; a run with
+the check off costs about the same as before. One added process costs about 0.08 to 0.11 s of
+wall time (the added time of the counted optimize and walk-forward runs over their added
+processes). **Extrapolation, not measured:** an optimization of 100 trials would add about 114
+processes, or 9 to 13 s; one of 1,000 trials about 1,014 processes, or 80 to 115 s. The time a
+process takes grows with the panel (section 3.7 gives it for 800,000 rows).
 
 Possible speed-ups, not built: start the next process before it is needed (it imports the package
-but loads no alpha until it reads its request), or run a trial's parity process while the trial
-evaluates in process, still comparing before anything is simulated or stored.
+but loads no alpha until it reads its request); run a trial's parity process while the trial
+evaluates in process, still comparing before anything is simulated or stored; send the weights
+back as bytes, as the panel is sent.
 
 ## 10. Acceptance checklist
 
