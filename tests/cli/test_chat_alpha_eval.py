@@ -8,7 +8,7 @@ import os
 import stat
 import subprocess
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -78,7 +78,7 @@ class Spawns:
 @pytest.fixture
 def setup(
     home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[tuple[Callable[..., Out], Spawns]]:
+) -> tuple[Callable[..., Out], Spawns]:
     for name in list(os.environ):
         if name.startswith("VT_"):
             monkeypatch.delenv(name)
@@ -111,7 +111,7 @@ def setup(
     store.ensure_father()
     store.edit("father", harness="claude")
     store.create("analyst", name="Analyst", harness="claude", platform_access="read")
-    yield run, spawns
+    return run, spawns
 
 
 def _switch_on(home: Path) -> None:
@@ -282,7 +282,15 @@ def test_a_father_schedule_run_due_records_its_session(setup: Any, home: Path) -
     run, _spawns = setup
     _switch_on(home)
     out = run(
-        "bots", "schedules", "add", "father", "daily", "-", "--every", "1h", "--json",
+        "bots",
+        "schedules",
+        "add",
+        "father",
+        "daily",
+        "-",
+        "--every",
+        "1h",
+        "--json",
         input="rewrite probe",
     )
     assert out.code == 0, out.stdout + out.stderr
@@ -307,7 +315,5 @@ def test_the_hook_and_the_supervisor_load_no_alpha_code() -> None:
         "print(sorted(m for m in sys.modules if m.startswith(('_alpha_', "
         "'vector_trading.services.backtest', 'vector_trading.services.check'))))"
     )
-    done = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
-    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "[]"
