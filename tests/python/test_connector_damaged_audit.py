@@ -53,7 +53,7 @@ ORDER = {
     "limit_price": "1000000",
     "tif": "DAY",
 }
-LIMITS = {"max_order_value": "100000000", "max_orders_per_day": 5}
+LIMITS = {"max_order_value": "100000000", "max_orders_per_day": 5, "caps_currency": "VND"}
 
 
 class _Following(MockClock):
@@ -273,7 +273,9 @@ async def fake_home(home: Path, *, legacy: bool = True) -> ConnectorService:
         monotonic=lambda: 0.0,
         connectors={"fake": MemoryFake},
     )
-    svc.add_account(FAKE, environment="sandbox", fields=FAKE_CREDS, max_order_value="1000")
+    svc.add_account(
+        FAKE, environment="sandbox", fields=FAKE_CREDS, max_order_value="1000", caps_currency="USDT"
+    )
     await svc.auth(FAKE)
     await svc.submit(FAKE, BUY, dry_run=False)
     if legacy:

@@ -155,6 +155,7 @@ async def make_service(
         environment="sandbox",
         fields=CREDS,
         max_order_value=max_order_value,
+        caps_currency="USDT",
     )
     await service.auth(TARGET)
     return service

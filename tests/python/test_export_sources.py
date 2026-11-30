@@ -574,7 +574,7 @@ def test_accounts_baseline_then_halt_resume_change_and_remove(accounts_home: Pat
     halted = source.poll(NOW)
     setup.resume("fake:main")
     resumed = source.poll(NOW)
-    setup.enable_live("fake:main", max_order_value="1000")
+    setup.enable_live("fake:main", max_order_value="1000", caps_currency="USDT")
     changed = source.poll(NOW)
     asyncio.run(setup.remove_account("ghost:one"))
     removed = source.poll(NOW)

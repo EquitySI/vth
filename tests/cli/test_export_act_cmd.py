@@ -92,7 +92,7 @@ def add_account(pbt: Callable[..., Out], env: str = "sandbox", caps: bool = True
         extra = ("--live", "--i-understand-live-risk") if env == "live" else ()
         ok(
             pbt(
-                "connectors", "enable", "fake:main", "--max-order-value", "5000",
+                "connectors", "enable", "fake:main", "--max-order-value", "5000", "--caps-currency", "USDT",
                 "--max-orders-per-day", "50", "--max-notional-per-day", "100000", *extra,
                 "--json",
             )

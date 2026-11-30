@@ -109,7 +109,7 @@ def sync(func: Callable[..., Coroutine[Any, Any, None]]) -> Callable[..., None]:
 
 async def ready(home: Path, book: Path, **limits: Any) -> None:
     async with service(home, book) as svc:
-        svc.add_account(TARGET, environment="sandbox", fields=CREDS, **limits)
+        svc.add_account(TARGET, environment="sandbox", fields=CREDS, caps_currency="USDT", **limits)
         await svc.auth(TARGET)
 
 

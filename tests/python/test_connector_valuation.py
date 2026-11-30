@@ -124,7 +124,7 @@ def service(
 
 
 async def ready(svc: ConnectorService, **limits: Any) -> Any:
-    svc.add_account(TARGET, environment="sandbox", fields=CREDS, **limits)
+    svc.add_account(TARGET, environment="sandbox", fields=CREDS, caps_currency="USDT", **limits)
     await svc.auth(TARGET)
     return svc._open[TARGET]
 
@@ -333,7 +333,13 @@ async def test_a_touch_five_seconds_off_is_still_usable(tmp_path: Path, seconds:
 @sync
 async def test_an_unauthenticated_dry_run_reads_no_touch(tmp_path: Path) -> None:
     svc = service(tmp_path)
-    svc.add_account("fake-otp:main", environment="sandbox", fields=CREDS, max_order_value="1000")
+    svc.add_account(
+        "fake-otp:main",
+        environment="sandbox",
+        fields=CREDS,
+        max_order_value="1000",
+        caps_currency="USDT",
+    )
     plan = await svc.submit("fake-otp:main", BUY)
     valued = checks(plan)["valuation"]
     assert valued["ok"] is False

@@ -129,7 +129,15 @@ def sample(guard: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) 
         "--fields-file", "-", input=CREDENTIALS,
     )  # fmt: skip
     cli.data("connectors", "auth", "fake:main")
-    cli.data("connectors", "enable", "fake:main", "--max-order-value", "100000")
+    cli.data(
+        "connectors",
+        "enable",
+        "fake:main",
+        "--max-order-value",
+        "100000",
+        "--caps-currency",
+        "USDT",
+    )
     return {"home": home, "run": run_id, "opt": opt_id}
 
 
@@ -426,7 +434,10 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     ),
     "connectors accounts": ((), None),
     "connectors auth": (("fake:main",), None),
-    "connectors enable": (("fake:main", "--max-order-value", "1000"), None),
+    "connectors enable": (
+        ("fake:main", "--max-order-value", "1000", "--caps-currency", "USDT"),
+        None,
+    ),
     "connectors disable": (("fake:main",), None),
     "connectors halt": (("fake:main", "--reason", "contract test"), None),
     "connectors resume": (("fake:main",), None),

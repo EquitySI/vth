@@ -86,7 +86,8 @@ def add_account(pbt: Pbt, *, cap: str | None = None) -> None:
     assert out.code == 0, out.stdout + out.stderr
     assert pbt("connectors", "auth", "fake:main", "--json").code == 0
     if cap is not None:
-        enabled = pbt("connectors", "enable", "fake:main", "--max-order-value", cap, "--json")
+        flags = ("--max-order-value", cap, "--caps-currency", "USDT", "--json")
+        enabled = pbt("connectors", "enable", "fake:main", *flags)
         assert enabled.code == 0, enabled.stdout + enabled.stderr
 
 

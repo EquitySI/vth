@@ -31,7 +31,12 @@ from vector_trading.connectors.service import ConnectorService
 
 CREDS = {"api_key": "replay-key-1234", "api_secret": "replay-secret-1234"}
 ACCOUNT = "fake:main"
-LIMITS = {"max_order_value": "1000", "max_orders_per_day": 3, "max_notional_per_day": "2000"}
+LIMITS = {
+    "max_order_value": "1000",
+    "max_orders_per_day": 3,
+    "max_notional_per_day": "2000",
+    "caps_currency": "USDT",
+}
 OPENED_AT = "2026-11-24T08:59:00Z"
 
 
