@@ -490,6 +490,7 @@ FATHER_DENY: frozenset[str] = frozenset(
         "export actions show",
         "export actions deny",
         "export actions log",
+        "export actions confirm",
         "chat harnesses set",
         "data inspect",
         "data validate",

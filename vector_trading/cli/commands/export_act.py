@@ -485,6 +485,29 @@ def add(export_app: typer.Typer) -> None:
             text = "No acting calls."
         return Result(LOG_SCHEMA, {"calls": rows}, text)
 
+    @cmd(actions_app, "confirm", ACTION_SCHEMA, group="export actions", gateway=False)
+    def actions_confirm_cmd(
+        env: Env,
+        proposal_id: Annotated[str, typer.Argument(metavar="ID", help="The proposal id.")],
+    ) -> Result:
+        """Confirm a proposal in this terminal: type its code to send it once."""
+        from vector_trading.cli.commands.connectors import _run
+        from vector_trading.services.export import act_send
+
+        if env.call.capture:
+            raise _refused("ACT_NEEDS_TERMINAL", act_send.NEEDS_TERMINAL)
+        with act_send.open_terminal(lambda: bool(env.cancel.cancelled)) as tty:
+            store = _store(env)
+            names = {key.id: key.name for key in _keys(env).list()}
+            done = _run(
+                env,
+                lambda service: act_send.confirm(
+                    store, service, proposal_id, read_code=tty.read_code, show=tty.show,
+                    clock=_now, key_name=names.get,
+                ),
+            )  # fmt: skip
+        return Result(ACTION_SCHEMA, done.to_dict(), done.text, exit_code=done.exit_code)
+
 
 def _account_and_instruments(env: Env, account: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The account view (no venue call) and, unless it is LIVE, its instrument list (the one
