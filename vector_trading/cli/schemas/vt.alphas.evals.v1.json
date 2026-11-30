@@ -1,0 +1,376 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.alphas.evals.v1.json",
+  "title": "vt.alphas.evals.v1",
+  "description": "The evaluations of the alpha files chat turns changed, newest first: `vth alphas evals --json`.",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.alphas.evals.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "enabled",
+        "evals"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "evals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/eval"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "eval": {
+      "type": "object",
+      "required": [
+        "id",
+        "turn_id",
+        "session_id",
+        "message_id",
+        "bot_id",
+        "schedule_id",
+        "origin",
+        "file",
+        "alpha",
+        "change",
+        "before_hash",
+        "after_hash",
+        "state",
+        "reason",
+        "benchmark",
+        "check",
+        "before",
+        "after",
+        "created_at",
+        "started_at",
+        "finished_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "turn_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bot_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "schedule_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origin": {
+          "enum": [
+            "local",
+            "schedule",
+            "remote"
+          ]
+        },
+        "file": {
+          "type": "string"
+        },
+        "alpha": {
+          "type": "string"
+        },
+        "change": {
+          "enum": [
+            "added",
+            "changed",
+            "deleted"
+          ]
+        },
+        "before_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "after_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "running",
+            "done",
+            "failed",
+            "timeout",
+            "skipped"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "benchmark": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "run_id",
+            "dataset",
+            "profile"
+          ],
+          "properties": {
+            "run_id": {
+              "type": "string"
+            },
+            "dataset": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "profile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "check": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "required": [
+                "ok",
+                "causal"
+              ],
+              "properties": {
+                "ok": {
+                  "type": "boolean"
+                },
+                "causal": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "prefix_status": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "lookback_status": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "message": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": true
+            }
+          ]
+        },
+        "before": {
+          "anyOf": [
+            {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "sharpe_ratio": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "cagr": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "max_drawdown": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "win_rate": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "turnover": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "additionalProperties": true
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "sharpe_ratio": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "cagr": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "max_drawdown": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "win_rate": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "turnover": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              },
+              "additionalProperties": true
+            }
+          ]
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "finished_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

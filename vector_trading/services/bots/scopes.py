@@ -497,6 +497,7 @@ FATHER_DENY: frozenset[str] = frozenset(
         "profiles init",
         "bots schedules daemon",
         "bots schedules run-due",
+        "alphas auto-eval",
     }
 )
 
@@ -535,6 +536,7 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "connectors orders",
         "connectors fills",
         "live drift",
+        "alphas evals",
         "alphas library",
         "alphas lint",
         "alphas list",

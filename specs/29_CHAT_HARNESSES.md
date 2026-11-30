@@ -360,6 +360,10 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at);
 ```
 
+| Table | Rows | Written by |
+|---|---|---|
+| `alpha_evals` | One evaluation record per alpha a turn changed (section 9.4); `session_id REFERENCES sessions(id) ON DELETE CASCADE`, indexes on `(session_id, created_at)` and `(turn_id)` | `services/alpha_eval/store.py`; read by `vth alphas evals` |
+
 ### Search
 Full-text search indexing is implemented using SQLite `FTS5` virtual tables over `messages(content, session_id)`.
 If `FTS5` is unavailable in the Python SQLite build, search gracefully falls back to `LIKE %query%`.
@@ -373,7 +377,9 @@ When a user sends a prompt, Vector Trading Harness passes the user's text unchan
 When invoked with `--ndjson` or via `POST /api/v1/cli/stream`, `vth chat send` emits NDJSON events. The gateway stream carries `delta` with or without `--ndjson` in the argv. On the command line `delta` is printed only with `--ndjson`; plain output stays the reply text and `--json` output stays one JSON document:
 1. `{"event": "start", "session": {...}}`
 2. `{"event": "delta", "text": "..."}` (partial response tokens/chunks)
-3. `{"event": "result", "ok": true, "schema": "vt.chat.send.v1", "data": {"session": {...}, "message": {...}, "conversation_id": "...", "usage": {...}}}`
+3. `{"event": "result", "ok": true, "schema": "vt.chat.send.v1", "data": {"session": {...}, "message": {...}, "conversation_id": "...", "usage": {...}, "evaluation": {...} | null}}`
+
+`evaluation` is the summary of section 9 (`{turn_id, state, alphas: [{alpha, file, state, reason}]}`), or `null` when the switch is off, nothing changed, or the turn came from the phone.
 
 If cancelled, child processes are terminated, emitting:
 - `{"event": "cancelled"}`
@@ -445,6 +451,10 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 | `vth chat sessions delete <id>` | `vt.chat.sessions.delete.v1` | G | | Delete a session and its messages |
 | `vth chat search <query>` | `vt.chat.search.v1` | G | | Search across stored sessions and messages |
 | `vth chat send <session|--new> <text>` | `vt.chat.send.v1` | G | S | Send text to a harness session, streaming output (`-` for stdin) |
+| `vth alphas evals [--session ID] [--limit N]` | `vt.alphas.evals.v1` | G | | The evaluation records, newest first (section 9); refused to the phone |
+| `vth alphas auto-eval [on\|off]` | `vt.alphas.auto_eval.v1` | G | | Show or set the switch (section 9.1); refused to the phone |
+| `vth alphas eval-run TURN_ID` | `vt.alphas.eval_run.v1` | | | The supervisor of one turn (section 9.5); not in the gateway |
+| `vth alphas eval-step` | `vt.alphas.eval_step.v1` | | | One limited step (section 9.6); not in the gateway |
 
 ---
 
@@ -466,4 +476,162 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 - [x] CHAT-14: Qwen Code driver (qwen) integration, protocol definition, and unit tests (Spec 29, Issue #38)
 - [x] CHAT-15: Devin (Windsurf) driver (devin print/models, streaming protocol, session resume, unit tests) (Issue #37)
 - [x] HUI-01a/HUI-01b: `login_hint` and `last_turn` on harness rows, `harness_status.json`, `delta` on every gateway stream (§4.1, §6, D-99; Issues #504, #505)
+- [x] CHATDIFF-03 to CHATDIFF-06: the evaluation of alpha changes after a turn, its records, the supervisor and its limited steps, the turn hook and the Eval Delta card (section 9, Issue #253)
 - [ ] HUI-01c/HUI-01d: web, desktop and phone chat that show these fields and send without `--ndjson` from the web (Issue #278)
+
+---
+
+## 9. Evaluating alpha changes after a turn
+
+When a person has turned it on, a chat turn that changed an alpha file gets an evaluation: a
+`check` of the new revision and a `backtest` of each revision, run after the reply is stored,
+and shown as a card under the reply. The code is in `vector_trading/services/alpha_eval/`.
+
+**This is not a sandbox.** With the switch on, alpha code an AI wrote runs automatically as the
+person, on this computer, scheduled turns included. The import check is a lint and the alpha
+fence (Spec 11 section 4.2) only refuses the command runner and the store to alpha code; an
+evaluated alpha can still read and write the person's files and use the network through the
+Python it is given. The limits below bound time, memory, CPU, threads and priority; the step
+home and the stripped environment keep the person's store and secrets out of the step's own
+reach; nothing more.
+
+### 9.1 The switch
+
+- `<home>/evals/settings.json` `{"v": 1, "enabled": bool}`, mode 0600 in a 0700 folder. Missing,
+  unreadable or any other shape means off. It is off by default.
+- `vth alphas auto-eval` shows it; `off` is allowed to every caller that may run the command;
+  `on` only to a person:
+  - on the command line, when the person typed `on` on their own terminal (`runner._typed_local`:
+    no gateway call, no `VT_BOT_ID`, the process leads the foreground process group of its
+    terminal). A chat turn's harness, a bot and every program that starts vth are refused;
+  - in the gateway, only in local mode (the web app's switch on the Alphas page). The desktop
+    app starts vth as a child process, so it cannot turn it on.
+- The Father is denied `auto-eval` (`FATHER_DENY`), a bot scope does not have it, and the phone
+  is refused it (`REFUSED`).
+
+### 9.2 Definitions
+
+- **Change:** a top-level `*.py` file of the alphas folder whose name does not start with `_`,
+  whose sha256 differs between the snapshots taken before and after the turn: `added`,
+  `changed` or `deleted`. A snapshot holds at most 500 files and 4 MiB; above that the turn
+  gets one `skipped` record with file and alpha `*`: "the alphas folder is over 500 files or
+  4 MiB".
+- **Records of a change:** one per alpha name, read with `ast` from the `register_alpha`
+  decorators (the first positional argument or `name=`, else the function name), ordered by
+  file, then name. The file is never run to find them.
+  - A name in the new revision: `queued`.
+  - A new revision that does not parse: one `failed` record, alpha `*`, "the file does not
+    parse".
+  - A name only in the old revision, or a `deleted` file: `skipped` "removed".
+  - The fourth and later `queued` records of a turn: `skipped` "more than 3 alphas in one turn".
+- **Old revision:** the old text of the same file, when it defines the same name. Otherwise the
+  record gets the check and the new backtest only, and the card shows "new".
+- **Benchmark:** the newest `kind='backtest'`, `state='succeeded'` run of that alpha whose
+  stored request has neither `source` nor `combine`, read from the person's `vt.sqlite` with
+  `mode=ro`. Its request runs for both revisions without `unsafe_imports`, with `dataset` set to
+  the run's `dataset` column, so nothing is rebuilt. With no such run: `skipped` "no stored
+  backtest of '<alpha>': run vth backtest -a <alpha> -d <dataset> once". When that dataset is no
+  longer a file of the data folder: `failed` "dataset '<id>' is not in the data folder".
+- **Result:** `check` is `{ok, causal, prefix_status, lookback_status, message}`; each backtest
+  is `{sharpe_ratio, cagr, max_drawdown, win_rate, turnover}` from its `metrics`; an error is
+  `{code, message}` with at most 500 characters.
+
+### 9.3 Who gets an evaluation
+
+All four rules must hold. When rule 1 fails nothing is recorded; when another fails, each
+change is recorded as `skipped` with the reason in brackets:
+
+1. The switch is on.
+2. The turn is a plain chat or a Father turn ("bot scope: this bot may not run backtest or
+   check").
+3. The turn's origin is `local` or `schedule` ("started from the phone").
+4. The process that runs `chat send` has no `VT_BOT_ID`, or it is `father` ("started by bot
+   '<id>'").
+
+A failed or cancelled turn raises before the hook, so it gets nothing. The phone gets
+`evaluation: null` in its `chat send` result.
+
+### 9.4 Records and states
+
+`alpha_evals(id, turn_id, session_id, message_id, bot_id, schedule_id, origin, file, alpha,
+change, before_hash, after_hash, state, reason, benchmark_run_id, request_json, check_json,
+before_json, after_json, created_at, started_at, finished_at)`, deleted with their session.
+
+- States: `queued` → `running` → `done`, `failed` or `timeout`; `queued` → `skipped` or
+  `failed`. A record can also be created as `skipped` or `failed`. The store refuses any other
+  move.
+- When a supervisor starts or `alphas evals` is read, a `running` record older than
+  `STALE_SECONDS` becomes `failed` "interrupted", and a `queued` record older than
+  `LOCK_WAIT_SECONDS + TURN_SECONDS` becomes `failed` "never started".
+- `vth alphas evals` shows the benchmark as `{run_id, dataset, profile}`, not the whole request.
+
+### 9.5 The supervisor (`vth alphas eval-run TURN_ID`)
+
+After the reply is stored, `chat send` writes the records, copies the two texts of each changed
+file with a `queued` record to `<home>/evals/<turn id>/before|after/<file>` (0700 folders), and
+starts the supervisor detached: the standard streams on `DEVNULL`, `close_fds`, a new session
+(on Windows `CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS`), and the environment without
+`VT_BOT_ID`, `VT_BOT_DIR`, `VT_BOT_ORIGIN` and `VT_CANCEL_FILE`, plus the five `VT_*` folders as
+absolute paths. If it cannot start, the turn's `queued` records become `failed` "could not start
+the evaluation". The turn does not wait.
+
+The supervisor never loads alpha code. It:
+
+1. takes `<home>/evals/locks/run.lock`, trying every second for up to `LOCK_WAIT_SECONDS`; when
+   that runs out, every `queued` record of the turn becomes `failed` "another evaluation held
+   the lock";
+2. applies both stale rules, and deletes the folder of any other turn with no `queued` or
+   `running` record;
+3. for each `queued` record, finds the benchmark, builds the step homes and runs the steps in
+   order (check of the new revision, old backtest, new backtest), each as
+   `vth alphas eval-step --json` with `cwd` the step home, the three standard streams on
+   `DEVNULL` and its own process group; it waits up to the step's time, then kills the group
+   (`terminate_process_tree`, then `SIGKILL` to the group) and records `timeout`; after every
+   step it kills whatever is left in the group; it reads `eval-step.result.json`, at most
+   `RESULT_LIMIT_BYTES`. A step that left no result is `failed`: exit `-24` is "CPU time limit",
+   another negative exit "ended by signal N", a positive one "exited with code N";
+4. ends steps that do not fit into `TURN_SECONDS` as `timeout` "turn time limit";
+5. deletes `<home>/evals/<turn id>/` when it ends.
+
+### 9.6 A step (`vth alphas eval-step`)
+
+A step home `<home>/evals/<turn id>/<record id>-<check|before|after>/` holds `alphas/<file>`
+(that revision of the one file only), `eval-step.json` `{kind, request}`, its own `vt.sqlite`
+and, at the end, `eval-step.result.json`. The step reads `eval-step.json` from its own home
+(never a path from argv), drops `source`, `unsafe_imports` and `combine` from the request,
+applies its limits before any alpha module loads, and runs `check_alpha`, or `run_backtest`
+with a store on its own `VT_DB_PATH`. Without `eval-step.json` it prints `{ran: false}`.
+
+Its environment holds only `PATH`, the locale and temporary-folder variables (`SYSTEMROOT` on
+Windows), `HOME` (`USERPROFILE` on Windows) set to the step home, `VT_HOME`, `VT_ALPHAS_DIR` and
+`VT_DB_PATH` in the step home, `VT_DATA_DIR` and `VT_PROFILES_DIR` of the person (read only by
+convention, not enforced), `VT_MAX_JOBS=1`, `POLARS_MAX_THREADS` and `RAYON_NUM_THREADS`. No
+`VT_CONNECTORS_*`, no `VT_BOT_*` and no harness key.
+
+### 9.7 Limits
+
+Constants in `services/alpha_eval/step.py`:
+
+| Constant | Value | Where it holds |
+|---|---|---|
+| `CHECK_SECONDS` | 60 | every platform: the supervisor kills the step's group |
+| `BACKTEST_SECONDS` | 120 | as above |
+| `TURN_SECONDS` | 600 | as above |
+| `DATA_LIMIT_MIB` | 2048 | Linux: `RLIMIT_DATA`; a step over it fails with `MemoryError` |
+| `CPU_GRACE_SECONDS` | 5 | POSIX: `RLIMIT_CPU` soft = time + 5 s, hard one more, so a step dies even when its supervisor died |
+| `NICE` | 10 | POSIX: `os.nice` |
+| `THREADS` | 2 | `POLARS_MAX_THREADS`, `RAYON_NUM_THREADS`; `VT_MAX_JOBS=1` |
+| `MAX_ALPHAS_PER_TURN` | 3 | every platform |
+| `RESULT_LIMIT_BYTES` | 1 MiB | every platform |
+| `LOCK_WAIT_SECONDS` | 1800 | every platform; one evaluation per home at a time |
+| `STALE_SECONDS` | 900 | every platform |
+
+No limit is set above the current hard limit. When a limit cannot be set the step does not run
+and its result is `{code: "LIMITS", message}`. Windows gets the time limit only (`taskkill /F
+/T`); macOS gets the CPU and time limits but no memory limit.
+
+What the limits do not contain: file reads and writes anywhere the person may write (the data
+and profile folders included), network calls, and child processes that leave the step's
+process group (a new session): the time limit does not kill them, and each only inherits the
+per-process CPU and memory limits, which do not add up across processes. A backtest that needs
+more than 2 GiB ends `failed`; the person can still run it by hand.

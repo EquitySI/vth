@@ -1,6 +1,14 @@
 [
   {
+    "name": "alphas auto-eval",
+    "stream": false
+  },
+  {
     "name": "alphas delete",
+    "stream": false
+  },
+  {
+    "name": "alphas evals",
     "stream": false
   },
   {

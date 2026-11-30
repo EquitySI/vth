@@ -181,6 +181,11 @@ localhost.
 
 - Alphas: catalog with description, parameters, lookback, tags, source file; load errors shown at
   the top; "Backtest this" link.
+- Alphas also holds the auto-eval switch ([Spec 29](29_CHAT_HARNESSES.md) section 9), off by
+  default, with the text "Evaluating runs the alpha code an AI changed, as you, on this
+  computer." It sends `vth alphas auto-eval on` or `off` and shows the answer. The chat pages,
+  the bot chat pane and a schedule's run history show the evaluation of each turn as an Eval
+  Delta card or column (`vth alphas evals --session ID`).
 - Profiles: cards with the rules in plain words (for example "Orders below 5 USDT are dropped"); a validator panel where YAML is pasted and problems are listed by field.
 
 ### 7.5 Datasets (`/datasets`, `/datasets/[name]`)

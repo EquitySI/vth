@@ -87,6 +87,25 @@ def _portfolio_text(port: dict[str, Any]) -> str:
     )
 
 
+def _person_turns_on(env: Env) -> None:
+    """Refuse ``auto-eval on`` unless a person asks: typed on their own terminal
+    (``runner._typed_local``), or the switch of the web or desktop app (a gateway call that is
+    not from the phone). A bot, a chat turn's harness and every program that starts vth are
+    refused; the phone, the Father and member bots never reach this command."""
+    from vector_trading.cli import runner
+
+    shared = env.shared
+    if shared is not None and shared.extra.get("origin") == "local":
+        return
+    if shared is None and runner._typed_local(("on",)):
+        return
+    raise ConfigError(
+        "only a person turns evaluation on: type vth alphas auto-eval on on your own terminal, "
+        "or use the switch on the Alphas page. Bots, chat turns, the phone and programs that "
+        "start vth cannot."
+    )
+
+
 def add(app: typer.Typer) -> None:
     app.add_typer(alphas_app, name="alphas")
     app.add_typer(editor_app, name="editor")
@@ -345,6 +364,67 @@ def add(app: typer.Typer) -> None:
 
         name = alpha_service.suggest_name(env.settings)
         return Result("vt.alphas.name.v1", {"name": name}, name)
+
+    # -- evaluations of the alphas a chat turn changed (Spec 29 section 9) ---------------------
+
+    @cmd(alphas_app, "evals", "vt.alphas.evals.v1", group="alphas")
+    def alphas_evals(
+        env: Env,
+        session: Annotated[
+            str | None, typer.Option("--session", help="Only this chat session.")
+        ] = None,
+        limit: Annotated[int, typer.Option("--limit", help="1 to 200 records.")] = 50,
+    ) -> Result:
+        """The evaluations of the alpha files chat turns changed, newest first."""
+        from vector_trading.services.alpha_eval import store as evals
+        from vector_trading.services.chat import get_db_path
+
+        if not 1 <= limit <= 200:
+            raise ConfigError(f"--limit must be from 1 to 200, got {limit}.")
+        home = env.settings.home
+        db = evals.EvalStore(get_db_path(home))
+        db.mark_stale()
+        rows = [evals.public(r) for r in db.rows(session_id=session, limit=limit)]
+        on = evals.enabled(home)
+        text = render.join(
+            f"auto-eval  {'on' if on else 'off'}",
+            render.table(
+                rows,
+                [
+                    ("created_at", "Created (UTC)", "l"),
+                    ("alpha", "Alpha", "l"),
+                    ("file", "File", "l"),
+                    ("change", "Change", "l"),
+                    ("state", "State", "l"),
+                    ("reason", "Reason", "l"),
+                ],
+            ),
+        )
+        return Result("vt.alphas.evals.v1", {"enabled": on, "evals": rows}, text)
+
+    @cmd(alphas_app, "auto-eval", "vt.alphas.auto_eval.v1", group="alphas")
+    def alphas_auto_eval(
+        env: Env,
+        state: Annotated[
+            str | None, typer.Argument(help="on or off; blank shows the switch.")
+        ] = None,
+    ) -> Result:
+        """Show or set the switch that evaluates the alphas a chat turn changed."""
+        from vector_trading.services.alpha_eval import store as evals
+
+        home = env.settings.home
+        if state is not None:
+            if state not in ("on", "off"):
+                raise ConfigError(f"auto-eval takes on or off, got {state!r}.")
+            if state == "on":
+                _person_turns_on(env)
+            evals.set_enabled(home, state == "on")
+        on = evals.enabled(home)
+        text = render.join(
+            f"auto-eval  {'on' if on else 'off'}",
+            "When on, the alpha code an AI changed in a chat turn runs as you, on this computer.",
+        )
+        return Result("vt.alphas.auto_eval.v1", {"enabled": on}, text)
 
     # -- editor --------------------------------------------------------------------------------
 
