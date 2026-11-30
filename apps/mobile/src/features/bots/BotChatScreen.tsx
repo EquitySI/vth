@@ -18,7 +18,8 @@ import { argv } from "../../api/argv";
 import type { BotInfo, ChatMessage, ChatSession } from "../../api/types";
 import type { StreamHandle } from "../../api/transport";
 import { RemoteError } from "../../api/errors";
-import { initialTurn, reduce, failTransport, type Turn } from "../chat/reducer";
+import { idleTurn, initialTurn, isFinal, reduce, failTransport, stopTurn, type Turn } from "../chat/reducer";
+import { TurnStatus } from "../chat/TurnStatus";
 import { MarkdownMessage } from "../chat/markdown";
 import { Button } from "../../components/Button";
 import { Loading } from "../../components/Loading";
@@ -43,14 +44,7 @@ export function BotChatScreen() {
 
   // Input & Turn state
   const [inputText, setInputText] = useState("");
-  const [turn, setTurn] = useState<Turn>({
-    phase: "done",
-    callId: null,
-    sessionId: initialSession || null,
-    text: "",
-    message: null,
-    error: null,
-  });
+  const [turn, setTurn] = useState<Turn>(() => idleTurn(initialSession || null));
 
   const lastSentTextRef = useRef<string>("");
   const streamHandleRef = useRef<StreamHandle | null>(null);
@@ -223,10 +217,7 @@ export function BotChatScreen() {
     if (streamHandleRef.current) {
       await streamHandleRef.current.cancel();
       if (!mountedRef.current) return;
-      setTurn((prev) => ({
-        ...prev,
-        phase: "cancelled",
-      }));
+      setTurn((prev) => stopTurn(prev));
     }
   };
 
@@ -413,7 +404,7 @@ export function BotChatScreen() {
         })}
 
         {/* Streaming Turn Display */}
-        {turn.phase !== "done" && (turn.text || turn.phase !== "sending" || turn.error) ? (
+        {turn.startedAt !== null && turn.phase !== "done" && (turn.text || !isFinal(turn)) ? (
           <View
             style={[
               styles.messageBubbleWrapper,
@@ -480,44 +471,10 @@ export function BotChatScreen() {
                   </Text>
                 </View>
               ) : null}
-
-              {/* Error Display Verbatim */}
-              {turn.phase === "failed" && turn.error ? (
-                <View style={[styles.errorContainer, { marginTop: spacing.sm }]}>
-                  <Text
-                    style={[
-                      styles.errorText,
-                      typography.body,
-                      { color: colors.danger, fontWeight: "600" },
-                    ]}
-                    testID="chat-error-message"
-                  >
-                    {turn.error}
-                  </Text>
-                  <TouchableOpacity
-                    onPress={handleRetry}
-                    accessibilityRole="button"
-                    accessibilityLabel="Retry sending message"
-                    testID="retry-button"
-                    style={[
-                      styles.retryButton,
-                      {
-                        backgroundColor: colors.surfaceSubtle,
-                        borderColor: colors.border,
-                        minHeight: minTouchTarget,
-                        marginTop: spacing.sm,
-                      },
-                    ]}
-                  >
-                    <Text style={[typography.body, { color: colors.primary, fontWeight: "600" }]}>
-                      {t.common.retry}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
             </View>
           </View>
         ) : null}
+        <TurnStatus turn={turn} onRetry={handleRetry} />
       </ScrollView>
 
       {/* Input / Control Bar (hidden or disabled if bot deleted or disabled) */}

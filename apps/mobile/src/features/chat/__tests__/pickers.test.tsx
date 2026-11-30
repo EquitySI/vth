@@ -31,13 +31,13 @@ describe("ChatPickers (Spec 30 Section 6.10.9)", () => {
     jest.clearAllMocks();
   });
 
-  it("filters harnesses to ready, detected and enabled only, and never displays path or extra_args", async () => {
+  it("lists every harness, disables one that is not ready with its reason, and never displays path or extra_args", async () => {
     (mockTransport.run as jest.Mock).mockImplementation((args: string[]) => {
       if (args[0] === "chat" && args[1] === "harnesses") {
         return Promise.resolve({
           ok: true,
           schema: "vt.chat.harnesses.v1",
-          data: [
+          data: { items: [
             {
               name: "agy",
               display_name: "Antigravity",
@@ -74,10 +74,10 @@ describe("ChatPickers (Spec 30 Section 6.10.9)", () => {
               extra_args: [],
               version: null,
               default_model: "gpt-4",
-              login_hint: null,
+              login_hint: "codex login",
               last_turn: null,
             },
-          ],
+          ] },
         } as Envelope);
       }
       if (args[0] === "chat" && args[1] === "models") {
@@ -122,7 +122,7 @@ describe("ChatPickers (Spec 30 Section 6.10.9)", () => {
     const onModelChange = jest.fn();
     const onReasoningChange = jest.fn();
 
-    const { getByTestId, queryByText, queryByTestId, getByText } = await renderWithTheme(
+    const { getByTestId, queryByText, queryByTestId, getByText, getAllByText } = await renderWithTheme(
       <ChatPickers
         selectedHarness="agy"
         selectedModel="gemini-3.8-flash-low"
@@ -144,9 +144,17 @@ describe("ChatPickers (Spec 30 Section 6.10.9)", () => {
     await waitFor(() => {
       // Ready harness displayed
       expect(getByText(/Antigravity/)).toBeTruthy();
-      // Disabled / not_detected harnesses not in list
-      expect(queryByText(/Claude Code/)).toBeNull();
-      expect(queryByText(/Codex/)).toBeNull();
+      // A harness that is not ready is listed, disabled, with "Set up on your PC" and its login hint
+      expect(getByText(/Claude Code/)).toBeTruthy();
+      expect(getByText(/Codex/)).toBeTruthy();
+      expect(getByTestId("harness-option-claude").props.accessibilityState.disabled).toBe(true);
+      expect(getByTestId("harness-option-codex").props.accessibilityState.disabled).toBe(true);
+      expect(getByTestId("harness-option-agy").props.accessibilityState.disabled).toBe(false);
+      expect(getAllByText("Set up on your PC")).toHaveLength(2);
+      expect(getByText("Sign in on the PC with: codex login")).toBeTruthy();
+      expect(getByText("Sign-in: see the CLI's own guide.")).toBeTruthy();
+      expect(getByText("Not found on the PC")).toBeTruthy();
+      expect(getByText("Turned off on the PC")).toBeTruthy();
       // Neither path nor extra_args displayed
       expect(queryByText(/\/secret\/path\/to\/agy/)).toBeNull();
       expect(queryByText(/--secret-arg/)).toBeNull();
@@ -161,7 +169,7 @@ describe("ChatPickers (Spec 30 Section 6.10.9)", () => {
       if (args[0] === "chat" && args[1] === "harnesses") {
         return Promise.resolve({
           ok: true,
-          data: [{ name: "agy", display_name: "Antigravity", status: "ready", detected: true, enabled: true }],
+          data: { items: [{ name: "agy", display_name: "Antigravity", status: "ready", detected: true, enabled: true }] },
         });
       }
       if (args[0] === "chat" && args[1] === "models") {
@@ -248,7 +256,7 @@ describe("ChatPickers (Spec 30 Section 6.10.9)", () => {
       if (args[0] === "chat" && args[1] === "harnesses") {
         return Promise.resolve({
           ok: true,
-          data: [{ name: "claude", display_name: "Claude Code", status: "ready", detected: true, enabled: true }],
+          data: { items: [{ name: "claude", display_name: "Claude Code", status: "ready", detected: true, enabled: true }] },
         });
       }
       if (args[0] === "chat" && args[1] === "models") {

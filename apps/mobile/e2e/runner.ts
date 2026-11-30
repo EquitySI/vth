@@ -10,6 +10,7 @@ import { RemoteError, unwrap } from "../src/api/errors";
 import type { CliEvent, Envelope, Transport } from "../src/api/transport";
 import type { BotsList, ChatSession, SchedulesList, SendResult } from "../src/api/types";
 import { normalizeCrockfordCode, parsePairLink } from "../src/features/pair/link";
+import { harnessItems, isReady, pickHarness } from "../src/features/chat/harness";
 import {
   cancelCall,
   checkAudit,
@@ -88,6 +89,22 @@ async function main(): Promise<void> {
   check(page.items.length >= 1, "runs list returned no items");
   milestone("runs", { total: page.total, items: page.items.length, first: page.items[0].id });
 
+  // The harness list as the phone's picker reads it (Spec 30 §6.10.9): `data.items`, every
+  // harness with its readiness, and the fake `claude` is the one the choice rule picks.
+  const harnesses = harnessItems(unwrap(await transport.run(argv.chatHarnessesList())));
+  check(harnesses.length >= 1, "chat harnesses list returned no data.items");
+  check(
+    harnesses.every((h) => "login_hint" in h && "last_turn" in h),
+    "a harness row has no login_hint or last_turn"
+  );
+  const claude = harnesses.find((h) => h.name === "claude");
+  check(claude !== undefined && isReady(claude), "the fake claude harness is not ready");
+  check(pickHarness(harnesses, "claude") === "claude", "the choice rule did not keep claude");
+  milestone("chat: harnesses list ok", {
+    total: harnesses.length,
+    ready: harnesses.filter(isReady).map((h) => h.name),
+  });
+
   const chat = await sendChat(transport, chatText, "claude");
   check(chat.callId !== null, "chat send had no call id");
   check(chat.envelope.ok, "chat send failed");
@@ -102,6 +119,28 @@ async function main(): Promise<void> {
     deltas: chat.deltas.length,
     schema: chat.envelope.schema,
   });
+
+  // The sessions list as the phone's chat tab reads it: `data.items` holds the new session.
+  const sentSession = (unwrap(chat.envelope) as SendResult).session?.id;
+  check(typeof sentSession === "string", "chat send returned no session id");
+  const sessionsList = unwrap(
+    (await transport.run(argv.chatSessionsList(100))) as Envelope<{ items?: unknown }>
+  );
+  check(Array.isArray(sessionsList.items), "chat sessions list returned no data.items array");
+  check(
+    (sessionsList.items as ChatSession[]).some((s) => s.id === sentSession),
+    "chat sessions list does not hold the sent session"
+  );
+  milestone("chat: sessions list ok", {
+    total: sessionsList.items.length,
+    session_id: sentSession,
+  });
+
+  // After a good turn the harness row carries it, so the phone can show readiness.
+  const after = harnessItems(unwrap(await transport.run(argv.chatHarnessesList())));
+  const lastTurn = after.find((h) => h.name === "claude")?.last_turn;
+  check(lastTurn?.ok === true, "the claude harness row has no good last_turn after the send");
+  milestone("chat: harness last_turn ok", { ok: lastTurn.ok, code: lastTurn.code });
 
   const slow = startSlowChat(transport, slowText, "claude");
   await slow.waitForFirstDelta();

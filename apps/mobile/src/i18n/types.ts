@@ -491,6 +491,18 @@ export interface Translations {
     customModelEmpty: string;
     customModelDash: string;
     customModelTooLong: string;
+    sending: string;
+    workingFor: (seconds: number) => string;
+    workedFor: (seconds: number) => string;
+    notSent: string;
+    setUpOnPc: string;
+    signInWith: (command: string) => string;
+    noLoginHint: string;
+    noReadyHarness: string;
+    statusNotDetected: string;
+    statusDisabled: string;
+    statusPlanned: string;
+    lastFailed: (reason: string) => string;
   };
   pair: {
     subtitle: string;

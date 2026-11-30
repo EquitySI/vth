@@ -12,6 +12,7 @@ import {
   Modal,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useTheme } from "../../theme/ThemeProvider";
 import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
@@ -19,9 +20,11 @@ import { argv } from "../../api/argv";
 import type { ChatMessage, ChatSession } from "../../api/types";
 import type { StreamHandle } from "../../api/transport";
 import { RemoteError } from "../../api/errors";
-import { initialTurn, reduce, failTransport, type Turn } from "./reducer";
+import { idleTurn, initialTurn, isFinal, reduce, failTransport, stopTurn, type Turn } from "./reducer";
+import { TurnStatus } from "./TurnStatus";
 import { MarkdownMessage } from "./markdown";
 import { ChatPickers } from "./pickers";
+import { HARNESS_KEY } from "./harness";
 import { Button } from "../../components/Button";
 import { Loading } from "../../components/Loading";
 import { ErrorState } from "../../components/ErrorState";
@@ -41,20 +44,14 @@ export function SessionScreen() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Pickers state for harness/model/reasoning
-  const [selectedHarness, setSelectedHarness] = useState<string>("agy");
+  // Empty until the pickers choose: the last used ready harness, else the first ready one, else none.
+  const [selectedHarness, setSelectedHarness] = useState<string>("");
   const [selectedModel, setSelectedModel] = useState<string>("");
   const [selectedReasoning, setSelectedReasoning] = useState<string | null>(null);
 
   // Input & Turn state
   const [inputText, setInputText] = useState("");
-  const [turn, setTurn] = useState<Turn>({
-    phase: "done",
-    callId: null,
-    sessionId,
-    text: "",
-    message: null,
-    error: null,
-  });
+  const [turn, setTurn] = useState<Turn>(() => idleTurn(sessionId));
   const lastSentTextRef = useRef<string>("");
   const streamHandleRef = useRef<StreamHandle | null>(null);
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
@@ -145,17 +142,21 @@ export function SessionScreen() {
     }
 
     const currentSessionId = sessionId;
+    if (!currentSessionId && !selectedHarness) return;
+    if (selectedHarness) {
+      void AsyncStorage.setItem(HARNESS_KEY, selectedHarness).catch(() => undefined);
+    }
     const initial = initialTurn(currentSessionId);
     setTurn(initial);
 
     const sendArgv = !currentSessionId
       ? argv.chatSendNew(textToSend, {
-          harness: selectedHarness,
+          harness: selectedHarness || undefined,
           model: selectedModel || undefined,
           reasoning: selectedReasoning || undefined,
         })
       : argv.chatSendExisting(currentSessionId, textToSend, {
-          harness: selectedHarness,
+          harness: selectedHarness || undefined,
           model: selectedModel || undefined,
           reasoning: selectedReasoning || undefined,
         });
@@ -200,10 +201,7 @@ export function SessionScreen() {
     if (streamHandleRef.current) {
       await streamHandleRef.current.cancel();
       if (!mountedRef.current) return;
-      setTurn((prev) => ({
-        ...prev,
-        phase: "cancelled",
-      }));
+      setTurn((prev) => stopTurn(prev));
     }
   };
 
@@ -250,7 +248,8 @@ export function SessionScreen() {
   const titleText = sessionDetail?.title || t.chat.newSession;
   const isInputEmpty = !inputText || !inputText.trim();
   const isInputTooLong = inputText.length > 65536;
-  const isSendDisabled = isInputEmpty || isInputTooLong || isSendingOrStreaming;
+  const noHarness = !sessionId && !selectedHarness;
+  const isSendDisabled = isInputEmpty || isInputTooLong || isSendingOrStreaming || noHarness;
 
   return (
     <KeyboardAvoidingView
@@ -394,7 +393,7 @@ export function SessionScreen() {
         })}
 
         {/* Streaming Turn Display */}
-        {turn.phase !== "done" && (turn.text || turn.phase !== "sending" || turn.error) ? (
+        {turn.startedAt !== null && turn.phase !== "done" && (turn.text || !isFinal(turn)) ? (
           <View
             style={[
               styles.messageBubbleWrapper,
@@ -461,44 +460,10 @@ export function SessionScreen() {
                   </Text>
                 </View>
               ) : null}
-
-              {/* Error Display verbatim */}
-              {turn.phase === "failed" && turn.error ? (
-                <View style={[styles.errorContainer, { marginTop: spacing.sm }]}>
-                  <Text
-                    style={[
-                      styles.errorText,
-                      typography.body,
-                      { color: colors.danger, fontWeight: "600" },
-                    ]}
-                    testID="chat-error-message"
-                  >
-                    {turn.error}
-                  </Text>
-                  <TouchableOpacity
-                    onPress={handleRetry}
-                    accessibilityRole="button"
-                    accessibilityLabel="Retry sending message"
-                    testID="retry-button"
-                    style={[
-                      styles.retryButton,
-                      {
-                        backgroundColor: colors.surfaceSubtle,
-                        borderColor: colors.border,
-                        minHeight: minTouchTarget,
-                        marginTop: spacing.sm,
-                      },
-                    ]}
-                  >
-                    <Text style={[typography.body, { color: colors.primary, fontWeight: "600" }]}>
-                      {t.common.retry}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
             </View>
           </View>
         ) : null}
+        <TurnStatus turn={turn} onRetry={handleRetry} />
       </ScrollView>
 
       {/* Input / Control Bar */}
