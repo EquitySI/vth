@@ -666,6 +666,8 @@ def add(app: typer.Typer) -> None:
         req_env: dict[str, str] | None = None
         notice: str | None = None
         extra_args = list(h_cfg.extra_args) if h_cfg else []
+        shared_origin = env.shared.extra.get("origin") if env.shared is not None else None
+        origin = str(shared_origin) if shared_origin is not None else origin_of(os.environ)
         if bot_obj is not None:
             from vector_trading.services.bots.instructions import materialize
             from vector_trading.services.bots.paths import bot_dir, bots_root
@@ -673,13 +675,6 @@ def add(app: typer.Typer) -> None:
             root = bots_root(home)
             b_dir = bot_dir(root, bot_obj.id)
             notice = materialize(root, bot_obj.id, driver.instruction_file)
-            origin: str | None = None
-            if env.shared is not None:
-                shared_origin = env.shared.extra.get("origin")
-                if shared_origin is not None:
-                    origin = str(shared_origin)
-            if origin is None:
-                origin = origin_of(os.environ)
             req_cwd = b_dir
             req_env = {
                 "VT_HOME": str(home.resolve()),
@@ -704,6 +699,15 @@ def add(app: typer.Typer) -> None:
             cancel_token=env.cancel,
             cwd=req_cwd,
             env=req_env,
+        )
+        from vector_trading.services.alpha_eval import turn as alpha_eval
+
+        watch = alpha_eval.watch(
+            env.settings,
+            bot=bot_obj.id if bot_obj is not None else None,
+            origin=origin,
+            caller=os.environ.get("VT_BOT_ID"),
+            schedule_id=schedule,
         )
         full_reply = ""
         conversation_id: str | None = sess.conversation_id
@@ -744,10 +748,14 @@ def add(app: typer.Typer) -> None:
             reasoning=selected_reasoning,
         )
 
+        evaluation = alpha_eval.finish(
+            watch, session_id=sess.id, message_id=asst_msg.id, reap=env.shared is not None
+        )
         result_data = {
             "session": final_sess.to_dict(),
             "message": asst_msg.to_dict(),
             "conversation_id": conversation_id,
             "usage": usage,
+            "evaluation": None if origin == "remote" else evaluation,
         }
         return Result("vt.chat.send.v1", result_data, full_reply)
