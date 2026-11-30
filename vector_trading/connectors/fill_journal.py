@@ -14,11 +14,13 @@ with fills moves ``cursor`` to the page's cursor and ``anchor`` to its last fill
 ``cursor`` is a claim: every fill with ``at`` in [``since``, ``read_through``] is stored (``since``
 ``null``: from the oldest). ``since`` is each venue's reach (``_claim``); a connector without one
 claims nothing. ``bytes`` and ``sha256`` cover the journal's first bytes when the state was
-written, and ``excused`` lists the offsets of cut lines this code ended with a newline. A journal
-shorter than ``bytes`` makes the state read as empty, as does an unreadable state; a state of
-another version is left alone. ``state()`` claims nothing when those bytes changed or hold an
-unreadable line that is not excused. Files are read with ``lseek`` and ``read``, which POSIX and
-Windows both have.
+written, and ``excused`` lists the offsets of cut lines this code ended with a newline. The state is
+judged against the journal before any append: when the covered bytes are shorter, changed or
+hold an unreadable line that is not excused, ``state()`` is empty and no later read writes a
+state over it (a missing journal starts over from empty). A new cover is only ever built by
+extending a cover that verified, from the bytes on disk. An unreadable state reads as empty; a
+state of another version is left alone. Files are read with ``lseek`` and ``read``, which POSIX
+and Windows both have.
 """
 
 from __future__ import annotations
@@ -96,7 +98,6 @@ class _Tail:
     offset: int = 0
     last: bytes = b""
     ids: set[str] = field(default_factory=set)
-    digest: Any = field(default_factory=hashlib.sha256)
 
 
 _TAILS: dict[Path, _Tail] = {}
@@ -227,12 +228,22 @@ class FillJournal:
         return sorted(fills.values(), key=lambda row: _time(row["at"])), unreadable
 
     def state(self) -> FillState:
-        """The stored read position. It claims nothing when the journal bytes the state covers
-        changed or hold an unreadable line it does not excuse; empty when it cannot be trusted."""
+        """The stored read position; empty when the journal bytes it covers are shorter,
+        changed, or hold an unreadable line it does not excuse."""
         state, cover, _ = self._load()
-        if state.read_through is None or self._intact(cover):
+        if state == _EMPTY:
             return state
-        return replace(state, since=None, read_through=None)
+        try:
+            descriptor = os.open(self.path, os.O_RDONLY | _OPEN)
+        except OSError:
+            return _EMPTY
+        try:
+            intact = _verified(descriptor, cover, os.fstat(descriptor).st_size) is not None
+        except OSError:
+            intact = False
+        finally:
+            os.close(descriptor)
+        return state if intact else _EMPTY
 
     def record_locked(self, cursor: str | None, page: FillsPage, read_at: datetime) -> int:
         """Append the page's new fills, then apply the chain rule; the caller holds ``lock``.
@@ -245,6 +256,7 @@ class FillJournal:
         if os.name == "posix":
             with contextlib.suppress(OSError):
                 root.chmod(0o700)
+        old, cover, writable = self._load()
         created = not os.path.lexists(self.path)
         flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | _OPEN
         descriptor = os.open(self.path, flags, 0o600)
@@ -260,20 +272,29 @@ class FillJournal:
             for fill in page.fills:
                 if fill.fill_id not in tail.ids and fill.fill_id not in fresh:
                     fresh[fill.fill_id] = _line(fill.to_dict(), read_at)
-            repaired = None
+            new = _next(self.connector, old, cursor, page, read_at)
+            repaired = torn if fresh else None
+            digest = None
+            if writable and ((new is not None and new != old) or repaired is not None):
+                digest = _verified(descriptor, cover, info.st_size)
             if fresh:
-                repaired = torn
                 _write_all(
                     descriptor, (b"\n" if torn is not None else b"") + b"".join(fresh.values())
                 )
                 os.fsync(descriptor)
                 if created and os.name == "posix":
                     _sync_folder(root)
-                tail, _ = self._scan(descriptor, os.fstat(descriptor))
-            cover = _Cover(tail.offset, tail.digest.hexdigest())
+                self._scan(descriptor, os.fstat(descriptor))
+            if digest is not None:
+                excused = set(cover.excused)
+                if repaired is not None and repaired >= cover.size:
+                    excused.add(repaired)
+                end = os.fstat(descriptor).st_size
+                cover = _extend(descriptor, digest, cover.size, end, excused)
         finally:
             os.close(descriptor)
-        self._advance(cursor, page, read_at, cover, repaired)
+        if digest is not None:
+            self._write_state(old if new is None else new, cover)
         return len(fresh)
 
     def _scan(self, descriptor: int, info: os.stat_result) -> tuple[_Tail, int | None]:
@@ -286,7 +307,6 @@ class FillJournal:
             if not whole:
                 torn = offset
                 break
-            tail.digest.update(raw + b"\n")
             tail.offset = offset + len(raw) + 1
             row = _parse(raw)
             if row is not None:
@@ -303,43 +323,7 @@ class FillJournal:
         start = tail.offset - len(tail.last)
         return _read_at(descriptor, start, len(tail.last)) == tail.last
 
-    def _intact(self, cover: _Cover) -> bool:
-        """Whether the first ``cover.size`` bytes still have their digest and no unreadable line
-        but the excused ones."""
-        try:
-            descriptor = os.open(self.path, os.O_RDONLY | _OPEN)
-        except OSError:
-            return False
-        digest = hashlib.sha256()
-        try:
-            for offset, raw, whole in _lines(descriptor, 0, cover.size):
-                if not whole:
-                    return False
-                digest.update(raw + b"\n")
-                if offset not in cover.excused and _parse(raw) is None:
-                    return False
-        except OSError:
-            return False
-        finally:
-            os.close(descriptor)
-        return digest.hexdigest() == cover.sha256
-
-    def _advance(
-        self,
-        cursor: str | None,
-        page: FillsPage,
-        read_at: datetime,
-        cover: _Cover,
-        repaired: int | None,
-    ) -> None:
-        old, stored, writable = self._load()
-        if not writable:
-            return
-        new = _next(self.connector, old, cursor, page, read_at)
-        if (new is None or new == old) and repaired is None:
-            return
-        state = old if new is None else new
-        excused = set(stored.excused) | ({repaired} if repaired is not None else set())
+    def _write_state(self, state: FillState, cover: _Cover) -> None:
         body = {
             "v": JOURNAL_VERSION,
             "cursor": state.cursor,
@@ -348,20 +332,20 @@ class FillJournal:
             "read_through": _stamp(state.read_through),
             "bytes": cover.size,
             "sha256": cover.sha256,
-            "excused": sorted(item for item in excused if item < cover.size),
+            "excused": list(cover.excused),
         }
         atomic_write(self.state_path, (json.dumps(body, separators=(",", ":")) + "\n").encode())
 
     def _load(self) -> tuple[FillState, _Cover, bool]:
         """The stored state, what it covers, and whether it may be replaced (not when of
-        another version)."""
+        another version). With no journal it is empty: a deleted journal starts over."""
         try:
             descriptor = os.open(self.state_path, os.O_RDONLY | _OPEN)
         except OSError:
             return _EMPTY, _Cover(), True
         try:
             raw = _read_at(descriptor, 0, 1 << 16)
-            size = os.stat(self.path).st_size if os.path.lexists(self.path) else 0
+            present = os.path.lexists(self.path)
             row = json.loads(raw.decode("utf-8"))
         except (OSError, ValueError, UnicodeDecodeError, RecursionError):
             return _EMPTY, _Cover(), True
@@ -377,7 +361,7 @@ class FillJournal:
             for key in ("cursor", "anchor"):
                 if row[key] is not None and (not isinstance(row[key], str) or not row[key]):
                     raise ValueError(key)
-            if type(row["bytes"]) is not int or not 0 <= row["bytes"] <= size:
+            if type(row["bytes"]) is not int or row["bytes"] < 0:
                 raise ValueError("bytes")
             if not isinstance(row["sha256"], str) or not _SHA256.fullmatch(row["sha256"]):
                 raise ValueError("sha256")
@@ -389,8 +373,35 @@ class FillJournal:
             since, through = (_maybe_time(row[key]) for key in ("since", "read_through"))
         except ValueError:
             return _EMPTY, _Cover(), True
+        if not present:
+            return _EMPTY, _Cover(), True
         cover = _Cover(row["bytes"], row["sha256"], tuple(excused))
         return FillState(row["cursor"], through, since, row["anchor"]), cover, True
+
+
+def _verified(descriptor: int, cover: _Cover, size: int) -> Any:
+    """The digest of the first ``cover.size`` bytes when they are on disk, are whole lines,
+    hold no unreadable line but the excused ones and match ``cover.sha256``; else ``None``."""
+    if size < cover.size:
+        return None
+    digest = hashlib.sha256()
+    for offset, raw, whole in _lines(descriptor, 0, cover.size):
+        if not whole or (offset not in cover.excused and _parse(raw) is None):
+            return None
+        digest.update(raw + b"\n")
+    return digest if digest.hexdigest() == cover.sha256 else None
+
+
+def _extend(descriptor: int, digest: Any, start: int, end: int, excused: set[int]) -> _Cover:
+    """A verified cover ending at ``start`` extended over the whole lines before ``end``."""
+    size = start
+    for _, raw, whole in _lines(descriptor, start, end):
+        if not whole:
+            break
+        digest.update(raw + b"\n")
+        size += len(raw) + 1
+    kept = tuple(sorted(item for item in excused if item < size))
+    return _Cover(size, digest.hexdigest(), kept)
 
 
 def _stamp(moment: datetime | None) -> str | None:
