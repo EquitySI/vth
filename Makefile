@@ -1,4 +1,4 @@
-.PHONY: install format lint types test check check-stubs coverage-rust check-rust check-web check-apps check-all mobile-e2e clean
+.PHONY: install format lint types test check check-stubs coverage-rust check-rust check-web check-apps check-all mobile-e2e clean lock
 
 VENV_DIR ?= .venv
 VENV_BIN := $(if $(wildcard $(VENV_DIR)/bin),$(VENV_DIR)/bin/,)
@@ -38,6 +38,12 @@ types:
 test:
 	@echo "Running: $(PYTEST)"
 	@$(PYTEST)
+
+# The lock of the runtime dependencies that a release ships (docs/releasing.md). Needs uv.
+# `make lock UPGRADE=1` takes the newest versions; without it the existing pins are kept.
+lock:
+	@echo "Running: $(PYTHON) scripts/release_lock.py $(if $(UPGRADE),--upgrade,)"
+	@$(PYTHON) scripts/release_lock.py $(if $(UPGRADE),--upgrade,)
 
 # The full gate (AGENTS.md): the Rust core first, then the Python gate. Every step runs and any failure fails the target.
 check:
