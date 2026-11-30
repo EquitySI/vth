@@ -461,7 +461,9 @@ def add(app: typer.Typer) -> None:
     @cmd(data_app, "validate", "vt.data.validate.v1", group="data", gateway=False)
     def data_validate(
         env: Env,
-        target: Annotated[str, typer.Argument(help="A dataset id or a file path.")],
+        target: Annotated[
+            str, typer.Argument(help="A dataset id, or a file path (on your own terminal only).")
+        ],
         profile: Annotated[
             str | None,
             typer.Option(
@@ -472,12 +474,24 @@ def add(app: typer.Typer) -> None:
         """Check a panel file or dataset against every panel rule; list errors and warnings."""
         import polars as pl
 
+        from vector_trading.cli import runner
         from vector_trading.services import data, profiles
 
-        path = Path(target)
-        if path.is_file():
-            frame = pl.read_parquet(path) if path.suffix == ".parquet" else pl.read_csv(path)
+        if runner._typed_local((target,)):
+            path = Path(target)
+            if path.is_file():
+                frame = pl.read_parquet(path) if path.suffix == ".parquet" else pl.read_csv(path)
+            else:
+                frame = data.read_frame(env.settings, target)
         else:
+            # Any other caller names a dataset id; a path is refused before it is touched.
+            if not data.ID_RE.match(target):
+                c.local_file(
+                    target,
+                    "data validate",
+                    "FILE",
+                    "Give a dataset id, or import the file with data import - first.",
+                )
             frame = data.read_frame(env.settings, target)
         market = profiles.get_profile(env.settings, profile) if profile else None
         problems = data.panel_problems(frame, market)
@@ -500,17 +514,24 @@ def add(app: typer.Typer) -> None:
         return result
 
     @cmd(data_app, "inspect", "vt.data.inspect.v1", group="data", gateway=False)
-    def data_inspect(env: Env, path: Path) -> Result:
+    def data_inspect(
+        env: Env,
+        path: Annotated[str, typer.Argument(help="A file path (on your own terminal only).")],
+    ) -> Result:
         """Schema, rows, symbols and date range of a Parquet or CSV file."""
         import polars as pl
 
         from vector_trading.services import data
 
-        if not path.is_file():
-            raise ConfigError(f"file '{path}' does not exist.")
-        frame = pl.read_parquet(path) if path.suffix == ".parquet" else pl.read_csv(path)
+        c.local_file(
+            path, "data inspect", "PATH", "Import the file with data import - and use data show."
+        )
+        file = Path(path)
+        if not file.is_file():
+            raise ConfigError(f"file '{file}' does not exist.")
+        frame = pl.read_parquet(file) if file.suffix == ".parquet" else pl.read_csv(file)
         out: dict[str, Any] = {
-            "path": str(path),
+            "path": str(file),
             "rows": frame.height,
             "columns": [
                 {"name": n, "dtype": str(t), "nulls": frame[n].null_count()}

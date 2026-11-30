@@ -17,6 +17,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -230,6 +231,16 @@ def test_every_schema_file_but_the_error_has_a_command_run() -> None:
     assert files - {ERROR_SCHEMA} == set(SCHEMA_RUNS)
 
 
+def _typed_on_a_terminal(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> None:
+    """Make ``argv`` this process's command line on a terminal it leads: the person's own call
+    that alone may name a file (issue 459). No child process may start here."""
+    from vector_trading.cli import runner
+
+    monkeypatch.delenv("VT_BOT_ID", raising=False)
+    monkeypatch.setattr(sys, "argv", ["vth", *argv])
+    monkeypatch.setattr(runner, "_leads_terminal", lambda: True)
+
+
 @pytest.fixture
 def fresh(sample: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Cli:
     """A copy of the sample home, so that no command sees another's changes."""
@@ -241,7 +252,7 @@ def fresh(sample: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 @pytest.mark.parametrize("schema_id", sorted(SCHEMA_RUNS))
 def test_the_output_validates_against_its_schema_file(
-    schema_id: str, sample: dict[str, Any], fresh: Cli
+    schema_id: str, sample: dict[str, Any], fresh: Cli, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     if schema_id == "vt.paper.status.v1":
         fresh.data(*PAPER_START)
@@ -249,6 +260,8 @@ def test_the_output_validates_against_its_schema_file(
         (fresh.home / "profiles").mkdir(exist_ok=True)
         shutil.copy(PROFILE_FILE, fresh.home / "profiles" / PROFILE_FILE.name)
     args = _argv(SCHEMA_RUNS[schema_id], sample, fresh.home)
+    if schema_id == "vt.data.inspect.v1":
+        _typed_on_a_terminal(monkeypatch, [*args, "--json", "--home", str(fresh.home)])
     envelope = fresh.data(*args)
     assert envelope["schema"] == schema_id
     spec = resolve(args)

@@ -172,9 +172,33 @@ def home(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return root
 
 
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a shell with job control starts it, so
+# it is a person's own local call, the only caller that may name a file (issue 459).
+TERMINAL = """\
+import os, pty, sys
+out, err = os.dup(1), os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(err, 2)
+    os.execv(sys.argv[1], sys.argv[1:])
+os.close(out)
+os.close(err)
+while True:
+    try:
+        if not os.read(fd, 65536):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
 def _vth(
-    root: Path, argv: list[str], *, bot: str | None, cwd: Path
+    root: Path, argv: list[str], *, bot: str | None, cwd: Path, typed: bool = False
 ) -> subprocess.CompletedProcess[str]:
+    """``vth <argv>`` as a program starts it, or typed on a terminal with ``typed``."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("VT_")}
     env["HOME"] = str(root / "home")
     env["VT_HOME"] = str(root / "vt")
@@ -182,7 +206,13 @@ def _vth(
     if bot is not None:
         env["VT_BOT_ID"] = bot
     return subprocess.run(
-        [sys.executable, "-m", "vector_trading.cli.main", *argv],
+        [
+            *((sys.executable, "-c", TERMINAL) if typed else ()),
+            sys.executable,
+            "-m",
+            "vector_trading.cli.main",
+            *argv,
+        ],
         env=env,
         cwd=cwd,
         capture_output=True,
@@ -453,6 +483,6 @@ def test_the_user_still_chooses_the_db(paper_home: Path, work: tuple[Path, Path]
     with paper.connect(chosen):
         pass
 
-    done = _vth(paper_home, ["paper", "status", "--db", str(chosen)], bot=None, cwd=cwd)
+    done = _vth(paper_home, ["paper", "status", "--db", str(chosen)], bot=None, cwd=cwd, typed=True)
 
     assert done.returncode == 0, done.stdout + done.stderr

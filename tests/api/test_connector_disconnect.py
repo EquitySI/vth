@@ -343,15 +343,16 @@ def test_a_cancel_whose_caller_left_still_cancels(home: Path, tmp_path: Path) ->
         assert venue_log(book) == ["submit c5", "cancel c5"]
 
 
-def gateway_submit(order_id: str, path: Path) -> dict[str, Any]:
-    path.write_text(json.dumps({**LIMIT, "client_order_id": order_id}), encoding="utf-8")
-    return {"argv": ["connectors", "submit", TARGET, "--order", str(path), "--live"]}
+def gateway_submit(order_id: str) -> dict[str, Any]:
+    """The web's argv: the order on standard input (a gateway call cannot name a file)."""
+    return {
+        "argv": ["connectors", "submit", TARGET, "--order", "-", "--live"],
+        "stdin": json.dumps({**LIMIT, "client_order_id": order_id}),
+    }
 
 
 @pytest.mark.parametrize("route", ["/api/v1/cli", "/api/v1/cli/stream"])
-def test_gateway_submit_waiting_for_the_lock_is_not_sent(
-    home: Path, tmp_path: Path, route: str
-) -> None:
+def test_gateway_submit_waiting_for_the_lock_is_not_sent(home: Path, route: str) -> None:
     async def ready() -> None:
         async with ConnectorService(home, clock=lambda: T0) as svc:
             svc.add_account(TARGET, environment="sandbox", fields=CREDS, caps_currency="USDT")
@@ -361,7 +362,7 @@ def test_gateway_submit_waiting_for_the_lock_is_not_sent(
     asyncio.run(ready())
     app = create_app(load_settings({"VT_HOME": str(home)}), web_dist=home / "no_ui")
     with serve(app) as server, held_lock(home) as lock:
-        send_and_close(server.port, "POST", route, gateway_submit("g1", tmp_path / "g1.json"))
+        send_and_close(server.port, "POST", route, gateway_submit("g1"))
         refused = wait_until(lambda: bool(rows(home, "g1")), REFUSAL_WAIT)
         lock.release()
         assert wait_until(lambda: bool(rows(home, "g1")))

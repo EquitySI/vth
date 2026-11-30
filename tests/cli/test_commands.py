@@ -481,24 +481,24 @@ def test_metrics_list_and_profile_calendar(ready: Callable[..., Any], home: Path
 
 
 def test_data_validate_accepts_a_panel_and_lists_problems(
-    ready: Callable[..., Any], home: Path
+    ready: Callable[..., Any], home: Path, local: Callable[..., Any]
 ) -> None:
     assert ok(ready("data", "validate", "sample_panel", "--json"))["valid"] is True
     bad = home / "bad.csv"
     bad.write_text("datetime,symbol,close\n2024-01-01T00:00:00Z,A,1\n")
-    out = ready("data", "validate", str(bad), "--json")
+    out = local("data", "validate", str(bad), "--json")
     assert out.code == 1
     assert out.json()["data"]["valid"] is False and out.json()["data"]["problems"]
 
 
 def test_signal_with_holdings_sells_what_the_alpha_no_longer_wants(
-    ready: Callable[..., Any], home: Path
+    ready: Callable[..., Any], home: Path, local: Callable[..., Any]
 ) -> None:
     base = ok(ready("signal", "-a", "sample_momentum", "-d", "sample_panel", "--json"))
     held = home / "holdings.csv"
     held.write_text("symbol,qty\nBNBUSDT,50\n")
     with_hold = ok(
-        ready(
+        local(
             "signal",
             "-a",
             "sample_momentum",
@@ -518,7 +518,7 @@ def test_signal_with_holdings_sells_what_the_alpha_no_longer_wants(
     bad = home / "bad_holdings.csv"
     bad.write_text("symbol,qty\nNOPE,1\n")
     assert (
-        ready(
+        local(
             "signal",
             "-a",
             "sample_momentum",

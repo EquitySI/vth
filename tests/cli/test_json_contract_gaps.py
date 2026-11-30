@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import socket
+import sys
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,6 +51,16 @@ def _bars(times: list[Any]) -> pl.DataFrame:
 AWARE = [datetime(2024, 1, 1, 1, tzinfo=UTC), datetime(2024, 1, 1, 2, tzinfo=UTC)]
 
 
+def _typed_on_a_terminal(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> None:
+    """Make ``argv`` this process's command line on a terminal it leads: the person's own call
+    that alone may name a file (issue 459)."""
+    from vector_trading.cli import runner
+
+    monkeypatch.delenv("VT_BOT_ID", raising=False)
+    monkeypatch.setattr(sys, "argv", ["vth", *argv])
+    monkeypatch.setattr(runner, "_leads_terminal", lambda: True)
+
+
 @pytest.mark.parametrize(
     "column",
     [
@@ -62,10 +73,11 @@ AWARE = [datetime(2024, 1, 1, 1, tzinfo=UTC), datetime(2024, 1, 1, 2, tzinfo=UTC
     ids=["utc", "other-zone", "naive", "iso-text", "with-null"],
 )
 def test_data_inspect_writes_start_and_end_as_iso_z(
-    pbt: Callable[..., Out], tmp_path: Path, column: pl.Series
+    pbt: Callable[..., Out], tmp_path: Path, column: pl.Series, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "bars.parquet"
     _bars(column.to_list()).with_columns(column.alias("datetime")).write_parquet(path)
+    _typed_on_a_terminal(monkeypatch, ["data", "inspect", str(path), "--json"])
     out = pbt("data", "inspect", str(path), "--json")
     assert out.code == 0, out.stderr
     data = out.json()["data"]
@@ -73,10 +85,11 @@ def test_data_inspect_writes_start_and_end_as_iso_z(
 
 
 def test_data_inspect_gives_null_for_times_it_cannot_read(
-    pbt: Callable[..., Out], tmp_path: Path
+    pbt: Callable[..., Out], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "bars.csv"
     _bars(["yesterday", "today"]).write_csv(path)
+    _typed_on_a_terminal(monkeypatch, ["data", "inspect", str(path), "--json"])
     out = pbt("data", "inspect", str(path), "--json")
     assert out.code == 0, out.stderr
     data = out.json()["data"]

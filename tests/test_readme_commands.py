@@ -129,11 +129,37 @@ def isolated_env(home: Path) -> dict[str, str]:
     return env
 
 
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a shell with job control starts it. A
+# README command is typed by a person, and only that call may name a file (issue 459). Standard
+# output and error stay this process's pipes.
+TERMINAL = """\
+import os, pty, sys
+out, err = os.dup(1), os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(err, 2)
+    os.execv(sys.argv[1], sys.argv[1:])
+os.close(out)
+os.close(err)
+while True:
+    try:
+        if not os.read(fd, 65536):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
 def run(argv: list[str], home: Path) -> subprocess.CompletedProcess[str]:
-    """Run ``argv`` (its first word an installed program name) in ``home``."""
+    """Run ``argv`` (its first word an installed program name) in ``home``, typed on a
+    terminal as a person types a README command."""
     return subprocess.run(
-        [program(argv[0]), *argv[1:]],
+        [sys.executable, "-c", TERMINAL, program(argv[0]), *argv[1:]],
         cwd=home,
+        stdin=subprocess.DEVNULL,
         env=isolated_env(home),
         capture_output=True,
         text=True,

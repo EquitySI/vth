@@ -248,6 +248,8 @@ def add(app: typer.Typer) -> None:
         from vector_trading.cli.commands.connectors import _run
         from vector_trading.services import live
 
+        # Read (and caller-check) the risk file before any connector or order work starts.
+        risk_config = c.read_mapping(env, risk, "--risk")
         data = _run(
             env,
             lambda service: live.run_live(
@@ -258,7 +260,7 @@ def add(app: typer.Typer) -> None:
                 dataset=dataset,
                 profile=profile,
                 params=c.parse_params(param),
-                risk=c.read_mapping(env, risk, "--risk"),
+                risk=risk_config,
                 bar=_bar(bar),
                 max_order_value=max_order_value,
                 max_orders_per_bar=max_orders_per_bar,

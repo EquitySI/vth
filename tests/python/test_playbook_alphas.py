@@ -64,7 +64,31 @@ def settings(home: Path) -> Settings:
     return load_settings({"VT_HOME": str(home)}).ensure()
 
 
-def vth(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a shell with job control starts it, so
+# it is a person's own local call, the only caller that may name a file (issue 459).
+TERMINAL = """\
+import os, pty, sys
+out, err = os.dup(1), os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(err, 2)
+    os.execv(sys.argv[1], sys.argv[1:])
+os.close(out)
+os.close(err)
+while True:
+    try:
+        if not os.read(fd, 65536):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
+def vth(home: Path, *args: str, typed: bool = False) -> subprocess.CompletedProcess[str]:
+    """``vth <args>`` as a program starts it, or typed on a terminal with ``typed``."""
     env = {
         k: v
         for k, v in os.environ.items()
@@ -72,7 +96,13 @@ def vth(home: Path, *args: str) -> subprocess.CompletedProcess[str]:
     }
     env["VT_HOME"] = str(home)
     return subprocess.run(
-        [sys.executable, "-c", "from vector_trading.cli.main import main; main()", *args],
+        [
+            *((sys.executable, "-c", TERMINAL) if typed else ()),
+            sys.executable,
+            "-c",
+            "from vector_trading.cli.main import main; main()",
+            *args,
+        ],
         capture_output=True,
         text=True,
         env=env,
@@ -142,7 +172,7 @@ def test_vth_check_with_30_samples_passes(home: Path, name: str) -> None:
 
 @pytest.mark.parametrize("name", PLAYBOOK)
 def test_vth_alphas_lint_accepts_the_file(home: Path, name: str) -> None:
-    out = vth(home, "alphas", "lint", str(ALPHAS / f"{name}.py"), "--json")
+    out = vth(home, "alphas", "lint", str(ALPHAS / f"{name}.py"), "--json", typed=True)
 
     assert out.returncode == 0, out.stdout + out.stderr
 
