@@ -489,6 +489,7 @@ def test_an_invalid_request_is_32600(feed: Feed, body: Any) -> None:
 
 
 def test_exactly_the_seven_tools_all_read_only(feed: Feed) -> None:
+    """The pin of Spec 38 section 7.3, for a key without an act grant."""
     for answer in (_modern(feed, "tools/list")[1], _legacy(feed, "tools/list", {})[1]):
         tools = answer["result"]["tools"]
         assert [tool["name"] for tool in tools] == SEVEN
