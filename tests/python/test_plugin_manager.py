@@ -1213,6 +1213,68 @@ def test_a_broken_direct_url_is_no_source(tmp_path: Path) -> None:
     assert pm._source(metadata.PathDistribution(info)) is None
 
 
+# ---------------------------------------------------------------------- hostile answers
+
+
+def test_a_hostile_name_is_shown_without_control_characters(world: World) -> None:
+    with pytest.raises(ConfigError) as error:
+        pm.install(
+            "evil\x1b[31m\nname", url=URL, commit=None, path=None, notice=print, progress=_progress
+        )
+    assert str(error.value).startswith("unknown plugin package 'evil [31m name'")
+    assert "\x1b" not in str(error.value) and "\n" not in str(error.value)
+
+
+def test_a_folder_named_like_an_option_is_passed_as_an_absolute_path(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "-e"
+    folder.mkdir()
+    (folder / "pyproject.toml").write_text(GOOD_PYPROJECT)
+    monkeypatch.chdir(tmp_path)
+    assert _install(world, path="-e")["status"] == "changed"
+    stage = [call for call in world.calls if call.kind == "stage"][0]
+    assert stage.argv[-1] == str(folder)
+    assert stage.argv[-1].startswith("/")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [f"{'z' * 40}\tHEAD\n", "--upload-pack=x\tHEAD\n", f"{SHA}\trefs/heads/main\n", "\n"],
+)
+def test_a_hostile_ls_remote_answer_is_refused(world: World, answer: str) -> None:
+    world.answers["head"] = (0, answer, "")
+    with pytest.raises(DataError) as error:
+        _install(world, url=URL)
+    assert str(error.value) == (
+        f"git could not read {URL}: it named no default branch head. Check the URL and your "
+        "git sign-in for that host."
+    )
+    assert "pip-version" not in world.kinds()
+
+
+def test_a_rewrite_answer_is_shown_without_control_characters(world: World) -> None:
+    world.get_url = "https://other.example.test/\x1b]0;x\x07o/r"
+    with pytest.raises(ConfigError) as error:
+        _install(world, url=URL)
+    assert "\x1b" not in str(error.value) and "\x07" not in str(error.value)
+
+
+def test_a_pyproject_only_in_a_subfolder_is_no_pyproject(world: World) -> None:
+    world.tree = {"sub/pyproject.toml": GOOD_PYPROJECT}
+    with pytest.raises(ConfigError) as error:
+        _install(world, url=URL, commit=SHA)
+    assert str(error.value) == f"{URL} at {SHA} has no pyproject.toml"
+    assert "stage" not in world.kinds()
+
+
+def test_a_git_error_line_never_shows_a_url_password(world: World) -> None:
+    world.answers["clone"] = (128, "", "fatal: unable to access 'https://me:hunter2@h/o/r/'\n")
+    with pytest.raises(DataError) as error:
+        _install(world, url=URL, commit=SHA)
+    assert "hunter2" not in str(error.value) and "me:" not in str(error.value)
+
+
 # ---------------------------------------------------------------------- the environment rule
 
 
