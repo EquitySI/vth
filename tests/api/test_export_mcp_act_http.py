@@ -26,6 +26,7 @@ from vector_trading.server.routes import mcp as route
 from vector_trading.services.export import Feed
 from vector_trading.services.export.act import ActStore, GrantSymbol, act_db_path
 from vector_trading.services.export.events import Change
+from vector_trading.services.export.mcp import INSTRUCTIONS
 from vector_trading.services.export_keys import KeyStore, export_dir
 from vector_trading.services.settings import load_settings
 from vector_trading.ta import clear_custom
@@ -348,3 +349,67 @@ def test_the_key_never_reaches_the_act_store_or_an_answer(setup: Setup) -> None:
         assert secret.encode() not in path.read_bytes()
     dumped = json.dumps([row.to_dict() for row in setup.act.calls(limit=500)])
     assert secret not in dumped
+
+
+# ------------------------------------------------------------- an unreadable act store
+
+
+def _legacy(client: TestClient, key: str, method: str, params: dict[str, Any]) -> Any:
+    headers = {"Authorization": f"Bearer {key}", "MCP-Protocol-Version": "2025-11-25"}
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    resp = client.post(MCP, json=body, headers=headers)
+    assert resp.status_code == 200, resp.text
+    return resp.json()["result"]
+
+
+def _assert_read_only_answers(setup: Setup, key: str) -> None:
+    client = setup.client(client=LOOPBACK)
+    assert _names(client, key) == SEVEN
+    discover = client.post(
+        MCP, json=_body("server/discover"), headers=_headers(key, "server/discover")
+    )
+    assert discover.status_code == 200, discover.text
+    assert discover.json()["result"]["instructions"] == INSTRUCTIONS
+    init = _legacy(client, key, "initialize", {"protocolVersion": "2025-11-25"})
+    assert init["instructions"] == INSTRUCTIONS
+    assert [t["name"] for t in _legacy(client, key, "tools/list", {})["tools"]] == SEVEN
+    runs = _legacy(client, key, "tools/call", {"name": "list_runs", "arguments": {}})
+    assert runs["isError"] is False and runs["structuredContent"] == {"runs": []}
+    acting = _propose(client, key)
+    assert acting.status_code == 200, acting.text
+    assert acting.json()["result"]["isError"] is True
+
+
+@pytest.mark.parametrize("granted", [False, True])
+def test_an_unreadable_act_store_leaves_the_seven_tools(
+    setup: Setup, granted: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    key = setup.key
+    if not granted:
+        _other, key = setup.keys.create("nogrant", None, [], None, datetime.now(UTC))
+    for path in setup.act.path.parent.glob("act.sqlite3*"):
+        path.unlink()
+    garbage = b"not a database " * 64
+    setup.act.path.write_bytes(garbage)
+    with caplog.at_level("WARNING"):
+        _assert_read_only_answers(setup, key)
+    assert setup.act.path.read_bytes() == garbage
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert "DatabaseError" in logged
+    assert "not a database" not in logged and key not in logged
+
+
+def test_a_store_that_cannot_be_made_leaves_the_seven_tools(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("no store at /secret/path")
+
+    monkeypatch.setattr(route, "export_auth_for", broken)
+    with caplog.at_level("WARNING"):
+        _assert_read_only_answers(setup, setup.key)
+        client = setup.client(client=LOOPBACK)
+        assert _code(_propose(client, setup.key)) == "ACT_NOT_GRANTED"
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert "OSError" in logged and "/secret/path" not in logged
+    assert setup.act.proposals() == []
