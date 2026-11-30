@@ -1,0 +1,535 @@
+# Spec 37: Plugin Packages (list, install, update, remove)
+
+| | |
+|---|---|
+| **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Not built yet. |
+| **Milestone** | M6 |
+| **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/api/plugins.ts` |
+| **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
+| **Related** | [Spec 33](33_LIVE_CONNECTORS.md) (connector entry points), [Spec 34](34_SANDBOX_LIVE_SPLIT.md) (live halves in an external package), [Spec 35](35_EXECUTION_MODEL.md) section 12 (external algorithms), [Spec 36](36_PRODUCT_NAMES.md) section 4 (package names), D-98 (release trust) |
+
+A user has one place to install the plugin packages for execution and for connectors, and sees
+whether an installed package loads into this core. `vth plugins` is that place, and the web and
+desktop Plugins page shows it. This spec fixes every name, field, step, message and exit code of
+`vth plugins` before any code is written.
+
+---
+
+## 1. Scope
+
+* **In scope.** `vth plugins list` on every surface; `vth plugins install`, `update` and `remove`
+  on a person's own terminal (Linux or macOS); a read-only Plugins page on the web and desktop app
+  that lists the packages and builds the command to copy into a terminal.
+* **Out of scope.** Writing new connectors or algorithms; any package outside the catalog
+  (section 2); a free pip requirement or `--index-url`; installs from the desktop app, the web
+  page, the gateway, bots or the phone; hash-pinned or signed plugin releases (section 13).
+* **Running processes are not refused.** A change touches only the Python environment; the result
+  says to restart (section 11).
+
+## 2. The catalog
+
+The catalog lives in `services/plugin_manager.py` and has exactly two rows. The package names are
+those of [Spec 36](36_PRODUCT_NAMES.md) section 4.
+
+| `name` | `kind` | `group` | `package` |
+|---|---|---|---|
+| `vector-trading-connectors` | `connectors` | `vector_trading.connectors` | `vector_trading_connectors` |
+| `vector-trading-exec` | `execution` | `vector_trading.execution` | `vector_trading_exec` |
+
+* `group` equals `connectors.registry.ENTRY_POINT_GROUP` for the first row and
+  `services.execution.plugins.ENTRY_POINT_GROUP` for the second.
+* **The core names no repository, host or URL** for either package (`AGENTS.md`: specs and files
+  stand alone). The person types the source every time: an `https://` git URL or a local folder.
+* Any other name is refused (section 10, "unknown name"). Names are compared PEP 503-normalized.
+
+```python
+@dataclass(frozen=True)
+class PluginSpec:
+    name: str
+    kind: Literal["connectors", "execution"]
+    group: str
+    package: str
+
+CATALOG: tuple[PluginSpec, ...]
+def find(name: str) -> PluginSpec  # ConfigError for any other name
+def list_plugins() -> dict[str, Any]  # vt.plugins.list.v1
+def install(name: str, *, url: str | None, commit: str | None, path: str | None,
+            notice: Callable[[str], None], progress: Callable[..., None]) -> dict[str, Any]
+def update(name: str, *, commit: str | None, notice: Callable[[str], None],
+           progress: Callable[..., None]) -> dict[str, Any]
+def remove(name: str, *, notice: Callable[[str], None],
+           progress: Callable[..., None]) -> dict[str, Any]
+def main(argv: list[str] | None = None) -> int  # --check [--only NAME]; run under __main__
+```
+
+## 3. `vth plugins list` (`vt.plugins.list.v1`)
+
+`vth plugins list` runs everywhere: terminal, gateway, desktop app and web page. It returns
+`{install_mode, changes, cli, items}`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `install_mode` | string | `services.updater.detect_install_mode()`: `frozen_sidecar`, `editable_git` or `pip_wheel` |
+| `changes` | string | How a person changes plugins on this machine: `"terminal"` (POSIX, not frozen), `"by_hand"` (Windows: pip by hand as `docs/cli/14_plugins.md` shows), `"none"` (`frozen_sidecar`, which wins over `"by_hand"`) |
+| `cli` | string | The absolute path of `vth` (`vth.exe` on Windows) next to `sys.executable` when that file exists, else `"vth"`. Copied commands start with it, so they change this environment |
+| `items` | list | One item per catalog row, in catalog order |
+
+Each item is `{name, kind, group, package, installed, version, source, status, error, provides}`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name`, `kind`, `group`, `package` | string | The catalog row |
+| `installed` | bool | A distribution of that name is installed in this environment |
+| `version` | string or null | Its version; null when not installed |
+| `source` | object or null | From its `direct_url.json`, below |
+| `status` | string | `ok`, `broken` (then `error` is set) or `not_installed` |
+| `error` | string or null | `"<ExceptionClass>: <message>"`, cut to 500 characters, never a traceback |
+| `provides` | list of strings | Connectors: the sorted `"<id>:<ENVIRONMENT>"` keys of the connector classes the distribution registers. Execution: the sorted algorithm names whose `algo_package` is this distribution. Names are compared PEP 503-normalized |
+
+`source` is one of (a user and password are removed from every URL):
+
+* `{"kind": "git", "url": ..., "commit": ...}`: the record has `vcs_info`;
+* `{"kind": "folder", "path": ..., "editable": bool}`: the record has `dir_info`;
+* `{"kind": "other", "url": ...}`: any other record (for example `archive_info`);
+* `null`: not installed, or no `direct_url.json` (an install from a package index).
+
+`list` reads metadata in its own process. It starts one check child (section 8) only when a
+catalog distribution is installed, so neither `vth serve` nor the CLI ever imports plugin code or
+clears its own registry. In `frozen_sidecar` it starts no child, because that `sys.executable`
+cannot run `-m`: every item is `not_installed` and `changes` is `"none"`.
+
+## 4. The three changes and the source rules
+
+```text
+vth plugins install <name> (--url <URL> [--commit <SHA>] | --path <DIR>)
+vth plugins update <name> [--commit <SHA>]
+vth plugins remove <name>
+```
+
+Each returns `vt.plugins.change.v1` (section 9). Progress stages, in order: `resolve`, `inspect`,
+`stage`, `check`, `install`, `verify`.
+
+**`--url`**
+
+* It must match `^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)+/?$` and have no `.` or
+  `..` segment. A trailing `/` is dropped. This refuses SSH, `http://`, a user, a password, a query,
+  a fragment and anything a shell or pip would split.
+* Before git fetches anything:
+  * `git --version` must be 2.31 or newer, because the git settings of section 7 need
+    `GIT_CONFIG_COUNT`;
+  * `git ls-remote --get-url <url>` must print `<url>` unchanged. It reads only local git
+    settings, so a URL that the person's `url.<base>.insteadOf` rewrites is refused.
+
+**`--commit`**
+
+* It must match `^[0-9a-f]{40}$`, and works only with `--url`.
+* Without it, `git ls-remote --exit-code <url> HEAD` (30 s) gives the default branch head. The
+  commit is shown before pip runs (section 6, step 3).
+
+**`--path`**
+
+* It must be an existing folder whose `pyproject.toml` `[project].name` (read with `tomllib`)
+  PEP 503-normalizes to `<name>`. It is used as an absolute path.
+
+**`update`**
+
+* A `git` source re-resolves `HEAD`, or takes `--commit`.
+* A non-editable `folder` source is rebuilt from its path.
+* An editable, `other` or `null` source is refused. A package that is not installed is refused.
+
+**`unchanged`**, with no clone and no pip run:
+
+* `install` or `update` names the git URL and commit already installed, and the item is `ok`;
+* `remove` names a package that is not installed.
+* A folder is always rebuilt.
+
+## 5. Who may change plugins
+
+`install`, `update` and `remove` run only when a person types them on their own terminal (Linux or
+macOS). `list` runs everywhere.
+
+* **The CLI command checks first.** Each change command first requires
+  `runner._typed_local((name,))`, and raises the terminal `ConfigError` (section 10) before it
+  imports the service. `_typed_local` needs all of: no gateway call and no `VT_BOT_ID`; a form of
+  the command in this process's own argv; and `runner._leads_terminal()`, which is true only when
+  the process leads the foreground process group of its terminal (always false on Windows).
+* **Not through the gateway.** The three changes are `gateway=False`, so `/api/v1/cli` and
+  `/api/v1/cli/stream` answer `USAGE` with `'plugins <action>' is not available through the
+  gateway.`, and `scripts/export_cli_commands.py` leaves them out of the desktop allowlist.
+* **Not from the desktop app or the web page.** Both reach the CLI as a program (an allowlist
+  child, or the gateway), which vth cannot tell from an agent. The Plugins page lists the packages
+  and builds the exact command to copy into a terminal.
+* **Bots.** The Father denies the three changes (`FATHER_DENY`, [Spec 31](31_BOT_MODE.md) section
+  5.3) and allows `plugins list`. A worker bot is refused by `VT_BOT_ID` as well.
+* **Phone.** `REFUSED` holds all four commands and `MOBILE` none
+  ([Spec 30](30_MOBILE_REMOTE.md) section 4.2).
+* **Windows.** Changes are refused; `list` works with `changes: "by_hand"`, and
+  `docs/cli/14_plugins.md` shows the pip command:
+  `python -m pip install --no-deps "vector-trading-exec @ git+https://<host>/<owner>/<repo>@<commit>"`,
+  then `vth plugins list`.
+* **Guard rail, not a wall.** An agent that drives a pty shell with job control passes
+  `_typed_local`, as it does for `--unsafe-imports` ([Spec 31](31_BOT_MODE.md) section 4.2).
+
+## 6. The steps of a change
+
+Every process call goes through `_run` (section 7). `<tmp>` is a new temporary folder removed at
+the end. `<requirement>` is `"<name> @ git+<url>@<commit>"` or the absolute folder path.
+
+1. **Gate.** The CLI check of section 5. Then the service checks the catalog name and refuses
+   `frozen_sidecar`. It then takes
+   `FileLock(Path.home() / ".vector-trading" / "plugins" / f"{sha256(sys.prefix)[:16]}.lock").try_acquire()`
+   (`services/bots/_lock.py`) without waiting: one lock per Python environment, released in
+   `finally`.
+2. **Resolve** (`resolve`). `[sys.executable, "-m", "pip", "--version"]` must succeed. For a URL,
+   the git version and rewrite checks of section 4 run, then the commit is resolved.
+3. **Inspect** (`inspect`), before pip runs.
+   * For a URL:
+     * `git clone --filter=blob:none --no-checkout --quiet <url> <tmp>/look` (300 s);
+     * if `git -C <tmp>/look cat-file -e <commit>^{commit}` fails,
+       `git -C <tmp>/look fetch --quiet --filter=blob:none origin <commit>`;
+     * then `git -C <tmp>/look ls-tree -r --full-tree -z <commit>` and
+       `git -C <tmp>/look show <commit>:pyproject.toml`, which fetches that one file from the same
+       host.
+     * Nothing is checked out, so no git filter runs.
+   * For a folder: read `<path>/pyproject.toml` and list `<path>`.
+   * Refuse a submodule entry (mode `160000`) or a root `.gitmodules`. Apply the build rule
+     (section 7) and the `[project].name` rule.
+   * Then the notice `<name>: <url> at <commit>` (or `<name>: folder <path>`) is printed, still
+     before pip runs.
+4. **Stage** (`stage`).
+   `[sys.executable, "-m", "pip", "install", "--no-deps", "--no-input", "--disable-pip-version-check", "--target", <tmp>/stage, <requirement>]`,
+   900 s.
+5. **Stage rule.** The stage holds exactly `<package>/` and one `<package>-<version>.dist-info/`.
+   In both catalog rows the dist-info prefix equals the package name. Anything else
+   (`vector_trading/`, `bin/`, a second package) gives `check_failed` naming the extra entries,
+   because a package could ship files that replace core modules.
+6. **Check** (`check`). The check child (section 8) runs with `<tmp>/stage` first on
+   `PYTHONPATH`. It must report `ok` with the staged version and commit, else `check_failed` with
+   its error. The environment has not changed.
+7. **Install** (`install`). The step 4 argv with `--force-reinstall` in place of
+   `--target <tmp>/stage`, 900 s.
+8. **Verify** (`verify`). The check child without the stage must report `ok` with the same version
+   and commit. Otherwise a `DataError` names what is installed and the child's error (section 10,
+   "verify fails").
+9. **Remove.** After the lock, `[sys.executable, "-m", "pip", "uninstall", "-y", "--disable-pip-version-check", <name>]`
+   runs (120 s). The check child must then report `not_installed`.
+
+| Call | Timeout |
+|---|---|
+| `git --version`, `git ls-remote --get-url` | 30 s |
+| `git ls-remote --exit-code <url> HEAD` | 30 s |
+| inspect clone, `cat-file`, `fetch`, `ls-tree`, `show` | 300 s |
+| `pip --version` | 30 s |
+| pip stage, pip install | 900 s (`updater.PIP_TIMEOUT_SECONDS`) |
+| pip uninstall | 120 s |
+| check child | 60 s |
+
+**Rejected:** install first and roll back on a failed check. Roll-back cannot restore a folder
+source, or a commit that is gone from the remote, and the environment is broken in between.
+Staging changes nothing until the build has passed.
+
+## 7. The environment rule, the git settings and the build rule
+
+### 7.1 One process seam
+
+```python
+def _run(argv: list[str], *, timeout: float, cwd: Path | None = None,
+         extra_env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]
+```
+
+It calls `subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+timeout=timeout, cwd=cwd, env=..., check=False)`. `OSError` and `TimeoutExpired` become
+`DataError`. Tests replace this one function.
+
+### 7.2 The environment rule
+
+The environment is `_child_env(os.environ)`, plus `extra_env`. `_child_env(base) -> dict[str, str]`:
+
+* drops every `VT_*` variable: vth's credential overrides live there
+  (`VT_CONNECTORS_KEY`, `VT_CONNECTORS_<CONNECTOR>_<FIELD>`);
+* drops `GIT_ALLOW_PROTOCOL` and `GIT_CONFIG_PARAMETERS`, because either one overrides the git
+  settings below;
+* drops `GIT_PROTOCOL_FROM_USER`, because a `0` would refuse the main clone;
+* drops any `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`;
+* adds `GIT_TERMINAL_PROMPT=0` and the git settings of 7.3.
+
+Everything else passes: `HOME`, the proxy variables, pip's and git's own settings. The person's
+other environment variables are not hidden from the build or the check child.
+
+### 7.3 Git settings
+
+They are set as `GIT_CONFIG_COUNT=6` with `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, so every
+git process that vth or pip starts reads them, and they take precedence over the person's global
+and system config. `GIT_PROTOCOL = "https"` names the one allowed protocol; it is read at call
+time, and the functional tests set `"file"`.
+
+| Setting | Value | Effect |
+|---|---|---|
+| `protocol.allow` | `never` | every protocol not named below is refused |
+| `protocol.https.allow` | `user` | https works for the fetches vth and pip ask for. Git marks submodule fetches as not from the user, so every submodule is refused before it connects, whatever its URL: another host, a relative path, ssh or file |
+| `http.followRedirects` | `false` | a redirect fails instead of moving git to another host |
+| `filter.lfs.process`, `filter.lfs.smudge` | empty | git never starts git-lfs |
+| `filter.lfs.required` | `true` | checking out a file marked `filter=lfs` fails instead of installing a pointer file |
+
+The person's proxy, credential helpers, hooks and git filters other than Git LFS still apply. A
+repository can name such a filter in `.gitattributes`, even only on its default branch, which pip
+checks out before the commit and vth does not inspect.
+
+### 7.4 The build rule
+
+It is checked in step 3 for both sources, so that pip downloads `setuptools` and nothing else for
+the build. `--no-deps` does not limit the build: build requirements, a direct-URL requirement,
+`setup_requires` and an in-tree backend each make pip fetch or run more.
+
+* `[build-system].requires` is exactly one requirement, `setuptools>=N` with N at least 77,
+  optionally followed by `,<M` (spaces ignored). No other name, extra, marker or URL.
+* `[build-system].build-backend` is `setuptools.build_meta`, and there is no `backend-path`.
+* The source root has no `setup.py` and no `setup.cfg`.
+* A missing `[build-system]` is refused.
+
+The build can still run the package's own code (setuptools may import it for a dynamic version),
+and the check and every later load do. vth does not limit what that code sends (section 12).
+
+## 8. The check child
+
+* argv: `[sys.executable, "-P", "-m", "vector_trading.services.plugin_manager", "--check"]`, plus
+  `--only <name>` for a change; 60 s.
+* Its working folder is a new empty temp folder. With `-P`, neither a checkout nor a stray module
+  can shadow the installed copy.
+* It loads plugin code with stdout sent to stderr (`contextlib.redirect_stdout`). Its last stdout
+  line is one JSON list of items (the item shape of section 3).
+* If it prints no report, each item it was asked about is `broken` with
+  `the check printed no report`. A timeout gives `the check took longer than 60 s`.
+* **Connectors:** `registry.clear()`, then `registry.register_all(entry.load())` for each entry
+  point the distribution declares in the group, which gives `provides`; then `registry.clear()` and
+  `registry.describe_all()`. This loads the built-ins and every package, and fails on a colliding
+  half, naming its package. A `contract_revision` outside the core's range is `broken`.
+* **Execution:** `services.execution.plugins.discover_algos()`. An `ExecutionPluginError` makes the
+  item `broken` with its message. `provides` comes from `algo_package`.
+* A distribution installed without an entry point in its group is `broken`:
+  `<name> declares no entry point in <group>`.
+* An error is `"<ExceptionClass>: <message>"`, cut to 500 characters, never a traceback.
+
+## 9. `vt.plugins.change.v1` and exit codes
+
+Each change returns `{action, name, before, after, status, error, restart_required}`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `action` | string | `install`, `update` or `remove` |
+| `name` | string | The catalog name |
+| `before`, `after` | object or null | `{"version", "commit"}` (`commit` is null for a folder), or null when not installed |
+| `status` | string | `changed`, `unchanged` or `check_failed` |
+| `error` | string or null | The check child's error when `check_failed` |
+| `restart_required` | bool | True only for `changed` |
+
+| Outcome | Exit code |
+|---|---|
+| `changed`, `unchanged` | 0 |
+| `check_failed` (the environment is as it was; `Result.exit_code = 1`) | 1 |
+| a refusal of section 10 (`ConfigError` or `DataError`) | 1 |
+
+Text output: `list` prints a table of name, kind, status, version, source and provides, then each
+error; a change prints a `key  value` block. `--json` and `--ndjson` follow
+[Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 2; the changes stream progress (`stream=True`) and
+the notice of step 3 is a `notice` event with `--ndjson`.
+
+## 10. Refusals
+
+Every row is a `ConfigError` (exit 1) except the last six, which are `DataError` (exit 1).
+`<source>` is the folder, or `<url> at <commit>`:
+
+| When | Message |
+|---|---|
+| not typed on the person's own terminal | `vth plugins <action> runs only when a person types it on their own terminal (Linux or macOS); the gateway, the desktop app, bots, the phone and programs that start vth cannot change plugins. On Windows, install with pip as docs/cli/14_plugins.md shows, then run: vth plugins list` |
+| unknown name | `unknown plugin package '<name>'; known: vector-trading-connectors, vector-trading-exec` |
+| frozen build | `this vth is the desktop app's bundled build, which cannot install plugin packages; install vth with Python to use them` |
+| lock held | `another plugin change is running in this Python environment; wait for it to finish and run the command again` |
+| no pip | `this Python environment has no pip (<sys.executable>); add pip to it first` |
+| not exactly one of `--url`, `--path` | `give exactly one of --url and --path` |
+| bad URL | `--url must look like https://host/owner/repo: no user, password, query, fragment or spaces` |
+| bad commit | `--commit must be a full 40-character lowercase commit hash` |
+| `--commit` with a folder | `--commit works only with a git URL` |
+| git too old | `vth plugins needs git 2.31 or newer; found <version>` |
+| URL rewritten by git settings | `your git settings rewrite <url> to <rewritten>; vth plugins fetches only the URL you type, so type that URL or remove the rewrite` |
+| bad folder or source | `<path> is not a folder`, `<source> has no pyproject.toml`, or `<source> holds the package '<found>', not <name>` |
+| submodules | `<source> uses git submodules; vth plugins installs only repositories without them, because a submodule can fetch from other hosts` |
+| build rule | `<source> must build with setuptools alone: requires = ["setuptools>=77"] (an upper bound may follow), build-backend = "setuptools.build_meta", no backend-path, no setup.py or setup.cfg; found <the first difference>` |
+| update, not installed | `<name> is not installed; run: vth plugins install <name> with --url or --path` |
+| update, editable | `<name> is installed in editable mode from <path>; its changes apply after a restart, so there is nothing to update` |
+| update, `other` or `null` source | `<name> was installed by hand or from a package index; install it again with --url or --path` |
+| git cannot read the URL | `git could not read <url>: <git's last stderr line>. Check the URL and your git sign-in for that host.` |
+| git's error names an HTTP 3xx (checked before the row above) | `<url> redirects; vth plugins does not follow redirects, so type the URL it redirects to` |
+| commit missing after the fetch | `<url> has no commit <commit>` |
+| pip fails | `pip failed (<stage, install or remove>): <pip's last 5 lines>` |
+| pip's output holds `smudge filter lfs failed` (checked before the row above) | `<url> uses Git LFS at <commit> or on its default branch, which pip checks out first; vth plugins does not download Git LFS files` |
+| verify fails | `<name> <version> is installed, but a new Python process does not load it: <error>. Check pip's target, prefix and user settings (python -m pip config list), or run: vth plugins remove <name>` |
+
+`git ls-remote` exit codes 2 (no such ref) and 128 (no such repository, or no access) map to "git
+cannot read the URL", with git's last stderr line. git output with `returned error: 3xx` (for
+example `returned error: 301`) maps to the redirect row.
+
+## 11. Restart
+
+A change touches only the Python environment. `vth serve`, the desktop app, and paper, live and
+exec runs keep what they loaded: the connector registry loads entry points once per process, and
+`discover_algos` follows [Spec 35](35_EXECUTION_MODEL.md) section 12. Running processes are not
+refused. A `changed` result says:
+
+`Restart vth serve, the desktop app and any paper, live or exec run to load the change.`
+
+The Plugins page shows the same text after a person runs a copied command and presses Refresh.
+
+## 12. Outbound data
+
+The owner allowed this outbound data (2026-11-30), in these words:
+
+> Outbound data (asked for by this issue): `vth plugins install` and `vth plugins update`, typed by a person on their own terminal, run that person's git and pip with the person's own settings, so their proxy, credentials and git programs (such as a credential helper, a hook, or a git filter other than Git LFS) work as in any git or pip command. (1) For an `--url` source, git contacts only the host of the `https://` URL the person typed: `git ls-remote`, a clone by vth that reads the commit's file list and `pyproject.toml`, and a clone by pip that checks out the default branch, then the commit, and builds it, with git's User-Agent and the person's git credentials for that host; vth makes git refuse redirects, submodules, Git LFS files, every protocol but https, and URLs that the person's git settings rewrite. (2) pip contacts the package indexes the person configured (by default `https://pypi.org/simple/`, with files from `https://files.pythonhosted.org`) and the file hosts they link to, only to download `setuptools`, the one build requirement vth accepts, with pip's standard User-Agent: the versions of pip, Python, the operating system (with its distribution, kernel and libc) and OpenSSL, of setuptools and the Rust compiler when installed, the CPU type, whether it looks like a CI run, and `PIP_USER_AGENT_USER_DATA` if the person set it; `--no-deps` stops runtime dependency downloads. (3) Building and checking the package run the package's own code, as every later load of it does, and vth does not limit what that code sends. `vth plugins remove` sends nothing; `vth plugins list` sends nothing itself and loads the installed packages, whose code (3) covers.
+
+Nothing else leaves the machine. Widening any part (another build requirement, another protocol,
+following redirects, submodules, Git LFS) needs a new outbound sentence from the owner.
+
+## 13. Trust and the money path
+
+The live halves of the connectors (`connectors/venues/__init__.py` `KNOWN_HALVES`) and the external
+execution algorithms come from these two packages, so installing one changes the code that places
+orders and chooses child orders.
+
+* **Installing runs code.** The build can run the package's own code; the check and every later
+  load run it too, with the person's rights, as `pip install` by hand does. That code can contact
+  any host. vth does not limit it.
+* **Trust is a commit-pinned source, with no signature.** It rests on the source the person typed,
+  the commit shown before pip runs, and the two catalog names. Neither package publishes a release,
+  so the signed path of D-98 is not open to them; when they publish signed releases, a release
+  source is added through `services/release_trust.py`.
+* **The staged check stops a package that does not load.** It does not stop one that loads and
+  misbehaves. `lint_algo` ([Spec 35](35_EXECUTION_MODEL.md) section 12) is a review gate, not
+  isolation.
+* **Secrets.** `VT_*` variables are kept from git, pip, the build and the check child (section
+  7.2). The person's other environment variables are not.
+* **Unpinned build backend.** `setuptools>=77` is resolved from the person's package index at build
+  time, until the packages publish hash-pinned releases.
+* **Strict rules.** A package built any other way, a repository with submodules or with Git LFS
+  files at the commit or on its default branch, a URL that redirects (including a renamed
+  repository) and a URL that git settings rewrite are refused; the person types the final URL or
+  fixes the repository.
+* **The person's own git programs** (a credential helper, a hook, a filter other than Git LFS) run
+  as in any git command, and a repository can name such a filter.
+* **Outside vth.** A pip run outside vth takes no lock. `vth plugins list` reports what a new
+  process sees.
+* **Folder sources.** A folder edited between the stage and the install can build different code
+  with the same version. Do not edit the folder during an install.
+* **Ctrl-C** during the install step leaves what pip leaves. `vth plugins list` shows the state;
+  run the change again.
+* **Cost of `list`.** It starts one Python process when a catalog package is installed. The page
+  fetches on load and on Refresh only, with no polling.
+
+## 14. Tests
+
+The code package that builds `vth plugins` adds these tests. Nothing in them reaches the network.
+
+**Unit tests** (`tests/python/test_plugin_manager.py`, with `_run` and `_distribution` patched and
+`HOME` in `tmp_path`):
+
+* The catalog has two rows; `group` equals both `ENTRY_POINT_GROUP` constants; `find` refuses any
+  other name.
+* The URL, commit and folder rules, accepted and refused: `http://`, `ssh://`, `git@host:o/r`,
+  `https://u:p@h/o/r`, `?x`, `#x`, a space, `;`, `/../`, no path, a wrong or normalized
+  `[project].name`.
+* The exact argv, timeouts and environment of every git, pip and child call: `-P` on the child;
+  `cwd` a new empty folder; the stage first on `PYTHONPATH` only for the staged check; no `VT_*`
+  variable and `GIT_TERMINAL_PROMPT=0`.
+* `ls-remote` output is parsed; exit codes 2 and 128 give a `DataError` with git's line. The notice
+  comes before the first pip call.
+* The stage rule: an extra `vector_trading/`, `bin/`, two dist-infos or no dist-info gives
+  `check_failed`, and install is never called. A staged check that is `broken` gives
+  `check_failed`; a version or commit mismatch at verify gives a `DataError`.
+* Every `unchanged` case and every update rule of section 4.
+* `direct_url.json`: `vcs_info`, `dir_info` (editable or not), `archive_info` and a missing file;
+  user and password removed.
+* The lock: held by a `FileLock` in the test, a change is refused; it is released after a success
+  and after an error.
+* Frozen: changes are refused; `list` gives `changes: "none"`, every item `not_installed`, and no
+  `_run` call. `_changes` for POSIX and `nt`; `cli` with and without `vth` next to
+  `sys.executable`.
+* The child report: the last line is JSON; garbage, no report or `TimeoutExpired` gives `broken`;
+  `list` starts no child when nothing is installed.
+* `_child_env` drops `VT_*`, `GIT_ALLOW_PROTOCOL`, `GIT_PROTOCOL_FROM_USER`,
+  `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0`; sets
+  the six settings and `GIT_TERMINAL_PROMPT=0`; keeps `HOME`, `HTTPS_PROXY` and `PIP_INDEX_URL`.
+  Every git and pip call gets it.
+* Git version: `2.30.9` is refused; `2.31.0`, `2.43.0` and `2.39.3 (Apple Git-145)` pass. A
+  `--get-url` answer that differs from the URL is refused before any other git call.
+* Inspect: a `160000` entry or a root `.gitmodules` is refused, and pip is never called.
+* Build rule: `setuptools>=77` and `setuptools >= 80, < 90` pass; a second requirement,
+  `setuptools` with no bound, `setuptools>=61`, `setuptools[core]>=77`, a marker,
+  `x @ https://...`, `hatchling.build`, `backend-path`, `setup.py`, `setup.cfg` and a missing
+  `[build-system]` are refused, with pip never called.
+* Message mapping: `returned error: 301` gives the redirect message; `smudge filter lfs failed`
+  gives the LFS message.
+
+**Functional tests, real child** (same file): installed-looking trees in `tmp_path`, laid out as
+`pip --target` does, and the real `python -P -m vector_trading.services.plugin_manager --check`
+with the tree on `PYTHONPATH`: connectors `ok` with `provides == ["pkgfixture:LIVE"]`; contract
+revision 99 (`declares contract_revision 99, but this core implements 2`); a second binance SANDBOX
+half (the error names the package and the class); an import error; no entry point; execution `ok`
+and `broken` (an `ExecutionPluginError`).
+
+**Functional tests, real git** (same file, no network): `file://` repositories in `tmp_path`,
+`GIT_PROTOCOL` set to `"file"`, `HOME` in `tmp_path`.
+
+* Submodules: the temp global config sets `protocol.file.allow=always`. Without `_child_env` (the
+  control) `git submodule update --init --recursive` fills the submodule folder; under
+  `_child_env` the clone works, the submodule update fails with `transport 'file' not allowed` and
+  the folder stays empty; the same holds with `GIT_ALLOW_PROTOCOL=file` and
+  `GIT_CONFIG_PARAMETERS` in the caller's environment.
+* LFS: a file marked `filter=lfs` and a fake `filter.lfs.smudge` in the temp global config that
+  writes a marker file (committed before the filter is configured). Under `_child_env` the clone
+  fails with `smudge filter lfs failed` and no marker exists; without it the marker exists.
+* `_inspect` refuses the submodule repository and accepts a contrib-shaped one.
+
+**CLI functional tests** (`tests/cli/test_plugins.py`): in-process CLI with
+`runner._leads_terminal` patched true and `sys.argv` set to the typed argv, and a fake `_run` that
+answers the git and pip calls from a fixture tree and passes child calls to the real
+`subprocess.run`.
+
+* Install from `--url` gives `changed`, `after.commit`, `restart_required: true` and the notice
+  before pip; `plugins list --json` then shows `ok` and `provides`.
+* Update with the same commit gives `unchanged`, with no clone and no pip call.
+* Remove gives `changed` with `after: null`; `list` then shows `not_installed`.
+* A broken staged build exits 1 with `check_failed`; the site folder is untouched and install is
+  never called.
+* Refusals with `_run` never called: a program (`_leads_terminal` false), `VT_BOT_ID` set, the name
+  not in `sys.argv`, frozen mode, a held lock.
+* A real terminal (a pty shell with job control): `vth plugins install vector-trading-nope --path
+  /nonexistent` gives `unknown plugin package`; the same argv started by a program gives the
+  terminal message.
+* Bots: `guard.enforce` refuses `plugins install` for the Father and for a worker bot, and allows
+  `plugins list` for the Father. Phone: `REFUSED` holds all four commands and `MOBILE` none.
+  Desktop: `allowlist.json` has `plugins list` and none of the three changes.
+* Startup: importing `vector_trading.cli.main` in a new process leaves
+  `vector_trading.services.plugin_manager` out of `sys.modules`.
+
+**Gateway tests** (`tests/api/test_plugins_gateway.py`): each change argv sent to
+`POST /api/v1/cli` gives `ok: false`, `USAGE` and `'plugins install' is not available through the
+gateway.` (or that change's name), with `_run` never called; `/api/v1/cli/stream` ends with an
+`error` event carrying the same message; `plugins list` returns `vt.plugins.list.v1`.
+
+**`COMMANDS` rows** (`tests/cli/test_json_contract.py`): `"plugins list": ((), None)`,
+`"plugins install": (("vector-trading-exec", "--path", "nope"), None)`,
+`"plugins update": (("vector-trading-exec",), None)`,
+`"plugins remove": (("vector-trading-exec",), None)`. The changes refuse before any process
+starts; `list` starts none while nothing is installed.
+
+**Checklist**
+
+- [ ] `vth plugins list` returns `vt.plugins.list.v1` on the terminal, the gateway and the desktop
+      app, and starts no process while nothing is installed.
+- [ ] The three changes run only on a person's own terminal; the gateway, the desktop app, bots and
+      the phone are refused with the messages of sections 5 and 10.
+- [ ] Every git and pip process gets `_child_env`; submodules, Git LFS files, redirects, other
+      protocols and rewritten URLs are refused before they connect.
+- [ ] The build rule and the submodule rule are checked before pip runs.
+- [ ] A build is staged and checked in a new process before the environment changes; a failed
+      check leaves the environment as it was.
+- [ ] A `changed` result says to restart.
