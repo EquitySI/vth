@@ -3,12 +3,14 @@
 `vth serve` can send live changes (orders, accounts, execution runs, paper trading and backtest
 runs) to another app: a web page on another origin, a script or a server, or an MCP client. This
 guide says how to create a key, connect each kind of client, reach the server from another
-machine, revoke a key and read its usage, and which fields leave the app. The contract is
-[Spec 38](../specs/38_LIVE_EXPORT.md).
+machine, revoke a key and read its usage, which fields leave the app, and how to let an AI client
+propose orders that you confirm. The contract is [Spec 38](../specs/38_LIVE_EXPORT.md).
 
 ## What it is
 
-* **Read only.** No export route or tool places, cancels or changes anything, or calls a venue.
+* **Read only, unless you grant acting.** No export route or tool places, cancels or changes
+  anything, or calls a venue. A key with an act grant may also propose orders over MCP, and a
+  person confirms each one in a terminal ([Letting an AI client act](#letting-an-ai-client-act)).
 * **Keyed.** Every request needs an export key. A key opens the paths under `/api/v1/export/` and
   nothing else: not the gateway, not the web UI. A phone's device token does not open them.
 * **Served by `vth serve`**, on the same address and port as the web UI, in local and remote mode.
@@ -222,8 +224,9 @@ this block, which `vth export keys create --json` prints as `mcp_config`:
 ```
 
 The server speaks the MCP versions `2026-07-28`, `2025-11-25`, `2025-06-18` and `2025-03-26`, and
-offers seven read-only tools. A tool whose topic the key lacks is not listed, and calling it
-answers "this key does not allow topic <topic>".
+offers seven read-only tools, plus four acting tools for a key with a grant
+([Letting an AI client act](#letting-an-ai-client-act)). A read-only tool whose topic the key lacks
+is not listed, and calling it answers "this key does not allow topic <topic>".
 
 | Tool | Topic | Input | Result |
 |---|---|---|---|
@@ -246,6 +249,375 @@ curl -s -X POST "http://127.0.0.1:8000/api/v1/export/mcp" \
     -H "Authorization: Bearer $VTH_KEY" -H "Content-Type: application/json" \
     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
+
+## Letting an AI client act
+
+Read this section before you let an AI client propose real orders.
+
+### What acting is
+
+Without a grant, an export key only reads. An **act grant** lets one export key propose on one
+account:
+
+1. The AI client proposes an order over MCP. The app stores the proposal; nothing is sent.
+2. You confirm it in a terminal on this computer by typing a code that only the terminal shows.
+3. The app then sends it once, through the same connector service and the same checks as
+   `vth connectors submit --live`: the halt file, the account caps, the order constraints and the
+   send journal.
+
+No MCP tool calls a venue. Only the two terminal commands do: `export act grant` reads the
+account's instrument list, and `export actions confirm` makes a dry run and the send.
+
+In this version:
+
+| Action | Over MCP |
+|---|---|
+| a buy limit order on a SANDBOX account, on a symbol the grant lists | propose; you confirm |
+| a cancel of an order that a proposal of the same key sent | propose, only with `--allow-cancel`; you confirm |
+| withdraw its own pending proposal | allowed, no confirmation |
+| list its own proposals | allowed |
+| a sell order of any type; a market order | refused |
+| any order on a LIVE account | refused |
+| a cancel of any other order | refused |
+| create or widen a grant; halt, resume, enable, disable, add, auth or remove an account; `exec run`; `live run`; paper trading | refused: no tool does it |
+
+**Why only buy limit orders.** A buy limit never pays more than its quantity times its limit price.
+Every limit checks that number, so the limits hold whatever price the client writes. Every other
+order needs a market price that the app reads at send time. A buy market order can cost more than
+that value, and a sell can fill above it.
+
+### Where acting works
+
+* Only through `vth serve` in local mode, with both the client and the server on a loopback address
+  (`127.0.0.0/8` or `::1`).
+* Not in remote mode (`vth serve --remote`), and not on another address
+  (`vth serve --host <address> --allow-remote`).
+* Not from a web page: a request with an `Origin` header cannot act, even when the key lists that
+  origin.
+
+Elsewhere the four acting tools are not listed, and a call to one is refused with `ACT_NOT_LOCAL`
+or `ACT_FROM_WEB_PAGE`. The read-only tools work as before.
+
+### Grant a key
+
+You need an active export key and a SANDBOX account with a `max_order_value` cap
+(`vth connectors enable ACCOUNT --max-order-value N`). Then, in a terminal:
+
+```bash
+vth export act grant my-agent fake:main --symbol BTCUSDT=0.01 \
+    --max-order-value 500 --max-orders-per-day 5 --max-notional-per-day 1000
+```
+
+```text
+Grant                 g_8a1040e628
+Key                   k_ee6c10589f
+Account               fake:main
+Mode                  DRY RUN ONLY
+State                 active
+Max order value       500 USDT
+Max orders per day    5
+Max notional per day  1000 USDT
+Max pending           3
+Time in force         DAY, IOC, FOK, GTC
+Cancels               not allowed
+Created               2026-11-30T14:21:37Z
+Expires               2026-12-01T14:21:37Z
+
+Symbols (buy limit orders only)
+Symbol   Base  Quote  Max qty per order
+BTCUSDT  BTC   USDT                0.01
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| `KEY` | the export key, by id or name; it must be active | required |
+| `ACCOUNT` | `<connector>:<account>`; a LIVE account is refused (`ACT_LIVE_REFUSED`) | required |
+| `--symbol SYMBOL=MAX_QTY` | a symbol the client may buy, and the most one order may buy (repeat, 1 to 10) | required |
+| `--max-order-value N` | the most one order may pay, in the symbols' quote currency | required |
+| `--max-orders-per-day N` | orders per UTC day | required |
+| `--max-notional-per-day N` | the value of all orders per UTC day, in the quote currency | required |
+| `--max-pending N` | proposals waiting for you at once, 1 to 20 | 3 |
+| `--expires-hours H` | the grant ends after 1 to 720 hours | 24 |
+| `--mode dry-run\|send` | `dry-run`: a confirm runs every check and sends nothing. `send`: a confirm sends | `dry-run` |
+| `--allow-cancel` | the client may also propose cancels of orders its own proposals sent | off |
+
+* **Only in a terminal.** The gateway, the web page, the phone and bots cannot run
+  `export act grant`. No MCP tool, export key or web page can create or widen a grant.
+* **Symbols.** Each one must be in the account's instrument list. The grant reads that list once,
+  the same request as `vth connectors instruments ACCOUNT` (the fake venue makes none).
+* **One quote currency.** All symbols must share it, and the value limits are in it. The account
+  caps have no currency of their own, so list symbols in the currency your account caps are set
+  in. Otherwise the account caps check a number in another unit; the grant's own limits and each
+  `MAX_QTY` still hold.
+* **Below the account caps.** Each limit must be no higher than the account cap of the same name
+  (`ACT_ABOVE_ACCOUNT_CAP`). The account caps still apply when the order is sent.
+* **Time in force.** The grant stores the values the account's connector supports (the "Time in
+  force" line). The client must choose one for each order; there is no default. The Binance, OKX
+  and Bybit sandbox connectors support `GTC`, `IOC` and `FOK`. A `GTC` order rests at the venue
+  until it fills or is cancelled; `vth export act revoke` lists such orders with their cancel
+  command.
+* **One grant per key and account.** A second one is refused (`ACT_STATE`). A grant is never
+  edited: to change it, revoke it and grant again.
+* **It ends** when it expires, when you revoke it, and when its export key is revoked or expires.
+
+`vth export act list` shows the active grants with today's usage; `--all` adds revoked and
+expired ones.
+
+**Start with `dry-run`.** Watch what the client proposes and confirm a few in dry-run mode. Grant
+again with `--mode send` only when you trust the proposals.
+
+### The limits
+
+| Limit | Value |
+|---|---|
+| one order | `qty` at most the symbol's `MAX_QTY`; `qty × limit_price` at most `--max-order-value` |
+| per UTC day | orders at most `--max-orders-per-day`; their value at most `--max-notional-per-day`. Confirmed, sent and `UNKNOWN` orders of this grant count |
+| waiting | at most `--max-pending` unexpired pending proposals |
+| calls | a new proposal is refused once the key has 20 logged calls in the last 60 seconds (`ACT_RATE_LIMITED`). Every call of the key counts, refused ones and your own confirms and denies too |
+| a proposal | expires 5 minutes after the client makes it (`EXPIRED`) |
+
+The limits are checked when the client proposes and again when you confirm. A refusal is
+`ACT_LIMIT`, with the limit's name, what is used and what was asked. The day counts belong to the
+grant, so a new grant starts again from zero; the account caps still count every order of the
+account.
+
+### What the client sees
+
+With a grant, `tools/list` adds four tools to the read-only ones:
+
+| Tool | Input | Result |
+|---|---|---|
+| `propose_order` | `request_id`, `account`, `symbol`, `qty`, `limit_price`, `tif` (`GTC`, `IOC`, `FOK` or `DAY`), all required | the proposal, and the command for you to run |
+| `propose_cancel` | `request_id`, `proposal_id` | the same |
+| `withdraw_proposal` | `proposal_id` | the proposal, now `WITHDRAWN` |
+| `list_proposals` | `state`, `limit` 1 to 100 (20) | this key's proposals |
+
+* `propose_order` has no side or type field: the order is always a buy limit. Any other field
+  is refused. The quantity and the limit price are decimal strings.
+* `request_id` (8 to 64 letters, digits, `_` or `-`) makes a retry safe: the same `request_id`
+  with the same order returns the same proposal.
+* A proposal holds its id, state, account, action, mode, the order fields, the order value and
+  quote currency, its times and an outcome (an error code, or the venue's status, `duplicate` and
+  order id). It never holds the confirmation code.
+
+The client's answer ends with the command for you:
+
+```text
+Ask the user to run, in a terminal on this computer: vth export actions confirm p3affd2c05f8c
+```
+
+### Confirm in a terminal
+
+```bash
+vth export actions confirm ID
+```
+
+Confirm:
+
+1. checks that the proposal is pending and its grant and key are active;
+2. checks that the account is still SANDBOX and that the stored order still fits the grant;
+3. makes a fresh dry run through the connector service;
+4. shows the screen below, and reads the code from the terminal;
+5. checks the account again, then, in one step, checks the code, the grant, the key and the limits,
+   and marks the proposal `CONFIRMED`. A proposal is confirmed at most once;
+6. on a `dry-run` grant, stops: `CHECKED`. On a `send` grant, sends it once.
+
+The screen of a `send` grant (the code is masked here):
+
+```text
+Proposal     p9f1f957d5ea6
+Key          my-agent (k_ee6c10589f)
+Age          1 s, expires in 298 s
+Account      fake:main (SANDBOX)
+Grant        g_f52373aaaf mode SEND
+Action       BUY LIMIT 0.001 BTCUSDT @ 30000 GTC (GTC rests until cancelled)
+Order value  30 USDT (the most this order can pay)
+Limits       max_order_value 500 USDT; max_qty 0.01
+Today (UTC)  0 of 5 orders; 0 of 1000 USDT
+Dry run      would submit
+  ok  halt: no halt file
+  ok  live_enabled: not required for a SANDBOX account
+  ok  max_order_value: cap 1000
+  ok  authenticated: the session is authenticated
+  ok  valuation: valued at 30000 (limit)
+  ok  constraints: the request meets the instrument constraints at price 30000
+  ok  order_value: order value 30.000 against cap 1000
+  ok  max_orders_per_day: 1 of 10 orders today
+  ok  max_notional_per_day: 30.000 of 5000 today
+Code         XXXX-XXXX
+Type the code to send this order (anything else cancels): XXXX-XXXX
+SENT: the venue acknowledged it.
+Proposal        p9f1f957d5ea6
+Account         fake:main
+Action          BUY LIMIT 0.001 BTCUSDT @ 30000 GTC
+State           SENT
+Dry run         would submit
+Ack             NEW duplicate=False
+Venue order id  fake-000001
+```
+
+Read the dry run. When a check failed, it says `would be REFUSED` and still asks for the code;
+type anything else to stop. A send that a check refuses ends `FAILED`.
+
+* **The code is read from the terminal device** (`/dev/tty`; `CONIN$` on Windows), never from the
+  command line, standard input or an environment variable. Without a terminal, confirm fails with
+  `ACT_NEEDS_TERMINAL` (exit code 2). The gateway, the web page, the phone and bots cannot run it.
+* **Why a code.** It is made from the stored proposal and a random value that never leaves the
+  app's store, so the MCP client cannot see it or work it out. Typing it is how you say yes to
+  this exact proposal. It does not stop other programs of your user on this computer:
+  see [What no confirmation stops](#what-no-confirmation-stops).
+* **Anything else cancels.** A wrong code is `ACT_CODE_MISMATCH` (exit code 5). An empty line or
+  end of input counts as a wrong code. The proposal stays pending until it expires, so you can run
+  confirm again.
+* `GTC` is shown as "GTC rests until cancelled".
+
+**The outcome:**
+
+| State | Meaning | Exit code |
+|---|---|---|
+| `CHECKED` | a `dry-run` grant: every check ran and nothing was sent | 0 |
+| `SENT` | the venue acknowledged the order or the cancel | 0 |
+| `FAILED` | nothing was sent, and the app can prove it | 1 |
+| `UNKNOWN` | the order may be at the venue | 3 |
+| (cancelled) | you pressed Ctrl-C; see below | 4 |
+| (refused) | a check refused it before the send, with an `ACT_` code | 5 |
+
+**`FAILED` is strict.** After an error, confirm records `FAILED` only when every order audit row
+that this call added for the order's id says `sent: false` and one of them names the error. For an
+order, the send journal and every line of the order audit must also read cleanly, and the journal
+must not hold the id. For a cancel, `FAILED` means this call sent nothing. Any doubt gives
+`UNKNOWN`, so some orders that never left show `UNKNOWN`.
+
+**Ctrl-C:**
+
+* at the code prompt: nothing is confirmed or sent; the proposal stays pending (exit code 4);
+* after you typed the code: confirm records `UNKNOWN` and prints the reconcile commands (exit code
+  4).
+
+**Closing the terminal** during the send is not Ctrl-C. The process ends at once and records
+nothing, so the proposal stays `CONFIRMED`. The app moves it to `UNKNOWN` (or `FAILED` on a
+`dry-run` grant) at the next write to its act store that comes more than 120 seconds after you
+typed the code: a proposal, a confirm, a deny, a revoke or a grant. Listing does not move it.
+
+### When the outcome is `UNKNOWN`
+
+`UNKNOWN` is final. The order is never sent again, and it counts against the daily limits. Confirm
+prints:
+
+```text
+UNKNOWN: the order may be at the venue. It is never sent again. Check it with:
+  vth connectors orders fake:main --open
+  vth connectors fills fake:main
+```
+
+1. `vth connectors orders ACCOUNT --open` lists the open orders at the venue and the account's
+   order audit. Look for the client order id `mcp-<proposal id>`.
+2. `vth connectors fills ACCOUNT` prints the first page of fills. Its output gives a cursor; pass it
+   to `--since` for the next page. `--since` takes that cursor, not a time.
+3. If the order rests and you do not want it:
+   `vth connectors cancel ACCOUNT --client-order-id mcp-<proposal id>`.
+4. Do not ask the client to propose the same order again until you know. A new order needs a new
+   proposal.
+
+`vth export actions list --state UNKNOWN` lists every proposal in this state.
+
+### One send per order
+
+The order's client order id is `mcp-<proposal id>`. Before the venue call, the connector service
+writes it to the account's send journal and never hands that id to the venue again. This holds for
+one home folder and one `<connector>:<account>` name. Another home, another machine, or a second
+account name on the same venue account keeps its own journal and is not covered.
+
+While a line of the account's order audit is damaged and nobody has checked it, a real send of a
+new id is refused and nothing is sent (`CONNECTOR_CONFIG`, field `order_audit`). Confirm then
+shows `UNKNOWN` (exit code 3), and the send journal does not hold the id.
+[Connectors](cli/11_connectors.md#4-the-live-guard) says how to check and clear the line.
+
+### See and stop
+
+* `vth export actions list [--state S] [--key KEY] [--limit N]` lists proposals, newest first
+  (`--limit` 1 to 200, default 50).
+* `vth export actions show ID` shows one proposal and its calls.
+* `vth export actions deny ID` denies a pending proposal; nothing is sent.
+* `vth export actions log [--key KEY] [--since TIME] [--limit N]` lists every acting call, refused
+  ones included, newest first (`--since` is an ISO time such as `2026-11-30T00:00:00Z`; `--limit`
+  1 to 500, default 100).
+* The **Connections page** lists the grants and proposals with their calls, denies, revokes, and
+  copies the confirm command. It never grants or confirms.
+
+```text
+Proposal       Key           Account    Action                                 Value  State    Created
+p3affd2c05f8c  k_ee6c10589f  fake:main  BUY LIMIT 0.001 BTCUSDT @ 30000 GTC  30 USDT  PENDING  2026-11-30T14:21:43Z
+```
+
+**The kill switch:**
+
+| Command | Stops | Does not stop |
+|---|---|---|
+| `vth export actions deny ID` | that pending proposal | every other proposal |
+| `vth export act revoke --all` (or `GRANT_ID`, or `--key KEY`) | every acting call, every pending proposal (it becomes `VOIDED`) and every later confirm of those grants | a proposal already `CONFIRMED` whose send is running; orders resting at the venue. It lists the sent `GTC` and `DAY` orders, each with its `vth connectors cancel` command. It does not list `UNKNOWN` proposals |
+| `vth export keys revoke KEY` | every call with that key, read or act, its streams within 2 seconds, and every later confirm of its proposals (`ACT_NOT_GRANTED`) | the same as revoke, and it lists no order. Its pending proposals are not voided: they stay `PENDING` until they expire, but cannot be confirmed |
+| `vth connectors halt ACCOUNT` | every new order on the account, from every path; a confirm then ends `FAILED` | cancels; resting orders; the open orders of a running `exec run`; a send already past its last halt check |
+| none of them | — | a program of your user with shell, HTTP or browser access (below) |
+
+`vth export act revoke` also works through the gateway, so the web page can stop acting at once.
+The phone and bots cannot run it.
+
+```text
+$ vth export act revoke --all
+Revoked 1 grant(s); voided 0 pending proposal(s).
+
+Sent GTC or DAY orders that may still rest at the venue; cancel each with:
+  vth connectors cancel fake:main --client-order-id mcp-p3953d2211319
+
+Check the open orders of each account:
+  vth connectors orders fake:main --open
+
+Orders with an UNKNOWN outcome are not listed: vth export actions list --state UNKNOWN
+```
+
+### What no confirmation stops
+
+This stops an AI client whose only reach is its MCP connection. It does not stop a program that
+runs as the same operating-system user:
+
+* with a shell, it can open a pseudo-terminal and type the code, grant itself, or skip MCP and run
+  `vth connectors submit --live`;
+* with an HTTP tool, it can post that command to the no-login gateway;
+* with control of a browser, it can use the web order ticket.
+
+All of that works today, without acting over MCP, because the local gateway has no login. The only
+boundary is another operating-system user, or a sandbox with neither this home nor loopback access.
+Acting keys belong to clients without shell, HTTP or browser tools.
+
+A reverse proxy on the same computer makes remote requests arrive from loopback. Confirming still
+needs the terminal.
+
+**So:** give an acting key only to a client without shell, HTTP or browser tools on this computer,
+or run that client as another operating-system user.
+
+### Acting errors
+
+A refused tool call is a tool result with `isError: true` and `{"error": {"code", "message",
+"details"}}`. In the terminal it is the command's error, with exit code 5 (2 for
+`ACT_NEEDS_TERMINAL`).
+
+| Code | When |
+|---|---|
+| `ACT_NOT_GRANTED` | no active grant for the key and account; the key or the grant ended before the confirm; a cancel without `--allow-cancel` |
+| `ACT_NOT_LOCAL` | remote mode, or a client or server address that is not loopback |
+| `ACT_FROM_WEB_PAGE` | the request carries an `Origin` header |
+| `ACT_INVALID` | a field breaks its rule; an unknown symbol or mixed quote currencies at grant time; a `tif` the grant does not hold (`details.allowed`) |
+| `ACT_SYMBOL_NOT_GRANTED` | the symbol is not in the grant (`details.allowed`) |
+| `ACT_LIMIT` | a grant limit (`details.limit`, `used`, `asked`) |
+| `ACT_RATE_LIMITED` | a new proposal while the key has 20 logged calls in the last 60 seconds |
+| `ACT_REQUEST_ID_REUSED` | a `request_id` of this key with another order |
+| `ACT_NOT_FOUND` | an unknown proposal, another key's, or a cancel target that is not a sent order of this key and account |
+| `ACT_STATE` | the proposal is not in the state the action needs, or a second active grant for the key and account |
+| `ACT_CODE_MISMATCH` | the typed code is wrong |
+| `ACT_NEEDS_TERMINAL` | confirm cannot open the terminal |
+| `ACT_LIVE_REFUSED` | a grant on, or a confirm for, a LIVE account |
+| `ACT_ABOVE_ACCOUNT_CAP` | a grant limit above the account cap of the same name |
 
 ## Another machine
 
@@ -315,7 +687,8 @@ last seen, and count. Neither prints a key or a hash.
 
 Each topic sends only the fields listed here; no other field is ever sent. Free text (notes,
 messages, reasons, warnings, details) is never sent. The same fields go to the stream and to the
-MCP tools.
+MCP tools. The acting tools send only the proposal fields in
+[What the client sees](#what-the-client-sees).
 
 | Topic | Source, read only | Kinds | Fields in `data` | Never sent |
 |---|---|---|---|---|
