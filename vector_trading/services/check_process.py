@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, cast
 
-from vector_trading import _core, errors, ta
+from vector_trading import _core, errors, module_proof, ta
 from vector_trading.errors import (
     AlphaError,
     AlphaOutputError,
@@ -160,7 +160,9 @@ def _find_code(code: types.CodeType, qualname: str) -> types.CodeType | None:
 
 def _module_entry(fn: Any, modules: dict[str, dict[str, Any]]) -> tuple[str, str]:
     """``(module, qualname)`` of the plain-import function ``fn``, its module's text recorded in
-    ``modules`` after checking that the text on disk compiles to ``fn``'s code."""
+    ``modules``: the text proven, when ``fn`` registered, to be what its module's body ran
+    (:mod:`vector_trading.module_proof`), still on disk, the same for every function of that
+    module, and compiling to ``fn``'s code."""
     if type(fn) is not types.FunctionType:
         raise _NotReproducible(f"it is a {type(fn).__name__}, not a function")
     module_name = fn.__module__
@@ -171,13 +173,24 @@ def _module_entry(fn: Any, modules: dict[str, dict[str, Any]]) -> tuple[str, str
     file = getattr(module, "__file__", None)
     if module is None or module_name == "__main__" or not file or not file.endswith(".py"):
         raise _NotReproducible(f"its module '{module_name}' is not an importable Python file")
+    text, reason = module_proof.proven_text(fn)
+    if text is None:
+        raise _NotReproducible(reason)
     entry = modules.get(module_name)
+    if entry is not None and entry["text"] != text:
+        raise _NotReproducible(
+            f"two versions of its module '{module_name}' are registered (restart the program)"
+        )
     if entry is None:
         try:
-            text = Path(file).read_text(encoding="utf-8")
+            on_disk = Path(file).read_text(encoding="utf-8")
             compiled = compile(text, file, "exec", dont_inherit=True)
         except (OSError, SyntaxError, ValueError) as exc:
             raise _NotReproducible(f"its module file cannot be read again: {exc}") from None
+        if on_disk != text:
+            raise _NotReproducible(
+                f"its module file {file} changed since it was imported (restart the program)"
+            )
         entry = {"name": module_name, "file": file, "text": text, "code": compiled}
         modules[module_name] = entry
     found = _find_code(entry["code"], qualname)

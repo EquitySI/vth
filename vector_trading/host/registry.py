@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from vector_trading import ta
+from vector_trading import module_proof, ta
 from vector_trading.errors import (
     AlphaError,
     AlphaImportError,
@@ -284,6 +284,7 @@ def register_alpha(
                     f"and again in {here}. Rename one of them."
                 )
             ALPHAS[alpha_name] = spec
+            module_proof.record(fn)
         return fn
 
     return decorator

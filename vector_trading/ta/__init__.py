@@ -13,7 +13,7 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
-from vector_trading import _core
+from vector_trading import _core, module_proof
 from vector_trading.errors import ConfigError
 
 Series = _core.Series
@@ -135,6 +135,7 @@ def register_ta(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]
         CUSTOM[name] = fn
         globals()[name] = fn
         __all__.append(name)
+        module_proof.record(fn)
         return fn
 
     return decorator
