@@ -101,10 +101,12 @@ from vector_trading.connectors.errors import (
     UnknownOrderState,
     VenueUnavailable,
 )
+from vector_trading.connectors.fill_journal import FillJournal
 from vector_trading.connectors.models import (
     ConnectorConfig,
     Environment,
     FieldKind,
+    FillsPage,
     Instrument,
     OrderRequest,
     OrderType,
@@ -130,6 +132,8 @@ T = TypeVar("T")
 
 AUDIT_ACTIONS: Final = frozenset({"submit", "cancel"})
 _LOCK_POLL_SECONDS: Final = 0.05
+_FILLS_LOCK_WAIT_SECONDS: Final = 2.0
+_NOT_STORED: Final = "fills of %s were returned but not stored: %s"
 _ORDER_KEYS: Final = frozenset(
     {
         "client_order_id",
@@ -557,6 +561,11 @@ class ConnectorService:
         ref = AccountRef.parse(target)
         return SendJournal(self.root / f"{ref.connector}-{ref.account}.sends.jsonl")
 
+    def fill_journal(self, target: str) -> FillJournal:
+        """The fill journal of one account: each fill a read got from its venue (section 5.7)."""
+        ref = AccountRef.parse(target)
+        return FillJournal.for_account(self.root, ref.connector, ref.account)
+
     def _holdings(self, ref: AccountRef) -> _Holdings:
         """The held ids, the sends the caps count, unchecked damaged audit lines, the journal.
 
@@ -938,9 +947,50 @@ class ConnectorService:
         return [state.to_dict() for state in await self._venue(connector.open_orders())]
 
     async def fills(self, target: str, cursor: str | None = None) -> dict[str, Any]:
-        """The next page of fills after ``cursor`` (the resume token, C3)."""
-        connector, _ = await self._authenticated(AccountRef.parse(target))
-        return (await self._venue(connector.fills_since(cursor))).to_dict()
+        """The next page of fills after ``cursor`` (the resume token, C3).
+
+        The page is kept in the account's fill journal (Spec 33 section 5.7) before it is
+        returned; a journal failure is logged and the page is returned unchanged.
+        """
+        ref = AccountRef.parse(target)
+        connector, _ = await self._authenticated(ref)
+        read_at = self._clock()
+        page = await self._venue(connector.fills_since(cursor))
+        await self._keep_fills(ref, cursor, page, read_at)
+        return page.to_dict()
+
+    async def _keep_fills(
+        self, ref: AccountRef, cursor: str | None, page: FillsPage, read_at: datetime
+    ) -> None:
+        """Store the page in the fill journal under its own lock; never raises.
+
+        The lock is polled every 50 ms for up to ``_FILLS_LOCK_WAIT_SECONDS`` on the injected
+        monotonic clock. The write runs in a worker thread that releases the lock itself, so a
+        caller cancelled meanwhile neither blocks the loop on a large journal nor cuts the write.
+        """
+        journal = self.fill_journal(ref.key)
+        try:
+            deadline = self._monotonic() + _FILLS_LOCK_WAIT_SECONDS
+            while not journal.lock.try_acquire():
+                if self._monotonic() >= deadline:
+                    raise TimeoutError
+                await asyncio.sleep(_LOCK_POLL_SECONDS)
+        except Exception as exc:
+            logger.warning(_NOT_STORED, ref.key, type(exc).__name__)
+            return
+
+        def store() -> int:
+            try:
+                return journal.record_locked(cursor, page, read_at)
+            finally:
+                journal.lock.release()
+
+        task = asyncio.ensure_future(asyncio.to_thread(store))
+        task.add_done_callback(lambda done: done.cancelled() or done.exception())
+        try:
+            await asyncio.shield(task)
+        except Exception as exc:
+            logger.warning(_NOT_STORED, ref.key, type(exc).__name__)
 
     async def quote(self, target: str, symbol: str, *, at: datetime | None = None) -> Quote | None:
         """The venue's touch (Spec 35 C21): authenticated, read-only, **no audit row**.
