@@ -6,6 +6,7 @@ fake sleeper, so no test sleeps and no test touches a network.
 
 import json
 import os
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -108,6 +109,11 @@ def run(
     if live:
         args.append("--live")
     return pbt(*args)
+
+
+def help_text(out: Out) -> str:
+    """The help with the box borders and the wrapping removed."""
+    return " ".join(out.stdout.replace("│", " ").split())
 
 
 def envelope(out: Out) -> dict[str, Any]:
@@ -344,10 +350,13 @@ def test_best_bid_ask_names_the_touch_sources(pbt: Pbt) -> None:
 
     help_out = pbt("exec", "run", "--help")
     assert help_out.code == 0
-    assert "best-bid-ask" in help_out.stdout
-    assert all(name in help_out.stdout for name in ("SANDBOX", "LIVE", "CNX-05"))
-    assert all(name in help_out.stdout for name in ("fake", "binance", "okx", "dnse"))
-    assert "EXEC_NO_QUOTE" in help_out.stdout
+    text = help_text(help_out)
+    assert "best-bid-ask" in text
+    assert all(name in text for name in ("SANDBOX", "LIVE", "supports_quote", "EXEC_NO_QUOTE"))
+    assert "vth connectors show <id> --json" in text
+    # A new venue needs no CLI change: the help names no venue and no task card.
+    assert not any(name in text for name in ("CNX-05", "binance", "okx", "dnse"))
+    assert "installed package" in text and "vector_trading.execution" in text
 
 
 def test_the_best_bid_ask_warning_names_a_live_half_that_refuses() -> None:
@@ -370,7 +379,8 @@ def test_the_best_bid_ask_warning_names_a_live_half_that_refuses() -> None:
     assert "LIVE half serving 'binance:main'" in refused
     assert "does not declare supports_quote" in refused
     assert "EXEC_NO_QUOTE" in refused
-    assert "CNX-05" in refused
+    assert "vth connectors show <id> --json" in refused
+    assert "CNX-05" not in refused
 
     served = exec_cmd._touch_warning(_Service("SANDBOX", True), parent)
     assert served is not None
@@ -386,6 +396,7 @@ def test_an_unknown_algo_is_refused_with_the_valid_names(pbt: Pbt) -> None:
     assert document["ok"] is False and document["error"]["code"] == "EXEC_PARAM"
     message = document["error"]["message"]
     assert "twapp" in message
+    assert "is not built in or installed" in message
     for name in ("best-bid-ask", "limit", "market", "twap", "vwap"):
         assert name in message
     assert document["error"]["details"] == {"field": "algo", "value": "twapp"}
@@ -436,3 +447,73 @@ def test_a_live_run_repeats_the_dry_run_plan(pbt: Pbt) -> None:
         assert {key: live_slice[key] for key in PLAN_FIELDS} == {
             key: dry_slice[key] for key in PLAN_FIELDS
         }
+
+
+PLUGINS = Path(__file__).resolve().parents[1] / "python" / "exec_plugins"
+
+
+@pytest.fixture
+def installed(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Install fixture entry points from ``tests/python/exec_plugins`` for one test."""
+    from importlib.metadata import EntryPoint
+
+    from vector_trading.services.execution import plugins
+
+    monkeypatch.syspath_prepend(str(PLUGINS))
+    monkeypatch.setattr(plugins, "_packages", {})
+    before = set(sys.modules)
+
+    def install(*values: str) -> None:
+        entries = [
+            EntryPoint(name=f"ep{index}", value=value, group=plugins.ENTRY_POINT_GROUP)
+            for index, value in enumerate(values)
+        ]
+        monkeypatch.setattr(plugins, "_entry_points", lambda: entries)
+
+    yield install
+    for name in set(sys.modules) - before:
+        if name.startswith("xp_"):
+            del sys.modules[name]
+
+
+def test_an_installed_algorithm_dry_runs_like_a_built_in(
+    pbt: Pbt, home: Path, installed: Any
+) -> None:
+    installed("xp_good:algorithms")
+    add_account(pbt, cap="100000")
+    out = run(pbt, algo="xp-halves", interval=None)
+    assert out.code == 0, out.stdout + out.stderr
+    data = envelope(out)["data"]
+    assert data["algo"] == "xp-halves" and data["dry_run"] is True
+    assert data["state"] == "PLANNED"
+    parent_id = data["parent_id"]
+    assert [row["client_order_id"] for row in data["slices"]] == [
+        f"{parent_id}-0000",
+        f"{parent_id}-0001",
+    ]
+    assert [row["due_at"] for row in data["slices"]] == [START, "2026-01-05T09:30:00Z"]
+    assert [row["qty"] for row in data["slices"]] == ["0.150", "0.151"]
+    assert all(row["would_submit"] is True for row in data["slices"])
+    assert fake_orders(home).get("orders", {}) == {}
+    assert not any(row["sent"] for row in audit_rows(home))
+    # The same command derives the same parent id and the same child ids.
+    again = envelope(run(pbt, algo="xp-halves", interval=None))["data"]
+    assert again["parent_id"] == parent_id
+    assert again["journal"]["plan_hash"] == data["journal"]["plan_hash"]
+
+
+def test_a_broken_installed_package_is_exec_plugin_with_no_traceback(
+    pbt: Pbt, home: Path, installed: Any
+) -> None:
+    installed("xp_good:algorithms", "xp_bad_raises:anything")
+    add_account(pbt, cap="100000")
+    out = run(pbt, algo="xp-halves", interval=None, live=True)
+    assert out.code == 1, out.stdout + out.stderr
+    document = envelope(out)
+    assert document["ok"] is False and document["error"]["code"] == "EXEC_PLUGIN"
+    assert document["error"]["details"] == {"package": "xp_bad_raises", "reason": "import"}
+    for marker in ("MARKER-plugin-s3cr3t-9f2e", "MARKER-exec-s3cr3t-4c1d", "Traceback"):
+        assert marker not in out.stdout + out.stderr
+    assert audit_rows(home) == [] and fake_orders(home).get("orders", {}) == {}
+    # A built-in run is untouched by the broken package.
+    assert run(pbt).code == 0

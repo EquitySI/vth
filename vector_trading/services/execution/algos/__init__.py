@@ -44,12 +44,23 @@ def builtin_algos() -> dict[str, ExecutionAlgo]:
 
 
 def get_algo(name: str) -> ExecutionAlgo:
-    """The built-in algorithm ``name``, or ``EXEC_PARAM`` naming the available ones."""
+    """A built-in first, then an installed algorithm (Spec 35 section 12), else ``EXEC_PARAM``.
+
+    A built-in name never reaches discovery, so a built-in run imports no package. A broken
+    installed package is ``EXEC_PLUGIN`` from discovery, before any order.
+    """
     algo = BUILTIN_ALGOS.get(name)
+    if algo is not None:
+        return algo
+    from vector_trading.services.execution.plugins import discover_algos
+
+    installed = discover_algos()
+    algo = installed.get(name)
     if algo is None:
+        known = sorted({*BUILTIN_ALGOS, *installed})
         raise ExecutionParam(
-            f"algorithm '{name}' is not built in. Known algorithms: "
-            f"{', '.join(sorted(BUILTIN_ALGOS))}.",
+            f"algorithm '{name}' is not built in or installed. Known algorithms: "
+            f"{', '.join(known)}.",
             details={"field": "algo", "value": name},
         )
     return algo

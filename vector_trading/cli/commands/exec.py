@@ -32,9 +32,9 @@ exec_app = typer.Typer(
 #: best-bid-ask run. It names the half, not the venue: the flag is per environment.
 _TOUCH_SOURCES = (
     "The algorithm 'best-bid-ask' needs the half serving the account's environment to declare "
-    "capabilities.supports_quote. The core SANDBOX halves of fake, binance, okx and dnse serve a "
-    "published touch; a LIVE half serves it once it declares the flag (CNX-05), and a half "
-    "without one refuses with EXEC_NO_QUOTE and submits nothing."
+    "capabilities.supports_quote; 'vth connectors show <id> --json' reports it under "
+    "capabilities. A SANDBOX or LIVE half without the flag refuses with EXEC_NO_QUOTE and "
+    "submits nothing."
 )
 
 _PARENT_ID = re.compile(r"^[a-z0-9-]{1,32}$")
@@ -170,9 +170,8 @@ def _touch_warning(service: Any, parent: Any) -> str | None:
         )
     return (
         f"The {environment} half serving '{parent.account}' does not declare supports_quote, so "
-        "best-bid-ask refuses with EXEC_NO_QUOTE and submits nothing. The core SANDBOX halves of "
-        "fake, binance, okx and dnse serve a published touch; a LIVE half serves it once it "
-        "declares the flag (CNX-05)."
+        "best-bid-ask refuses with EXEC_NO_QUOTE and submits nothing. 'vth connectors show "
+        "<id> --json' reports the flag under capabilities."
     )
 
 
@@ -288,7 +287,10 @@ def add(app: typer.Typer) -> None:
             str,
             typer.Option(
                 "--algo",
-                help="market, limit, best-bid-ask, twap or vwap.",
+                help=(
+                    "market, limit, best-bid-ask, twap or vwap, or an algorithm an installed "
+                    "package adds (entry point group vector_trading.execution)."
+                ),
             ),
         ],
         window: Annotated[
