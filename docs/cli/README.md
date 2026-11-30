@@ -1,6 +1,6 @@
-# `pbt` CLI Documentation
+# `vth` CLI Documentation
 
-`pbt` is the one command-line surface of VectorTrading. A person at a terminal, a shell script, an AI
+`vth` is the one command-line surface of Vector Trading Harness. A person at a terminal, a shell script, an AI
 agent and the web UI all use the same commands. These documents contain everything needed to
 **implement** the CLI from scratch, or to **drive** it from another program, without reading the
 whole spec set.
@@ -8,11 +8,22 @@ whole spec set.
 Authority: [Spec 13](../../specs/13_CLI.md) (CLI) and [Spec 03](../../specs/03_DATA_MODEL_AND_CONTRACTS.md)
 (names, types, errors, JSON conventions). If this directory disagrees with them, the specs win.
 
+**Status.** The CLI is Python, in `vector_trading/cli/`, and
+[Spec 28](../../specs/28_CLI_CORE_AND_CLIENTS.md) describes it: `main.py` installs the `Ctrl-C` and
+`SIGTERM` handlers; `runner.py` registers the commands and prints their output, maps errors to codes
+and exit codes, and handles cancellation; `render.py` formats the text output; `commands/` holds one
+module per command group, with the shared options in `commands/common.py` and `ui`, `tui` and
+`serve` in `commands/serve.py`; `schemas/` holds the JSON Schema files ([07](07_json_schemas.md)).
+These documents were first written as the design of a Rust CLI. The CLI prints plain text by
+default, not the Markdown that the command documents show (Spec 28 §2 replaces the Markdown default
+of Spec 13); the JSON documents are the contract. `vth <command> --help` lists the options a command
+has today.
+
 ## 1. How to read this directory
 
 | If you want to... | Read |
 |---|---|
-| Understand what every command must do in common (flags, streams, envelope, exit codes, NDJSON, Markdown rules) | [01_conventions.md](01_conventions.md) |
+| Understand what every command must do in common (flags, streams, envelope, exit codes, NDJSON, output rules) | [01_conventions.md](01_conventions.md) |
 | Run, check or sweep an alpha | [02_run_commands.md](02_run_commands.md) (`backtest`, `check`, `optimize`) |
 | Browse, export or delete stored runs | [03_runs.md](03_runs.md) |
 | List, create or lint alphas; inspect or write market profiles | [04_alphas_profiles.md](04_alphas_profiles.md) |
@@ -46,7 +57,7 @@ Milestones: M1 `backtest alphas profiles data(basic)`, M2 `check`, `data fetch/l
 `backtest --compare`, M3 `optimize runs`, M4 `ui`, M5 `signal paper`.
 
 ```
-pbt
+vth
 ├── backtest   (alias: simulate)    Run one backtest                              M1   -> 02
 ├── check                           Prefix test and lookback measurement          M2   -> 02
 ├── optimize                        Parameter sweep with train/test split         M3   -> 02

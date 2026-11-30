@@ -1,4 +1,4 @@
-# 11. Connectors: `pbt connectors`
+# 11. Connectors: `vth connectors`
 
 Sources: [Spec 33](../../specs/33_LIVE_CONNECTORS.md) (the contract, decisions D1-D12, deltas C1-C13).
 Conventions (flags, envelope, exit codes) are in [01_conventions.md](01_conventions.md); the JSON fields
@@ -68,7 +68,7 @@ marker. Each step lists its input fields (`FieldSpec`: `name`, `label`, `kind`, 
 `pattern`, `options`, `help`, `placeholder`, `default`) and never how to draw them, so the CLI, the web
 page and the terminal UI render the same descriptor.
 
-`pbt connectors auth <id>:<account>` completes the step the account is waiting on and prints the next
+`vth connectors auth <id>:<account>` completes the step the account is waiting on and prints the next
 one, or `step: null` once authenticated. The pending step and its `expires_at` are stored with the
 account, so a step started in one client can be finished in another. The text output shows the expiry
 with a countdown, `expires_at  2026-11-24T10:05:00Z (in 4m 59s)`; the JSON keeps `expires_at`. An
@@ -94,12 +94,12 @@ history.
 ```bash
 # creds.json holds {"login_id": "...", "login_password": "..."}, written by an editor or a secret tool
 chmod 600 creds.json
-pbt connectors add examplebroker --account main --env sandbox --fields-file creds.json --json
-pbt connectors auth examplebroker:main --json
+vth connectors add examplebroker --account main --env sandbox --fields-file creds.json --json
+vth connectors auth examplebroker:main --json
 # -> data.step.id == "verify", data.step.expires_at == "2026-11-24T10:05:00Z"
 # code.json holds {"otp_method": "email", "otp_code": "<the code you received>"}
 chmod 600 code.json
-pbt connectors auth examplebroker:main --fields-file - --json < code.json
+vth connectors auth examplebroker:main --fields-file - --json < code.json
 # -> data.authenticated == true, data.step == null
 ```
 
@@ -108,9 +108,9 @@ The same flow runs offline with the bundled `fake-otp` connector, whose code is 
 
 ```bash
 export VT_HOME=$(mktemp -d)
-pbt connectors add fake-otp --account main --env sandbox --fields-file - --json <<<'{"api_key":"k","api_secret":"s"}'
-pbt connectors auth fake-otp:main --json | jq '.data.step | {id, kind, expires_at}'
-pbt connectors auth fake-otp:main --fields-file - --json <<<'{"otp":"123456"}' | jq '.data.authenticated'
+vth connectors add fake-otp --account main --env sandbox --fields-file - --json <<<'{"api_key":"k","api_secret":"s"}'
+vth connectors auth fake-otp:main --json | jq '.data.step | {id, kind, expires_at}'
+vth connectors auth fake-otp:main --fields-file - --json <<<'{"otp":"123456"}' | jq '.data.authenticated'
 ```
 
 ## 4. The live guard
@@ -123,9 +123,9 @@ failing check named in `details.guard` (or `details.field`):
 
 | Check | Needed for a real submit |
 |---|---|
-| `halt` | No halt file (`pbt connectors halt` / `resume`). |
+| `halt` | No halt file (`vth connectors halt` / `resume`). |
 | `live_enabled` | A `LIVE` account needs `live_enabled` (`enable`). A `SANDBOX` account does not. |
-| `max_order_value` | Every account needs a cap: `pbt connectors enable <id>:<account> --max-order-value N`. Without it the error says `has no max_order_value`. |
+| `max_order_value` | Every account needs a cap: `vth connectors enable <id>:<account> --max-order-value N`. Without it the error says `has no max_order_value`. |
 | `authenticated` | A live session (`auth`). |
 | `valuation` | A trusted price (Spec 33 D8): a BUY LIMIT is valued at its limit; every other order needs a usable venue touch, which the service reads itself. A SELL LIMIT is valued at `max(limit, bid)`, a MARKET order at the ask (BUY) or bid (SELL), or at `--reference-price P` when that is higher. Without a usable touch the order is refused with `details.reason`: `unsupported` (the connector has no touch), `missing`, `symbol`, `inverted`, `stale` (more than 5 s from the clock) or `inexact`. |
 | `constraints` | Tick, step, min/max quantity and min notional of the instrument. |
@@ -154,13 +154,13 @@ With the fake values below (safe on the command line only because they are fake)
 
 ```bash
 export VT_HOME=$(mktemp -d)
-pbt connectors add fake --account main --env sandbox --fields-file - --json <<<'{"api_key":"k","api_secret":"s"}'
-pbt connectors auth fake:main --json
+vth connectors add fake --account main --env sandbox --fields-file - --json <<<'{"api_key":"k","api_secret":"s"}'
+vth connectors auth fake:main --json
 # -> data.authenticated true
-pbt connectors submit fake:main --order - --json <<<'{"client_order_id":"c1","symbol":"BTCUSDT","side":"BUY","type":"MARKET","qty":"0.01"}'
+vth connectors submit fake:main --order - --json <<<'{"client_order_id":"c1","symbol":"BTCUSDT","side":"BUY","type":"MARKET","qty":"0.01"}'
 # dry run: data.dry_run true, data.would_submit false; the one failing check is max_order_value
-pbt connectors enable fake:main --max-order-value 1000 --json
-pbt connectors submit fake:main --order - --live --json <<<'{"client_order_id":"c1","symbol":"BTCUSDT","side":"BUY","type":"MARKET","qty":"0.01"}'
+vth connectors enable fake:main --max-order-value 1000 --json
+vth connectors submit fake:main --order - --live --json <<<'{"client_order_id":"c1","symbol":"BTCUSDT","side":"BUY","type":"MARKET","qty":"0.01"}'
 # sent: data.ack.status "FILLED", data.duplicate false
 ```
 
@@ -192,16 +192,17 @@ the touch through that service call and refuses best-bid-ask with `EXEC_NO_QUOTE
 | Connector | Touch endpoint (core `SANDBOX` half) | `supports_quote` |
 |---|---|---|
 | `fake` | in-memory, five ticks either side of the mark | true on both environments (one class) |
-| `binance` | `GET /api/v3/ticker/bookTicker` (public; no venue timestamp, stamped at the caller's reading) | `true` on `SANDBOX`; `false` on `LIVE` until CNX-05 in `EquitySI/vth-connector-contrib-oss` |
-| `okx` | `GET /api/v5/market/ticker` (public; `ts` is the quote's `at`) | `true` on `SANDBOX`; `false` on `LIVE` until CNX-05 in `EquitySI/vth-connector-contrib-oss` |
-| `dnse` | `GET /price/{symbol}/quotes/latest` (signed market data; G1 depth, prices in thousands of VND scaled to VND, GMT+7 `time` is `at`) | `true` on `SANDBOX`; `false` on `LIVE` until CNX-05 in `EquitySI/vth-connector-contrib-oss` |
+| `binance` | `GET /api/v3/ticker/bookTicker` (public; no venue timestamp, stamped at the caller's reading) | `true` on `SANDBOX` and on `LIVE` |
+| `okx` | `GET /api/v5/market/ticker` (public; `ts` is the quote's `at`) | `true` on `SANDBOX` and on `LIVE` |
+| `dnse` | `GET /price/{symbol}/quotes/latest` (signed market data; G1 depth, prices in thousands of VND scaled to VND, GMT+7 `time` is `at`) | `true` on `SANDBOX` and on `LIVE` |
 
 The touch comes from the half, not the venue: the endpoint in the table is the core `SANDBOX` half
 shipped here. The `LIVE` halves live in the external `vector-trading-connectors` distribution
-(`EquitySI/vth-connector-contrib-oss`) and keep the default `false` until their own card (CNX-05)
-declares it, so a `LIVE` best-bid-ask run against one of those venues refuses with `EXEC_NO_QUOTE`
-and submits nothing today. That refusal is correct; the core half's touch does not cross the
-environment fence.
+(`EquitySI/vth-connector-contrib-oss`). Its binance, okx and dnse `LIVE` halves declare
+`supports_quote` and read the touch their core half reads. Its LIVE-only `ssi` connector does not
+declare it, so a best-bid-ask run against an `ssi` account refuses with `EXEC_NO_QUOTE` and submits
+nothing. The core half's touch does not cross the environment fence: each half answers for its own
+environment.
 
 A quote read is a read: it writes no order and no audit row, and it is allowed while the account is
 halted because the halt stops submits, not reads. A venue whose API publishes no touch keeps the

@@ -1,4 +1,4 @@
-# 09. Agent Cookbook: Driving `pbt` from a Program or an AI Agent
+# 09. Agent Cookbook: Driving `vth` from a Program or an AI Agent
 
 For a program or agent that **uses** the CLI. Everything here follows from
 [01_conventions.md](01_conventions.md); the exact fields are in [07_json_schemas.md](07_json_schemas.md).
@@ -6,8 +6,8 @@ Examples are illustrative.
 
 ## 1. Rules of thumb
 
-1. **Read the default Markdown** when you only need to understand a result. Add `--json` only when a
-   program must parse it. Never parse Markdown.
+1. **Read the default text output** when you only need to understand a result. Add `--json` only when a
+   program must parse it. Never parse the text output.
 2. stdout is the result and nothing else. stderr is for humans and progress. Parse stdout only.
 3. Branch on the **exit code first**, then on `error.code`.
 4. Use `--ndjson` for long commands (`optimize`, `data fetch`, `data refresh`, `check`) so you can show
@@ -24,18 +24,18 @@ Examples are illustrative.
 | 0 | Success | Read `data` |
 | 1 | You must change something | Read `error.code` and `error.message`; fix the input and retry |
 | 2 | A bug in the CLI | Do not retry blindly; report the message (`--json --debug` for a traceback) |
-| 3 | A check failed | `LOOKAHEAD` or `CHECK_FAILED`: fix the alpha, then re-run `pbt check` |
+| 3 | A check failed | `LOOKAHEAD` or `CHECK_FAILED`: fix the alpha, then re-run `vth check` |
 | 4 | Cancelled | Nothing was left behind; existing outputs are unchanged |
 
 | `error.code` | Typical action |
 |---|---|
 | `CONFIG_ERROR` | A flag or file is wrong; the message names it |
-| `PROFILE_INVALID` | Fix the fields in `error.details.problems`, then `pbt profiles validate FILE` |
-| `DATA_ERROR` | `pbt data validate FILE`; check the file, symbol or dataset name |
-| `ALPHA_NOT_FOUND` | `pbt alphas list`; the message lists close matches |
-| `ALPHA_IMPORT` | Use only `vector_trading`, `math`, `typing`, `__future__`; run `pbt alphas lint FILE` |
+| `PROFILE_INVALID` | Fix the fields in `error.details.problems`, then `vth profiles validate FILE` |
+| `DATA_ERROR` | `vth data validate FILE`; check the file, symbol or dataset name |
+| `ALPHA_NOT_FOUND` | `vth alphas list`; the message lists close matches |
+| `ALPHA_IMPORT` | Use only `vector_trading`, `math`, `typing`, `__future__`; run `vth alphas lint FILE` |
 | `ALPHA_OUTPUT`, `BANNED_METHOD` | Return a finite `Series` built from `df`; use per-symbol rolling or `ta.cs_*` operators |
-| `ALPHA_ERROR` | Unknown `--set` name; `pbt alphas show NAME` lists the parameters |
+| `ALPHA_ERROR` | Unknown `--set` name; `vth alphas show NAME` lists the parameters |
 | `STORE_ERROR` | Unknown or ambiguous run id, or an incompatible database file |
 | `LOOKAHEAD` | The alpha uses future data. Fix it. |
 | `CANCELLED` | You (or the user) cancelled |
@@ -44,27 +44,27 @@ Examples are illustrative.
 
 ```bash
 # 0. See what is there
-pbt version
-pbt alphas list
-pbt profiles list
-pbt data list                      # datasets; or: pbt data inspect data/sample_crypto_panel.parquet
+vth version
+vth alphas list
+vth profiles list
+vth data list                      # datasets; or: vth data inspect data/sample_crypto_panel.parquet
 
 # 1. Write an alpha (one file per alpha, file name = alpha name)
-pbt alphas new my_alpha            # then edit alphas/my_alpha.py
-pbt alphas lint alphas/my_alpha.py
+vth alphas new my_alpha            # then edit alphas/my_alpha.py
+vth alphas lint alphas/my_alpha.py
 
 # 2. Prove it is causal and measure its lookback
-pbt check -a my_alpha              # exit 3 on failure
+vth check -a my_alpha              # exit 3 on failure
 
 # 3. Backtest, with the raw/managed/benchmark comparison
-pbt backtest -a my_alpha --compare
+vth backtest -a my_alpha --compare
 
 # 4. Sweep parameters (train/test split by default)
-pbt optimize -a my_alpha -g "lookback=10..40:10" -g "ema_span=[30,50,100]" --top 5
+vth optimize -a my_alpha -g "lookback=10..40:10" -g "ema_span=[30,50,100]" --top 5
 
 # 5. Read the stored result, ordered by the held-out metric
-pbt runs list --alpha my_alpha
-pbt runs show <run id> --order-by test_sharpe_ratio --desc --min-trades 30
+vth runs list --alpha my_alpha
+vth runs show <run id> --order-by test_sharpe_ratio --desc --min-trades 30
 ```
 
 Report: the best **training** parameters, their **test** metrics, `overfit.rank_correlation`, the
@@ -74,20 +74,20 @@ overfitting warning if present, the number of trades, and the assumptions block.
 
 ```bash
 # Metrics of a backtest
-pbt backtest -a sample_momentum --json | jq '.data.metrics | {sharpe_ratio, max_drawdown, trades}'
+vth backtest -a sample_momentum --json | jq '.data.metrics | {sharpe_ratio, max_drawdown, trades}'
 
 # Fail a script on a look-ahead
-pbt check -a my_alpha --json > check.json || { jq -r '.error.code + ": " + .error.message' check.json; exit 1; }
+vth check -a my_alpha --json > check.json || { jq -r '.error.code + ": " + .error.message' check.json; exit 1; }
 
 # Best step of an optimization with its test metrics
-pbt optimize -a trend_atr -g "fast_span=[8,10,12]" --json \
+vth optimize -a trend_atr -g "fast_span=[8,10,12]" --json \
   | jq '.data.steps[0] | {params, train: .metrics.sharpe_ratio, test: .test_metrics.sharpe_ratio}'
 
 # Is the ranking trustworthy?
-pbt runs show 3fa2 --json | jq -r '.data.run.overfit.warning // "no warning"'
+vth runs show 3fa2 --json | jq -r '.data.run.overfit.warning // "no warning"'
 
 # All run ids of one alpha, newest first
-pbt runs list --alpha trend_atr --json | jq -r '.data.items[].id'
+vth runs list --alpha trend_atr --json | jq -r '.data.items[].id'
 ```
 
 ### 4.1 Reading every page of a list
@@ -95,7 +95,7 @@ pbt runs list --alpha trend_atr --json | jq -r '.data.items[].id'
 ```bash
 page=1
 while :; do
-  out=$(pbt runs list --page "$page" --page-size 50 --json) || break
+  out=$(vth runs list --page "$page" --page-size 50 --json) || break
   echo "$out" | jq -r '.data.items[].id'
   total=$(echo "$out" | jq '.data.total')
   [ $((page * 50)) -ge "$total" ] && break
@@ -110,7 +110,7 @@ import json
 import subprocess
 
 def pbt_json(*args: str) -> dict:
-    proc = subprocess.run(["pbt", *args, "--json"], capture_output=True, text=True, check=False)
+    proc = subprocess.run(["vth", *args, "--json"], capture_output=True, text=True, check=False)
     doc = json.loads(proc.stdout)                 # stdout is always exactly one JSON document
     if not doc["ok"]:
         raise RuntimeError(f'{doc["error"]["code"]}: {doc["error"]["message"]}')
@@ -124,7 +124,7 @@ Use an argument list, never a shell string.
 ## 5. Long commands with progress and cancel
 
 ```bash
-pbt data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h --from 2025-01-01 \
+vth data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h --from 2025-01-01 \
     -o data/binance_1h.parquet --ndjson | while read -r line; do
   case $(echo "$line" | jq -r .event) in
     progress) echo "$line" | jq -r '"\(.percent)%  \(.label // "")"' ;;
@@ -136,7 +136,7 @@ done
 
 Event order: `start`, any number of `progress` and `notice`, then exactly one terminal event
 (`result`, or `error`; a cancel produces `cancelled` followed by `error`). `percent` never decreases
-and is `100.0` only in the result. To cancel, send `SIGTERM` to the `pbt` process: it stops within 2
+and is `100.0` only in the result. To cancel, send `SIGTERM` to the `vth` process: it stops within 2
 seconds, deletes its temporary files, leaves existing data untouched and exits with 4.
 
 ## 6. Working with stored runs
@@ -145,10 +145,10 @@ seconds, deletes its temporary files, leaves existing data untouched and exits w
 |---|---|
 | Re-run an identical command without recomputing | Run it again; the stored run is reused (`reused: true`). Add `--rerun` to force a new run. |
 | Do not store a throwaway run | `--no-save` (the database file is not touched) |
-| Get the equity curve for plotting | `pbt runs export 3fa2 --what equity --format csv > equity.csv` |
-| Get the trades | `pbt runs export 3fa2 --what trades --format csv > trades.csv` |
-| Compare raw vs managed | `pbt backtest -a NAME --compare`, then `pbt runs export ID --variant raw ...` |
-| Remove a run | `pbt runs delete 3fa2 --yes` |
+| Get the equity curve for plotting | `vth runs export 3fa2 --what equity --format csv > equity.csv` |
+| Get the trades | `vth runs export 3fa2 --what trades --format csv > trades.csv` |
+| Compare raw vs managed | `vth backtest -a NAME --compare`, then `vth runs export ID --variant raw ...` |
+| Remove a run | `vth runs delete 3fa2 --yes` |
 
 ## 7. Honesty checklist before reporting a result
 

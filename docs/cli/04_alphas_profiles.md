@@ -1,4 +1,4 @@
-# 04. Alphas and Market Profiles: `pbt alphas`, `pbt profiles`
+# 04. Alphas and Market Profiles: `vth alphas`, `vth profiles`
 
 Sources: [Spec 11](../../specs/11_ALPHA_REGISTRY_AND_PLAYBOOK.md) §1 to §4, §6;
 [Spec 07](../../specs/07_MARKET_PROFILES.md) §2 to §7; [Spec 13](../../specs/13_CLI.md) §5.
@@ -9,7 +9,7 @@ None of these commands supports `--ndjson`. None touches the snapshot database.
 
 ---
 
-# Part A. `pbt alphas`
+# Part A. `vth alphas`
 
 An **alpha** is a function `def alpha(df, **params) -> Series` in its own file, registered with
 `@register_alpha("name", description=..., lookback=..., tags=...)`. The CLI never contains alpha
@@ -19,7 +19,7 @@ Alphas are discovered in `--alphas-dir` (default `./alphas`): every `*.py` file 
 recursive, skipping names that start with `_`. A file that fails to import is **reported and
 skipped**; the rest still load.
 
-## A1. `pbt alphas list`
+## A1. `vth alphas list`
 
 **Purpose.** List every registered alpha with its parameters.
 
@@ -81,7 +81,7 @@ JSON (`vt.alphas.list.v1`):
 An `items` entry is `AlphaSpec.to_dict()` (JSON-safe, without the function). `type` is one of `int`,
 `float`, `bool`, `str`.
 
-## A2. `pbt alphas show NAME`
+## A2. `vth alphas show NAME`
 
 **Purpose.** One alpha in detail: description, parameters, declared lookback, file, source hash.
 
@@ -108,13 +108,13 @@ Markdown:
 | ema_span | int | 50 |
 | top_pct | float | 0.2 |
 
-Override with `--set`, for example: pbt backtest -a sample_momentum --set lookback=25
+Override with `--set`, for example: vth backtest -a sample_momentum --set lookback=25
 ```
 
 JSON (`vt.alphas.show.v1`): the same object as one `items` entry above plus `"source_sha": "5d1c0b..."`
 (lower-case hex of the whole 64 characters).
 
-## A3. `pbt alphas new NAME`
+## A3. `vth alphas new NAME`
 
 **Purpose.** Create a strategy file from a template so a new alpha starts correct.
 
@@ -130,7 +130,7 @@ Behaviour **[proposed where noted]**:
    from another file (`ALPHA_DUPLICATE`).
 3. Create `--alphas-dir` if missing, write the template below, and report the path.
 
-The file must pass `pbt alphas lint` and run in `pbt backtest` ([Spec 11](../../specs/11_ALPHA_REGISTRY_AND_PLAYBOOK.md) §7).
+The file must pass `vth alphas lint` and run in `vth backtest` ([Spec 11](../../specs/11_ALPHA_REGISTRY_AND_PLAYBOOK.md) §7).
 Template (`{name}` is replaced; the function is named like the alpha):
 
 ```python
@@ -158,9 +158,9 @@ Markdown:
 Next steps:
 
 1. Edit the file.
-2. pbt alphas lint alphas/my_alpha.py
-3. pbt check -a my_alpha
-4. pbt backtest -a my_alpha
+2. vth alphas lint alphas/my_alpha.py
+3. vth check -a my_alpha
+4. vth backtest -a my_alpha
 ```
 
 JSON (`vt.alphas.new.v1`, **[proposed schema]**):
@@ -169,7 +169,7 @@ JSON (`vt.alphas.new.v1`, **[proposed schema]**):
 {"ok": true, "schema": "vt.alphas.new.v1", "data": {"name": "my_alpha", "file": "alphas/my_alpha.py"}}
 ```
 
-## A4. `pbt alphas lint FILE`
+## A4. `vth alphas lint FILE`
 
 **Purpose.** Run the strategy import check on a file **without importing it**
 ([Spec 11](../../specs/11_ALPHA_REGISTRY_AND_PLAYBOOK.md) §4): the source is parsed with `ast`.
@@ -327,7 +327,7 @@ risk table. The route `POST /api/v1/alphas/pool` takes `weights` (`equal`, `inve
 
 ---
 
-# Part B. `pbt profiles`
+# Part B. `vth profiles`
 
 A **market profile** describes the venue rules the simulation needs (quantity step, minimum order
 value, fees, short and leverage limits, trading calendar). It is YAML. The only built-in is
@@ -362,7 +362,7 @@ Unknown keys are rejected with a "did you mean" hint. Removed keys (`account_mod
 `contract_multiplier`, `price_scale`) fail with
 "Field 'x' is not supported in this version (see Spec 07, section 1)."
 
-## B1. `pbt profiles list`
+## B1. `vth profiles list`
 
 Lists built-in and user profiles. User profiles that override a built-in appear once, with the user
 file as `source`.
@@ -391,7 +391,7 @@ JSON (`vt.profiles.list.v1`):
 A user file that fails validation does not stop the listing; it is reported on stderr as a notice
 **[proposed]**.
 
-## B2. `pbt profiles show ID|FILE`
+## B2. `vth profiles show ID|FILE`
 
 Shows one profile after `extends` is resolved. The argument is an id, or a path (same rule as
 `--profile`: exists as a file, ends in `.yaml`/`.yml`, or contains a separator). Unknown id:
@@ -435,7 +435,7 @@ field names as in the table above, `holidays` as ISO date strings) **plus** `"so
           "source": "builtin"}}
 ```
 
-## B3. `pbt profiles validate FILE`
+## B3. `vth profiles validate FILE`
 
 Validates one YAML file. `validate_profile_dict` collects **all** problems before raising one
 `ProfileValidationError` ([Spec 07](../../specs/07_MARKET_PROFILES.md) §3). Rules are listed above and
@@ -479,7 +479,7 @@ stderr: `Error [PROFILE_INVALID]: profile 'my_exchange' is invalid (3 problems)`
                                     {"field": "board_lot", "message": "unknown field; did you mean 'lot_size'?"}]}}}
 ```
 
-## B4. `pbt profiles init`
+## B4. `vth profiles init`
 
 Writes a starter YAML.
 
@@ -491,12 +491,12 @@ Writes a starter YAML.
 
 `market_id` in the file is the output file's stem when it matches `^[a-z0-9_]+$` and differs from the
 extended id, else `my_exchange` **[proposed]**. An existing file without `--force` is
-`CONFIG_ERROR`. The written file must pass `pbt profiles validate` (a test checks it).
+`CONFIG_ERROR`. The written file must pass `vth profiles validate` (a test checks it).
 
 Without `--extends`:
 
 ```yaml
-# Market profile. Check it with: pbt profiles validate <this file>
+# Market profile. Check it with: vth profiles validate <this file>
 market_id: my_exchange
 description: My venue
 currency: USDT
@@ -521,7 +521,7 @@ maker_fee_bps: 10.0
 With `--extends binance_spot`:
 
 ```yaml
-# Changes on top of binance_spot. Check it with: pbt profiles validate <this file>
+# Changes on top of binance_spot. Check it with: vth profiles validate <this file>
 extends: binance_spot
 market_id: my_exchange
 description: My venue, based on binance_spot
@@ -530,10 +530,10 @@ description: My venue, based on binance_spot
 # max_leverage: 2.0
 ```
 
-Markdown: `## Created profiles/my_exchange.yaml` followed by `Next: pbt profiles validate profiles/my_exchange.yaml`.
+Markdown: `## Created profiles/my_exchange.yaml` followed by `Next: vth profiles validate profiles/my_exchange.yaml`.
 JSON (`vt.profiles.init.v1`, **[proposed schema]**): `{"file": "profiles/my_exchange.yaml", "market_id": "my_exchange", "extends": null}`.
 
-## B5. `pbt profiles calendar ID`
+## B5. `vth profiles calendar ID`
 
 Lists the trading days of a profile in a date range, using `TradingCalendar`
 ([Spec 07](../../specs/07_MARKET_PROFILES.md) §4).
@@ -578,14 +578,14 @@ JSON (`vt.profiles.calendar.v1`, **[proposed schema]**):
 ## Examples
 
 ```bash
-pbt alphas list --json | jq -r '.data.items[].name'
-pbt alphas show sample_momentum
-pbt alphas new my_alpha && pbt alphas lint alphas/my_alpha.py
-pbt profiles list
-pbt profiles show binance_spot --json
-pbt profiles init -o profiles/my_exchange.yaml --extends binance_spot
-pbt profiles validate profiles/my_exchange.yaml --json
-pbt profiles calendar binance_spot --from 2026-01-01 --to 2026-01-31
+vth alphas list --json | jq -r '.data.items[].name'
+vth alphas show sample_momentum
+vth alphas new my_alpha && vth alphas lint alphas/my_alpha.py
+vth profiles list
+vth profiles show binance_spot --json
+vth profiles init -o profiles/my_exchange.yaml --extends binance_spot
+vth profiles validate profiles/my_exchange.yaml --json
+vth profiles calendar binance_spot --from 2026-01-01 --to 2026-01-31
 ```
 
 ## Tests

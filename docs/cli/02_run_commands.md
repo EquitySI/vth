@@ -7,7 +7,7 @@ Tags: **[spec]** / **[proposed]** as in [README](README.md#2-legend). All number
 
 ## 1. Shared run flags
 
-Used by `backtest`, `check` and `optimize` (`crates/vt-cli/src/common.rs`, task CLI-02).
+Used by `backtest`, `check` and `optimize` (the option types of `vector_trading/cli/commands/common.py`).
 
 | Flag | Short | Default | Meaning |
 |---|---|---|---|
@@ -51,7 +51,7 @@ Every one of these steps is a library call; `common.rs` only wires them and retu
 
 ---
 
-## 2. `pbt backtest`
+## 2. `vth backtest`
 
 Alias: `simulate` (hidden in `--help`; Q-05 recommends keeping one alias).
 
@@ -259,7 +259,7 @@ variant).
 
 `equity_curve` points are `[datetime, equity, drawdown]` (drawdown is a negative fraction or 0).
 `trades_count` equals `metrics.trades`. Trades and positions are not in this document; get them with
-`pbt runs export` ([03_runs.md](03_runs.md)) or `--out`.
+`vth runs export` ([03_runs.md](03_runs.md)) or `--out`.
 
 ### 2.6 NDJSON
 
@@ -294,17 +294,17 @@ risk controls improve returns.
 ### 2.8 Examples
 
 ```bash
-pbt backtest -a sample_momentum
-pbt backtest -a sample_momentum --set lookback=25 --cash 20000 --risk risk.yaml --compare
-pbt backtest -s alphas/trend_atr.py -p binance_spot -d data/binance_1h.parquet --json
-pbt backtest -a sample_momentum --start 2025-03-01 --end 2025-06-01 --no-save --json
-pbt backtest --combine "cs_momentum=0.6,liquidity_reversal=0.4" -p binance_spot_longshort \
+vth backtest -a sample_momentum
+vth backtest -a sample_momentum --set lookback=25 --cash 20000 --risk risk.yaml --compare
+vth backtest -s alphas/trend_atr.py -p binance_spot -d data/binance_1h.parquet --json
+vth backtest -a sample_momentum --start 2025-03-01 --end 2025-06-01 --no-save --json
+vth backtest --combine "cs_momentum=0.6,liquidity_reversal=0.4" -p binance_spot_longshort \
     --position-mode long_short_balanced
 ```
 
 ---
 
-## 3. `pbt check`
+## 3. `vth check`
 
 **Purpose.** Measure two properties of an alpha's behaviour by running it ([Spec 06](../../specs/06_CAUSALITY_AND_PARITY.md)):
 whether it uses future data (**prefix test**) and how many past bars it needs (**lookback**).
@@ -393,15 +393,15 @@ A failing check prints the **error** envelope with `code: CHECK_FAILED` (exit 3)
 ### 3.5 Examples
 
 ```bash
-pbt check --alpha sample_momentum                     # 30 bars, lookback measurement
-pbt check --alpha sample_momentum --full              # every bar
-pbt check --alpha trend_atr --set slow_span=60 --max-lookback 8192
-pbt check --alpha sample_momentum --json
+vth check --alpha sample_momentum                     # 30 bars, lookback measurement
+vth check --alpha sample_momentum --full              # every bar
+vth check --alpha trend_atr --set slow_span=60 --max-lookback 8192
+vth check --alpha sample_momentum --json
 ```
 
 ---
 
-## 4. `pbt optimize`
+## 4. `vth optimize`
 
 **Purpose.** Run a grid of parameter combinations of one alpha, rank them on a **training** period,
 and report the same metrics on a **held-out test** period next to them
@@ -420,7 +420,7 @@ Shared run flags (section 1), the `backtest` flags for cash, fills and risk (`--
 | `--grid SPEC` | `-g` | repeatable | `NAME=VALUES`, see 4.2. |
 | `--constraint EXPR` | | none | Boolean expression over parameter names. |
 | `--config FILE` | `-c` | none | Experiment YAML (4.3). Flags override it. |
-| `--objective KEY` | `-o` | `sharpe_ratio` | Any metric key (`pbt metrics list`). Larger is better. |
+| `--objective KEY` | `-o` | `sharpe_ratio` | Any metric key (`vth metrics list`). Larger is better. |
 | `--min-trades N` | | `10` | A step with fewer training fills is not eligible. |
 | `--test-frac F` | | `0.3` | The last fraction of bar times is the test period. |
 | `--test-start DATE` | | none | First test bar; overrides `--test-frac`. |
@@ -600,12 +600,12 @@ contains only `combinations` **[proposed]**. `steps` holds the top `--top` steps
 ### 4.8 Examples
 
 ```bash
-pbt optimize --alpha trend_atr --profile binance_spot \
+vth optimize --alpha trend_atr --profile binance_spot \
     --grid "fast_span=[8,10,12]" --grid "slow_span=20..40:10" \
     --constraint "fast_span < slow_span" --objective sharpe_ratio --top 10
-pbt optimize --config experiments/trend_atr_sweep.yaml --jobs 4
-pbt optimize -a trend_atr -g "fast_span=8..16:2" --no-split --json
-pbt optimize -a trend_atr -g "fast_span=[8,10]" --ndjson | jq -c 'select(.event=="progress")'
+vth optimize --config experiments/trend_atr_sweep.yaml --jobs 4
+vth optimize -a trend_atr -g "fast_span=8..16:2" --no-split --json
+vth optimize -a trend_atr -g "fast_span=[8,10]" --ndjson | jq -c 'select(.event=="progress")'
 ```
 
 ## 5. Tests for this document's commands

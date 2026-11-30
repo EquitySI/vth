@@ -1,18 +1,18 @@
-# 12. Live run: `pbt live run`
+# 12. Live run: `vth live run`
 
 Sources: [Spec 33](../../specs/33_LIVE_CONNECTORS.md) D8, D9, D10 and D12; [Spec 15](../../specs/15_PAPER_TRADING.md)
 section 7 for the order limits; conventions in [01_conventions.md](01_conventions.md).
 
-`pbt live run` decides **one closed bar** and sends the resulting orders through a connector. It is
+`vth live run` decides **one closed bar** and sends the resulting orders through a connector. It is
 the one-shot live path: no loop, no daemon and no scheduler. The targets come from the same
-`signal_bar` path as [`pbt signal`](06_misc_and_later.md), seeded with the connector account's real
+`signal_bar` path as [`vth signal`](06_misc_and_later.md), seeded with the connector account's real
 cash and positions instead of `--cash`. The Rust `Simulator` applies `max_order_value` and
 `max_orders_per_bar`; the connector service applies the live guard, the per-account caps and the
 order audit. The command validates its own arguments and the decision bar's age; it does not repeat
 the live guard.
 
 ```text
-pbt live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N
+vth live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N
              [--max-orders-per-bar N] [--bar ISO8601] [--profile ID] [--param name=value]
              [--risk JSON|@file|@file.yaml] [--dry-run|--live] [--json]
 ```
@@ -21,7 +21,7 @@ pbt live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-va
 
 1. Reads the account document; it must exist and the session must be authenticated.
 2. Reads the connector's `account()` (cash and signed positions) and seeds the Rust simulator with
-   them, plus the position cost (the same convention as `pbt signal`).
+   them, plus the position cost (the same convention as `vth signal`).
 3. Computes the targets for the bar through `signal_bar` and steps the simulator once. The bar is
    `--bar` when given, else the newest bar of the dataset. An explicit bar must be a bar end in the
    dataset and no newer than its newest bar. **Every** decision bar, including the default newest
@@ -94,7 +94,7 @@ the same id with different content. The bundled `fake` keeps its order book in
 `$VT_HOME/connectors/fake-<account>.fake.json`, so two separate command invocations prove the
 same.
 
-The staleness guard compares the decision bar with the wall clock. The bundled `pbt data sample`
+The staleness guard compares the decision bar with the wall clock. The bundled `vth data sample`
 panel ends in 2024, so it is **refused today**; use a current dataset. The test suite injects a clock
 at the sample's newest bar to prove the fake idempotency:
 
@@ -107,11 +107,11 @@ With a current panel, the command pattern is:
 
 ```bash
 # First send: duplicate is false for every order.
-pbt live run --connector fake:main --alpha sample_momentum --dataset "$CURRENT_PANEL" \
+vth live run --connector fake:main --alpha sample_momentum --dataset "$CURRENT_PANEL" \
   --max-order-value 1000 --live --json
 
 # Same bar, same ids: duplicate is true for every order and the book does not grow.
-pbt live run --connector fake:main --alpha sample_momentum --dataset "$CURRENT_PANEL" \
+vth live run --connector fake:main --alpha sample_momentum --dataset "$CURRENT_PANEL" \
   --max-order-value 1000 --live --json \
   | jq -e '[.data.orders[].duplicate] | all'
 ```
@@ -143,9 +143,9 @@ order.
 
 ## 6. Surfaces
 
-`pbt live run` is a terminal/agent command. It is registered with `gateway=False`, so the desktop
+`vth live run` is a terminal/agent command. It is registered with `gateway=False`, so the desktop
 gateway, the web UI and remote devices cannot start it; the REST API has no live-run route. Run it on
-the machine that holds the connector credentials. `pbt signal` remains the read-only preview and the
+the machine that holds the connector credentials. `vth signal` remains the read-only preview and the
 parity reference: with the same account and bar and a non-binding `--max-order-value`, both produce the
 same target weights and quantities; a binding cap reduces the live quantities in the Rust simulator
 (and is covered by its own test).

@@ -13,7 +13,7 @@ contract is frozen, through the process of [Spec 21](../../specs/21_TEAM_WORKFLO
 | A1 | [Spec 13](../../specs/13_CLI.md) §4.2 vs [Spec 10](../../specs/10_BACKTEST_ENGINE.md) §3 and D-31/Q-04 | `--cash` default is `1000000000` in Spec 13; `initial_cash` default is `10_000` in Spec 10 and the decision log. The experiment file in [Spec 12](../../specs/12_OPTIMIZATION_AND_SNAPSHOTS.md) §2.4 also shows `1000000000`. | `10000` |
 | A2 | Spec 13 §4.1 vs [Spec 11](../../specs/11_ALPHA_REGISTRY_AND_PLAYBOOK.md) §3 | Spec 13: "one of `--alpha` / `--strategy` is required". Spec 11: `--strategy` plus `--alpha` is allowed when the file registers several alphas. | Spec 11 |
 | A3 | Spec 13 §3.1 vs §3.4 | `--debug` is used in §3.4 but is not in the global options table. | Added to the global options |
-| A4 | Spec 13 §2 vs [Spec 17](../../specs/17_TERMINAL_UI.md) | `pbt tui` is not in the command tree. | Listed as deferred |
+| A4 | Spec 13 §2 vs [Spec 17](../../specs/17_TERMINAL_UI.md) | `vth tui` is not in the command tree. | Listed as deferred. `vth tui` exists now (`vector_trading/cli/commands/serve.py`, Spec 28) |
 | A5 | Spec 13 §2 vs Q-05 | The tree says "alias: simulate"; Q-05 is still open about keeping it. | Hidden alias kept |
 | A6 | Spec 13 §5 `vt.compare.v1` | Variants are "shaped like `vt.backtest.v1` without `run_id`" but `reused` makes no sense per variant. | Both removed |
 
@@ -51,9 +51,9 @@ contract is frozen, through the process of [Spec 21](../../specs/21_TEAM_WORKFLO
     CSV to stdout is raw data (not Markdown); parquet needs `-o`.
 13. `data sample` default bars for `5m` (8640) and the instruments file location.
 14. `--ndjson` stage names and counts for `backtest` and `check`; `paper start` NDJSON events.
-15. The holdings file format of `pbt signal` (`symbol,qty[,avg_price]`) and that stops and breakers are
+15. The holdings file format of `vth signal` (`symbol,qty[,avg_price]`) and that stops and breakers are
     not evaluated by a one-shot signal.
-16. `pbt ui` has no JSON output; `profiles calendar` requires `--from` and `--to` and has a 3660-day cap.
+16. `vth ui` prints its `vt.ui.v1` document (`url`) only when the server stops; `profiles calendar` requires `--from` and `--to` and has a 3660-day cap.
 
 ### B3. Schemas
 
@@ -69,10 +69,10 @@ contract is frozen, through the process of [Spec 21](../../specs/21_TEAM_WORKFLO
 
 ### B4. Implementation hazards
 
-21. (Superseded by the Rust CLI, D-50.) The old concern was that a Python package re-exporting its API eagerly could not meet the `pbt version` budget. Now the launcher imports a package whose `__init__` is lazy and calls Rust; the budget is checked by a subprocess test.
+21. (Resolved.) The old concern was that a Python package re-exporting its API eagerly could not meet the `vth version` budget. The CLI is Python again ([Spec 28](../../specs/28_CLI_CORE_AND_CLIENTS.md)); `vector_trading/cli/runner.py` stays light, and the extension and the services are imported only when a command runs.
 
     _Original note:_ `vector_trading/__init__.py` re-exports the public API. If it is eager, `import vector_trading.cli.main`
-    imports Polars and the engine first, and the `pbt version` budget of 0.3 s
+    imports Polars and the engine first, and the `vth version` budget of 0.3 s
     ([Spec 13](../../specs/13_CLI.md) §9) cannot be met. Re-exports should be lazy (PEP 562). The file belongs to the
     FND lane.
 22. The prototype database format is refused by the new store ([Spec 12](../../specs/12_OPTIMIZATION_AND_SNAPSHOTS.md)

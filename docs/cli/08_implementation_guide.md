@@ -1,5 +1,9 @@
 # 08. Implementation Guide
 
+**History.** This is the original plan for a Rust CLI crate, kept as history. No such crate was
+built: the CLI is Python, in `vector_trading/cli/`, and
+[Spec 28](../../specs/28_CLI_CORE_AND_CLIENTS.md) describes it. The old names below are the plan's.
+
 For the agent or developer who **builds** the CLI. Read [01_conventions.md](01_conventions.md), the
 command document for your task, and [07_json_schemas.md](07_json_schemas.md) first. The authority is
 [Spec 13](../../specs/13_CLI.md); the language split is [Spec 25](../../specs/25_RUST_CORE_AND_PYTHON_BINDING.md);

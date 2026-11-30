@@ -1,4 +1,4 @@
-# 03. Stored Runs: `pbt runs`
+# 03. Stored Runs: `vth runs`
 
 Sources: [Spec 13](../../specs/13_CLI.md) §4.5, §5; [Spec 12](../../specs/12_OPTIMIZATION_AND_SNAPSHOTS.md) §5.
 Common rules: [01_conventions.md](01_conventions.md). Tags: **[spec]** / **[proposed]**
@@ -24,7 +24,7 @@ All four commands are single-shot and fast; none supports `--ndjson`.
 
 ---
 
-## 2. `pbt runs list`
+## 2. `vth runs list`
 
 **Purpose.** List stored runs, newest first.
 
@@ -58,7 +58,7 @@ Page 1 of 1 (3 items).
 
 - `Best` is `best_objective` formatted like the objective's metric ([01 §10.2](01_conventions.md#102-number-and-value-formats)); `-` for runs without an objective.
 - Empty result: the heading, then the line `No runs found.` **[proposed]**.
-- More pages: `Page 1 of 3 (57 items). Next page: pbt runs list --page 2` (the command repeats the filters given).
+- More pages: `Page 1 of 3 (57 items). Next page: vth runs list --page 2` (the command repeats the filters given).
 
 ### 2.3 JSON (`vt.runs.list.v1`)
 
@@ -87,14 +87,14 @@ an objective. `checked` is true when the prefix pre-check ran and passed.
 ### 2.4 Examples
 
 ```bash
-pbt runs list
-pbt runs list --alpha trend_atr --page 1 --page-size 10
-pbt runs list --kind optimize --since 2025-06-01 --json | jq '.data.items[].id'
+vth runs list
+vth runs list --alpha trend_atr --page 1 --page-size 10
+vth runs list --kind optimize --since 2025-06-01 --json | jq '.data.items[].id'
 ```
 
 ---
 
-## 3. `pbt runs show ID`
+## 3. `vth runs show ID`
 
 **Purpose.** Show one run's metadata and its ranked steps, with ordering and paging.
 
@@ -143,7 +143,7 @@ If the artifacts of the best step are not stored, `equity_curve` is `null` and a
 | 1 | 17 | fast_span=8, slow_span=20, atr_period=14 | true | 142 | 1.21 | +14.20% | -9.80% | 0.44 | +4.10% | -12.30% |
 | 2 | 23 | fast_span=10, slow_span=30, atr_period=14 | true | 118 | 1.15 | +13.00% | -10.40% | 0.61 | +5.90% | -10.10% |
 
-Page 1 of 3 (60 steps). Next page: pbt runs show 3fa2 --page 2
+Page 1 of 3 (60 steps). Next page: vth runs show 3fa2 --page 2
 ```
 
 - For `backtest` and `compare` runs (one step) the document also prints a `### Metrics` table for that
@@ -192,14 +192,14 @@ it, it is a list of `[datetime, equity, drawdown]`.
 ### 3.4 Examples
 
 ```bash
-pbt runs show 3fa2
-pbt runs show 3fa2 --order-by test_sharpe_ratio --desc --min-trades 30
-pbt runs show 3fa2 --eligible-only --page 2 --json
+vth runs show 3fa2
+vth runs show 3fa2 --order-by test_sharpe_ratio --desc --min-trades 30
+vth runs show 3fa2 --eligible-only --page 2 --json
 ```
 
 ---
 
-## 4. `pbt runs export ID`
+## 4. `vth runs export ID`
 
 **Purpose.** Write one stored artifact (equity, trades, positions or the result document) to a file
 or stdout, for analysis outside the CLI.
@@ -266,15 +266,15 @@ JSON with `-o` (`vt.runs.export.v1`) **[proposed schema]**:
 ### 4.3 Examples
 
 ```bash
-pbt runs export 3fa2 --what equity --step 1 --variant test -o equity.parquet
-pbt runs export 3fa2 --what trades --format csv > trades.csv
-pbt runs export b19c --what equity --variant raw --format json | jq '.data.records | length'
-pbt runs export 7e03 --what result --format json -o result.json
+vth runs export 3fa2 --what equity --step 1 --variant test -o equity.parquet
+vth runs export 3fa2 --what trades --format csv > trades.csv
+vth runs export b19c --what equity --variant raw --format json | jq '.data.records | length'
+vth runs export 7e03 --what result --format json -o result.json
 ```
 
 ---
 
-## 5. `pbt runs delete ID`
+## 5. `vth runs delete ID`
 
 **Purpose.** Remove one run with its steps and artifacts. The only destructive command; rows are
 never otherwise updated or deleted.
@@ -311,7 +311,7 @@ JSON (`vt.runs.delete.v1`, **[proposed schema]**):
 {"ok": true, "schema": "vt.runs.delete.v1", "data": {"id": "3fa2c81e0b7d4a66", "deleted": true}}
 ```
 
-Example: `pbt runs delete 3fa2 --yes`.
+Example: `vth runs delete 3fa2 --yes`.
 
 ## 6. Tests
 
