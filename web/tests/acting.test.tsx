@@ -261,6 +261,24 @@ describe("ActingPanel", () => {
     expect(within(p1).queryByText(en["acting.denied"])).toBeNull();
   });
 
+  it("a deny answer whose proposal is not DENIED is not shown as denied", async () => {
+    onDeny = (argv) => ok({ proposal: { ...proposal(argv[3]!), state: "EXPIRED" }, calls: [] }, "vt.export.action.v1");
+    setup();
+    const p1 = row(await proposalsTable(), "proposal", P1);
+    fireEvent.click(within(p1).getByRole("button", { name: `Deny ${P1}` }));
+    expect(await within(p1).findByText("The deny answer shows the state EXPIRED, not DENIED.")).toBeInTheDocument();
+    expect(within(p1).queryByText(en["acting.denied"])).toBeNull();
+  });
+
+  it("a deny answer for another proposal is not shown as denied", async () => {
+    onDeny = () => ok({ proposal: { ...proposal(P2), state: "DENIED" }, calls: [] }, "vt.export.action.v1");
+    setup();
+    const p1 = row(await proposalsTable(), "proposal", P1);
+    fireEvent.click(within(p1).getByRole("button", { name: `Deny ${P1}` }));
+    expect(await within(p1).findByText(/^The deny answer shows the state /)).toBeInTheDocument();
+    expect(within(p1).queryByText(en["acting.denied"])).toBeNull();
+  });
+
   it("a row action acts on its own row after a refresh reorders the table", async () => {
     const { qc } = setup();
     let props = await proposalsTable();
