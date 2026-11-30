@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Owner lane** | FND |
 | **Code** | `vector_trading/product.py` (the names in code), `scripts/check_names.py` (the names check), `scripts/names_allowlist.tsv` (its allowlist) |
-| **Decision** | [D-88](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-93](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the public repositories) |
+| **Decision** | [D-88](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-93](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the public repositories), [D-100](24_DECISIONS_AND_OPEN_QUESTIONS.md) (their constants) |
 | **Related** | [13 CLI](13_CLI.md), [25 Rust implementation and Python alpha host](25_RUST_CORE_AND_PYTHON_BINDING.md), [28 The CLI as the core interface](28_CLI_CORE_AND_CLIENTS.md) |
 
 ---
@@ -43,6 +43,9 @@ reading it adds nothing to what importing `vector_trading` already loads, `_core
 | `ALIAS_UNTIL` | `"0.3.0"` | The release that removes the old names |
 | `REPOSITORY` | `"EquitySI/vth"` | The development repository |
 | `LEGACY_REPOSITORIES` | `("EquitySI/vector-trading",)` | Old names of the development repository |
+| `PUBLIC_REPOSITORY` | `"EquitySI/vth-oss"` | The public copy of the core: update checks and the user agent name it (section 3.2) |
+| `PUBLIC_EXEC_CONTRIB_REPOSITORY` | `"EquitySI/vth-exec-contrib-oss"` | The public copy of `EquitySI/vth-exec-contrib` |
+| `PUBLIC_CONNECTOR_CONTRIB_REPOSITORY` | `"EquitySI/vth-connector-contrib-oss"` | The public copy of `EquitySI/vth-connector-contrib` |
 
 The constants do not change without a contract change request. Help texts and hints write `vth`
 as a literal: they are plain text that tests compare, and a literal is easier to read and to grep.
@@ -83,7 +86,7 @@ installed from a release of the public core.
 | Update checks | Every update check of a published build asks `EquitySI/vth-oss`: the CLI and server updater (`https://api.github.com/repos/EquitySI/vth-oss/releases`), the desktop updater (`https://github.com/EquitySI/vth-oss/releases/latest/download/latest.json`) and the mobile app's update check. A download must start at `https://github.com/EquitySI/vth-oss/releases/download/`, or be a redirect from it to GitHub's release CDN. |
 | Old release assets | The repository row's rule, release assets under both names until 0.3.0, reaches only an updater that checks the development repository. A published build accepts no asset under `EquitySI/vector-trading` or `EquitySI/vth`: no release exists under any name yet (`gh release list` is empty), so no published build holds an asset URL under an old name. |
 | User agent | Every request to a data source sends `vth/<version> (research; +https://github.com/EquitySI/vth-oss)`. |
-| Names in code | Section 2 has no constant for the public names yet. A change that adds one, such as `PUBLIC_REPOSITORY`, adds it to section 2 with a contract change request. |
+| Names in code | Section 2 lists the public names ([D-100](24_DECISIONS_AND_OPEN_QUESTIONS.md)). `vector_trading/services/updater.py` and `vector_trading/services/sources/base.py` import `PUBLIC_REPOSITORY`; the user agent takes its version from `vector_trading.version`. The desktop (`apps/desktop/src-tauri/tauri.conf.json`) and the mobile app (`apps/mobile/src/features/settings/updateControl.ts`) write the name as a literal, and `tests/python/test_product.py` checks that both equal `PUBLIC_REPOSITORY`. |
 
 The pattern for the old core name ends with `(?![\w-])`, so a longer repository name that starts
 with `EquitySI/vector-trading` does not match it (section 5.1). None of the public names matches a
@@ -182,7 +185,7 @@ The command line and the exit codes do not change without a contract change requ
 - [x] Specs 00, 03, 13 and 25 pass `scripts/check_names.py --paths`.
 - [ ] `vth` is installed and `pbt` is an alias with the notice of section 3.1.
 - [ ] Every file of the repository passes the check, and `make check` runs it.
-- [ ] The update checks and the user agent of a published build name `EquitySI/vth-oss`
+- [x] The update checks and the user agent of a published build name `EquitySI/vth-oss`
   (section 3.2).
 
 ## 7. Tasks

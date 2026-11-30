@@ -33,6 +33,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.services.test_release_trust import VECTOR_LEGACY, public_line, sign, sign_sums
+from vector_trading import product
 from vector_trading.cli.main import app as cli_app
 from vector_trading.errors import CancelledError, ConfigError, DataError
 from vector_trading.server.app import create_app
@@ -307,6 +308,7 @@ def test_check_reports_a_newer_release(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_update_checks_and_the_user_agent_name_the_public_core() -> None:
     assert updater.REPOSITORY == "EquitySI/vth-oss"
+    assert updater.REPOSITORY is product.PUBLIC_REPOSITORY
     assert updater.RELEASES_API == "https://api.github.com/repos/EquitySI/vth-oss/releases"
     assert USER_AGENT.endswith(f"(research; +https://github.com/{updater.REPOSITORY})")
 

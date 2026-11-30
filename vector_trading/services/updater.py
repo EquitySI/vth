@@ -31,6 +31,7 @@ from typing import Any
 import httpx
 
 from vector_trading.errors import ConfigError, DataError
+from vector_trading.product import PUBLIC_REPOSITORY
 from vector_trading.services import release_keys, release_trust
 from vector_trading.services.release_trust import MAX_LOCK_BYTES, MAX_SIGNATURE_BYTES
 from vector_trading.services.sources.base import USER_AGENT, Http, NotFound
@@ -45,7 +46,7 @@ __all__ = [
     "is_trusted_asset_url",
 ]
 
-REPOSITORY = "EquitySI/vth-oss"
+REPOSITORY = PUBLIC_REPOSITORY
 RELEASES_API = f"https://api.github.com/repos/{REPOSITORY}/releases"
 DISTRIBUTION = "vector-trading"
 CHECKSUMS_NAME = release_trust.CHECKSUMS_NAME
