@@ -11,9 +11,17 @@ export interface Turn {
   text: string;
   message: ChatMessage | null;
   error: string | null;
+  /** When the turn was sent and when it ended (ms); `null` for the idle turn of a screen. */
+  startedAt: number | null;
+  endedAt: number | null;
 }
 
-export function initialTurn(sessionId: string | null): Turn {
+/** The turn of a screen before anything was sent. */
+export function idleTurn(sessionId: string | null): Turn {
+  return { phase: "done", callId: null, sessionId, text: "", message: null, error: null, startedAt: null, endedAt: null };
+}
+
+export function initialTurn(sessionId: string | null, now: number = Date.now()): Turn {
   return {
     phase: "sending",
     callId: null,
@@ -21,13 +29,30 @@ export function initialTurn(sessionId: string | null): Turn {
     text: "",
     message: null,
     error: null,
+    startedAt: now,
+    endedAt: null,
   };
 }
 
-export function reduce(turn: Turn, event: CliEvent): Turn {
-  if (turn.phase === "done" || turn.phase === "failed" || turn.phase === "cancelled") {
+export function isFinal(turn: Turn): boolean {
+  return turn.phase === "done" || turn.phase === "failed" || turn.phase === "cancelled";
+}
+
+/** The next turn for one stream event; a turn that reaches a final phase gets its end time. */
+export function reduce(turn: Turn, event: CliEvent, now: number = Date.now()): Turn {
+  if (isFinal(turn)) {
     return turn;
   }
+  const next = step(turn, event);
+  return isFinal(next) ? { ...next, endedAt: now } : next;
+}
+
+/** Stop pressed: the turn ends as `cancelled` and keeps its text. */
+export function stopTurn(turn: Turn, now: number = Date.now()): Turn {
+  return isFinal(turn) ? turn : { ...turn, phase: "cancelled", endedAt: now };
+}
+
+function step(turn: Turn, event: CliEvent): Turn {
 
   if (event.event === "start") {
     const next = { ...turn };
@@ -84,13 +109,14 @@ export function reduce(turn: Turn, event: CliEvent): Turn {
   return turn;
 }
 
-export function failTransport(turn: Turn, _error?: RemoteError): Turn {
-  if (turn.phase === "done" || turn.phase === "failed" || turn.phase === "cancelled") {
+export function failTransport(turn: Turn, _error?: RemoteError, now: number = Date.now()): Turn {
+  if (isFinal(turn)) {
     return turn;
   }
   return {
     ...turn,
     phase: "failed",
     error: "Connection lost. The reply may still finish on the PC; pull to refresh.",
+    endedAt: now,
   };
 }

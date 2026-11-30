@@ -16,6 +16,7 @@ import { useConnection } from "../../connection/provider";
 import { argv } from "../../api/argv";
 import type { HarnessInfo, ModelInfo, ModelsResult, ReasoningResult } from "../../api/types";
 import { Badge } from "../../components/Badge";
+import { HARNESS_KEY, harnessItems, isReady, pickHarness } from "./harness";
 
 export interface ChatPickersProps {
   selectedHarness: string;
@@ -42,6 +43,7 @@ export function ChatPickers({
 
   const [harnesses, setHarnesses] = useState<HarnessInfo[]>([]);
   const [loadingHarnesses, setLoadingHarnesses] = useState(false);
+  const [harnessesLoaded, setHarnessesLoaded] = useState(false);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [modelsSource, setModelsSource] = useState<string>("");
   const [modelsNote, setModelsNote] = useState<string | null>(null);
@@ -65,19 +67,12 @@ export function ChatPickers({
     setLoadingHarnesses(true);
     try {
       const res = await transport.run(argv.chatHarnessesList());
-      if (res.ok && Array.isArray(res.data)) {
-        // Filter: status === "ready" && detected && enabled
-        const readyHarnesses = (res.data as HarnessInfo[]).filter(
-          (h) => h.status === "ready" && h.detected && h.enabled
-        );
-        setHarnesses(readyHarnesses);
-
-        // Check AsyncStorage for last used harness if none selected
-        if (!selectedHarness && readyHarnesses.length > 0) {
-          const savedHarness = await AsyncStorage.getItem("vt.chat.harness");
-          const matched = readyHarnesses.find((h) => h.name === savedHarness);
-          const fallback = readyHarnesses.find((h) => h.name === "agy") || readyHarnesses[0];
-          const choice = matched?.name || fallback?.name || "";
+      if (res.ok) {
+        // Every harness is listed; one that is not ready is shown disabled with its reason.
+        const items = harnessItems(res.data);
+        setHarnesses(items);
+        if (!selectedHarness) {
+          const choice = pickHarness(items, await AsyncStorage.getItem(HARNESS_KEY));
           if (choice) {
             onHarnessChange(choice);
           }
@@ -87,6 +82,7 @@ export function ChatPickers({
       // Ignore load error
     } finally {
       setLoadingHarnesses(false);
+      setHarnessesLoaded(true);
     }
   }, [transport, selectedHarness, onHarnessChange]);
 
@@ -194,7 +190,7 @@ export function ChatPickers({
   const handleSelectHarness = async (harnessName: string) => {
     onHarnessChange(harnessName);
     setHarnessModalVisible(false);
-    await AsyncStorage.setItem("vt.chat.harness", harnessName);
+    await AsyncStorage.setItem(HARNESS_KEY, harnessName);
   };
 
   const handleSelectModel = async (modelId: string) => {
@@ -234,6 +230,14 @@ export function ChatPickers({
     onReasoningChange(level);
     setReasoningModalVisible(false);
   };
+
+  const statusLabel = (h: HarnessInfo) => {
+    if (isReady(h)) return t.chat.ready;
+    if (h.status === "not_detected" || !h.detected) return t.chat.statusNotDetected;
+    if (h.status === "planned") return t.chat.statusPlanned;
+    return t.chat.statusDisabled;
+  };
+  const noneReady = harnessesLoaded && !harnesses.some(isReady);
 
   const selectedModelObj = models.find((m) => m.id === selectedModel);
   const displayModelName = isCustomModel
@@ -335,6 +339,12 @@ export function ChatPickers({
         ) : null}
       </View>
 
+      {noneReady ? (
+        <Text style={[typography.caption, { color: colors.danger, marginTop: spacing.xs }]} testID="no-ready-harness">
+          {t.chat.noReadyHarness}
+        </Text>
+      ) : null}
+
       {/* Model note if present */}
       {modelsNote ? (
         <Text
@@ -361,28 +371,50 @@ export function ChatPickers({
               {t.chat.selectHarness}
             </Text>
             <ScrollView style={styles.modalScroll}>
-              {harnesses.map((h) => (
-                <TouchableOpacity
-                  key={h.name}
-                  onPress={() => handleSelectHarness(h.name)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Select harness ${h.display_name}`}
-                  testID={`harness-option-${h.name}`}
-                  style={[
-                    styles.modalOption,
-                    {
-                      borderColor: colors.border,
-                      backgroundColor: selectedHarness === h.name ? colors.surfaceSubtle : "transparent",
-                      minHeight: minTouchTarget,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.modalOptionText, typography.body, { color: colors.text, fontWeight: "600" }]}>
-                    {h.display_name} ({h.name})
-                  </Text>
-                  <Badge label={t.chat.ready} color="green" />
-                </TouchableOpacity>
-              ))}
+              {harnesses.map((h) => {
+                const ready = isReady(h);
+                const failed = h.last_turn && !h.last_turn.ok ? h.last_turn : null;
+                return (
+                  <TouchableOpacity
+                    key={h.name}
+                    onPress={() => handleSelectHarness(h.name)}
+                    disabled={!ready}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: !ready }}
+                    accessibilityLabel={`Select harness ${h.display_name}`}
+                    testID={`harness-option-${h.name}`}
+                    style={[
+                      styles.modalOption,
+                      {
+                        borderColor: colors.border,
+                        backgroundColor: selectedHarness === h.name ? colors.surfaceSubtle : "transparent",
+                        minHeight: minTouchTarget,
+                        opacity: ready ? 1 : 0.6,
+                      },
+                    ]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.modalOptionText, typography.body, { color: colors.text, fontWeight: "600" }]}>
+                        {h.display_name} ({h.name})
+                      </Text>
+                      {!ready ? (
+                        <View testID={`harness-setup-${h.name}`}>
+                          <Text style={[typography.caption, { color: colors.textSecondary }]}>{t.chat.setUpOnPc}</Text>
+                          <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                            {h.login_hint ? t.chat.signInWith(h.login_hint) : t.chat.noLoginHint}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {failed ? (
+                        <Text style={[typography.caption, { color: colors.danger }]} testID={`harness-failed-${h.name}`}>
+                          {t.chat.lastFailed(failed.message ?? failed.code ?? "")}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Badge label={statusLabel(h)} color={ready ? "green" : "amber"} />
+                  </TouchableOpacity>
+                );
+              })}
             </ScrollView>
             <TouchableOpacity
               onPress={() => setHarnessModalVisible(false)}

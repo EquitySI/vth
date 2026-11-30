@@ -22,6 +22,12 @@ import { ErrorState } from "../../components/ErrorState";
 import { Loading } from "../../components/Loading";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 
+/** The `items` of a `vt.chat.sessions.list.v1` result (Spec 30 §6.10.9); `null` when the shape is wrong. */
+function sessionItems(data: unknown): ChatSession[] | null {
+  const items = (data as { items?: unknown } | null)?.items;
+  return Array.isArray(items) ? (items as ChatSession[]) : null;
+}
+
 export function ChatScreen() {
   const { colors, typography, spacing, minTouchTarget } = useTheme();
   const { t } = useI18n();
@@ -56,8 +62,9 @@ export function ChatScreen() {
     if (!transport) return;
     try {
       const res = await transport.run(argv.chatSessionsList(100));
-      if (res.ok && Array.isArray(res.data)) {
-        setSessions(res.data as ChatSession[]);
+      const items = res.ok ? sessionItems(res.data) : null;
+      if (items) {
+        setSessions(items);
         setError(null);
       } else {
         setError(res.error?.message || tRef.current.chat.failedToLoadSessions);
@@ -77,8 +84,9 @@ export function ChatScreen() {
       try {
         const res = await transport.run(argv.chatSessionsList(100));
         if (mounted) {
-          if (res.ok && Array.isArray(res.data)) {
-            setSessions(res.data as ChatSession[]);
+          const items = res.ok ? sessionItems(res.data) : null;
+          if (items) {
+            setSessions(items);
             setError(null);
           } else {
             setError(res.error?.message || tRef.current.chat.failedToLoadSessions);

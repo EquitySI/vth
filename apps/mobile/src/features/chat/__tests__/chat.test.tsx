@@ -38,6 +38,21 @@ jest.mock("../../../connection/provider", () => ({
   }),
 }));
 
+/** One `vt.chat.harnesses.v1` item, the shape of Spec 30 §6.10.9. */
+const AGY_READY = {
+  name: "agy",
+  display_name: "Antigravity",
+  status: "ready",
+  detected: true,
+  path: "/bin/agy",
+  version: "1.0",
+  enabled: true,
+  default_model: "gemini-3.8-flash-low",
+  extra_args: [],
+  login_hint: null,
+  last_turn: null,
+};
+
 async function renderWithTheme(component: React.ReactElement) {
   return await render(<ThemeProvider initialMode="light">{component}</ThemeProvider>);
 }
@@ -154,7 +169,7 @@ describe("Chat Screens and Features (Spec 30 Section 6.10.9)", () => {
       (mockTransport.run as jest.Mock).mockResolvedValue({
         ok: true,
         schema: "vt.chat.sessions.list.v1",
-        data: mockSessions,
+        data: { items: mockSessions },
       });
 
       const { getByText, getByTestId } = await renderWithTheme(<ChatScreen />);
@@ -176,10 +191,10 @@ describe("Chat Screens and Features (Spec 30 Section 6.10.9)", () => {
       (mockTransport.run as jest.Mock).mockResolvedValue({
         ok: true,
         schema: "vt.chat.sessions.list.v1",
-        data: [],
+        data: { items: [] },
       });
 
-      const screen = await renderWithTheme(<ChatScreen />); screen.debug(); const { getByTestId } = screen;
+      const { getByTestId } = await renderWithTheme(<ChatScreen />);
 
       await waitFor(() => {
         expect(getByTestId("new-session-button")).toBeTruthy();
@@ -198,7 +213,7 @@ describe("Chat Screens and Features (Spec 30 Section 6.10.9)", () => {
           return Promise.resolve({
             ok: true,
             schema: "vt.chat.sessions.list.v1",
-            data: mockSessions,
+            data: { items: mockSessions },
           });
         }
         if (args[0] === "chat" && args[1] === "search") {
@@ -222,7 +237,7 @@ describe("Chat Screens and Features (Spec 30 Section 6.10.9)", () => {
             },
           });
         }
-        return Promise.resolve({ ok: true, data: [] });
+        return Promise.resolve({ ok: true, data: { items: [] } });
       });
 
       const { getByTestId, getByText } = await renderWithTheme(<ChatScreen />);
@@ -261,7 +276,7 @@ describe("Chat Screens and Features (Spec 30 Section 6.10.9)", () => {
         return Promise.resolve({
           ok: true,
           schema: "vt.chat.sessions.list.v1",
-          data: mockSessions,
+          data: { items: mockSessions },
         });
       });
 
@@ -308,7 +323,7 @@ describe("Chat Screens and Features (Spec 30 Section 6.10.9)", () => {
         return Promise.resolve({
           ok: true,
           schema: "vt.chat.sessions.list.v1",
-          data: mockSessions,
+          data: { items: mockSessions },
         });
       });
 
@@ -362,7 +377,7 @@ describe("Chat Screens and Features (Spec 30 Section 6.10.9)", () => {
         }
       );
 
-      (mockTransport.run as jest.Mock).mockResolvedValue({
+      const showCreated = {
         ok: true,
         schema: "vt.chat.sessions.show.v1",
         data: {
@@ -378,6 +393,15 @@ describe("Chat Screens and Features (Spec 30 Section 6.10.9)", () => {
           },
           messages: [],
         },
+      };
+      (mockTransport.run as jest.Mock).mockImplementation((args: string[]) => {
+        if (args[0] === "chat" && args[1] === "harnesses") {
+          return Promise.resolve({ ok: true, schema: "vt.chat.harnesses.v1", data: { items: [AGY_READY] } });
+        }
+        if (args[0] === "chat" && args[1] === "models") {
+          return Promise.resolve({ ok: true, schema: "vt.chat.models.v1", data: { harness: "agy", items: [], source: "static", note: null } });
+        }
+        return Promise.resolve(showCreated);
       });
 
       const { getByTestId, getByText } = await renderWithTheme(<SessionScreen />);

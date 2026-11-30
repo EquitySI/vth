@@ -4,7 +4,7 @@ import { RemoteError } from "../../../api/errors";
 
 describe("Chat streaming reducer (Spec 30 Section 6.11)", () => {
   it("initializes turn in sending phase", () => {
-    const turn = initialTurn("s_initial");
+    const turn = initialTurn("s_initial", 1000);
     expect(turn).toEqual({
       phase: "sending",
       callId: null,
@@ -12,6 +12,8 @@ describe("Chat streaming reducer (Spec 30 Section 6.11)", () => {
       text: "",
       message: null,
       error: null,
+      startedAt: 1000,
+      endedAt: null,
     });
   });
 
@@ -155,6 +157,8 @@ describe("Chat streaming reducer (Spec 30 Section 6.11)", () => {
       text: "Completed",
       message: null,
       error: null,
+      startedAt: 1,
+      endedAt: 2,
     };
     expect(reduce(doneTurn, { event: "delta", text: "extra" })).toBe(doneTurn);
     expect(reduce(doneTurn, { event: "error", error: { message: "err" } })).toBe(doneTurn);
@@ -167,6 +171,8 @@ describe("Chat streaming reducer (Spec 30 Section 6.11)", () => {
       text: "",
       message: null,
       error: "Boom",
+      startedAt: 1,
+      endedAt: 2,
     };
     expect(reduce(failedTurn, { event: "delta", text: "extra" })).toBe(failedTurn);
 
@@ -178,6 +184,8 @@ describe("Chat streaming reducer (Spec 30 Section 6.11)", () => {
       text: "Stopped",
       message: null,
       error: null,
+      startedAt: 1,
+      endedAt: 2,
     };
     expect(reduce(cancelledTurn, { event: "delta", text: "more" })).toBe(cancelledTurn);
   });
