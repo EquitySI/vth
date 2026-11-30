@@ -107,8 +107,18 @@ REFUSED: list[tuple[str, str, int, str]] = [
     ("import-private", "import vector_trading._core\n", 1, "'vector_trading._core'"),
     ("typing-sys", "import typing\ntyping.sys.modules\n", 2, "'sys'"),
     ("from-typing-sys", "from typing import sys\n", 1, "'sys'"),
-    ("reexport-attr", "from vector_trading.host import registry as r\nr.sys\n", 2, "'sys'"),
-    ("reexport-from", "from vector_trading.host.registry import sys\n", 1, "'sys'"),
+    (
+        "reexport-attr",
+        "from vector_trading.host import registry as r\nr.sys\n",
+        1,
+        "'vector_trading.host'",
+    ),
+    (
+        "reexport-from",
+        "from vector_trading.host.registry import sys\n",
+        1,
+        "'vector_trading.host.registry'",
+    ),
     ("module-default", "from vector_trading import ta\ndef f(m=ta):\n    return m\n", 2, "'ta'"),
     ("module-in-list", "import typing\nms = [typing]\n", 2, "'typing'"),
     ("module-returned", "import typing\ndef g():\n    return typing\n", 3, "'typing'"),
@@ -116,14 +126,19 @@ REFUSED: list[tuple[str, str, int, str]] = [
     ("module-for", "import typing\nfor t in [typing]:\n    pass\n", 2, "'typing'"),
     ("module-annassign", "import typing\nt: object = typing\n", 2, "'typing'"),
     ("module-tuple", "import typing\na, b = typing, 1\n", 2, "'typing'"),
-    ("star-reexport", "from vector_trading.host.registry import *\n", 1, "is the module"),
+    (
+        "star-reexport",
+        "from vector_trading.host.registry import *\n",
+        1,
+        "'vector_trading.host.registry'",
+    ),
     ("get-type-hints", "import typing\ntyping.get_type_hints\n", 2, "evaluates text"),
     ("from-forwardref", "from typing import ForwardRef\n", 1, "evaluates text"),
     (
         "set-module-attr",
         "from vector_trading.host import import_check\nimport_check.ALLOWED_IMPORTS = frozenset()\n",
-        2,
-        "read only",
+        1,
+        "'vector_trading.host'",
     ),
     ("aug-module-attr", "import math\nmath.pi += 1\n", 2, "read only"),
     ("del-module-attr", "import math\ndel math.pi\n", 2, "read only"),
@@ -133,20 +148,20 @@ REFUSED: list[tuple[str, str, int, str]] = [
     (
         "reexport-dotted",
         "import vector_trading.host.registry\nvector_trading.host.registry.re\n",
-        2,
-        "'re'",
+        1,
+        "'vector_trading.host.registry'",
     ),
     (
         "reexport-alias",
         "from vector_trading.host import registry\nr = registry\nr.sys\n",
-        3,
-        "'sys'",
+        1,
+        "'vector_trading.host'",
     ),
     (
         "reexport-nested",
         "def f():\n    from vector_trading.host import registry\n    return registry.hashlib\n",
-        3,
-        "'hashlib'",
+        2,
+        "'vector_trading.host'",
     ),
     # attributes read by name outside an ast.Attribute: class patterns and format fields
     (
@@ -182,12 +197,17 @@ REFUSED: list[tuple[str, str, int, str]] = [
     ("traceback-frame", "def f(t):\n    return t.tb_frame\n", 2, "'tb_frame'"),
     ("getattr-frame", "def f(x):\n    return getattr(x, 'gi_frame')\n", 2, "'gi_frame'"),
     # objects of modules outside the list, re-exported by allowed ones
-    ("foreign-from", "from vector_trading.services.settings import Path\n", 1, "'pathlib'"),
+    (
+        "foreign-from",
+        "from vector_trading.services.settings import Path\n",
+        1,
+        "'vector_trading.services.settings'",
+    ),
     (
         "foreign-attr",
         "from vector_trading.services import settings\nsettings.Path\n",
-        2,
-        "'pathlib'",
+        1,
+        "'vector_trading.services'",
     ),
     ("foreign-typing", "from typing import defaultdict\n", 1, "'collections'"),
     # other ways to import or reach the builtins by name
@@ -195,8 +215,8 @@ REFUSED: list[tuple[str, str, int, str]] = [
         "private-keyword",
         "from vector_trading.host import registry\n"
         "registry.AlphaSpec(name='x', description='', fn=len, params=[], _unsafe=True)\n",
-        2,
-        "'_unsafe'",
+        1,
+        "'vector_trading.host'",
     ),
     ("help", "help('os')\n", 1, "help"),
     ("breakpoint", "breakpoint()\n", 1, "breakpoint"),
@@ -217,6 +237,29 @@ def test_the_check_refuses_naming_the_line(source: str, line: int, fragment: str
     message = str(caught.value)
     assert message.startswith(f"probe.py:{line}:"), message
     assert fragment in message
+
+
+#: The rows above whose first problem became the import of a module outside the alpha surface
+#: (issue 475): the problem they were written for is still listed, at its old line.
+EARLIER: dict[str, tuple[int, str]] = {
+    "reexport-attr": (2, "'sys'"),
+    "reexport-from": (1, "'sys'"),
+    "star-reexport": (1, "is the module"),
+    "set-module-attr": (2, "read only"),
+    "reexport-dotted": (2, "'re'"),
+    "reexport-alias": (3, "'sys'"),
+    "reexport-nested": (3, "'hashlib'"),
+    "foreign-from": (1, "'pathlib'"),
+    "foreign-attr": (2, "'pathlib'"),
+    "private-keyword": (2, "'_unsafe'"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(EARLIER))
+def test_the_problem_each_row_was_written_for_is_still_listed(name: str) -> None:
+    source = next(r[1] for r in REFUSED if r[0] == name)
+    line, fragment = EARLIER[name]
+    assert any(p.line == line and fragment in p.message for p in import_problems(source))
 
 
 ACCEPTED: list[tuple[str, str]] = [
@@ -368,8 +411,10 @@ registry.load_source("import os\\nraise ValueError(os.name)", unsafe_imports=Tru
 
 
 def test_a_class_pattern_cannot_reach_the_grant() -> None:
-    with pytest.raises(AlphaImportError, match=r"<editor>:4: .*class pattern"):
+    with pytest.raises(AlphaImportError, match=r"<editor>:2: .*'vector_trading\.host'"):
         load_source(GRANT_BY_PATTERN)
+    assert any(p.line == 4 and "class pattern" in p.message
+               for p in import_problems(GRANT_BY_PATTERN))  # fmt: skip
     assert registry._unsafe_granted is False
 
 
@@ -384,6 +429,8 @@ def test_alpha_code_on_the_stack_cannot_load_unchecked_even_when_granted(
         HEAD + "from vector_trading.host.registry import load_source\n"
         f"load_source({inner}, unsafe_imports=True)\n" + BODY
     )
+    assert import_problems(outer)  # outside the alpha surface (issue 475)
+    monkeypatch.setattr(registry, "check_imports", lambda source, filename="": None)
     with pytest.raises(AlphaImportError, match="alpha code"):
         load_source(outer)
     called = (
@@ -403,15 +450,20 @@ def test_alpha_code_on_the_stack_cannot_load_unchecked_even_when_granted(
         load_source(by_fresh)
 
 
-def test_alpha_code_cannot_turn_the_check_off_itself(tmp_path: Path) -> None:
+def test_alpha_code_cannot_turn_the_check_off_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     inner = repr(LEAKY.replace("probe", "inner"))
     outer = (
         HEAD + "from vector_trading.host.registry import load_source\n"
         f"load_source({inner}, unsafe_imports=True)\n" + BODY
     )
-    check_imports(outer, "outer.py")  # a vector_trading function: the static check passes
-    with pytest.raises(AlphaImportError, match="turned off only by --unsafe-imports"):
-        load_source(outer)
+    with pytest.raises(AlphaImportError, match=r"'vector_trading\.host\.registry'"):
+        check_imports(outer, "outer.py")  # outside the alpha surface (issue 475)
+    with monkeypatch.context() as patched:  # as if the static check missed the route
+        patched.setattr(registry, "check_imports", lambda source, filename="": None)
+        with pytest.raises(AlphaImportError, match="turned off only by --unsafe-imports"):
+            load_source(outer)
     (tmp_path / "leaky.py").write_text(LEAKY)
     with pytest.raises(AlphaImportError, match="turned off only"):
         load_file(tmp_path / "leaky.py", unsafe_imports=True)

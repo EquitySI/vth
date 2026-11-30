@@ -363,6 +363,12 @@ def test_snapshot_store_opens_a_run_database(tmp_path: Path) -> None:
 # -- alpha code cannot call them ------------------------------------------------------------------
 
 
+def _bypass_the_import_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Load as if the import check missed the route (Spec 11 section 4.1 refuses these names),
+    so the run-time refusal is what the test sees."""
+    monkeypatch.setattr(registry, "check_imports", lambda source, filename="": None)
+
+
 def _alpha_calling(call: str, at_import: bool) -> str:
     names = "DataFrame, Series, register_alpha, " + call.split("(")[0]
     body = f"    {call}\n    return df['close'] * 0.0\n"
@@ -375,34 +381,48 @@ def _alpha_calling(call: str, at_import: bool) -> str:
 
 
 @pytest.mark.parametrize("name", sorted(GUARDED))
-def test_alpha_code_cannot_call_at_import(name: str, home: Path) -> None:
+def test_alpha_code_cannot_call_at_import(
+    name: str, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     source = _alpha_calling(GUARDED[name].replace("df", "None"), at_import=True)
-    assert import_problems(source) == []  # the lint lets it through: the call is the stop
+    assert import_problems(source)  # outside the alpha surface (Spec 11 section 4.1)
+    _bypass_the_import_check(monkeypatch)  # a static route the check missed: the call stops it
     with pytest.raises(ConfigError, match="alpha code"):
         registry.load_source(source, "<caller>")
 
 
 @pytest.mark.parametrize("name", sorted(GUARDED))
-def test_alpha_code_cannot_call_while_it_runs(name: str, home: Path, panel: Any) -> None:
+def test_alpha_code_cannot_call_while_it_runs(
+    name: str, home: Path, panel: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from vector_trading.host import evaluate
 
-    (spec,) = registry.load_source(_alpha_calling(GUARDED[name], at_import=False), "<caller>")
+    source = _alpha_calling(GUARDED[name], at_import=False)
+    assert import_problems(source)  # outside the alpha surface (Spec 11 section 4.1)
+    _bypass_the_import_check(monkeypatch)
+    (spec,) = registry.load_source(source, "<caller>")
     with pytest.raises(ConfigError, match="alpha code"):
         evaluate(spec, panel)
 
 
-def test_an_alpha_may_still_import_everything(home: Path, panel: Any) -> None:
+def test_an_alpha_imports_only_the_alpha_surface(home: Path, panel: Any) -> None:
     from vector_trading.host import evaluate
 
-    source = "from vector_trading import *\n\n" + TREND.split("\n\n", 1)[1]
+    star = "from vector_trading import *\n\n" + TREND.split("\n\n", 1)[1]
+    assert import_problems(star)  # the star import reaches past the surface (issue 475)
+    surface = "from vector_trading import DataFrame, Series, register_alpha, ta\n\n"
+    source = surface + TREND.split("\n\n", 1)[1]
     assert import_problems(source) == []
-    (spec,) = registry.load_source(source, "<star>")
+    (spec,) = registry.load_source(source, "<surface>")
     assert len(evaluate(spec, panel)) == 3 * BARS
 
 
-def test_load_data_from_alpha_code_reads_no_file(home: Path, panel: Any) -> None:
+def test_load_data_from_alpha_code_reads_no_file(
+    home: Path, panel: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from vector_trading.host import evaluate
 
+    _bypass_the_import_check(monkeypatch)
     target = home / "missing.parquet"
     (spec,) = registry.load_source(
         _alpha_calling(f"load_data({str(target)!r})", at_import=False), "<caller>"
