@@ -804,14 +804,37 @@ def test_no_pinned_key_refuses_before_any_request(monkeypatch: pytest.MonkeyPatc
     assert pip.commands == []
 
 
-def test_the_shipped_build_has_no_key_and_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_shipped_keys_refuse_a_test_signed_release(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.undo()  # the shipped RELEASE_KEYS, not the test key
     use_mode(monkeypatch, "pip_wheel")
-    assert release_keys.RELEASE_KEYS == ()
-    hub = published()
-    with pytest.raises(DataError, match="has no release signing key"):
-        install(hub, Pip())
-    assert hub.requests == []
+    keys = release_keys.RELEASE_KEYS  # empty until a key is pinned: then nothing is requested
+    hub, pip = published(), Pip()
+    reason = "which is not a release key" if keys else "has no release signing key"
+    with pytest.raises(DataError, match=reason):
+        install(hub, pip)
+    assert bool(hub.requests) == bool(keys)
+    assert pip.commands == []
+
+
+def test_the_version_check_does_not_read_the_working_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    planted = tmp_path / "vector_trading-9.0.0.dist-info"  # what `PIP_TARGET=.` leaves there
+    planted.mkdir()
+    (planted / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: vector-trading\nVersion: 9.0.0\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+    hub, pip = published(), Pip()
+
+    def run(command: list[str], **kwargs: Any) -> Any:
+        if command[1] == "-c":
+            return subprocess.run(command, **kwargs)  # the real new process of this Python
+        return pip(command, **kwargs)
+
+    with pytest.raises(DataError, match="pip reported success, but this Python"):
+        updater.install_update(hub.http(), transport=hub.transport, run=run)
 
 
 @pytest.mark.parametrize("missing", [SIG, LOCK])

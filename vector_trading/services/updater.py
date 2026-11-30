@@ -530,7 +530,7 @@ def _install_release(
         report("installing", 80.0, f"pip install {wheel['name']} and {len(pins)} pinned files")
         _pip_install(requirements, reinstall=compare_versions(version, __version__) == 0, run=run)
         report("installing", 95.0, "checking the installed version")
-        _check_installed(version, run)
+        _check_installed(version, root, run)
     return (
         f"Installed {version}. Restart vth to use it. Signed by release key {key_id}; the wheel "
         "and every dependency matched their SHA256."
@@ -586,10 +586,10 @@ def _pip_install(requirements: Path, *, reinstall: bool, run: Callable[..., Any]
         )
 
 
-def _check_installed(version: str, run: Callable[..., Any]) -> None:
-    """Ask a new process of this Python its version: a pip setting can install elsewhere."""
+def _check_installed(version: str, folder: Path, run: Callable[..., Any]) -> None:
+    """Ask a new process its version, in ``folder``: ``-c`` imports from the working folder."""
     command = [sys.executable, "-c", release_trust.INSTALLED_VERSION_CODE]
-    done = _run(run, command, 60.0, "the version check")
+    done = _run(lambda c, **kw: run(c, cwd=folder, **kw), command, 60.0, "the version check")
     found = (done.stdout or "").strip()[:80] if done.returncode == 0 else ""
     if _parse_version(found) is None or _parse_version(found) != _parse_version(version):
         raise DataError(

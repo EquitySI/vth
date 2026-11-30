@@ -75,6 +75,11 @@ page into one folder, then:
    - macOS: `shasum -a 256 --ignore-missing -c SHA256SUMS.txt`
    - Windows (PowerShell): `Get-FileHash <file> -Algorithm SHA256` for the wheel and the lock, and
      compare each hash with its line in `SHA256SUMS.txt`.
+
+   These commands check only the files the list names, and they succeed when just one of those is
+   in the folder: they say nothing about any other file. So the output must show both
+   `<wheel>: OK` and `vth-requirements.txt: OK`. A file without its own `OK` line is not verified:
+   do not install it. On Windows too, do not install a file that has no line in `SHA256SUMS.txt`.
 3. Install the pinned dependencies, then the wheel, in a dedicated virtual environment:
 
    ```
@@ -90,14 +95,22 @@ files above. It then downloads `SHA256SUMS.txt` and its signature and installs n
 built into vth signed that file for exactly this version. The lock and then the wheel must match
 their lines in the signed file, and the lock may hold only pinned versions with their hashes. pip
 gets one file written by vth, with every pinned dependency and the wheel by hash, and runs with
-`--require-hashes --only-binary=:all:`: it installs no file the signed list does not name by hash
-and builds nothing from source. It fetches the pinned files from the package index it is
-configured with. A new process then checks that the new version is the one installed.
+`--require-hashes --only-binary=:all:`. Unless your own pip settings change this (see the limits
+below), it installs no file the signed list does not name by hash and builds nothing from source.
+It fetches the pinned files from the package index it is configured with. A new process then checks
+that the new version is the one installed.
 
 Its limits:
 
 - A leaked release key can sign a release that every install trusts until it updates to a release
   that pins a new key.
+- pip keeps your own settings (its `PIP_*` variables and configuration files), and some undo the
+  promises above. A constraint file with a `--no-binary` line makes pip build a pinned package from
+  its source package, which the lock also names by hash, and download build tools that no hash
+  names. A requirement file set with `PIP_REQUIREMENT` adds its own packages. With `--force` on the
+  running version, a dry run or another install target lets pip report success while nothing
+  changes, and the version check passes. Whoever controls these settings controls what pip
+  installs; `python -m pip config list` shows them.
 - Someone who controls the repository can withhold the newest release; an install then stays on the
   version it has.
 - The first install is checked only by hand, as above.
