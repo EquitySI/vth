@@ -481,6 +481,10 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "export actions deny": (("p000000000000",), None),
     "export actions log": ((), None),
     "export actions confirm": (("p000000000000",), None),
+    "plugins list": ((), None),
+    "plugins install": (("vector-trading-exec", "--path", "nope"), None),
+    "plugins update": (("vector-trading-exec",), None),
+    "plugins remove": (("vector-trading-exec",), None),
 }  # fmt: skip
 
 

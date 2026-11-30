@@ -536,6 +536,10 @@
     "stream": false
   },
   {
+    "name": "plugins list",
+    "stream": false
+  },
+  {
     "name": "profiles calendar",
     "stream": false
   },

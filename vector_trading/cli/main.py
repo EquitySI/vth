@@ -24,6 +24,7 @@ from vector_trading.cli.commands import (
     export,
     live,
     paper,
+    plugins,
     profiles,
     remote,
     runs,
@@ -59,6 +60,7 @@ connectors.add(app)
 live.add(app)
 exec_.add(app)
 export.add(app)
+plugins.add(app)
 
 
 def root_command() -> Any:
