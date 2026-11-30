@@ -107,7 +107,8 @@ def granted(pbt: Callable[..., Out], home: Path) -> ActStore:
     ok(
         pbt(
             "connectors", "enable", "fake:main", "--max-order-value", "5000",
-            "--max-orders-per-day", "50", "--max-notional-per-day", "100000", "--json",
+            "--max-orders-per-day", "50", "--max-notional-per-day", "100000",
+            "--caps-currency", "USDT", "--json",
         )
     )  # fmt: skip
     ok(pbt("connectors", "auth", "fake:main", "--json"))
