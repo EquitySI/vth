@@ -452,6 +452,17 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "export keys list": ((), None),
     "export keys show": (("nope",), None),
     "export keys revoke": (("nope",), None),
+    "export act grant": (
+        ("nope", "fake:main", "--symbol", "BTCUSDT=1", "--max-order-value", "1",
+         "--max-orders-per-day", "1", "--max-notional-per-day", "1"),
+        None,
+    ),
+    "export act list": ((), None),
+    "export act revoke": (("--all",), None),
+    "export actions list": ((), None),
+    "export actions show": (("p000000000000",), None),
+    "export actions deny": (("p000000000000",), None),
+    "export actions log": ((), None),
 }  # fmt: skip
 
 

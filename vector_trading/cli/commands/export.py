@@ -10,6 +10,7 @@ from typing import Annotated, Any
 import typer
 
 from vector_trading.cli import render
+from vector_trading.cli.commands import export_act
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
 from vector_trading.services.export_keys import (
@@ -209,6 +210,7 @@ def _show_text(row: dict[str, Any]) -> str:
 def add(app: typer.Typer) -> None:
     app.add_typer(export_app, name="export")
     export_app.add_typer(keys_app, name="keys")
+    export_act.add(export_app)
 
     @cmd(keys_app, "create", KEY_SCHEMA, group="export keys", gateway=True)
     def create_cmd(
