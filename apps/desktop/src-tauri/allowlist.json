@@ -428,6 +428,30 @@
     "stream": false
   },
   {
+    "name": "export act list",
+    "stream": false
+  },
+  {
+    "name": "export act revoke",
+    "stream": false
+  },
+  {
+    "name": "export actions deny",
+    "stream": false
+  },
+  {
+    "name": "export actions list",
+    "stream": false
+  },
+  {
+    "name": "export actions log",
+    "stream": false
+  },
+  {
+    "name": "export actions show",
+    "stream": false
+  },
+  {
     "name": "export keys create",
     "stream": false
   },
