@@ -73,6 +73,11 @@ class FakeSource:
             out, self._pending = self._pending, []
         return out
 
+    def drained(self) -> bool:
+        """Whether a poll has taken every queued change."""
+        with self._lock:
+            return not self._pending
+
     def recent(self, limit: int, account: str | None) -> list[Change]:
         return []
 
@@ -352,6 +357,9 @@ def test_events_of_other_topics_are_not_sent(setup: Setup) -> None:
             tg.start_soon(stream.run)
             await stream.until_text("event: hello")
             setup.orders.push(_order("c-1"))
+            # The feed publishes what its orders poll took before it polls the runs, so the run
+            # pushed after that poll is b0b0b0-2 however the feed thread is scheduled.
+            await stream.until(lambda _: setup.orders.drained())
             setup.runs.push(("run.created", AT, {"id": "r2"}))
             await stream.until_text("id: b0b0b0-2\n")
             stream.disconnect()
