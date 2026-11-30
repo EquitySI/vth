@@ -69,7 +69,7 @@ ta_op! { name = "ts_ema", kind = Ts, memory = Decaying, tier = 1, outputs = ["em
 | `outputs` | tuple of names | Names of the returned Series, in order |
 | `forward` | `False` (default) or `True` | `True` only for label helpers; blocked outside `target_context()` |
 
-`pbt ta list --json` prints this metadata. The causality checker uses `memory` to explain its
+`vth ta list --json` prints this metadata. The causality checker uses `memory` to explain its
 findings.
 
 ### 3.1 Memory classes
@@ -350,7 +350,7 @@ Every operator needs all of these (details in [Spec 20](20_TESTING_AND_QUALITY.m
 
 - [ ] All tier-1 functions exist with the signatures in section 4 and pass the six test rules.
 - [ ] `ta.__all__` is built automatically from `@ta_op` registrations; no hand-maintained list.
-- [ ] `pbt ta list --json` returns name, kind, memory, tier, parameters and outputs for every operator.
+- [ ] `vth ta list --json` returns name, kind, memory, tier, parameters and outputs for every operator.
 - [ ] `@register_ta` rejects a duplicate name and a name without a valid prefix.
 - [ ] No operator hard-codes 252 or any other annualization factor.
 - [ ] Nothing imports NumPy; every recursive kernel is a Rust function with a reference-implementation test.

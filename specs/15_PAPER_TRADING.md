@@ -5,7 +5,7 @@
 | **Status** | Ready for M5. Section 10 (custom feeds and brokers) is a design note for later. |
 | **Milestone** | M5. May start as soon as M2 is accepted; it does not need M3. |
 | **Owner lane** | LIV |
-| **Code** | Rust only: `crates/vt-core/src/paper/` (`PaperCore`, order checks) on the shared `sim/` step, `crates/vt-app/src/paper/` (engine loop, buffer, feeds, broker), `crates/vt-io/src/{binance/stream.rs,paper_state.rs}`, `crates/vt-cli/src/commands/{signal,paper}.rs` |
+| **Code** | Rust: `crates/vt-core/src/paper/` (`PaperCore`, order checks) on the shared `sim/` step, `crates/vt-io/src/{binance/stream.rs,paper_state.rs}`; Python over `_core`: `vector_trading/services/paper.py` (engine loop, buffer, feeds, broker, the signal path), `vector_trading/cli/commands/paper.py` (`signal` and `paper`) |
 | **Depends on** | [06](06_CAUSALITY_AND_PARITY.md), [08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md), [09](09_RISK_AND_WEIGHT_PIPELINE.md), [10](10_BACKTEST_ENGINE.md), [14](14_DATA_LOADING_AND_INGESTION.md) |
 | **Install** | Nothing extra: the HTTP and stream clients are part of the wheel (cargo feature `binance`, used only by the Binance feed and fetcher) |
 | **Scope decision** | [D-31 to D-34](24_DECISIONS_AND_OPEN_QUESTIONS.md): paper trading on Binance public data, or a custom feed later. **No order is ever sent to any exchange by this project.** |
@@ -35,17 +35,17 @@ compared with the backtest.
 | Market orders filled by the simulator at the next bar's open | Limit, TWAP, VWAP or passive orders |
 | Restart safety, pause, stop, audit trail in SQLite | API keys, account endpoints, wallets |
 
-A user who wants real execution can use `pbt signal` (section 2) to export targets, or can write a
+A user who wants real execution can use `vth signal` (section 2) to export targets, or can write a
 custom feed and broker later (section 9).
 
 ## 2. Two steps
 
 | Step | Command | What it does | Risk |
 |---|---|---|---|
-| 1. Signal | `pbt signal` | One shot. Evaluates the alpha on a data file and prints the target weights and the order intents for the latest bar, given a holdings file. Places nothing. | None |
-| 2. Paper | `pbt paper start` | A loop. Bars come from a feed, orders go to the simulated broker. | None |
+| 1. Signal | `vth signal` | One shot. Evaluates the alpha on a data file and prints the target weights and the order intents for the latest bar, given a holdings file. Places nothing. | None |
+| 2. Paper | `vth paper start` | A loop. Bars come from a feed, orders go to the simulated broker. | None |
 
-`pbt signal` is also the integration point for a user who already has an execution system: it writes
+`vth signal` is also the integration point for a user who already has an execution system: it writes
 the positions frame ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md), section 4) and they take it from
 there.
 
@@ -61,12 +61,12 @@ there.
 
 | Component | Module | Responsibility |
 |---|---|---|
-| `BarFeed` (protocol) | `vt-app/src/paper/feed.rs` | Async stream of closed bars plus history. `ReplayFeed` reads a Parquet file. |
+| `BarFeed` (protocol) | `vector_trading/services/paper.py` | Async stream of closed bars plus history. `ReplayFeed` reads a Parquet file. |
 | `BinanceFeed` | `vt-io/src/binance/stream.rs` | History from the public REST API, live closed bars from the public WebSocket stream. Section 5. |
-| `BarBuffer` | `vt-app/src/paper/buffer.rs` | Holds the last `capacity` bar times per symbol and produces a `DataFrame`. |
-| `Broker` (protocol) | `vt-app/src/paper/broker.rs` | Account state, order submission, fills. The extension point for custom venues. |
-| `PaperBroker` | `vt-app/src/paper/broker.rs` over `PaperCore` (`vt-core/src/paper/core.rs`) | The simulated broker: a `SimAccount` plus the fill model of the backtest, driven by the same `Simulator::step`. |
-| `PaperEngine` | `vt-app/src/paper/engine.rs` | The loop in section 6, with an injected clock. |
+| `BarBuffer` | `vector_trading/services/paper.py` | Holds the last `capacity` bar times per symbol and produces a `DataFrame`. |
+| `Broker` (protocol) | `vector_trading/services/paper.py` | Account state, order submission, fills. The extension point for custom venues. |
+| `PaperBroker` | `vector_trading/services/paper.py` over `PaperCore` (`vt-core/src/paper/core.rs`) | The simulated broker: a `SimAccount` plus the fill model of the backtest, driven by the same `Simulator::step`. |
+| `PaperEngine` | `vector_trading/services/paper.py` | The loop in section 6, with an injected clock. |
 | `StateStore` | `vt-io/src/paper_state.rs` | SQLite persistence for restart and audit. |
 
 Shared, unchanged from research: the registry, and the `weights`, `reconciler`,
@@ -188,7 +188,7 @@ to 8 are skipped (event `STALE_BAR`). A restart in the middle of the day must no
 Order type is `MARKET` only.
 
 > Changed by CCR-35-1 ([Spec 35](35_EXECUTION_MODEL.md) section 13). These checks stay authoritative
-> for `pbt live run`. A child order of an execution parent is guarded by the connector service only —
+> for `vth live run`. A child order of an execution parent is guarded by the connector service only —
 > halt file, `live_enabled`, caps, daily caps, audit — and the executor does not copy this table.
 
 ## 8. State and control (`vt-io/src/paper_state.rs`)
@@ -211,9 +211,9 @@ Control commands write the `control` row; the engine reads it every loop and at 
 while waiting for bars. No network port is opened.
 
 ```bash
-pbt paper status [--json]       # session, last bar, equity, positions, control state
-pbt paper pause | resume
-pbt paper stop [--flatten]      # end the session; with --flatten, close all positions first
+vth paper status [--json]       # session, last bar, equity, positions, control state
+vth paper pause | resume
+vth paper stop [--flatten]      # end the session; with --flatten, close all positions first
 ```
 
 `stop` is also triggered by creating a file named `STOP` next to the state database, so it works
@@ -223,7 +223,7 @@ even if the command line tooling is broken.
 
 On start with an existing state file: load `risk_state` and `account`, seed the buffer from
 `feed.history`, write a `RESTART` event, then continue with the next batch. A halted drawdown
-breaker stays halted until `pbt paper resume --clear-breaker`. Starting with a different alpha,
+breaker stays halted until `vth paper resume --clear-breaker`. Starting with a different alpha,
 profile or feed than the stored session is refused unless `--new-session` is given, which archives
 the old file.
 
@@ -231,19 +231,19 @@ the old file.
 
 ```bash
 # One shot
-pbt signal --alpha cs_momentum --data data/crypto_1h.parquet --profile binance_spot \
+vth signal --alpha cs_momentum --data data/crypto_1h.parquet --profile binance_spot \
            --holdings holdings.csv --cash 10000 [--json] [--out positions.parquet]
 
 # Paper trading on replayed history (fast, deterministic)
-pbt paper start --alpha cs_momentum --profile binance_spot --feed replay:data/crypto_1h.parquet \
+vth paper start --alpha cs_momentum --profile binance_spot --feed replay:data/crypto_1h.parquet \
                 --from 2025-01-01 --speed max --cash 10000 --max-order-value 2000
 
 # Paper trading on Binance live closed bars
-pbt paper start --alpha trend_atr --profile binance_spot --feed binance:BTCUSDT,ETHUSDT,SOLUSDT \
+vth paper start --alpha trend_atr --profile binance_spot --feed binance:BTCUSDT,ETHUSDT,SOLUSDT \
                 --interval 1h --cash 10000 --max-order-value 2000
 ```
 
-`pbt paper start` refuses to start unless:
+`vth paper start` refuses to start unless:
 
 - the alpha passes the prefix test on the seed history,
 - a lookback is known (measured or declared) and the feed can supply that much history,
@@ -270,21 +270,21 @@ A new data source is still a class implementing `BarFeed` in `vector_trading/pap
 
 Paper results are only worth trusting if the following are true.
 
-- [ ] `pbt check --full` passes with the exact parameters traded.
+- [ ] `vth check --full` passes with the exact parameters traded.
 - [ ] The strategy was backtested with `stop_execution: NEXT_BAR` if it uses stops.
 - [ ] The replay parity test passes for this alpha and profile.
 - [ ] At least 14 days of paper trading on the Binance feed, reviewed against a backtest of the same period.
 - [ ] `--max-order-value` and a drawdown breaker are set.
-- [ ] Stop drill done: `pbt paper stop --flatten` closes all positions in the simulator.
+- [ ] Stop drill done: `vth paper stop --flatten` closes all positions in the simulator.
 - [ ] Restart drill done: stop the process during a session and start it again; no duplicate orders and the same account.
 
 ## 12. Acceptance checklist (M5)
 
 - [ ] `BarBuffer` rejects duplicates and out-of-order batches and never exceeds capacity.
-- [ ] `pbt signal` output for the last bar equals the backtest's decision for that bar.
-- [ ] Replay parity: fills from `pbt paper start --feed replay:...` equal the backtest's fills in symbol, side, quantity and price for the playbook alphas on the sample data.
+- [ ] `vth signal` output for the last bar equals the backtest's decision for that bar.
+- [ ] Replay parity: fills from `vth paper start --feed replay:...` equal the backtest's fills in symbol, side, quantity and price for the playbook alphas on the sample data.
 - [ ] Killing the process and restarting it mid-replay produces no duplicate order ids and ends with the same final positions and cash.
-- [ ] `pbt paper stop` ends order submission within one loop iteration; the `STOP` file works too.
+- [ ] `vth paper stop` ends order submission within one loop iteration; the `STOP` file works too.
 - [ ] A feed gap longer than `2 x interval` produces `STALE_BAR` and no orders.
 - [ ] Three consecutive alpha errors pause the session.
 - [ ] The Binance feed, driven by recorded fixtures, emits only closed bars, handles a dropped connection with backfill and no duplicate or missing bar, and never calls a non-public endpoint.

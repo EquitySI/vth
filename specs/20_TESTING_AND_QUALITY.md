@@ -152,7 +152,7 @@ There is no shared fixture crate or fixture directory. Fixtures live next to the
 |---|---|---|
 | `golden` | `tests/conftest.py` | Compares a value with a file under `tests/golden/`; rewrites it only with `--update-golden` or `UPDATE_GOLDEN=1` |
 | `loopback_test_client` (autouse) | `tests/conftest.py` | Every `TestClient` calls a loopback base URL |
-| `home`, `pbt` | `tests/cli/conftest.py` | A temporary home and a runner of the CLI in process <!-- kept name (Spec 36): the test fixture --> |
+| `home`, `vth` | `tests/cli/conftest.py` | A temporary home and a runner of the CLI in process <!-- kept name (Spec 36): the test fixture --> |
 | `home`, `client`, `sample` | `tests/api/conftest.py` | The server on a temporary home with the sample data |
 | `no_leaked_background_jobs` (autouse) | `tests/api/conftest.py` | Fails a test that leaves a background job running |
 | `make_panel`, `two_symbols`, `only_a` | `tests/python/panels.py` | Small hand-written panels for the `Series` and `DataFrame` tests |

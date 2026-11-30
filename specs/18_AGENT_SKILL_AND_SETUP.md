@@ -15,7 +15,7 @@
 Two things make the first hour with the project smooth:
 
 1. **`setup.sh`**: one command that leaves a new machine with a working environment, a sample data
-   file and a `pbt` command.
+   file and a `vth` command.
 2. **An agent skill**: a short instruction file that teaches an AI coding agent how to write a
    correct alpha and how to drive the CLI, so that an agent can do research without reading the
    whole spec set.
@@ -126,12 +126,12 @@ If the CLI changes and the skill is not updated, CI fails.
 User: Test a mean-reversion idea on the sample stocks and find a reasonable window.
 
 Agent:
-  1. pbt data inspect data/sample_crypto_panel.parquet
+  1. vth data inspect data/sample_crypto_panel.parquet
   2. writes alphas/bollinger_reversion.py
-  3. pbt alphas lint alphas/bollinger_reversion.py
-  4. pbt check -a bollinger_reversion                  -> prefix PASS, lookback 64
-  5. pbt backtest -a bollinger_reversion --compare     -> reads metrics and assumptions
-  6. pbt optimize -a bollinger_reversion -g "window=[15,20,25,30]" -g "k=[1.5,2.0,2.5]"
+  3. vth alphas lint alphas/bollinger_reversion.py
+  4. vth check -a bollinger_reversion                  -> prefix PASS, lookback 64
+  5. vth backtest -a bollinger_reversion --compare     -> reads metrics and assumptions
+  6. vth optimize -a bollinger_reversion -g "window=[15,20,25,30]" -g "k=[1.5,2.0,2.5]"
   7. reports: best training parameters, their test-period metrics, the rank correlation,
      and the overfitting warning if the CLI printed one
 ```
@@ -153,7 +153,7 @@ look like real performance.
 
 ## 6. Acceptance checklist
 
-- [ ] On a clean machine with Python 3.11, `bash setup.sh` finishes with exit code 0 and `pbt backtest -a sample_momentum` works.
+- [ ] On a clean machine with Python 3.11, `bash setup.sh` finishes with exit code 0 and `vth backtest -a sample_momentum` works.
 - [ ] A second run of `setup.sh` reports every step as already done.
 - [ ] Without `--link-*` flags, no file outside the repository is created or changed (test in a container with a read-only home directory).
 - [ ] `SKILL.md` is under 250 lines and contains every section in 3.2.

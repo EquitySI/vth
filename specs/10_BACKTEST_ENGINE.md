@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | Basic loop, fills, metrics in M1. Stops, breakers, comparison in M2. |
 | **Owner lane** | ENG |
-| **Code** | Rust only: `crates/vt-core/src/sim/` (config, fills, step, ledger, result), `metrics.rs`, `crates/vt-app/src/engine/` (`backtest.rs`, `compare.rs`, `combine.rs`, `check.rs`, `result.rs`) |
+| **Code** | Rust: `crates/vt-core/src/sim/` (config, fills, step, ledger, result), `metrics.rs`; Python over `_core`: `vector_trading/services/` (`backtest.py`, `compare.py`, `check.py`), `vector_trading/host/combine.py`, `vector_trading/api.py` (`BacktestEngine`) |
 | **Depends on** | [03](03_DATA_MODEL_AND_CONTRACTS.md), [06](06_CAUSALITY_AND_PARITY.md), [07](07_MARKET_PROFILES.md), [08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md), [09](09_RISK_AND_WEIGHT_PIPELINE.md) |
 
 ---
@@ -48,7 +48,7 @@ print(result.summary())
 ```
 
 `backtest()` is a thin function over `BacktestEngine(profile, config, risk, instruments).run(data, alpha, params)`
-(Rust, `vt-app`), which resolves the alpha, runs the pre-check, evaluates the alpha through the
+(Python over `_core`, `vector_trading/api.py` and `vector_trading/services/backtest.py`), which resolves the alpha, runs the pre-check, evaluates the alpha through the
 `AlphaProvider` trait and runs the ledger (section 4.1). The same function is exposed to Python
 scripts. There is no other way to run a backtest.
 
@@ -162,7 +162,7 @@ Rules:
 - A metric that cannot be computed is `null`, never `0` and never `inf`.
 - Fewer than 20 daily returns: ratio metrics are `null` and the summary says "too short".
 - New metrics are added to the `METRICS` registry in `metrics.py` with a name, a function and a
-  one-line description. `pbt metrics list` prints them.
+  one-line description. `vth metrics list` prints them.
 
 ## 6. `BacktestResult` (`engine/result.py`)
 

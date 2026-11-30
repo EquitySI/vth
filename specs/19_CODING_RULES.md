@@ -26,7 +26,7 @@ the Rust spelling and is the one reviewers apply to `crates/`. The Python spelli
 |---|---|---|
 | `cargo fmt`, `cargo clippy` | Rust formatting and lint (`-D warnings`). Never argue about style; the formatter decides. | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` |
 | `cargo test`, `cargo deny` | Rust tests and dependency policy | `cargo test`, `cargo deny check` |
-| `maturin` | Builds the Rust workspace into `vector_trading._core` and installs `pbt` | `maturin develop` |
+| `maturin` | Builds the Rust workspace into `vector_trading._core` and installs `vth` | `maturin develop` |
 | `ruff format`, `ruff check` | Formatting (line length 100) and lint of every Python file | `ruff format .`, `ruff check .` |
 | `mypy` | Type checking of the package (strict), and the stubs against the built extension (`mypy.stubtest`) | `mypy vector_trading`, `make check-stubs` |
 | `pytest` | Python tests | `pytest` |

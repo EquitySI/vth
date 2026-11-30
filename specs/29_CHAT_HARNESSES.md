@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Ready. Living checklist: tick a box in the change that completes it. |
 | **Milestone** | M3 (CLI & services), M4 (Web UI & Desktop), M5 (TUI) |
-| **Decisions** | [D-74](24_DECISIONS_AND_OPEN_QUESTIONS.md) (chat with agent CLIs through `pbt chat`), [D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the CLI is the one interface) |
+| **Decisions** | [D-74](24_DECISIONS_AND_OPEN_QUESTIONS.md) (chat with agent CLIs through `vth chat`), [D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the CLI is the one interface) |
 | **Code** | `vector_trading/services/chat/`, `vector_trading/cli/commands/chat.py`, `web/src/pages/Chat.tsx`, `apps/tui/src/` |
 | **Related** | [28 CLI as core interface](28_CLI_CORE_AND_CLIENTS.md), [13 CLI](13_CLI.md), [19 Coding rules](19_CODING_RULES.md) |
 
@@ -12,9 +12,9 @@
 
 ## 1. Goal and Overview
 
-VectorTrading enables researchers, developers, and autonomous trading strategies to interact
+Vector Trading Harness enables researchers, developers, and autonomous trading strategies to interact
 directly with coding agent CLIs installed on the user's workstation ("harnesses").
-Interactions take place uniformly across the CLI (`pbt chat`), the web UI, the desktop app,
+Interactions take place uniformly across the CLI (`vth chat`), the web UI, the desktop app,
 and the terminal UI (TUI).
 
 A **harness** is an autonomous agent CLI tool. Examples include Antigravity (`agy`), Claude Code
@@ -146,7 +146,7 @@ An investigation was conducted (Issue #40) to determine whether an official stan
 
 #### Outcome & Decision
 - **No standalone agent CLI exists**: Z.ai does not provide an official standalone coding agent CLI equivalent to `agy`, `claude`, `codex`, `omp`, or `opencode`.
-- **Harness routing**: GLM models (such as `glm-5.3`, `glm-5.3-flash`, `glm-5.2`) are reached in VectorTrading by configuring already-supported agent harnesses:
+- **Harness routing**: GLM models (such as `glm-5.3`, `glm-5.3-flash`, `glm-5.2`) are reached in Vector Trading Harness by configuring already-supported agent harnesses:
   - Through **Claude Code (`claude`)**: set `ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic` and `ANTHROPIC_API_KEY=<key>`.
   - Through **OpenCode (`opencode`)**: configure Z.ai provider endpoints (`https://api.z.ai/api/coding/paas/v4`).
 - Per the decision rule in the task brief, no dedicated `drivers/glm.py` wrapper is invented. The entry `glm` is recorded in the driver inventory as "No standalone CLI (via other harnesses)".
@@ -368,9 +368,9 @@ If `FTS5` is unavailable in the Python SQLite build, search gracefully falls bac
 
 ## 6. Send & Streaming Event Contract
 
-When a user sends a prompt, VectorTrading passes the user's text unchanged to the agent CLI without any system prompt, prefix, or templating.
+When a user sends a prompt, Vector Trading Harness passes the user's text unchanged to the agent CLI without any system prompt, prefix, or templating.
 
-When invoked with `--ndjson` or via `POST /api/v1/cli/stream`, `pbt chat send` emits NDJSON events. The gateway stream carries `delta` with or without `--ndjson` in the argv. On the command line `delta` is printed only with `--ndjson`; plain output stays the reply text and `--json` output stays one JSON document:
+When invoked with `--ndjson` or via `POST /api/v1/cli/stream`, `vth chat send` emits NDJSON events. The gateway stream carries `delta` with or without `--ndjson` in the argv. On the command line `delta` is printed only with `--ndjson`; plain output stays the reply text and `--json` output stays one JSON document:
 1. `{"event": "start", "session": {...}}`
 2. `{"event": "delta", "text": "..."}` (partial response tokens/chunks)
 3. `{"event": "result", "ok": true, "schema": "vt.chat.send.v1", "data": {"session": {...}, "message": {...}, "conversation_id": "...", "usage": {...}}}`
@@ -389,10 +389,10 @@ claude -p "<text>" [--model <model>] [--effort <level>] [--resume <session-id>] 
 
 Key protocol characteristics:
 - **Print mode constraints**: When using `-p` / `--print`, `--output-format stream-json` requires `--verbose`.
-- **Session management & resume**: Claude Code assigns a UUID `session_id` arriving in the initial `{"type": "system", "subtype": "init", "session_id": "..."}` event and in the final `{"type": "result", "session_id": "..."}` event. VectorTrading captures this identifier as `conversation_id`. Follow-up messages in the same session resume the conversation by passing `--resume <session-id>`.
+- **Session management & resume**: Claude Code assigns a UUID `session_id` arriving in the initial `{"type": "system", "subtype": "init", "session_id": "..."}` event and in the final `{"type": "result", "session_id": "..."}` event. Vector Trading Harness captures this identifier as `conversation_id`. Follow-up messages in the same session resume the conversation by passing `--resume <session-id>`.
 - **Streaming token deltas**: When `--include-partial-messages` is enabled, partial text chunks arrive as:
   `{"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "..."}}}`
-  These are mapped directly into VectorTrading `delta` events (`{"event": "delta", "text": "..."}`).
+  These are mapped directly into Vector Trading Harness `delta` events (`{"event": "delta", "text": "..."}`).
 - **Message completion**: An `assistant` message event `{"type": "assistant", "message": {"content": [{"type": "text", "text": "..."}]}}` provides a fallback full text when token deltas are not emitted.
 - **Turn completion & usage**: The final event is `{"type": "result", "subtype": "success", "is_error": false, "result": "...", "session_id": "...", "total_cost_usd": ..., "usage": {...}}`. It provides the finalized response text, token counts (`input_tokens`, `output_tokens`, cache read/write tokens), and dollar cost.
 - **Error handling**: When an error occurs (such as an invalid model name or API failure), Claude Code outputs `{"type": "result", "is_error": true, "result": "..."}` and exits with a non-zero code. The driver surfaces the error description from `result` or `stderr` as a `ConfigError`.
@@ -429,22 +429,22 @@ The Codex driver integrates with the OpenAI Codex CLI (`codex`) non-interactive 
 
 ## 7. Command Inventory
 
-All commands are in the `pbt chat` group. Every command supports `--json` and `--ndjson`.
+All commands are in the `vth chat` group. Every command supports `--json` and `--ndjson`.
 All commands are callable via the gateway (`G`). `send` supports streaming (`S`).
 
 | Command | Schema | G | S | Description |
 |---|---|---|---|---|
-| `pbt chat harnesses` | `vt.chat.harnesses.v1` | G | | List detected and configured harnesses |
-| `pbt chat harnesses set <name>` | `vt.chat.harness_set.v1` | G | | Configure harness path, default model, enabled state, extra args |
-| `pbt chat models <harness> [--refresh]` | `vt.chat.models.v1` | G | | List models supported by the harness |
-| `pbt chat reasoning <harness> [--model M] [--refresh]` | `vt.chat.reasoning.v1` | G | | List reasoning levels supported by the harness |
-| `pbt chat sessions list` | `vt.chat.sessions.list.v1` | G | | List stored chat sessions |
-| `pbt chat sessions show <id>` | `vt.chat.sessions.show.v1` | G | | Show session detail and message history |
-| `pbt chat sessions new` | `vt.chat.sessions.new.v1` | G | | Create a new chat session |
-| `pbt chat sessions rename <id> <title>` | `vt.chat.sessions.rename.v1` | G | | Rename a session |
-| `pbt chat sessions delete <id>` | `vt.chat.sessions.delete.v1` | G | | Delete a session and its messages |
-| `pbt chat search <query>` | `vt.chat.search.v1` | G | | Search across stored sessions and messages |
-| `pbt chat send <session|--new> <text>` | `vt.chat.send.v1` | G | S | Send text to a harness session, streaming output (`-` for stdin) |
+| `vth chat harnesses` | `vt.chat.harnesses.v1` | G | | List detected and configured harnesses |
+| `vth chat harnesses set <name>` | `vt.chat.harness_set.v1` | G | | Configure harness path, default model, enabled state, extra args |
+| `vth chat models <harness> [--refresh]` | `vt.chat.models.v1` | G | | List models supported by the harness |
+| `vth chat reasoning <harness> [--model M] [--refresh]` | `vt.chat.reasoning.v1` | G | | List reasoning levels supported by the harness |
+| `vth chat sessions list` | `vt.chat.sessions.list.v1` | G | | List stored chat sessions |
+| `vth chat sessions show <id>` | `vt.chat.sessions.show.v1` | G | | Show session detail and message history |
+| `vth chat sessions new` | `vt.chat.sessions.new.v1` | G | | Create a new chat session |
+| `vth chat sessions rename <id> <title>` | `vt.chat.sessions.rename.v1` | G | | Rename a session |
+| `vth chat sessions delete <id>` | `vt.chat.sessions.delete.v1` | G | | Delete a session and its messages |
+| `vth chat search <query>` | `vt.chat.search.v1` | G | | Search across stored sessions and messages |
+| `vth chat send <session|--new> <text>` | `vt.chat.send.v1` | G | S | Send text to a harness session, streaming output (`-` for stdin) |
 
 ---
 
@@ -452,7 +452,7 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 
 - [x] CHAT-01: Spec 29 and Decision D-74
 - [x] CHAT-02: Core chat service (harness registry, detection, config JSON, SQLite store, Antigravity driver)
-- [x] CHAT-03: `pbt chat` CLI commands and tests in `tests/cli/test_chat.py`
+- [x] CHAT-03: `vth chat` CLI commands and tests in `tests/cli/test_chat.py`
 - [x] CHAT-04: Web UI Chat page (`web/src/pages/Chat.tsx`), API client wrappers, Vitest tests
 - [x] CHAT-05: Terminal UI Chat screen (`apps/tui`) and TestBackend unit tests
 - [x] CHAT-06: Verification, command allow-list export, and live smoke test

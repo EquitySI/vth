@@ -5,7 +5,7 @@
 | **Status** | Ready. **Downloading is now Python and multi-market: see [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) (D-58); sections on the Rust Binance fetcher are superseded.** |
 | **Milestone** | M1 for loader, validator, sample generator, fingerprint. M2 for the Binance fetcher. |
 | **Owner lane** | DAT |
-| **Code** | Rust only: `crates/vt-core/src/{panel,sample,rng}.rs` (normalize, validate, sample), `crates/vt-io/src/{files,loader,fingerprint,catalog}.rs`, `crates/vt-io/src/binance/` (client, fetch), `crates/vt-cli/src/commands/data.rs` |
+| **Code** | Rust: `crates/vt-core/src/{panel,sample,rng}.rs` (normalize, validate, sample), `crates/vt-io/src/{files,loader,fingerprint,catalog}.rs`, `crates/vt-io/src/binance/` (client, fetch); Python: `vector_trading/cli/commands/data.py` (the `data` commands) |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [07 Profiles](07_MARKET_PROFILES.md) |
 | **Install** | Nothing extra: the fetcher is built into the wheel (cargo feature `binance`, on by default; a build without it makes `data fetch` fail with a `ConfigError` that says so). |
 
@@ -108,7 +108,7 @@ def validate_panel(frame, *, profile=None, strict=True) -> ValidationReport: ...
 - `load_data` raises `DataError` when any `error` problem exists. The message shows the first five
   problems and the total count.
 - Warnings are printed on stderr once, as a summary by rule.
-- `pbt data validate FILE --json` returns the full report.
+- `vth data validate FILE --json` returns the full report.
 
 ## 5. Fingerprint (`data/fingerprint.py`)
 
@@ -127,16 +127,16 @@ fingerprint. That is accepted: the goal is to detect change, and a false alarm i
 ## 6. CLI
 
 ```bash
-pbt data inspect data/sample_crypto_panel.parquet [--json]
-pbt data validate data/my_panel.parquet --profile binance_spot [--json]
-pbt data sample -o data/sample_crypto_panel.parquet [--symbols 8] [--bars 4320] [--interval 1h] [--seed 7]
-pbt data convert input.csv -o data/panel.parquet --profile binance_spot      # normalize and save
-pbt data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h --from 2025-01-01 --to 2025-07-01 \
+vth data inspect data/sample_crypto_panel.parquet [--json]
+vth data validate data/my_panel.parquet --profile binance_spot [--json]
+vth data sample -o data/sample_crypto_panel.parquet [--symbols 8] [--bars 4320] [--interval 1h] [--seed 7]
+vth data convert input.csv -o data/panel.parquet --profile binance_spot      # normalize and save
+vth data fetch binance --symbols BTCUSDT,ETHUSDT --interval 1h --from 2025-01-01 --to 2025-07-01 \
         -o data/binance_1h.parquet [--instruments-out data/binance_instruments.parquet] [--append] [--ndjson]
-pbt data list [--data-dir data] [--json]
-pbt data show binance_1h [--json]
-pbt data preview binance_1h [--limit 20] [--offset 0] [--symbol BTCUSDT] [--json]
-pbt data refresh binance_1h [--append] [--json | --ndjson]
+vth data list [--data-dir data] [--json]
+vth data show binance_1h [--json]
+vth data preview binance_1h [--limit 20] [--offset 0] [--symbol BTCUSDT] [--json]
+vth data refresh binance_1h [--append] [--json | --ndjson]
 ```
 
 `inspect` is fast: it reads Parquet metadata and summary statistics, not every row.
@@ -270,11 +270,11 @@ Only the sample files are committed. `.gitignore` excludes other files under `da
 - [ ] A valid file with warnings loads and prints one summary line per rule on stderr.
 - [ ] A panel with an `adj_factor` column that is not all `1.0` fails with `unsupported_adj_factor`.
 - [ ] `fingerprint_file` is stable across runs and changes when one byte changes.
-- [ ] `pbt data sample --seed 7` reproduces the committed sample file byte for byte.
-- [ ] The sample contains one late listing and one gap, and passes `pbt data validate` with zero errors.
-- [ ] `pbt data inspect` on a 1 GB file returns in under 2 s.
+- [ ] `vth data sample --seed 7` reproduces the committed sample file byte for byte.
+- [ ] The sample contains one late listing and one gap, and passes `vth data validate` with zero errors.
+- [ ] `vth data inspect` on a 1 GB file returns in under 2 s.
 - [ ] The Binance client, driven by recorded responses, paginates correctly, drops the unfinished bar, stamps bars with their end time, converts filters to an instruments table, and retries after a rate-limit response.
-- [ ] `pbt data fetch binance --append` adds only newer bars and produces the same file as a single full fetch.
+- [ ] `vth data fetch binance --append` adds only newer bars and produces the same file as a single full fetch.
 - [ ] No module under `vector_trading/` contains a Binance order or account endpoint path (a grep test).
 - [ ] `fetch` and `refresh` emit progress events whose `percent` never decreases, stays below 100 until the result, and is reported at least once per page.
 - [ ] Cancelling a fetch (token set between pages and during a rate-limit wait) completes within 2 seconds, leaves no temporary file, and leaves an existing dataset byte for byte unchanged.

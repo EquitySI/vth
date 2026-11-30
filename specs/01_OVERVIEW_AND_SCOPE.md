@@ -8,9 +8,9 @@
 
 ---
 
-## 1. What VectorTrading is
+## 1. What Vector Trading Harness is
 
-VectorTrading is a Rust library and command-line tool (`pbt`), installed as a Python wheel, for
+Vector Trading Harness is a Rust library and command-line tool (`vth`), installed as a Python wheel, for
 researching, simulating and paper trading bar-based strategies. Alphas are written in Python; the
 indicators, the backtest, paper trading and the CLI are Rust. It simulates; it never sends an order to an
 exchange.
@@ -39,7 +39,7 @@ returns a **target weight** for every symbol at every bar. Everything else is do
 |---|---|
 | Individual quant / student | Write an alpha in a few lines, backtest it on crypto data, then paper trade it. |
 | Small research team | Share one alpha folder, sweep parameters, compare runs stored in one SQLite file. |
-| AI coding agent | Generate an alpha file, run `pbt check`, `pbt backtest --json`, `pbt optimize --json`, read the results. |
+| AI coding agent | Generate an alpha file, run `vth check`, `vth backtest --json`, `vth optimize --json`, read the results. |
 | Operator | Run one alpha on one simulated account against live Binance bars (paper mode). |
 
 ## 3. Design principles
@@ -57,7 +57,7 @@ Indicators are recomputed from a block of recent bars each time. There are no in
 latency for 1-minute bars and slower.
 
 This does **not** mean "no warm-up". Every alpha needs a minimum number of past bars before its
-output is stable. That number is called the alpha's **lookback**. It is **measured** by `pbt check`
+output is stable. That number is called the alpha's **lookback**. It is **measured** by `vth check`
 ([Spec 06](06_CAUSALITY_AND_PARITY.md)), not assumed.
 
 ### P3. Look-ahead safety is proven by a test, not promised by an API
@@ -74,7 +74,7 @@ Every market is described by a **market profile** (a YAML file). Adding a market
 file, not editing the engine. See [Spec 07](07_MARKET_PROFILES.md).
 
 ### P6. The CLI is the product surface
-Every capability is available from `pbt`. Output is Markdown by default (read by people and AI agents) and JSON with `--json` (for programs and the web UI). The web UI and AI agents are
+Every capability is available from `vth`. Output is Markdown by default (read by people and AI agents) and JSON with `--json` (for programs and the web UI). The web UI and AI agents are
 clients of the CLI. No business logic lives in a UI.
 
 ### P7. One wheel
@@ -103,8 +103,8 @@ paper trading agree by construction.
 | Area | Included |
 |---|---|
 | Alpha authoring (Python code, Rust engine) | `DataFrame` / `Series` with pandas-like methods (Rust, exposed to Python), `ta` operator library (tier 1 and 2, Rust), `@register_alpha`, `@register_ta` (Python registers its function with the Rust registry) |
-| Simulation, data, store, CLI (Rust) | Ledger, simulated account, reconciler, weight pipeline, stops and breakers, metrics, market rules, optimizer, loader, Binance fetcher, SQLite store, `pbt` |
-| Safety | Causality guard, prefix test, lookback measurement (`pbt check`) |
+| Simulation, data, store, CLI (Rust) | Ledger, simulated account, reconciler, weight pipeline, stops and breakers, metrics, market rules, optimizer, loader, Binance fetcher, SQLite store, `vth` |
+| Safety | Causality guard, prefix test, lookback measurement (`vth check`) |
 | Markets | Six built-in profiles: Binance spot, Binance perpetuals without funding, HOSE, HNX and UPCOM stocks, VN30 futures ([Spec 07](07_MARKET_PROFILES.md), section 5); custom YAML profiles |
 | Account | One simulated account: cash, signed positions, fees, optional leverage limit. No settlement, margin calls, tax or funding. |
 | Risk | Weight pipeline (position mode, per-asset cap, gross cap), stops, circuit breakers |

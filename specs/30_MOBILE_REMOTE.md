@@ -9,7 +9,7 @@
 | **Related** | [28 CLI and clients](28_CLI_CORE_AND_CLIENTS.md), [29 Chat harnesses](29_CHAT_HARNESSES.md), [13 CLI](13_CLI.md) section 3, [26 Server](26_PYTHON_API_AND_VITE_UI.md) section 7, [15 Paper trading](15_PAPER_TRADING.md), [19 Coding rules](19_CODING_RULES.md), [20 Testing](20_TESTING_AND_QUALITY.md) |
 
 Every shape marked "real output" in this spec was produced by running the command on the code of
-`main` (version 0.1.0) against a throwaway home with `pbt data sample`, two backtests, one
+`main` (version 0.1.0) against a throwaway home with `vth data sample`, two backtests, one
 optimization, a replay paper session and a fake chat harness. Long arrays are cut to two elements
 and absolute paths are shortened to `/home/user/vt`; nothing else was changed.
 
@@ -21,11 +21,11 @@ and absolute paths are shortened to `/home/user/vt`; nothing else was changed.
 
 A phone app (iOS and Android) that **watches** and **asks**; the PC does all the work.
 
-- The PC runs the VectorTrading server in *remote mode* (`pbt serve --remote`) on a private address
+- The PC runs the Vector Trading Harness server in *remote mode* (`vth serve --remote`) on a private address
   (a VPN address or a LAN address).
 - The phone **pairs** once with a one-time code (QR code, link or typed) and keeps a revocable device
   token.
-- Through the existing gateway (Spec 28 section 3) the phone runs a fixed set of `pbt` commands: it
+- Through the existing gateway (Spec 28 section 3) the phone runs a fixed set of `vth` commands: it
   watches runs, alphas, datasets, paper trading and the connector accounts (reads only), pauses,
   resumes or stops paper trading, chats with the agent CLIs installed on the PC (Spec 29), and
   starts the PC update (`update check`, `update install`: the newest published release, 4.1).
@@ -48,9 +48,9 @@ A phone app (iOS and Android) that **watches** and **asks**; the PC does all the
 
 | Term | Meaning |
 |---|---|
-| PC | The computer that runs `pbt` and holds all data, alphas, runs, paper state and harnesses. |
-| Remote mode | The gateway started with `pbt serve --remote`: token login, the `mobile` scope, no web UI. |
-| Gateway | The routes `POST /api/v1/cli`, `/api/v1/cli/stream`, `/api/v1/cli/{call_id}/cancel` that run `pbt` commands in the server process (Spec 28 section 3). |
+| PC | The computer that runs `vth` and holds all data, alphas, runs, paper state and harnesses. |
+| Remote mode | The gateway started with `vth serve --remote`: token login, the `mobile` scope, no web UI. |
+| Gateway | The routes `POST /api/v1/cli`, `/api/v1/cli/stream`, `/api/v1/cli/{call_id}/cancel` that run `vth` commands in the server process (Spec 28 section 3). |
 | Pairing code | 8 Crockford base32 characters, shown as `ABCD-EFGH`, single use, valid 60 to 3600 s. |
 | Device token | 43 URL-safe characters a phone receives once when pairing; sent as `Authorization: Bearer <token>`. |
 | Device | One paired phone: a row of the `devices` table with an id `d_` + 10 hex characters. |
@@ -72,11 +72,11 @@ These are the decisions M-1 to M-9 of the epic (issue #46), with the corrections
 |---|---|
 | M-1 | App framework: **Expo (React Native) + TypeScript strict**, `expo-router`, in `apps/mobile`. One code base for iOS and Android. The `Transport` idea of `web/src/api/transport.ts` ports directly. |
 | M-2 | The phone talks to the **existing gateway** (`POST /api/v1/cli`, `/cli/stream`, `/cli/{call_id}/cancel`). No new feature routes. New routes only for pairing and device info (`/api/v1/remote/*`). |
-| M-3 | Remote mode is **opt-in**: `pbt serve --remote`. Plain `pbt serve` and `pbt ui` stay exactly as today (loopback, no token, web UI). **Corrected:** plain `pbt serve` and `pbt ui` keep loopback, no token and the web UI; the guard of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 applies to them too. |
+| M-3 | Remote mode is **opt-in**: `vth serve --remote`. Plain `vth serve` and `vth ui` stay exactly as today (loopback, no token, web UI). **Corrected:** plain `vth serve` and `vth ui` keep loopback, no token and the web UI; the guard of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 applies to them too. |
 | M-4 | In remote mode **every** route needs `Authorization: Bearer <device token>`, except `GET /healthz` (reduced body), `POST /api/v1/remote/pair` and the export and OAuth discovery paths of section 3.2 rule 0, where an export key stands in its place or the answer is 404. No loopback exemption (reverse proxies and VPN serve tools make loopback untrustworthy). **Corrected:** in remote mode the server mounts **only** the routes of section 3.2 (its table and rule 0): the deprecated REST routes, the web UI, `/docs` and `/openapi.json` are not mounted, because a valid token on a REST route would bypass the scope. |
 | M-5 | A device token has a **scope**. v1 issues only `mobile`. The scope is an allow-list **enforced on the server** (section 4), never only in the app. |
 | M-6 | The server never binds a public address unless `--allow-public` is given. Allowed by default: loopback, RFC 1918, CGNAT 100.64.0.0/10, link-local, IPv6 ULA fc00::/7 and link-local fe80::/10. `0.0.0.0` and `::` need `--allow-public`. **Corrected:** `--host` takes an IP literal or `auto`, never a host name (section 5.2). |
-| M-7 | Transport encryption: v1 relies on the private network (a VPN encrypts; a plain LAN does not). A VPN address is the supported secure path. The app shows a "not encrypted" badge for every address that is not loopback or VPN. **Corrected:** optional TLS (`pbt serve --remote --tls`, issue #56) is server-side only in v1: the app stores and shows the certificate fingerprint but cannot compare it with the certificate the server presents, and a phone does not trust the self-signed certificate by default, so its badge is "Encrypted, not pinned" (section 5.9). Real pinning needs a development build with a native module (issue #78, not v1). The pairing code and the token are sent only to the paired host and port; the app never follows a redirect. |
+| M-7 | Transport encryption: v1 relies on the private network (a VPN encrypts; a plain LAN does not). A VPN address is the supported secure path. The app shows a "not encrypted" badge for every address that is not loopback or VPN. **Corrected:** optional TLS (`vth serve --remote --tls`, issue #56) is server-side only in v1: the app stores and shows the certificate fingerprint but cannot compare it with the certificate the server presents, and a phone does not trust the self-signed certificate by default, so its badge is "Encrypted, not pinned" (section 5.9). Real pinning needs a development build with a native module (issue #78, not v1). The pairing code and the token are sent only to the paired host and port; the app never follows a redirect. |
 | M-8 | No push notifications and no cloud relay in v1. The app refreshes while open. |
 | M-9 | Mobile never changes harness configuration (`extra_args` run code on the PC): `chat harnesses set` is refused by the scope. |
 
@@ -109,7 +109,7 @@ class RemoteConfig:            # vector_trading/server/remote.py
 - `remote is None` and `VT_REMOTE == "1"`: remote mode with
   `RemoteConfig(name=os.environ["VT_REMOTE_NAME"], host=os.environ["VT_REMOTE_HOST"], port=int(os.environ["VT_REMOTE_PORT"]))`.
   A missing or invalid variable raises `ConfigError` at startup. This path exists because
-  `pbt serve` starts uvicorn with the factory string `vector_trading.server.app:create_app`.
+  `vth serve` starts uvicorn with the factory string `vector_trading.server.app:create_app`.
 - `remote` given: remote mode with that config (tests use this).
 
 What remote mode changes in the application object:
@@ -124,7 +124,7 @@ What remote mode changes in the application object:
 | Host and Origin guard ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) §4.7) | names checked; `Origin` none, same origin, a dev origin or listed; cross-site reads of `/api/` refused; on export paths the export key check decides a foreign `Origin` and a read-rule refusal | names not checked; `Origin` none or same origin; `VT_ALLOWED_HOSTS` and `VT_ALLOWED_ORIGINS` not read; no read rule; refusals audited (3.10); on export paths the export key check decides a foreign `Origin` (Spec 26 §4.7, **Export paths**) |
 | `app.state.remote` | `None` | a `RemoteState` (config, store, rate limiter, audit log, call owners) |
 
-`pbt serve --remote` runs uvicorn with `proxy_headers=False` and `server_header=False`, so the
+`vth serve --remote` runs uvicorn with `proxy_headers=False` and `server_header=False`, so the
 client address is always the TCP peer and an `X-Forwarded-For` header is ignored.
 
 ### 3.2 Route table and the auth rule
@@ -195,8 +195,8 @@ Messages (exact):
 
 | `kind` | `message` |
 |---|---|
-| `UNAUTHORIZED` | `a valid device token is required; pair this phone again with: pbt remote pair` |
-| `PAIR_CODE_INVALID` | `the pairing code is wrong, used or expired; create a new one on the PC with: pbt remote pair` |
+| `UNAUTHORIZED` | `a valid device token is required; pair this phone again with: vth remote pair` |
+| `PAIR_CODE_INVALID` | `the pairing code is wrong, used or expired; create a new one on the PC with: vth remote pair` |
 | `PAIR_RATE_LIMITED` | `too many wrong pairing codes; try again in <n> s` |
 | `FORBIDDEN_COMMAND` | `'<command>' is not allowed from a phone (<reason>)`; when the command did not resolve: `this command is not allowed from a phone (<reason>)` |
 | `TOO_MANY_CALLS` | `this phone already has 4 commands running; wait for one to finish` |
@@ -306,7 +306,7 @@ In memory, per server process, with an injected monotonic clock (`Callable[[], f
 
 File: `<home>/remote/remote.sqlite3`. The directory is created with mode `0700` and the database,
 `server.json` and `audit.log` with mode `0600` (POSIX only; on Windows the mode is not set). Both
-the server process and `pbt remote ...` processes open it.
+the server process and `vth remote ...` processes open it.
 
 Every connection: `sqlite3.connect(path, timeout=5.0)`, then `PRAGMA journal_mode=WAL` and
 `PRAGMA foreign_keys=ON`. The schema is created on open when `PRAGMA user_version` is 0, then
@@ -316,7 +316,7 @@ Every connection: `sqlite3.connect(path, timeout=5.0)`, then `PRAGMA journal_mod
 CREATE TABLE IF NOT EXISTS pair_codes (
     id         TEXT PRIMARY KEY,                                   -- "pc_" + 10 hex
     code_hash  TEXT NOT NULL UNIQUE,                               -- sha256 hex of the normalized code
-    label      TEXT,                                               -- pbt remote pair --label, or NULL
+    label      TEXT,                                               -- vth remote pair --label, or NULL
     created    TEXT NOT NULL,                                      -- UTC "YYYY-MM-DDTHH:MM:SSZ"
     expires    TEXT NOT NULL,                                      -- created + ttl
     used       INTEGER NOT NULL DEFAULT 0 CHECK (used IN (0, 1)),
@@ -360,7 +360,7 @@ Creating a code also deletes codes with `expires` older than now minus 86400 s.
 ### 3.9 Authentication, revocation, `last_seen`, the gateway in remote mode
 
 - **No token cache.** Every authenticated request reads the device row. A revoke (by
-  `pbt remote revoke`, `--all` or `unpair`) takes effect on the next request.
+  `vth remote revoke`, `--all` or `unpair`) takes effect on the next request.
 - **Running streams of a revoked device stop.** While a streaming call runs, a watcher re-reads its
   device every 2 s; when the device is revoked it cancels the call's token (the stream then ends
   with `cancelled` and `error` `CANCELLED` events).
@@ -421,7 +421,7 @@ Never in the audit log, the Python log, an exception message or any file: the to
 code (clear or normalized), the `Authorization` header, any argv element after the command path
 (option values, session ids, chat text), the request `stdin`, envelope `data`, stream events, and
 the option name of a refused option beyond `reason`. The `devices` table holds the hash of the
-token only. `pbt remote devices` never prints `token_hash`.
+token only. `vth remote devices` never prints `token_hash`.
 
 ### 3.12 Python API (issue #48 provides it, issue #50 uses it)
 
@@ -460,7 +460,7 @@ vector_trading/server/remote.py      RemoteConfig, RemoteState, the middleware, 
 
 The exceptions of `errors.py` do not derive from `VectorTradingError`: they never reach the CLI and
 are turned into the HTTP bodies of 3.3 by handlers installed only in remote mode. Every user-facing
-CLI error of `pbt remote` and `serve --remote` is a `ConfigError` (`CONFIG_ERROR`, exit 1).
+CLI error of `vth remote` and `serve --remote` is a `ConfigError` (`CONFIG_ERROR`, exit 1).
 
 ---
 
@@ -565,7 +565,7 @@ later is refused until someone adds it to one of the two lists on purpose; a tes
 |---|---|---|
 | `paper stop --flatten` | allowed, with its own confirm text | paper positions are simulated; closing them is the normal end of a session |
 | `paper resume --clear-breaker` | refused | a breaker trips on a drawdown or loss limit; clearing it is a risk decision for the PC |
-| `--db` on paper commands | refused (path option) | the paper commands then use their default state file `<data dir>/paper.sqlite3` of the server's home, the same file `pbt paper start` uses by default |
+| `--db` on paper commands | refused (path option) | the paper commands then use their default state file `<data dir>/paper.sqlite3` of the server's home, the same file `vth paper start` uses by default |
 | `--home` | refused everywhere | in the gateway it is ignored anyway (the shared settings win), but refusing it keeps the rule simple |
 | `chat models --refresh`, `chat reasoning --refresh` | allowed | it runs the harness's own model listing with the bounded timeout of Spec 29 |
 | `data query` | refused | see 4.2 |
@@ -673,12 +673,12 @@ SCOPES: Mapping[str, Mapping[str, Rule]] = {"mobile": MOBILE}
 
 ---
 
-## 5. PC side: `pbt serve --remote` and `pbt remote`
+## 5. PC side: `vth serve --remote` and `vth remote`
 
-### 5.1 `pbt serve` options
+### 5.1 `vth serve` options
 
 ```
-pbt serve [--host ADDR|auto] [--port N] [--allow-remote] [--reload]
+vth serve [--host ADDR|auto] [--port N] [--allow-remote] [--reload]
           [--remote] [--name NAME] [--allow-public] [--pair] [--tls]
           [--allow-host NAME]... [--allow-origin URL]...
 ```
@@ -751,9 +751,9 @@ The banner lists every candidate with its class and marks the chosen one.
 ### 5.4 Banner (stderr)
 
 ```
-VectorTrading remote server "workstation" on http://100.101.102.103:8765
+Vector Trading Harness remote server "workstation" on http://100.101.102.103:8765
   network    VPN address: traffic is encrypted by the VPN
-  devices    1 paired (list them with: pbt remote devices)
+  devices    1 paired (list them with: vth remote devices)
   phone      watch runs, datasets, paper trading and connectors, control paper trading, chat, update the PC; nothing else
   addresses  100.101.102.103 vpn (chosen), 192.168.1.20 lan, 127.0.0.1 loopback
 ```
@@ -787,26 +787,26 @@ With `--tls`, `"scheme"` is `"https"` and the file also has `"fp"`, the fingerpr
 **Live** means: `GET <scheme>://<host>:<port>/healthz` answers 200 within 1.0 s with
 `"remote": true`. For `https` the check trusts `<home>/remote/tls/cert.pem` and nothing else.
 The PID is informational only (no process signalling: on Windows `os.kill` would terminate the
-process). A file that is not live is stale: `pbt remote status` reports "not
-running" and `pbt remote pair` ignores it.
+process). A file that is not live is stale: `vth remote status` reports "not
+running" and `vth remote pair` ignores it.
 
-### 5.6 `pbt remote` commands
+### 5.6 `vth remote` commands
 
 All four are registered with `gateway=False` (they never run from a phone), take the runner's
 `--json`, `--home` and `--quiet`, and reject `--ndjson` like every non-streaming command. Errors are
 `ConfigError`.
 
-**`pbt remote pair [--ttl SECONDS] [--label TEXT] [--host ADDR] [--port N]`** (`vt.remote.pair.v1`)
+**`vth remote pair [--ttl SECONDS] [--label TEXT] [--host ADDR] [--port N]`** (`vt.remote.pair.v1`)
 
 - `--ttl` default 300, range 60 to 3600. `--label` at most 64 characters (stored with the code and
   copied to the device).
 - Address: a live `server.json` gives host, port and name. Otherwise `--host` and `--port` are
   required (name = `socket.gethostname()`), and a notice says "no remote server is running for this
-  home yet". Neither: error "no remote server is running for this home; start one with: pbt serve
+  home yet". Neither: error "no remote server is running for this home; start one with: vth serve
   --remote (or pass --host and --port)".
 - Text output: a `render.record` block with keys `Code`, `Expires`, `Server`, `Link`; a blank line;
-  the QR block; a blank line; `On the phone: open VectorTrading, tap "Pair with a PC" and scan this
-  code.`
+  the QR block; a blank line;
+  `On the phone: open VectorTrading, tap "Pair with a PC" and scan this code.` <!-- kept name (Spec 36) -->
 
 ```json
 {"ok": true, "schema": "vt.remote.pair.v1", "data": {
@@ -818,11 +818,11 @@ All four are registered with `gateway=False` (they never run from a phone), take
 
 For a live HTTPS server the link ends with `&fp=<fingerprint>`. A live HTTPS server whose
 `server.json` has no valid `fp` is an error: "the remote server did not publish a certificate
-fingerprint; restart it with: pbt serve --remote --tls".
+fingerprint; restart it with: vth serve --remote --tls".
 
-**`pbt remote devices`** (`vt.remote.devices.v1`): every device, newest first. Text: a table with
+**`vth remote devices`** (`vt.remote.devices.v1`): every device, newest first. Text: a table with
 columns `ID`, `Name`, `Platform`, `Label`, `Created`, `Last seen`, `Last address`, `State`
-(`active` or `revoked`); with no device: `No paired devices. Pair one with: pbt remote pair`.
+(`active` or `revoked`); with no device: `No paired devices. Pair one with: vth remote pair`.
 
 ```json
 {"ok": true, "schema": "vt.remote.devices.v1", "data": {"items": [
@@ -831,7 +831,7 @@ columns `ID`, `Name`, `Platform`, `Label`, `Created`, `Last seen`, `Last address
    "last_ip": "100.101.102.104", "revoked": false, "revoked_at": null}]}}
 ```
 
-**`pbt remote revoke [DEVICE_ID] [--all]`** (`vt.remote.revoke.v1`): exactly one of the two, else
+**`vth remote revoke [DEVICE_ID] [--all]`** (`vt.remote.revoke.v1`): exactly one of the two, else
 error "pass a device id or --all". An unknown id is an error; an already revoked id is not.
 
 ```json
@@ -842,7 +842,7 @@ error "pass a device id or --all". An unknown id is an error; an already revoked
 Text: `Revoked d_8f9a2b1c3d (Alex's phone).`, `Revoked 2 devices.`, `d_8f9a2b1c3d was already
 revoked.` or `No active devices.`
 
-**`pbt remote status`** (`vt.remote.status.v1`):
+**`vth remote status`** (`vt.remote.status.v1`):
 
 ```json
 {"ok": true, "schema": "vt.remote.status.v1", "data": {
@@ -878,7 +878,7 @@ value       = *( unreserved / pct-encoded )              ; RFC 3986
 | `fp` | no | 64 lowercase hex characters, the SHA-256 of the server certificate (DER). Its presence means HTTPS (5.9): the app makes an HTTPS target and shows the fingerprint on the confirm step. It does not mean the app checks the certificate (5.9). An app version without HTTPS support refuses such a link with "This PC uses an encrypted connection this app version does not support; update the app." |
 | other | no | ignored |
 
-Invalid (the app shows "This is not a VectorTrading pairing link" and pairs nothing): another
+Invalid (the app shows "This is not a Vector Trading Harness pairing link" and pairs nothing): another
 scheme; userinfo; a path other than empty or `/`; a fragment; a missing or bad `code`; a bad port; a
 key given twice; a link longer than 512 characters; a decoded `name` with control characters.
 
@@ -902,7 +902,7 @@ in v1 claims that the app pins a certificate.
 
 #### 5.9.1 Server (done, MOB-09a)
 
-`pbt serve --remote --tls`:
+`vth serve --remote --tls`:
 
 - Writes `<home>/remote/tls/cert.pem` and `key.pem` (directory mode 0700, key mode 0600 on POSIX):
   a self-signed ECDSA P-256 certificate, valid 365 days from 5 minutes before the start, with every
@@ -915,8 +915,8 @@ in v1 claims that the app pins a certificate.
 - Publishes the fingerprint `fp`: the SHA-256 of the DER certificate as 64 lower-case hex
   characters, computed over the same certificate the server presents in the TLS handshake. It is
   in `server.json` (5.5),
-  in the link (`&fp=`, 5.7), in the banner (5.4) and in `pbt remote status` (5.6).
-- `pbt remote pair` and the "already running" check use the liveness check of 5.5, which trusts
+  in the link (`&fp=`, 5.7), in the banner (5.4) and in `vth remote status` (5.6).
+- `vth remote pair` and the "already running" check use the liveness check of 5.5, which trusts
   `cert.pem` only.
 
 #### 5.9.2 App today (MOB-09a)
@@ -996,7 +996,7 @@ Server (pytest):
 | `tests/python/test_remote_tls.py` | P-256 key, SAN with IP and DNS entries, 365-day validity, key mode 0600, reuse of a valid certificate, a new one for changed addresses, expiry or a key that does not match, refusal of an empty address list, an address with a control character and a validity under one day |
 | `tests/python/test_remote_link.py` | `fp` is written to and read from the link; a bad `fp` is refused |
 | `tests/cli/test_remote_cmd.py::test_remote_pair_reads_the_fingerprint_of_a_live_https_server`, `::test_remote_pair_refuses_https_without_a_fingerprint`, `::test_remote_status_shows_the_tls_fingerprint` | the CLI side of 5.6 |
-| `tests/cli/test_remote_cmd.py::test_serve_remote_tls_real_session` | a real `pbt serve --remote --tls`: HTTPS `/healthz`; the SHA-256 of the DER certificate the server presents equals `fp` in `server.json` and in the link; pairing and `me` over HTTPS from a Python client that trusts only `cert.pem`; a Python client that trusts a different certificate is refused |
+| `tests/cli/test_remote_cmd.py::test_serve_remote_tls_real_session` | a real `vth serve --remote --tls`: HTTPS `/healthz`; the SHA-256 of the DER certificate the server presents equals `fp` in `server.json` and in the link; pairing and `me` over HTTPS from a Python client that trusts only `cert.pem`; a Python client that trusts a different certificate is refused |
 
 "A connection presenting another certificate fails" is proven **only on the Python side**, by a
 Python client that trusts one certificate. No test proves it for the app. "Plain HTTP on the TLS
@@ -1044,9 +1044,9 @@ point 9.
 | Tests | `jest-expo`, `@testing-library/react-native` |
 | Lint | `eslint-config-expo`, Prettier |
 
-`app.json`: name `VectorTrading`, slug `vectortrading`, `scheme: "vtpair"`, iOS
-`bundleIdentifier` and Android `package` `com.vectortrading.remote`, camera permission text
-"Scan the pairing code shown by pbt on your PC.", local network text "Connect to the VectorTrading
+`app.json`: name `VectorTrading`, slug `vectortrading`, `scheme: "vtpair"`, iOS <!-- kept name (Spec 36) -->
+`bundleIdentifier` and Android `package` `com.vectortrading.remote`, camera permission text <!-- kept name (Spec 36) -->
+"Scan the pairing code shown by vth on your PC.", local network text "Connect to the Vector Trading Harness
 server on your PC.".
 
 `package.json` scripts: `start` (`expo start`), `typecheck` (`tsc --noEmit`), `lint`
@@ -1305,12 +1305,12 @@ the new one.
 
 | Outcome | Text |
 |---|---|
-| 401 `PAIR_CODE_INVALID` | "The code is wrong, used or expired. Create a new one on the PC with: pbt remote pair" |
+| 401 `PAIR_CODE_INVALID` | "The code is wrong, used or expired. Create a new one on the PC with: vth remote pair" |
 | 429 `PAIR_RATE_LIMITED` | "Too many wrong codes. Try again in N s." with a countdown; the Pair button is disabled until 0 |
-| `NETWORK`, `TIMEOUT` | "Cannot reach HOST:PORT. Is `pbt serve --remote` running, and is this phone on the same network or VPN?" |
+| `NETWORK`, `TIMEOUT` | "Cannot reach HOST:PORT. Is `vth serve --remote` running, and is this phone on the same network or VPN?" |
 | 422 | the server message |
 | camera permission denied (#51) | "Camera access is off." and buttons "Type the code instead" and "Open settings" |
-| invalid link (#51) | "This is not a VectorTrading pairing link" |
+| invalid link (#51) | "This is not a Vector Trading Harness pairing link" |
 
 Acceptance:
 - [ ] A valid manual entry pairs against the mock server and the secure store then holds exactly the
@@ -1660,7 +1660,7 @@ States:
 
 | Case | Detection | Shows |
 |---|---|---|
-| no session | `CommandError` code `PAPER_ERROR` from `paper status` | "No paper session on the PC. Start one at the PC with: pbt paper start" |
+| no session | `CommandError` code `PAPER_ERROR` from `paper status` | "No paper session on the PC. Start one at the PC with: vth paper start" |
 | stale | `control_state === "running"` and phone time minus `last_bar` is more than 3 bar lengths (`interval`: `1m` 60 s, `5m` 300, `15m` 900, `30m` 1800, `60m` 3600, `120m` 7200, `240m` 14400, `1d` 86400; unknown: 3600) | amber badge "No new bar since <last_bar>"; the PC loop may have stopped |
 | waiting | `last_bar === null` | "Waiting for the first bar" |
 | stopping | `control_state === "stopped"` and `stop_file === true` | "Stop requested" (plus "positions will be closed" when `flatten_on_stop`) |
@@ -1865,7 +1865,7 @@ work from 320-point-wide phones to tablets (lists become two columns at 700 poin
 
 | Threat | Mitigation | Test that proves it |
 |---|---|---|
-| Stolen token (lost phone, copied storage) | secure store, this device only; `pbt remote revoke` takes effect on the next request (no cache); running streams of the device are cancelled within 2 s; the scope limits what a token can do; audit log | `tests/api/test_remote_auth.py::test_revoke_takes_effect_on_next_request`, `::test_revoke_cancels_running_stream`; mobile `store.test.ts` (keychain option) |
+| Stolen token (lost phone, copied storage) | secure store, this device only; `vth remote revoke` takes effect on the next request (no cache); running streams of the device are cancelled within 2 s; the scope limits what a token can do; audit log | `tests/api/test_remote_auth.py::test_revoke_takes_effect_on_next_request`, `::test_revoke_cancels_running_stream`; mobile `store.test.ts` (keychain option) |
 | Plain-LAN sniffing (token and data readable) | VPN address as the supported secure path, VPN advice and the amber badge; public addresses refused without `--allow-public` and red badge with an explicit tick. TLS mode (5.9) encrypts only when the phone trusts the generated certificate (not by default; not on Android with this app), and the app does not pin it: badge "Encrypted, not pinned". Pinning is issue #78 | `tests/python/test_remote_address.py` (class table); mobile `address.test.ts` (badge table, including "Encrypted, not pinned") |
 | Active attacker on the LAN presenting its own certificate in TLS mode | the platform trust store refuses a certificate the phone does not trust, so the request fails before it is sent; the app does not compare `fp` with the certificate (5.9.2); pinning is issue #78 | Python side only: `tests/cli/test_remote_cmd.py::test_serve_remote_tls_real_session` (a Python client trusting another certificate is refused). No app test; not run on a phone (8.4) |
 | Pairing code brute force | 2^40 codes; TTL 300 s (max 3600); single use; 5 failures per address per minute then a 60 s lock; 30 failures server-wide per minute then a 60 s lock; one error for wrong, used and expired | `tests/python/test_remote_pairing.py::test_rate_limit_locks_after_five_failures`, `::test_server_wide_lock`, `tests/api/test_remote_pair.py::test_wrong_used_and_expired_codes_give_same_error` |
@@ -1880,7 +1880,7 @@ work from 320-point-wide phones to tablets (lists become two columns at 700 poin
 | A command reading the server's standard input | `stdin` refused; the server passes `""` | `tests/api/test_remote_gateway.py::test_dash_text_does_not_read_server_stdin` |
 | Token sent elsewhere by a redirect | `redirect: "error"`; requests only to the paired host and port | mobile `http.test.ts::does not follow redirects` (the redirect target never receives a request) |
 | Browser page on the LAN calling the server (CSRF, DNS rebinding) | bearer header required (a browser cannot add it cross-origin without CORS, and remote mode has no CORS outside `/api/v1/export/`, where only an origin listed on an export key gets it, [Spec 38](38_LIVE_EXPORT.md) section 5.4); pairing is rate limited; the Origin rule of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7 refuses an `Origin` that is not the server's own with 403 `ORIGIN_NOT_ALLOWED`; refusals are audited (3.10) | `tests/api/test_remote_auth.py::test_no_cors_headers_in_remote_mode`, `tests/api/test_remote_origin.py` |
-| Leaked export key ([Spec 38](38_LIVE_EXPORT.md)) | the key opens only the read-only paths under `/api/v1/export/`, never the gateway; `pbt export keys revoke` takes effect on the next request, and its open streams end within 2 s; per-key topics and exact origins; optional expiry; the access log redacts `key`; usage rows show each new client | `tests/api/test_export_auth.py`, `tests/api/test_export_sse.py` (revocation ends the stream), `tests/api/test_access_log.py` |
+| Leaked export key ([Spec 38](38_LIVE_EXPORT.md)) | the key opens only the read-only paths under `/api/v1/export/`, never the gateway; `vth export keys revoke` takes effect on the next request, and its open streams end within 2 s; per-key topics and exact origins; optional expiry; the access log redacts `key`; usage rows show each new client | `tests/api/test_export_auth.py`, `tests/api/test_export_sse.py` (revocation ends the stream), `tests/api/test_access_log.py` |
 | Secrets in logs or diagnostics | 3.11; app diagnostics redaction | `tests/api/test_remote_audit.py::test_audit_has_no_secrets_or_text`; mobile `diagnostics.test.ts` |
 | Cancelling another device's call | owner check, same answer as an unknown id | `tests/api/test_remote_gateway.py::test_other_device_cannot_cancel` |
 
@@ -1894,13 +1894,13 @@ work from 320-point-wide phones to tablets (lists become two columns at 700 poin
 |---|---|---|
 | #48 server core | store: create, redeem once, expiry, concurrent redeem (two threads, one wins), hashes only in the file (read the SQLite file bytes and assert neither code nor token occurs), revoke, `touch` 60 s rule; pairing: code alphabet and normalization, rate limit with a fake clock (5 per address, 30 server-wide, `Retry-After`, success clears); scopes: 4.6; server: every route class of 3.2 without a token is 401 (healthz and pair excepted; include `/`, `/docs`, `/openapi.json`, `/assets/x.js`, `/api/v1/alphas`, an unknown path, `OPTIONS`), with a token unknown routes are 404, reduced healthz, pair success and each error, `me`, `unpair`, 403 bodies, `stdin` refused, stream limit 429, owner-only cancel, revocation cancels a stream, `/cli/commands` filtered, audit fields and redaction, normal mode unchanged (the existing suite) | `tests/python/test_remote_store.py`, `test_remote_pairing.py`, `test_remote_scopes.py`; `tests/api/test_remote_auth.py`, `test_remote_pair.py`, `test_remote_gateway.py`, `test_remote_audit.py`; `TestClient(create_app(settings, remote=RemoteConfig(...)))` on `tmp_path`; a fake harness executable written by the test for streams |
 | #49 app scaffold | transport: bearer header on every call, error mapping table (each `kind`, 422, 500, bad JSON), timeout, abort, redirect refused; NDJSON across chunks including a split multi-byte character; cancel by call id and before it; store round trip and invalid value; pair, me, unpair; badge table; connection provider basic states; placeholders render | jest with a Node `http` mock server in the test (the transport takes an injectable `fetch`; tests pass Node's `fetch`), mocked `expo-secure-store` |
-| #50 CLI | `pbt remote pair/devices/revoke/status` text and `--json`, `--ndjson` refused; address class table; `auto` order with an injected lister and default-route address; option validation of `serve`; banner lines; `server.json` written, live check, removed on exit, stale ignored, second server refused; link building (IPv6, encoded name); QR golden output; spec 28 inventory test and allow-list export unchanged | `tests/cli/test_remote_cmd.py`, `tests/python/test_remote_address.py`, `test_remote_link.py`; one integration test starts `pbt serve --remote --host 127.0.0.1 --port <free port> --home <tmp>` as a subprocess, pairs over HTTP, revokes, gets 401 |
+| #50 CLI | `vth remote pair/devices/revoke/status` text and `--json`, `--ndjson` refused; address class table; `auto` order with an injected lister and default-route address; option validation of `serve`; banner lines; `server.json` written, live check, removed on exit, stale ignored, second server refused; link building (IPv6, encoded name); QR golden output; spec 28 inventory test and allow-list export unchanged | `tests/cli/test_remote_cmd.py`, `tests/python/test_remote_address.py`, `test_remote_link.py`; one integration test starts `vth serve --remote --host 127.0.0.1 --port <free port> --home <tmp>` as a subprocess, pairs over HTTP, revokes, gets 401 |
 | #51 QR and link | link parser table (5.7), `+native-intent` rewrite, confirm flow from scan and from link (cold and warm), permission denied path | jest; `expo-camera` and `expo-linking` mocked |
 | #52 runs, alphas, datasets | chart math, paging, filters, optimization branch, formatting table, states | jest, mocked transport returning the real outputs of 6.10 as fixtures |
 | #53 paper | polling lifecycle (focus, background, no overlap), controls with confirm, states (no session, stale, waiting, stopping), derived mark and P&L | jest with fake timers, mocked `AppState` |
 | #54 chat | reducer table, argv table, cancel, reload after final event, picker filtering, error display, retry | jest, mocked transport and stream |
 | #55 settings and connection | machine transitions and backoff schedule (fake timers, jitter 1.0), foreground and NetInfo reconnect, 401 clears storage, unpair, diagnostics redaction, theme persistence | jest |
-| #56 TLS, server side | the server and app tables of 5.9.5: certificate (P-256, SAN, 365 days, key mode, reuse), fingerprint in `server.json`, link and status, HTTPS pairing with a Python client trusting only `cert.pem`, a Python client trusting another certificate refused; the app stores, shows and requires confirming `fp` and says "Encrypted, not pinned" | pytest with a real `pbt serve --remote --tls` on loopback; jest. The certificate mismatch is proven on the Python side only |
+| #56 TLS, server side | the server and app tables of 5.9.5: certificate (P-256, SAN, 365 days, key mode, reuse), fingerprint in `server.json`, link and status, HTTPS pairing with a Python client trusting only `cert.pem`, a Python client trusting another certificate refused; the app stores, shows and requires confirming `fp` and says "Encrypted, not pinned" | pytest with a real `vth serve --remote --tls` on loopback; jest. The certificate mismatch is proven on the Python side only |
 | #78 app pinning | 5.9.4: jest with a fake pinning module (mismatch gives `CERTIFICATE` and sends no request; badge rule); a test that plain HTTP on the TLS port gets no HTTP answer; on a device or emulator: pairing and a `chat send` stream over HTTPS, a server with another certificate refused | jest; pytest; a development build. The PR states what ran on a device and what did not |
 | #57 E2E, release, docs | the scenario of 8.3; YAML of the release workflow validates | `make mobile-e2e`; a YAML test like `tests/cli/test_allowlist.py::test_the_desktop_workflow_validates_without_bundling` |
 
@@ -1923,17 +1923,17 @@ The `remote` commands are `gateway=False`, so the desktop allow-list file must n
 ### 8.3 End-to-end scenario (`scripts/mobile_e2e.py`, `apps/mobile/e2e/`, issue #57)
 
 1. Make a temp home; write a fake harness executable (the stream-json protocol of Spec 29 section
-   6.1, with a slow mode) and point `claude` at it with `pbt chat harnesses set claude --path ...`.
-2. `pbt data sample --home H`; one backtest so `runs list` is not empty.
-3. Start `pbt serve --remote --host 127.0.0.1 --port <free port> --home H`; wait until `/healthz`
+   6.1, with a slow mode) and point `claude` at it with `vth chat harnesses set claude --path ...`.
+2. `vth data sample --home H`; one backtest so `runs list` is not empty.
+3. Start `vth serve --remote --host 127.0.0.1 --port <free port> --home H`; wait until `/healthz`
    says `"remote": true` (timeout 20 s).
-4. `pbt remote pair --json --home H` gives the code.
+4. `vth remote pair --json --home H` gives the code.
 5. Run the Node runner (`apps/mobile/e2e/runner.ts`, using the app's own `src/api` modules) with the
    host, port and code. It: pairs; calls `me`; runs `["runs", "list"]` and checks `total >= 1`;
    streams a `chat send` (new session) and checks at least one `delta` and a `result`; streams a
    slow `chat send`, cancels after the first delta and checks `cancelled` then `CANCELLED`; runs
    `["backtest", "--alpha", "x"]` and checks 403 `FORBIDDEN_COMMAND`; prints its device id.
-6. `pbt remote revoke <id> --home H`; the runner calls `me` and checks 401 `UNAUTHORIZED`.
+6. `vth remote revoke <id> --home H`; the runner calls `me` and checks 401 `UNAUTHORIZED`.
 7. Stop the server; check `server.json` is gone; check `audit.log` has lines and contains neither
    the token nor the chat text. Any failure exits non-zero.
 
@@ -1962,7 +1962,7 @@ suite and the end-to-end run of the API client under Node. Each PR lists what it
   deltas (only the final result). Outside this spec.
 - A client disconnect cancels a running chat turn (3.9). If phones must survive short disconnects,
   remote mode would need detached calls that a phone can re-attach to; not in v1.
-- App identifiers `com.vectortrading.remote` and the name `VectorTrading` are placeholders until the
+- App identifiers `com.vectortrading.remote` and the name `VectorTrading` are placeholders until the <!-- kept name (Spec 36) -->
   owner confirms them (needed before issue #57's release workflow).
 
 ---
@@ -1975,13 +1975,13 @@ Implementers tick a box in the PR that completes it; nothing else in this file c
 
 - [x] **MOB-01** Server remote mode core: store, pairing, rate limit, auth middleware, route table, scope check, stdin rule, stream limit, call owners, revocation watcher, audit (sections 3, 4, 7) - issue #48
 - [x] **MOB-02** App scaffold: Expo project, scripts, `src/api`, connection store, provider, Pair manual form, tabs and placeholders, theme, components (sections 6.1 to 6.8, 6.10.1 manual part) - issue #49
-- [x] **MOB-03** CLI: `pbt remote pair/devices/revoke/status`, `serve --remote`, address policy, `auto`, banner, `server.json`, link, QR (section 5) - issue #50
+- [x] **MOB-03** CLI: `vth remote pair/devices/revoke/status`, `serve --remote`, address policy, `auto`, banner, `server.json`, link, QR (section 5) - issue #50
 - [x] **MOB-04** QR scanning and `vtpair://` links (sections 5.7, 6.10.1) - issue #51
 - [x] **MOB-05** Runs, run detail, compare, alphas and datasets screens, chart (sections 6.10.3 to 6.10.7) - issue #52
 - [x] **MOB-06** Paper screen and Home paper card (sections 6.10.2, 6.10.8) - issue #53
 - [x] **MOB-07** Chat screens and reducer (sections 6.10.9, 6.11) - issue #54
 - [x] **MOB-08** Settings, connection machine, health, reconnect, banners, diagnostics (sections 6.6, 6.10.10) - issue #55
-- [x] **MOB-09a** Server TLS mode: `serve --remote --tls`, certificate, fingerprint in `server.json`, link, banner and `pbt remote status`; the app stores, shows and confirms the fingerprint and says "Encrypted, not pinned" (sections 5.9.1, 5.9.2, 6.7) - issue #56
+- [x] **MOB-09a** Server TLS mode: `serve --remote --tls`, certificate, fingerprint in `server.json`, link, banner and `vth remote status`; the app stores, shows and confirms the fingerprint and says "Encrypted, not pinned" (sections 5.9.1, 5.9.2, 6.7) - issue #56
 - [ ] **MOB-09b** Certificate pinning in the app: development build, native module, config plugin, `CERTIFICATE` error, "Encrypted, pinned" badge, device evidence (section 5.9.4) - issue #78
 - [x] **MOB-10** End-to-end script, release workflow, documentation (sections 8.3, 8.4) - issue #57
 

@@ -361,7 +361,7 @@ as on any other path.
 
 **Extra hosts and origins** (local mode only).
 
-| Option of `pbt serve` (repeatable) | Variable (comma list; empty items skipped) | An entry is |
+| Option of `vth serve` (repeatable) | Variable (comma list; empty items skipped) | An entry is |
 |---|---|---|
 | `--allow-host NAME` | `VT_ALLOWED_HOSTS` | an exact host name with the characters of the Host rule, with no wildcard, port or scheme |
 | `--allow-origin URL` | `VT_ALLOWED_ORIGINS` | an exact `http(s)://host[:port]`, with no path; never `null` |
@@ -375,7 +375,7 @@ as on any other path.
   `VT_SCHEDULER`. A bad entry stops `serve` before it binds.
 * `create_app` has the keyword-only parameters `allowed_hosts: str | None = None` and
   `allowed_origins: str | None = None`, after `scheduler`, comma lists in the variables' format;
-  `None` reads the variable. A bad value raises `ConfigError`, which also covers `pbt ui`.
+  `None` reads the variable. A bad value raises `ConfigError`, which also covers `vth ui`.
 * Listed origins are also added to CORS.
 * After its banner, `serve` prints one more line on stderr:
   `  answers to: localhost, any IP address[, NAME...]; web pages: same origin, Vite dev[, ORIGIN...]; cross-site reads of /api/ refused`.
@@ -405,9 +405,9 @@ Each reason selects the message (exact):
 | Reason | Local mode message | Remote mode message |
 |---|---|---|
 | `host_missing`, `host_repeated`, `host_malformed` | "the request needs exactly one valid Host header" | the same |
-| `host_not_listed` | "this server does not answer to the host name '<name>'; to use it, start it with: pbt serve --allow-host <name>" | never sent |
+| `host_not_listed` | "this server does not answer to the host name '<name>'; to use it, start it with: vth serve --allow-host <name>" | never sent |
 | `origin_null`, `origin_repeated`, `origin_malformed` | "the Origin header is not one valid origin" | "remote mode takes no requests from web pages" |
-| `origin_not_listed` | "this server takes no requests from pages on <origin>; to allow it, start it with: pbt serve --allow-origin <origin>" | "remote mode takes no requests from web pages" |
+| `origin_not_listed` | "this server takes no requests from pages on <origin>; to allow it, start it with: vth serve --allow-origin <origin>" | "remote mode takes no requests from web pages" |
 | `fetch_site_cross_site`, `fetch_site_same_site`, `fetch_site_none` | "this server takes no reads of /api/ from other sites or from the address bar; use the web UI or /docs on this server" | never sent |
 | `fetch_site_invalid` | "the Sec-Fetch-Site header is not one valid value" | never sent |
 | `no_fetch_metadata` | "a read of /api/ needs the header X-Requested-By (any value), or a call to 127.0.0.1 or [::1]" | never sent |
@@ -431,9 +431,9 @@ Each reason selects the message (exact):
 | Web end-to-end tests (Playwright) | `request.post` to `VT_E2E_URL`, default `http://127.0.0.1:8123` (`web/playwright.config.ts`, `web/e2e/cli.ts`) | `127.0.0.1:8123` | its own | it sends none |
 | curl, scripts, a bot's agent | direct | as typed | none | a loopback IP literal, or `X-Requested-By` |
 | Phone | `expo/fetch` to `scheme://host:port` (`apps/mobile/src/api/http.ts`) | an IP address or a name | none expected; not checked on a device | remote mode: no read rule |
-| `pbt remote status` and `pbt remote pair` | `httpx.get` of `/healthz` (`services/remote/server_json.py`) | the IP in `server.json` | none | remote mode: no read rule |
+| `vth remote status` and `vth remote pair` | `httpx.get` of `/healthz` (`services/remote/server_json.py`) | the IP in `server.json` | none | remote mode: no read rule |
 | `make mobile-e2e` | a real `serve --remote` on loopback, plain and `--tls`, with the app's client in Node (`scripts/mobile_e2e.py`) | `127.0.0.1` | none | remote mode: no read rule |
-| Container | `pbt serve --host 0.0.0.0 --allow-remote` (`Dockerfile`); published on `127.0.0.1:8000` only (`compose.yaml`); with the override, plus the Traefik router for `VT_TRAEFIK_HOST`, such as `vth.example.test`, on the `web` entrypoint (`compose.traefik.yaml`) | `127.0.0.1:8000`, or the router name, since Traefik passes `Host` through by default | its own | a loopback IP literal; through Traefik over HTTP, `X-Requested-By`; over HTTPS also `same-origin` |
+| Container | `vth serve --host 0.0.0.0 --allow-remote` (`Dockerfile`); published on `127.0.0.1:8000` only (`compose.yaml`); with the override, plus the Traefik router for `VT_TRAEFIK_HOST`, such as `vth.example.test`, on the `web` entrypoint (`compose.traefik.yaml`) | `127.0.0.1:8000`, or the router name, since Traefik passes `Host` through by default | its own | a loopback IP literal; through Traefik over HTTP, `X-Requested-By`; over HTTPS also `same-origin` |
 | Export client: a web page on an origin listed on its key, a backend or script, an MCP client ([Spec 38](38_LIVE_EXPORT.md)) | `GET /api/v1/export/events` (`EventSource` or `fetch`), `POST /api/v1/export/mcp`, with an export key | as typed | a page: its own, then decided by the key; others: none | export paths: the key check decides (**Export paths**) |
 | Terminal UI | starts the CLI as a child (`apps/tui/src/backend.rs`) | no HTTP | none | — |
 | Desktop | Tauri IPC with a CLI child per call; `serve` is refused (`apps/desktop/src-tauri/src/allowlist.rs`) | no HTTP | none | — |
@@ -758,7 +758,7 @@ web/
 ```
 
 The built app (`web/dist`) is served by the FastAPI process (`StaticMount`) so a user runs one command:
-`pbt serve` (or `uvicorn vector_trading.server.app:create_app --factory`). In development Vite runs on
+`vth serve` (or `uvicorn vector_trading.server.app:create_app --factory`). In development Vite runs on
 `5173` and proxies `/api` and `/healthz` to the server.
 
 ## 10. Performance and limits
@@ -796,7 +796,7 @@ The built app (`web/dist`) is served by the FastAPI process (`StaticMount`) so a
 | API-02 | `host/` registry (`register_alpha`, `register_ta`, discovery, import check) and evaluation guard on `_core` types | M | API-01 |
 | API-03 | `services/data`, `profiles`, sample generator, Parquet and CSV load | M | API-02 |
 | API-04 | `services/backtest` (alpha to weights to `simulate`), `store`, `jobs` | L | API-02, API-03 |
-| API-05 | FastAPI app: routes, error mapping, SSE, OpenAPI file, static mount, `pbt serve` | L | API-04 |
+| API-05 | FastAPI app: routes, error mapping, SSE, OpenAPI file, static mount, `vth serve` | L | API-04 |
 | API-06 | `catalog`, `lint`, `completion` services and routes | M | API-01, API-02 |
 | API-07 | `services/optimize` and routes | L | API-04 |
 | WEB-V1 | Vite app shell, router, generated client, theme, jobs drawer | M | API-05 |
