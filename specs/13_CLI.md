@@ -243,6 +243,7 @@ Shared run flags plus the `backtest` flags for cash, fills and risk, plus:
 | `--grid SPEC` | `-g` | repeatable | [Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md), section 2.1 |
 | `--constraint EXPR` | | - | Boolean expression |
 | `--config FILE` | `-c` | - | Experiment YAML; flags override it |
+| `--experiment -` | | - | Experiment YAML as text on standard input; the keys of an experiment file except `source` and `instruments` ([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md), section 2.4) |
 | `--objective KEY` | `-o` | `sharpe_ratio` | Any metric key |
 | `--min-trades N` | | `10` | Eligibility threshold |
 | `--test-frac F` / `--test-start DATE` / `--no-split` | | `0.3` | Split |

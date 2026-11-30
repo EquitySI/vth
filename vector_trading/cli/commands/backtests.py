@@ -1,12 +1,12 @@
 """``backtest``, ``check``, ``optimize`` and ``compare`` (Spec 28 section 4.2)."""
 
-from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 
 from vector_trading.cli import render
 from vector_trading.cli.commands import common as c
+from vector_trading.cli.commands import experiment as x
 from vector_trading.cli.runner import EXIT_CHECK, Env, Result, cmd
 from vector_trading.errors import ConfigError
 
@@ -43,118 +43,28 @@ def _reuse_notice(env: Env, result: dict[str, Any]) -> None:
         env.notice(f"run {result['run_id']} is not reused next time: {result['not_reused']}")
 
 
-EXPERIMENT_KEYS = (
-    "alpha", "source", "data", "profile", "start", "end", "symbols", "objective",
-    "min_trades", "test_frac", "test_start", "no_split", "max_combos", "top_k_artifacts",
-    "jobs", "grid", "constraint", "backtest", "risk", "instruments", "walk_forward",
-)  # fmt: skip
-_TEXT = ("alpha", "source", "data", "profile", "objective", "constraint", "start", "end",
-         "test_start", "instruments")  # fmt: skip
-_WHOLE = ("min_trades", "max_combos", "top_k_artifacts", "jobs")
-_SCALAR = (str, int, float, bool)
-
-
-def _is_experiment(value: str | None) -> bool:
-    """``--config`` of ``optimize`` names an experiment file when it is a ``.yaml`` or ``.yml``
-    path; JSON, ``@file`` and ``-`` keep their meaning (the backtest config)."""
-    return (
-        value is not None
-        and not value.startswith(("@", "{", "-"))
-        and value.lower().endswith((".yaml", ".yml"))
-    )
-
-
-def _plain(value: Any) -> bool:
-    """A value JSON can hold: text, numbers, booleans, null, lists and text-keyed mappings."""
-    if value is None or isinstance(value, _SCALAR):
-        return True
-    if isinstance(value, list):
-        return all(_plain(v) for v in value)
-    if isinstance(value, dict):
-        return all(isinstance(k, str) and _plain(v) for k, v in value.items())
-    return False
-
-
-def _value_problem(key: str, value: Any) -> str | None:
-    """What is wrong with one key of the experiment file, or ``None``. ``null`` is the same as
-    leaving the key out. The types are those the matching flag accepts."""
-    if value is None:
-        return None
-    if key in _TEXT:
-        return None if isinstance(value, str) else "must be text"
-    if key in _WHOLE:
-        whole = isinstance(value, int) and not isinstance(value, bool)
-        return None if whole else "must be a whole number"
-    if key == "test_frac":
-        number = isinstance(value, int | float) and not isinstance(value, bool)
-        return None if number else "must be a number"
-    if key == "no_split":
-        return None if isinstance(value, bool) else "must be true or false"
-    if key == "symbols":
-        listed = isinstance(value, list) and all(isinstance(v, str) for v in value)
-        return None if isinstance(value, str) or listed else "must be a list of symbols or text"
-    if key == "grid":
-        if not isinstance(value, dict):
-            return "must be a mapping of parameter names to values"
-        for name, values in value.items():
-            items = values if isinstance(values, list) else [values]
-            if not isinstance(name, str) or not all(isinstance(v, _SCALAR) for v in items):
-                return "must map each parameter name to a value, a list of values or a spec"
-        return None
-    if not isinstance(value, dict) or not _plain(value):
-        return "must be a mapping of keys to text, numbers, booleans or lists"
-    return None
-
-
-def _local_experiment(path: str) -> None:
-    """Refuse the experiment file ``path`` unless a person typed ``--config path`` on this
-    terminal (runner's caller check, as for every file a caller names). The file is not touched
-    first, so the error is the same whether it exists or not."""
-    from vector_trading.cli import runner
-
-    if runner._typed_local((path,)):
-        return
-    raise ConfigError(
-        "--config: an experiment file is read only on a command a person types on their own "
-        "terminal, as --config FILE, and so are the files it names (the experiment key "
-        "'instruments' is read only when a person types --config FILE on their own terminal); "
-        "the gateway, the server and its jobs, bots, the phone and programs that start vth "
-        "cannot name a file here. Give the optimize options as flags and the backtest config "
-        "as JSON text."
-    )
-
-
-def _experiment(path: str) -> dict[str, Any]:
-    """The experiment file of Spec 12 section 2.4, read with the safe YAML loader. An unquoted
-    date or timestamp stays the text written in the file, as the same value given by its flag."""
-    import yaml
-
-    class TextDates(yaml.SafeLoader):
-        pass
-
-    TextDates.yaml_implicit_resolvers = {
-        first: [(tag, rx) for tag, rx in resolvers if tag != "tag:yaml.org,2002:timestamp"]
-        for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
-    }
-    try:
-        loaded = yaml.load(Path(path).read_text(), Loader=TextDates)  # noqa: S506 - a SafeLoader
-    except (OSError, yaml.YAMLError) as exc:
-        raise ConfigError(f"--config: cannot read the experiment file {path}: {exc}") from exc
-    if loaded is None:
-        loaded = {}
-    if not isinstance(loaded, dict):
-        raise ConfigError(f"--config: the experiment file {path} must be a mapping of keys.")
-    unknown = sorted(str(k) for k in loaded if k not in EXPERIMENT_KEYS)
-    if unknown:
+def _experiment_text(
+    env: Env, value: str, config: str | None, stdin_flags: dict[str, str | None]
+) -> dict[str, Any]:
+    """The experiment text of ``--experiment -``, after the conflict checks: they come before
+    standard input is read, since it carries one value."""
+    if value != "-":
         raise ConfigError(
-            f"--config: the experiment file {path} has unknown keys {', '.join(unknown)}. "
-            f"Use only {', '.join(EXPERIMENT_KEYS)}."
+            f"--experiment takes only - (the text on standard input), got {value!r}; give an "
+            "experiment file as --config FILE"
         )
-    for key, value in loaded.items():
-        problem = _value_problem(key, value)
-        if problem:
-            raise ConfigError(f"--config: '{key}' in {path} {problem}, got {value!r}.")
-    return {k: v for k, v in loaded.items() if v is not None}
+    if x.is_experiment_file(config):
+        raise ConfigError(
+            "--experiment - and an experiment file in --config cannot be given together; give "
+            "one experiment."
+        )
+    taken = [flag for flag, v in {"--config": config, **stdin_flags}.items() if v == "-"]
+    if taken:
+        raise ConfigError(
+            f"--experiment - and {taken[0]} - both read standard input, which carries one "
+            "value; give one of them on standard input."
+        )
+    return x.load_experiment_text(env.stdin_text())
 
 
 def _folds_text(walked: dict[str, Any]) -> str:
@@ -560,17 +470,23 @@ def add(app: typer.Typer) -> None:
         instruments: str | None = None,
         unsafe: bool = False,
         walk: dict[str, Any] | None = None,
+        text: str | None = None,
     ) -> dict[str, Any]:
-        """The optimize request: the experiment file (when ``--config`` names a ``.yaml`` or
-        ``.yml`` file) with the flags over it, then the defaults of Spec 13 section 4.4.
+        """The optimize request: the experiment (a ``.yaml`` or ``.yml`` file named by
+        ``--config``, or the text on standard input with ``--experiment -``) with the flags over
+        it, then the defaults of Spec 13 section 4.4.
         ``walk`` holds the walk-forward flags given (``None`` values left out); with none given
         and no ``walk_forward`` in the file the request has no ``walk_forward`` key."""
         exp: dict[str, Any] = {}
         experiment: str | None = None
-        if _is_experiment(config):
+        if text is not None:
+            exp = _experiment_text(
+                env, text, config, {"--source": source, "--risk": risk, "--sectors": sectors}
+            )
+        elif x.is_experiment_file(config):
             experiment = str(config)
-            _local_experiment(experiment)
-            exp = _experiment(experiment)
+            x.refuse_unless_typed(experiment)
+            exp = x.load_experiment_file(experiment)
             config = None
 
         def pick(flag: Any, name: str, default: Any = None) -> Any:
@@ -707,6 +623,14 @@ def add(app: typer.Typer) -> None:
                 "config as JSON, @file or - (stdin).",
             ),
         ] = None,
+        experiment: Annotated[
+            str | None,
+            typer.Option(
+                "--experiment",
+                help="Experiment YAML as text on standard input (-); the keys of an experiment "
+                "file except source and instruments.",
+            ),
+        ] = None,
         risk: c.RiskArg = None,
         sectors: c.Sectors = None,
         instruments: c.Instruments = None,
@@ -758,6 +682,7 @@ def add(app: typer.Typer) -> None:
                 "step_bars": step_bars,
                 "embargo_bars": embargo_bars,
             },
+            experiment,
         )
         threads = request.pop("jobs")
         if preview:
