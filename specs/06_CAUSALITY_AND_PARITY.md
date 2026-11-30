@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | M2 (a minimal prefix test ships in M1 with the first backtest) |
 | **Owner lane** | ENG (checker), SER (guard) |
-| **Code** | Python over `_core`: `vector_trading/services/check.py` (prefix test, lookback; it re-evaluates the alpha), `vector_trading/cli/commands/backtests.py` (the `check` command); Rust: `crates/vt-frame/src/causality.rs` (guard) |
+| **Code** | Python over `_core`: `vector_trading/services/check.py` (prefix test, lookback; it re-evaluates the alpha), `vector_trading/services/check_process.py` and `vector_trading/host/lookahead_child.py` (one fresh process per evaluation), `vector_trading/services/parity.py` (the run against a fresh process), `vector_trading/cli/commands/backtests.py` (the `check` command); Rust: `crates/vt-frame/src/causality.rs` (guard) |
 | **Depends on** | [04 Series API](04_SERIES_AND_DATAFRAME_API.md), [11 Registry](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) |
 
 ---
@@ -82,6 +82,94 @@ for t in times:
   removes this limit at the cost of one alpha evaluation per bar.
 - The test proves the alpha is causal **on this data**. A data file that itself contains future
   information (for example a fundamentals column stamped with the wrong date) is outside its reach.
+
+### 3.5 One fresh process per evaluation
+
+Every evaluation of the check (the full run, each prefix, each lookback window) runs in a new
+process in which no alpha was loaded before (`vector_trading/services/check_process.py`, parent
+side; `vector_trading/host/lookahead_child.py`, child side). A value an alpha keeps anywhere in a
+process (its own module, another alpha's module, a custom operator from another file, an
+attribute of a shared operator such as `ta.ts_ema.k`, a module imported by plain Python) cannot
+reach the next evaluation, so the comparison of section 3.1 compares two independent runs.
+
+- **Start.** `sys.executable -I -c <bootstrap>` (a frozen build: `sys.executable
+  --vt-lookahead-child`), spawned, never forked, in its own process group (POSIX) or process
+  group flag (Windows). The parent's `sys.path` is sent as absolute directory names, because `-I`
+  drops `PYTHONPATH` and the current directory.
+- **Environment.** The child keeps `PATH`, `HOME`, the Windows system and temporary-directory
+  variables, `LANG`, `LANGUAGE`, `TZ`, `LC_*` and the `VT_` variables that place the home and
+  restrict a bot: `VT_HOME`, `VT_ALPHAS_DIR`, `VT_DATA_DIR`, `VT_DB_PATH`, `VT_PROFILES_DIR`,
+  `VT_BOT_ID`, `VT_BOT_ORIGIN`, `VT_BOT_DIR`, `VT_UNSAFE_IMPORTS`, `VT_DEBUG`. Nothing else
+  passes: no `VT_CONNECTORS_KEY` or `VT_CONNECTORS_<CONNECTOR>_<FIELD>`, no `VT_CONNECTORS`, no
+  server setting, no token of another program, no `PYTHONPATH`. A test lists every `VT_` name of
+  the package and fails on a new one until it is kept or dropped here.
+- **What the child loads.** The parent sends what it loaded, in load order: the source texts of
+  its alpha files (with their unsafe-imports grant), the text of every module that registered an
+  alpha or operator by a plain import (sent only after the parent compiled the file on disk and
+  found the code of the registered function in it unchanged; the child checks the code hash
+  again), and the recipe of a blend. An alpha or operator that cannot be loaded again (defined
+  inside a function, in `__main__`, or not a Python function) is refused when it is the alpha
+  under test (`ConfigError`: define it in a file of the alphas directory or at the top level of
+  an importable module) and is replaced by a stand-in that raises when another alpha calls it.
+- **Panel and parameters.** The panel is sent exactly: every column with its type, `datetime` as
+  UTC nanoseconds, numbers as 8-byte floats with a validity mask (null and NaN stay apart), the
+  order and the interval. A column of another type is refused. A parameter passes only when it
+  is a plain number, text or boolean whose JSON round trip gives the same value of the same type.
+- **Result.** The child writes one JSON object to its original standard output (what the alpha
+  prints goes to standard error, which the child inherits). The parent reads at most 1 MiB plus
+  40 bytes per row, runs nothing of it, and accepts only `{dtype, weights, seconds}` with the
+  right length and item types (a boolean is not a number), or an error whose class is on a fixed
+  list (any other becomes `AlphaError`).
+- **Fail closed.** A child that cannot start is `InternalError`; a non-zero exit, a signal, no or
+  malformed output, too much output or a timeout (600 s per evaluation) is `AlphaError`; wrong
+  weights are `AlphaOutputError`. No report and no run is stored as passed. Cancelling kills the
+  children; a child exits as soon as its standard input closes, so a parent killed with `SIGKILL`
+  leaves none behind.
+- **Parallelism.** Up to `min(4, CPUs)` children run at once; results are used in order, and a
+  caller that stops early (the lookback measurement) stops the later children.
+
+### 3.6 Parity of the run with a fresh process
+
+The check vouches for the weights of a fresh process. With the check on, the weights the backtest
+or optimization process actually simulates are compared, row by row in the same order, with those
+of a fresh process on the same frame before anything is simulated, stored, scored or returned
+(`vector_trading/services/parity.py`). Both null, both NaN, or two numbers within the check's
+tolerance (`atol`, `rtol`) agree; null against a number, another type or another length is a
+difference. A difference raises `LookaheadBiasError` (exit code 3); the run is stored as failed and
+a later request runs it again.
+
+| Path | Compared weights |
+|---|---|
+| `vth backtest` and every other caller of `run_backtest` (the server route, `vector_trading.api`) | the full run; the pre-check's fresh full-run weights are reused, so it costs no extra child |
+| `vth optimize` sweep | every trial, one extra child per trial |
+| walk-forward | every train trial and every test-fold evaluation, one extra child each |
+
+`vth compare` and paper trading run no look-ahead check, before and after this change, so they
+compare nothing.
+
+This was chosen by the developer bot Jiren (stricter and reversible, not a decision of the CEO):
+without it, an alpha that is causal in a fresh process and reads ahead after earlier runs of the
+same process (a counter kept on `ta.ts_ema`) passed the fresh-process check and then ran its
+look-ahead branch in the backtest.
+
+### 3.7 Limits of the fresh process
+
+- **Effect for users.** An alpha whose weights depend on earlier runs in the same process now
+  fails the backtest and the optimization with the check on, even when each run is causal. An
+  alpha defined in a function, in a notebook cell or in a script's `__main__` is refused by the
+  check (`--no-check` still skips the pre-check; no new way to skip it was added).
+- **Parity shows only** that the run's weights equal a fresh run of the same frame. It is not a
+  second look-ahead test.
+- **The child can tell that it is a check process** (its parent, its command line, its
+  environment, standard output pointed at standard error). Unchecked code can behave differently
+  there than in the backtest; parity catches a difference in the weights of the simulated run,
+  not a difference in anything else the code does.
+- **What the child loads is what the parent loaded.** A plain-import alpha's own module is sent
+  verified; a module it imports in turn is imported again from disk in the child, and is not
+  compared. A data file, a clock or the network the alpha reads is read again in each child.
+- **It is not a sandbox.** The child runs the alpha with the user's rights, home and bot
+  restrictions; it is isolated from the parent's memory, not from the machine.
+- **Cost.** Each evaluation pays a process start and a reload of the alphas (see section 9).
 
 ## 4. Lookback measurement
 
@@ -194,14 +282,51 @@ Exit code `0` when `report.ok()`, else `3`.
 
 ## 9. Cost
 
-| Check | Alpha evaluations |
-|---|---|
-| Automatic pre-check | `1 + 5` |
-| `vth check` default | `1 + 30` (prefix) `+ up to 7 x 10` (lookback) |
-| `--full` | `1 + number of bar times` |
+Each alpha evaluation of the check runs in its own process (section 3.5), and parity (section 3.6)
+adds one process per simulated evaluation. `k` is the sample count (section 3.2), `T` the trials of
+a grid, `F` the walk-forward folds, `F_t` the test folds that evaluate a chosen combination
+(`F_t <= F`) and `P` the pre-checks of an optimization (1, or 2 when the best combination is not
+the first).
 
-For the reference panel (30 symbols x 1,250 daily bars, tier-1 indicators) one evaluation is under
-100 ms, so the default check finishes in a few seconds.
+| Run, check on | Evaluation processes |
+|---|---|
+| Automatic pre-check (`vth backtest`) | `1 + (k + 1)` = 7 for `k = 5`; parity reuses the full run: `+ 0` |
+| `vth check` default | `1 + 31` (prefix) `+` the lookback windows (up to `7 x 10`) |
+| `--full` | `1 +` number of bar times |
+| `vth optimize` | `T + 7P` |
+| walk-forward | `T x F + F_t + 7P` |
+
+These were counted in a run (a counter on every evaluation process): 7 for a backtest; 16
+(`9 + 7`) and 23 (`9 + 14`) for a 9-trial optimization; 54 (`36 + 4 + 14`) for a 9-trial,
+4-fold walk-forward; 1,501 and 5,001 for `--full` on 1,500 and 5,000 bar times; 60 and 61 for the
+default `vth check`.
+
+Measured on an AMD Ryzen 5 3600 (12 CPUs, 31 GiB), a shared host at load average 10 to 13 (one
+`--full` run at 15), network cut. The panel is the generated sample panel; the alpha is two
+`ts_sma` compared; the grid is 3 x 3 = 9 trials; walk-forward is rolling with 4 folds. Median of 3
+runs in seconds, before (the code without fresh processes) and after:
+
+| Run | 5 x 1,500 bars: before | after | 8 x 5,000 bars: before | after |
+|---|---|---|---|---|
+| `vth check` (default) | 0.32 | 1.75 (5.4x) | 0.97 | 4.25 (4.4x) |
+| backtest, check off | 0.14 | 0.13 | 0.48 | 0.52 |
+| backtest, check on | 0.20 | 0.51 (2.5x) | 0.63 | 1.40 (2.2x) |
+| optimize, check off | 0.38 | 0.35 | 1.33 | 1.54 |
+| optimize, check on | 0.40 | 1.56 (3.9x) | 1.58 | 5.20 (3.3x) |
+| walk-forward, check off | 0.38 | 0.40 | 1.58 | 1.86 |
+| walk-forward, check on | 0.55 | 4.69 (8.6x) | 2.42 | 9.80 (4.1x) |
+| `vth check --full` (one run) | 5.12 | 29.38 (5.7x) | 86.0 | 374.4 (4.4x) |
+
+With the check on, optimize and walk-forward were 3.3x to 8.6x slower in these runs; a run with the
+check off costs about the same as before. One added process costs about 0.06 s of wall time on the
+smaller panel and 0.15 s on the larger one (the added time of the counted optimize and walk-forward
+runs over their added processes). **Extrapolation, not measured:** an optimization of 100 trials
+would add about 114 processes, or 7 to 17 s; one of 1,000 trials about 1,014 processes, or 60 to
+150 s.
+
+Possible speed-ups, not built: start the next process before it is needed (it imports the package
+but loads no alpha until it reads its request), or run a trial's parity process while the trial
+evaluates in process, still comparing before anything is simulated or stored.
 
 ## 10. Acceptance checklist
 
