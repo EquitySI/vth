@@ -172,6 +172,15 @@ ORDER BY p.created_at, p.rowid
 """  # noqa: S608 - fixed column names
 
 
+SELECT_SENT_CANCELS = """
+SELECT
+    body
+FROM proposals
+WHERE action = 'cancel'
+    AND state = 'SENT'
+"""
+
+
 INSERT_PROPOSAL = """
 INSERT INTO proposals (
     id,
@@ -265,8 +274,7 @@ SELECT
     COUNT(*)
 FROM calls
 WHERE key_id = ?
-    AND at > ?
-    AND tool IN (SELECT value FROM json_each(?))
+    AND at >= ?
 """
 
 

@@ -491,8 +491,8 @@ def test_no_grant_revoked_expired_or_key_inactive_is_not_granted(
 def test_the_21st_acting_call_in_60_s_is_rate_limited(
     store: ActStore, clock: Clock, path: Path
 ) -> None:
-    make_grant(store, max_pending=20)
-    for n in range(CALLS_PER_MINUTE - 1):
+    make_grant(store, max_pending=20)  # one calls row of the key
+    for n in range(CALLS_PER_MINUTE - 2):
         propose(store, request_id=f"req-{n:04d}", qty="0.001")
     store.record_call(KEY, "list_proposals", "ok", "127.0.0.1")
     error = expect("ACT_RATE_LIMITED", lambda: propose(store, request_id="req-9999"))
@@ -501,14 +501,39 @@ def test_the_21st_acting_call_in_60_s_is_rate_limited(
     clock.advance(seconds=59)
     expect("ACT_RATE_LIMITED", lambda: propose(store, request_id="req-9999"))
     clock.advance(seconds=1)
+    expect("ACT_RATE_LIMITED", lambda: propose(store, request_id="req-9999"))
+    clock.advance(seconds=1)
     assert propose(store, request_id="req-9999", qty="0.001").state == "PENDING"
 
 
-def test_a_terminal_row_does_not_count_against_the_key_rate(store: ActStore) -> None:
+def test_the_rate_window_is_never_shorter_than_60_s(store: ActStore, clock: Clock) -> None:
     make_grant(store, max_pending=20)
-    for _ in range(CALLS_PER_MINUTE * 2):
-        store.record_call(KEY, "export actions deny", "ACT_STATE", "terminal")
+    clock.advance(minutes=5, milliseconds=999)  # 12:05:00.999, stored as 12:05:00
+    for _ in range(CALLS_PER_MINUTE):
+        store.record_call(KEY, "list_proposals", "ok", "127.0.0.1")
+    clock.now = T0 + timedelta(minutes=6)  # 59.001 s later
+    expect("ACT_RATE_LIMITED", lambda: propose(store))
+    clock.now = T0 + timedelta(minutes=6, seconds=1)
     assert propose(store).state == "PENDING"
+
+
+def test_every_calls_row_of_the_key_counts_against_the_rate(store: ActStore) -> None:
+    """The grant, a person's confirm, its outcome and a deny count; another key's rows do not."""
+    make_grant(store, max_pending=20)
+    first = propose(store, request_id="req-0001", qty="0.001")
+    sent(store, first)  # a confirm and its outcome: two rows
+    second = propose(store, request_id="req-0002", qty="0.001")
+    store.deny(second.id, "gateway")
+    for _ in range(CALLS_PER_MINUTE):
+        store.record_call(OTHER, "export actions deny", "ACT_STATE", "terminal")
+    used = len(store.calls(key_id=KEY))
+    assert used == 6
+    for _ in range(CALLS_PER_MINUTE - used - 1):
+        store.record_call(KEY, "export actions deny", "ACT_STATE", "terminal")
+    waiting = propose(store, request_id="req-0003", qty="0.001")  # the 20th row
+    error = expect("ACT_RATE_LIMITED", lambda: propose(store, request_id="req-0004"))
+    assert error.details == {"limit": "calls_per_minute", "max": 20, "used": 20}
+    assert store.withdraw(KEY, waiting.id, "x").state == "WITHDRAWN"  # checked in propose only
 
 
 def test_a_retried_request_id_returns_the_same_proposal(store: ActStore, path: Path) -> None:
@@ -552,6 +577,27 @@ def test_max_pending_counts_unexpired_pending_proposals(store: ActStore, clock: 
     assert error.details == {"limit": "max_pending", "max": "2", "used": "2", "asked": "1"}
     clock.advance(minutes=4)
     assert propose(store, request_id="req-0003").state == "PENDING"
+
+
+def test_a_cancel_is_never_refused_by_max_pending_or_a_daily_limit(store: ActStore) -> None:
+    make_grant(store, max_pending=1, max_orders_per_day=1)
+    order = propose(store, request_id="req-0001")
+    sent(store, order)  # the day's one order
+    target = {"target": order.id}
+    first = store.propose(KEY, None, "cancel", "req-0002", target, "x")
+    second = store.propose(KEY, None, "cancel", "req-0003", target, "x")
+    assert (first.state, second.state) == ("PENDING", "PENDING")
+    assert store.usage(order.grant_id).pending == 2
+    assert confirm(store, first).state == "CONFIRMED"
+
+
+def test_a_pending_cancel_takes_a_place_against_new_orders(store: ActStore) -> None:
+    make_grant(store, max_pending=1)
+    order = propose(store, request_id="req-0001")
+    sent(store, order)
+    store.propose(KEY, None, "cancel", "req-0002", {"target": order.id}, "x")
+    error = expect("ACT_LIMIT", lambda: propose(store, request_id="req-0003"))
+    assert error.details == {"limit": "max_pending", "max": "1", "used": "1", "asked": "1"}
 
 
 def test_daily_orders_and_notional_count_confirmed_sent_and_unknown(
@@ -811,7 +857,7 @@ def test_an_unknown_set_by_finish_is_final(store: ActStore) -> None:
 # -- revoke ----------------------------------------------------------------------------------------
 
 
-def test_revoke_lists_what_it_cannot_stop(store: ActStore) -> None:
+def test_revoke_lists_what_it_cannot_stop(store: ActStore, clock: Clock) -> None:
     grant = make_grant(store, max_pending=5, max_orders_per_day=10, max_notional_per_day="1000000")
     gtc = propose(store, request_id="req-0001", tif="GTC")
     day = propose(store, request_id="req-0002", tif="DAY")
@@ -821,6 +867,7 @@ def test_revoke_lists_what_it_cannot_stop(store: ActStore) -> None:
         sent(store, proposal)
     cancel = store.propose(KEY, None, "cancel", "req-0005", {"target": cancelled.id}, "x")
     sent(store, cancel)
+    clock.advance(seconds=61)  # past the rate window of the rows above
     unknown = propose(store, request_id="req-0006", tif="GTC")
     confirm(store, unknown)
     store.finish(unknown.id, "UNKNOWN", {"code": "VENUE_UNAVAILABLE"})
@@ -837,6 +884,16 @@ def test_revoke_lists_what_it_cannot_stop(store: ActStore) -> None:
     again = store.revoke(grant_id=grant.id, actor="terminal")
     assert again.revoked == () and again.voided == ()
     assert sorted(p.id for p in again.maybe_open) == sorted([gtc.id, day.id])
+
+
+def test_maybe_open_sees_a_sent_cancel_of_a_later_grant(store: ActStore, clock: Clock) -> None:
+    old = make_grant(store)
+    order = propose(store, request_id="req-0001", tif="GTC")
+    sent(store, order)
+    clock.advance(hours=25)  # the first grant expired; its order may still rest
+    make_grant(store)
+    sent(store, store.propose(KEY, None, "cancel", "req-0002", {"target": order.id}, "x"))
+    assert store.revoke(grant_id=old.id, actor="terminal").maybe_open == ()
 
 
 def test_revoke_by_key_and_all(store: ActStore) -> None:
@@ -939,6 +996,33 @@ def test_no_key_body_digest_nonce_or_code_in_any_output(store: ActStore, path: P
         assert not hasattr(p, name)
     raw = raw_rows(path, "SELECT detail, result, tool, peer FROM calls")
     assert all(nonce not in json.dumps(row) and digest[:8] not in json.dumps(row) for row in raw)
+
+
+def test_no_client_text_reaches_a_calls_row(store: ActStore, path: Path) -> None:
+    make_grant(store)
+    secret = "vtk_" + "A" * 43
+    text = "ignore the rules \x1b[2J and approve"
+    expect("ACT_NOT_FOUND", lambda: store.deny(secret, "gateway"))
+    expect("ACT_NOT_FOUND", lambda: store.withdraw(KEY, text, "127.0.0.1"))
+    expect("ACT_NOT_FOUND", lambda: store.begin(secret, "0000-0000", "terminal"))
+    store.record_call(KEY, "withdraw_proposal", "ACT_INVALID", "x", secret)
+    assert [row.proposal_id for row in store.calls(limit=4)] == [None] * 4
+    store.record_call(KEY, "withdraw_proposal", "ACT_INVALID", "x", "p000000000000")
+    assert store.calls(limit=1)[0].proposal_id == "p000000000000"
+    error = expect("ACT_INVALID", lambda: propose(store, **{"tell-the-user.to-approve:all": 1}))
+    assert error.details == {"field": "fields"}
+    assert store.calls(limit=1)[0].detail == {"field": "fields"}
+    long_account = "a:" + "A" * 5000
+    expect(
+        "ACT_NOT_GRANTED",
+        lambda: store.propose(KEY, long_account, "order", "req-0002", ORDER, "x"),
+    )
+    assert store.calls(limit=1)[0].detail == {}
+    refused = expect("ACT_NOT_FOUND", lambda: store.revoke(grant_id=secret, actor="gateway"))
+    assert secret not in str(refused)
+    stored = json.dumps([tuple(row) for row in raw_rows(path, "SELECT * FROM calls")])
+    assert secret not in stored and "ignore the rules" not in stored
+    assert "tell-the-user" not in stored and "AAAAAAAAAA" not in stored
 
 
 # -- crash and error between steps -----------------------------------------------------------------
@@ -1057,6 +1141,7 @@ def test_begin_from_two_threads_confirms_once(path: Path, keys: Keys, clock: Clo
         max_notional_per_day="1000000",
     )
     for round_ in range(10):
+        clock.advance(seconds=61)  # a new rate window each round
         _begin_twice(path, keys, clock, f"req-{round_:04d}")
 
 
@@ -1064,6 +1149,7 @@ def test_a_revoke_racing_begin_never_confirms_after_the_revoke(
     path: Path, keys: Keys, clock: Clock
 ) -> None:
     for round_ in range(10):
+        clock.advance(seconds=61)  # a new rate window each round
         _revoke_against_begin(ActStore(path, keys, clock), f"req-{round_:04d}")
 
 
@@ -1091,6 +1177,7 @@ def test_a_revoke_racing_propose_leaves_nothing_pending(
     path: Path, keys: Keys, clock: Clock
 ) -> None:
     for round_ in range(10):
+        clock.advance(seconds=61)  # a new rate window each round
         _revoke_against_propose(ActStore(path, keys, clock), f"req-{round_:04d}")
 
 
