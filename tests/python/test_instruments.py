@@ -933,9 +933,14 @@ def test_only_a_regular_file_is_read(home: Path, target: str, suffix: str) -> No
             instruments_service.read_instruments(path)
     finally:
         if writer is not None:
-            # Release the writer if the reader never opened the FIFO.
-            os.close(os.open(path, os.O_RDONLY | os.O_NONBLOCK))
-            writer.join(timeout=10)
+            # Release the writer if the reader never opened the FIFO. The read end stays open
+            # until the writer ends: a writer thread that starts late (a loaded machine) would
+            # otherwise open the FIFO after this end closed and block with no reader.
+            release = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            try:
+                writer.join(timeout=10)
+            finally:
+                os.close(release)
             assert not writer.is_alive()
 
 
