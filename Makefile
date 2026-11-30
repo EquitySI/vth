@@ -13,6 +13,17 @@ PYTEST := $(VENV_BIN)pytest
 CARGO ?= $(shell command -v cargo 2>/dev/null || echo $(HOME)/.cargo/bin/cargo)
 RUSTUP ?= $(shell command -v rustup 2>/dev/null || echo $(HOME)/.cargo/bin/rustup)
 
+# The heavy Rust steps of `make check` (clippy, cargo test) run through the shared build slot when
+# swe-build-slot is installed (AGENTS.md, Build speed); without it (CI) they run directly. A caller
+# that already holds a slot keeps it: the nested call reuses that slot and does not queue again.
+# `make check BUILD_SLOT=` runs them without the slot.
+BUILD_SLOT ?= $(shell command -v swe-build-slot 2>/dev/null)
+
+# Python test workers (pytest-xdist). The tests run outside the build slot.
+# `make check PYTEST_WORKERS=6` sets the count; 1, 0 or serial runs them in one process.
+PYTEST_WORKERS ?= 4
+PYTEST_PARALLEL := $(if $(filter 0 1 serial,$(PYTEST_WORKERS)),-p no:xdist,-n $(PYTEST_WORKERS))
+
 # The tool versions CI installs (`cargo install --locked --version <version> <tool>`).
 CARGO_DENY_VERSION := 0.20.2
 CARGO_LLVM_COV_VERSION := 0.9.1
@@ -36,8 +47,8 @@ types:
 	@$(MYPY) vector_trading
 
 test:
-	@echo "Running: $(PYTEST)"
-	@$(PYTEST)
+	@echo "Running: $(PYTEST) $(PYTEST_PARALLEL)"
+	@$(PYTEST) $(PYTEST_PARALLEL)
 
 # The lock of the runtime dependencies that a release ships (docs/releasing.md). Needs uv.
 # `make lock UPGRADE=1` takes the newest versions; without it the existing pins are kept.
@@ -46,14 +57,15 @@ lock:
 	@$(PYTHON) scripts/release_lock.py $(if $(UPGRADE),--upgrade,)
 
 # The full gate (AGENTS.md): the Rust core first, then the Python gate. Every step runs and any failure fails the target.
+# Only clippy and cargo test take the build slot; the Python steps run outside it.
 check:
 	@status=0; \
 	echo "Running: $(CARGO) fmt --all --check"; \
 	$(CARGO) fmt --all --check || status=1; \
 	echo "Running: $(CARGO) clippy --workspace --all-targets -- -D warnings"; \
-	$(CARGO) clippy --workspace --all-targets -- -D warnings || status=1; \
+	$(BUILD_SLOT) $(CARGO) clippy --workspace --all-targets -- -D warnings || status=1; \
 	echo "Running: $(CARGO) test --workspace"; \
-	$(CARGO) test --workspace || status=1; \
+	$(BUILD_SLOT) $(CARGO) test --workspace || status=1; \
 	echo "Running: $(CARGO) deny check bans licenses sources"; \
 	if $(CARGO) deny --version >/dev/null 2>&1; then \
 		$(CARGO) deny check bans licenses sources || status=1; \
@@ -67,8 +79,8 @@ check:
 	$(RUFF) check . || status=1; \
 	echo "Running: $(MYPY) vector_trading"; \
 	$(MYPY) vector_trading || status=1; \
-	echo "Running: $(PYTEST)"; \
-	$(PYTEST) || status=1; \
+	echo "Running: $(PYTEST) $(PYTEST_PARALLEL)"; \
+	$(PYTEST) $(PYTEST_PARALLEL) || status=1; \
 	exit $$status
 
 # The stubs (vector_trading/_core.pyi) against the built extension (Spec 25 section 6): build it
