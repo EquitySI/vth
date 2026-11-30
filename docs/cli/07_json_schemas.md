@@ -451,10 +451,14 @@ complete (a challenge carries `expires_at`), `null` once authenticated. With `--
 (Spec 33 D8), `order_value` is `qty x price` exactly, and `quote` is the touch the service read, kept
 even when it was refused; all three are `null` when there is none (a cancel, a BUY LIMIT has no
 `quote`).
-`ack` is set only when the order reached the venue; `duplicate` is `ack.duplicate` (the venue already had
-this `client_order_id` with the same content, so nothing new was placed), `false` without an ack.
-Check names: `halt`, `live_enabled`, `max_order_value`, `authenticated`, `valuation`,
-`constraints`, `order_value`, `max_orders_per_day`, `max_notional_per_day`. `valuation` replaces the
+`ack` is set only when the order reached the venue, now or at an earlier send of the same id;
+`duplicate` is `ack.duplicate`, `false` without an ack. A repeat of an id this `$VT_HOME` and account
+name already sent is answered from the audit with the first acknowledgement and `duplicate: true`, and
+nothing reaches the venue again (Spec 33 section 5.6); its `status` is as of the first send, so check
+the venue for the current one. Check names: `halt`, `live_enabled`, `max_order_value`,
+`authenticated`, `valuation`, `constraints`, `order_value`, `max_orders_per_day`,
+`max_notional_per_day`, and `send_journal`, listed only when it fails (the account's send journal
+cannot be read or written). `valuation` replaces the
 former `reference_price` check: it is false when the order has no trusted price, and a real submit
 then fails as `CONNECTOR_CONFIG` with `details.field: "valuation"` and `details.reason` one of
 `unsupported`, `missing`, `symbol`, `inverted`, `stale` or `inexact`. A LIMIT

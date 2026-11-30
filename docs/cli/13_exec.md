@@ -279,9 +279,10 @@ The runtime appends one JSONL file per account: `$VT_HOME/connectors/<connector>
 plan's content hash. The plan row is written **before** the first send; the later rows are
 `run_started`, `slice_due`, `slice_sent`, `slice_skipped`, `slice_failed`, `slice_duplicate`,
 `cancel_sent`, `run_done`, `run_expired` and `run_stopped`. A rerun reuses a plan with the same
-`parent_id` and hash: the service answers `duplicate: true` for each repeated child id; a different
-hash is `EXEC_PARENT_CONFLICT` with zero sends. A truncated or unreadable plan row is the same error
-with `details.reason: "plan_unreadable"`.
+`parent_id` and hash: the service answers `duplicate: true` for each repeated child id, or
+`ORDER_UNKNOWN`, which stops the run, when that child's first send has no recorded answer (reconcile
+at the venue first; Spec 33 section 5.6); a different hash is `EXEC_PARENT_CONFLICT` with zero
+sends. A truncated or unreadable plan row is the same error with `details.reason: "plan_unreadable"`.
 
 The journal is internal. It is not a CLI schema; use the report.
 

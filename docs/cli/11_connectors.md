@@ -131,6 +131,7 @@ failing check named in `details.guard` (or `details.field`):
 | `constraints` | Tick, step, min/max quantity and min notional of the instrument. |
 | `order_value` | `qty x` the trusted price at most the cap. |
 | `max_orders_per_day`, `max_notional_per_day` | The optional daily caps (UTC day). |
+| `send_journal` | The account's send journal reads and writes cleanly; listed only when it fails, and then nothing is sent (Spec 33 section 5.6). |
 
 So a `SANDBOX` account sends with a cap and without `live_enabled`, and a `LIVE` account needs
 `live_enabled` **and** the cap. Enabling a `LIVE` account also needs `--live --i-understand-live-risk`.
@@ -144,11 +145,16 @@ its value (a larger order walks the book, and the price can move before the matc
 above it, and fees are not counted. Each SELL LIMIT and MARKET submit, dry or real, reads the touch
 once from the account's own venue host, carrying the symbol only.
 
-A repeated `client_order_id` with the same content returns the venue's existing acknowledgement with
-`duplicate: true` and places nothing new; the same id with different content is `ORDER_DUPLICATE`.
-Idempotency is the venue's (Spec 33 D9): the bundled `fake`, a test double not for real money,
-persists orders, fills and the authenticated flag under `$VT_HOME`, so two CLI invocations with the
-same `client_order_id` show `duplicate: true`.
+Before a real send the service records the `client_order_id` in
+`$VT_HOME/connectors/<connector>-<account>.sends.jsonl` and never hands that id to the venue again
+(Spec 33 D9 and section 5.6). A repeat with the same content returns the first acknowledgement from
+the audit with `duplicate: true` and places nothing new; its `status` is the one the venue gave at
+the first send, so check the venue (`orders`, `fills`) for the current status. An id with no recorded
+answer is `ORDER_UNKNOWN` and the same id with different content is `ORDER_DUPLICATE`: reconcile at the
+venue first, and use a new id only once the venue shows no order for this one. This holds for one
+`$VT_HOME` and one `<connector>:<account>` name; another home, another machine or a second account
+name on the same venue account is not covered (Spec 33 section 5.6). The bundled `fake`, a test
+double not for real money, persists orders, fills and the authenticated flag under `$VT_HOME`.
 
 With the fake values below (safe on the command line only because they are fake):
 
