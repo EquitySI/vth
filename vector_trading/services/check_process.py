@@ -23,7 +23,6 @@ import types
 from collections import deque
 from collections.abc import Generator, Iterable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import IO, Any, cast
 
 from vector_trading import _core, errors, module_proof, ta
@@ -183,9 +182,9 @@ def _module_entry(fn: Any, modules: dict[str, dict[str, Any]]) -> tuple[str, str
         )
     if entry is None:
         try:
-            on_disk = Path(file).read_text(encoding="utf-8")
+            on_disk = module_proof.read_source(file)[1]
             compiled = compile(text, file, "exec", dont_inherit=True)
-        except (OSError, SyntaxError, ValueError) as exc:
+        except (OSError, SyntaxError, ValueError, LookupError) as exc:
             raise _NotReproducible(f"its module file cannot be read again: {exc}") from None
         if on_disk != text:
             raise _NotReproducible(
