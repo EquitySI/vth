@@ -249,20 +249,37 @@ curl -s -X POST "http://127.0.0.1:8000/api/v1/export/mcp" \
 
 ## Another machine
 
-* **Recommended:** `vth serve --remote --tls`. It serves HTTPS with a self-signed certificate and
-  prints its fingerprint; the default port is 8765. Export paths need an export key and no device
-  token; an export key opens no other route. On the server machine, with the same home folder,
-  create the key with the address the client uses, such as
+* **Recommended, also over a VPN:** `vth serve --remote --tls`. It serves HTTPS with a self-signed
+  certificate and prints its fingerprint; the default port is 8765. Without `--host` it picks a VPN
+  address first (one in `100.64.0.0/10` or `fd7a:115c:a1e0::/48`), then a LAN address. For another
+  VPN, pass its address: `vth serve --remote --tls --host 192.0.2.10`. Export paths need an export
+  key and no device token, and an export key opens no other route. On the server machine, with the
+  same home folder, create the key with the address the client uses:
   `vth export keys create laptop --base-url https://192.0.2.10:8765`. A client that is not a
   browser trusts the certificate file `<home>/remote/tls/cert.pem`, for example with
   `curl --cacert`.
-* **Or** keep the server on `127.0.0.1` and reach it through an SSH tunnel or a VPN.
-* **Not recommended:** `vth serve --host <LAN address> --allow-remote` in local mode. The traffic
-  is not encrypted, so the key can be read on the network. Worse, the server has no login: any
-  device that reaches it can run the gateway commands that the Connections page uses, such as
-  `export keys create` (which returns a new key), `list` and `revoke`, without any key.
-* **Behind a proxy**, send the key in the header, not as `?key=`, or make the proxy redact `key`
-  in its log. The server sees the proxy's address, not the client's, so the usage rows and the
+* **The pairing code is not for export.** Remote mode is also the phone companion server. With no
+  paired phone, its start-up output prints a pairing code, a link and a QR code, valid for 5
+  minutes. A phone paired with that code can watch runs, datasets, paper trading and connectors,
+  control paper trading, chat and update the PC. An export client does not need the code. Do not
+  share or log the start-up output where others can read it while the code is valid.
+* **SSH tunnel:** a server on `127.0.0.1` is reachable only from the same machine, so from another
+  machine only through an SSH tunnel. Point the client at `http://127.0.0.1:<local port>`. With
+  the name `localhost`, a script's `GET` of the stream gets 403 `CROSS_SITE_REQUEST` unless it sends
+  the header `X-Requested-By` (any value).
+* **Not recommended:** `vth serve --host <address> --allow-remote` in local mode, on a LAN or a VPN
+  address. The traffic is not encrypted, so the key can be read on the network. Worse, the server
+  has no login: every device that reaches it can run the gateway commands that the Connections page
+  uses, such as `export keys create` (which returns a new key), `list` and `revoke`, without any
+  key.
+* **Behind a reverse proxy**, forward only `/api/v1/export/`. A proxy that forwards every path to a
+  local-mode server gives everyone who reaches the proxy the gateway, with no login. The proxy must
+  pass on the client's `Host` (see [Server access](server_access.md)), so start the server with
+  `--allow-host <that name>`; an unlisted name gets 400 `HOST_NOT_ALLOWED`, on the export paths too.
+  In local mode, through a host name, a script's `GET` of the stream also needs the header
+  `X-Requested-By`, or it gets 403 `CROSS_SITE_REQUEST`.
+* **Keep the key out of proxy logs:** send it in the header, not as `?key=`, or make the proxy
+  redact `key`. The server sees the proxy's address, not the client's, so the usage rows and the
   wrong-key limit apply to the proxy.
 
 [Server access](server_access.md) covers host names, origins and proxies.
