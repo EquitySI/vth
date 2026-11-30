@@ -462,10 +462,13 @@ orders and chooses child orders.
   7.2). The person's other environment variables are not.
 * **Unpinned build backend.** `setuptools>=77` is resolved from the person's package index at build
   time, until the packages publish hash-pinned releases.
-* **Strict rules.** A package built any other way, a repository with submodules or with Git LFS
-  files at the commit or on its default branch, a URL that redirects (including a renamed
-  repository) and a URL that git settings rewrite are refused; the person types the final URL or
-  fixes the repository.
+* **Strict rules.** A package built any other way, a repository with submodules, a commit with
+  `filter=lfs` in any `.gitattributes`, a file that the person's own git attribute files mark
+  `filter=lfs` (at the commit or on the default branch, which pip checks out first), a URL that
+  redirects (including a renamed repository) and a URL that git settings rewrite are refused; the
+  person types the final URL or fixes the repository. Git LFS only on the default branch, with a
+  chosen commit that has none, is not refused: pip's checkouts read the commit's attributes
+  (section 7.2), git-lfs is never started and no Git LFS file is downloaded.
 * **The person's own git programs** (a credential helper, a hook, a filter other than Git LFS) run
   as in any git command, and a repository can name such a filter.
 * **Outside vth.** A pip run outside vth takes no lock. `vth plugins list` reports what a new

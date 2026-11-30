@@ -104,7 +104,11 @@ vth refuses, and says why:
   URL you type.
 * **Submodules.** A repository with submodules (or a `.gitmodules` in any letter case): a
   submodule can fetch from other hosts.
-* **Git LFS files**, at the commit or on the default branch, which pip checks out first.
+* **Git LFS files.** A `filter=lfs` in any `.gitattributes` of the commit is refused before pip
+  runs. A file that your own git attribute files mark `filter=lfs` is refused when pip checks it
+  out, at the commit or on the default branch, which pip checks out first. Git LFS only on the
+  default branch, with a `--commit` that has none, is not refused: pip reads that commit's
+  attributes, git-lfs is never started and no Git LFS file is downloaded.
 * **Other protocols.** git may use https only.
 * **A commit the host does not serve.** vth's clone and pip's clone fetch the branches and tags,
   and git fetches a commit on none of them from the same host only when that host serves it.
@@ -140,3 +144,6 @@ What these commands send, as the owner allowed it:
 
 Installing a package runs its code with your rights, as `pip install` by hand does. Trust rests on
 the source you type and the commit shown before pip runs.
+
+A host can serve a commit that is on no branch or tag of the repository, so the URL alone does not
+show that a typed `--commit` belongs to it; pin only a commit you reviewed.
