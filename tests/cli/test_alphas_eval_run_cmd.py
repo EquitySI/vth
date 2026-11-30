@@ -73,7 +73,7 @@ def test_the_father_is_refused_both(tmp_path: Path) -> None:
     env = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
     env.update({"PYTHONPATH": str(REPO_ROOT), "VT_HOME": str(home), "VT_BOT_ID": "father"})
     for argv in COMMANDS:
-        done = subprocess.run(  # noqa: S603
+        done = subprocess.run(
             [sys.executable, "-m", "vector_trading.cli.main", *argv, "--json"],
             env=env,
             capture_output=True,

@@ -94,7 +94,7 @@ def _benchmark(db_path: Path, alpha: str) -> _Benchmark | None:
     with contextlib.closing(sqlite3.connect(uri, uri=True)) as conn:
         found = conn.execute(
             "SELECT id, dataset, request_json FROM runs WHERE kind = 'backtest' "
-            "AND state = 'succeeded' AND alpha = ? ORDER BY created DESC, id DESC",
+            "AND state = 'succeeded' AND alpha = ? ORDER BY created DESC, rowid DESC",
             (alpha,),
         ).fetchall()
     for run_id, dataset, request_json in found:
@@ -104,8 +104,7 @@ def _benchmark(db_path: Path, alpha: str) -> _Benchmark | None:
             continue
         if not isinstance(request, dict) or request.get("source") or request.get("combine"):
             continue
-        clean = {k: v for k, v in request.items() if k not in ("source", "unsafe_imports")}
-        clean.pop("combine", None)
+        clean = {k: v for k, v in request.items() if k not in limits.DROPPED}
         clean["dataset"] = dataset
         clean["alpha"] = alpha
         return _Benchmark(str(run_id), clean)

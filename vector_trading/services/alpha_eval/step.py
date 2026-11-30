@@ -31,10 +31,10 @@ __all__ = [
     "LOCK_WAIT_SECONDS",
     "MAX_ALPHAS_PER_TURN",
     "NICE",
+    "RESULT_FILE",
     "RESULT_LIMIT_BYTES",
     "STALE_SECONDS",
     "STEP_FILE",
-    "RESULT_FILE",
     "THREADS",
     "TURN_SECONDS",
     "apply_limits",
@@ -53,7 +53,7 @@ MESSAGE_LIMIT = 500
 STEP_FILE = "eval-step.json"
 RESULT_FILE = "eval-step.result.json"
 KINDS = ("check", "backtest")
-_DROPPED = ("source", "unsafe_imports", "combine")
+DROPPED = ("source", "unsafe_imports", "combine")
 _CHECK_KEYS = ("ok", "causal", "prefix_status", "lookback_status", "message")
 _METRIC_KEYS = ("sharpe_ratio", "cagr", "max_drawdown", "win_rate", "turnover")
 
@@ -137,7 +137,7 @@ def run_step(
     if doc is None:
         return {"ran": False}
     kind = str(doc["kind"])
-    request = {k: v for k, v in doc["request"].items() if k not in _DROPPED}
+    request = {k: v for k, v in doc["request"].items() if k not in DROPPED}
     ceiling = CHECK_SECONDS if kind == "check" else BACKTEST_SECONDS
     seconds = _bounded(doc.get("seconds"), ceiling)
     data_mib = _bounded(doc.get("data_limit_mib"), DATA_LIMIT_MIB)
