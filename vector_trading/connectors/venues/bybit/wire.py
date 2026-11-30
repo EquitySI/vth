@@ -8,26 +8,23 @@ describe the venue, not the half that happens to be installed (C14).
 Pure: no ``httpx``, no clock, no disk, no randomness. Bybit sends every price, quantity, balance
 and fee as a JSON string; :func:`dec` refuses a ``float`` and the flow parses bodies with
 ``parse_float=Decimal``, so no binary float reaches a money field. A venue string reaches a model,
-an error or a log line only through :func:`safe_token` or the strict patterns below (Spec 33 D7).
+an error or a log line only through ``codec.safe_token`` or ``codec.strict`` (Spec 33 D7).
+The non-sealed value helpers (decimals, times, tokens, error kinds) live in :mod:`codec`.
 
 The pages this mapping follows are listed with the date they were read in ``NOTES.md``.
 """
 
 from __future__ import annotations
 
-import calendar
 import hashlib
 import hmac
 import re
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from decimal import Decimal, InvalidOperation
-from enum import StrEnum
+from datetime import datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from vector_trading.connectors.errors import (
     AccountHalted,
-    AuthFailed,
     ConnectorConfigError,
     ConnectorError,
     OrderRejected,
@@ -44,8 +41,10 @@ from vector_trading.connectors.models import (
     OrderType,
     Position,
     Quote,
-    Side,
 )
+
+from . import codec
+from .codec import Context, Kind, dec, ms_to_dt, plain, ret_code
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -58,12 +57,11 @@ __all__ = [
     "ORDER_LINK_ID_RE",
     "RECV_WINDOW",
     "STATUS_MAP",
-    "BalanceBook",
     "Context",
     "Kind",
     "auth_payload",
     "dec",
-    "dt_to_ms",
+    "fill_key",
     "fills_cursor",
     "is_duplicate_order",
     "map_error",
@@ -78,7 +76,6 @@ __all__ = [
     "parse_server_ms",
     "plain",
     "ret_code",
-    "safe_token",
     "sign",
 ]
 
@@ -116,73 +113,8 @@ ORDER_LINK_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,36}")
 #: A resume token this connector issued: ``bybit1:<execTime ms>:<execId>``.
 CURSOR_RE = re.compile(r"bybit1:([0-9]{1,15}):([A-Za-z0-9-]{1,64})")
 
-_SYMBOL_RE = re.compile(r"[A-Z0-9]{2,40}")
-_COIN_RE = re.compile(r"[A-Z0-9]{1,20}")
-_VENUE_ID_RE = re.compile(r"[A-Za-z0-9-]{1,64}")
-_TOKEN_KEEP = re.compile(r"[^A-Za-z0-9_.:-]")
-_MAX_TOKEN = 64
-_SIDES = {"Buy": Side.BUY, "Sell": Side.SELL}
-_TYPES = {"Market": OrderType.MARKET, "Limit": OrderType.LIMIT}
 
-#: Bybit reports cash in these coins; their balances are the account's spendable cash.
-STABLE_COINS = frozenset({"USDT", "USDC"})
-
-
-# ---------------------------------------------------------------------- numbers and times
-
-
-def dec(value: Any, name: str = "value") -> Decimal:
-    """A finite ``Decimal`` from a venue string, int or ``Decimal``; a ``float`` is refused."""
-    if isinstance(value, (bool, float)) or value is None:
-        raise ValueError(f"{name}: expected a decimal string, got {type(value).__name__}")
-    if isinstance(value, Decimal):
-        parsed = value
-    else:
-        text = str(value).strip()
-        if not text:
-            raise ValueError(f"{name}: empty")
-        try:
-            parsed = Decimal(text)
-        except InvalidOperation:
-            raise ValueError(f"{name}: not a decimal") from None
-    if not parsed.is_finite():
-        raise ValueError(f"{name}: not finite")
-    return parsed
-
-
-def plain(value: Decimal) -> str:
-    """A ``Decimal`` as the plain string a request carries: no exponent, no float on the way."""
-    if not isinstance(value, Decimal) or not value.is_finite():
-        raise ValueError("a request amount must be a finite Decimal")
-    text = format(value.normalize(), "f")
-    return "0" if text in ("-0", "") else text
-
-
-def _millis(value: Any, name: str) -> int:
-    """A non-negative epoch-millisecond integer from a digit string or an int."""
-    if isinstance(value, bool):
-        raise ValueError(f"{name}: not a timestamp")
-    if isinstance(value, int):
-        whole = value
-    elif isinstance(value, str) and value.isascii() and value.isdigit():
-        whole = int(value)
-    else:
-        raise ValueError(f"{name}: not a timestamp")
-    if whole < 0:
-        raise ValueError(f"{name}: negative timestamp")
-    return whole
-
-
-def ms_to_dt(millis: Any, name: str = "timestamp") -> datetime:
-    """Bybit epoch milliseconds -> aware UTC datetime, without a float."""
-    whole = _millis(millis, name)
-    return datetime.fromtimestamp(whole // 1000, UTC) + timedelta(milliseconds=whole % 1000)
-
-
-def dt_to_ms(moment: datetime) -> int:
-    """Aware UTC datetime -> epoch milliseconds without a float."""
-    utc = moment.astimezone(UTC)
-    return calendar.timegm(utc.utctimetuple()) * 1000 + utc.microsecond // 1000
+# ---------------------------------------------------------------------- times
 
 
 def parse_server_ms(body: Mapping[str, Any]) -> int:
@@ -197,21 +129,7 @@ def parse_server_ms(body: Mapping[str, Any]) -> int:
     nano = result.get("timeNano")
     if isinstance(nano, str) and nano.isascii() and nano.isdigit():
         return int(nano) // 1_000_000
-    return _millis(result.get("timeSecond"), "timeSecond") * 1000
-
-
-# ---------------------------------------------------------------------- venue strings
-
-
-def safe_token(value: object, limit: int = _MAX_TOKEN) -> str:
-    """A venue word reduced to ``[A-Za-z0-9_.:-]`` and bounded: the scrub for free text."""
-    return _TOKEN_KEEP.sub("", str(value if value is not None else ""))[:limit]
-
-
-def _strict(value: object, pattern: re.Pattern[str], name: str) -> str:
-    if not isinstance(value, str) or pattern.fullmatch(value) is None:
-        raise ValueError(f"{name}: missing or malformed")
-    return value
+    return codec.epoch_millis(result.get("timeSecond"), "timeSecond") * 1000
 
 
 # ---------------------------------------------------------------------- signing
@@ -244,13 +162,6 @@ def map_status(raw: object) -> OrderStatus:
 # ---------------------------------------------------------------------- instruments and touch
 
 
-def _optional_dec(value: Any, name: str) -> Decimal:
-    """A venue field that may be missing or empty; both mean zero."""
-    if value is None or value == "":
-        return Decimal(0)
-    return dec(value, name)
-
-
 def parse_instrument(row: Mapping[str, Any]) -> Instrument | None:
     """One ``instruments-info?category=spot`` row as an ``Instrument``; ``None`` when unusable.
 
@@ -264,9 +175,9 @@ def parse_instrument(row: Mapping[str, Any]) -> Instrument | None:
     if row.get("status") != "Trading":
         return None
     try:
-        symbol = _strict(row.get("symbol"), _SYMBOL_RE, "symbol")
-        base = _strict(row.get("baseCoin"), _COIN_RE, "baseCoin")
-        quote = _strict(row.get("quoteCoin"), _COIN_RE, "quoteCoin")
+        symbol = codec.strict(row.get("symbol"), codec.SYMBOL_RE, "symbol")
+        base = codec.strict(row.get("baseCoin"), codec.COIN_RE, "baseCoin")
+        quote = codec.strict(row.get("quoteCoin"), codec.COIN_RE, "quoteCoin")
     except ValueError:
         return None
     lots = row.get("lotSizeFilter")
@@ -276,10 +187,10 @@ def parse_instrument(row: Mapping[str, Any]) -> Instrument | None:
     try:
         tick = dec(prices.get("tickSize"), "tickSize")
         step = dec(lots.get("basePrecision"), "basePrecision")
-        min_qty = _optional_dec(lots.get("minOrderQty"), "minOrderQty")
-        min_amount = _optional_dec(lots.get("minOrderAmt"), "minOrderAmt")
+        min_qty = codec.optional_dec(lots.get("minOrderQty"), "minOrderQty")
+        min_amount = codec.optional_dec(lots.get("minOrderAmt"), "minOrderAmt")
         caps = [
-            _optional_dec(lots.get(name), name)
+            codec.optional_dec(lots.get(name), name)
             for name in ("maxLimitOrderQty", "maxMarketOrderQty", "maxOrderQty")
         ]
     except ValueError:
@@ -313,7 +224,7 @@ def parse_quote(row: Mapping[str, Any], *, at: datetime) -> Quote | None:
     the executor, never repaired here.
     """
     try:
-        symbol = _strict(row.get("symbol"), _SYMBOL_RE, "symbol")
+        symbol = codec.strict(row.get("symbol"), codec.SYMBOL_RE, "symbol")
         bid = dec(row.get("bid1Price"), "bid1Price")
         ask = dec(row.get("ask1Price"), "ask1Price")
         bid_size = dec(row.get("bid1Size"), "bid1Size")
@@ -337,15 +248,15 @@ def parse_order_state(
     this connector never sends) has a ``qty`` in the quote coin, which ``OrderState.qty`` cannot
     express: such a row reports the executed base quantity as ``qty`` and status ``UNKNOWN``.
     """
-    order_id = _strict(row.get("orderId"), _VENUE_ID_RE, "orderId")
+    order_id = codec.strict(row.get("orderId"), codec.VENUE_ID_RE, "orderId")
     link = row.get("orderLinkId")
     core_id = order_id
     if isinstance(link, str) and link:
-        _strict(link, ORDER_LINK_ID_RE, "orderLinkId")
+        codec.strict(link, ORDER_LINK_ID_RE, "orderLinkId")
         core_id = resolve_id(link) if resolve_id is not None else link
-    symbol = _strict(row.get("symbol"), _SYMBOL_RE, "symbol")
-    side = _SIDES.get(str(row.get("side")))
-    order_type = _TYPES.get(str(row.get("orderType")))
+    symbol = codec.strict(row.get("symbol"), codec.SYMBOL_RE, "symbol")
+    side = codec.SIDES.get(str(row.get("side")))
+    order_type = codec.TYPES.get(str(row.get("orderType")))
     if side is None or order_type is None:
         raise ValueError("side or orderType: missing or unknown")
     quantity = dec(row.get("qty"), "qty")
@@ -366,7 +277,7 @@ def parse_order_state(
     updated = row.get("updatedTime")
     if updated in (None, ""):
         updated = row.get("createdTime")
-    reason = safe_token(row.get("rejectReason"))
+    reason = codec.safe_token(row.get("rejectReason"))
     return OrderState(
         client_order_id=core_id,
         venue_order_id=order_id,
@@ -391,9 +302,9 @@ def parse_fill(row: Mapping[str, Any], client_order_id: str) -> Fill:
     cost). ``feeCurrency`` follows the venue's spot fee-currency rule and is copied, never
     derived; an empty one makes the row malformed.
     """
-    exec_id = _strict(row.get("execId"), _VENUE_ID_RE, "execId")
-    symbol = _strict(row.get("symbol"), _SYMBOL_RE, "symbol")
-    side = _SIDES.get(str(row.get("side")))
+    exec_id = codec.strict(row.get("execId"), codec.VENUE_ID_RE, "execId")
+    symbol = codec.strict(row.get("symbol"), codec.SYMBOL_RE, "symbol")
+    side = codec.SIDES.get(str(row.get("side")))
     if side is None:
         raise ValueError("side: missing or unknown")
     return Fill(
@@ -404,7 +315,7 @@ def parse_fill(row: Mapping[str, Any], client_order_id: str) -> Fill:
         qty=dec(row.get("execQty"), "execQty"),
         price=dec(row.get("execPrice"), "execPrice"),
         fee=dec(row.get("execFee"), "execFee"),
-        fee_currency=_strict(row.get("feeCurrency"), _COIN_RE, "feeCurrency"),
+        fee_currency=codec.strict(row.get("feeCurrency"), codec.COIN_RE, "feeCurrency"),
         at=ms_to_dt(row.get("execTime"), "execTime"),
     )
 
@@ -412,8 +323,8 @@ def parse_fill(row: Mapping[str, Any], client_order_id: str) -> Fill:
 def fill_key(row: Mapping[str, Any]) -> tuple[int, str]:
     """The total order of fills: ``(execTime, execId)``; ``ValueError`` when malformed."""
     return (
-        _millis(row.get("execTime"), "execTime"),
-        _strict(row.get("execId"), _VENUE_ID_RE, "execId"),
+        codec.epoch_millis(row.get("execTime"), "execTime"),
+        codec.strict(row.get("execId"), codec.VENUE_ID_RE, "execId"),
     )
 
 
@@ -441,19 +352,7 @@ def fills_cursor(exec_time: int, exec_id: str) -> str:
 # ---------------------------------------------------------------------- balance
 
 
-@dataclass(frozen=True)
-class BalanceBook:
-    """The normalized view of one UNIFIED ``wallet-balance`` row."""
-
-    currency: str
-    cash: Decimal
-    equity: Decimal
-    buying_power: Decimal
-    positions: tuple[Position, ...]
-    warnings: tuple[str, ...]
-
-
-def parse_balance(row: Mapping[str, Any]) -> BalanceBook:
+def parse_balance(row: Mapping[str, Any]) -> codec.BalanceBook:
     """One UNIFIED wallet row normalized to cash, equity, buying power and positions.
 
     ``totalEquity`` is the venue's USD equity and is never recomputed. ``cash`` is the stablecoin
@@ -473,18 +372,18 @@ def parse_balance(row: Mapping[str, Any]) -> BalanceBook:
     for item in coins:
         if not isinstance(item, dict):
             raise ValueError("a coin row is not an object")
-        coin = _strict(item.get("coin"), _COIN_RE, "coin")
-        wallet = _optional_dec(item.get("walletBalance"), "walletBalance")
-        borrowed = _optional_dec(item.get("spotBorrow"), "spotBorrow")
-        locked = _optional_dec(item.get("locked"), "locked")
+        coin = codec.strict(item.get("coin"), codec.COIN_RE, "coin")
+        wallet = codec.optional_dec(item.get("walletBalance"), "walletBalance")
+        borrowed = codec.optional_dec(item.get("spotBorrow"), "spotBorrow")
+        locked = codec.optional_dec(item.get("locked"), "locked")
         own = wallet - borrowed
-        if coin in STABLE_COINS:
+        if coin in codec.STABLE_COINS:
             cash += own
             available += max(own - locked, Decimal(0))
             continue
         if own <= 0:
             continue
-        usd = _optional_dec(item.get("usdValue"), "usdValue")
+        usd = codec.optional_dec(item.get("usdValue"), "usdValue")
         if usd <= 0:
             warnings.append(f"no USD value for {coin}: market_price and market_value are null")
             warnings.append(f"no cost basis for {coin}: avg_price is 0, not a market value")
@@ -503,7 +402,7 @@ def parse_balance(row: Mapping[str, Any]) -> BalanceBook:
             Position(symbol=coin, qty=own, avg_price=mark, market_price=mark, market_value=usd)
         )
     equity = dec(row.get("totalEquity"), "totalEquity")
-    return BalanceBook(
+    return codec.BalanceBook(
         currency="USD",
         cash=cash,
         equity=equity,
@@ -513,54 +412,17 @@ def parse_balance(row: Mapping[str, Any]) -> BalanceBook:
     )
 
 
-# ---------------------------------------------------------------------- errors
-
-
-class Context(StrEnum):
-    """What the failing request was for."""
-
-    READ = "read"
-    AUTH = "auth"
-    SUBMIT = "submit"
-    CANCEL = "cancel"
-    QUERY = "query"
-
-
-class Kind(StrEnum):
-    """What a documented ``retCode`` means for this connector."""
-
-    RATE_LIMITED = "rate_limited"
-    CLOCK = "clock"
-    AUTH = "auth"
-    IP = "ip"
-    PERMISSION = "permission"
-    HALTED = "halted"
-    UNAVAILABLE = "unavailable"
-    DUPLICATE = "duplicate"
-    ORDER_GONE = "order_gone"
-    BALANCE = "balance"
-    INSTRUMENT_CLOSED = "instrument_closed"
-    ORDER_RULE = "order_rule"
-    PARAMETER = "parameter"
-    SYMBOL = "symbol"
-    ACCOUNT_MODE = "account_mode"
-
-
-def _codes(kind: Kind, *codes: int) -> dict[int, Kind]:
-    return dict.fromkeys(codes, kind)
-
-
 #: The v5 ``retCode`` values of the error page this spot connector can meet, by meaning. A code
 #: that is not listed is never read as a refusal of a write: on submit and cancel it is
 #: ``ORDER_UNKNOWN`` (the request may have taken effect), on a read ``VENUE_UNAVAILABLE``.
 ERROR_TABLE: dict[int, Kind] = {
-    **_codes(Kind.RATE_LIMITED, 429, 10006, 10018, 170005, 170222),
-    **_codes(Kind.CLOCK, -1, 10002),
-    **_codes(Kind.AUTH, -2015, 10003, 10004, 10007, 33004),
-    **_codes(Kind.IP, 10010),
-    **_codes(Kind.PERMISSION, 10005),
-    **_codes(Kind.HALTED, 10008, 10009, 10024, 10027, 110066, 110124, 170219, 170241),
-    **_codes(
+    **codec.codes(Kind.RATE_LIMITED, 429, 10006, 10018, 170005, 170222),
+    **codec.codes(Kind.CLOCK, -1, 10002),
+    **codec.codes(Kind.AUTH, -2015, 10003, 10004, 10007, 33004),
+    **codec.codes(Kind.IP, 10010),
+    **codec.codes(Kind.PERMISSION, 10005),
+    **codec.codes(Kind.HALTED, 10008, 10009, 10024, 10027, 110066, 110124, 170219, 170241),
+    **codec.codes(
         Kind.UNAVAILABLE,
         10000,
         10016,
@@ -577,11 +439,11 @@ ERROR_TABLE: dict[int, Kind] = {
         170234,
         110079,
     ),
-    **_codes(Kind.DUPLICATE, 110072, 170141),
-    **_codes(Kind.ORDER_GONE, 110001, 110008, 110010, 170139, 170142, 170143, 170190, 170213),
-    **_codes(Kind.BALANCE, 110004, 110007, 110012, 170131, 170033),
-    **_codes(Kind.INSTRUMENT_CLOSED, 110134, 170151, 170157, 170159, 170209),
-    **_codes(
+    **codec.codes(Kind.DUPLICATE, 110072, 170141),
+    **codec.codes(Kind.ORDER_GONE, 110001, 110008, 110010, 170139, 170142, 170143, 170190, 170213),
+    **codec.codes(Kind.BALANCE, 110004, 110007, 110012, 170131, 170033),
+    **codec.codes(Kind.INSTRUMENT_CLOSED, 110134, 170151, 170157, 170159, 170209),
+    **codec.codes(
         Kind.ORDER_RULE,
         110003,
         110017,
@@ -615,65 +477,15 @@ ERROR_TABLE: dict[int, Kind] = {
         170382,
         170810,
     ),
-    **_codes(Kind.PARAMETER, 10001, 10017, 170105, 170115, 170116, 170117, 170130),
-    **_codes(Kind.SYMBOL, 10029, 170121),
-    **_codes(Kind.ACCOUNT_MODE, 10028, 100028),
+    **codec.codes(Kind.PARAMETER, 10001, 10017, 170105, 170115, 170116, 170117, 170130),
+    **codec.codes(Kind.SYMBOL, 10029, 170121),
+    **codec.codes(Kind.ACCOUNT_MODE, 10028, 100028),
 }
-
-#: A 429 or a rate-limit code without ``Retry-After`` waits one second (the limits are per second).
-DEFAULT_RATE_LIMIT_SECONDS = 1.0
-
-#: ``403, access too frequent`` is an IP ban the Rate Limit page lifts after at least ten minutes.
-IP_BAN_SECONDS = 600.0
-
-#: Codes that refuse this machine's IP, public so ``doctor()`` can name the refusal.
-IP_ALLOWLIST_CODES = frozenset({10010})
-
-
-def ret_code(body: Mapping[str, Any]) -> int | None:
-    """The envelope's ``retCode`` as an int, or ``None`` when it is missing or not an integer."""
-    raw = body.get("retCode")
-    if isinstance(raw, bool) or not isinstance(raw, int):
-        return None
-    return raw
 
 
 def is_duplicate_order(code: int | None) -> bool:
     """Whether a create's ``retCode`` says the ``orderLinkId`` is already in use."""
     return code is not None and ERROR_TABLE.get(code) is Kind.DUPLICATE
-
-
-def _write(context: Context) -> bool:
-    return context in (Context.SUBMIT, Context.CANCEL)
-
-
-def _unknown_outcome(tag: str) -> UnknownOrderState:
-    return UnknownOrderState(
-        f"Bybit did not confirm the order request{tag}; it may have taken effect. Do not resend "
-        "with a new id: reconcile with open_orders and fills_since."
-    )
-
-
-def _auth_error(kind: Kind, code: int) -> AuthFailed:
-    details = {"venue_code": str(code)}
-    if kind is Kind.IP:
-        return AuthFailed(
-            f"Bybit refused this machine's IP ({code}). Add the machine's public IP to the API "
-            "key's IP list in the Bybit API page, then authenticate again.",
-            details=details,
-        )
-    if kind is Kind.PERMISSION:
-        return AuthFailed(
-            f"Bybit reports the API key lacks permission ({code}). Give the key Read and Orders "
-            "(Trade) permission, then authenticate again.",
-            details=details,
-        )
-    return AuthFailed(
-        f"Bybit rejected the API key or its signature ({code}). A SANDBOX account needs a key "
-        "created in Demo Trading; check that api_key and api_secret belong to the same key and "
-        "that the key has not expired.",
-        details=details,
-    )
 
 
 def map_error(
@@ -694,19 +506,19 @@ def map_error(
     kind = ERROR_TABLE.get(code) if code is not None else None
 
     if kind is Kind.RATE_LIMITED or (code is None and status == 429):
+        pause = wait or codec.DEFAULT_RATE_LIMIT_SECONDS
         return RateLimited(
-            f"Bybit rate limited the request{tag}. Wait {wait or DEFAULT_RATE_LIMIT_SECONDS:g} "
-            "seconds before the next request.",
-            retry_after=wait or DEFAULT_RATE_LIMIT_SECONDS,
+            f"Bybit rate limited the request{tag}. Wait {pause:g} seconds before the next request.",
+            retry_after=pause,
         )
     if kind is None:
-        if _write(context):
-            return _unknown_outcome(tag)
+        if codec.is_write(context):
+            return codec.unknown_outcome(tag)
         if code is None and status == 403:
             return RateLimited(
                 "Bybit blocked this IP at its gateway (HTTP 403: too frequent, or a restricted "
                 "region). Stop sending and wait at least ten minutes.",
-                retry_after=wait or IP_BAN_SECONDS,
+                retry_after=wait or codec.IP_BAN_SECONDS,
             )
         return VenueUnavailable(
             f"Bybit refused the request with an answer this connector does not map{tag}. Retry "
@@ -714,8 +526,8 @@ def map_error(
             retry_after=wait,
         )
     if kind is Kind.UNAVAILABLE:
-        if _write(context):
-            return _unknown_outcome(tag)
+        if codec.is_write(context):
+            return codec.unknown_outcome(tag)
         return VenueUnavailable(f"Bybit is unavailable{tag}. Retry later.", retry_after=wait)
     if kind is Kind.CLOCK:
         return ConnectorConfigError(
@@ -724,7 +536,7 @@ def map_error(
             details={"venue_code": str(code)},
         )
     if kind in (Kind.AUTH, Kind.IP, Kind.PERMISSION) and code is not None:
-        return _auth_error(kind, code)
+        return codec.auth_error(kind, code)
     if kind is Kind.HALTED:
         return AccountHalted(
             f"Bybit reports the account cannot trade{tag}. Check the account status in Bybit; "
@@ -765,7 +577,7 @@ def map_error(
                 venue_code=venue_code,
                 retryable=False,
             )
-        return _unknown_outcome(tag)
+        return codec.unknown_outcome(tag)
     if context is Context.CANCEL:
         if kind in (Kind.PARAMETER, Kind.SYMBOL):
             return OrderRejected(
@@ -773,7 +585,7 @@ def map_error(
                 venue_code=venue_code,
                 retryable=False,
             )
-        return _unknown_outcome(tag)
+        return codec.unknown_outcome(tag)
     if kind is Kind.SYMBOL:
         return ConnectorConfigError(
             f"Bybit does not know that symbol{tag}. Use a symbol from instruments().",
