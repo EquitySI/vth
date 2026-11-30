@@ -13,6 +13,7 @@ mod config;
 mod convert;
 mod dataframe;
 mod errors;
+mod panel_bytes;
 mod rolling;
 mod runtime;
 mod schedule;
@@ -75,6 +76,8 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(runtime::_alpha_eval, m)?)?;
     m.add_function(wrap_pyfunction!(dataframe::_panel_from_columns, m)?)?;
     m.add_function(wrap_pyfunction!(dataframe::_datetime_ns, m)?)?;
+    m.add_function(wrap_pyfunction!(panel_bytes::_panel_to_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(panel_bytes::_panel_from_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(dataframe::panel_problems, m)?)?;
     m.add_function(wrap_pyfunction!(store::panel_seconds, m)?)?;
     m.add_function(wrap_pyfunction!(schedule::schedule_next, m)?)?;
