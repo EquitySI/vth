@@ -312,7 +312,8 @@ def _inspect(spec: PluginSpec, *, url: str | None, commit: str | None, path: Pat
                 raise _git_failed(url, done)
             return done.stdout or ""
 
-        # pip's clone holds the same branches and tags, so it can check out only these commits
+        # a commit on no branch or tag is fetched on demand from the same host, as pip's clone
+        # does, only when that host serves it
         exists = ["git", "-C", look, "cat-file", "-e", f"{commit}^{{commit}}"]
         if _run(exists, timeout=FETCH_TIMEOUT).returncode != 0:
             raise DataError(f"{url} has no commit {commit} on a branch or tag")

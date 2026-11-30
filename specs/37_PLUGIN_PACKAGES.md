@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Ready. Contract (CCR, decision [D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A change needs a CCR ([Spec 21](21_TEAM_WORKFLOW.md) section 6). Not built yet. |
 | **Milestone** | M6 |
-| **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/api/plugins.ts` |
+| **Code** | `vector_trading/services/plugin_manager.py`, `vector_trading/services/plugin_sources.py` (the source rules and the inspect), `vector_trading/services/plugin_check.py` (`direct_url.json` and the check child), `vector_trading/cli/commands/plugins.py`, `docs/cli/14_plugins.md`, `web/src/pages/Plugins.tsx`, `web/src/api/plugins.ts` |
 | **Amends** | [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2, [Spec 30](30_MOBILE_REMOTE.md) section 4.2, [Spec 31](31_BOT_MODE.md) section 5.3 |
 | **Related** | [Spec 33](33_LIVE_CONNECTORS.md) (connector entry points), [Spec 34](34_SANDBOX_LIVE_SPLIT.md) (live halves in an external package), [Spec 35](35_EXECUTION_MODEL.md) section 12 (external algorithms), [Spec 36](36_PRODUCT_NAMES.md) section 4 (package names), D-98 (release trust) |
 
@@ -115,8 +115,9 @@ Each returns `vt.plugins.change.v1` (section 9). Progress stages, in order: `res
   `..` segment. A trailing `/` is dropped. This refuses SSH, `http://`, a user, a password, a query,
   a fragment and anything a shell or pip would split.
 * Before git fetches anything:
-  * `git --version` must be 2.31 or newer, because the git settings of section 7 need
-    `GIT_CONFIG_COUNT`;
+  * `git --version` must be 2.43 or newer: the git settings of section 7 need
+    `GIT_CONFIG_COUNT`, the environment rule (7.2) needs `GIT_ATTR_SOURCE` (git 2.41) and the
+    inspect (section 6, step 3) needs `git check-attr --source`;
   * `git ls-remote --get-url <url>` must print `<url>` unchanged. It reads only local git
     settings, so a URL that the person's `url.<base>.insteadOf` rewrites is refused.
 
@@ -165,7 +166,7 @@ macOS). `list` runs everywhere.
   ([Spec 30](30_MOBILE_REMOTE.md) section 4.2).
 * **Windows.** Changes are refused; `list` works with `changes: "by_hand"`, and
   `docs/cli/14_plugins.md` shows the pip command:
-  `python -m pip install --no-deps "vector-trading-exec @ git+https://<host>/<owner>/<repo>@<commit>"`,
+  `python -m pip install --no-deps "vector-trading-exec @ git+https://<host>/<owner>/<repo>@<commit>^0"`,
   then `vth plugins list`.
 * **Guard rail, not a wall.** An agent that drives a pty shell with job control passes
   `_typed_local`, as it does for `--unsafe-imports` ([Spec 31](31_BOT_MODE.md) section 4.2).
@@ -173,7 +174,11 @@ macOS). `list` runs everywhere.
 ## 6. The steps of a change
 
 Every process call goes through `_run` (section 7). `<tmp>` is a new temporary folder removed at
-the end. `<requirement>` is `"<name> @ git+<url>@<commit>"` or the absolute folder path.
+the end. `<requirement>` is `"<name> @ git+<url>@<commit>^0"` or the absolute folder path.
+`<commit>^0` names the commit object itself. pip looks up a branch or tag of the name it is
+given before it takes a commit, so a ref named like the commit would make it build another
+commit; no ref can be named `<commit>^0` (`^` is not allowed in a ref name), so pip builds the
+commit vth inspected and records it as `commit_id` in `direct_url.json`.
 
 1. **Gate.** The CLI check of section 5. Then the service checks the catalog name and refuses
    `frozen_sidecar`. It then takes
@@ -185,20 +190,31 @@ the end. `<requirement>` is `"<name> @ git+<url>@<commit>"` or the absolute fold
 3. **Inspect** (`inspect`), before pip runs.
    * For a URL:
      * `git clone --filter=blob:none --no-checkout --quiet <url> <tmp>/look` (300 s);
-     * if `git -C <tmp>/look cat-file -e <commit>^{commit}` fails,
-       `git -C <tmp>/look fetch --quiet --filter=blob:none origin <commit>`;
-     * then `git -C <tmp>/look ls-tree -r --full-tree -z <commit>` and
-       `git -C <tmp>/look show <commit>:pyproject.toml`, which fetches that one file from the same
-       host.
-     * Nothing is checked out, so no git filter runs.
-   * For a folder: read `<path>/pyproject.toml` and list `<path>`.
-   * Refuse a submodule entry (mode `160000`) or a root `.gitmodules`. Apply the build rule
-     (section 7) and the `[project].name` rule.
+     * `git -C <tmp>/look cat-file -e <commit>^{commit}` must succeed. vth runs no `fetch`. The
+       clone holds the branches and tags; for a commit on none of them, git fetches it on demand
+       from the same host, through the same clone, as pip's clone does at checkout, and only when
+       that host serves it. Otherwise the commit is refused (section 10);
+     * `git -C <tmp>/look ls-tree -r --full-tree -z <commit>` gives the file list, with each
+       entry's mode and blob id;
+     * `git -C <tmp>/look check-attr -z --source <commit> ident working-tree-encoding filter -- pyproject.toml`
+       gives the attributes git applies to `pyproject.toml` when pip checks it out: the commit's
+       `.gitattributes`, its `[attr]` macros and the person's `core.attributesFile`;
+     * `git -C <tmp>/look cat-file blob <id>` reads `pyproject.toml`, then each `.gitattributes`
+       file of the commit. git fetches each blob from the same host, through the same clone.
+       Clause (1) of section 12 names these reads: the commit's file list, `pyproject.toml`
+       and all of the commit's `.gitattributes` files.
+     * Nothing is checked out, and `GIT_ATTR_SOURCE` is the empty tree (7.2), so no git filter
+       runs.
+   * For a folder: read `<path>/pyproject.toml` and list `<path>`; a link is a link, whatever it
+     points to.
+   * Refuse a submodule entry (mode `160000`) or a root `.gitmodules` in any letter case. Apply
+     the build rule (7.4, with its root-name, plain-file and attribute parts) and the
+     `[project].name` rule. Refuse a `filter=lfs` in any `.gitattributes` of the commit.
    * Then the notice `<name>: <url> at <commit>` (or `<name>: folder <path>`) is printed, still
      before pip runs.
 4. **Stage** (`stage`).
    `[sys.executable, "-m", "pip", "install", "--no-deps", "--no-input", "--disable-pip-version-check", "--target", <tmp>/stage, <requirement>]`,
-   900 s.
+   900 s. For a URL, `extra_env` is `{"GIT_ATTR_SOURCE": <commit>}`, here and in step 7 (7.2).
 5. **Stage rule.** The stage holds exactly `<package>/` and one `<package>-<version>.dist-info/`.
    In both catalog rows the dist-info prefix equals the package name. Anything else
    (`vector_trading/`, `bin/`, a second package) gives `check_failed` naming the extra entries,
@@ -218,7 +234,7 @@ the end. `<requirement>` is `"<name> @ git+<url>@<commit>"` or the absolute fold
 |---|---|
 | `git --version`, `git ls-remote --get-url` | 30 s |
 | `git ls-remote --exit-code <url> HEAD` | 30 s |
-| inspect clone, `cat-file`, `fetch`, `ls-tree`, `show` | 300 s |
+| inspect clone, `cat-file`, `ls-tree`, `check-attr` | 300 s |
 | `pip --version` | 30 s |
 | pip stage, pip install | 900 s (`updater.PIP_TIMEOUT_SECONDS`) |
 | pip uninstall | 120 s |
@@ -251,14 +267,31 @@ The environment is `_child_env(os.environ)`, plus `extra_env`. `_child_env(base)
   settings below;
 * drops `GIT_PROTOCOL_FROM_USER`, because a `0` would refuse the main clone;
 * drops any `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`;
-* adds `GIT_TERMINAL_PROMPT=0` and the git settings of 7.3.
+* drops the variables that point git at another repository, object store, index, work tree,
+  history or ref set, because a caller's value would make vth judge, or pip build, something
+  other than the clone: every name `git rev-parse --local-env-vars` prints (git 2.43:
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_CONFIG`, `GIT_OBJECT_DIRECTORY`, `GIT_DIR`,
+  `GIT_WORK_TREE`, `GIT_IMPLICIT_WORK_TREE`, `GIT_GRAFT_FILE`, `GIT_INDEX_FILE`,
+  `GIT_NO_REPLACE_OBJECTS`, `GIT_REPLACE_REF_BASE`, `GIT_PREFIX`, `GIT_INTERNAL_SUPER_PREFIX`,
+  `GIT_SHALLOW_FILE`, `GIT_COMMON_DIR`) and `GIT_NAMESPACE`;
+* drops a caller's `GIT_ATTR_SOURCE`;
+* adds `GIT_TERMINAL_PROMPT=0`, `GIT_ATTR_SOURCE` set to the empty tree
+  `4b825dc642cb6eb9a060e54bf8d69288fbee4904`, and the git settings of 7.3.
 
 Everything else passes: `HOME`, the proxy variables, pip's and git's own settings. The person's
 other environment variables are not hidden from the build or the check child.
 
+`GIT_ATTR_SOURCE` makes git read attributes from that tree instead of the `.gitattributes`
+files of a work tree; the person's own attribute files still apply. vth's own git calls so read
+no repository attributes. pip's stage and install of a URL source get
+`GIT_ATTR_SOURCE=<commit>` through `extra_env`: pip checks out the default branch, then the
+commit, and does not write again a file whose blob is the same in both, so without it the
+default branch's attributes (an `ident`, a filter) would stay in the files pip builds from.
+With it, both checkouts use the attributes of the commit that step 3 inspected.
+
 ### 7.3 Git settings
 
-They are set as `GIT_CONFIG_COUNT=6` with `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, so every
+They are set as `GIT_CONFIG_COUNT=7` with `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, so every
 git process that vth or pip starts reads them, and they take precedence over the person's global
 and system config. `GIT_PROTOCOL = "https"` names the one allowed protocol; it is read at call
 time, and the functional tests set `"file"`.
@@ -270,10 +303,11 @@ time, and the functional tests set `"file"`.
 | `http.followRedirects` | `false` | a redirect fails instead of moving git to another host |
 | `filter.lfs.process`, `filter.lfs.smudge` | empty | git never starts git-lfs |
 | `filter.lfs.required` | `true` | checking out a file marked `filter=lfs` fails instead of installing a pointer file |
+| `transfer.bundleURI` | `false` | git downloads no bundle a server offers (a bundle URI can name another host), even when the person has turned bundle URIs on |
 
 The person's proxy, credential helpers, hooks and git filters other than Git LFS still apply. A
-repository can name such a filter in `.gitattributes`, even only on its default branch, which pip
-checks out before the commit and vth does not inspect.
+repository can name such a filter in the commit's `.gitattributes` for its other files; pip's
+checkouts read the commit's attributes (7.2), and a filter on `pyproject.toml` is refused (7.4).
 
 ### 7.4 The build rule
 
@@ -282,10 +316,28 @@ the build. `--no-deps` does not limit the build: build requirements, a direct-UR
 `setup_requires` and an in-tree backend each make pip fetch or run more.
 
 * `[build-system].requires` is exactly one requirement, `setuptools>=N` with N at least 77,
-  optionally followed by `,<M` (spaces ignored). No other name, extra, marker or URL.
+  optionally followed by `,<M` (spaces and tabs ignored; a line end is refused, as pip's parser
+  refuses it). No other name, extra, marker or URL.
 * `[build-system].build-backend` is `setuptools.build_meta`, and there is no `backend-path`.
-* The source root has no `setup.py` and no `setup.cfg`.
+* The source root has no entry whose name reads as `setup.py` or `setup.cfg` on a disk that
+  ignores letter case (macOS by default): root names are compared after removing the code
+  points HFS+ ignores, NFKC normalization and case folding, so `SETUP.PY`, `Setup.cfg`,
+  `ſetup.py` and fullwidth letters count.
+* Exactly one root entry folds to `pyproject.toml`, and it is spelled `pyproject.toml`.
+* `pyproject.toml` is a regular file: mode `100644` or `100755` in git, a file that is not a link
+  in a folder. Not a symbolic link, a folder or a submodule.
+* No git attribute changes `pyproject.toml` on checkout: no `ident`, `working-tree-encoding` or
+  `filter`, whether it comes from the commit's `.gitattributes`, an `[attr]` macro or the
+  person's attribute files. Line-end conversion (`eol`, `text`, `core.autocrlf`) is allowed:
+  TOML reads CRLF as LF, and no accepted value holds a line end.
 * A missing `[build-system]` is refused.
+
+The `found` part of the build-rule message (section 10) names the first difference: the setup
+file as spelled (`found SETUP.PY`), a second spelling (`found PyProject.toml as well as
+pyproject.toml`, or `found PyProject.toml` when it is the only one), the kind of entry
+(`found pyproject.toml as a symbolic link`, `as a folder`, `as a submodule`, `as a special
+file`) or the attribute (`found pyproject.toml with the git attribute ident`, `filter=<driver>`,
+`working-tree-encoding=<encoding>`).
 
 The build can still run the package's own code (setuptools may import it for a dynamic version),
 and the check and every later load do. vth does not limit what that code sends (section 12).
@@ -350,17 +402,18 @@ Every row is a `ConfigError` (exit 1) except the last six, which are `DataError`
 | bad URL | `--url must look like https://host/owner/repo: no user, password, query, fragment or spaces` |
 | bad commit | `--commit must be a full 40-character lowercase commit hash` |
 | `--commit` with a folder | `--commit works only with a git URL` |
-| git too old | `vth plugins needs git 2.31 or newer; found <version>` |
+| git too old | `vth plugins needs git 2.43 or newer; found <version>` |
 | URL rewritten by git settings | `your git settings rewrite <url> to <rewritten>; vth plugins fetches only the URL you type, so type that URL or remove the rewrite` |
 | bad folder or source | `<path> is not a folder`, `<source> has no pyproject.toml`, or `<source> holds the package '<found>', not <name>` |
-| submodules | `<source> uses git submodules; vth plugins installs only repositories without them, because a submodule can fetch from other hosts` |
-| build rule | `<source> must build with setuptools alone: requires = ["setuptools>=77"] (an upper bound may follow), build-backend = "setuptools.build_meta", no backend-path, no setup.py or setup.cfg; found <the first difference>` |
+| submodules (a `160000` entry, or a root `.gitmodules` in any letter case) | `<source> uses git submodules; vth plugins installs only repositories without them, because a submodule can fetch from other hosts` |
+| build rule | `<source> must build with setuptools alone: requires = ["setuptools>=77"] (an upper bound may follow), build-backend = "setuptools.build_meta", no backend-path, no setup.py or setup.cfg; found <the first difference>` (7.4) |
+| `filter=lfs` in a `.gitattributes` of the commit | `<source> uses Git LFS; vth plugins does not download Git LFS files` |
 | update, not installed | `<name> is not installed; run: vth plugins install <name> with --url or --path` |
 | update, editable | `<name> is installed in editable mode from <path>; its changes apply after a restart, so there is nothing to update` |
 | update, `other` or `null` source | `<name> was installed by hand or from a package index; install it again with --url or --path` |
 | git cannot read the URL | `git could not read <url>: <git's last stderr line>. Check the URL and your git sign-in for that host.` |
 | git's error names an HTTP 3xx (checked before the row above) | `<url> redirects; vth plugins does not follow redirects, so type the URL it redirects to` |
-| commit missing after the fetch | `<url> has no commit <commit>` |
+| commit not served (on no branch or tag, and not served by the host) | `<url> has no commit <commit> on a branch or tag` |
 | pip fails | `pip failed (<stage, install or remove>): <pip's last 5 lines>` |
 | pip's output holds `smudge filter lfs failed` (checked before the row above) | `<url> uses Git LFS at <commit> or on its default branch, which pip checks out first; vth plugins does not download Git LFS files` |
 | verify fails | `<name> <version> is installed, but a new Python process does not load it: <error>. Check pip's target, prefix and user settings (python -m pip config list), or run: vth plugins remove <name>` |
@@ -384,7 +437,7 @@ The Plugins page shows the same text after a person runs a copied command and pr
 
 The owner allowed this outbound data (2026-11-30), in these words:
 
-> Outbound data (asked for by this issue): `vth plugins install` and `vth plugins update`, typed by a person on their own terminal, run that person's git and pip with the person's own settings, so their proxy, credentials and git programs (such as a credential helper, a hook, or a git filter other than Git LFS) work as in any git or pip command. (1) For an `--url` source, git contacts only the host of the `https://` URL the person typed: `git ls-remote`, a clone by vth that reads the commit's file list and `pyproject.toml`, and a clone by pip that checks out the default branch, then the commit, and builds it, with git's User-Agent and the person's git credentials for that host; vth makes git refuse redirects, submodules, Git LFS files, every protocol but https, and URLs that the person's git settings rewrite. (2) pip contacts the package indexes the person configured (by default `https://pypi.org/simple/`, with files from `https://files.pythonhosted.org`) and the file hosts they link to, only to download `setuptools`, the one build requirement vth accepts, with pip's standard User-Agent: the versions of pip, Python, the operating system (with its distribution, kernel and libc) and OpenSSL, of setuptools and the Rust compiler when installed, the CPU type, whether it looks like a CI run, and `PIP_USER_AGENT_USER_DATA` if the person set it; `--no-deps` stops runtime dependency downloads. (3) Building and checking the package run the package's own code, as every later load of it does, and vth does not limit what that code sends. `vth plugins remove` sends nothing; `vth plugins list` sends nothing itself and loads the installed packages, whose code (3) covers.
+> Outbound data (asked for by this issue): `vth plugins install` and `vth plugins update`, typed by a person on their own terminal, run that person's git and pip with the person's own settings, so their proxy, credentials and git programs (such as a credential helper, a hook, or a git filter other than Git LFS) work as in any git or pip command. (1) For an `--url` source, git contacts only the host of the `https://` URL the person typed: `git ls-remote`, a clone by vth that reads the commit's file list, `pyproject.toml` and all of the commit's `.gitattributes` files, and a clone by pip that checks out the default branch, then the commit, and builds it, with git's User-Agent and the person's git credentials for that host; vth makes git refuse redirects, submodules, Git LFS files, every protocol but https, and URLs that the person's git settings rewrite. (2) pip contacts the package indexes the person configured (by default `https://pypi.org/simple/`, with files from `https://files.pythonhosted.org`) and the file hosts they link to, only to download `setuptools`, the one build requirement vth accepts, with pip's standard User-Agent: the versions of pip, Python, the operating system (with its distribution, kernel and libc) and OpenSSL, of setuptools and the Rust compiler when installed, the CPU type, whether it looks like a CI run, and `PIP_USER_AGENT_USER_DATA` if the person set it; `--no-deps` stops runtime dependency downloads. (3) Building and checking the package run the package's own code, as every later load of it does, and vth does not limit what that code sends. `vth plugins remove` sends nothing; `vth plugins list` sends nothing itself and loads the installed packages, whose code (3) covers.
 
 Nothing else leaves the machine. Widening any part (another build requirement, another protocol,
 following redirects, submodules, Git LFS) needs a new outbound sentence from the owner.
@@ -455,12 +508,21 @@ The code package that builds `vth plugins` adds these tests. Nothing in them rea
 * The child report: the last line is JSON; garbage, no report or `TimeoutExpired` gives `broken`;
   `list` starts no child when nothing is installed.
 * `_child_env` drops `VT_*`, `GIT_ALLOW_PROTOCOL`, `GIT_PROTOCOL_FROM_USER`,
-  `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0` and `GIT_CONFIG_VALUE_0`; sets
-  the six settings and `GIT_TERMINAL_PROMPT=0`; keeps `HOME`, `HTTPS_PROXY` and `PIP_INDEX_URL`.
-  Every git and pip call gets it.
-* Git version: `2.30.9` is refused; `2.31.0`, `2.43.0` and `2.39.3 (Apple Git-145)` pass. A
+  `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0`, `GIT_CONFIG_VALUE_0`, a
+  caller's `GIT_ATTR_SOURCE` and every repository-location variable this host's
+  `git rev-parse --local-env-vars` prints; sets the seven settings, `GIT_ATTR_SOURCE` and
+  `GIT_TERMINAL_PROMPT=0`; keeps `HOME`, `HTTPS_PROXY`, `PIP_INDEX_URL`, `GIT_CONFIG_GLOBAL` and
+  `GIT_SSL_CAINFO`. Every git and pip call gets it; pip's stage and install of a URL get
+  `GIT_ATTR_SOURCE=<commit>`, every other call the empty tree. The requirement ends in `^0`.
+* Git version: `2.42.9` and `2.39.3 (Apple Git-145)` are refused; `2.43.0`,
+  `2.50.1 (Apple Git-155)` and `3.0.0` pass. A
   `--get-url` answer that differs from the URL is refused before any other git call.
-* Inspect: a `160000` entry or a root `.gitmodules` is refused, and pip is never called.
+* Inspect: a `160000` entry or a root `.gitmodules` (in any letter case) is refused, and pip is
+  never called. A commit `cat-file -e` does not find is refused, with no `fetch` call.
+  `pyproject.toml` as a link, a folder or a submodule, a second spelling, `SETUP.PY`, `Setup.cfg`
+  and Unicode look-alikes are refused, for a URL and a folder; an executable `pyproject.toml`
+  passes. An `ident`, `working-tree-encoding` or `filter` attribute on `pyproject.toml` and a
+  `filter=lfs` in a `.gitattributes` are refused before `pyproject.toml` is read or pip is called.
 * Build rule: `setuptools>=77` and `setuptools >= 80, < 90` pass; a second requirement,
   `setuptools` with no bound, `setuptools>=61`, `setuptools[core]>=77`, a marker,
   `x @ https://...`, `hatchling.build`, `backend-path`, `setup.py`, `setup.cfg` and a missing
@@ -487,6 +549,23 @@ and `broken` (an `ExecutionPluginError`).
   writes a marker file (committed before the filter is configured). Under `_child_env` the clone
   fails with `smudge filter lfs failed` and no marker exists; without it the marker exists.
 * `_inspect` refuses the submodule repository and accepts a contrib-shaped one.
+* Attributes: `ident`, a `filter`, an `[attr]` macro and the person's `core.attributesFile` on
+  `pyproject.toml` are refused; `*.txt ident` with `pyproject.toml text eol=crlf` passes.
+* A caller's `GIT_DIR` is not used (the control, which keeps it, reads the other repository), and
+  a server's bundle URI is not fetched (the control fetches it).
+
+**Functional tests, real pip** (same file, no network): a dumb git server over https on
+127.0.0.1 with a throwaway certificate (`GIT_SSL_CAINFO`), a local package index serving the
+setuptools wheel that the dev dependency `virtualenv` ships (the tests fail, never skip, when it
+is missing), and a throwaway venv and `HOME`. Each attack has a control that shows it without
+the rule.
+
+* Install, list, update, `unchanged` and remove of a commit on a side branch; `direct_url.json`
+  records that commit.
+* A symlinked `pyproject.toml` is refused before pip; a branch or a tag named like the commit
+  does not change what pip builds; the default branch's attributes do not reach the build.
+* CRLF line ends on checkout install the values vth judged; the person's own filter for another
+  file runs.
 
 **CLI functional tests** (`tests/cli/test_plugins.py`): in-process CLI with
 `runner._leads_terminal` patched true and `sys.argv` set to the typed argv, and a fake `_run` that
