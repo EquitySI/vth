@@ -1,0 +1,367 @@
+"""``vth export actions confirm ID`` as a person runs it: in a real pseudo-terminal, with the
+``fake`` connector in a scratch home (Spec 38 section 7.4.3).
+
+The command runs in a child process that has the pseudo-terminal as its controlling terminal
+and pipes as stdin, stdout and stderr, so the tests see exactly what goes to the terminal device
+(the screen and the prompt) and what goes to stdout and stderr (the result).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+import termios
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.cli.conftest import Out
+from vector_trading.cli import runner
+from vector_trading.cli.main import root_command
+from vector_trading.server.app import create_app
+from vector_trading.services.bots.errors import BotForbidden
+from vector_trading.services.bots.scopes import BOT, FATHER_DENY, HEAD, check_father
+from vector_trading.services.export.act import ActStore, act_db_path
+from vector_trading.services.export_keys import KeyStore, export_dir
+from vector_trading.services.remote import scopes
+from vector_trading.services.remote.errors import CommandForbidden
+from vector_trading.services.settings import load_settings
+
+PATH = "export actions confirm"
+CREDENTIALS = json.dumps({"api_key": "key-0123456789", "api_secret": "secret-0123456789"})
+ORDER = {"symbol": "BTCUSDT", "qty": "0.01", "limit_price": "30000", "tif": "GTC"}
+CODE = re.compile(rb"Code\s+([0-9A-F]{4}-[0-9A-F]{4})")
+PROMPT = b"(anything else cancels): "
+#: setsid, take the pseudo-terminal named in argv[1] as the controlling terminal, run vth.
+LAUNCHER = (
+    "import fcntl, os, sys, termios\n"
+    "os.setsid()\n"
+    "fd = os.open(sys.argv[1], os.O_RDWR)\n"
+    "fcntl.ioctl(fd, termios.TIOCSCTTY, 0)\n"
+    "os.close(fd)\n"
+    "sys.argv = ['vth', *sys.argv[2:]]\n"
+    "from vector_trading.cli.main import main\n"
+    "main()\n"
+)
+TIMEOUT = 60.0
+
+
+@pytest.fixture(autouse=True)
+def vt_home(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("VT_HOME", str(home))
+    return home
+
+
+def ok(out: Out) -> dict[str, Any]:
+    assert out.code == 0, f"code {out.code}\nstdout: {out.stdout}\nstderr: {out.stderr}"
+    envelope: dict[str, Any] = out.json()
+    return envelope
+
+
+@pytest.fixture
+def granted(pbt: Callable[..., Out], home: Path) -> ActStore:
+    """A SANDBOX account with caps, a key and a ``send`` grant on it."""
+    ok(
+        pbt(
+            "connectors", "add", "fake", "--account", "main", "--env", "sandbox",
+            "--fields-file", "-", "--json", input=CREDENTIALS,
+        )
+    )  # fmt: skip
+    ok(
+        pbt(
+            "connectors", "enable", "fake:main", "--max-order-value", "5000",
+            "--max-orders-per-day", "50", "--max-notional-per-day", "100000", "--json",
+        )
+    )  # fmt: skip
+    ok(pbt("connectors", "auth", "fake:main", "--json"))
+    ok(pbt("export", "keys", "create", "agent", "--json"))
+    ok(
+        pbt(
+            "export", "act", "grant", "agent", "fake:main", "--symbol", "BTCUSDT=0.05",
+            "--max-order-value", "1000", "--max-orders-per-day", "5",
+            "--max-notional-per-day", "3000", "--mode", "send", "--json",
+        )
+    )  # fmt: skip
+    keys = KeyStore(export_dir(home) / "keys.sqlite3")
+    return ActStore(act_db_path(home), keys, lambda: datetime.now(UTC))
+
+
+def propose(store: ActStore, request_id: str = "req-0001") -> str:
+    key_id = store.grants()[0].key_id
+    return store.propose(key_id, "fake:main", "order", request_id, ORDER, "127.0.0.1").id
+
+
+def child_env(home: Path) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+    env.update(VT_HOME=str(home), HOME=str(home), PYTHONUNBUFFERED="1")
+    return env
+
+
+@dataclass
+class Run:
+    code: int
+    stdout: str
+    stderr: str
+    screen: str
+    modes_before: list[Any]
+    modes_after: list[Any]
+
+
+def _read_until(master: int, seen: bytearray, marker: bytes, deadline: float) -> None:
+    while marker not in seen:
+        assert time.monotonic() < deadline, f"no {marker!r} on the terminal: {bytes(seen)!r}"
+        ready, _, _ = select.select([master], [], [], 0.1)
+        if ready:
+            try:
+                seen += os.read(master, 4096)
+            except OSError:
+                return
+
+
+def run_in_pty(
+    home: Path,
+    *args: str,
+    answer: Callable[[bytes], bytes | None] | None = None,
+    stdin: bytes = b"",
+    then: Callable[[subprocess.Popen[bytes]], None] | None = None,
+) -> Run:
+    """Run ``vth ARGS`` with a pseudo-terminal as its controlling terminal; ``answer`` gets the
+    screen up to the prompt and returns what to type, or ``then`` acts on the process there."""
+    master, slave = os.openpty()
+    name = os.ttyname(slave)
+    before = termios.tcgetattr(slave)
+    proc = subprocess.Popen(
+        [sys.executable, "-c", LAUNCHER, name, *args, "--home", str(home)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=child_env(home),
+        cwd=str(home),
+    )
+    seen = bytearray()
+    deadline = time.monotonic() + TIMEOUT
+    try:
+        assert proc.stdin is not None
+        proc.stdin.write(stdin)
+        proc.stdin.close()
+        if answer is not None or then is not None:
+            _read_until(master, seen, PROMPT, deadline)
+        if answer is not None:
+            typed = answer(bytes(seen))
+            if typed is not None:
+                os.write(master, typed)
+        if then is not None:
+            then(proc)
+        while proc.poll() is None:
+            assert time.monotonic() < deadline, f"vth did not end: {bytes(seen)!r}"
+            ready, _, _ = select.select([master], [], [], 0.1)
+            if ready:
+                try:
+                    seen += os.read(master, 4096)
+                except OSError:
+                    break
+        stdout = proc.stdout.read().decode() if proc.stdout else ""
+        stderr = proc.stderr.read().decode() if proc.stderr else ""
+        after = termios.tcgetattr(slave)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(TIMEOUT)
+        os.close(master)
+        os.close(slave)
+    return Run(proc.returncode, stdout, stderr, seen.decode("ascii", "replace"), before, after)
+
+
+def type_code(screen: bytes) -> bytes:
+    found = CODE.search(screen)
+    assert found, screen
+    return found.group(1) + b"\n"
+
+
+def proposal_state(store: ActStore, proposal_id: str) -> str:
+    found = store.get(proposal_id)
+    assert found is not None
+    return found.state
+
+
+def venue_orders(home: Path) -> dict[str, Any]:
+    path = home / "connectors" / "fake-main.fake.json"
+    if not path.exists():
+        return {}
+    orders: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))["orders"]
+    return orders
+
+
+def code_forms(store: ActStore, proposal_id: str) -> list[str]:
+    code = store.code(proposal_id)
+    return [code, code.replace("-", ""), code.lower(), code.replace("-", "").lower()]
+
+
+# -- a person at the terminal --------------------------------------------------------------------
+
+
+def test_typing_the_code_sends_the_order_once_text(granted: ActStore, home: Path) -> None:
+    pid = propose(granted)
+    forms = code_forms(granted, pid)
+    run = run_in_pty(home, *PATH.split(), pid, answer=type_code)
+    assert run.code == 0, run
+    assert run.stdout.startswith("SENT: the venue acknowledged it.")
+    assert "BUY LIMIT 0.01 BTCUSDT @ 30000 GTC" in run.stdout
+    assert "300 USDT (the most this order can pay)" in run.screen
+    assert forms[0] in run.screen
+    for form in forms:
+        assert form not in run.stdout + run.stderr
+    assert proposal_state(granted, pid) == "SENT"
+    assert list(venue_orders(home)) == [f"mcp-{pid}"]
+    again = run_in_pty(home, *PATH.split(), pid, "--json")
+    assert again.code == 5
+    assert json.loads(again.stdout)["error"]["code"] == "ACT_STATE"
+    assert list(venue_orders(home)) == [f"mcp-{pid}"]
+
+
+def test_typing_the_code_with_json_prints_one_document(granted: ActStore, home: Path) -> None:
+    pid = propose(granted)
+    forms = code_forms(granted, pid)
+    run = run_in_pty(home, *PATH.split(), pid, "--json", answer=type_code)
+    assert run.code == 0, run
+    envelope = json.loads(run.stdout)
+    assert envelope["schema"] == "vt.export.action.v1"
+    data = envelope["data"]
+    assert data["proposal"]["state"] == "SENT"
+    assert data["ack"]["duplicate"] is False
+    assert data["reconcile"] == []
+    assert data["dry_run"]["would_submit"] is True
+    for form in forms:
+        assert form not in run.stdout + run.stderr
+
+
+def test_a_wrong_or_empty_answer_sends_nothing(granted: ActStore, home: Path) -> None:
+    pid = propose(granted)
+    for typed in (b"0000-0000\n", b"\n", b"\x04"):
+        run = run_in_pty(home, *PATH.split(), pid, "--json", answer=lambda _s, t=typed: t)
+        assert run.code == 5, run
+        assert json.loads(run.stdout)["error"]["code"] == "ACT_CODE_MISMATCH"
+    assert proposal_state(granted, pid) == "PENDING"
+    assert venue_orders(home) == {}
+
+
+def test_a_code_on_stdin_is_never_read(granted: ActStore, home: Path) -> None:
+    pid = propose(granted)
+    code = granted.code(pid).encode() + b"\n"
+    run = run_in_pty(home, *PATH.split(), pid, "--json", stdin=code, answer=lambda _s: b"\n")
+    assert json.loads(run.stdout)["error"]["code"] == "ACT_CODE_MISMATCH"
+    assert proposal_state(granted, pid) == "PENDING"
+    assert venue_orders(home) == {}
+
+
+@pytest.mark.parametrize("how", ["ctrl-c", "sigterm"])
+def test_an_interrupt_at_the_prompt_begins_nothing(granted: ActStore, home: Path, how: str) -> None:
+    pid = propose(granted)
+
+    def interrupt(proc: subprocess.Popen[bytes]) -> None:
+        if how == "sigterm":
+            proc.send_signal(signal.SIGTERM)
+
+    answer = (lambda _s: b"\x03") if how == "ctrl-c" else None
+    run = run_in_pty(home, *PATH.split(), pid, "--json", answer=answer, then=interrupt)
+    assert run.code == 4, run
+    assert json.loads(run.stdout)["error"]["code"] == "CANCELLED"
+    assert proposal_state(granted, pid) == "PENDING"
+    assert [c.result for c in granted.proposal_calls(pid) if c.tool == PATH] == []
+    assert venue_orders(home) == {}
+    assert run.modes_after == run.modes_before
+    done = run_in_pty(home, *PATH.split(), pid, answer=type_code)
+    assert done.code == 0, done
+    assert list(venue_orders(home)) == [f"mcp-{pid}"]
+
+
+def test_without_a_terminal_it_needs_one(granted: ActStore, home: Path) -> None:
+    pid = propose(granted)
+    proc = subprocess.run(
+        [sys.executable, "-c", "from vector_trading.cli.main import main; main()",
+         *PATH.split(), pid, "--json", "--home", str(home)],
+        input=granted.code(pid).encode() + b"\n",
+        capture_output=True,
+        env=child_env(home),
+        start_new_session=True,
+        timeout=TIMEOUT,
+        check=False,
+    )  # fmt: skip
+    assert proc.returncode == 2, proc
+    error = json.loads(proc.stdout)["error"]
+    assert error["code"] == "ACT_NEEDS_TERMINAL"
+    assert error["message"] == "confirm needs an interactive terminal on this computer"
+    assert proposal_state(granted, pid) == "PENDING"
+    assert venue_orders(home) == {}
+    rows = [r for r in (home / "connectors").glob("*.orders.jsonl")]
+    assert rows == []
+
+
+def test_an_unknown_outcome_prints_the_reconcile_commands(granted: ActStore, home: Path) -> None:
+    pid = propose(granted)
+    journal = home / "connectors" / "fake-main.sends.jsonl"
+
+    def damage_then_type(screen: bytes) -> bytes:
+        journal.write_bytes(b'{"v":1,"client_order_id":"x"')
+        return type_code(screen)
+
+    run = run_in_pty(home, *PATH.split(), pid, answer=damage_then_type)
+    assert run.code == 3, run
+    lines = run.stdout.splitlines()
+    assert lines[0] == (
+        "UNKNOWN: the order may be at the venue. It is never sent again. Check it with:"
+    )
+    assert lines[1:3] == [
+        "  vth connectors orders fake:main --open",
+        "  vth connectors fills fake:main",
+    ]
+    assert "Nothing was sent" not in run.stdout
+    assert proposal_state(granted, pid) == "UNKNOWN"
+
+
+# -- surfaces that must never confirm ----------------------------------------------------------
+
+
+def test_confirm_is_registered_off_the_gateway() -> None:
+    root_command()
+    spec = runner.REGISTRY[PATH]
+    assert (spec.schema, spec.gateway, spec.stream) == ("vt.export.action.v1", False, False)
+
+
+@pytest.fixture
+def client(home: Path) -> Iterator[TestClient]:
+    settings = load_settings({"VT_HOME": str(home)})
+    with TestClient(create_app(settings, web_dist=home / "none")) as c:
+        yield c
+
+
+def test_the_gateway_refuses_confirm(granted: ActStore, client: TestClient) -> None:
+    pid = propose(granted)
+    out = client.post("/api/v1/cli", json={"argv": [*PATH.split(), pid]}).json()
+    assert out["ok"] is False
+    assert f"'{PATH}' is not available through the gateway." in out["error"]["message"]
+    assert proposal_state(granted, pid) == "PENDING"
+
+
+def test_the_phone_and_bots_are_refused_confirm() -> None:
+    assert PATH in scopes.REFUSED
+    assert PATH not in scopes.MOBILE
+    with pytest.raises(CommandForbidden):
+        scopes.check([*PATH.split(), "p000000000000"])
+    assert PATH in FATHER_DENY
+    assert PATH not in BOT
+    assert PATH not in HEAD
+    with pytest.raises(BotForbidden) as exc:
+        check_father([*PATH.split(), "p000000000000"], "local")
+    assert exc.value.details["command"] == PATH

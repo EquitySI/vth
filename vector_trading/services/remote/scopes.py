@@ -332,6 +332,7 @@ REFUSED: frozenset[str] = frozenset(
         "export actions show",
         "export actions deny",
         "export actions log",
+        "export actions confirm",
         "departments show",
         "departments create",
         "departments edit",

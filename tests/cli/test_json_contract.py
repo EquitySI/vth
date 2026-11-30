@@ -463,6 +463,7 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "export actions show": (("p000000000000",), None),
     "export actions deny": (("p000000000000",), None),
     "export actions log": ((), None),
+    "export actions confirm": (("p000000000000",), None),
 }  # fmt: skip
 
 
