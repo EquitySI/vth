@@ -10,7 +10,6 @@ docs/release-notes/*	.	history
 docs/MIGRATING_TO_VTH.md	.	the migration guide quotes the old names
 tests/*	.	tests keep the pbt fixture and test the alias
 web/tests/*	.	test fixtures
-web/e2e/*	.	test fixtures
 */__tests__/*	.	test fixtures
 vector_trading/product.py	LEGACY_	the alias constants
 vector_trading/services/bots/legacy_defaults.py	.	old texts kept byte for byte for the upgrade

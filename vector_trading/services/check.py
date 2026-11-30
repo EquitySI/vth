@@ -36,7 +36,7 @@ FEW_BARS = 32
 
 @dataclass(frozen=True)
 class CheckOptions:
-    """How ``pbt check`` tests (Spec 06 section 8)."""
+    """How ``vth check`` tests (Spec 06 section 8)."""
 
     samples: int = 30
     full: bool = False
@@ -74,7 +74,7 @@ class Mismatch:
 
 @dataclass(frozen=True)
 class CheckReport:
-    """The result of ``pbt check`` (Spec 06 section 7)."""
+    """The result of ``vth check`` (Spec 06 section 7)."""
 
     alpha: str
     params: dict[str, Any]
