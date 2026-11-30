@@ -42,20 +42,37 @@ fn columns_to_py<'py>(py: Python<'py>, columns: Option<Columns>) -> PyResult<Bou
     for (name, values) in columns {
         let is_time = name == COL_DATETIME || name == COL_PRICE_TIME;
         match (is_time, &values) {
-            (true, Value::Array(items)) => {
-                let list = PyList::empty(py);
-                for item in items {
-                    match item.as_str().and_then(parse_iso_utc) {
-                        Some(ns) => list.append(ns_to_datetime(py, ns)?)?,
-                        None => list.append(py.None())?,
-                    }
-                }
-                out.set_item(name, list)?;
-            }
+            (true, Value::Array(items)) => out.set_item(name, times_to_py(py, items)?)?,
             _ => out.set_item(name, json_to_py(py, &values)?)?,
         }
     }
     Ok(out.into_any())
+}
+
+/// A column of ISO texts as `datetime` objects; a value that is not an ISO UTC text is `None`.
+/// A text equal to the one before it gets that row's `datetime` again instead of being parsed
+/// and built anew: the positions and rejections tables repeat each bar time once per symbol.
+fn times_to_py<'py>(py: Python<'py>, items: &[Value]) -> PyResult<Bound<'py, PyList>> {
+    let list = PyList::empty(py);
+    let mut last: Option<(&str, Bound<'py, PyAny>)> = None;
+    for item in items {
+        let text = item.as_str();
+        if let (Some(text), Some((last_text, last_value))) = (text, &last) {
+            if text == *last_text {
+                list.append(last_value)?;
+                continue;
+            }
+        }
+        match text.and_then(|t| parse_iso_utc(t).map(|ns| (t, ns))) {
+            Some((text, ns)) => {
+                let value = ns_to_datetime(py, ns)?;
+                list.append(&value)?;
+                last = Some((text, value));
+            }
+            None => list.append(py.None())?,
+        }
+    }
+    Ok(list)
 }
 
 #[pymethods]
