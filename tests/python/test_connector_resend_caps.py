@@ -8,6 +8,7 @@ journal) is built with ``OrderAudit.write``, the writer the older release used.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import threading
@@ -20,10 +21,15 @@ from typing import Any, ClassVar
 import pytest
 
 from vector_trading.connectors.credentials import MemoryStore
-from vector_trading.connectors.errors import ConnectorError, OrderRejected
+from vector_trading.connectors.errors import (
+    ConnectorError,
+    OrderRejected,
+    UnknownOrderState,
+    VenueUnavailable,
+)
 from vector_trading.connectors.fake import FakeConnector
 from vector_trading.connectors.models import Environment, OrderAck, OrderRequest, OrderStatus
-from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.service import AccountRef, ConnectorService
 
 TARGET = "fake:main"
 CREDS = {"api_key": "public-key-1234", "api_secret": "secret-value-1234"}
@@ -477,3 +483,91 @@ def test_two_threads_share_the_last_slot_after_older_resends(tmp_path: Path) -> 
     for thread in threads:
         thread.join(timeout=30)
     assert sorted(outcomes) == ["max_orders_per_day", "sent"]
+
+
+def reserved_line(svc: ConnectorService, order: Mapping[str, str], at: datetime) -> None:
+    """The journal line this release writes before a send, as a crash right after it leaves it."""
+    request = OrderRequest(
+        **{**order, "qty": Decimal(order["qty"]), "limit_price": Decimal(order["limit_price"])}
+    )
+    value = request.qty * (request.limit_price or Decimal("0"))
+    svc.send_journal(TARGET).reserve(
+        request.client_order_id, at, value.quantize(Decimal("0.01")), request.to_dict()
+    )
+
+
+@pytest.mark.parametrize(
+    "resend",
+    [LARGE, {**SMALL, "qty": "0.04", "limit_price": "500"}],
+    ids=["larger", "same-value-other-order"],
+)
+@sync
+async def test_a_resend_after_a_line_without_its_own_row_is_counted(
+    tmp_path: Path, resend: Mapping[str, str]
+) -> None:
+    """This release reserved ``c1`` at 20.00 and died before its audit row; an older release on
+    the same home then sent ``c1`` again. That row is not the line's own send, so it counts."""
+    clock = Clock(T0)
+    svc = make_service(tmp_path, clock)
+    reserved_line(svc, SMALL, T0)
+    value = "930.00" if resend is LARGE else "20.00"
+    old_send(svc, T0 + timedelta(minutes=5), resend, value, rejected=False)
+    clock.now = T0 + timedelta(minutes=6)
+    await ready(svc, max_order_value="1000", max_orders_per_day=2, max_notional_per_day="960")
+    error = await refused(svc, {**SMALL, "client_order_id": "c2"})
+    assert error.code == "ORDER_CONSTRAINT"
+    assert sent(svc) == []
+
+
+@sync
+async def test_an_older_row_after_a_hand_written_line_is_counted(tmp_path: Path) -> None:
+    """A hand-written line has no request, so no row can be its own send: each row counts."""
+    clock = Clock(T0)
+    svc = make_service(tmp_path, clock)
+    hand_line(svc, "c1", T0, "20.00")
+    old_send(svc, T0 + timedelta(minutes=5), SMALL, "20.00", rejected=False)
+    clock.now = T0 + timedelta(minutes=6)
+    await ready(svc, max_order_value="1000", max_orders_per_day=2)
+    error = await refused(svc, {**SMALL, "client_order_id": "c2"})
+    assert error.details["problems"][0]["field"] == "max_orders_per_day"
+    assert sent(svc) == []
+
+
+class Failing(Recording):
+    """The venue answers ``c1`` with ``failure``: a rejection, a timeout, an unknown state."""
+
+    failure: ClassVar[BaseException | None] = None
+
+    async def submit(self, order: OrderRequest) -> OrderAck:
+        if self.failure is not None:
+            self.sent.append(order.client_order_id)
+            raise self.failure
+        return await super().submit(order)
+
+
+FAILURES: dict[str, BaseException | None] = {
+    "ack": None,
+    "rejected": OrderRejected("the fake venue rejected the order."),
+    "timeout": VenueUnavailable("the fake venue timed out."),
+    "unknown": UnknownOrderState("no answer from the fake venue.", client_order_id="c1"),
+    "cancelled": asyncio.CancelledError(),
+}
+
+
+@pytest.mark.parametrize("outcome", sorted(FAILURES))
+@sync
+async def test_this_releases_own_row_matches_its_line_on_every_outcome(
+    tmp_path: Path, outcome: str
+) -> None:
+    """Each send leaves a journal line and one ``sent: true`` row; they count as one send."""
+    venue = type("Outcome", (Failing,), {"failure": FAILURES[outcome]})
+    svc = make_service(tmp_path, Clock(T0), venue)
+    await ready(svc, max_order_value="1000", max_orders_per_day=5)
+    with contextlib.suppress(ConnectorError, asyncio.CancelledError):
+        await svc.submit(TARGET, SMALL, dry_run=False)
+    rows = [row for row in svc.audit(TARGET).read() if row.get("sent")]
+    assert len(rows) == 1
+    sends = svc._holdings(AccountRef.parse(TARGET)).sends
+    assert [(item.client_order_id, item.order_value) for item in sends] == [
+        ("c1", Decimal("20.00"))
+    ]

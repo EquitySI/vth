@@ -228,10 +228,17 @@ whose date is the cap day, `order_value` the trusted value of D8 (a decimal stri
   rejected id again (CAP-04), so each of its rows is a send of its own, on its own day; an id that
   later enters the journal (a hand repair) keeps those rows. The one row not counted is the row this
   release writes for a journal line's own send: for an id the journal holds, the first such row
-  whose `at` is not before the line's (a clock stepped back between the two makes it count once
-  more, never less). A row an older release writes after the line, sharing the home, counts too;
-  that release does not read the journal and keeps its own counting, so it can still resend and
-  overshoot. `sent: false` rows (repeat answers, refusals, dry runs) and ids readable only in a
+  whose `at` is not before the line's, whose `risk.order_value` equals the line's `order_value`
+  (as decimals) and whose `request` is the line's order (every field, decimals by value). This
+  release writes both from one request and one value on every outcome (acknowledged, rejected,
+  timed out, unknown, cancelled), and never sends without a value. Any other row counts: an older
+  release's resend after the line, larger, smaller or another order, and every row after a
+  hand-written line (its `request` is null; a hand-repaired line whose own row exists counts
+  twice). A clock stepped back between the line and its row makes the row count once more, never
+  less. What stays unseen: when this release dies between its line and its row and an older
+  release sharing the home resends the identical order, that resend is taken for the own row and
+  not counted. An older release does not read the journal and keeps its own counting, so it can
+  still resend and overshoot. `sent: false` rows (repeat answers, refusals, dry runs) and ids readable only in a
   damaged audit line do not count. The check and the reservation run under the one lock, so two
   processes cannot both take the last slot. A send without a value (`order_value: null`, only from
   a hand repair, or an older row without `risk.order_value`) makes `max_notional_per_day` refuse
