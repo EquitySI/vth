@@ -708,13 +708,18 @@ def add(app: typer.Typer) -> None:
         full_reply = ""
         conversation_id: str | None = sess.conversation_id
         usage: dict[str, Any] | None = None
+        write_failed = False
         try:
             for event in driver.send(resolved_path, req):
                 ev_name = event.get("event")
                 if ev_name == "delta":
                     delta_str = event.get("text", "")
                     full_reply += delta_str
-                    env.event("delta", text=delta_str)
+                    try:
+                        env.event("delta", text=delta_str)
+                    except Exception:
+                        write_failed = True
+                        raise
                 elif ev_name == "result":
                     if event.get("conversation_id"):
                         conversation_id = str(event["conversation_id"])
@@ -725,7 +730,9 @@ def add(app: typer.Typer) -> None:
         except CancelledError:
             raise
         except Exception as exc:
-            _record_failure(home, h_name, resolved_path, exc)
+            # A delta vth could not write (a closed pipe) interrupts the turn; it is not a failure.
+            if not write_failed:
+                _record_failure(home, h_name, resolved_path, exc)
             raise
         record_turn(home, h_name, True, None, None)
 

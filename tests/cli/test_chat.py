@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import stat
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -353,6 +355,13 @@ mode=$(cat "$here/mode" 2>/dev/null)
 for a in "$@"; do last="$a"; done
 case "$mode" in
   sleep) sleep 5; exit 0 ;;
+  paced)
+    echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"first "}}}'
+    n=0
+    while [ ! -e "$here/go" ] && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n+1)); done ;;
+  binary)
+    printf '\\377\\376 STDERR-TEXT\\n'
+    exit 1 ;;
   output)
     echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"MODEL-OUTPUT-42"}}}'
     exit 1 ;;
@@ -491,6 +500,45 @@ def test_a_cancelled_turn_keeps_the_old_value(
 
     assert res.json()["error"]["code"] == "CANCELLED"
     assert _status_text(home) == before
+
+
+@posix_only
+def test_a_reader_that_closes_the_ndjson_pipe_records_nothing(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    fake = _fake_cli(home, "claude")
+    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+    assert pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT).code == 0
+    before = _status_text(home)
+    (fake.parent / "mode").write_text("paced", encoding="utf-8")
+    argv = [sys.executable, "-m", "vector_trading.cli.main", "chat", "send", "--ndjson"]
+    argv += ["--harness", "claude", "--home", str(home), "--new", "--", "new", PROMPT]
+
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            if json.loads(line)["event"] == "delta":
+                break
+        proc.stdout.close()
+        (fake.parent / "go").touch()
+        proc.wait(timeout=30)
+
+    assert proc.returncode == 1  # the next write failed; a finished turn exits 0
+    assert _status_text(home) == before
+
+
+@posix_only
+def test_a_driver_error_that_is_not_a_vth_error_records_internal(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    fake = _fake_cli(home, "claude", "binary")
+    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+
+    assert pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT).code != 0
+
+    turn = _last_turns(pbt)["claude"]
+    assert (turn["ok"], turn["code"], turn["message"]) == (False, "INTERNAL", None)
+    assert not [leak for leak in LEAKS if leak in _status_text(home)]
 
 
 @posix_only
