@@ -34,8 +34,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PROBE = """from vector_trading import DataFrame, Series, register_alpha, ta
 
 
-@register_alpha(name="probe")
-def probe(df: DataFrame, n: int = 10) -> Series:
+@register_alpha(name="evalprobe")
+def evalprobe(df: DataFrame, n: int = 10) -> Series:
     return (ta.cs_rank(df["close"].pct_change(n)) >= {t}) * 1.0
 """
 
@@ -141,13 +141,13 @@ def test_the_switch_off_records_nothing(setup: Any, home: Path) -> None:
 def test_a_plain_local_chat_is_queued_and_then_done(setup: Any, home: Path) -> None:
     run, spawns = setup
     assert run("data", "sample", "--bars", "400", "--json").code == 0
-    assert run("backtest", "-a", "probe", "-d", "sample_panel", "--json").code == 0
+    assert run("backtest", "-a", "evalprobe", "-d", "sample_panel", "--json").code == 0
     _switch_on(home)
     data = _send(run)
     evaluation = data["evaluation"]
     assert evaluation["state"] == "queued"
     assert evaluation["alphas"] == [
-        {"alpha": "probe", "file": "probe.py", "state": "queued", "reason": None}
+        {"alpha": "evalprobe", "file": "probe.py", "state": "queued", "reason": None}
     ]
     turn = evaluation["turn_id"]
     [row] = _rows(home)
