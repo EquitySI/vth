@@ -2,21 +2,28 @@
 
 The key check runs first: the body is read only for a key that passed it. The body is at most
 ``MAX_BODY`` bytes; the answer is JSON, never an event stream, and no session is kept.
+
+The acting tools (Spec 38 section 7.4.4) get the app's act store and a :class:`Caller`: local
+only when the app is not in remote mode and both the TCP peer and the server address are
+loopback IP literals. ``X-Forwarded-For``, ``Forwarded`` and ``Host`` are never read for it.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import threading
 from typing import Any, NoReturn
 
 import anyio.to_thread
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 
-from vector_trading.server.export_auth import require_key
+from vector_trading.server.export_auth import export_auth_for, require_key
 from vector_trading.server.remote import make_error_body
 from vector_trading.services.export import Feed
-from vector_trading.services.export.mcp import PARSE_ERROR, SUPPORTED, handle
+from vector_trading.services.export.act import ActStore
+from vector_trading.services.export.mcp import PARSE_ERROR, SUPPORTED, Caller, handle
 from vector_trading.services.export_keys import ExportKey
 from vector_trading.version import __version__
 
@@ -26,6 +33,10 @@ router = APIRouter(prefix="/export", tags=["export"])
 MAX_BODY = 64 * 1024
 _MCP_HEADERS = ("mcp-protocol-version", "mcp-method", "mcp-name")
 _NO_STORE = {"Cache-Control": "no-store"}
+_ACT_FILE = "act.sqlite3"
+_IPV4_LOOPBACK = ipaddress.ip_network("127.0.0.0/8")
+_IPV6_LOOPBACK = ipaddress.ip_address("::1")
+_ACT_LOCK = threading.Lock()
 
 
 class _TooLarge(Exception):
@@ -37,6 +48,47 @@ def _feed(request: Request) -> Feed:
     if not isinstance(feed, Feed):
         raise RuntimeError("the export feed is not configured")
     return feed
+
+
+def _loopback(value: Any) -> bool:
+    """True only for an IP literal in ``127.0.0.0/8`` or equal to ``::1`` (SEC-01b's rule): a
+    name, an IPv4-mapped IPv6 address or a scoped ``::1`` is not loopback."""
+    if not isinstance(value, str):
+        return False
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return address in _IPV4_LOOPBACK or address == _IPV6_LOOPBACK
+
+
+def _caller(request: Request) -> Caller:
+    peer = request.client.host if request.client is not None else ""
+    server = request.scope.get("server")
+    server_host = server[0] if isinstance(server, tuple | list) and server else None
+    local = (
+        getattr(request.app.state, "remote", None) is None
+        and _loopback(peer)
+        and _loopback(server_host)
+    )
+    origins = request.headers.getlist("origin")
+    return Caller(peer=peer, local=local, origin=", ".join(origins) if origins else None)
+
+
+def _act(request: Request) -> ActStore | None:
+    """The app's act store, made on first use beside the key store that ``require_key`` read."""
+    state = request.app.state
+    with _ACT_LOCK:
+        store = getattr(state, "export_act", None)
+        if isinstance(store, ActStore):
+            return store
+        auth = export_auth_for(request.app)
+        keys = auth.get_key_store()
+        if keys is None:
+            return None
+        store = ActStore(auth.path.parent / _ACT_FILE, keys, auth.now)
+        state.export_act = store
+        return store
 
 
 async def _body(request: Request) -> bytes:
@@ -91,7 +143,13 @@ async def mcp(request: Request, key: ExportKey = Depends(require_key)) -> Respon
         return _rpc_error(400, PARSE_ERROR, "parse error", answer)
     feed = _feed(request)
     feed.ensure_started()
-    status, payload = await anyio.to_thread.run_sync(handle, body, headers, key, feed, __version__)
+    act = _act(request)
+    caller = _caller(request)
+
+    def run() -> tuple[int, dict[str, Any] | None]:
+        return handle(body, headers, key, feed, __version__, act=act, caller=caller)
+
+    status, payload = await anyio.to_thread.run_sync(run)
     if payload is None:
         return Response(status_code=status, headers=answer)
     return JSONResponse(payload, status_code=status, headers=answer)
