@@ -219,7 +219,7 @@ def register_all(obj: Any) -> list[type[Connector]]:
 
 
 def _load_builtins() -> None:
-    """Register the built-in connectors: the fakes and core's three sandbox halves.
+    """Register the built-in connectors: the fakes and core's four sandbox halves.
 
     The venue halves are the core side of Spec 34's split; their live halves are installed
     separately and take the ``LIVE`` key. Importing them here is deliberate: ``discover()`` is
@@ -228,6 +228,7 @@ def _load_builtins() -> None:
     """
     from vector_trading.connectors import fake
     from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
+    from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
     from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
     from vector_trading.connectors.venues.okx.sandbox import OkxSandbox
 
@@ -237,6 +238,7 @@ def _load_builtins() -> None:
     register(BinanceSandbox)
     register(OkxSandbox)
     register(DnseSandbox)
+    register(BybitSandbox)
 
 
 def _entry_points() -> list[metadata.EntryPoint]:

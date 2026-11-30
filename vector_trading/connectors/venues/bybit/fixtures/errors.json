@@ -1,0 +1,22 @@
+{
+  "source": "https://bybit-exchange.github.io/docs/v5/error (retCode and retMsg text) in the common response envelope of https://bybit-exchange.github.io/docs/v5/guide. Adapted: each body pairs one documented code with its documented description as retMsg; result is empty and time is a fixed value.",
+  "rate_limited": {"status": 200, "body": {"retCode": 10006, "retMsg": "Too many visits. Exceeded the API Rate Limit.", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "unavailable": {"status": 200, "body": {"retCode": 10016, "retMsg": "Server error.", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "timeout": {"status": 200, "body": {"retCode": 10000, "retMsg": "Server Timeout", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "halted": {"status": 200, "body": {"retCode": 10027, "retMsg": "Transactions are banned.", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "insufficient": {"status": 200, "body": {"retCode": 170131, "retMsg": "Balance insufficient", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "duplicate": {"status": 200, "body": {"retCode": 170141, "retMsg": "Duplicate clientOrderId", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "order_gone": {"status": 200, "body": {"retCode": 170213, "retMsg": "Order does not exist.", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "bad_key": {"status": 200, "body": {"retCode": 10003, "retMsg": "API key is invalid. Check whether the key and domain are matched, there are 4 env: mainnet, testnet, mainnet-demo, testnet-demo", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "bad_signature": {"status": 200, "body": {"retCode": 10004, "retMsg": "Error sign, please check your signature generation algorithm.", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "timestamp": {"status": 200, "body": {"retCode": 10002, "retMsg": "The request time exceeds the time window range.", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "ip_blocked": {"status": 200, "body": {"retCode": 10010, "retMsg": "Unmatched IP, please check your API key's bound IP addresses.", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "parameter": {"status": 200, "body": {"retCode": 10001, "retMsg": "Request parameter error.", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "symbol": {"status": 200, "body": {"retCode": 170121, "retMsg": "Invalid symbol.", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "quantity_low": {"status": 200, "body": {"retCode": 170136, "retMsg": "Order quantity lower than the minimum.", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "quantity_decimals": {"status": 200, "body": {"retCode": 170137, "retMsg": "Order volume decimal too long", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "price_decimals": {"status": 200, "body": {"retCode": 170134, "retMsg": "Order price decimal too long.", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "quantity_high": {"status": 200, "body": {"retCode": 170381, "retMsg": "Order quantity too large.", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "notional_low": {"status": 200, "body": {"retCode": 170140, "retMsg": "Order value exceeded lower limit", "result": {}, "retExtInfo": {}, "time": 1688639403423}},
+  "route": {"status": 404, "body": {"retCode": 10017, "retMsg": "Route not found.", "result": {}, "retExtInfo": {}, "time": 1688639403423}}
+}

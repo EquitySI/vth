@@ -1,0 +1,17 @@
+{
+  "source": "https://bybit-exchange.github.io/docs/v5/market/time, Response Example, unchanged.",
+  "request": {"method": "GET", "path": "/v5/market/time", "query": "", "signed": false},
+  "response": {
+    "status": 200,
+    "body": {
+      "retCode": 0,
+      "retMsg": "OK",
+      "result": {
+        "timeSecond": "1688639403",
+        "timeNano": "1688639403423213947"
+      },
+      "retExtInfo": {},
+      "time": 1688639403423
+    }
+  }
+}

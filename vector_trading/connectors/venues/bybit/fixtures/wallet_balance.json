@@ -1,0 +1,125 @@
+{
+  "source": "https://bybit-exchange.github.io/docs/v5/account/wallet-balance, Response Example. Adapted: the example holds one BTC row with zero balances; this copy keeps the documented fields and gives non-zero walletBalance, locked and usdValue values to a USDT, a USDC, a BTC and an ETH row (ETH has no usdValue), and totalEquity is their usdValue sum.",
+  "request": {
+    "method": "GET",
+    "path": "/v5/account/wallet-balance",
+    "query": "accountType=UNIFIED",
+    "signed": true
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "retCode": 0,
+      "retMsg": "OK",
+      "result": {
+        "list": [
+          {
+            "totalEquity": "30052.59",
+            "accountIMRate": "0",
+            "accountIMRateByMp": "0",
+            "totalMarginBalance": "30052.59",
+            "totalInitialMargin": "0",
+            "totalInitialMarginByMp": "0",
+            "accountType": "UNIFIED",
+            "totalAvailableBalance": "30052.59",
+            "accountMMRate": "0",
+            "accountMMRateByMp": "0",
+            "totalPerpUPL": "0",
+            "totalWalletBalance": "30052.59",
+            "accountLTV": "0",
+            "totalMaintenanceMargin": "0",
+            "totalMaintenanceMarginByMp": "0",
+            "coin": [
+              {
+                "availableToBorrow": "",
+                "bonus": "0",
+                "accruedInterest": "0",
+                "availableToWithdraw": "",
+                "totalOrderIM": "0",
+                "equity": "20000",
+                "totalPositionMM": "0",
+                "usdValue": "20000.1",
+                "spotHedgingQty": "0",
+                "unrealisedPnl": "0",
+                "collateralSwitch": true,
+                "borrowAmount": "0",
+                "totalPositionIM": "0",
+                "walletBalance": "20000",
+                "cumRealisedPnl": "0",
+                "locked": "1500",
+                "marginCollateral": true,
+                "coin": "USDT",
+                "spotBorrow": "0"
+              },
+              {
+                "availableToBorrow": "",
+                "bonus": "0",
+                "accruedInterest": "0",
+                "availableToWithdraw": "",
+                "totalOrderIM": "0",
+                "equity": "52.5",
+                "totalPositionMM": "0",
+                "usdValue": "52.49",
+                "spotHedgingQty": "0",
+                "unrealisedPnl": "0",
+                "collateralSwitch": true,
+                "borrowAmount": "0",
+                "totalPositionIM": "0",
+                "walletBalance": "52.5",
+                "cumRealisedPnl": "0",
+                "locked": "0",
+                "marginCollateral": true,
+                "coin": "USDC",
+                "spotBorrow": "0"
+              },
+              {
+                "availableToBorrow": "",
+                "bonus": "0",
+                "accruedInterest": "0",
+                "availableToWithdraw": "",
+                "totalOrderIM": "0",
+                "equity": "0.5",
+                "totalPositionMM": "0",
+                "usdValue": "10000",
+                "spotHedgingQty": "0",
+                "unrealisedPnl": "0",
+                "collateralSwitch": true,
+                "borrowAmount": "0",
+                "totalPositionIM": "0",
+                "walletBalance": "0.5",
+                "cumRealisedPnl": "0",
+                "locked": "0",
+                "marginCollateral": true,
+                "coin": "BTC",
+                "spotBorrow": "0"
+              },
+              {
+                "availableToBorrow": "",
+                "bonus": "0",
+                "accruedInterest": "0",
+                "availableToWithdraw": "",
+                "totalOrderIM": "0",
+                "equity": "2",
+                "totalPositionMM": "0",
+                "usdValue": "",
+                "spotHedgingQty": "0",
+                "unrealisedPnl": "0",
+                "collateralSwitch": false,
+                "borrowAmount": "0",
+                "totalPositionIM": "0",
+                "walletBalance": "2",
+                "cumRealisedPnl": "0",
+                "locked": "0",
+                "marginCollateral": false,
+                "coin": "ETH",
+                "spotBorrow": "0"
+              }
+            ]
+          }
+        ]
+      },
+      "retExtInfo": {},
+      "time": 1690872862481
+    }
+  }
+}
