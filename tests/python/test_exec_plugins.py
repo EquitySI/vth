@@ -149,7 +149,9 @@ async def make_service(home: Path, clock: FakeClock, cap: Decimal | None) -> Con
         monotonic=lambda: 0.0,
         connectors={"fake": MemoryFake},
     )
-    service.add_account(TARGET, environment="sandbox", fields=CREDS, max_order_value=cap)
+    service.add_account(
+        TARGET, environment="sandbox", fields=CREDS, max_order_value=cap, caps_currency="USDT"
+    )
     await service.auth(TARGET)
     return service
 

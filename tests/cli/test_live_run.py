@@ -73,9 +73,8 @@ def add_account(pbt: Pbt, *, auth: bool = True, enable: bool = False, cap: str =
     if auth:
         assert pbt("connectors", "auth", "fake:main", "--json").code == 0
     if enable:
-        assert (
-            pbt("connectors", "enable", "fake:main", "--max-order-value", cap, "--json").code == 0
-        )
+        flags = ("--max-order-value", cap, "--caps-currency", "USDT", "--json")
+        assert pbt("connectors", "enable", "fake:main", *flags).code == 0
 
 
 def live(pbt: Pbt, *extra: str, send: bool = False) -> Out:

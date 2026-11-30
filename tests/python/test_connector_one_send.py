@@ -71,7 +71,7 @@ ORDER = {
     "limit_price": "1000000",
     "tif": "DAY",
 }
-LIMITS = {"max_order_value": "100000000", "max_orders_per_day": 1}
+LIMITS = {"max_order_value": "100000000", "max_orders_per_day": 1, "caps_currency": "VND"}
 PROCESS_TIMEOUT = 60.0
 KILL_POINTS = ("before_send", "during_send", "after_ack")
 
@@ -271,7 +271,8 @@ def test_one_id_after_a_restart_is_not_sent_again(tmp_path: Path) -> None:
 
 def test_three_processes_book_no_more_than_max_orders_per_day(tmp_path: Path) -> None:
     home, book = tmp_path / "home", tmp_path / "venue"
-    asyncio.run(ready(home, book, max_order_value="100000000", max_orders_per_day=2))
+    limits = {"max_order_value": "100000000", "max_orders_per_day": 2, "caps_currency": "VND"}
+    asyncio.run(ready(home, book, **limits))
     orders = [ORDER, ORDER, {**ORDER, "client_order_id": "c2"}, {**ORDER, "client_order_id": "c3"}]
     outcomes = run_processes(home, book, orders)
     assert len(received(book)) == 2, outcomes
@@ -349,7 +350,7 @@ def fake_service(home: Path, clock: Clock | None = None, **kwargs: Any) -> Conne
 
 
 async def fake_ready(svc: ConnectorService, *, auth: bool = True, **limits: Any) -> None:
-    svc.add_account(FAKE, environment="sandbox", fields=FAKE_CREDS, **limits)
+    svc.add_account(FAKE, environment="sandbox", fields=FAKE_CREDS, caps_currency="USDT", **limits)
     if auth:
         await svc.auth(FAKE)
 
@@ -447,7 +448,13 @@ async def test_a_valuation_refusal_leaves_the_id_free(tmp_path: Path) -> None:
 async def test_a_pending_challenge_leaves_the_id_free(tmp_path: Path) -> None:
     svc = fake_service(tmp_path)
     target = "fake-otp:main"
-    svc.add_account(target, environment="sandbox", fields=FAKE_CREDS, max_order_value="1000")
+    svc.add_account(
+        target,
+        environment="sandbox",
+        fields=FAKE_CREDS,
+        max_order_value="1000",
+        caps_currency="USDT",
+    )
     step = await svc.auth(target)
     assert step["step"]["id"] == "otp"
     with pytest.raises(ConnectorError) as caught:
@@ -511,7 +518,13 @@ async def test_a_repeat_on_a_venue_that_echoes_no_id_is_a_duplicate(tmp_path: Pa
         connectors={"fake-no-echo": FakeNoIdEchoConnector},
     )
     target = "fake-no-echo:main"
-    svc.add_account(target, environment="sandbox", fields=FAKE_CREDS, max_order_value="1000")
+    svc.add_account(
+        target,
+        environment="sandbox",
+        fields=FAKE_CREDS,
+        max_order_value="1000",
+        caps_currency="USDT",
+    )
     await svc.auth(target)
     first = await svc.submit(target, BUY, dry_run=False)
     assert first["ack"]["venue_order_id"] is None
@@ -693,7 +706,13 @@ async def test_a_hand_repaired_line_holds_its_id_and_blocks_the_notional_cap(
     with pytest.raises(ConnectorError) as caught:
         await svc.submit(FAKE, BUY, dry_run=False)
     assert caught.value.code == "ORDER_CONSTRAINT"
-    svc.add_account("fake:two", environment="sandbox", fields=FAKE_CREDS, max_order_value="1000")
+    svc.add_account(
+        "fake:two",
+        environment="sandbox",
+        fields=FAKE_CREDS,
+        max_order_value="1000",
+        caps_currency="USDT",
+    )
     two = svc.send_journal("fake:two").path
     two.write_text(json.dumps({**line, "order_value": None, "request": None}) + "\n")
     await svc.auth("fake:two")

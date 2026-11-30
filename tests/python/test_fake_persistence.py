@@ -49,7 +49,13 @@ def test_two_services_read_one_order_book(tmp_path: Path, monkeypatch: pytest.Mo
 
     async def scenario(home: Path) -> None:
         async with ConnectorService(home) as first, ConnectorService(home) as second:
-            first.add_account("fake:main", environment="sandbox", fields=CREDS, max_order_value=CAP)
+            first.add_account(
+                "fake:main",
+                environment="sandbox",
+                fields=CREDS,
+                max_order_value=CAP,
+                caps_currency="USDT",
+            )
             await first.auth("fake:main")
 
             first_result = await first.submit(
@@ -142,7 +148,13 @@ def test_without_a_root_the_fake_stays_in_memory(
 
     async def scenario(home: Path) -> None:
         async with ConnectorService(home) as svc:
-            svc.add_account("fake:main", environment="sandbox", fields=CREDS, max_order_value=CAP)
+            svc.add_account(
+                "fake:main",
+                environment="sandbox",
+                fields=CREDS,
+                max_order_value=CAP,
+                caps_currency="USDT",
+            )
             await svc.auth("fake:main")
             await svc.submit("fake:main", ORDER, dry_run=False, reference_price=MARK)
         assert not _store_file(home).exists()
@@ -156,7 +168,13 @@ def test_store_file_holds_no_secret(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     async def scenario(home: Path) -> None:
         async with ConnectorService(home) as svc:
-            svc.add_account("fake:main", environment="sandbox", fields=CREDS, max_order_value=CAP)
+            svc.add_account(
+                "fake:main",
+                environment="sandbox",
+                fields=CREDS,
+                max_order_value=CAP,
+                caps_currency="USDT",
+            )
             await svc.auth("fake:main")
             await svc.submit("fake:main", ORDER, dry_run=False, reference_price=MARK)
         store = _store_file(home)

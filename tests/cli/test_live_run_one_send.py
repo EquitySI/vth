@@ -43,7 +43,10 @@ def ready(pbt: Pbt, home: Path) -> Pbt:
     )  # fmt: skip
     assert out.code == 0, out.stdout + out.stderr
     assert pbt("connectors", "auth", "fake:main", "--json").code == 0
-    enable = ("connectors", "enable", "fake:main", "--max-order-value", "20000", "--json")
+    enable = (
+        "connectors", "enable", "fake:main", "--max-order-value", "20000",
+        "--caps-currency", "USDT", "--json",
+    )  # fmt: skip
     assert pbt(*enable).code == 0
     return pbt
 

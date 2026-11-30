@@ -40,7 +40,8 @@ def traded(pbt: Pbt, home: Path) -> dict[str, Any]:
         (("connectors", "add", "fake", "--account", "main", "--env", "sandbox",
           "--fields-file", "-", "--json"), CREDENTIALS),
         (("connectors", "auth", "fake:main", "--json"), None),
-        (("connectors", "enable", "fake:main", "--max-order-value", "20000", "--json"), None),
+        (("connectors", "enable", "fake:main", "--max-order-value", "20000",
+          "--caps-currency", "USDT", "--json"), None),
     ]  # fmt: skip
     for args, stdin in steps:
         out = pbt(*args, input=stdin)
