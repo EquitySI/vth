@@ -25,23 +25,24 @@ it, and fees are not in it.
 
 Every ``submit`` and ``cancel`` appends one row to ``<home>/connectors/<connector>-<account>
 .orders.jsonl`` (0600). One lock per account serializes ``submit`` and ``cancel``: a file lock
-under ``<home>/connectors/locks/`` across processes, and an ``asyncio.Lock`` inside one. So the
-daily caps see the row of every earlier call that ran to its end, and a repeat of one
-``client_order_id`` reaches the venue only after the first has finished and its audit row is
-written, and gets ``duplicate: true`` (D9). A call that waits ``lock_wait`` seconds for the lock
-is refused as ``CONNECTOR_RATE_LIMITED`` with nothing sent. A call cancelled or interrupted
-mid-way still writes its row, as ``ORDER_UNKNOWN`` with ``sent`` as it was.
+under ``<home>/connectors/locks/`` across processes, and an ``asyncio.Lock`` inside one. A call
+that waits ``lock_wait`` seconds for the lock is refused as ``CONNECTOR_RATE_LIMITED`` with
+nothing sent. A call cancelled or interrupted mid-way still writes its row, as ``ORDER_UNKNOWN``
+with ``sent`` as it was.
 
-The lock orders the calls. It does not close these gaps in the daily caps and the one-id rule:
+One send per id (D9, ``send_journal``). Right before ``connector.submit``, under the lock, the
+service writes the id to ``<home>/connectors/<connector>-<account>.sends.jsonl`` and syncs it to
+disk. An id found there is never handed to the connector again: the same order gets the stored
+acknowledgement with ``duplicate: true``, an id whose first send has no recorded acknowledgement
+is ``ORDER_UNKNOWN`` and another order under it is ``ORDER_DUPLICATE``. The daily caps count every
+id in the journal, so an order whose sender was killed, or whose answer never came, still counts.
+A journal that cannot be read, written or parsed stops every real submit (``CONNECTOR_CONFIG``,
+field ``send_journal``). A refusal inside ``connector.submit`` uses up the id too, and counts.
 
-- A process that dies between the venue write and its row (``SIGKILL``, ``SIGTERM``, power loss)
-  leaves no row. The lock is freed, and neither the caps nor a later call knows of that order, so
-  reconcile with ``open_orders`` and ``fills_since`` before sending again.
-- ``duplicate: true`` is the connector's answer. It holds across instances only where the
-  connector can find the id again at the venue. ``dnse`` sends no client id and keeps its ids in
-  memory, so another instance sends a repeated id as a new order.
-- The caps count a ``client_order_id`` once, at the value of its first row with ``sent: true``.
-  A later send under that id adds nothing to either cap, even where the venue refused the first.
+Reach: one home and one ``<connector>:<account>`` name, across its processes, restarts and kills.
+Another home, another machine, a deleted or older restored home, or a second account name with
+the same venue credentials each keeps its own ids and caps, so each can send the same id once.
+The caps count a ``client_order_id`` once, at its first reserved value.
 """
 
 from __future__ import annotations
@@ -78,6 +79,7 @@ from vector_trading.connectors.errors import (
     ConnectorError,
     ConnectorNotFound,
     ConstraintViolation,
+    DuplicateOrder,
     RateLimited,
     UnknownOrderState,
     VenueUnavailable,
@@ -89,6 +91,13 @@ from vector_trading.connectors.models import (
     OrderRequest,
     OrderType,
     Quote,
+)
+from vector_trading.connectors.send_journal import (
+    Reservation,
+    SendJournal,
+    reservations,
+    same_order,
+    stored_ack,
 )
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.atomic import atomic_write
@@ -482,6 +491,15 @@ class ConnectorService:
         """The order audit of one account."""
         ref = AccountRef.parse(target)
         return OrderAudit(self.root / f"{ref.connector}-{ref.account}.orders.jsonl")
+
+    def send_journal(self, target: str) -> SendJournal:
+        """The send journal of one account: every id handed to its connector (D9)."""
+        ref = AccountRef.parse(target)
+        return SendJournal(self.root / f"{ref.connector}-{ref.account}.sends.jsonl")
+
+    def _held(self, ref: AccountRef) -> dict[str, Reservation]:
+        """Every id this home ever handed to the connector; ``CONNECTOR_CONFIG`` when unusable."""
+        return reservations(self.send_journal(ref.key).read(), self.audit(ref.key).read())
 
     def _lock(self, key: str) -> asyncio.Lock:
         lock = self._locks.get(key)
@@ -982,28 +1000,32 @@ class ConnectorService:
     # ------------------------------------------------------------------ orders
 
     def _sent_today(self, target: str, now: datetime) -> tuple[set[str], Decimal]:
-        """Client order ids that reached the venue today (UTC) and their summed order value.
+        """Ids handed to the venue today (UTC) and their summed value, as the caps count them."""
+        ids, total, _ = self._held_today(self._held(AccountRef.parse(target)), now)
+        return ids, total
 
-        The sum is exact (``valuation.exact_sum``): ``InexactValue`` when it would round.
+    @staticmethod
+    def _held_today(
+        held: Mapping[str, Reservation], now: datetime
+    ) -> tuple[set[str], Decimal, bool]:
+        """Ids handed to the venue today (UTC), their summed value and whether one has none.
+
+        Every reserved id counts, whatever its outcome: one killed mid-send or never answered
+        too. The sum is exact (``valuation.exact_sum``): ``InexactValue`` when it would round.
         """
         day = format_audit_timestamp(now)[:10]
         ids: set[str] = set()
         values: list[Decimal] = []
-        for row in self.audit(target).read():
-            if row.get("action") != "submit" or not row.get("sent"):
-                continue
-            if not str(row.get("at", "")).startswith(day):
-                continue
-            order_id = str(row.get("client_order_id"))
-            if order_id in ids:
+        unvalued = False
+        for order_id, item in held.items():
+            if not item.at.startswith(day):
                 continue
             ids.add(order_id)
-            value = (row.get("risk") or {}).get("order_value")
-            if value is None:
-                continue
-            with contextlib.suppress(InvalidOperation, TypeError):
-                values.append(Decimal(str(value)))
-        return ids, valuation.exact_sum(values)
+            if item.order_value is None:
+                unvalued = True
+            else:
+                values.append(item.order_value)
+        return ids, valuation.exact_sum(values), unvalued
 
     async def submit(
         self,
@@ -1245,6 +1267,10 @@ class ConnectorService:
         if dry_run:
             return result
         run_exactly(lambda: self._recheck_at_send(ref, request, order_value, check))
+        stored = self._reserve(ref, request, order_value, check)
+        if stored is not None:
+            result["ack"] = {**stored, "duplicate": True}
+            return result
         attempt.sent = True
         ack = await self._venue(connector.submit(request))
         logger.info(
@@ -1290,9 +1316,13 @@ class ConnectorService:
                 ),
             )
 
-        now = self._clock()
-        sent_ids, sent_value = self._sent_today(ref.key, now)
-        repeat = request.client_order_id in sent_ids
+        try:
+            held = self._held(ref)
+        except ConnectorConfigError as error:
+            check("send_journal", False, str(error), error)
+            return
+        sent_ids, sent_value, unvalued = self._held_today(held, self._clock())
+        repeat = request.client_order_id in held
         if document.max_orders_per_day is not None:
             count = len(sent_ids) + (0 if repeat else 1)
             check(
@@ -1310,6 +1340,23 @@ class ConnectorService:
                                 f"{document.max_orders_per_day} by "
                                 f"{count - document.max_orders_per_day}"
                             ),
+                        }
+                    ],
+                ),
+            )
+        if document.max_notional_per_day is not None and unvalued:
+            check(
+                "max_notional_per_day",
+                False,
+                "an order handed to the venue today has no recorded value",
+                ConstraintViolation(
+                    f"account '{ref.key}' has an order today without a recorded value, so "
+                    "max_notional_per_day cannot be checked. Reconcile it and repair its send "
+                    "journal line (Spec 33 section 5.6).",
+                    problems=[
+                        {
+                            "field": "max_notional_per_day",
+                            "message": "an order handed to the venue today has no recorded value",
                         }
                     ],
                 ),
@@ -1335,6 +1382,58 @@ class ConnectorService:
                     ],
                 ),
             )
+
+    def _reserve(
+        self,
+        ref: AccountRef,
+        request: OrderRequest,
+        order_value: Decimal | None,
+        check: Callable[[str, bool, str, ConnectorError | None], None],
+    ) -> dict[str, Any] | None:
+        """Reserve the id in the send journal, or answer a repeat without a venue call.
+
+        A repeat of the same order returns the venue's first acknowledgement from the audit.
+        A repeat whose first send has no acknowledgement is ``ORDER_UNKNOWN`` and one with
+        another order ``ORDER_DUPLICATE``; neither is ever sent again.
+        """
+        order_id = request.client_order_id
+        try:
+            held = self._held(ref)
+        except ConnectorConfigError as error:
+            check("send_journal", False, str(error), error)
+            return None
+        first = held.get(order_id)
+        if first is None:
+            try:
+                self.send_journal(ref.key).reserve(
+                    order_id, self._clock(), order_value, request.to_dict()
+                )
+            except ConnectorConfigError as error:
+                check("send_journal", False, str(error), error)
+            return None
+        reconcile = (
+            "Reconcile at the venue first with open_orders and fills_since. Only once the venue "
+            "shows no order for this id, send the intent again under a new client_order_id."
+        )
+        # A repeat is the connector's answer in D9, not a risk check: it adds none to the row.
+        if first.request is not None and not same_order(first.request, request):
+            raise _GuardFailed(
+                DuplicateOrder(
+                    f"client_order_id '{order_id}' was handed to the venue at {first.at} for a "
+                    f"different order. Nothing was sent. {reconcile}",
+                    client_order_id=order_id,
+                )
+            )
+        ack = stored_ack(self.audit(ref.key).read(), order_id)
+        if first.request is None or not ack:
+            raise _GuardFailed(
+                UnknownOrderState(
+                    f"order '{order_id}' was handed to the venue at {first.at} and its outcome "
+                    f"is not recorded, so it is never sent again. Nothing was sent. {reconcile}",
+                    client_order_id=order_id,
+                )
+            )
+        return ack
 
     def _recheck_at_send(
         self,

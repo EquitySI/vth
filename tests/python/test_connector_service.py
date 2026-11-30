@@ -823,7 +823,13 @@ async def test_end_to_end_on_a_file_store(tmp_path: Path, clock: Clock) -> None:
         await svc.submit("fake:main", BUY, dry_run=False)
     root = tmp_path / "connectors"
     names = sorted(path.name for path in root.iterdir())
-    assert names == ["fake-main.enc", "fake-main.orders.jsonl", "key", "locks"]
+    assert names == [
+        "fake-main.enc",
+        "fake-main.orders.jsonl",
+        "fake-main.sends.jsonl",
+        "key",
+        "locks",
+    ]
     locks = root / "locks"
     assert stat.S_IMODE(locks.stat().st_mode) == 0o700
     assert sorted(path.name for path in locks.iterdir()) == ["fake-main.lock"]
