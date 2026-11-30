@@ -7,6 +7,7 @@ import {
   connectionBase, createKey, type ExportKeyRow, EVENTS_PATH, keyQueries, maskedKey, MCP_PATH, type NewKey,
   parseOrigins, revokeAll, revokeKey, type RevokeResult, type Topic, TOPICS, useExportKey, useExportKeys,
 } from "../api/exportKeys";
+import { ActingPanel } from "../components/connections/ActingPanel";
 import { DataTable } from "../components/DataTable";
 import { Page } from "../components/Layout";
 import { Badge, Empty, Loading } from "../components/ui";
@@ -27,6 +28,7 @@ export function Connections() {
         <NewKeyForm base={base} onCreated={setCreated} />
       </section>
       <Keys />
+      <ActingPanel />
     </Page>
   );
 }
