@@ -1085,6 +1085,7 @@ export const vi: Messages = {
   "acting.revoking": "Đang thu hồi…",
   "acting.proposals": "Đề xuất",
   "acting.noProposals": "Chưa có đề xuất.",
+  "acting.capped": "Chỉ hiển thị {n} đề xuất mới nhất; các đề xuất cũ hơn không được liệt kê ở đây. Dừng mọi hành động vẫn hủy hiệu lực mọi đề xuất đang chờ, dù có được liệt kê hay không.",
   "acting.proposal.id": "Đề xuất",
   "acting.proposal.key": "Key",
   "acting.proposal.account": "Account",

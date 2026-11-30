@@ -396,6 +396,25 @@ describe("ActingPanel", () => {
     await waitFor(() => expect(within(panel()).queryAllByRole("alert")).toHaveLength(0));
   });
 
+  const many = (n: number) => Array.from({ length: n }, (_, i) => proposal(`p${i.toString(16).padStart(12, "0")}`, { state: "DENIED" }));
+
+  it("says only the newest 200 are shown when the answer holds 200 proposals", async () => {
+    proposals = many(200);
+    setup();
+    const props = await proposalsTable();
+    expect(props.querySelectorAll("tbody tr")).toHaveLength(200);
+    expect(within(panel()).getByText(en["acting.capped"].replace("{n}", "200"))).toBeInTheDocument();
+    expect(sent("export", "actions", "list")[0]).toEqual(["export", "actions", "list", "--limit", "200", "--json"]);
+  });
+
+  it("does not say so at 199 proposals", async () => {
+    proposals = many(199);
+    setup();
+    const props = await proposalsTable();
+    expect(props.querySelectorAll("tbody tr")).toHaveLength(199);
+    expect(within(panel()).queryByText(/Only the newest/)).toBeNull();
+  });
+
   it("opens the calls log of a proposal", async () => {
     setup();
     const p1 = row(await proposalsTable(), "proposal", P1);
