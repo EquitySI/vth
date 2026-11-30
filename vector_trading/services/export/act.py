@@ -405,7 +405,7 @@ class ActStore:
             check_rate(tx, key_id, CALLS_PER_MINUTE)
             if not isinstance(request_id, str) or not REQUEST_ID_RE.fullmatch(request_id):
                 raise invalid(
-                    "request_id must be 8 to 64 letters, digits, '_' or '-'", field="request_id"
+                    "request_id: 8 to 64 letters, digits, _ or -, no export key", field="request_id"
                 )
             stored = tx.conn.execute(sql.SELECT_BY_REQUEST, (key_id, request_id)).fetchone()
             if stored is not None:

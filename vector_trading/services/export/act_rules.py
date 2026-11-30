@@ -42,6 +42,7 @@ from vector_trading.services.export.act_sql import (
     SELECT_SENT_CANCELS,
     TODAYS_ORDERS,
 )
+from vector_trading.services.export_keys import KEY_PREFIX
 
 GRANT_MAX_HOURS: Final = 720
 MAX_PENDING_LIMIT: Final = 20
@@ -100,7 +101,8 @@ RESTING_TIFS: Final = frozenset({"GTC", "DAY"})
 
 SYMBOL_RE: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,39}$")
 DECIMAL_RE: Final = re.compile(r"^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?$")
-REQUEST_ID_RE: Final = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+#: Spec 38's retry key, less any text that holds an export key: stored and listed as sent.
+REQUEST_ID_RE: Final = re.compile(rf"^(?!.*{KEY_PREFIX})[A-Za-z0-9_-]{{8,64}}$")
 PROPOSAL_ID_RE: Final = re.compile(r"^p[0-9a-f]{12}$")
 GRANT_ID_RE: Final = re.compile(r"^g_[0-9a-f]{10}$")
 ACCOUNT_RE: Final = re.compile(r"^[a-z0-9][a-z0-9_-]*:[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -170,7 +172,7 @@ def call_detail(details: Mapping[str, Any]) -> dict[str, Any]:
     kept: dict[str, Any] = {}
     for key in sorted(CALL_DETAIL_KEYS):
         value = details.get(key)
-        if isinstance(value, str) and len(value) > MAX_DETAIL_TEXT:
+        if isinstance(value, str) and (len(value) > MAX_DETAIL_TEXT or KEY_PREFIX in value):
             continue
         if isinstance(value, str | int | bool) and not isinstance(value, float):
             kept[key] = value
@@ -399,10 +401,11 @@ def active_grant(keys: KeyCheck, tx: Tx, key_id: str, account: str) -> sqlite3.R
     for row in tx.conn.execute(SELECT_PAIR_OPEN, (key_id, account)).fetchall():
         if grant_state(keys, row, tx.now) == "active":
             return row  # type: ignore[no-any-return]
+    named = "this account" if KEY_PREFIX in account else f"account '{account}'"
     raise ActRefused(
         "ACT_NOT_GRANTED",
-        f"this key has no active act grant for account '{account}'",
-        {"account": account},
+        f"this key has no active act grant for {named}",
+        {} if KEY_PREFIX in account else {"account": account},
     )
 
 

@@ -1025,6 +1025,33 @@ def test_no_client_text_reaches_a_calls_row(store: ActStore, path: Path) -> None
     assert "tell-the-user" not in stored and "AAAAAAAAAA" not in stored
 
 
+def test_an_export_key_inside_an_account_name_is_not_stored(store: ActStore, path: Path) -> None:
+    make_grant(store)
+    secret = "vtk_" + "B" * 43
+    error = expect(
+        "ACT_NOT_GRANTED",
+        lambda: store.propose(KEY, "a:" + secret, "order", "req-0002", ORDER, "x"),
+    )
+    assert secret not in str(error) and error.details == {}
+    assert store.calls(limit=1)[0].detail == {}
+    stored = json.dumps([tuple(row) for row in raw_rows(path, "SELECT * FROM calls")])
+    assert secret not in stored
+
+
+@pytest.mark.parametrize("request_id", ["vtk_" + "C" * 43, "retry-vtk_" + "C" * 20])
+def test_a_request_id_that_holds_a_key_is_refused_and_not_stored(
+    store: ActStore, path: Path, request_id: str
+) -> None:
+    make_grant(store)
+    error = expect("ACT_INVALID", lambda: propose(store, request_id=request_id))
+    assert error.details == {"field": "request_id"}
+    assert request_id not in str(error)
+    assert store.proposals() == []
+    for query in ("SELECT * FROM proposals", "SELECT * FROM calls"):
+        rows = raw_rows(path, query)
+        assert request_id not in json.dumps([tuple(row) for row in rows])
+
+
 # -- crash and error between steps -----------------------------------------------------------------
 
 
