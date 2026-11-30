@@ -26,6 +26,7 @@ from vector_trading.connectors.models import (
     OrderRequest,
     OrderStatus,
     OrderType,
+    Side,
     TimeInForce,
 )
 from vector_trading.connectors.service import AccountRef, ConnectorService
@@ -50,6 +51,7 @@ from vector_trading.services.execution.journal import (
 from vector_trading.services.execution.models import (
     Child,
     ChildState,
+    Decision,
     Finish,
     History,
     ParentOrder,
@@ -67,6 +69,11 @@ from vector_trading.services.execution.plan import (
     largest_workable_n,
     validate_plan,
 )
+from vector_trading.services.execution.plugins import (
+    BUILTIN_PACKAGE,
+    algo_package,
+    check_external_plan,
+)
 from vector_trading.services.execution.source import (
     MarketSource,
     max_quote_age,
@@ -79,6 +86,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_PAGES = 1000
 _TOUCH_ALGOS = frozenset({"best-bid-ask"})
+_DECISIONS = frozenset({Send, Wait, Finish, Refuse})
 _OPEN = frozenset(
     {
         OrderStatus.PENDING,
@@ -136,7 +144,11 @@ class ExecutionRuntime:
             )
         algo.validate(parent, constraints)
         slices = self._plan(algo, planner, parent, constraints, history)
-        validate_plan(parent, slices, algo.name)
+        package = algo_package(parent.algo)
+        if package == BUILTIN_PACKAGE:
+            validate_plan(parent, slices, algo.name)
+        else:
+            slices = check_external_plan(package, parent, slices, validate_plan)
         digest = content_hash(parent, slices)
         journal = ExecJournal(journal_path(self.home, ref.connector, ref.account))
         rows = journal.read(parent.parent_id)
@@ -235,9 +247,11 @@ class ExecutionRuntime:
                 remaining_qty=parent.qty,
                 next_index=index,
             )
-            decision = algo.decide(step_snapshot, state)
+            decision = self._decided(parent, algo.decide(step_snapshot, state))
             if isinstance(decision, Wait):
-                decision = algo.decide(replace(snapshot, at=decision.until), state)
+                decision = self._decided(
+                    parent, algo.decide(replace(snapshot, at=decision.until), state)
+                )
             if isinstance(decision, Refuse):
                 self._skip_remaining(
                     report,
@@ -409,7 +423,7 @@ class ExecutionRuntime:
                 remaining_qty=parent.qty - filled,
                 next_index=index,
             )
-            decision = algo.decide(snapshot, state)
+            decision = self._decided(parent, algo.decide(snapshot, state))
             if isinstance(decision, Wait):
                 if decision.until <= snapshot.at:
                     raise ExecutionParam(
@@ -647,32 +661,77 @@ class ExecutionRuntime:
             note=f"exec:{parent.parent_id}",
         )
 
+    def _decided(self, parent: ParentOrder, decision: object) -> Decision:
+        """The algorithm's decision, refused with ``EXEC_PLUGIN`` unless it is one of the four."""
+        if type(decision) not in _DECISIONS:
+            raise ExecutionPluginError(
+                f"algorithm '{parent.algo}' returned a {type(decision).__name__}, not Send, "
+                "Wait, Finish or Refuse; nothing was submitted.",
+                details={
+                    "algo": parent.algo,
+                    "package": algo_package(parent.algo),
+                    "reason": "decision",
+                },
+            )
+        return decision  # type: ignore[return-value]
+
     def _check_child(
         self, parent: ParentOrder, child: Child, slices: tuple[Slice, ...], index: int
     ) -> None:
+        details = {"algo": parent.algo, "package": algo_package(parent.algo)}
+        if type(child) is not Child or type(child.qty) is not Decimal:
+            raise ExecutionPluginError(
+                f"algorithm '{parent.algo}' sent a {type(child).__name__} that is not a plain "
+                "Child.",
+                details={**details, "reason": "plan deviation"},
+            )
+        if child.price is not None and type(child.price) is not Decimal:
+            raise ExecutionPluginError(
+                f"algorithm '{parent.algo}' priced child {child.index} with a "
+                f"{type(child.price).__name__}.",
+                details={**details, "reason": "price rule"},
+            )
         if index >= len(slices):
             raise ExecutionPluginError(
                 f"algorithm '{parent.algo}' sent a child after its plan.",
-                details={"algo": parent.algo, "package": "builtin", "reason": "extra slice"},
+                details={**details, "reason": "extra slice"},
             )
         slice_ = slices[index]
         if child.index != index or child.qty != slice_.qty:
             raise ExecutionPluginError(
                 f"algorithm '{parent.algo}' sent child {child.index} qty {child.qty}, "
                 f"but the plan says slice {index} qty {slice_.qty}.",
-                details={"algo": parent.algo, "package": "builtin", "reason": "plan deviation"},
+                details={**details, "reason": "plan deviation"},
             )
         wants_market = slice_.price_rule is PriceRule.MARKET
         if (child.order_type is OrderType.MARKET) != wants_market:
             raise ExecutionPluginError(
                 f"algorithm '{parent.algo}' sent {child.order_type.value} for a "
                 f"{slice_.price_rule.value} slice.",
-                details={"algo": parent.algo, "package": "builtin", "reason": "price rule"},
+                details={**details, "reason": "price rule"},
             )
         if wants_market and child.price is not None:
             raise ExecutionPluginError(
                 f"algorithm '{parent.algo}' priced a MARKET child.",
-                details={"algo": parent.algo, "package": "builtin", "reason": "price rule"},
+                details={**details, "reason": "price rule"},
+            )
+        if child.price is None:
+            return
+        if slice_.price is not None and child.price != slice_.price:
+            raise ExecutionPluginError(
+                f"algorithm '{parent.algo}' priced child {index} at {child.price}, but the plan "
+                f"says {slice_.price}.",
+                details={**details, "reason": "price rule"},
+            )
+        limit = parent.limit_price
+        worse = limit is not None and (
+            child.price > limit if parent.side is Side.BUY else child.price < limit
+        )
+        if worse:
+            raise ExecutionPluginError(
+                f"algorithm '{parent.algo}' priced child {index} at {child.price}, worse than "
+                f"the parent limit {limit}.",
+                details={**details, "reason": "price rule"},
             )
 
     async def _cancel_own(

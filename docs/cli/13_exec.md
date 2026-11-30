@@ -15,7 +15,7 @@ the report.
 
 ```text
 vth exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
-             --algo market|limit|best-bid-ask|twap|vwap --window START/END
+             --algo market|limit|best-bid-ask|twap|vwap|<installed> --window START/END
              [--interval 5m] [--limit-price D] [--parent-id ID]
              [--touch join|take] [--lookback-days N] [--fallback twap]
              [--max-quote-age-seconds 5] [--dry-run|--live] [--json]
@@ -33,7 +33,7 @@ the command.
 | `--symbol` | required | The instrument, exactly as the connector lists it. |
 | `--side` | required | `buy` or `sell` (case-insensitive). |
 | `--qty` | required | The parent quantity as a decimal; it must be a multiple of the instrument's `step_size`. Never rounded silently. |
-| `--algo` | required | `market`, `limit`, `best-bid-ask`, `twap` or `vwap`. A typo is `EXEC_PARAM` naming every valid algorithm. |
+| `--algo` | required | `market`, `limit`, `best-bid-ask`, `twap` or `vwap`, or an algorithm an installed package adds (§11). A typo is `EXEC_PARAM` naming every valid algorithm, built in or installed. |
 | `--window` | required | `START/END`, ISO 8601 UTC, whole seconds; `END` after `START`. Naive input is UTC. |
 | `--interval` | none | The slice interval: `<n>s`, `<n>m`, `<n>h`, `<n>d`, or a whole number of seconds. Required by `twap`, `vwap` and `best-bid-ask`; ignored by `market` and `limit`. |
 | `--limit-price` | none | The limit price of `limit`, or the cap of `best-bid-ask`, `twap` and `vwap` (never worse). On the instrument's `tick_size`. `market` refuses it. |
@@ -296,3 +296,51 @@ terminal-only prompt does not exist here; the command never prompts.
 The report is also the input to the next step: a `parent_id` and attempt from a dry run can be rerun
 with `--live` unchanged, and the slice ids repeat, so the venue answers a duplicate instead of placing
 a second order.
+
+## 11. External algorithms
+
+An installed package adds algorithms through the entry point group `vector_trading.execution`
+([Spec 35](../../specs/35_EXECUTION_MODEL.md) §12). The value is an `ExecutionAlgo` instance, a
+class (created with no arguments) or a zero-argument callable returning those or a list of them:
+
+```toml
+[project.entry-points."vector_trading.execution"]
+my-algos = "my_algos:algorithms"
+```
+
+`--algo <name>` looks for a built-in first, so a run of `market`, `limit`, `best-bid-ask`, `twap` or
+`vwap` never imports a package. Any other name loads every installed entry point, in name order, and
+checks each one before anything is planned:
+
+- before the package's code runs, `lint_algo` reads every `.py` file of the entry point's top-level
+  module or package; after loading, it also reads the file that defines each algorithm's class;
+- `name` matches `[a-z0-9-]+` and is not a built-in name or another package's name;
+- `version` is a non-empty string and `contract_revision` is the core's `EXEC_CONTRACT_REVISION`
+  (`1`);
+- `options_schema` maps `[a-z0-9_]+` keys to `int`, `decimal`, `str` or `enum`, and `validate`,
+  `plan` and `decide` are callable.
+
+`lint_algo` refuses an import of `vector_trading.connectors`, `httpx`, `socket`, `time` or `random`
+or of a submodule (a from-import is checked as its joined target, a relative one from the package
+it sits in, and a constant `__import__` or `importlib.import_module` too), and any use of an
+attribute named `now`, `utcnow` or `today`.
+
+Any failure, including an import error or an exception raised while loading, is `EXEC_PLUGIN`
+(exit `1`) with `details` `package`, `algo` (when known) and `reason`. The message names the package
+and the exception class or the offending `file:line`; it never carries a traceback or the
+exception's own text. One broken package refuses every installed algorithm until it is fixed or
+uninstalled; built-in runs are unaffected.
+
+During the run the runtime holds the package to its plan: a plan that is not a tuple of `Slice`,
+does not sum to `qty` or leaves the window, a decision that is not `Send`, `Wait`, `Finish` or
+`Refuse`, or a child whose index, quantity, order type or price departs from the plan (or is worse
+than the parent's limit) is `EXEC_PLUGIN` before that child reaches the service. Every child still
+goes through `ConnectorService.submit`, so the dry-run default, `--live`, the caps, the halt file and
+the deterministic client ids apply to an installed algorithm exactly as to a built-in. The command
+passes only the `--touch`, `--lookback-days` and `--fallback` options, so an installed algorithm that
+needs another option cannot be run from the command yet.
+
+**`lint_algo` is a review gate, not a sandbox.** An installed package runs in the same process as
+the command: a dynamic import with a computed name, `getattr`, `exec` or a C extension gets past it,
+and so does any module the algorithm imports from outside its own package. Install only packages
+you have reviewed.
