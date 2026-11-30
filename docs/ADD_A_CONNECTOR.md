@@ -88,8 +88,8 @@ host is distinct. A LIVE-only class declares `environments=(LIVE,)`, a non-empty
   upgrade the package, never to pick a winner.
 - Run the generated `testing.py` in the half's own suite, then `make check`. The suite includes
   behaviours 22 (hosts and markers), 27 (one copy of the mapping) and 28 (the environment fence).
-- `pbt connectors show <id>` prints one line per half with its environment, side, module and
-  version. `pbt connectors add <id>:a --env live` with only the core half installed raises
+- `vth connectors show <id>` prints one line per half with its environment, side, module and
+  version. `vth connectors add <id>:a --env live` with only the core half installed raises
   `CONNECTOR_ENVIRONMENT_UNAVAILABLE` with zero network and names the distribution to install.
 - Delete nothing from the template because it "looks unused": every `# REQ:` tag has a mutation
   case in `tests/python/test_venue_template.py`, and deleting a tagged line turns the generated

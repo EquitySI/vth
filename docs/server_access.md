@@ -1,6 +1,6 @@
 # Server access: host names, other sites and reads
 
-`pbt serve` and `pbt ui` start a server that runs your alpha code and has no login. It binds
+`vth serve` and `vth ui` start a server that runs your alpha code and has no login. It binds
 `127.0.0.1` unless you pass `--host` with `--allow-remote`. On top of that, a guard in front of
 every route refuses requests that a web page could send on your behalf: a host name the server was
 not given, a page from another site, and, in local mode, a cross-site read of `/api/`. This page
@@ -16,7 +16,7 @@ the server.
 
 Each request goes through three checks, in this order. The first one that refuses answers.
 
-| Check | Local mode (`pbt serve`, `pbt ui`) | Remote mode (`pbt serve --remote`) |
+| Check | Local mode (`vth serve`, `vth ui`) | Remote mode (`vth serve --remote`) |
 |---|---|---|
 | `Host` | exactly one valid `Host`; the name is any IP address, `localhost` or a listed name; the port is not compared | exactly one valid `Host`; any name |
 | `Origin` | none, the server's own origin, `http://localhost:5173`, `http://127.0.0.1:5173` or a listed origin | none, or the server's own origin |
@@ -41,15 +41,15 @@ So, in local mode, with no option:
 
 Local mode only:
 
-| Option of `pbt serve` (repeatable) | Variable (comma list) | An entry is |
+| Option of `vth serve` (repeatable) | Variable (comma list) | An entry is |
 |---|---|---|
 | `--allow-host NAME` | `VT_ALLOWED_HOSTS` | an exact host name: no wildcard, no leading dot, no port, no scheme |
 | `--allow-origin URL` | `VT_ALLOWED_ORIGINS` | an exact `http://host[:port]` or `https://host[:port]`: no path, never `null` |
 
 ```bash
-pbt serve --host 0.0.0.0 --allow-remote --allow-host mypc.local
-VT_ALLOWED_HOSTS=mypc.local,vt.example.lan pbt serve --host 0.0.0.0 --allow-remote
-pbt serve --allow-origin https://dash.example.lan
+vth serve --host 0.0.0.0 --allow-remote --allow-host mypc.local
+VT_ALLOWED_HOSTS=mypc.local,vt.example.lan vth serve --host 0.0.0.0 --allow-remote
+vth serve --allow-origin https://dash.example.lan
 ```
 
 * `serve` merges the options with the variables, checks every entry and stops before it binds if
@@ -58,7 +58,7 @@ pbt serve --allow-origin https://dash.example.lan
   An IP address or `localhost` in the host list is accepted and changes nothing.
 * After its first line, `serve` prints what it allows, for example:
   `  answers to: localhost, any IP address, mypc.local; web pages: same origin, Vite dev; cross-site reads of /api/ refused`.
-* `pbt ui` has no options for this; it reads the two variables. A bad value stops the server with
+* `vth ui` has no options for this; it reads the two variables. A bad value stops the server with
   a `ConfigError` when it starts.
 * A listed origin is also added to the server's CORS list.
 * `--remote` refuses both options ("--allow-host and --allow-origin are only allowed without
@@ -71,18 +71,18 @@ page as its own.
 The refusal tells you what to run. A name that is not listed gets 400 `HOST_NOT_ALLOWED`:
 
 ```text
-this server does not answer to the host name 'mypc.local'; to use it, start it with: pbt serve --allow-host mypc.local
+this server does not answer to the host name 'mypc.local'; to use it, start it with: vth serve --allow-host mypc.local
 ```
 
 A page on an origin that is not listed gets 403 `ORIGIN_NOT_ALLOWED`:
 
 ```text
-this server takes no requests from pages on https://dash.example.lan; to allow it, start it with: pbt serve --allow-origin https://dash.example.lan
+this server takes no requests from pages on https://dash.example.lan; to allow it, start it with: vth serve --allow-origin https://dash.example.lan
 ```
 
 ## LAN, containers and proxies
 
-* **LAN by IP address** (`pbt serve --host 0.0.0.0 --allow-remote`): works with no option. Reads of
+* **LAN by IP address** (`vth serve --host 0.0.0.0 --allow-remote`): works with no option. Reads of
   `/api/` from scripts need `X-Requested-By` (next section).
 * **LAN by name**: add `--allow-host NAME`.
 * **Container** (`compose.yaml`): the server is published on `127.0.0.1:8000` only, which works as
@@ -179,7 +179,7 @@ What this means in practice:
 
 ## Remote mode
 
-`pbt serve --remote` is for the phone app. The device token is the boundary, so the server does not
+`vth serve --remote` is for the phone app. The device token is the boundary, so the server does not
 check host names (phones pair by name) and has no read rule. It still refuses a missing, repeated or
 malformed `Host` with 400, and any `Origin` other than its own with 403: "remote mode takes no
 requests from web pages". Every refusal, except one of `GET /healthz`, writes a line to
@@ -219,8 +219,8 @@ warning, up to 100, then logs "further refused requests are not logged" and stop
 ## Upgrade older installs and images
 
 A server from before this guard checks neither `Host` nor `Origin`. You can tell from the startup
-output of local `pbt serve` (without `--remote`): such a server prints no `answers to:` line there.
-`pbt ui` and remote mode never print the line. On such a server, a page on another site can upload
+output of local `vth serve` (without `--remote`; `pbt serve` on an install from before the rename): <!-- legacy name until 0.3.0 -->
+such a server prints no `answers to:` line there. `vth ui` and remote mode never print the line. On such a server, a page on another site can upload
 or replace a dataset, sync the data store and cancel jobs, and a page that rebinds a name to your
 machine can run any gateway command.
 With FastAPI below 0.132, which reads a body with no content type as JSON, any web page can also

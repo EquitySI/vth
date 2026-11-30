@@ -5,7 +5,7 @@ The CLI stores every `backtest`, `compare` and `optimize` run in one SQLite file
 data** that lets UI work proceed while the backend CLI is still being built.
 
 Authority: [Spec 12](../specs/12_OPTIMIZATION_AND_SNAPSHOTS.md) §5. CLI commands that read it:
-[`pbt runs`](cli/03_runs.md) and the `backtest`/`optimize` commands ([02](cli/02_run_commands.md)).
+[`vth runs`](cli/03_runs.md) and the `backtest`/`optimize` commands ([02](cli/02_run_commands.md)).
 
 ## 1. Files
 
@@ -106,9 +106,9 @@ computed from the seeded equity and trades with the definitions of
 row) but trades and equity are only loosely tied, and nothing here says anything about any strategy.
 Every seeded run has a note that starts with `[smoke] `, so `--purge` removes exactly these rows and real
 runs are never touched. The referenced data files (`data/sample_crypto_panel.parquet`, hourly, and
-`data/sample_crypto_daily.parquet`, daily) use fictional symbols `SYM01USDT`...; the daily file is
-a label only and does not exist yet. Datasets are **files**, not database rows, so the Datasets page
-needs `pbt data list` or a mock.
+`data/sample_crypto_daily.parquet`, daily) use fictional symbols `SYM01USDT`...; both are labels
+only, and neither file is in `data/`. Datasets are **files**, not database rows, so the Datasets page
+needs `vth data list` or a mock.
 
 ### What is seeded
 
@@ -184,6 +184,6 @@ points.
 ## 6. Handing over to the real implementation
 
 The backend task `OPT-01` and its follow-ups (`SnapshotStore`, [Spec 12](../specs/12_OPTIMIZATION_AND_SNAPSHOTS.md) §5.4)
-must read and write exactly this schema. Once `pbt backtest` and `pbt optimize` work, run
+must read and write exactly this schema. Once `vth backtest` and `vth optimize` work, run
 `python scripts/seed_smoke_data.py --purge` and let real runs replace the smoke data. If the schema has
 to change, add `0002_*.sql`; do not edit `0001_init.sql`.
