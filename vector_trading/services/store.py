@@ -1,4 +1,6 @@
-"""The run store: one SQLite file (Spec 26 section 5.3). Series payloads are compressed JSON."""
+"""The run store: one SQLite file (Spec 26 section 5.3). A series payload is Parquet for a table
+and zlib of its JSON otherwise; ``run_series.format`` names which (``services/series.py``), and
+an equity table may carry a chart index in ``run_series.chart`` (version 3)."""
 
 from __future__ import annotations
 
@@ -6,7 +8,6 @@ import json
 import secrets
 import sqlite3
 import threading
-import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -15,7 +16,7 @@ from typing import Any
 
 from vector_trading.errors import ConfigError, StoreError
 from vector_trading.fence import refuse_alpha_code
-from vector_trading.services.series import compressed
+from vector_trading.services import series as series_forms
 from vector_trading.services.store_columns import STEP_COLUMNS as STEP_COLUMNS
 from vector_trading.services.store_columns import STEP_METRICS as STEP_METRICS
 from vector_trading.services.store_columns import STEP_TEST_METRICS as STEP_TEST_METRICS
@@ -333,7 +334,7 @@ class Store:
     ) -> None:
         """The end update of a run (Spec 12 section 5.1, step 2) in one transaction: its state
         and results, its series, its artifacts and its ``run_steps`` rows."""
-        blobs = compressed(series or {})
+        blobs = series_forms.encoded(series or {})
         with self._tx() as c:
             c.execute(
                 "UPDATE runs SET state=?, duration_ms=?, metrics_json=?, diagnostics_json=?, "
@@ -348,10 +349,11 @@ class Store:
                     run_id,
                 ),
             )
-            for name, blob in blobs:
+            for name, blob, fmt, chart in blobs:
                 c.execute(
-                    "INSERT OR REPLACE INTO run_series (run_id, name, payload) VALUES (?,?,?)",
-                    (run_id, name, blob),
+                    "INSERT OR REPLACE INTO run_series (run_id, name, payload, format, chart) "
+                    "VALUES (?,?,?,?,?)",
+                    (run_id, name, blob, fmt, chart),
                 )
             for params_hash, variant, artifact_type, fmt, data in artifacts or []:
                 c.execute(
@@ -491,12 +493,40 @@ class Store:
         ]
 
     def get_series(self, run_id: str, name: str) -> Any | None:
+        """The values of a stored series as they were stored, or None."""
+        return self._series(run_id, name, series_forms.decoded)
+
+    def get_series_table(self, run_id: str, name: str) -> Any | None:
+        """A stored series as ``series.table`` reads it: a ``DataFrame`` for a table stored as
+        Parquet, else its values; None when there is none."""
+        return self._series(run_id, name, series_forms.table)
+
+    def get_series_chart(self, run_id: str, name: str) -> bytes | None:
+        """The chart index stored with a series (``series.chart_of``), or None."""
         with self._tx() as c:
             found = self._resolve(c, run_id)
             row = c.execute(
-                "SELECT payload FROM run_series WHERE run_id=? AND name=?", (found, name)
+                "SELECT chart FROM run_series WHERE run_id=? AND name=?", (found, name)
             ).fetchone()
-        return json.loads(zlib.decompress(row["payload"])) if row else None
+        return bytes(row["chart"]) if row and row["chart"] is not None else None
+
+    def _series(self, run_id: str, name: str, read: Any) -> Any | None:
+        with self._tx() as c:
+            found = self._resolve(c, run_id)
+            row = c.execute(
+                "SELECT payload, format FROM run_series WHERE run_id=? AND name=?", (found, name)
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            return read(row["payload"], row["format"])
+        except ValueError as exc:
+            if row["format"] in (None, series_forms.JSON, series_forms.PARQUET):
+                raise
+            raise StoreError(
+                f"run '{found}' stores its series '{name}' in the format '{row['format']}', "
+                "which this version of the store cannot read. Upgrade vector-trading."
+            ) from exc
 
     def list_steps(
         self,

@@ -48,7 +48,7 @@ they stay until the tests in `tests/api` that use them move to the service or CL
 | 5 | **Errors have one shape** (section 7) and map the error tree of [Spec 03 section 9](03_DATA_MODEL_AND_CONTRACTS.md). |
 | 6 | **Local, single user.** The server binds `127.0.0.1` by default, has no login, runs the user's own alpha code and refuses a foreign Host or Origin and, in local mode, cross-site reads of `/api/` (section 4.7); on `/api/v1/export/` an export key decides instead ([Spec 38](38_LIVE_EXPORT.md)). Alpha files are written only inside the alphas directory, with validated names (section 5.2). Binding to another address needs `--allow-remote` and prints a warning. |
 | 7 | **Numbers cross the wire as JSON numbers; a missing value is `null`** (never `NaN`). Times are ISO-8601 UTC strings with `Z`. Money and prices are not rounded by the server. |
-| 8 | **Large series are downsampled on request** (`max_points`), by a rule that keeps the first and last point and the extremes of each bucket. |
+| 8 | **Large series are downsampled on request** (`max_points`), by a rule that keeps the first and last point and the extremes of each bucket. The equity route answers a run with a stored chart index (Spec 12 section 5.3, version 3) with buckets rounded up to whole blocks of 64 rows, read from that index, when a bucket holds at least 1,024 rows; otherwise it keeps exactly the rows of the rule. |
 
 ## 3. Python package layout
 
@@ -501,7 +501,8 @@ One SQLite file, `<VT_HOME>/data/vt.sqlite` or the file `VT_DB_PATH` names, in W
 has the version 1 tables of [Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.3: `runs` (id,
 kind, alpha, source_hash, dataset, dataset_fingerprint, profile, state, created, duration_ms,
 request_json, metrics_json, diagnostics_json, events_json, error) and `run_series` (run_id, name,
-payload as zlib-compressed JSON: equity, trades, positions, or the steps of an optimization). The
+payload as zlib-compressed JSON, or Parquet for a table from version 3 on: equity, trades,
+positions, or the steps of an optimization). The
 contract (D-96, not built) adds version 2: `schema_migrations`, the `runs` columns config_hash,
 config_json and engine_version, and the tables `run_steps` and `run_artifacts`. Under it, numbered
 SQL files in `vector_trading/services/migrations/` are applied when the store opens; a database without
