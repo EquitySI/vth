@@ -812,9 +812,7 @@ def test_an_unknown_set_by_finish_is_final(store: ActStore) -> None:
 
 
 def test_revoke_lists_what_it_cannot_stop(store: ActStore) -> None:
-    grant = make_grant(
-        store, max_pending=5, max_orders_per_day=10, max_notional_per_day="1000000"
-    )
+    grant = make_grant(store, max_pending=5, max_orders_per_day=10, max_notional_per_day="1000000")
     gtc = propose(store, request_id="req-0001", tif="GTC")
     day = propose(store, request_id="req-0002", tif="DAY")
     ioc = propose(store, request_id="req-0003", tif="IOC")
