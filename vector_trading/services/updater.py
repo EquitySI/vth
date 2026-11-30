@@ -4,9 +4,11 @@ Owns three things: how this copy was installed (:func:`detect_install_mode`), wh
 release exists (:func:`check_update`, cached in memory for 15 minutes) and, for a wheel
 installation only, downloading and installing it (:func:`install_update`). A source checkout and
 the frozen desktop sidecar are never modified. A download starts at a release-asset URL of the
-project's own repository and may be redirected only to GitHub's asset hosts. A wheel is installed
-only when the release's ``SHA256SUMS.txt`` names it and its SHA256 matches; a release without that
-file is refused before any download. pip is given the downloaded file, never a URL.
+project's own repository and may be redirected only to GitHub's asset hosts. With no pinned
+release key an install is refused before any request; otherwise nothing is installed unless a pinned
+key signed the release's ``SHA256SUMS.txt`` for this version and the wheel and the lock match it
+(``release_trust``). pip gets one file written here, with every file named by hash. An older release
+is never installed, and a new process checks the installed version after pip.
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ from typing import Any
 import httpx
 
 from vector_trading.errors import ConfigError, DataError
+from vector_trading.services import release_keys, release_trust
+from vector_trading.services.release_trust import MAX_LOCK_BYTES, MAX_SIGNATURE_BYTES
 from vector_trading.services.sources.base import USER_AGENT, Http, NotFound
 from vector_trading.version import __version__
 
@@ -44,7 +48,7 @@ __all__ = [
 REPOSITORY = "EquitySI/vth-oss"
 RELEASES_API = f"https://api.github.com/repos/{REPOSITORY}/releases"
 DISTRIBUTION = "vector-trading"
-CHECKSUMS_NAME = "SHA256SUMS.txt"
+CHECKSUMS_NAME = release_trust.CHECKSUMS_NAME
 CACHE_TTL_SECONDS = 15 * 60.0
 
 #: The only path under ``github.com`` a download may start at.
@@ -56,6 +60,11 @@ MAX_REDIRECTS = 5
 MAX_WHEEL_BYTES = 500 * 1024 * 1024
 MAX_CHECKSUMS_BYTES = 1024 * 1024
 PIP_TIMEOUT_SECONDS = 900.0
+NO_KEY_MESSAGE = (
+    "this build of vth has no release signing key, so it cannot check who published a release; "
+    'nothing was downloaded. Install a release by hand: see "Verify a release" in the security '
+    "policy of the repository."
+)
 
 FROZEN_MESSAGE = "Desktop app updates are handled natively by the Desktop updater."
 EDITABLE_MESSAGE = "Source checkout detected: run git pull and make install."
@@ -69,7 +78,6 @@ _WHEEL_NAME = re.compile(
     r"^vector_trading-[A-Za-z0-9_.+]+(?:-\d[A-Za-z0-9_.]*)?"
     r"-(?P<python>[a-z0-9_.]+)-(?P<abi>[a-z0-9_.]+)-(?P<platform>[A-Za-z0-9_.]+)\.whl$"
 )
-_SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
 
 Progress = Callable[[str, float, str], None]
 Version = tuple[tuple[int, ...], tuple[str, ...]]
@@ -348,13 +356,7 @@ def _download(
 
 def _expected_sha256(text: str, name: str) -> str:
     """The digest of ``name`` in a ``sha256sum`` listing; no entry or two digests is an error."""
-    found = set()
-    for line in text.splitlines():
-        parts = line.split(maxsplit=1)
-        if len(parts) != 2 or not _SHA256.match(parts[0]):
-            continue
-        if parts[1].strip().removeprefix("*").removeprefix("./") == name:
-            found.add(parts[0].lower())
+    found = release_trust.listed_digests(text).get(name, set())
     if len(found) > 1:
         raise DataError(
             f"{CHECKSUMS_NAME} lists {name} with different digests, so it cannot be verified; "
@@ -434,19 +436,21 @@ def install_update(
     """Download and install the newest release into this interpreter (wheel installations only).
 
     ``progress(stage, percent, label)`` reports ``checking``, ``downloading``, ``verifying``,
-    ``installing`` and ``done``. ``force`` asks GitHub again and reinstalls the newest release
-    even when it is not newer; it never overrides the install-mode guards. ``cancel`` stops the
-    work up to the start of pip, which is not interrupted.
+    ``installing`` and ``done``. ``force`` asks GitHub again and reinstalls the newest release when
+    it is this version; an older release is never installed, and ``force`` never overrides the
+    install-mode guards. ``cancel`` stops the work up to the start of pip, which is not interrupted.
 
     Raises:
         ConfigError: an untrusted address, an unusable asset name or a second concurrent update.
-        DataError: no matching wheel, a failed download, a wrong checksum or a pip failure.
+        DataError: no key, an older release, no wheel, a failed download, check or pip run.
     """
     mode = detect_install_mode()
     if mode == "frozen_sidecar":
         return _outcome(False, __version__, mode, FROZEN_MESSAGE)
     if mode == "editable_git":
         return _outcome(False, __version__, mode, EDITABLE_MESSAGE)
+    if not release_keys.RELEASE_KEYS:  # read at call time: the tests pin their own keys
+        raise DataError(NO_KEY_MESSAGE)
     if not _install_lock.acquire(blocking=False):
         raise ConfigError("an update is already running. Wait for it to finish.")
     try:
@@ -454,10 +458,20 @@ def install_update(
         report("checking", 5.0, "looking for the newest release")
         status = check_update(http, force=force, include_prerelease=include_prerelease)
         latest = status["latest_version"]
+        if latest is not None and compare_versions(latest, __version__) < 0:
+            raise DataError(
+                f"the newest release {latest} is older than this version {__version__}; vth never "
+                "installs an older version. Nothing was installed."
+            )
         if latest is None or not (status["update_available"] or force):
             report("done", 100.0, "nothing to install")
             return _outcome(False, __version__, mode, f"Already up to date ({__version__}).")
-        result = _install_release(status["assets"], latest, report, cancel, transport, run)
+        try:
+            result = _install_release(status["assets"], latest, report, cancel, transport, run)
+        except release_trust.UntrustedRelease as exc:
+            raise DataError(
+                f"{exc} Nothing was installed. Report it to the maintainers of the release."
+            ) from exc
         clear_cache()
         report("done", 100.0, f"installed {latest}")
         return _outcome(True, latest, mode, result)
@@ -473,78 +487,114 @@ def _install_release(
     transport: httpx.BaseTransport | None,
     run: Callable[..., Any],
 ) -> str:
-    """Download, verify and pip-install the wheel of ``version``; returns the final message.
-
-    Nothing is installed unless ``SHA256SUMS.txt`` of the release names the wheel with the digest
-    of the downloaded file. The listing is read before the wheel is downloaded.
-    """
+    """Check the signature, then the lock, then the wheel, then pip-install; returns the message."""
+    lock_name, signature_name = release_trust.LOCK_NAME, release_trust.SIGNATURE_NAME
     wheel = _select_wheel(assets, version)
-    sums = _checksums_asset(assets, version, wheel["name"])
-    for asset in (wheel, sums):  # reject a bad address before any request
+    sums, signature, lock = (
+        _one_asset(assets, version, name, wheel["name"])
+        for name in (CHECKSUMS_NAME, signature_name, lock_name)
+    )
+    for asset in (wheel, sums, signature, lock):  # reject a bad address before any request
         if not is_trusted_asset_url(asset["url"]):
             raise _untrusted(asset["url"])
 
     def on_bytes(size: int, total: int) -> None:
         share = min(size / total, 1.0) if total else 0.0
-        report("downloading", 10.0 + 55.0 * share, wheel["name"])
+        report("downloading", 15.0 + 50.0 * share, wheel["name"])
 
     with tempfile.TemporaryDirectory(prefix="vt-update-") as folder, _asset_client(transport) as c:
-        # The name matched _WHEEL_NAME, which has no path separator.
-        path = Path(folder) / wheel["name"]
-        listing = Path(folder) / CHECKSUMS_NAME
+        root = Path(folder)
+        path = root / wheel["name"]  # the name matched _WHEEL_NAME, which has no path separator
         report("downloading", 10.0, CHECKSUMS_NAME)
-        _download(c, sums["url"], listing, MAX_CHECKSUMS_BYTES, cancel)
-        expected = _expected_sha256(listing.read_text(errors="replace"), wheel["name"])
-        report("downloading", 10.0, wheel["name"])
+        _download(c, sums["url"], root / CHECKSUMS_NAME, MAX_CHECKSUMS_BYTES, cancel)
+        _download(c, signature["url"], root / signature_name, MAX_SIGNATURE_BYTES, cancel)
+        report("downloading", 12.0, "checking the release signature")
+        listing = (root / CHECKSUMS_NAME).read_bytes()
+        key_id = release_trust.verify_checksums(
+            listing, (root / signature_name).read_bytes(), version, release_keys.RELEASE_KEYS
+        )
+        text = listing.decode("utf-8", errors="replace")
+        expected, expected_lock = (_expected_sha256(text, n) for n in (wheel["name"], lock_name))
+        report("downloading", 14.0, lock_name)
+        actual = _download(c, lock["url"], root / lock_name, MAX_LOCK_BYTES, cancel)
+        _same_digest(lock_name, expected_lock, actual)
+        pins = release_trust.parse_lock((root / lock_name).read_text("utf-8", errors="replace"))
+        report("downloading", 15.0, wheel["name"])
         actual = _download(c, wheel["url"], path, MAX_WHEEL_BYTES, cancel, on_bytes)
         report("verifying", 70.0, "checking the download")
-        if actual != expected:
-            raise DataError(
-                f"checksum mismatch for {wheel['name']}: expected {expected}, got {actual}. "
-                "Nothing was installed; retry the download."
-            )
+        _same_digest(wheel["name"], expected, actual)
+        requirements = root / "requirements.txt"
+        requirements.write_text(release_trust.render_requirements(pins, path, actual, DISTRIBUTION))
         if cancel is not None:
             cancel.check()
-        report("installing", 80.0, f"pip install {wheel['name']}")
-        _pip_install(path, reinstall=compare_versions(version, __version__) == 0, run=run)
-    return f"Installed {version}. Restart pbt to use it. SHA256 verified."
+        report("installing", 80.0, f"pip install {wheel['name']} and {len(pins)} pinned files")
+        _pip_install(requirements, reinstall=compare_versions(version, __version__) == 0, run=run)
+        report("installing", 95.0, "checking the installed version")
+        _check_installed(version, run)
+    return (
+        f"Installed {version}. Restart vth to use it. Signed by release key {key_id}; the wheel "
+        "and every dependency matched their SHA256."
+    )
 
 
-def _checksums_asset(assets: list[dict[str, Any]], version: str, wheel: str) -> dict[str, Any]:
-    """The one ``SHA256SUMS.txt`` of the release; none or several is an error."""
-    found = [a for a in assets if a["name"] == CHECKSUMS_NAME]
+def _same_digest(name: str, expected: str, actual: str) -> None:
+    if actual != expected:
+        raise DataError(
+            f"checksum mismatch for {name}: expected {expected}, got {actual}. "
+            "Nothing was installed; retry the download."
+        )
+
+
+def _one_asset(assets: list[dict[str, Any]], version: str, name: str, wheel: str) -> dict[str, Any]:
+    """The one asset ``name`` of the release; none or several is an error."""
+    found = [a for a in assets if a["name"] == name]
     if len(found) > 1:
         raise DataError(
-            f"release {version} has more than one {CHECKSUMS_NAME}, so {wheel} cannot be "
+            f"release {version} has more than one {name}, so {wheel} cannot be "
             "verified; nothing was installed. Report it to the maintainers of the release."
         )
     if not found:
         raise DataError(
-            f"release {version} has no {CHECKSUMS_NAME}, so {wheel} cannot be verified; "
+            f"release {version} has no {name}, so {wheel} cannot be verified; "
             "nothing was installed. Wait for a release that publishes it, or download the wheel "
             "from the release page, check it yourself and install it with pip."
         )
     return found[0]
 
 
-def _pip_install(wheel: Path, *, reinstall: bool, run: Callable[..., Any]) -> None:
-    command = [sys.executable, "-m", "pip", "install", "--upgrade"]
-    if reinstall:  # pip skips a wheel whose version is already installed
-        command += ["--force-reinstall", "--no-deps"]
-    command.append(str(wheel))
+def _run(run: Callable[..., Any], command: list[str], timeout: float, what: str) -> Any:
     try:
-        done = run(
-            command, capture_output=True, text=True, timeout=PIP_TIMEOUT_SECONDS, check=False
-        )
+        return run(command, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as exc:
         raise DataError(
-            f"pip did not finish in {PIP_TIMEOUT_SECONDS:.0f} s. Check the network and retry."
+            f"{what} did not finish in {timeout:.0f} s. Check the network and retry."
         ) from exc
     except OSError as exc:
-        raise DataError(f"cannot start pip with {sys.executable}: {exc}.") from exc
+        raise DataError(f"cannot start {what} with {sys.executable}: {exc}.") from exc
+
+
+def _pip_install(requirements: Path, *, reinstall: bool, run: Callable[..., Any]) -> None:
+    command = release_trust.pip_install_command(sys.executable, requirements, reinstall=reinstall)
+    done = _run(run, command, PIP_TIMEOUT_SECONDS, "pip")
     if done.returncode != 0:
         tail = "\n".join((done.stderr or done.stdout or "").strip().splitlines()[-5:])
         raise DataError(
             f"pip failed with exit code {done.returncode}: {tail}\n"
-            f"Install the release with the tool that installed {DISTRIBUTION}."
+            "pip may have installed part of the pinned files; run `vth update install` again, "
+            "which installs the same files. If vth no longer starts, install the release by hand "
+            '(security policy, "Verify a release").'
+        )
+
+
+def _check_installed(version: str, run: Callable[..., Any]) -> None:
+    """Ask a new process of this Python its version: a pip setting can install elsewhere."""
+    command = [sys.executable, "-c", release_trust.INSTALLED_VERSION_CODE]
+    done = _run(run, command, 60.0, "the version check")
+    found = (done.stdout or "").strip()[:80] if done.returncode == 0 else ""
+    if _parse_version(found) is None or _parse_version(found) != _parse_version(version):
+        raise DataError(
+            f"pip reported success, but this Python ({sys.executable}) still runs "
+            f"{DISTRIBUTION} {found or 'unknown'}, not {version}. A pip target, prefix or user "
+            "setting (see `python -m pip config list`) sends installs elsewhere; remove it and run "
+            "`vth update install` again."
         )
