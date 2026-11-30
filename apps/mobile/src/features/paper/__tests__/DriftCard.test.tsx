@@ -6,9 +6,64 @@ import type { LiveDrift } from "../../../api/types";
 import { argv } from "../../../api/argv";
 import { en } from "../../../i18n/en";
 import { vi } from "../../../i18n/vi";
-import { DriftCard, formatBps } from "../DriftCard";
+import { DriftCard, formatBps, formatBpsUnit, formatLocalTime, formatRate } from "../DriftCard";
 
 const UNKNOWN = { measured: 0, mean_bps: null, weighted_bps: null, worst_bps: null };
+const NOT_STORED = "unknown: fills not stored";
+const READ_THROUGH = "2024-01-11T00:59:00Z";
+const METRIC_KEYS = ["implementation_shortfall_bps", "fill_rate", "fee_delta", "tracking_error_bps"] as const;
+
+/** The `fills` block with a fill journal: every key present (`vt.live.drift.v1`). */
+function journal(over: Partial<LiveDrift["fills"]> = {}): LiveDrift["fills"] {
+  return {
+    state: "read",
+    reason: null,
+    implementation_shortfall_bps: 12.5,
+    fill_rate: 0.75,
+    fee_delta: -1.25,
+    tracking_error_bps: 3,
+    reasons: { implementation_shortfall_bps: null, fill_rate: null, fee_delta: null, tracking_error_bps: null },
+    read_through: READ_THROUGH,
+    since: "2024-01-10T00:00:00Z",
+    cursor: "5",
+    stored: 4,
+    unreadable_lines: 0,
+    unmatched: 0,
+    orders_read: 2,
+    orders_not_read: 0,
+    profile: "binance-spot",
+    next: null,
+    ...over,
+  };
+}
+
+function withFills(fills: LiveDrift["fills"], shortfall: number | null = 10, fillRate: number | null = 1): LiveDrift {
+  return report({
+    fills,
+    symbols: [
+      {
+        symbol: "BTCUSDT", orders: 1, sent: 1, measured: 1, mean_bps: 100, weighted_bps: 100, worst_bps: 100,
+        latency_median_ms: 40, alert: true, shortfall_bps: shortfall, fill_rate: fillRate,
+      },
+    ],
+  });
+}
+
+async function mount(data: unknown) {
+  const { run, transport } = transportFor({ ok: true, schema: "vt.live.drift.v1", data });
+  const screen = await render(
+    <ThemeProvider>
+      <DriftCard transport={transport} />
+    </ThemeProvider>
+  );
+  await screen.findByTestId("drift-fill-state");
+  return { run, screen };
+}
+
+/** Every string rendered in a Text, joined: no "undefined" or "NaN" may appear. */
+function allText(screen: Awaited<ReturnType<typeof render>>): string {
+  return JSON.stringify(screen.toJSON());
+}
 
 function report(over: Partial<LiveDrift> = {}): LiveDrift {
   return {
@@ -73,15 +128,119 @@ describe("DriftCard (issue 250)", () => {
     expect(run).toHaveBeenCalledWith(argv.liveDrift("fake:main"));
   });
 
-  it("reads every fill metric as unknown, never zero", async () => {
-    const { transport } = transportFor({ ok: true, schema: "vt.live.drift.v1", data: report() });
-    const { findAllByText, queryByText } = await render(
-      <ThemeProvider>
-        <DriftCard transport={transport} />
-      </ThemeProvider>
+  it("without a fill journal reads every fill metric as unknown with the reason, never zero", async () => {
+    const data = report();
+    data.symbols[0] = { ...data.symbols[0]!, shortfall_bps: null, fill_rate: null };
+    const { screen } = await mount(data);
+    for (const key of METRIC_KEYS) {
+      expect(screen.getByTestId(`drift-${key}`).props.children).toBe(NOT_STORED);
+    }
+    expect(screen.getByTestId("drift-fill-state")).toHaveTextContent(en.drift.fillStateUnknown);
+    expect(screen.queryByTestId("drift-read-through")).toBeNull();
+    expect(screen.queryByTestId("drift-next")).toBeNull();
+    expect(screen.getByTestId("drift-symbol-shortfall-BTCUSDT").props.children).toBe(en.drift.stateUnknown);
+    expect(screen.getByTestId("drift-symbol-fill-rate-BTCUSDT").props.children).toBe(en.drift.stateUnknown);
+    expect(screen.queryByText(/0\.00 bps|0\.0%/)).toBeNull();
+  });
+
+  it("shows each fill metric with its unit, the read state and read_through in local time", async () => {
+    const { screen } = await mount(withFills(journal()));
+    expect(screen.getByTestId("drift-fill-state")).toHaveTextContent(en.drift.fillStateRead);
+    expect(screen.getByTestId("drift-implementation_shortfall_bps").props.children).toBe("+12.50 bps");
+    expect(screen.getByTestId("drift-fill_rate").props.children).toBe("75.0%");
+    expect(screen.getByTestId("drift-fee_delta").props.children).toBe("-1.25 bps");
+    expect(screen.getByTestId("drift-tracking_error_bps").props.children).toBe("3.00 bps");
+    expect(screen.getByTestId("drift-read-through").props.children).toBe(new Date(READ_THROUGH).toLocaleString());
+    expect(screen.getByTestId("drift-symbol-shortfall-BTCUSDT").props.children).toBe("+10.00 bps");
+    expect(screen.getByTestId("drift-symbol-fill-rate-BTCUSDT").props.children).toBe("100.0%");
+    expect(screen.queryByTestId("drift-next")).toBeNull();
+    expect(allText(screen)).not.toMatch(/undefined|NaN/);
+  });
+
+  it("shows a real zero fill rate as 0.0%, not unknown", async () => {
+    const { screen } = await mount(withFills(journal({ fill_rate: 0 }), null, 0));
+    expect(screen.getByTestId("drift-fill_rate").props.children).toBe("0.0%");
+    expect(screen.getByTestId("drift-symbol-fill-rate-BTCUSDT").props.children).toBe("0.0%");
+    expect(screen.getByTestId("drift-symbol-shortfall-BTCUSDT").props.children).toBe(en.drift.stateUnknown);
+  });
+
+  it("shows a null metric as unknown with its own reason while the state is read", async () => {
+    const { screen } = await mount(
+      withFills(
+        journal({
+          implementation_shortfall_bps: null,
+          fee_delta: null,
+          tracking_error_bps: null,
+          reasons: {
+            implementation_shortfall_bps: "no filled order whose fills were read",
+            fill_rate: null,
+            fee_delta: "fee delta unknown for 1 filled orders (no price for BNB)",
+            tracking_error_bps: "fewer than 2 decision bars with filled orders",
+          },
+        })
+      )
     );
-    expect(await findAllByText(en.drift.unknownFills)).toHaveLength(4);
-    expect(queryByText("+0.00")).toBeNull();
+    expect(screen.getByTestId("drift-implementation_shortfall_bps").props.children).toBe(
+      "unknown: no filled order whose fills were read"
+    );
+    expect(screen.getByTestId("drift-fee_delta").props.children).toBe(
+      "unknown: fee delta unknown for 1 filled orders (no price for BNB)"
+    );
+    expect(screen.getByTestId("drift-tracking_error_bps").props.children).toBe(
+      "unknown: fewer than 2 decision bars with filled orders"
+    );
+    expect(screen.getByTestId("drift-fill_rate").props.children).toBe("75.0%");
+  });
+
+  it("shows the stale state, its reason and the next command as selectable text only", async () => {
+    const next = "vth connectors fills fake:main --since 5";
+    const reason = "fills read through 2024-01-11T00:59:00Z, less than 60 s after the newest order";
+    const { run, screen } = await mount(
+      withFills(
+        journal({
+          state: "stale",
+          reason,
+          fill_rate: null,
+          reasons: {
+            implementation_shortfall_bps: null,
+            fill_rate: "1 sent orders not read (not settled)",
+            fee_delta: null,
+            tracking_error_bps: null,
+          },
+          next,
+        })
+      )
+    );
+    expect(screen.getByTestId("drift-fill-state")).toHaveTextContent(en.drift.fillStateStale);
+    expect(screen.getByTestId("drift-fill-reason").props.children).toBe(reason);
+    const command = screen.getByTestId("drift-next");
+    expect(command.props.children).toBe(next);
+    expect(command.props.selectable).toBe(true);
+    expect(command.props.onPress).toBeUndefined();
+    expect(screen.getByTestId("drift-fill_rate").props.children).toBe("unknown: 1 sent orders not read (not settled)");
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows no next command and an unknown read_through when the report has neither", async () => {
+    const { screen } = await mount(
+      withFills(journal({ state: "stale", reason: "the fill state has no read_through", read_through: null, next: null }))
+    );
+    expect(screen.getByTestId("drift-read-through").props.children).toBe(en.drift.stateUnknown);
+    expect(screen.queryByTestId("drift-next")).toBeNull();
+  });
+
+  it("reads an older server's report (six fill keys, no symbol fill keys) without undefined or NaN", async () => {
+    const { screen } = await mount(report());
+    expect(allText(screen)).not.toMatch(/undefined|NaN/);
+    expect(screen.getByTestId("drift-fill_rate").props.children).toBe(NOT_STORED);
+    expect(screen.getByTestId("drift-symbol-fill-rate-BTCUSDT").props.children).toBe(en.drift.stateUnknown);
+  });
+
+  it("formats bps with the unit, a fraction as percent and an unreadable time as received", () => {
+    expect(formatBpsUnit(-0.5)).toBe("-0.50 bps");
+    expect(formatBpsUnit(2, false)).toBe("2.00 bps");
+    expect(formatRate(1)).toBe("100.0%");
+    expect(formatLocalTime("not a time")).toBe("not a time");
   });
 
   it("shows a dash and no alert when nothing could be measured", async () => {
@@ -129,6 +288,9 @@ describe("DriftCard (issue 250)", () => {
 
   it("keeps quant terms in English in Vietnamese", () => {
     expect(vi.drift.title).toBe("Drift & slippage");
-    expect(vi.drift.unknownFills).toBe(en.drift.unknownFills);
+    expect(vi.drift.fillRate).toBe("Fill rate");
+    expect(vi.drift.shortfall).toBe("Implementation shortfall");
+    expect(vi.drift.fillStateStale).toBe("stale");
+    expect(vi.drift.unknownWhy("x")).toBe(en.drift.unknownWhy("x"));
   });
 });
