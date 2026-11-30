@@ -283,11 +283,78 @@ def test_continuations_comments_and_markers() -> None:
         f"foo==1.0 ; python_version > '3' --no-binary foo --hash=sha256:{HASH}",
         f"vector-trading==9.0.0 --hash=sha256:{HASH}",
         f"Vector_Trading==9.0.0 --hash=sha256:{HASH}",
+        # forms pip's requirements parser reads differently
+        "# note \\\n--no-binary=:all:",
+        f"foo==1.0 ; os_name == 'posix' -r other.txt --hash=sha256:{HASH}",
+        f"foo==1.0 ; os_name == 'posix' -e. --hash=sha256:{HASH}",
+        f"foo==1.0\t--hash=sha256:{HASH}",
+        f"foo==1.0 \\ \n    --hash=sha256:{HASH}",
+        f"foo==1.0 --hash=sha256:{HASH} \\ ",
     ],
 )
 def test_a_forbidden_lock_line_is_refused(line: str) -> None:
     with pytest.raises(UntrustedRelease):
         parse_lock(f"ok==1.0 --hash=sha256:{HASH}\n{line}\n")
+
+
+def test_a_comment_never_continues_and_ends_a_continuation() -> None:
+    pins = parse_lock(f"ok==1.0 --hash=sha256:{HASH}\n# note \\\nevil==6.6 --hash=sha256:{HASH}\n")
+    assert [pin.name for pin in pins] == ["ok", "evil"]  # as pip reads it
+    with pytest.raises(UntrustedRelease):
+        parse_lock(f"ok==1.0 --hash=sha256:{HASH} \\\n# note\n")
+
+
+def test_a_continuation_joins_without_a_space() -> None:
+    (pin,) = parse_lock(f"ok==1.0 ; sys_platform != 'win\\\n32' --hash=sha256:{HASH}\n")
+    assert pin.marker == "sys_platform != 'win32'"  # as pip reads it
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "# coding: utf-7\n",
+        "# -*- coding: unicode_escape -*-\n",
+        "#\n# vim: set fileencoding=utf-7 :\n",
+        "# a\r# coding: utf-7\r",
+        "# caf\u00e9\n",
+        "\ufeff# header\n",
+        "# a\u2028b\n",
+    ],
+)
+def test_a_lock_pip_could_decode_differently_is_refused(header: str) -> None:
+    with pytest.raises(UntrustedRelease):
+        parse_lock(f"{header}ok==1.0 --hash=sha256:{HASH}\n")
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        ".zip",
+        ".whl",
+        ".tar",
+        ".tar.gz",
+        ".tgz",
+        ".tar.bz2",
+        ".tbz",
+        ".tar.xz",
+        ".txz",
+        ".tlz",
+        ".tar.lz",
+        ".tar.lzma",
+        ".TAR.GZ",
+    ],
+)
+def test_a_version_pip_reads_as_an_archive_file_is_refused(ending: str) -> None:
+    with pytest.raises(UntrustedRelease, match="URL or a path"):
+        parse_lock(f"ok==1{ending} --hash=sha256:{HASH}\n")
+
+
+def test_a_refused_lock_echoes_at_most_80_characters_of_a_name() -> None:
+    name = "a" * 5000
+    with pytest.raises(UntrustedRelease, match="twice") as caught:
+        parse_lock(f"{name}==1.0 --hash=sha256:{HASH}\n{name}==2.0 --hash=sha256:{HASH}\n")
+    assert "a" * 80 in str(caught.value)
+    assert "a" * 81 not in str(caught.value)
 
 
 def test_one_name_twice_needs_a_marker_on_each() -> None:

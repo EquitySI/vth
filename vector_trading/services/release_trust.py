@@ -66,8 +66,25 @@ _SHOWN = 80
 
 _PIN = re.compile(
     r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>[A-Za-z0-9.!+_-]+)"
-    r"(?:\s*;\s*(?P<marker>[A-Za-z0-9_ .<>=!~'\"()-]+?))?"
-    r"(?P<hashes>(?:\s+--hash=sha256:[0-9a-fA-F]{64})+)\s*$"
+    r"(?: *; *(?P<marker>[A-Za-z0-9_ .<>=!~'\"()-]+?))?"
+    r"(?P<hashes>(?: +--hash=sha256:[0-9a-fA-F]{64})+)$"
+)
+# pip takes the codec of a requirements file from such a declaration.
+_CODING = re.compile(r"coding[:=]\s*[-\w.]")
+# A ``name==version`` with one of these endings is to pip a local file, which it installs.
+_ARCHIVE_ENDINGS = (
+    ".zip",
+    ".whl",
+    ".tar",
+    ".tar.gz",
+    ".tgz",
+    ".tar.bz2",
+    ".tbz",
+    ".tar.xz",
+    ".txz",
+    ".tlz",
+    ".tar.lz",
+    ".tar.lzma",
 )
 _HASH = re.compile(r"--hash=sha256:([0-9a-fA-F]{64})")
 _SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -219,14 +236,18 @@ def _canonical(name: str) -> str:
 
 
 def _logical_lines(text: str) -> list[str]:
-    """Lines with ``\\`` continuations joined, without blank and comment lines."""
+    """Lines joined as pip joins them, without blank and comment lines.
+
+    A line ending in ``\\`` continues unless it is a comment; a comment line ends a continuation.
+    """
     joined: list[str] = []
     current = ""
     for line in text.splitlines():
-        if line.rstrip().endswith("\\"):
-            current += line.rstrip()[:-1] + " "
+        comment = line.lstrip().startswith("#")
+        if line.endswith("\\") and not comment:
+            current += line.strip("\\")
             continue
-        current += line
+        current += f" {line}" if comment else line
         if current.strip() and not current.lstrip().startswith("#"):
             joined.append(current.strip())
         current = ""
@@ -247,8 +268,11 @@ def _pin(line: str) -> Pin:
             f"{LOCK_NAME} has a line that is not 'name==version [; marker] "
             f"--hash=sha256:<hex>': '{shown}'."
         )
+    if f"{found['name']}=={found['version']}".lower().endswith(_ARCHIVE_ENDINGS):
+        raise UntrustedRelease(f"{LOCK_NAME} may not name a URL or a path: '{shown}'.")
     marker = found["marker"]
-    if marker is not None and "--" in marker:
+    # pip ends the requirement at the first word that starts with "-": the rest are options.
+    if marker is not None and ("--" in marker or any(w.startswith("-") for w in marker.split(" "))):
         raise UntrustedRelease(f"{LOCK_NAME} has an option inside a marker: '{shown}'.")
     hashes = tuple(h.lower() for h in _HASH.findall(found["hashes"]))
     return Pin(found["name"], found["version"], marker.strip() if marker else None, hashes)
@@ -259,11 +283,14 @@ def parse_lock(text: str) -> tuple[Pin, ...]:
 
     Raises:
         UntrustedRelease: an option line, a URL or path, an extra, another operator, a missing or
-            non-SHA256 hash, the app itself, a name twice without markers, or too many entries.
+            non-SHA256 hash, the app itself, a name twice without markers, too many entries,
+            text that is not ASCII, or a coding declaration.
     """
     if len(text.encode("utf-8")) > MAX_LOCK_BYTES:
         raise UntrustedRelease(f"{LOCK_NAME} is larger than {MAX_LOCK_BYTES} bytes.")
     pins = tuple(_pin(line) for line in _logical_lines(text))
+    if not text.isascii() or _CODING.search(text):  # else pip may decode other text than this
+        raise UntrustedRelease(f"{LOCK_NAME} may hold only ASCII, and no coding declaration.")
     if len(pins) > MAX_PINS:
         raise UntrustedRelease(f"{LOCK_NAME} has more than {MAX_PINS} entries.")
     seen: dict[str, list[Pin]] = {}
@@ -273,7 +300,9 @@ def parse_lock(text: str) -> tuple[Pin, ...]:
         seen.setdefault(_canonical(pin.name), []).append(pin)
     for name, copies in seen.items():
         if len(copies) > 1 and any(pin.marker is None for pin in copies):
-            raise UntrustedRelease(f"{LOCK_NAME} pins {name} twice without a marker on each.")
+            raise UntrustedRelease(
+                f"{LOCK_NAME} pins {_shown(name)} twice without a marker on each."
+            )
     return pins
 
 

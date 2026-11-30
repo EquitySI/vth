@@ -145,29 +145,23 @@ def checker_with_keys(tmp_path: Path, keys: tuple[str, ...]) -> ModuleType:
     """``release_check`` reading a copy of the services whose ``RELEASE_KEYS`` is ``keys``."""
     services = tmp_path / "services"
     services.mkdir(parents=True)
-    source = ROOT / "vector_trading" / "services"
-    shutil.copy(source / "release_trust.py", services)
-    text = (source / "release_keys.py").read_text(encoding="utf-8")
-    shipped = "RELEASE_KEYS: Final[tuple[str, ...]] = ()"
-    assert shipped in text
-    (services / "release_keys.py").write_text(
-        text.replace(shipped, f"RELEASE_KEYS: Final[tuple[str, ...]] = {keys!r}"), encoding="utf-8"
-    )
+    shutil.copy(ROOT / "vector_trading" / "services" / "release_trust.py", services)
+    (services / "release_keys.py").write_text(f"RELEASE_KEYS = {keys!r}\n", encoding="utf-8")
     checker = script("release_check")
     checker.SERVICES = services
     return checker
 
 
-def test_keys_fails_with_the_shipped_empty_tuple() -> None:
-    assert release_keys.RELEASE_KEYS == ()
+def test_keys_on_the_shipped_tuple_fails_only_when_it_is_empty() -> None:
     done = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "release_check.py"), "keys"],
         capture_output=True,
         text=True,
         check=False,
     )
-    assert done.returncode == 1
-    assert "no release signing key is pinned (docs/releasing.md)" in done.stdout
+    assert done.returncode == (0 if release_keys.RELEASE_KEYS else 1), done.stdout
+    refused = "no release signing key is pinned (docs/releasing.md)" in done.stdout
+    assert refused is not bool(release_keys.RELEASE_KEYS)
 
 
 def test_keys_passes_exactly_when_a_key_is_pinned(
