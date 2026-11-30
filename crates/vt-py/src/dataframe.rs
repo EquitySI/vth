@@ -341,6 +341,21 @@ pub fn _panel_from_columns(
     Ok(PyDataFrame(df))
 }
 
+/// The `datetime` column of a panel as UTC nanoseconds, row by row. Internal: the look-ahead
+/// check copies a panel to its evaluation process with it, to the nanosecond (`to_list` gives
+/// microseconds).
+#[pyfunction]
+pub fn _datetime_ns(df: PyRef<'_, PyDataFrame>) -> VtPyResult<Vec<Option<i64>>> {
+    match df.0.column(COL_DATETIME)?.values()? {
+        Values::Datetime(ns) => Ok(ns),
+        other => Err(VtError::data(format!(
+            "column 'datetime' has type {}, not a datetime.",
+            other.dtype()
+        ))
+        .into()),
+    }
+}
+
 /// A table for [`panel_problems`] that keeps cells of the wrong type: a column whose non-null
 /// cells are all text stays text (the Rust rules decide which cells parse); otherwise
 /// `datetime` holds UTC nanoseconds or datetimes and every other column holds numbers.
