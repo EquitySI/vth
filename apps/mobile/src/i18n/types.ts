@@ -337,7 +337,13 @@ export interface Translations {
     fillRate: string;
     feeDelta: string;
     tracking: string;
-    unknownFills: string;
+    unknownWhy: (reason: string) => string;
+    fillState: string;
+    fillStateRead: string;
+    fillStateStale: string;
+    fillStateUnknown: string;
+    readThrough: string;
+    next: string;
   };
   connectors: {
     loadingAccounts: string;
