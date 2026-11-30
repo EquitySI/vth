@@ -10,6 +10,7 @@ import sys
 from typing import Any
 
 import typer
+from typer.core import TyperGroup
 
 from vector_trading.cli import runner
 from vector_trading.cli.commands import (
@@ -35,11 +36,72 @@ from vector_trading.cli.commands import (
 from vector_trading.cli.commands import exec as exec_
 from vector_trading.product import ALIAS_UNTIL, LEGACY_PROG, PRODUCT, PROG
 
+
+class _RootGroup(TyperGroup):
+    """The root group: each parameter of the tree builds its coercion on its first value."""
+
+    def __init__(self, **attrs: Any) -> None:
+        super().__init__(**attrs)
+        _defer_coercion(self)
+
+
+def _defer_coercion(command: Any) -> None:
+    """Gives every Typer parameter of ``command`` and its subcommands a :class:`_FirstValue`.
+
+    Typer builds a parameter's coercion, a pydantic ``TypeAdapter``, when the parameter is first
+    processed, even for a value of ``None`` that the coercion returns untouched; the first
+    adapter imports pydantic, which costs a run such as ``vth version`` more than its own work.
+    A Typer without these internals keeps its own behaviour.
+    """
+    try:
+        from typer._coercion import RuntimeParam, build_runtime_param
+        from typer.core import _TyperParameter
+    except ImportError:
+        return
+
+    class _FirstValue(RuntimeParam):
+        """Coerces as the parameter's own coercion does, built on the first value that is not
+        ``None`` (``RuntimeParam.coerce`` answers ``None`` before it coerces anything)."""
+
+        def _coerce_value(self, value: Any, param: Any, ctx: Any) -> Any:
+            built = build_runtime_param(param.type_descriptor)
+            param._runtime_param = built
+            return built._coerce_value(value, param=param, ctx=ctx)
+
+    def defer(param: Any) -> None:
+        if isinstance(param, _TyperParameter) and param._runtime_param is None:
+            descriptor = param.type_descriptor
+            param._runtime_param = _FirstValue(
+                parameter_info=descriptor.parameter_info, annotation=descriptor.annotation
+            )
+
+    def help_option_of(get_help_option: Any) -> Any:
+        """The command's ``--help`` option, made on its first use: deferred as well."""
+
+        def get(ctx: Any) -> Any:
+            option = get_help_option(ctx)
+            if option is not None:
+                defer(option)
+            return option
+
+        return get
+
+    def walk(node: Any) -> None:
+        for param in node.params:
+            defer(param)
+        node.get_help_option = help_option_of(node.get_help_option)
+        for sub in getattr(node, "commands", {}).values():
+            walk(sub)
+
+    walk(command)
+
+
 app = typer.Typer(
     name=PROG,
     help=f"{PRODUCT}: backtest alphas, manage data and run paper trading.",
     no_args_is_help=True,
     add_completion=False,
+    cls=_RootGroup,
 )
 
 core.add(app)
