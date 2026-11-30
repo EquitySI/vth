@@ -375,7 +375,10 @@ is sent anywhere, and nothing reads it to decide an order.
     the file is not written again: the first line is kept. A journal that is a symbolic link or not
     a regular file is not written.
   - `<connector>-<account>.fills.state.json`, replaced atomically after the lines are on disk:
-    `{"v": 1, "cursor", "anchor", "since", "read_through", "bytes"}`.
+    `{"v": 1, "cursor", "anchor", "since", "read_through", "bytes", "sha256", "excused"}`:
+    `bytes` and `sha256` are the length and SHA-256 of the journal's first bytes when the state was
+    written (whole lines), and `excused` the offsets of cut lines this code ended with a newline
+    before an append (a write cut by a crash).
   - `locks/<connector>-<account>.fills-lock`, apart from the account lock (section 5.6), so a read
     never waits for a submit. Its suffix is not `.lock`, so no account name can share it.
 - **Reader.** A line that is not complete JSON of this shape (a cut last line, another version,
@@ -412,6 +415,14 @@ is sent anywhere, and nothing reads it to decide an order.
   claim, and the next read from `null` rebuilds it. A journal shorter than `bytes` (cut or deleted)
   makes the state read the same way, so it never claims fills the journal lost. A state of another
   version is read as empty and left alone.
+- **Damaged line inside a claim.** `state()` reads the first `bytes` of the journal again. When
+  their SHA-256 differs, or one of their lines is unreadable and not in `excused`, it keeps
+  `cursor` and `anchor` but claims nothing (`since` and `read_through` `null`): a damaged line may
+  have held a fill of the window. An unreadable line written after the state is checked at the
+  next state write, which then claims nothing. A cut line this code ended is excused: the append
+  it belonged to wrote no state, so none of its fills was claimed, and its fills are stored again
+  by the next page that holds them. So one damaged line ends every later claim of that account
+  until a person moves the journal and the state file away; never edit a line in place.
 - **Failure.** A fills lock not free within 2 s, a disk error (full, read-only, permission) or any
   other error in the journal gives one warning, `fills of <account> were returned but not stored:
   <exception class>`, and the page is returned unchanged; the state never moves past a fill that is
@@ -425,11 +436,17 @@ is sent anywhere, and nothing reads it to decide an order.
   5.6. Not covered: fills no caller read (an account used only by `vth live run` has none); fills
   the venue no longer lists (older than the reaches above, a dnse day nobody read, a binance symbol
   the read does not poll); a venue that rewrites a fill under the same id (the first line stays);
-  two venue accounts that reuse one fill id under one account name; a journal rewritten by hand to
-  the same size, or edited before the offset a running process has read (it is read again only
-  when its size, file or last bytes change); a reader that reads while a page is being appended
-  can see the last line cut for that moment. Nothing rotates or trims the journal (about 250 bytes
+  two venue accounts that reuse one fill id under one account name; a line edited by hand into
+  another valid line (another quantity or price): the claim ends while the edit is in the covered
+  bytes, and the next state written by a process started after the edit covers the edited line; a
+  line damaged while a process runs is not stored again by that process (its tail cache checks
+  only the file, its size and its last 64 bytes), and the claim ends; a reader that reads while a
+  page is being appended can see the last line cut for that moment. Nothing rotates or trims the journal (about 250 bytes
   per fill). The reaches have not been checked against a real venue.
+- **Windows.** The journal is read with `lseek` and `read` only (no `pread`), `fchmod` and the
+  folder `fsync` are used on POSIX only, and `O_NOFOLLOW` is not available there, so a symbolic
+  link in place of the journal is followed. The lock is `msvcrt` (section 5.6). Not run on
+  Windows; a test runs the journal with `os.pread` and `os.fchmod` removed.
 
 ## 6. Errors (`errors.py`)
 
