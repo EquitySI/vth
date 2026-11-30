@@ -1,5 +1,6 @@
 """``alphas`` (library of alpha files) and ``editor`` (language support), Spec 28 section 4.2."""
 
+import json
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -425,6 +426,32 @@ def add(app: typer.Typer) -> None:
             "When on, the alpha code an AI changed in a chat turn runs as you, on this computer.",
         )
         return Result("vt.alphas.auto_eval.v1", {"enabled": on}, text)
+
+    @cmd(alphas_app, "eval-run", "vt.alphas.eval_run.v1", group="alphas", gateway=False)
+    def alphas_eval_run(
+        env: Env, turn_id: Annotated[str, typer.Argument(help="The turn to evaluate.")]
+    ) -> Result:
+        """Evaluate the queued alphas of one chat turn (started by chat send)."""
+        from vector_trading.services.alpha_eval.runner import run_turn
+
+        data = run_turn(env.settings, turn_id)
+        states = ", ".join(f"{k} {v}" for k, v in sorted(data.get("states", {}).items()))
+        return Result("vt.alphas.eval_run.v1", data, f"{data['records']} records {states}".strip())
+
+    @cmd(alphas_app, "eval-step", "vt.alphas.eval_step.v1", group="alphas", gateway=False)
+    def alphas_eval_step(env: Env) -> Result:
+        """Run one limited evaluation step in this home (started by eval-run)."""
+        from vector_trading.cli import runner
+        from vector_trading.services.alpha_eval.step import run_step
+
+        def code_of(exc: BaseException) -> str:
+            for base in type(exc).__mro__:
+                if base.__name__ in runner.ERROR_CODES:
+                    return runner.ERROR_CODES[base.__name__][0]
+            return "INTERNAL"
+
+        data = run_step(env.settings, code_of)
+        return Result("vt.alphas.eval_step.v1", data, json.dumps(data, sort_keys=True))
 
     # -- editor --------------------------------------------------------------------------------
 

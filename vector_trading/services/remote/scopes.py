@@ -278,6 +278,8 @@ REFUSED: frozenset[str] = frozenset(
         "alphas pool",
         "alphas evals",
         "alphas auto-eval",
+        "alphas eval-run",
+        "alphas eval-step",
         "editor complete",
         "editor hover",
         "editor signature",

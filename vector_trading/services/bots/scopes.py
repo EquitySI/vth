@@ -498,6 +498,8 @@ FATHER_DENY: frozenset[str] = frozenset(
         "bots schedules daemon",
         "bots schedules run-due",
         "alphas auto-eval",
+        "alphas eval-run",
+        "alphas eval-step",
     }
 )
 
