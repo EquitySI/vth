@@ -32,5 +32,8 @@ export interface StreamHandle {
 
 export interface Transport {
   run(argv: string[], options?: RunOptions): Promise<Envelope>;
+  /** A `chat send` stream is started detached: it keeps running on the PC when the connection drops (Spec 30 section 11). */
   stream(argv: string[], onEvent: (event: CliEvent) => void, options?: RunOptions): StreamHandle;
+  /** Re-attaches to a detached call of this phone and replays the events after `after` (Spec 30 section 11.5). */
+  attach?(callId: string, after: number, onEvent: (event: CliEvent) => void, options?: RunOptions): StreamHandle;
 }

@@ -14,6 +14,10 @@ export interface Turn {
   /** When the turn was sent and when it ended (ms); `null` for the idle turn of a screen. */
   startedAt: number | null;
   endedAt: number | null;
+  /** The highest `seq` of a detached call seen so far (Spec 30 section 11.4); 0 before any. */
+  lastSeq?: number;
+  /** The connection dropped and the phone is re-attaching to the call on the PC (section 11.5). */
+  reconnecting?: boolean;
 }
 
 /** The turn of a screen before anything was sent. */
@@ -43,7 +47,12 @@ export function reduce(turn: Turn, event: CliEvent, now: number = Date.now()): T
   if (isFinal(turn)) {
     return turn;
   }
-  const next = step(turn, event);
+  const seq = typeof event.seq === "number" ? event.seq : null;
+  if (seq !== null && seq <= (turn.lastSeq ?? 0)) {
+    return turn; // already applied before the connection dropped
+  }
+  const stepped = step(turn, event);
+  const next = seq === null ? stepped : { ...stepped, lastSeq: seq, reconnecting: false };
   return isFinal(next) ? { ...next, endedAt: now } : next;
 }
 
@@ -109,6 +118,11 @@ function step(turn: Turn, event: CliEvent): Turn {
   return turn;
 }
 
+/** The connection dropped while a detached call runs: keep the turn and re-attach (section 11.5). */
+export function reconnectTurn(turn: Turn): Turn {
+  return isFinal(turn) ? turn : { ...turn, reconnecting: true };
+}
+
 export function failTransport(turn: Turn, _error?: RemoteError, now: number = Date.now()): Turn {
   if (isFinal(turn)) {
     return turn;
@@ -118,5 +132,6 @@ export function failTransport(turn: Turn, _error?: RemoteError, now: number = Da
     phase: "failed",
     error: "Connection lost. The reply may still finish on the PC; pull to refresh.",
     endedAt: now,
+    reconnecting: false,
   };
 }

@@ -18,9 +18,19 @@ import { useI18n } from "../../i18n";
 import { useConnection } from "../../connection/provider";
 import { argv } from "../../api/argv";
 import type { ChatMessage, ChatSession } from "../../api/types";
-import type { StreamHandle } from "../../api/transport";
+import type { CliEvent, StreamHandle } from "../../api/transport";
 import { RemoteError } from "../../api/errors";
-import { idleTurn, initialTurn, isFinal, reduce, failTransport, stopTurn, type Turn } from "./reducer";
+import {
+  idleTurn,
+  initialTurn,
+  isFinal,
+  reconnectTurn,
+  reduce,
+  failTransport,
+  stopTurn,
+  type Turn,
+} from "./reducer";
+import { isRetryable, reattach } from "./reattach";
 import { TurnStatus } from "./TurnStatus";
 import { MarkdownMessage } from "./markdown";
 import { ChatPickers } from "./pickers";
@@ -54,6 +64,11 @@ export function SessionScreen() {
   const [turn, setTurn] = useState<Turn>(() => idleTurn(sessionId));
   const lastSentTextRef = useRef<string>("");
   const streamHandleRef = useRef<StreamHandle | null>(null);
+  // The detached call of the current turn, for a re-attach after a dropped connection (Spec 30 section 11).
+  const callIdRef = useRef<string | null>(null);
+  const lastSeqRef = useRef(0);
+  const stoppedRef = useRef(false);
+  const attachCancelRef = useRef<(() => Promise<void>) | null>(null);
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
 
   // Rename state
@@ -162,30 +177,60 @@ export function SessionScreen() {
         });
 
     let activeSessionId = currentSessionId;
+    callIdRef.current = null;
+    lastSeqRef.current = 0;
+    stoppedRef.current = false;
+    attachCancelRef.current = null;
+
+    const onEvent = (event: CliEvent) => {
+      if (!mountedRef.current) return;
+      if (event.event === "start" && typeof event.call_id === "string") {
+        callIdRef.current = event.call_id;
+      }
+      if (typeof event.seq === "number" && event.seq > lastSeqRef.current) {
+        lastSeqRef.current = event.seq;
+      }
+      let newSessionId: string | null = null;
+      setTurn((prev) => {
+        const next = reduce(prev, event);
+        if (next.sessionId && !activeSessionId) {
+          activeSessionId = next.sessionId;
+          newSessionId = next.sessionId;
+        }
+        return next;
+      });
+      if (newSessionId) {
+        setSessionId(newSessionId);
+        router.setParams({ session: newSessionId });
+      }
+    };
 
     try {
-      const handle = transport.stream(sendArgv, (event) => {
-        if (!mountedRef.current) return;
-        let newSessionId: string | null = null;
-        setTurn((prev) => {
-          const next = reduce(prev, event);
-          if (next.sessionId && !activeSessionId) {
-            activeSessionId = next.sessionId;
-            newSessionId = next.sessionId;
-          }
-          return next;
-        });
-        if (newSessionId) {
-          setSessionId(newSessionId);
-          router.setParams({ session: newSessionId });
-        }
-      });
+      const handle = transport.stream(sendArgv, onEvent);
       streamHandleRef.current = handle;
 
       await handle.done;
     } catch (err: any) {
       if (!mountedRef.current) return;
-      if (err instanceof RemoteError && err.kind !== "ABORTED") {
+      // A detached call (its events carry `seq`) keeps running on the PC: re-attach to it.
+      const callId = callIdRef.current;
+      const detached = lastSeqRef.current > 0;
+      if (callId !== null && detached && isRetryable(err) && !stoppedRef.current) {
+        setTurn((prev) => reconnectTurn(prev));
+        try {
+          await reattach(transport, callId, onEvent, {
+            lastSeq: () => lastSeqRef.current,
+            active: () => mountedRef.current && !stoppedRef.current,
+            onAttempt: (cancel) => {
+              attachCancelRef.current = cancel;
+            },
+          });
+        } catch (attachErr: any) {
+          if (mountedRef.current && attachErr instanceof RemoteError && attachErr.kind !== "ABORTED") {
+            setTurn((prev) => failTransport(prev, attachErr));
+          }
+        }
+      } else if (err instanceof RemoteError && err.kind !== "ABORTED") {
         setTurn((prev) => failTransport(prev, err));
       }
     } finally {
@@ -198,6 +243,10 @@ export function SessionScreen() {
   };
 
   const handleStop = async () => {
+    stoppedRef.current = true;
+    if (attachCancelRef.current) {
+      await attachCancelRef.current();
+    }
     if (streamHandleRef.current) {
       await streamHandleRef.current.cancel();
       if (!mountedRef.current) return;
@@ -446,6 +495,14 @@ export function SessionScreen() {
               ) : null}
 
               {/* Streaming Progress & Notice */}
+              {turn.reconnecting && !isFinal(turn) ? (
+                <Text
+                  style={[typography.caption, { color: colors.textSecondary, marginTop: spacing.sm }]}
+                  testID="turn-reconnecting"
+                >
+                  {t.chat.reconnecting}
+                </Text>
+              ) : null}
               {turn.phase === "streaming" || turn.phase === "sending" ? (
                 <View style={[styles.streamingNoticeRow, { marginTop: spacing.sm }]}>
                   <ActivityIndicator size="small" color={colors.primary} />

@@ -7,6 +7,7 @@ export type RemoteErrorKind =
   | "PAIR_RATE_LIMITED"
   | "TOO_MANY_CALLS"
   | "NOT_FOUND"
+  | "CALL_NOT_FOUND"
   | "INVALID_REQUEST"
   | "SERVER"
   | "BAD_RESPONSE"

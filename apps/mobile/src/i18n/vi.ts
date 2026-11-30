@@ -515,6 +515,7 @@ export const vi: Translations = {
     typing: "(đang nhập...)",
     stopped: "(đã dừng)",
     keepAppOpen: "Giữ ứng dụng mở cho đến khi phản hồi hoàn tất",
+    reconnecting: "Mất kết nối. Đang kết nối lại với phản hồi trên PC…",
     typeMessagePlaceholder: "Nhập tin nhắn...",
     harness: "Harness",
     model: "Model",
