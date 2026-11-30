@@ -2108,7 +2108,7 @@ Refusals, before the response starts:
 | Case | Answer |
 |---|---|
 | unknown, dropped, or not a detached call; a call of another device; a call of a revoked device | 404 `CALL_NOT_FOUND` (one answer for all, so a device cannot probe other devices' call ids) |
-| `attach` not matching `^c_[0-9a-f]{10}$`, `after < 0`, `after > L`, `argv` or `detach` given with `attach` | 422 `ConfigError` |
+| `attach` not matching `^c_[0-9a-f]{10}$`, `after < 0`, `after > L`, `argv`, `stdin` or `detach` given with `attach`, `after` without `attach`, neither `argv` nor `attach` | 422 `ConfigError` |
 | a revoked or unknown token | 401 `UNAUTHORIZED` from the middleware (3.2), as for every route |
 
 An attach does not start a call: it does not count toward the limit of 4 running calls (3.9).
@@ -2158,7 +2158,7 @@ Section 3.10 applies; `route` gains the value `attach`.
 | Request | Line |
 |---|---|
 | a detached call | one line with `route: "stream"` when the call ends, as today. `reason` is `null`, or `unattended`, `lifetime` or `revoked` when the server cancelled it. |
-| an attach | one line with `route: "attach"` when its response ends: `command` the call's command path, `status` 200, `ok` true. A refusal writes its line at once: `status`, `ok: false`, `code` (`CALL_NOT_FOUND`, `ConfigError`), `command` `null`. |
+| an attach | one line with `route: "attach"` when its response ends: `command` the call's command path, `status` 200, `ok` true. A refusal writes its line at once: `status`, `ok: false`, `code` (`CALL_NOT_FOUND`, or `ConfigError` for `after` past the end), `command` `null`. A body that fails validation (422 before the handler runs) writes no line, as for every route today. |
 | `detach` refused | `route: "stream"`, `status` 403, `code` `FORBIDDEN_COMMAND`, `reason` `detach` |
 | the 32 limit | `route: "stream"`, `status` 429, `code` `TOO_MANY_CALLS` |
 
