@@ -1,11 +1,12 @@
-# VectorTrading Documentation
+# Vector Trading Harness Documentation
 
 | Directory | Audience | Content |
 |---|---|---|
-| [`server_access.md`](server_access.md) | Users and operators of `pbt serve` | Who can reach the server, how to allow a host name or an origin, proxies, refused reads of `/api/`, the stated gaps, and upgrading older installs |
+| [`MIGRATING_TO_VTH.md`](MIGRATING_TO_VTH.md) | Existing users, after the rename | What to change for the new names: the `vth` command, links, bots, the terminal UI and desktop app, Docker Compose and repository URLs |
+| [`server_access.md`](server_access.md) | Users and operators of `vth serve` | Who can reach the server, how to allow a host name or an origin, proxies, refused reads of `/api/`, the stated gaps, and upgrading older installs |
 | [`live_export.md`](live_export.md) | Users who connect other apps or AI clients to `vth serve` | Export keys, the live stream for web pages and scripts, MCP, another machine, revoking and usage, and every field that leaves the app |
 | [`database.md`](database.md) | UI and backend developers | The snapshot database schema, how to apply it, and the synthetic smoke data |
-| [`cli/`](cli/README.md) | Developers and AI agents who **implement** or **drive** the `pbt` command line | Every command, flag, input, output (Markdown and JSON), exit code, schema and build rule |
+| [`cli/`](cli/README.md) | Developers and AI agents who **implement** or **drive** the `vth` command line | Every command, flag, input, output (text and JSON), exit code, schema and build rule |
 | [`ADD_A_CONNECTOR.md`](ADD_A_CONNECTOR.md) | Developers adding a venue | The three venue modes, the renderer command, what a half may override, and the review checklist |
 | [`venue-template/`](venue-template/REQUIREMENTS.md) | Developers adding a venue | The one-input template, its requirement tags and the mutation matrix that proves them |
 | [`releasing.md`](releasing.md) | The release owner and developers who change dependencies or release keys | The owner's offline signing key, signing and publishing a draft release, keeping the dependency lock with `make lock`, and key rotation, loss and compromise |
