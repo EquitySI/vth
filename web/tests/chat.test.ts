@@ -61,6 +61,8 @@ describe("chat command wrappers", () => {
               enabled: true,
               default_model: "gemini-3.8-flash-low",
               extra_args: [],
+              login_hint: null,
+              last_turn: null,
             },
           ],
         },
@@ -88,6 +90,8 @@ describe("chat command wrappers", () => {
           enabled: true,
           default_model: "gemini-3.8-flash-high",
           extra_args: ["--flag1", "--flag2"],
+          login_hint: null,
+          last_turn: null,
         },
       })),
     );

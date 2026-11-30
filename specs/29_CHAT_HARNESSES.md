@@ -297,6 +297,37 @@ Detection discovers CLIs without requiring manual configuration:
 - Verifies execution by running `<cli> --version` with a bounded timeout (2.0s). Never hangs.
 - Reports `detected: bool`, `path: str | None`, `version: str | None`.
 
+### 4.1 Sign-in Fields (`login_hint`, `last_turn`)
+
+Decided in D-99.
+
+Sign-in state is not probed: detection stays the `--version` call above, and vth never runs a login or status command of a harness CLI. Each `vt.chat.harnesses.v1` row (and the `vt.chat.harness_set.v1` result, which is the same row) carries two more fields:
+
+- `login_hint: string | null`: the command a person runs on the PC to sign the harness in. It is shown and copied, never run by vth. Only three harnesses have one: `codex` → `codex login`, `grok` → `grok login --device-code`, `devin` → `devin auth login`. Every other harness has `null` until its driver card verifies a command.
+- `last_turn: {ok: boolean, at: string, code: string | null, message: string | null} | null`: the stored outcome of the harness's last `chat send` turn. `at` is RFC 3339 UTC (`2026-11-30T09:15:00Z`). `null` when no turn was recorded.
+
+Which turns are recorded:
+1. Only a turn that reached the driver on a known, detected and enabled harness. A usage error, an unknown session, a harness that is not detected or is disabled, and a bot or schedule refusal record nothing.
+2. A turn that ends with a result records `{ok: true, code: null, message: null}`.
+3. A failed turn records `ok: false` and `code`, the error code of the CLI's error envelope (for example `CONFIG_ERROR`); an error that is not a vth error records `INTERNAL`.
+4. A cancelled or interrupted turn changes nothing.
+
+`message` holds only wording written by vth, otherwise `null`; it is never prompt, output or CLI text. It is built again from this fixed list of sentences, the current harness id `<h>` and one bounded number `<n>` (`-?[0-9]{1,6}`, or `[0-9]{1,6}(.[0-9]{1,3})?` for seconds):
+- `Harness '<h>' exited with code <n>`
+- `Harness '<h>' timed out after <n>s`
+- `Harness '<h>' failed`
+- `Harness '<h>' error`
+- `Failed to start harness '<h>'`
+- for `devin` only: `Devin CLI exited with code <n>` and `Devin is not logged in. Run 'devin auth login' to authenticate.`
+
+The error's text only chooses the sentence: it must start with the sentence for the current harness id, followed by `:` or the end of the text (the login sentence must match exactly, and `Failed to start harness` must name the harness's resolved path). No other character is copied, so a CLI text that imitates a sentence of another harness, or carries a longer number, stores `null`. A message is at most 200 characters. The error code is always kept.
+
+Storage: `<home>/chat/harness_status.json`, an object `{"<harness>": <last_turn>}`, written atomically like `harnesses.json` (§3 rule 2) through a temporary file `harness_status.json.tmp.<random>` in the same folder. It is a record, not configuration:
+- A missing, unreadable or malformed file (not JSON, not UTF-8, larger than 1 MiB, not an object, an unknown harness name or an entry of the wrong shape) reads as empty, and the next recorded turn rewrites it.
+- Reading checks a stored `message` the same way: anything that is not exactly one of the sentences above for that row's harness (an old or hand-edited file) reads as `null`, and the row keeps its shape.
+- Writing or reading it never changes a turn: when the folder is not writable or the disk fails, the turn's result, exit code and output are unchanged and `chat harnesses list` still lists every row.
+- Two sends in one process (the gateway) are serialised by a lock. Two processes that finish turns at the same time can lose one harness's update: the last writer wins.
+
 ---
 
 ## 5. Storage Contract (`chat.sqlite3`)
@@ -339,7 +370,7 @@ If `FTS5` is unavailable in the Python SQLite build, search gracefully falls bac
 
 When a user sends a prompt, VectorTrading passes the user's text unchanged to the agent CLI without any system prompt, prefix, or templating.
 
-When invoked with `--ndjson` or via `POST /api/v1/cli/stream`, `pbt chat send` emits NDJSON events:
+When invoked with `--ndjson` or via `POST /api/v1/cli/stream`, `pbt chat send` emits NDJSON events. The gateway stream carries `delta` with or without `--ndjson` in the argv. On the command line `delta` is printed only with `--ndjson`; plain output stays the reply text and `--json` output stays one JSON document:
 1. `{"event": "start", "session": {...}}`
 2. `{"event": "delta", "text": "..."}` (partial response tokens/chunks)
 3. `{"event": "result", "ok": true, "schema": "vt.chat.send.v1", "data": {"session": {...}, "message": {...}, "conversation_id": "...", "usage": {...}}}`
@@ -434,3 +465,5 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 - [x] CHAT-13: Grok Build driver (grok -p/models, streaming JSON protocol, session resume, unit tests) (Spec 29, Issue #39)
 - [x] CHAT-14: Qwen Code driver (qwen) integration, protocol definition, and unit tests (Spec 29, Issue #38)
 - [x] CHAT-15: Devin (Windsurf) driver (devin print/models, streaming protocol, session resume, unit tests) (Issue #37)
+- [x] HUI-01a/HUI-01b: `login_hint` and `last_turn` on harness rows, `harness_status.json`, `delta` on every gateway stream (§4.1, §6, D-99; Issues #504, #505)
+- [ ] HUI-01c/HUI-01d: web, desktop and phone chat that show these fields and send without `--ndjson` from the web (Issue #278)

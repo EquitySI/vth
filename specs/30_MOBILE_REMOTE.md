@@ -1698,11 +1698,14 @@ Acceptance:
 Why the send forms look like this (verified on `main`): with `--new` and two positionals the CLI
 uses the second positional as the text, so every text is sent unchanged, including `new`, `--new`,
 `-`, texts starting with `-` and leading or trailing spaces; with one positional the words `new`
-and `--new` are treated specially and `-` reads standard input. `--ndjson` is required: without it
-the gateway stream carries no `delta` events, only the final result.
+and `--new` are treated specially and `-` reads standard input. `--ndjson` is accepted but not needed: the
+gateway stream carries `delta` events with or without it (Spec 29 §6, D-99). The phone keeps the
+forms above, `--ndjson` included.
 
 Pickers: harnesses where `status === "ready" && detected && enabled` (the app never shows `path` or
-`extra_args`); the last used harness and model are kept in AsyncStorage (`vt.chat.harness`,
+`extra_args`). Planned for HUI-01d and not built yet: the picker lists every harness, and one that is
+not ready is disabled with its reason, "Set up on your PC" and its `login_hint` (Spec 29 §4.1). The
+phone runs nothing and edits nothing (M-9). The last used harness and model are kept in AsyncStorage (`vt.chat.harness`,
 `vt.chat.model.<harness>`). Model picker: `items` with the `source` badge ("live" or "static") and
 `note` under it; a "Custom model id" field (1 to 200 characters, must not start with `-`). Reasoning
 picker: hidden when `items` is empty; default "not set" (no `--reasoning`). Text input: multiline,
@@ -1710,11 +1713,12 @@ sent exactly as typed (no trim, no template); Send is disabled when the text is 
 whitespace or longer than 65 536 characters (a counter shows the length past 60 000).
 
 Real output (`vt.chat.harnesses.v1`, one item; status values are `ready`, `not_detected`,
-`disabled`, `planned`):
+`disabled`, `planned`; `login_hint` and `last_turn` are Spec 29 §4.1, `null` until set):
 
 ```json
 {"name":"claude","display_name":"Claude Code","status":"ready","detected":true,"path":"/home/user/bin/claude",
- "version":"9.9.9 (fake)","enabled":true,"default_model":"haiku","extra_args":[]}
+ "version":"9.9.9 (fake)","enabled":true,"default_model":"haiku","extra_args":[],"login_hint":null,
+ "last_turn":{"ok":false,"at":"2026-11-30T09:15:00Z","code":"CONFIG_ERROR","message":"Harness 'claude' exited with code 1"}}
 ```
 
 Real output (`vt.chat.models.v1`, one item) and (`vt.chat.reasoning.v1`):
@@ -1746,7 +1750,8 @@ not found.".
 
 ```ts
 export interface HarnessInfo { name: string; display_name: string; status: "ready" | "not_detected" | "disabled" | "planned";
-  detected: boolean; path: string | null; version: string | null; enabled: boolean; default_model: string; extra_args: string[] }
+  detected: boolean; path: string | null; version: string | null; enabled: boolean; default_model: string; extra_args: string[];
+  login_hint?: string | null; last_turn?: { ok: boolean; at: string; code: string | null; message: string | null } | null }
 export interface ModelInfo { id: string; name: string; description: string; is_default: boolean;
   reasoning_levels: string[]; source: string; reasoning: string }
 export interface ModelsResult { harness: string; items: ModelInfo[]; source: "live" | "static"; note: string | null }
