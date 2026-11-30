@@ -15,11 +15,12 @@ from vector_trading import _core, ta
 from vector_trading.errors import (
     AlphaNotFoundError,
     ConfigError,
-    LookaheadBiasError,
 )
 from vector_trading.host import combine, evaluate, get_alpha, load_source, registry, resolve_params
+from vector_trading.services import check as check_service
 from vector_trading.services import data as data_service
 from vector_trading.services import instruments as instruments_service
+from vector_trading.services import parity
 from vector_trading.services import profiles as profile_service
 from vector_trading.services import window as window_service
 from vector_trading.services.series import downsample
@@ -385,43 +386,6 @@ def dataset_for(settings: Settings, spec: Any, request: dict[str, Any]) -> str:
     raise ConfigError("a run needs a 'dataset'.")  # unreachable: require_data raised
 
 
-def precheck(
-    settings: Settings,
-    request: dict[str, Any],
-    config: _core.BacktestConfig,
-    panel: Any = None,
-    fingerprint: str | None = None,
-) -> int | None:
-    """The prefix test of Spec 06 on ``config.check_samples`` bars, before anything is simulated.
-    Returns the bars it sampled, or ``None`` when ``config.check`` is off or the panel is too
-    short to test. Raises :class:`LookaheadBiasError` when the alpha uses future data. ``panel``
-    and ``fingerprint``, when given, are the loaded window of ``request`` and the fingerprint of
-    its dataset (see :func:`check.run_check`)."""
-    if not config.check:
-        return None
-    from vector_trading.services import check as check_service
-
-    options = {"samples": config.check_samples, "lookback": False}
-    checked = {**request, "check": options}
-    if panel is None or fingerprint is None:
-        report = check_service.run_check(settings, checked)
-    else:
-        with check_service.loaded_window(panel, fingerprint):
-            report = check_service.run_check(settings, checked)
-    if report.prefix_status == "FAIL":
-        bad = report.prefix_mismatches[0]
-        raise LookaheadBiasError(
-            "Look-ahead pre-check: FAIL. The alpha uses future data: at "
-            f"{bad.datetime} the weight of {bad.symbol} is {bad.full_value} with the later "
-            f"bars and {bad.prefix_value} without them. Look for whole-column statistics, "
-            "negative shifts or a custom operator that normalizes by the full sample; the "
-            "check command lists every mismatch, and --no-check skips the pre-check."
-        )
-    if report.prefix_status != "PASS":
-        return None
-    return config.check_samples
-
-
 def _reused(store: Store, config_hash: str, params: Any) -> dict[str, Any] | None:
     """The stored result of a succeeded backtest with this hash, marked ``reused``."""
     found = store.find_by_config_hash(config_hash, "backtest")
@@ -512,12 +476,16 @@ def run_backtest(
         token.check()
         report("check", 15.0, "look-ahead pre-check")
         token.check()
-        check_bars = precheck(settings, request, config, panel=df, fingerprint=info["fingerprint"])
+        fresh: dict[str, Any] = {}  # the weights of the check's fresh full run
+        check_bars = check_service.precheck(
+            settings, request, config, df, info["fingerprint"], token, fresh
+        )
         report("alpha", 25.0, spec.name)
         token.check()
         started = time.monotonic()
         weights = evaluate(spec, df, params)
         alpha_ms = int((time.monotonic() - started) * 1000)
+        parity.verify_run(df, weights, fresh)  # the weights the check vouched for, or it fails
         report("simulate", 55.0, f"alpha evaluated in {alpha_ms} ms")
         token.check()
         result = _core.simulate(

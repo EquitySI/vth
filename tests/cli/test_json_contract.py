@@ -52,8 +52,40 @@ class Blocked(OSError):
     """Raised by the offline guard for a socket or a child process."""
 
 
+_REAL_POPEN = subprocess.Popen
+
+#: The same refusals as :func:`guard`, run in the look-ahead check's evaluation process before
+#: its own code (the bootstrap of ``check_process.child_command()``).
+CHILD_GUARD = """\
+import socket, subprocess
+class Blocked(OSError):
+    pass
+def _no_network(*args, **kwargs):
+    raise Blocked("the JSON contract test opens no network connection")
 class _NoProcess:
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, *args, **kwargs):
+        raise Blocked(f"the JSON contract test starts no process: {args[:1]}")
+socket.create_connection = _no_network
+socket.getaddrinfo = _no_network
+for _name in ("connect", "connect_ex", "bind"):
+    setattr(socket.socket, _name, _no_network)
+subprocess.Popen = _NoProcess
+"""
+
+
+class _NoProcess:
+    """Refuses every child process but the look-ahead check's evaluation process, which starts
+    only with exactly ``check_process.child_command()`` and runs :data:`CHILD_GUARD` first."""
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> Any:
+        from vector_trading.services import check_process
+
+        argv = args[0] if args else kwargs.get("args")
+        allowed = check_process.child_command()
+        if type(argv) is list and argv == allowed and allowed[-2] == "-c":
+            guarded = [*allowed[:-1], CHILD_GUARD + allowed[-1]]
+            rest = {k: v for k, v in kwargs.items() if k != "args"}
+            return _REAL_POPEN(guarded, *args[1:], **rest)
         raise Blocked(f"the JSON contract test starts no process: {args[:1]}")
 
 
@@ -161,6 +193,64 @@ def _problems(schema_id: str, envelope: Any) -> list[str]:
 
 
 # -- the schema files -----------------------------------------------------------------------------
+
+
+def test_the_guard_starts_only_the_exact_look_ahead_child(guard: pytest.MonkeyPatch) -> None:
+    import sys
+
+    from vector_trading.services import check_process
+
+    exact = check_process.child_command()
+    for argv in (
+        [*exact, "x"],
+        exact[:-1],
+        [*exact[:-1], exact[-1] + "\n"],
+        tuple(exact),
+        [sys.executable, "-c", "pass"],
+        ["true"],
+    ):
+        with pytest.raises(Blocked, match="starts no process"):
+            subprocess.Popen(argv, stdin=subprocess.DEVNULL)
+    child = subprocess.Popen(exact, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    assert isinstance(child, _REAL_POPEN)
+    child.wait(timeout=60)
+
+
+NET_ALPHA = """\
+import socket, subprocess
+from vector_trading import DataFrame, Series, register_alpha
+
+@register_alpha(name="reaches_out")
+def reaches_out(df: DataFrame, how: str = "net") -> Series:
+    if how == "net":
+        socket.create_connection(("127.0.0.1", 9))
+    else:
+        subprocess.Popen(["true"])
+    return df["close"] * 0.0
+"""
+
+
+@pytest.mark.parametrize(("how", "refusal"), [("net", "opens no network"), ("proc", "starts no")])
+def test_the_look_ahead_child_runs_under_the_same_offline_guard(
+    guard: pytest.MonkeyPatch, monkeypatch: pytest.MonkeyPatch, how: str, refusal: str
+) -> None:
+    from vector_trading import _core
+    from vector_trading.errors import AlphaError
+    from vector_trading.host import registry
+    from vector_trading.services import check_process
+
+    monkeypatch.setattr(registry, "_unsafe_granted", True)
+    (spec,) = registry.load_source(NET_ALPHA, "reaches_out.py", unsafe_imports=True)
+    close = [1.0, 2.0, 3.0]
+    panel = _core._panel_from_columns(
+        {"datetime": [i * 3_600_000_000_000 for i in range(3)], "symbol": ["A"] * 3,
+         "open": close, "high": close, "low": close, "close": close, "volume": close},
+    )  # fmt: skip
+    try:
+        with pytest.raises(AlphaError, match=f"Blocked: the JSON contract test {refusal}"):
+            check_process.evaluate_in_child(check_process.build_request(spec), panel, {"how": how})
+    finally:
+        registry.clear()
 
 
 def test_every_schema_file_is_a_2020_12_schema_named_after_its_id() -> None:

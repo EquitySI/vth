@@ -245,6 +245,12 @@ def main() -> None:
     import signal
     import time
 
+    if sys.argv[1:2] == ["--vt-lookahead-child"]:  # one check evaluation (frozen app only)
+        from vector_trading.host import lookahead_child
+
+        lookahead_child.bootstrap()
+        return
+
     from vector_trading.services.bots import guard
 
     # Names and messages are not always ASCII (Vietnamese symbols); the default console encoding

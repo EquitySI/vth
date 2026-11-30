@@ -18,9 +18,10 @@ pytest.importorskip(
 
 from vector_trading import register_alpha, ta
 from vector_trading.errors import LookaheadBiasError
-from vector_trading.host import evaluate, registry, resolve_params
+from vector_trading.host import registry, resolve_params
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import check as check_service
+from vector_trading.services import check_process
 from vector_trading.services import data as data_service
 from vector_trading.services.settings import Settings, load_settings
 from vector_trading.services.store import Store
@@ -240,18 +241,26 @@ def test_every_evaluation_runs_with_the_params_the_caller_gave(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     used: list[Any] = []
+    returned: list[set[float]] = []
+    real = check_process.evaluate_in_child
 
-    def spy(spec: Any, df: Any, params: Any = None) -> Any:
-        used.append(resolve_params(spec, params)["k"])
-        return evaluate(spec, df, params)
+    def spy(request_: Any, panel: Any, given: Any, cancel: Any = None, timeout: Any = None) -> Any:
+        used.append(resolve_params(request_.spec, given)["k"])
+        dtype, weights, seconds = real(request_, panel, given, cancel, timeout)
+        returned.append({w for w in weights if w is not None})
+        return dtype, weights, seconds
 
-    monkeypatch.setattr(check_service, "evaluate", spy)
+    monkeypatch.setattr(check_process, "evaluate_in_child", spy)
     report = check_service.run_check(settings, request("scaled", params={"k": 2}))
 
     assert report.prefix_status == "PASS", report.message
     assert report.params == {"k": 2.0}
     assert used
     assert set(used) == {2.0}
+    # what each child evaluated with: 'scaled' weighs k or 0, so 1.0 (the default) never shows
+    assert len(returned) == len(used)
+    assert all(values <= {0.0, 2.0} for values in returned)
+    assert 2.0 in set().union(*returned)
 
 
 def test_the_check_command_passes_a_correct_alpha(settings: Settings) -> None:

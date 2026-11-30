@@ -8,18 +8,18 @@ whole history. Both run the alpha; neither reads its code.
 from __future__ import annotations
 
 import math
-import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from vector_trading import ta
-from vector_trading.errors import ConfigError
-from vector_trading.host import evaluate, registry, resolve_params
+from vector_trading import _core, ta
+from vector_trading.errors import ConfigError, LookaheadBiasError
+from vector_trading.host import resolve_params
 from vector_trading.services import backtest as backtest_service
+from vector_trading.services import check_process
 from vector_trading.services import data as data_service
 from vector_trading.services import window as window_service
 from vector_trading.services.settings import Settings
@@ -162,28 +162,45 @@ def _given(spec: Any, params: dict[str, Any] | None) -> dict[str, Any]:
 
 class _Alpha:
     """The alpha bound to the parameters its caller gave and the loaded panel. ``params`` are
-    the resolved parameters the report shows."""
+    the resolved parameters the report shows. Every evaluation runs in a new process
+    (``check_process``), so no value one evaluation keeps anywhere in a process reaches the
+    next one."""
 
-    def __init__(self, spec: Any, panel: Any, given: dict[str, Any] | None) -> None:
+    def __init__(
+        self, spec: Any, panel: Any, given: dict[str, Any] | None, cancel: Any = None
+    ) -> None:
         self.spec = spec
         self.panel = panel
         self.params = resolve_params(spec, given)
         self.given = _given(spec, given)
+        self.cancel = cancel
+        self.request = check_process.build_request(spec)
         self.times: list[datetime] = sorted(set(panel["datetime"].to_list()))
+        self.seconds = 0.0
+        self.full: list[Any] | None = None
+        self.dtype: str | None = None
 
-    def run(self, df: Any) -> tuple[Any, Any]:
-        """``(frame, weights)``: ``alpha(frame)`` on ``frame``, a copy of ``df``, so a column the
-        alpha writes never reaches the slices of a later run. The alpha is loaded again from its
-        source, so a value it keeps in its module never reaches one. The defaults come from that
-        new module (a default value object is part of the module); the parameters the caller
-        gave keep their values."""
-        frame = df.slice_time()
-        return frame, evaluate(registry.fresh(self.spec), frame, self.given)
+    def run(self, df: Any) -> tuple[Any, list[Any]]:
+        """``(frame, weights)``: ``alpha(frame)`` on ``frame``, a copy of ``df``, evaluated by a
+        new process that loaded the alpha again. The defaults come from that process's own
+        module; the parameters the caller gave keep their values."""
+        ((frame, weights),) = self.run_many([df])
+        return frame, weights
+
+    def run_many(self, frames: list[Any]) -> list[tuple[Any, list[Any]]]:
+        """:meth:`run` of each of ``frames``, several processes at once, in their order."""
+        copies = [df.slice_time() for df in frames]
+        out: list[tuple[Any, list[Any]]] = []
+        results = check_process.evaluate_many(self.request, copies, self.given, self.cancel)
+        for frame, (dtype, weights, seconds) in zip(copies, results, strict=False):
+            self.seconds = seconds
+            self.dtype = dtype
+            out.append((frame, weights))
+        return out
 
     def rows(self, df: Any) -> list[tuple[datetime, str, float | None]]:
         """``(datetime, symbol, weight)`` for every row of ``alpha(df)`` (see :meth:`run`)."""
-        frame, weights = self.run(df)
-        values = weights.to_list()
+        frame, values = self.run(df)
         times = frame["datetime"].to_list()
         return list(zip(times, frame["symbol"].to_list(), values, strict=True))
 
@@ -192,8 +209,8 @@ class _Alpha:
         symbol)``: the rows of :meth:`rows` whose datetime is one of ``moments``, a later row
         of the same key winning. Only those rows are made into Python objects (see
         :func:`_rows_of_bar`)."""
-        frame, weights = self.run(df)
-        values = weights.to_list()
+        frame, values = self.run(df)
+        self.full = values
         symbols = frame["symbol"].to_list()
         times = frame["datetime"]
         found: dict[tuple[datetime, str], float | None] = {}
@@ -205,18 +222,35 @@ class _Alpha:
         return found
 
     def at(self, first: int | None, last: int) -> dict[str, float | None]:
-        """The weights at bar ``last`` of the alpha run on bars ``first..last``, by symbol.
+        """The weights at bar ``last`` of the alpha run on bars ``first..last``, by symbol."""
+        return self.at_many([(first, last)])[0]
 
-        Only the rows of that bar are kept, chosen by their UTC nanoseconds (see
+    def at_many(self, spans: list[tuple[int | None, int]]) -> list[dict[str, float | None]]:
+        """:meth:`at` of each ``(first, last)`` of ``spans``, in their order."""
+        return list(self.at_each(spans))
+
+    def at_each(
+        self, spans: list[tuple[int | None, int]]
+    ) -> Generator[dict[str, float | None], None, None]:
+        """:meth:`at` of each ``(first, last)`` of ``spans``, in their order, several processes
+        at once. A caller that stops early stops the processes of the later spans, and their
+        errors are never raised.
+
+        Only the rows of bar ``last`` are kept, chosen by their UTC nanoseconds (see
         :func:`_rows_of_bar`), so the datetimes of the other rows are never made into Python
         objects."""
-        start = None if first is None else self.times[first]
-        moment = self.times[last]
-        frame, weights = self.run(self.panel.slice_time(start=start, end=moment))
-        values = weights.to_list()
-        at_moment = _rows_of_bar(frame["datetime"], moment)
-        rows = zip(at_moment, frame["symbol"].to_list(), values, strict=True)
-        return {symbol: value for keep, symbol, value in rows if keep}
+        frames = []
+        for first, last in spans:
+            start = None if first is None else self.times[first]
+            frames.append(self.panel.slice_time(start=start, end=self.times[last]))
+        results = check_process.evaluate_many(self.request, frames, self.given, self.cancel)
+        try:
+            for (_, last), frame, (_, values, _) in zip(spans, frames, results, strict=False):
+                at_moment = _rows_of_bar(frame["datetime"], self.times[last])
+                rows = zip(at_moment, frame["symbol"].to_list(), values, strict=True)
+                yield {symbol: value for keep, symbol, value in rows if keep}
+        finally:
+            results.close()
 
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -261,7 +295,9 @@ def _full_weights(
 ) -> dict[tuple[datetime, str], float | None]:
     """The whole run's weights by ``(datetime, symbol)``, at least at the ``tested`` bars."""
     if len(tested) > FEW_BARS:
-        return {(when, symbol): value for when, symbol, value in alpha.rows(panel)}
+        rows = alpha.rows(panel)
+        alpha.full = [value for _, _, value in rows]
+        return {(when, symbol): value for when, symbol, value in rows}
     return alpha.rows_at(panel, [alpha.times[index] for index in tested])
 
 
@@ -276,9 +312,9 @@ def _prefix_test(
     mismatches: list[Mismatch] = []
     first: Mismatch | None = None
     rows = 0
-    for index in tested:
+    for index, found_at in zip(tested, alpha.at_many([(None, i) for i in tested]), strict=True):
         moment = alpha.times[index]
-        for symbol, value in sorted(alpha.at(None, index).items()):
+        for symbol, value in sorted(found_at.items()):
             rows += 1
             other = full[(moment, symbol)]
             if matches(value, other, options.atol, options.rtol):
@@ -312,16 +348,23 @@ def _measure_lookback(alpha: _Alpha, options: CheckOptions) -> _Lookback:
         largest = size
         worst = 0.0
         passed = True
+        spans: list[tuple[int | None, int]] = []
         for index in tested:
             if index not in reference:
-                reference[index] = alpha.at(None, index)
+                spans.append((None, index))
+            spans.append((index - size + 1, index))
+        found = alpha.at_each(spans)
+        for index in tested:
+            if index not in reference:
+                reference[index] = next(found)
             ref = reference[index]
-            win = alpha.at(index - size + 1, index)
+            win = next(found)
             for symbol, value in sorted(ref.items()):
                 worst = max(worst, difference(win.get(symbol), value))
                 passed = passed and matches(win.get(symbol), value, options.atol, options.rtol)
             if not passed:
                 break
+        found.close()
         if passed:
             return _Lookback("OK", size, worst, largest)
     if largest is None:
@@ -405,11 +448,40 @@ def loaded_window(panel: Any, fingerprint: str) -> Iterator[None]:
         _LOADED.reset(token)
 
 
-def run_check(settings: Settings, request: dict[str, Any]) -> CheckReport:
+_HOOKS: ContextVar[tuple[Any, dict[str, Any] | None] | None] = ContextVar(
+    "check_run_hooks", default=None
+)
+
+
+@contextmanager
+def run_hooks(cancel: Any, keep: dict[str, Any] | None) -> Iterator[None]:
+    """Inside this block :func:`run_check` uses ``cancel`` and ``keep`` when its caller gives
+    none (the pre-checks of a backtest and an optimization)."""
+    token = _HOOKS.set((cancel, keep))
+    try:
+        yield
+    finally:
+        _HOOKS.reset(token)
+
+
+def run_check(
+    settings: Settings,
+    request: dict[str, Any],
+    cancel: Any = None,
+    keep: dict[str, Any] | None = None,
+) -> CheckReport:
     """Run the prefix test and the lookback measurement on all loaded data. ``request`` is a
     run request; its optional ``check`` mapping holds the :class:`CheckOptions`. Inside
-    :func:`loaded_window` the given window and fingerprint are used, so neither is read again."""
+    :func:`loaded_window` the given window and fingerprint are used, so neither is read again.
+    ``cancel`` stops the evaluation processes. A ``keep`` mapping receives the whole run's
+    weights of every row as ``"weights"`` and their type as ``"dtype"`` (see
+    :func:`vector_trading.services.parity.same_as_fresh`)."""
     options = CheckOptions.from_request(request)
+    hooks = _HOOKS.get()
+    _HOOKS.set(None)
+    if hooks is not None:
+        cancel = cancel if cancel is not None else hooks[0]
+        keep = keep if keep is not None else hooks[1]
     spec = backtest_service.resolve_alpha(settings, request)
     dataset = backtest_service.dataset_for(settings, spec, request)
     loaded = _LOADED.get()
@@ -417,11 +489,13 @@ def run_check(settings: Settings, request: dict[str, Any]) -> CheckReport:
     panel, fingerprint = (None, None) if loaded is None else loaded
     if panel is None:
         panel, _ = window_service.load_window(settings, dataset, request)
-    alpha = _Alpha(spec, panel, request.get("params"))
+    alpha = _Alpha(spec, panel, request.get("params"), cancel)
     tested = _tested(alpha, options)
-    began = time.perf_counter()
     full = _full_weights(alpha, panel, tested)
-    eval_seconds = time.perf_counter() - began
+    eval_seconds = alpha.seconds
+    if keep is not None:
+        keep["weights"] = alpha.full
+        keep["dtype"] = alpha.dtype
     prefix = _prefix_test(alpha, full, tested, options)
     declared = spec.lookback
     found = _Lookback("SKIP", None, None, None)
@@ -450,6 +524,44 @@ def run_check(settings: Settings, request: dict[str, Any]) -> CheckReport:
         rows_checked=prefix.rows_checked,
         message=message,
     )
+
+
+def precheck(
+    settings: Settings,
+    request: dict[str, Any],
+    config: _core.BacktestConfig,
+    panel: Any = None,
+    fingerprint: str | None = None,
+    cancel: Any = None,
+    keep: dict[str, Any] | None = None,
+) -> int | None:
+    """The prefix test of Spec 06 on ``config.check_samples`` bars, before anything is simulated.
+    Returns the bars it sampled, or ``None`` when ``config.check`` is off or the panel is too
+    short to test. Raises :class:`LookaheadBiasError` when the alpha uses future data. ``panel``
+    and ``fingerprint``, when given, are the loaded window of ``request`` and the fingerprint of
+    its dataset, ``cancel`` and ``keep`` are passed to :func:`run_check`."""
+    if not config.check:
+        return None
+    options = {"samples": config.check_samples, "lookback": False}
+    checked = {**request, "check": options}
+    if panel is None or fingerprint is None:
+        window: Any = nullcontext()
+    else:
+        window = loaded_window(panel, fingerprint)
+    with run_hooks(cancel, keep), window:
+        report = run_check(settings, checked)
+    if report.prefix_status == "FAIL":
+        bad = report.prefix_mismatches[0]
+        raise LookaheadBiasError(
+            "Look-ahead pre-check: FAIL. The alpha uses future data: at "
+            f"{bad.datetime} the weight of {bad.symbol} is {bad.full_value} with the later "
+            f"bars and {bad.prefix_value} without them. Look for whole-column statistics, "
+            "negative shifts or a custom operator that normalizes by the full sample; the "
+            "check command lists every mismatch, and --no-check skips the pre-check."
+        )
+    if report.prefix_status != "PASS":
+        return None
+    return config.check_samples
 
 
 def check_alpha(settings: Settings, request: dict[str, Any]) -> dict[str, Any]:

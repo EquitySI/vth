@@ -122,7 +122,7 @@ def combined_spec(weights: Mapping[str, float], normalize: bool = True) -> regis
     digest = hashlib.sha256(";".join([*parts, f"normalize={normalize}"]).encode("utf-8"))
     lookbacks = [s.lookback for s in specs]
     declared = None if None in lookbacks else max(lb for lb in lookbacks if lb is not None)
-    return registry.AlphaSpec(
+    spec = registry.AlphaSpec(
         name=label(names),
         description="Blend of " + ", ".join(f"{n} ({w!r})" for n, w in names.items()),
         fn=_blend(names, normalize),
@@ -130,3 +130,5 @@ def combined_spec(weights: Mapping[str, float], normalize: bool = True) -> regis
         source_hash=digest.hexdigest()[:16],
         lookback=declared,
     )
+    spec._blend = {"weights": names, "normalize": normalize}
+    return spec
