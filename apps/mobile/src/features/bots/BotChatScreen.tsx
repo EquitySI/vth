@@ -609,19 +609,6 @@ const styles = StyleSheet.create({
   streamingNoticeText: {
     fontStyle: "italic",
   },
-  errorContainer: {
-    paddingTop: 4,
-  },
-  errorText: {
-    fontSize: 14,
-  },
-  retryButton: {
-    borderRadius: 8,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 16,
-  },
   inputContainer: {
     borderTopWidth: 1,
   },

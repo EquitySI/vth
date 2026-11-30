@@ -662,20 +662,6 @@ const styles = StyleSheet.create({
   streamingNoticeText: {
     fontSize: 12,
   },
-  errorContainer: {
-    borderTopWidth: 1,
-    borderTopColor: "rgba(255, 0, 0, 0.2)",
-    paddingTop: 8,
-  },
-  errorText: {
-    fontSize: 13,
-  },
-  retryButton: {
-    borderWidth: 1,
-    borderRadius: 8,
-    justifyContent: "center",
-    alignItems: "center",
-  },
   inputContainer: {
     borderTopWidth: 1,
   },
