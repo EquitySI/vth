@@ -20,8 +20,8 @@ import sys
 import threading
 import time
 import types
-from array import array
-from collections.abc import Generator
+from collections import deque
+from collections.abc import Generator, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, cast
@@ -35,7 +35,7 @@ from vector_trading.errors import (
     InternalError,
 )
 from vector_trading.fence import ALPHA_MODULE
-from vector_trading.host import lookahead_child, registry
+from vector_trading.host import child_limits, lookahead_child, registry
 
 #: The longest one evaluation may take, in seconds.
 EVAL_TIMEOUT = 600.0
@@ -63,7 +63,7 @@ RAISED = frozenset(
 SYSTEM_ENV = frozenset(
     {
         "PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP",
-        "TMPDIR", "LANG", "LANGUAGE", "TZ",
+        "TMPDIR", "LANG", "LANGUAGE", "TZ", "POLARS_MAX_THREADS", "RAYON_NUM_THREADS",
     }
 )  # fmt: skip
 #: The ``VT_`` variables the app reads that a child keeps; none holds a secret. The app reads
@@ -75,9 +75,6 @@ APP_ENV = frozenset(
         "VT_BOT_ORIGIN", "VT_BOT_DIR", "VT_UNSAFE_IMPORTS", "VT_DEBUG",
     }
 )  # fmt: skip
-
-#: Column types a panel holds (``_core._panel_from_columns``).
-_DATETIME, _TEXT, _FLOAT = "datetime", "text", "float"
 
 _CHILD_CODE = (
     "import json, sys\n"
@@ -137,48 +134,10 @@ def params_for_child(spec: Any, given: dict[str, Any]) -> dict[str, Any]:
 
 
 def encode_panel(panel: Any) -> tuple[dict[str, Any], bytes]:
-    """``(header, body)`` of ``panel``: every column exactly (``datetime`` as UTC nanoseconds,
-    ``symbol`` as text, numbers as 8-byte floats with a validity mask, so null and NaN stay
-    apart), the interval and the row count. A column of any other type is refused."""
-    parts: list[bytes] = []
-    offset = 0
-    columns: list[dict[str, Any]] = []
-
-    def add(data: bytes) -> tuple[int, int]:
-        nonlocal offset
-        parts.append(data)
-        at = offset
-        offset += len(data)
-        return at, len(data)
-
-    dtypes = panel.dtypes
-    for name in panel.columns:
-        dtype = dtypes[name]
-        series = panel[name]
-        if name == "datetime":
-            ns = _core._datetime_ns(panel)
-            if any(v is None for v in ns):
-                raise ConfigError("the panel has a row without a datetime.")
-            at, size = add(array("q", cast(list[int], ns)).tobytes())
-            columns.append({"name": name, "kind": "int", "offset": at, "size": size})
-        elif name == "symbol" and dtype == "String":
-            data = json.dumps(series.to_list(), ensure_ascii=False).encode("utf-8")
-            at, size = add(data)
-            columns.append({"name": name, "kind": "text", "offset": at, "size": size})
-        elif dtype == "Float64":
-            values = series.to_list()
-            mask = bytes(0 if v is None else 1 for v in values)
-            at, size = add(array("d", [0.0 if v is None else v for v in values]).tobytes())
-            valid = add(mask) if not all(mask) else None
-            column = {"name": name, "kind": "float", "offset": at, "size": size, "valid": valid}
-            columns.append(column)
-        else:
-            raise ConfigError(
-                f"column '{name}' of the panel is {dtype}: the look-ahead check copies only "
-                "datetime, symbol and Float64 columns to its evaluation process."
-            )
-    header = {"interval": panel.interval, "rows": len(panel), "columns": columns}
-    return header, b"".join(parts)
+    """``(header, body)`` of ``panel``: the interval and the row count, and every column exactly
+    in one byte string (``_core._panel_to_bytes``: its type, a validity byte per row so null
+    and NaN stay apart, ``datetime`` as UTC nanoseconds, the order)."""
+    return {"interval": panel.interval, "rows": len(panel)}, _core._panel_to_bytes(panel)
 
 
 # ---- the alphas the child loads -------------------------------------------------------------
@@ -481,7 +440,11 @@ def evaluate_in_child(
     timeout."""
     params = params_for_child(request.spec, given)
     panel_header, body = encode_panel(panel)
-    header = {**request.header, "params": params, "panel": panel_header}
+    limits = child_limits.limits_left()
+    if limits.get("cpu", 2) < 2 or limits.get("data", 1) < 1:
+        what = "CPU time" if limits.get("cpu", 2) < 2 else "memory"
+        raise AlphaError(f"the look-ahead check ran out of the {what} this process may use.")
+    header = {**request.header, "params": params, "panel": panel_header, "limits": limits}
     data = (
         json.dumps(child_path()).encode("utf-8")
         + b"\n"
@@ -533,26 +496,41 @@ def evaluate_in_child(
 
 
 def evaluate_many(
-    request: Request, panels: list[Any], given: dict[str, Any], cancel: Any = None
-) -> Generator[tuple[str, list[Any], float], None, None]:
-    """The results of :func:`evaluate_in_child` for ``panels``, in their order, with up to
-    :data:`PARALLEL` children at once. The first failure is raised once the earlier panels'
-    results were given."""
-    from concurrent.futures import ThreadPoolExecutor
+    request: Request, panels: Iterable[Any], given: dict[str, Any], cancel: Any = None
+) -> Generator[tuple[Any, tuple[str, list[Any], float]], None, None]:
+    """``(panel, result of evaluate_in_child)`` for each of ``panels``, in their order, with up
+    to :data:`PARALLEL` children at once, fewer under ``VT_MAX_JOBS`` and one under a resource
+    limit (:func:`child_limits.max_children`). ``panels`` is read only as far as the children
+    that run need, so at most that many panels are held besides the one given. The first failure
+    is raised once the earlier panels' results were given."""
+    from concurrent.futures import Future, ThreadPoolExecutor
 
-    if len(panels) <= 1 or PARALLEL <= 1:
+    workers = min(PARALLEL, child_limits.max_children())
+    if workers <= 1:
         for panel in panels:
-            yield evaluate_in_child(request, panel, given, cancel)
+            yield panel, evaluate_in_child(request, panel, given, cancel)
         return
     stop = _Stop(cancel)
-    with ThreadPoolExecutor(max_workers=PARALLEL, thread_name_prefix="vt-lookahead") as pool:
-        futures = [pool.submit(evaluate_in_child, request, p, given, stop) for p in panels]
+    waiting = iter(panels)
+    running: deque[tuple[Any, Future[tuple[str, list[Any], float]]]] = deque()
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="vt-lookahead") as pool:
+
+        def start_next() -> None:
+            for panel in waiting:
+                running.append((panel, pool.submit(evaluate_in_child, request, panel, given, stop)))
+                return
+
         try:
-            for future in futures:
-                yield future.result()
+            for _ in range(workers):
+                start_next()
+            while running:
+                panel, future = running.popleft()
+                result = future.result()
+                start_next()
+                yield panel, result
         finally:
             stop.cancel()
-            for future in futures:
+            for _, future in running:
                 future.cancel()
 
 

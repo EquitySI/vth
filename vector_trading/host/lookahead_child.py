@@ -8,7 +8,10 @@ JSON object to the result stream and exits. It keeps reading stdin afterwards: t
 means the parent is gone, and the process exits at once.
 
 Request (stdin): one line, the JSON list of ``sys.path`` entries; then an 8-byte big-endian length
-and that many bytes of JSON header; then an 8-byte length and that many bytes of column buffers.
+and that many bytes of JSON header; then an 8-byte length and that many bytes of panel
+(``_core._panel_to_bytes``).
+The header's ``limits`` are the CPU time and data the parent may give (``host/child_limits.py``);
+the child lowers its own limits to them before any alpha code loads.
 Result: ``{"dtype", "weights", "seconds"}`` or ``{"error": {"type", "message", "traceback"}}``.
 """
 
@@ -104,35 +107,15 @@ def _result_stream() -> IO[bytes]:
 # ---- the panel ------------------------------------------------------------------------------
 
 
-def decode_columns(header: dict[str, Any], body: bytes) -> dict[str, list[Any]]:
-    """The column lists of the panel encoded by ``services.check_process.encode_panel``."""
-    from array import array
-
-    columns: dict[str, list[Any]] = {}
-    for column in header["columns"]:
-        start, end = column["offset"], column["offset"] + column["size"]
-        raw = body[start:end]
-        kind = column["kind"]
-        if kind == "text":
-            values: list[Any] = json.loads(raw.decode("utf-8"))
-        else:
-            typed = array("d" if kind == "float" else "q")
-            typed.frombytes(raw)
-            values = typed.tolist()
-            if kind == "bool":
-                values = [bool(v) for v in values]
-        valid = column.get("valid")
-        if valid is not None:
-            mask = body[valid[0] : valid[0] + valid[1]]
-            values = [v if mask[i] else None for i, v in enumerate(values)]
-        columns[column["name"]] = values
-    return columns
-
-
 def build_panel(header: dict[str, Any], body: bytes) -> Any:
+    """The panel of ``services.check_process.encode_panel``; its bytes are checked again, and a
+    row count other than the header's is refused."""
     from vector_trading import _core
 
-    return _core._panel_from_columns(decode_columns(header, body), interval=header["interval"])
+    panel = _core._panel_from_bytes(body, header["interval"])
+    if len(panel) != header["rows"]:
+        raise ValueError(f"the panel has {len(panel)} rows, not {header['rows']}")
+    return panel
 
 
 # ---- the loads ------------------------------------------------------------------------------
@@ -275,9 +258,11 @@ def _error(exc: BaseException) -> dict[str, Any]:
 
 def evaluate_request(header: dict[str, Any], body: bytes) -> dict[str, Any]:
     """The result object of one request (an error is a result too)."""
+    from vector_trading.host import child_limits
     from vector_trading.host.evaluate import evaluate
 
     try:
+        child_limits.apply(header.get("limits") or {})
         spec = _replay(header)
         panel = build_panel(header["panel"], body)
         began = time.perf_counter()

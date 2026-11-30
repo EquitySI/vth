@@ -300,8 +300,8 @@ def test_a_truncated_evaluation_gets_only_the_rows_up_to_its_bar(
 
     def spy(request: Any, panel: Any, given: Any, cancel: Any = None, timeout: Any = None) -> Any:
         header, body = check_process.encode_panel(panel)
-        columns = lookahead_child.decode_columns(header, body)
-        sent.append((header["rows"], max(columns["datetime"])))
+        copy = lookahead_child.build_panel(header, body)
+        sent.append((header["rows"], max(ns for ns in _core._datetime_ns(copy) if ns is not None)))
         return real(request, panel, given, cancel, timeout)
 
     monkeypatch.setattr(check_process, "evaluate_in_child", spy)
@@ -356,7 +356,7 @@ def test_datetime_ns_reads_every_row_to_the_nanosecond() -> None:
     assert _core._datetime_ns(panel) == ns
 
 
-def test_a_panel_column_of_another_type_is_refused() -> None:
+def test_a_boolean_panel_column_is_copied_exactly() -> None:
     close = [1.0, 2.0]
     panel = _core._panel_from_columns(
         {"datetime": [0, 3_600_000_000_000], "symbol": ["A", "A"], "open": close,
@@ -364,8 +364,11 @@ def test_a_panel_column_of_another_type_is_refused() -> None:
     )  # fmt: skip
     panel["flag"] = panel["close"] > 1.5
 
-    with pytest.raises(ConfigError, match="column 'flag' of the panel is Boolean"):
-        check_process.encode_panel(panel)
+    header, body = check_process.encode_panel(panel)
+    copy = lookahead_child.build_panel(header, body)
+
+    assert copy.dtypes["flag"] == "Boolean"
+    assert copy["flag"].to_list() == [False, True]
 
 
 @pytest.mark.parametrize("value", [True, 3, 2.5, "a", float("nan"), -0.0, float("inf")], ids=repr)
@@ -406,7 +409,7 @@ def test_every_vt_variable_the_app_reads_is_kept_or_dropped_on_purpose() -> None
     """A new ``VT_`` variable in the package fails this test until it is sorted: kept in
     ``APP_ENV`` (no secret) or listed here as dropped."""
     dropped = {
-        "VT_ALLOWED_HOSTS", "VT_ALLOWED_ORIGINS", "VT_CANCEL_FILE", "VT_CONNECTORS",
+        "VT_ALLOWED_HOSTS", "VT_ALLOWED_ORIGINS", "VT_BOT_", "VT_CANCEL_FILE", "VT_CONNECTORS",
         "VT_CONNECTORS_", "VT_CONNECTORS_KEY", "VT_MAX_JOBS", "VT_MAX_UPLOAD_MB", "VT_REMOTE",
         "VT_REMOTE_HOST", "VT_REMOTE_NAME", "VT_REMOTE_PORT", "VT_SCHEDULER",
     }  # fmt: skip

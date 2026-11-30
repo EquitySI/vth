@@ -189,10 +189,10 @@ class _Alpha:
 
     def run_many(self, frames: list[Any]) -> list[tuple[Any, list[Any]]]:
         """:meth:`run` of each of ``frames``, several processes at once, in their order."""
-        copies = [df.slice_time() for df in frames]
+        copies = (df.slice_time() for df in frames)
         out: list[tuple[Any, list[Any]]] = []
         results = check_process.evaluate_many(self.request, copies, self.given, self.cancel)
-        for frame, (dtype, weights, seconds) in zip(copies, results, strict=False):
+        for frame, (dtype, weights, seconds) in results:
             self.seconds = seconds
             self.dtype = dtype
             out.append((frame, weights))
@@ -238,14 +238,17 @@ class _Alpha:
 
         Only the rows of bar ``last`` are kept, chosen by their UTC nanoseconds (see
         :func:`_rows_of_bar`), so the datetimes of the other rows are never made into Python
-        objects."""
-        frames = []
-        for first, last in spans:
-            start = None if first is None else self.times[first]
-            frames.append(self.panel.slice_time(start=start, end=self.times[last]))
+        objects. A frame is cut only when a process is about to take it, so only the frames of
+        the running processes are held."""
+        frames = (
+            self.panel.slice_time(
+                start=None if first is None else self.times[first], end=self.times[last]
+            )
+            for first, last in spans
+        )
         results = check_process.evaluate_many(self.request, frames, self.given, self.cancel)
         try:
-            for (_, last), frame, (_, values, _) in zip(spans, frames, results, strict=False):
+            for (_, last), (frame, (_, values, _)) in zip(spans, results, strict=False):
                 at_moment = _rows_of_bar(frame["datetime"], self.times[last])
                 rows = zip(at_moment, frame["symbol"].to_list(), values, strict=True)
                 yield {symbol: value for keep, symbol, value in rows if keep}

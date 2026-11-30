@@ -60,7 +60,9 @@ __all__ = [
     "__version__",
     "_alpha_eval",
     "_datetime_ns",
+    "_panel_from_bytes",
     "_panel_from_columns",
+    "_panel_to_bytes",
     "errors",
     "metrics_catalog",
     "panel_problems",
@@ -775,6 +777,8 @@ class DataFrame:
     def loc(self) -> NoReturn: ...
 
 def _datetime_ns(df: DataFrame) -> list[int | None]: ...
+def _panel_to_bytes(df: DataFrame) -> bytes: ...
+def _panel_from_bytes(data: bytes, interval: str) -> DataFrame: ...
 @overload
 def _panel_from_columns(columns: Mapping[str, list[Any]]) -> DataFrame: ...
 @overload
