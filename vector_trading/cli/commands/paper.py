@@ -14,15 +14,26 @@ from vector_trading.errors import ConfigError
 paper_app = typer.Typer(help="Paper trading on the simulated account.", no_args_is_help=True)
 
 Db = Annotated[
-    Path | None,
-    typer.Option("--db", help="State file (default: <data dir>/paper.sqlite3)."),
+    str | None,
+    typer.Option(
+        "--db",
+        help="State file (default: <data dir>/paper.sqlite3); a path on your own terminal only.",
+    ),
 ]
 
 
-def _db(env: Env, db: Path | None) -> Path:
+def _named_db(db: str | None) -> Path | None:
+    """The ``--db`` file, only on a local call (``common.local_file``); None for the default."""
+    if db is None:
+        return None
+    c.local_file(db, "--db", "PATH", "Leave --db out to use the default state file.")
+    return Path(db)
+
+
+def _db(env: Env, db: str | None) -> Path:
     from vector_trading.services import paper
 
-    return db or paper.default_db(env.settings)
+    return _named_db(db) or paper.default_db(env.settings)
 
 
 def _day(text: str | None) -> datetime | None:
@@ -107,8 +118,12 @@ def add(app: typer.Typer) -> None:
         daily_loss: c.DailyLoss = None,
     ) -> Result:
         """Run the alpha on closed bars against the simulated account until stopped."""
-        from vector_trading.services import paper
+        from vector_trading.services import paper, profiles
 
+        # The profile first, as the run resolves it before it opens the state file; then the
+        # caller check of --db, before any feed starts.
+        profiles.get_profile(env.settings, profile)
+        state_db = _named_db(db)
         kind, _, rest = feed.partition(":")
         live_spec = None
         if kind == "live":
@@ -155,7 +170,7 @@ def add(app: typer.Typer) -> None:
             max_orders_per_bar=max_orders_per_bar,
             buffer_bars=buffer_bars,
             new_session=new_session,
-            db=db,
+            db=state_db,
             realtime=mode == "follow",
         )
         source = paper.DatasetFeed(
@@ -299,7 +314,15 @@ def _read_holdings(env: Env, source: str | None) -> dict[str, tuple[float, float
     import csv
     import io
 
-    text = c.text_arg(env, source if source == "-" or source.startswith("@") else f"@{source}")
+    if source == "-":
+        text = env.stdin_text()
+    else:
+        c.local_file(source, "--holdings", "PATH", "Pass the holdings as - on standard input.")
+        path = source[1:] if source.startswith("@") else source
+        try:
+            text = Path(path).read_text()
+        except OSError as exc:
+            raise ConfigError(f"cannot read {path}: {exc}") from exc
     held: dict[str, tuple[float, float | None]] = {}
     for row in csv.reader(io.StringIO(text)):
         if not row or row[0].strip().lower() in ("symbol", ""):

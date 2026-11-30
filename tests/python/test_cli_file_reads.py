@@ -7,8 +7,9 @@
 that leads the foreground of its terminal, with no gateway call and no ``VT_BOT_ID``. The
 gateway (web, TUI), the server, bots and programs that start ``vth`` are refused before the
 file is touched, with no file content, before the alpha runs and before a run or a dataset is
-stored. Inline JSON and ``-`` (stdin) keep working for every caller. The ``live`` and
-``signal`` commands keep their reads for every caller.
+stored. Inline JSON and ``-`` (stdin) keep working for every caller. Since issue 459 the
+``--risk @FILE`` of ``live run`` and ``signal`` follows the same rule (its other reads are in
+``test_caller_file_reads.py``).
 """
 
 from __future__ import annotations
@@ -781,7 +782,7 @@ def test_a_script_imports_on_standard_input_but_not_by_path(home: Path) -> None:
         assert _envelope(done)["data"]["rows"] == BARS * len(SYMBOLS)
 
 
-# ---- live and signal keep their reads for every caller (money path, issue 459) ---------------
+# ---- live and signal read their risk file only for a person (money path, issue 459) -----------
 
 
 def _signal_capped(out: dict[str, Any]) -> None:
@@ -791,44 +792,44 @@ def _signal_capped(out: dict[str, Any]) -> None:
     assert any(t["raw_weight"] > 0.1 for t in targets)
 
 
-def test_signal_reads_its_risk_file_for_every_caller(
+def test_signal_reads_its_risk_file_only_for_a_person(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     risk = _write(home, "risk.json", json.dumps({"max_asset_weight": 0.1}))
     argv = ["signal", "-a", "fr_hold", "-d", DATASET, "-p", PROFILE, "--risk", f"@{risk}"]
     assert _script(home, "bots", "list").returncode == 0  # creates the Father bot
+    person = _local(home, *argv)
+    assert person.returncode == 0, person.stdout + person.stderr
+    _signal_capped(_envelope(person))
     for result in (
-        _local(home, *argv),
         _script(home, *argv),
         _local(home, *argv, via=(sys.executable, "-c", CHILD)),
         _local(home, *argv, VT_BOT_ID="father"),
     ):
-        assert result.returncode == 0, result.stdout + result.stderr
-        _signal_capped(_envelope(result))
-    _signal_capped(_gateway(home, [*argv, "--json"]))
+        assert result.returncode == 1, result.stdout + result.stderr
+        _refused(_envelope(result))
+    _refused(_gateway(home, [*argv, "--json"]))
     monkeypatch.setenv("VT_BOT_ID", "father")
-    _signal_capped(_invoke(home, argv))
+    _refused(_invoke(home, argv))
 
 
-def test_live_run_reads_its_risk_file_as_on_main(home: Path) -> None:
+def test_live_run_reads_its_risk_file_only_for_a_person(home: Path) -> None:
     bad = _write(home, "bad.json", "{not json")
     good = _write(home, "risk.json", json.dumps({"max_asset_weight": 0.1}))
     argv = ["live", "run", "--connector", "nosuch:acct", "-a", "fr_hold", "-d", DATASET,
             "--max-order-value", "10"]  # fmt: skip
-
-    def callers(*args: str) -> list[subprocess.CompletedProcess[str]]:
-        return [
-            _local(home, *args),
-            _script(home, *args),
-            _local(home, *args, via=(sys.executable, "-c", CHILD)),
-        ]
-
-    for unread, read in zip(
-        callers(*argv, "--risk", f"@{bad}"), callers(*argv, "--risk", f"@{good}"), strict=True
-    ):
-        assert unread.returncode == 1, unread.stdout + unread.stderr
-        assert "--risk is not valid JSON" in _envelope(unread)["error"]["message"]
-        # The file is read; the run then stops offline at the unknown connector.
-        assert _envelope(read)["error"]["code"] == "CONNECTOR_NOT_FOUND", read.stdout
+    unread = _local(home, *argv, "--risk", f"@{bad}")
+    assert unread.returncode == 1, unread.stdout + unread.stderr
+    assert "--risk is not valid JSON" in _envelope(unread)["error"]["message"]
+    # The file is read; the run then stops offline at the unknown connector.
+    read = _local(home, *argv, "--risk", f"@{good}")
+    assert _envelope(read)["error"]["code"] == "CONNECTOR_NOT_FOUND", read.stdout
+    for word in (f"@{bad}", f"@{good}"):
+        for result in (
+            _script(home, *argv, "--risk", word),
+            _local(home, *argv, "--risk", word, via=(sys.executable, "-c", CHILD)),
+        ):
+            assert result.returncode == 1, result.stdout + result.stderr
+            _refused(_envelope(result))  # the same answer: the file was not opened
     gateway = _gateway(home, [*argv, "--risk", f"@{good}", "--json"])
     assert gateway["error"]["message"] == "'live run' is not available through the gateway."

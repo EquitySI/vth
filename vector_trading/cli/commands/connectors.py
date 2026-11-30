@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Annotated, Any, TypeVar
 import typer
 
 from vector_trading.cli import render
+from vector_trading.cli.commands import common as c
 from vector_trading.cli.runner import EXIT_CHECK, Env, Result, cmd
 
 if TYPE_CHECKING:
@@ -58,7 +59,8 @@ FieldsFile = Annotated[
     str | None,
     typer.Option(
         "--fields-file",
-        help="A JSON object of field values: a 0600 file, or - for stdin.",
+        help="A JSON object of field values: a 0600 file (on your own terminal only), or - "
+        "for stdin.",
     ),
 ]
 
@@ -206,6 +208,7 @@ def _read_fields_file(env: Env, path: str) -> dict[str, str]:
         origin = "stdin"
         text = env.stdin_text()
     else:
+        c.local_file(path, "--fields-file", "PATH", "Pass the fields as - on standard input.")
         origin = path
         file = Path(path)
         try:
@@ -246,11 +249,16 @@ def _secret_names(cls: type["Connector"]) -> set[str]:
     return names
 
 
+def _file_fields(env: Env, fields_file: str | None) -> dict[str, str]:
+    """The ``--fields-file`` values (none without the option)."""
+    return _read_fields_file(env, fields_file) if fields_file is not None else {}
+
+
 def _inputs(
-    env: Env, cls: type["Connector"], items: Sequence[str] | None, fields_file: str | None
+    env: Env, cls: type["Connector"], items: Sequence[str] | None, from_file: dict[str, str]
 ) -> dict[str, str]:
-    """``--fields-file`` values, then ``--field`` values on top."""
-    values = _read_fields_file(env, fields_file) if fields_file is not None else {}
+    """``--fields-file`` values (``from_file``), then ``--field`` values on top."""
+    values = dict(from_file)
     flagged = _parse_field_items(items)
     secret = _secret_names(cls)
     for name in sorted(flagged):
@@ -315,6 +323,8 @@ def _complete(
 
 
 def _read_order(env: Env, value: str) -> Any:
+    if value != "-":
+        c.local_file(value, "--order", "FILE", "Pass the order as - on standard input.")
     try:
         text = env.stdin_text() if value == "-" else Path(value).read_text(encoding="utf-8")
     except OSError:
@@ -680,8 +690,9 @@ def add(app: typer.Typer) -> None:
         ] = None,
     ) -> Result:
         """Add an account; secrets come from --fields-file, never a prompt on a pipe."""
+        from_file = _file_fields(env, fields_file)
         cls = _connector_class(connector_id, _environment(environment))
-        values = _inputs(env, cls, field, fields_file)
+        values = _inputs(env, cls, field, from_file)
         from_env = _overrides().get(connector_id, {})
         present = {name for name, value in {**from_env, **values}.items() if value}
         values.update(_complete(env, cls.fields, present, what=f"connector '{connector_id}'"))
@@ -734,11 +745,12 @@ def add(app: typer.Typer) -> None:
         """Complete the pending auth step and print the next one (none once authenticated)."""
         from vector_trading.connectors.service import AccountRef
 
+        from_file = _file_fields(env, fields_file)
         ref = AccountRef.parse(target)
         service = _service(env)
         view = service.get_account(ref.key)
         cls = _connector_class(ref.connector, _environment(str(view["environment"])))
-        inputs = _inputs(env, cls, field, fields_file)
+        inputs = _inputs(env, cls, field, from_file)
         step = _step_to_complete(cls, view)
         if step is not None:
             present = set(inputs)
@@ -989,7 +1001,11 @@ def add(app: typer.Typer) -> None:
         env: Env,
         target: Target,
         order: Annotated[
-            str, typer.Option("--order", help="The order as a JSON file, or - for stdin.")
+            str,
+            typer.Option(
+                "--order",
+                help="The order as a JSON file (on your own terminal only), or - for stdin.",
+            ),
         ],
         live: Annotated[
             bool,

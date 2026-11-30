@@ -29,10 +29,12 @@ vth data show sample_panel
    Real history: `vth sources list` shows the sources and markets; then
    `vth data download --id ID --source SOURCE --market MARKET --symbols A,B` and later
    `vth data refresh ID`. These two use the network; run them only when the user asks.
-2. Write the alpha as `alphas/<name>.py` (start from a pattern below) and lint it.
+2. Write the alpha as `alphas/<name>.py` (start from a pattern below) and lint it by name
+   (`vth alphas lint` takes a path only on a person's own terminal; elsewhere use `-` with the
+   file on standard input).
 
 ```bash
-vth alphas lint alphas/top_trend.py
+vth alphas validate top_trend
 ```
 
 3. Run the look-ahead check. It exits 3 unless the report is ok.
@@ -206,7 +208,7 @@ Exit codes: 0 ok, 1 change the input, 2 a bug or an unknown command or option, 3
 | `PROFILE_INVALID` | Fix the fields `vth profiles validate FILE` lists. |
 | `ALPHA_NOT_FOUND` | `vth alphas list`: a file that fails to import shows `ERROR` and why. |
 | `ALPHA_DUPLICATE` | Two files register one name; rename one. |
-| `ALPHA_IMPORT` | A refused import or an error while importing a file: `vth alphas lint FILE`. |
+| `ALPHA_IMPORT` | A refused import or an error while importing a file: `vth alphas validate NAME`. |
 | `ALPHA_OUTPUT` | Return one Series built from `df`. |
 | `BANNED_METHOD` | Replace the loop, index or whole-column call with a rolling or `ta` operator. |
 | `LOOKAHEAD` | The alpha reads the future (exit 3). Fix the alpha and rerun `vth check`; never skip the check. |

@@ -4,6 +4,8 @@ import asyncio
 import json
 import logging
 import os
+import subprocess
+import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -39,6 +41,52 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
         if name.startswith("VT_CONNECTORS") or name == "VT_CANCEL_FILE":
             monkeypatch.delenv(name)
+
+
+# Runs argv[1:] as the command line of a new terminal: the child leads its session and the
+# foreground process group of a new pseudo-terminal, as a shell with job control starts it, so
+# it is a person's own local call (issue 459). Its standard output and error stay this
+# process's pipes, apart from each other.
+TERMINAL = """\
+import os, pty, sys
+out, err = os.dup(1), os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(err, 2)
+    os.execv(sys.argv[1], sys.argv[1:])
+os.close(out)
+os.close(err)
+while True:
+    try:
+        if not os.read(fd, 65536):
+            break
+    except OSError:
+        break
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+"""
+
+
+@pytest.fixture
+def local(home: Path) -> Pbt:
+    """``pbt``, but typed by a person on a real terminal (the same ``Out`` result)."""
+    vth = str(Path(sys.executable).parent / "vth")
+
+    from tests.cli.conftest import Out as Result
+
+    def run(*args: str) -> Result:
+        environ = {k: v for k, v in os.environ.items() if not k.startswith("VT_")}
+        done = subprocess.run(
+            [sys.executable, "-c", TERMINAL, vth, *args, "--home", str(home)],
+            capture_output=True,
+            text=True,
+            env=environ,
+            stdin=subprocess.DEVNULL,
+            timeout=600,
+        )
+        return Result(done.returncode, done.stdout, done.stderr)
+
+    return run
 
 
 def one_document(out: Out) -> dict[str, Any]:
@@ -159,16 +207,18 @@ def test_add_reads_stdin_and_never_shows_a_secret(pbt: Pbt, home: Path) -> None:
     assert MARKER.encode() not in (home / "connectors" / "fake-main.enc").read_bytes()
 
 
-def test_add_reads_a_private_fields_file_and_refuses_a_shared_one(pbt: Pbt, tmp_path: Path) -> None:
+def test_add_reads_a_private_fields_file_and_refuses_a_shared_one(
+    local: Pbt, tmp_path: Path
+) -> None:
     path = tmp_path / "fields.json"
     path.write_text(CREDENTIALS)
     path.chmod(0o644)
     args = ("connectors", "add", "fake", "--account", "main", "--env", "sandbox")
-    error = failed(pbt(*args, "--fields-file", str(path), "--json"), "CONNECTOR_CONFIG", 1)
+    error = failed(local(*args, "--fields-file", str(path), "--json"), "CONNECTOR_CONFIG", 1)
     assert error["details"]["field"] == "fields_file"
     assert "chmod 600" in error["message"]
     path.chmod(0o600)
-    assert ok(pbt(*args, "--fields-file", str(path), "--json"))["key"] == "fake:main"
+    assert ok(local(*args, "--fields-file", str(path), "--json"))["key"] == "fake:main"
 
 
 def test_a_bad_fields_document_never_echoes_its_text(pbt: Pbt) -> None:

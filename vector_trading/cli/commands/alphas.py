@@ -210,7 +210,7 @@ def add(app: typer.Typer) -> None:
         """Save the source of an alpha."""
         from vector_trading.services import alphas as alpha_service
 
-        source = c.text_arg(env, "-" if file == "-" else f"@{file}")
+        source = c.local_file_text(env, file, "alphas save")
         saved = alpha_service.save_source(env.settings, name, source, if_match)
         return Result("vt.alphas.save.v1", saved, f"Saved {name} ({saved.get('etag', '')})")
 
@@ -229,7 +229,7 @@ def add(app: typer.Typer) -> None:
         """Check alpha code without importing it."""
         from vector_trading.services import lint
 
-        source = c.text_arg(env, "-" if file == "-" else f"@{file}")
+        source = c.local_file_text(env, file, "alphas lint")
         diagnostics = lint.lint(source)
         rows = [
             d if isinstance(d, dict) else getattr(d, "__dict__", {"message": str(d)})
@@ -456,7 +456,7 @@ def add(app: typer.Typer) -> None:
     # -- editor --------------------------------------------------------------------------------
 
     def _source(env: Env, file: str) -> str:
-        return c.text_arg(env, "-" if file == "-" else f"@{file}")
+        return c.local_file_text(env, file, env.command)
 
     @cmd(editor_app, "complete", "vt.editor.complete.v1", group="editor")
     def editor_complete(

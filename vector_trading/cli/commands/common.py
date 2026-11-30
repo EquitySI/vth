@@ -45,10 +45,6 @@ def parse_params(items: list[str] | None) -> dict[str, Any]:
     return params
 
 
-#: The commands whose ``@file`` options still read any path for every caller: the money path of
-#: ``live run`` and ``signal``, left as it was (issue 459). Every other command is limited.
-READ_ANY_FILE = frozenset({"live run", "signal"})
-
 #: Who may name a file for the reads :func:`local_file` limits: only the person at the terminal.
 _NOT_LOCAL_FILE = (
     "the gateway, the server and its jobs, bots, the phone and programs that start vth "
@@ -75,11 +71,20 @@ def local_file(value: str, label: str, form: str, fix: str) -> None:
 
 
 def _option_file(env: Env, value: str, label: str) -> None:
-    """The caller check of an ``@file`` given to ``label``, for every command but
-    :data:`READ_ANY_FILE` (``env.command`` is the running command, set by ``runner.cmd``)."""
-    if env.command in READ_ANY_FILE:
-        return
+    """The caller check of an ``@file`` given to ``label``, for every command."""
     local_file(value, label, "@FILE", "Pass the value as JSON text, or as - on standard input.")
+
+
+def local_file_text(env: Env, value: str, label: str) -> str:
+    """The text of a file argument: ``-`` is standard input; a path is read only on a local
+    call (:func:`local_file`), checked before the path is touched."""
+    if value == "-":
+        return env.stdin_text()
+    local_file(value, label, "FILE", "Pass the file as - on standard input.")
+    try:
+        return Path(value).read_text()
+    except OSError as exc:
+        raise ConfigError(f"cannot read {value}: {exc}") from exc
 
 
 def json_arg(env: Env, value: str | None, label: str) -> Any:
