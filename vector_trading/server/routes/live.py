@@ -1,9 +1,9 @@
 """The live HTTP API: ``GET /live/drift`` (issue 250), mounted in local mode only.
 
 The route returns the same ``vt.live.drift.v1`` data as ``vth live drift``. It reads the order
-audit and the paper state of the application home (``mode=ro``) and calls no venue. It takes no
-file path, so a caller cannot point it at another file. Remote mode does not mount it; a paired
-phone reaches the command through the gateway and its scope rules.
+audit, the fill journal and the paper state of the application home (``mode=ro``) and calls no
+venue. It takes no file path, so a caller cannot point it at another file. Remote mode does not
+mount it; a paired phone reaches the command through the gateway and its scope rules.
 """
 
 from __future__ import annotations
@@ -50,4 +50,5 @@ async def live_drift(
         threshold_bps=threshold_bps,
         since=_since(since),
         limit=limit,
+        settings=settings,
     )

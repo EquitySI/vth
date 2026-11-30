@@ -1,15 +1,16 @@
 """Read-only drift report of one live account: decision price against arrival price (issue 250).
 
-The report joins two stores that already exist and changes neither:
+The report joins three stores that already exist and changes none:
 
 - the connector service's order audit, ``<home>/connectors/<connector>-<account>.orders.jsonl``,
   read with :meth:`OrderAudit.read` (a plain file read);
 - the paper state, ``paper.sqlite3``, opened with SQLite ``mode=ro``. It never goes through
-  :func:`vector_trading.services.paper.connect`, which creates the schema and a control row.
+  :func:`vector_trading.services.paper.connect`, which creates the schema and a control row;
+- the fill journal of the connector service (Spec 33 section 5.7), read through
+  :mod:`vector_trading.services.drift_fills`, which defines the fill metrics.
 
-It calls no venue and builds no ``ConnectorService``. Venue fills (price, quantity, fee) are not
-stored anywhere, so every fill-based metric is ``None`` with the reason :data:`FILLS_UNKNOWN`,
-never zero.
+It calls no venue and builds no ``ConnectorService``. An account with no fill journal has every
+fill-based metric ``None`` with the reason :data:`FILLS_UNKNOWN`, never zero.
 
 Definitions (one order is one ``client_order_id`` of a real submit, ``dry_run: false``):
 
@@ -48,6 +49,8 @@ from typing import Any
 
 from vector_trading.connectors.service import AccountRef, OrderAudit, utc_now
 from vector_trading.errors import ConfigError
+from vector_trading.services import drift_fills
+from vector_trading.services.settings import Settings
 
 __all__ = [
     "DEFAULT_LIMIT",
@@ -65,10 +68,18 @@ DEFAULT_THRESHOLD_BPS = 25.0
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 500
 
-#: The reason every fill-based metric is unknown.
+#: The reason every fill-based metric is unknown when the account has no fill journal.
 FILLS_UNKNOWN = "unknown: fills not stored"
 
 _BPS = Decimal(10_000)
+_FILL_METRICS = ("implementation_shortfall_bps", "fill_rate", "fee_delta", "tracking_error_bps")
+_NO_FILLS: dict[str, Any] = dict.fromkeys(
+    (
+        *("filled_qty", "fill_price", "fill_state", "shortfall_bps", "fee_bps"),
+        *("expected_fee_bps", "fee_delta_bps", "fill_unknown_reason"),
+    )
+)
+_NO_SYMBOL_FILLS: dict[str, Any] = {"shortfall_bps": None, "fill_rate": None}
 
 
 def audit_path(home: Path, reference: AccountRef) -> Path:
@@ -179,6 +190,23 @@ class _Order:
     arrival: Decimal | None = None
     slippage: Decimal | None = None
     unknown: str | None = None
+    order_type: str | None = None
+    resent: bool = False
+    fill: dict[str, Any] | None = None
+
+    def facts(self) -> drift_fills.OrderFacts:
+        return drift_fills.OrderFacts(
+            client_order_id=self.client_order_id,
+            symbol=self.symbol,
+            side=self.side,
+            order_type=self.order_type,
+            qty=self.qty,
+            at=_at(self.at),
+            bar=self.bar,
+            sent=self.sent,
+            decision=self.decision,
+            resent=self.resent,
+        )
 
     def weight(self) -> Decimal | None:
         if self.qty is None or self.decision is None:
@@ -202,6 +230,7 @@ class _Order:
             "arrival_price": None if self.arrival is None else str(self.arrival),
             "arrival_slippage_bps": _number(self.slippage),
             "unknown_reason": self.unknown,
+            **(self.fill or _NO_FILLS),
         }
 
 
@@ -261,7 +290,39 @@ def _order(reference: AccountRef, row: dict[str, Any]) -> _Order | None:
         status=None if result.get("status") is None else str(result.get("status")),
         error_code=None if error.get("code") is None else str(error.get("code")),
         latency_ms=latency if isinstance(latency, int) and not isinstance(latency, bool) else None,
+        order_type=None if request.get("type") is None else str(request.get("type")),
     )
+
+
+def _fills(
+    home: Path,
+    reference: AccountRef,
+    orders: list[_Order],
+    paper_db: Path | None,
+    settings: Settings | None,
+    known_ids: frozenset[str],
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """The ``fills`` block and the fill keys per symbol; each order gets its own keys."""
+    root = Path(home) / "connectors"
+    snap = drift_fills.read_snapshot(root, reference.connector, reference.account)
+    if not snap.found:
+        for order in orders:
+            order.fill = {**_NO_FILLS, "fill_unknown_reason": FILLS_UNKNOWN}
+        block = {"state": "unknown", "reason": FILLS_UNKNOWN}
+        return {**block, **dict.fromkeys(_FILL_METRICS)}, {}
+    profile, profile_id, why = drift_fills.expected_profile(paper_db, settings)
+    report = drift_fills.measure_fills(
+        [order.facts() for order in orders],
+        snap,
+        profile,
+        account=reference.key,
+        profile_id=profile_id,
+        profile_reason=why,
+        known_ids=known_ids,
+    )
+    for order in orders:
+        order.fill = report.orders[order.client_order_id]
+    return report.block, report.symbols
 
 
 def _slippage_stats(orders: Iterable[_Order]) -> dict[str, float | int | None]:
@@ -304,8 +365,12 @@ def drift_report(
     since: datetime | None = None,
     limit: int = DEFAULT_LIMIT,
     clock: Callable[[], datetime] | None = None,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
-    """The ``vt.live.drift.v1`` document of one account; it reads and never writes."""
+    """The ``vt.live.drift.v1`` document of one account; it reads and never writes.
+
+    ``settings`` resolves the expected fee's profile id; without it fee delta is unknown.
+    """
     if not math.isfinite(threshold_bps) or threshold_bps < 0:
         raise ConfigError("--threshold-bps must be a finite number of 0 or more. Example: 25.")
     if not 1 <= limit <= MAX_LIMIT:
@@ -314,6 +379,14 @@ def drift_report(
     path = audit_path(home, reference)
     rows = OrderAudit(path).read()
     submits = [row for row in rows if row.get("action") == "submit"]
+    known_ids = frozenset(str(row.get("client_order_id") or "") for row in submits)
+    sends = Counter(
+        str(row.get("client_order_id") or "")
+        for row in submits
+        if row.get("dry_run") is False
+        and row.get("sent")
+        and _mapping(row.get("result")).get("duplicate") is not True
+    )
     if since is not None:
         submits = [row for row in submits if (_at(row.get("at")) or since) >= since]
     real = [row for row in submits if row.get("dry_run") is False]
@@ -344,6 +417,9 @@ def drift_report(
     finally:
         bars.close()
     orders.sort(key=lambda o: (o.at, o.client_order_id))
+    for order in orders:
+        order.resent = sends[order.client_order_id] > 1
+    fills, fill_symbols = _fills(home, reference, orders, paper_db, settings, known_ids)
     sent = [o for o in orders if o.sent]
     symbols = []
     for symbol in sorted({o.symbol for o in orders}):
@@ -357,6 +433,7 @@ def drift_report(
                 **stats,
                 "latency_median_ms": _latency_stats(own)["median_ms"],
                 "alert": _in_alert(stats["weighted_bps"], threshold_bps),
+                **fill_symbols.get(symbol, _NO_SYMBOL_FILLS),
             }
         )
     alerting = [row["symbol"] for row in symbols if row["alert"]]
@@ -395,14 +472,7 @@ def drift_report(
             "statuses": dict(sorted(statuses.items())),
             "errors": dict(sorted(errors.items())),
         },
-        "fills": {
-            "state": "unknown",
-            "reason": FILLS_UNKNOWN,
-            "implementation_shortfall_bps": None,
-            "fill_rate": None,
-            "fee_delta": None,
-            "tracking_error_bps": None,
-        },
+        "fills": fills,
         "symbols": symbols,
         "orders": [o.to_dict() for o in reversed(orders[-limit:])],
         "notes": notes,
