@@ -314,12 +314,12 @@ def equity_curve(equity: dict[str, list[Any]], max_points: int = CURVE_POINTS) -
     return [list(point) for point in points]
 
 
-def _period(result: Any) -> dict[str, Any]:
-    """``{start, end, bars}`` of the simulated panel."""
-    times = result.equity["datetime"]
+def _period(result: Any, equity: dict[str, list[Any]] | None) -> dict[str, Any]:
+    """``{start, end, bars}`` of the simulated panel; ``equity`` is its ISO equity table."""
+    times = (equity or {}).get("datetime") or []
     return {
-        "start": _iso(times[0]) if times else None,
-        "end": _iso(times[-1]) if times else None,
+        "start": times[0] if times else None,
+        "end": times[-1] if times else None,
         "bars": result.diagnostics["bars"],
     }
 
@@ -559,7 +559,7 @@ def run_backtest(
             "data_fingerprint": result.data_fingerprint,
             "engine_version": version,
             "currency": profile.currency,
-            "period": _period(result),
+            "period": _period(result, series["equity"]),
             "metrics": result.metrics,
             "trades_count": int(result.metrics["trades"] or 0),
             "diagnostics": diagnostics,
