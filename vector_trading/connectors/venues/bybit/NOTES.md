@@ -126,13 +126,18 @@ this half calls, so `doctor()` proves Read only and reports Trade as not proven.
 
 **Once only.** Before a create, the half looks the id up (`GET /v5/order/realtime?orderLinkId=`).
 A found order is reconciled: same content → `duplicate=True`, different content →
-`DuplicateOrder`. A create whose answer is unclear (transport error, timeout, redirect, HTTP error
-without a documented code, an unreadable body, a code not in the error table, a documented
-timeout/unavailable code, a missing echo) raises `ORDER_UNKNOWN`, and the id is remembered: a
-second `submit` of the same id raises `ORDER_UNKNOWN` again without sending. A duplicate answer
-(`170141`, `110072`) is reconciled by a lookup; if the order is not visible it is `ORDER_UNKNOWN`.
-Nothing retries a write. Only a documented refusal (`OrderRejected`, `RateLimited`,
-`AccountHalted`, an auth error) leaves the id free to be sent again.
+`DuplicateOrder`. Right after that lookup, with no await in between, the id is checked again and
+then held, and it stays held while the create is in flight. A concurrent `submit` of the same id
+raises `ORDER_UNKNOWN` and sends nothing. The hold is released only by a clear answer: an accepted
+create (later calls replay its ack) or a documented refusal (`OrderRejected`, `RateLimited`,
+`AccountHalted`, an auth or config error), which leaves the id free to be sent again. Every other
+exit keeps the id held, and later calls for it raise `ORDER_UNKNOWN` without sending. These exits
+are: an unclear answer (transport error, timeout, redirect, HTTP error without a documented code,
+an unreadable body, a code not in the error table, a documented timeout/unavailable code, a missing
+echo), a cancelled call, or an unexpected exception. A duplicate answer (`170141`, `110072`) is
+reconciled by a lookup; if the order is not visible it is `ORDER_UNKNOWN`. Nothing retries a
+write. The hold lives in one connector instance; across processes the core send journal (Spec 33
+section 5.6) hands an id to a connector once.
 
 Constraints: `tick_size = priceFilter.tickSize`, `step_size = lotSizeFilter.basePrecision`,
 `min_qty = lotSizeFilter.minOrderQty`, `min_notional = lotSizeFilter.minOrderAmt`, `max_qty` = the

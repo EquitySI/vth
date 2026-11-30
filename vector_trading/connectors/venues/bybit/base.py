@@ -9,9 +9,12 @@ is the core ``check_constraints`` helper before a write.
 
 Money-path rules this flow keeps:
 
-- A ``client_order_id`` goes to Bybit unchanged as ``orderLinkId``, in exactly one create
-  request. A timeout, a lost connection, an unreadable answer or an undocumented ``retCode`` on
-  a create or cancel is ``ORDER_UNKNOWN``; nothing here retries a write.
+- A ``client_order_id`` goes to Bybit unchanged as ``orderLinkId``. One connector instance
+  sends at most one create request per id: the id is held from before the create is awaited
+  until a clear answer, so a concurrent, cancelled or failed call cannot send a second one; only
+  a documented refusal frees it. A timeout, a lost connection, an unreadable answer or an
+  undocumented ``retCode`` on a create or cancel is ``ORDER_UNKNOWN``; nothing here retries a
+  write. Across processes, the core send journal (Spec 33 section 5.6) hands an id out once.
 - The signature covers exactly the bytes sent: the query string is built once and sent as built,
   the JSON body is serialized once and sent as those bytes.
 - Every request goes to a host of ``hosts[environment]``: the URL is checked before it is sent,
@@ -33,6 +36,7 @@ import httpx
 
 from vector_trading.connectors.base import check_constraints
 from vector_trading.connectors.errors import (
+    ConnectorError,
     ConstraintViolation,
     DuplicateOrder,
     UnknownOrderState,
@@ -122,7 +126,7 @@ class BybitBase(BybitTransport):
     ) -> None:
         super().__init__(config, http, clock)
         self._records: dict[str, _Record] = {}
-        #: Ids whose create left with no clear answer: never sent again by this instance.
+        #: Ids with a create in flight or one that ended unclear: never sent again from here.
         self._unsettled: set[str] = set()
         self._order_ids: dict[tuple[str, str], str] = {}
 
@@ -246,12 +250,46 @@ class BybitBase(BybitTransport):
     async def submit(self, order: OrderRequest) -> OrderAck:
         """Send a ``MARKET`` or ``LIMIT`` spot order, idempotent on ``client_order_id`` (D9).
 
-        The id goes to Bybit unchanged as ``orderLinkId`` in exactly one ``POST
-        /v5/order/create``. Before it, the venue is asked for that id: an order it still shows is
-        returned as a duplicate (same content) or refused as ``ORDER_DUPLICATE`` (different
-        content). Any unclear answer to the create is ``ORDER_UNKNOWN``; it is never repeated.
+        The id goes to Bybit unchanged as ``orderLinkId``, in at most one ``POST
+        /v5/order/create`` from this instance unless a documented refusal freed it. Before it,
+        the venue is asked for that id: an order it still shows is returned as a duplicate (same
+        content) or refused as ``ORDER_DUPLICATE`` (different content). Any unclear answer, a
+        cancellation or an unexpected error is ``ORDER_UNKNOWN`` for every later call; the create
+        is never repeated.
         """
         self.require_authenticated()
+        seen = self._seen(order)
+        if seen is not None:
+            return seen
+        if order.reduce_only:
+            raise ConstraintViolation(
+                "reduce_only is not available on Bybit spot.",
+                problems=[{"field": "reduce_only", "message": "Bybit spot has no reduce-only."}],
+            )
+        link = self._link_id(order)
+        self._check_market(order)
+        instrument = await self._instrument(order.symbol)
+        check_constraints(instrument, order)
+        existing = await self._find_existing(link)
+        # No await between this check and the mark below: a concurrent call for the same id
+        # stops here, and only one call can reach the create.
+        seen = self._seen(order)
+        if seen is not None:
+            return seen
+        duplicate = existing is not None
+        if existing is not None:
+            ack = self._reconcile(order, existing)
+        else:
+            self._unsettled.add(order.client_order_id)
+            ack, duplicate = await self._create_once(order, link)
+            self._unsettled.discard(order.client_order_id)
+        self._records[order.client_order_id] = _Record(order.content_key(), ack, order.symbol)
+        if ack.venue_order_id:
+            self._order_ids[(order.symbol, ack.venue_order_id)] = order.client_order_id
+        return replace(ack, duplicate=duplicate)
+
+    def _seen(self, order: OrderRequest) -> OrderAck | None:
+        """The replayed ack of an id this instance placed, or the refusal of one it holds."""
         record = self._records.get(order.client_order_id)
         if record is not None:
             if record.content != order.content_key():
@@ -263,47 +301,38 @@ class BybitBase(BybitTransport):
             return replace(record.ack, duplicate=True)
         if order.client_order_id in self._unsettled:
             raise UnknownOrderState(
-                f"client_order_id '{order.client_order_id}' was sent once and Bybit's answer was "
-                "unclear; it is not sent again. Reconcile with open_orders and fills_since.",
+                f"client_order_id '{order.client_order_id}' has a create in flight, or one that "
+                "ended without a clear answer; it is not sent again. Reconcile with open_orders "
+                "and fills_since.",
                 client_order_id=order.client_order_id,
             )
-        if order.reduce_only:
-            raise ConstraintViolation(
-                "reduce_only is not available on Bybit spot.",
-                problems=[{"field": "reduce_only", "message": "Bybit spot has no reduce-only."}],
-            )
-        link = self._link_id(order)
-        self._check_market(order)
-        instrument = await self._instrument(order.symbol)
-        check_constraints(instrument, order)
-        existing = await self._find_existing(link)
-        duplicate = existing is not None
-        if existing is not None:
-            ack = self._reconcile(order, existing)
-        else:
-            try:
-                ack = await self._create(order, link)
-            except UnknownOrderState as exc:
-                self._unsettled.add(order.client_order_id)
-                exc.details.setdefault("client_order_id", order.client_order_id)
-                raise
-            except DuplicateSent:
-                self._unsettled.add(order.client_order_id)
-                existing = await self._find_existing(link)
-                if existing is None:
-                    raise UnknownOrderState(
-                        "Bybit says the orderLinkId is in use but shows no such order. "
-                        "Reconcile with open_orders and fills_since before sending this intent "
-                        "under a new id.",
-                        client_order_id=order.client_order_id,
-                    ) from None
-                ack = self._reconcile(order, existing)
-                self._unsettled.discard(order.client_order_id)
-                duplicate = True
-        self._records[order.client_order_id] = _Record(order.content_key(), ack, order.symbol)
-        if ack.venue_order_id:
-            self._order_ids[(order.symbol, ack.venue_order_id)] = order.client_order_id
-        return replace(ack, duplicate=duplicate)
+        return None
+
+    async def _create_once(self, order: OrderRequest, link: str) -> tuple[OrderAck, bool]:
+        """The one create of a marked id, and whether the ack is a reconciled duplicate.
+
+        The caller marked the id in ``_unsettled`` before this awaits. Only a documented refusal
+        (a ``ConnectorError`` other than ``UnknownOrderState``: the order was not placed) clears
+        the mark here, so the id may be sent again; every other exit keeps it, cancellation and
+        unexpected exceptions included, and a later call for the id raises ``ORDER_UNKNOWN``.
+        """
+        try:
+            return await self._create(order, link), False
+        except UnknownOrderState as exc:
+            exc.details.setdefault("client_order_id", order.client_order_id)
+            raise
+        except DuplicateSent:
+            existing = await self._find_existing(link)
+            if existing is None:
+                raise UnknownOrderState(
+                    "Bybit says the orderLinkId is in use but shows no such order. Reconcile "
+                    "with open_orders and fills_since before sending this intent under a new id.",
+                    client_order_id=order.client_order_id,
+                ) from None
+            return self._reconcile(order, existing), True
+        except ConnectorError:
+            self._unsettled.discard(order.client_order_id)
+            raise
 
     def _reconcile(self, order: OrderRequest, row: Mapping[str, Any]) -> OrderAck:
         if not self._same_content(order, row):

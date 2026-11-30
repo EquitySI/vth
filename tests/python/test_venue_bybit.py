@@ -461,6 +461,104 @@ def test_a_duplicate_answer_with_no_visible_order_is_unknown(venue: Venue) -> No
     assert len(venue.creates()) == 1
 
 
+class _Gate(httpx.AsyncBaseTransport):
+    """Counts create POSTs as they leave the client and yields before each request.
+
+    The yield lets two coroutines interleave; with ``hold`` set, a create waits on ``release``
+    before it reaches the venue, so it is in flight when the test acts.
+    """
+
+    def __init__(self, inner: httpx.AsyncBaseTransport, *, hold: bool = False) -> None:
+        self.inner = inner
+        self.hold = hold
+        self.posts = 0
+        self.in_flight = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0)
+        if request.url.path == "/v5/order/create":
+            self.posts += 1
+            self.in_flight.set()
+            if self.hold:
+                await self.release.wait()
+        return await self.inner.handle_async_request(request)
+
+
+def test_a_create_cancelled_in_flight_is_never_sent_again(venue: Venue) -> None:
+    gate = _Gate(venue.http._transport, hold=True)
+    venue.http._transport = gate
+    order = _order("cancelled-1")
+
+    async def scenario() -> Exception:
+        first = asyncio.create_task(venue.connector.submit(order))
+        await gate.in_flight.wait()
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        gate.hold = False
+        return await _raises(venue.connector.submit(order), UnknownOrderState)
+
+    error = venue.run(scenario())
+    assert error.code == "ORDER_UNKNOWN"
+    assert gate.posts == 1
+
+
+def test_two_submits_of_one_id_at_once_send_one_create(venue: Venue) -> None:
+    gate = _Gate(venue.http._transport)
+    venue.http._transport = gate
+    order = _order("twice-1")
+
+    async def scenario() -> list[Any]:
+        return list(
+            await asyncio.gather(
+                venue.connector.submit(order),
+                venue.connector.submit(order),
+                return_exceptions=True,
+            )
+        )
+
+    first, second = venue.run(scenario())
+    assert gate.posts == 1
+    assert first.client_order_id == "twice-1" and first.duplicate is False
+    assert isinstance(second, UnknownOrderState)
+    again = venue.run(venue.connector.submit(order))
+    assert again.duplicate is True
+    assert gate.posts == 1
+
+
+def test_an_unexpected_error_in_flight_keeps_the_id_held(venue: Venue) -> None:
+    original = venue.http._transport
+
+    class Boom(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/v5/order/create":
+                raise RuntimeError("transport bug")
+            return await original.handle_async_request(request)
+
+    venue.http._transport = Boom()
+    venue.run(_raises(venue.connector.submit(_order("boom-1")), RuntimeError))
+    venue.http._transport = original
+    venue.run(_raises(venue.connector.submit(_order("boom-1")), UnknownOrderState))
+    assert venue.creates() == []
+
+
+@pytest.mark.parametrize(
+    ("kind", "error"), [("rejected", OrderRejected), ("halted", AccountHalted)]
+)
+def test_a_definitive_refusal_leaves_the_id_free(
+    venue: Venue, kind: str, error: type[Exception]
+) -> None:
+    order = _order("refused-1")
+    venue.mock.inject(kind)
+    venue.run(_raises(venue.connector.submit(order), error))
+    ack = venue.run(venue.connector.submit(order))
+    assert ack.duplicate is False
+    assert ack.venue_order_id is not None
+    assert len(venue.creates()) == 2
+    assert venue.mock.writes == 1
+
+
 @pytest.mark.parametrize(
     "reply",
     [
