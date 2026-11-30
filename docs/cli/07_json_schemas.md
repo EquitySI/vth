@@ -536,6 +536,33 @@ newest first.
 The switch of those evaluations, from `vth alphas auto-eval [on|off]`: `{enabled: bool}`. It is
 `false` when `<home>/evals/settings.json` is missing or unreadable.
 
+### 4.49 `vt.plugins.list.v1` **[spec]**
+
+The plugin packages from `vth plugins list` ([Spec 37](../../specs/37_PLUGIN_PACKAGES.md) §3,
+[14_plugins.md](14_plugins.md)).
+
+`{install_mode: enum(frozen_sidecar,editable_git,pip_wheel), changes: enum(terminal,by_hand,none), cli: str, items: list[PluginItem]}`.
+
+- `PluginItem = {name: str, kind: enum(connectors,execution), group: str, package: str, installed: bool, version: str?, source: PluginSource?, status: enum(ok,broken,not_installed), error: str?, provides: list[str]}`, in catalog order.
+- `PluginSource` is `{kind: "git", url: str, commit: str?}`, `{kind: "folder", path: str, editable: bool}` or `{kind: "other", url: str}`; `null` when not installed or installed from a package index. No URL holds a user or password.
+- `error` is `"<ExceptionClass>: <message>"`, at most 500 characters, set when `status` is `broken`.
+- `provides` is sorted: `"<id>:<ENVIRONMENT>"` keys for connectors, algorithm names for execution.
+- `cli` is the absolute path of the `vth` next to this Python, else `"vth"`.
+
+### 4.50 `vt.plugins.change.v1` **[spec]**
+
+One change from `vth plugins install`, `update` or `remove` ([Spec 37](../../specs/37_PLUGIN_PACKAGES.md) §9).
+
+`{action: enum(install,update,remove), name: str, before: PluginState?, after: PluginState?, status: enum(changed,unchanged,check_failed), error: str?, restart_required: bool}`.
+
+- `PluginState = {version: str, commit: str?}`; `commit` is null for a folder source. `null` means
+  not installed.
+- `check_failed` exits 1 with this document and leaves the environment as it was (`after` equals
+  `before`); `error` is the check's error. `restart_required` is true only for `changed`.
+- A refusal is `vt.error.v1` (`CONFIG_ERROR` or `DATA_ERROR`, exit 1). With `--ndjson` the
+  progress stages are `resolve`, `inspect`, `stage`, `check`, `install` and `verify`, and the source
+  line printed before pip runs is a `notice` event.
+
 ## 5. The dataset sidecar `vt.dataset.v1`
 
 Not a CLI output. The file `<name>.meta.json` next to a dataset ([05 §1.2](05_data.md#12-datasets-and-sidecars)):
