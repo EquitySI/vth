@@ -188,7 +188,8 @@ below; `details` values are strings; `problems` is `[]`; `request_id` is `q_` + 
 | 404 | `NOT_FOUND` | authenticated request to a route outside 3.2 | `{}` | |
 | 422 | `ConfigError` | the request body does not validate (existing handler) | `{}` | |
 | 429 | `PAIR_RATE_LIMITED` | the client address or the whole server is locked for pairing | `{"retry_after": "<seconds>"}` | `Retry-After: <seconds>` |
-| 429 | `TOO_MANY_CALLS` | the device already has 4 streaming calls running | `{"limit": "4"}` | |
+| 429 | `TOO_MANY_CALLS` | the device already has 4 streaming calls running; or 32 detached calls run on the server (11.6) | `{"limit": "4"}` or `{"limit": "32"}` | |
+| 404 | `CALL_NOT_FOUND` | an attach to a call that is not a detached call of this device (11.5) | `{}` | |
 | 500 | `InternalError` | unexpected server failure (existing handler) | `{}` | |
 
 Messages (exact):
@@ -199,7 +200,8 @@ Messages (exact):
 | `PAIR_CODE_INVALID` | `the pairing code is wrong, used or expired; create a new one on the PC with: vth remote pair` |
 | `PAIR_RATE_LIMITED` | `too many wrong pairing codes; try again in <n> s` |
 | `FORBIDDEN_COMMAND` | `'<command>' is not allowed from a phone (<reason>)`; when the command did not resolve: `this command is not allowed from a phone (<reason>)` |
-| `TOO_MANY_CALLS` | `this phone already has 4 commands running; wait for one to finish` |
+| `TOO_MANY_CALLS` | `this phone already has 4 commands running; wait for one to finish`; for the server limit `the PC already keeps 32 detached calls; wait for one to finish` |
+| `CALL_NOT_FOUND` | `this reply is no longer on the PC; reload the chat` |
 | `NOT_FOUND` | `not found` |
 
 A command that runs and fails is **not** an HTTP error: `POST /api/v1/cli` answers 200 with an
@@ -381,8 +383,9 @@ Creating a code also deletes codes with `expires` older than now minus 86400 s.
   or of an unknown or finished call, returns 200 `{"call_id": "...", "cancelled": false}` and changes
   nothing (the same answer, so a device cannot probe other devices' call ids).
 - **A client that disconnects cancels its stream.** This is existing gateway behaviour (the response
-  generator cancels the token when the client goes away) and stays: a phone that loses the
-  connection or is suspended in the background during a chat reply stops that turn on the PC.
+  generator cancels the token when the client goes away) and stays for every call started without
+  `detach`. A `chat send` started with `"detach": true` keeps running and can be re-attached
+  (section 11).
 - **`GET /api/v1/cli/commands`** lists only the commands of the `mobile` allow-list.
 
 ### 3.10 Audit log
@@ -399,7 +402,7 @@ ends.
 |---|---|---|
 | `ts` | string | UTC with milliseconds, `2026-11-22T04:35:12.345Z` |
 | `device_id` | string or null | the authenticated device; for a successful pairing the new device; else `null` |
-| `route` | string | `pair`, `me`, `unpair`, `commands`, `cli`, `stream`, `cancel`, `other` |
+| `route` | string | `pair`, `me`, `unpair`, `commands`, `cli`, `stream`, `attach` (11.9), `cancel`, `other` |
 | `command` | string or null | the resolved command path (`"runs list"`) for `cli` and `stream`, when it resolved |
 | `status` | int | HTTP status |
 | `ok` | bool | `cli`/`stream`: the envelope's `ok`; other routes: `status < 400` |
@@ -1961,8 +1964,8 @@ suite and the end-to-end run of the API client under Node. Each PR lists what it
   list is broken too. The phone uses `chat harnesses list`. Fixing the callback is outside this spec.
 - The web Chat page sends `chat send` through the stream without `--ndjson`, so it receives no
   deltas (only the final result). Outside this spec.
-- A client disconnect cancels a running chat turn (3.9). If phones must survive short disconnects,
-  remote mode would need detached calls that a phone can re-attach to; not in v1.
+- A client disconnect cancels a running chat turn (3.9) unless the call is detached: section 11
+  (issue #153) adds detached `chat send` calls that a phone re-attaches to.
 - App identifiers `com.vectortrading.remote` and the name `VectorTrading` are placeholders until the <!-- kept name (Spec 36) -->
   owner confirms them (needed before issue #57's release workflow).
 
@@ -1985,6 +1988,7 @@ Implementers tick a box in the PR that completes it; nothing else in this file c
 - [x] **MOB-09a** Server TLS mode: `serve --remote --tls`, certificate, fingerprint in `server.json`, link, banner and `vth remote status`; the app stores, shows and confirms the fingerprint and says "Encrypted, not pinned" (sections 5.9.1, 5.9.2, 6.7) - issue #56
 - [ ] **MOB-09b** Certificate pinning in the app: development build, native module, config plugin, `CERTIFICATE` error, "Encrypted, pinned" badge, device evidence (section 5.9.4) - issue #78
 - [x] **MOB-10** End-to-end script, release workflow, documentation (sections 8.3, 8.4) - issue #57
+- [ ] **MOB-11 (issue #153)** Detached chat calls: registry, attach and replay, limits, revoke, audit, app re-attach, end to end (section 11) - issue #153
 
 ### 10.2 Per screen
 
@@ -1997,3 +2001,215 @@ Implementers tick a box in the PR that completes it; nothing else in this file c
 - [x] **MOB-17** Paper (#53)
 - [x] **MOB-18** Chat sessions and conversation (#54)
 - [x] **MOB-19** Settings (#55)
+
+---
+
+## 11. Detached chat calls (issue #153)
+
+Status: Ready. This section replaces the open point of section 9 about disconnects. Its issue is
+titled MOB-11; it is not the Pair screen row MOB-11 of 10.2.
+
+### 11.1 Goal and decision
+
+A phone that loses its connection during a `chat send` (screen off, app in the background, Wi-Fi
+to mobile data) no longer stops the turn on the PC. The call keeps running *detached*, its events
+go into a bounded buffer in the server's memory, and the phone re-attaches with the call id and the
+number of the last event it saw; the server replays what it missed and continues live, like the
+`Last-Event-ID` resume of the job events of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 6.
+
+Designs compared:
+
+| | A. Opt-in detach on the stream route (chosen) | B. A new events route | C. Events in SQLite |
+|---|---|---|---|
+| Shape | `POST /api/v1/cli/stream` takes `"detach": true` with the argv, or `{"attach", "after"}` instead of the argv | `GET /api/v1/cli/{call_id}/events` with `Last-Event-ID`, server-sent events | as A or B, the buffer is a table |
+| Surface | no new route, no new row in 3.2, no new scope entry | one new authenticated route in 3.2 and the middleware | as A or B |
+| Client | the app's NDJSON parser and transport as they are | an `EventSource` polyfill in React Native, or a second parser | as A or B |
+| Restart | buffers are lost (11.8) | lost | survive, but the harness process does not, so a replay has no end |
+| 3.11 | stream events stay in memory | in memory | chat text written to disk: breaks 3.11 |
+| Undo | drop two body fields; with no `detach` field every stream behaves exactly as before | remove a route the app depends on | a schema migration |
+
+A is chosen: it is the reversible one (a phone that never sends `detach` sees no change, and an
+older server ignores the field and cancels on disconnect as before), and it needs no route or
+scope wider than today. C is rejected by 3.11. Making every remote stream detached is rejected: it
+would change the disconnect rule for every command, not only chat.
+
+### 11.2 Requests
+
+`POST /api/v1/cli/stream` (row of 3.2 unchanged: bearer, scope, stream limit) accepts two body
+forms. Unknown fields are ignored as today.
+
+| Form | Body | Rule |
+|---|---|---|
+| start | `{"argv": [...], "stdin": null, "detach": true}` | as today, plus the call is detached (11.3). `detach` is a boolean, default `false`; `false` is today's call. |
+| attach | `{"attach": "c_0123456789", "after": 12}` | attaches to a detached call of the calling device (11.5). `argv`, `stdin` and `detach` must be absent. `after` is an integer `>= 0`, default `0`. |
+
+Only the command path `chat send` may run detached. `detach: true` with any other command that the
+scope allows is refused with 403 `FORBIDDEN_COMMAND`, `reason: "detach"`, before the call starts.
+The scope check of section 4 runs first and unchanged, so `detach` never lets a command run that
+the scope refuses.
+
+Detached calls exist only in remote mode: in normal mode a body with `detach: true` or `attach`
+gets 422 `ConfigError` "detached calls exist only in remote mode".
+
+The app sends `detach: true` for every `chat send` stream (its transport adds it when the argv
+starts with `chat`, `send`), so the chat and the bot chat screens both detach.
+
+### 11.3 Call lifecycle
+
+```text
+start ──> running, attached ──client goes away──> running, detached ──attach──> running, attached
+              │                                         │
+              └──────────── final event ────────────────┴──> finished (kept 300 s) ──> dropped
+running, detached for 600 s, running for 3600 s, device revoked: the server cancels the call
+```
+
+- **running, attached**: one reader receives the events live. A second attach replaces the first
+  reader: the old response gets `{"event":"detached","reason":"replaced"}` and ends.
+- **running, detached**: the client went away (the response generator was closed). The call is not
+  cancelled; its events go only into the buffer.
+- **finished**: the call wrote its final event (`result` or `error`). The buffer is kept for
+  300 s after it, so a phone that comes back can still read the end, then it is dropped.
+- **dropped**: gone; attaching answers 404 `CALL_NOT_FOUND`.
+
+The cancel route (3.9) works for a detached call as for any other: the owning device cancels it
+whether or not it is attached; the events `cancelled` and `error` `CANCELLED` go into the buffer.
+
+### 11.4 Event numbering
+
+Every event of a detached call carries `"seq"`: an integer that starts at 1 with the gateway's
+first `start` event and grows by one per event, with no gaps. The first event also says
+`"detached": true`. Events of calls without `detach` have no `seq` (unchanged).
+
+```json
+{"event":"start","call_id":"c_b3cc2e6478","command":"chat send","detached":true,"seq":1}
+{"event":"start","command":"chat send","seq":2}
+{"event":"start","session":{"id":"s_84f910c7ed5c","...":"..."},"seq":3}
+{"event":"delta","text":"You said: ","seq":4}
+```
+
+Lines without `seq` are not stored and never replayed: `attached`, `gap`, `ping` and `detached`.
+An attached reader that has had no event for 15 s gets `{"event":"ping"}`, so a dead connection is
+noticed while the harness is silent. The app's reducer ignores these events (6.11 "anything else").
+
+### 11.5 Attach and replay
+
+An attach returns `200` with `application/x-ndjson`:
+
+1. `{"event":"attached","call_id":"c_…","first":F,"last":L,"running":true|false}`: `F` and `L` are
+   the lowest and highest `seq` in the buffer.
+2. When `after < F - 1` (events were dropped from the buffer, 11.6):
+   `{"event":"gap","from":after+1,"to":F-1}`. The final `result` holds the whole message, so the
+   app shows the full reply in the end.
+3. Every buffered event with `seq > after`, in order; then the live events until the final event,
+   after which the response ends. For a finished call the response ends after the replay.
+
+Refusals, before the response starts:
+
+| Case | Answer |
+|---|---|
+| unknown, dropped, or not a detached call; a call of another device; a call of a revoked device | 404 `CALL_NOT_FOUND` (one answer for all, so a device cannot probe other devices' call ids) |
+| `attach` not matching `^c_[0-9a-f]{10}$`, `after < 0`, `after > L`, `argv` or `detach` given with `attach` | 422 `ConfigError` |
+| a revoked or unknown token | 401 `UNAUTHORIZED` from the middleware (3.2), as for every route |
+
+An attach does not start a call: it does not count toward the limit of 4 running calls (3.9).
+
+### 11.6 Limits
+
+Every number is a constructor argument of the registry (11.10) so tests can use small values.
+
+| Limit | Value | When reached |
+|---|---|---|
+| events kept per call | 4096 | the oldest event is dropped; the final event is never dropped |
+| bytes kept per call (encoded NDJSON lines) | 1 MiB | the oldest events are dropped until it fits; the newest event is always kept, even when it alone is larger |
+| running calls per device (attached or detached) | 4 | 429 `TOO_MANY_CALLS` `{"limit": "4"}` (3.9, unchanged) |
+| finished calls kept per device | 4 | the oldest finished one is dropped |
+| detached calls on the server (running and finished) | 32 | the oldest finished one is dropped; when all 32 run, 429 `TOO_MANY_CALLS` `{"limit": "32"}` |
+| time a running call may stay without a reader | 600 s | the server cancels it, audit `reason: "unattended"` |
+| run time of a detached call | 3600 s | the server cancels it, audit `reason: "lifetime"` |
+| time a finished call is kept | 300 s | dropped |
+| reader silence before a `ping` | 15 s | a `ping` line |
+
+The worst case held in memory is 32 calls x 1 MiB. The checks run in the watcher of each call
+(every 2 s, 3.9) and on every start and attach, with the injected monotonic clock.
+
+### 11.7 Revoked devices
+
+A detached call never runs past a revoke of its device:
+
+- The watcher of 3.9 runs for the whole life of the call, attached or not; when the device is
+  revoked (by `vth remote revoke`, `--all` or another process) it cancels the call within 2 s,
+  audit `reason: "revoked"`.
+- `POST /api/v1/remote/unpair` cancels the calling device's running calls before it answers.
+- A cancelled call of a revoked device is dropped at once, not kept 300 s, and every finished call
+  of that device is dropped when the revoke is seen.
+- An attach with the revoked token is a 401 (3.2); an attach with another device's token is 404.
+
+### 11.8 Server restart
+
+Buffers live only in the server process. When the server stops, running calls are cancelled as
+today and every buffer is gone; after a restart an attach answers 404 `CALL_NOT_FOUND`. The user
+message of the turn is already stored by the CLI; an assistant message is stored only when the turn
+finished before the stop. The app then reloads the session (6.10.9).
+
+### 11.9 Audit entries
+
+Section 3.10 applies; `route` gains the value `attach`.
+
+| Request | Line |
+|---|---|
+| a detached call | one line with `route: "stream"` when the call ends, as today. `reason` is `null`, or `unattended`, `lifetime` or `revoked` when the server cancelled it. |
+| an attach | one line with `route: "attach"` when its response ends: `command` the call's command path, `status` 200, `ok` true. A refusal writes its line at once: `status`, `ok: false`, `code` (`CALL_NOT_FOUND`, `ConfigError`), `command` `null`. |
+| `detach` refused | `route: "stream"`, `status` 403, `code` `FORBIDDEN_COMMAND`, `reason` `detach` |
+| the 32 limit | `route: "stream"`, `status` 429, `code` `TOO_MANY_CALLS` |
+
+The call id, `after` and the events are never written (3.11).
+
+### 11.10 Error codes
+
+| Status | `kind` | When | `details` | `message` (exact) |
+|---|---|---|---|---|
+| 404 | `CALL_NOT_FOUND` | 11.5 | `{}` | `this reply is no longer on the PC; reload the chat` |
+| 403 | `FORBIDDEN_COMMAND` | `detach` for a command other than `chat send` | `{"command", "reason": "detach"}` | as 3.3 |
+| 429 | `TOO_MANY_CALLS` | 32 detached calls run on the server | `{"limit": "32"}` | `the PC already keeps 32 detached calls; wait for one to finish` |
+| 422 | `ConfigError` | 11.2, 11.5 | `{}` | the validation message |
+
+The app maps `CALL_NOT_FOUND` to its own error kind of the same name (6.3).
+
+### 11.11 Code
+
+| Part | Where |
+|---|---|
+| registry: records, ring buffer, limits, readers, sweep, all clocks injected | `vector_trading/services/remote/calls.py`: `DetachedCalls(clock, max_events=4096, max_bytes=1 << 20, per_device_finished=4, server_limit=32, unattended=600.0, lifetime=3600.0, retain=300.0, ping=15.0)` |
+| state | `RemoteState.detached` and `RemoteState.watch_interval` (2.0 s) in `vector_trading/server/remote.py`; `unpair` cancels the device's calls |
+| routes | `vector_trading/server/routes/cli.py`: the two body forms, the attach response, the watcher checks |
+| app | `src/api/transport.ts` (`attach`), `src/api/http.ts` (adds `detach` to `chat send`, posts attach), `src/api/errors.ts` (`CALL_NOT_FOUND`), `src/features/chat/reducer.ts` (`lastSeq`, `reconnecting`), `src/features/chat/reattach.ts` (bounded retry: 1, 2, 4, 8, 15 s, then fail), `src/features/chat/SessionScreen.tsx` (re-attach after a transport failure when the call id is known; "Reconnecting to the reply on the PC…"; Stop during it posts the cancel route) |
+
+The phone keeps the text "Keep the app open until the reply finishes" while a reply streams: the
+live text still needs the app open. Changing that wording changes existing tests and is left to the
+owner.
+
+### 11.12 Tests
+
+| Test | Where |
+|---|---|
+| registry with a fake clock: `seq` from 1 without gaps; event and byte limits drop the oldest and keep the newest; replay after `n`; `gap`; finished kept 300 s then dropped; 4 finished per device; 32 on the server with eviction of finished and refusal when all run; unattended 600 s and lifetime 3600 s pick the call to cancel; a second reader replaces the first; revoke drops the device's calls | `tests/python/test_remote_calls.py` |
+| server with small limits and a fake harness: a detached `chat send` survives a closed response and finishes; attach after `n` replays the rest and ends with `result`; attach to a finished call; another device's call and an unknown id give the same 404; `detach` on another command 403 `detach`; normal mode 422; `after` past the end 422; revoke while detached cancels within the watcher interval and attach then gives 401; `unpair` cancels at once; unattended limit cancels; the 32 limit; a new app (restart) gives 404; audit lines for `stream` and `attach` without call id or text | `tests/api/test_remote_detached.py` |
+| transport: `detach` added only to `chat send`; attach body; `CALL_NOT_FOUND` mapping; reducer `seq`, `gap`, `ping`, `reconnecting`; retry schedule bounded and stopped by `CALL_NOT_FOUND` | jest, `src/api/__tests__/`, `src/features/chat/__tests__/` |
+| end to end: a slow detached `chat send` whose connection the runner drops after the first delta, a re-attach with the last `seq` that ends with `result` and the full text, a second device that gets 404 for that call id, and a detached call that the revoke step cancels (audit `reason: "revoked"`) | `make mobile-e2e` (`scripts/mobile_e2e.py`, `apps/mobile/e2e/runner.ts`) |
+
+Not checkable on the build machine (8.4): how long iOS and Android keep a connection open when the
+screen turns off or the app goes to the background, the change from Wi-Fi to mobile data on a real
+VPN, and the re-attach when the phone returns from the background. The end-to-end run drops the
+connection from Node, which is what the server sees in those cases.
+
+### 11.13 Work packages
+
+Delivered in one pull request (the owner's brief replaces the separate spec PR and package issues
+of #153). Each is medium.
+
+| Package | Content |
+|---|---|
+| WP1 server registry | 11.3 to 11.6, `calls.py` and its unit tests |
+| WP2 server routes | 11.2, 11.5, 11.7 to 11.10 in `cli.py` and `remote.py`, API tests |
+| WP3 app | 11.11 app rows, jest tests |
+| WP4 end to end | 11.12 last row |
