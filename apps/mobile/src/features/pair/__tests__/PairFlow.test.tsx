@@ -273,7 +273,7 @@ describe("PairScreen QR Scanning and Deep Link Flow (Issue #51)", () => {
 
     await waitFor(() => {
       expect(getByTestId("pair-error").props.children).toBe(
-        "This is not a VectorTrading pairing link"
+        "This is not a Vector Trading Harness pairing link"
       );
     });
 

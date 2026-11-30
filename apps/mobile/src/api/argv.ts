@@ -1,5 +1,5 @@
 /**
- * Argv builders for all VectorTrading CLI commands sent by the mobile app.
+ * Argv builders for all Vector Trading Harness CLI commands sent by the mobile app.
  * Adheres strictly to Spec 30 Section 6.4:
  * - Positionals always after a '--' element
  * - Options use long names only, value as separate element

@@ -361,7 +361,7 @@ describe("parsePairLink table test (Spec 30 Section 5.7 & 6.10.1)", () => {
 
   it("exports expected user-facing error messages", () => {
     expect(INVALID_LINK_MESSAGE).toBe(
-      "This is not a VectorTrading pairing link"
+      "This is not a Vector Trading Harness pairing link"
     );
     expect(UNSUPPORTED_TLS_MESSAGE).toBe(
       "This PC uses an encrypted connection this app version does not support; update the app."

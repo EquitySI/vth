@@ -109,6 +109,6 @@ export function scopeRefusal(error: unknown): ScopeRefusal | null {
     command,
     reason,
     message: error.message,
-    fix: `Fix: add "${name}" to the PC remote allow-list (MOBILE, Spec 30 section 4.1) and restart 'pbt serve --remote'.`,
+    fix: `Fix: add "${name}" to the PC remote allow-list (MOBILE, Spec 30 section 4.1) and restart 'vth serve --remote'.`,
   };
 }

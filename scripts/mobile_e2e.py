@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """End-to-end check of the mobile remote (Spec 30 section 8.3).
 
-Starts a real `pbt serve --remote` on loopback with a temporary home and a fake `claude` chat
-harness, creates a pairing code with `pbt remote pair --json`, then runs the app's own API client
+Starts a real `vth serve --remote` on loopback with a temporary home and a fake `claude` chat
+harness, creates a pairing code with `vth remote pair --json`, then runs the app's own API client
 under Node against it: pair, `me`, `runs list`, a streamed and a cancelled `chat send`, a forbidden
 command, revoke and 401. Finally it stops the server, checks that `server.json` is gone and that the
 audit log holds neither the token nor the chat text.
@@ -124,15 +124,15 @@ def _cli(home: Path, *args: str, timeout: float = 180.0) -> dict[str, Any]:
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip().splitlines()
         raise E2EFailure(
-            f"pbt {' '.join(args)} failed with code {result.returncode}: "
+            f"vth {' '.join(args)} failed with code {result.returncode}: "
             f"{detail[-1] if detail else 'no output'}"
         )
     try:
         envelope = json.loads(result.stdout.strip().splitlines()[-1])
     except (json.JSONDecodeError, IndexError) as exc:
-        raise E2EFailure(f"pbt {' '.join(args)} did not print a JSON envelope: {exc}") from exc
+        raise E2EFailure(f"vth {' '.join(args)} did not print a JSON envelope: {exc}") from exc
     if not isinstance(envelope, dict) or envelope.get("ok") is not True:
-        raise E2EFailure(f"pbt {' '.join(args)} returned an error envelope")
+        raise E2EFailure(f"vth {' '.join(args)} returned an error envelope")
     return dict(envelope)
 
 
@@ -575,9 +575,9 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
         code = str(pair["code"])
         link = str(pair["link"])
         if not PAIR_RE.match(code):
-            raise E2EFailure(f"pbt remote pair returned a bad code: {code}")
+            raise E2EFailure(f"vth remote pair returned a bad code: {code}")
         if pair.get("server_running") is not True or int(pair.get("port", 0)) != port:
-            raise E2EFailure("pbt remote pair did not read the live server.json")
+            raise E2EFailure("vth remote pair did not read the live server.json")
         print(f"  pairing code {code} (valid {pair['ttl_seconds']} s)")
 
         suffix = uuid.uuid4().hex[:12]
@@ -641,12 +641,12 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
             tls_code = str(tls_pair["code"])
             tls_link = str(tls_pair["link"])
             if not PAIR_RE.match(tls_code):
-                raise E2EFailure(f"pbt remote pair returned a bad TLS code: {tls_code}")
+                raise E2EFailure(f"vth remote pair returned a bad TLS code: {tls_code}")
             if (
                 tls_pair.get("server_running") is not True
                 or int(tls_pair.get("port", 0)) != tls_port
             ):
-                raise E2EFailure("pbt remote pair did not read the live TLS server.json")
+                raise E2EFailure("vth remote pair did not read the live TLS server.json")
             if not tls_link.endswith(f"&fp={fingerprint}"):
                 raise E2EFailure("the TLS pairing link does not carry the fingerprint")
             print(f"  TLS pairing code {tls_code} (link carries fp)")

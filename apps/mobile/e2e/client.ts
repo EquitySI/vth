@@ -1,6 +1,6 @@
 // Mobile E2E client (Spec 30 section 8.3).
 //
-// Runs the app's own API modules under Node against a real `pbt serve --remote`. The Transport,
+// Runs the app's own API modules under Node against a real `vth serve --remote`. The Transport,
 // argv builders, NDJSON parser, pairing functions and error mapping are the ones the app ships;
 // this file only adds the orchestration and the few assertions the scenario needs.
 import { argv } from "../src/api/argv";

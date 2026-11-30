@@ -1,11 +1,11 @@
-# VectorTrading Mobile
+# Vector Trading Harness Mobile
 
 A companion app for iOS and Android that **watches and asks**: the PC runs the engine, the data,
 the runs, the paper session and the coding-agent chat harnesses, and the phone is a remote for
 them. One Expo (React Native) + TypeScript code base, `expo-router` navigation, one revocable
 device token in the platform secure store.
 
-The app id `com.vectortrading.remote` and the name `VectorTrading` are **placeholders** until the
+The app id `com.vectortrading.remote` and the name `VectorTrading` are **placeholders** until the <!-- kept name (Spec 36) -->
 owner confirms them.
 
 ## Current status
@@ -29,7 +29,7 @@ Node against a real server, so a screen that is still a placeholder does not hid
 
 - Node.js 22 or newer and npm.
 - Expo Go (for the JS-only parts) or a development build on a phone.
-- On the PC: a `pbt` build with the remote server, and a private address (loopback, LAN or VPN).
+- On the PC: a `vth` build with the remote server, and a private address (loopback, LAN or VPN).
 
 No Java, Android SDK or Xcode is needed for the type check, lint, Jest or `expo export` checks.
 
@@ -57,8 +57,8 @@ npm run export:ios
 1. On the PC, start remote mode on a private address:
 
    ```bash
-   pbt serve --remote
-   pbt serve --remote --host 100.64.0.10 --port 8765 --name workstation
+   vth serve --remote
+   vth serve --remote --host 100.64.0.10 --port 8765 --name workstation
    ```
 
    `--host auto` (the default) prefers a VPN address, then the default-route LAN address, then
@@ -69,9 +69,9 @@ npm run export:ios
    is paired yet):
 
    ```bash
-   pbt remote pair                 # text and QR code
-   pbt remote pair --json          # envelope for scripts
-   pbt remote pair --ttl 120       # 60 to 3600 seconds
+   vth remote pair                 # text and QR code
+   vth remote pair --json          # envelope for scripts
+   vth remote pair --ttl 120       # 60 to 3600 seconds
    ```
 
 3. In the app, open **Pair**, scan the QR code (when the QR screen lands) or type the host, port
@@ -103,13 +103,13 @@ bind addresses unless `--allow-public` is passed, and the app refuses a public p
 Start the PC server with TLS when the phone reaches it over a plain LAN:
 
 ```bash
-pbt serve --remote --tls
-pbt remote pair
+vth serve --remote --tls
+vth remote pair
 ```
 
 The server creates a self-signed ECDSA P-256 certificate under `<home>/remote/tls/` (the private
 key is mode `0600`), serves HTTPS and puts the SHA-256 fingerprint of the DER certificate in the
-pairing link (`fp=`), in `server.json` and in `pbt remote status`. The pairing link looks like:
+pairing link (`fp=`), in `server.json` and in `vth remote status`. The pairing link looks like:
 
 ```text
 vtpair://192.168.1.20:8765?code=ABCDEFGH&name=workstation&fp=<64 lower-case hex characters>
@@ -175,9 +175,9 @@ There are no push notifications and no cloud relay: the app refreshes while it i
 ## Revoke and unpair
 
 ```bash
-pbt remote devices
-pbt remote revoke d_8f9a2b1c3d
-pbt remote revoke --all
+vth remote devices
+vth remote revoke d_8f9a2b1c3d
+vth remote revoke --all
 ```
 
 A revoked token fails on the next request (there is no server cache) and a running stream of that
@@ -193,8 +193,8 @@ From the repository root:
 make mobile-e2e
 ```
 
-The script starts a real `pbt serve --remote` on loopback with a temporary home, writes a fake
-`claude` harness (stream-json, with a slow mode), creates a code with `pbt remote pair --json`, and
+The script starts a real `vth serve --remote` on loopback with a temporary home, writes a fake
+`claude` harness (stream-json, with a slow mode), creates a code with `vth remote pair --json`, and
 runs `apps/mobile/e2e/runner.ts` under Node with the app's own `src/api` modules. The runner pairs,
 calls `me`, parses the pairing link, lists runs, streams a chat reply, cancels a slow reply, checks
 the 403 for `backtest`, then waits while the script revokes the device and checks the 401. Finally

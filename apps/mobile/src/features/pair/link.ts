@@ -1,4 +1,4 @@
-// VectorTrading Mobile: vtpair:// link parser (Spec 30 Section 5.7 & Issue #51)
+// Vector Trading Harness Mobile: vtpair:// link parser (Spec 30 Section 5.7 & Issue #51)
 
 export interface ParsedPairLink {
   host: string;
@@ -8,7 +8,7 @@ export interface ParsedPairLink {
   fp?: string;
 }
 
-export const INVALID_LINK_MESSAGE = "This is not a VectorTrading pairing link";
+export const INVALID_LINK_MESSAGE = "This is not a Vector Trading Harness pairing link";
 export const UNSUPPORTED_TLS_MESSAGE =
   "This PC uses an encrypted connection this app version does not support; update the app.";
 
