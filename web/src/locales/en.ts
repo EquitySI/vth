@@ -1084,6 +1084,7 @@ export const en = {
   "acting.revoking": "Revoking…",
   "acting.proposals": "Proposals",
   "acting.noProposals": "No proposals.",
+  "acting.capped": "Only the newest {n} proposals are shown; older ones are not listed here. Stop all acting still voids every pending proposal, listed or not.",
   "acting.proposal.id": "Proposal",
   "acting.proposal.key": "Key",
   "acting.proposal.account": "Account",

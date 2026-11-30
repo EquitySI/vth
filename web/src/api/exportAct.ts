@@ -189,6 +189,9 @@ export const UNKNOWN_COMMAND = `${CLI} export actions list --state UNKNOWN`;
 
 export const REFRESH_MS = 5000;
 
+/** The most `export actions list` returns (newest first, no paging). */
+export const PROPOSALS_LIMIT = 200;
+
 export const actQueries = {
   grants: ["export-act-grants"] as const,
   proposals: ["export-act-proposals"] as const,
@@ -200,7 +203,7 @@ export const useGrants = () =>
   useQuery({ queryKey: actQueries.grants, queryFn: () => listGrants(true), refetchInterval: REFRESH_MS });
 
 export const useProposals = () =>
-  useQuery({ queryKey: actQueries.proposals, queryFn: () => listProposals({ limit: 200 }), refetchInterval: REFRESH_MS });
+  useQuery({ queryKey: actQueries.proposals, queryFn: () => listProposals({ limit: PROPOSALS_LIMIT }), refetchInterval: REFRESH_MS });
 
 export const useProposal = (id: string | null) =>
   useQuery({ queryKey: actQueries.proposal(id ?? ""), enabled: id !== null, queryFn: () => showProposal(id!), refetchInterval: REFRESH_MS });

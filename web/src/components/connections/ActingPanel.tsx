@@ -3,7 +3,7 @@ import { Check, Clipboard } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { errorText } from "../../api/cli";
 import {
-  actQueries, cancelCommand, confirmCommand, denyProposal, GRANT_HELP, type Grant, openOrdersCommand, type Proposal,
+  actQueries, cancelCommand, confirmCommand, denyProposal, GRANT_HELP, type Grant, openOrdersCommand, type Proposal, PROPOSALS_LIMIT,
   revokeAll, revokeGrant, type RevokeResult, UNKNOWN_COMMAND, useGrants, useProposal, useProposals,
 } from "../../api/exportAct";
 import { useExportKeys } from "../../api/exportKeys";
@@ -356,6 +356,7 @@ function Proposals({ keyName, refresh }: { keyName: (id: string) => string; refr
       <h3 className="font-semibold">{t("acting.proposals")}</h3>
       {proposals.isPending ? <Loading /> : proposals.isError && !proposals.data ? <p role="alert" className="text-bad">{errorText(proposals.error)}</p> : (
         <Freshness error={proposals.isError ? proposals.error : null} updatedAt={proposals.dataUpdatedAt}>
+          {rows.length >= PROPOSALS_LIMIT && <p className="text-warn">{t("acting.capped", { n: PROPOSALS_LIMIT })}</p>}
           {rows.length === 0 ? <Empty>{t("acting.noProposals")}</Empty> : (
             <div className="overflow-auto">
               <table className="grid" aria-label={t("acting.proposals")}>
