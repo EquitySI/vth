@@ -43,6 +43,9 @@ from vector_trading.connectors.venues.binance.wire import Context as BinanceCont
 from vector_trading.connectors.venues.binance.wire import fills_cursor as binance_fills_cursor
 from vector_trading.connectors.venues.binance.wire import map_error as binance_map_error
 from vector_trading.connectors.venues.binance.wire import sign as binance_sign
+from vector_trading.connectors.venues.bybit.base import BybitBase
+from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
+from vector_trading.connectors.venues.bybit.testing import ContractCase as BybitContractCase
 from vector_trading.connectors.venues.dnse.base import DnseBase
 from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
 from vector_trading.connectors.venues.dnse.testing import ContractCase as DnseContractCase
@@ -63,6 +66,7 @@ HALVES: tuple[tuple[type[Any], type[Any], str], ...] = (
     (BinanceSandbox, BinanceBase, "binance"),
     (OkxSandbox, OkxBase, "okx"),
     (DnseSandbox, DnseBase, "dnse"),
+    (BybitSandbox, BybitBase, "bybit"),
 )
 
 HALVES_BY_ID: dict[str, tuple[type[Any], type[Any]]] = {
@@ -82,6 +86,10 @@ class TestOkxSandboxContract(OkxContractCase):
 
 class TestDnseSandboxContract(DnseContractCase):
     """The full contract suite over the core DNSE sandbox half."""
+
+
+class TestBybitSandboxContract(BybitContractCase):
+    """The full contract suite over the core Bybit sandbox half."""
 
 
 def test_one_copy_of_each_mapping() -> None:
@@ -342,10 +350,10 @@ def test_a_live_config_never_opens_a_sandbox_half() -> None:
 def test_describe_all_lists_the_three_fakes_and_three_core_halves() -> None:
     rows = registry.describe_all()
     assert [row["id"] for row in rows] == sorted(
-        ["fake", "fake-otp", "fake-shared", "binance", "okx", "dnse"]
+        ["fake", "fake-otp", "fake-shared", "binance", "okx", "dnse", "bybit"]
     )
     by_id = {row["id"]: row for row in rows}
-    for connector_id in ("binance", "okx", "dnse"):
+    for connector_id in ("binance", "okx", "dnse", "bybit"):
         assert by_id[connector_id]["halves"] == [
             {
                 "environment": "SANDBOX",
