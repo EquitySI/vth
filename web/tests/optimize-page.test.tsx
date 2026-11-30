@@ -29,21 +29,25 @@ const PROFILE = { id: "binance_spot", valid: true };
 
 let previews: string[][] = [];
 let started: string[][] = [];
+let previewStdin: (string | undefined)[] = [];
+let startedStdin: (string | undefined)[] = [];
 
 const transport: Transport = {
-  async run(argv) {
+  async run(argv, stdin) {
     const [a, b] = argv;
     if (a === "alphas" && b === "list") return ok({ items: [ALPHA] });
     if (a === "data" && b === "list") return ok({ items: [DATASET] });
     if (a === "profiles" && b === "list") return ok({ items: [PROFILE] });
     if (a === "optimize") {
       previews.push(argv);
+      previewStdin.push(stdin);
       return ok({ alpha: "ema_cross", combinations: 2, problem: null, sample: [] });
     }
     return { ok: false, schema: "vt.error.v1", error: { code: "offline", message: "offline" } };
   },
-  stream(argv) {
+  stream(argv, _onEvent, stdin) {
     started.push(argv);
+    startedStdin.push(stdin);
     return { cancel() {}, done: new Promise(() => {}) };
   },
 };
@@ -69,6 +73,7 @@ function renderPage() {
 const control = (label: string) => screen.getByText(label, { selector: "span" }).nextElementSibling;
 const field = (label: string) => control(label) as HTMLInputElement;
 const lastPreview = () => previews[previews.length - 1];
+const loadFile = (file: File) => fireEvent.change(field("Experiment file"), { target: { files: [file] } });
 
 async function fillGrid() {
   const grid = await screen.findByPlaceholderText(/8\.\.16:2/);
@@ -87,6 +92,8 @@ beforeEach(() => {
   localStorage.clear();
   previews = [];
   started = [];
+  previewStdin = [];
+  startedStdin = [];
   setTransport(transport);
 });
 
@@ -166,5 +173,111 @@ describe("Optimize page", () => {
     fireEvent.change(field("Top-k artifacts"), { target: { value: "" } });
     const argv = await run();
     expect(argv).toEqual([...BASE, "--min-trades", "10", ...SPLIT]);
+  });
+
+  it("sends the test start date instead of the fraction", async () => {
+    renderPage();
+    fireEvent.change(control("Split") as HTMLSelectElement, { target: { value: "date" } });
+    expect(screen.queryByText("Test fraction")).toBeNull();
+    fireEvent.change(field("Test start (UTC)"), { target: { value: "2024-03-01" } });
+    const argv = await run();
+    const expected = [...BASE, "--min-trades", "10", "--test-start", "2024-03-01"];
+    expect(lastPreview()).toEqual([...expected, "--preview"]);
+    expect(argv).toEqual(expected);
+  });
+
+  it("disables Run while the split date is empty", async () => {
+    renderPage();
+    fireEvent.change(control("Split") as HTMLSelectElement, { target: { value: "date" } });
+    await fillGrid();
+    expect(screen.getByText("Pick the date the test period starts.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Run optimization/ })).toBeDisabled();
+  });
+
+  it("sends --no-split and shows the in-sample only label when the split is off", async () => {
+    renderPage();
+    fireEvent.change(control("Split") as HTMLSelectElement, { target: { value: "off" } });
+    expect(screen.getByText("in-sample only", { selector: "span" })).toBeInTheDocument();
+    const argv = await run();
+    expect(argv).toEqual([...BASE, "--min-trades", "10", "--no-split"]);
+  });
+
+  it("sends the jobs count when filled and nothing when empty", async () => {
+    renderPage();
+    expect(field("Jobs").value).toBe("");
+    fireEvent.change(field("Jobs"), { target: { value: "4" } });
+    const argv = await run();
+    const expected = [...BASE, "--min-trades", "10", ...SPLIT, "--jobs", "4"];
+    expect(lastPreview()).toEqual([...expected, "--preview"]);
+    expect(argv).toEqual(expected);
+  });
+
+  it("sends no jobs flag when the field is empty", async () => {
+    renderPage();
+    fireEvent.change(field("Jobs"), { target: { value: "4" } });
+    fireEvent.change(field("Jobs"), { target: { value: "" } });
+    const argv = await run();
+    expect(argv).toEqual([...BASE, "--min-trades", "10", ...SPLIT]);
+  });
+
+  it.each(["0", "1.5"])("disables Run for %s jobs", async (value) => {
+    renderPage();
+    fireEvent.change(field("Jobs"), { target: { value } });
+    await fillGrid();
+    expect(screen.getByRole("button", { name: /Run optimization/ })).toBeDisabled();
+  });
+
+  it("sends a loaded experiment file as text on standard input", async () => {
+    renderPage();
+    await fillGrid();
+    const text = "alpha: ema_cross\ngrid:\n  fast: [8, 10]\n";
+    loadFile(new File([text], "sweep.yaml"));
+    await waitFor(() => expect(lastPreview()).toEqual(["optimize", "--experiment", "-", "--preview"]));
+    expect(previewStdin[previewStdin.length - 1]).toBe(text);
+    expect(screen.getByText("sweep.yaml", { selector: "span" })).toBeInTheDocument();
+    expect(screen.getByText(/used as written/)).toBeInTheDocument();
+    expect(control("Objective")).toBeDisabled();
+    expect(field("Jobs")).toBeDisabled();
+    expect(control("Split")).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /Run optimization/ }));
+    await waitFor(() => expect(started).toHaveLength(1));
+    expect(started[0]).toEqual(["optimize", "--experiment", "-"]);
+    expect(startedStdin[0]).toBe(text);
+  });
+
+  it("returns to the form flags with no stdin when the file is cleared", async () => {
+    renderPage();
+    await fillGrid();
+    loadFile(new File(["alpha: ema_cross\n"], "sweep.yaml"));
+    await waitFor(() => expect(lastPreview()).toEqual(["optimize", "--experiment", "-", "--preview"]));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(control("Objective")).not.toBeDisabled();
+    await waitFor(() => expect(lastPreview()).toEqual([...BASE, "--min-trades", "10", ...SPLIT, "--preview"]));
+    expect(previewStdin[previewStdin.length - 1]).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: /Run optimization/ }));
+    await waitFor(() => expect(started).toHaveLength(1));
+    expect(started[0]).toEqual([...BASE, "--min-trades", "10", ...SPLIT]);
+    expect(startedStdin[0]).toBeUndefined();
+  });
+
+  it("refuses an experiment file over 64 KiB without a call", async () => {
+    renderPage();
+    await screen.findByPlaceholderText(/8\.\.16:2/);
+    loadFile(new File(["#".repeat(65_537)], "big.yaml"));
+    expect(await screen.findByText(/big\.yaml is larger than 64 KiB/)).toBeInTheDocument();
+    expect(previews).toEqual([]);
+    expect(started).toEqual([]);
+    expect(control("Objective")).not.toBeDisabled();
+  });
+
+  it("sends no test start under walk-forward", async () => {
+    renderPage();
+    fireEvent.change(control("Split") as HTMLSelectElement, { target: { value: "date" } });
+    fireEvent.change(field("Test start (UTC)"), { target: { value: "2024-03-01" } });
+    fireEvent.change(control("Validation") as HTMLSelectElement, { target: { value: "walk" } });
+    expect(screen.queryByText("Split")).toBeNull();
+    const argv = await run();
+    expect(argv).not.toContain("--test-start");
+    expect(argv).toContain("--walk-forward");
   });
 });

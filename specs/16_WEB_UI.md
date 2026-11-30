@@ -165,7 +165,7 @@ localhost.
 | Area | Content |
 |---|---|
 | Grid builder | One row per parameter: fixed value, list, or range; live count of combinations; constraint text field |
-| Settings | Objective, minimum trades, split (fraction or date, or off with a visible "in-sample only" label), jobs |
+| Settings | Objective, minimum trades, split (fraction or date, or off with a visible "in-sample only" label), jobs, experiment file (read in the browser, sent as text to `--experiment -`) |
 | Progress | Bar with done/total and the current best |
 | Result | Ranking table with train and test columns side by side; overfitting block with the warning text when present; parameter heatmap for any two parameters (train or test metric); link to each step's curves when stored |
 

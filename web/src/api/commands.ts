@@ -160,10 +160,14 @@ export interface OptimizeBody extends RunBody {
   no_split?: boolean;
   max_combos?: number;
   top_k_artifacts?: number;
+  jobs?: number;
+  /** Experiment YAML read in the browser; when set it is the whole request (`--experiment -`). */
+  experiment?: string | null;
   walk_forward?: { mode: "rolling" | "expanding"; window_bars: number; step_bars: number; embargo_bars: number } | null;
 }
 
 function optimizeArgv(b: OptimizeBody) {
+  if (b.experiment != null) return ["optimize", "--experiment", "-"];
   return [
     ...runArgv("optimize", { ...b, params: undefined }),
     ...Object.entries(b.grid ?? {}).flatMap(([k, v]) => ["--grid", `${k}=${v}`]),
@@ -179,6 +183,7 @@ function optimizeArgv(b: OptimizeBody) {
     ...opt("window-bars", b.walk_forward?.window_bars),
     ...opt("step-bars", b.walk_forward?.step_bars),
     ...opt("embargo-bars", b.walk_forward?.embargo_bars),
+    ...opt("jobs", b.jobs),
   ];
 }
 
@@ -186,10 +191,10 @@ function optimizeArgv(b: OptimizeBody) {
 export const optimizeJobArgv = (b: OptimizeBody & Rerun) => [...optimizeArgv(b), ...flag("rerun", b.rerun)];
 
 export const startOptimize = (b: OptimizeBody & Rerun, label: string, onDone?: DoneHook) =>
-  startJob("optimization", label, optimizeJobArgv(b), { stdin: b.source ?? undefined, onDone });
+  startJob("optimization", label, optimizeJobArgv(b), { stdin: b.experiment ?? b.source ?? undefined, onDone });
 
 export const optimizePreview = (b: OptimizeBody) =>
-  run<Schemas["OptimizePreview"]>([...optimizeArgv(b), "--preview"], b.source ?? undefined);
+  run<Schemas["OptimizePreview"]>([...optimizeArgv(b), "--preview"], b.experiment ?? b.source ?? undefined);
 
 export const startCompare = (b: RunBody & { benchmark?: string }, label: string, onDone?: DoneHook) =>
   startJob("compare", label, [...runArgv("compare", b), ...opt("benchmark", b.benchmark)], { stdin: b.source ?? undefined, onDone });
