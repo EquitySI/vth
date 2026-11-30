@@ -60,6 +60,18 @@ async function mount(data: unknown) {
   return { run, screen };
 }
 
+/**
+ * The visible text of one symbol value. Whatever a screen reader says for it (an
+ * accessibilityLabel, if any) must carry the same value, never only the name.
+ */
+function symbolText(screen: Awaited<ReturnType<typeof render>>, kind: "shortfall" | "fill-rate", symbol = "BTCUSDT"): string {
+  const node = screen.getByTestId(`drift-symbol-${kind}-${symbol}`);
+  const text = node.props.children as string;
+  const spoken = node.props.accessibilityLabel as string | undefined;
+  if (spoken !== undefined) expect(spoken).toContain(text.slice(text.indexOf(": ") + 2));
+  return text;
+}
+
 /** Every string rendered in a Text, joined: no "undefined" or "NaN" may appear. */
 function allText(screen: Awaited<ReturnType<typeof render>>): string {
   return JSON.stringify(screen.toJSON());
@@ -138,8 +150,8 @@ describe("DriftCard (issue 250)", () => {
     expect(screen.getByTestId("drift-fill-state")).toHaveTextContent(en.drift.fillStateUnknown);
     expect(screen.queryByTestId("drift-read-through")).toBeNull();
     expect(screen.queryByTestId("drift-next")).toBeNull();
-    expect(screen.getByTestId("drift-symbol-shortfall-BTCUSDT").props.children).toBe(en.drift.stateUnknown);
-    expect(screen.getByTestId("drift-symbol-fill-rate-BTCUSDT").props.children).toBe(en.drift.stateUnknown);
+    expect(symbolText(screen, "shortfall")).toBe(`${en.drift.shortfall}: ${en.drift.stateUnknown}`);
+    expect(symbolText(screen, "fill-rate")).toBe(`${en.drift.fillRate}: ${en.drift.stateUnknown}`);
     expect(screen.queryByText(/0\.00 bps|0\.0%/)).toBeNull();
   });
 
@@ -151,8 +163,8 @@ describe("DriftCard (issue 250)", () => {
     expect(screen.getByTestId("drift-fee_delta").props.children).toBe("-1.25 bps");
     expect(screen.getByTestId("drift-tracking_error_bps").props.children).toBe("3.00 bps");
     expect(screen.getByTestId("drift-read-through").props.children).toBe(new Date(READ_THROUGH).toLocaleString());
-    expect(screen.getByTestId("drift-symbol-shortfall-BTCUSDT").props.children).toBe("+10.00 bps");
-    expect(screen.getByTestId("drift-symbol-fill-rate-BTCUSDT").props.children).toBe("100.0%");
+    expect(symbolText(screen, "shortfall")).toBe(`${en.drift.shortfall}: +10.00 bps`);
+    expect(symbolText(screen, "fill-rate")).toBe(`${en.drift.fillRate}: 100.0%`);
     expect(screen.queryByTestId("drift-next")).toBeNull();
     expect(allText(screen)).not.toMatch(/undefined|NaN/);
   });
@@ -160,8 +172,8 @@ describe("DriftCard (issue 250)", () => {
   it("shows a real zero fill rate as 0.0%, not unknown", async () => {
     const { screen } = await mount(withFills(journal({ fill_rate: 0 }), null, 0));
     expect(screen.getByTestId("drift-fill_rate").props.children).toBe("0.0%");
-    expect(screen.getByTestId("drift-symbol-fill-rate-BTCUSDT").props.children).toBe("0.0%");
-    expect(screen.getByTestId("drift-symbol-shortfall-BTCUSDT").props.children).toBe(en.drift.stateUnknown);
+    expect(symbolText(screen, "fill-rate")).toBe(`${en.drift.fillRate}: 0.0%`);
+    expect(symbolText(screen, "shortfall")).toBe(`${en.drift.shortfall}: ${en.drift.stateUnknown}`);
   });
 
   it("shows a null metric as unknown with its own reason while the state is read", async () => {
@@ -233,7 +245,35 @@ describe("DriftCard (issue 250)", () => {
     const { screen } = await mount(report());
     expect(allText(screen)).not.toMatch(/undefined|NaN/);
     expect(screen.getByTestId("drift-fill_rate").props.children).toBe(NOT_STORED);
-    expect(screen.getByTestId("drift-symbol-fill-rate-BTCUSDT").props.children).toBe(en.drift.stateUnknown);
+    expect(symbolText(screen, "fill-rate")).toBe(`${en.drift.fillRate}: ${en.drift.stateUnknown}`);
+  });
+
+  it("names each symbol value on screen and lets a screen reader say the value, null as unknown", async () => {
+    const data = report({
+      symbols: [
+        {
+          symbol: "BTCUSDT", orders: 1, sent: 1, measured: 1, mean_bps: 100, weighted_bps: 100, worst_bps: 100,
+          latency_median_ms: 40, alert: true, shortfall_bps: 10, fill_rate: 0.5,
+        },
+        {
+          symbol: "ETHUSDT", orders: 1, sent: 1, measured: 0, mean_bps: null, weighted_bps: null, worst_bps: null,
+          latency_median_ms: 90, alert: null, shortfall_bps: null, fill_rate: null,
+        },
+      ],
+    });
+    const { screen } = await mount(data);
+    expect(symbolText(screen, "shortfall")).toBe("Implementation shortfall: +10.00 bps");
+    expect(symbolText(screen, "fill-rate")).toBe("Fill rate: 50.0%");
+    expect(symbolText(screen, "shortfall", "ETHUSDT")).toBe("Implementation shortfall: unknown");
+    expect(symbolText(screen, "fill-rate", "ETHUSDT")).toBe("Fill rate: unknown");
+    for (const kind of ["shortfall", "fill-rate"] as const) {
+      for (const symbol of ["BTCUSDT", "ETHUSDT"]) {
+        const node = screen.getByTestId(`drift-symbol-${kind}-${symbol}`);
+        expect(node.props.accessibilityLabel).toBeUndefined();
+        expect(node).toHaveAccessibleName(node.props.children as string);
+      }
+    }
+    expect(screen.queryByText(/unknown unknown/)).toBeNull();
   });
 
   it("formats bps with the unit, a fraction as percent and an unreadable time as received", () => {
