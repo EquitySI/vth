@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import queue
+import re
 import secrets
 import threading
 import time
@@ -18,7 +19,7 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.concurrency import iterate_in_threadpool, run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from vector_trading import _core
 from vector_trading.cli import runner
@@ -26,6 +27,7 @@ from vector_trading.cli.main import root_command
 from vector_trading.server.caller import watch_caller
 from vector_trading.server.remote import RemoteState, error_response
 from vector_trading.services.remote import scopes
+from vector_trading.services.remote.calls import CallLimitReached
 from vector_trading.services.remote.errors import CommandForbidden
 
 router = APIRouter(prefix="/cli", tags=["cli"])
@@ -37,6 +39,35 @@ _CALLS: dict[str, Any] = {}
 class CliCall(BaseModel):
     argv: list[str] = Field(description="The arguments after `vth`, for example ['runs', 'list'].")
     stdin: str | None = Field(None, description="Text a command reads from standard input.")
+
+
+CALL_ID_RE = re.compile(r"^c_[0-9a-f]{10}$")
+DETACHABLE = "chat send"
+CALL_NOT_FOUND_MSG = "this reply is no longer on the PC; reload the chat"
+
+
+class StreamCall(BaseModel):
+    """A stream request: start a command (optionally detached) or attach to a detached call."""
+
+    argv: list[str] | None = Field(None, description="The arguments after `vth`.")
+    stdin: str | None = Field(None, description="Text a command reads from standard input.")
+    detach: bool = Field(False, description="Keep the call running when the client goes away.")
+    attach: str | None = Field(None, description="The id of a detached call to attach to.")
+    after: int | None = Field(None, ge=0, description="Replay the events after this number.")
+
+    @model_validator(mode="after")
+    def _one_form(self) -> StreamCall:
+        if self.attach is None:
+            if self.argv is None:
+                raise ValueError("argv is required")
+            if self.after is not None:
+                raise ValueError("after needs attach")
+            return self
+        if self.argv is not None or self.stdin is not None or self.detach:
+            raise ValueError("attach takes no argv, stdin or detach")
+        if not CALL_ID_RE.fullmatch(self.attach):
+            raise ValueError("attach must be a call id")
+        return self
 
 
 class CommandRow(BaseModel):
@@ -191,14 +222,26 @@ def _plain(value: Any) -> Any:
 
 
 @router.post("/stream")
-def stream(body: CliCall, request: Request) -> Any:
-    """Run a command and stream its events, one JSON object per line (Spec 30 §3.9)."""
+def stream(body: StreamCall, request: Request) -> Any:
+    """Run a command and stream its events, one JSON object per line (Spec 30 §3.9, §11)."""
     t0 = time.monotonic()
     remote_state: RemoteState | None = getattr(request.app.state, "remote", None)
     is_remote = isinstance(remote_state, RemoteState)
     device = getattr(request.state, "device", None)
     client_ip = request.client.host if request.client else "127.0.0.1"
     device_id = device.id if device is not None else None
+
+    if not is_remote and (body.detach or body.attach is not None):
+        return error_response(
+            kind="ConfigError",
+            message="detached calls exist only in remote mode",
+            status_code=422,
+        )
+    if body.attach is not None and remote_state is not None and device is not None:
+        return _attach(remote_state, device.id, body.attach, body.after or 0, client_ip, t0)
+    if body.argv is None:  # the validator guarantees it; keeps the type checker honest
+        return error_response(kind="ConfigError", message="argv is required", status_code=422)
+    argv: list[str] = body.argv
 
     cmd_path: str | None = None
     stdin_val = body.stdin
@@ -225,7 +268,7 @@ def stream(body: CliCall, request: Request) -> Any:
 
         # 2. Scope check
         try:
-            cmd_path = scopes.check(body.argv)
+            cmd_path = scopes.check(argv)
         except CommandForbidden as exc:
             dur = int((time.monotonic() - t0) * 1000)
             if remote_state is not None:
@@ -241,6 +284,23 @@ def stream(body: CliCall, request: Request) -> Any:
                     client=client_ip,
                 )
             raise
+
+        # Only a chat turn may outlive its client (Spec 30 §11.2).
+        if body.detach and cmd_path != DETACHABLE:
+            dur = int((time.monotonic() - t0) * 1000)
+            if remote_state is not None:
+                remote_state.audit_log.write(
+                    device_id=device_id,
+                    route="stream",
+                    command=cmd_path,
+                    status=403,
+                    ok=False,
+                    code="FORBIDDEN_COMMAND",
+                    reason="detach",
+                    duration_ms=dur,
+                    client=client_ip,
+                )
+            raise CommandForbidden(command=cmd_path or "", reason="detach")
 
         # 3. Stream concurrency limit (at most 4 per device)
         if remote_state is not None and device is not None:
@@ -269,6 +329,30 @@ def stream(body: CliCall, request: Request) -> Any:
     shared = _shared(request)
     call_id = "c_" + secrets.token_hex(5)
     token = _core.CancelToken()
+    detached = body.detach and remote_state is not None and device is not None
+
+    if detached and remote_state is not None and device is not None:
+        try:
+            remote_state.detached.register(call_id, device.id, cmd_path or "", token)
+        except CallLimitReached as exc:
+            dur = int((time.monotonic() - t0) * 1000)
+            remote_state.audit_log.write(
+                device_id=device_id,
+                route="stream",
+                command=cmd_path,
+                status=429,
+                ok=False,
+                code="TOO_MANY_CALLS",
+                reason=None,
+                duration_ms=dur,
+                client=client_ip,
+            )
+            return error_response(
+                kind="TOO_MANY_CALLS",
+                message=str(exc),
+                status_code=429,
+                details={"limit": str(exc.limit)},
+            )
 
     if is_remote and remote_state is not None and device is not None:
         with remote_state.lock:
@@ -279,33 +363,50 @@ def stream(body: CliCall, request: Request) -> Any:
         _CALLS[call_id] = token
 
     events: queue.Queue[dict[str, Any] | None] = queue.Queue()
+    emit: Callable[[dict[str, Any]], None] = events.put
+    if detached and remote_state is not None:
+        emit = functools.partial(remote_state.detached.emit, call_id)
+
     stop_watcher = threading.Event()
     gone = threading.Event()
 
-    # Revocation watcher thread for remote mode (Spec 30 §3.9: re-read device every 2 s)
+    # Revocation watcher thread for remote mode (Spec 30 §3.9: re-read device every 2 s). For a
+    # detached call it also applies the unattended and lifetime limits (§11.6, §11.7).
     if is_remote and remote_state is not None and device is not None:
         dev_id = device.id
+        interval = remote_state.watch_interval
 
         def watcher() -> None:
-            while not stop_watcher.wait(timeout=2.0):
+            while not stop_watcher.wait(timeout=interval):
                 # Check if device was revoked in SQLite
                 with remote_state.store._lock, remote_state.store._connect() as conn:
                     cur = conn.execute("SELECT revoked FROM devices WHERE id = ?", (dev_id,))
                     row = cur.fetchone()
                     if row is None or int(row[0]) == 1:
+                        if detached:
+                            remote_state.detached.revoke_device(dev_id)
                         token.cancel()
                         break
+                if detached and remote_state.detached.check(call_id) is not None:
+                    break
 
         threading.Thread(target=watcher, name=f"vt-watch-{call_id}", daemon=True).start()
 
     def work() -> None:
         try:
-            events.put({"event": "start", "call_id": call_id, "command": " ".join(body.argv[:2])})
+            first: dict[str, Any] = {
+                "event": "start",
+                "call_id": call_id,
+                "command": " ".join(argv[:2]),
+            }
+            if detached:
+                first["detached"] = True
+            emit(first)
             envelope = runner.run_in_process(
                 _root(),
-                body.argv,
+                argv,
                 shared=shared,
-                emit=events.put,
+                emit=emit,
                 cancel=token,
                 stdin=stdin_val,
                 gone=gone.is_set,
@@ -323,7 +424,7 @@ def stream(body: CliCall, request: Request) -> Any:
                     status=200,
                     ok=ok,
                     code=err_code,
-                    reason=None,
+                    reason=remote_state.detached.reason(call_id) if detached else None,
                     duration_ms=dur,
                     client=client_ip,
                 )
@@ -331,11 +432,14 @@ def stream(body: CliCall, request: Request) -> Any:
                 not envelope.get("ok", False)
                 and envelope.get("error", {}).get("code") == "CANCELLED"
             ):
-                events.put({"event": "cancelled", "message": envelope["error"]["message"]})
-            events.put({"event": "result" if envelope.get("ok") else "error", **envelope})
+                emit({"event": "cancelled", "message": envelope["error"]["message"]})
+            emit({"event": "result" if envelope.get("ok") else "error", **envelope})
         finally:
             stop_watcher.set()
-            events.put(None)
+            if detached and remote_state is not None:
+                remote_state.detached.finish(call_id)
+            else:
+                events.put(None)
             if is_remote and remote_state is not None and device is not None:
                 with remote_state.lock:
                     remote_state.call_owners.pop(call_id, None)
@@ -358,6 +462,13 @@ def stream(body: CliCall, request: Request) -> Any:
         finally:
             token.cancel()  # client went away: stop command (Spec 30 §3.9)
 
+    # A detached call reads its buffer, which holds every event from the first, so the reader
+    # misses none; closing that response detaches the call instead of cancelling it (§11.3). Its
+    # caller still counts as gone for an order once it disconnects (CAP-05).
+    source: Iterator[str] = lines()
+    if detached and remote_state is not None:
+        source = remote_state.detached.lines(call_id, 0, header=False)
+
     async def watched() -> AsyncIterator[str]:
         """The lines; a caller that disconnects first sends no order (CAP-05).
 
@@ -367,7 +478,7 @@ def stream(body: CliCall, request: Request) -> Any:
         ended = False
         async with watch_caller(request, gone):
             try:
-                async for line in iterate_in_threadpool(lines()):
+                async for line in iterate_in_threadpool(source):
                     yield line
                 ended = True
             finally:
@@ -375,6 +486,42 @@ def stream(body: CliCall, request: Request) -> Any:
                     gone.set()
 
     return StreamingResponse(watched(), media_type="application/x-ndjson")
+
+
+def _attach(
+    state: RemoteState, device_id: str, call_id: str, after: int, client_ip: str, t0: float
+) -> Any:
+    """Attach to a detached call of this device and replay after ``after`` (Spec 30 §11.5)."""
+
+    def audit(status: int, code: str | None, command: str | None) -> None:
+        state.audit_log.write(
+            device_id=device_id,
+            route="attach",
+            command=command,
+            status=status,
+            ok=status < 400,
+            code=code,
+            reason=None,
+            duration_ms=int((time.monotonic() - t0) * 1000),
+            client=client_ip,
+        )
+
+    try:
+        found = state.detached.attach(call_id, device_id, after)
+    except ValueError as exc:
+        audit(422, "ConfigError", None)
+        return error_response(kind="ConfigError", message=str(exc), status_code=422)
+    if found is None:
+        audit(404, "CALL_NOT_FOUND", None)
+        return error_response(kind="CALL_NOT_FOUND", message=CALL_NOT_FOUND_MSG, status_code=404)
+
+    def lines() -> Iterator[str]:
+        try:
+            yield from state.detached.lines(call_id, after, header=True)
+        finally:
+            audit(200, None, found.command)
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson")
 
 
 @router.post("/{call_id}/cancel")
