@@ -106,12 +106,24 @@ reach the next evaluation, so the comparison of section 3.1 compares two indepen
   the package and fails on a new one until it is kept or dropped here.
 - **What the child loads.** The parent sends what it loaded, in load order: the source texts of
   its alpha files (with their unsafe-imports grant), the text of every module that registered an
-  alpha or operator by a plain import (sent only after the parent compiled the file on disk and
-  found the code of the registered function in it unchanged; the child checks the code hash
-  again), and the recipe of a blend. An alpha or operator that cannot be loaded again (defined
-  inside a function, in `__main__`, or not a Python function) is refused when it is the alpha
-  under test (`ConfigError`: define it in a file of the alphas directory or at the top level of
-  an importable module) and is replaced by a stand-in that raises when another alpha calls it.
+  alpha or operator by a plain import, and the recipe of a blend. A plain-import module's text is
+  the one its running body came from (`vector_trading/module_proof.py`): when a plain function is
+  registered (`register_alpha`, `register_ta`) while its own module's body runs, the module file
+  is read and kept for that function only when it compiles to exactly the code object of that
+  body, found on the call stack (for a module pytest imported, after pytest's assertion rewrite).
+  That covers every line of the module: constants, default values, helpers, operators. The parent
+  sends that text only when the file still holds it, when every function sent from that module
+  name came from the same text, and when the text compiles to the registered function's code; the
+  child checks the code hash again. Otherwise the function is refused with the reason: the file
+  changed since the import, two versions of the module are registered, the text is not the one
+  the module ran (the file changed during the import, a rewriting loader, a stale `.pyc`), or
+  there is no record (registered later, by a factory at run time or by another module's body).
+  Recording never makes a registration fail; it reads only the module's own file and keeps the
+  text in memory. An alpha or operator that cannot be loaded again (for those reasons, or defined
+  inside a function, in `__main__`, or not a Python function) is refused when it is the alpha under
+  test (`ConfigError`, with the reason and: define it in a file of the alphas directory or at the
+  top level of an importable module) and is replaced by a stand-in that raises when another alpha
+  calls it.
 - **Panel and parameters.** The panel is sent exactly, as one byte string made and read in Rust
   (`_core._panel_to_bytes`, `_core._panel_from_bytes`, private): every column with its type
   (`datetime` as UTC nanoseconds, text, 8-byte floats and integers, booleans), a validity byte per
@@ -176,15 +188,39 @@ look-ahead branch in the backtest.
   fails the backtest and the optimization with the check on, even when each run is causal. An
   alpha defined in a function, in a notebook cell or in a script's `__main__` is refused by the
   check (`--no-check` still skips the pre-check; no new way to skip it was added).
+- **Breaking effect: a plain-import alpha or operator registered outside its module's body is
+  refused.** A module-level function registered later (`register_alpha("x")(module.fn)` called at
+  run time, a factory, a REPL) or by another module's body has no proven text, so the check
+  refuses it (`ConfigError`: "it must be registered while its module is imported, at the top level
+  of the module's file"), where the check accepted it before this rule. The same holds after the
+  module file changed, for a module run by another rewriting loader and for one run from a stale
+  `.pyc`. Nothing in the package, its documents or its other tests registers a plain function
+  that way and then runs the check; `tests/python/test_module_proof.py` checks each refusal and
+  its message.
+- **`vth check` alone judges fresh processes.** It does not see behaviour that appears only after
+  earlier calls in one process: an alpha causal on its first call in a process that reads ahead on
+  later calls (a counter kept on a shared operator) passes `vth check`, where the in-process check
+  failed it. Parity (section 3.6) is what covers the stored run: the first backtest of such an
+  alpha runs with the weights of a fresh process, a later one is blocked, and walk-forward is
+  blocked.
+- **A variable outside the allow list is not there** in the check process (section 3.5;
+  `LD_LIBRARY_PATH`, for example), so an alpha that needs it fails the check.
 - **Parity shows only** that the run's weights equal a fresh run of the same frame. It is not a
   second look-ahead test.
 - **The child can tell that it is a check process** (its parent, its command line, its
   environment, standard output pointed at standard error). Unchecked code can behave differently
   there than in the backtest; parity catches a difference in the weights of the simulated run,
   not a difference in anything else the code does.
-- **What the child loads is what the parent loaded.** A plain-import alpha's own module is sent
-  verified; a module it imports in turn is imported again from disk in the child, and is not
-  compared. A data file, a clock or the network the alpha reads is read again in each child.
+- **What the child loads, and what it does not compare.** A plain-import alpha's or operator's
+  own module is sent as the text its running body is proven to come from (section 3.5). Not
+  covered: a module that module imports in turn is imported again from disk in the child and not
+  compared, and a value changed in memory after the module ran (an attribute set at run time, a
+  monkeypatch) is not seen. In those two cases `vth check` can PASS while the code running in the
+  process differs from what the child ran. The backtest and optimize parity then compare the
+  weights the process simulates with a fresh process's: a difference in those weights blocks the
+  run (`LookaheadBiasError`, stored as failed), but equal weights on that frame pass, so parity is
+  not a look-ahead test of the running code. A data file, a clock or the network the alpha reads
+  is read again in each child.
 - **It is not a sandbox.** The child runs the alpha with the user's rights, home and bot
   restrictions; it is isolated from the parent's memory, not from the machine.
 - **Cost.** Each evaluation pays a process start and a reload of the alphas (see section 9).
