@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import stat
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -16,7 +19,10 @@ from vector_trading.services.chat.harnesses import (
     get_driver,
     list_harnesses,
     load_config,
+    load_turns,
+    record_turn,
     save_config,
+    turn_message,
     update_harness_config,
 )
 from vector_trading.services.chat.store import ChatStore
@@ -290,3 +296,184 @@ def test_real_agy_live() -> None:
     req = SendRequest(prompt="ok", session_id="s_live", model="gemini-3.8-flash-low")
     events = list(driver.send(path, req))
     assert any(e.get("event") == "result" for e in events)
+
+
+# -- harness sign-in fields: login hints and the last turn (Spec 29 section 4.1) ---------------
+
+
+def _status_file(home: Path) -> Path:
+    return home / "chat" / "harness_status.json"
+
+
+def test_login_hints_are_fixed_and_rows_keep_their_shape() -> None:
+    rows = {h.name: h.to_dict() for h in list_harnesses(load_config(Path("/nonexistent/x.json")))}
+
+    assert rows["codex"]["login_hint"] == "codex login"
+    assert rows["grok"]["login_hint"] == "grok login --device-code"
+    assert rows["devin"]["login_hint"] == "devin auth login"
+    for name in ("agy", "claude", "omp", "opencode", "qwen"):
+        assert rows[name]["login_hint"] is None
+    for row in rows.values():
+        assert row["last_turn"] is None
+        assert list(row)[-2:] == ["login_hint", "last_turn"]
+
+
+def test_turn_status_file_round_trip(tmp_path: Path) -> None:
+    assert load_turns(tmp_path) == {}
+
+    assert record_turn(
+        tmp_path, "claude", False, "CONFIG_ERROR", "Harness 'claude' exited with code 1"
+    )
+    assert record_turn(tmp_path, "agy", True, None, None)
+
+    turns = load_turns(tmp_path)
+    assert turns["claude"]["ok"] is False
+    assert turns["claude"]["code"] == "CONFIG_ERROR"
+    assert turns["claude"]["message"] == "Harness 'claude' exited with code 1"
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", turns["claude"]["at"])
+    assert turns["agy"] == {"ok": True, "at": turns["agy"]["at"], "code": None, "message": None}
+    assert json.loads(_status_file(tmp_path).read_text(encoding="utf-8")) == turns
+    assert [p.name for p in (tmp_path / "chat").iterdir()] == ["harness_status.json"]
+
+    rows = {h.name: h.to_dict() for h in list_harnesses(load_config(tmp_path / "x.json"), turns)}
+    assert rows["claude"]["last_turn"] == turns["claude"]
+    assert rows["codex"]["last_turn"] is None
+
+
+def test_a_message_over_200_characters_or_not_written_by_vth_is_not_stored(
+    tmp_path: Path,
+) -> None:
+    record_turn(tmp_path, "claude", False, "CONFIG_ERROR", "x" * 300)
+    record_turn(tmp_path, "agy", False, "CONFIG_ERROR", "Harness 'agy' exited with code 1: hi")
+
+    turns = load_turns(tmp_path)
+    assert turns["claude"]["message"] is None
+    assert turns["claude"]["code"] == "CONFIG_ERROR"
+    assert turns["agy"]["message"] is None
+
+
+@pytest.mark.parametrize(
+    ("harness", "text", "expected"),
+    [
+        (
+            "claude",
+            "Harness 'claude' exited with code 1: PROMPT-SECRET",
+            "Harness 'claude' exited with code 1",
+        ),
+        ("claude", "Harness 'claude' exited with code -9", "Harness 'claude' exited with code -9"),
+        (
+            "codex",
+            "Harness 'codex' timed out after 600.0s",
+            "Harness 'codex' timed out after 600.0s",
+        ),
+        ("codex", "Harness 'codex' failed: MODEL-OUTPUT", "Harness 'codex' failed"),
+        ("omp", "Harness 'omp' error: MODEL-OUTPUT", "Harness 'omp' error"),
+        (
+            "claude",
+            "Failed to start harness '/bin/fake': [Errno 2] sk-TOKEN",
+            "Failed to start harness 'claude'",
+        ),
+        ("devin", "Devin CLI exited with code 3: sk-TOKEN", "Devin CLI exited with code 3"),
+        (
+            "devin",
+            "Devin is not logged in. Run 'devin auth login' to authenticate.",
+            "Devin is not logged in. Run 'devin auth login' to authenticate.",
+        ),
+        (
+            "devin",
+            "Harness 'devin' exited with code 4: PROMPT-SECRET",
+            "Harness 'devin' exited with code 4",
+        ),
+        ("devin", "Harness 'claude' exited with code 1: PROMPT-SECRET", None),
+        ("devin", "Harness 'devin' exited with code 12345678: PROMPT-SECRET", None),
+        ("devin", "Harness 'devin' exited with code 1PROMPT", None),
+        ("devin", "Harness 'devin' exited with code \u0661\u0662", None),
+        ("claude", "Harness 'claude' failed\nPROMPT", None),
+        ("devin", "Devin is not logged in. Run 'devin auth login' to authenticate. PROMPT", None),
+        ("claude", "Devin CLI exited with code 3", None),
+        ("claude", "Failed to start harness '/other/path': boom", None),
+        ("claude", " Harness 'claude' exited with code 1", None),
+        ("claude", "model said: MODEL-OUTPUT", None),
+        ("claude", "", None),
+    ],
+)
+def test_turn_message_is_rebuilt_from_vth_sentences(
+    harness: str, text: str, expected: str | None
+) -> None:
+    assert turn_message(harness, text, "/bin/fake") == expected
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"not json",
+        b"\xff\xfe\x00bad utf-8",
+        b"[]",
+        b'{"claude": []}',
+        b'{"claude": {"ok": "yes", "at": "2026-11-30T00:00:00Z", "code": null, "message": null}}',
+        b'{"claude": {"ok": true, "at": "yesterday", "code": null, "message": null}}',
+        b'{"claude": {"ok": true, "at": "2026-11-30T00:00:00Z", "code": 7, "message": null}}',
+        b'{"nosuch": {"ok": true, "at": "2026-11-30T00:00:00Z", "code": null, "message": null}}',
+        b'{"claude": {"ok": true, "at": "2026-11-30T00:00:00Z", "message": null}}',
+        b" " * (2 * 1024 * 1024),
+        b"[" * 200_000,
+        b'{"claude": {"ok": true, "at": "\xd9\xa2026-11-30T00:00:00Z", "code": null, "message": null}}',
+    ],
+)
+def test_a_bad_status_file_reads_as_empty_and_is_rewritten(tmp_path: Path, content: bytes) -> None:
+    _status_file(tmp_path).parent.mkdir(parents=True)
+    _status_file(tmp_path).write_bytes(content)
+
+    assert load_turns(tmp_path) == {}
+    rows = [
+        h.to_dict() for h in list_harnesses(load_config(tmp_path / "x.json"), load_turns(tmp_path))
+    ]
+    assert all(row["last_turn"] is None for row in rows)
+
+    assert record_turn(tmp_path, "claude", True, None, None)
+    assert set(json.loads(_status_file(tmp_path).read_text(encoding="utf-8"))) == {"claude"}
+
+
+def test_a_hand_edited_message_reads_as_null(tmp_path: Path) -> None:
+    _status_file(tmp_path).parent.mkdir(parents=True)
+    entry = {"ok": False, "at": "2026-11-30T00:00:00Z", "code": "CONFIG_ERROR"}
+    _status_file(tmp_path).write_text(
+        json.dumps(
+            {
+                "claude": {
+                    **entry,
+                    "message": "Harness 'claude' exited with code 1: PROMPT-SECRET",
+                },
+                "codex": {**entry, "message": "Harness 'codex' exited with code 2"},
+                "devin": {**entry, "message": "Harness 'claude' exited with code 2"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    turns = load_turns(tmp_path)
+
+    assert turns["claude"] == {**entry, "message": None}
+    assert turns["codex"] == {**entry, "message": "Harness 'codex' exited with code 2"}
+    assert turns["devin"] == {**entry, "message": None}
+
+
+def test_an_unwritable_status_file_never_raises(tmp_path: Path) -> None:
+    (tmp_path / "chat").write_text("a file where the folder should be", encoding="utf-8")
+
+    assert record_turn(tmp_path, "claude", True, None, None) is False
+    assert load_turns(tmp_path) == {}
+
+
+def test_turns_recorded_at_the_same_time_in_one_process_are_all_kept(tmp_path: Path) -> None:
+    names = ["agy", "claude", "codex", "devin", "grok", "omp", "opencode", "qwen"]
+    threads = [
+        threading.Thread(target=record_turn, args=(tmp_path, name, True, None, None))
+        for name in names
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert sorted(load_turns(tmp_path)) == names

@@ -23,10 +23,16 @@ __all__ = ["add"]
 
 
 def _harnesses_list_impl(env: Env) -> Result:
-    from vector_trading.services.chat import get_config_path, list_harnesses, load_config
+    from vector_trading.services.chat import (
+        get_config_path,
+        list_harnesses,
+        load_config,
+        load_turns,
+    )
 
-    cfg = load_config(get_config_path(env.settings.home))
-    rows = [h.to_dict() for h in list_harnesses(cfg)]
+    home = env.settings.home
+    cfg = load_config(get_config_path(home))
+    rows = [h.to_dict() for h in list_harnesses(cfg, load_turns(home))]
     cols = [
         ("name", "Name", "l"),
         ("display_name", "Display Name", "l"),
@@ -105,6 +111,20 @@ def _resolve_new_session_params(
         reasoning if reasoning is not None else (bot_obj.harness.reasoning if use_bot else None)
     )
     return h_name, driver, h_cfg, selected_model, selected_reasoning
+
+
+def _record_failure(home: Path, harness: str, binary_path: str, exc: Exception) -> None:
+    """Store a failed turn: the error's code and a vth sentence, never the error's text."""
+    from vector_trading.cli.runner import error_info
+    from vector_trading.errors import VectorTradingError
+    from vector_trading.services.chat import record_turn, turn_message
+
+    if isinstance(exc, VectorTradingError):
+        code = error_info(exc)[0]["code"]
+        message = turn_message(harness, str(exc).split("\n", 1)[0], binary_path)
+    else:
+        code, message = "INTERNAL", None
+    record_turn(home, harness, False, code, message)
 
 
 def _resolve_send_args(
@@ -540,6 +560,7 @@ def add(app: typer.Typer) -> None:
         """Send a prompt to an agent harness and stream the response."""
         from datetime import UTC, datetime
 
+        from vector_trading.errors import CancelledError
         from vector_trading.services.bots.authority import origin_of
         from vector_trading.services.bots.errors import BotForbidden, ScheduleInvalid
         from vector_trading.services.bots.schedule_store import ScheduleStore
@@ -552,6 +573,7 @@ def add(app: typer.Typer) -> None:
             get_db_path,
             get_driver,
             load_config,
+            record_turn,
         )
 
         is_new, session_id, prompt_text = _resolve_send_args(env, new, target, text)
@@ -686,20 +708,26 @@ def add(app: typer.Typer) -> None:
         full_reply = ""
         conversation_id: str | None = sess.conversation_id
         usage: dict[str, Any] | None = None
-        for event in driver.send(resolved_path, req):
-            ev_name = event.get("event")
-            if ev_name == "delta":
-                delta_str = event.get("text", "")
-                full_reply += delta_str
-                if env.mode == "ndjson":
+        try:
+            for event in driver.send(resolved_path, req):
+                ev_name = event.get("event")
+                if ev_name == "delta":
+                    delta_str = event.get("text", "")
+                    full_reply += delta_str
                     env.event("delta", text=delta_str)
-            elif ev_name == "result":
-                if event.get("conversation_id"):
-                    conversation_id = str(event["conversation_id"])
-                if event.get("usage"):
-                    usage = event["usage"]
-                if event.get("response") and not full_reply:
-                    full_reply = str(event["response"])
+                elif ev_name == "result":
+                    if event.get("conversation_id"):
+                        conversation_id = str(event["conversation_id"])
+                    if event.get("usage"):
+                        usage = event["usage"]
+                    if event.get("response") and not full_reply:
+                        full_reply = str(event["response"])
+        except CancelledError:
+            raise
+        except Exception as exc:
+            _record_failure(home, h_name, resolved_path, exc)
+            raise
+        record_turn(home, h_name, True, None, None)
 
         asst_msg = store.add_message(sess.id, role="assistant", content=full_reply, usage=usage)
         final_sess = store.update_session(

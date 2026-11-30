@@ -6,6 +6,9 @@ import stat
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from tests.cli.conftest import Out
 
@@ -334,3 +337,232 @@ def test_chat_search(pbt: Callable[..., Out], home: Path) -> None:
     res_text = pbt("chat", "search", "arbitrage")
     assert res_text.code == 0
     assert "arbitrage" in res_text.stdout
+
+
+# -- harness sign-in fields and deltas without --ndjson (Spec 29 sections 4.1 and 6) -----------
+
+PROMPT = "PROMPT-SECRET-123"
+LEAKS = ("PROMPT-SECRET", "MODEL-OUTPUT", "sk-FAKE", "FAKEPASS", "STDERR-TEXT")
+
+_FAKE_CLI = """#!/bin/sh
+# A fake harness CLI: it never calls a model. Every argv is logged next to it.
+here=$(dirname "$0")
+echo "$*" >> "$here/argv.log"
+if [ "$1" = "--version" ]; then echo "9.9.9 (fake)"; exit 0; fi
+mode=$(cat "$here/mode" 2>/dev/null)
+for a in "$@"; do last="$a"; done
+case "$mode" in
+  sleep) sleep 5; exit 0 ;;
+  output)
+    echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"MODEL-OUTPUT-42"}}}'
+    exit 1 ;;
+  result)
+    echo '{"type":"result","is_error":true,"result":"MODEL-OUTPUT-sorry"}'
+    exit 1 ;;
+  stderr)
+    echo "STDERR-TEXT for $last Bearer sk-FAKE-0 https://u:FAKEPASS@proxy.example/" >&2
+    exit 1 ;;
+  forged)
+    echo "Harness 'claude' exited with code 7: $last sk-FAKE-1" >&2
+    exit 1 ;;
+  devin)
+    msg=$(cat "$here/devin_message")
+    echo "{\\"type\\":\\"error\\",\\"error\\":{\\"message\\":\\"$msg $last\\"}}"
+    exit 0 ;;
+esac
+echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"hello "}}}'
+echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"world"}}}'
+echo '{"type":"result","is_error":false,"result":"hello world","session_id":"c-1"}'
+exit 0
+"""
+
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="the fake CLI is a shell script")
+
+
+def _fake_cli(home: Path, name: str, mode: str = "") -> Path:
+    folder = home / f"fake_{name}"
+    folder.mkdir(exist_ok=True)
+    fake = folder / name
+    fake.write_text(_FAKE_CLI, encoding="utf-8")
+    fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
+    (folder / "mode").write_text(mode, encoding="utf-8")
+    return fake
+
+
+def _last_turns(pbt: Callable[..., Out]) -> dict[str, Any]:
+    res = pbt("chat", "harnesses", "list", "--json")
+    assert res.code == 0
+    return {row["name"]: row["last_turn"] for row in res.json()["data"]["items"]}
+
+
+def _status_text(home: Path) -> str:
+    return (home / "chat" / "harness_status.json").read_text(encoding="utf-8")
+
+
+@posix_only
+@pytest.mark.parametrize(
+    ("mode", "message"),
+    [
+        ("output", "Harness 'claude' exited with code 1"),
+        ("result", "Harness 'claude' exited with code 1"),
+        ("stderr", "Harness 'claude' exited with code 1"),
+        ("forged", "Harness 'claude' exited with code 1"),
+    ],
+)
+def test_cli_text_never_reaches_the_status_file(
+    pbt: Callable[..., Out], home: Path, mode: str, message: str
+) -> None:
+    fake = _fake_cli(home, "claude", mode)
+    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+
+    res = pbt("chat", "send", "--harness", "claude", "--new", "--json", "new", PROMPT)
+
+    assert res.code != 0
+    assert res.json()["error"]["code"] == "CONFIG_ERROR"
+    stored = _status_text(home)
+    assert not [leak for leak in LEAKS if leak in stored]
+    turn = _last_turns(pbt)["claude"]
+    assert turn["ok"] is False
+    assert turn["code"] == "CONFIG_ERROR"
+    assert turn["message"] == message
+
+
+@posix_only
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ("Harness 'devin' exited with code 3: MODEL-OUTPUT", "Harness 'devin' exited with code 3"),
+        ("Harness 'claude' exited with code 3: MODEL-OUTPUT", None),
+        ("Harness 'devin' exited with code 99999999: MODEL-OUTPUT", None),
+        ("Devin CLI exited with code 5: STDERR-TEXT", "Devin CLI exited with code 5"),
+        ("model said MODEL-OUTPUT sk-FAKE-2", None),
+    ],
+)
+def test_raw_devin_text_that_looks_like_a_vth_sentence_is_rebuilt(
+    pbt: Callable[..., Out], home: Path, raw: str, message: str | None
+) -> None:
+    fake = _fake_cli(home, "devin", "devin")
+    (fake.parent / "devin_message").write_text(raw, encoding="utf-8")
+    pbt("chat", "harnesses", "set", "devin", "--path", str(fake))
+
+    res = pbt("chat", "send", "--harness", "devin", "--new", "--json", "new", PROMPT)
+
+    assert res.code != 0
+    assert PROMPT in res.json()["error"]["message"]
+    stored = _status_text(home)
+    assert not [leak for leak in LEAKS if leak in stored]
+    turn = _last_turns(pbt)["devin"]
+    assert (turn["ok"], turn["code"], turn["message"]) == (False, "CONFIG_ERROR", message)
+
+
+@posix_only
+def test_a_failed_turn_then_a_good_one(pbt: Callable[..., Out], home: Path) -> None:
+    fake = _fake_cli(home, "claude", "stderr")
+    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+    assert _last_turns(pbt)["claude"] is None
+
+    assert pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT).code != 0
+    failed = _last_turns(pbt)["claude"]
+    assert (failed["ok"], failed["code"]) == (False, "CONFIG_ERROR")
+
+    (fake.parent / "mode").write_text("", encoding="utf-8")
+    assert pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT).code == 0
+    good = _last_turns(pbt)["claude"]
+    assert good == {"ok": True, "at": good["at"], "code": None, "message": None}
+    assert not [leak for leak in LEAKS if leak in _status_text(home)]
+    assert "hello" not in _status_text(home)
+
+
+@posix_only
+def test_a_cancelled_turn_keeps_the_old_value(
+    pbt: Callable[..., Out], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _fake_cli(home, "claude", "stderr")
+    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+    pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT)
+    before = _status_text(home)
+
+    (fake.parent / "mode").write_text("sleep", encoding="utf-8")
+    cancel_file = home / "cancel"
+    cancel_file.write_text("", encoding="utf-8")
+    monkeypatch.setenv("VT_CANCEL_FILE", str(cancel_file))
+    res = pbt("chat", "send", "--harness", "claude", "--new", "--json", "new", PROMPT)
+    monkeypatch.delenv("VT_CANCEL_FILE")
+
+    assert res.json()["error"]["code"] == "CANCELLED"
+    assert _status_text(home) == before
+
+
+@posix_only
+def test_a_turn_that_never_started_records_nothing(pbt: Callable[..., Out], home: Path) -> None:
+    fake = _fake_cli(home, "claude")
+    pbt("chat", "harnesses", "set", "claude", "--path", str(fake), "--disable")
+
+    assert pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT).code != 0
+    assert pbt("chat", "send", "s_nosuch", "hello", "--json").code != 0
+    assert pbt("chat", "send", "--harness", "nosuch", "--new", "new", PROMPT).code != 0
+    assert pbt("chat", "send", "--harness", "claude", "--bogus-flag").code != 0
+
+    assert not (home / "chat" / "harness_status.json").exists()
+
+
+@posix_only
+def test_vth_runs_no_login_or_status_command(pbt: Callable[..., Out], home: Path) -> None:
+    for name in ("codex", "grok", "devin"):
+        fake = _fake_cli(home, name)
+        pbt("chat", "harnesses", "set", name, "--path", str(fake))
+
+    pbt("chat", "harnesses", "list", "--json")
+
+    for name in ("codex", "grok", "devin"):
+        calls = (home / f"fake_{name}" / "argv.log").read_text(encoding="utf-8").splitlines()
+        assert calls and set(calls) == {"--version"}
+
+
+@posix_only
+def test_an_unwritable_status_file_changes_no_turn(pbt: Callable[..., Out], home: Path) -> None:
+    fake = _fake_cli(home, "claude")
+    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+    status = home / "chat" / "harness_status.json"
+    status.mkdir()
+
+    res = pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT)
+    rows = pbt("chat", "harnesses", "list", "--json")
+
+    assert (res.code, res.stdout) == (0, "hello world\n")
+    assert rows.code == 0
+    assert all(row["last_turn"] is None for row in rows.json()["data"]["items"])
+
+
+@posix_only
+def test_gateway_send_without_ndjson_streams_deltas_and_keeps_cli_output(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    from vector_trading.cli import runner
+    from vector_trading.cli.main import root_command
+    from vector_trading.services.settings import load_settings
+
+    fake = _fake_cli(home, "claude")
+    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+    events: list[dict[str, Any]] = []
+    shared = runner.Shared(load_settings({"VT_HOME": str(home)}).ensure())
+
+    envelope = runner.run_in_process(
+        root_command(),
+        ["chat", "send", "--harness", "claude", "--new", "new", "hi"],
+        shared=shared,
+        emit=events.append,
+    )
+
+    assert envelope["ok"] is True
+    assert [e["text"] for e in events if e["event"] == "delta"] == ["hello ", "world"]
+
+    plain = pbt("chat", "send", "--harness", "claude", "--new", "new", "hi")
+    assert (plain.code, plain.stdout) == (0, "hello world\n")
+    as_json = pbt("chat", "send", "--harness", "claude", "--new", "--json", "new", "hi")
+    assert as_json.code == 0
+    assert len(as_json.stdout.splitlines()) == 1
+    assert set(as_json.json()) == {"ok", "schema", "data"}
+    streamed = pbt("chat", "send", "--harness", "claude", "--new", "--ndjson", "new", "hi")
+    names = [e["event"] for e in streamed.lines()]
+    assert names == ["start", "start", "delta", "delta", "result"]
