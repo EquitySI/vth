@@ -3,8 +3,9 @@
 
 Starts a real `vth serve --remote` on loopback with a temporary home and a fake `claude` chat
 harness, creates a pairing code with `vth remote pair --json`, then runs the app's own API client
-under Node against it: pair, `me`, `runs list`, a streamed and a cancelled `chat send`, a forbidden
-command, revoke and 401. Finally it stops the server, checks that `server.json` is gone and that the
+under Node against it: pair, `me`, `runs list`, a streamed and a cancelled `chat send`, a detached
+`chat send` whose connection drops and that a re-attach finishes (section 11), a forbidden command,
+revoke (which also stops a detached call nobody is attached to) and 401. Finally it stops the server, checks that `server.json` is gone and that the
 audit log holds neither the token nor the chat text.
 
 It also parses the pairing link with the app's own parser, starts a second remote server with
@@ -42,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.services.bots.instructions import MARKER
+from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
 
 __all__ = ["main"]
 
@@ -57,6 +59,7 @@ FAKE_HARNESS = '''#!@PYTHON@
 """Fake claude CLI for the mobile E2E check (stream-json, Spec 29 section 6.1)."""
 
 import json
+import os
 import sys
 import time
 
@@ -72,6 +75,19 @@ if "-p" in args:
         prompt = args[index + 1]
 
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "sess-mobile-e2e"}), flush=True)
+if " gate" in prompt or " hold" in prompt:
+    # Detached chat (Spec 30 section 11): wait for a file the runner writes (gate) or never (hold).
+    print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
+        "delta": {"type": "text_delta", "text": "wait "}}}), flush=True)
+    gate = @GATE@ if " gate" in prompt else @HOLD@
+    deadline = time.time() + 120
+    while not os.path.exists(gate) and time.time() < deadline:
+        time.sleep(0.05)
+    print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
+        "delta": {"type": "text_delta", "text": "hello " + prompt}}}), flush=True)
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False,
+        "result": "wait hello " + prompt, "session_id": "sess-mobile-e2e"}), flush=True)
+    raise SystemExit(0)
 if "slow" in prompt:
     print(json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
         "delta": {"type": "text_delta", "text": "slow "}}}), flush=True)
@@ -144,7 +160,12 @@ def _free_port() -> int:
 
 def _write_fake_harness(home: Path) -> Path:
     path = home / "fake_claude.py"
-    path.write_text(FAKE_HARNESS.replace("@PYTHON@", sys.executable), encoding="utf-8")
+    script = (
+        FAKE_HARNESS.replace("@PYTHON@", sys.executable)
+        .replace("@GATE@", repr(str(home / "e2e-gate")))
+        .replace("@HOLD@", repr(str(home / "e2e-hold")))
+    )
+    path.write_text(script, encoding="utf-8")
     path.chmod(0o755)
     return path
 
@@ -158,6 +179,10 @@ def _prepare_home(home: Path) -> None:
     print("  backtest sample_momentum")
     _cli(home, "backtest", "--alpha", "sample_momentum", "--dataset", "sample_panel")
 
+    # Only the fake harness may run: every real chat CLI on this computer is turned off.
+    for name in sorted(KNOWN_DRIVERS):
+        if name != "claude":
+            _cli(home, "chat", "harnesses", "set", name, "--disable")
     fake = _write_fake_harness(home)
     harness = _cli(home, "chat", "harnesses", "set", "claude", "--path", str(fake))["data"]
     if harness.get("status") != "ready":
@@ -301,12 +326,13 @@ def _revoke(home: Path, device_id: str) -> None:
 
 
 def _node_env(
-    code: str, link: str, chat_text: str, slow_text: str, server_name: str
+    code: str, link: str, chat_text: str, slow_text: str, server_name: str, code_2: str
 ) -> dict[str, str]:
     env = os.environ.copy()
     env.update(
         {
             "VT_E2E_PAIR_CODE": code,
+            "VT_E2E_PAIR_CODE_2": code_2,
             "VT_E2E_PAIR_LINK": link,
             "VT_E2E_CHAT_TEXT": chat_text,
             "VT_E2E_SLOW_TEXT": slow_text,
@@ -444,8 +470,9 @@ def _run_node(
     server_name: str,
     err_path: Path,
     with_link_check: bool,
+    code_2: str,
 ) -> dict[str, Any]:
-    env = _node_env(code, link, chat_text, slow_text, server_name)
+    env = _node_env(code, link, chat_text, slow_text, server_name, code_2)
     if with_link_check:
         env["VT_E2E_WITH_LINK"] = "1"
     runner = ROOT / "apps" / "mobile" / "e2e" / "runner.ts"
@@ -492,6 +519,39 @@ def _check_audit(home: Path, code: str, texts: list[str], *, min_lines: int = 6)
     if len(lines) < min_lines:
         raise E2EFailure(f"the audit log has only {len(lines)} lines")
     return len(lines)
+
+
+def _check_detached(home: Path, milestones: dict[str, Any]) -> None:
+    """Spec 30 section 11: the runner re-attached, and the revoke stopped the held call."""
+    detached = milestones.get("chat_detached")
+    if not detached or detached.get("other_device") != "CALL_NOT_FOUND":
+        raise E2EFailure("the runner did not re-attach to a detached chat call")
+    if "chat_held" not in milestones:
+        raise E2EFailure("the runner did not leave a detached call running for the revoke")
+    audit = home / "remote" / "audit.log"
+    deadline = time.monotonic() + 15.0
+    while True:
+        lines = [json.loads(line) for line in audit.read_text(encoding="utf-8").splitlines()]
+        stopped = [
+            line for line in lines if line["route"] == "stream" and line.get("reason") == "revoked"
+        ]
+        if stopped:
+            break
+        if time.monotonic() > deadline:
+            raise E2EFailure("the revoke did not stop the detached call within 15 s")
+        time.sleep(0.1)
+    if stopped[-1]["code"] != "CANCELLED" or stopped[-1]["ok"] is not False:
+        raise E2EFailure("the detached call of the revoked device did not end CANCELLED")
+    attaches = [line for line in lines if line["route"] == "attach"]
+    if not any(line["status"] == 200 for line in attaches):
+        raise E2EFailure("the audit log has no attach line")
+    if not any(line.get("code") == "CALL_NOT_FOUND" for line in attaches):
+        raise E2EFailure("the audit log has no CALL_NOT_FOUND attach line")
+    print(
+        f"  detached chat: re-attached after seq {detached['after']}, "
+        f"{detached['replayed']} events replayed; another device got CALL_NOT_FOUND; "
+        "the revoke stopped the held call"
+    )
 
 
 def _check_server_json_gone(home: Path) -> None:
@@ -580,6 +640,7 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
             raise E2EFailure("vth remote pair did not read the live server.json")
         print(f"  pairing code {code} (valid {pair['ttl_seconds']} s)")
 
+        code_2 = str(_cli(home, "remote", "pair")["data"]["code"])
         suffix = uuid.uuid4().hex[:12]
         chat_text = f"mobile e2e hello {suffix}"
         slow_text = f"mobile e2e slow {suffix}"
@@ -593,7 +654,9 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
             str(pair.get("name", "")),
             node_err,
             with_link_check,
+            code_2,
         )
+        _check_detached(home, milestones)
 
         print("  checking the bot of the home")
         _check_bots(home, [chat_text, slow_text])

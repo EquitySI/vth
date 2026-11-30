@@ -33,6 +33,7 @@ export function milestone(event: string, fields: Record<string, unknown> = {}): 
 
 export type RequiredEnvName =
   | "VT_E2E_PAIR_CODE"
+  | "VT_E2E_PAIR_CODE_2"
   | "VT_E2E_PAIR_LINK"
   | "VT_E2E_CHAT_TEXT"
   | "VT_E2E_SLOW_TEXT"
@@ -47,6 +48,7 @@ export type RequiredEnvName =
 // Static reads keep the Expo env-var lint rule satisfied; the values are test-only settings.
 const E2E_ENV: Record<RequiredEnvName, string | undefined> = {
   VT_E2E_PAIR_CODE: process.env.VT_E2E_PAIR_CODE,
+  VT_E2E_PAIR_CODE_2: process.env.VT_E2E_PAIR_CODE_2,
   VT_E2E_PAIR_LINK: process.env.VT_E2E_PAIR_LINK,
   VT_E2E_CHAT_TEXT: process.env.VT_E2E_CHAT_TEXT,
   VT_E2E_SLOW_TEXT: process.env.VT_E2E_SLOW_TEXT,
@@ -210,6 +212,44 @@ export function startSlowChat(transport: Transport, text: string, harness: strin
     waitForFirstDelta: async () => {
       await waitForEvent(events, (event) => event.event === "delta");
     },
+  };
+}
+
+export interface DetachedChat extends SlowChat {
+  /** Drops the connection the way a phone that loses its network does: no cancel route. */
+  drop(): void;
+  /** The highest `seq` received so far (Spec 30 section 11.4). */
+  lastSeq(): number;
+}
+
+/** A `chat send` stream; the app's transport starts it detached (Spec 30 section 11.2). */
+export function startDetachedChat(transport: Transport, text: string, harness: string): DetachedChat {
+  const controller = new AbortController();
+  const events: CliEvent[] = [];
+  const deltas: string[] = [];
+  const handle = transport.stream(
+    argv.chatSendNew(text, { harness }),
+    (event) => {
+      events.push(event);
+      if (event.event === "delta" && typeof event.text === "string") {
+        deltas.push(event.text);
+      }
+    },
+    { signal: controller.signal }
+  );
+  handle.done.catch(() => undefined);
+  return {
+    events,
+    deltas,
+    callId: handle.callId,
+    done: handle.done,
+    cancel: () => handle.cancel(),
+    waitForFirstDelta: async () => {
+      await waitForEvent(events, (event) => event.event === "delta");
+    },
+    drop: () => controller.abort(),
+    lastSeq: () =>
+      events.reduce((max, event) => (typeof event.seq === "number" && event.seq > max ? event.seq : max), 0),
   };
 }
 
