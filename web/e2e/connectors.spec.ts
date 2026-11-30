@@ -123,11 +123,11 @@ test("connectors: one-step and two-step wizards, dry run, and the live guard", a
   await expect(ticket.getByText(/would_submit/)).toHaveCount(0);
   await expect(ticket.getByRole("button", { name: "Send live…" })).toBeDisabled();
   await ticket.getByRole("button", { name: "Dry run" }).click();
-  await expect(ticket.getByTestId("order-value")).toHaveText("620.001 USDT");
+  await expect(ticket.getByTestId("order-value")).toHaveText("620.0010 USDT");
 
   await ticket.getByRole("button", { name: "Send live…" }).click();
   const confirm = page.getByRole("dialog");
-  await expect(confirm.getByTestId("order-value")).toHaveText("620.001 USDT");
+  await expect(confirm.getByTestId("order-value")).toHaveText("620.0010 USDT");
   await expect(confirm.getByRole("button", { name: "Send live" })).toBeDisabled();
   await confirm.getByLabel("Account name").fill("e2e-one");
   await confirm.getByRole("button", { name: "Send live" }).click();
