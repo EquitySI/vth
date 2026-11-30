@@ -2,14 +2,21 @@
 
 Manages persistent JSON configuration in ``<home>/chat/harnesses.json`` with atomic writes,
 discovers installed binaries on the host system, and routes commands to appropriate drivers.
+The outcome of each harness's last turn is kept in ``<home>/chat/harness_status.json`` (Spec 29
+section 4.1).
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
+import re
+import tempfile
+import threading
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +35,7 @@ from vector_trading.services.chat.drivers import (
 )
 
 __all__ = [
+    "LOGIN_HINTS",
     "ChatConfig",
     "HarnessConfig",
     "HarnessInfo",
@@ -35,11 +43,17 @@ __all__ = [
     "get_config_path",
     "get_db_path",
     "get_driver",
+    "get_status_path",
     "list_harnesses",
     "load_config",
+    "load_turns",
+    "record_turn",
     "save_config",
+    "turn_message",
     "update_harness_config",
 ]
+
+logger = logging.getLogger(__name__)
 
 KNOWN_DRIVERS: dict[str, Driver] = {
     "agy": AntigravityDriver(),
@@ -66,6 +80,156 @@ def get_config_path(home: Path) -> Path:
 def get_db_path(home: Path) -> Path:
     """The path to chat.sqlite3."""
     return get_chat_dir(home) / "chat.sqlite3"
+
+
+def get_status_path(home: Path) -> Path:
+    """The path to harness_status.json, the outcome of each harness's last turn."""
+    return get_chat_dir(home) / STATUS_FILE
+
+
+#: The command a person runs on the PC to sign a harness in. Shown only; vth never runs it.
+LOGIN_HINTS: dict[str, str] = {
+    "codex": "codex login",
+    "grok": "grok login --device-code",
+    "devin": "devin auth login",
+}
+
+STATUS_FILE = "harness_status.json"
+_STATUS_MAX_BYTES = 1024 * 1024
+_MESSAGE_MAX = 200
+_STATUS_LOCK = threading.Lock()
+_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+_CODE = re.compile(r"[A-Z][A-Z_]{0,39}")
+_NUMBER = r"-?[0-9]{1,6}"
+_SECONDS = r"[0-9]{1,6}(?:\.[0-9]{1,3})?"
+_DEVIN_LOGIN = "Devin is not logged in. Run 'devin auth login' to authenticate."
+
+
+def _sentences(harness: str) -> list[tuple[str, str]]:
+    """The vth sentences a failed turn of ``harness`` can store, as (pattern, template).
+
+    A pattern matches the start of an error text and is followed by ``:`` or the end; the
+    stored text is the template filled with the harness id and the matched number only.
+    """
+    quoted = re.escape(f"'{harness}'")
+    found = [
+        (
+            rf"Harness {quoted} exited with code (?P<n>{_NUMBER})",
+            "Harness '{h}' exited with code {n}",
+        ),
+        (
+            rf"Harness {quoted} timed out after (?P<n>{_SECONDS})s",
+            "Harness '{h}' timed out after {n}s",
+        ),
+        (rf"Harness {quoted} failed", "Harness '{h}' failed"),
+        (rf"Harness {quoted} error", "Harness '{h}' error"),
+    ]
+    if harness == "devin":
+        found.append(
+            (rf"Devin CLI exited with code (?P<n>{_NUMBER})", "Devin CLI exited with code {n}")
+        )
+    return found
+
+
+def turn_message(harness: str, error_text: str, binary_path: str | None = None) -> str | None:
+    """The stored message of a failed turn: a vth sentence built again, else None.
+
+    ``error_text`` only chooses the sentence; no character of it is copied except the bounded
+    number. A text that matches no sentence of this harness gives None.
+    """
+    if harness not in KNOWN_DRIVERS:
+        return None
+    if harness == "devin" and error_text == _DEVIN_LOGIN:
+        return _DEVIN_LOGIN
+    if binary_path and error_text.startswith(f"Failed to start harness '{binary_path}': "):
+        return f"Failed to start harness '{harness}'"
+    for pattern, template in _sentences(harness):
+        match = re.match(rf"{pattern}(?::|\Z)", error_text)
+        if match is not None:
+            message = template.format(h=harness, n=match.groupdict().get("n", ""))
+            return message if len(message) <= _MESSAGE_MAX else None
+    return None
+
+
+def _is_vth_message(harness: str, message: str) -> bool:
+    """True when ``message`` is exactly a sentence ``turn_message`` can build for ``harness``."""
+    if len(message) > _MESSAGE_MAX or harness not in KNOWN_DRIVERS:
+        return False
+    if message == f"Failed to start harness '{harness}'":
+        return True
+    if harness == "devin" and message == _DEVIN_LOGIN:
+        return True
+    return any(re.fullmatch(pattern, message) for pattern, _ in _sentences(harness))
+
+
+def _turn_of(harness: str, raw: Any) -> dict[str, Any] | None:
+    """A stored last turn checked as strictly as a new one, else None."""
+    if not isinstance(raw, dict) or set(raw) != {"ok", "at", "code", "message"}:
+        return None
+    ok, at, code, message = raw["ok"], raw["at"], raw["code"], raw["message"]
+    if not isinstance(ok, bool) or not isinstance(at, str) or not _AT.fullmatch(at):
+        return None
+    if code is not None and not (isinstance(code, str) and _CODE.fullmatch(code)):
+        return None
+    if not (isinstance(message, str) and _is_vth_message(harness, message)):
+        message = None
+    return {"ok": ok, "at": at, "code": code, "message": message}
+
+
+def _read_turns(path: Path) -> dict[str, dict[str, Any]]:
+    try:
+        if path.stat().st_size > _STATUS_MAX_BYTES:
+            return {}
+        raw = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    turns: dict[str, dict[str, Any]] = {}
+    for name, item in raw.items():
+        turn = _turn_of(name, item) if name in KNOWN_DRIVERS else None
+        if turn is None:
+            return {}
+        turns[name] = turn
+    return turns
+
+
+def load_turns(home: Path) -> dict[str, dict[str, Any]]:
+    """The last turn of each harness. A missing, unreadable or malformed file reads as empty."""
+    return _read_turns(get_status_path(home))
+
+
+def record_turn(home: Path, harness: str, ok: bool, code: str | None, message: str | None) -> bool:
+    """Store the outcome of ``harness``'s last turn; False when it could not be stored.
+
+    It never raises, so the record never changes a turn. A message that is not a vth sentence
+    of this harness (``turn_message``) is stored as null.
+    """
+    at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    turn = _turn_of(harness, {"ok": ok, "at": at, "code": code, "message": None})
+    if turn is None:
+        return False
+    if message is not None and _is_vth_message(harness, message):
+        turn["message"] = message
+    path = get_status_path(home)
+    try:
+        with _STATUS_LOCK:
+            turns = _read_turns(path)
+            turns[harness] = turn
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(prefix=f"{STATUS_FILE}.tmp.", dir=path.parent)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(turns, handle, indent=2, sort_keys=True)
+                os.replace(tmp_name, path)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_name)
+                raise
+    except Exception:
+        logger.debug("could not store the last turn of %s", harness, exc_info=True)
+        return False
+    return True
 
 
 @dataclass
@@ -120,6 +284,8 @@ class HarnessInfo:
     enabled: bool
     default_model: str
     extra_args: list[str]
+    login_hint: str | None = None
+    last_turn: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -132,6 +298,8 @@ class HarnessInfo:
             "enabled": self.enabled,
             "default_model": self.default_model,
             "extra_args": self.extra_args,
+            "login_hint": self.login_hint,
+            "last_turn": self.last_turn,
         }
 
 
@@ -193,8 +361,14 @@ def get_driver(name: str) -> Driver:
     return driver
 
 
-def list_harnesses(config: ChatConfig) -> list[HarnessInfo]:
-    """List all known harnesses with detection and configuration status."""
+def list_harnesses(
+    config: ChatConfig, turns: dict[str, dict[str, Any]] | None = None
+) -> list[HarnessInfo]:
+    """List all known harnesses with detection and configuration status.
+
+    ``turns`` (from ``load_turns``) fills each row's ``last_turn``; without it every one is null.
+    """
+    turns = turns or {}
     result: list[HarnessInfo] = []
     for name, driver in KNOWN_DRIVERS.items():
         h_cfg = config.harnesses.get(name)
@@ -231,6 +405,8 @@ def list_harnesses(config: ChatConfig) -> list[HarnessInfo]:
                 enabled=enabled,
                 default_model=default_model,
                 extra_args=extra_args,
+                login_hint=LOGIN_HINTS.get(name),
+                last_turn=turns.get(name),
             )
         )
     return result
@@ -285,4 +461,6 @@ def update_harness_config(
         enabled=h_cfg.enabled,
         default_model=h_cfg.default_model or getattr(driver, "default_model", ""),
         extra_args=h_cfg.extra_args,
+        login_hint=LOGIN_HINTS.get(name),
+        last_turn=_read_turns(config_path.with_name(STATUS_FILE)).get(name),
     )
