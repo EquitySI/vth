@@ -203,9 +203,10 @@ Every venue status maps into the eight `OrderStatus` values. An unmapped or ambi
 and the check right before the send, it reads `<home>/connectors/<connector>-<account>.sends.jsonl`
 (0600) and, when the id is not in it, appends one line and `fsync`s the file (and the folder when
 the file is new) before `connector.submit` runs. A line is
-`{"v": 1, "client_order_id", "at", "order_value", "request"}`: `at` is the service clock, whose UTC
-day is the cap day, `order_value` the trusted value of D8 (a decimal string), `request` the order
-document. The file is append-only: nothing rewrites, truncates or deletes it.
+`{"v": 1, "client_order_id", "at", "order_value", "request"}`: `v` is the integer 1, `at` the
+service clock in UTC written `YYYY-MM-DDTHH:MM:SS.mmmZ` (for example `2026-11-24T09:00:00.000Z`),
+whose date is the cap day, `order_value` the trusted value of D8 (a decimal string, never negative),
+`request` the order document. The file is append-only: nothing rewrites, truncates or deletes it.
 
 - **Repeat.** An id found in the journal, or in an audit `submit` row with `sent: true` written
   before the journal existed, is never handed to the connector again. The same order (every field
@@ -257,7 +258,8 @@ document. The file is append-only: nothing rewrites, truncates or deletes it.
   reports the refusal in `errors` and stops; a repeat on the same bar gets `ORDER_UNKNOWN` for that
   order.
 - **Fails closed.** A journal that cannot be opened, read, written or synced, a line that is not a
-  complete entry of this shape, a version other than 1, or a last line without its newline stops
+  complete entry of this shape (an `at` that is not a real time in that format, a negative
+  `order_value`), a version other than 1, or a last line without its newline stops
   every real submit of the account with `CONNECTOR_CONFIG`, `details.field = "send_journal"`, and
   nothing is sent; a dry run shows check `send_journal` false. An append happens only after a clean
   read under the lock and checks the last byte again, so it never joins a partial line. A lock held
