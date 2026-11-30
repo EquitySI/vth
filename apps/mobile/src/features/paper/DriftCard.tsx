@@ -209,16 +209,18 @@ export function DriftCard({ transport }: DriftCardProps) {
           })}
           {drift.symbols.length === 0 && <Text style={[label, { marginTop: spacing.sm }]}>{t.drift.noOrders}</Text>}
           {drift.symbols.map((row) => (
-            <View key={row.symbol} style={{ flexDirection: "row", justifyContent: "space-between", marginTop: spacing.xs }}>
-              <Text style={value}>{row.symbol}</Text>
-              <Text style={{ color: row.alert ? colors.danger : colors.text, ...typography.body }}>
-                {formatBps(row.weighted_bps)}
+            <View key={row.symbol} style={{ marginTop: spacing.xs }}>
+              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                <Text style={value}>{row.symbol}</Text>
+                <Text style={{ color: row.alert ? colors.danger : colors.text, ...typography.body }}>
+                  {formatBps(row.weighted_bps)}
+                </Text>
+              </View>
+              <Text style={label} testID={`drift-symbol-shortfall-${row.symbol}`}>
+                {`${t.drift.shortfall}: ${symbolValue(row.shortfall_bps, (v) => formatBpsUnit(v))}`}
               </Text>
-              <Text style={value} accessibilityLabel={t.drift.shortfall} testID={`drift-symbol-shortfall-${row.symbol}`}>
-                {symbolValue(row.shortfall_bps, (v) => formatBpsUnit(v))}
-              </Text>
-              <Text style={value} accessibilityLabel={t.drift.fillRate} testID={`drift-symbol-fill-rate-${row.symbol}`}>
-                {symbolValue(row.fill_rate, formatRate)}
+              <Text style={label} testID={`drift-symbol-fill-rate-${row.symbol}`}>
+                {`${t.drift.fillRate}: ${symbolValue(row.fill_rate, formatRate)}`}
               </Text>
             </View>
           ))}
