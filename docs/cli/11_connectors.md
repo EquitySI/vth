@@ -21,10 +21,10 @@ also streams with `--ndjson`.
 |---|---|---|
 | `list` | Registered connectors with fields, auth steps and capabilities | `vt.connectors.list.v1` |
 | `show <id>` | One connector descriptor | `vt.connectors.show.v1` |
-| `add <id> --account NAME --env sandbox\|live [--fields-file PATH\|-] [--field k=v ...]` | Create an account and store its fields encrypted | `vt.connectors.change.v1` |
+| `add <id> --account NAME --env sandbox\|live [--fields-file PATH\|-] [--field k=v ...] [--caps-currency C]` | Create an account and store its fields encrypted | `vt.connectors.change.v1` |
 | `accounts` | Every account of the home, redacted | `vt.connectors.accounts.v1` |
 | `auth <id>:<account> [--fields-file PATH\|-] [--field k=v ...]` | Complete the pending auth step; print the next one | `vt.connectors.auth.v1` |
-| `enable <id>:<account> --max-order-value N [--max-orders-per-day N] [--max-notional-per-day N] [--live --i-understand-live-risk]` | Set the caps and `live_enabled` | `vt.connectors.change.v1` |
+| `enable <id>:<account> --max-order-value N --caps-currency C [--max-orders-per-day N] [--max-notional-per-day N] [--live --i-understand-live-risk]` | Set the caps, their currency and `live_enabled` | `vt.connectors.change.v1` |
 | `disable <id>:<account>` | Clear `live_enabled`; the caps stay | `vt.connectors.change.v1` |
 | `halt <id>:<account> [--reason TEXT]` | Write the halt file: every submit is refused | `vt.connectors.change.v1` |
 | `resume <id>:<account>` | Remove the halt file | `vt.connectors.change.v1` |
@@ -125,7 +125,8 @@ failing check named in `details.guard` (or `details.field`):
 |---|---|
 | `halt` | No halt file (`vth connectors halt` / `resume`). |
 | `live_enabled` | A `LIVE` account needs `live_enabled` (`enable`). A `SANDBOX` account does not. |
-| `max_order_value` | Every account needs a cap: `vth connectors enable <id>:<account> --max-order-value N`. Without it the error says `has no max_order_value`. |
+| `max_order_value` | Every account needs a cap: `vth connectors enable <id>:<account> --max-order-value N --caps-currency C`. Without it the error says `has no max_order_value`. |
+| `caps_currency` | The caps are amounts in the account's `caps_currency`, and the order's symbol must be quoted in it exactly (Spec 33 D8). No currency set is `CONNECTOR_CONFIG` on field `caps_currency`, refused before any venue read; a symbol quoted in another currency (ETHBTC on an account in USDT) is `ORDER_CONSTRAINT` on field `caps_currency`. Nothing is converted: USDT, USDC and USD are three currencies. |
 | `authenticated` | A live session (`auth`). |
 | `valuation` | A trusted price (Spec 33 D8): a BUY LIMIT is valued at its limit; every other order needs a usable venue touch, which the service reads itself. A SELL LIMIT is valued at `max(limit, bid)`, a MARKET order at the ask (BUY) or bid (SELL), or at `--reference-price P` when that is higher. Without a usable touch the order is refused with `details.reason`: `unsupported` (the connector has no touch), `missing`, `symbol`, `inverted`, `stale` (more than 5 s from the clock) or `inexact`. |
 | `constraints` | Tick, step, min/max quantity and min notional of the instrument. |
@@ -136,7 +137,7 @@ failing check named in `details.guard` (or `details.field`):
 
 So a `SANDBOX` account sends with a cap and without `live_enabled`, and a `LIVE` account needs
 `live_enabled` **and** the cap. Enabling a `LIVE` account also needs `--live --i-understand-live-risk`.
-The halt file, `live_enabled` and the cap are read again right before the send. Every submit and cancel
+The halt file, `live_enabled`, the cap and the caps currency are read again right before the send. Every submit and cancel
 appends one row to `$VT_HOME/connectors/<connector>-<account>.orders.jsonl`; `orders` shows it.
 A `MARKET` `--order` may also carry `reference_price` (a decimal string); the explicit
 `--reference-price` wins when both are given. It is a floor: it can raise the value the service reads
@@ -183,12 +184,36 @@ vth connectors auth fake:main --json
 # -> data.authenticated true
 vth connectors submit fake:main --order - --json <<<'{"client_order_id":"c1","symbol":"BTCUSDT","side":"BUY","type":"MARKET","qty":"0.01"}'
 # dry run: data.dry_run true, data.would_submit false; the one failing check is max_order_value
-vth connectors enable fake:main --max-order-value 1000 --json
+vth connectors enable fake:main --max-order-value 1000 --caps-currency USDT --json
 vth connectors submit fake:main --order - --live --json <<<'{"client_order_id":"c1","symbol":"BTCUSDT","side":"BUY","type":"MARKET","qty":"0.01"}'
 # sent: data.ack.status "FILLED", data.duplicate false
 ```
 
 Quantities and prices are decimal strings; a JSON number such as `0.01` is refused.
+
+### The caps currency
+
+`--caps-currency C` names the currency the three caps are amounts in: 2 to 10 ASCII letters or
+digits, stored upper case (`usdt` is stored `USDT`). A space, punctuation or a non-ASCII look-alike
+(a Cyrillic or full-width letter) is refused, never cleaned up. There is no default and nothing is
+inferred from the venue or the account currency (OKX reports `USD` for symbols quoted in USDT), so
+`enable` needs `--caps-currency` every time it sets the caps; `add` takes it too, and `disable` keeps
+it. `accounts`, `account` and the JSON `AccountView` show `caps_currency`; `risk.currency` in a
+submit names it. Before valuing an order the service reads the symbol's instrument from the venue
+(binance, okx and bybit from their cached instrument list; dnse with one more signed
+`GET /market/instruments?symbol=` to the account's DNSE host per submit) and sends only when its quote
+currency equals `caps_currency`.
+
+After upgrading, an account added before the caps currency existed has none: it shows
+`caps_currency: null`, `doctor` fails its `live_guard` row, and it sends nothing real (dry runs still
+work) until you run, with the flags `enable` already needs on a `LIVE` account:
+
+```bash
+vth connectors enable <id>:<account> --max-order-value N --caps-currency C
+```
+
+Running it confirms that the cap numbers are amounts in `C`. An older build refuses the upgraded
+account file instead of ignoring the currency.
 
 ## 5. Exit codes
 

@@ -1,4 +1,4 @@
-"""Replay one recorded day of submits through the real ``ConnectorService`` (CAP-01a).
+"""Replay one recorded day of submits through the real ``ConnectorService`` (CAP-01a, CAP-01b).
 
     python tests/python/connector_valuation_replay.py < tests/golden/connector_valuation/day.events.jsonl
 
@@ -27,15 +27,33 @@ from typing import Any, ClassVar
 from vector_trading.connectors.credentials import MemoryStore
 from vector_trading.connectors.errors import ConnectorError, ConstraintViolation
 from vector_trading.connectors.fake import FakeConnector
-from vector_trading.connectors.models import Capabilities, Quote
+from vector_trading.connectors.models import Capabilities, Instrument, Quote
 from vector_trading.connectors.service import ConnectorService
 
 CREDS = {"api_key": "replay-key-1234", "api_secret": "replay-secret-1234"}
-#: The accounts of the recorded day and their caps.
+#: The accounts of the recorded day and their caps; ``fake:legacy`` names no caps currency.
 ACCOUNTS: Mapping[str, Mapping[str, str]] = {
-    "fake:main": {"max_order_value": "1000", "max_notional_per_day": "1000"},
-    "notouch:main": {"max_order_value": "1000"},
+    "fake:main": {
+        "max_order_value": "1000",
+        "max_notional_per_day": "1000",
+        "caps_currency": "USDT",
+    },
+    "notouch:main": {"max_order_value": "1000", "caps_currency": "USDT"},
+    "fake:legacy": {"max_order_value": "1000"},
 }
+#: A symbol quoted in BTC, so its value is not an amount in the caps currency USDT.
+ETHBTC = Instrument(
+    symbol="ETHBTC",
+    base="ETH",
+    quote="BTC",
+    kind="spot",
+    market="spot",
+    tick_size=Decimal("0.00001"),
+    step_size=Decimal("0.001"),
+    min_qty=Decimal("0.001"),
+    max_qty=Decimal("10000"),
+    min_notional=Decimal("0.0001"),
+)
 OPENED_AT = "2026-11-24T08:59:00Z"
 
 
@@ -59,6 +77,12 @@ class ReplayVenue(FakeConnector):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs["root"] = None
         super().__init__(*args, **kwargs)
+
+    def _instrument(self, symbol: str) -> Instrument:
+        return ETHBTC if symbol == "ETHBTC" else super()._instrument(symbol)
+
+    async def instruments(self) -> list[Instrument]:
+        return [*await super().instruments(), ETHBTC]
 
     async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
         await super().quote(symbol, at=at)
@@ -113,7 +137,7 @@ async def _apply(svc: ConnectorService, clock: Clock, event: Mapping[str, Any]) 
             record["outcome"] = "sent"
         risk = result["risk"]
     record["failed_checks"] = sorted(item["name"] for item in risk["checks"] if not item["ok"])
-    for key in ("order_value", "price", "price_source"):
+    for key in ("order_value", "price", "price_source", "currency"):
         record[key] = risk.get(key)
     return record
 

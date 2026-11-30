@@ -1,5 +1,9 @@
 {
   "day": {
+    "fake:legacy": {
+      "notional": "0",
+      "sent_orders": "0"
+    },
     "fake:main": {
       "notional": "941.00055",
       "sent_orders": "5"
@@ -12,6 +16,7 @@
   "events": {
     "e01-buy-market-low-reference": {
       "code": "ORDER_CONSTRAINT",
+      "currency": "USDT",
       "failed_checks": [
         "order_value"
       ],
@@ -24,6 +29,7 @@
     },
     "e02-sell-market-low-reference": {
       "code": "ORDER_CONSTRAINT",
+      "currency": "USDT",
       "failed_checks": [
         "order_value"
       ],
@@ -36,6 +42,7 @@
     },
     "e03-sell-limit-below-bid": {
       "code": "ORDER_CONSTRAINT",
+      "currency": "USDT",
       "failed_checks": [
         "order_value"
       ],
@@ -48,6 +55,7 @@
     },
     "e04-sell-limit-above-bid": {
       "code": null,
+      "currency": "USDT",
       "failed_checks": [],
       "field": null,
       "order_value": "320.00",
@@ -58,6 +66,7 @@
     },
     "e05-buy-limit": {
       "code": null,
+      "currency": "USDT",
       "failed_checks": [],
       "field": null,
       "order_value": "200.00",
@@ -68,6 +77,7 @@
     },
     "e06-buy-market-reference-below-touch": {
       "code": null,
+      "currency": "USDT",
       "failed_checks": [],
       "field": null,
       "order_value": "310.0005",
@@ -78,6 +88,7 @@
     },
     "e07-sell-market-reference-above-touch": {
       "code": null,
+      "currency": "USDT",
       "failed_checks": [],
       "field": null,
       "order_value": "80.000",
@@ -88,6 +99,7 @@
     },
     "e08-repeated-id": {
       "code": null,
+      "currency": "USDT",
       "failed_checks": [],
       "field": null,
       "order_value": "310.0005",
@@ -98,6 +110,7 @@
     },
     "e09-repeated-id-other-content": {
       "code": "ORDER_DUPLICATE",
+      "currency": "USDT",
       "failed_checks": [],
       "field": null,
       "order_value": "620.0010",
@@ -108,6 +121,7 @@
     },
     "e10-dry-run": {
       "code": null,
+      "currency": "USDT",
       "failed_checks": [],
       "field": null,
       "order_value": "62.00010",
@@ -118,6 +132,7 @@
     },
     "e11-unsupported": {
       "code": "CONNECTOR_CONFIG",
+      "currency": "USDT",
       "failed_checks": [
         "valuation"
       ],
@@ -130,6 +145,7 @@
     },
     "e12-no-touch-buy-limit": {
       "code": null,
+      "currency": "USDT",
       "failed_checks": [],
       "field": null,
       "order_value": "200.00",
@@ -140,6 +156,7 @@
     },
     "e13-missing": {
       "code": "CONNECTOR_CONFIG",
+      "currency": "USDT",
       "failed_checks": [
         "valuation"
       ],
@@ -152,6 +169,7 @@
     },
     "e14-symbol": {
       "code": "CONNECTOR_CONFIG",
+      "currency": "USDT",
       "failed_checks": [
         "valuation"
       ],
@@ -164,6 +182,7 @@
     },
     "e15-inverted-zero-bid": {
       "code": "CONNECTOR_CONFIG",
+      "currency": "USDT",
       "failed_checks": [
         "valuation"
       ],
@@ -176,6 +195,7 @@
     },
     "e16-inverted-nan-ask": {
       "code": "CONNECTOR_CONFIG",
+      "currency": "USDT",
       "failed_checks": [
         "valuation"
       ],
@@ -188,6 +208,7 @@
     },
     "e17-inverted-crossed": {
       "code": "CONNECTOR_CONFIG",
+      "currency": "USDT",
       "failed_checks": [
         "valuation"
       ],
@@ -200,6 +221,7 @@
     },
     "e18-stale": {
       "code": "CONNECTOR_CONFIG",
+      "currency": "USDT",
       "failed_checks": [
         "valuation"
       ],
@@ -212,6 +234,7 @@
     },
     "e19-future": {
       "code": "CONNECTOR_CONFIG",
+      "currency": "USDT",
       "failed_checks": [
         "valuation"
       ],
@@ -224,6 +247,7 @@
     },
     "e20-inexact": {
       "code": "CONNECTOR_CONFIG",
+      "currency": "USDT",
       "failed_checks": [
         "valuation"
       ],
@@ -236,6 +260,7 @@
     },
     "e21-daily-cap": {
       "code": "ORDER_CONSTRAINT",
+      "currency": "USDT",
       "failed_checks": [
         "max_notional_per_day"
       ],
@@ -248,6 +273,7 @@
     },
     "e22-touch-five-seconds-old": {
       "code": null,
+      "currency": "USDT",
       "failed_checks": [],
       "field": null,
       "order_value": "31.00005",
@@ -255,10 +281,54 @@
       "price": "31000.05",
       "price_source": "ask",
       "reason": null
+    },
+    "e23-quoted-in-another-currency": {
+      "code": "ORDER_CONSTRAINT",
+      "currency": "USDT",
+      "failed_checks": [
+        "caps_currency"
+      ],
+      "field": "caps_currency",
+      "order_value": null,
+      "outcome": "refused",
+      "price": null,
+      "price_source": null,
+      "reason": null
+    },
+    "e24-no-caps-currency": {
+      "code": "CONNECTOR_CONFIG",
+      "currency": null,
+      "failed_checks": [
+        "caps_currency"
+      ],
+      "field": "caps_currency",
+      "order_value": null,
+      "outcome": "refused",
+      "price": null,
+      "price_source": null,
+      "reason": null
+    },
+    "e25-no-caps-currency-dry-run": {
+      "code": null,
+      "currency": null,
+      "failed_checks": [
+        "caps_currency"
+      ],
+      "field": null,
+      "order_value": "200.00",
+      "outcome": "would_refuse",
+      "price": "20000",
+      "price_source": "limit",
+      "reason": null
     }
   },
   "mismatches": [],
   "venue": {
+    "fake:legacy": {
+      "filled_notional": "0",
+      "orders": [],
+      "writes": "0"
+    },
     "fake:main": {
       "filled_notional": "403.000",
       "orders": [

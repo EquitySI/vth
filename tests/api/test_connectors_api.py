@@ -50,6 +50,7 @@ def client(tmp_path: Path, service: ConnectorService) -> Iterator[TestClient]:
 
 
 def add(client: TestClient, connector: str = "fake", account: str = "a", **extra: Any) -> Any:
+    extra.setdefault("caps_currency", "USDT")
     body = {
         "connector": connector,
         "account": account,
@@ -88,7 +89,7 @@ def test_account_create_refuses_existing(client: TestClient, service: ConnectorS
     first = add(client, max_order_value="500")
     assert first.status_code == 200 and first.json()["created"] is True
     # State a remove+add would wipe: the live guard, the caps and the creation time.
-    service.enable_live("fake:a", max_order_value="500", max_orders_per_day=3)
+    service.enable_live("fake:a", max_order_value="500", max_orders_per_day=3, caps_currency="USDT")
     before = client.get(f"{BASE}/accounts").json()
     assert before[0]["live_enabled"] is True
 
@@ -247,6 +248,39 @@ def test_the_reference_price_cannot_lower_the_value(
     error = resp.json()["error"]
     assert error["kind"] == "ORDER_CONSTRAINT"
     assert error["details"]["guard"] == "order_value"
+    assert venue(service).transport.writes == 0
+
+
+def test_the_caps_currency_is_taken_shown_and_enforced(
+    client: TestClient, service: ConnectorService
+) -> None:
+    for bad in ("", "US DT", "USD\u0422", "\uff35\uff33\uff24\uff34", "U", 5):
+        resp = add(client, account="bad", caps_currency=bad)
+        assert resp.status_code == 422, resp.text
+    assert client.get(f"{BASE}/accounts").json() == []
+    created = add(client, max_order_value="1000", caps_currency="usdc")
+    assert created.json()["account"]["caps_currency"] == "USDC"
+    assert client.get(f"{BASE}/accounts").json()[0]["caps_currency"] == "USDC"
+    authed(client)
+    plan = client.post(f"{acct()}/orders", json={"order": ORDER})
+    assert plan.json()["would_submit"] is False
+    assert plan.json()["risk"]["currency"] == "USDC"
+    resp = client.post(f"{acct()}/orders", json={"order": ORDER, "dry_run": False})
+    assert resp.status_code == 422, resp.text
+    error = resp.json()["error"]
+    assert (error["kind"], error["details"]["guard"]) == ("ORDER_CONSTRAINT", "caps_currency")
+    assert venue(service).transport.writes == 0
+
+
+def test_an_account_without_a_caps_currency_sends_nothing_real(
+    client: TestClient, service: ConnectorService
+) -> None:
+    add(client, max_order_value="1000", caps_currency=None)
+    authed(client)
+    resp = client.post(f"{acct()}/orders", json={"order": ORDER, "dry_run": False})
+    assert resp.status_code == 422, resp.text
+    error = resp.json()["error"]
+    assert (error["kind"], error["details"]["field"]) == ("CONNECTOR_CONFIG", "caps_currency")
     assert venue(service).transport.writes == 0
 
 

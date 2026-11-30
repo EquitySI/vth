@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import json
 import stat
+import subprocess
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -17,7 +20,7 @@ import pytest
 
 from vector_trading.connectors import service as service_module
 from vector_trading.connectors.base import Connector
-from vector_trading.connectors.credentials import FileStore, MemoryStore
+from vector_trading.connectors.credentials import KEY_ENV, FileStore, MemoryStore
 from vector_trading.connectors.errors import (
     AccountHalted,
     AuthRequired,
@@ -35,6 +38,7 @@ from vector_trading.connectors.models import (
     ConnectorConfig,
     Constraints,
     Environment,
+    Instrument,
     OrderAck,
     OrderRequest,
     Quote,
@@ -209,6 +213,7 @@ def audit_rows(svc: ConnectorService, target: str = "fake:main") -> list[dict[st
 
 
 async def ready(svc: ConnectorService, **limits: Any) -> None:
+    limits.setdefault("caps_currency", "USDT")
     svc.add_account("fake:main", environment="sandbox", fields=CREDS, **limits)
     await svc.auth("fake:main")
 
@@ -284,7 +289,9 @@ def test_enable_live_needs_a_positive_cap_and_disable_keeps_it(svc: ConnectorSer
     svc.add_account("fake:main", environment="live")
     with pytest.raises(ConnectorConfigError):
         svc.enable_live("fake:main", max_order_value="0")
-    view = svc.enable_live("fake:main", max_order_value="500", max_orders_per_day=3)
+    view = svc.enable_live(
+        "fake:main", max_order_value="500", max_orders_per_day=3, caps_currency="USDT"
+    )
     assert view["live_enabled"] is True
     assert view["max_order_value"] == "500"
     assert view["max_orders_per_day"] == 3
@@ -463,7 +470,7 @@ async def test_a_live_account_needs_a_cap_even_when_enabled(
 @sync
 async def test_a_live_account_with_live_enabled_and_a_cap_sends(svc: ConnectorService) -> None:
     svc.add_account("fake:main", environment="live", fields=CREDS)
-    svc.enable_live("fake:main", max_order_value="1000")
+    svc.enable_live("fake:main", max_order_value="1000", caps_currency="USDT")
     await svc.auth("fake:main")
     result = await svc.submit("fake:main", BUY, dry_run=False)
     assert result["ack"]["status"] == "FILLED"
@@ -630,7 +637,13 @@ async def test_constraint_problems_are_listed_and_never_sent(svc: ConnectorServi
 async def test_an_unauthenticated_real_submit_is_auth_required(
     svc: ConnectorService,
 ) -> None:
-    svc.add_account("fake-otp:main", environment="sandbox", fields=CREDS, max_order_value="1000")
+    svc.add_account(
+        "fake-otp:main",
+        environment="sandbox",
+        fields=CREDS,
+        max_order_value="1000",
+        caps_currency="USDT",
+    )
     plan = await svc.submit("fake-otp:main", BUY)
     checks = {item["name"]: item["ok"] for item in plan["risk"]["checks"]}
     assert checks["authenticated"] is False
@@ -746,6 +759,7 @@ async def test_audit_rows_have_explicit_fields_mode_0600_and_no_secret(
         assert set(row["risk"]) == {
             "ok",
             "cap",
+            "currency",
             "order_value",
             "price",
             "price_source",
@@ -954,7 +968,7 @@ async def test_disable_during_the_guard_stops_a_live_send(
 ) -> None:
     svc = make(tmp_path, store, clock, {"fake": GatedVenue})
     svc.add_account("fake:main", environment="live", fields=CREDS)
-    svc.enable_live("fake:main", max_order_value="1000")
+    svc.enable_live("fake:main", max_order_value="1000", caps_currency="USDT")
     await svc.auth("fake:main")
     venue(svc).during = lambda: svc.disable("fake:main")
     with pytest.raises(ConnectorConfigError) as caught:
@@ -985,3 +999,466 @@ async def test_a_cap_lowered_during_the_guard_stops_the_send(
         "order c1 is worth 310.0005, above max_order_value 100 by 210.0005"
     )
     assert await writes(svc) == 0
+
+
+# ---------------------------------------------------------------------- the caps currency (D8)
+
+ETHBTC = Instrument(
+    symbol="ETHBTC",
+    base="ETH",
+    quote="BTC",
+    kind="spot",
+    market="spot",
+    tick_size=Decimal("0.00001"),
+    step_size=Decimal("0.001"),
+    min_qty=Decimal("0.001"),
+    max_qty=Decimal("10000"),
+    min_notional=Decimal("0.0001"),
+)
+ETHBTC_BUY = {
+    "client_order_id": "x1",
+    "symbol": "ETHBTC",
+    "side": "BUY",
+    "type": "LIMIT",
+    "qty": "10",
+    "limit_price": "0.07",
+}
+
+
+class CrossVenue(FakeConnector):
+    """The fake plus ETHBTC, quoted in BTC; counts every instrument read."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.instrument_reads = 0
+        self.list_reads = 0
+
+    def _instrument(self, symbol: str) -> Instrument:
+        return ETHBTC if symbol == "ETHBTC" else super()._instrument(symbol)
+
+    async def instruments(self) -> list[Instrument]:
+        self.list_reads += 1
+        return [*await super().instruments(), ETHBTC]
+
+    async def instrument(self, symbol: str) -> Instrument:
+        self.instrument_reads += 1
+        return await super().instrument(symbol)
+
+
+class Answer(CrossVenue):
+    """``instrument()`` answers whatever ``answer`` returns for the symbol."""
+
+    answer: ClassVar[Callable[[Instrument], Any]]
+
+    async def instrument(self, symbol: str) -> Any:
+        listed = await super().instrument(symbol)
+        return type(self).answer(listed)
+
+
+def answering(answer: Callable[[Instrument], Any]) -> type[Answer]:
+    return type("AnswerVenue", (Answer,), {"answer": staticmethod(answer)})
+
+
+class Raising(CrossVenue):
+    """``instrument()`` raises ``error()``."""
+
+    error: ClassVar[Callable[[], BaseException]]
+
+    async def instrument(self, symbol: str) -> Instrument:
+        self.instrument_reads += 1
+        raise type(self).error()
+
+
+def raising(error: Callable[[], BaseException]) -> type[Raising]:
+    return type("RaisingVenue", (Raising,), {"error": staticmethod(error)})
+
+
+class BaseDefault(CrossVenue):
+    """A connector without an ``instrument`` override: the base default reads ``instruments()``."""
+
+    instrument = Connector.instrument  # type: ignore[assignment]
+
+
+class TouchGated(CrossVenue):
+    """Runs ``during`` in the touch read: after the caps currency check, before the send."""
+
+    during: Callable[[], object] | None = None
+
+    async def quote(self, symbol: str, *, at: datetime | None = None) -> Quote | None:
+        if self.during is not None:
+            self.during()
+        return await super().quote(symbol, at=at)
+
+
+def cross(tmp_path: Path, store: MemoryStore | FileStore, clock: Clock, cls: type = CrossVenue):
+    return make(tmp_path, store, clock, {"fake": cls})
+
+
+def refused_row(svc: ConnectorService) -> dict[str, Any]:
+    (row,) = audit_rows(svc)
+    assert row["sent"] is False
+    return row
+
+
+@sync
+async def test_a_real_submit_without_a_caps_currency_is_refused_before_any_venue_read(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = cross(tmp_path, store, clock)
+    await ready(svc, max_order_value="1000", caps_currency=None)
+    with pytest.raises(ConnectorConfigError) as caught:
+        await svc.submit("fake:main", BUY, dry_run=False)
+    assert caught.value.code == "CONNECTOR_CONFIG"
+    assert caught.value.details == {"field": "caps_currency", "guard": "caps_currency"}
+    assert "--caps-currency C" in str(caught.value)
+    assert venue(svc).instrument_reads == 0
+    assert await writes(svc) == 0
+    row = refused_row(svc)
+    assert row["error"]["code"] == "CONNECTOR_CONFIG"
+    assert row["risk"]["currency"] is None
+
+
+@sync
+async def test_a_dry_run_without_a_caps_currency_shows_it_and_the_quote_currency(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = cross(tmp_path, store, clock)
+    await ready(svc, max_order_value="1000", caps_currency=None)
+    plan = await svc.submit("fake:main", BUY)
+    assert plan["would_submit"] is False
+    failing = [item for item in plan["risk"]["checks"] if not item["ok"]]
+    assert failing == [
+        {
+            "name": "caps_currency",
+            "ok": False,
+            "detail": "no caps_currency is set (BTCUSDT is quoted in USDT)",
+        }
+    ]
+    assert plan["risk"]["currency"] is None
+    assert venue(svc).instrument_reads == 1
+    assert await writes(svc) == 0
+
+
+@sync
+async def test_an_order_quoted_in_another_currency_is_refused(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    """ETHBTC is quoted in BTC: its 0.70 would be checked against a cap in USDT."""
+    svc = cross(tmp_path, store, clock)
+    await ready(svc, max_order_value="1000", caps_currency="USDT")
+    plan = await svc.submit("fake:main", ETHBTC_BUY)
+    assert plan["would_submit"] is False
+    assert {item["name"]: item for item in plan["risk"]["checks"]}["caps_currency"] == {
+        "name": "caps_currency",
+        "ok": False,
+        "detail": "ETHBTC is quoted in BTC; the caps are in USDT",
+    }
+    with pytest.raises(ConstraintViolation) as caught:
+        await svc.submit("fake:main", ETHBTC_BUY, dry_run=False)
+    assert caught.value.code == "ORDER_CONSTRAINT"
+    assert caught.value.details["guard"] == "caps_currency"
+    assert caught.value.problems == [
+        {
+            "field": "caps_currency",
+            "message": (
+                "ETHBTC is quoted in BTC, not in the caps currency USDT; nothing is converted"
+            ),
+        }
+    ]
+    assert await writes(svc) == 0
+    rows = audit_rows(svc)
+    assert [row["sent"] for row in rows] == [False, False]
+    assert rows[1]["risk"]["currency"] == "USDT"
+    assert rows[1]["error"]["code"] == "ORDER_CONSTRAINT"
+
+
+@sync
+async def test_the_same_order_is_sent_when_the_caps_are_in_its_quote_currency(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = cross(tmp_path, store, clock)
+    await ready(svc, max_order_value="1", caps_currency="btc")
+    assert svc.get_account("fake:main")["caps_currency"] == "BTC"
+    result = await svc.submit("fake:main", ETHBTC_BUY, dry_run=False)
+    assert result["ack"]["status"] == "NEW"
+    assert (result["risk"]["order_value"], result["risk"]["currency"]) == ("0.70", "BTC")
+    assert await writes(svc) == 1
+
+
+@pytest.mark.parametrize("currency", ["USDC", "USD", "BUSD", "FDUSD", "UST", "USDT0", "VND"])
+@sync
+async def test_a_look_alike_caps_currency_is_another_currency(
+    tmp_path: Path, store: MemoryStore, clock: Clock, currency: str
+) -> None:
+    """USDT, USDC and USD stay distinct: no stablecoin parity, no conversion."""
+    svc = cross(tmp_path, store, clock)
+    await ready(svc, max_order_value="1000", caps_currency=currency)
+    with pytest.raises(ConstraintViolation) as caught:
+        await svc.submit("fake:main", BUY, dry_run=False)
+    assert caught.value.details["guard"] == "caps_currency"
+    assert await writes(svc) == 0
+    assert refused_row(svc)["risk"]["currency"] == currency
+
+
+@pytest.mark.parametrize("quote", ["usdt", "USDT ", "USD\u0422", "USD"])
+@sync
+async def test_a_venue_quote_currency_is_compared_exactly(
+    tmp_path: Path, store: MemoryStore, clock: Clock, quote: str
+) -> None:
+    """A venue's lower-case or look-alike quote is not read as the caps currency."""
+    cls = answering(lambda listed: replace(listed, quote=quote))
+    svc = cross(tmp_path, store, clock, cls)
+    await ready(svc, max_order_value="1000", caps_currency="USDT")
+    with pytest.raises(ConstraintViolation):
+        await svc.submit("fake:main", BUY, dry_run=False)
+    assert await writes(svc) == 0
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        lambda listed: None,
+        lambda listed: {"symbol": listed.symbol, "quote": listed.quote},
+        lambda listed: "USDT",
+        lambda listed: replace(listed, symbol="ETHUSDT"),
+        lambda listed: replace(listed, symbol="btcusdt"),
+        lambda listed: ETHBTC,
+    ],
+    ids=["none", "dict", "text", "other-symbol", "other-case", "other-instrument"],
+)
+@sync
+async def test_an_instrument_answer_that_is_not_the_symbols_instrument_sends_nothing(
+    tmp_path: Path, store: MemoryStore, clock: Clock, answer: Callable[[Instrument], Any]
+) -> None:
+    svc = cross(tmp_path, store, clock, answering(answer))
+    await ready(svc, max_order_value="1000", caps_currency="USDT")
+    for dry_run in (True, False):
+        with pytest.raises(ConnectorConfigError) as caught:
+            await svc.submit("fake:main", BUY, dry_run=dry_run)
+        assert caught.value.details["field"] == "instrument"
+    assert await writes(svc) == 0
+    assert [row["sent"] for row in audit_rows(svc)] == [False, False]
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (lambda: ConnectorConfigError("unknown symbol", field="symbol"), "CONNECTOR_CONFIG"),
+        (lambda: VenueUnavailable("down"), "VENUE_UNAVAILABLE"),
+        (lambda: RateLimited("slow down", retry_after=1.0), "CONNECTOR_RATE_LIMITED"),
+        (lambda: RuntimeError("boom"), "VENUE_UNAVAILABLE"),
+    ],
+    ids=["unknown-symbol", "unavailable", "rate-limited", "library-error"],
+)
+@sync
+async def test_an_instrument_read_error_keeps_its_code_and_sends_nothing(
+    tmp_path: Path,
+    store: MemoryStore,
+    clock: Clock,
+    error: Callable[[], BaseException],
+    code: str,
+) -> None:
+    svc = cross(tmp_path, store, clock, raising(error))
+    await ready(svc, max_order_value="1000", caps_currency="USDT")
+    with pytest.raises(service_module.ConnectorError) as caught:
+        await svc.submit("fake:main", BUY, dry_run=False)
+    assert caught.value.code == code
+    assert await writes(svc) == 0
+    row = refused_row(svc)
+    assert row["error"]["code"] == code
+
+
+@sync
+async def test_an_unknown_symbol_is_refused_with_nothing_sent(svc: ConnectorService) -> None:
+    await ready(svc, max_order_value="1000")
+    order = {**BUY, "symbol": "NOPEUSDT"}
+    with pytest.raises(ConnectorConfigError) as caught:
+        await svc.submit("fake:main", order, dry_run=False)
+    assert caught.value.details["field"] == "symbol"
+    assert await writes(svc) == 0
+
+
+@sync
+async def test_a_connector_without_an_override_uses_the_base_default(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = cross(tmp_path, store, clock, BaseDefault)
+    await ready(svc, max_order_value="1000", caps_currency="USDT")
+    result = await svc.submit("fake:main", BUY, dry_run=False)
+    assert result["ack"]["status"] == "FILLED"
+    assert venue(svc).list_reads == 1
+    with pytest.raises(ConstraintViolation):
+        await svc.submit("fake:main", {**ETHBTC_BUY, "client_order_id": "x2"}, dry_run=False)
+    assert await writes(svc) == 1
+
+
+@pytest.mark.parametrize("change", ["other", "removed", "lower-case-file"])
+@sync
+async def test_a_caps_currency_changed_between_the_check_and_the_send_is_refused(
+    tmp_path: Path, store: MemoryStore, clock: Clock, change: str
+) -> None:
+    svc = cross(tmp_path, store, clock, TouchGated)
+    await ready(svc, max_order_value="1000", caps_currency="USDT")
+
+    def edit() -> None:
+        document = store.load("fake", "main")
+        assert document is not None
+        if change == "other":
+            svc.enable_live("fake:main", max_order_value="1000", caps_currency="USDC")
+        elif change == "removed":
+            store.save(replace(document, caps_currency=None))
+        else:
+            raw = json.loads(store._items[("fake", "main")])
+            raw["caps_currency"] = "usdt"
+            store._items[("fake", "main")] = json.dumps(raw).encode()
+
+    venue(svc).during = edit
+    expected = {
+        "other": ConstraintViolation,
+        "removed": ConnectorConfigError,
+        "lower-case-file": ConnectorConfigError,
+    }[change]
+    with pytest.raises(expected) as caught:
+        await svc.submit("fake:main", BUY, dry_run=False)
+    assert caught.value.details.get("guard", caught.value.details.get("field")) == "caps_currency"
+    assert await writes(svc) == 0
+    assert refused_row(svc)["sent"] is False
+
+
+@sync
+async def test_a_caps_currency_changed_by_another_process_before_the_send_is_refused(
+    tmp_path: Path, clock: Clock
+) -> None:
+    key = base64.b64encode(bytes(range(32))).decode()
+    root = tmp_path / "connectors"
+    store = FileStore(root, env={KEY_ENV: key})
+    svc = cross(tmp_path, store, clock, TouchGated)
+    await ready(svc, max_order_value="1000", caps_currency="USDT")
+    script = (
+        "import sys\n"
+        "from dataclasses import replace\n"
+        "from pathlib import Path\n"
+        "from vector_trading.connectors.credentials import FileStore, KEY_ENV\n"
+        "store = FileStore(Path(sys.argv[1]), env={KEY_ENV: sys.argv[2]})\n"
+        "document = store.load('fake', 'main')\n"
+        "store.save(replace(document, caps_currency='USDC'))\n"
+    )
+
+    def other_process() -> None:
+        subprocess.run([sys.executable, "-c", script, str(root), key], check=True)
+
+    venue(svc).during = other_process
+    with pytest.raises(ConstraintViolation) as caught:
+        await svc.submit("fake:main", BUY, dry_run=False)
+    assert caught.value.details["guard"] == "caps_currency"
+    assert caught.value.problems[0]["message"] == (
+        "BTCUSDT is quoted in USDT, not in the caps currency USDC; nothing is converted"
+    )
+    assert await writes(svc) == 0
+    assert refused_row(svc)["risk"]["checks"][-1] == {
+        "name": "caps_currency",
+        "ok": False,
+        "detail": "caps_currency changed to USDC before the send",
+    }
+
+
+@sync
+async def test_a_repeated_id_is_answered_from_the_audit_only_while_the_currency_holds(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = cross(tmp_path, store, clock)
+    await ready(svc, max_order_value="1000", max_notional_per_day="1000", caps_currency="USDT")
+    first = await svc.submit("fake:main", BUY, dry_run=False)
+    again = await svc.submit("fake:main", BUY, dry_run=False)
+    assert again["ack"] == {**first["ack"], "duplicate": True}
+    assert await writes(svc) == 1
+    svc.enable_live("fake:main", max_order_value="1000", caps_currency="USDC")
+    with pytest.raises(ConstraintViolation):
+        await svc.submit("fake:main", BUY, dry_run=False)
+    assert await writes(svc) == 1
+
+
+@sync
+async def test_an_existing_version_1_account_sends_nothing_real_until_enabled_with_a_currency(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    svc = cross(tmp_path, store, clock)
+    await ready(svc, max_order_value="1000", caps_currency=None)
+    raw = json.loads(store._items[("fake", "main")])
+    raw["version"] = 1
+    del raw["caps_currency"]
+    store._items[("fake", "main")] = json.dumps(raw).encode()
+    assert svc.get_account("fake:main")["caps_currency"] is None
+    checks = {item["name"]: item for item in await svc.doctor("fake:main")}
+    assert checks["live_guard"]["ok"] is False
+    assert "--caps-currency C" in checks["live_guard"]["fix"]
+    with pytest.raises(ConnectorConfigError) as caught:
+        await svc.submit("fake:main", BUY, dry_run=False)
+    assert caught.value.details["field"] == "caps_currency"
+    with pytest.raises(ConnectorConfigError) as caught:
+        svc.enable_live("fake:main", max_order_value="1000")
+    assert caught.value.details["field"] == "caps_currency"
+    assert svc.get_account("fake:main")["caps_currency"] is None
+    svc.enable_live("fake:main", max_order_value="1000", caps_currency="USDT")
+    assert json.loads(store._items[("fake", "main")])["version"] == 2
+    result = await svc.submit("fake:main", BUY, dry_run=False)
+    assert result["ack"]["status"] == "FILLED"
+    assert await writes(svc) == 1
+
+
+@pytest.mark.parametrize(
+    "currency", [None, "", "usd\u0422", "U S", "USDT\n", "\uff35\uff33\uff24\uff34"]
+)
+def test_enable_needs_a_valid_caps_currency_every_time_and_keeps_none_silently(
+    svc: ConnectorService, store: MemoryStore, currency: str | None
+) -> None:
+    svc.add_account("fake:main", environment="live", caps_currency="USDT")
+    svc.enable_live("fake:main", max_order_value="500", caps_currency="USDT")
+    svc.disable("fake:main")
+    before = store.load("fake", "main")
+    with pytest.raises(ConnectorConfigError) as caught:
+        svc.enable_live("fake:main", max_order_value="900", caps_currency=currency)
+    assert caught.value.details["field"] == "caps_currency"
+    assert store.load("fake", "main") == before
+
+
+@pytest.mark.parametrize("currency", ["", "usd\u0422", "U S", "1", "TOOLONGCODE1"])
+def test_add_refuses_a_bad_caps_currency_and_writes_nothing(
+    svc: ConnectorService, store: MemoryStore, currency: str
+) -> None:
+    with pytest.raises(ConnectorConfigError) as caught:
+        svc.add_account("fake:main", environment="sandbox", caps_currency=currency)
+    assert caught.value.details["field"] == "caps_currency"
+    assert store.list() == []
+
+
+def test_disable_keeps_the_caps_currency_and_the_view_shows_it(svc: ConnectorService) -> None:
+    svc.add_account("fake:main", environment="live")
+    assert svc.get_account("fake:main")["caps_currency"] is None
+    view = svc.enable_live("fake:main", max_order_value="500", caps_currency="usdt")
+    assert view["caps_currency"] == "USDT"
+    assert svc.disable("fake:main")["caps_currency"] == "USDT"
+    assert [item["caps_currency"] for item in svc.accounts()] == ["USDT"]
+
+
+@sync
+async def test_doctor_names_the_caps_currency(svc: ConnectorService) -> None:
+    await ready(svc, max_order_value="1000")
+    checks = {item["name"]: item for item in await svc.doctor("fake:main")}
+    assert checks["live_guard"] == {
+        "name": "live_guard",
+        "ok": True,
+        "detail": "real submits allowed up to 1000 USDT per order",
+        "fix": "",
+    }
+
+
+@sync
+async def test_a_cancel_needs_no_caps_currency(svc: ConnectorService, store: MemoryStore) -> None:
+    await ready(svc, max_order_value="100000")
+    limit = {**BUY, "type": "LIMIT", "limit_price": "20000"}
+    await svc.submit("fake:main", limit, dry_run=False)
+    document = store.load("fake", "main")
+    assert document is not None
+    store.save(replace(document, caps_currency=None))
+    assert (await svc.cancel("fake:main", "c1"))["canceled"] is True

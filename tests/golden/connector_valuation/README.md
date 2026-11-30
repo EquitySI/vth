@@ -1,4 +1,4 @@
-# Connector valuation replay (CAP-01a)
+# Connector valuation replay (CAP-01a, CAP-01b)
 
 One UTC day (2026-11-24) of submits, replayed through the real `ConnectorService` to prove that every
 order is valued at a trusted price (Spec 33 D8) and that a resent or redelivered submit changes
@@ -6,18 +6,19 @@ nothing.
 
 | File | What it is |
 |---|---|
-| `day.events.jsonl` | 22 submits, one JSON object per line, in order |
+| `day.events.jsonl` | 25 submits, one JSON object per line, in order |
 | `day.golden.json` | The end state, checked by hand |
 
 The entrypoint is `tests/python/connector_valuation_replay.py`. It reads the stream on stdin and runs
 it on a `MemoryStore`, a temporary home and the in-memory fake; nothing leaves the process. Each event
-sets the service clock (`at`) and the touch the venue answers (`touch`, `null` for none). Two
-`SANDBOX` accounts:
+sets the service clock (`at`) and the touch the venue answers (`touch`, `null` for none). Three
+`SANDBOX` accounts; the fake also lists ETHBTC, quoted in BTC:
 
 | Account | Venue | Caps |
 |---|---|---|
-| `fake:main` | the fake, with the event's touch | `max_order_value` 1000, `max_notional_per_day` 1000 |
-| `notouch:main` | the fake without `supports_quote` | `max_order_value` 1000 |
+| `fake:main` | the fake, with the event's touch | `max_order_value` 1000, `max_notional_per_day` 1000, `caps_currency` USDT |
+| `notouch:main` | the fake without `supports_quote` | `max_order_value` 1000, `caps_currency` USDT |
+| `fake:legacy` | the fake, with the event's touch | `max_order_value` 1000, no `caps_currency` (an account from before CAP-01b) |
 
 ## How the numbers were obtained
 
@@ -41,6 +42,9 @@ The fake's touch is 30999.95 / 31000.05 and it fills MARKET orders at 31000. Eve
 | e13 to e20 | one per reason | none | none | `missing`, `symbol`, `inverted` (zero bid, NaN ask, bid = ask), `stale` (-6 s, +6 s), `inexact` |
 | e21 | BUY MARKET 0.003 | ask | 93.00015 | refused, `max_notional_per_day` (910.0005 + 93.00015 > 1000) |
 | e22 | BUY MARKET 0.001, touch 5 s old | ask | 31.00005 | sent |
+| e23 | ETHBTC BUY LIMIT 10 @ 0.07 | none | none | refused before valuation, `ORDER_CONSTRAINT` `caps_currency` (quoted in BTC, caps in USDT) |
+| e24 | `fake:legacy` BUY LIMIT 0.01 @ 20000 | none | none | refused before any venue read, `CONNECTOR_CONFIG` `caps_currency` |
+| e25 | `fake:legacy` dry run of the same order | limit | 200.00 | `would_refuse`, check `caps_currency` false |
 
 The day on `fake:main`: 320.00 + 200.00 + 310.0005 + 80.000 + 31.00005 = 941.00055 over five ids.
 Filled: (0.01 + 0.002 + 0.001) x 31000 = 403.000.

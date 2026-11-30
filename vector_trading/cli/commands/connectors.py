@@ -407,6 +407,7 @@ def _account_text(view: Mapping[str, Any]) -> str:
             ("max_order_value", view.get("max_order_value")),
             ("max_orders_per_day", view.get("max_orders_per_day")),
             ("max_notional_per_day", view.get("max_notional_per_day")),
+            ("caps_currency", view.get("caps_currency")),
             ("halted", view.get("halted")),
         ]
     )
@@ -503,6 +504,7 @@ def _order_text(data: Mapping[str, Any]) -> str:
             ("limit_price", request.get("limit_price")),
             ("order value", risk.get("order_value")),
             ("cap", risk.get("cap")),
+            ("currency", risk.get("currency")),
         ]
     )
     blocks = [head, "Live guard\n" + _checks_table(risk.get("checks") or [])]
@@ -666,6 +668,14 @@ def add(app: typer.Typer) -> None:
         ],
         field: FieldOpt = None,
         fields_file: FieldsFile = None,
+        caps_currency: Annotated[
+            str | None,
+            typer.Option(
+                "--caps-currency",
+                help="The currency the caps are amounts in, such as USDT or VND. No real order "
+                "is sent until it is set; enable sets it too.",
+            ),
+        ] = None,
     ) -> Result:
         """Add an account; secrets come from --fields-file, never a prompt on a pipe."""
         cls = _connector_class(connector_id, _environment(environment))
@@ -675,7 +685,9 @@ def add(app: typer.Typer) -> None:
         values.update(_complete(env, cls.fields, present, what=f"connector '{connector_id}'"))
         target = f"{connector_id}:{account}"
         service = _service(env)
-        view = service.add_account(target, environment=environment, fields=values)
+        view = service.add_account(
+            target, environment=environment, fields=values, caps_currency=caps_currency
+        )
         return _change("add", view["key"], account=view)
 
     @cmd(connectors_app, "accounts", "vt.connectors.accounts.v1", group="connectors")
@@ -692,6 +704,7 @@ def add(app: typer.Typer) -> None:
                     "pending": (view.get("pending") or {}).get("step_id"),
                     "live_enabled": view["live_enabled"],
                     "max_order_value": view["max_order_value"],
+                    "caps_currency": view.get("caps_currency"),
                     "halted": view["halted"],
                 }
                 for view in views
@@ -705,6 +718,7 @@ def add(app: typer.Typer) -> None:
                     ("pending", "Pending step", "l"),
                     ("live_enabled", "Live enabled", "l"),
                     ("max_order_value", "Cap", "r"),
+                    ("caps_currency", "Currency", "l"),
                     ("halted", "Halted", "l"),
                 ],
             )
@@ -780,6 +794,14 @@ def add(app: typer.Typer) -> None:
             str | None,
             typer.Option("--max-notional-per-day", help="Summed order value per UTC day."),
         ] = None,
+        caps_currency: Annotated[
+            str | None,
+            typer.Option(
+                "--caps-currency",
+                help="The currency of the caps (required), such as USDT or VND. Only symbols "
+                "quoted in it are sent; nothing is converted.",
+            ),
+        ] = None,
         live: Annotated[
             bool, typer.Option("--live", help="Required for a LIVE account: real money.")
         ] = False,
@@ -790,13 +812,19 @@ def add(app: typer.Typer) -> None:
             ),
         ] = False,
     ) -> Result:
-        """Allow real submits up to --max-order-value (C7: the service enforces the cap)."""
+        """Allow real submits up to --max-order-value in --caps-currency (C7)."""
         service = _service(env)
         current = service.get_account(target)
         if max_order_value is None:
             raise _config_error(
                 f"enabling '{current['key']}' needs --max-order-value N, the cap of one order.",
                 "max_order_value",
+            )
+        if caps_currency is None:
+            raise _config_error(
+                f"enabling '{current['key']}' needs --caps-currency C, the currency the caps are "
+                "amounts in (for example USDT or VND).",
+                "caps_currency",
             )
         if current["environment"] == "LIVE" and not (live and understood):
             raise _config_error(
@@ -809,6 +837,7 @@ def add(app: typer.Typer) -> None:
             max_order_value=max_order_value,
             max_orders_per_day=max_orders_per_day,
             max_notional_per_day=max_notional_per_day,
+            caps_currency=caps_currency,
         )
         return _change("enable", view["key"], account=view)
 

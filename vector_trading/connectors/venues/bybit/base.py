@@ -46,6 +46,7 @@ from vector_trading.connectors.models import (
     ConnectorConfig,
     Environment,
     FillsPage,
+    Instrument,
     OrderAck,
     OrderRequest,
     OrderState,
@@ -246,6 +247,11 @@ class BybitBase(BybitTransport):
                 "a LIMIT order needs a limit_price.",
                 problems=[{"field": "limit_price", "message": "a LIMIT order needs a price."}],
             )
+
+    async def instrument(self, symbol: str) -> Instrument:
+        """One symbol from the cached ``instruments-info`` read; unknown is a config error."""
+        self.require_connected()
+        return await self._instrument(symbol)
 
     async def submit(self, order: OrderRequest) -> OrderAck:
         """Send a ``MARKET`` or ``LIMIT`` spot order, idempotent on ``client_order_id`` (D9).

@@ -406,6 +406,11 @@ class BinanceBase(VenueBase):
             )
         return found
 
+    async def instrument(self, symbol: str) -> Instrument:
+        """One symbol from the cached ``exchangeInfo`` read; unknown is a config error."""
+        self.require_connected()
+        return await self._instrument(symbol)
+
     async def constraints(self, symbol: str) -> Constraints:
         """The normalized constraints of one symbol (from ``exchangeInfo``, cached 1 h)."""
         self.require_connected()

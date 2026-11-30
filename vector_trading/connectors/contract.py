@@ -4,8 +4,8 @@
 A venue package (or a fake) subclasses ``ConnectorContract`` in its own test module, provides the
 ``config``, ``connector`` and ``transport`` fixtures, and overrides the small hooks for its
 credentials. The tests below are the 25 behaviours of Spec 33 section 9 plus behaviours 27 and 28
-of Spec 34 section 10 (one copy of the mapping, the environment fence) and behaviour 29 of
-Spec 35 (the touch, C22); they are the only thing
+of Spec 34 section 10 (one copy of the mapping, the environment fence), behaviour 29 of
+Spec 35 (the touch, C22) and behaviour 30 of Spec 33 (one instrument); they are the only thing
 that makes two venues comparable. Nothing here touches a network: the ``transport`` is whatever
 records the venue's requests (an in-memory fake or an HTTP mock).
 """
@@ -1366,6 +1366,42 @@ class ConnectorContract:
         _walk(quote.to_dict(), "Quote")
         assert transport.writes == writes, (
             f"connector '{cls.id}' counted a venue write while reading a Quote; a touch is a read."
+        )
+
+    # ------------------------------------------------------------------ 30: one instrument
+
+    #: A symbol no venue lists; behaviour 30 expects ``instrument`` to refuse it.
+    unknown_symbol: ClassVar[str] = "ZZZNOTLISTED"
+
+    @_sync
+    async def test_30_instrument_agrees_with_instruments(
+        self, connector: Connector, transport: ContractTransport
+    ) -> None:
+        """Spec 33 D8 behaviour 30: ``instrument(symbol)`` is the listed instrument, read only.
+
+        The service compares its ``quote`` with the account's caps currency, so it must name the
+        same symbol and quote currency as ``instruments()``, be an ``Instrument``, write nothing,
+        and refuse an unknown symbol as ``ConnectorConfigError``. The base default passes by
+        construction; a per-symbol override must agree with the list.
+        """
+        cls = type(connector)
+        await self._login(connector)
+        listed = await connector.instruments()
+        assert listed, "the connector lists no instrument"
+        writes = transport.writes
+        for item in listed[:3]:
+            one = await connector.instrument(item.symbol)
+            assert isinstance(one, Instrument), (
+                f"connector '{cls.id}' answered instrument({item.symbol!r}) with "
+                f"{type(one).__name__}, not Instrument."
+            )
+            assert (one.symbol, one.quote) == (item.symbol, item.quote), (
+                f"instrument({item.symbol!r}) is {one.symbol}/{one.quote} but instruments() "
+                f"lists {item.symbol}/{item.quote}."
+            )
+        await self._raises(connector.instrument(self.unknown_symbol), ConnectorConfigError)
+        assert transport.writes == writes, (
+            f"connector '{cls.id}' counted a venue write while reading an instrument."
         )
 
     # ------------------------------------------------------------------ 27: one copy

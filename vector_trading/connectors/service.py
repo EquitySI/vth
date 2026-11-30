@@ -7,11 +7,18 @@ path to a venue write around the guard.
 
 Live guard (C7). ``submit`` is a dry run unless the caller passes ``dry_run=False``. A real
 submit needs: no halt file, ``max_order_value`` set and not exceeded, ``live_enabled`` when the
-account is ``LIVE`` (a ``SANDBOX`` account needs only the cap), an authenticated session, a
-trusted price, a locally valid request and the optional daily caps. A dry run evaluates the same
+account is ``LIVE`` (a ``SANDBOX`` account needs only the cap), ``caps_currency`` set and equal to
+the instrument's quote currency, an authenticated session, a trusted price, a locally valid
+request and the optional daily caps. A dry run evaluates the same
 checks and returns ``would_submit``; a real submit raises the first failing guard, naming it in
 ``details``, before any venue write. The halt file, ``live_enabled`` and the cap are read again
 right before the write, after the venue round trips of the guard.
+
+Caps currency (D8). The three caps are amounts in the account's ``caps_currency``. A real order
+is sent only when ``connector.instrument(symbol).quote`` equals it exactly: a missing currency is
+``CONNECTOR_CONFIG`` (field ``caps_currency``) and another quote currency is ``ORDER_CONSTRAINT``
+(field ``caps_currency``). Nothing is converted: USDT, USDC and USD are three currencies. The
+stored currency is read again right before the send.
 
 Valuation (D8). The service values every order itself (``valuation``): a BUY LIMIT at its limit,
 a SELL LIMIT at ``max(limit, bid)`` and a MARKET order at the ask (BUY) or the bid (SELL), read
@@ -75,6 +82,7 @@ from vector_trading.connectors.credentials import (
     AccountDocument,
     CredentialStore,
     FileStore,
+    caps_currency_code,
     check_names,
 )
 from vector_trading.connectors.errors import (
@@ -94,6 +102,7 @@ from vector_trading.connectors.models import (
     ConnectorConfig,
     Environment,
     FieldKind,
+    Instrument,
     OrderRequest,
     OrderType,
     Quote,
@@ -216,6 +225,7 @@ class OrderAudit:
             "risk": {
                 "ok": bool(risk.get("ok", False)),
                 "cap": risk.get("cap"),
+                "currency": risk.get("currency"),
                 "order_value": risk.get("order_value"),
                 "price": risk.get("price"),
                 "price_source": risk.get("price_source"),
@@ -266,6 +276,7 @@ class _Attempt:
         default_factory=lambda: {
             "ok": False,
             "cap": None,
+            "currency": None,
             "order_value": None,
             "price": None,
             "price_source": None,
@@ -316,6 +327,32 @@ def _unvalued(request: OrderRequest, reason: str) -> ConnectorConfigError:
         f"({reason}): {_VALUATION_FIXES.get(reason, '')} Nothing was sent.",
         field="valuation",
         details={"reason": reason},
+    )
+
+
+def _currency_arg(value: Any) -> str | None:
+    return None if value is None else caps_currency_code(value)
+
+
+def _no_currency(key: str) -> ConnectorConfigError:
+    """The refusal of a real order on an account whose caps name no currency."""
+    return ConnectorConfigError(
+        f"account '{key}' has no caps_currency, so its caps have no currency. Run 'vth "
+        f"connectors enable {key} --max-order-value N --caps-currency C' with the currency the "
+        "caps are amounts in. Nothing was sent.",
+        field="caps_currency",
+    )
+
+
+def _other_currency(request: OrderRequest, quote: str, currency: str) -> ConstraintViolation:
+    """The refusal of an order on a symbol quoted in another currency than the caps."""
+    message = (
+        f"{request.symbol} is quoted in {quote}, not in the caps currency {currency}; nothing "
+        "is converted"
+    )
+    return ConstraintViolation(
+        f"order {request.client_order_id} is refused: {message}. Nothing was sent.",
+        problems=[{"field": "caps_currency", "message": message}],
     )
 
 
@@ -641,10 +678,12 @@ class ConnectorService:
         max_order_value: Decimal | str | None = None,
         max_orders_per_day: int | None = None,
         max_notional_per_day: Decimal | str | None = None,
+        caps_currency: str | None = None,
     ) -> dict[str, Any]:
         """Create an account; every given field and limit validates before anything is written.
 
-        Fields may be left out and entered at the credentials step instead.
+        Fields may be left out and entered at the credentials step instead. ``caps_currency``
+        names the currency of the caps; no real order is sent until it is set.
         """
         ref = AccountRef.parse(target)
         try:
@@ -660,6 +699,7 @@ class ConnectorService:
         cap = _decimal_arg("max_order_value", max_order_value)
         per_day = _count_arg("max_orders_per_day", max_orders_per_day)
         notional = _decimal_arg("max_notional_per_day", max_notional_per_day)
+        currency = _currency_arg(caps_currency)
         if self.store.load(ref.connector, ref.account) is not None:
             raise ConnectorConfigError(
                 f"account '{ref.key}' already exists. Remove it first or pick another name.",
@@ -676,6 +716,7 @@ class ConnectorService:
             max_order_value=cap,
             max_orders_per_day=per_day,
             max_notional_per_day=notional,
+            caps_currency=currency,
         )
         # The constructor applies the environment and production-host checks (C9).
         cls(self._config(document, cls), clock=self._clock)
@@ -727,12 +768,25 @@ class ConnectorService:
         max_order_value: Decimal | str,
         max_orders_per_day: int | None = None,
         max_notional_per_day: Decimal | str | None = None,
+        caps_currency: str | None = None,
     ) -> dict[str, Any]:
-        """Allow real submits: sets ``live_enabled`` and the caps. The per-order cap is required."""
+        """Allow real submits: sets ``live_enabled``, the caps and their currency.
+
+        The per-order cap and ``caps_currency`` are required every time: enabling states the caps
+        again, and the currency they are amounts in with them. A stored currency is never kept
+        silently.
+        """
         cap = _decimal_arg("max_order_value", max_order_value)
         if cap is None:
             raise ConnectorConfigError(
                 "enabling an account needs max_order_value.", field="max_order_value"
+            )
+        currency = _currency_arg(caps_currency)
+        if currency is None:
+            raise ConnectorConfigError(
+                "enabling an account needs caps_currency: the currency the caps are amounts in, "
+                "such as USDT or VND.",
+                field="caps_currency",
             )
         document = self._document(AccountRef.parse(target))
         document = self._save(
@@ -741,8 +795,9 @@ class ConnectorService:
             max_order_value=cap,
             max_orders_per_day=_count_arg("max_orders_per_day", max_orders_per_day),
             max_notional_per_day=_decimal_arg("max_notional_per_day", max_notional_per_day),
+            caps_currency=currency,
         )
-        logger.warning("account %s: live submits enabled, cap %s", document.key, cap)
+        logger.warning("account %s: live submits enabled, cap %s %s", document.key, cap, currency)
         return self._view(document)
 
     def disable(self, target: str) -> dict[str, Any]:
@@ -1013,14 +1068,22 @@ class ConnectorService:
                 "live_guard",
                 False,
                 "live_enabled is set without max_order_value",
-                f"Run 'vth connectors enable {ref.key} --max-order-value N'.",
+                f"Run 'vth connectors enable {ref.key} --max-order-value N --caps-currency C'.",
             )
+        currency = document.caps_currency
         if cap is None:
             detail = "dry run only: no max_order_value is set"
+        elif currency is None:
+            return (
+                "live_guard",
+                False,
+                f"cap {cap} has no caps_currency: no real order is sent",
+                f"Run 'vth connectors enable {ref.key} --max-order-value N --caps-currency C'.",
+            )
         elif document.environment is Environment.LIVE and not document.live_enabled:
-            detail = f"dry run only: LIVE account without live_enabled (cap {cap})"
+            detail = f"dry run only: LIVE account without live_enabled (cap {cap} {currency})"
         else:
-            detail = f"real submits allowed up to {cap} per order"
+            detail = f"real submits allowed up to {cap} {currency} per order"
         return ("live_guard", True, detail, "")
 
     # ------------------------------------------------------------------ orders
@@ -1129,7 +1192,9 @@ class ConnectorService:
     ) -> dict[str, Any]:
         checks: list[dict[str, Any]] = attempt.risk["checks"]
         cap = document.max_order_value
+        currency = document.caps_currency
         attempt.risk["cap"] = None if cap is None else str(cap)
+        attempt.risk["currency"] = currency
 
         def check(name: str, ok: bool, detail: str, error: ConnectorError | None = None) -> None:
             checks.append({"name": name, "ok": ok, "detail": detail})
@@ -1172,6 +1237,8 @@ class ConnectorService:
                 field="max_order_value",
             ),
         )
+        if currency is None and not dry_run:
+            check("caps_currency", False, "no caps_currency is set", _no_currency(ref.key))
 
         connector = await self._connector(document)
         cls = self._connector_class(document.connector, document.environment)
@@ -1189,6 +1256,21 @@ class ConnectorService:
             check("authenticated", True, "the session is authenticated")
 
         constraints = await self._venue(connector.constraints(request.symbol))
+        quoted_in = await self._quote_currency(connector, document.connector, constraints.symbol)
+        if currency is None:
+            check(
+                "caps_currency",
+                False,
+                f"no caps_currency is set ({request.symbol} is quoted in {quoted_in})",
+                _no_currency(ref.key),
+            )
+        else:
+            check(
+                "caps_currency",
+                quoted_in == currency,
+                f"{request.symbol} is quoted in {quoted_in}; the caps are in {currency}",
+                _other_currency(request, quoted_in, currency),
+            )
         quote: Quote | None = None
         reason: str | None = None
         # A LIMIT order without its price cannot be valued; the constraints refuse it (D10).
@@ -1292,7 +1374,7 @@ class ConnectorService:
         }
         if dry_run:
             return result
-        run_exactly(lambda: self._recheck_at_send(ref, request, order_value, check))
+        run_exactly(lambda: self._recheck_at_send(ref, request, order_value, quoted_in, check))
         stored = self._reserve(ref, request, order_value, check)
         if stored is not None:
             result["ack"] = {**stored, "duplicate": True}
@@ -1308,6 +1390,22 @@ class ConnectorService:
         )
         result["ack"] = ack.to_dict()
         return result
+
+    async def _quote_currency(self, connector: Connector, connector_id: str, symbol: str) -> str:
+        """The quote currency of ``symbol`` from ``connector.instrument``.
+
+        A venue error keeps its code. An answer that is not an ``Instrument`` of ``symbol`` (the
+        symbol the constraints named) is a config error: nothing is sent on a guess.
+        """
+        answer = await self._venue(connector.instrument(symbol))
+        if not isinstance(answer, Instrument) or answer.symbol != symbol:
+            got = type(answer).__name__ if not isinstance(answer, Instrument) else answer.symbol
+            raise ConnectorConfigError(
+                f"connector '{connector_id}' answered instrument('{symbol}') with {got!r}, not "
+                f"the Instrument of {symbol}. Fix the connector. Nothing was sent.",
+                field="instrument",
+            )
+        return answer.quote
 
     def _check_caps(
         self,
@@ -1477,6 +1575,7 @@ class ConnectorService:
         ref: AccountRef,
         request: OrderRequest,
         order_value: Decimal | None,
+        quoted_in: str,
         check: Callable[[str, bool, str, ConnectorError | None], None],
     ) -> None:
         """Read the kill switch and the guard limits again right before the venue write.
@@ -1507,6 +1606,20 @@ class ConnectorService:
                     f"was sent. Run 'vth connectors enable {ref.key} --max-order-value N'.",
                     field="live_enabled",
                 ),
+            )
+        if latest.caps_currency is None:
+            check(
+                "caps_currency",
+                False,
+                "caps_currency was removed before the send",
+                _no_currency(ref.key),
+            )
+        elif latest.caps_currency != quoted_in:
+            check(
+                "caps_currency",
+                False,
+                f"caps_currency changed to {latest.caps_currency} before the send",
+                _other_currency(request, quoted_in, latest.caps_currency),
             )
         cap = latest.max_order_value
         if cap is None:
