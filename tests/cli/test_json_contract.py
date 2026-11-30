@@ -302,6 +302,8 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "alphas list": ((), None),
     "alphas evals": ((), None),
     "alphas auto-eval": ((), None),
+    "alphas eval-run": (("0" * 32,), None),
+    "alphas eval-step": ((), None),
     "alphas show": (("sample_momentum",), None),
     "alphas source": (("sample_momentum",), None),
     "alphas new": (("demo", "--template", "momentum"), None),
