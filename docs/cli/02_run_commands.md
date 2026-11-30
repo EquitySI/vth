@@ -420,13 +420,14 @@ Shared run flags (section 1), the `backtest` flags for cash, fills and risk (`--
 | `--grid SPEC` | `-g` | repeatable | `NAME=VALUES`, see 4.2. |
 | `--constraint EXPR` | | none | Boolean expression over parameter names. |
 | `--config FILE` | `-c` | none | Experiment YAML (4.3). Flags override it. |
+| `--experiment -` | | none | Experiment YAML as text on standard input (4.3); the keys of an experiment file except `source` and `instruments`. Flags override it. |
 | `--objective KEY` | `-o` | `sharpe_ratio` | Any metric key (`vth metrics list`). Larger is better. |
 | `--min-trades N` | | `10` | A step with fewer training fills is not eligible. |
 | `--test-frac F` | | `0.3` | The last fraction of bar times is the test period. |
 | `--test-start DATE` | | none | First test bar; overrides `--test-frac`. |
 | `--no-split` | | off | Rank on the whole period; output is labelled "in-sample only". |
 | `--max-combos N` | | `5000` | Safety limit; more combinations is `CONFIG_ERROR` stating the count. |
-| `--jobs N` | `-j` | `1` | Worker processes. Results are identical to `--jobs 1`. |
+| `--jobs N` | `-j` | `1` | Worker threads. Results are identical to `--jobs 1`. |
 | `--top N` | | `10` | Rows shown in the table and included in JSON. |
 | `--top-k-artifacts N` | | `5` | Number of steps whose equity curves are stored. |
 
@@ -480,6 +481,12 @@ risk:
   field names).
 - Flags override file values; the experiment file may not contain unknown keys (`CONFIG_ERROR`).
 - A `grid` value may be a YAML list or a string using the syntax of 4.2.
+- `--experiment -` reads the same keys as text on standard input (the web page sends a file
+  picked in the browser this way), through the same checks; flags override it. The text is refused
+  (`CONFIG_ERROR`) when it is larger than 65,536 bytes of UTF-8, holds a YAML anchor or alias, or
+  has a `source` or `instruments` key, since they name files. `--experiment` takes only `-`, and
+  is refused with an experiment file in `--config` and with `--config -`, `--source -`, `--risk -`
+  or `--sectors -`: standard input carries one value.
 
 (The experiment file of Spec 12 §2.4 shows `initial_cash: 1000000000`; the default decided in D-31 is
 `10000`, which is what this document uses.)

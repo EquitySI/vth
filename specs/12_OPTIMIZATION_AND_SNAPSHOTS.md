@@ -89,6 +89,14 @@ risk:
 
 Command-line flags override values from the file. Unknown keys are rejected.
 
+The same keys may come as text on standard input with `--experiment -` (the web page sends a file
+picked in the browser this way). The text goes through the same loader, key and value checks, and
+flags override it as they override the file. The text form has three limits of its own, each
+refused with `CONFIG_ERROR` before anything runs: at most 65,536 bytes of UTF-8, no YAML anchors
+or aliases, and no `source` or `instruments` key, since they name files. `--experiment` takes only
+`-`, and is refused together with an experiment file in `--config` and with any other option read
+from standard input (`--config -`, `--source -`, `--risk -`, `--sectors -`).
+
 ## 3. Train/test split (`crates/vt-core/src/optimize/split.rs`)
 
 | Option | Meaning |
