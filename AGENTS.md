@@ -1,6 +1,6 @@
-# VectorTrading Developer Guide
+# Vector Trading Harness Developer Guide
 
-VectorTrading is a bar-based quantitative strategy research and backtesting framework written in Rust (Polars crate) and shipped as one Python wheel. Python is only the alpha code and custom Python functions: the `Series`/`DataFrame` API, technical analysis operators, the simulated broker, risk pipeline, backtest ledger, metrics, optimizer, data layer, store, paper trading and the CLI (`pbt`) are all Rust.
+Vector Trading Harness is a bar-based quantitative strategy research and backtesting framework with a Rust core (Polars crate), shipped as one Python wheel. The `Series`/`DataFrame` API, technical analysis operators, the simulated broker, risk pipeline, backtest ledger, metrics, panels and store are Rust (`crates/`). The CLI (`vth`, in `vector_trading/cli/`), the server (`vector_trading/server/`) and the services (`vector_trading/services/`: the optimizer, paper trading, the data sources and the rest) are Python and call the Rust core through `vector_trading._core`; so are the user's alpha code and custom Python functions.
 
 specs and files must stand alone: never mention other repositories or products.
 
@@ -16,8 +16,8 @@ Before modifying code, read in this exact order:
 ## Setup and Commands
 - Needs a Rust toolchain (`rustup`, version pinned in `rust-toolchain.toml`) and `maturin`.
 - rustup installs to `$HOME/.cargo/bin`, which need not be on `PATH`: the `Makefile` resolves `cargo` there, so `make check` needs no `PATH` export.
-- Set up venv: `python3 -m venv .venv && source .venv/bin/activate && pip install -e ".[dev]"` (builds the Rust workspace through maturin and installs `pbt`), or `setup.sh`. After changing `vt-py` or a crate it uses, run `maturin develop` before `pytest`.
-- Run all CI checks: `make check` (Rust: `cargo fmt`, `clippy`, `cargo test`, `cargo deny`; then the extension build; Python: `ruff`, `mypy`/stubtest, `pytest`).
+- Set up venv: `python3 -m venv .venv && source .venv/bin/activate && pip install -e ".[dev]"` (builds the Rust workspace through maturin and installs `vth`), or `setup.sh`. After changing `vt-py` or a crate it uses, run `maturin develop` before `pytest`.
+- Run all CI checks: `make check` (Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check bans licenses sources`; Python: `ruff format --check .`, `ruff check .`, `mypy vector_trading`, `pytest`). It does not build the extension: `pytest` uses the installed one, so run `maturin develop` first after a Rust change. The stubs are checked by `make check-stubs`.
 - Run Rust tests: `cargo test` (all crates) or `cargo test -p vt-core`. They need no Python except `vt-py`.
 - Run the Python alpha tests: `pytest tests/python`.
 
@@ -38,16 +38,16 @@ Review failures most commonly stem from violating these rules:
 3. **Datetime = bar end in UTC**: Every datetime is timezone-aware UTC representing bar close (`specs/03_DATA_MODEL_AND_CONTRACTS.md` §2.1, `specs/19_CODING_RULES.md` §6).
 4. **Series align with parent panel**: Series methods maintain 1:1 row alignment with the parent panel index (`specs/04_SERIES_AND_DATAFRAME_API.md`).
 5. **No whole-column statistics in alphas**: Compute per-symbol over rolling windows or cross-sectionally per bar. Whole-column calculations leak future data (`specs/06_CAUSALITY_AND_PARITY.md` §5).
-6. **No printing in libraries**: use `tracing` in Rust crates (only `vt-cli`'s output module writes to stdout/stderr); stdout belongs to result data (`specs/19_CODING_RULES.md` §9).
+6. **No printing in libraries**: use `tracing` in Rust crates; the CLI's runner (`vector_trading/cli/runner.py`) writes results to stdout, formatted by `vector_trading/cli/render.py`; stdout belongs to result data (`specs/19_CODING_RULES.md` §9).
 7. **Determinism**: Pure functions, no unseeded randomness or hidden clocks (`Clock` injection), deterministic symbol iterations (`specs/19_CODING_RULES.md` §8).
 8. **One test block or file per module**: Rust unit tests sit in the module's `#[cfg(test)]` block; Python tests are one file per concern in `tests/python/`; do not share test files across tasks (`specs/20_TESTING_AND_QUALITY.md` §2).
 9. **Never edit files outside owned list**: Modify only files explicitly assigned to your task card plus matching tests (`specs/21_TEAM_WORKFLOW.md` §3, §9).
 10. **Never edit frozen contracts without CCR**: Do not alter `specs/03_DATA_MODEL_AND_CONTRACTS.md` schemas or public APIs without an approved Contract Change Request (`specs/21_TEAM_WORKFLOW.md` §6).
-- **CLI Output**: CLI output is Markdown by default and JSON only with `--json` (`specs/13_CLI.md` §2).
+- **CLI Output**: CLI output is plain text by default (aligned tables and `key  value` blocks, no Markdown) and JSON only with `--json` or `--ndjson` (`specs/28_CLI_CORE_AND_CLIENTS.md` §2).
 
 ## Language Rule (`specs/25_RUST_CORE_AND_PYTHON_BINDING.md`)
-- **Everything is Rust.** `Series`, `DataFrame`, `ta`, the data layer, the Binance client, the store, the simulation, the optimizer, paper trading and the CLI.
-- **Python is only** the alpha files (`@register_alpha`), custom operators (`@register_ta`), later custom feeds/brokers, and the few files that launch and type them (`vector_trading/__init__.py`, stubs, `tests/python/`, `scripts/`).
+- **The core is Rust.** `Series`, `DataFrame`, `ta`, panels, the store, the simulation, risk and metrics. The CLI, the server and the services (the optimizer, paper trading, the data sources) are Python over `vector_trading._core`.
+- **Python is** the alpha files (`@register_alpha`), custom operators (`@register_ta`), the CLI, the server, the services and the connectors (`vector_trading/connectors/`), plus the files that launch and type them (`vector_trading/__init__.py`, stubs, `tests/`, `scripts/`).
 - The Python alpha is reached only through the `AlphaProvider` trait; write and test all logic against Rust fake alphas (`FnAlpha`), not Python.
 - No `unsafe` outside `vt-py`; no `unwrap`/`expect`/`panic!`; `libm` for transcendental functions; deterministic ordering; no I/O, clock or environment in `vt-core`/`vt-frame`.
 - Never re-implement a rule in Python. `pyo3-polars` is used only by the optional `interop` feature.
