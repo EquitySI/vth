@@ -39,6 +39,10 @@ KNOWN_HALVES: dict[str, dict[Environment, str]] = {
         Environment.SANDBOX: "vector-trading",
         Environment.LIVE: "vector-trading-connectors",
     },
+    "bybit": {
+        Environment.SANDBOX: "vector-trading",
+        Environment.LIVE: "vector-trading-connectors",
+    },
     "ssi": {
         Environment.LIVE: "vector-trading-connectors",
     },

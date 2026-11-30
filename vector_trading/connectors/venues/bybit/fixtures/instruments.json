@@ -1,0 +1,120 @@
+{
+  "source": "https://bybit-exchange.github.io/docs/v5/market/instrument, Response Example (Spot). The BTCUSDT row is unchanged. Adapted: ETHUSDT copies its shape with other values; ZEROUSDT (tickSize 0) and BADUSDT (no lotSizeFilter) are malformed rows added to prove they are skipped.",
+  "request": {
+    "method": "GET",
+    "path": "/v5/market/instruments-info",
+    "query": "category=spot",
+    "signed": false
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "retCode": 0,
+      "retMsg": "OK",
+      "result": {
+        "category": "spot",
+        "list": [
+          {
+            "symbolId": 9,
+            "symbol": "BTCUSDT",
+            "baseCoin": "BTC",
+            "quoteCoin": "USDT",
+            "innovation": "0",
+            "status": "Trading",
+            "marginTrading": "utaOnly",
+            "stTag": "0",
+            "lotSizeFilter": {
+              "basePrecision": "0.000001",
+              "quotePrecision": "0.0000001",
+              "minOrderQty": "0.000011",
+              "maxOrderQty": "83",
+              "minOrderAmt": "5",
+              "maxOrderAmt": "8000000",
+              "maxLimitOrderQty": "83",
+              "maxMarketOrderQty": "41.5",
+              "postOnlyMaxLimitOrderSize": "60000"
+            },
+            "priceFilter": {
+              "tickSize": "0.1"
+            },
+            "riskParameters": {
+              "priceLimitRatioX": "0.005",
+              "priceLimitRatioY": "0.01"
+            },
+            "symbolType": ""
+          },
+          {
+            "symbolId": 10,
+            "symbol": "ETHUSDT",
+            "baseCoin": "ETH",
+            "quoteCoin": "USDT",
+            "innovation": "0",
+            "status": "Trading",
+            "marginTrading": "utaOnly",
+            "stTag": "0",
+            "lotSizeFilter": {
+              "basePrecision": "0.00001",
+              "quotePrecision": "0.0000001",
+              "minOrderQty": "0.00048",
+              "maxOrderQty": "1229.2336343",
+              "minOrderAmt": "1",
+              "maxOrderAmt": "2000000",
+              "maxLimitOrderQty": "1229.2336343",
+              "maxMarketOrderQty": "614.6168171",
+              "postOnlyMaxLimitOrderSize": "60000"
+            },
+            "priceFilter": {
+              "tickSize": "0.01"
+            },
+            "riskParameters": {
+              "priceLimitRatioX": "0.005",
+              "priceLimitRatioY": "0.01"
+            },
+            "symbolType": ""
+          },
+          {
+            "symbolId": 11,
+            "symbol": "ZEROUSDT",
+            "baseCoin": "ZERO",
+            "quoteCoin": "USDT",
+            "innovation": "0",
+            "status": "Trading",
+            "marginTrading": "none",
+            "stTag": "0",
+            "lotSizeFilter": {
+              "basePrecision": "0.01",
+              "quotePrecision": "0.0001",
+              "minOrderQty": "1",
+              "maxOrderQty": "100",
+              "minOrderAmt": "1",
+              "maxOrderAmt": "1000",
+              "maxLimitOrderQty": "100",
+              "maxMarketOrderQty": "50",
+              "postOnlyMaxLimitOrderSize": "100"
+            },
+            "priceFilter": {
+              "tickSize": "0"
+            },
+            "symbolType": ""
+          },
+          {
+            "symbolId": 12,
+            "symbol": "BADUSDT",
+            "baseCoin": "BAD",
+            "quoteCoin": "USDT",
+            "innovation": "0",
+            "status": "Trading",
+            "marginTrading": "none",
+            "stTag": "0",
+            "priceFilter": {
+              "tickSize": "0.01"
+            },
+            "symbolType": ""
+          }
+        ]
+      },
+      "retExtInfo": {},
+      "time": 1760027412300
+    }
+  }
+}

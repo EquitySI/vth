@@ -1,0 +1,84 @@
+{
+  "source": "https://bybit-exchange.github.io/docs/v5/order/execution, Response Example. Adapted: the example row is a linear ETHPERP market buy with an empty feeCurrency; this copy keeps its field set and values (execId, execTime, execFee, feeRate, seq) and sets symbol BTCUSDT, the order ids, execQty/execPrice/execValue, feeCurrency BTC (the spot fee-currency rule for a taker buy) and category spot. The second row is a Sell copy one millisecond later with a negative (rebate) fee in USDT.",
+  "request": {
+    "method": "GET",
+    "path": "/v5/execution/list",
+    "query": "category=spot&limit=100",
+    "signed": true
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "retCode": 0,
+      "retMsg": "OK",
+      "result": {
+        "nextPageCursor": "",
+        "category": "spot",
+        "list": [
+          {
+            "symbol": "BTCUSDT",
+            "orderType": "Limit",
+            "underlyingPrice": "",
+            "orderLinkId": "spot-test-02",
+            "side": "Sell",
+            "indexPrice": "",
+            "orderId": "1321003749386327553",
+            "stopOrderType": "",
+            "leavesQty": "0.15",
+            "execTime": "1672282722430",
+            "feeCurrency": "USDT",
+            "isMaker": true,
+            "execFee": "-0.016",
+            "feeRate": "-0.0002",
+            "execId": "e0cbe81d-0f18-5866-9415-cf319b5dab3c",
+            "tradeIv": "",
+            "blockTradeId": "",
+            "markPrice": "",
+            "execPrice": "1600",
+            "markIv": "",
+            "orderQty": "0.20",
+            "orderPrice": "1600.0",
+            "execValue": "80",
+            "execType": "Trade",
+            "execQty": "0.05",
+            "closedSize": "",
+            "extraFees": "",
+            "seq": 4688002128
+          },
+          {
+            "symbol": "BTCUSDT",
+            "orderType": "Market",
+            "underlyingPrice": "",
+            "orderLinkId": "spot-test-04",
+            "side": "Buy",
+            "indexPrice": "",
+            "orderId": "1321003749386327554",
+            "stopOrderType": "",
+            "leavesQty": "0",
+            "execTime": "1672282722429",
+            "feeCurrency": "BTC",
+            "isMaker": false,
+            "execFee": "0.00006",
+            "feeRate": "0.0006",
+            "execId": "e0cbe81d-0f18-5866-9415-cf319b5dab3b",
+            "tradeIv": "",
+            "blockTradeId": "",
+            "markPrice": "",
+            "execPrice": "1190.15",
+            "markIv": "",
+            "orderQty": "0.1",
+            "orderPrice": "",
+            "execValue": "119.015",
+            "execType": "Trade",
+            "execQty": "0.1",
+            "closedSize": "",
+            "extraFees": "",
+            "seq": 4688002127
+          }
+        ]
+      },
+      "retExtInfo": {},
+      "time": 1672283754510
+    }
+  }
+}

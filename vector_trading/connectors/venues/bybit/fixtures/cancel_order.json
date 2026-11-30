@@ -1,0 +1,22 @@
+{
+  "source": "https://bybit-exchange.github.io/docs/v5/order/cancel-order, Request and Response Example. Adapted: the example cancels a linear order by orderId; this copy cancels a spot order by orderLinkId, keeps the example's time and echoes this request's ids.",
+  "request": {
+    "method": "POST",
+    "path": "/v5/order/cancel",
+    "body": "{\"category\":\"spot\",\"symbol\":\"BTCUSDT\",\"orderLinkId\":\"spot-test-01\"}",
+    "signed": true
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "retCode": 0,
+      "retMsg": "OK",
+      "result": {
+        "orderId": "1321003749386327552",
+        "orderLinkId": "spot-test-01"
+      },
+      "retExtInfo": {},
+      "time": 1672217377164
+    }
+  }
+}
