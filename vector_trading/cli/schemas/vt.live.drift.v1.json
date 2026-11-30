@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "vt.live.drift.v1.json",
   "title": "vt.live.drift.v1",
-  "description": "Read-only drift of one live account: `vth live drift <connector>:<account> --json`. Fill-based metrics are null because venue fills are not stored.",
+  "description": "Read-only drift of one live account: `vth live drift <connector>:<account> --json`. Fill-based metrics come from the connector service's fill journal; each is null, with its reason, when the fills it needs were not read.",
   "type": "object",
   "required": [
     "ok",
@@ -227,23 +227,172 @@
           "additionalProperties": true,
           "properties": {
             "state": {
-              "const": "unknown"
+              "enum": [
+                "unknown",
+                "stale",
+                "read"
+              ]
             },
             "reason": {
-              "const": "unknown: fills not stored"
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "implementation_shortfall_bps": {
-              "type": "null"
+              "type": [
+                "number",
+                "null"
+              ]
             },
             "fill_rate": {
-              "type": "null"
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
             },
             "fee_delta": {
-              "type": "null"
+              "type": [
+                "number",
+                "null"
+              ]
             },
             "tracking_error_bps": {
-              "type": "null"
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "reasons": {
+              "type": "object",
+              "required": [
+                "implementation_shortfall_bps",
+                "fill_rate",
+                "fee_delta",
+                "tracking_error_bps"
+              ],
+              "additionalProperties": true,
+              "properties": {
+                "implementation_shortfall_bps": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "fill_rate": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "fee_delta": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tracking_error_bps": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "read_through": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "since": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cursor": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stored": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unreadable_lines": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "unmatched": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "orders_read": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "orders_not_read": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "profile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "next": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
+          },
+          "description": "Without a fill journal only the six required keys are present, state `unknown` and reason `unknown: fills not stored`. With one, every key below is present.",
+          "if": {
+            "properties": {
+              "state": {
+                "const": "unknown"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "reason": {
+                "const": "unknown: fills not stored"
+              },
+              "implementation_shortfall_bps": {
+                "type": "null"
+              },
+              "fill_rate": {
+                "type": "null"
+              },
+              "fee_delta": {
+                "type": "null"
+              },
+              "tracking_error_bps": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "required": [
+              "reasons",
+              "read_through",
+              "since",
+              "cursor",
+              "stored",
+              "unreadable_lines",
+              "unmatched",
+              "orders_read",
+              "orders_not_read",
+              "profile",
+              "next"
+            ]
           }
         },
         "symbols": {
@@ -259,7 +408,9 @@
               "weighted_bps",
               "worst_bps",
               "latency_median_ms",
-              "alert"
+              "alert",
+              "shortfall_bps",
+              "fill_rate"
             ],
             "additionalProperties": true,
             "properties": {
@@ -307,6 +458,20 @@
                   "boolean",
                   "null"
                 ]
+              },
+              "shortfall_bps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "fill_rate": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 1
               }
             }
           }
@@ -330,7 +495,15 @@
               "decision_source",
               "arrival_price",
               "arrival_slippage_bps",
-              "unknown_reason"
+              "unknown_reason",
+              "filled_qty",
+              "fill_price",
+              "fill_state",
+              "shortfall_bps",
+              "fee_bps",
+              "expected_fee_bps",
+              "fee_delta_bps",
+              "fill_unknown_reason"
             ],
             "additionalProperties": true,
             "properties": {
@@ -405,6 +578,57 @@
                 ]
               },
               "unknown_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "filled_qty": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fill_price": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fill_state": {
+                "enum": [
+                  "filled",
+                  "partial",
+                  "unfilled",
+                  "not_read",
+                  null
+                ]
+              },
+              "shortfall_bps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "fee_bps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "expected_fee_bps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "fee_delta_bps": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "fill_unknown_reason": {
                 "type": [
                   "string",
                   "null"

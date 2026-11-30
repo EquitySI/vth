@@ -5,9 +5,9 @@ service owns the live guard, so this module contributes no switch of its own: ``
 the default and ``--live`` clears it. The command is not registered in the desktop/gateway
 allow-list; a live send runs on the machine that holds the credentials.
 
-``live drift`` only reads: the account's order audit and the paper state (``mode=ro``). It
-builds no connector service and calls no venue. Its ``--db`` names a file, so only a person at
-the terminal may pass it.
+``live drift`` only reads: the account's order audit, its fill journal and the paper state
+(``mode=ro``). It builds no connector service and calls no venue. Its ``--db`` names a file, so
+only a person at the terminal may pass it.
 """
 
 from datetime import UTC, datetime
@@ -106,6 +106,40 @@ def _bps(value: float | None) -> str:
     return "unknown" if value is None else f"{value:+.2f}"
 
 
+def _fill_lines(fills: dict[str, Any]) -> list[tuple[str, Any]]:
+    """The fill metrics with their units, or ``unknown: <reason>``, then the fill state."""
+    reasons = fills.get("reasons") or {}
+    lines: list[tuple[str, Any]] = []
+    for label, key, unit in (
+        ("implementation shortfall", "implementation_shortfall_bps", "bps"),
+        ("fill rate", "fill_rate", "%"),
+        ("fee delta", "fee_delta", "bps"),
+        ("tracking error", "tracking_error_bps", "bps"),
+    ):
+        value = fills[key]
+        if value is None:
+            why = reasons.get(key) or fills["reason"] or "unknown"
+            lines.append((label, why if why.startswith("unknown") else f"unknown: {why}"))
+        elif unit == "%":
+            lines.append((label, f"{value * 100:.2f}%"))
+        else:
+            lines.append((label, f"{value:+.2f} bps"))
+    if "read_through" not in fills:
+        return lines
+    state = fills["state"] if fills["reason"] is None else f"{fills['state']}: {fills['reason']}"
+    lines += [
+        ("fills", state),
+        ("fills read through", fills["read_through"] or "never"),
+        (
+            "fill orders read",
+            f"{fills['orders_read']} ({fills['orders_not_read']} not read)",
+        ),
+    ]
+    if fills["next"]:
+        lines.append(("next", fills["next"]))
+    return lines
+
+
 def _drift_text(data: dict[str, Any]) -> str:
     from vector_trading.cli import render
 
@@ -129,10 +163,7 @@ def _drift_text(data: dict[str, Any]) -> str:
                 f" / {latency['p95_ms'] if latency['p95_ms'] is not None else 'unknown'}",
             ),
             ("submits", f"{outcomes['submits']} ({outcomes['dry_run']} dry run not counted)"),
-            ("implementation shortfall", fills["reason"]),
-            ("fill rate", fills["reason"]),
-            ("fee delta", fills["reason"]),
-            ("tracking error", fills["reason"]),
+            *_fill_lines(fills),
         ]
     )
     symbols = render.table(
@@ -277,6 +308,7 @@ def add(app: typer.Typer) -> None:
             threshold_bps=threshold_bps,
             since=_bar(since, "--since"),
             limit=limit,
+            settings=env.settings,
         )
         return Result("vt.live.drift.v1", data, _drift_text(data))
 
