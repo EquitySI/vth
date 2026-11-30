@@ -396,7 +396,7 @@ document holds a credential or session value.
 | `AuthStep` | `{id: str, kind: enum(credentials,challenge,complete), title: str, description: str, fields: list[FieldSpec], expires_at: dt?, hint: str?}` |
 | `Capabilities` | `{markets: list[str], order_types: list[enum(MARKET,LIMIT)], tifs: list[enum(DAY,IOC,FOK,GTC)], environments: list[enum(SANDBOX,LIVE)], supports_cancel: bool, supports_partial_fill: bool, supports_stream: bool, instrument_source: str, notes: str}` |
 | `Descriptor` | `{id: str, name: str, version: str, description: str, fields: list[FieldSpec], auth_steps: list[AuthStep], capabilities: Capabilities}` |
-| `AccountView` | `{key: str, connector: str, account: str, environment: enum(SANDBOX,LIVE), version: int, fields: list[{name: str, present: bool, secret: bool, required: bool, fingerprint: str?, source: enum(store,env)?}], session: {present: bool, expires_at: dt?}, pending: {step_id: str, started_at: dt, expires_at: dt?}?, authenticated_at: dt?, live_enabled: bool, max_order_value: str?, max_orders_per_day: int?, max_notional_per_day: str?, created_at: dt, updated_at: dt, halted: bool}`. `fingerprint` is `***` plus the last four characters of a non-secret value, `null` for a secret. |
+| `AccountView` | `{key: str, connector: str, account: str, environment: enum(SANDBOX,LIVE), version: int, fields: list[{name: str, present: bool, secret: bool, required: bool, fingerprint: str?, source: enum(store,env)?}], session: {present: bool, expires_at: dt?}, pending: {step_id: str, started_at: dt, expires_at: dt?}?, authenticated_at: dt?, live_enabled: bool, max_order_value: str?, max_orders_per_day: int?, max_notional_per_day: str?, caps_currency: str?, created_at: dt, updated_at: dt, halted: bool}`. `caps_currency` is the currency the caps are amounts in (Spec 33 D8), `null` until it is set; `version` is the stored document version, 2. `fingerprint` is `***` plus the last four characters of a non-secret value, `null` for a secret. |
 | `Check` | `{name: str, ok: bool, detail: str, fix: str}` |
 | `Instrument` | `{symbol: str, base: str, quote: str, kind: str, market: str, tick_size: str, step_size: str, min_qty: str, max_qty: str, min_notional: str}` |
 | `Position` | `{symbol: str, qty: str, avg_price: str, market_price: str?, market_value: str?}` |
@@ -446,8 +446,10 @@ complete (a challenge carries `expires_at`), `null` once authenticated. With `--
 ### 4.41 `vt.connectors.order.v1`
 
 `{key: str, environment: enum(SANDBOX,LIVE), dry_run: bool, would_submit: bool, request: OrderRequest, risk: Risk, problems: list[Problem], ack: OrderAck?, duplicate: bool}`, with
-`Risk = {ok: bool, cap: str?, order_value: str?, price: str?, price_source: enum(limit,bid,ask,reference_price)?, quote: {bid: str, ask: str, at: dt}?, checks: list[{name: str, ok: bool, detail: str}]}`
-(the same object is `AuditRow.risk`). `price` is the one trusted price the service valued the order at
+`Risk = {ok: bool, cap: str?, currency: str?, order_value: str?, price: str?, price_source: enum(limit,bid,ask,reference_price)?, quote: {bid: str, ask: str, at: dt}?, checks: list[{name: str, ok: bool, detail: str}]}`
+(the same object is `AuditRow.risk`). `currency` is the account's caps currency, the currency of
+`cap`, `price` and `order_value`; `null` when the account names none and on a cancel row.
+`price` is the one trusted price the service valued the order at
 (Spec 33 D8), `order_value` is `qty x price` exactly, and `quote` is the touch the service read, kept
 even when it was refused; all three are `null` when there is none (a cancel, a BUY LIMIT has no
 `quote`).
@@ -458,7 +460,7 @@ acknowledgement is in the audit is answered with that acknowledgement and `dupli
 `status` is as of the first send, so check the venue for the current one. A repeat with another order
 is refused `ORDER_DUPLICATE`, and one with no recorded acknowledgement `ORDER_UNKNOWN`: reconcile at
 the venue first. Check names: `halt`, `live_enabled`, `max_order_value`,
-`authenticated`, `valuation`, `constraints`, `order_value`, `max_orders_per_day`,
+`authenticated`, `caps_currency`, `valuation`, `constraints`, `order_value`, `max_orders_per_day`,
 `max_notional_per_day`, and `send_journal`, listed only when it fails (the account's send journal
 cannot be read or written). `valuation` replaces the
 former `reference_price` check: it is false when the order has no trusted price, and a real submit

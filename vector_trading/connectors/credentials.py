@@ -37,11 +37,13 @@ from vector_trading.services.bots.atomic import atomic_write
 __all__ = [
     "DOCUMENT_VERSION",
     "KEY_ENV",
+    "READABLE_VERSIONS",
     "AccountDocument",
     "CredentialStore",
     "FileStore",
     "MemoryStore",
     "PendingStep",
+    "caps_currency_code",
     "check_names",
     "env_field_overrides",
     "fingerprint",
@@ -49,8 +51,14 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-#: The stored document layout; a file with another version is refused, never guessed.
-DOCUMENT_VERSION: Final = 1
+#: The stored document layout; a file with another version is refused, never guessed. Version 2
+#: added ``caps_currency``: an older build refuses it instead of ignoring a currency it cannot
+#: check.
+DOCUMENT_VERSION: Final = 2
+
+#: The versions ``from_storage`` reads. A version 1 document has no caps currency (``None``) and
+#: is written back as version 2.
+READABLE_VERSIONS: Final = (1, 2)
 
 #: The variable holding a base64 32-byte key; it wins over the key file.
 KEY_ENV: Final = "VT_CONNECTORS_KEY"
@@ -65,6 +73,7 @@ _AAD: Final = b"vector-trading/connectors/v1"
 _FINGERPRINT_MIN: Final = 8
 _CONNECTOR_ID: Final = re.compile(r"^[a-z0-9-]+$")
 _ACCOUNT_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+_CURRENCY: Final = re.compile(r"[A-Z0-9]{2,10}")
 
 
 def check_names(connector: str, account: str) -> None:
@@ -79,6 +88,29 @@ def check_names(connector: str, account: str) -> None:
             "digit.",
             field="account",
         )
+
+
+def caps_currency_code(value: Any) -> str:
+    """The caps currency as stored: 2 to 10 ASCII letters or digits, upper case.
+
+    Lower case is upper-cased. Anything else is refused, never cleaned up: spaces, punctuation
+    and non-ASCII letters (a Cyrillic or full-width look-alike, or a character that upper-cases
+    to ASCII such as the dotless i) are a ``ConnectorConfigError``. There is no alias: USDT,
+    USDC and USD are three currencies.
+    """
+    if not isinstance(value, str) or not value.isascii():
+        raise ConnectorConfigError(
+            "caps_currency must be 2 to 10 ASCII letters or digits, such as USDT or VND.",
+            field="caps_currency",
+        )
+    code = value.upper()
+    if _CURRENCY.fullmatch(code) is None:
+        raise ConnectorConfigError(
+            f"caps_currency {value!r} must be 2 to 10 ASCII letters or digits, such as USDT or "
+            "VND.",
+            field="caps_currency",
+        )
+    return code
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -207,6 +239,7 @@ class AccountDocument:
     max_order_value: Decimal | None = None
     max_orders_per_day: int | None = None
     max_notional_per_day: Decimal | None = None
+    caps_currency: str | None = None
     version: int = DOCUMENT_VERSION
 
     def __post_init__(self) -> None:
@@ -222,6 +255,12 @@ class AccountDocument:
             value = getattr(self, name)
             if value is not None and (isinstance(value, float) or not isinstance(value, Decimal)):
                 raise TypeError(f"{name} must be Decimal or None, never float.")
+        if self.caps_currency is not None and caps_currency_code(self.caps_currency) != (
+            self.caps_currency
+        ):
+            raise ConnectorConfigError(
+                "caps_currency must be stored upper case.", field="caps_currency"
+            )
 
     @property
     def key(self) -> str:
@@ -297,6 +336,7 @@ class AccountDocument:
             "max_notional_per_day": (
                 None if self.max_notional_per_day is None else str(self.max_notional_per_day)
             ),
+            "caps_currency": self.caps_currency,
             "created_at": _iso(self.created_at),
             "updated_at": _iso(self.updated_at),
         }
@@ -333,6 +373,7 @@ class AccountDocument:
             "max_notional_per_day": (
                 None if self.max_notional_per_day is None else str(self.max_notional_per_day)
             ),
+            "caps_currency": self.caps_currency,
             "created_at": _iso(self.created_at),
             "updated_at": _iso(self.updated_at),
         }
@@ -343,12 +384,20 @@ class AccountDocument:
         if not isinstance(data, dict):
             raise ConnectorConfigError("stored account document is malformed.", field="document")
         version = data.get("version")
-        if version != DOCUMENT_VERSION:
+        if type(version) is not int or version not in READABLE_VERSIONS:
             raise ConnectorConfigError(
-                f"stored account document has version {version!r}; this build reads version "
-                f"{DOCUMENT_VERSION}. Upgrade vector-trading or add the account again.",
+                f"stored account document has version {version!r}; this build reads versions "
+                f"{', '.join(map(str, READABLE_VERSIONS))}. Upgrade vector-trading or add the "
+                "account again.",
                 field="version",
             )
+        currency = data.get("caps_currency") if version == DOCUMENT_VERSION else None
+        if currency is not None:
+            currency = caps_currency_code(currency)
+            if currency != data.get("caps_currency"):
+                raise ConnectorConfigError(
+                    "stored caps_currency is not upper case.", field="caps_currency"
+                )
         fields = data.get("fields") or {}
         session = data.get("session") or {}
         if not isinstance(fields, dict) or not isinstance(session, dict):
@@ -379,6 +428,7 @@ class AccountDocument:
             max_notional_per_day=_parse_decimal(
                 "max_notional_per_day", data.get("max_notional_per_day")
             ),
+            caps_currency=currency,
             version=DOCUMENT_VERSION,
         )
 

@@ -20,6 +20,7 @@ from vector_trading.connectors.credentials import (
     FileStore,
     MemoryStore,
     PendingStep,
+    caps_currency_code,
     env_field_overrides,
     fingerprint,
 )
@@ -134,6 +135,111 @@ def test_unknown_document_version_is_refused() -> None:
     with pytest.raises(ConnectorConfigError) as caught:
         AccountDocument.from_storage(data)
     assert caught.value.details["field"] == "version"
+
+
+# ---------------------------------------------------------------------- the caps currency
+
+
+def test_a_version_2_document_round_trips_its_caps_currency() -> None:
+    document = _document(caps_currency="USDT")
+    data = json.loads(json.dumps(document.to_storage()))
+    assert (data["version"], data["caps_currency"]) == (2, "USDT")
+    restored = AccountDocument.from_storage(data)
+    assert restored == document
+    assert restored.redacted()["caps_currency"] == "USDT"
+
+
+def test_a_version_1_document_reads_with_no_caps_currency_and_saves_as_version_2() -> None:
+    data = _document().to_storage()
+    data["version"] = 1
+    del data["caps_currency"]
+    restored = AccountDocument.from_storage(data)
+    assert restored.caps_currency is None
+    assert restored.redacted()["caps_currency"] is None
+    assert restored.to_storage()["version"] == 2
+    # A version 1 document knows no caps currency: a key there is not trusted.
+    data["caps_currency"] = "USDT"
+    assert AccountDocument.from_storage(data).caps_currency is None
+
+
+@pytest.mark.parametrize("version", [0, 3, 99, "2", 2.0, 1.0, True, None])
+def test_a_version_other_than_1_or_2_is_refused(version: object) -> None:
+    data = _document(caps_currency="USDT").to_storage()
+    data["version"] = version
+    with pytest.raises(ConnectorConfigError) as caught:
+        AccountDocument.from_storage(data)
+    assert caught.value.details["field"] == "version"
+
+
+def test_a_document_without_a_version_is_refused() -> None:
+    data = _document().to_storage()
+    del data["version"]
+    with pytest.raises(ConnectorConfigError) as caught:
+        AccountDocument.from_storage(data)
+    assert caught.value.details["field"] == "version"
+
+
+@pytest.mark.parametrize(
+    "stored", ["usdt", "", "US DT", "U", "ABCDEFGHIJK", 5, ["USDT"], "USD\u0422"]
+)
+def test_a_damaged_stored_caps_currency_is_refused(stored: object) -> None:
+    data = _document().to_storage()
+    data["caps_currency"] = stored
+    with pytest.raises(ConnectorConfigError) as caught:
+        AccountDocument.from_storage(data)
+    assert caught.value.details["field"] == "caps_currency"
+
+
+@pytest.mark.parametrize(
+    ("given", "stored"),
+    [
+        ("USDT", "USDT"),
+        ("usdt", "USDT"),
+        ("Vnd", "VND"),
+        ("USDC", "USDC"),
+        ("USD", "USD"),
+        ("1INCH", "1INCH"),
+        ("ABCDEFGHIJ", "ABCDEFGHIJ"),
+        ("BT", "BT"),
+    ],
+)
+def test_a_caps_currency_is_stored_upper_case(given: str, stored: str) -> None:
+    assert caps_currency_code(given) == stored
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        "",
+        " ",
+        "U",
+        "ABCDEFGHIJK",
+        " USDT",
+        "USDT ",
+        "USDT\n",
+        "US-DT",
+        "US.DT",
+        "USD$",
+        "USD\u0422",  # Cyrillic Te
+        "\uff35\uff33\uff24\uff34",  # full-width
+        "usd\u0131",  # dotless i upper-cases to an ASCII I
+        "\u017fol",  # long s upper-cases to an ASCII S
+        "\u01c51",
+        None,
+        5,
+        b"USDT",
+    ],
+)
+def test_a_bad_caps_currency_is_refused_never_cleaned(given: object) -> None:
+    with pytest.raises(ConnectorConfigError) as caught:
+        caps_currency_code(given)
+    assert caught.value.details["field"] == "caps_currency"
+
+
+def test_a_document_refuses_a_lower_case_or_bad_caps_currency() -> None:
+    for value in ("usdt", "USD\u0422", ""):
+        with pytest.raises(ConnectorConfigError):
+            _document(caps_currency=value)
 
 
 def test_live_session_rules() -> None:

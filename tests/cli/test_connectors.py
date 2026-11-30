@@ -235,7 +235,16 @@ def test_env_overrides_count_as_present_and_the_env_key_is_used(
 def test_no_secret_reaches_any_output_or_log(pbt: Pbt, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
     authed(pbt)
-    pbt("connectors", "enable", "fake:main", "--max-order-value", "1000", "--json")
+    pbt(
+        "connectors",
+        "enable",
+        "fake:main",
+        "--max-order-value",
+        "1000",
+        "--caps-currency",
+        "USDT",
+        "--json",
+    )
     outs = [
         pbt("connectors", "accounts", "--json"),
         pbt("connectors", "accounts"),
@@ -378,7 +387,18 @@ def test_live_on_a_sandbox_account_names_the_missing_cap(pbt: Pbt) -> None:
 
 def test_live_on_a_capped_sandbox_account_sends_once(pbt: Pbt, home: Path) -> None:
     authed(pbt)
-    enabled = ok(pbt("connectors", "enable", "fake:main", "--max-order-value", "1000", "--json"))
+    enabled = ok(
+        pbt(
+            "connectors",
+            "enable",
+            "fake:main",
+            "--max-order-value",
+            "1000",
+            "--caps-currency",
+            "USDT",
+            "--json",
+        )
+    )
     assert enabled["account"]["max_order_value"] == "1000"
     data = ok(submit(pbt, "--live"))
     assert (data["dry_run"], data["would_submit"], data["duplicate"]) == (False, True, False)
@@ -394,7 +414,18 @@ def test_live_on_a_capped_sandbox_account_sends_once(pbt: Pbt, home: Path) -> No
 
 def test_the_reference_price_flag_cannot_lower_the_value(pbt: Pbt) -> None:
     authed(pbt)
-    ok(pbt("connectors", "enable", "fake:main", "--max-order-value", "1000", "--json"))
+    ok(
+        pbt(
+            "connectors",
+            "enable",
+            "fake:main",
+            "--max-order-value",
+            "1000",
+            "--caps-currency",
+            "USDT",
+            "--json",
+        )
+    )
     order = {**ORDER, "qty": "1"}
     plan = ok(submit(pbt, "--reference-price", "20", order=order))
     assert (plan["risk"]["order_value"], plan["risk"]["price_source"]) == ("31000.05", "ask")
@@ -413,7 +444,16 @@ def test_the_reference_price_flag_cannot_lower_the_value(pbt: Pbt) -> None:
 def test_a_live_account_needs_live_enabled_and_the_risk_flags(pbt: Pbt) -> None:
     authed(pbt, env="live")
     error = failed(
-        pbt("connectors", "enable", "fake:main", "--max-order-value", "1000", "--json"),
+        pbt(
+            "connectors",
+            "enable",
+            "fake:main",
+            "--max-order-value",
+            "1000",
+            "--caps-currency",
+            "USDT",
+            "--json",
+        ),
         "CONNECTOR_CONFIG",
         1,
     )
@@ -423,6 +463,9 @@ def test_a_live_account_needs_live_enabled_and_the_risk_flags(pbt: Pbt) -> None:
     )
     assert failed(no_cap, "CONNECTOR_CONFIG", 1)["details"]["field"] == "max_order_value"
     flags = ("--live", "--i-understand-live-risk", "--max-order-value", "1000")
+    no_currency = pbt("connectors", "enable", "fake:main", *flags, "--json")
+    assert failed(no_currency, "CONNECTOR_CONFIG", 1)["details"]["field"] == "caps_currency"
+    flags = (*flags, "--caps-currency", "USDT")
     assert ok(pbt("connectors", "enable", "fake:main", *flags, "--json"))["account"]["live_enabled"]
     disabled = ok(pbt("connectors", "disable", "fake:main", "--json"))
     assert disabled["account"]["live_enabled"] is False
@@ -431,9 +474,78 @@ def test_a_live_account_needs_live_enabled_and_the_risk_flags(pbt: Pbt) -> None:
     assert error["details"]["field"] == "live_enabled"
 
 
+def enable(pbt: Pbt, *extra: str) -> Out:
+    return pbt("connectors", "enable", "fake:main", "--max-order-value", "1000", *extra, "--json")
+
+
+def test_enable_needs_the_caps_currency_and_keeps_none_silently(pbt: Pbt) -> None:
+    authed(pbt)
+    error = failed(enable(pbt), "CONNECTOR_CONFIG", 1)
+    assert error["details"]["field"] == "caps_currency"
+    assert "--caps-currency" in error["message"]
+    assert ok(pbt("connectors", "account", "fake:main", "--json"))["key"] == "fake:main"
+    view = ok(pbt("connectors", "accounts", "--json"))["accounts"][0]
+    assert (view["live_enabled"], view["max_order_value"], view["caps_currency"]) == (
+        False,
+        None,
+        None,
+    )
+    for bad in ("", "US DT", "USD\u0422", "\uff35\uff33\uff24\uff34", "U"):
+        refused = failed(enable(pbt, "--caps-currency", bad), "CONNECTOR_CONFIG", 1)
+        assert refused["details"]["field"] == "caps_currency"
+    assert ok(enable(pbt, "--caps-currency", "usdt"))["account"]["caps_currency"] == "USDT"
+    error = failed(enable(pbt), "CONNECTOR_CONFIG", 1)
+    assert error["details"]["field"] == "caps_currency"
+
+
+def test_add_takes_the_caps_currency(pbt: Pbt, home: Path) -> None:
+    out = pbt(
+        "connectors", "add", "fake", "--account", "main", "--env", "sandbox",
+        "--caps-currency", "usdc", "--fields-file", "-", "--json", input=CREDENTIALS,
+    )  # fmt: skip
+    assert ok(out)["account"]["caps_currency"] == "USDC"
+    bad = pbt(
+        "connectors", "add", "fake", "--account", "other", "--env", "sandbox",
+        "--caps-currency", "US$", "--fields-file", "-", "--json", input=CREDENTIALS,
+    )  # fmt: skip
+    assert failed(bad, "CONNECTOR_CONFIG", 1)["details"]["field"] == "caps_currency"
+    keys = [view["key"] for view in ok(pbt("connectors", "accounts", "--json"))["accounts"]]
+    assert keys == ["fake:main"]
+    table = pbt("connectors", "accounts").stdout
+    assert "Currency" in table.splitlines()[0] and "USDC" in table
+
+
+def test_a_symbol_quoted_in_another_currency_is_refused_and_shown(pbt: Pbt) -> None:
+    authed(pbt)
+    ok(enable(pbt, "--caps-currency", "USDC"))
+    plan = ok(submit(pbt))
+    assert plan["would_submit"] is False
+    assert plan["risk"]["currency"] == "USDC"
+    checks = {item["name"]: item for item in plan["risk"]["checks"]}
+    assert checks["caps_currency"]["detail"] == "BTCUSDT is quoted in USDT; the caps are in USDC"
+    text = pbt("connectors", "submit", "fake:main", "--order", "-", input=json.dumps(ORDER))
+    assert "currency" in text.stdout and "USDC" in text.stdout
+    error = failed(submit(pbt, "--live"), "ORDER_CONSTRAINT", 1)
+    assert error["details"]["guard"] == "caps_currency"
+    orders = ok(pbt("connectors", "orders", "fake:main", "--json"))
+    assert [row["sent"] for row in orders["history"]] == [False, False, False]
+    assert ok(pbt("connectors", "fills", "fake:main", "--json"))["fills"] == []
+
+
 def test_halt_refuses_submits_until_resume(pbt: Pbt) -> None:
     authed(pbt)
-    ok(pbt("connectors", "enable", "fake:main", "--max-order-value", "1000", "--json"))
+    ok(
+        pbt(
+            "connectors",
+            "enable",
+            "fake:main",
+            "--max-order-value",
+            "1000",
+            "--caps-currency",
+            "USDT",
+            "--json",
+        )
+    )
     halted = ok(pbt("connectors", "halt", "fake:main", "--reason", "drill", "--json"))
     assert halted["account"]["halted"] is True and halted["reason"] == "drill"
     error = failed(submit(pbt, "--live"), "CONNECTOR_HALTED", 1)

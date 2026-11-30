@@ -135,7 +135,7 @@ The fake account needs only credentials and a cap; a dry run sends nothing.
 ```bash
 vth connectors add fake --account main --env sandbox --fields-file -
 vth connectors auth fake:main
-vth connectors enable fake:main --max-order-value 100000
+vth connectors enable fake:main --max-order-value 100000 --caps-currency USDT
 vth exec run --account fake:main --symbol BTCUSDT --side buy --qty 0.301 \
   --algo twap --window 2026-01-05T09:00:00Z/2026-01-05T10:00:00Z --interval 30m --json
 ```

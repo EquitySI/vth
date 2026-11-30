@@ -582,6 +582,11 @@ class DnseBase(VenueBase):
             field="symbol",
         )
 
+    async def instrument(self, symbol: str) -> Instrument:
+        """One stock from the signed per-symbol ``/market/instruments`` read."""
+        self.require_connected()
+        return await self._instrument(symbol)
+
     async def constraints(self, symbol: str) -> Constraints:
         """Tick, lot and quantity limits of one stock (NOTES.md "Constraints")."""
         self.require_connected()

@@ -945,6 +945,12 @@ class _FakeBase(Connector):
         self._request("GET", "/instruments")
         return list(_INSTRUMENTS)
 
+    async def instrument(self, symbol: str) -> Instrument:
+        """Return one fixed instrument; an unknown symbol is a config error."""
+        self._maybe_fail()
+        self.require_connected()
+        return self._instrument(symbol)
+
     async def constraints(self, symbol: str) -> Constraints:
         """Return the normalized constraints of one fixed instrument."""
         self._maybe_fail()

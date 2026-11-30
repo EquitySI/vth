@@ -414,6 +414,22 @@ class Connector(ABC):
     async def constraints(self, symbol: str) -> Constraints:
         """Return the constraints of one symbol; unknown symbols are ``ConnectorConfigError``."""
 
+    async def instrument(self, symbol: str) -> Instrument:
+        """Return the instrument of one symbol; an unknown symbol is ``ConnectorConfigError``.
+
+        The service reads ``quote`` from it to check the account's caps currency (Spec 33 D8).
+        This default looks the symbol up in ``instruments()``; a venue with a per-symbol read
+        overrides it. It reads only, and behaviour 30 proves it agrees with ``instruments()``.
+        """
+        for item in await self.instruments():
+            if item.symbol == symbol:
+                return item
+        raise ConnectorConfigError(
+            f"symbol '{symbol}' is not an instrument of connector '{self.id}'. "
+            "Use a symbol from instruments().",
+            field="symbol",
+        )
+
     @abstractmethod
     async def account(self) -> AccountSnapshot:
         """Return cash, equity, buying power and positions."""

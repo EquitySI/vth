@@ -43,6 +43,8 @@ class AccountBody(BaseModel):
     max_order_value: str | None = None
     max_orders_per_day: int | None = None
     max_notional_per_day: str | None = None
+    #: The currency of the three caps; a real order is sent only for a symbol quoted in it.
+    caps_currency: str | None = None
 
 
 class AuthBody(BaseModel):
@@ -98,6 +100,7 @@ async def put_account(
             max_order_value=body.max_order_value,
             max_orders_per_day=body.max_orders_per_day,
             max_notional_per_day=body.max_notional_per_day,
+            caps_currency=body.caps_currency,
         )
     )
     return {"created": True, "account": view}

@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
+from urllib.parse import parse_qsl
 
 import httpx
 import pytest
@@ -629,6 +630,62 @@ def test_behaviour_29_runs_for_every_core_venue(build: Any) -> None:
     try:
         assert type(venue.connector).capabilities.supports_quote is True
         venue.case.test_29_quote_matches_the_flag(venue.connector, venue.transport)
+    finally:
+        venue.close()
+
+
+@pytest.mark.parametrize(
+    "build",
+    [_binance_venue, _okx_venue, _dnse_venue, _bybit_venue],
+    ids=["binance", "okx", "dnse", "bybit"],
+)
+def test_behaviour_30_runs_for_every_core_venue(build: Any) -> None:
+    """Spec 33 D8: every core venue's ``instrument`` agrees with its list and refuses unknowns."""
+    venue = build()
+    try:
+        venue.case.test_30_instrument_agrees_with_instruments(venue.connector, venue.transport)
+    finally:
+        venue.close()
+
+
+@pytest.mark.parametrize(
+    ("build", "expected"),
+    [
+        (_binance_venue, []),
+        (_okx_venue, []),
+        (_dnse_venue, [("GET", "/market/instruments")]),
+        (_bybit_venue, []),
+    ],
+    ids=["binance", "okx", "dnse", "bybit"],
+)
+def test_the_instrument_read_after_the_constraints_costs_what_the_issue_names(
+    build: Any, expected: list[tuple[str, str]]
+) -> None:
+    """The submit path reads ``constraints`` then ``instrument``: the cached venues send nothing
+    more, DNSE sends one signed per-symbol read to its own host and nothing else."""
+    venue = build()
+    try:
+
+        async def run() -> list[Any]:
+            await venue.case._login(venue.connector)
+            symbol = (await venue.connector.instruments())[0].symbol
+            await venue.connector.constraints(symbol)
+            before = len(venue.transport.requests)
+            hosts_before = len(venue.transport.hosts)
+            one = await venue.connector.instrument(symbol)
+            assert one.symbol == symbol
+            assert set(venue.transport.hosts[hosts_before:]) <= {
+                venue.transport.hosts[hosts_before - 1]
+            }
+            added: list[Any] = venue.transport.requests[before:]
+            if added:
+                (request,) = added
+                assert dict(parse_qsl(request.query))["symbol"] == symbol
+                assert request.signature
+            return added
+
+        added = asyncio.run(run())
+        assert [(item.method, item.path) for item in added] == expected
     finally:
         venue.close()
 
