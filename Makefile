@@ -20,9 +20,18 @@ RUSTUP ?= $(shell command -v rustup 2>/dev/null || echo $(HOME)/.cargo/bin/rustu
 BUILD_SLOT ?= $(shell command -v swe-build-slot 2>/dev/null)
 
 # Python test workers (pytest-xdist). The tests run outside the build slot.
-# `make check PYTEST_WORKERS=6` sets the count; 1, 0 or serial runs them in one process.
+# `make check PYTEST_WORKERS=6` sets the count; 1, 0 or serial runs every test in one process.
+# With workers, the tests marked serial (they time threads against the whole machine, so sibling
+# workers skew them) run in one process after the parallel pass. `-m` replaces the "not slow" of
+# the pytest addopts, so both passes repeat it.
 PYTEST_WORKERS ?= 4
-PYTEST_PARALLEL := $(if $(filter 0 1 serial,$(PYTEST_WORKERS)),-p no:xdist,-n $(PYTEST_WORKERS))
+ifeq ($(filter 0 1 serial,$(PYTEST_WORKERS)),)
+PYTEST_MAIN := -n $(PYTEST_WORKERS) -m "not slow and not serial"
+PYTEST_SERIAL := -p no:xdist -m "serial and not slow"
+else
+PYTEST_MAIN := -p no:xdist
+PYTEST_SERIAL :=
+endif
 
 # The tool versions CI installs (`cargo install --locked --version <version> <tool>`).
 CARGO_DENY_VERSION := 0.20.2
@@ -47,8 +56,11 @@ types:
 	@$(MYPY) vector_trading
 
 test:
-	@echo "Running: $(PYTEST) $(PYTEST_PARALLEL)"
-	@$(PYTEST) $(PYTEST_PARALLEL)
+	@status=0; \
+	echo 'Running: $(PYTEST) $(PYTEST_MAIN)'; \
+	$(PYTEST) $(PYTEST_MAIN) || status=1; \
+	$(if $(PYTEST_SERIAL),echo 'Running: $(PYTEST) $(PYTEST_SERIAL)'; $(PYTEST) $(PYTEST_SERIAL) || status=1;) \
+	exit $$status
 
 # The lock of the runtime dependencies that a release ships (docs/releasing.md). Needs uv.
 # `make lock UPGRADE=1` takes the newest versions; without it the existing pins are kept.
@@ -79,8 +91,9 @@ check:
 	$(RUFF) check . || status=1; \
 	echo "Running: $(MYPY) vector_trading"; \
 	$(MYPY) vector_trading || status=1; \
-	echo "Running: $(PYTEST) $(PYTEST_PARALLEL)"; \
-	$(PYTEST) $(PYTEST_PARALLEL) || status=1; \
+	echo 'Running: $(PYTEST) $(PYTEST_MAIN)'; \
+	$(PYTEST) $(PYTEST_MAIN) || status=1; \
+	$(if $(PYTEST_SERIAL),echo 'Running: $(PYTEST) $(PYTEST_SERIAL)'; $(PYTEST) $(PYTEST_SERIAL) || status=1;) \
 	exit $$status
 
 # The stubs (vector_trading/_core.pyi) against the built extension (Spec 25 section 6): build it

@@ -17,7 +17,7 @@ Before modifying code, read in this exact order:
 - Needs a Rust toolchain (`rustup`, version pinned in `rust-toolchain.toml`) and `maturin`.
 - rustup installs to `$HOME/.cargo/bin`, which need not be on `PATH`: the `Makefile` resolves `cargo` there, so `make check` needs no `PATH` export.
 - Set up venv: `python3 -m venv .venv && source .venv/bin/activate && pip install -e ".[dev]"` (builds the Rust workspace through maturin and installs `vth`), or `setup.sh`. After changing `vt-py` or a crate it uses, run `maturin develop` before `pytest`.
-- Run all CI checks: `make check` (Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check bans licenses sources`; Python: `ruff format --check .`, `ruff check .`, `mypy vector_trading`, `pytest -n 4`). It does not build the extension: `pytest` uses the installed one, so run `maturin develop` first after a Rust change. The stubs are checked by `make check-stubs`.
+- Run all CI checks: `make check` (Rust: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `cargo deny check bans licenses sources`; Python: `ruff format --check .`, `ruff check .`, `mypy vector_trading`, `pytest -n 4` and a serial pass). It does not build the extension: `pytest` uses the installed one, so run `maturin develop` first after a Rust change. The stubs are checked by `make check-stubs`.
 - Run Rust tests: `cargo test` (all crates) or `cargo test -p vt-core`. They need no Python except `vt-py`.
 - Run the Python alpha tests: `pytest tests/python`.
 
@@ -27,7 +27,7 @@ Several developers share one build machine. Memory and disk run out before CPU d
 - Run the full `make check` once, on the committed head. Run it again only if the head changes.
 - Run heavy builds through the shared build slot, with 2 slots and 3 jobs: `SWE_BUILD_SLOT_MAX=2 SWE_BUILD_SLOT_JOBS=3 swe-build-slot <command>`. A `CARGO_BUILD_JOBS` you set yourself overrides the job count, so leave it unset.
 - `make check` takes the build slot itself for clippy and `cargo test` when `swe-build-slot` is installed, and runs the Python steps outside it, so run it unwrapped: `SWE_BUILD_SLOT_MAX=2 SWE_BUILD_SLOT_JOBS=3 make check`. Wrapping all of it in `swe-build-slot` still works (the inner calls reuse your slot) but holds the slot through the Python tests. `BUILD_SLOT=` runs the Rust steps without a slot; CI has none.
-- `pytest` in `make check` and `make test` runs in 4 pytest-xdist workers. Set the count with `PYTEST_WORKERS=<n>`; `PYTEST_WORKERS=1` (or `0`, `serial`) runs in one process. Plain `pytest` stays serial.
+- `pytest` in `make check` and `make test` runs in 4 pytest-xdist workers, then runs the tests marked `serial` (they time threads against the whole machine) in one process. Set the count with `PYTEST_WORKERS=<n>`; `PYTEST_WORKERS=1` (or `0`, `serial`) runs every test in one process. Plain `pytest` stays serial. Mark a test `serial` only when sibling workers make it fail, and never to hide a race.
 - Take a slot for one command at a time. Do not hold it across a script of unrelated steps.
 - Run `make coverage-rust` only when your task asks for it: it builds a second copy of the workspace.
 - Dev builds keep line tables only (`Cargo.toml`). For a debugger session, set `CARGO_PROFILE_DEV_DEBUG=full` for that run.

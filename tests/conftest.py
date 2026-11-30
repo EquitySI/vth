@@ -23,6 +23,14 @@ class GoldenRewrittenWarning(UserWarning):
     """A golden file was rewritten because ``--update-golden`` or ``UPDATE_GOLDEN=1`` asked."""
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    # Registered here, not in pyproject.toml, so a run that overrides the markers option keeps it.
+    config.addinivalue_line(
+        "markers",
+        "serial: compares wall times on the whole machine; make check runs it after the workers",
+    )
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--update-golden",
