@@ -107,6 +107,9 @@ Fields of `RiskConfig` with no flag (`max_sector_weight`, `atr_stop_mult`, `atr_
    A stored run marked `diagnostics.reuse`, or with unreadable diagnostics, is never reused.
 5. Call `backtest(...)` (or `compare(...)` with `--compare`). The engine runs the prefix pre-check
    (5 bars) first; on failure it raises `LookaheadBiasError` and nothing is simulated (exit 3).
+   The pre-check evaluates the alpha in fresh processes; the run's own weights must then equal the
+   fresh full run's, row by row, or the run fails with `LookaheadBiasError` (exit 3) before
+   anything is simulated ([Spec 06](../../specs/06_CAUSALITY_AND_PARITY.md) §3.5 and §3.6).
 6. Unless `--no-save`: `store.save_backtest(result, note=...)` (`save_comparison` for `--compare`),
    which returns the run id.
 7. If `--out`: `result.to_parquet(DIR)`.
@@ -331,6 +334,13 @@ Shared run flags (section 1), plus:
 3. Render. Exit code `0` when `report.ok()` (prefix `PASS` and lookback not `DECLARED_TOO_SMALL`),
    otherwise `3` (see [01 §7](01_conventions.md#7-report-commands-check-validate-lint-proposed)).
 
+Every evaluation of the check runs in a new process in which no alpha was loaded, so a value the
+alpha keeps in any module or on a shared operator cannot reach the next evaluation
+([Spec 06](../../specs/06_CAUSALITY_AND_PARITY.md) §3.5). Each evaluation pays a process start.
+An alpha defined inside a function, in a notebook cell or in a script's `__main__` cannot be
+loaded again in that process and is refused (`CONFIG_ERROR`): define it in a file of the alphas
+directory or at the top level of an importable module. What the alpha prints goes to stderr.
+
 Outcomes to explain in the Markdown output:
 
 | `lookback_status` | Meaning | Extra line |
@@ -501,7 +511,10 @@ risk:
    into the stderr bar or NDJSON `progress` events (including `best`).
 5. A combination that raises is stored with its `error` and the sweep continues.
 6. The prefix pre-check runs for the first combination and for the best-ranked one. `LookaheadBiasError`
-   is exit 3.
+   is exit 3. With the check on, every trial's weights (and, with walk-forward, every train trial
+   and every test fold) are compared with a fresh process's on the same data before they are
+   simulated; a difference fails the run with `LookaheadBiasError` (exit 3)
+   ([Spec 06](../../specs/06_CAUSALITY_AND_PARITY.md) §3.6).
 7. Unless `--no-save`: `store.save_optimization(result, note=...)` (written atomically at the end).
 8. Render the top `--top` steps.
 

@@ -175,8 +175,10 @@ code runs, no `vth` command runs and no store opens.** These stay outside it:
    rules still apply to every attribute name in the source.
 3. **Attributes written on shared objects.** An alpha may set attributes (`f.k = 1`), including
    on an operator of `ta` (`ta.ts_ema.k = 3`), which every alpha in the process shares. Writes to
-   a module's names stay refused. Such state can carry values between the evaluations of the
-   look-ahead check (Spec 06 section 3); it is not a route to a command or the store.
+   a module's names stay refused. Such state cannot carry values between the evaluations of the
+   look-ahead check, each of which runs in a fresh process (Spec 06 section 3.5); within one
+   backtest or optimization process it can, and the run's weights are then compared with a fresh
+   process's (Spec 06 section 3.6). It is not a route to a command or the store.
 4. **Sinks other than a command and the store.** The fence guards the command runner, the store,
    the unchecked load and the `vector_trading.api` functions only. The connector service
    (`ConnectorService`) has no fence of its own; an alpha cannot name it (section 4.1), and a
@@ -186,6 +188,9 @@ code runs, no `vth` command runs and no store opens.** These stay outside it:
 6. **Objects of other alpha modules.** Custom operators are shared by every alpha in the process.
    In a checked process each came from a checked source.
 7. **Alphas registered by a plain Python import** (a person's own script) are not checked at all.
+   The look-ahead check loads such a module again in its fresh process from the text the parent
+   verified (Spec 06 section 3.5); an alpha defined in a function or in `__main__` is refused by
+   the check.
 
 It is still a lint, not a sandbox: the tests show which routes are refused, not that no route
 is left. A real boundary needs a separate process or a sandbox per alpha.
