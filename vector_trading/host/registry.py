@@ -71,6 +71,8 @@ class AlphaSpec:
     _source: str | None = field(default=None, repr=False, compare=False)
     # True when the source was loaded with the import check off (--unsafe-imports).
     _unsafe: bool = field(default=False, repr=False, compare=False)
+    # The blend recipe ``{"weights", "normalize"}`` of a blend (``combine.combined_spec``).
+    _blend: dict[str, Any] | None = field(default=None, repr=False, compare=False)
 
     @property
     def defaults(self) -> dict[str, Any]:

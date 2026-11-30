@@ -402,7 +402,8 @@ def add(app: typer.Typer) -> None:
             "rtol": rtol,
         }
         env.progress("check", 10.0, alpha or "editor")
-        report = check_service.check_alpha(env.settings, request)
+        with check_service.run_hooks(env.cancel, None):
+            report = check_service.check_alpha(env.settings, request)
         # The report's own "ok" (prefix PASS, lookback not DECLARED_TOO_SMALL) replaces "causal".
         data = {"ok": report["causal"], **report}
 

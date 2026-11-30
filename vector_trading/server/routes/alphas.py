@@ -189,7 +189,8 @@ def run_check(name: str, body: BacktestRequest, ctx: Context = Depends(get_conte
 
     def work(job: Any) -> dict[str, Any]:
         job.emit("progress", {"phase": "check", "percent": 10.0, "label": name})
-        return check.check_alpha(ctx.settings, request)
+        with check.run_hooks(job.cancel_token, None):
+            return check.check_alpha(ctx.settings, request)
 
     job = ctx.jobs.submit("check", f"check {name}", work)
     return JobStarted(job_id=job.id)

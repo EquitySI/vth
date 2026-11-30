@@ -29,6 +29,8 @@ from vector_trading.errors import CancelledError, ConfigError, LookaheadBiasErro
 from vector_trading.host import evaluate
 from vector_trading.host.registry import AlphaSpec, ParamSpec
 from vector_trading.services import backtest as backtest_service
+from vector_trading.services import check as check_service
+from vector_trading.services import check_process, parity
 from vector_trading.services import data as data_service
 from vector_trading.services import instruments as instruments_service
 from vector_trading.services import profiles as profile_service
@@ -730,12 +732,37 @@ def _precheck(
     index: int,
     params: Combo,
     done: list[dict[str, Any]],
+    cancel: Any = None,
 ) -> None:
     """The prefix pre-check of one combination; records it in ``done`` when it ran."""
     if not config.check:
         return
-    bars = backtest_service.precheck(settings, {**request, "params": params}, config)
+    bars = check_service.precheck(settings, {**request, "params": params}, config, cancel=cancel)
     done.append({"index": index, "params": params, "bars": bars})
+
+
+class _Parity:
+    """With the check on, every in-process evaluation whose weights are simulated is compared
+    with a fresh-process evaluation of the same frame (``parity.same_as_fresh``) before anything
+    uses them; a difference or a failed fresh process ends the run."""
+
+    def __init__(self, enabled: bool, spec: AlphaSpec, token: Any) -> None:
+        self.enabled = enabled
+        self.spec = spec
+        self.token = token
+        self.request = check_process.build_request(spec) if enabled else None
+
+    def pristine(self, frame: Any) -> Any:
+        """A copy of ``frame`` taken before the alpha sees it (it may add columns)."""
+        return frame.slice_time() if self.enabled else None
+
+    def verify(self, pristine: Any, weights: Any, params: Combo) -> None:
+        if not self.enabled:
+            return
+        fresh, dtype = parity.fresh_weights(
+            self.spec, pristine, dict(params), self.token, self.request
+        )
+        parity.same_as_fresh(pristine, weights, fresh, dtype)
 
 
 def _mean(values: Sequence[float | None]) -> float | None:
@@ -761,6 +788,7 @@ def _walk_forward(
     threads: int,
     token: Any,
     report: Progress,
+    parity: _Parity | None = None,
 ) -> dict[str, Any]:
     """Walk-forward over ``folds`` (Spec 12 section 3.2).
 
@@ -770,6 +798,7 @@ def _walk_forward(
     on its fold's test period with a panel cut at the period's last bar, the folds in time order
     on chained cash: a fold starts with the equity the fold before it ended with. A fold with no
     eligible step, or whose choice raises on the test period, holds no position there."""
+    parity = parity or _Parity(False, spec, token)
     total = len(combos) * len(folds)
     seconds = dict.fromkeys(range(len(combos)), 0.0)
     records: list[dict[str, Any]] = []
@@ -797,9 +826,18 @@ def _walk_forward(
                 "index": index, "params": params, "error": None, "train": None, "test": None,
                 "train_metrics": None, "test_metrics": None, "trades": None, "eligible": False,
             }  # fmt: skip
+            frame = panel.slice_time()  # its own DataFrame: df['x'] = ... stays in it
+            pristine = parity.pristine(frame)
             try:
-                frame = panel.slice_time()  # its own DataFrame: df['x'] = ... stays in it
-                result = simulate(frame, evaluate(spec, frame, params), config)
+                weights = evaluate(spec, frame, params)
+            except CancelledError:
+                raise
+            except Exception as exc:  # stored in the step; the sweep goes on
+                row["error"] = f"{type(exc).__name__}: {exc}"
+                return row, {}, time.monotonic() - started
+            parity.verify(pristine, weights, params)  # a difference ends the run
+            try:
+                result = simulate(frame, weights, config)
             except CancelledError:
                 raise
             except Exception as exc:  # stored in the step; the sweep goes on
@@ -856,12 +894,15 @@ def _walk_forward(
         panel = df.slice_time(None, times[fold["test_end"] - 1])
         weights = None
         if record["params"] is not None:
+            pristine = parity.pristine(panel)
             try:
                 weights = evaluate(spec, panel, record["params"])
             except CancelledError:
                 raise
             except Exception as exc:  # the fold holds no position; the error is stored
                 record["error"] = f"{type(exc).__name__}: {exc}"
+            if weights is not None:
+                parity.verify(pristine, weights, record["params"])  # a difference ends the run
         held = weights is not None
         if weights is None:
             weights = panel["close"] * 0.0
@@ -951,7 +992,7 @@ def _finish_walk_forward(
     if best is not None and not any(c["index"] == best["index"] for c in prechecks):
         token.check()
         report("check", 100.0, "look-ahead pre-check of the best step")
-        _precheck(settings, request, whole, best["index"], best["params"], prechecks)
+        _precheck(settings, request, whole, best["index"], best["params"], prechecks, token)
     best_train, best_test = walked["best_train"], walked["best_test"]
     warning = None
     if (
@@ -1156,11 +1197,12 @@ def run_optimization(
             k: _core.BacktestConfig.from_dict({**v, "check": False}) for k, v in periods.items()
         }
 
+        parity = _Parity(whole.check, spec, token)
         prechecks: list[dict[str, Any]] = []
         first_error: str | None = None
         report("check", 0.0, "look-ahead pre-check")
         try:
-            _precheck(settings, request, whole, 0, combos[0], prechecks)
+            _precheck(settings, request, whole, 0, combos[0], prechecks, token)
         except (LookaheadBiasError, CancelledError):
             raise
         except Exception as exc:  # the first combination's own error, stored in its step
@@ -1182,7 +1224,7 @@ def run_optimization(
 
             walked = _walk_forward(
                 folds, times, df, spec, combos, base_config, whole.initial_cash, simulate,
-                objective, min_trades, threads, token, report,
+                objective, min_trades, threads, token, report, parity,
             )  # fmt: skip
             return _finish_walk_forward(
                 settings, store, request, run_id, spec, walk, walked, prechecks, whole, combos,
@@ -1213,9 +1255,17 @@ def run_optimization(
             }
             results: dict[str, Any] = {}
             if row["error"] is None:
+                frame = df.slice_time()  # its own DataFrame: df['x'] = ... stays in it
+                pristine = parity.pristine(frame)
                 try:
-                    frame = df.slice_time()  # its own DataFrame: df['x'] = ... stays in it
                     weights = evaluate(spec, frame, params)
+                except CancelledError:
+                    raise
+                except Exception as exc:  # stored in the step; the sweep goes on
+                    row["error"] = f"{type(exc).__name__}: {exc}"
+                    return row, {}, time.monotonic() - started
+                parity.verify(pristine, weights, params)  # a difference ends the run
+                try:
                     for name, config in configs.items():
                         results[name] = _core.simulate(
                             frame,
@@ -1257,7 +1307,7 @@ def run_optimization(
         if best is not None and not any(c["index"] == best["index"] for c in prechecks):
             token.check()
             report("check", 100.0, "look-ahead pre-check of the best step")
-            _precheck(settings, request, whole, best["index"], best["params"], prechecks)
+            _precheck(settings, request, whole, best["index"], best["params"], prechecks, token)
 
         artifacts: list[tuple[str, str, str, str, bytes]] = []
         for (*_, index), results in kept:

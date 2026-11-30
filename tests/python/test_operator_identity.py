@@ -26,6 +26,7 @@ pytest.importorskip(
 import vector_trading
 from vector_trading import ta
 from vector_trading.cli.main import app
+from vector_trading.errors import AlphaError, AlphaImportError
 from vector_trading.host import registry
 from vector_trading.server.app import create_app
 from vector_trading.services import backtest as backtest_service
@@ -353,11 +354,14 @@ def test_the_source_walk_accepts_the_alpha_api() -> None:
         assert backtest_service.operator_source_problem(source) is None, source
 
 
-@pytest.mark.parametrize(
-    "line",
-    ["X = ta.CUSTOM\n", "def f():\n    from vector_trading.services import data\n    return data.load\n",
-     "import vector_trading\nX = vector_trading.host\n"],
-)  # fmt: skip
+#: Lines that reach internals: the import check refuses each.
+INTERNALS = [
+    "X = ta.CUSTOM\n", "def f():\n    from vector_trading.services import data\n    return data.load\n",
+    "import vector_trading\nX = vector_trading.host\n",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("line", INTERNALS)
 def test_an_operator_file_that_reaches_internals_runs_again(
     line: str, home: Path, settings: Settings, store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -366,7 +370,37 @@ def test_an_operator_file_that_reaches_internals_runs_again(
     assert import_problems(HEAD + line)  # the import check refuses it (Spec 11 section 4.1)
     monkeypatch.setattr(registry, "check_imports", lambda source, filename="": None)
     _ops(home, IDENTIFIED["lambda"] + line, 2.0)
-    _twice_unidentified(settings, store)
+    _twice_unidentified(settings, store, config={"check": False})
+
+
+@pytest.mark.parametrize("line", INTERNALS)
+def test_an_operator_file_that_reaches_internals_is_refused_with_the_check_on(
+    line: str, home: Path, settings: Settings, store: Store
+) -> None:
+    _ops(home, IDENTIFIED["lambda"] + line, 2.0)
+
+    refused = registry.discover_alphas(home / "alphas")
+    assert "allowed in an alpha" in refused["ops.py"]  # the import check refuses the file
+    for _ in range(2):  # a second request is refused again: nothing passed is reused
+        with pytest.raises(AlphaError, match=r"ts_k"):  # the refused file registered no ts_k
+            _backtest(settings, store)
+
+    assert [r["state"] for r in store.list_runs()[1] if r["state"] != "failed"] == []
+
+
+@pytest.mark.parametrize("line", INTERNALS)
+def test_the_fresh_check_process_refuses_an_operator_file_loaded_past_the_import_check(
+    line: str, home: Path, settings: Settings, store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(registry, "check_imports", lambda source, filename="": None)
+    _ops(home, IDENTIFIED["lambda"] + line, 2.0)
+
+    for _ in range(2):  # the child runs the real import check; nothing passed is reused
+        with pytest.raises(AlphaImportError, match=r"ops\.py"):
+            _backtest(settings, store)
+
+    states = [r["state"] for r in store.list_runs()[1]]
+    assert states == ["failed", "failed"]
 
 
 def test_another_file_that_writes_to_an_operator_makes_every_operator_unidentified(
