@@ -94,6 +94,8 @@ check:
 	echo 'Running: $(PYTEST) $(PYTEST_MAIN)'; \
 	$(PYTEST) $(PYTEST_MAIN) || status=1; \
 	$(if $(PYTEST_SERIAL),echo 'Running: $(PYTEST) $(PYTEST_SERIAL)'; $(PYTEST) $(PYTEST_SERIAL) || status=1;) \
+	echo "Running: $(PYTHON) scripts/check_names.py"; \
+	$(PYTHON) scripts/check_names.py || status=1; \
 	exit $$status
 
 # The stubs (vector_trading/_core.pyi) against the built extension (Spec 25 section 6): build it

@@ -230,7 +230,7 @@ def register_alpha(
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Register ``alpha(df, **params) -> Series`` under ``name`` (default: the function name).
     ``data`` is the optional data recipe the alpha's ``df`` is built from (``host/recipe.py``).
-    ``lookback`` is the number of past bars the author promises the alpha needs (``pbt check``
+    ``lookback`` is the number of past bars the author promises the alpha needs (``vth check``
     measures it, Spec 06 section 4.3); ``tags`` are free labels."""
     recipe = recipe_mod.validate(data) if data is not None else None
     declared = _declared_lookback(lookback)
