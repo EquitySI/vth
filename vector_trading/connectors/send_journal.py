@@ -1,0 +1,245 @@
+"""The send journal: each ``client_order_id`` reaches the venue at most once (Spec 33 D9, D11).
+
+``<home>/connectors/<connector>-<account>.sends.jsonl`` (0600) holds one line per id the service
+handed to a connector. The service reads it and appends to it only while it holds the account
+lock, and the line is on disk (``fsync``) before ``connector.submit`` runs. So a repeat from
+another process on the same home, after a restart, or after a sender was killed at any point
+finds the id and is never sent again, and the daily caps count it. The reach is that one home and
+that one ``<connector>:<account>`` name: another home, machine or account name on the same venue
+account keeps its own journal (Spec 33 section 5.6).
+
+A line is ``{"v": 1, "client_order_id", "at", "order_value", "request"}``: ``at`` is the service
+clock (its UTC day is the cap day), ``order_value`` the trusted value the caps add up (a decimal
+string or ``null``) and ``request`` the order document (``null`` on a line written by hand during
+a recovery: that id is held, its content is unknown). The reader is strict: a line that is not
+complete JSON of this shape, a version other than 1 or a last line without its newline makes it
+raise ``ConnectorConfigError`` with ``field = "send_journal"``, and nothing is sent. Nothing ever
+rewrites or truncates the file.
+
+The audit rows of an older home (written before this file existed) still hold their ids: a
+``submit`` row with ``sent: true`` reserves its id with the row's request and order value.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any, Final
+
+from vector_trading.connectors.errors import ConnectorConfigError
+from vector_trading.connectors.models import OrderRequest
+from vector_trading.services.bots.audit import format_audit_timestamp
+
+__all__ = [
+    "JOURNAL_VERSION",
+    "Reservation",
+    "SendJournal",
+    "reservations",
+    "same_order",
+    "stored_ack",
+]
+
+JOURNAL_VERSION: Final = 1
+_KEYS: Final = frozenset({"v", "client_order_id", "at", "order_value", "request"})
+_RECOVERY: Final = (
+    "Nothing was sent. Do not delete or empty the journal: it is what keeps each order id from "
+    "being sent twice. Halt the account, keep a copy of the file, reconcile with open_orders and "
+    "fills_since, then repair the line as Spec 33 section 5.6 describes."
+)
+
+
+@dataclass(frozen=True)
+class Reservation:
+    """One id the service handed to a connector, or that an older audit row shows as sent."""
+
+    client_order_id: str
+    at: str
+    order_value: Decimal | None
+    request: Mapping[str, Any] | None
+
+
+def _unusable(path: Path, problem: str) -> ConnectorConfigError:
+    return ConnectorConfigError(
+        f"the send journal {path.name} {problem}. {_RECOVERY}", field="send_journal"
+    )
+
+
+def _value(raw: Any) -> Decimal | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("order_value is not a decimal string")
+    number = Decimal(raw)
+    if not number.is_finite():
+        raise ValueError("order_value is not finite")
+    return number
+
+
+def _parse(raw: bytes) -> Reservation:
+    row = json.loads(raw.decode("utf-8"))
+    if not isinstance(row, dict):
+        raise ValueError("not an object")
+    if row.get("v") != JOURNAL_VERSION:
+        raise LookupError(str(row.get("v")))
+    if set(row) != _KEYS:
+        raise ValueError("unexpected keys")
+    order_id = row["client_order_id"]
+    at = row["at"]
+    request = row["request"]
+    if not isinstance(order_id, str) or not order_id or not isinstance(at, str) or not at:
+        raise ValueError("client_order_id and at must be strings")
+    if request is not None and not isinstance(request, dict):
+        raise ValueError("request must be an object or null")
+    return Reservation(order_id, at, _value(row["order_value"]), request)
+
+
+class SendJournal:
+    """The send journal of one account; the caller holds the account lock around every call."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def read(self) -> dict[str, Reservation]:
+        """Every reserved id with its first line; ``ConnectorConfigError`` when unusable."""
+        try:
+            data = self.path.read_bytes()
+        except FileNotFoundError:
+            return {}
+        except OSError as exc:
+            raise _unusable(self.path, f"cannot be read ({type(exc).__name__})") from None
+        if data and not data.endswith(b"\n"):
+            raise _unusable(self.path, "ends in a partial line (a write was cut off)")
+        found: dict[str, Reservation] = {}
+        for number, raw in enumerate(data.splitlines(), start=1):
+            try:
+                item = _parse(raw)
+            except LookupError as exc:
+                raise _unusable(
+                    self.path, f"line {number} has version {exc}; this vth reads version 1"
+                ) from None
+            except (ValueError, InvalidOperation, UnicodeDecodeError):
+                raise _unusable(self.path, f"line {number} is not a complete entry") from None
+            found.setdefault(item.client_order_id, item)
+        return found
+
+    def reserve(
+        self, client_order_id: str, at: datetime, order_value: Decimal | None, request: Any
+    ) -> None:
+        """Append one line and ``fsync`` it; ``ConnectorConfigError`` when that fails.
+
+        The caller has just read the file cleanly under the same lock, so the file ends in a
+        newline; the last byte is checked again so an append never joins a partial line.
+        """
+        entry = {
+            "v": JOURNAL_VERSION,
+            "client_order_id": client_order_id,
+            "at": format_audit_timestamp(at),
+            "order_value": None if order_value is None else str(order_value),
+            "request": request,
+        }
+        line = (json.dumps(entry, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
+        try:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            created = not self.path.exists()
+            descriptor = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+        except OSError as exc:
+            raise _unusable(self.path, f"cannot be opened ({type(exc).__name__})") from None
+        try:
+            size = os.fstat(descriptor).st_size
+            if size and os.pread(descriptor, 1, size - 1) != b"\n":
+                raise _unusable(self.path, "ends in a partial line (a write was cut off)")
+            view = memoryview(line)
+            while view:
+                written = os.write(descriptor, view)
+                view = view[written:]
+            os.fsync(descriptor)
+        except OSError as exc:
+            raise _unusable(self.path, f"cannot be written ({type(exc).__name__})") from None
+        finally:
+            os.close(descriptor)
+        if os.name == "posix":
+            with contextlib.suppress(OSError):
+                self.path.chmod(0o600)
+            if created:
+                _fsync_directory(self.path.parent)
+
+
+def _fsync_directory(path: Path) -> None:
+    try:
+        descriptor = os.open(path, os.O_RDONLY)
+    except OSError as exc:
+        raise _unusable(path, f"folder cannot be synced ({type(exc).__name__})") from None
+    try:
+        os.fsync(descriptor)
+    except OSError as exc:
+        raise _unusable(path, f"folder cannot be synced ({type(exc).__name__})") from None
+    finally:
+        os.close(descriptor)
+
+
+def _legacy_value(row: Mapping[str, Any]) -> Decimal | None:
+    raw = (row.get("risk") or {}).get("order_value")
+    if raw is None:
+        return None
+    try:
+        number = Decimal(str(raw))
+    except InvalidOperation:
+        return None
+    return number if number.is_finite() else None
+
+
+def reservations(
+    journal: Mapping[str, Reservation], audit_rows: Iterable[Mapping[str, Any]]
+) -> dict[str, Reservation]:
+    """The journal's ids, plus every id an older audit row shows as sent and the journal lacks."""
+    found = dict(journal)
+    for row in audit_rows:
+        if row.get("action") != "submit" or not row.get("sent"):
+            continue
+        order_id = str(row.get("client_order_id") or "")
+        if not order_id or order_id in found:
+            continue
+        request = row.get("request")
+        found[order_id] = Reservation(
+            order_id,
+            str(row.get("at", "")),
+            _legacy_value(row),
+            request if isinstance(request, dict) else None,
+        )
+    return found
+
+
+def stored_ack(audit_rows: Iterable[Mapping[str, Any]], client_order_id: str) -> dict[str, Any]:
+    """The venue's first acknowledgement of ``client_order_id`` in the audit, or ``{}``."""
+    for row in audit_rows:
+        if row.get("action") != "submit" or row.get("dry_run"):
+            continue
+        if row.get("client_order_id") != client_order_id:
+            continue
+        result = row.get("result")
+        if isinstance(result, dict) and result.get("status") and result.get("submitted_at"):
+            return dict(result)
+    return {}
+
+
+def same_order(stored: Mapping[str, Any], request: OrderRequest) -> bool:
+    """Whether a reserved order document is ``request`` in every field but the id.
+
+    Decimals compare by value (``100`` equals ``100.0``); a document that is not a valid order
+    is never the same order.
+    """
+    values = dict(stored)
+    try:
+        for name in ("qty", "limit_price"):
+            if values.get(name) is not None:
+                values[name] = Decimal(str(values[name]))
+        other = OrderRequest(**values)
+    except (TypeError, ValueError, InvalidOperation):
+        return False
+    return other.content_key() == request.content_key()
