@@ -218,10 +218,15 @@ def definitions() -> list[dict[str, Any]]:
 
 def listed(key: ExportKey, act: ActStore | None, caller: Caller | None) -> bool:
     """Whether ``tools/list`` shows the acting tools: a store, a local caller without
-    ``Origin`` and an active grant of the key."""
+    ``Origin`` and an active grant of the key. A store that cannot be read lists nothing,
+    so the read-only tools stay as they are; only the exception type is logged."""
     if act is None or caller is None or not caller.local or caller.origin is not None:
         return False
-    return bool(act.grants(key_id=key.id))
+    try:
+        return bool(act.grants(key_id=key.id))
+    except Exception as exc:
+        logger.warning("export act store unreadable while listing: %s", type(exc).__name__)
+        return False
 
 
 # ---------------------------------------------------------------------------------- results

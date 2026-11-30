@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import threading
 from typing import Any, NoReturn
 
@@ -28,6 +29,7 @@ from vector_trading.services.export_keys import ExportKey
 from vector_trading.version import __version__
 
 router = APIRouter(prefix="/export", tags=["export"])
+logger = logging.getLogger(__name__)
 
 #: The largest request body read, in bytes.
 MAX_BODY = 64 * 1024
@@ -76,17 +78,23 @@ def _caller(request: Request) -> Caller:
 
 
 def _act(request: Request) -> ActStore | None:
-    """The app's act store, made on first use beside the key store that ``require_key`` read."""
+    """The app's act store, made on first use beside the key store that ``require_key`` read;
+    ``None`` when it cannot be made."""
     state = request.app.state
     with _ACT_LOCK:
         store = getattr(state, "export_act", None)
         if isinstance(store, ActStore):
             return store
-        auth = export_auth_for(request.app)
-        keys = auth.get_key_store()
-        if keys is None:
+        try:
+            auth = export_auth_for(request.app)
+            keys = auth.get_key_store()
+            if keys is None:
+                return None
+            store = ActStore(auth.path.parent / _ACT_FILE, keys, auth.now)
+        except Exception as exc:
+            # No store: the acting tools are not listed and an acting call is refused.
+            logger.warning("export act store not available: %s", type(exc).__name__)
             return None
-        store = ActStore(auth.path.parent / _ACT_FILE, keys, auth.now)
         state.export_act = store
         return store
 

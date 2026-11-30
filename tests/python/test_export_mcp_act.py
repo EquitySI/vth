@@ -886,3 +886,16 @@ def test_the_calls_row_keeps_the_peer(granted: Env) -> None:
     granted.refused("propose_order", ORDER, "ACT_NOT_LOCAL", caller=Caller("::1", False, None))
     granted.refused("list_proposals", {}, "ACT_NOT_LOCAL", caller=Caller("a b\x1b", False, None))
     assert [row.peer for row in granted.rows()] == ["127.0.0.1", "::1", "invalid"]
+
+
+def test_a_store_that_cannot_be_read_lists_the_seven(granted: Env) -> None:
+    granted.act.path.write_bytes(b"not a database " * 64)
+    granted.act._ready = False
+    for era in ERAS:
+        assert granted.names(era=era) == SEVEN
+    method = "server/discover"
+    _status, body = granted.rpc(method)
+    assert body["result"]["instructions"] == INSTRUCTIONS
+    result = granted.call("propose_order", ORDER)
+    assert result["isError"] is True
+    assert "structuredContent" not in result
