@@ -63,6 +63,12 @@ from types import TracebackType
 from typing import Any, Final, TypeVar
 
 from vector_trading.connectors import registry, valuation
+from vector_trading.connectors.audit_scan import (
+    DamagedLine,
+    damage_refusal,
+    read_audit,
+    unchecked,
+)
 from vector_trading.connectors.auth import AuthMachine
 from vector_trading.connectors.base import Connector
 from vector_trading.connectors.credentials import (
@@ -499,7 +505,27 @@ class ConnectorService:
 
     def _held(self, ref: AccountRef) -> dict[str, Reservation]:
         """Every id this home ever handed to the connector; ``CONNECTOR_CONFIG`` when unusable."""
-        return reservations(self.send_journal(ref.key).read(), self.audit(ref.key).read())
+        return self._holdings(ref)[0]
+
+    def _holdings(
+        self, ref: AccountRef
+    ) -> tuple[dict[str, Reservation], list[DamagedLine], dict[str, Reservation]]:
+        """The held ids, the damaged audit lines no person has checked, and the journal.
+
+        An id still readable in a damaged line is held too, checked or not (section 5.6).
+        """
+        journal = self.send_journal(ref.key).read()
+        scan = read_audit(self.audit(ref.key).path)
+        held = reservations(journal, scan.rows)
+        for line in scan.damaged:
+            for order_id in line.ids:
+                held.setdefault(order_id, Reservation(order_id, "", None, None))
+        damaged = unchecked(scan, self._checked_path(ref)) if scan.damaged else []
+        return held, damaged, journal
+
+    def _checked_path(self, ref: AccountRef) -> Path:
+        """``<connector>-<account>.audit-checked.jsonl``: written by hand only, never by code."""
+        return self.root / f"{ref.connector}-{ref.account}.audit-checked.jsonl"
 
     def _lock(self, key: str) -> asyncio.Lock:
         lock = self._locks.get(key)
@@ -1317,12 +1343,17 @@ class ConnectorService:
             )
 
         try:
-            held = self._held(ref)
+            held, damaged, journal = self._holdings(ref)
         except ConnectorConfigError as error:
-            check("send_journal", False, str(error), error)
+            check(error.field or "send_journal", False, str(error), error)
             return
         sent_ids, sent_value, unvalued = self._held_today(held, self._clock())
         repeat = request.client_order_id in held
+        if damaged and request.client_order_id not in journal:
+            refusal = damage_refusal(
+                self.audit(ref.key).path, self._checked_path(ref), request.client_order_id, damaged
+            )
+            check("order_audit", False, f"{len(damaged)} damaged audit line(s)", refusal)
         if document.max_orders_per_day is not None:
             count = len(sent_ids) + (0 if repeat else 1)
             check(
@@ -1398,9 +1429,15 @@ class ConnectorService:
         """
         order_id = request.client_order_id
         try:
-            held = self._held(ref)
+            held, damaged, journal = self._holdings(ref)
         except ConnectorConfigError as error:
-            check("send_journal", False, str(error), error)
+            check(error.field or "send_journal", False, str(error), error)
+            return None
+        if damaged and order_id not in journal:
+            refusal = damage_refusal(
+                self.audit(ref.key).path, self._checked_path(ref), order_id, damaged
+            )
+            check("order_audit", False, f"{len(damaged)} damaged audit line(s)", refusal)
             return None
         first = held.get(order_id)
         if first is None:

@@ -132,6 +132,7 @@ failing check named in `details.guard` (or `details.field`):
 | `order_value` | `qty x` the trusted price at most the cap. |
 | `max_orders_per_day`, `max_notional_per_day` | The optional daily caps (UTC day). |
 | `send_journal` | The account's send journal reads and writes cleanly; listed only when it fails, and then nothing is sent (Spec 33 section 5.6). |
+| `order_audit` | For an id the send journal does not hold: every line of the order audit is a complete row, or a person has checked it. Listed only when it fails, and then this call sends nothing (Spec 33 section 5.6). |
 
 So a `SANDBOX` account sends with a cap and without `live_enabled`, and a `LIVE` account needs
 `live_enabled` **and** the cap. Enabling a `LIVE` account also needs `--live --i-understand-live-risk`.
@@ -153,7 +154,24 @@ the first send, so check the venue (`orders`, `fills`) for the current status. A
 answer is `ORDER_UNKNOWN` and the same id with different content is `ORDER_DUPLICATE`: reconcile at the
 venue first, and use a new id only once the venue shows no order for this one. This holds for one
 `$VT_HOME` and one `<connector>:<account>` name; another home, another machine or a second account
-name on the same venue account is not covered (Spec 33 section 5.6). The bundled `fake`, a test
+name on the same venue account is not covered (Spec 33 section 5.6).
+
+A home from before the send journal holds its sent ids only in the order audit. While a line of
+`<connector>-<account>.orders.jsonl` is damaged (cut by a crash, joined to the next row, not one
+JSON row) and nobody has checked it, every real submit of an id the journal does not hold fails
+with `CONNECTOR_CONFIG`, `details.field = "order_audit"`: that call sends nothing, and its
+message and `details.damaged` give each line's number and SHA-256. Never edit, empty or delete the
+audit or the journal. To clear it: `vth connectors halt`, check at the venue with
+`vth connectors orders` and `fills`, add one line per damaged line by hand to
+`$VT_HOME/connectors/<connector>-<account>.audit-checked.jsonl`, then `resume`:
+
+```json
+{"v": 1, "line": 3, "sha256": "<the 64 hex digits from the error>", "note": "checked at the venue"}
+```
+
+Only an exact line matching both the number and the hash clears that line; no command writes this
+file. An id still readable in a damaged line stays held (`ORDER_UNKNOWN`). A deleted audit line
+cannot be detected (Spec 33 section 5.6). The bundled `fake`, a test
 double not for real money, persists orders, fills and the authenticated flag under `$VT_HOME`.
 
 With the fake values below (safe on the command line only because they are fake):
