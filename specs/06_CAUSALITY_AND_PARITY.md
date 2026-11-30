@@ -111,6 +111,10 @@ reach the next evaluation, so the comparison of section 3.1 compares two indepen
   registered (`register_alpha`, `register_ta`) while its own module's body runs, the module file
   is read and kept for that function only when it compiles to exactly the code object of that
   body, found on the call stack (for a module pytest imported, after pytest's assertion rewrite).
+  Every reading of a module's text for the check (the proof, the comparison with the file, what is
+  sent) decodes it as Python's import does: by its coding cookie or byte order mark, UTF-8
+  otherwise, with universal newlines, so CRLF files, a UTF-8 byte order mark and a declared
+  encoding such as latin-1 load as they do in the parent.
   That covers every line of the module: constants, default values, helpers, operators. The parent
   sends that text only when the file still holds it, when every function sent from that module
   name came from the same text, and when the text compiles to the registered function's code; the
