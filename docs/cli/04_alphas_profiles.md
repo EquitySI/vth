@@ -178,9 +178,11 @@ The checks, each reporting the line number:
 
 | Check | Violation |
 |---|---|
-| Imports | An `import` or `from ... import` of a module outside `vector_trading`, `math`, `typing`, `__future__` |
+| Imports | An `import` or `from ... import` of a module outside `math`, `typing`, `__future__`, `vector_trading` and `vector_trading.ta` |
+| Alpha surface | A name of `vector_trading` other than `DataFrame`, `Series`, `register_alpha`, `register_ta`, `ta` and `get_alpha` (only as `get_alpha(name).bind(...)`), or of `ta` other than its operators, `Series`, `register_ta` and the guard `"ts_x" not in ta.CUSTOM` |
 | Calls | `eval`, `exec`, `compile`, `open`, `__import__`, `globals`, `getattr` on a module |
 | Attributes | Access to attributes starting with `_` on `vector_trading` objects |
+| Dunder names | Binding a `__dunder__` name such as `__name__` (a method of a class may be one) |
 
 It is a lint, **not a security boundary**. A missing file is a `CONFIG_ERROR` ("file not found")
 **[proposed]**.
