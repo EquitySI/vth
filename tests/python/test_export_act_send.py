@@ -181,6 +181,7 @@ async def ready(ctx: Ctx, *, mode: str = "send", **over: Any) -> str:
         "max_order_value": "1000",
         "max_orders_per_day": 50,
         "max_notional_per_day": "100000",
+        "caps_currency": "USDT",
     }
     caps.update(over.pop("caps", {}))
     async with ctx.service() as svc:
@@ -815,7 +816,9 @@ async def test_a_live_account_is_refused_again_after_the_code(tmp_path: Path) ->
 async def make_live(ctx: Ctx) -> None:
     async with ctx.service() as svc:
         await svc.remove_account(ACCOUNT)
-        svc.add_account(ACCOUNT, environment="live", fields=CREDS, max_order_value="1000")
+        svc.add_account(
+            ACCOUNT, environment="live", fields=CREDS, max_order_value="1000", caps_currency="USDT"
+        )
 
 
 def rewrite_body(ctx: Ctx, proposal_id: str, body: dict[str, Any], value: str | None) -> None:
