@@ -279,7 +279,7 @@ has a stable key order, because it is hashed.
 | `MarketProfile` | `vt-core/src/profile.rs` | [07](07_MARKET_PROFILES.md) |
 | `RiskConfig` | `vt-core/src/risk/config.rs` | [09](09_RISK_AND_WEIGHT_PIPELINE.md) |
 | `BacktestConfig` | `vt-core/src/sim/config.rs` | [10](10_BACKTEST_ENGINE.md) |
-| `OptimizeConfig` | `vt-app/src/optimize/runner.rs` | [12](12_OPTIMIZATION_AND_SNAPSHOTS.md) |
+| `OptimizeConfig` | `vector_trading/services/optimize.py` | [12](12_OPTIMIZATION_AND_SNAPSHOTS.md) |
 
 They are Rust structs with `serde`; defaults and validation exist once, in Rust. Python users get
 the same classes through `_core` (constructed from keyword arguments or `from_dict`).
