@@ -642,6 +642,137 @@ async def test_an_interruption_while_judging_still_records_unknown(
     assert state(ctx, p.id) == "UNKNOWN"
 
 
+def unknown_shown(ctx: Ctx) -> bool:
+    """Whether ``show`` got the UNKNOWN line and both reconcile commands, in that order."""
+    lead = "UNKNOWN: the order may be at the venue. It is never sent again. Check it with:"
+    return f"{lead}\n  {RECONCILE[0]}\n  {RECONCILE[1]}" in ctx.shown
+
+
+@sync
+async def test_an_interrupted_order_shows_unknown_and_the_reconcile_commands(
+    tmp_path: Path,
+) -> None:
+    ctx = Ctx(tmp_path, raise_after_submit=KeyboardInterrupt())
+    await ready(ctx)
+    p = propose(ctx)
+    with pytest.raises(KeyboardInterrupt):
+        await confirm(ctx, p.id)
+    assert state(ctx, p.id) == "UNKNOWN"
+    assert unknown_shown(ctx)
+    assert ctx.requests() == [f"submit mcp-{p.id}"]
+
+
+@sync
+async def test_an_interrupted_cancel_shows_unknown_and_the_reconcile_commands(
+    tmp_path: Path,
+) -> None:
+    ctx = Ctx(tmp_path)
+    await ready(ctx)
+    p = propose(ctx)
+    await confirm(ctx, p.id)
+    c = propose_cancel(ctx, p.id)
+    ctx.venue.plan["raise_after_cancel"] = asyncio.CancelledError()
+    with pytest.raises(asyncio.CancelledError):
+        await confirm(ctx, c.id)
+    assert state(ctx, c.id) == "UNKNOWN"
+    assert unknown_shown(ctx)
+    assert ctx.requests() == [f"submit mcp-{p.id}", f"cancel mcp-{p.id}"]
+
+
+@sync
+async def test_an_interruption_while_judging_shows_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = Ctx(tmp_path)
+    await ready(ctx)
+    p = propose(ctx)
+
+    def interrupted(*args: Any) -> Any:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(act_send, "reservations", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        await confirm(ctx, p.id, before_code=lambda: ctx.service().halt(ACCOUNT))
+    assert state(ctx, p.id) == "UNKNOWN"
+    assert unknown_shown(ctx)
+    assert ctx.requests() == []
+
+
+@pytest.mark.parametrize("gone", [OSError("the terminal is gone"), KeyboardInterrupt()])
+@sync
+async def test_a_terminal_that_fails_to_show_unknown_changes_nothing(
+    tmp_path: Path, gone: BaseException
+) -> None:
+    ctx = Ctx(tmp_path, raise_after_submit=asyncio.CancelledError())
+    await ready(ctx)
+    p = propose(ctx)
+
+    def show(text: str) -> None:
+        if text.startswith("UNKNOWN"):
+            raise gone
+        ctx.shown.append(text)
+
+    svc = ctx.service()
+    async with svc:
+        with pytest.raises(asyncio.CancelledError):
+            await act_send.confirm(
+                ctx.store, svc, p.id, read_code=lambda _p: ctx.store.code(p.id), show=show,
+                clock=ctx.clock,
+            )  # fmt: skip
+    assert state(ctx, p.id) == "UNKNOWN"
+    assert ctx.store.get(p.id).outcome == {  # type: ignore[union-attr]
+        "code": "INTERRUPTED",
+        "message": act_send._UNKNOWN_MESSAGE,
+    }
+    assert ctx.requests() == [f"submit mcp-{p.id}"]
+
+
+@sync
+async def test_unknown_is_shown_even_when_recording_it_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = Ctx(tmp_path, raise_after_submit=asyncio.CancelledError())
+    await ready(ctx)
+    p = propose(ctx)
+    real = ctx.store.finish
+
+    def finish(proposal_id: str, outcome_state: str, outcome: Any) -> Proposal:
+        if outcome_state == "UNKNOWN":
+            raise sqlite3.OperationalError("database is locked")
+        return real(proposal_id, outcome_state, outcome)
+
+    monkeypatch.setattr(ctx.store, "finish", finish)
+    with pytest.raises(sqlite3.OperationalError) as info:
+        await confirm(ctx, p.id)
+    assert isinstance(info.value.__context__, asyncio.CancelledError)
+    assert unknown_shown(ctx)
+    assert state(ctx, p.id) not in ("SENT", "FAILED")
+    assert ctx.requests() == [f"submit mcp-{p.id}"]
+
+
+@pytest.mark.parametrize("line", [b"plain text line\n", b"[1, 2, 3]\n"])
+@sync
+async def test_an_audit_line_that_is_not_a_json_object_gives_unknown(
+    tmp_path: Path, line: bytes
+) -> None:
+    ctx = Ctx(tmp_path)
+    await ready(ctx)
+    p = propose(ctx)
+    path = ctx.service().audit(ACCOUNT).path
+
+    def halt_and_add_line() -> None:
+        ctx.service().halt(ACCOUNT)
+        with path.open("ab") as handle:
+            handle.write(line)
+
+    done = await confirm(ctx, p.id, before_code=halt_and_add_line)
+    rows = [json.loads(r) for r in path.read_bytes().splitlines() if r.startswith(b"{")]
+    mine = [r for r in rows if r["client_order_id"] == f"mcp-{p.id}" and not r["dry_run"]]
+    assert [r["sent"] for r in mine] == [False]
+    assert done.proposal.state == "UNKNOWN"
+    assert ctx.requests() == []
+
+
 # -- the account, the stored body and the value (F9) -----------------------------------------
 
 
