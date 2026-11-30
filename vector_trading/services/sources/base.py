@@ -13,8 +13,10 @@ import httpx
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import INTERVAL_SECONDS as INTERVAL_SECONDS  # re-exported
 from vector_trading.intervals import STORED as STORED  # re-exported
+from vector_trading.product import PUBLIC_REPOSITORY
+from vector_trading.version import __version__
 
-USER_AGENT = "vector-trading/0.1 (research; +https://github.com/EquitySI/vth-oss)"
+USER_AGENT = f"vth/{__version__} (research; +https://github.com/{PUBLIC_REPOSITORY})"
 
 
 @dataclass(frozen=True)

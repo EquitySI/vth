@@ -10,3 +10,6 @@ LEGACY_TUI_PROG: Final = "pbt-tui"
 ALIAS_UNTIL: Final = "0.3.0"
 REPOSITORY: Final = "EquitySI/vth"
 LEGACY_REPOSITORIES: Final = ("EquitySI/vector-trading",)
+PUBLIC_REPOSITORY: Final = "EquitySI/vth-oss"
+PUBLIC_EXEC_CONTRIB_REPOSITORY: Final = "EquitySI/vth-exec-contrib-oss"
+PUBLIC_CONNECTOR_CONTRIB_REPOSITORY: Final = "EquitySI/vth-connector-contrib-oss"
