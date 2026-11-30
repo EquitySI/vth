@@ -18,6 +18,7 @@ import { NewAlpha } from "./pages/NewAlpha";
 import { Ohlcv } from "./pages/Ohlcv";
 import { Optimize } from "./pages/Optimize";
 import { Paper } from "./pages/Paper";
+import { Plugins } from "./pages/Plugins";
 import { Overview } from "./pages/Overview";
 import { Profiles } from "./pages/Profiles";
 import { RunDetail } from "./pages/RunDetail";
@@ -54,6 +55,7 @@ const router = createBrowserRouter([
       { path: "/optimize/:id", element: <Optimize /> },
       { path: "/paper", element: <Paper /> },
       { path: "/connectors", element: <Connectors /> },
+      { path: "/plugins", element: <Plugins /> },
       { path: "/connections", element: <Connections /> },
       { path: "/runs", element: <Runs /> },
       { path: "/runs/:id", element: <RunDetail /> },
