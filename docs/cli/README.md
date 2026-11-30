@@ -30,6 +30,7 @@ has today.
 | Inspect, validate, convert, download and refresh data | [05_data.md](05_data.md) |
 | `ta list`, `metrics list`, `version`, and the later `ui`, `signal`, `paper` | [06_misc_and_later.md](06_misc_and_later.md) |
 | Slice one parent order and send it through the connector service | [13_exec.md](13_exec.md) |
+| List, install, update or remove the plugin packages for connectors and execution | [14_plugins.md](14_plugins.md) |
 | Know the exact JSON fields and types of every document | [07_json_schemas.md](07_json_schemas.md) |
 | Build the CLI: modules, function shapes, build order, tests, definition of done | [08_implementation_guide.md](08_implementation_guide.md) |
 | Use the CLI as an agent: recipes, parsing, error handling | [09_agent_cookbook.md](09_agent_cookbook.md) |
@@ -93,7 +94,12 @@ vth
 ├── ui                              Start the web UI                              M4   -> 06
 ├── signal                          Target weights and order intents, one shot    M5   -> 06
 ├── paper                           Paper trading: start, status, pause, resume, stop   M5 -> 06
-└── exec run                        Slice one parent order through the service   M6   -> 13
+├── exec run                        Slice one parent order through the service   M6   -> 13
+└── plugins
+    ├── list                        Plugin packages, their source and status      M6   -> 14
+    ├── install <name>              From an https git URL or a folder (terminal)  M6   -> 14
+    ├── update <name>               From the same source (terminal)               M6   -> 14
+    └── remove <name>               Uninstall (terminal)                          M6   -> 14
 ```
 
 ## 4. The four promises of the CLI
