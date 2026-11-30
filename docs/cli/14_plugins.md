@@ -85,22 +85,40 @@ Restart vth serve, the desktop app and any paper, live or exec run to load the c
 
 ## 5. Git sign-in and pip settings
 
-vth runs your own `git` and `pip` with your settings: your proxy, your git credential helper and
-hooks, and your pip index and configuration work as in any git or pip command. git never prompts
-for a password here; sign in to the host with your credential helper first.
+vth runs your own `git` (2.43 or newer) and `pip` with your settings: your proxy, your git
+credential helper, hooks and filters, and your pip index and configuration work as in any git or
+pip command. git never prompts for a password here; sign in to the host with your credential
+helper first.
+
+pip builds exactly the commit vth read. vth gives pip the commit as `<commit>^0`, which no branch
+or tag can be named, and git reads the attributes of pip's checkout (`.gitattributes`) from that
+commit, not from the default branch pip checks out first. vth's own git calls read no repository
+attributes. git variables that point at another repository (`GIT_DIR`, `GIT_WORK_TREE`,
+`GIT_OBJECT_DIRECTORY` and the rest of `git rev-parse --local-env-vars`, and `GIT_NAMESPACE`) are
+not passed on, and git does not download bundles a server offers (`transfer.bundleURI=false`).
 
 vth refuses, and says why:
 
 * **Redirects.** A URL that redirects, such as a renamed repository: type the URL it redirects to.
 * **Rewritten URLs.** A URL that your `url.<base>.insteadOf` setting rewrites: vth fetches only the
   URL you type.
-* **Submodules.** A repository with submodules: a submodule can fetch from other hosts.
+* **Submodules.** A repository with submodules (or a `.gitmodules` in any letter case): a
+  submodule can fetch from other hosts.
 * **Git LFS files**, at the commit or on the default branch, which pip checks out first.
 * **Other protocols.** git may use https only.
+* **A commit on no branch or tag.** pip's clone holds only the branches and tags, so it could not
+  check that commit out.
 * **Builds other than setuptools alone.** `pyproject.toml` must say
   `requires = ["setuptools>=77"]` (an upper bound may follow) and
   `build-backend = "setuptools.build_meta"`, with no `backend-path`, and the source has no
   `setup.py` or `setup.cfg`. Any other build can make pip fetch other packages or URLs.
+* **A `pyproject.toml` pip could read differently.** It must be a plain file, not a link or a
+  folder. No other top-level name may read as `pyproject.toml`, `setup.py`, `setup.cfg` or
+  `.gitmodules` on a disk that ignores letter case (macOS by default), such as `SETUP.PY` or a
+  second `PyProject.toml`. No git attribute may change it on checkout (`ident`,
+  `working-tree-encoding` or a `filter`, from the commit's `.gitattributes` or your own
+  attribute files). Line-end conversion (`eol`, `core.autocrlf`) is allowed: it cannot change
+  what vth checks.
 
 vth's own `VT_*` variables, which can hold connector credentials, are kept from git, pip, the build
 and the check. Your other environment variables are not.
@@ -110,7 +128,7 @@ and the check. Your other environment variables are not.
 Changes are refused on Windows. Install with the Python of vth's environment, then check:
 
 ```text
-python -m pip install --no-deps "vector-trading-exec @ git+https://<host>/<owner>/<repo>@<commit>"
+python -m pip install --no-deps "vector-trading-exec @ git+https://<host>/<owner>/<repo>@<commit>^0"
 vth plugins list
 ```
 
