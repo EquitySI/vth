@@ -91,7 +91,7 @@ and fees are not counted.
 The bar epoch is part of the id, so restarting inside one bar repeats the ids. Within one `$VT_HOME`
 and one `<connector>:<account>` name, the connector service hands each id to the venue at most once
 (Spec 33 section 5.6). An identical repeat gets the first acknowledgement with `duplicate: true`; its
-`status` is the one the venue gave at the first send, so check the venue (`pbt connectors orders`,
+`status` is the one the venue gave at the first send, so check the venue (`vth connectors orders`,
 `fills`) for the current status. A repeat whose first send has no recorded answer is `ORDER_UNKNOWN`
 and the same id with different content is `ORDER_DUPLICATE`; for both, reconcile at the venue first
 and use a new id only once the venue shows no order for this one. The bundled `fake` keeps its order
