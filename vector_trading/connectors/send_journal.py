@@ -250,9 +250,11 @@ def counted_sends(
     Each journal line is one send. Each audit ``submit`` row with ``sent: true`` is one send
     too: an older release could resend an id the venue had rejected, and each time reached the
     venue. The one row left out is the row this release wrote for a journal line's own send:
-    for an id the journal holds, the first such row whose ``at`` is not before the line's. A
-    row before the line (an older release's, the id entering the journal later by a repair)
-    or a further row after it (an older release sharing the home) still counts.
+    for an id the journal holds, the first row not before the line whose ``order_value`` and
+    order content equal the line's. This release writes both from one request and one value,
+    whatever the outcome. A row that differs counts: an older release's resend, or a row after
+    a hand-written line (it has no request). An identical resend by an older release after
+    this release died between its line and its row cannot be told apart and is left out.
     """
     found = list(journal.values())
     matched: set[str] = set()
@@ -263,12 +265,39 @@ def counted_sends(
         if not order_id:
             continue
         at = str(row.get("at", ""))
+        value = _legacy_value(row)
         line = journal.get(order_id)
-        if line is not None and order_id not in matched and at >= line.at:
+        if line is not None and order_id not in matched and _own_row(line, row, at, value):
             matched.add(order_id)
             continue
-        found.append(Reservation(order_id, at, _legacy_value(row), None))
+        found.append(Reservation(order_id, at, value, None))
     return found
+
+
+def _own_row(line: Reservation, row: Mapping[str, Any], at: str, value: Decimal | None) -> bool:
+    """Whether ``row`` can be the row this release wrote for ``line``'s send."""
+    if at < line.at or line.request is None or line.order_value is None or value is None:
+        return False
+    if value != line.order_value:
+        return False
+    request = row.get("request")
+    return isinstance(request, Mapping) and _same_document(line.request, request)
+
+
+def _same_document(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
+    try:
+        other = _order(second)
+    except (TypeError, ValueError, InvalidOperation):
+        return False
+    return same_order(first, other) and other.client_order_id == first.get("client_order_id")
+
+
+def _order(document: Mapping[str, Any]) -> OrderRequest:
+    values = dict(document)
+    for name in ("qty", "limit_price"):
+        if values.get(name) is not None:
+            values[name] = Decimal(str(values[name]))
+    return OrderRequest(**values)
 
 
 def stored_ack(audit_rows: Iterable[Mapping[str, Any]], client_order_id: str) -> dict[str, Any]:
@@ -290,12 +319,8 @@ def same_order(stored: Mapping[str, Any], request: OrderRequest) -> bool:
     Decimals compare by value (``100`` equals ``100.0``); a document that is not a valid order
     is never the same order.
     """
-    values = dict(stored)
     try:
-        for name in ("qty", "limit_price"):
-            if values.get(name) is not None:
-                values[name] = Decimal(str(values[name]))
-        other = OrderRequest(**values)
+        other = _order(stored)
     except (TypeError, ValueError, InvalidOperation):
         return False
     return other.content_key() == request.content_key()
