@@ -33,6 +33,7 @@ from vector_trading.errors import (
     ConfigError,
     DuplicateAlphaError,
 )
+from vector_trading.fence import alpha_on_stack
 from vector_trading.host import recipe as recipe_mod
 from vector_trading.host.import_check import _ALPHA_MODULE
 from vector_trading.host.import_check import check_imports as check_imports
@@ -318,12 +319,7 @@ def _grant_unsafe_imports() -> None:
 
 def _alpha_on_stack() -> bool:
     """True when a frame of alpha code (a module :func:`load_source` made) is on the stack."""
-    frame: types.FrameType | None = sys._getframe(1)
-    while frame is not None:
-        if str(frame.f_globals.get("__name__", "")).startswith(_ALPHA_MODULE):
-            return True
-        frame = frame.f_back
-    return False
+    return alpha_on_stack()
 
 
 def load_source(

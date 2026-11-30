@@ -1,10 +1,12 @@
 """The import check of Spec 11 section 4: an alpha's source is checked before it runs.
 
-Only ``vector_trading``, ``math``, ``typing`` and ``__future__`` may be imported; the banned
-calls and ``_`` attributes are refused, and a module outside the list reached through an
-allowed one counts as an import of it. :func:`import_problems` lists every problem (the lint of
-``services/lint.py``); :func:`check_imports` raises on the first (``registry.load_source``). It
-is a lint, not a sandbox (D-13).
+Only ``math``, ``typing``, ``__future__`` and the alpha surface of ``vector_trading``
+(:data:`ALPHA_SURFACE`, ``vector_trading.ta`` operators) may be imported; the banned calls,
+``_`` attributes and ``__dunder__`` bindings are refused, and a module outside
+the list reached through an allowed one counts as an import of it. :func:`import_problems` lists
+every problem (the lint of ``services/lint.py``); :func:`check_imports` raises on the first
+(``registry.load_source``). It is a lint, not a sandbox (D-13); ``vector_trading.fence`` is its
+run-time half.
 """
 
 from __future__ import annotations
@@ -21,6 +23,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from vector_trading.errors import AlphaImportError
+from vector_trading.fence import ALPHA_MODULE
+from vector_trading.host import surface
+from vector_trading.host.surface import ALPHA_SURFACE as ALPHA_SURFACE
 
 #: The only modules an alpha may import (Spec 11 section 4), by their top-level name.
 ALLOWED_IMPORTS = frozenset({"vector_trading", "math", "typing", "__future__"})
@@ -60,7 +65,7 @@ FRAME_ATTRS = frozenset(
 )  # fmt: skip
 
 #: The name prefix of the module each alpha source runs in (``registry.load_source``).
-_ALPHA_MODULE = "_alpha_"
+_ALPHA_MODULE = ALPHA_MODULE
 
 #: ``str`` methods that read attributes named in their text (``"{0.attr}"``).
 FORMAT_ATTRS = frozenset({"format", "format_map"})
@@ -104,7 +109,8 @@ class ImportProblem:
     column: int
     end_line: int
     end_column: int
-    code: str  # "banned-import" | "banned-call" | "private-access" | "module-access"
+    # "banned-import" | "banned-call" | "private-access" | "module-access" | "dunder-binding"
+    code: str
     message: str
 
 
@@ -259,6 +265,8 @@ class _Checker:
                     f"import of '{module}' is not allowed in an alpha: names starting with _ "
                     "are not part of the alpha API.",
                 )  # fmt: skip
+            elif surface.module_problem(module):
+                self.add(node, "module-access", str(surface.module_problem(module)))
         if isinstance(node, ast.ImportFrom) and node.module:
             owner = _resolve(node.module)
             if owner is None:
@@ -274,12 +282,20 @@ class _Checker:
                         "starting with _ are not part of the alpha API.",
                     )  # fmt: skip
                     continue
+                outside = surface.surface_problem(node.module, alias.name)
+                if outside:
+                    self.add(node, "module-access", outside)
+                    continue
                 self._member_problem(
                     node, _member(owner, alias.name), f"{node.module}.{alias.name}"
                 )
 
     def _star(self, node: ast.ImportFrom, owner: Any) -> None:
         for name in _star_names(owner):
+            outside = surface.surface_problem(str(node.module), name)
+            if outside:
+                self.add(node, "module-access", outside)
+                return
             if self._member_problem(node, _member(owner, name), f"{node.module}.{name}"):
                 return
 
@@ -309,6 +325,8 @@ class _Checker:
     def check_name(self, node: ast.Name, parents: dict[ast.AST, ast.AST]) -> None:
         name = node.id
         if not isinstance(node.ctx, ast.Load):
+            if surface.dunder(name):
+                self._dunder_binding(node, name)
             return
         if name not in BANNED_CALLS and name not in MODULE_CALLS:
             if name.startswith("__") and name.endswith("__") and name not in ALLOWED_DUNDERS:
@@ -340,6 +358,14 @@ class _Checker:
             reason = f"attribute '{attr.value}' is allowed in an alpha only on literal text."
         if reason:
             self.add(node, "private-access", f"{name}(): {reason}")
+            return
+
+    def _dunder_binding(self, node: ast.AST, name: str) -> None:
+        self.add(
+            node, "dunder-binding",
+            f"binding '{name}' is not allowed in an alpha: __dunder__ names belong to Python "
+            "and the host (a method of a class may be one).",
+        )  # fmt: skip
 
     def attribute(self, node: ast.Attribute, parents: dict[ast.AST, ast.AST]) -> None:
         reason = _bad_attribute(node.attr)
@@ -359,6 +385,21 @@ class _Checker:
                 "are read only.",
             )  # fmt: skip
             return
+        for owner in owners:
+            module = getattr(owner, "__name__", "") if isinstance(owner, types.ModuleType) else ""
+            if module == "vector_trading.ta" and node.attr == "CUSTOM":
+                if surface.custom_guard(node, parents.get(node)):
+                    continue
+                self.add(
+                    node, "module-access",
+                    "ta.CUSTOM is allowed in an alpha only as \"ts_x\" not in ta.CUSTOM, the "
+                    "guard before register_ta.",
+                )  # fmt: skip
+                return
+            outside = surface.surface_problem(module, node.attr)
+            if outside:
+                self.add(node, "module-access", outside)
+                return
         for owner in owners:
             if self._member_problem(node, _member(owner, node.attr), ast.unparse(node)):
                 return
@@ -416,6 +457,33 @@ class _Checker:
             "an alpha, not passed, stored or returned.",
         )  # fmt: skip
 
+    def get_alpha(self, node: ast.Name | ast.Attribute, parents: dict[ast.AST, ast.AST]) -> None:
+        """``get_alpha`` only as ``get_alpha(name).bind(...)``: its spec is shared with every
+        other run, so an alpha may not read or change it."""
+        if not isinstance(node.ctx, ast.Load):
+            return
+        registered = _resolve("vector_trading.host.registry")
+        target = getattr(registered, "get_alpha", None)
+        if target is None or not any(v is target for v in self.value(node)):
+            return
+        call = parents.get(node)
+        bind = parents.get(call) if call is not None else None
+        outer = parents.get(bind) if bind is not None else None
+        if (
+            isinstance(call, ast.Call)
+            and call.func is node
+            and isinstance(bind, ast.Attribute)
+            and bind.attr == "bind"
+            and isinstance(outer, ast.Call)
+            and outer.func is bind
+        ):
+            return
+        self.add(
+            node, "module-access",
+            "get_alpha is allowed in an alpha only as get_alpha(name).bind(...)(df): the "
+            "registered alpha is shared with every other run.",
+        )  # fmt: skip
+
     def run(self) -> list[ImportProblem]:
         self.collect()
         parents = {
@@ -440,6 +508,13 @@ class _Checker:
                     f"keyword '{node.arg}' is not allowed in an alpha: names starting with _ "
                     "are not part of the alpha API.",
                 )  # fmt: skip
+            in_class = isinstance(parents.get(node), ast.ClassDef)
+            method = in_class and isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+            for name in surface.bound_names(node):
+                if surface.dunder(name) and not method:
+                    self._dunder_binding(node, name)
+            if isinstance(node, ast.Name | ast.Attribute):
+                self.get_alpha(node, parents)
         return sorted(self.problems, key=lambda p: (p.line, p.column, p.end_line, p.end_column))
 
 

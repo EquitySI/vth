@@ -30,6 +30,7 @@ from typing import Annotated, Any
 import typer
 
 from vector_trading.cli import render
+from vector_trading.fence import refuse_alpha_code
 from vector_trading.product import PROG
 
 #: Exit codes (Spec 13 section 3.4); 5 is a retryable connector or venue failure (Spec 33 C6).
@@ -555,6 +556,7 @@ def _execute(
     if call.mode == "ndjson":
         env.event("start", command=name)
     try:
+        refuse_alpha_code(f"the command '{name}'")  # Spec 11 section 4.2
         result = fn(env, *args, **kwargs)
     except (typer.Exit, typer.Abort, typer.BadParameter):
         raise
