@@ -112,6 +112,8 @@ exists, has its text and JSON form and a test.
 | backtest | `optimize` (`--preview` counts the combinations) | G | S | [x] |
 | runs | `runs list`, `show`, `export`, `delete`, `compare`, `series` (curves and trade pages for charts), `steps` (the ranked combinations of an optimization) | G | | [x] |
 | alphas | `alphas list`, `show`, `new` (`--show` previews), `source`, `save`, `delete`, `lint`, `validate`, `library`, `pool`, `suggest-name` | G | | [x] |
+| alphas | `alphas evals`, `auto-eval` (`on` only by a person: the local web switch or their own terminal; Spec 29 section 9) | G | | [x] |
+| alphas | `alphas eval-run`, `eval-step` (internal: started by `chat send` and the supervisor, not through the gateway; Spec 29 section 9) | | | [x] |
 | editor | `editor complete`, `hover`, `signature` (the alpha editor's language support) | G | | [x] |
 | profiles | `profiles list`, `show`, `validate`, `calendar` | G | | [x] |
 | catalog | `ta list`, `series-api`, `metrics list` (the Rust registry, bound as `_core.metrics_catalog`) | G | | [x] |
