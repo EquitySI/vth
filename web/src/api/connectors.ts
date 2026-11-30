@@ -4,7 +4,7 @@
  *  a query key or storage; the auth and add calls are plain async functions (not cached mutations), so the
  *  values live in the caller's component state for the request only. */
 import { useQuery } from "@tanstack/react-query";
-import { type Envelope, flag, opt, run, unwrapEnvelope } from "./cli";
+import { type Envelope, flag, run, unwrapEnvelope } from "./cli";
 import { transport } from "./transport";
 
 export type FieldKind = "text" | "password" | "secret" | "otp" | "select";
@@ -69,6 +69,8 @@ export interface AccountView {
   max_order_value?: string | null;
   max_orders_per_day?: number | null;
   max_notional_per_day?: string | null;
+  /** The currency the caps are amounts in; `null` (or absent on an older server) until it is set. */
+  caps_currency?: string | null;
   created_at: string;
   updated_at: string;
   halted: boolean;
@@ -117,9 +119,22 @@ export interface Fill {
   fill_id: string; client_order_id: string; symbol: string; side: Side; qty: string; price: string;
   fee: string; fee_currency: string; at: string;
 }
+export type PriceSource = "limit" | "bid" | "ask" | "reference_price";
+/** The service's own valuation (Spec 33 D8). Decimals stay strings exactly as the service wrote them;
+ *  a key an older server leaves out reads as `null`. */
+export interface Risk {
+  ok: boolean;
+  cap?: string | null;
+  currency?: string | null;
+  order_value?: string | null;
+  price?: string | null;
+  price_source?: PriceSource | null;
+  quote?: { bid: string; ask: string; at: string } | null;
+  checks: { name: string; ok: boolean; detail: string }[];
+}
 export interface OrderResult {
   key: string; environment: Environment; dry_run: boolean; would_submit: boolean; request: OrderRequest;
-  risk: { ok: boolean; cap?: string | null; order_value?: string | null; checks: { name: string; ok: boolean; detail: string }[] };
+  risk: Risk;
   problems: { field: string; message: string }[]; ack?: OrderAck | null; duplicate: boolean;
 }
 export interface AuthResult { key: string; authenticated: boolean; step?: AuthStep | null; account: AccountView }
@@ -159,10 +174,23 @@ export const authAccount = (key: string, fields?: Record<string, string>) => {
   return run<AuthResult>([C, "auth", key, ...(body ? ["--fields-file", "-"] : []), "--json"], body);
 };
 
-export const enableAccount = (key: string, maxOrderValue: string, live: boolean) =>
-  run<ChangeResult>([C, "enable", key, "--max-order-value", maxOrderValue, ...flag("live", live), ...flag("i-understand-live-risk", live), "--json"]);
+/** A cap the enable form accepts: a plain non-negative decimal, kept as typed. */
+export const CAP_PATTERN = /^\d+(\.\d+)?$/;
+/** A caps currency the service accepts: 2 to 10 of A-Z and 0-9 (it stores it upper-case). */
+export const CURRENCY_PATTERN = /^[A-Z0-9]{2,10}$/;
+
+/** Each value is checked before it goes out, and goes as `--name=value`, so no typed text can become a flag. */
+export const enableAccount = (key: string, maxOrderValue: string, capsCurrency: string, live: boolean) => {
+  if (!CAP_PATTERN.test(maxOrderValue)) throw new Error(`max order value '${maxOrderValue}' is not a decimal`);
+  if (!CURRENCY_PATTERN.test(capsCurrency)) throw new Error(`caps currency '${capsCurrency}' is not 2 to 10 of A-Z and 0-9`);
+  return run<ChangeResult>([
+    C, "enable", key, `--max-order-value=${maxOrderValue}`, `--caps-currency=${capsCurrency}`,
+    ...flag("live", live), ...flag("i-understand-live-risk", live), "--json",
+  ]);
+};
 export const disableAccount = (key: string) => run<ChangeResult>([C, "disable", key, "--json"]);
-export const haltAccount = (key: string, reason?: string) => run<ChangeResult>([C, "halt", key, ...opt("reason", reason), "--json"]);
+/** The reason goes as one `--reason=text` argument, so typed text cannot become a flag. */
+export const haltAccount = (key: string, reason?: string) => run<ChangeResult>([C, "halt", key, ...(reason ? [`--reason=${reason}`] : []), "--json"]);
 export const resumeAccount = (key: string) => run<ChangeResult>([C, "resume", key, "--json"]);
 export const removeAccount = (key: string) => run<ChangeResult>([C, "remove", key, "--yes", "--json"]);
 
@@ -178,9 +206,9 @@ export async function accountDoctor(key: string): Promise<{ key: string; ok: boo
   return unwrapEnvelope(envelope);
 }
 
-/** A dry run unless `live`; the order goes on stdin. */
-export const submitOrder = (key: string, order: OrderRequest, live: boolean, referencePrice?: string) =>
-  run<OrderResult>([C, "submit", key, "--order", "-", ...flag("live", live), ...opt("reference-price", referencePrice), "--json"], JSON.stringify(order));
+/** A dry run unless `live`; the order goes on stdin. The service prices it; the page passes no price of its own. */
+export const submitOrder = (key: string, order: OrderRequest, live: boolean) =>
+  run<OrderResult>([C, "submit", key, "--order", "-", ...flag("live", live), "--json"], JSON.stringify(order));
 
 export const useConnectors = () => useQuery({ queryKey: keys.list(), queryFn: listConnectors });
 export const useConnectorAccounts = (connector?: string) =>
@@ -191,9 +219,10 @@ export const useAccountFills = (key: string, enabled = true) => useQuery({ query
 export const useAccountDoctor = (key: string) => useQuery({ queryKey: keys.doctor(key), queryFn: () => accountDoctor(key), retry: false });
 export const useInstruments = (key: string, enabled = true) => useQuery({ queryKey: keys.instruments(key), queryFn: () => listInstruments(key), enabled, retry: false });
 
-/** The local mirror of `ORDER_CONSTRAINT` (Spec 33 D10): tick, step, min/max quantity, min notional.
- *  `price` is the limit price, or the reference price of a MARKET order; without one the notional
- *  cannot be valued, exactly as the service's `reference_price` check treats it. */
+/** The local mirror of the parts of `ORDER_CONSTRAINT` (Spec 33 D10) that need no price: tick, step and
+ *  min/max quantity. `price` is the limit price of a LIMIT order. The page values no order: the minimum
+ *  notional needs the trusted price only the service has (a SELL LIMIT is valued at `max(limit, bid)`),
+ *  so the dry run checks it. */
 export function checkOrder(i: Instrument, type: OrderType, qty: string, price: string): { field: string; message: string }[] {
   const problems: { field: string; message: string }[] = [];
   const q = dec(qty);
@@ -205,16 +234,10 @@ export function checkOrder(i: Instrument, type: OrderType, qty: string, price: s
   const tick = dec(i.tick_size);
   const minQty = dec(i.min_qty);
   const maxQty = dec(i.max_qty);
-  const minNotional = dec(i.min_notional);
   if (q && step && step.n > 0n && !divisible(q, step)) problems.push({ field: "qty", message: `quantity must be a multiple of ${i.step_size}` });
   if (q && minQty && cmp(q, minQty) < 0) problems.push({ field: "qty", message: `quantity is below the minimum ${i.min_qty}` });
   if (q && maxQty && maxQty.n > 0n && cmp(q, maxQty) > 0) problems.push({ field: "qty", message: `quantity is above the maximum ${i.max_qty}` });
   if (type === "LIMIT" && p && tick && tick.n > 0n && !divisible(p, tick)) problems.push({ field: "limit_price", message: `price must be a multiple of ${i.tick_size}` });
-  // A MARKET order is valued at the reference price the caller passes, exactly as the service does.
-  if (q && p && minNotional && minNotional.n > 0n) {
-    const notional = { n: q.n * p.n, s: q.s + p.s };
-    if (cmp(notional, minNotional) < 0) problems.push({ field: "qty", message: `order value is below the minimum notional ${i.min_notional}` });
-  }
   return problems;
 }
 
