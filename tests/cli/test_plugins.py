@@ -126,7 +126,7 @@ class Fake:
             out = f"{SHA}\tHEAD\n"
         elif argv[0] == "git" and "ls-tree" in argv:
             out = "100644 blob x\tpyproject.toml\x00100644 blob y\tvector_trading_exec/__init__.py\x00"
-        elif argv[0] == "git" and "show" in argv:
+        elif argv[0] == "git" and argv[3:] == ["cat-file", "blob", "x"]:
             out = PYPROJECT
         elif argv[1:4] == ["-m", "pip", "install"]:
             if "--target" in argv:
