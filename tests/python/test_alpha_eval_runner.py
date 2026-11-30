@@ -30,8 +30,8 @@ from vector_trading.services.settings import Settings, load_settings
 PROBE = """from vector_trading import DataFrame, Series, register_alpha, ta
 
 
-@register_alpha(name="probe"{recipe})
-def probe(df: DataFrame, n: int = 10) -> Series:
+@register_alpha(name="evalprobe"{recipe})
+def evalprobe(df: DataFrame, n: int = 10) -> Series:
     {body}
 """
 RANKED = 'return (ta.cs_rank(df["close"].pct_change(n)) >= {t}) * 1.0'
@@ -53,7 +53,7 @@ def _cli(home: Path, *args: str) -> dict[str, Any]:
 
 @pytest.fixture
 def person(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
-    """A person's home with the sample panel and one stored backtest of ``probe``."""
+    """A person's home with the sample panel and one stored backtest of ``evalprobe``."""
     for name in list(os.environ):
         if name.startswith("VT_"):
             monkeypatch.delenv(name)
@@ -62,11 +62,11 @@ def person(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     (home / "alphas").mkdir(parents=True)
     (home / "alphas" / "probe.py").write_text(_probe(RANKED.format(t=0.5)))
     _cli(home, "data", "sample", "--bars", "400")
-    _cli(home, "backtest", "-a", "probe", "-d", "sample_panel")
+    _cli(home, "backtest", "-a", "evalprobe", "-d", "sample_panel")
     return load_settings({"VT_HOME": str(home)}).ensure()
 
 
-def _turn(settings: Settings, before: str | None, after: str, alpha: str = "probe") -> str:
+def _turn(settings: Settings, before: str | None, after: str, alpha: str = "evalprobe") -> str:
     """A turn with one queued record of ``alpha`` in ``probe.py``, as chat send writes it."""
     home = settings.home
     session = ChatStore(get_db_path(home)).create_session(harness="claude", model="m")
@@ -256,7 +256,7 @@ def test_a_memory_hungry_alpha_fails_with_memory_error(
 
 
 def test_without_a_stored_benchmark_the_record_is_skipped(person: Settings) -> None:
-    text = _probe(RANKED.format(t=0.5)).replace('name="probe"', 'name="fresh"')
+    text = _probe(RANKED.format(t=0.5)).replace('name="evalprobe"', 'name="fresh"')
     turn = _turn(person, None, text, alpha="fresh")
     spawn = Recorder()
     sup.run_turn(person, turn, spawn=spawn)
@@ -284,7 +284,7 @@ def test_a_recipe_alpha_runs_on_the_panel_its_last_run_read(person: Settings) ->
     (data / "data_probe.parquet").write_bytes((data / "sample_panel.parquet").read_bytes())
     recipe_text = _probe(RANKED.format(t=0.5), RECIPE)
     (person.alphas_dir / "probe.py").write_text(recipe_text)
-    run_id = _cli(person.home, "backtest", "-a", "probe", "-d", "data_probe")["data"]["run_id"]
+    run_id = _cli(person.home, "backtest", "-a", "evalprobe", "-d", "data_probe")["data"]["run_id"]
     with sqlite3.connect(person.db_path) as conn:  # a recipe run stores no dataset in its request
         stored = json.loads(
             conn.execute("SELECT request_json FROM runs WHERE id = ?", (run_id,)).fetchone()[0]
@@ -345,7 +345,7 @@ def test_a_stale_running_record_is_interrupted_and_its_folder_deleted(person: Se
     stale_store = evals.EvalStore(get_db_path(person.home), lambda: old)
     session = ChatStore(get_db_path(person.home)).create_session(harness="claude", model="m")
     stale = stale_store.add_turn(
-        [evals.NewRecord("probe.py", "probe", "changed", "a", "b", "queued", None)],
+        [evals.NewRecord("probe.py", "evalprobe", "changed", "a", "b", "queued", None)],
         session_id=session.id,
         message_id=None,
         bot_id=None,
@@ -354,7 +354,7 @@ def test_a_stale_running_record_is_interrupted_and_its_folder_deleted(person: Se
     )
     stale_store.move(stale_store.turn_rows(stale)[0]["id"], "running")
     (sup.turn_dir(person.home, stale) / "after").mkdir(parents=True)
-    text = _probe(RANKED.format(t=0.5)).replace('name="probe"', 'name="fresh"')
+    text = _probe(RANKED.format(t=0.5)).replace('name="evalprobe"', 'name="fresh"')
     turn = _turn(person, None, text, alpha="fresh")
     sup.run_turn(person, turn)
     row = _row(person, stale)
