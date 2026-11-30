@@ -19,8 +19,10 @@ from pydantic import BaseModel, Field, field_validator
 from starlette._utils import get_route_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from vector_trading.cli.runner import dumps
 from vector_trading.services.origins import OAUTH_DISCOVERY_PREFIXES, is_export_path
 from vector_trading.services.remote import audit, pairing, store
+from vector_trading.services.remote.calls import DetachedCalls
 from vector_trading.version import __version__
 
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
@@ -51,6 +53,8 @@ class RemoteState:
         audit_log: audit.AuditLog,
         home_label: str = "trading",
         clock: Callable[[], datetime] | None = None,
+        detached: DetachedCalls | None = None,
+        watch_interval: float = 2.0,
     ) -> None:
         self.config = config
         self.store = store_instance
@@ -64,6 +68,21 @@ class RemoteState:
         # Concurrency tracking: device_id -> set of active call_ids
         self.active_device_streams: dict[str, set[str]] = {}
         self.lock = threading.Lock()
+        # Detached chat calls and the revocation watcher's period (Spec 30 section 11).
+        self.detached = detached or DetachedCalls(time.monotonic, encode=dumps)
+        self.watch_interval = watch_interval
+
+    def cancel_device_calls(self, device_id: str) -> None:
+        """Cancel every running call of a device and drop its detached calls (section 11.7)."""
+        with self.lock:
+            tokens = [
+                self.call_tokens[call_id]
+                for call_id, owner in self.call_owners.items()
+                if owner == device_id and call_id in self.call_tokens
+            ]
+        self.detached.revoke_device(device_id)
+        for token in tokens:
+            token.cancel()
 
 
 def make_error_body(
@@ -489,6 +508,7 @@ def unpair(request: Request) -> Any:
     client_ip = client_tuple.host if client_tuple else "127.0.0.1"
 
     st.store.revoke(device.id)
+    st.cancel_device_calls(device.id)
     dur = int((time.monotonic() - t0) * 1000)
     st.audit_log.write(
         device_id=device.id,
