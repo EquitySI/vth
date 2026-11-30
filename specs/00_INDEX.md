@@ -80,6 +80,7 @@ everything else (README, code comments, the skill file).
 | 35 | [Execution model](35_EXECUTION_MODEL.md) | Parent and child orders, slicing algorithms (market, limit, best bid/ask, TWAP, VWAP), the runtime clock and journal, failure semantics and exit codes, the external algorithm seam | Ready | M6 |
 | 32 | [Bot organization and schedules](32_BOT_ORGANIZATION_AND_SCHEDULES.md) | The chief of staff (the bot `father` renamed for people), department heads that manage their own department, the head scope and origin rules, built-in role skills, schedules of a bot (once, interval, cron in a time zone) run as chat turns by one scheduler per home, `vth bots schedules`, web, desktop and mobile screens, work packages | Ready | M4 |
 | 38 | [Live export](38_LIVE_EXPORT.md) | Read-only live export under `/api/v1/export/`: export keys stored as hashes with topics, origins, expiry and usage rows; the topic field lists and the change feed; the key check and the export-path Origin rule; the SSE stream; the MCP endpoint and its seven read-only tools; remote mode | Ready | M6 |
+| 37 | [Plugin packages](37_PLUGIN_PACKAGES.md) | One place for the connector and execution plugin packages: the two-row catalog with no URL, `vth plugins list` everywhere, `install`, `update` and `remove` only on a person's own terminal from an https git URL pinned to a commit or a local folder, the git settings and the build rule, the staged check in a new process, refusals, restart, outbound data | Ready | M6 |
 
 ### How the team works
 
