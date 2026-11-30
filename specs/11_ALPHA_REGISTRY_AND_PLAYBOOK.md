@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | Registry in M1. Playbook examples added as their operators land (M1 to M2). |
 | **Owner lane** | REG |
-| **Code** | Alphas are Python: `alphas/*.py`. The registry, discovery and import check are Python: `vector_trading/host/{registry,import_check,evaluate}.py`, the alpha host ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7); `vector_trading/cli/commands/alphas.py` |
+| **Code** | Alphas are Python: `alphas/*.py`. The registry, discovery and import check are Python: `vector_trading/host/{registry,import_check,surface,evaluate}.py` and `vector_trading/fence.py`, the alpha host ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7); `vector_trading/cli/commands/alphas.py` |
 | **Depends on** | [03](03_DATA_MODEL_AND_CONTRACTS.md), [04](04_SERIES_AND_DATAFRAME_API.md), [05](05_TA_OPERATOR_CATALOG.md) |
 
 ---
@@ -109,14 +109,86 @@ Before a strategy file is imported, its source is parsed with `ast` and checked.
 
 | Check | Result on violation |
 |---|---|
-| `import` / `from ... import` of a module outside the allowed list (`vector_trading`, `math`, `typing`, `__future__`) | `AlphaImportError` naming the line |
+| `import` / `from ... import` of a module outside the allowed list (`math`, `typing`, `__future__` and the alpha surface of `vector_trading`, section 4.1) | `AlphaImportError` naming the line |
+| A name of `vector_trading` or `vector_trading.ta` outside the alpha surface (section 4.1) | `AlphaImportError` |
 | Call to `eval`, `exec`, `compile`, `open`, `__import__`, `globals`, `getattr` on a module | `AlphaImportError` |
 | Access to attributes starting with `_` on `vector_trading` objects | `AlphaImportError` |
+| Binding a `__dunder__` name (`__name__ = ...`, `global __name__`, `as __name__`, `def __getattr__` outside a class); a method of a class may have one | `AlphaImportError` |
 
 Purpose: keep strategies vectorized and reproducible, and catch mistakes early. **It is not a
-security boundary.** The flag `--unsafe-imports` (or env `VT_UNSAFE_IMPORTS=1`) disables it for a
-user who knows what they are doing; runs made that way are flagged `unsafe_imports = true` in the
-snapshot.
+security boundary** (D-13). The flag `--unsafe-imports` (or env `VT_UNSAFE_IMPORTS=1`) disables it
+for a user who knows what they are doing; runs made that way are flagged `unsafe_imports = true`
+in the snapshot. `vth alphas lint` reports the same problems (codes `banned-import`,
+`banned-call`, `private-access`, `module-access`, `dunder-binding`).
+
+### 4.1 The alpha surface
+
+An alpha may use exactly these names of `vector_trading`; everything else in the package (the
+command runner, the services, the store, the connectors, the server, the registry, the
+`vector_trading.api` names such as `backtest`, `load_data` and `SnapshotStore`, and every other
+submodule) is refused, by import, by attribute and by `from vector_trading import *`.
+
+| Module | Allowed names |
+|---|---|
+| `vector_trading` | `DataFrame`, `Series`, `register_alpha`, `register_ta`, `ta`, `get_alpha` |
+| `vector_trading.ta` | the operators (built-in names, and names starting with `ts_`, `cs_`, `tf_`, `cdl_`), `Series`, `register_ta` |
+| `math`, `typing`, `__future__` | every name the rows above do not refuse (`typing.get_type_hints`, `ForwardRef` and objects of other modules stay refused) |
+
+Two names are allowed only in one form, because the object behind them is shared with every
+other run in the process:
+
+- `get_alpha` only as `get_alpha(name).bind(...)`; the bound function may be kept and called.
+  Reading or keeping the `AlphaSpec` itself is refused.
+- `ta.CUSTOM` only as `"ts_x" not in ta.CUSTOM` (or `in`), with literal text on the left: the
+  guard before `register_ta`, which refuses a name that exists.
+
+An alpha binds no `__dunder__` name outside a class's methods, so it cannot hide its frames from
+the run-time fence (section 4.2).
+
+### 4.2 The run-time fence
+
+Every alpha source runs in a module named `_alpha_<hash>` (section 3). While a frame of such a
+module is on the calling thread's stack (`vector_trading.fence.alpha_on_stack`):
+
+- every `vth` command refuses with `CONFIG_ERROR`, whether typed, run through the gateway
+  (`runner.run_in_process`) or by the server; nothing it would do happens (no order, no file);
+- `Store` refuses to open (`ConfigError`), so no run, snapshot or file is written;
+- `load_source(..., unsafe_imports=True)` refuses, even when a person granted the setting;
+- every `vector_trading.api` function (`load_data`, `backtest`, `SnapshotStore`, ...) refuses.
+
+The fence is a second line behind the static check: it holds for an object the static check
+missed only while that object's code runs as alpha code, which it does because alpha code
+cannot rebind `__name__`.
+
+### 4.3 Outside the guarantee
+
+The guarantee is: **a source that passes the import check, in a process where no alpha was loaded
+with `--unsafe-imports`, names no part of `vector_trading` outside section 4.1, and while its
+code runs, no `vth` command runs and no store opens.** These stay outside it:
+
+1. **`--unsafe-imports`.** A process where a person loaded any alpha with the check off has no
+   guarantee: that code may import anything and change any object, including other alphas. With
+   `--unsafe-imports --alpha NAME`, every file of the alphas directory loads unchecked.
+2. **Objects the static check cannot see:** attributes of call results, parameters and container
+   items (`f().x`, `d["k"].x`), dynamic keyword names (`f(**{"_x": 1})`), and classes and
+   functions built at run time (`type(name, bases, ns)`, `property(f).fget`). The `_` and frame
+   rules still apply to every attribute name in the source.
+3. **Attributes written on shared objects.** An alpha may set attributes (`f.k = 1`), including
+   on an operator of `ta` (`ta.ts_ema.k = 3`), which every alpha in the process shares. Writes to
+   a module's names stay refused. Such state can carry values between the evaluations of the
+   look-ahead check (Spec 06 section 3); it is not a route to a command or the store.
+4. **Sinks other than a command and the store.** The fence guards the command runner, the store,
+   the unchecked load and the `vector_trading.api` functions only. The connector service
+   (`ConnectorService`) has no fence of its own; an alpha cannot name it (section 4.1), and a
+   command that uses it is refused.
+5. **Other threads and later calls.** The fence reads the calling thread's stack. Host code that
+   acts later on a value an alpha returned (a recipe, a weight) acts as host code, by design.
+6. **Objects of other alpha modules.** Custom operators are shared by every alpha in the process.
+   In a checked process each came from a checked source.
+7. **Alphas registered by a plain Python import** (a person's own script) are not checked at all.
+
+It is still a lint, not a sandbox: the tests show which routes are refused, not that no route
+is left. A real boundary needs a separate process or a sandbox per alpha.
 
 ## 5. Playbook
 
@@ -266,6 +338,7 @@ vth alphas lint alphas/my_alpha.py                # import check only, no import
 - [ ] Each rule in section 2 has a unit test.
 - [ ] `discover_alphas` continues after one broken file and reports it.
 - [ ] The import check rejects `import polars`, `import numpy`, `import os`, `open(...)`, and accepts every playbook file.
+- [ ] The import check refuses every name outside the alpha surface (4.1) and `__dunder__` bindings; while alpha code is on the stack, a `vth` command and `Store` refuse (4.2).
 - [ ] `--unsafe-imports` disables the check and the stored run is flagged.
 - [ ] `AlphaSpec.source_sha` changes when the file changes and is stable otherwise.
 - [ ] Every playbook file exists in `alphas/`, has a test, and passes `vth check --samples 30`.
