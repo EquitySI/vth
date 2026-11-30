@@ -497,27 +497,23 @@ class Store:
         return self._series(run_id, name, series_forms.decoded)
 
     def get_series_table(self, run_id: str, name: str) -> Any | None:
-        """A stored series as ``series.table`` reads it: a ``DataFrame`` for a table stored as
-        Parquet, else its values; None when there is none."""
+        """A stored series as ``series.table`` reads it (a ``DataFrame`` for Parquet), or None."""
         return self._series(run_id, name, series_forms.table)
 
     def get_series_chart(self, run_id: str, name: str) -> bytes | None:
         """The chart index stored with a series (``series.chart_of``), or None."""
-        with self._tx() as c:
-            found = self._resolve(c, run_id)
-            row = c.execute(
-                "SELECT chart FROM run_series WHERE run_id=? AND name=?", (found, name)
-            ).fetchone()
-        return bytes(row["chart"]) if row and row["chart"] is not None else None
+        return self._series(run_id, name, None)
 
     def _series(self, run_id: str, name: str, read: Any) -> Any | None:
+        """``read(payload, format)`` of a stored series; with ``read`` None, its chart."""
         with self._tx() as c:
             found = self._resolve(c, run_id)
             row = c.execute(
-                "SELECT payload, format FROM run_series WHERE run_id=? AND name=?", (found, name)
+                "SELECT payload, format, chart FROM run_series WHERE run_id=? AND name=?",
+                (found, name),
             ).fetchone()
-        if row is None:
-            return None
+        if row is None or read is None:
+            return bytes(row["chart"]) if row and row["chart"] is not None else None
         try:
             return read(row["payload"], row["format"])
         except ValueError as exc:
