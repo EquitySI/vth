@@ -9,12 +9,15 @@ that one ``<connector>:<account>`` name: another home, machine or account name o
 account keeps its own journal (Spec 33 section 5.6).
 
 A line is ``{"v": 1, "client_order_id", "at", "order_value", "request"}``: ``at`` is the service
-clock (its UTC day is the cap day), ``order_value`` the trusted value the caps add up (a decimal
-string or ``null``) and ``request`` the order document (``null`` on a line written by hand during
-a recovery: that id is held, its content is unknown). The reader is strict: a line that is not
-complete JSON of this shape, a version other than 1 or a last line without its newline makes it
-raise ``ConnectorConfigError`` with ``field = "send_journal"``, and nothing is sent. Nothing ever
-rewrites or truncates the file.
+clock as ``YYYY-MM-DDTHH:MM:SS.mmmZ`` in UTC (its date is the cap day), ``order_value`` the trusted
+value the caps add up (a decimal string, never negative, or ``null``) and ``request`` the order
+document (``null`` on a line written by hand during a recovery: that id is held, its content is
+unknown). The reader is strict: a line that is not complete JSON of this shape, an ``at`` that is
+not a real date and time in that format, a negative value, a version other than the integer 1 or
+a last line without its newline makes it raise ``ConnectorConfigError`` with
+``field = "send_journal"``, and nothing is sent. Nothing ever rewrites or truncates the file. The
+file is opened in binary mode and read with ``lseek`` and ``read`` only, so it holds the same
+bytes on every platform.
 
 The audit rows of an older home (written before this file existed) still hold their ids: a
 ``submit`` row with ``sent: true`` reserves its id with the row's request and order value.
@@ -25,6 +28,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -47,6 +51,9 @@ __all__ = [
 
 JOURNAL_VERSION: Final = 1
 _KEYS: Final = frozenset({"v", "client_order_id", "at", "order_value", "request"})
+#: The shape ``format_audit_timestamp`` writes; ``_timestamp`` also checks that the date is real.
+_AT: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
+_BINARY: Final[int] = getattr(os, "O_BINARY", 0)
 _RECOVERY: Final = (
     "Nothing was sent. Do not delete or empty the journal: it is what keeps each order id from "
     "being sent twice. Halt the account, keep a copy of the file, reconcile with open_orders and "
@@ -78,25 +85,35 @@ def _value(raw: Any) -> Decimal | None:
     number = Decimal(raw)
     if not number.is_finite():
         raise ValueError("order_value is not finite")
+    if number < 0:
+        raise ValueError("order_value is negative")
     return number
+
+
+def _timestamp(raw: Any) -> str:
+    """``raw`` when it is a real UTC time exactly as ``format_audit_timestamp`` writes it."""
+    if not isinstance(raw, str) or _AT.fullmatch(raw) is None:
+        raise ValueError("at is not YYYY-MM-DDTHH:MM:SS.mmmZ")
+    datetime.strptime(raw, "%Y-%m-%dT%H:%M:%S.%f%z")  # ValueError for 2026-02-30 or 25:00
+    return raw
 
 
 def _parse(raw: bytes) -> Reservation:
     row = json.loads(raw.decode("utf-8"))
     if not isinstance(row, dict):
         raise ValueError("not an object")
-    if row.get("v") != JOURNAL_VERSION:
-        raise LookupError(str(row.get("v")))
+    version = row.get("v")
+    if type(version) is not int or version != JOURNAL_VERSION:
+        raise LookupError(json.dumps(version))
     if set(row) != _KEYS:
         raise ValueError("unexpected keys")
     order_id = row["client_order_id"]
-    at = row["at"]
     request = row["request"]
-    if not isinstance(order_id, str) or not order_id or not isinstance(at, str) or not at:
-        raise ValueError("client_order_id and at must be strings")
+    if not isinstance(order_id, str) or not order_id:
+        raise ValueError("client_order_id must be a string")
     if request is not None and not isinstance(request, dict):
         raise ValueError("request must be an object or null")
-    return Reservation(order_id, at, _value(row["order_value"]), request)
+    return Reservation(order_id, _timestamp(row["at"]), _value(row["order_value"]), request)
 
 
 class SendJournal:
@@ -134,7 +151,8 @@ class SendJournal:
         """Append one line and ``fsync`` it; ``ConnectorConfigError`` when that fails.
 
         The caller has just read the file cleanly under the same lock, so the file ends in a
-        newline; the last byte is checked again so an append never joins a partial line.
+        newline; the last byte is checked again so an append never joins a partial line. Only
+        calls that POSIX and Windows both have are used (no ``pread``).
         """
         entry = {
             "v": JOURNAL_VERSION,
@@ -147,12 +165,13 @@ class SendJournal:
         try:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             created = not self.path.exists()
-            descriptor = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+            flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | _BINARY
+            descriptor = os.open(self.path, flags, 0o600)
         except OSError as exc:
             raise _unusable(self.path, f"cannot be opened ({type(exc).__name__})") from None
         try:
-            size = os.fstat(descriptor).st_size
-            if size and os.pread(descriptor, 1, size - 1) != b"\n":
+            size = os.lseek(descriptor, 0, os.SEEK_END)
+            if size and _last_byte(descriptor, size) != b"\n":
                 raise _unusable(self.path, "ends in a partial line (a write was cut off)")
             view = memoryview(line)
             while view:
@@ -168,6 +187,11 @@ class SendJournal:
                 self.path.chmod(0o600)
             if created:
                 _fsync_directory(self.path.parent)
+
+
+def _last_byte(descriptor: int, size: int) -> bytes:
+    os.lseek(descriptor, size - 1, os.SEEK_SET)
+    return os.read(descriptor, 1)
 
 
 def _fsync_directory(path: Path) -> None:

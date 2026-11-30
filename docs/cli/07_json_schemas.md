@@ -452,10 +452,12 @@ complete (a challenge carries `expires_at`), `null` once authenticated. With `--
 even when it was refused; all three are `null` when there is none (a cancel, a BUY LIMIT has no
 `quote`).
 `ack` is set only when the order reached the venue, now or at an earlier send of the same id;
-`duplicate` is `ack.duplicate`, `false` without an ack. A repeat of an id this `$VT_HOME` and account
-name already sent is answered from the audit with the first acknowledgement and `duplicate: true`, and
-nothing reaches the venue again (Spec 33 section 5.6); its `status` is as of the first send, so check
-the venue for the current one. Check names: `halt`, `live_enabled`, `max_order_value`,
+`duplicate` is `ack.duplicate`, `false` without an ack. An id this `$VT_HOME` and account name already
+sent never reaches the venue again (Spec 33 section 5.6). A repeat of the same order whose first
+acknowledgement is in the audit is answered with that acknowledgement and `duplicate: true`; its
+`status` is as of the first send, so check the venue for the current one. A repeat with another order
+is refused `ORDER_DUPLICATE`, and one with no recorded acknowledgement `ORDER_UNKNOWN`: reconcile at
+the venue first. Check names: `halt`, `live_enabled`, `max_order_value`,
 `authenticated`, `valuation`, `constraints`, `order_value`, `max_orders_per_day`,
 `max_notional_per_day`, and `send_journal`, listed only when it fails (the account's send journal
 cannot be read or written). `valuation` replaces the

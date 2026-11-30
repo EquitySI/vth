@@ -586,6 +586,100 @@ async def test_a_journal_that_cannot_be_read_or_written_fails_closed(
 
 
 @sync
+async def test_the_journal_works_without_unix_only_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows has no ``os.pread``: each order is still sent once and a torn line still refuses."""
+    for name in ("pread", "pwrite"):
+        monkeypatch.delattr(os, name, raising=False)
+    svc = fake_service(tmp_path)
+    await fake_ready(svc, max_order_value="1000")
+    first = await svc.submit(FAKE, BUY, dry_run=False)
+    second = await svc.submit(FAKE, {**BUY, "client_order_id": "c2"}, dry_run=False)
+    assert first["ack"]["duplicate"] is False
+    assert second["ack"]["duplicate"] is False
+    again = await svc.submit(FAKE, BUY, dry_run=False)
+    assert again["ack"]["duplicate"] is True
+    assert journal_ids(svc) == ["c1", "c2"]
+    assert writes(svc) == 2
+    path = svc.send_journal(FAKE).path
+    path.write_bytes(path.read_bytes() + b'{"v":1,"client_order_id":"c3"')
+    before = path.read_bytes()
+    with pytest.raises(ConnectorError) as caught:
+        await svc.submit(FAKE, {**BUY, "client_order_id": "c3"}, dry_run=False)
+    assert caught.value.details["field"] == "send_journal"
+    assert "partial line" in str(caught.value)
+    assert path.read_bytes() == before
+    assert writes(svc) == 2
+
+
+def _edit_line(path: Path, field: str, value: Any) -> None:
+    row = json.loads(path.read_bytes())
+    row[field] = value
+    path.write_text(json.dumps(row) + "\n")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("at", "today"),
+        ("at", "24-03-2026T11:00:00Z"),
+        ("at", "2026-11-24T09:00:00Z"),
+        ("at", "2026-11-24 09:00:00.000Z"),
+        ("at", "2026-02-30T09:00:00.000Z"),
+        ("at", "2026-11-24T25:00:00.000Z"),
+        ("at", "2026-11-24T09:00:00.000Z "),
+        ("order_value", "-100000000"),
+        ("order_value", "-0.01"),
+        ("v", True),
+        ("v", 1.0),
+    ],
+)
+@sync
+async def test_a_hand_edited_line_the_caps_cannot_trust_fails_closed(
+    tmp_path: Path, field: str, value: Any
+) -> None:
+    """An ``at`` not written as the service writes it, or a negative value, would free a cap."""
+    svc = fake_service(tmp_path)
+    limits: dict[str, Any] = {"max_notional_per_day": "400"}
+    if field == "at":
+        limits = {"max_orders_per_day": 1}
+    await fake_ready(svc, max_order_value="1000", **limits)
+    await svc.submit(FAKE, BUY, dry_run=False)
+    path = svc.send_journal(FAKE).path
+    _edit_line(path, field, value)
+    before = path.read_bytes()
+    with pytest.raises(ConnectorError) as caught:
+        await svc.submit(FAKE, {**BUY, "client_order_id": "c2"}, dry_run=False)
+    assert caught.value.code == "CONNECTOR_CONFIG"
+    assert caught.value.details["field"] == "send_journal"
+    assert "Do not delete or empty the journal" in str(caught.value)
+    assert path.read_bytes() == before
+    assert writes(svc) == 1
+
+
+@sync
+async def test_written_lines_and_valid_repairs_still_read(tmp_path: Path) -> None:
+    """The service's own lines, a repair with a zero or null value and an older day all read."""
+    svc = fake_service(tmp_path)
+    await fake_ready(svc, max_order_value="1000", max_orders_per_day=2)
+    await svc.submit(FAKE, BUY, dry_run=False)
+    path = svc.send_journal(FAKE).path
+    row = json.loads(path.read_bytes())
+    assert row["at"] == "2026-11-24T09:00:00.000Z"
+    old = {**row, "client_order_id": "c0", "at": "2024-02-29T23:59:59.999Z", "order_value": "0"}
+    repaired = {**row, "client_order_id": "c9", "order_value": None, "request": None}
+    with path.open("a") as handle:
+        handle.write(json.dumps(old) + "\n" + json.dumps(repaired) + "\n")
+    held = svc.send_journal(FAKE).read()
+    assert list(held) == ["c1", "c0", "c9"]
+    assert held["c0"].order_value == Decimal("0")
+    with pytest.raises(ConstraintViolation):
+        await svc.submit(FAKE, {**BUY, "client_order_id": "c2"}, dry_run=False)
+    assert writes(svc) == 1
+
+
+@sync
 async def test_a_hand_repaired_line_holds_its_id_and_blocks_the_notional_cap(
     tmp_path: Path,
 ) -> None:
