@@ -39,6 +39,7 @@ from vector_trading.services.export.act_sql import (
     RECOVER_STALE,
     SELECT_PAIR_OPEN,
     SELECT_PROPOSAL,
+    SELECT_SENT_CANCELS,
     TODAYS_ORDERS,
 )
 
@@ -58,12 +59,6 @@ STATES: Final = (
     "SENT",
     "FAILED",
     "UNKNOWN",
-)
-
-
-#: The MCP tools whose calls count against ``CALLS_PER_MINUTE``.
-ACTING_TOOLS: Final = frozenset(
-    {"propose_order", "propose_cancel", "withdraw_proposal", "list_proposals"}
 )
 
 
@@ -89,6 +84,14 @@ CALL_DETAIL_KEYS: Final = frozenset(
 ORDER_FIELDS: Final = frozenset({"symbol", "qty", "limit_price", "tif"})
 
 
+#: The field names a refusal may name; any other key a caller sends is ``fields``.
+NAMED_FIELDS: Final = ORDER_FIELDS | {"side", "type", "reference_price", "reduce_only", "note"}
+
+
+#: Longer than any value the store itself puts in a ``calls`` detail.
+MAX_DETAIL_TEXT: Final = 128
+
+
 CANCEL_FIELDS: Final = frozenset({"target"})
 
 
@@ -96,23 +99,12 @@ RESTING_TIFS: Final = frozenset({"GTC", "DAY"})
 
 
 SYMBOL_RE: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,39}$")
-
-
 DECIMAL_RE: Final = re.compile(r"^(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?$")
-
-
 REQUEST_ID_RE: Final = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
-
-
 PROPOSAL_ID_RE: Final = re.compile(r"^p[0-9a-f]{12}$")
-
-
+GRANT_ID_RE: Final = re.compile(r"^g_[0-9a-f]{10}$")
 ACCOUNT_RE: Final = re.compile(r"^[a-z0-9][a-z0-9_-]*:[A-Za-z0-9][A-Za-z0-9._-]*$")
-
-
 CURRENCY_RE: Final = re.compile(r"^[A-Za-z0-9]{1,20}$")
-
-
 PEER_RE: Final = re.compile(r"^[A-Za-z0-9.:_\[\]-]{1,64}$")
 
 
@@ -178,9 +170,24 @@ def call_detail(details: Mapping[str, Any]) -> dict[str, Any]:
     kept: dict[str, Any] = {}
     for key in sorted(CALL_DETAIL_KEYS):
         value = details.get(key)
+        if isinstance(value, str) and len(value) > MAX_DETAIL_TEXT:
+            continue
         if isinstance(value, str | int | bool) and not isinstance(value, float):
             kept[key] = value
     return kept
+
+
+def row_proposal_id(proposal_id: str | None) -> str | None:
+    """The id a ``calls`` row keeps: only text with a proposal id's shape, never other text."""
+    if isinstance(proposal_id, str) and PROPOSAL_ID_RE.fullmatch(proposal_id):
+        return proposal_id
+    return None
+
+
+def no_grant(grant_id: str) -> ActRefused:
+    """``ACT_NOT_FOUND``; the text is repeated only when it has a grant id's shape."""
+    named = f" '{grant_id}'" if GRANT_ID_RE.fullmatch(grant_id) else " with this id"
+    return ActRefused("ACT_NOT_FOUND", f"no grant{named}")
 
 
 def clean_peer(peer: str) -> str:
@@ -277,7 +284,7 @@ def build_body(
         name = unknown[0] if unknown else sorted(ORDER_FIELDS - keys)[0]
         raise invalid(
             "an order takes exactly symbol, qty, limit_price and tif; it is always a buy limit",
-            field=name if SYMBOL_RE.fullmatch(name) else "fields",
+            field=name if name in NAMED_FIELDS else "fields",
         )
     symbol = fields["symbol"]
     if not isinstance(symbol, str) or not SYMBOL_RE.fullmatch(symbol):
@@ -427,29 +434,26 @@ def check_limits(
     tx: Tx, grant: sqlite3.Row, body: Mapping[str, Any], *, count_pending: bool
 ) -> Decimal | None:
     """The order value, after every grant limit holds; ``ACT_LIMIT`` names the first that
-    does not. A cancel counts only against ``max_pending``."""
+    does not. The limits apply to orders only, so a cancel is never refused here. A pending
+    cancel still takes a place: ``max_pending`` counts every pending proposal of the grant."""
+    if body["action"] != "order":
+        return None
     grant_id = str(grant["id"])
-    value: Decimal | None = None
-    if body["action"] == "order":
-        symbols = json.loads(grant["symbols"])
-        qty = Decimal(body["qty"])
-        max_qty = Decimal(symbols[body["symbol"]]["max_qty"])
-        if qty > max_qty:
-            raise limit_refused("max_qty", decimal_text(max_qty), "0", body["qty"])
-        try:
-            value = valuation.order_value(qty, Decimal(body["limit_price"]))
-        except valuation.InexactValue:
-            raise invalid("qty x limit_price cannot be held exactly", field="qty") from None
-        if value > Decimal(grant["max_order_value"]):
-            raise limit_refused(
-                "max_order_value", grant["max_order_value"], "0", decimal_text(value)
-            )
+    symbols = json.loads(grant["symbols"])
+    qty = Decimal(body["qty"])
+    max_qty = Decimal(symbols[body["symbol"]]["max_qty"])
+    if qty > max_qty:
+        raise limit_refused("max_qty", decimal_text(max_qty), "0", body["qty"])
+    try:
+        value = valuation.order_value(qty, Decimal(body["limit_price"]))
+    except valuation.InexactValue:
+        raise invalid("qty x limit_price cannot be held exactly", field="qty") from None
+    if value > Decimal(grant["max_order_value"]):
+        raise limit_refused("max_order_value", grant["max_order_value"], "0", decimal_text(value))
     if count_pending:
         pending = pending_count(tx, grant_id)
         if pending + 1 > int(grant["max_pending"]):
             raise limit_refused("max_pending", grant["max_pending"], pending, 1)
-    if value is None:
-        return None
     orders, notional = day_usage(tx, grant_id)
     if orders + 1 > int(grant["max_orders_per_day"]):
         raise limit_refused("max_orders_per_day", grant["max_orders_per_day"], orders, 1)
@@ -509,14 +513,17 @@ def move_pending(tx: Tx, row: sqlite3.Row, state: str, *, decided_by: str) -> No
 
 
 def check_rate(tx: Tx, key_id: str, per_minute: int) -> None:
-    """``ACT_RATE_LIMITED`` when the key made ``per_minute`` acting calls in the last 60 s."""
+    """``ACT_RATE_LIMITED`` when the key has ``per_minute`` ``calls`` rows in the last 60 s.
+
+    Every row of the key counts, a person's confirm or deny too. ``at`` is whole seconds, so
+    the row of the second 60 s ago still counts: never shorter than 60 s, at most 61 s.
+    """
     recent = format_time(tx.now - timedelta(seconds=60))
-    tools = json.dumps(sorted(ACTING_TOOLS))
-    count = int(tx.conn.execute(COUNT_RECENT_CALLS, (key_id, recent, tools)).fetchone()[0])
+    count = int(tx.conn.execute(COUNT_RECENT_CALLS, (key_id, recent)).fetchone()[0])
     if count >= per_minute:
         raise ActRefused(
             "ACT_RATE_LIMITED",
-            f"more than {per_minute} acting calls in 60 s; wait and retry",
+            f"this key has {per_minute} or more calls in the last 60 s; wait and retry",
             {"limit": "calls_per_minute", "max": per_minute, "used": count},
         )
 
@@ -565,12 +572,20 @@ def check_code(row: sqlite3.Row, code: str) -> None:
         raise ActRefused("ACT_CODE_MISMATCH", "the code does not match the proposal")
 
 
+def sent_cancel_targets(tx: Tx) -> frozenset[str]:
+    """The order proposals with a ``SENT`` cancel, whichever grant the cancel was under."""
+    rows = tx.conn.execute(SELECT_SENT_CANCELS).fetchall()
+    return frozenset(str(json.loads(row["body"])["target"]) for row in rows)
+
+
 def revoke_result(
-    revoked: Sequence[str], voided: Sequence[str], proposals: Sequence[Proposal]
+    revoked: Sequence[str],
+    voided: Sequence[str],
+    proposals: Sequence[Proposal],
+    cancelled: frozenset[str],
 ) -> RevokeResult:
     """What a revoke did and, of the revoked grants' proposals, what is beyond its reach."""
     in_flight = tuple(p for p in proposals if p.state == "CONFIRMED")
-    cancelled = {p.target for p in proposals if p.action == "cancel" and p.state == "SENT"}
     maybe_open = tuple(
         p
         for p in proposals

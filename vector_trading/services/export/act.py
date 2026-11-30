@@ -55,7 +55,6 @@ from vector_trading.services.export.act_model import (
 )
 from vector_trading.services.export.act_rules import (
     ACCOUNT_RE,
-    ACTING_TOOLS,
     CALL_DETAIL_KEYS,
     DECIMAL_RE,
     GRANT_MAX_HOURS,
@@ -82,17 +81,19 @@ from vector_trading.services.export.act_rules import (
     grant_values,
     invalid,
     move_pending,
+    no_grant,
     pending_count,
     proposal_row,
     revoke_result,
+    row_proposal_id,
     same_request,
+    sent_cancel_targets,
     sweep,
     target_account,
 )
 from vector_trading.services.export.act_sql import act_db_path
 
 __all__ = [
-    "ACTING_TOOLS",
     "CALLS_PER_MINUTE",
     "DECIMAL_RE",
     "GRANT_DEFAULT_HOURS",
@@ -206,7 +207,7 @@ class ActStore:
                 tx.at,
                 key_id,
                 tool,
-                proposal_id,
+                row_proposal_id(proposal_id),
                 result,
                 clean_peer(peer),
                 json.dumps(call_detail(detail or {}), sort_keys=True),
@@ -353,7 +354,7 @@ class ActStore:
             if grant_id is not None:
                 rows = [row for row in rows if row["id"] == grant_id]
                 if not rows:
-                    raise ActRefused("ACT_NOT_FOUND", f"no grant '{grant_id}'")
+                    raise no_grant(grant_id)
             elif key_id is not None:
                 rows = [row for row in rows if row["key_id"] == key_id]
             revoked: list[str] = []
@@ -375,7 +376,7 @@ class ActStore:
                 proposal_of(r)
                 for r in tx.conn.execute(sql.SELECT_PROPOSALS_OF_GRANTS, (grant_ids,)).fetchall()
             ]
-        return revoke_result(revoked, voided, proposals)
+            return revoke_result(revoked, voided, proposals, sent_cancel_targets(tx))
 
     def propose(
         self,

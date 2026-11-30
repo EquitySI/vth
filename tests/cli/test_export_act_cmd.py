@@ -365,6 +365,26 @@ def test_actions_list_show_deny_and_log(ready: Callable[..., Out], home: Path) -
     assert not KEY_IN_TEXT.search(every)
 
 
+def test_a_key_typed_as_an_id_is_neither_stored_nor_printed(
+    ready: Callable[..., Out], home: Path
+) -> None:
+    secret = make_key(ready, name="second")["key"]
+    ok(grant(ready, "--json"))
+    outputs = [
+        ready(*argv)
+        for argv in (
+            ("export", "actions", "deny", secret, "--json"),
+            ("export", "actions", "show", secret, "--json"),
+            ("export", "act", "revoke", secret, "--json"),
+            ("export", "actions", "log", "--json"),
+            ("export", "actions", "log"),
+        )
+    ]
+    for out in outputs:
+        assert secret not in out.stdout + out.stderr
+    assert secret.encode() not in act_db_path(home).read_bytes()
+
+
 # -- registration, the gateway, the phone and bots ----------------------------------------------
 
 
