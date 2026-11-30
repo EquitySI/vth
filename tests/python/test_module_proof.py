@@ -203,6 +203,91 @@ def test_two_bodies_of_one_module_name_are_never_mixed(
         check_process.build_request(registry.get_alpha("first_body"))
 
 
+# ---- file forms Python's import reads: CRLF, a byte order mark, a coding cookie --------------
+
+CORRECT = (
+    "from vector_trading import register_alpha, ta\n\n\n"
+    "@register_alpha(name='{name}')\n"
+    "def ok(df, span: int = 5):\n"
+    "    return (df['close'] > ta.ts_sma(df['close'], span)) * 1.0\n"
+)
+NOTE = "NOTE = 'café'\n"  # non-ASCII text in each form
+FORMS: dict[str, Callable[[str], bytes]] = {
+    "CRLF line endings": lambda text: (NOTE + text).replace("\n", "\r\n").encode("utf-8"),
+    "a UTF-8 byte order mark": lambda text: b"\xef\xbb\xbf" + (NOTE + text).encode("utf-8"),
+    "a latin-1 coding cookie": lambda text: ("# -*- coding: latin-1 -*-\n" + NOTE + text).encode(
+        "latin-1"
+    ),
+}
+
+
+def _module_in(form: str, text: str, modules: Callable[..., Path]) -> Path:
+    path = modules("")
+    path.write_bytes(FORMS[form](text))
+    return path
+
+
+@pytest.mark.parametrize("form", list(FORMS))
+def test_a_correct_module_in_each_file_form_passes(
+    form: str, settings: Settings, modules: Callable[..., Path]
+) -> None:
+    importlib.import_module(_module_in(form, CORRECT.format(name="correct_form"), modules).stem)
+
+    assert _check(settings, "correct_form").prefix_status == "PASS"
+
+
+@pytest.mark.parametrize("form", list(FORMS))
+def test_a_leak_in_each_file_form_fails(
+    form: str, settings: Settings, modules: Callable[..., Path]
+) -> None:
+    importlib.import_module(_module_in(form, CONSTANT.format(name="leaky_form"), modules).stem)
+
+    assert _check(settings, "leaky_form").prefix_status == "FAIL"
+
+
+@pytest.mark.parametrize("form", list(FORMS))
+def test_a_file_in_each_form_changed_after_the_import_is_refused(
+    form: str, settings: Settings, modules: Callable[..., Path]
+) -> None:
+    text = CONSTANT.format(name="leaky_form")
+    path = _module_in(form, text, modules)
+    importlib.import_module(path.stem)
+    path.write_bytes(FORMS[form](text.replace("LEAK = True", "LEAK = False")))
+
+    with pytest.raises(ConfigError, match="changed since it was imported"):
+        _check(settings, "leaky_form")
+
+
+@pytest.mark.parametrize("form", list(FORMS))
+def test_a_module_in_each_form_that_pytest_rewrote_is_proven_and_passes(
+    form: str,
+    settings: Settings,
+    modules: Callable[..., Path],
+    pytestconfig: pytest.Config,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from _pytest.assertion.rewrite import AssertionRewritingHook
+
+    from vector_trading import module_proof
+
+    path = _module_in(form, "assert NOTE\n" + CORRECT.format(name="rewritten_form"), modules)
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)
+    hook = AssertionRewritingHook(pytestconfig)
+    hook.mark_rewrite(path.stem)
+    spec = hook.find_spec(path.stem)
+    assert spec is not None and spec.loader is hook
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[path.stem] = module
+    hook.exec_module(module)
+    data = path.read_bytes()
+
+    assert module_proof.proven_text(module.ok) == (importlib.util.decode_source(data), "")
+    assert compile(data, str(path), "exec", dont_inherit=True) != module_proof._pytest_code(
+        data, str(path)
+    )  # the proof came through pytest's rewrite
+    assert _check(settings, "rewritten_form").prefix_status == "PASS"
+
+
 # ---- a function registered outside its module's body ----------------------------------------
 
 NOT_RECORDED = "it must be registered while its module is imported"

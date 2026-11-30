@@ -14,6 +14,7 @@ It reads only the module's own file and keeps the text in memory.
 
 from __future__ import annotations
 
+import importlib.util
 import sys
 import threading
 import types
@@ -81,16 +82,23 @@ def _text_of(file: str, body: types.CodeType, scope: dict[str, Any]) -> tuple[st
         "import, or a loader or a stale .pyc gave other code): restart the program"
     )
     try:
-        with open(file, "rb") as handle:
-            data = handle.read()
-        text = data.decode("utf-8")
+        data, text = read_source(file)
         if compile(data, file, "exec", dont_inherit=True) == body:
             return text, ""
         if _rewritten_by_pytest(scope) and _pytest_code(data, file) == body:
             return text, ""
-    except (OSError, SyntaxError, ValueError):
+    except (OSError, SyntaxError, ValueError, LookupError):
         pass
     return None, changed
+
+
+def read_source(file: str) -> tuple[bytes, str]:
+    """The bytes of the module file ``file`` and its text decoded as Python's import decodes it:
+    by its coding cookie or byte order mark (UTF-8 otherwise), with universal newlines. Every
+    reading of a module's text for the check goes through here."""
+    with open(file, "rb") as handle:
+        data = handle.read()
+    return data, importlib.util.decode_source(data)
 
 
 def _rewritten_by_pytest(scope: dict[str, Any]) -> bool:
