@@ -170,6 +170,12 @@ look-ahead branch in the backtest.
 - **It is not a sandbox.** The child runs the alpha with the user's rights, home and bot
   restrictions; it is isolated from the parent's memory, not from the machine.
 - **Cost.** Each evaluation pays a process start and a reload of the alphas (see section 9).
+- **Limits of a chat turn's evaluation step** (Spec 29 section 9.5): its CPU-time and data-size
+  limits are per process, so they bound each evaluation process (up to `min(4, CPUs)` at once),
+  not the step and its processes together. The step's wall-clock limit still bounds the whole
+  check: its evaluation processes run in their own process group, which the step's group kill
+  does not reach, and each exits as soon as the step that started it is gone (its standard input
+  closes).
 
 ## 4. Lookback measurement
 
