@@ -8,6 +8,11 @@ name: release
 #
 # Push a tag such as v0.1.0 to release. "Run workflow" with dry run builds and uploads the files
 # as workflow artifacts only, to try the installers before tagging.
+#
+# A tag builds only when a release signing key is pinned (vector_trading/services/release_keys.py).
+# The release is created as a draft: the owner signs SHA256SUMS.txt offline and publishes it as
+# docs/releasing.md says. The lock job installs each wheel with vth-requirements.txt on every
+# system and supported Python first.
 "on":
   push:
     tags: ["v*"]
@@ -89,6 +94,9 @@ jobs:
               raise SystemExit(f"tag {ref_name} does not match repo version {version}")
           print(f"Verified consistent version {version} across {', '.join(versions)}")
           PY
+      - name: Refuse a release without a pinned signing key
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python3 scripts/release_check.py keys
 
   wheels:
     name: wheel (${{ matrix.os }})
@@ -117,9 +125,11 @@ jobs:
         run: |
           python -m pip install maturin
           maturin build --release --out dist
-      - name: Build the source package
+      - name: Build the source package and add the dependency lock
         if: matrix.os == 'ubuntu-latest'
-        run: maturin sdist --out dist
+        run: |
+          maturin sdist --out dist
+          cp vth-requirements.txt dist/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wheel-${{ matrix.os }}
@@ -271,9 +281,33 @@ jobs:
           name: tui-${{ matrix.os }}
           path: ${{ matrix.file }}
 
+  # Installs the wheel with the pinned, hash-checked dependencies exactly as `vth update install`
+  # does, on every system and supported Python.
+  lock:
+    name: lock (${{ matrix.os }}, Python ${{ matrix.python }})
+    needs: wheels
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: wheel-${{ matrix.os }}
+          path: dist
+      - name: Install the wheel with the lock in a new virtual environment
+        shell: bash
+        run: python scripts/release_check.py install dist
+
   publish:
     name: publish the release
-    needs: [wheels, desktop, tui]
+    needs: [wheels, desktop, tui, lock]
     if: startsWith(github.ref, 'refs/tags/v') && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
     runs-on: ubuntu-latest
     permissions:
@@ -316,6 +350,8 @@ jobs:
 
           files = sorted(p for p in out_dir.iterdir() if p.is_file())
           names = [p.name for p in files]
+          if "vth-requirements.txt" not in names:
+              raise SystemExit("vth-requirements.txt is missing: the update cannot install without it")
 
           def infer_macos_platforms(bundle_name: str) -> list[str]:
               lower = bundle_name.lower()
@@ -423,3 +459,9 @@ jobs:
         with:
           files: release-files/*
           generate_release_notes: true
+          draft: true
+      - name: Say what the owner does next
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          echo "Draft $RELEASE_TAG is ready: sign SHA256SUMS.txt and publish it as docs/releasing.md says" >> "$GITHUB_STEP_SUMMARY"
