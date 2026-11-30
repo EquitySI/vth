@@ -84,7 +84,7 @@ export const vi: Translations = {
     unpairConfirmMessage:
       "Bạn có chắc muốn hủy ghép nối khỏi server này? Bạn sẽ cần nhập mã ghép nối mới trên PC để kết nối lại.",
     unpairConfirmButton: "Hủy ghép nối",
-    appVersion: (version: string) => `VectorTrading Mobile v${version}`,
+    appVersion: (version: string) => `Vector Trading Harness Mobile v${version}`,
   },
   updates: {
     appTitle: "Cập nhật App",
@@ -147,7 +147,7 @@ export const vi: Translations = {
     },
     pcInstalled: (version: string) => `Đã cài version ${version} trên PC.`,
     pcRestartRequired:
-      "Cần restart: hãy restart pbt trên PC để dùng version mới.",
+      "Cần restart: hãy restart vth trên PC để dùng version mới.",
     pcNotUpdated: (message: string) => `Không có gì được cài đặt. ${message}`,
     pcUnsupported:
       "PC server này không cho phép cập nhật từ điện thoại. Hãy cập nhật trên PC.",
@@ -294,7 +294,7 @@ export const vi: Translations = {
     loadingSession: "Đang tải phiên paper trading...",
     loadingStatus: "Đang tải trạng thái paper...",
     noSessionTitle: "Không có phiên paper trading trên PC",
-    noSessionDescription: "Khởi động trên PC bằng lệnh: pbt paper start",
+    noSessionDescription: "Khởi động trên PC bằng lệnh: vth paper start",
     pauseTitle: "Tạm dừng phiên Paper",
     pauseMessage: (id: string, alpha: string) =>
       `Tạm dừng phiên paper ${id} (${alpha})? Vòng lặp trên PC sẽ tạm dừng ở bar tiếp theo.`,
@@ -379,7 +379,7 @@ export const vi: Translations = {
     subtitle: "Chỉ đọc trên điện thoại · chạm vào tài khoản để xem",
     noAccountsTitle: "Chưa có tài khoản connector trên PC",
     noAccountsDescription:
-      "Thêm tài khoản trên PC bằng lệnh: pbt connectors add <id> --account <name>",
+      "Thêm tài khoản trên PC bằng lệnh: vth connectors add <id> --account <name>",
     liveEnabled: "Live enabled",
     equity: "Equity",
     cash: "Cash",
@@ -417,7 +417,7 @@ export const vi: Translations = {
     failedToLoadBots: "Không thể tải danh sách bots",
     failedToLoadDepartments: "Không thể tải danh sách phòng ban",
     noOtherBotsNotice:
-      "Chưa có bot nào khác. Hãy tạo trên PC: trang Bots trên web app hoặc lệnh pbt bots create.",
+      "Chưa có bot nào khác. Hãy tạo trên PC: trang Bots trên web app hoặc lệnh vth bots create.",
     chiefOfStaff: "Điều phối trưởng",
     chiefOfStaffSubtitle: "Quản lý mọi bot, phòng ban và lịch chạy",
     chiefOfStaffA11y: "Điều phối trưởng: quản lý mọi bot, phòng ban và lịch chạy",
@@ -460,7 +460,7 @@ export const vi: Translations = {
     noSchedulerRunning:
       "Không có scheduler nào đang chạy trên PC, nên các lịch sẽ không kích hoạt.",
     noSchedulesForBot:
-      "Chưa có lịch chạy cho bot này. Tạo trên PC: tab Schedules trên web app hoặc lệnh pbt bots schedules add.",
+      "Chưa có lịch chạy cho bot này. Tạo trên PC: tab Schedules trên web app hoặc lệnh vth bots schedules add.",
     nextPrefix: (time: string) => `Tiếp theo: ${time}`,
     nextRunPrefix: (time: string) => `Lần chạy tiếp theo: ${time}`,
     notScheduled: "Chưa lên lịch",
@@ -571,6 +571,6 @@ export const vi: Translations = {
     cameraPermissionPrompt: "Cần quyền camera để quét mã QR ghép nối.",
     grantPermission: "Cấp quyền",
     cameraHint:
-      "Hướng camera vào mã QR hiển thị bởi lệnh pbt remote pair",
+      "Hướng camera vào mã QR hiển thị bởi lệnh vth remote pair",
   },
 };

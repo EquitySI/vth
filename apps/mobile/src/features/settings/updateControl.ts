@@ -78,7 +78,7 @@ export const REPOSITORY = "EquitySI/vth-oss";
 export const LATEST_RELEASE_API = `https://api.github.com/repos/${REPOSITORY}/releases/latest`;
 export const RELEASES_PAGE_URL = `https://github.com/${REPOSITORY}/releases/latest`;
 /** Asset names of the mobile release workflow. */
-export const APK_ASSET_NAME = "vectortrading-android-apk.apk";
+export const APK_ASSET_NAME = "vectortrading-android-apk.apk"; // kept name (Spec 36)
 export const CHECKSUMS_ASSET_NAME = "SHA256SUMS-mobile.txt";
 
 const ASSET_PATH_PREFIX = `/${REPOSITORY}/releases/download/`;

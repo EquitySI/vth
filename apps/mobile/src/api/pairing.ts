@@ -91,7 +91,7 @@ export async function pair(
     if (response.status === 401) {
       throw new RemoteError(
         "PAIR_CODE_INVALID",
-        "The code is wrong, used or expired. Create a new one on the PC with: pbt remote pair",
+        "The code is wrong, used or expired. Create a new one on the PC with: vth remote pair",
         401
       );
     }
@@ -153,12 +153,12 @@ export async function pair(
     if (timedOut) {
       throw new RemoteError(
         "TIMEOUT",
-        `Cannot reach ${target.host}:${target.port}. Is pbt serve --remote running, and is this phone on the same network or VPN?`
+        `Cannot reach ${target.host}:${target.port}. Is vth serve --remote running, and is this phone on the same network or VPN?`
       );
     }
     throw new RemoteError(
       "NETWORK",
-      `Cannot reach ${target.host}:${target.port}. Is pbt serve --remote running, and is this phone on the same network or VPN?`
+      `Cannot reach ${target.host}:${target.port}. Is vth serve --remote running, and is this phone on the same network or VPN?`
     );
   }
 }

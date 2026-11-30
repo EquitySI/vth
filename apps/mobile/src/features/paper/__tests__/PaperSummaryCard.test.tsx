@@ -134,7 +134,7 @@ describe("PaperSummaryCard (Spec 30 Section 6.10.2)", () => {
     await waitFor(() => {
       expect(getByTestId("card-paper-summary")).toBeTruthy();
       expect(getByText("No paper session on the PC")).toBeTruthy();
-      expect(getByText("Start one at the PC with: pbt paper start")).toBeTruthy();
+      expect(getByText("Start one at the PC with: vth paper start")).toBeTruthy();
     });
   });
 

@@ -135,7 +135,7 @@ describe("BotsScreen (Spec 31 Section 9.2)", () => {
       expect(getByTestId("no-other-bots-notice")).toBeTruthy();
       expect(
         getByText(
-          "No other bots yet. Create them on the PC: web app Bots page or pbt bots create."
+          "No other bots yet. Create them on the PC: web app Bots page or vth bots create."
         )
       ).toBeTruthy();
     });

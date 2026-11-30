@@ -11,8 +11,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.vectortrading.remote",
       "infoPlist": {
-        "NSCameraUsageDescription": "Scan the pairing code shown by pbt on your PC.",
-        "NSLocalNetworkUsageDescription": "Connect to the VectorTrading server on your PC.",
+        "NSCameraUsageDescription": "Scan the pairing code shown by vth on your PC.",
+        "NSLocalNetworkUsageDescription": "Connect to the Vector Trading Harness server on your PC.",
         "CFBundleURLTypes": [
           {
             "CFBundleURLSchemes": [
@@ -61,7 +61,7 @@
               "NSAppTransportSecurity": {
                 "NSAllowsLocalNetworking": true
               },
-              "NSLocalNetworkUsageDescription": "Connect to the VectorTrading server on your PC."
+              "NSLocalNetworkUsageDescription": "Connect to the Vector Trading Harness server on your PC."
             }
           }
         }

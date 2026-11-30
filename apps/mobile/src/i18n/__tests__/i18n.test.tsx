@@ -98,7 +98,7 @@ describe("i18n dictionaries & provider", () => {
     expect(vi.chat.model).toBe("Model");
     expect(vi.chat.reasoning).toBe("Reasoning");
     expect(vi.runs.noRunsYet).toContain("backtest");
-    expect(vi.paper.noSessionDescription).toContain("pbt paper start");
+    expect(vi.paper.noSessionDescription).toContain("vth paper start");
   });
 
   it("provides a safe default 'en' context when used outside I18nProvider", async () => {

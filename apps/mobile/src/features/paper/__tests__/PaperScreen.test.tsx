@@ -290,7 +290,7 @@ describe("PaperScreen (Spec 30 Section 6.10.8)", () => {
     await waitFor(() => {
       expect(getByTestId("paper-empty-no-session")).toBeTruthy();
       expect(getByText("No paper session on the PC")).toBeTruthy();
-      expect(getByText("Start one at the PC with: pbt paper start")).toBeTruthy();
+      expect(getByText("Start one at the PC with: vth paper start")).toBeTruthy();
     });
   });
 

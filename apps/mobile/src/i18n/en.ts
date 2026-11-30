@@ -83,7 +83,7 @@ export const en: Translations = {
     unpairConfirmMessage:
       "Are you sure you want to unpair from this server? You will need to enter a new pairing code on the PC to reconnect.",
     unpairConfirmButton: "Unpair",
-    appVersion: (version: string) => `VectorTrading Mobile v${version}`,
+    appVersion: (version: string) => `Vector Trading Harness Mobile v${version}`,
   },
   updates: {
     appTitle: "App Update",
@@ -148,7 +148,7 @@ export const en: Translations = {
     },
     pcInstalled: (version: string) => `Installed version ${version} on the PC.`,
     pcRestartRequired:
-      "Restart required: restart pbt on the PC to use the new version.",
+      "Restart required: restart vth on the PC to use the new version.",
     pcNotUpdated: (message: string) => `Nothing was installed. ${message}`,
     pcUnsupported:
       "This PC server does not allow updates from the phone. Update it on the PC.",
@@ -295,7 +295,7 @@ export const en: Translations = {
     loadingSession: "Loading paper session...",
     loadingStatus: "Loading paper status...",
     noSessionTitle: "No paper session on the PC",
-    noSessionDescription: "Start one at the PC with: pbt paper start",
+    noSessionDescription: "Start one at the PC with: vth paper start",
     pauseTitle: "Pause Paper Session",
     pauseMessage: (id: string, alpha: string) =>
       `Pause paper session ${id} (${alpha})? The loop on the PC pauses on its next bar.`,
@@ -380,7 +380,7 @@ export const en: Translations = {
     subtitle: "Read-only on the phone · tap an account",
     noAccountsTitle: "No connector accounts on the PC",
     noAccountsDescription:
-      "Add one at the PC with: pbt connectors add <id> --account <name>",
+      "Add one at the PC with: vth connectors add <id> --account <name>",
     liveEnabled: "Live enabled",
     equity: "Equity",
     cash: "Cash",
@@ -418,7 +418,7 @@ export const en: Translations = {
     failedToLoadBots: "Failed to load bots",
     failedToLoadDepartments: "Failed to load departments",
     noOtherBotsNotice:
-      "No other bots yet. Create them on the PC: web app Bots page or pbt bots create.",
+      "No other bots yet. Create them on the PC: web app Bots page or vth bots create.",
     chiefOfStaff: "Chief of staff",
     chiefOfStaffSubtitle: "Manages every bot, department and schedule",
     chiefOfStaffA11y: "Chief of staff: manages every bot, department and schedule",
@@ -461,7 +461,7 @@ export const en: Translations = {
     noSchedulerRunning:
       "No scheduler is running on the PC, so schedules do not fire.",
     noSchedulesForBot:
-      "No schedules for this bot. Create them on the PC: web app Schedules tab or pbt bots schedules add.",
+      "No schedules for this bot. Create them on the PC: web app Schedules tab or vth bots schedules add.",
     nextPrefix: (time: string) => `Next: ${time}`,
     nextRunPrefix: (time: string) => `Next run: ${time}`,
     notScheduled: "Not scheduled",
@@ -571,6 +571,6 @@ export const en: Translations = {
     cameraPermissionPrompt:
       "Camera permission is required to scan the pairing QR code.",
     grantPermission: "Grant Permission",
-    cameraHint: "Point your camera at the QR code shown by pbt remote pair",
+    cameraHint: "Point your camera at the QR code shown by vth remote pair",
   },
 };

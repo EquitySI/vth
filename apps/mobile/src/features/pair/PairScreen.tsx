@@ -148,7 +148,7 @@ export function PairScreen() {
               { color: colors.primary, fontWeight: "700" },
             ]}
           >
-            VectorTrading
+            Vector Trading Harness
           </Text>
           <Text
             style={[

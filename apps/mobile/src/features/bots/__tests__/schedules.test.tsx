@@ -254,7 +254,7 @@ describe("BotSchedulesScreen (Spec 32 Section 11.3)", () => {
       expect(getByTestId("bot-schedules-empty")).toBeTruthy();
       expect(
         getByText(
-          "No schedules for this bot. Create them on the PC: web app Schedules tab or pbt bots schedules add."
+          "No schedules for this bot. Create them on the PC: web app Schedules tab or vth bots schedules add."
         )
       ).toBeTruthy();
     });
