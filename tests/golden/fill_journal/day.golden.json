@@ -1,0 +1,97 @@
+{
+  "fills": [
+    {
+      "at": "2026-11-24T09:00:01Z",
+      "client_order_id": "c1",
+      "fee": "0.00001",
+      "fee_currency": "BTC",
+      "fill_id": "fake-fill-000001",
+      "price": "31000.50",
+      "qty": "0.010",
+      "side": "BUY",
+      "symbol": "BTCUSDT",
+      "v": 1
+    },
+    {
+      "at": "2026-11-24T09:00:02Z",
+      "client_order_id": "c2",
+      "fee": "0.900125",
+      "fee_currency": "USDT",
+      "fill_id": "fake-fill-000002",
+      "price": "1800.25",
+      "qty": "0.5",
+      "side": "BUY",
+      "symbol": "ETHUSDT",
+      "v": 1
+    },
+    {
+      "at": "2026-11-24T09:00:03Z",
+      "client_order_id": "c2",
+      "fee": "0.900375",
+      "fee_currency": "USDT",
+      "fill_id": "fake-fill-000003",
+      "price": "1800.75",
+      "qty": "0.5",
+      "side": "BUY",
+      "symbol": "ETHUSDT",
+      "v": 1
+    },
+    {
+      "at": "2026-11-24T09:05:00Z",
+      "client_order_id": "c3",
+      "fee": "0.951",
+      "fee_currency": "USDT",
+      "fill_id": "fake-fill-000004",
+      "price": "95.10",
+      "qty": "10",
+      "side": "SELL",
+      "symbol": "SOLUSDT",
+      "v": 1
+    },
+    {
+      "at": "2026-11-24T14:00:00Z",
+      "client_order_id": "c4",
+      "fee": "0.12404",
+      "fee_currency": "USDT",
+      "fill_id": "fake-fill-000005",
+      "price": "31010.00",
+      "qty": "0.004",
+      "side": "SELL",
+      "symbol": "BTCUSDT",
+      "v": 1
+    },
+    {
+      "at": "2026-11-24T14:00:01Z",
+      "client_order_id": "c4",
+      "fee": "0.186057",
+      "fee_currency": "USDT",
+      "fill_id": "fake-fill-000006",
+      "price": "31009.50",
+      "qty": "0.006",
+      "side": "SELL",
+      "symbol": "BTCUSDT",
+      "v": 1
+    },
+    {
+      "at": "2026-11-24T14:30:00Z",
+      "client_order_id": "c5",
+      "fee": "0.0025",
+      "fee_currency": "SOL",
+      "fill_id": "fake-fill-000007",
+      "price": "94.80",
+      "qty": "2.5",
+      "side": "BUY",
+      "symbol": "SOLUSDT",
+      "v": 1
+    }
+  ],
+  "lines": 7,
+  "mismatches": [],
+  "state": {
+    "anchor": "fake-fill-000007",
+    "cursor": "7",
+    "read_through": "2026-11-24T15:00:04Z",
+    "since": null
+  },
+  "unreadable": 0
+}
