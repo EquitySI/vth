@@ -93,7 +93,23 @@ Progress = Callable[..., None]
 _LFS = "smudge filter lfs failed"
 _GIT_CONFIG_VARIABLE = re.compile(r"GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)")
 #: Caller variables that would undo or break the git settings.
-_DROPPED = frozenset({"GIT_ALLOW_PROTOCOL", "GIT_CONFIG_PARAMETERS", "GIT_PROTOCOL_FROM_USER"})
+_OVERRIDES = frozenset({"GIT_ALLOW_PROTOCOL", "GIT_CONFIG_PARAMETERS", "GIT_PROTOCOL_FROM_USER"})
+#: ``git rev-parse --local-env-vars`` (git 2.43) and ``GIT_NAMESPACE``: they point git at
+#: another repository, object store, index, work tree, history or ref set than the one vth
+#: cloned, so a caller's value would make vth judge (or pip build) something else.
+# fmt: off
+_LOCATION = frozenset({
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_DIR",
+    "GIT_GRAFT_FILE", "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_INTERNAL_SUPER_PREFIX",
+    "GIT_NAMESPACE", "GIT_NO_REPLACE_OBJECTS", "GIT_OBJECT_DIRECTORY", "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_WORK_TREE",
+})
+# fmt: on
+#: git reads attributes from a tree, not from the files it checks out: this empty tree by
+#: default, and for pip's clone the commit vth inspected, so no other branch's
+#: ``.gitattributes`` can change a file pip builds from. The person's attribute files apply.
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+_DROPPED = _OVERRIDES | _LOCATION | {"GIT_ATTR_SOURCE"}
 
 
 # ---------------------------------------------------------------------- catalog and text
@@ -138,9 +154,11 @@ def _install_mode() -> str:
 def _child_env(base: Mapping[str, str]) -> dict[str, str]:
     """The environment of every git, pip and check process (Spec 37 section 7.2).
 
-    No ``VT_*`` variable, none of the variables that override git settings, then
-    ``GIT_TERMINAL_PROMPT=0`` and the six git settings, which take precedence over the
-    person's global and system git config.
+    No ``VT_*`` variable, none of the variables that override git settings or point git at
+    another repository, then ``GIT_TERMINAL_PROMPT=0``, ``GIT_ATTR_SOURCE`` set to the empty
+    tree and the seven git settings, which take precedence over the person's global and
+    system git config. ``transfer.bundleURI=false``: a server may otherwise send a clone to
+    bundles on other hosts when the person has turned bundle URIs on.
     """
     env = {
         key: value
@@ -156,8 +174,10 @@ def _child_env(base: Mapping[str, str]) -> dict[str, str]:
         ("filter.lfs.process", ""),
         ("filter.lfs.smudge", ""),
         ("filter.lfs.required", "true"),
+        ("transfer.bundleURI", "false"),
     )
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_ATTR_SOURCE"] = EMPTY_TREE
     env["GIT_CONFIG_COUNT"] = str(len(settings))
     for index, (key, value) in enumerate(settings):
         env[f"GIT_CONFIG_KEY_{index}"] = key
@@ -285,7 +305,10 @@ def _require_pip() -> None:
 def _pip(
     argv: list[str], step: str, *, timeout: float, url: str | None, commit: str | None
 ) -> None:
-    done = _run(argv, timeout=timeout)
+    # pip's clone checks out the default branch, then the commit: both read the commit's
+    # attributes, which vth judged, never the default branch's
+    pinned = {"GIT_ATTR_SOURCE": commit} if url is not None and commit is not None else None
+    done = _run(argv, timeout=timeout, extra_env=pinned)
     if done.returncode == 0:
         return
     text = f"{done.stdout or ''}\n{done.stderr or ''}"
@@ -404,7 +427,9 @@ def _build(
     _inspect(spec, url=url, commit=commit, path=path)
     if url is not None:
         notice(f"{spec.name}: {url} at {commit}")
-        requirement = f"{spec.name} @ git+{url}@{commit}"
+        # ``^0`` names the commit object: no branch or tag can be called that, so pip cannot
+        # resolve it to a ref the host named like the commit (pip prefers such refs).
+        requirement = f"{spec.name} @ git+{url}@{commit}^0"
     else:
         notice(f"{spec.name}: folder {path}")
         requirement = str(path)

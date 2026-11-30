@@ -13,7 +13,9 @@ import re
 import subprocess
 import tempfile
 import tomllib
+import unicodedata
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
@@ -25,7 +27,8 @@ if TYPE_CHECKING:
 
 GIT_TIMEOUT = 30.0
 FETCH_TIMEOUT = 300.0
-MIN_GIT = (2, 31)
+#: The oldest git run with GIT_ATTR_SOURCE here (added as --attr-source in 2.41).
+MIN_GIT = (2, 43)
 MIN_SETUPTOOLS = 77
 ERROR_LIMIT = 500
 
@@ -34,8 +37,10 @@ _HOST_LABEL = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _GIT_VERSION = re.compile(r"git version (\d+)\.(\d+)")
 _REDIRECT = re.compile(r"returned error: 3\d\d\b")
+#: Spaces and tabs only, as pip's requirement parser allows: no line end can hide in a value.
 _REQUIRES = re.compile(
-    r"\s*setuptools\s*>=\s*(?P<low>\d+(?:\.\d+)*)\s*(?:,\s*<\s*\d+(?:\.\d+)*\s*)?",
+    r"[ \t]*setuptools[ \t]*>=[ \t]*(?P<low>\d+(?:\.\d+)*)[ \t]*"
+    r"(?:,[ \t]*<[ \t]*\d+(?:\.\d+)*[ \t]*)?",
     re.ASCII,
 )
 _BACKEND = "setuptools.build_meta"
@@ -43,6 +48,16 @@ _USERINFO = re.compile(r"(?<=://)[^/@\s]*@")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 #: Characters pip reads as a marker, an extra, a URL fragment or a direct reference in a path.
 _PATH_SPECIAL = re.compile(r"[;\[\]#@\x00-\x1f\x7f]")
+#: Code points HFS+ ignores in names (as git's ``is_hfs_dotgit`` does).
+_HFS_IGNORED = re.compile("[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]")
+#: The tree modes of a plain file; anything else (a link, a folder, a submodule) is not one.
+_REGULAR = ("100644", "100755")
+_KINDS = {"120000": "a symbolic link", "040000": "a folder", "160000": "a submodule"}
+#: The git attributes that change a file's text on checkout (``text``/``eol`` only change line
+#: ends, which the pyproject check covers by reading both forms).
+_CONTENT_ATTRIBUTES = ("ident", "working-tree-encoding", "filter")
+#: An LFS line of a .gitattributes file, the attribute git-lfs writes.
+_LFS_ATTRIBUTE = re.compile(r"(?<![\w.-])filter=lfs(?![\w.-])")
 
 
 def _pm() -> ModuleType:
@@ -65,6 +80,11 @@ def _clean(text: str, limit: int = ERROR_LIMIT) -> str:
     """Text from git, pip or a package, made safe to show: no control characters, no URL
     user or password, bounded."""
     return _USERINFO.sub("", _CONTROL.sub(" ", text)).strip()[:limit]
+
+
+def _fold(name: str) -> str:
+    """``name`` as a case- and normalization-insensitive disk (macOS) compares it."""
+    return unicodedata.normalize("NFKC", _HFS_IGNORED.sub("", name)).casefold()
 
 
 # ---------------------------------------------------------------------- what the person typed
@@ -102,33 +122,30 @@ def _check_folder(path: str) -> Path:
 # ---------------------------------------------------------------------- the build rule
 
 
-def _build_rule(source: str, data: Mapping[str, Any], root: set[str]) -> None:
+def _refuse_build(source: str, found: str) -> ConfigError:
+    return ConfigError(
+        f'{source} must build with setuptools alone: requires = ["setuptools>=77"] '
+        '(an upper bound may follow), build-backend = "setuptools.build_meta", no '
+        f"backend-path, no setup.py or setup.cfg; found {_clean(found, 200)}"
+    )
+
+
+def _build_rule(source: str, data: Mapping[str, Any]) -> None:
     """Refuse any build but setuptools alone (Spec 37 section 7.4)."""
-
-    def refuse(found: str) -> ConfigError:
-        return ConfigError(
-            f'{source} must build with setuptools alone: requires = ["setuptools>=77"] '
-            '(an upper bound may follow), build-backend = "setuptools.build_meta", no '
-            f"backend-path, no setup.py or setup.cfg; found {_clean(found, 200)}"
-        )
-
-    for name in ("setup.py", "setup.cfg"):
-        if name in root:
-            raise refuse(name)
     system = data.get("build-system")
     if not isinstance(system, dict):
-        raise refuse("no [build-system]")
+        raise _refuse_build(source, "no [build-system]")
     requires = system.get("requires")
     if not isinstance(requires, list) or len(requires) != 1 or not isinstance(requires[0], str):
-        raise refuse(f"requires = {json.dumps(requires)}")
+        raise _refuse_build(source, f"requires = {json.dumps(requires)}")
     match = _REQUIRES.fullmatch(requires[0])
     if match is None or int(match["low"].split(".")[0]) < MIN_SETUPTOOLS:
-        raise refuse(f"requires = {json.dumps(requires)}")
+        raise _refuse_build(source, f"requires = {json.dumps(requires)}")
     backend = system.get("build-backend")
     if backend != _BACKEND:
-        raise refuse(f"build-backend = {json.dumps(backend)}")
+        raise _refuse_build(source, f"build-backend = {json.dumps(backend)}")
     if "backend-path" in system:
-        raise refuse("backend-path")
+        raise _refuse_build(source, "backend-path")
 
 
 def _submodules(source: str) -> ConfigError:
@@ -138,15 +155,36 @@ def _submodules(source: str) -> ConfigError:
     )
 
 
-def _check_pyproject(spec: PluginSpec, source: str, text: str, root: set[str]) -> None:
-    """The submodule rule, the build rule and the ``[project].name`` rule."""
-    if ".gitmodules" in root:
-        raise _submodules(source)
+def _check_root(source: str, root: Mapping[str, str]) -> None:
+    """The top-level entries (name to tree mode) as any disk sees them, macOS's included:
+    no submodule file, no setup file in any case, and one plain ``pyproject.toml``."""
+    for name in sorted(root):
+        if _fold(name) == ".gitmodules":
+            raise _submodules(source)
+        if _fold(name) in ("setup.py", "setup.cfg"):
+            raise _refuse_build(source, name)
+    names = [name for name in sorted(root) if _fold(name) == "pyproject.toml"]
+    if not names:
+        raise ConfigError(f"{source} has no pyproject.toml")
+    odd = [name for name in names if name != "pyproject.toml"]
+    if odd:
+        raise _refuse_build(
+            source, f"{odd[0]} as well as pyproject.toml" if len(names) > 1 else odd[0]
+        )
+    mode = root["pyproject.toml"]
+    if mode not in _REGULAR:
+        raise _refuse_build(source, f"pyproject.toml as {_KINDS.get(mode, 'a special file')}")
+
+
+def _check_pyproject(spec: PluginSpec, source: str, text: str) -> None:
+    """The build rule and the ``[project].name`` rule. git's line-end conversion on checkout
+    cannot change what they read: tomllib reads LF and CRLF alike, and no accepted value can
+    hold a line end."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError:
         data = {}
-    _build_rule(source, data, root)
+    _build_rule(source, data)
     project = data.get("project")
     found = project.get("name") if isinstance(project, dict) else None
     found = found if isinstance(found, str) else ""
@@ -171,13 +209,14 @@ def _git_failed(url: str, done: subprocess.CompletedProcess[str]) -> DataError:
 
 
 def _require_git(url: str) -> None:
-    """git 2.31 or newer, and no git setting that rewrites ``url``."""
+    """git ``MIN_GIT`` or newer, and no git setting that rewrites ``url``."""
     done = _run(["git", "--version"], timeout=GIT_TIMEOUT)
     first = (done.stdout or "").strip().splitlines()
     shown = _clean(first[0], 100) if first else "nothing"
     match = _GIT_VERSION.match(first[0]) if first and done.returncode == 0 else None
     if match is None or (int(match[1]), int(match[2])) < MIN_GIT:
-        raise ConfigError(f"vth plugins needs git 2.31 or newer; found {shown}")
+        needed = ".".join(map(str, MIN_GIT))
+        raise ConfigError(f"vth plugins needs git {needed} or newer; found {shown}")
     done = _run(["git", "ls-remote", "--get-url", url], timeout=GIT_TIMEOUT)
     answer = (done.stdout or "").strip()
     if done.returncode != 0 or answer != url:
@@ -201,25 +240,61 @@ def _resolve_head(url: str) -> str:
     )
 
 
-def _tree(text: str) -> tuple[set[str], bool]:
-    """The root names of ``ls-tree -r -z`` output, and whether any entry is a submodule."""
-    root: set[str] = set()
-    submodule = False
+@dataclass
+class _Tree:
+    """What ``ls-tree -r -z`` shows of a commit."""
+
+    root: dict[str, str] = field(default_factory=dict)  # top-level name -> tree mode
+    blobs: dict[str, str] = field(default_factory=dict)  # top-level file -> blob id
+    attributes: list[str] = field(default_factory=list)  # blob ids of .gitattributes files
+    submodule: bool = False
+
+
+def _tree(text: str) -> _Tree:
+    tree = _Tree()
     for record in filter(None, text.split("\0")):
         meta, _, path = record.partition("\t")
-        submodule = submodule or meta.split(" ")[0] == "160000"
-        root.add(path.split("/")[0])
-    return root, submodule
+        mode, _, rest = meta.partition(" ")
+        oid = rest.rpartition(" ")[2]
+        tree.submodule = tree.submodule or mode == "160000"
+        top, below, _ = path.partition("/")
+        tree.root[top] = "040000" if below else mode
+        if not below:
+            tree.blobs[top] = oid
+        if path.rpartition("/")[2] == ".gitattributes" and mode in _REGULAR:
+            tree.attributes.append(oid)
+    return tree
+
+
+def _changing_attribute(text: str) -> str | None:
+    """The first attribute ``check-attr -z`` reports as set (``name`` or ``name=value``)."""
+    fields = text.split("\0")
+    for index in range(0, len(fields) - 2, 3):
+        name, value = fields[index + 1], fields[index + 2]
+        if value not in ("unspecified", "unset"):
+            return _clean(name if value == "set" else f"{name}={value}", 100)
+    return None
+
+
+def _folder_root(path: Path) -> dict[str, str]:
+    """A folder's top-level entries as tree modes; a link is a link, whatever it points to."""
+    root: dict[str, str] = {}
+    for entry in path.iterdir():
+        if entry.is_symlink():
+            root[entry.name] = "120000"
+        elif entry.is_dir():
+            root[entry.name] = "040000"
+        else:
+            root[entry.name] = "100644" if entry.is_file() else "000000"
+    return root
 
 
 def _inspect(spec: PluginSpec, *, url: str | None, commit: str | None, path: Path | None) -> None:
     """Read the source before pip runs (step 3); raises the refusals of section 10."""
     if path is not None:
-        pyproject = path / "pyproject.toml"
-        if not pyproject.is_file():
-            raise ConfigError(f"{path} has no pyproject.toml")
-        text = pyproject.read_text(encoding="utf-8", errors="replace")
-        _check_pyproject(spec, str(path), text, {entry.name for entry in path.iterdir()})
+        _check_root(str(path), _folder_root(path))
+        text = (path / "pyproject.toml").read_text(encoding="utf-8", errors="replace")
+        _check_pyproject(spec, str(path), text)
         return
     if url is None or commit is None:
         raise ConfigError("give exactly one of --url and --path")
@@ -230,24 +305,34 @@ def _inspect(spec: PluginSpec, *, url: str | None, commit: str | None, path: Pat
         done = _run(clone, timeout=FETCH_TIMEOUT)
         if done.returncode != 0:
             raise _git_failed(url, done)
+
+        def blob(oid: str) -> str:
+            done = _run(["git", "-C", look, "cat-file", "blob", oid], timeout=FETCH_TIMEOUT)
+            if done.returncode != 0:
+                raise _git_failed(url, done)
+            return done.stdout or ""
+
+        # pip's clone holds the same branches and tags, so it can check out only these commits
         exists = ["git", "-C", look, "cat-file", "-e", f"{commit}^{{commit}}"]
         if _run(exists, timeout=FETCH_TIMEOUT).returncode != 0:
-            fetch = ["git", "-C", look, "fetch", "--quiet", "--filter=blob:none", "origin", commit]
-            done = _run(fetch, timeout=FETCH_TIMEOUT)
-            if done.returncode != 0 and _REDIRECT.search(done.stderr or ""):
-                raise _git_failed(url, done)
-            if _run(exists, timeout=FETCH_TIMEOUT).returncode != 0:
-                raise DataError(f"{url} has no commit {commit}")
+            raise DataError(f"{url} has no commit {commit} on a branch or tag")
         listing = ["git", "-C", look, "ls-tree", "-r", "--full-tree", "-z", commit]
         done = _run(listing, timeout=FETCH_TIMEOUT)
         if done.returncode != 0:
             raise _git_failed(url, done)
-        root, submodule = _tree(done.stdout or "")
-        if submodule:
+        tree = _tree(done.stdout or "")
+        if tree.submodule:
             raise _submodules(source)
-        if "pyproject.toml" not in root:
-            raise ConfigError(f"{source} has no pyproject.toml")
-        done = _run(["git", "-C", look, "show", f"{commit}:pyproject.toml"], timeout=FETCH_TIMEOUT)
+        _check_root(source, tree.root)
+        # what git applies to pyproject.toml when pip checks it out (the commit's attributes
+        # and the person's): none may change its text, line ends aside
+        names = ["check-attr", "-z", "--source", commit, *_CONTENT_ATTRIBUTES]
+        done = _run(["git", "-C", look, *names, "--", "pyproject.toml"], timeout=FETCH_TIMEOUT)
         if done.returncode != 0:
             raise _git_failed(url, done)
-        _check_pyproject(spec, source, done.stdout or "", root)
+        changed = _changing_attribute(done.stdout or "")
+        if changed is not None:
+            raise _refuse_build(source, f"pyproject.toml with the git attribute {changed}")
+        _check_pyproject(spec, source, blob(tree.blobs["pyproject.toml"]))
+        if any(_LFS_ATTRIBUTE.search(blob(oid)) for oid in tree.attributes):
+            raise ConfigError(f"{source} uses Git LFS; vth plugins does not download Git LFS files")
