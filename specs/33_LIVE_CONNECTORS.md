@@ -357,6 +357,80 @@ whose date is the cap day, `order_value` the trusted value of D8 (a decimal stri
   signed-in instances" is met only within this reach. On Windows the lock is `msvcrt` and the
   folder is not synced; that path is not tested.
 
+### 5.7 Fill journal (DRIFT-03)
+
+`ConnectorService.fills` keeps every fill a read gets from the venue (`connectors/fill_journal.py`).
+It reads the clock, calls `fills_since`, stores the page, and returns the page exactly as before. It
+makes no other venue call: the journal holds only what callers already read (the execution
+runtime's reconciles, `vth connectors fills`, the HTTP route, the web panel). Nothing in the journal
+is sent anywhere, and nothing reads it to decide an order.
+
+- **Files**, in `<home>/connectors/`, mode 0600, folders 0700:
+  - `<connector>-<account>.fills.jsonl`, append-only, one line per `fill_id`:
+    `{"v": 1, "fill_id", "client_order_id", "symbol", "side", "qty", "price", "fee",
+    "fee_currency", "at", "read_at"}`. The line is built from these named fields of `Fill.to_dict()`,
+    so money is the venue page's decimal string (never a float), `at` is the venue's fill time and
+    `read_at` the service clock as `YYYY-MM-DDTHH:MM:SS.mmmZ`. A page's new fills are appended with
+    one write and one `fsync` (and the folder's `fsync` when the file is new). A fill id already in
+    the file is not written again: the first line is kept. A journal that is a symbolic link or not
+    a regular file is not written.
+  - `<connector>-<account>.fills.state.json`, replaced atomically after the lines are on disk:
+    `{"v": 1, "cursor", "anchor", "since", "read_through", "bytes"}`.
+  - `locks/<connector>-<account>.fills-lock`, apart from the account lock (section 5.6), so a read
+    never waits for a submit. Its suffix is not `.lock`, so no account name can share it.
+- **Reader.** A line that is not complete JSON of this shape (a cut last line, another version,
+  a float, an unknown side) is skipped and counted as unreadable. Its fill is not known, so the next
+  page that holds it stores it again. A cut last line gets a newline before the next append.
+- **Chain rule.** A read is a chain link when its input cursor equals the stored `cursor` (no state
+  file counts as `null`), or, for `fake`, `okx`, `bybit` and `dnse` only, when its page holds the
+  `anchor` fill: the last fill of the page that set `cursor`. These four order a page's fills in one
+  total order strictly after its input (the fake's count, okx `(ts, billId)`, bybit
+  `(execTime, execId)`, dnse `(at, fill id)`), so a page holding the anchor holds every fill from the
+  stored position to its own cursor. A page that does not hold it moves nothing. `binance`, whose
+  cursor is one position per symbol, and every other connector keep the first condition only. A link
+  with fills moves `cursor` to the page's cursor and `anchor` to its last fill. Any other read stores
+  its new fills and leaves the state alone.
+- **Claim.** An empty page at the stored cursor is a claim: every fill the venue reports with `at` in
+  [`since`, `read_through`] is in the journal. `read_through` is the clock read just before that
+  call and never goes back. `since` is how far back the venue's reads reach. These reaches are
+  assumptions about each venue, read from its connector and not verified on a real venue:
+
+  | Connector | `since` | Kept while |
+  |---|---|---|
+  | `fake` | `null`: the whole history | always |
+  | `okx` | read time - 80 days (OKX lists about 3 months of fills) | the last `read_through` is at most 80 days old |
+  | `bybit` | read time - 7 days (a read from `null` covers the last 7 days) | the read is from a cursor (read forward), or the last `read_through` is at most 7 days old |
+  | `dnse` | the start of the venue day (00:00 UTC+7) | the last `read_through` is on the same venue day |
+  | `binance`, any other | no claim: `since` and `read_through` stay `null` | |
+
+  When the condition does not hold, the claim restarts at this read's reach, so it never covers a
+  span the venue may no longer list. On `dnse` a read from `null` on a later venue day than `since`
+  restarts the chain (`cursor`, `anchor`, `since` that day, no claim until an empty page): a dnse
+  read lists only today's orders. A `read_through` of `null`, or a state file that cannot be read,
+  claims nothing; a fill with `at` before `since` is not covered.
+- **Damaged state.** A state file that is not this exact shape reads as `{cursor: null}` with no
+  claim, and the next read from `null` rebuilds it. A journal shorter than `bytes` (cut or deleted)
+  makes the state read the same way, so it never claims fills the journal lost. A state of another
+  version is read as empty and left alone.
+- **Failure.** A fills lock not free within 2 s, a disk error (full, read-only, permission) or any
+  other error in the journal gives one warning, `fills of <account> were returned but not stored:
+  <exception class>`, and the page is returned unchanged; the state never moves past a fill that is
+  not on disk. A failed append can leave a cut line: it is skipped and its fills are stored at the
+  next read. The write runs in a worker thread that releases the lock itself, so a caller that
+  leaves meanwhile does not cut it.
+- **Recovery.** If a venue refuses the stored cursor (another venue account under the same name, a
+  removed and re-added account), delete the state file; the journal stays. Removing an account keeps
+  both files.
+- **Reach and what is not covered.** One home and one `<connector>:<account>` name, like section
+  5.6. Not covered: fills no caller read (an account used only by `vth live run` has none); fills
+  the venue no longer lists (older than the reaches above, a dnse day nobody read, a binance symbol
+  the read does not poll); a venue that rewrites a fill under the same id (the first line stays);
+  two venue accounts that reuse one fill id under one account name; a journal rewritten by hand to
+  the same size, or edited before the offset a running process has read (it is read again only
+  when its size, file or last bytes change); a reader that reads while a page is being appended
+  can see the last line cut for that moment. Nothing rotates or trims the journal (about 250 bytes
+  per fill). The reaches have not been checked against a real venue.
+
 ## 6. Errors (`errors.py`)
 
 All subclass `ConnectorError`, which subclasses `VectorTradingError`. `details` is JSON-native. The CLI
