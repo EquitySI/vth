@@ -128,7 +128,7 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
       expect(textarea).toBeDisabled();
     });
 
-    it("sends new bot chat argv: ['chat', 'send', '--ndjson', '--new', '--bot', bot, '--', 'new', prompt]", async () => {
+    it("sends new bot chat argv: ['chat', 'send', '--new', '--bot', bot, '--', 'new', prompt]", async () => {
       setTransport(
         makeTransport({
           runHandler: (argv) => {
@@ -175,7 +175,6 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
       expect(seenStreams[0]).toEqual([
         "chat",
         "send",
-        "--ndjson",
         "--new",
         "--bot",
         "analyst",
@@ -189,7 +188,7 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
       });
     });
 
-    it("sends existing session argv: ['chat', 'send', '--ndjson', sessionId, prompt] without --bot", async () => {
+    it("sends existing session argv: ['chat', 'send', '--', sessionId, prompt] without --bot", async () => {
       const mockSession = {
         id: "sess_exist_99",
         harness: "claude",
@@ -259,7 +258,7 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
       expect(seenStreams[0]).toEqual([
         "chat",
         "send",
-        "--ndjson",
+        "--",
         "sess_exist_99",
         "follow up prompt",
       ]);
@@ -427,7 +426,6 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
       expect(seenStreams[0]).toEqual([
         "chat",
         "send",
-        "--ndjson",
         "--new",
         "--bot",
         "father",
@@ -454,16 +452,17 @@ describe("Bot chat & Chat page bot select (BOT-11)", () => {
         expect(seenStreams.length).toBe(2);
       });
 
-      // Old argv: no --bot and no '--' positional separator
+      // No bot: no --bot, and the same `--` before the positionals
       expect(seenStreams[1]).toEqual([
         "chat",
         "send",
-        "--ndjson",
         "--new",
         "--harness",
         "agy",
         "--model",
         "m1",
+        "--",
+        "new",
         "plain chat prompt",
       ]);
       expect(seenStreams[1]).not.toContain("--bot");

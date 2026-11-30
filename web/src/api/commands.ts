@@ -573,31 +573,22 @@ export interface ChatSendBody {
   bot?: string;
 }
 
+/**
+ * The Spec 30 send forms without an output flag: the gateway stream carries `delta` events anyway, and the
+ * desktop app refuses `--ndjson` from the page. `--` comes before the positionals, so any text is sent as is.
+ */
 export function chatSendArgv(b: ChatSendBody): string[] {
-  if (b.bot && (b.isNew || !b.sessionId)) {
-    return [
-      "chat",
-      "send",
-      "--ndjson",
-      "--new",
-      "--bot",
-      b.bot,
-      ...opt("harness", b.harness),
-      ...opt("model", b.model),
-      ...opt("reasoning", b.reasoning),
-      "--",
-      "new",
-      b.prompt,
-    ];
-  }
+  const isNew = Boolean(b.isNew || !b.sessionId);
   return [
     "chat",
     "send",
-    "--ndjson",
-    ...(b.isNew ? ["--new"] : b.sessionId ? [b.sessionId] : []),
+    ...(isNew ? ["--new"] : []),
+    ...(isNew ? opt("bot", b.bot) : []),
     ...opt("harness", b.harness),
     ...opt("model", b.model),
     ...opt("reasoning", b.reasoning),
+    "--",
+    isNew ? "new" : (b.sessionId as string),
     b.prompt,
   ];
 }

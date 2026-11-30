@@ -284,7 +284,6 @@ describe("schedules API wrapper", () => {
       "bots",
       "schedules",
       "run",
-      "--ndjson",
       "--",
       "analyst",
       "morning-report",

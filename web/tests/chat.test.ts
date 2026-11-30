@@ -272,101 +272,34 @@ describe("chat command wrappers", () => {
     expect(seen[0]).toEqual(["chat", "search", "momentum", "--limit", "10"]);
   });
 
-  it("chatSendArgv includes --ndjson and formats arguments", () => {
-    expect(
-      chatSendArgv({
-        prompt: "hello",
-        isNew: true,
-        harness: "agy",
-        model: "m1",
-        reasoning: "high",
-      }),
-    ).toEqual([
-      "chat",
-      "send",
-      "--ndjson",
-      "--new",
-      "--harness",
-      "agy",
-      "--model",
-      "m1",
-      "--reasoning",
-      "high",
-      "hello",
-    ]);
-
-    expect(
-      chatSendArgv({
-        prompt: "hello",
-        isNew: true,
-        bot: "analyst",
-      }),
-    ).toEqual([
-      "chat",
-      "send",
-      "--ndjson",
-      "--new",
-      "--bot",
-      "analyst",
-      "--",
-      "new",
-      "hello",
-    ]);
-
-    expect(
-      chatSendArgv({
-        prompt: "hello",
-        isNew: true,
-        bot: "analyst",
-        harness: "claude",
-        model: "sonnet",
-        reasoning: "high",
-      }),
-    ).toEqual([
-      "chat",
-      "send",
-      "--ndjson",
-      "--new",
-      "--bot",
-      "analyst",
-      "--harness",
-      "claude",
-      "--model",
-      "sonnet",
-      "--reasoning",
-      "high",
-      "--",
-      "new",
-      "hello",
-    ]);
-
-    expect(
-      chatSendArgv({
-        sessionId: "s_123",
-        prompt: "continue conversation",
-      }),
-    ).toEqual([
-      "chat",
-      "send",
-      "--ndjson",
-      "s_123",
-      "continue conversation",
-    ]);
-
-    // Existing session never adds --bot
-    expect(
-      chatSendArgv({
-        sessionId: "s_123",
-        prompt: "continue conversation",
-        bot: "analyst",
-      }),
-    ).toEqual([
-      "chat",
-      "send",
-      "--ndjson",
-      "s_123",
-      "continue conversation",
-    ]);
+  it("chatSendArgv uses the Spec 30 forms with no output flag and `--` before the positionals", () => {
+    const outputFlags = ["--ndjson", "--json", "--home"];
+    const cases: [Parameters<typeof chatSendArgv>[0], string[]][] = [
+      [
+        { prompt: "hello", isNew: true, harness: "agy", model: "m1", reasoning: "high" },
+        ["chat", "send", "--new", "--harness", "agy", "--model", "m1", "--reasoning", "high", "--", "new", "hello"],
+      ],
+      [{ prompt: "hello", isNew: true, bot: "analyst" }, ["chat", "send", "--new", "--bot", "analyst", "--", "new", "hello"]],
+      [
+        { prompt: "hello", isNew: true, bot: "analyst", harness: "claude", model: "sonnet", reasoning: "high" },
+        ["chat", "send", "--new", "--bot", "analyst", "--harness", "claude", "--model", "sonnet", "--reasoning", "high", "--", "new", "hello"],
+      ],
+      [{ sessionId: "s_123", prompt: "continue conversation" }, ["chat", "send", "--", "s_123", "continue conversation"]],
+      // An existing session never adds --bot.
+      [{ sessionId: "s_123", prompt: "continue conversation", bot: "analyst" }, ["chat", "send", "--", "s_123", "continue conversation"]],
+      // A text that looks like an option stays a positional.
+      [{ sessionId: "s_123", prompt: "--json" }, ["chat", "send", "--", "s_123", "--json"]],
+      [{ prompt: "-", isNew: true }, ["chat", "send", "--new", "--", "new", "-"]],
+      // No session id means a new session.
+      [{ sessionId: null, prompt: "new" }, ["chat", "send", "--new", "--", "new", "new"]],
+    ];
+    for (const [body, argv] of cases) {
+      const got = chatSendArgv(body);
+      expect(got).toEqual(argv);
+      const dash = got.indexOf("--");
+      expect(got.slice(0, dash).some((a) => outputFlags.includes(a))).toBe(false);
+      expect(got.slice(dash + 1)).toHaveLength(2);
+    }
   });
 
   it("startChatSend starts a job with stream events", async () => {
@@ -406,7 +339,6 @@ describe("chat command wrappers", () => {
     expect(seen[0]).toEqual([
       "chat",
       "send",
-      "--ndjson",
       "--new",
       "--harness",
       "agy",
@@ -414,6 +346,8 @@ describe("chat command wrappers", () => {
       "m1",
       "--reasoning",
       "high",
+      "--",
+      "new",
       "hello",
     ]);
   });
