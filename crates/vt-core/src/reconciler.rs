@@ -3,7 +3,10 @@
 //! A pure function of targets, decision prices, the account, the symbol rules and two settings.
 //! It keeps no state: every bar it starts from the real account state.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Ordering;
+use std::collections::btree_map;
+use std::collections::BTreeMap;
+use std::iter::Peekable;
 
 use crate::account::{Account, Prices};
 use crate::rules::{SymbolRules, TradingRules};
@@ -45,11 +48,16 @@ pub fn round_toward_zero(x: f64, step: f64) -> f64 {
     }
 }
 
+/// `10^d` for `d` in `0..=12`. Each is exactly representable, so these are the values
+/// `libm::pow(10.0, d)` returns, bit for bit.
+const POWERS_OF_TEN: [f64; 13] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12,
+];
+
 /// Removes the binary noise of `units * step` (`3 * 0.1` is `0.30000000000000004`) by rounding to
 /// the decimals of `step`. Steps that are not decimal fractions keep the product as it is.
 fn clean(product: f64, step: f64) -> f64 {
-    for decimals in 0..=12 {
-        let scale = libm::pow(10.0, f64::from(decimals));
+    for scale in POWERS_OF_TEN {
         let scaled = step * scale;
         if (scaled - scaled.round()).abs() <= 1e-9 * scaled.max(1.0) {
             return (product * scale).round() / scale;
@@ -58,9 +66,38 @@ fn clean(product: f64, step: f64) -> f64 {
     product
 }
 
+/// Reads a map at keys that only increase, by walking it forward once.
+pub(crate) struct Cursor<'m, V> {
+    entries: Peekable<btree_map::Iter<'m, String, V>>,
+}
+
+impl<'m, V> Cursor<'m, V> {
+    pub(crate) fn new(map: &'m BTreeMap<String, V>) -> Cursor<'m, V> {
+        Cursor {
+            entries: map.iter().peekable(),
+        }
+    }
+
+    /// `map.get(key)`, for a `key` greater than the one of the previous call.
+    pub(crate) fn get(&mut self, key: &str) -> Option<&'m V> {
+        while let Some((k, value)) = self.entries.peek() {
+            match k.as_str().cmp(key) {
+                Ordering::Less => {
+                    self.entries.next();
+                }
+                Ordering::Equal => return Some(*value),
+                Ordering::Greater => return None,
+            }
+        }
+        None
+    }
+}
+
 /// A quantity change of one symbol that survived the filters.
 struct Trade<'a> {
     symbol: &'a str,
+    /// The account's quantity of `symbol`.
+    position: f64,
     delta: f64,
     price: f64,
     rules: TradingRules,
@@ -120,19 +157,59 @@ pub fn reconcile<A: Account + Clone>(
     config: &ReconcileConfig,
     at: DateTimeNs,
 ) -> (Vec<OrderIntent>, Vec<Rejection>) {
-    let mut intents = Vec::new();
     let mut rejections = Vec::new();
+    let intents = reconcile_with(
+        targets,
+        prices,
+        account,
+        rules,
+        config,
+        at,
+        &mut None,
+        &mut rejections,
+    );
+    (intents, rejections)
+}
+
+/// [`reconcile`] with the buffer of the working copy of the account, appending the rejections to
+/// `rejections`. A copy left in `scratch` by an earlier call is overwritten with
+/// `Clone::clone_from` instead of being allocated again.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the arguments of reconcile plus its two buffers"
+)]
+pub(crate) fn reconcile_with<A: Account + Clone>(
+    targets: &BTreeMap<String, f64>,
+    prices: &Prices,
+    account: &A,
+    rules: &SymbolRules,
+    config: &ReconcileConfig,
+    at: DateTimeNs,
+    scratch: &mut Option<A>,
+    rejections: &mut Vec<Rejection>,
+) -> Vec<OrderIntent> {
+    let mut intents = Vec::new();
     let equity = account.equity(prices);
     let sizing_equity = equity.max(0.0);
 
-    let mut universe: BTreeSet<&str> = targets.keys().map(String::as_str).collect();
     let held = account.snapshot(prices, at);
-    universe.extend(held.positions.iter().map(|p| p.symbol.as_str()));
+    // The targets and the held symbols, sorted and without repeats: what a `BTreeSet` of both
+    // iterates. The stable sort merges the two sorted runs in one pass.
+    let mut universe: Vec<&str> = targets
+        .keys()
+        .map(String::as_str)
+        .chain(held.positions.iter().map(|p| p.symbol.as_str()))
+        .collect();
+    universe.sort();
+    universe.dedup();
 
+    // `universe` is sorted, so the prices and targets are read by forward walks.
+    let mut price_of = Cursor::new(prices);
+    let mut target_of = Cursor::new(targets);
     let mut trades: Vec<Trade> = Vec::new();
     for symbol in universe {
         let position = account.position_qty(symbol);
-        let Some(&price) = prices.get(symbol) else {
+        let Some(&price) = price_of.get(symbol) else {
             if position != 0.0 {
                 rejections.push(rejection(at, symbol, -position, 0.0, RejectCode::NoPrice));
             }
@@ -142,7 +219,7 @@ pub fn reconcile<A: Account + Clone>(
             continue;
         }
         let r = rules.get(symbol);
-        let weight = targets.get(symbol).copied().filter(|w| w.is_finite());
+        let weight = target_of.get(symbol).copied().filter(|w| w.is_finite());
         let target_qty =
             round_toward_zero(weight.unwrap_or(0.0) * sizing_equity / price, r.lot_size);
         let delta = target_qty - position;
@@ -178,6 +255,7 @@ pub fn reconcile<A: Account + Clone>(
         }
         trades.push(Trade {
             symbol,
+            position,
             delta,
             price,
             rules: r,
@@ -188,7 +266,7 @@ pub fn reconcile<A: Account + Clone>(
     let mut reductions: Vec<(&Trade, f64)> = Vec::new();
     let mut increases: Vec<(&Trade, f64)> = Vec::new();
     for trade in &trades {
-        let position = account.position_qty(trade.symbol);
+        let position = trade.position;
         let reducing = position != 0.0 && (position > 0.0) != (trade.delta > 0.0);
         if reducing {
             let part = trade.delta.signum() * trade.delta.abs().min(position.abs());
@@ -203,16 +281,22 @@ pub fn reconcile<A: Account + Clone>(
     }
 
     if trades.is_empty() {
-        return (intents, rejections);
+        return intents;
     }
-    let mut copy = account.clone();
+    let copy = match scratch {
+        Some(copy) => {
+            copy.clone_from(account);
+            copy
+        }
+        None => scratch.insert(account.clone()),
+    };
     for (trade, qty) in reductions {
         intents.push(OrderIntent {
             symbol: trade.symbol.to_owned(),
             delta_qty: qty,
             reason: ReasonCode::Rebalance,
         });
-        simulate_fill(&mut copy, trade.symbol, qty, trade.price, at);
+        simulate_fill(copy, trade.symbol, qty, trade.price, at);
     }
     for (trade, wanted) in increases {
         let side = side_of(wanted);
@@ -248,10 +332,10 @@ pub fn reconcile<A: Account + Clone>(
                 delta_qty: signed,
                 reason: ReasonCode::Rebalance,
             });
-            simulate_fill(&mut copy, trade.symbol, signed, trade.price, at);
+            simulate_fill(copy, trade.symbol, signed, trade.price, at);
         }
     }
-    (intents, rejections)
+    intents
 }
 
 #[cfg(test)]
@@ -699,6 +783,122 @@ mod tests {
             }
             let gross = account.gross(&quote_map);
             prop_assert!(gross <= account.equity(&quote_map) * 1.0 + 1e-6);
+        }
+    }
+
+    /// Every subset of five symbols, as sorted lists without repeats.
+    fn symbol_sets() -> Vec<Vec<&'static str>> {
+        let symbols = ["A", "AB", "B", "C", "D"];
+        (0..32u32)
+            .map(|mask| {
+                symbols
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| mask & (1 << i) != 0)
+                    .map(|(_, s)| *s)
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn numbered(symbols: &[&str], base: f64) -> BTreeMap<String, f64> {
+        symbols
+            .iter()
+            .enumerate()
+            .map(|(i, s)| ((*s).to_owned(), base + i as f64))
+            .collect()
+    }
+
+    /// `clean` as it was written with `libm::pow`, the reference for the table.
+    fn clean_with_pow(product: f64, step: f64) -> f64 {
+        for decimals in 0..=12 {
+            let scale = libm::pow(10.0, f64::from(decimals));
+            let scaled = step * scale;
+            if (scaled - scaled.round()).abs() <= 1e-9 * scaled.max(1.0) {
+                return (product * scale).round() / scale;
+            }
+        }
+        product
+    }
+
+    #[test]
+    fn the_power_table_is_what_libm_pow_returns() {
+        for (decimals, power) in POWERS_OF_TEN.iter().enumerate() {
+            let want = libm::pow(10.0, decimals as f64);
+            assert_eq!(power.to_bits(), want.to_bits(), "10^{decimals}");
+        }
+    }
+
+    #[test]
+    fn clean_gives_the_bits_of_the_pow_loop() {
+        let steps = [
+            1.0,
+            0.5,
+            0.25,
+            0.3,
+            3.0,
+            0.1,
+            0.01,
+            0.007,
+            0.0001,
+            0.00001,
+            1e-8,
+            1e-12,
+            1e-13,
+            0.000_123,
+            25.0,
+            1.0 / 3.0,
+        ];
+        let mut x = 0.123_456_789_f64;
+        for step in steps {
+            for i in 0..2_000 {
+                x = (x * 7.389_056_098 + 0.577_215_664).fract() * 1e4 / f64::from(i % 97 + 1);
+                let units = (x / step).floor();
+                let product = units * step;
+                let got = clean(product, step);
+                let want = clean_with_pow(product, step);
+                assert_eq!(
+                    got.to_bits(),
+                    want.to_bits(),
+                    "units {units} of step {step}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_kept_working_copy_gives_what_reconcile_gives() {
+        let (base, rules) = setup(true, 0.01, 5.0, 100_000.0);
+        let mut scratch = None;
+        for held in symbol_sets() {
+            for wanted in symbol_sets() {
+                let mut account = base.clone();
+                for (i, symbol) in held.iter().enumerate() {
+                    let qty = if i % 2 == 0 { 40.0 } else { -25.0 };
+                    account.apply_trade(symbol, qty, 50.0 + i as f64, 0.5);
+                }
+                // Targets without a price ("D"), held symbols without a target or a price.
+                let mut targets = numbered(&wanted, 0.05);
+                targets.insert("Z".to_owned(), 0.1);
+                let mut prices = numbered(&["A", "AB", "B", "C"], 60.0);
+                prices.remove(wanted.first().copied().unwrap_or("C"));
+                let config = ReconcileConfig::default();
+                let want = reconcile(&targets, &prices, &account, &rules, &config, 7);
+                let mut rejections = vec![rejection(1, "kept", 1.0, 0.0, RejectCode::NoCash)];
+                let intents = reconcile_with(
+                    &targets,
+                    &prices,
+                    &account,
+                    &rules,
+                    &config,
+                    7,
+                    &mut scratch,
+                    &mut rejections,
+                );
+                assert_eq!(intents, want.0, "{held:?} {wanted:?}");
+                assert_eq!(rejections.remove(0).symbol, "kept");
+                assert_eq!(rejections, want.1, "{held:?} {wanted:?}");
+            }
         }
     }
 }

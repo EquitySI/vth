@@ -142,28 +142,42 @@ impl RiskEngine {
     /// Aligns the tracked positions with the account after fills: new positions start with their
     /// average price as entry and best price, closed ones are forgotten.
     pub fn sync_positions(&mut self, held: &BTreeMap<String, Position>) {
-        self.state
-            .positions
-            .retain(|symbol, _| held.get(symbol).is_some_and(|p| p.qty != 0.0));
+        // Both maps are sorted (and `retain` visits in key order), so each side is read by one
+        // forward walk; only symbols not tracked yet are inserted after the walk.
+        let mut held_of = held.iter().peekable();
+        self.state.positions.retain(|symbol, _| {
+            while held_of.next_if(|(s, _)| *s < symbol).is_some() {}
+            held_of
+                .peek()
+                .is_some_and(|(s, p)| *s == symbol && p.qty != 0.0)
+        });
+        let mut new_symbols = Vec::new();
+        let mut tracked = self.state.positions.iter_mut().peekable();
         for (symbol, position) in held {
             if position.qty == 0.0 {
                 continue;
             }
             let sign: i8 = if position.qty > 0.0 { 1 } else { -1 };
-            match self.state.positions.get_mut(symbol) {
-                Some(tracked) if tracked.sign == sign => tracked.entry_price = position.avg_price,
-                _ => {
-                    self.state.positions.insert(
-                        symbol.clone(),
-                        PositionRiskState {
-                            sign,
-                            entry_price: position.avg_price,
-                            best_price: position.avg_price,
-                            bars_held: 0,
-                        },
-                    );
+            let fresh = PositionRiskState {
+                sign,
+                entry_price: position.avg_price,
+                best_price: position.avg_price,
+                bars_held: 0,
+            };
+            while tracked.next_if(|(s, _)| *s < symbol).is_some() {}
+            match tracked.peek_mut() {
+                Some((s, state)) if *s == symbol => {
+                    if state.sign == sign {
+                        state.entry_price = position.avg_price;
+                    } else {
+                        **state = fresh;
+                    }
                 }
+                _ => new_symbols.push((symbol, fresh)),
             }
+        }
+        for (symbol, fresh) in new_symbols {
+            self.state.positions.insert(symbol.clone(), fresh);
         }
     }
 
@@ -233,8 +247,12 @@ impl RiskEngine {
         if self.has_stops() && self.config.stop_execution == StopExecution::NextBar {
             self.detect_next_bar_stops(time, bars);
         }
+        // The positions, `bars` and the trackers are sorted maps, so each is read by one forward
+        // walk instead of a search per symbol.
+        let mut bar_of = bars.iter().peekable();
         for (symbol, position) in &mut self.state.positions {
-            if let Some(bar) = bars.get(symbol) {
+            while bar_of.next_if(|(s, _)| *s < symbol).is_some() {}
+            if let Some((_, bar)) = bar_of.next_if(|(s, _)| *s == symbol) {
                 position.best_price = if position.sign > 0 {
                     position.best_price.max(bar.high)
                 } else {
@@ -244,15 +262,20 @@ impl RiskEngine {
             position.bars_held += 1;
         }
         let period = self.config.atr_stop_period;
+        let mut new_symbols = Vec::new();
+        let mut trackers = self.atr.iter_mut().peekable();
         for (symbol, bar) in bars {
-            match self.atr.get_mut(symbol) {
-                Some(tracker) => tracker.update(bar, period),
-                None => self
-                    .atr
-                    .entry(symbol.clone())
-                    .or_default()
-                    .update(bar, period),
+            while trackers.next_if(|(s, _)| *s < symbol).is_some() {}
+            match trackers.peek_mut() {
+                Some((s, tracker)) if *s == symbol => tracker.update(bar, period),
+                _ => new_symbols.push((symbol, bar)),
             }
+        }
+        for (symbol, bar) in new_symbols {
+            self.atr
+                .entry(symbol.clone())
+                .or_default()
+                .update(bar, period);
         }
         for (symbol, block) in &mut self.state.blocked {
             if !self.fresh.contains(symbol) {
@@ -585,5 +608,141 @@ mod tests {
         let mut fresh = self::engine(RiskConfig::default());
         fresh.restore(RiskState::from_dict(&saved).unwrap());
         assert_eq!(fresh.state(), engine.state());
+    }
+
+    /// Every subset of five symbols, as sorted lists without repeats.
+    fn symbol_sets() -> Vec<Vec<&'static str>> {
+        let symbols = ["A", "AB", "B", "C", "D"];
+        (0..32u32)
+            .map(|mask| {
+                symbols
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| mask & (1 << i) != 0)
+                    .map(|(_, s)| *s)
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// `sync_positions` as it was written with a search per symbol, the reference for the walk.
+    fn sync_by_search(state: &mut RiskState, held: &BTreeMap<String, Position>) {
+        state
+            .positions
+            .retain(|symbol, _| held.get(symbol).is_some_and(|p| p.qty != 0.0));
+        for (symbol, position) in held {
+            if position.qty == 0.0 {
+                continue;
+            }
+            let sign: i8 = if position.qty > 0.0 { 1 } else { -1 };
+            match state.positions.get_mut(symbol) {
+                Some(tracked) if tracked.sign == sign => tracked.entry_price = position.avg_price,
+                _ => {
+                    let fresh = PositionRiskState {
+                        sign,
+                        entry_price: position.avg_price,
+                        best_price: position.avg_price,
+                        bars_held: 0,
+                    };
+                    state.positions.insert(symbol.clone(), fresh);
+                }
+            }
+        }
+    }
+
+    fn tracking(symbols: &[&str]) -> BTreeMap<String, PositionRiskState> {
+        symbols
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let state = PositionRiskState {
+                    sign: if i % 2 == 0 { 1 } else { -1 },
+                    entry_price: 10.0 + i as f64,
+                    best_price: 11.0 + i as f64,
+                    bars_held: 3,
+                };
+                ((*s).to_owned(), state)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sync_positions_gives_what_a_search_gives() {
+        for tracked in symbol_sets() {
+            for held in symbol_sets() {
+                let mut e = engine(RiskConfig::default());
+                e.state.positions = tracking(&tracked);
+                // Long, short and flat in turn: new, kept, flipped and dropped symbols.
+                let held: BTreeMap<String, Position> = held
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| {
+                        let qty = [1.5, -2.0, 0.0][i % 3];
+                        let position = Position {
+                            qty,
+                            avg_price: 20.0 + i as f64,
+                        };
+                        ((*s).to_owned(), position)
+                    })
+                    .collect();
+                let mut want = e.state.clone();
+                sync_by_search(&mut want, &held);
+                e.sync_positions(&held);
+                assert_eq!(e.state, want, "{tracked:?} with {held:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn on_bar_close_reads_the_bars_a_search_reads() {
+        for tracked in symbol_sets() {
+            for barred in symbol_sets() {
+                for known in symbol_sets() {
+                    let mut e = engine(RiskConfig::default());
+                    e.state.positions = tracking(&tracked);
+                    for (i, s) in known.iter().enumerate() {
+                        let mut tracker = AtrTracker::default();
+                        tracker.update(&bars(1.0, 2.0 + i as f64, 0.5, 1.5)["A"], 1);
+                        e.atr.insert((*s).to_owned(), tracker);
+                    }
+                    let bar_map: BTreeMap<String, RiskBar> = barred
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| {
+                            let i = i as f64;
+                            let bar = RiskBar {
+                                open: 10.0 + i,
+                                high: 13.0 + i,
+                                low: 8.0 - i,
+                                close: 11.0 + i,
+                            };
+                            ((*s).to_owned(), bar)
+                        })
+                        .collect();
+                    let mut want = e.clone();
+                    for (symbol, position) in &mut want.state.positions {
+                        if let Some(bar) = bar_map.get(symbol) {
+                            position.best_price = if position.sign > 0 {
+                                position.best_price.max(bar.high)
+                            } else {
+                                position.best_price.min(bar.low)
+                            };
+                        }
+                        position.bars_held += 1;
+                    }
+                    for (symbol, bar) in &bar_map {
+                        let period = want.config.atr_stop_period;
+                        want.atr
+                            .entry(symbol.clone())
+                            .or_default()
+                            .update(bar, period);
+                    }
+                    e.on_bar_close(5, &bar_map, 1000.0);
+                    let case = format!("{tracked:?} {barred:?} {known:?}");
+                    assert_eq!(e.state.positions, want.state.positions, "{case}");
+                    assert_eq!(format!("{:?}", e.atr), format!("{:?}", want.atr), "{case}");
+                }
+            }
+        }
     }
 }

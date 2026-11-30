@@ -3,7 +3,9 @@
 //! Cash plus signed positions at average cost, fees as a share of traded value, optional leverage.
 //! No lots, borrow cost, funding or margin calls.
 
+use std::collections::btree_map;
 use std::collections::BTreeMap;
+use std::iter::Peekable;
 use std::sync::Arc;
 
 use crate::account::{Account, Prices};
@@ -42,7 +44,7 @@ impl TradeEffect {
 }
 
 /// The simulated account.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct SimAccount {
     profile: Arc<MarketProfile>,
     initial_cash: f64,
@@ -129,51 +131,66 @@ impl SimAccount {
     /// Records the latest known price of each symbol in `prices`. Symbols that later have no bar
     /// are valued at this price.
     pub fn mark(&mut self, prices: &Prices) {
+        // Both maps are sorted, so the known symbols are found by one forward walk; only new
+        // symbols are inserted (and allocated) after it.
+        let mut new_symbols = Vec::new();
+        let mut slots = self.last_price.iter_mut().peekable();
         for (symbol, price) in prices {
-            if price.is_finite() && *price > 0.0 {
-                set_price(&mut self.last_price, symbol, *price);
+            if !(price.is_finite() && *price > 0.0) {
+                continue;
             }
+            while slots.next_if(|(known, _)| *known < symbol).is_some() {}
+            match slots.peek_mut() {
+                Some((known, slot)) if *known == symbol => **slot = *price,
+                _ => new_symbols.push((symbol, *price)),
+            }
+        }
+        for (symbol, price) in new_symbols {
+            self.last_price.insert(symbol.clone(), price);
         }
     }
 
-    /// Price used to value `symbol`: `prices`, else the last known price, else the average cost.
-    fn price_of(&self, symbol: &str, position: &Position, prices: &Prices) -> f64 {
-        prices
-            .get(symbol)
-            .or_else(|| self.last_price.get(symbol))
-            .copied()
-            .unwrap_or(position.avg_price)
+    /// Each position with the price that values it, in symbol order: `prices`, else the last
+    /// known price, else the average cost. The positions and both price maps are sorted, so the
+    /// prices are read by forward walks instead of a search per position.
+    fn valued<'a>(
+        &'a self,
+        prices: &'a Prices,
+    ) -> impl Iterator<Item = (&'a String, &'a Position, f64)> + 'a {
+        let mut given = prices.iter().peekable();
+        let mut known = self.last_price.iter().peekable();
+        self.positions.iter().map(move |(symbol, position)| {
+            let price = seek(&mut given, symbol)
+                .or_else(|| seek(&mut known, symbol))
+                .unwrap_or(position.avg_price);
+            (symbol, position, price)
+        })
     }
 
     /// Sum of `|qty * price|`.
     pub fn gross(&self, prices: &Prices) -> f64 {
-        self.positions
-            .iter()
-            .map(|(s, p)| (p.qty * self.price_of(s, p, prices)).abs())
+        self.valued(prices)
+            .map(|(_, p, price)| (p.qty * price).abs())
             .sum()
     }
 
     /// Signed sum of `qty * price`.
     pub fn positions_value(&self, prices: &Prices) -> f64 {
-        self.positions
-            .iter()
-            .map(|(s, p)| p.qty * self.price_of(s, p, prices))
-            .sum()
+        self.valued(prices).map(|(_, p, price)| p.qty * price).sum()
     }
 
     /// `sum(qty * (price - avg_price))`.
     pub fn unrealized_pnl(&self, prices: &Prices) -> f64 {
-        self.positions
-            .iter()
-            .map(|(s, p)| p.qty * (self.price_of(s, p, prices) - p.avg_price))
+        self.valued(prices)
+            .map(|(_, p, price)| p.qty * (price - p.avg_price))
             .sum()
     }
 
     /// Applies a trade of signed quantity `dq` at `price` with `fee` (average-cost method,
     /// Spec 08 section 3.5).
     pub fn apply_trade(&mut self, symbol: &str, dq: f64, price: f64, fee: f64) -> TradeEffect {
-        let before = self.positions.get(symbol).copied();
-        let (q0, a0) = before.map_or((0.0, 0.0), |p| (p.qty, p.avg_price));
+        let slot = self.positions.get_mut(symbol);
+        let (q0, a0) = slot.as_ref().map_or((0.0, 0.0), |p| (p.qty, p.avg_price));
         let opposite = q0 != 0.0 && (q0 > 0.0) != (dq > 0.0);
         let (new_qty, new_avg, realized) = if !opposite {
             let total = q0 + dq;
@@ -197,7 +214,7 @@ impl SimAccount {
                 qty: new_qty,
                 avg_price: new_avg,
             };
-            match self.positions.get_mut(symbol) {
+            match slot {
                 Some(slot) => *slot = position,
                 None => {
                     self.positions.insert(symbol.to_owned(), position);
@@ -216,6 +233,67 @@ impl SimAccount {
             reduces: opposite,
         }
     }
+}
+
+impl Clone for SimAccount {
+    fn clone(&self) -> Self {
+        SimAccount {
+            profile: Arc::clone(&self.profile),
+            initial_cash: self.initial_cash,
+            max_leverage: self.max_leverage,
+            cash_buffer_pct: self.cash_buffer_pct,
+            cash: self.cash,
+            positions: self.positions.clone(),
+            last_price: self.last_price.clone(),
+            realized_pnl: self.realized_pnl,
+            fees_paid: self.fees_paid,
+        }
+    }
+
+    /// Makes `self` equal to `source`, keeping the allocated symbols of a map whose symbols are
+    /// the same.
+    fn clone_from(&mut self, source: &Self) {
+        let SimAccount {
+            profile,
+            initial_cash,
+            max_leverage,
+            cash_buffer_pct,
+            cash,
+            positions,
+            last_price,
+            realized_pnl,
+            fees_paid,
+        } = source;
+        self.profile = Arc::clone(profile);
+        self.initial_cash = *initial_cash;
+        self.max_leverage = *max_leverage;
+        self.cash_buffer_pct = *cash_buffer_pct;
+        self.cash = *cash;
+        copy_map(&mut self.positions, positions);
+        copy_map(&mut self.last_price, last_price);
+        self.realized_pnl = *realized_pnl;
+        self.fees_paid = *fees_paid;
+    }
+}
+
+/// Makes `target` equal to `source`; when both hold the same symbols, only the values are copied.
+fn copy_map<V: Copy>(target: &mut BTreeMap<String, V>, source: &BTreeMap<String, V>) {
+    if target.keys().eq(source.keys()) {
+        for (slot, value) in target.values_mut().zip(source.values()) {
+            *slot = *value;
+        }
+    } else {
+        *target = source.clone();
+    }
+}
+
+/// The value of `key` in the walk `entries`, whose keys of earlier calls were smaller.
+fn seek(entries: &mut Peekable<btree_map::Iter<'_, String, f64>>, key: &str) -> Option<f64> {
+    while entries.next_if(|(k, _)| k.as_str() < key).is_some() {}
+    entries
+        .peek()
+        .filter(|(k, _)| k.as_str() == key)
+        .map(|(_, price)| **price)
 }
 
 /// Sets `prices[symbol] = price`, allocating the key only when the symbol is new.
@@ -261,8 +339,7 @@ impl Account for SimAccount {
 
     fn snapshot(&self, prices: &Prices, at: DateTimeNs) -> AccountSnapshot {
         let mut positions = Vec::with_capacity(self.positions.len());
-        for (symbol, p) in &self.positions {
-            let market_price = self.price_of(symbol, p, prices);
+        for (symbol, p, market_price) in self.valued(prices) {
             positions.push(PositionView {
                 symbol: symbol.clone(),
                 qty: p.qty,
@@ -425,5 +502,129 @@ mod tests {
         assert!(err.message.contains("initial_cash"));
         assert!(err.message.contains("max_leverage"));
         assert!(err.message.contains("cash_buffer_pct"));
+    }
+
+    /// Every subset of five symbols, as sorted lists without repeats.
+    fn symbol_sets() -> Vec<Vec<&'static str>> {
+        let symbols = ["A", "AB", "B", "C", "D"];
+        (0..32u32)
+            .map(|mask| {
+                symbols
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| mask & (1 << i) != 0)
+                    .map(|(_, s)| *s)
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn numbered(symbols: &[&str], base: f64) -> BTreeMap<String, f64> {
+        symbols
+            .iter()
+            .enumerate()
+            .map(|(i, s)| ((*s).to_owned(), base + i as f64))
+            .collect()
+    }
+
+    /// An account that holds `symbols`, long and short in turn.
+    fn holding(symbols: &[&str], base: f64) -> SimAccount {
+        let mut a = account(true, 100_000.0);
+        for (i, symbol) in symbols.iter().enumerate() {
+            let qty = if i % 2 == 0 {
+                1.0 + i as f64
+            } else {
+                -2.0 - i as f64
+            };
+            a.apply_trade(symbol, qty, base + i as f64, 0.1);
+        }
+        a
+    }
+
+    #[test]
+    fn clone_from_gives_what_clone_gives() {
+        for kept in symbol_sets() {
+            for copied in symbol_sets() {
+                let source = holding(&copied, 50.0);
+                let mut target = holding(&kept, 10.0);
+                target.mark(&numbered(&["D"], 3.0));
+                target.clone_from(&source);
+                assert_eq!(format!("{target:?}"), format!("{:?}", source.clone()));
+            }
+        }
+    }
+
+    #[test]
+    fn mark_is_a_loop_of_set_price() {
+        for known in symbol_sets() {
+            for marked in symbol_sets() {
+                let mut a = account(true, 1_000.0);
+                a.mark(&numbered(&known, 10.0));
+                let mut new = numbered(&marked, 20.0);
+                for (i, price) in new.values_mut().enumerate() {
+                    match i % 4 {
+                        1 => *price = f64::NAN,
+                        3 => *price = 0.0,
+                        _ => {}
+                    }
+                }
+                let mut want = a.last_price.clone();
+                for (symbol, price) in &new {
+                    if price.is_finite() && *price > 0.0 {
+                        set_price(&mut want, symbol, *price);
+                    }
+                }
+                a.mark(&new);
+                assert_eq!(a.last_price, want, "{known:?} then {marked:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn valuation_reads_the_prices_a_search_reads() {
+        for held in symbol_sets() {
+            for known in symbol_sets() {
+                for given in symbol_sets() {
+                    let mut a = holding(&held, 20.0);
+                    a.last_price = numbered(&known, 30.0);
+                    let prices = numbered(&given, 40.0);
+                    let price_of = |symbol: &str, p: &Position| {
+                        prices
+                            .get(symbol)
+                            .or_else(|| a.last_price.get(symbol))
+                            .copied()
+                            .unwrap_or(p.avg_price)
+                    };
+                    let gross: f64 = a
+                        .positions
+                        .iter()
+                        .map(|(s, p)| (p.qty * price_of(s, p)).abs())
+                        .sum();
+                    let value: f64 = a
+                        .positions
+                        .iter()
+                        .map(|(s, p)| p.qty * price_of(s, p))
+                        .sum();
+                    let unrealized: f64 = a
+                        .positions
+                        .iter()
+                        .map(|(s, p)| p.qty * (price_of(s, p) - p.avg_price))
+                        .sum();
+                    let case = format!("{held:?} {known:?} {given:?}");
+                    assert_eq!(a.gross(&prices).to_bits(), gross.to_bits(), "{case}");
+                    assert_eq!(
+                        a.positions_value(&prices).to_bits(),
+                        value.to_bits(),
+                        "{case}"
+                    );
+                    let got = a.unrealized_pnl(&prices);
+                    assert_eq!(got.to_bits(), unrealized.to_bits(), "{case}");
+                    let snapshot = a.snapshot(&prices, 1);
+                    for (view, (s, p)) in snapshot.positions.iter().zip(&a.positions) {
+                        assert_eq!(view.market_price.to_bits(), price_of(s, p).to_bits());
+                    }
+                }
+            }
+        }
     }
 }
