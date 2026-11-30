@@ -13,9 +13,10 @@ use std::sync::Arc;
 use crate::account::{Account, Prices};
 use crate::error::VtResult;
 use crate::profile::MarketProfile;
-use crate::reconciler::{reconcile, round_toward_zero, ReconcileConfig};
+use crate::reconciler::{reconcile_with, round_toward_zero, Cursor, ReconcileConfig};
 use crate::risk::engine::RiskEngine;
 use crate::risk::stops::RiskBar;
+use crate::risk::weights::Allowed;
 use crate::rules::SymbolRules;
 use crate::sim::config::BacktestConfig;
 use crate::sim::fills::{plan_fill, slipped_price, Bar, FillEnv, PendingOrder};
@@ -126,6 +127,8 @@ pub struct Simulator {
     closes: Prices,
     risk_bars: BTreeMap<String, RiskBar>,
     targets: BTreeMap<String, f64>,
+    /// The reconciler's working copy of the account, kept for its allocations.
+    scratch: Option<SimAccount>,
 }
 
 /// Makes `map` hold exactly `items`, as `items.collect()` would: one entry per key, the last
@@ -178,8 +181,9 @@ fn sorted_union<'k>(
     a: impl IntoIterator<Item = &'k str>,
     b: impl IntoIterator<Item = &'k str>,
 ) -> Vec<&'k str> {
-    let mut out = Vec::new();
-    let mut a = a.into_iter().peekable();
+    let (a, b) = (a.into_iter(), b.into_iter());
+    let mut out = Vec::with_capacity(a.size_hint().0 + b.size_hint().0);
+    let mut a = a.peekable();
     for key in b {
         while let Some(first) = a.next_if(|first| *first < key) {
             out.push(first);
@@ -192,26 +196,59 @@ fn sorted_union<'k>(
     out
 }
 
-/// Reads a map at keys that only increase, by walking it forward once.
-struct Cursor<'m, V> {
-    entries: std::iter::Peekable<std::collections::btree_map::Iter<'m, String, V>>,
+/// The allowed weights of a decision, as the risk engine or the pipeline returned them. They are
+/// read through [`AsTarget`], not copied into another map.
+enum Decided {
+    Risk(BTreeMap<String, Allowed>),
+    Pipeline(BTreeMap<String, TargetWeight>),
 }
 
-impl<'m, V> Cursor<'m, V> {
-    fn new(map: &'m BTreeMap<String, V>) -> Cursor<'m, V> {
-        Cursor {
-            entries: map.iter().peekable(),
-        }
-    }
+/// A pipeline weight as a [`TargetWeight`].
+trait AsTarget {
+    fn target(&self) -> TargetWeight;
+}
 
-    /// `map.get(key)`, for a `key` greater than the one of the previous call.
-    fn get(&mut self, key: &str) -> Option<&'m V> {
-        while self.entries.next_if(|(k, _)| k.as_str() < key).is_some() {}
-        match self.entries.peek() {
-            Some((k, value)) if k.as_str() == key => Some(*value),
-            _ => None,
+impl AsTarget for Allowed {
+    fn target(&self) -> TargetWeight {
+        TargetWeight {
+            weight: self.0,
+            rule: self.1,
         }
     }
+}
+
+impl AsTarget for TargetWeight {
+    fn target(&self) -> TargetWeight {
+        *self
+    }
+}
+
+/// The buffers one step appends its trades, rejections and position rows to.
+pub(crate) struct StepRows<'o> {
+    pub(crate) trades: &'o mut Vec<TradeRow>,
+    pub(crate) rejections: &'o mut Vec<Rejection>,
+    pub(crate) positions: &'o mut Vec<PositionRow>,
+}
+
+/// `format!("{prefix}{n:06}")`: the prefix, then `n` with at least six digits.
+fn sequence_id(prefix: char, n: u64) -> String {
+    let mut digits = [b'0'; 20];
+    let mut rest = n;
+    let mut start = digits.len();
+    while rest > 0 {
+        start -= 1;
+        if let Some(slot) = digits.get_mut(start) {
+            *slot = b'0' + u8::try_from(rest % 10).unwrap_or_default();
+        }
+        rest /= 10;
+    }
+    let start = start.min(digits.len() - 6);
+    let mut id = String::with_capacity(1 + digits.len() - start);
+    id.push(prefix);
+    for digit in digits.iter().skip(start) {
+        id.push(char::from(*digit));
+    }
+    id
 }
 
 /// The raw prices of a bar, as the risk engine reads them.
@@ -256,6 +293,7 @@ impl Simulator {
             closes: Prices::new(),
             risk_bars: BTreeMap::new(),
             targets: BTreeMap::new(),
+            scratch: None,
         })
     }
 
@@ -365,6 +403,31 @@ impl Simulator {
     pub fn step(&mut self, input: &StepInput<'_>) -> StepOutput {
         let mut trades = Vec::new();
         let mut rejections = Vec::new();
+        let mut positions = Vec::new();
+        let equity = self.step_into(
+            input,
+            StepRows {
+                trades: &mut trades,
+                rejections: &mut rejections,
+                positions: &mut positions,
+            },
+        );
+        StepOutput {
+            equity,
+            trades,
+            rejections,
+            positions,
+        }
+    }
+
+    /// [`Simulator::step`] that appends the trades, rejections and position rows to `rows`
+    /// (in the order `step` returns them) and returns the equity row.
+    pub(crate) fn step_into(&mut self, input: &StepInput<'_>, rows: StepRows<'_>) -> EquityRow {
+        let StepRows {
+            trades,
+            rejections,
+            positions,
+        } = rows;
         let mut risk_bars = std::mem::take(&mut self.risk_bars);
         if self.risk.is_some() {
             let bars = input.bars.iter();
@@ -374,13 +437,14 @@ impl Simulator {
             );
         }
 
-        if self.config.fill_at == FillAt::NextOpen {
-            self.execute_pending(input, &mut trades, &mut rejections);
+        let synced = self.config.fill_at == FillAt::NextOpen;
+        if synced {
+            self.execute_pending(input, trades, rejections);
             self.sync_risk();
         }
-        self.run_stops(input.time, &risk_bars, &mut trades);
+        self.run_stops(input.time, &risk_bars, trades, synced);
         if self.config.fill_at == FillAt::NextClose {
-            self.execute_pending(input, &mut trades, &mut rejections);
+            self.execute_pending(input, trades, rejections);
             self.sync_risk();
         }
 
@@ -396,20 +460,14 @@ impl Simulator {
             risk.on_bar_close(input.time, &risk_bars, equity.equity);
         }
 
-        let mut positions = Vec::new();
         if input.last {
             self.pending.clear();
         } else {
-            self.decide(input, &closes, &mut rejections, &mut positions);
+            self.decide(input, &closes, rejections, positions);
         }
         self.closes = closes;
         self.risk_bars = risk_bars;
-        StepOutput {
-            equity,
-            trades,
-            rejections,
-            positions,
-        }
+        equity
     }
 
     /// Aligns the risk engine's position memory with the account after fills.
@@ -420,16 +478,23 @@ impl Simulator {
     }
 
     /// Step 2: closes the positions whose stop or target this bar crossed (`INTRABAR` model).
+    /// `synced` says the risk engine was synced with the account just before the call.
     fn run_stops(
         &mut self,
         time: DateTimeNs,
         risk_bars: &BTreeMap<String, RiskBar>,
         trades: &mut Vec<TradeRow>,
+        synced: bool,
     ) {
         let exits = match self.risk.as_ref() {
             Some(risk) => risk.intrabar_exits(risk_bars),
             None => return,
         };
+        if exits.is_empty() && synced {
+            // Nothing changed since that sync, and a second sync with the same positions
+            // changes nothing.
+            return;
+        }
         for exit in exits {
             let held = self.account.position_qty(&exit.symbol);
             if held == 0.0 {
@@ -446,8 +511,8 @@ impl Simulator {
             self.order_seq += 1;
             self.fill_seq += 1;
             let fill = Fill {
-                fill_id: format!("F{:06}", self.fill_seq),
-                client_id: format!("O{:06}", self.order_seq),
+                fill_id: sequence_id('F', self.fill_seq),
+                client_id: sequence_id('O', self.order_seq),
                 symbol: exit.symbol.clone(),
                 side,
                 qty,
@@ -474,8 +539,9 @@ impl Simulator {
 
     fn equity_row(&mut self, time: DateTimeNs) -> EquityRow {
         let prices = &self.last_close;
-        let equity = self.account.equity(prices);
         let positions_value = self.account.positions_value(prices);
+        // `SimAccount::equity` is `cash + positions_value`; the sum is not computed twice.
+        let equity = self.account.cash() + positions_value;
         let gross = self.account.gross(prices);
         self.peak_equity = self.peak_equity.max(equity);
         let share = |x: f64| if equity > 0.0 { x / equity } else { 0.0 };
@@ -526,7 +592,7 @@ impl Simulator {
                 OrderSide::Sell
             };
             let fill = Fill {
-                fill_id: format!("F{:06}", self.fill_seq),
+                fill_id: sequence_id('F', self.fill_seq),
                 client_id: order.client_id.clone(),
                 symbol: order.symbol.clone(),
                 side,
@@ -555,35 +621,53 @@ impl Simulator {
         rejections: &mut Vec<Rejection>,
         positions: &mut Vec<PositionRow>,
     ) {
-        let allowed = match self.risk.as_mut() {
-            Some(risk) => risk
-                .decide(input.raw_weights)
-                .into_iter()
-                .map(|(symbol, (weight, rule))| (symbol, TargetWeight { weight, rule }))
-                .collect(),
-            None => self
-                .pipeline
-                .apply(input.time, input.raw_weights, &self.account, closes),
+        let decided = match self.risk.as_mut() {
+            Some(risk) => Decided::Risk(risk.decide(input.raw_weights)),
+            None => Decided::Pipeline(self.pipeline.apply(
+                input.time,
+                input.raw_weights,
+                &self.account,
+                closes,
+            )),
         };
+        match &decided {
+            Decided::Risk(allowed) => self.order(input, closes, allowed, rejections),
+            Decided::Pipeline(allowed) => self.order(input, closes, allowed, rejections),
+        }
+        match &decided {
+            Decided::Risk(allowed) => self.position_rows(input, allowed, positions),
+            Decided::Pipeline(allowed) => self.position_rows(input, allowed, positions),
+        }
+    }
+
+    /// The reconciler on the allowed weights, then the order limits and the pending orders.
+    fn order<T: AsTarget>(
+        &mut self,
+        input: &StepInput<'_>,
+        closes: &Prices,
+        allowed: &BTreeMap<String, T>,
+        rejections: &mut Vec<Rejection>,
+    ) {
         let mut targets = std::mem::take(&mut self.targets);
         refill(
             &mut targets,
-            allowed.iter().map(|(s, t)| (s.as_str(), t.weight)),
+            allowed.iter().map(|(s, t)| (s.as_str(), t.target().weight)),
         );
         let settings = ReconcileConfig {
             rebalance_tolerance_pct: self.config.rebalance_tolerance_pct,
             cash_buffer_pct: self.config.cash_buffer_pct,
         };
-        let (intents, rejected) = reconcile(
+        let intents = reconcile_with(
             &targets,
             closes,
             &self.account,
             &self.rules,
             &settings,
             input.time,
+            &mut self.scratch,
+            rejections,
         );
         self.targets = targets;
-        rejections.extend(rejected);
         let intents = self.apply_order_limits(input.time, closes, intents);
         for intent in intents {
             let Some(&decision_price) = closes.get(&intent.symbol) else {
@@ -597,7 +681,7 @@ impl Simulator {
                 _ => intent.reason,
             };
             self.pending.push(PendingOrder {
-                client_id: format!("O{:06}", self.order_seq),
+                client_id: sequence_id('O', self.order_seq),
                 symbol: intent.symbol,
                 delta_qty: intent.delta_qty,
                 reason,
@@ -607,7 +691,15 @@ impl Simulator {
         if let Some(risk) = self.risk.as_mut() {
             risk.finish_decision();
         }
+    }
 
+    /// The positions-frame rows of a decision.
+    fn position_rows<T: AsTarget>(
+        &self,
+        input: &StepInput<'_>,
+        allowed: &BTreeMap<String, T>,
+        positions: &mut Vec<PositionRow>,
+    ) {
         let universe = sorted_union(
             sorted_union(
                 input.raw_weights.keys().map(String::as_str),
@@ -618,7 +710,7 @@ impl Simulator {
         // `universe` is sorted, so each map is read by one forward walk instead of a search.
         let mut last_close = Cursor::new(&self.last_close);
         let mut last_close_time = Cursor::new(&self.last_close_time);
-        let mut allowed = Cursor::new(&allowed);
+        let mut allowed = Cursor::new(allowed);
         let mut raw = Cursor::new(input.raw_weights);
         positions.reserve(universe.len());
         for symbol in universe {
@@ -627,10 +719,11 @@ impl Simulator {
             else {
                 continue;
             };
-            let target = allowed.get(symbol).copied().unwrap_or(TargetWeight {
+            let none = TargetWeight {
                 weight: 0.0,
                 rule: RuleCode::None,
-            });
+            };
+            let target = allowed.get(symbol).map_or(none, AsTarget::target);
             positions.push(PositionRow {
                 datetime: input.time,
                 symbol: symbol.to_owned(),
@@ -1000,5 +1093,82 @@ mod tests {
         let events = sim.take_risk_events();
         assert!(events.iter().any(|e| e["type"] == "ORDER_REDUCED"));
         assert!(events.iter().any(|e| e["type"] == "ORDER_LIMIT"));
+    }
+
+    #[test]
+    fn sequence_id_is_the_format_it_replaces() {
+        let numbers = [
+            0,
+            1,
+            9,
+            10,
+            99_999,
+            999_999,
+            1_000_000,
+            123_456_789,
+            u64::MAX,
+        ];
+        for n in numbers {
+            assert_eq!(sequence_id('F', n), format!("F{n:06}"));
+            assert_eq!(sequence_id('O', n), format!("O{n:06}"));
+        }
+    }
+
+    #[test]
+    fn step_into_appends_what_step_returns() {
+        let mut by_step = simulator(&zero_slippage());
+        let mut by_rows = simulator(&zero_slippage());
+        let mut trades = Vec::new();
+        let mut rejections = Vec::new();
+        let mut positions = Vec::new();
+        let mut want = (Vec::new(), Vec::new(), Vec::new());
+        for time in 1..=6 {
+            let price = 100.0 + time as f64;
+            let w = weights(&[("A", 0.3 * (time % 3) as f64), ("B", 0.2), ("C", 0.1)]);
+            let mut quotes = vec![("A", bar(price, price + 1.0)), ("C", bar(10.0, 10.5))];
+            if time % 2 == 0 {
+                quotes.push(("B", bar(50.0, 49.0)));
+            }
+            let b = bars(&quotes);
+            let input = StepInput {
+                time,
+                bars: &b,
+                raw_weights: &w,
+                last: time == 6,
+            };
+            let out = by_step.step(&input);
+            let row = by_rows.step_into(
+                &input,
+                StepRows {
+                    trades: &mut trades,
+                    rejections: &mut rejections,
+                    positions: &mut positions,
+                },
+            );
+            assert_eq!(row, out.equity);
+            want.0.extend(out.trades);
+            want.1.extend(out.rejections);
+            want.2.extend(out.positions);
+        }
+        assert!(!trades.is_empty());
+        assert_eq!((trades, rejections, positions), want);
+    }
+
+    #[test]
+    fn the_equity_row_holds_the_account_equity() {
+        let mut sim = simulator(&zero_slippage());
+        let w = weights(&[("A", 0.5), ("B", 0.4)]);
+        for time in 1..=4 {
+            let price = 100.0 + 0.37 * time as f64;
+            let b = bars(&[("A", bar(price, price * 1.01)), ("B", bar(50.0, 50.3))]);
+            let out = sim.step(&StepInput {
+                time,
+                bars: &b,
+                raw_weights: &w,
+                last: false,
+            });
+            let equity = sim.account().equity(&sim.last_close);
+            assert_eq!(out.equity.equity.to_bits(), equity.to_bits());
+        }
     }
 }

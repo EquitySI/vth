@@ -6,24 +6,24 @@
 //! weights into allowed ones and runs the stops and breakers; alpha evaluation and the prefix
 //! pre-check are layered on top by the caller.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use polars::prelude::DataFrame;
+use polars::prelude::{DataFrame, DataType, Series};
 
 use crate::error::{VtError, VtResult};
 use crate::metrics::{BarStat, Metrics, MetricsInput, TradeStat};
-use crate::panel::{datetime_values, f64_values, infer_interval, symbol_values, validate_panel};
+use crate::panel::{datetime_values, infer_interval, validate_panel};
 use crate::profile::MarketProfile;
 use crate::progress::CancelToken;
 use crate::risk::config::RiskConfig;
 use crate::risk::engine::RiskEngine;
 use crate::rules::{Instruments, SymbolRules};
-use crate::schema::{COL_CLOSE, COL_HIGH, COL_LOW, COL_OPEN, COL_VOLUME};
+use crate::schema::{COL_CLOSE, COL_HIGH, COL_LOW, COL_OPEN, COL_SYMBOL, COL_VOLUME};
 use crate::sim::config::BacktestConfig;
 use crate::sim::fills::Bar;
 use crate::sim::result::{BacktestResult, Diagnostics, PositionRow, TradeRow, ENGINE_VERSION};
-use crate::sim::step::{refill, PassThrough, Simulator, StepInput};
+use crate::sim::step::{PassThrough, Simulator, StepInput, StepRows};
 use crate::types::DateTimeNs;
 
 /// Bars between two cancellation checks.
@@ -48,31 +48,38 @@ pub struct BacktestInput<'a> {
     pub sectors: &'a BTreeMap<String, String>,
 }
 
-/// The numbers of one panel row after extraction; its symbol is at the same index of the symbol
-/// column that [`read_rows`] returns beside it.
-struct RowData {
+/// One panel row. `symbol` indexes the symbol list that [`read_rows`] returns beside the rows.
+struct Row {
     time: DateTimeNs,
+    symbol: usize,
     bar: Bar,
     weight: f64,
 }
 
-/// One panel row, its symbol borrowed from the symbol column.
-struct Row<'a> {
-    time: DateTimeNs,
-    symbol: &'a str,
-    bar: Bar,
-    weight: f64,
-}
-
-/// The symbol column and the rows, in panel order. The symbols are moved out of the frame's
-/// column, not copied.
-fn read_rows(input: &BacktestInput<'_>) -> VtResult<(Vec<String>, Vec<RowData>)> {
+/// The distinct symbols, borrowed from the panel's symbol column, and the rows in panel order.
+/// The panel is validated, so it is sorted by `(symbol, datetime)`: each symbol is one run of
+/// rows, and the symbol list is sorted and without repeats.
+fn read_rows<'p>(input: &BacktestInput<'p>) -> VtResult<(Vec<&'p str>, Vec<Row>)> {
     let frame = input.panel;
     let times = datetime_values(frame)?;
-    let symbols = symbol_values(frame)?;
+    let symbols = frame
+        .column(COL_SYMBOL)
+        .map_err(|e| VtError::data(format!("column 'symbol' cannot be read: {e}.")))?
+        .as_materialized_series()
+        .str()
+        .map_err(|_| VtError::data("column 'symbol' must be String. Cast it to text."))?;
     let [open, high, low, close, volume] =
-        [COL_OPEN, COL_HIGH, COL_LOW, COL_CLOSE, COL_VOLUME].map(|name| f64_values(frame, name));
+        [COL_OPEN, COL_HIGH, COL_LOW, COL_CLOSE, COL_VOLUME].map(|name| float_column(frame, name));
     let (open, high, low, close, volume) = (open?, high?, low?, close?, volume?);
+    let [open, high, low, close, volume] =
+        [&open, &high, &low, &close, &volume].map(|column| column.f64().map(|c| c.iter()));
+    let (mut open, mut high, mut low, mut close, mut volume) = (
+        open.map_err(read_error)?,
+        high.map_err(read_error)?,
+        low.map_err(read_error)?,
+        close.map_err(read_error)?,
+        volume.map_err(read_error)?,
+    );
     if input.weights.len() != times.len() {
         return Err(VtError::data(format!(
             "got {} weights for a panel of {} rows. Pass one weight per row, in panel order.",
@@ -80,18 +87,17 @@ fn read_rows(input: &BacktestInput<'_>) -> VtResult<(Vec<String>, Vec<RowData>)>
             times.len()
         )));
     }
-    let mut names = Vec::with_capacity(times.len());
+    let mut names: Vec<&'p str> = Vec::new();
     let mut rows = Vec::with_capacity(times.len());
-    for (i, (time, symbol)) in times.iter().zip(symbols).enumerate() {
-        let number = |column: &[Option<f64>]| column.get(i).copied().flatten();
+    for (i, (time, symbol)) in times.iter().zip(symbols.iter()).enumerate() {
         let fields = (
             *time,
             symbol,
-            number(&open),
-            number(&high),
-            number(&low),
-            number(&close),
-            number(&volume),
+            open.next().flatten(),
+            high.next().flatten(),
+            low.next().flatten(),
+            close.next().flatten(),
+            volume.next().flatten(),
         );
         let (Some(time), Some(symbol), Some(o), Some(h), Some(l), Some(c), Some(v)) = fields else {
             return Err(VtError::data(format!(
@@ -109,9 +115,12 @@ fn read_rows(input: &BacktestInput<'_>) -> VtResult<(Vec<String>, Vec<RowData>)>
             Some(w) if w.is_finite() => w,
             _ => 0.0,
         };
-        names.push(symbol);
-        rows.push(RowData {
+        if names.last() != Some(&symbol) {
+            names.push(symbol);
+        }
+        rows.push(Row {
             time,
+            symbol: names.len() - 1,
             bar: Bar {
                 open: o,
                 high: h,
@@ -125,12 +134,73 @@ fn read_rows(input: &BacktestInput<'_>) -> VtResult<(Vec<String>, Vec<RowData>)>
     Ok((names, rows))
 }
 
+/// A numeric column cast to `Float64`, the values `panel::f64_values` reads.
+fn float_column(frame: &DataFrame, name: &str) -> VtResult<Series> {
+    frame
+        .column(name)
+        .map_err(|e| VtError::data(format!("column '{name}' cannot be read: {e}.")))?
+        .as_materialized_series()
+        .cast(&DataType::Float64)
+        .map_err(|e| VtError::data(format!("column '{name}' cannot be cast to Float64: {e}.")))
+}
+
+fn read_error(e: polars::error::PolarsError) -> VtError {
+    VtError::data(format!("a price column cannot be read: {e}."))
+}
+
+/// The bar interval label of the rows, as [`infer_interval`] gives it for the panel.
+///
+/// `infer_interval` counts the positive gaps between neighbouring rows of one symbol. The
+/// sequence `0, g1, 0, g2, ...` of one symbol has exactly the gaps `g1, g2, ...` (each step back
+/// to 0 is negative), so it is passed in place of the panel and its symbol strings.
+fn interval(rows: &[Row]) -> String {
+    let mut times = Vec::new();
+    for pair in rows.windows(2) {
+        if let [a, b] = pair {
+            if a.symbol == b.symbol && b.time > a.time {
+                times.push(0);
+                times.push(b.time - a.time);
+            }
+        }
+    }
+    let symbols = vec![String::new(); times.len()];
+    infer_interval(&times, &symbols)
+}
+
+/// Sets `map` to the `(symbol, value)` items of one bar time. `ids` holds the symbols of the
+/// previous call: when they are the same, only the values are overwritten. Either way the map
+/// equals what collecting the items gives.
+fn refill_group<V>(
+    map: &mut BTreeMap<String, V>,
+    ids: &[usize],
+    names: &[&str],
+    group: &[&Row],
+    value: impl Fn(&Row) -> V,
+) {
+    let same = ids.len() == group.len() && ids.iter().zip(group).all(|(id, r)| *id == r.symbol);
+    if same {
+        for (slot, row) in map.values_mut().zip(group) {
+            *slot = value(row);
+        }
+    } else {
+        map.clear();
+        for row in group {
+            if let Some(name) = names.get(row.symbol) {
+                map.insert((*name).to_owned(), value(row));
+            }
+        }
+    }
+}
+
 fn count_by<'a>(codes: impl Iterator<Item = &'a str>) -> BTreeMap<String, u64> {
-    let mut counts = BTreeMap::new();
+    let mut counts: BTreeMap<&str, u64> = BTreeMap::new();
     for code in codes {
-        *counts.entry(code.to_owned()).or_insert(0) += 1;
+        *counts.entry(code).or_insert(0) += 1;
     }
     counts
+        .into_iter()
+        .map(|(code, n)| (code.to_owned(), n))
+        .collect()
 }
 
 /// Runs one backtest.
@@ -148,34 +218,23 @@ pub fn run_backtest(
         .risk
         .validate(input.profile, !input.sectors.is_empty())?;
     validate_panel(input.panel)?;
-    let (all_symbols, data) = read_rows(input)?;
-    let rows: Vec<Row<'_>> = data
-        .into_iter()
-        .zip(&all_symbols)
-        .map(|(d, symbol)| Row {
-            time: d.time,
-            symbol,
-            bar: d.bar,
-            weight: d.weight,
-        })
-        .collect();
-
-    let all_times: Vec<DateTimeNs> = rows.iter().map(|r| r.time).collect();
-    let interval = infer_interval(&all_times, &all_symbols);
-    let symbol_count = all_symbols.iter().collect::<BTreeSet<_>>().len();
+    let (names, rows) = read_rows(input)?;
+    let interval = interval(&rows);
+    let symbol_count = names.len();
 
     let start = input.config.start.unwrap_or(DateTimeNs::MIN);
     let end = input.config.end.unwrap_or(DateTimeNs::MAX);
     // By time, rows of one time in panel order: a stable sort by time. Sorting `(time, row)`
-    // pairs gives that order without moving the rows.
+    // pairs gives that order without moving the rows. The pairs are unique, so any sort gives
+    // the same order; the stable sort merges the per-symbol runs, which are already sorted.
     let mut order: Vec<(DateTimeNs, usize)> = rows
         .iter()
         .enumerate()
         .filter(|(_, r)| r.time >= start && r.time <= end)
         .map(|(i, r)| (r.time, i))
         .collect();
-    order.sort_unstable();
-    let window: Vec<&Row<'_>> = order.iter().filter_map(|(_, i)| rows.get(*i)).collect();
+    order.sort();
+    let window: Vec<&Row> = order.iter().filter_map(|(_, i)| rows.get(*i)).collect();
     if window.is_empty() {
         return Err(VtError::data(
             "no bars between start and end. Check the start and end of the backtest config \
@@ -204,16 +263,18 @@ pub fn run_backtest(
     )?
     .with_risk(engine);
 
-    let groups: Vec<&[&Row<'_>]> = window.chunk_by(|a, b| a.time == b.time).collect();
+    let groups: Vec<&[&Row]> = window.chunk_by(|a, b| a.time == b.time).collect();
     let mut equity = Vec::with_capacity(groups.len());
     let mut trades: Vec<TradeRow> = Vec::new();
-    let mut rejections = Vec::new();
-    let mut positions: Vec<PositionRow> = Vec::new();
+    // Most runs record about one rejection and one position row per panel row or fewer.
+    let mut rejections = Vec::with_capacity(window.len());
+    let mut positions: Vec<PositionRow> = Vec::with_capacity(window.len());
     let mut events: Vec<serde_json::Value> = Vec::new();
     let last_index = groups.len().saturating_sub(1);
     // Refilled for every bar time; their keys are reused while the set of symbols stays the same.
     let mut bars: BTreeMap<String, Bar> = BTreeMap::new();
     let mut weights: BTreeMap<String, f64> = BTreeMap::new();
+    let mut ids: Vec<usize> = Vec::new();
     for (index, group) in groups.iter().enumerate() {
         if index % CANCEL_EVERY == 0 {
             if let Some(token) = cancel {
@@ -223,18 +284,24 @@ pub fn run_backtest(
         let Some(first) = group.first() else {
             continue;
         };
-        refill(&mut bars, group.iter().map(|r| (r.symbol, r.bar)));
-        refill(&mut weights, group.iter().map(|r| (r.symbol, r.weight)));
-        let out = simulator.step(&StepInput {
-            time: first.time,
-            bars: &bars,
-            raw_weights: &weights,
-            last: index == last_index,
-        });
-        equity.push(out.equity);
-        trades.extend(out.trades);
-        rejections.extend(out.rejections);
-        positions.extend(out.positions);
+        refill_group(&mut bars, &ids, &names, group, |r| r.bar);
+        refill_group(&mut weights, &ids, &names, group, |r| r.weight);
+        ids.clear();
+        ids.extend(group.iter().map(|r| r.symbol));
+        let row = simulator.step_into(
+            &StepInput {
+                time: first.time,
+                bars: &bars,
+                raw_weights: &weights,
+                last: index == last_index,
+            },
+            StepRows {
+                trades: &mut trades,
+                rejections: &mut rejections,
+                positions: &mut positions,
+            },
+        );
+        equity.push(row);
         events.extend(simulator.take_risk_events());
     }
 
@@ -290,4 +357,93 @@ pub fn run_backtest(
         data_fingerprint: None,
         engine_version: ENGINE_VERSION.to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: i64 = 3_600_000_000_000;
+
+    fn row(symbol: usize, hour: i64, value: f64) -> Row {
+        Row {
+            time: hour * HOUR,
+            symbol,
+            bar: Bar {
+                open: value,
+                high: value,
+                low: value,
+                close: value,
+                volume: 1.0,
+            },
+            weight: value / 10.0,
+        }
+    }
+
+    #[test]
+    fn interval_is_what_infer_interval_gives_for_the_panel() {
+        let names = ["A", "B", "C"];
+        let panels: Vec<Vec<(usize, i64)>> = vec![
+            vec![],
+            vec![(0, 1)],
+            vec![(0, 1), (0, 2), (0, 3), (1, 1), (1, 2)],
+            // Two gaps of 2 h and two of 1 h: the tie goes to the smaller gap.
+            vec![(0, 1), (0, 3), (0, 5), (1, 2), (1, 3), (1, 4), (2, 10)],
+            // A symbol listed after the last bar of the one before it.
+            vec![(0, 1), (0, 25), (1, 49), (1, 73), (2, 74)],
+            vec![(0, 0), (0, 168), (0, 336), (1, 1), (1, 169)],
+            vec![(0, 0), (0, 4), (1, 0), (1, 4), (1, 8), (2, 0), (2, 1)],
+        ];
+        for panel in panels {
+            let rows: Vec<Row> = panel.iter().map(|(s, h)| row(*s, *h, 1.0)).collect();
+            let times: Vec<DateTimeNs> = rows.iter().map(|r| r.time).collect();
+            let symbols: Vec<String> = rows.iter().map(|r| names[r.symbol].to_owned()).collect();
+            assert_eq!(
+                interval(&rows),
+                infer_interval(&times, &symbols),
+                "{panel:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn refill_group_gives_the_map_collect_would_build() {
+        let names = ["A", "AB", "B", "C"];
+        let groups: [&[usize]; 7] = [
+            &[0, 1, 2],
+            &[0, 1, 2],
+            &[0, 2],
+            &[],
+            &[3],
+            &[0, 1, 2, 3],
+            &[0, 1, 2, 3],
+        ];
+        let mut map = BTreeMap::new();
+        let mut ids: Vec<usize> = Vec::new();
+        for (n, group) in groups.iter().enumerate() {
+            let rows: Vec<Row> = group
+                .iter()
+                .map(|s| row(*s, 1, (n * 10 + s) as f64))
+                .collect();
+            let refs: Vec<&Row> = rows.iter().collect();
+            refill_group(&mut map, &ids, &names, &refs, |r| r.weight);
+            ids = group.to_vec();
+            let want: BTreeMap<String, f64> = rows
+                .iter()
+                .map(|r| (names[r.symbol].to_owned(), r.weight))
+                .collect();
+            assert_eq!(map, want, "group {n}");
+        }
+    }
+
+    #[test]
+    fn count_by_counts_each_code_once_per_row() {
+        let counts = count_by(["NO_CASH", "BELOW_TOLERANCE", "NO_CASH"].into_iter());
+        let want: BTreeMap<String, u64> =
+            [("BELOW_TOLERANCE".to_owned(), 1), ("NO_CASH".to_owned(), 2)]
+                .into_iter()
+                .collect();
+        assert_eq!(counts, want);
+        assert!(count_by(std::iter::empty()).is_empty());
+    }
 }
