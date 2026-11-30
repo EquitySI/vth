@@ -48,6 +48,8 @@ describe("ChatPickers (Spec 30 Section 6.10.9)", () => {
               extra_args: ["--secret-arg"],
               version: "1.0",
               default_model: "gemini-3.8-flash-low",
+              login_hint: null,
+              last_turn: null,
             },
             {
               name: "claude",
@@ -59,6 +61,8 @@ describe("ChatPickers (Spec 30 Section 6.10.9)", () => {
               extra_args: [],
               version: "1.0",
               default_model: "haiku",
+              login_hint: null,
+              last_turn: null,
             },
             {
               name: "codex",
@@ -70,6 +74,8 @@ describe("ChatPickers (Spec 30 Section 6.10.9)", () => {
               extra_args: [],
               version: null,
               default_model: "gpt-4",
+              login_hint: null,
+              last_turn: null,
             },
           ],
         } as Envelope);

@@ -242,6 +242,8 @@ export interface HarnessInfo {
   enabled: boolean;
   default_model: string;
   extra_args: string[];
+  login_hint?: string | null;
+  last_turn?: { ok: boolean; at: string; code: string | null; message: string | null } | null;
 }
 
 export interface ModelInfo {
