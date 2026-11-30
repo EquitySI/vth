@@ -327,6 +327,53 @@ risk table. The route `POST /api/v1/alphas/pool` takes `weights` (`equal`, `inve
 `custom`) and `custom` (`{"alpha": weight}`, at most 40) next to `alphas`, `runs` and `suggest`.
 
 
+## A6. `vth alphas evals` and `vth alphas auto-eval`
+
+When the switch is on, a chat turn that changed an alpha file gets an evaluation after the
+reply is stored: a `vth check` of the new revision and a `vth backtest` of the old and the new
+revision, each in its own limited child process, on the request and dataset of your newest
+stored backtest of that alpha ([Spec 29](../../specs/29_CHAT_HARNESSES.md) §9).
+
+**This is not a sandbox.** With the switch on, the alpha code an AI changed runs as you, on
+this computer, scheduled turns included. The limits stop a step that runs too long or uses too
+much memory (Linux) or CPU (Linux, macOS); they do not stop it from reading or writing your
+files or using the network. The switch is off by default. Turn it on only if you accept that.
+
+```text
+$ vth alphas auto-eval
+auto-eval  off
+
+When on, the alpha code an AI changed in a chat turn runs as you, on this computer.
+$ vth alphas auto-eval on
+auto-eval  on
+
+When on, the alpha code an AI changed in a chat turn runs as you, on this computer.
+```
+
+Only a person turns it on: `on` works when you type it on your own terminal, or with the switch
+on the Alphas page of the web app. A chat turn's harness, a bot, the Father, the phone, the
+desktop app and other programs that start vth are refused; `off` works for every caller that may
+run the command.
+
+```text
+$ vth alphas evals --session 3f2a9c
+auto-eval  on
+
+Created (UTC)                Alpha     File       Change   State    Reason
+2026-11-30T08:00:00.000000Z  momentum  probe.py   changed  done
+2026-11-30T08:00:00.000000Z  quiet     other.py   changed  skipped  no stored backtest of 'quiet': run vth backtest -a quiet -d <dataset> once
+```
+
+`--session ID` shows one chat session, `--limit N` takes 1 to 200 records (50 by default),
+newest first. With `--json` each record has its `benchmark` (`{run_id, dataset, profile}`), the
+`check` result and the `before` and `after` metrics (`vt.alphas.evals.v1`,
+[07_json_schemas.md](07_json_schemas.md) §4.47). Reading the records first fails a `running`
+record older than 15 minutes ("interrupted") and a `queued` one older than 40 minutes ("never
+started").
+
+`vth alphas eval-run` and `vth alphas eval-step` are started by `chat send` and by the
+supervisor; they are not in the gateway, and the Father and the phone are refused them.
+
 ---
 
 # Part B. `vth profiles`

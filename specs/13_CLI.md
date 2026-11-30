@@ -43,7 +43,9 @@ vth
 │   ├── list            Registered alphas with parameters
 │   ├── show <name>     One alpha in detail
 │   ├── new <name>      Create a strategy file from a template
-│   └── lint <file>     Import check without importing
+│   ├── lint <file>     Import check without importing
+│   ├── evals           Evaluations of the alpha files chat turns changed
+│   └── auto-eval       The switch of those evaluations
 ├── profiles
 │   ├── list
 │   ├── show <id|file>
@@ -267,6 +269,16 @@ See [Spec 11](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) section 6, [Spec 07](07_MARKET_
 section 7, and [Spec 14](14_DATA_LOADING_AND_INGESTION.md) sections 6 and 8. `vth signal` and
 `vth paper` are in [Spec 15](15_PAPER_TRADING.md), section 9.
 
+The evaluation of the alpha files a chat turn changed has four `alphas` commands; the rules are
+in [Spec 29](29_CHAT_HARNESSES.md) section 9:
+
+| Command | Schema | Gateway | Does |
+|---|---|---|---|
+| `vth alphas evals [--session ID] [--limit N]` | `vt.alphas.evals.v1` | yes, not the phone | The records, newest first; `--limit` 1 to 200, 50 by default |
+| `vth alphas auto-eval [on\|off]` | `vt.alphas.auto_eval.v1` | yes, not the phone | Shows the switch, or sets it; `on` only from a person (Spec 29 section 9.1) |
+| `vth alphas eval-run TURN_ID` | `vt.alphas.eval_run.v1` | no | The supervisor of one turn; started by `chat send` |
+| `vth alphas eval-step` | `vt.alphas.eval_step.v1` | no | One limited step, started by the supervisor |
+
 ## 5. JSON schemas
 
 The schema files are in `vector_trading/cli/schemas/`, one file per schema id, named
@@ -291,6 +303,8 @@ and `runs series`, have no file yet.
 | `vt.runs.list.v1` | `runs list` | `total`, `page`, `page_size`, `items [{id, kind, alpha, source_hash, dataset, profile, state, created, duration_ms, error, dataset_fingerprint, config_hash, engine_version, request, metrics, diagnostics, events}]` |
 | `vt.runs.show.v1` | `runs show` | `run` (one item of `runs list`) |
 | `vt.alphas.list.v1` | `alphas list` | `items [{name, description, file, source_hash, params, error}]`; an alpha that loaded also has `data`, `lookback` and `tags` |
+| `vt.alphas.evals.v1` | `alphas evals` | `enabled`, `evals [{id, turn_id, session_id, message_id, bot_id, schedule_id, origin, file, alpha, change, before_hash, after_hash, state, reason, benchmark {run_id, dataset, profile}, check, before, after, created_at, started_at, finished_at}]` ([Spec 29](29_CHAT_HARNESSES.md) section 9) |
+| `vt.alphas.auto_eval.v1` | `alphas auto-eval` | `enabled` |
 | `vt.alphas.show.v1` | `alphas show` | `name`, `description`, `file`, `source_hash`, `params [{name, type, default, choices}]`, `path`, `etag` |
 | `vt.profiles.list.v1` | `profiles list` | `items [{id, builtin, file, profile, valid, problems}]` |
 | `vt.profiles.show.v1` | `profiles show` | The profile: `market_id`, `description`, `currency`, `timezone`, `trading_sessions`, `weekmask`, `holidays`, `trading_days_per_year`, `allow_short`, `max_leverage`, `lot_size`, `min_qty`, `min_notional`, `tick_size`, `taker_fee_bps`, `maker_fee_bps` |

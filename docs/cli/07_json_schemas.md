@@ -18,7 +18,7 @@ illustrative.
 | Rule | Detail |
 |---|---|
 | Where the schema files live | `vector_trading/cli/schemas/`, JSON Schema draft 2020-12. File name = schema id plus `.json`: `vt.backtest.v1` is `vt.backtest.v1.json`. Each file describes the whole envelope (`ok`, `schema`, `data`, optional `warnings`). |
-| Which ids have a file | `vt.backtest.v1`, `vt.compare.v1`, `vt.check.v1`, `vt.optimize.v1`, `vt.runs.list.v1`, `vt.runs.show.v1`, `vt.alphas.list.v1`, `vt.alphas.show.v1`, `vt.profiles.list.v1`, `vt.profiles.show.v1`, `vt.profiles.validate.v1`, `vt.data.inspect.v1`, `vt.data.validate.v1`, `vt.data.list.v1`, `vt.data.show.v1`, `vt.data.preview.v1`, `vt.signal.v1`, `vt.paper.status.v1`, `vt.exec.run.v1`, `vt.live.drift.v1`, `vt.ta.list.v1`, `vt.metrics.list.v1`, `vt.version.v1` and `vt.error.v1`. The other ids have none yet. |
+| Which ids have a file | `vt.backtest.v1`, `vt.compare.v1`, `vt.check.v1`, `vt.optimize.v1`, `vt.runs.list.v1`, `vt.runs.show.v1`, `vt.alphas.list.v1`, `vt.alphas.show.v1`, `vt.alphas.evals.v1`, `vt.alphas.auto_eval.v1`, `vt.profiles.list.v1`, `vt.profiles.show.v1`, `vt.profiles.validate.v1`, `vt.data.inspect.v1`, `vt.data.validate.v1`, `vt.data.list.v1`, `vt.data.show.v1`, `vt.data.preview.v1`, `vt.signal.v1`, `vt.paper.status.v1`, `vt.exec.run.v1`, `vt.live.drift.v1`, `vt.ta.list.v1`, `vt.metrics.list.v1`, `vt.version.v1` and `vt.error.v1`. The other ids have none yet. |
 | What validates them | `tests/cli/test_json_contract.py` runs the command of each file on a temporary home with the sample panel and validates its `--json` output with the `jsonschema` package (a `dev` dependency). It also runs every registered command with `--json` and checks that stdout is exactly one JSON document and that stderr holds no JSON. |
 | Strictness | Every object lists as `required` the fields the command prints today. Objects set `"additionalProperties": true` so that fields can be added within `v1`. |
 | Compatibility | Adding a field is allowed within `v1`. Removing or renaming a field, or changing its meaning, needs `v2` and a contract change request ([Spec 21](../../specs/21_TEAM_WORKFLOW.md) §6). A change to a command's output changes its schema file in the same pull request. |
@@ -517,6 +517,24 @@ to 4 decimals; every unknown metric is `null`, never `0`.
 
 - `Slippage = {measured: int, mean_bps: num?, weighted_bps: num?, worst_bps: num?}`.
 - `DriftOrder = {at: dt, client_order_id: str, symbol: str, side: str, qty: str?, bar: dt?, sent: bool, status: str?, error_code: str?, latency_ms: int?, decision_price: str?, decision_source: enum(paper_bar,reference_price)?, arrival_price: str?, arrival_slippage_bps: num?, unknown_reason: str?}`, newest first.
+
+### 4.47 `vt.alphas.evals.v1` **[spec]**
+
+The evaluations of the alpha files chat turns changed, from `vth alphas evals`
+([Spec 29](../../specs/29_CHAT_HARNESSES.md) §9, [04_alphas_profiles.md](04_alphas_profiles.md) A6),
+newest first.
+
+`{enabled: bool, evals: list[Eval]}`.
+
+- `Eval = {id: str, turn_id: str, session_id: str, message_id: str?, bot_id: str?, schedule_id: str?, origin: enum(local,schedule,remote), file: str, alpha: str, change: enum(added,changed,deleted), before_hash: str?, after_hash: str?, state: enum(queued,running,done,failed,timeout,skipped), reason: str?, benchmark: {run_id: str, dataset: str?, profile: str?}?, check: Check?, before: Metrics?, after: Metrics?, created_at: str, started_at: str?, finished_at: str?}`.
+- `Check = {ok: bool, causal: bool?, prefix_status: str?, lookback_status: str?, message: str?}`, or an error `{code: str, message: str}`.
+- `Metrics = {sharpe_ratio: num?, cagr: num?, max_drawdown: num?, win_rate: num?, turnover: num?}`, or an error `{code: str, message: str}` (at most 500 characters).
+- `before` is `null` when the alpha has no old revision (the card shows "new").
+
+### 4.48 `vt.alphas.auto_eval.v1` **[spec]**
+
+The switch of those evaluations, from `vth alphas auto-eval [on|off]`: `{enabled: bool}`. It is
+`false` when `<home>/evals/settings.json` is missing or unreadable.
 
 ## 5. The dataset sidecar `vt.dataset.v1`
 
