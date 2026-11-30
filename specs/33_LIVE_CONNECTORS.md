@@ -208,17 +208,18 @@ service clock in UTC written `YYYY-MM-DDTHH:MM:SS.mmmZ` (for example `2026-11-24
 whose date is the cap day, `order_value` the trusted value of D8 (a decimal string, never negative),
 `request` the order document. The file is append-only: nothing rewrites, truncates or deletes it.
 
-- **Repeat.** An id found in the journal, or in an audit `submit` row with `sent: true` written
-  before the journal existed, is never handed to the connector again. The same order (every field
-  but the id equal, decimals by value, so `0.010` is `0.01`) returns the venue's first
-  acknowledgement from the audit with `duplicate: true` and writes an audit row with `sent: false`.
-  With no recorded acknowledgement it is `ORDER_UNKNOWN`; another order under the id is
-  `ORDER_DUPLICATE`. Neither sends anything, and both tell the person to reconcile at the venue
-  with `open_orders` and `fills_since` first, and to send the intent under a new id only once the
-  venue shows no order for this one. The stored acknowledgement is not refreshed: its `status` is
-  the one the venue gave at the first send (a `NEW` may have filled since), so status comes from
-  reconciliation. `binance` and `okx` used to look a repeated id up at the venue; they no longer
-  see the repeat.
+- **Repeat.** An id found in the journal, or in an intact audit `submit` row with `sent: true`
+  written before the journal existed, is never handed to the connector again. An audit row that is
+  damaged, or that was deleted, is no such record; see **Damaged audit** below for what the service
+  then refuses and what it cannot see. The same order (every field but the id equal, decimals by
+  value, so `0.010` is `0.01`) returns the venue's first acknowledgement from the audit with
+  `duplicate: true` and writes an audit row with `sent: false`. With no recorded acknowledgement it
+  is `ORDER_UNKNOWN`; another order under the id is `ORDER_DUPLICATE`. Neither sends anything, and
+  both tell the person to reconcile at the venue with `open_orders` and `fills_since` first, and to
+  send the intent under a new id only once the venue shows no order for this one. The stored
+  acknowledgement is not refreshed: its `status` is the one the venue gave at the first send (a
+  `NEW` may have filled since), so status comes from reconciliation. `binance` and `okx` used to
+  look a repeated id up at the venue; they no longer see the repeat.
 - **Daily caps.** `max_orders_per_day` and `max_notional_per_day` count every id in the journal
   (plus the legacy audit rows above) whose `at` falls on the current UTC day, at its recorded value,
   whatever its outcome: a send killed by `SIGKILL`, a timeout, an unknown answer and a venue
@@ -265,7 +266,7 @@ whose date is the cap day, `order_value` the trusted value of D8 (a decimal stri
   read under the lock and checks the last byte again, so it never joins a partial line. A lock held
   longer than `lock_wait` stays `CONNECTOR_RATE_LIMITED`; the operating system frees the lock of a
   crashed holder. Cancel, `open_orders`, `fills_since` and the other reads do not use the journal
-  and work as before.
+  or the strict audit read and work as before.
 - **Recovery** (by hand; never delete or empty the journal: it is what keeps an id from being sent
   twice). Halt the account (`vth connectors halt`), stop every process using it, keep a copy of the
   file, and reconcile with `open_orders` and `fills_since`. Then repair the damaged line in place:
@@ -274,6 +275,44 @@ whose date is the cap day, `order_value` the trusted value of D8 (a decimal stri
   counts toward the caps. When the value cannot be read either, write `"order_value": null`; the
   notional cap then refuses for that day. A line of an unknown version means a newer release wrote
   it: run that release. Resume the account when the file reads cleanly.
+- **Damaged audit** (CAP-06). A home from before the journal holds its sent ids only in the audit,
+  so the service reads `<connector>-<account>.orders.jsonl` strictly before a real send: a line is
+  damaged when it is not one complete row (not UTF-8, not one JSON object, a duplicate key, `NaN`,
+  an `action` other than `submit` or `cancel`, a `client_order_id` or `at` that is not a string, a
+  `sent` or `dry_run` that is not a boolean); an empty line is neither. A complete row joined to the
+  end of a cut row (the next write after a crash) is read as a row, and the damaged part is the line
+  up to it. While the audit has a damaged line nobody has checked, a real submit of an id the
+  journal does not hold is refused with `CONNECTOR_CONFIG`, `details.field = "order_audit"`,
+  `details.damaged` = `[{line, sha256}]` (check `order_audit`; a dry run shows it false). The
+  message says this call sent nothing, names each line by number and the SHA-256 of the exact bytes
+  of its damaged part (without the `\n` or `\r\n`; the same before and after a row is joined to it),
+  and tells the person to check at the venue. An audit that exists but cannot be read refuses every
+  real submit the same way. Nothing is reserved, so the same id can be sent once the block is
+  cleared. An id still readable in a damaged line (a complete `"client_order_id":"..."` in its
+  damaged part) is held like a journal line without a request: a repeat is `ORDER_UNKNOWN`, also
+  after the check. Ids the journal holds are answered as before, cancel and the reads (`orders`,
+  drift, export) do not use this check, and `OrderAudit.read` still skips a damaged line for them.
+  - **What it costs.** Every new order of that account is refused, with no time limit, until a
+    person checks every damaged line; a cut last line refuses even on a home that has the journal (a
+    crash in the middle of an audit row). A refused id stays free: retry it once the block is
+    cleared.
+  - **Clearing it, by hand.** Never edit, empty or delete an audit or journal line. Halt the
+    account, reconcile with `open_orders` and `fills_since` (the orders a damaged line may hold,
+    including any id still readable in it), then add one line per damaged line to
+    `<home>/connectors/<connector>-<account>.audit-checked.jsonl`: `{"v": 1, "line": <number>,
+    "sha256": "<64 lowercase hex>"}`, with an optional string `"note"`, and resume. Only a line with
+    exactly these keys and types and a match on both the number and the hash stops that damaged line
+    from blocking; any other line in the file (another shape, a duplicate key, other keys, a cut
+    line) clears nothing, and a file that cannot be read clears nothing. No code writes this file.
+    Any local process that can write the data folder can write it, as it could already edit the
+    audit.
+  - **What it cannot see.** A deleted audit line, or a row cut before its first byte, leaves no
+    trace, so its id can be sent again. A damaged byte that leaves a complete row of the right shape
+    (another id, `"sent": false` in place of `true`, another request) reads as that row. Once a
+    person has checked a line, an id it held that is no longer readable in it is free. A row another
+    process is writing when the scan runs (the refusal row of a lock that was not free is written
+    without the lock) can look cut for that moment and refuse that one send. The audit has no
+    rotated files to read.
 - **Reach and what is not covered.** The journal and the caps belong to one home and one
   `<connector>:<account>` name: every process on that home, restarts, and a process killed at any
   point (before the reservation, after it and before the send, during the send, after the venue
