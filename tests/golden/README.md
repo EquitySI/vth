@@ -7,6 +7,7 @@ in `tests/golden/<name>/` with its input, its expected output (JSON or CSV, read
 | Set | Read by | Written by |
 |---|---|---|
 | `connector_valuation/` | `tests/python/test_connector_valuation_replay.py` | the `golden` fixture, on request |
+| `drift_fills/` | `tests/python/test_drift_fills.py` | the `golden` fixture, on request |
 | `fill_journal/` | `tests/python/test_fill_journal_replay.py` | the `golden` fixture, on request |
 | `ta/` | `crates/vt-frame/tests/ta_reference.rs` | `scripts/make_ta_reference.py` (needs TA-Lib) |
 
