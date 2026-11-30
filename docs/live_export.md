@@ -9,8 +9,9 @@ propose orders that you confirm. The contract is [Spec 38](../specs/38_LIVE_EXPO
 ## What it is
 
 * **Read only, unless you grant acting.** No export route or tool places, cancels or changes
-  anything, or calls a venue. A key with an act grant may also propose orders over MCP, and a
-  person confirms each one in a terminal ([Letting an AI client act](#letting-an-ai-client-act)).
+  anything, or calls a venue. A key with an act grant may also propose orders over MCP: the
+  four acting tools write only to the app's act store, and a person confirms each proposal in a
+  terminal ([Letting an AI client act](#letting-an-ai-client-act)).
 * **Keyed.** Every request needs an export key. A key opens the paths under `/api/v1/export/` and
   nothing else: not the gateway, not the web UI. A phone's device token does not open them.
 * **Served by `vth serve`**, on the same address and port as the web UI, in local and remote mode.
@@ -265,8 +266,9 @@ account:
    `vth connectors submit --live`: the halt file, the account caps and their currency, the order
    constraints and the send journal.
 
-No MCP tool calls a venue. Only the two terminal commands do: `export act grant` reads the
-account's instrument list, and `export actions confirm` makes a dry run and the send.
+No MCP tool calls a venue. Of the acting commands, two do, and both run in a terminal:
+`export act grant` reads the account's instrument list, and `export actions confirm` makes a dry
+run and the send.
 
 In this version:
 
@@ -281,10 +283,10 @@ In this version:
 | a cancel of any other order | refused |
 | create or widen a grant; halt, resume, enable, disable, add, auth or remove an account; `exec run`; `live run`; paper trading | refused: no tool does it |
 
-**Why only buy limit orders.** A buy limit never pays more than its quantity times its limit price.
-Every limit checks that number, so the limits hold whatever price the client writes. Every other
-order needs a market price that the app reads at send time. A buy market order can cost more than
-that value, and a sell can fill above it.
+**Why only buy limit orders.** A buy limit never pays more than its quantity times its limit price,
+before the venue's fees. Every limit checks that number, so the limits hold whatever price the
+client writes. Every other order needs a market price that the app reads at send time. A buy
+market order can cost more than that value, and a sell can fill above it.
 
 ### Where acting works
 
@@ -342,15 +344,19 @@ BTCUSDT  BTC   USDT                0.01
 | `--mode dry-run\|send` | `dry-run`: a confirm runs every check and sends nothing. `send`: a confirm sends | `dry-run` |
 | `--allow-cancel` | the client may also propose cancels of orders its own proposals sent | off |
 
-* **Only in a terminal.** The gateway, the web page, the phone and bots cannot run
-  `export act grant`. No MCP tool, export key or web page can create or widen a grant.
+* **Only in a terminal.** The gateway, and so the web page, refuses `export act grant`; the phone
+  refuses it, and the app's bot rules deny it to the app's bots. No MCP tool, export key or web
+  page can create or widen a grant. These are rules of the app's own paths. They do not stop a
+  program of your user with a shell
+  ([What no confirmation stops](#what-no-confirmation-stops)).
 * **Symbols.** Each one must be in the account's instrument list. The grant reads that list once,
   the same request as `vth connectors instruments ACCOUNT` (the fake venue makes none).
 * **One quote currency.** All symbols must share it, and the grant's value limits are in it.
   List only symbols quoted in the account's caps currency. The grant does not compare the two,
   but the connector service sends an order only when its symbol is quoted in the caps currency,
   with no conversion (USDT, USDC and USD are three currencies). Any other order fails its
-  `caps_currency` check in the dry run, and its send ends `FAILED`.
+  `caps_currency` check in the dry run, and the connector service refuses its send before the
+  venue.
 * **Below the account caps.** Each limit must be no higher than the account cap of the same name
   (`ACT_ABOVE_ACCOUNT_CAP`). The account caps still apply when the order is sent.
 * **Time in force.** The grant stores the values the account's connector supports (the "Time in
@@ -375,7 +381,7 @@ again with `--mode send` only when you trust the proposals.
 | one order | `qty` at most the symbol's `MAX_QTY`; `qty × limit_price` at most `--max-order-value` |
 | per UTC day | orders at most `--max-orders-per-day`; their value at most `--max-notional-per-day`. Confirmed, sent and `UNKNOWN` orders of this grant count |
 | waiting | at most `--max-pending` unexpired pending proposals |
-| calls | a new proposal is refused once the key has 20 logged calls in the last 60 seconds (`ACT_RATE_LIMITED`). Every call of the key counts, refused ones and your own confirms and denies too |
+| calls | every `propose_order` and `propose_cancel` call is refused while the key has 20 or more logged calls in the last 60 seconds (`ACT_RATE_LIMITED`), a retry with a used `request_id` too: it gets the refusal, not its stored proposal. Every logged call of the key counts: each acting tool call, refused ones included, and your own confirms and denies. `withdraw_proposal` and `list_proposals` are not limited |
 | a proposal | expires 5 minutes after the client makes it (`EXPIRED`) |
 
 The limits are checked when the client proposes and again when you confirm. A refusal is
@@ -395,18 +401,47 @@ With a grant, `tools/list` adds four tools to the read-only ones:
 | `list_proposals` | `state`, `limit` 1 to 100 (20) | this key's proposals |
 
 * `propose_order` has no side or type field: the order is always a buy limit. Any other field
-  is refused. The quantity and the limit price are decimal strings.
+  is refused (see [Acting errors](#acting-errors)). The quantity and the limit price are decimal
+  strings.
 * `request_id` (8 to 64 letters, digits, `_` or `-`) makes a retry safe: the same `request_id`
-  with the same order returns the same proposal.
-* A proposal holds its id, state, account, action, mode, the order fields, the order value and
-  quote currency, its times and an outcome (an error code, or the venue's status, `duplicate` and
-  order id). It never holds the confirmation code.
-
-The client's answer ends with the command for you:
+  with the same order returns the same proposal, while the grant is active and the key is under
+  the call limit.
+An answer of `propose_order` or `propose_cancel` also holds `next`, a fixed text with the
+proposal id that the client shows you:
 
 ```text
 Ask the user to run, in a terminal on this computer: vth export actions confirm p3affd2c05f8c
 ```
+
+### What the acting tools send
+
+This is everything the four acting tools send to the client:
+
+* **`tools/list`:** the four tools' fixed names, descriptions and input schemas, and one more
+  fixed sentence in the server's instructions.
+* **A proposal**, in every answer that is not a refusal: `id`, `state`, `account`, `action`,
+  `mode`; for an order `symbol`, `side`, `type`, `qty`, `limit_price`, `tif` and `reduce_only`;
+  for a cancel `target` (the order's proposal id); then `order_value`, `quote`, `created_at`,
+  `expires_at` and `outcome`. `outcome` is `null` or empty, or holds only `code` (a fixed error
+  code of the app), or only `status` (one of the app's order states), `duplicate` and
+  `venue_order_id` (the venue's id for the order). `list_proposals` sends only this key's
+  proposals.
+* **`next`**, above.
+* **A refusal:** `code`, `message` and `details`. The message is a fixed sentence of the app. It
+  may repeat an account, a symbol or a proposal id that the client sent or that its own proposals
+  hold, a proposal state, a limit name, or the numbers of a limit, such as "this key has 20 or more
+  calls in the last 60 s". `details` holds only the keys `account`, `allowed`, `asked`, `field`,
+  `limit`, `max`, `state` and `used`. So a refusal can tell the client the grant's symbols with
+  their most per order (`ACT_SYMBOL_NOT_GRANTED`), the grant's time-in-force values (a `tif` the
+  grant does not hold), a grant limit with today's usage and the amount asked (`ACT_LIMIT`), and
+  how many logged calls the key has in the last 60 seconds, your confirms and denies included
+  (`ACT_RATE_LIMITED`).
+* **A JSON-RPC error** for input that breaks the schema, and the fixed text of a failure inside
+  the app ([Acting errors](#acting-errors)).
+
+No acting tool sends the confirmation code, the proposal's digest or random value, an export key
+or a key id, a grant id, another key's proposals, or an error message of a connector or venue.
+The only text from a venue they send is `venue_order_id`. The tools never call a venue.
 
 ### Confirm in a terminal
 
@@ -460,11 +495,15 @@ Venue order id  fake-000001
 ```
 
 Read the dry run. When a check failed, it says `would be REFUSED` and still asks for the code;
-type anything else to stop. A send that a check refuses ends `FAILED`.
+type anything else to stop. On a `send` grant, an order that a check refuses at the send is not
+sent; it ends `FAILED`, or `UNKNOWN` when the app cannot prove that (see below). On a `dry-run`
+grant, confirm ends `CHECKED` even when a check failed: nothing is sent either way.
 
 * **The code is read from the terminal device** (`/dev/tty`; `CONIN$` on Windows), never from the
   command line, standard input or an environment variable. Without a terminal, confirm fails with
-  `ACT_NEEDS_TERMINAL` (exit code 2). The gateway, the web page, the phone and bots cannot run it.
+  `ACT_NEEDS_TERMINAL` (exit code 2). The gateway, and so the web page, refuses it; the phone
+  refuses it, and the app's bot rules deny it to the app's bots. These rules do not stop a
+  program of your user with a shell (below).
 * **Why a code.** It is made from the stored proposal and a random value that never leaves the
   app's store, so the MCP client cannot see it or work it out. Typing it is how you say yes to
   this exact proposal. It does not stop other programs of your user on this computer:
@@ -494,18 +533,26 @@ must not hold the id. For a cancel, `FAILED` means this call sent nothing. Any d
 **Ctrl-C:**
 
 * at the code prompt: nothing is confirmed or sent; the proposal stays pending (exit code 4);
-* after you typed the code: confirm records `UNKNOWN` and prints the reconcile commands (exit code
-  4).
+* on a `send` grant, while the send runs: confirm records `UNKNOWN` and prints the reconcile
+  commands (exit code 4);
+* on a `send` grant, when the send has already returned: confirm keeps its result and records
+  the outcome it got (`SENT`, `FAILED` or `UNKNOWN`), with that outcome's exit code;
+* on a `dry-run` grant there is no send: confirm records `CHECKED` as soon as the code matches,
+  and a later Ctrl-C does not change it.
 
 **Closing the terminal** during the send is not Ctrl-C. The process ends at once and records
 nothing, so the proposal stays `CONFIRMED`. The app moves it to `UNKNOWN` (or `FAILED` on a
 `dry-run` grant) at the next write to its act store that comes more than 120 seconds after you
-typed the code: a proposal, a confirm, a deny, a revoke or a grant. Listing does not move it.
+typed the code. Every call of the four acting tools writes, `list_proposals` and refused calls
+too; so do a grant, a revoke, a deny and most confirms. These only read and do not move it:
+`vth export act list`, `vth export actions list`, `show` and `log`, and the client's
+`tools/list`.
 
 ### When the outcome is `UNKNOWN`
 
-`UNKNOWN` is final. The order is never sent again, and it counts against the daily limits. Confirm
-prints:
+The order is never sent again, and it counts against the daily limits. An `UNKNOWN` that confirm
+records is final. One that the 120-second rule above records can still change once: if the
+confirm that sends the order is still running, it records the outcome it gets. Confirm prints:
 
 ```text
 UNKNOWN: the order may be at the venue. It is never sent again. Check it with:
@@ -558,13 +605,13 @@ p3affd2c05f8c  k_ee6c10589f  fake:main  BUY LIMIT 0.001 BTCUSDT @ 30000 GTC  30 
 | Command | Stops | Does not stop |
 |---|---|---|
 | `vth export actions deny ID` | that pending proposal | every other proposal |
-| `vth export act revoke --all` (or `GRANT_ID`, or `--key KEY`) | every acting call, every pending proposal (it becomes `VOIDED`) and every later confirm of those grants | a proposal already `CONFIRMED` whose send is running; orders resting at the venue. It lists the sent `GTC` and `DAY` orders, each with its `vth connectors cancel` command. It does not list `UNKNOWN` proposals |
+| `vth export act revoke --all` (or `GRANT_ID`, or `--key KEY`) | every new proposal under the revoked grants, their pending proposals (they become `VOIDED`) and every later confirm of them. With `--all`, and with `--key` for that key, every acting call | a proposal already `CONFIRMED` whose send is running; orders resting at the venue. It lists the sent `GTC` and `DAY` orders, each with its `vth connectors cancel` command. It does not list `UNKNOWN` proposals |
 | `vth export keys revoke KEY` | every call with that key, read or act, its streams within 2 seconds, and every later confirm of its proposals (`ACT_NOT_GRANTED`) | the same as revoke, and it lists no order. Its pending proposals are not voided: they stay `PENDING` until they expire, but cannot be confirmed |
-| `vth connectors halt ACCOUNT` | every new order on the account, from every path; a confirm then ends `FAILED` | cancels; resting orders; the open orders of a running `exec run`; a send already past its last halt check |
+| `vth connectors halt ACCOUNT` | every new order on the account, from every path: a confirmed order on a `send` grant is not sent, and confirm shows `FAILED` when it can prove that | cancels, a confirmed cancel proposal too; resting orders; the open orders of a running `exec run`; a send already past its last halt check. A confirm on a `dry-run` grant still ends `CHECKED`, its dry run showing the halt; nothing is sent |
 | none of them | — | a program of your user with shell, HTTP or browser access (below) |
 
 `vth export act revoke` also works through the gateway, so the web page can stop acting at once.
-The phone and bots cannot run it.
+The phone refuses it, and the app's bot rules deny it to the app's bots.
 
 ```text
 $ vth export act revoke --all
@@ -601,19 +648,31 @@ or run that client as another operating-system user.
 
 ### Acting errors
 
-A refused tool call is a tool result with `isError: true` and `{"error": {"code", "message",
-"details"}}`. In the terminal it is the command's error, with exit code 5 (2 for
-`ACT_NEEDS_TERMINAL`).
+A refused acting call reaches the MCP client in one of three forms:
+
+* **Input that breaks the tool's schema** (a field the tool does not have, a missing field, a
+  wrong type, or a value outside its pattern, list or range) is a JSON-RPC error `-32602` with the
+  message `invalid arguments for <tool>: <field>`. `<field>` is a field name of the tool, one of
+  `side`, `type`, `reference_price` and `reduce_only`, or `fields` (another unknown field) or
+  `arguments`. The call log records it as `ACT_INVALID`. The checks of the connection and the
+  grant come first, so such a call without them gets `ACT_NOT_LOCAL`, `ACT_FROM_WEB_PAGE` or
+  `ACT_NOT_GRANTED` instead.
+* **Any other refusal** is a tool result with `isError: true` and
+  `{"error": {"code", "message", "details"}}`, the same JSON in its text.
+* **A failure inside the app** is a tool result with `isError: true` and only the text
+  `the tool could not complete; nothing was sent`.
+
+In the terminal a refusal is the command's error, with exit code 5 (2 for `ACT_NEEDS_TERMINAL`).
 
 | Code | When |
 |---|---|
 | `ACT_NOT_GRANTED` | no active grant for the key and account; the key or the grant ended before the confirm; a cancel without `--allow-cancel` |
 | `ACT_NOT_LOCAL` | remote mode, or a client or server address that is not loopback |
 | `ACT_FROM_WEB_PAGE` | the request carries an `Origin` header |
-| `ACT_INVALID` | a field breaks its rule; an unknown symbol or mixed quote currencies at grant time; a `tif` the grant does not hold (`details.allowed`) |
-| `ACT_SYMBOL_NOT_GRANTED` | the symbol is not in the grant (`details.allowed`) |
-| `ACT_LIMIT` | a grant limit (`details.limit`, `used`, `asked`) |
-| `ACT_RATE_LIMITED` | a new proposal while the key has 20 logged calls in the last 60 seconds |
+| `ACT_INVALID` | a value the schema allows but a rule refuses, such as a quantity of 0; a `tif` the grant does not hold (`details.allowed`); an unknown symbol or mixed quote currencies at grant time. In the call log, also input that broke the schema (the client got `-32602`) |
+| `ACT_SYMBOL_NOT_GRANTED` | the symbol is not in the grant (`details.allowed`: the grant's symbols with their most per order) |
+| `ACT_LIMIT` | a grant limit (`details.limit`, `max`, `used`, `asked`) |
+| `ACT_RATE_LIMITED` | a `propose_order` or `propose_cancel` call, a retry too, while the key has 20 or more logged calls in the last 60 seconds |
 | `ACT_REQUEST_ID_REUSED` | a `request_id` of this key with another order |
 | `ACT_NOT_FOUND` | an unknown proposal, another key's, or a cancel target that is not a sent order of this key and account |
 | `ACT_STATE` | the proposal is not in the state the action needs, or a second active grant for the key and account |
@@ -688,10 +747,10 @@ last seen, and count. Neither prints a key or a hash.
 
 ## Data that leaves the app
 
-Each topic sends only the fields listed here; no other field is ever sent. Free text (notes,
-messages, reasons, warnings, details) is never sent. The same fields go to the stream and to the
-MCP tools. The acting tools send only the proposal fields in
-[What the client sees](#what-the-client-sees).
+Each topic sends only the fields listed here; no other field is ever sent. A topic never sends
+free text (notes, messages, reasons, warnings, details). The same fields go to the stream and to
+the read-only MCP tools. The four acting tools send proposals and the app's own refusal messages
+and details: [What the acting tools send](#what-the-acting-tools-send) lists all of it.
 
 | Topic | Source, read only | Kinds | Fields in `data` | Never sent |
 |---|---|---|---|---|
