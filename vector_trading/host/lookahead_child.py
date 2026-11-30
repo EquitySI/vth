@@ -192,7 +192,20 @@ def _register_operator(entry: dict[str, Any]) -> None:
 
 
 def _stand_in(name: str, reason: str) -> Callable[..., Any]:
+    """An operator that raises when it is used."""
+
     def missing(*_args: Any, **_kwargs: Any) -> Any:
+        from vector_trading.errors import ConfigError
+
+        raise ConfigError(f"'{name}' cannot be used in the look-ahead check: {reason}")
+
+    return missing
+
+
+def _alpha_stand_in(name: str, reason: str) -> Callable[..., Any]:
+    """An alpha that raises when it is used; it takes only ``df``, so it registers."""
+
+    def missing(df: Any) -> Any:
         from vector_trading.errors import ConfigError
 
         raise ConfigError(f"'{name}' cannot be used in the look-ahead check: {reason}")
@@ -224,7 +237,7 @@ def _replay(header: dict[str, Any]) -> Any:
         _register_operator(entry)
     for name, reason in header["missing_alphas"].items():
         if name not in registry.ALPHAS:
-            registry.register_alpha(name)(_stand_in(name, reason))
+            registry.register_alpha(name)(_alpha_stand_in(name, reason))
     for name, reason in header["missing_operators"].items():
         if name not in vars(ta)["CUSTOM"]:
             ta.register_ta(name)(_stand_in(name, reason))
