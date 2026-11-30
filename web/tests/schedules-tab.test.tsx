@@ -312,7 +312,6 @@ describe("Schedules tab (ORG-12)", () => {
       "bots",
       "schedules",
       "run",
-      "--ndjson",
       "--",
       "analyst",
       "morning-report",

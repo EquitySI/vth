@@ -137,13 +137,13 @@ export async function scheduleDelete(bot: string, id: string): Promise<ScheduleD
   return run<ScheduleDeleteResult>(["bots", "schedules", "delete", "--", bot, id]);
 }
 
-/** `vth bots schedules run <bot_id> <schedule_id> --ndjson` (streaming) */
+/** `vth bots schedules run <bot_id> <schedule_id>` (streaming; the gateway stream carries the events) */
 export async function scheduleRun(
   bot: string,
   id: string,
   onEvent: (e: CliEvent) => void,
 ): Promise<StreamHandle> {
-  return stream(["bots", "schedules", "run", "--ndjson", "--", bot, id], onEvent);
+  return stream(["bots", "schedules", "run", "--", bot, id], onEvent);
 }
 
 /** `vth bots schedules runs <bot_id> [<schedule_id>] [--limit N] [--status S]` */
