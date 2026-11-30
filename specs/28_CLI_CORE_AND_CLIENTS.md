@@ -18,12 +18,12 @@
         +-----+-----+     +-----+-----+     +--------+---------+
               |                 | HTTP             | spawn or HTTP
       spawn   |           +-----v-----+            |
-      `pbt`   |           |  gateway  |<-----------+
-              |           | `pbt serve`|
+      `vth`   |           |  gateway  |<-----------+
+              |           | `vth serve`|
               |           +-----+-----+
               |                 | in-process call of the same runner
         +-----v-----------------v-------------------------------+
-        |  CLI  `pbt`   text by default, --json, --ndjson         |
+        |  CLI  `vth`   text by default, --json, --ndjson         |
         +----------------------------+--------------------------+
                                      |
         +----------------------------v--------------------------+
@@ -34,9 +34,9 @@
 
 1. **The CLI is the only public interface of the core.** Every feature is a command. A client
    never imports `services`, never reads the store files and never has a private route.
-2. **Three clients**: a terminal UI, a web UI and a desktop app. Each one only runs `pbt` commands
+2. **Three clients**: a terminal UI, a web UI and a desktop app. Each one only runs `vth` commands
    and reads their output.
-3. **The gateway** (`pbt serve`) is a transport, not an API: it runs the same command runner in a
+3. **The gateway** (`vth serve`) is a transport, not an API: it runs the same command runner in a
    warm process so a browser (which cannot start a process) and an editor (which needs answers in
    milliseconds) can call commands. Its one data route is `POST /api/v1/cli`.
 4. A feature exists when its command exists. A client feature is done when it only uses commands.
@@ -75,7 +75,7 @@
 - The gateway binds `127.0.0.1` unless `--allow-remote` is given, adds no login (D-56) and
   refuses a foreign Host or Origin and cross-site reads
   ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 4.7).
-- Exception: `pbt serve --remote` ([Spec 30](30_MOBILE_REMOTE.md), D-75) binds a VPN or LAN
+- Exception: `vth serve --remote` ([Spec 30](30_MOBILE_REMOTE.md), D-75) binds a VPN or LAN
   address, requires a device token on every route but `/healthz`, pairing and the export and OAuth
   discovery paths ([Spec 38](38_LIVE_EXPORT.md) section 8: an export key stands there, and the
   discovery paths answer 404), allows only the `mobile` scope of commands and mounts neither the web
@@ -95,7 +95,7 @@ exists, has its text and JSON form and a test.
 - [x] CLI-01 Text renderers (table, record, notice, warning) in one module (`cli/render.py`), covered by the command tests
 - [x] CLI-02 Envelope, schema names and error codes ([Spec 13](13_CLI.md) section 3), covered by a test per error class (`tests/cli/test_error_codes.py`)
 - [x] CLI-03 Progress: stderr bar in a terminal, events with `--ndjson` (percent never decreases, tested), cancel on `SIGINT`/`SIGTERM` (handlers installed, no automated signal test yet)
-- [x] CLI-04 `--help` and `pbt version` start in about 0.2 s (the extension loads in 0.06 s; data and alphas load only when a command needs them)
+- [x] CLI-04 `--help` and `vth version` start in about 0.2 s (the extension loads in 0.06 s; data and alphas load only when a command needs them)
 - [x] CLI-05 Every command has a test that runs it with `--json` and checks the envelope and the text form
 
 ### 4.2 Commands
@@ -148,23 +148,23 @@ exists, has its text and JSON form and a test.
 - [x] ENG-03 Circuit breakers: drawdown halt, daily loss pause, Rust
 - [x] ENG-04 `RiskState` with `to_dict` / `from_dict` (paper trading restart), Rust
 - [x] ENG-05 Risk options reach `backtest`, `optimize` and `check` (`--risk FILE`, single-field flags, `--sectors FILE`)
-- [x] ENG-06 `compare` (`pbt compare`): raw, managed and benchmark variants ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 7)
+- [x] ENG-06 `compare` (`vth compare`): raw, managed and benchmark variants ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 7)
 - [x] ENG-07 Run result carries the stop and breaker events and the rule counts
-- [x] ENG-08 Paper trading core: bar buffer, replay and followed-dataset feeds (a `pbt data live` process keeps a dataset current; `--feed live:SOURCE:MARKET:SYMBOLS[:INTERVAL]` downloads recent history and follows the source with a live thread), simulated broker over `Simulator::step`, loop, order limits, state in SQLite, restart by replay, control table, `STOP` file ([Spec 15](15_PAPER_TRADING.md)). Open: stale-bar rule is tested only through the option, `pbt signal --holdings`
+- [x] ENG-08 Paper trading core: bar buffer, replay and followed-dataset feeds (a `vth data live` process keeps a dataset current; `--feed live:SOURCE:MARKET:SYMBOLS[:INTERVAL]` downloads recent history and follows the source with a live thread), simulated broker over `Simulator::step`, loop, order limits, state in SQLite, restart by replay, control table, `STOP` file ([Spec 15](15_PAPER_TRADING.md)). Open: stale-bar rule is tested only through the option, `vth signal --holdings`
 - [x] ENG-09 Replay parity (tested: fills equal the backtest's on 240 bars; restart gives the same fills and ids): paper replay fills equal the backtest fills
 - [x] ENG-10 `PySimulator` binding (`_core.Simulator`) (one step per call) so Python can drive `Simulator::step`
 
 ## 5. Clients
 
-All clients run `pbt` (spawn) or call the gateway; none imports the core.
+All clients run `vth` (spawn) or call the gateway; none imports the core.
 
 ### 5.1 Terminal UI (`apps/tui`, Rust, `ratatui` + `crossterm`)
 
 Chosen because it is a single static binary that needs no Python, and `ratatui` with an event
 loop and a draw function per widget is the idiomatic way to write a Rust TUI.
 
-- [x] TUI-00 Crate `apps/tui` outside the core workspace; `pbt tui` starts it; it finds `pbt` on `PATH`, `VT_PBT` or `--pbt PATH`
-- [x] TUI-01 One `Backend` trait over `pbt <args> --json` / `--ndjson`; a fake backend for tests
+- [x] TUI-00 Crate `apps/tui` outside the core workspace; `vth tui` starts it; it finds `vth` through `--cli PATH`, `VT_CLI` or `PATH`; `--pbt` and `VT_PBT` still work until 0.3.0 <!-- legacy name until 0.3.0 -->
+- [x] TUI-01 One `Backend` trait over `vth <args> --json` / `--ndjson`; a fake backend for tests
 - [x] TUI-02 Event loop: input, ticks and backend events on channels; the UI thread never blocks on a command
 - [x] TUI-03 Screens: Overview, Alphas (library, source view), Runs (list, detail with equity sparkline and metrics), Datasets (list, preview), Paper (status, positions, pause/resume/stop/flatten keys), Download (a form that starts `data download` as a job), Jobs
 - [x] TUI-04 Keys: `Tab`/numbers switch screens, `j`/`k` and arrows move, `Enter` opens, `/` filters, `r` runs, `c` cancels, `?` help, `q` quits; every key is listed in the help overlay
@@ -183,11 +183,11 @@ loop and a draw function per widget is the idiomatic way to write a Rust TUI.
 ### 5.3 Desktop app (`apps/desktop`, Tauri 2, same React UI)
 
 - [x] APP-00 `apps/desktop/src-tauri`: window, tray menu, single instance, window state
-- [x] APP-01 The webview loads the built `web/dist`; the transport is chosen at runtime (the Tauri commands). A gateway started by the app is not built: the app always spawns `pbt`
+- [x] APP-01 The webview loads the built `web/dist`; the transport is chosen at runtime (the Tauri commands). A gateway started by the app is not built: the app always spawns `vth`
 - [x] APP-02 Tauri commands (`pbt_run`, `pbt_stream`, `pbt_cancel`, `app_status`, `app_set_config`, and the updater's `app_check_update`, `app_install_update`, `app_restart`; no `gateway_*` commands): `pbt_run(argv)` -> envelope, `pbt_stream(argv, channel)` -> events, `pbt_cancel(call_id)`; argv is checked against the command allow-list of section 4.2, so the webview cannot run anything else
-- [x] APP-03 The `pbt` executable is found by setting, `VT_PBT`, `PATH`, then a development `.venv`; the Setup page opens first when it is missing. A bundled sidecar is open (APP-07)
+- [x] APP-03 The `vth` executable is found by setting, `VT_CLI` (`VT_PBT` until 0.3.0), `PATH` (`vth`, then `pbt`), then a development `.venv`; the Setup page opens first when it is missing. A bundled sidecar is open (APP-07) <!-- legacy name until 0.3.0 -->
 - [x] APP-04 Data directory: the app's own data directory by default, changeable in Setup and stored in the app config
-- [x] APP-05 Capabilities file grants only what is used (shell scoped to `pbt`, dialog for the data directory); CSP set
+- [x] APP-05 Capabilities file grants only what is used (shell scoped to `vth`, dialog for the data directory); CSP set
 - [x] APP-06 `tauri build` produces a deb on Linux (built here: 7 MiB; the window was run headless under Xvfb); `.github/workflows/release.yml` builds the bundles on Linux, macOS and Windows, and `.github/workflows/apps-desktop.yml` checks the Rust code on Linux. No release has been built yet; AppImage, dmg and msi are untested
 - [x] APP-07 Docs: build prerequisites per OS (`apps/desktop/README.md`) and `apps/desktop/scripts/build_sidecar.py` (PyInstaller, merged with `tauri.sidecar.conf.json`); the app finds a sidecar next to its executable
 

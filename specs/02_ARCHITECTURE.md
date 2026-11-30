@@ -11,42 +11,50 @@
 
 ## 1. Shape of the system
 
-VectorTrading is a Rust workspace shipped as one Python wheel. **Everything is Rust; Python is only
-the alpha code and the custom functions a user writes** ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md),
-decisions D-46 to D-51). There is no server in the research path: a command starts, does its work
+Vector Trading Harness is a Rust workspace shipped as one Python wheel. **The computation is Rust; Python is
+the alpha code, the custom functions a user writes and, for now, the application layer around the
+core** ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md), decisions D-46 to D-51, amended by
+[D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)). There is no server in the research path: a command starts, does its work
 in-process, writes results to SQLite and Parquet, and exits.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ Clients                                                                      │
-│   pbt CLI (terminal, scripts, AI agents)      Web UI (M4, calls pbt --json)  │
+│   vth CLI (terminal, scripts, AI agents)      Web UI (M4, calls vth --json)  │
 └──────────────────────────────┬───────────────────────────────────────────────┘
-                               │ `pbt` = Python launcher -> vector_trading._core.cli_main(argv)
+                               │ `vth` = the Typer app of vector_trading/cli/main.py
+┌──────────────────────────────▼───────────────────────────────────────────────┐
+│ PYTHON APPLICATION LAYER  vector_trading/   (D-57)                           │
+│ cli/       vth commands (registered in runner.py), text/JSON/NDJSON          │
+│            rendering (render.py), signals, schemas                           │
+│ services/  backtest, compare, check, optimize runner, signal, paper loop,    │
+│            data sources, run store                                           │
+│ host/      alpha registry, import check, evaluation, combine                 │
+└──────────────────────────────┬───────────────────────────────────────────────┘
+                               │ vector_trading._core
 ┌──────────────────────────────▼───────────────────────────────────────────────┐
 │ RUST WORKSPACE  crates/                                                      │
 │ vt-py    PyO3 module vector_trading._core: Series/DataFrame/ta classes,      │
-│          the alpha host (calls user Python), cli_main        (only PyO3)     │
-│ vt-cli   pbt commands, Markdown/JSON/NDJSON rendering, signals, schemas      │
-│ vt-app   registry, backtest, compare, combine, check, optimize runner,       │
-│          signal, paper engine; AlphaProvider trait          (no PyO3)        │
+│          simulator, store                                    (only PyO3)     │
 │ vt-io    Parquet/CSV, YAML, fingerprint, datasets, Binance, SQLite store     │
 │ vt-frame Series, DataFrame, Rolling, Ewm, ta operators, kernels, guard (pure)│
 │ vt-core  types, errors, profile, calendar, rules, panel, sample, account,    │
 │          reconciler, weights, risk, simulation, metrics, grid (pure)         │
 └──────────────────────────────▲───────────────────────────────────────────────┘
-                               │ the alpha host seam (AlphaProvider, custom ta operators)
+                               │ the alpha host seam (vector_trading/host/, custom ta operators)
 ┌──────────────────────────────┴───────────────────────────────────────────────┐
-│ PYTHON (user code only)   alphas/*.py   @register_alpha   @register_ta       │
+│ PYTHON (user code)        alphas/*.py   @register_alpha   @register_ta       │
 │                           custom feeds and brokers (M6)                      │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### 1.1 The import rules
 
-**Crates.** Dependencies point one way: `vt-core` and `vt-frame` <- `vt-io` <- `vt-app` <- `vt-cli`
-<- `vt-py`. `vt-core` and `vt-frame` are pure (no disk, network, database, process, environment,
-clock, PyO3); `vt-io` is the only crate with disk, network and SQLite access; `vt-app` and below
-never depend on PyO3; `vt-cli` is the only crate that reads environment variables and prints;
+**Crates.** Dependencies point one way: `vt-core` and `vt-frame` <- `vt-io` <- `vt-py`. `vt-core`
+and `vt-frame` are pure (no disk, network, database, process, environment, clock, PyO3); `vt-io` is
+the only crate with disk, network and SQLite access; `vt-io` and below never depend on PyO3; no
+crate reads environment variables or prints: the Python application layer does, and only
+`vector_trading/cli/` writes stdout ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 5.1);
 `vt-py` is the only crate with PyO3 and the only one that may contain `unsafe` (reviewed).
 
 **Modules inside a crate.** A module may use only modules of its own or a lower layer:
@@ -61,23 +69,26 @@ vt-frame:  series, rolling, dataframe, causality, kernels/          (layer 1)
            ta/                                                      (layer 2)
 ```
 
-Nothing depends on `vt-cli` or `vt-py`. Enforced by `cargo deny`, by
-`crates/vt-app/tests/architecture.rs` (crate and module rules, forbidden `std` calls) and by the
-Python architecture test for the thin package (`FND-07`, `RS-01`).
+No crate depends on `vt-py`; the Python package reaches it only as `vector_trading._core`. Enforced
+by `cargo deny`, by `crates/vt-core/tests/purity.rs` and `crates/vt-frame/tests/purity.rs` (crate
+rules, forbidden `std` calls) and by the Python architecture test for the package (`FND-07`,
+`RS-01`).
 
 ### 1.2 Why layers matter for the team
 
 Each layer talks to the next through a small, frozen contract ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md)
 and the traits of [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7). Once the contracts are
 frozen at the end of M0, each lane can build against fakes of the layer below and does not wait for
-it. Because `vt-app` talks to alphas only through a trait, every lane can test its work with Rust fake
-alphas, without Python.
+it. The aim ([D-49](24_DECISIONS_AND_OPEN_QUESTIONS.md)) is that the application talks to alphas only
+through a trait, so that every lane can test its work with Rust fake alphas, without Python. Today
+the application layer is Python, reaches alphas through `vector_trading/host/` and is tested from
+Python ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 2).
 
 ## 2. Repository layout
 
 ```
 vector-trading/
-├── pyproject.toml                # maturin backend, abi3, no runtime dependencies, console script pbt
+├── pyproject.toml                # maturin backend, abi3, no runtime dependencies, console script vth
 ├── Cargo.toml                    # workspace
 ├── rust-toolchain.toml
 ├── deny.toml
@@ -88,9 +99,15 @@ vector-trading/
 ├── experiments/                  # optimization config YAML files
 ├── data/                         # Parquet panels (only the sample is committed)
 ├── vector_trading/               # the thin Python package
-│   ├── __init__.py               # lazy re-exports from _core, main() for the pbt console script
+│   ├── __init__.py               # lazy re-exports from _core
 │   ├── __init__.pyi  _core.pyi   # type stubs of the public API (checked by mypy.stubtest)
-│   └── py.typed
+│   ├── py.typed
+│   ├── cli/                      # the vth command (Typer): main.py, runner.py (command registry),
+│   │   │                         #   render.py (text, JSON, NDJSON), schemas/ (one JSON Schema per output)
+│   │   └── commands/             # one module per command group: backtests.py (backtest, check,
+│   │                             #   optimize), runs.py, alphas.py, profiles.py, data.py, paper.py (signal, paper)
+│   ├── services/                 # backtest.py, compare.py, check.py, optimize.py, paper.py, store.py, sources/
+│   └── host/                     # registry.py, import_check.py, evaluate.py, combine.py
 ├── crates/
 │   ├── vt-core/
 │   │   ├── profiles/binance_spot.yaml          # built-in profile, embedded in the binary
@@ -115,18 +132,7 @@ vector-trading/
 │   │       ├── fingerprint.rs  catalog.rs  paper_state.rs
 │   │       ├── binance/     client.rs  fetch.rs  stream.rs
 │   │       └── store/       mod.rs  snapshots.rs  hashing.rs
-│   ├── vt-app/src/
-│   │   ├── lib.rs  alpha.rs  registry.rs  import_check.rs  signal.rs
-│   │   ├── engine/          backtest.rs  compare.rs  combine.rs  check.rs  result.rs
-│   │   ├── optimize/        runner.rs
-│   │   └── paper/           engine.rs  buffer.rs  feed.rs  broker.rs
-│   ├── vt-cli/
-│   │   ├── schemas/         one JSON Schema file per output schema
-│   │   └── src/
-│   │       ├── lib.rs  output.rs  markdown.rs  common.rs  signals.rs
-│   │       └── commands/    backtest.rs  check.rs  optimize.rs  runs.rs  alphas.rs  profiles.rs
-│   │                        data.rs  misc.rs  ui.rs  signal.rs  paper.rs  tui.rs
-│   └── vt-py/src/           lib.rs  series.rs  dataframe.rs  ta.rs  host.rs  errors.rs  cli.rs  api.rs
+│   └── vt-py/src/           lib.rs  series.rs  dataframe.rs  ta.rs  errors.rs  backtest.rs  simulator.rs  store.rs
 └── tests/
     ├── python/              playbook alphas, host and stub tests, console-script end to end
     ├── golden/              expected outputs, read by cargo test and pytest
@@ -134,8 +140,9 @@ vector-trading/
     └── reference/           optional Python oracle of the ledger (not shipped)
 ```
 
-Command groups are registered automatically (`inventory`), so adding `commands/<name>.rs` does not
-touch a shared file. The `vt-cli::commands` directory mirrors the command tree of
+Each command is a function registered with `cmd` from `vector_trading/cli/runner.py`; a new command
+group is a new `vector_trading/cli/commands/<name>.py` plus its import line in
+`vector_trading/cli/main.py`. The `vector_trading/cli/commands` directory mirrors the command tree of
 [Spec 13](13_CLI.md).
 
 ### 2.1 Notes on the current prototype
@@ -147,20 +154,20 @@ board contains explicit migration tasks; nobody should "fix" these in passing.
 |---|---|---|
 | `core/reconciler.py` | `vt-core/src/reconciler.rs` | `ACC-05` |
 | `engine/risk.py` | `vt-core/src/risk/` | `RSK-01` |
-| `engine/backtest.py` (Python ledger) | `vt-core/src/sim/` and `vt-app/src/engine/backtest.rs` | `ENG-03` |
+| `engine/backtest.py` (Python ledger) | `vt-core/src/sim/` and `vector_trading/services/backtest.py` | `ENG-03` |
 | `core/series.py`, `core/dataframe.py`, `ta/*.py` | `vt-frame` | `SER-01`, `TA-01` |
 | `optimize/snapshots.py` | `vt-io/src/store/` | `OPT-04` |
-| `cli/main.py` (Python, Typer) | `vt-cli` (Rust, clap) | `CLI-01` |
+| `cli/main.py` (Python, Typer) | `vector_trading/cli/` (Python, Typer, [D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `CLI-01` |
 | `server/app.py` (FastAPI) | removed from the core, see decision D-07 | `CLI-10` |
 | Profile constants in `core/profile.py` | YAML files in `vt-core/profiles/` | `PRF-03` |
 
 ## 3. Data flow of one backtest
 
 ```
- 1. vt-cli  commands/backtest.rs     parse flags, build BacktestConfig and RiskConfig
+ 1. cli     commands/backtests.py    parse flags, build BacktestConfig and RiskConfig
  2. vt-io   loader.rs                read Parquet; vt-core panel.rs normalize and validate -> DataFrame
- 3. vt-app  registry.rs              find the alpha, bind parameters
- 4. vt-app  engine/check.rs          prefix test on a sample of bars (skipped with --no-check)
+ 3. host    registry.py              find the alpha, bind parameters
+ 4. service check.py                 prefix test on a sample of bars (skipped with --no-check)
  5. alpha(df, **params)   [Python]   the user's function: Series operations (Rust, GIL released) -> raw weights
  6. vt-core sim/ledger.rs            loop over bar times, each one Simulator::step:
         a. fills.rs                      execute orders decided on the previous bar
@@ -171,7 +178,7 @@ board contains explicit migration tasks; nobody should "fix" these in passing.
         f. reconciler.rs                 target quantities -> order intents for the next bar
  7. vt-core metrics.rs               metrics from the equity curve and the trade list
  8. vt-io   store/snapshots.rs       save the run record and artifacts (Parquet blobs)
- 9. vt-cli  output.rs                print Markdown, or one JSON document with --json
+ 9. cli     render.py                print text, or one JSON document with --json
 ```
 
 Step 5 is the only Python. Step 6 is a sequential loop because buying power and stops depend on
@@ -190,9 +197,9 @@ New functionality is added through these points. Each one is designed so that a 
 | A built-in indicator | Function in the right `vt-frame/src/ta/*.rs` registered with the `ta_op!` macro | none (operators are collected automatically) |
 | A recursive indicator kernel | New file in `vt-frame/src/kernels/` | `kernels/mod.rs` (TA lane) |
 | A market or venue rules | New YAML in `vt-core/profiles/` or `./profiles/` | none |
-| A CLI command group | New `vt-cli/src/commands/<name>.rs` registered with `inventory::submit!` | none |
+| A CLI command group | New `vector_trading/cli/commands/<name>.py`, its commands registered with `cmd` | `vector_trading/cli/main.py` (one import line) |
 | A metric | New definition in `vt-core/src/metrics.rs` registered in `METRICS` | `metrics.rs` (ENG lane only) |
-| A data feed or custom broker (later) | A Rust type implementing `BarFeed` / `Broker` in `vt-app/src/paper/`, or a Python class registered through the alpha host | none |
+| A data feed or custom broker (later) | A feed or broker in `vector_trading/services/paper.py`, or a Python class registered through the alpha host | none |
 | A database migration | New numbered file in `vt-io/migrations/` | none |
 
 ## 5. Dependencies
@@ -246,13 +253,13 @@ measurement and are then replaced by the recorded baseline.
 
 | Operation | Data size | Target on a 4-core laptop | Test |
 |---|---|---|---|
-| `pbt version` | - | under 0.2 s | `tests/python/test_perf.py` |
+| `vth version` | - | under 0.2 s | `tests/python/test_perf.py` |
 | One backtest, end to end | the sample: 8 symbols x 4,320 hourly bars | under 1.0 s | same |
 | Ledger only | the sample | under 50 ms | `crates/vt-core/benches` |
-| Alpha evaluation only (about 30 operations) | the sample | under 100 ms | `crates/vt-app/benches` |
+| Alpha evaluation only (about 30 operations) | the sample | under 100 ms | `tests/python/test_perf.py` |
 | Grid sweep | 50 combinations, same panel, `--jobs 4` | under 10 s | same |
 | Paper step (M5) | 8 symbols x lookback 500, including the alpha | under 50 ms | same |
-| `pbt runs list --json` | 1,000 stored runs | under 0.5 s | `crates/vt-cli/tests` |
+| `vth runs list --json` | 1,000 stored runs | under 0.5 s | `tests/python/test_perf.py` |
 
 Python-side tests are marked `@pytest.mark.perf`; Rust budgets are `criterion` benchmarks. Both run
 nightly, not on every pull request.
@@ -262,5 +269,5 @@ nightly, not on every pull request.
 - [ ] The directory layout in section 2 exists, with crate roots, module docstrings (`//!`) and the thin Python package.
 - [ ] The architecture test fails when a crate or module depends on a higher one or on a forbidden crate, and when `vt-core` or `vt-frame` call `std::fs`, `std::env` or a clock.
 - [ ] `pip install` of the wheel installs only the Python dependencies listed in `pyproject.toml`, which the Python application layer needs while [D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md) holds ([D-94](24_DECISIONS_AND_OPEN_QUESTIONS.md)); `pip install -e ".[dev]"` builds the extension through maturin.
-- [ ] `pbt version` and `pbt --help` do not import user alpha code.
+- [ ] `vth version` and `vth --help` do not import user alpha code.
 - [ ] Every extension point in section 4 has one worked example in the repository.

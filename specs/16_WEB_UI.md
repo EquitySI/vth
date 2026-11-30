@@ -19,20 +19,20 @@ runs, inspect profiles and alphas, with charts.
 |---|---|
 | Backtest page, optimize page, runs browser, run detail, alphas catalog, profiles catalog and validator, **datasets page with download, refresh, progress and cancel** | Paper trading screens (a read-only session monitor may follow in M6) |
 | Runs on the user's own machine, bound to `127.0.0.1` | Multi-user access, login, remote hosting |
-| Reads everything through `pbt --json` | Any direct database access or trading logic in TypeScript |
+| Reads everything through `vth --json` | Any direct database access or trading logic in TypeScript |
 
 ## 2. Architecture
 
 ```
-Browser (React)  ──fetch / EventSource──►  Next.js server (Node)  ──execFile / spawn──►  pbt --json | --ndjson
+Browser (React)  ──fetch / EventSource──►  Next.js server (Node)  ──execFile / spawn──►  vth --json | --ndjson
                                              route handlers only                           (Python, in-process engine)
 ```
 
 Rules:
 
-1. **The web app contains no trading logic.** It builds argument lists, runs `pbt`, and shows the
+1. **The web app contains no trading logic.** It builds argument lists, runs `vth`, and shows the
    JSON it gets back.
-2. **One bridge module** (`web/src/lib/pbt.ts`) is the only place that starts a process.
+2. **One bridge module** (`web/src/lib/vth.ts`) is the only place that starts a process.
 3. **Types come from the CLI.** TypeScript types are generated from the JSON Schema files in
    `vector_trading/cli/schemas/` (`npm run gen:types`). Hand-written copies are not allowed.
 4. **Long commands stream.** `backtest`, `check` and `optimize` are started with `--ndjson`; each
@@ -71,21 +71,21 @@ web/
 │   │   ├── datasets/page.tsx            # list, download and refresh
 │   │   ├── datasets/[name]/page.tsx     # details and row preview
 │   │   └── api/
-│   │       ├── alphas/route.ts           # GET  -> pbt alphas list
-│   │       ├── profiles/route.ts         # GET  -> pbt profiles list
-│   │       ├── profiles/validate/route.ts# POST -> pbt profiles validate (temp file)
-│   │       ├── data/route.ts             # GET  -> list of panel files + pbt data inspect
-│   │       ├── datasets/route.ts         # GET  -> pbt data list --json
-│   │       ├── datasets/[name]/route.ts  # GET  -> pbt data show --json
-│   │       ├── datasets/[name]/preview/route.ts # GET -> pbt data preview --json
-│   │       ├── runs/route.ts             # GET  -> pbt runs list
-│   │       ├── runs/[id]/route.ts        # GET  -> pbt runs show
-│   │       ├── runs/[id]/export/route.ts # GET  -> pbt runs export
+│   │       ├── alphas/route.ts           # GET  -> vth alphas list
+│   │       ├── profiles/route.ts         # GET  -> vth profiles list
+│   │       ├── profiles/validate/route.ts# POST -> vth profiles validate (temp file)
+│   │       ├── data/route.ts             # GET  -> list of panel files + vth data inspect
+│   │       ├── datasets/route.ts         # GET  -> vth data list --json
+│   │       ├── datasets/[name]/route.ts  # GET  -> vth data show --json
+│   │       ├── datasets/[name]/preview/route.ts # GET -> vth data preview --json
+│   │       ├── runs/route.ts             # GET  -> vth runs list
+│   │       ├── runs/[id]/route.ts        # GET  -> vth runs show
+│   │       ├── runs/[id]/export/route.ts # GET  -> vth runs export
 │   │       ├── jobs/route.ts             # POST -> start backtest | optimize | check | data_fetch | data_refresh ; GET -> list jobs
 │   │       ├── jobs/[id]/route.ts        # GET  -> job status ; DELETE -> cancel
 │   │       └── jobs/[id]/events/route.ts # GET  -> server-sent events
 │   ├── lib/
-│   │   ├── pbt.ts                        # the bridge
+│   │   ├── vth.ts                        # the bridge
 │   │   ├── args.ts                       # typed request -> argument list
 │   │   ├── jobs.ts                       # in-memory job registry
 │   │   └── types.gen.ts                  # generated
@@ -100,10 +100,10 @@ web/
 ```
 
 Ownership inside `web/` follows the same idea as the Python package: one page directory or one
-component directory per task, shared files (`lib/pbt.ts`, `lib/args.ts`, `types.gen.ts`,
+component directory per task, shared files (`lib/vth.ts`, `lib/args.ts`, `types.gen.ts`,
 `layout.tsx`) owned by the WEB lane lead.
 
-## 5. The bridge (`lib/pbt.ts`)
+## 5. The bridge (`lib/vth.ts`)
 
 ```ts
 export async function pbtJson<T>(args: string[], opts?: { timeoutMs?: number }): Promise<T>;
@@ -112,7 +112,7 @@ export function pbtStream(args: string[]): { id: string; events: AsyncIterable<P
 
 | Rule | Detail |
 |---|---|
-| Executable | `process.env.PBT_BIN`, default `../.venv/bin/pbt` |
+| Executable | `process.env.PBT_BIN`, default `../.venv/bin/vth` |
 | Working directory | The repository root (`process.env.VT_PROJECT_ROOT`, default `..`) |
 | No shell | `execFile` / `spawn` with an argument array. Never a command string. |
 | Envelope | `pbtJson` parses stdout, returns `data` when `ok`, throws a typed `PbtError(code, message, details)` otherwise |
@@ -127,25 +127,25 @@ localhost.
 
 | Input | Rule |
 |---|---|
-| Alpha | Must be a name returned by `pbt alphas list`. File paths are not accepted from the browser. |
-| Profile | Must be an id returned by `pbt profiles list` |
+| Alpha | Must be a name returned by `vth alphas list`. File paths are not accepted from the browser. |
+| Profile | Must be an id returned by `vth profiles list` |
 | Data file | Must be one of the files found under `data/` by the server |
-| Dataset name | Must match `^[a-z0-9_]{1,64}$` and be returned by `pbt data list` (for `refresh` and `preview`), or be a new name for a download. Paths are never accepted from the browser. |
+| Dataset name | Must match `^[a-z0-9_]{1,64}$` and be returned by `vth data list` (for `refresh` and `preview`), or be a new name for a download. Paths are never accepted from the browser. |
 | Download request | Symbols: 1 to 50 values, each `^[A-Z0-9]{2,20}$`; interval from the list in [Spec 15](15_PAPER_TRADING.md), section 5; dates ISO 8601 with `from < to`; the source is fixed to `binance` |
 | Parameter names | Must be parameters of the chosen alpha |
 | Parameter values, grid values | Validated against the declared type; passed as separate arguments |
 | Constraint | Passed as one argument; validated by the CLI's own evaluator |
 | Uploaded profile YAML | Written to a temp file with a server-chosen name; size limit 64 KB |
-| Server binding | `127.0.0.1` only. `pbt ui --host` other than localhost prints a warning and requires `--i-understand`. |
+| Server binding | `127.0.0.1` only. `vth ui --host` other than localhost prints a warning and requires `--i-understand`. |
 
 ## 6. Jobs
 
-- A job is one running `pbt` process started by `POST /api/jobs` with
+- A job is one running `vth` process started by `POST /api/jobs` with
   `{kind: "backtest" | "optimize" | "check" | "data_fetch" | "data_refresh", request: {...}}`.
 - The registry is in memory in the Next.js server. At most 2 jobs run at once; more are queued.
 - `GET /api/jobs/:id/events` streams the NDJSON events as server-sent events and replays past events
   for a client that connects late.
-- **Progress and cancel.** `progress` events carry `percent` ([Spec 13](13_CLI.md), section 3.5); the UI shows them in a progress bar with the label (symbol). `DELETE /api/jobs/:id` sends `SIGTERM` to the `pbt` process, then `SIGKILL` after 5 s; the CLI stops within 2 s on its own, ends with a `cancelled` event and exit code 4, and the UI shows "Cancelled" and leaves the existing dataset unchanged.
+- **Progress and cancel.** `progress` events carry `percent` ([Spec 13](13_CLI.md), section 3.5); the UI shows them in a progress bar with the label (symbol). `DELETE /api/jobs/:id` sends `SIGTERM` to the `vth` process, then `SIGKILL` after 5 s; the CLI stops within 2 s on its own, ends with a `cancelled` event and exit code 4, and the UI shows "Cancelled" and leaves the existing dataset unchanged.
 - When a job ends, its final `result` holds a `run_id` (or, for data jobs, the dataset name). The UI links to `/runs/<run_id>`. Results
   live in the snapshot store, not in the job registry, so restarting the web server loses nothing.
 
@@ -185,7 +185,7 @@ localhost.
 
 ### 7.5 Datasets (`/datasets`, `/datasets/[name]`)
 
-The user's Parquet datasets, with the same data as `pbt data list`.
+The user's Parquet datasets, with the same data as `vth data list`.
 
 - **List:** a table (name, source, symbols, interval, first and last bar, rows, size, updated). Each
   row has a **Refresh** button when the dataset has a recipe ("download the snapshot again"), and a
@@ -196,31 +196,31 @@ The user's Parquet datasets, with the same data as `pbt data list`.
   name runs at a time. On success the list refreshes; on cancel or error the message is shown and
   the dataset is as it was.
 - **Details:** metadata, columns, the recipe, and a paged preview of the first rows (limit 100 per
-  page, optional symbol filter) from `pbt data preview --json`.
+  page, optional symbol filter) from `vth data preview --json`.
 - The page works with keyboard only; the progress bar is a `progressbar` element with
   `aria-valuenow`.
 
 ## 8. Launch
 
 ```bash
-pbt ui [--port 3000] [--open]        # runs `npm run start` in web/ with the right environment
+vth ui [--port 3000] [--open]        # runs `npm run start` in web/ with the right environment
 cd web && npm install && npm run dev # development
 ```
 
-`pbt ui` checks that Node is installed and that `web/` has been built, and prints the exact command
+`vth ui` checks that Node is installed and that `web/` has been built, and prints the exact command
 to fix what is missing.
 
 ## 9. Acceptance checklist
 
 - [ ] No TypeScript file contains a formula for a metric, a fee, a weight or a quantity.
 - [ ] `types.gen.ts` is generated; CI fails if it is out of date with the schema files.
-- [ ] Every route handler goes through `lib/pbt.ts`; a lint rule forbids importing `child_process` elsewhere.
+- [ ] Every route handler goes through `lib/vth.ts`; a lint rule forbids importing `child_process` elsewhere.
 - [ ] Input rules in section 5.1 are enforced on the server and tested (an unknown alpha name, a path as alpha, an unknown parameter are rejected with HTTP 400).
-- [ ] A backtest started in the browser appears in `pbt runs list` in the terminal, and the reverse.
+- [ ] A backtest started in the browser appears in `vth runs list` in the terminal, and the reverse.
 - [ ] Cancelling a job stops the Python process.
 - [ ] A download started from the Datasets page shows a percent progress bar, can be cancelled, and a cancelled download leaves the existing dataset unchanged.
 - [ ] Refresh re-downloads using the dataset's recipe and updates the row; a dataset without a recipe shows no Refresh button.
-- [ ] The dataset preview shows the same rows as `pbt data preview`.
+- [ ] The dataset preview shows the same rows as `vth data preview`.
 - [ ] The optimize page never shows training metrics without the test columns unless the split is off, in which case the label "in-sample only" is visible.
 - [ ] The three end-to-end tests pass: run a backtest; run a small sweep; open a stored run.
 - [ ] The server listens on `127.0.0.1` by default.

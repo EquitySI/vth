@@ -5,9 +5,9 @@
 | **Status** | **Superseded by [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.1** ([D-72](24_DECISIONS_AND_OPEN_QUESTIONS.md); status meanings in [Spec 00](00_INDEX.md) section 3): the terminal UI is built as `apps/tui` (Rust, `ratatui` and `crossterm`), a client of the CLI outside the core workspace, started by `vth tui`. The rows below and the rest of this spec describe the first plan and are kept as a record. |
 | **Milestone** | M6 |
 | **Owner lane** | TUI |
-| **Code** | `crates/vt-cli/src/tui/` (Rust, behind the cargo feature `tui`) |
+| **Code** | `apps/tui/` (Rust, the `vth-tui` program, outside the core workspace; [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.1) |
 | **Depends on** | [12 Snapshot store](12_OPTIMIZATION_AND_SNAPSHOTS.md), [15 Paper trading](15_PAPER_TRADING.md) |
-| **Install** | A wheel built with the `tui` feature; the default wheel prints a hint |
+| **Install** | `cargo install --path apps/tui`; without it, `vth tui` prints a hint |
 
 ---
 
@@ -51,18 +51,18 @@ The monitor refreshes once a second by reading the database. It never talks to t
 
 - No order entry.
 - No charts drawn with text characters beyond a one-line sparkline of equity.
-- No market scanner. That is an alpha plus `pbt signal`.
+- No market scanner. That is an alpha plus `vth signal`.
 
 ## 4. Rules
 
-- `ratatui` is used only inside `vt-cli/src/tui/`, behind the `tui` cargo feature. The default build does not include it.
+- `ratatui` is used only inside `apps/tui/`, a crate outside the core workspace. The wheel does not include it.
 - All data access goes through `SnapshotStore` and `StateStore`. No SQL in the UI code.
-- `pbt tui` prints a clear hint when the binary was built without the `tui` feature.
+- `vth tui` prints a clear hint when the `vth-tui` program is not installed.
 
 ## 5. Acceptance checklist
 
-- [ ] `pbt tui` starts with only the snapshot store present and shows screen 1.
-- [ ] With a running `pbt paper` session, screen 2 updates within two seconds of a new bar.
+- [ ] `vth tui` starts with only the snapshot store present and shows screen 1.
+- [ ] With a running `vth paper` session, screen 2 updates within two seconds of a new bar.
 - [ ] `S` then confirm sets the control state to `stopped`, and the session ends.
 - [ ] Textual snapshot tests exist for both screens.
 

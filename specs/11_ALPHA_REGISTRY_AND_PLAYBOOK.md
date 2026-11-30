@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | Registry in M1. Playbook examples added as their operators land (M1 to M2). |
 | **Owner lane** | REG |
-| **Code** | Alphas are Python: `alphas/*.py`. The registry, discovery and import check are Rust: `crates/vt-app/src/{registry,import_check,alpha}.rs`, with the Python seam in `crates/vt-py/src/host.rs` ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7); `crates/vt-cli/src/commands/alphas.rs` |
+| **Code** | Alphas are Python: `alphas/*.py`. The registry, discovery and import check are Python: `vector_trading/host/{registry,import_check,evaluate}.py`, the alpha host ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7); `vector_trading/cli/commands/alphas.py` |
 | **Depends on** | [03](03_DATA_MODEL_AND_CONTRACTS.md), [04](04_SERIES_AND_DATAFRAME_API.md), [05](05_TA_OPERATOR_CATALOG.md) |
 
 ---
@@ -120,7 +120,7 @@ snapshot.
 
 ## 5. Playbook
 
-Each example is a file in `alphas/`, has a unit test, passes `pbt check`, and is used in the docs.
+Each example is a file in `alphas/`, has a unit test, passes `vth check`, and is used in the docs.
 The examples are written to be correct first and profitable never: they exist to show patterns.
 
 ### 5.1 Single instrument, trend following
@@ -255,10 +255,10 @@ section 7) does the same without writing a file.
 ## 6. CLI
 
 ```bash
-pbt alphas list [--json]                          # alphas in VT_ALPHAS_DIR
-pbt alphas show sample_momentum [--json]          # description, parameters, lookback, file, source hash
-pbt alphas new my_alpha                           # writes alphas/my_alpha.py from a template
-pbt alphas lint alphas/my_alpha.py                # import check only, no import
+vth alphas list [--json]                          # alphas in VT_ALPHAS_DIR
+vth alphas show sample_momentum [--json]          # description, parameters, lookback, file, source hash
+vth alphas new my_alpha                           # writes alphas/my_alpha.py from a template
+vth alphas lint alphas/my_alpha.py                # import check only, no import
 ```
 
 ## 7. Acceptance checklist
@@ -268,8 +268,8 @@ pbt alphas lint alphas/my_alpha.py                # import check only, no import
 - [ ] The import check rejects `import polars`, `import numpy`, `import os`, `open(...)`, and accepts every playbook file.
 - [ ] `--unsafe-imports` disables the check and the stored run is flagged.
 - [ ] `AlphaSpec.source_sha` changes when the file changes and is stable otherwise.
-- [ ] Every playbook file exists in `alphas/`, has a test, and passes `pbt check --samples 30`.
-- [ ] `pbt alphas new` produces a file that passes `pbt alphas lint` and runs in `pbt backtest`.
+- [ ] Every playbook file exists in `alphas/`, has a test, and passes `vth check --samples 30`.
+- [ ] `vth alphas new` produces a file that passes `vth alphas lint` and runs in `vth backtest`.
 - [ ] Test isolation: a fixture clears the registry between tests.
 
 ## 8. Tasks

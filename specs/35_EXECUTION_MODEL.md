@@ -16,7 +16,7 @@ These are the only terms this spec adds; every later section uses them and defin
 
 | Term | Meaning |
 |---|---|
-| **parent** | one `ParentOrder`: symbol, side, total quantity, optional limit or limit cap, window, algo, options. The unit `pbt exec run` takes and the report describes. |
+| **parent** | one `ParentOrder`: symbol, side, total quantity, optional limit or limit cap, window, algo, options. The unit `vth exec run` takes and the report describes. |
 | **child** | the `OrderRequest` derived from one slice; the only thing the connector service sees. |
 | **slice** | one planned piece of a parent: index, due time, quantity, price rule, weight. The set of slices is persisted before the first send. |
 | **window** | `[start, end)` plus an **optional** slice `interval`; aware UTC, `end > start`; when present, a positive whole number of seconds. |
@@ -34,7 +34,7 @@ These are the only terms this spec adds; every later section uses them and defin
 
 No algorithm holds a connector or the service; a half of the money path is not duplicated. The runtime
 is the only object in this package with a service handle, a clock and a sleeper, and it never builds a
-connector, opens a transport or reads a credential. `pbt live run` (D12) stays and becomes one executor
+connector, opens a transport or reads a credential. `vth live run` (D12) stays and becomes one executor
 among several (C24, section 13).
 
 ## 3. Models
@@ -414,16 +414,16 @@ guard and `order_status: null`. It exits 0 even when a slice is `skipped`.
 
 ## 13. D12, the CLI and the CCR record
 
-**C24 — D12 stays.** `pbt live run` remains one shot, keeps its path (`services/live.py`) and its ids
+**C24 — D12 stays.** `vth live run` remains one shot, keeps its path (`services/live.py`) and its ids
 (`<connector>-<account>-<bar_epoch>-<symbol>-<n>`); "one shot" becomes one executor among several. Both
-it and `pbt exec run` reach venues only through `service.submit`, proven by
-`test_execution_runtime_only_calls_service` (removing the service call turns it red). `pbt live run`'s
+it and `vth exec run` reach venues only through `service.submit`, proven by
+`test_execution_runtime_only_calls_service` (removing the service call turns it red). `vth live run`'s
 reference price stays the decision bar's close; this spec does not migrate it onto the executor.
 
 **CLI.**
 
 ```
-pbt exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
+vth exec run --account <connector>:<account> --symbol S --side buy|sell --qty D
              --algo market|limit|best-bid-ask|twap|vwap --window START/END
              [--interval 5m] [--limit-price D] [--parent-id ID]
              [--touch join|take] [--lookback-days N] [--fallback twap]
@@ -463,7 +463,7 @@ All subclass `ExecutionError`, which subclasses `VectorTradingError`, in
 
 | CCR | Change | Where |
 |---|---|---|
-| CCR-35-1 | The Rust order checks stay authoritative for `pbt live run`; executor children are guarded by the connector service only, with no second copy of the Spec 15 checks. | [Spec 15](15_PAPER_TRADING.md) sections 7 and 10 |
+| CCR-35-1 | The Rust order checks stay authoritative for `vth live run`; executor children are guarded by the connector service only, with no second copy of the Spec 15 checks. | [Spec 15](15_PAPER_TRADING.md) sections 7 and 10 |
 | CCR-35-2 | `services/execution/` is a Python carve-out for scheduling: it holds no market, risk or accounting rule, and every money decision stays in the service or the Rust core. | [Spec 19](19_CODING_RULES.md) section 3, [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 |
 
 **Closed gap.** EXE-05 gives each core venue's `SANDBOX` half its published touch (section 9); the

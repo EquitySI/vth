@@ -94,8 +94,8 @@ The list is sorted by `environment` (`SANDBOX` before `LIVE`). `side` is `core` 
 module is under `vector_trading.connectors` (the fakes included), else `external`; the module path
 decides, not how the class was loaded, so a test half loaded through `VT_CONNECTORS` is `external`.
 
-`pbt connectors show <id>` prints one line per half with its environment, side, module and version.
-`pbt connectors doctor` gains a `half` check: which module answered for the account's environment, and
+`vth connectors show <id>` prints one line per half with its environment, side, module and version.
+`vth connectors doctor` gains a `half` check: which module answered for the account's environment, and
 whether it is the class `describe_all()` reports for that key. The additive field changes
 `vt.connectors.list.v1`, `.show.v1` and `.doctor.v1` (C17); no existing key changes.
 
@@ -160,7 +160,7 @@ the document's environment, so the error, when it comes, names the missing half 
   table imports nothing from the distribution; with nothing installed, the hint still names it
   (section 11). The table's values are fixed in code, not in this spec, so this spec names no external
   package.
-- The CLI and API report `error.code`, not the class name (Spec 33 section 6). `pbt connectors list`,
+- The CLI and API report `error.code`, not the class name (Spec 33 section 6). `vth connectors list`,
   `show` and `doctor` name the half that answered; a missing half is never rendered as an empty row.
 
 ## 6. Shared code boundary
@@ -273,7 +273,7 @@ tracker). No invented sub-cards:
    the contract suite is green for the fakes; `describe_all()` still lists exactly `fake`, `fake-otp`
    and `fake-shared`; two classes on one key fails loudly.
 3. **CNX-02b** — core: the three sandbox halves and their `wire.py` / `base.py` / fixtures. Proof: each
-   sandbox half passes `ConnectorContract`; `pbt connectors add binance:a --env live` raises the named
+   sandbox half passes `ConnectorContract`; `vth connectors add binance:a --env live` raises the named
    error with zero network.
 4. **CNX-03** — core: the template, renderer and mutation test. It lands **after CNX-02a and before
    CNX-04**, so the external PR renders from the final template. Proof: section 7's mutation test.
@@ -293,7 +293,7 @@ grep -rn --exclude='test_*.py' "testnet\|openapi-uat\|x-simulated-trading\|hmac"
 ```
 
 is empty. The grep leaves out test modules: their independent HMAC vectors check core's signing and
-stay. A second reviewer check: `pbt connectors show binance` prints a core SANDBOX line and an
+stay. A second reviewer check: `vth connectors show binance` prints a core SANDBOX line and an
 external LIVE line from the installed packages, at one `CONTRACT_REVISION`.
 
 CNX-02a/02b and CNX-03 own disjoint files: CNX-02a/02b own `venues/**`, `registry.py` and
@@ -348,7 +348,7 @@ Checklist:
   fail `discover()` naming both modules and the key.
 - [ ] With no venue installed, `describe_all()` ids are exactly `fake`, `fake-otp` and `fake-shared`;
   each row carries two `halves` entries (`SANDBOX` and `LIVE`), both `side: "core"`.
-- [ ] `pbt connectors add binance:a --env live` with only core installed raises
+- [ ] `vth connectors add binance:a --env live` with only core installed raises
   `CONNECTOR_ENVIRONMENT_UNAVAILABLE`, sends nothing and sets `details.install` to the distribution.
 - [ ] `grep -rn "def sign" vector_trading/connectors/venues/` finds one definition per venue.
 - [ ] A half that redefines `sign` fails behaviour 27; a half that overrides `submit` passes all 28 and

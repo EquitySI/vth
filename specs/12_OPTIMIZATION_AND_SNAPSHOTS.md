@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | Snapshot store for single backtests in M1. Optimization and train/test split in M3. |
 | **Owner lane** | OPT |
-| **Code** | Rust only: `crates/vt-core/src/optimize/` (grid, constraint, split, rank, overfit), `crates/vt-app/src/optimize/runner.rs`, `crates/vt-io/src/store/`, `crates/vt-cli/src/commands/{optimize,runs}.rs` |
+| **Code** | Rust: `crates/vt-core/src/optimize/` (grid, constraint, split, rank, overfit), `crates/vt-io/src/store/`; Python over `_core`: `vector_trading/services/optimize.py` (the optimize runner), `vector_trading/cli/commands/backtests.py` (`optimize`) and `vector_trading/cli/commands/runs.py` |
 | **Depends on** | [10 Backtest](10_BACKTEST_ENGINE.md), [11 Registry](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) |
 
 ---
@@ -262,7 +262,7 @@ does and what later work builds.
 | `data_fingerprint` | `"vt1:" + sha256(...)` of the file content (files up to 256 MB) or of size plus first and last 64 MB (larger files), stored in the column `dataset_fingerprint`. Values stored before this is built keep their form. | The first 16 hex characters of the sha256 of the file, without `vt1:`. |
 | `engine_version` | `vector_trading.__version__` | Not stored. |
 
-Reuse: before running, `pbt backtest` and `pbt optimize` look up `config_hash`. If a run with the
+Reuse: before running, `vth backtest` and `vth optimize` look up `config_hash`. If a run with the
 same hash exists, the stored result is printed with a notice (`reused run 3fa2...`) and nothing is
 recomputed. `--rerun` forces a new run. A run stored before version 2 has no `config_hash`, so it
 is never reused. Not built today.
@@ -485,16 +485,16 @@ runs before step 3 of the lifecycle.
 Full flag tables are in [Spec 13](13_CLI.md). Summary:
 
 ```bash
-pbt optimize --alpha trend_atr --profile binance_spot \
+vth optimize --alpha trend_atr --profile binance_spot \
     --grid "fast_span=[8,10,12]" --grid "slow_span=20..40:10" \
     --constraint "fast_span < slow_span" --objective sharpe_ratio --top 10
 
-pbt optimize --config experiments/trend_atr_sweep.yaml --jobs 4
+vth optimize --config experiments/trend_atr_sweep.yaml --jobs 4
 
-pbt runs list --alpha trend_atr --page 1 --page-size 10
-pbt runs show 3fa2 --order-by test_sharpe_ratio --min-trades 30
-pbt runs export 3fa2 --what equity --step 1 --variant test -o equity.parquet
-pbt runs delete 3fa2
+vth runs list --alpha trend_atr --page 1 --page-size 10
+vth runs show 3fa2 --order-by test_sharpe_ratio --min-trades 30
+vth runs export 3fa2 --what equity --step 1 --variant test -o equity.parquet
+vth runs delete 3fa2
 ```
 
 Example ranking output for the experiment file in section 2.4 (numbers are illustrative):

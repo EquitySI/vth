@@ -33,20 +33,20 @@ mirrored in `.github/CODEOWNERS` (task `FND-01`).
 | Lane | Name | Owns (paths relative to the repository root; `vt-x` means `crates/vt-x/src/`) | Spec | Parallel capacity |
 |---|---|---|---|---|
 | `FND` | Foundation | `vt-core/{error,types,schema,progress}.rs`, `vector_trading/__init__.py` and its stubs' structure, `pyproject.toml`, `.github/`, `Makefile`, `tests/python/conftest.py`, the `vt-testkit` fixtures crate | 02, 03, 19 | 1 to 2 |
-| `RS` | Rust workspace and binding | `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, each crate's `Cargo.toml` and `lib.rs`, `vt-py/{lib,errors,cli}.rs`, `vt-core/rng.rs`, `crates/vt-app/tests/architecture.rs`, `vector_trading/_core.pyi` generation and stub tests | 25 | 2 |
+| `RS` | Rust workspace and binding | `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, each crate's `Cargo.toml` and `lib.rs`, `vt-py/{lib,errors,cli}.rs`, `vt-core/rng.rs`, `crates/{vt-core,vt-frame}/tests/purity.rs`, `vector_trading/_core.pyi` generation and stub tests | 25 | 2 |
 | `SER` | Series API | `vt-frame/{series,rolling,dataframe,causality}.rs`, `vt-py/{series,dataframe}.rs` | 04 | 2 |
 | `TA` | Operators | `vt-frame/ta/**`, `vt-frame/kernels/**`, `vt-py/ta.rs` | 05 | up to 6 (one per module file) |
-| `PRF` | Profiles | `vt-core/{profile,calendar,rules}.rs`, `vt-core/profiles/*.yaml`, `vt-io/{profile_loader,instruments}.rs`, `vt-cli/commands/profiles.rs`, repository `profiles/` | 07 | 2 |
+| `PRF` | Profiles | `vt-core/{profile,calendar,rules}.rs`, `vt-core/profiles/*.yaml`, `vt-io/{profile_loader,instruments}.rs`, `vector_trading/cli/commands/profiles.py`, repository `profiles/` | 07 | 2 |
 | `ACC` | Simulated account | `vt-core/{account,sim_account,reconciler}.rs` | 08 | 3 |
 | `RSK` | Risk | `vt-core/risk/**`, `vt-core/weights.rs` | 09 | 2 |
-| `ENG` | Engine | `vt-core/sim/**`, `vt-core/metrics.rs`, `vt-app/engine/**` | 06, 10 | 3 |
-| `REG` | Registry and alphas | `vt-app/{alpha,registry,import_check}.rs`, `vt-py/host.rs`, `vt-cli/commands/alphas.rs`, repository `alphas/` | 11 | 2 |
-| `OPT` | Optimize and store | `vt-core/optimize/**`, `vt-app/optimize/**`, `vt-io/store/**`, `vt-io/migrations/`, `vt-cli/commands/{optimize,runs}.rs`, repository `experiments/` | 12 | 3 |
-| `CLI` | Command line | `vt-cli/{lib,output,common,markdown,signals}.rs`, `crates/vt-cli/schemas/`, `vt-cli/commands/{backtest,check,misc}.rs` | 13 | 2 |
-| `DAT` | Data | `vt-core/{panel,sample}.rs`, `vt-io/{files,loader,fingerprint,catalog,config_files}.rs`, `vt-io/binance/{client,fetch}.rs`, `vt-cli/commands/data.rs`, repository `data/` | 14 | 2 |
-| `LIV` | Paper trading and feeds | `vt-core/paper/**`, `vt-app/{paper/**,signal.rs}`, `vt-io/{binance/stream,paper_state}.rs`, `vt-cli/commands/{signal,paper}.rs` | 15 | 3 |
-| `WEB` | Web UI | repository `web/`, `vt-cli/commands/ui.rs` | 16 | 4 |
-| `TUI` | Terminal UI | `vt-cli/tui/**`, `vt-cli/commands/tui.rs` | 17 | 1 |
+| `ENG` | Engine | `vt-core/sim/**`, `vt-core/metrics.rs`, `vector_trading/services/{backtest,compare,check}.py` | 06, 10 | 3 |
+| `REG` | Registry and alphas | `vector_trading/host/**`, `vt-py/host.rs`, `vector_trading/cli/commands/alphas.py`, repository `alphas/` | 11 | 2 |
+| `OPT` | Optimize and store | `vt-core/optimize/**`, `vector_trading/services/optimize.py`, `vt-io/store/**`, `vt-io/migrations/`, `vector_trading/cli/commands/runs.py` and the `optimize` command of `vector_trading/cli/commands/backtests.py`, repository `experiments/` | 12 | 3 |
+| `CLI` | Command line | `vector_trading/cli/{main,runner,render}.py`, `vector_trading/cli/schemas/`, `vector_trading/cli/commands/{backtests,core,common}.py` | 13 | 2 |
+| `DAT` | Data | `vt-core/{panel,sample}.rs`, `vt-io/{files,loader,fingerprint,catalog,config_files}.rs`, `vt-io/binance/{client,fetch}.rs`, `vector_trading/cli/commands/data.py`, repository `data/` | 14 | 2 |
+| `LIV` | Paper trading and feeds | `vt-core/paper/**`, `vector_trading/services/paper.py`, `vt-io/{binance/stream,paper_state}.rs`, `vector_trading/cli/commands/paper.py` | 15 | 3 |
+| `WEB` | Web UI | repository `web/`, the `ui` command of `vector_trading/cli/commands/serve.py` | 16 | 4 |
+| `TUI` | Terminal UI | `apps/tui/**`, the `tui` command of `vector_trading/cli/commands/serve.py` | 17 | 1 |
 | `DOC` | Docs and setup | `README.md`, `setup.sh`, `skills/`, `docs/`, `CHANGELOG.md` | 18 | 1 |
 | `QA` | Quality | `crates/*/tests/invariants.rs`, `crates/*/benches/`, `tests/python/` (except host tests of REG), `tests/golden/` tooling, `scripts/` | 20 | 1 to 2 |
 
@@ -62,7 +62,7 @@ stricter rules.
 | `vector_trading/__init__.py`, `vt-core/src/{error,types,schema}.rs` | FND only. Exports and types are fixed at the M0 freeze. |
 | `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml`, each crate's `Cargo.toml` and `lib.rs`, `vt-py/src/lib.rs` | RS only. A lane that needs a crate, a feature or a new Python-visible name says so in its pull request. A change to the Python-visible API ([Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 6) gets the review of a contract change. |
 | `pyproject.toml` | FND and RS. |
-| `vt-cli/src/lib.rs` | CLI lead only. Command modules register themselves, so it rarely changes. |
+| `vector_trading/cli/main.py`, `vector_trading/cli/runner.py` | CLI lead only. Command modules register their commands with `cmd`; `main.py` gains one import line per new command group. |
 | `vt-frame/src/ta/mod.rs` | TA lead only. Operators register themselves. |
 | `tests/python/conftest.py`, `vt-testkit` | FND and QA. A lane that needs a new shared fixture asks QA; lane-private fixtures live in the lane's own test module. |
 | `specs/03_*.md` and `specs/25_*.md` section 6 | Changes only through a contract change request. |

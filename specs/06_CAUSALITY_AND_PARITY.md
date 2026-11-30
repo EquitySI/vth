@@ -5,7 +5,7 @@
 | **Status** | Ready |
 | **Milestone** | M2 (a minimal prefix test ships in M1 with the first backtest) |
 | **Owner lane** | ENG (checker), SER (guard) |
-| **Code** | Rust: `crates/vt-app/src/engine/check.rs` (prefix test, lookback; it re-evaluates the alpha through the `AlphaProvider` trait), `crates/vt-frame/src/causality.rs` (guard), `crates/vt-cli/src/commands/check.rs` |
+| **Code** | Python over `_core`: `vector_trading/services/check.py` (prefix test, lookback; it re-evaluates the alpha), `vector_trading/cli/commands/backtests.py` (the `check` command); Rust: `crates/vt-frame/src/causality.rs` (guard) |
 | **Depends on** | [04 Series API](04_SERIES_AND_DATAFRAME_API.md), [11 Registry](11_ALPHA_REGISTRY_AND_PLAYBOOK.md) |
 
 ---
@@ -65,13 +65,13 @@ for t in times:
 
 | Caller | Default `k` |
 |---|---|
-| `pbt backtest` and `pbt optimize` (automatic pre-check) | 5 |
-| `pbt check` | 30 |
+| `vth backtest` and `vth optimize` (automatic pre-check) | 5 |
+| `vth check` | 30 |
 
 ### 3.3 Result
 
 - No mismatch: `PASS`.
-- Any mismatch: `FAIL`. `pbt backtest` stops with `LookaheadBiasError` and exit code 3 before
+- Any mismatch: `FAIL`. `vth backtest` stops with `LookaheadBiasError` and exit code 3 before
   simulating. The message lists the first mismatching bar, symbol and both values, and names the
   usual causes (a whole-column statistic, a custom operator that normalizes by the full sample).
 - `--no-check` skips the automatic pre-check. The stored run is then flagged `checked = false`.
@@ -118,10 +118,10 @@ intended (safe side).
 def alpha(df, fast_span: int = 10, slow_span: int = 30): ...
 ```
 
-- A declared value is a promise by the author. `pbt check` still measures and reports `FAIL` if the
+- A declared value is a promise by the author. `vth check` still measures and reports `FAIL` if the
   declared value is smaller than the measured one.
-- The lookback can depend on parameters. `pbt check --set slow_span=200` measures with those values.
-  `pbt optimize` does not re-measure for every combination; paper trading must run `pbt check`
+- The lookback can depend on parameters. `vth check --set slow_span=200` measures with those values.
+  `vth optimize` does not re-measure for every combination; paper trading must run `vth check`
   with the final parameters.
 
 ## 5. Guidance for authors (goes into the skill and the docs)
@@ -131,7 +131,7 @@ def alpha(df, fast_span: int = 10, slow_span: int = 30): ...
 | `x / x.sum()` | No whole-column `sum` exists; if written through a custom route it uses the future | `ta.cs_scale(x)` |
 | Min-max scaling over the whole series | Uses future extremes | `x.rolling(n).rank()` or `ta.cs_rank(x)` |
 | `ts_obv(...) > 0` | Cumulative level depends on the first bar | `ts_obv(...).diff(20) > 0` or compare to its own `rolling(n).mean()` |
-| `ts_ema(x, 200)` with a 300-bar paper trading buffer | About 5% of the weight still sits on the first bar | Let `pbt check` report the lookback (about 2,000 bars for 1e-6) or use a shorter span |
+| `ts_ema(x, 200)` with a 300-bar paper trading buffer | About 5% of the weight still sits on the first bar | Let `vth check` report the lookback (about 2,000 bars for 1e-6) or use a shorter span |
 | Entry/exit logic with `ffill` on a clipped Series | No nulls, so nothing is filled | `ta.ts_latch(entry, exit)` |
 
 ## 6. Parity between backtest and paper trading
@@ -175,15 +175,15 @@ class CheckReport:
 ## 8. CLI
 
 ```bash
-pbt check --alpha sample_momentum                     # 30 bars, lookback measurement
-pbt check --alpha sample_momentum --full              # every bar
-pbt check --alpha trend_atr --set slow_span=60 --max-lookback 8192
-pbt check --alpha sample_momentum --json
+vth check --alpha sample_momentum                     # 30 bars, lookback measurement
+vth check --alpha sample_momentum --full              # every bar
+vth check --alpha trend_atr --set slow_span=60 --max-lookback 8192
+vth check --alpha sample_momentum --json
 ```
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--alpha`, `--strategy`, `--data`, `--set` | as in `pbt backtest` | |
+| `--alpha`, `--strategy`, `--data`, `--set` | as in `vth backtest` | |
 | `--samples N` | 30 | Bars for the prefix test |
 | `--full` | off | Test every bar |
 | `--max-lookback N` | 2048 | Largest window to try |
@@ -197,7 +197,7 @@ Exit code `0` when `report.ok()`, else `3`.
 | Check | Alpha evaluations |
 |---|---|
 | Automatic pre-check | `1 + 5` |
-| `pbt check` default | `1 + 30` (prefix) `+ up to 7 x 10` (lookback) |
+| `vth check` default | `1 + 30` (prefix) `+ up to 7 x 10` (lookback) |
 | `--full` | `1 + number of bar times` |
 
 For the reference panel (30 symbols x 1,250 daily bars, tier-1 indicators) one evaluation is under
@@ -210,7 +210,7 @@ For the reference panel (30 symbols x 1,250 daily bars, tier-1 indicators) one e
 - [ ] A test alpha that returns `close / ts_ema(close, 50) - 1` measures a lookback between 256 and 1024.
 - [ ] A test alpha that returns `ts_obv(...)` directly reports `UNBOUNDED`.
 - [ ] A declared lookback smaller than the measured one gives `DECLARED_TOO_SMALL` and exit code 3.
-- [ ] `pbt backtest` runs the pre-check by default and refuses to simulate on `FAIL`.
+- [ ] `vth backtest` runs the pre-check by default and refuses to simulate on `FAIL`.
 - [ ] `--no-check` skips it and the stored run has `checked = false`.
 - [ ] Sampling is deterministic: two runs on the same panel test the same bars.
 - [ ] The guard and the checker agree on the example alphas in [Spec 11](11_ALPHA_REGISTRY_AND_PLAYBOOK.md): all pass.

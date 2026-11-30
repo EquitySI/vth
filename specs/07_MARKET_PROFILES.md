@@ -5,7 +5,7 @@
 | **Status** | Ready. Market facts in section 5 must be verified before release (task `PRF-08`). |
 | **Milestone** | M1 |
 | **Owner lane** | PRF |
-| **Code** | Rust only: `crates/vt-core/src/{profile,calendar,rules}.rs` (rules and validation), `crates/vt-io/src/profile_loader.rs` (YAML, `extends`, directories), `crates/vt-core/profiles/*.yaml` (built-ins, embedded), `crates/vt-cli/src/commands/profiles.rs` |
+| **Code** | Rust: `crates/vt-core/src/{profile,calendar,rules}.rs` (rules and validation), `crates/vt-io/src/profile_loader.rs` (YAML, `extends`, directories), `crates/vt-core/profiles/*.yaml` (built-ins, embedded); Python: `vector_trading/cli/commands/profiles.py` (the `profiles` commands) |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md) |
 | **Scope decision** | [D-31](24_DECISIONS_AND_OPEN_QUESTIONS.md): simulation and paper trading only. No settlement, margin, tax or price-limit rules. |
 
@@ -243,12 +243,12 @@ max_leverage: 2.0
 ## 7. CLI
 
 ```bash
-pbt profiles list [--json]
-pbt profiles show binance_spot [--json]
-pbt profiles show profiles/my_exchange.yaml
-pbt profiles validate profiles/my_exchange.yaml [--json]
-pbt profiles init -o profiles/my_exchange.yaml [--extends binance_spot]
-pbt profiles calendar binance_spot --from 2026-01-01 --to 2026-01-31   # list trading days
+vth profiles list [--json]
+vth profiles show binance_spot [--json]
+vth profiles show profiles/my_exchange.yaml
+vth profiles validate profiles/my_exchange.yaml [--json]
+vth profiles init -o profiles/my_exchange.yaml [--extends binance_spot]
+vth profiles calendar binance_spot --from 2026-01-01 --to 2026-01-31   # list trading days
 ```
 
 ## 8. Acceptance checklist
