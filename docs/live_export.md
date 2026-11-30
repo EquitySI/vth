@@ -262,8 +262,8 @@ account:
 1. The AI client proposes an order over MCP. The app stores the proposal; nothing is sent.
 2. You confirm it in a terminal on this computer by typing a code that only the terminal shows.
 3. The app then sends it once, through the same connector service and the same checks as
-   `vth connectors submit --live`: the halt file, the account caps, the order constraints and the
-   send journal.
+   `vth connectors submit --live`: the halt file, the account caps and their currency, the order
+   constraints and the send journal.
 
 No MCP tool calls a venue. Only the two terminal commands do: `export act grant` reads the
 account's instrument list, and `export actions confirm` makes a dry run and the send.
@@ -300,8 +300,9 @@ or `ACT_FROM_WEB_PAGE`. The read-only tools work as before.
 
 ### Grant a key
 
-You need an active export key and a SANDBOX account with a `max_order_value` cap
-(`vth connectors enable ACCOUNT --max-order-value N`). Then, in a terminal:
+You need an active export key and a SANDBOX account with a `max_order_value` cap and a caps
+currency (`vth connectors enable ACCOUNT --max-order-value N --caps-currency C`). Then, in a
+terminal:
 
 ```bash
 vth export act grant my-agent fake:main --symbol BTCUSDT=0.01 \
@@ -345,10 +346,11 @@ BTCUSDT  BTC   USDT                0.01
   `export act grant`. No MCP tool, export key or web page can create or widen a grant.
 * **Symbols.** Each one must be in the account's instrument list. The grant reads that list once,
   the same request as `vth connectors instruments ACCOUNT` (the fake venue makes none).
-* **One quote currency.** All symbols must share it, and the value limits are in it. The account
-  caps have no currency of their own, so list symbols in the currency your account caps are set
-  in. Otherwise the account caps check a number in another unit; the grant's own limits and each
-  `MAX_QTY` still hold.
+* **One quote currency.** All symbols must share it, and the grant's value limits are in it.
+  List only symbols quoted in the account's caps currency. The grant does not compare the two,
+  but the connector service sends an order only when its symbol is quoted in the caps currency,
+  with no conversion (USDT, USDC and USD are three currencies). Any other order fails its
+  `caps_currency` check in the dry run, and its send ends `FAILED`.
 * **Below the account caps.** Each limit must be no higher than the account cap of the same name
   (`ACT_ABOVE_ACCOUNT_CAP`). The account caps still apply when the order is sent.
 * **Time in force.** The grant stores the values the account's connector supports (the "Time in
@@ -425,11 +427,11 @@ Confirm:
 The screen of a `send` grant (the code is masked here):
 
 ```text
-Proposal     p9f1f957d5ea6
-Key          my-agent (k_ee6c10589f)
-Age          1 s, expires in 298 s
+Proposal     p849f0c353f4c
+Key          my-agent (k_746dcb39d2)
+Age          0 s, expires in 299 s
 Account      fake:main (SANDBOX)
-Grant        g_f52373aaaf mode SEND
+Grant        g_ac3c906282 mode SEND
 Action       BUY LIMIT 0.001 BTCUSDT @ 30000 GTC (GTC rests until cancelled)
 Order value  30 USDT (the most this order can pay)
 Limits       max_order_value 500 USDT; max_qty 0.01
@@ -439,6 +441,7 @@ Dry run      would submit
   ok  live_enabled: not required for a SANDBOX account
   ok  max_order_value: cap 1000
   ok  authenticated: the session is authenticated
+  ok  caps_currency: BTCUSDT is quoted in USDT; the caps are in USDT
   ok  valuation: valued at 30000 (limit)
   ok  constraints: the request meets the instrument constraints at price 30000
   ok  order_value: order value 30.000 against cap 1000
@@ -447,7 +450,7 @@ Dry run      would submit
 Code         XXXX-XXXX
 Type the code to send this order (anything else cancels): XXXX-XXXX
 SENT: the venue acknowledged it.
-Proposal        p9f1f957d5ea6
+Proposal        p849f0c353f4c
 Account         fake:main
 Action          BUY LIMIT 0.001 BTCUSDT @ 30000 GTC
 State           SENT
