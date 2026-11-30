@@ -284,6 +284,22 @@ whose date is the cap day, `order_value` the trusted value of D8 (a decimal stri
   longer than `lock_wait` stays `CONNECTOR_RATE_LIMITED`; the operating system frees the lock of a
   crashed holder. Cancel, `open_orders`, `fills_since` and the other reads do not use the journal
   or the strict audit read and work as before.
+- **Caller gone** (CAP-05, [D-104](24_DECISIONS_AND_OPEN_QUESTIONS.md)). `submit(..., abandoned=)`
+  takes a predicate that turns true once the caller has left (the service's own `abandoned`
+  default applies when the call passes none). The service reads it before and while it waits for
+  the in-process lock and the file lock (every 50 ms; a waiter that leaves holds nothing and keeps
+  no queue place), once both are held, and last right before the journal line. That last read is
+  the point of no return: nothing awaits between it and `connector.submit`, and after it the send
+  runs to its end with its usual row and journal line. A submit found gone is `CANCELLED`
+  (`CallerGone`, `details.client_order_id`), one audit row with `sent: false`, no journal line, so
+  the id stays free; a dry run found gone at the locks is refused the same way. A cancel never
+  reads it: an order left open is the riskier side. The REST submit route and the gateway
+  (`POST /api/v1/cli` and `/stream`, for `connectors submit` and `exec run`) pass a predicate set
+  by the ASGI `http.disconnect` message; the terminal CLI and library callers pass none and behave
+  as before. Not seen: a client that keeps its socket open without reading, a peer gone without
+  FIN or RST until its operating system drops the connection, and a proxy that keeps its upstream
+  connection open after its client left. uvicorn ends a half-closed connection, so its submit is
+  refused.
 - **Recovery** (by hand; never delete or empty the journal: it is what keeps an id from being sent
   twice). Halt the account (`vth connectors halt`), stop every process using it, keep a copy of the
   file, and reconcile with `open_orders` and `fills_since`. Then repair the damaged line in place:
@@ -361,6 +377,7 @@ and API report `error.code`, not the class name.
 | `AccountHalted` | `CONNECTOR_HALTED` | 1 | 422 | `reason` |
 | `VenueUnavailable` | `VENUE_UNAVAILABLE` | 5 | 503 | `retry_after` |
 | `UnknownOrderState` | `ORDER_UNKNOWN` | 5 | 422 | `client_order_id`; reconcile with `open_orders` / `fills_since` |
+| `CallerGone` | `CANCELLED` | 4 | 422 (no caller is left to read it) | `client_order_id`; nothing was sent and the id is free (section 5.6) |
 
 Exit code 5 means "retryable": exit 3 keeps meaning "a check failed" and 4 "cancelled"
 ([docs/cli/01_conventions.md](../docs/cli/01_conventions.md) section 5). A message says what is wrong and

@@ -12,16 +12,18 @@ import queue
 import secrets
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
 from fastapi import APIRouter, Request
+from fastapi.concurrency import iterate_in_threadpool, run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from vector_trading import _core
 from vector_trading.cli import runner
 from vector_trading.cli.main import root_command
+from vector_trading.server.caller import watch_caller
 from vector_trading.server.remote import RemoteState, error_response
 from vector_trading.services.remote import scopes
 from vector_trading.services.remote.errors import CommandForbidden
@@ -99,8 +101,17 @@ def commands(request: Request) -> list[dict[str, Any]]:
 
 
 @router.post("")
-def run(body: CliCall, request: Request) -> Any:
-    """Run a command and return its envelope (HTTP 200 even when the command failed)."""
+async def run(body: CliCall, request: Request) -> Any:
+    """Run a command and return its envelope (HTTP 200 even when the command failed).
+
+    The command runs in a worker thread, as before; an order whose caller disconnects before it is
+    sent is not sent (CAP-05).
+    """
+    async with watch_caller(request) as gone:
+        return await run_in_threadpool(_run_call, body, request, gone)
+
+
+def _run_call(body: CliCall, request: Request, gone: Callable[[], bool]) -> Any:
     t0 = time.monotonic()
     remote_state: RemoteState | None = getattr(request.app.state, "remote", None)
     is_remote = isinstance(remote_state, RemoteState)
@@ -148,7 +159,9 @@ def run(body: CliCall, request: Request) -> Any:
                 )
             raise
 
-    envelope = runner.run_in_process(_root(), body.argv, shared=_shared(request), stdin=stdin_val)
+    envelope = runner.run_in_process(
+        _root(), body.argv, shared=_shared(request), stdin=stdin_val, gone=gone
+    )
     dur = int((time.monotonic() - t0) * 1000)
 
     if is_remote and remote_state is not None:
@@ -267,6 +280,7 @@ def stream(body: CliCall, request: Request) -> Any:
 
     events: queue.Queue[dict[str, Any] | None] = queue.Queue()
     stop_watcher = threading.Event()
+    gone = threading.Event()
 
     # Revocation watcher thread for remote mode (Spec 30 §3.9: re-read device every 2 s)
     if is_remote and remote_state is not None and device is not None:
@@ -294,6 +308,7 @@ def stream(body: CliCall, request: Request) -> Any:
                 emit=events.put,
                 cancel=token,
                 stdin=stdin_val,
+                gone=gone.is_set,
             )
             dur = int((time.monotonic() - t0) * 1000)
             if is_remote and remote_state is not None:
@@ -343,7 +358,23 @@ def stream(body: CliCall, request: Request) -> Any:
         finally:
             token.cancel()  # client went away: stop command (Spec 30 §3.9)
 
-    return StreamingResponse(lines(), media_type="application/x-ndjson")
+    async def watched() -> AsyncIterator[str]:
+        """The lines; a caller that disconnects first sends no order (CAP-05).
+
+        The watch sees a disconnect while no line is due; a stream cut off before its end (the
+        server stops it when the caller goes) marks the caller gone too.
+        """
+        ended = False
+        async with watch_caller(request, gone):
+            try:
+                async for line in iterate_in_threadpool(lines()):
+                    yield line
+                ended = True
+            finally:
+                if not ended:
+                    gone.set()
+
+    return StreamingResponse(watched(), media_type="application/x-ndjson")
 
 
 @router.post("/{call_id}/cancel")

@@ -107,6 +107,8 @@ class Call:
     cancel: Any = None
     stdin: str | None = None
     shared: Shared | None = None
+    #: True once the gateway's HTTP caller has disconnected (``None`` outside the gateway).
+    gone: Callable[[], bool] | None = None
 
 
 _CALL: ContextVar[Call | None] = ContextVar("vt_cli_call", default=None)
@@ -237,6 +239,11 @@ class Env:
     @property
     def shared(self) -> Shared | None:
         return self.call.shared
+
+    @property
+    def gone(self) -> Callable[[], bool] | None:
+        """Whether the gateway's caller has left; ``None`` when no caller can leave unseen."""
+        return self.call.gone
 
     @property
     def cancel(self) -> Any:
@@ -626,6 +633,7 @@ def run_in_process(
     emit: Callable[[dict[str, Any]], None] | None = None,
     cancel: Any = None,
     stdin: str | None = None,
+    gone: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Run ``vth <argv>`` without printing and return its ``--json`` envelope.
 
@@ -656,7 +664,14 @@ def run_in_process(
             }
         )
     call = Call(
-        mode="json", quiet=True, capture=True, emit=emit, cancel=cancel, stdin=stdin, shared=shared
+        mode="json",
+        quiet=True,
+        capture=True,
+        emit=emit,
+        cancel=cancel,
+        stdin=stdin,
+        shared=shared,
+        gone=gone,
     )
     token = _CALL.set(call)
     try:

@@ -36,6 +36,8 @@ under ``<home>/connectors/locks/`` across processes, and an ``asyncio.Lock`` ins
 that waits ``lock_wait`` seconds for the lock is refused as ``CONNECTOR_RATE_LIMITED`` with
 nothing sent. A call cancelled or interrupted mid-way still writes its row, as ``ORDER_UNKNOWN``
 with ``sent`` as it was.
+A submit whose caller has left (``abandoned``, ``connectors.caller``) is refused as
+``CANCELLED`` up to its last read right before the send journal line; a cancel never asks.
 
 One send per id (D9, ``send_journal``). Right before ``connector.submit``, under the lock, the
 service writes the id to ``<home>/connectors/<connector>-<account>.sends.jsonl`` and syncs it to
@@ -78,6 +80,7 @@ from vector_trading.connectors.audit_scan import (
 )
 from vector_trading.connectors.auth import AuthMachine
 from vector_trading.connectors.base import Connector
+from vector_trading.connectors.caller import Gone, caller_left, queue
 from vector_trading.connectors.credentials import (
     AccountDocument,
     CredentialStore,
@@ -434,6 +437,7 @@ class ConnectorService:
     ``VT_CONNECTORS_<ID>_<FIELD>``); they win over stored values and are never written. Use the
     service as an async context manager, or call ``aclose()``, to close the connectors it opened.
     ``lock_wait`` is how many seconds a ``submit`` or ``cancel`` waits for the account lock.
+    ``abandoned`` is the default ``gone`` predicate of every ``submit`` (``connectors.caller``).
     """
 
     def __init__(
@@ -446,6 +450,7 @@ class ConnectorService:
         overrides: Mapping[str, Mapping[str, str]] | None = None,
         connectors: Mapping[str, type[Connector]] | None = None,
         lock_wait: float = 30.0,
+        abandoned: Gone | None = None,
     ) -> None:
         self.root = Path(home) / "connectors"
         self.store = store if store is not None else FileStore(self.root)
@@ -457,6 +462,7 @@ class ConnectorService:
         self._open: dict[str, Connector] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._lock_wait = lock_wait
+        self._abandoned = abandoned
 
     async def __aenter__(self) -> ConnectorService:
         return self
@@ -576,17 +582,49 @@ class ConnectorService:
         return lock
 
     @contextlib.asynccontextmanager
-    async def _account_lock(self, ref: AccountRef) -> AsyncIterator[RateLimited | None]:
+    async def _hold(
+        self, ref: AccountRef, gone: Gone | None, order_id: str
+    ) -> AsyncIterator[ConnectorError | None]:
+        """Hold the account lock: the in-process ``asyncio.Lock``, then the file lock.
+
+        Without ``gone`` this is ``async with`` on both. With it, the wait in either lock ends
+        when ``gone()`` turns true, holding nothing, and yields the ``CANCELLED`` refusal; so does
+        a caller found gone once both are held.
+        """
+        lock = self._lock(ref.key)
+        if gone is None:
+            async with lock, self._account_lock(ref) as busy:
+                yield busy
+            return
+        if not await queue(lock, gone):
+            yield caller_left(ref.key, order_id)
+            return
+        try:
+            async with self._account_lock(ref, gone, order_id) as busy:
+                if busy is None and gone():
+                    busy = caller_left(ref.key, order_id)
+                yield busy
+        finally:
+            lock.release()
+
+    @contextlib.asynccontextmanager
+    async def _account_lock(
+        self, ref: AccountRef, gone: Gone | None = None, order_id: str = ""
+    ) -> AsyncIterator[ConnectorError | None]:
         """Hold the account's file lock, shared with every process on this home.
 
         It polls every 50 ms for up to ``lock_wait`` seconds on the injected monotonic clock and
-        yields ``None`` while it holds the lock. When the wait runs out it holds nothing and
-        yields the ``RateLimited`` refusal, which the caller audits and raises before any venue
-        call. The operating system frees the lock of a process that dies holding it.
+        yields ``None`` while it holds the lock. When the wait runs out, or ``gone()`` turns true,
+        it holds nothing and yields the refusal (``RateLimited`` or ``CANCELLED``), which the
+        caller audits and raises before any venue call.
+        The operating system frees the lock of a process that dies holding it.
         """
         lock = FileLock(self.root / "locks" / f"{ref.connector}-{ref.account}.lock")
         deadline = self._monotonic() + self._lock_wait
         while not lock.try_acquire():
+            if gone is not None and gone():
+                yield caller_left(ref.key, order_id)
+                return
             if self._monotonic() >= deadline:
                 yield RateLimited(
                     f"another process is sending or cancelling on account '{ref.key}'. "
@@ -1119,6 +1157,7 @@ class ConnectorService:
         *,
         dry_run: bool = True,
         reference_price: Decimal | str | None = None,
+        abandoned: Gone | None = None,
     ) -> dict[str, Any]:
         """Check the live guard and, only with ``dry_run=False``, send the order.
 
@@ -1129,12 +1168,17 @@ class ConnectorService:
         needs a touch and has no usable one is refused, check ``valuation``. The result carries
         ``dry_run``, ``would_submit``, ``risk`` (with ``price``, ``price_source`` and ``quote``),
         ``problems`` and, after a send, ``ack``.
+
+        ``abandoned`` (default: the service's own) tells whether the caller has left: such a
+        submit is refused as ``CANCELLED`` and audited, with nothing sent and the id not used, up
+        to its last read right before the send journal line (``connectors.caller``).
         """
         ref = AccountRef.parse(target)
         request, order_price = _order_and_reference(order)
         hint = reference_price if reference_price is not None else order_price
         price_hint = _decimal_arg("reference_price", hint)
-        async with self._lock(ref.key), self._account_lock(ref) as busy:
+        gone = abandoned if abandoned is not None else self._abandoned
+        async with self._hold(ref, gone, request.client_order_id) as busy:
             started = self._monotonic()
             document = self._document(ref)
             attempt = _Attempt()
@@ -1145,7 +1189,7 @@ class ConnectorService:
                 raise busy
             try:
                 result = await self._submit_locked(
-                    ref, document, request, dry_run, price_hint, attempt
+                    ref, document, request, dry_run, price_hint, attempt, gone
                 )
             except _GuardFailed as stop:
                 self._audit_row(
@@ -1185,6 +1229,7 @@ class ConnectorService:
         dry_run: bool,
         price_hint: Decimal | None,
         attempt: _Attempt,
+        gone: Gone | None = None,
     ) -> dict[str, Any]:
         checks: list[dict[str, Any]] = attempt.risk["checks"]
         cap = document.max_order_value
@@ -1371,6 +1416,9 @@ class ConnectorService:
         if dry_run:
             return result
         run_exactly(lambda: self._recheck_at_send(ref, request, order_value, quoted_in, check))
+        # The point of no return: no await from this read to ``connector.submit``.
+        if gone is not None and gone():
+            raise _GuardFailed(caller_left(ref.key, request.client_order_id))
         stored = self._reserve(ref, request, order_value, check)
         if stored is not None:
             result["ack"] = {**stored, "duplicate": True}
