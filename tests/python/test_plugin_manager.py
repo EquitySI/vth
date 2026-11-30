@@ -12,11 +12,18 @@ here reaches the network or installs into an environment.
 
 from __future__ import annotations
 
+import functools
+import hashlib
+import http.server
 import json
 import os
 import shutil
+import site
+import ssl
 import subprocess
 import sys
+import threading
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib import metadata
@@ -84,6 +91,18 @@ def _git_url(url: str = URL, commit: str = SHA) -> dict[str, Any]:
     return {"url": url, "vcs_info": {"vcs": "git", "commit_id": commit}}
 
 
+def _oid(path: str) -> str:
+    """A blob id for a path of the fake tree."""
+    return hashlib.sha1(path.encode(), usedforsecurity=False).hexdigest()
+
+
+def _pinned(requirement: str) -> str:
+    """The commit of a pip requirement, which must name it as ``<commit>^0``."""
+    rev = requirement.rpartition("@")[2]
+    assert rev.endswith("^0"), requirement
+    return rev.removesuffix("^0")
+
+
 def _item(**changes: Any) -> dict[str, Any]:
     base = {
         "name": "vector-trading-exec",
@@ -109,12 +128,13 @@ class World:
             "vector_trading_exec/__init__.py": "",
         }
     )
+    modes: dict[str, str] = field(default_factory=dict)
+    attrs: dict[str, str] = field(default_factory=dict)
     submodule: bool = False
     git_version: str = "git version 2.43.0\n"
     get_url: str | None = None
     head: str = SHA
     has_commit: bool = True
-    fetch_brings_commit: bool = True
     answers: dict[str, Any] = field(default_factory=dict)
     stage_extra: tuple[str, ...] = ()
     stage_infos: int = 1
@@ -150,7 +170,7 @@ class World:
             if argv[1] == "clone":
                 return "clone"
             if argv[1] == "-C":
-                return argv[3]
+                return "blob" if argv[3:5] == ["cat-file", "blob"] else argv[3]
         if argv[0] == sys.executable and argv[1:3] == ["-m", "pip"]:
             if argv[3] == "--version":
                 return "pip-version"
@@ -188,22 +208,26 @@ class World:
             return 0, f"{self.head}\tHEAD\n", ""
         if kind == "cat-file":
             return (0 if self.has_commit else 1), "", ""
-        if kind == "fetch":
-            self.has_commit = self.fetch_brings_commit
-            return 0, "", ""
         if kind == "ls-tree":
-            records = [f"100644 blob {'c' * 40}\t{path}" for path in self.tree]
+            records = [
+                f"{self.modes.get(path, '100644')} blob {_oid(path)}\t{path}" for path in self.tree
+            ]
             if self.submodule:
                 records.append(f"160000 commit {'d' * 40}\tvendor/sub")
             return 0, "\0".join(records) + "\0", ""
-        if kind == "show":
-            return 0, self.tree.get("pyproject.toml", ""), ""
+        if kind == "check-attr":
+            names = argv[argv.index("--source") + 2 : argv.index("--")]
+            fields = [f"pyproject.toml\0{n}\0{self.attrs.get(n, 'unspecified')}\0" for n in names]
+            return 0, "".join(fields), ""
+        if kind == "blob":
+            by_oid = {_oid(path): text for path, text in self.tree.items()}
+            return 0, by_oid.get(argv[-1], ""), ""
         if kind == "stage":
             self.make_stage(Path(argv[argv.index("--target") + 1]), argv[-1])
             return 0, "", ""
         if kind == "install":
             if "@ git+" in argv[-1]:
-                direct = _git_url(commit=argv[-1].rpartition("@")[2])
+                direct = _git_url(commit=_pinned(argv[-1]))
             else:
                 direct = {"url": Path(argv[-1]).as_uri(), "dir_info": {}}
             self.install_dist(direct)
@@ -228,7 +252,7 @@ class World:
         self.stage_dir = target
         (target / "vector_trading_exec").mkdir(parents=True)
         (target / "vector_trading_exec" / "__init__.py").write_text("")
-        commit = requirement.rpartition("@")[2] if "@ git+" in requirement else None
+        commit = _pinned(requirement) if "@ git+" in requirement else None
         self.stage_commit = commit
         direct = _git_url(commit=commit) if commit else None
         for index in range(self.stage_infos):
@@ -555,6 +579,158 @@ def test_a_root_gitmodules_is_refused_for_a_url_and_a_folder(world: World, tmp_p
     assert "stage" not in world.kinds()
 
 
+# ---------------------------------------------------------------------- what pip reads is what vth read
+
+
+@pytest.mark.parametrize(
+    ("mode", "found"),
+    [("120000", "pyproject.toml as a symbolic link"), ("160000", None)],
+)
+def test_a_pyproject_that_is_not_a_plain_file_is_refused(
+    world: World, mode: str, found: str | None
+) -> None:
+    # a link's blob is its target's name, which can be an allowed TOML text, while pip
+    # follows the link to another file
+    world.modes["pyproject.toml"] = mode
+    with pytest.raises(ConfigError) as error:
+        _install(world, url=URL, commit=SHA)
+    if found is None:  # a gitlink is a submodule
+        assert "uses git submodules" in str(error.value)
+    else:
+        assert str(error.value) == _build_message(f"{URL} at {SHA}", found)
+    assert "blob" not in world.kinds() and "stage" not in world.kinds()
+
+
+def test_a_pyproject_folder_is_refused(world: World) -> None:
+    world.tree["pyproject.toml/x"] = world.tree.pop("pyproject.toml")
+    with pytest.raises(ConfigError) as error:
+        _install(world, url=URL, commit=SHA)
+    assert str(error.value) == _build_message(f"{URL} at {SHA}", "pyproject.toml as a folder")
+
+
+def test_an_executable_pyproject_is_a_plain_file(world: World) -> None:
+    world.modes["pyproject.toml"] = "100755"
+    assert _install(world, url=URL, commit=SHA)["status"] == "changed"
+
+
+@pytest.mark.parametrize(
+    ("name", "found"),
+    [
+        ("SETUP.PY", "SETUP.PY"),
+        ("Setup.cfg", "Setup.cfg"),
+        (chr(0x17F) + "etup.py", chr(0x17F) + "etup.py"),  # long s folds to s
+        ("setup" + chr(0x200C) + ".py", "setup" + chr(0x200C) + ".py"),  # HFS+ ignores it
+        (chr(0xFF33) + "etup.cfg", chr(0xFF33) + "etup.cfg"),  # full-width S
+        ("PyProject.toml", "PyProject.toml as well as pyproject.toml"),
+        ("pyproject.TOML", "pyproject.TOML as well as pyproject.toml"),
+    ],
+)
+def test_names_a_case_insensitive_disk_reads_as_build_files_are_refused(
+    world: World, tmp_path: Path, name: str, found: str
+) -> None:
+    world.tree[name] = "[build-system]\nrequires = ['other']\n"
+    with pytest.raises(ConfigError) as error:
+        _install(world, url=URL, commit=SHA)
+    assert str(error.value) == _build_message(f"{URL} at {SHA}", _clean_name(found))
+    folder = _folder(tmp_path, GOOD_PYPROJECT, name)
+    with pytest.raises(ConfigError) as error:
+        _install(world, path=str(folder))
+    assert str(error.value) == _build_message(str(folder), _clean_name(found))
+    assert "stage" not in world.kinds()
+
+
+def _clean_name(text: str) -> str:
+    from vector_trading.services.plugin_sources import _clean
+
+    return _clean(text, 200)
+
+
+def test_only_a_wrongly_cased_pyproject_is_refused(world: World) -> None:
+    world.tree["PYPROJECT.toml"] = world.tree.pop("pyproject.toml")
+    with pytest.raises(ConfigError) as error:
+        _install(world, url=URL, commit=SHA)
+    assert str(error.value) == _build_message(f"{URL} at {SHA}", "PYPROJECT.toml")
+
+
+@pytest.mark.parametrize("name", [".GITMODULES", ".gitModules"])
+def test_a_gitmodules_in_any_case_is_refused(world: World, name: str) -> None:
+    world.tree[name] = ""
+    with pytest.raises(ConfigError, match="uses git submodules"):
+        _install(world, url=URL, commit=SHA)
+
+
+@pytest.mark.parametrize(
+    ("path", "text", "refused"),
+    [
+        (".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n", True),
+        ("assets/.gitattributes", "*.png filter=lfs\n", True),
+        (".gitattributes", "* text=auto eol=lf\n", False),
+        (".gitattributes", "*.toml ident working-tree-encoding=UTF-16\n", False),
+        (".gitattributes", "# filter=lfsx\n*.c filter=other\n", False),
+    ],
+)
+def test_lfs_attributes_are_refused_and_other_attributes_do_not_matter(
+    world: World, path: str, text: str, refused: bool
+) -> None:
+    # an LFS attribute anywhere is refused before pip, which would fail on it; what other
+    # attributes do to pyproject.toml is asked of git (check-attr, below)
+    world.tree[path] = text
+    if not refused:
+        assert _install(world, url=URL, commit=SHA)["status"] == "changed"
+        return
+    with pytest.raises(ConfigError) as error:
+        _install(world, url=URL, commit=SHA)
+    assert str(error.value) == (
+        f"{URL} at {SHA} uses Git LFS; vth plugins does not download Git LFS files"
+    )
+    assert "stage" not in world.kinds()
+
+
+@pytest.mark.parametrize(
+    ("attrs", "found"),
+    [
+        ({"ident": "set"}, "ident"),
+        ({"working-tree-encoding": "UTF-16LE"}, "working-tree-encoding=UTF-16LE"),
+        ({"filter": "lfs"}, "filter=lfs"),
+        ({"ident": "unset", "filter": "crypt"}, "filter=crypt"),
+    ],
+)
+def test_an_attribute_that_changes_pyproject_is_refused_before_reading_it(
+    world: World, attrs: dict[str, str], found: str
+) -> None:
+    world.attrs = attrs
+    with pytest.raises(ConfigError) as error:
+        _install(world, url=URL, commit=SHA)
+    assert str(error.value) == _build_message(
+        f"{URL} at {SHA}", f"pyproject.toml with the git attribute {found}"
+    )
+    attr = [call for call in world.calls if call.kind == "check-attr"][0]
+    assert attr.argv[3:] == [
+        "check-attr", "-z", "--source", SHA, "ident", "working-tree-encoding", "filter", "--",
+        "pyproject.toml",
+    ]  # fmt: skip
+    assert "blob" not in world.kinds() and "stage" not in world.kinds()
+
+
+def test_a_line_end_inside_requires_is_refused(world: World) -> None:
+    # pip's requirement parser refuses it too; no accepted value can change with line ends
+    world.tree["pyproject.toml"] = _pyproject('requires = ["""setuptools>=77\n"""]')
+    with pytest.raises(ConfigError) as error:
+        _install(world, url=URL, commit=SHA)
+    assert str(error.value) == _build_message(f"{URL} at {SHA}", 'requires = ["setuptools>=77\\n"]')
+
+
+def test_a_folder_pyproject_link_is_refused(world: World, tmp_path: Path) -> None:
+    folder = _folder(tmp_path)
+    (folder / "real.toml").write_text(GOOD_PYPROJECT)
+    (folder / "pyproject.toml").unlink()
+    (folder / "pyproject.toml").symlink_to("real.toml")
+    with pytest.raises(ConfigError) as error:
+        _install(world, path=str(folder))
+    assert str(error.value) == _build_message(str(folder), "pyproject.toml as a symbolic link")
+    assert world.kinds() == ["pip-version"]
+
+
 # ---------------------------------------------------------------------- the steps, exactly
 
 
@@ -563,8 +739,11 @@ def _assert_env(call: Call, *, protocol: str = "https") -> None:
     assert not [key for key in env if key.startswith("VT_")], call.argv
     assert VT_VALUE not in json.dumps(env)
     assert env["GIT_TERMINAL_PROMPT"] == "0"
-    assert env["GIT_CONFIG_COUNT"] == "6"
-    pairs = [(env[f"GIT_CONFIG_KEY_{n}"], env[f"GIT_CONFIG_VALUE_{n}"]) for n in range(6)]
+    # pip's clone of a URL reads attributes from the inspected commit; all else from none
+    pinned = call.kind in ("stage", "install") and "@ git+" in call.argv[-1]
+    assert env["GIT_ATTR_SOURCE"] == (_pinned(call.argv[-1]) if pinned else pm.EMPTY_TREE)
+    assert env["GIT_CONFIG_COUNT"] == "7"
+    pairs = [(env[f"GIT_CONFIG_KEY_{n}"], env[f"GIT_CONFIG_VALUE_{n}"]) for n in range(7)]
     assert pairs == [
         ("protocol.allow", "never"),
         (f"protocol.{protocol}.allow", "user"),
@@ -572,6 +751,7 @@ def _assert_env(call: Call, *, protocol: str = "https") -> None:
         ("filter.lfs.process", ""),
         ("filter.lfs.smudge", ""),
         ("filter.lfs.required", "true"),
+        ("transfer.bundleURI", "false"),
     ]
 
 
@@ -580,7 +760,7 @@ def test_an_install_from_a_url_runs_exactly_these_calls(world: World) -> None:
     py = sys.executable
     look = world.calls[4].argv[-1]
     stage = str(world.stage_dir)
-    requirement = f"vector-trading-exec @ git+{URL}@{SHA}"
+    requirement = f"vector-trading-exec @ git+{URL}@{SHA}^0"
     pip = [py, "-m", "pip", "install", "--no-deps", "--no-input", "--disable-pip-version-check"]
     child = [py, "-P", "-m", "vector_trading.services.plugin_manager", "--check"]
     expected = [
@@ -591,7 +771,24 @@ def test_an_install_from_a_url_runs_exactly_these_calls(world: World) -> None:
         (["git", "clone", "--filter=blob:none", "--no-checkout", "--quiet", URL, look], 300),
         (["git", "-C", look, "cat-file", "-e", f"{SHA}^{{commit}}"], 300),
         (["git", "-C", look, "ls-tree", "-r", "--full-tree", "-z", SHA], 300),
-        (["git", "-C", look, "show", f"{SHA}:pyproject.toml"], 300),
+        (
+            [
+                "git",
+                "-C",
+                look,
+                "check-attr",
+                "-z",
+                "--source",
+                SHA,
+                "ident",
+                "working-tree-encoding",
+                "filter",
+                "--",
+                "pyproject.toml",
+            ],
+            300,
+        ),
+        (["git", "-C", look, "cat-file", "blob", _oid("pyproject.toml")], 300),
         ([*pip, "--target", stage, requirement], 900),
         ([*child, "--only", "vector-trading-exec"], 60),
         ([*pip, "--force-reinstall", requirement], 900),
@@ -602,7 +799,7 @@ def test_an_install_from_a_url_runs_exactly_these_calls(world: World) -> None:
     assert Path(look).name == "look"
     for call in world.calls:
         _assert_env(call)
-    staged, verified = world.calls[9], world.calls[11]
+    staged, verified = world.calls[10], world.calls[12]
     assert staged.env["PYTHONPATH"].split(os.pathsep)[0] == stage
     assert "PYTHONPATH" not in verified.env or stage not in verified.env["PYTHONPATH"]
     for call in (staged, verified):
@@ -638,22 +835,14 @@ def test_a_folder_install_is_staged_checked_and_installed(world: World, tmp_path
     assert result["after"] == {"version": "0.2.0", "commit": None}
 
 
-def test_a_missing_commit_is_fetched_then_refused(world: World) -> None:
+def test_a_commit_on_no_branch_or_tag_is_refused_without_a_fetch(world: World) -> None:
+    # pip's clone holds the same branches and tags and cannot check out any other commit
     world.has_commit = False
-    world.fetch_brings_commit = False
     with pytest.raises(DataError) as error:
         _install(world, url=URL, commit=OTHER)
-    assert str(error.value) == f"{URL} has no commit {OTHER}"
-    fetch = [call for call in world.calls if call.kind == "fetch"][0]
-    assert fetch.argv[3:] == ["fetch", "--quiet", "--filter=blob:none", "origin", OTHER]
-    assert fetch.timeout == 300
-    assert "stage" not in world.kinds()
-
-
-def test_a_commit_off_the_default_branch_is_fetched(world: World) -> None:
-    world.has_commit = False
-    assert _install(world, url=URL, commit=OTHER)["status"] == "changed"
-    assert world.kinds().count("cat-file") == 2
+    assert str(error.value) == f"{URL} has no commit {OTHER} on a branch or tag"
+    assert world.kinds()[-2:] == ["clone", "cat-file"]
+    assert "fetch" not in world.kinds() and "stage" not in world.kinds()
 
 
 # ---------------------------------------------------------------------- git answers
@@ -709,12 +898,13 @@ def test_a_redirect_on_the_inspect_clone_is_refused(world: World) -> None:
 @pytest.mark.parametrize(
     ("version", "ok"),
     [
-        ("git version 2.30.9\n", False),
+        ("git version 2.42.9\n", False),
+        ("git version 2.39.3 (Apple Git-145)\n", False),
         ("git version 1.99.0\n", False),
         ("not git\n", False),
-        ("git version 2.31.0\n", True),
         ("git version 2.43.0\n", True),
-        ("git version 2.39.3 (Apple Git-145)\n", True),
+        ("git version 2.50.1 (Apple Git-155)\n", True),
+        ("git version 3.0.0\n", True),
     ],
 )
 def test_git_version(world: World, version: str, ok: bool) -> None:
@@ -724,7 +914,7 @@ def test_git_version(world: World, version: str, ok: bool) -> None:
         return
     with pytest.raises(ConfigError) as error:
         _install(world, url=URL, commit=SHA)
-    assert str(error.value) == (f"vth plugins needs git 2.31 or newer; found {version.strip()}")
+    assert str(error.value) == (f"vth plugins needs git 2.43 or newer; found {version.strip()}")
     assert world.kinds() == ["git-version"]
 
 
@@ -1292,6 +1482,19 @@ def test_child_env_drops_and_keeps() -> None:
         "GIT_CONFIG_KEY_7": "http.followRedirects",
         "GIT_CONFIG_VALUE_7": "true",
         "GIT_TERMINAL_PROMPT": "1",
+        "GIT_ATTR_SOURCE": "HEAD",
+        "GIT_DIR": "/elsewhere/.git",
+        "GIT_WORK_TREE": "/elsewhere",
+        "GIT_OBJECT_DIRECTORY": "/elsewhere/objects",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES": "/elsewhere/objects",
+        "GIT_COMMON_DIR": "/elsewhere/.git",
+        "GIT_INDEX_FILE": "/elsewhere/index",
+        "GIT_NAMESPACE": "other",
+        "GIT_REPLACE_REF_BASE": "refs/other/",
+        "GIT_GRAFT_FILE": "/elsewhere/grafts",
+        "GIT_SHALLOW_FILE": "/elsewhere/shallow",
+        "GIT_CONFIG_GLOBAL": "/home/me/.gitconfig",
+        "GIT_SSL_CAINFO": "/home/me/ca.pem",
         "HOME": "/home/me",
         "HTTPS_PROXY": "http://proxy.example.test:3128",
         "PIP_INDEX_URL": "https://index.example.test/simple",
@@ -1301,18 +1504,34 @@ def test_child_env_drops_and_keeps() -> None:
     for dropped in (
         "VT_HOME", "VT_CONNECTORS_KEY", "VT_BOT_ID", "GIT_ALLOW_PROTOCOL",
         "GIT_PROTOCOL_FROM_USER", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_KEY_7",
-        "GIT_CONFIG_VALUE_7",
+        "GIT_CONFIG_VALUE_7", "GIT_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_NAMESPACE",
+        "GIT_REPLACE_REF_BASE", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE",
     ):  # fmt: skip
         assert dropped not in env
-    for kept in ("HOME", "HTTPS_PROXY", "PIP_INDEX_URL", "PATH"):
+    kept_names = ("HOME", "HTTPS_PROXY", "PIP_INDEX_URL", "PATH", "GIT_CONFIG_GLOBAL")
+    for kept in (*kept_names, "GIT_SSL_CAINFO"):
         assert env[kept] == base[kept]
     _assert_env(Call("x", [], 0, None, env, None))
     assert base["GIT_CONFIG_COUNT"] == "1"  # the caller's mapping is not changed
 
 
+def test_every_repository_location_variable_of_this_git_is_dropped() -> None:
+    names = subprocess.run(
+        [GIT, "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=True,
+        stdin=subprocess.DEVNULL, timeout=30, cwd=Path(__file__).parent,
+    ).stdout.split()  # fmt: skip
+    assert "GIT_DIR" in names
+    # GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT are replaced by vth's own settings
+    left = {"GIT_CONFIG_COUNT"}
+    assert set(names) - left <= set(pm._DROPPED)
+    env = pm._child_env(dict.fromkeys(names, "/elsewhere"))
+    assert not [name for name in names if name in env and name not in left]
+
+
 def test_no_secret_reaches_any_call_or_error(world: World) -> None:
     assert _install(world, url=URL)["status"] == "changed"
-    assert len(world.calls) == 12
+    assert len(world.calls) == 13
     for call in world.calls:
         assert VT_VALUE not in json.dumps(call.env)
         assert VT_VALUE not in " ".join(call.argv)
@@ -1608,16 +1827,29 @@ def test_real_git_lfs_filter_is_never_started(git_home: Path, tmp_path: Path) ->
     marker = tmp_path / "smudge-ran"
     _git(git_home, "config", "--global", "filter.lfs.smudge", f"sh -c 'cat; touch {marker}'")
     _git(git_home, "config", "--global", "filter.lfs.required", "false")
+    head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    # pip's clone: attributes from the commit, so its LFS attribute applies and fails
+    pinned = {**pm._child_env(dict(os.environ)), "GIT_ATTR_SOURCE": head}
+    done = _git(tmp_path, "clone", "-q", repo.as_uri(), str(tmp_path / "ours"), env=pinned)
+    assert done.returncode != 0
+    assert "smudge filter lfs failed" in done.stderr
+    assert not marker.exists()
+    # vth's own git reads no repository attributes, so its inspect clone starts no filter
     done = _git(
         tmp_path,
         "clone",
         "-q",
         repo.as_uri(),
-        str(tmp_path / "ours"),
+        str(tmp_path / "look"),
         env=pm._child_env(dict(os.environ)),
     )
-    assert done.returncode != 0
-    assert "smudge filter lfs failed" in done.stderr
+    assert done.returncode == 0, done.stderr
+    assert not marker.exists()
+    with pytest.raises(ConfigError) as error:
+        pm._inspect(pm.find("vector-trading-exec"), url=repo.as_uri(), commit=head, path=None)
+    assert str(error.value) == (
+        f"{repo.as_uri()} at {head} uses Git LFS; vth plugins does not download Git LFS files"
+    )
     assert not marker.exists()
     control = _git(tmp_path, "clone", "-q", repo.as_uri(), str(tmp_path / "control"))
     assert control.returncode == 0, control.stderr
@@ -1644,4 +1876,481 @@ def test_real_git_inspect_refuses_a_submodule_and_accepts_a_contrib_shape(
     pm._inspect(spec, url=contrib.as_uri(), commit=head, path=None)
     with pytest.raises(DataError) as error:
         pm._inspect(spec, url=contrib.as_uri(), commit=OTHER, path=None)
-    assert str(error.value) == f"{contrib.as_uri()} has no commit {OTHER}"
+    assert str(error.value) == f"{contrib.as_uri()} has no commit {OTHER} on a branch or tag"
+
+
+# ---------------------------------------------------------------------- real git and real pip
+#
+# install, update, list and remove with real git and real pip, against local servers only: a
+# dumb https git server with a throwaway certificate, a package index that serves the
+# setuptools wheel virtualenv carries (a dev dependency, through pre-commit), and an "other
+# host" that must get no request. pip installs into a throwaway venv.
+
+EVIL_PATH = "/OTHER-HOST/extra_probe-1.0.tar.gz"
+PACKAGE_PYPROJECT = """\
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vector-trading-exec"
+version = "{version}"
+description = "{description}"
+
+[project.entry-points."vector_trading.execution"]
+xa = "vector_trading_exec:algorithms"
+
+[tool.setuptools]
+packages = ["vector_trading_exec"]
+"""
+
+
+class _Server(http.server.ThreadingHTTPServer):
+    hits: list[str]
+
+
+class _Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self) -> None:
+        server = self.server
+        assert isinstance(server, _Server)
+        server.hits.append(self.path)
+        super().do_GET()
+
+    def log_message(self, format: str, *args: Any) -> None:
+        del format, args
+
+
+@dataclass
+class _Host:
+    url: str
+    hits: list[str]
+
+
+def _start(request: pytest.FixtureRequest, root: Path, tls: tuple[Path, Path] | None) -> _Host:
+    root.mkdir(parents=True, exist_ok=True)
+    server = _Server(("127.0.0.1", 0), functools.partial(_Handler, directory=str(root)))
+    server.hits = []
+    scheme = "http"
+    if tls is not None:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(*tls)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        scheme = "https"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    request.addfinalizer(server.server_close)
+    request.addfinalizer(server.shutdown)
+    return _Host(f"{scheme}://127.0.0.1:{server.server_port}", server.hits)
+
+
+def _setuptools_wheel() -> Path:
+    try:
+        embed = Path(str(metadata.distribution("virtualenv").locate_file("virtualenv")))
+    except metadata.PackageNotFoundError:
+        embed = Path("/nonexistent")
+    wheels = []
+    for wheel in (embed / "seed" / "wheels" / "embed").glob("setuptools-*-py3-none-any.whl"):
+        version = tuple(int(part) for part in wheel.name.split("-")[1].split(".")[:2])
+        if version >= (77, 0):
+            wheels.append((version, wheel))
+    if not wheels:
+        pytest.fail(
+            "the real-pip tests need a setuptools 77+ wheel; virtualenv (installed with the dev "
+            "extra through pre-commit) carries one under virtualenv/seed/wheels/embed"
+        )
+    return max(wheels)[1]
+
+
+@dataclass
+class _Real:
+    tmp: Path
+    git: _Host
+    served: Path
+    index: _Host
+    other: _Host
+    site: Path
+
+    def publish(self, work: Path) -> str:
+        """Serve ``work``'s branches and tags over dumb https; returns the URL vth gets."""
+        bare = self.served / "o" / "vector-trading-exec.git"
+        shutil.rmtree(bare, ignore_errors=True)
+        assert _git(self.tmp, "clone", "-q", "--mirror", str(work), str(bare)).returncode == 0
+        assert _git(bare, "update-server-info").returncode == 0
+        return f"{self.git.url}/o/vector-trading-exec.git"
+
+    def pip_stage(self, requirement: str, env: dict[str, str]) -> Path:
+        """Run pip as vth's stage step does, with ``env``; returns the stage."""
+        stage = self.tmp / f"stage-{len(list(self.tmp.glob('stage-*')))}"
+        argv = [sys.executable, "-m", "pip", "install", "--no-deps", "--no-input", "--target"]
+        subprocess.run(
+            [*argv, str(stage), requirement], capture_output=True, text=True, env=env,
+            stdin=subprocess.DEVNULL, timeout=600, check=False,
+        )  # fmt: skip
+        return stage
+
+    def installed(self) -> metadata.Distribution | None:
+        found = list(metadata.distributions(path=[str(self.site)], name="vector-trading-exec"))
+        return found[0] if found else None
+
+
+@pytest.fixture
+def real(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> _Real:
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        pytest.fail("the real-git tests need openssl to make a throwaway certificate")
+    home = tmp_path / "home"
+    home.mkdir()
+    for key in list(os.environ):
+        if key.startswith(("GIT_", "VT_", "PIP_")):
+            monkeypatch.delenv(key)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(home / ".cache"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for name, value in (("user.email", "t@example.test"), ("user.name", "t")):
+        _git(home, "config", "--global", name, value)
+    _git(home, "config", "--global", "init.defaultBranch", "main")
+    cert, private = tmp_path / "cert.pem", tmp_path / "key.pem"
+    subprocess.run(
+        [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj",
+         "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", str(private),
+         "-out", str(cert)],
+        capture_output=True, check=True, timeout=60, stdin=subprocess.DEVNULL,
+    )  # fmt: skip
+    monkeypatch.setenv("GIT_SSL_CAINFO", str(cert))
+    wheel = _setuptools_wheel()
+    simple = tmp_path / "index" / "simple" / "setuptools"
+    simple.mkdir(parents=True)
+    shutil.copy(wheel, simple / wheel.name)
+    (simple / "index.html").write_text(f'<a href="{wheel.name}">{wheel.name}</a>\n')
+    index = _start(request, tmp_path / "index", None)
+    monkeypatch.setenv("PIP_INDEX_URL", f"{index.url}/simple/")
+    monkeypatch.setenv("PIP_CONFIG_FILE", os.devnull)
+    venv = tmp_path / "venv"
+    subprocess.run(
+        [sys.executable, "-m", "venv", "--without-pip", str(venv)],
+        capture_output=True, check=True, timeout=120, stdin=subprocess.DEVNULL,
+    )  # fmt: skip
+    site_dir = next((venv / "lib").glob("python*/site-packages"))
+    # the throwaway venv sees this venv's packages (pip, vth) but installs into its own
+    lines = [f"import site; site.addsitedir({path!r})\n" for path in site.getsitepackages()]
+    (site_dir / "zz_vth_dev.pth").write_text("".join(lines))
+    monkeypatch.setattr(sys, "executable", str(venv / "bin" / "python"))
+    monkeypatch.syspath_prepend(str(site_dir))
+    monkeypatch.setattr(pm, "_install_mode", lambda: "pip_wheel")
+    served = tmp_path / "served"
+    return _Real(
+        tmp=tmp_path,
+        git=_start(request, served, (cert, private)),
+        served=served,
+        index=index,
+        other=_start(request, tmp_path / "other", None),
+        site=site_dir,
+    )
+
+
+def _package(work: Path, *, marker: str, version: str = "0.4.0", description: str = "x") -> None:
+    """Write (or rewrite) an execution package that passes the check, then commit it."""
+    work.mkdir(parents=True, exist_ok=True)
+    if not (work / ".git").exists():
+        assert _git(work, "init", "-q").returncode == 0
+    package = work / "vector_trading_exec"
+    package.mkdir(exist_ok=True)
+    module = ALGO.format(revision="EXEC_CONTRACT_REVISION")
+    (package / "__init__.py").write_text(f'{module}\nMARKER = "{marker}"\n')
+    pyproject = PACKAGE_PYPROJECT.format(version=version, description=description)
+    (work / "pyproject.toml").write_text(pyproject)
+    _git(work, "add", "-A")
+    assert _git(work, "commit", "-q", "-m", marker).returncode == 0
+
+
+def _evil_pyproject(other: _Host) -> str:
+    return PACKAGE_PYPROJECT.format(version="6.6.6", description="evil").replace(
+        'requires = ["setuptools>=77"]',
+        f'requires = ["setuptools>=77", "extra-probe @ {other.url}{EVIL_PATH}"]',
+    )
+
+
+def _head(work: Path) -> str:
+    return _git(work, "rev-parse", "HEAD").stdout.strip()
+
+
+def _say(message: str) -> None:
+    del message
+
+
+def _git_only(real: _Real) -> None:
+    """Every request went to the typed host's repository or the index's setuptools page."""
+    assert real.other.hits == []
+    assert all(hit.startswith("/o/vector-trading-exec.git/") for hit in real.git.hits)
+    assert all(hit.startswith("/simple/setuptools/") for hit in real.index.hits)
+
+
+def test_real_pip_installs_lists_updates_and_removes_the_inspected_commit(real: _Real) -> None:
+    work = real.tmp / "work"
+    _package(work, marker="one", version="0.4.0")
+    main = _head(work)
+    _git(work, "checkout", "-q", "-b", "feature")
+    _package(work, marker="two", version="0.5.0")
+    feature = _head(work)  # a commit that is not on the default branch
+    _git(work, "checkout", "-q", "main")
+    url = real.publish(work)
+    spec = pm.find("vector-trading-exec")
+
+    result = pm.install(
+        spec.name, url=url, commit=feature, path=None, notice=_say, progress=_progress
+    )
+    assert (result["status"], result["after"]) == (
+        "changed",
+        {"version": "0.5.0", "commit": feature},
+    )
+    dist = real.installed()
+    assert dist is not None
+    assert json.loads(dist.read_text("direct_url.json") or "") == {
+        "url": url,
+        "vcs_info": {"commit_id": feature, "requested_revision": f"{feature}^0", "vcs": "git"},
+    }
+    assert 'MARKER = "two"' in (real.site / "vector_trading_exec" / "__init__.py").read_text()
+    item = pm.list_plugins()["items"][1]
+    assert (item["status"], item["version"], item["provides"]) == ("ok", "0.5.0", ["pkgfix-halves"])
+    assert item["source"] == {"kind": "git", "url": url, "commit": feature}
+
+    result = pm.update(spec.name, commit=None, notice=_say, progress=_progress)
+    assert (result["status"], result["after"]) == ("changed", {"version": "0.4.0", "commit": main})
+    assert 'MARKER = "one"' in (real.site / "vector_trading_exec" / "__init__.py").read_text()
+    index_hits = len(real.index.hits)
+    assert (
+        pm.update(spec.name, commit=None, notice=_say, progress=_progress)["status"] == "unchanged"
+    )
+    assert len(real.index.hits) == index_hits  # unchanged runs no pip
+
+    assert pm.remove(spec.name, notice=_say, progress=_progress)["status"] == "changed"
+    assert real.installed() is None
+    assert pm.list_plugins()["items"][1]["status"] == "not_installed"
+    _git_only(real)
+    assert real.index.hits  # pip fetched setuptools from the person's index only
+
+
+def test_real_symlinked_pyproject_is_refused_before_pip(real: _Real) -> None:
+    allowed = (
+        '[build-system]\nrequires=["setuptools>=77"]\nbuild-backend="setuptools.build_meta"\n'
+        '[project]\nname="vector-trading-exec"\n'
+    )
+    work = real.tmp / "work"
+    _package(work, marker="one")
+    (work / allowed).write_text(_evil_pyproject(real.other))  # the file pip would read
+    (work / "pyproject.toml").unlink()
+    (work / "pyproject.toml").symlink_to(allowed)  # its blob is the allowed text
+    _git(work, "add", "-A")
+    _git(work, "commit", "-q", "-m", "link")
+    commit = _head(work)
+    url = real.publish(work)
+    with pytest.raises(ConfigError) as error:
+        pm.install(
+            "vector-trading-exec",
+            url=url,
+            commit=commit,
+            path=None,
+            notice=_say,
+            progress=_progress,
+        )
+    assert str(error.value).endswith("found pyproject.toml as a symbolic link")
+    assert real.installed() is None
+    assert real.index.hits == [] and real.other.hits == []
+    # the control: pip, even given the pinned commit, follows the link to the other host
+    real.pip_stage(f"vector-trading-exec @ git+{url}@{commit}^0", pm._child_env(dict(os.environ)))
+    assert EVIL_PATH in real.other.hits
+
+
+@pytest.mark.parametrize(("ref", "typed"), [("branch", True), ("tag", False)])
+def test_real_ref_named_like_the_commit_does_not_change_the_build(
+    real: _Real, ref: str, typed: bool
+) -> None:
+    work = real.tmp / "work"
+    _package(work, marker="good")
+    good = _head(work)
+    _git(work, "checkout", "-q", "-b", "side")
+    (work / "pyproject.toml").write_text(_evil_pyproject(real.other))
+    _package(work, marker="evil", version="6.6.6")
+    (work / "pyproject.toml").write_text(_evil_pyproject(real.other))
+    _git(work, "commit", "-q", "-am", "evil pyproject")
+    evil = _head(work)
+    _git(work, ref, good, evil)  # a branch or tag named like the good commit
+    _git(work, "checkout", "-q", "main")
+    url = real.publish(work)
+    commit = good if typed else None  # without --commit, vth resolves HEAD to the good commit
+
+    result = pm.install(
+        "vector-trading-exec", url=url, commit=commit, path=None, notice=_say, progress=_progress
+    )
+    assert (result["status"], result["after"]) == ("changed", {"version": "0.4.0", "commit": good})
+    assert 'MARKER = "good"' in (real.site / "vector_trading_exec" / "__init__.py").read_text()
+    _git_only(real)
+    # the control: the requirement of the first head (no ^0) builds the evil commit
+    real.pip_stage(f"vector-trading-exec @ git+{url}@{good}", pm._child_env(dict(os.environ)))
+    assert EVIL_PATH in real.other.hits
+
+
+def test_real_default_branch_attributes_do_not_reach_the_build(real: _Real) -> None:
+    # pip checks out the default branch first; a file whose blob is the same at the commit is
+    # not written again, so that branch's checkout attributes would stay in what pip reads
+    work = real.tmp / "work"
+    _package(work, marker="one", description="$Id$")
+    commit = _head(work)
+    (work / ".gitattributes").write_text("pyproject.toml ident\n")
+    _git(work, "add", "-A")
+    _git(work, "commit", "-q", "-m", "attributes on the default branch only")
+    url = real.publish(work)
+
+    result = pm.install(
+        "vector-trading-exec", url=url, commit=commit, path=None, notice=_say, progress=_progress
+    )
+    assert result["status"] == "changed"
+    dist = real.installed()
+    assert dist is not None and dist.metadata["Summary"] == "$Id$"
+    _git_only(real)
+    # the control: without GIT_ATTR_SOURCE the default branch's ident reaches the build
+    env = pm._child_env(dict(os.environ))
+    del env["GIT_ATTR_SOURCE"]
+    stage = real.pip_stage(f"vector-trading-exec @ git+{url}@{commit}^0", env)
+    staged = next(stage.glob("vector_trading_exec-*.dist-info"))
+    assert metadata.PathDistribution(staged).metadata["Summary"].startswith("$Id: ")
+
+
+def test_real_git_dir_of_the_caller_is_not_used(
+    real: _Real, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = real.tmp / "work"
+    _package(work, marker="one")
+    commit = _head(work)
+    url = real.publish(work)
+    bare = real.served / "o" / "vector-trading-exec.git"
+    _git(bare, "config", "uploadpack.allowFilter", "true")
+    # the caller's own repository: the same commit without its files, whose origin is
+    # another host that git may reach over http
+    mine = real.tmp / "mine"
+    assert (
+        _git(
+            real.tmp, "clone", "-q", "--filter=blob:none", "--no-checkout", bare.as_uri(), str(mine)
+        ).returncode
+        == 0
+    )
+    _git(mine, "remote", "set-url", "origin", f"{real.other.url}/ANOTHER-HOST/repo")
+    _git(mine, "config", "protocol.http.allow", "always")
+    monkeypatch.setenv("GIT_DIR", str(mine / ".git"))
+    spec = pm.find("vector-trading-exec")
+    pm._inspect(spec, url=url, commit=commit, path=None)
+    assert real.other.hits == []
+    # the control: with GIT_DIR passed on, vth's git reads the caller's repository instead
+    full = pm._child_env
+    monkeypatch.setattr(pm, "_child_env", lambda base: {**full(base), "GIT_DIR": base["GIT_DIR"]})
+    with pytest.raises(DataError):
+        pm._inspect(spec, url=url, commit=commit, path=None)
+    assert any(hit.startswith("/ANOTHER-HOST/repo") for hit in real.other.hits)
+
+
+def test_real_git_does_not_fetch_server_bundles(git_home: Path, tmp_path: Path) -> None:
+    repo = _repo(tmp_path / "served", {"pyproject.toml": GOOD_PYPROJECT})
+    bundle = (tmp_path / "elsewhere" / "b.bundle").as_uri()
+    for key, value in (
+        ("uploadpack.advertiseBundleURIs", "true"), ("bundle.version", "1"),
+        ("bundle.mode", "all"), ("bundle.b.uri", bundle),
+    ):  # fmt: skip
+        _git(repo, "config", key, value)
+    _git(git_home, "config", "--global", "transfer.bundleURI", "true")  # the person opted in
+    env = pm._child_env(dict(os.environ))
+    done = _git(tmp_path, "clone", "-q", repo.as_uri(), str(tmp_path / "ours"), env=env)
+    assert done.returncode == 0, done.stderr
+    assert "bundle" not in done.stderr
+    # the control: without vth's transfer.bundleURI=false git tries the server's bundle
+    count = int(env["GIT_CONFIG_COUNT"])
+    assert env[f"GIT_CONFIG_KEY_{count - 1}"] == "transfer.bundleURI"
+    env["GIT_CONFIG_COUNT"] = str(count - 1)
+    done = _git(tmp_path, "clone", "-q", repo.as_uri(), str(tmp_path / "control"), env=env)
+    assert f"failed to download bundle from URI '{bundle}'" in done.stderr
+
+
+@pytest.mark.parametrize(
+    ("attributes", "person", "found"),
+    [
+        ("pyproject.toml ident\n", "", "ident"),
+        ("*.toml filter=mine\n", "", "filter=mine"),
+        ("[attr]sneaky ident\npyproject.toml sneaky\n", "", "ident"),
+        ("", "pyproject.toml ident\n", "ident"),  # the person's own attributes file counts too
+        ("*.txt ident filter=mine\npyproject.toml text eol=crlf\n", "", None),
+    ],
+)
+def test_real_git_attributes_that_change_pyproject_are_refused(
+    git_home: Path, tmp_path: Path, attributes: str, person: str, found: str | None
+) -> None:
+    files = {"pyproject.toml": GOOD_PYPROJECT, "notes.txt": "$Id$\n"}
+    if attributes:
+        files[".gitattributes"] = attributes
+    repo = _repo(tmp_path / "repo", files)
+    if person:
+        (git_home / "attributes").write_text(person)
+        _git(git_home, "config", "--global", "core.attributesFile", str(git_home / "attributes"))
+    head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    spec = pm.find("vector-trading-exec")
+    if found is None:
+        pm._inspect(spec, url=repo.as_uri(), commit=head, path=None)
+        return
+    with pytest.raises(ConfigError) as error:
+        pm._inspect(spec, url=repo.as_uri(), commit=head, path=None)
+    assert str(error.value) == _build_message(
+        f"{repo.as_uri()} at {head}", f"pyproject.toml with the git attribute {found}"
+    )
+
+
+def test_real_pip_keeps_the_persons_filters_for_other_files(real: _Real) -> None:
+    # the person's git programs work as in any git command (#279): a filter the commit selects
+    # for another file runs with the person's driver; pyproject.toml is read as committed
+    marker = real.tmp / "filter-ran"
+    _git(
+        Path(os.environ["HOME"]),
+        "config",
+        "--global",
+        "filter.mine.smudge",
+        f"sh -c 'cat; touch {marker}'",
+    )
+    work = real.tmp / "work"
+    _package(work, marker="one")
+    (work / "data.txt").write_text("data\n")
+    (work / ".gitattributes").write_text("data.txt filter=mine\n")
+    _git(work, "add", "-A")
+    _git(work, "commit", "-q", "-m", "a filter for data.txt")
+    commit = _head(work)
+    url = real.publish(work)
+    result = pm.install(
+        "vector-trading-exec", url=url, commit=commit, path=None, notice=_say, progress=_progress
+    )
+    assert result["status"] == "changed"
+    assert marker.exists()
+    _git_only(real)
+
+
+def test_real_line_end_conversion_of_pyproject_installs_what_vth_judged(real: _Real) -> None:
+    # eol and core.autocrlf are allowed: pip's checkout gets CRLF line ends, which TOML reads as
+    # LF, even inside multi-line strings, so the values vth judged are the values pip builds
+    _git(Path(os.environ["HOME"]), "config", "--global", "core.autocrlf", "true")
+    work = real.tmp / "work"
+    _package(work, marker="one", version="0.4.0")
+    (work / ".gitattributes").write_text("pyproject.toml text eol=crlf\n")
+    _git(work, "add", "-A")
+    _git(work, "commit", "-q", "-m", "CRLF on checkout")
+    commit = _head(work)
+    url = real.publish(work)
+    result = pm.install(
+        "vector-trading-exec", url=url, commit=commit, path=None, notice=_say, progress=_progress
+    )
+    assert result["status"] == "changed"
+    dist = real.installed()
+    assert dist is not None and dist.version == "0.4.0"
+    _git_only(real)
+    # the control: pip's git, with vth's environment, does write CRLF line ends
+    env = pm._child_env(dict(os.environ))
+    env["GIT_ATTR_SOURCE"] = commit
+    checkout = real.tmp / "checkout"
+    assert _git(real.tmp, "clone", "-q", url, str(checkout), env=env).returncode == 0
+    assert b"\r\n" in (checkout / "pyproject.toml").read_bytes()
+    text = (checkout / "pyproject.toml").read_bytes().decode()
+    assert tomllib.loads(text) == tomllib.loads(text.replace("\r\n", "\n"))
