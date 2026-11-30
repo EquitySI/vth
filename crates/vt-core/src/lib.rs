@@ -1,4 +1,4 @@
-//! `vt-core`: the pure domain core of VectorTrading.
+//! `vt-core`: the pure domain core of Vector Trading Harness.
 //!
 //! Types, errors, column schema, progress and cancellation, the panel contract, the market
 //! profile, the trading calendar, the configuration objects, the simulated account, the

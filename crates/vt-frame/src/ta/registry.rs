@@ -2,7 +2,7 @@
 //! and 10).
 //!
 //! One row per public operator: name, grouping kind, memory class, delivery tier, output names
-//! and whether it looks forward. `pbt ta list --json`, the causality checker and the Python
+//! and whether it looks forward. `vth ta list --json`, the causality checker and the Python
 //! `ta.__all__` are built from this table; none of them keeps a hand-written list.
 //! The test `every_spec_operator_is_registered` ties the table to the names of Spec 05.
 

@@ -374,7 +374,7 @@ fn fee_rate(m: &MetricsInput) -> Option<f64> {
 pub struct MetricDef {
     /// Key in the result dictionary.
     pub name: &'static str,
-    /// One-line description (`pbt metrics list`).
+    /// One-line description (`vth metrics list`).
     pub description: &'static str,
     /// Computes the metric; `None` when it cannot be computed.
     pub compute: fn(&MetricsInput) -> Option<f64>,

@@ -10,7 +10,7 @@ build-backend = "maturin"
 [project]
 name = "vector-trading-core"
 version = "0.1.0"
-description = "Rust core of VectorTrading: vector_trading._core"
+description = "Rust core of Vector Trading Harness: vector_trading._core"
 requires-python = ">=3.11"
 dependencies = []
 
