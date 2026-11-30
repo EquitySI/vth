@@ -1,0 +1,127 @@
+/** The plugin packages (`vth plugins`, Spec 37, docs/cli/14_plugins.md).
+ *
+ *  The page only reads `plugins list`. A change runs only when a person types it on their own
+ *  terminal, so this module builds that command as text and never runs it. Every value in the
+ *  command passes a rule first: Spec 37's URL and commit rules (the same regexes as
+ *  `services/plugin_sources.py`), and for a folder or the path of vth, printable ASCII without a
+ *  character that any common shell reads inside single quotes. */
+import { run } from "./cli";
+
+export type PluginStatus = "ok" | "broken" | "not_installed";
+export type PluginChanges = "terminal" | "by_hand" | "none";
+
+export type PluginSource =
+  | { kind: "git"; url: string; commit: string }
+  | { kind: "folder"; path: string; editable: boolean }
+  | { kind: "other"; url: string };
+
+export interface PluginItem {
+  name: string;
+  kind: "connectors" | "execution";
+  group: string;
+  package: string;
+  installed: boolean;
+  version: string | null;
+  source: PluginSource | null;
+  status: PluginStatus;
+  error: string | null;
+  provides: string[];
+}
+
+/** `vt.plugins.list.v1` */
+export interface PluginList {
+  install_mode: string;
+  changes: PluginChanges;
+  cli: string;
+  items: PluginItem[];
+}
+
+export const listPlugins = (): Promise<PluginList> => run<PluginList>(["plugins", "list"]);
+
+// Spec 37 section 4, as `plugin_sources.py` has them (`_URL`, `_HOST_LABEL`, `_COMMIT`,
+// `_PATH_SPECIAL`, the 2048 limit and the segment rule).
+export const URL_RULE = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?(\/[A-Za-z0-9._~-]+)+\/?$/;
+export const HOST_LABEL_RULE = /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$/;
+export const COMMIT_RULE = /^[0-9a-f]{40}$/;
+export const PATH_SPECIAL = /[;\[\]#@\x00-\x1f\x7f]/;
+const URL_LIMIT = 2048;
+
+/** Printable ASCII but `'` (ends the quote), `\` (an escape inside fish's single quotes) and `!`
+ *  (csh history, even inside single quotes). No control, bidi, zero-width or look-alike
+ *  character can pass, so the command reads exactly as it runs. */
+const SHELL_SAFE = /^[\x20\x22-\x26\x28-\x5b\x5d-\x7e]+$/;
+const PATH_LIMIT = 4096;
+const NAME_RULE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** The URL as `vth plugins install` takes it (a trailing `/` dropped), or null when Spec 37
+ *  refuses it. */
+export function checkUrl(url: string): string | null {
+  if (url.length > URL_LIMIT || !URL_RULE.test(url)) return null;
+  const cleaned = url.endsWith("/") ? url.slice(0, -1) : url;
+  const rest = cleaned.slice("https://".length);
+  const slash = rest.indexOf("/");
+  const host = rest.slice(0, slash).split(":")[0]!;
+  const path = rest.slice(slash + 1);
+  if (!host.split(".").every((label) => HOST_LABEL_RULE.test(label))) return null;
+  if (path.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) return null;
+  return cleaned;
+}
+
+export const checkCommit = (commit: string): string | null => (COMMIT_RULE.test(commit) ? commit : null);
+
+/** An absolute folder without `.`, `..` or empty segments (a trailing `/` dropped), which
+ *  `plugin_sources._check_folder` takes unchanged; null for anything else. */
+export function checkFolder(path: string): string | null {
+  if (path.length > PATH_LIMIT || !path.startsWith("/") || !SHELL_SAFE.test(path) || PATH_SPECIAL.test(path)) return null;
+  const cleaned = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+  if (cleaned === "/") return cleaned;
+  if (cleaned.slice(1).split("/").some((segment) => segment === "" || segment === "." || segment === "..")) return null;
+  return cleaned;
+}
+
+/** `vth`, or an absolute path ending in `/vth` (Spec 37 section 3, `cli` on POSIX). */
+export function checkCli(cli: string): string | null {
+  if (cli === "vth") return cli;
+  return cli.length <= PATH_LIMIT && cli.startsWith("/") && cli.endsWith("/vth") && SHELL_SAFE.test(cli) ? cli : null;
+}
+
+export type PluginAction = "install" | "update" | "remove";
+
+/** What a command takes besides the name: install needs a URL (with an optional commit) or a
+ *  folder; update takes an optional commit; remove takes nothing. */
+export type CommandSource =
+  | { url: string; commit?: string }
+  | { path: string }
+  | { commit?: string }
+  | null;
+
+const quote = (value: string) => `'${value}'`;
+
+/** The command a person copies into a terminal, every value single-quoted, or null when any value
+ *  fails its rule or the source does not fit the action. */
+export function pluginCommand(cli: string, action: PluginAction, name: string, source: CommandSource): string | null {
+  const program = checkCli(cli);
+  if (program === null || !NAME_RULE.test(name)) return null;
+  const words = [quote(program), "plugins", action, quote(name)];
+  const commit = source !== null && "commit" in source && source.commit !== undefined && source.commit !== "" ? source.commit : null;
+  if (commit !== null && checkCommit(commit) === null) return null;
+  if (action === "install") {
+    if (source !== null && "url" in source) {
+      const url = checkUrl(source.url);
+      if (url === null) return null;
+      words.push("--url", quote(url));
+    } else if (source !== null && "path" in source) {
+      const path = checkFolder(source.path);
+      if (path === null || commit !== null) return null;
+      words.push("--path", quote(path));
+    } else {
+      return null;
+    }
+  } else if (action === "update") {
+    if (source !== null && ("url" in source || "path" in source)) return null;
+  } else if (source !== null) {
+    return null;
+  }
+  if (commit !== null) words.push("--commit", quote(commit));
+  return words.join(" ");
+}
