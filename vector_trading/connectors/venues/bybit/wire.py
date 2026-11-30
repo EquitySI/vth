@@ -545,8 +545,8 @@ def map_error(
         )
     if kind is Kind.ACCOUNT_MODE:
         return ConnectorConfigError(
-            f"Bybit refused the request for this account type{tag}. Demo trading needs a unified "
-            "trading account (UTA).",
+            f"Bybit refused the request for this account type{tag}. This connector reads and "
+            "trades a unified trading account (UTA), in SANDBOX and LIVE alike.",
             details={"venue_code": str(code)},
         )
     if kind is Kind.ORDER_GONE and context in (Context.CANCEL, Context.QUERY):
