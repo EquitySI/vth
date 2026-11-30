@@ -17,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from vector_trading.errors import AlphaOutputError
-from vector_trading.host import import_check, registry, surface
+from vector_trading.host import import_check, listing, registry, surface
 from vector_trading.host.evaluate import evaluate
 from vector_trading.server.app import create_app
 from vector_trading.services import alphas as alpha_service
@@ -98,7 +98,7 @@ def _clean() -> Iterator[None]:
 
 @pytest.fixture
 def loads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The file names :func:`registry.rediscover` loads, in order."""
+    """The file names :func:`listing.rediscover` loads, in order."""
     seen: list[str] = []
     real = registry._register
 
@@ -138,13 +138,13 @@ def _settled(settings: Settings, loads: list[str]) -> None:
 
 LISTINGS = r"""
 import json, sys
-from vector_trading.host import registry
+from vector_trading.host import listing, registry
 from vector_trading.services import alphas
 from vector_trading.services.settings import load_settings
 
 home, mode = sys.argv[1], sys.argv[2]
 if mode == "main":
-    registry.rediscover = lambda directory: registry.discover_alphas(directory)
+    listing.rediscover = lambda directory: registry.discover_alphas(directory)
 loaded = []
 real = registry._register
 def spy(path, source, unsafe_imports):
@@ -296,7 +296,7 @@ def test_a_change_makes_the_next_listing_load_again(
     rows = alpha_service.list_all(settings)
     assert loads, f"{change}: the listing was reused"
     with monkeypatch.context() as main:
-        main.setattr(registry, "rediscover", registry.discover_alphas)
+        main.setattr(listing, "rediscover", registry.discover_alphas)
         assert rows == alpha_service.list_all(settings)
 
 
@@ -314,7 +314,7 @@ def test_a_file_that_cannot_be_read_makes_every_listing_load(
         loads.clear()
         alpha_service.list_all(settings)
         assert "good.py" in loads
-        assert registry._LISTINGS == {}
+        assert listing._LISTINGS == {}
     finally:
         (settings.alphas_dir / "locked.py").chmod(0o644)
 
@@ -334,7 +334,7 @@ def test_alpha_code_on_another_thread_during_a_load_keeps_nothing(
     monkeypatch.setattr(registry, "_register", with_other_thread)
     for _ in range(4):
         alpha_service.list_all(settings)
-    assert registry._LISTINGS == {}
+    assert listing._LISTINGS == {}
     assert loads == ["good.py"] * 4
 
 
@@ -347,8 +347,8 @@ def test_a_listing_from_alpha_code_returns_without_waiting(
     (other / "x.py").write_text(GOOD.replace('"good"', '"x"').replace("def good", "def x"))
     real = registry._register
     nested: list[dict[str, str]] = []
-    scope: dict[str, Any] = {"__name__": "_alpha_probe", "registry": registry, "other": other}
-    exec("def call():\n    return registry.rediscover(other)\n", scope)  # noqa: S102
+    scope: dict[str, Any] = {"__name__": "_alpha_probe", "listing": listing, "other": other}
+    exec("def call():\n    return listing.rediscover(other)\n", scope)  # noqa: S102
 
     def from_alpha(path: Path, source: str, unsafe: bool) -> list[registry.AlphaSpec]:
         if path.name == "good.py":
@@ -361,7 +361,7 @@ def test_a_listing_from_alpha_code_returns_without_waiting(
     worker.join(10)
     assert not worker.is_alive(), "the listing waited on itself"
     assert nested == [{}]
-    assert str(other.resolve()) not in registry._LISTINGS
+    assert str(other.resolve()) not in listing._LISTINGS
 
 
 # -- through the API ----------------------------------------------------------------------------

@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import AlphaNotFoundError, ConfigError
+from vector_trading.host import listing, registry
 from vector_trading.host import recipe as recipe_mod
-from vector_trading.host import registry
 from vector_trading.services import lint as lint_service
 from vector_trading.services.names import readable_name
 from vector_trading.services.settings import Settings
@@ -87,7 +87,7 @@ def _path_of(settings: Settings, name: str) -> Path:
 
 def list_all(settings: Settings) -> list[dict[str, Any]]:
     """Every alpha file with its registered alphas or its last import error."""
-    errors = registry.rediscover(settings.alphas_dir)
+    errors = listing.rediscover(settings.alphas_dir)
     rows: list[dict[str, Any]] = []
     seen_files: set[str] = set()
     for spec in registry.list_alphas():
