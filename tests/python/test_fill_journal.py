@@ -1117,19 +1117,18 @@ def claimed(journal: FillJournal) -> FillJournal:
     ("old", "new"),
     [(b'"fill_id":"f1",', b'"fill_id":"f1";'), (b'"qty":"0.0100"', b'"qty":"0.0101"')],
 )
-def test_a_line_damaged_after_the_claim_ends_the_claim_and_keeps_the_cursor(
+def test_a_line_damaged_after_the_claim_empties_the_state_for_good(
     journal: FillJournal, old: bytes, new: bytes
 ) -> None:
     claimed(journal)
+    before = journal.state_path.read_bytes()
     journal.path.write_bytes(journal.path.read_bytes().replace(old, new, 1))
-    assert journal.state() == FillState("2", None, None, "f2")
+    assert journal.state() == FillState(None, None)
     journal_module._TAILS.clear()
     empty_at(journal, T0 + timedelta(minutes=2), "2")
-    if old == b'"fill_id":"f1",':
-        assert claim(journal) == (None, None)
-        assert journal.read()[1] == 1
-    else:
-        assert claim(journal) == (None, T0 + timedelta(minutes=2))
+    empty_at(journal, T0 + timedelta(minutes=3))
+    assert journal.state_path.read_bytes() == before
+    assert journal.state() == FillState(None, None)
 
 
 def test_an_unreadable_line_appended_after_the_claim_ends_it_at_the_next_state(
@@ -1169,3 +1168,103 @@ def test_a_cut_line_repaired_by_a_read_that_moves_nothing_is_still_excused(
     assert record(journal, "0", page(7, cursor="9")) == 1
     assert json.loads(journal.state_path.read_bytes())["excused"] == [offset]
     assert pos(journal) == ("2", T0 + timedelta(minutes=1))
+
+
+# ------------------------------------------------------------------ an old state is judged before it is carried
+
+
+def chain_claimed(journal: FillJournal) -> None:
+    record(journal, None, page(1, 2, cursor="2"))
+    empty_at(journal, T0 + timedelta(minutes=1), "2")
+    assert claim(journal) == (None, T0 + timedelta(minutes=1))
+
+
+def test_a_cut_covered_line_is_never_claimed_again_after_the_journal_grows(
+    journal: FillJournal,
+) -> None:
+    chain_claimed(journal)
+    os.truncate(journal.path, journal.path.stat().st_size - 30)
+    assert journal.state() == FillState(None, None)
+    record(journal, "2", page(3, cursor="3"))
+    empty_at(journal, T0 + timedelta(minutes=2), "3")
+    assert ids(journal) == ["f1", "f3"]
+    assert journal.read()[1] == 1
+    assert journal.state() == FillState(None, None)
+    journal_module._TAILS.clear()
+    record(journal, None, page(1, 2, 3, cursor="3"))
+    empty_at(journal, T0 + timedelta(minutes=3), "3")
+    assert journal.state() == FillState(None, None)
+
+
+def test_a_cut_covered_line_with_no_new_fill_writes_no_claim(journal: FillJournal) -> None:
+    chain_claimed(journal)
+    os.truncate(journal.path, journal.path.stat().st_size - 30)
+    before = journal.state_path.read_bytes()
+    empty_at(journal, T0 + timedelta(minutes=2), "2")
+    record(journal, None, page(1, cursor="1"))
+    assert journal.state_path.read_bytes() == before
+    assert journal.state() == FillState(None, None)
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_covered_line_edited_into_another_valid_line_is_never_blessed(
+    journal: FillJournal, restarted: bool
+) -> None:
+    chain_claimed(journal)
+    data = journal.path.read_bytes()
+    edited = data.replace(b'"qty":"0.0100"', b'"qty":"0.0900"', 1)
+    journal.path.write_bytes(edited)
+    if restarted:
+        journal_module._TAILS.clear()
+    assert journal.state() == FillState(None, None)
+    record(journal, "2", page(3, cursor="3"))
+    empty_at(journal, T0 + timedelta(minutes=2), "3")
+    record(journal, None, page(1, 2, 3, cursor="3"))
+    empty_at(journal, T0 + timedelta(minutes=3), "3")
+    assert journal.state() == FillState(None, None)
+
+
+def test_a_journal_replaced_by_a_larger_other_file_is_never_blessed(journal: FillJournal) -> None:
+    chain_claimed(journal)
+    other = FillJournal.for_account(journal.path.parent / "other", "fake", "main")
+    record(other, None, page(1, 5, 6, cursor="3"))
+    os.replace(other.path, journal.path)
+    assert journal.state() == FillState(None, None)
+    record(journal, None, page(1, 2, cursor="2"))
+    empty_at(journal, T0 + timedelta(minutes=2), "2")
+    assert journal.state() == FillState(None, None)
+
+
+def test_a_restored_older_state_still_claims_its_older_window(journal: FillJournal) -> None:
+    chain_claimed(journal)
+    older = journal.state_path.read_bytes()
+    record(journal, "2", page(3, cursor="3"))
+    empty_at(journal, T0 + timedelta(minutes=2), "3")
+    journal.state_path.write_bytes(older)
+    assert journal.state() == FillState("2", T0 + timedelta(minutes=1), None, "f2")
+    record(journal, "2", page(3, 4, cursor="4"))
+    empty_at(journal, T0 + timedelta(minutes=3), "4")
+    assert claim(journal) == (None, T0 + timedelta(minutes=3))
+
+
+def test_a_journal_restored_shorter_than_its_state_is_never_claimed(
+    journal: FillJournal,
+) -> None:
+    record(journal, None, page(1, cursor="1"))
+    older = journal.path.read_bytes()
+    record(journal, "1", page(2, cursor="2"))
+    empty_at(journal, T0 + timedelta(minutes=1), "2")
+    journal.path.write_bytes(older)
+    assert journal.state() == FillState(None, None)
+    record(journal, "2", page(3, 4, cursor="4"))
+    empty_at(journal, T0 + timedelta(minutes=2), "4")
+    assert journal.state() == FillState(None, None)
+
+
+def test_a_deleted_journal_starts_over_from_none(journal: FillJournal) -> None:
+    chain_claimed(journal)
+    journal.path.unlink()
+    assert journal.state() == FillState(None, None)
+    record(journal, None, page(1, 2, cursor="2"))
+    empty_at(journal, T0 + timedelta(minutes=2), "2")
+    assert journal.state() == FillState("2", T0 + timedelta(minutes=2), None, "f2")

@@ -165,7 +165,8 @@ no extra venue call, and the page you get is unchanged: when the journal cannot 
 service logs one warning and the page is still returned. The state's `read_through` and `since`
 say which span of fills is known to be stored; it is never claimed for `binance` or another
 connector without a known reach, and each venue's reach is an assumption, not checked on a real
-venue (Spec 33 section 5.7). A damaged journal line ends that claim, so never edit a line in place.
+venue (Spec 33 section 5.7). A damaged, cut or edited journal ends the claim for good, so never
+edit a line in place; to start over, move both files away.
 If the venue refuses the stored cursor, delete the state file; keep the journal.
 
 A home from before the send journal holds its sent ids only in the order audit. While a line of
