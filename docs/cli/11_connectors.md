@@ -157,6 +157,17 @@ venue first, and use a new id only once the venue shows no order for this one. T
 `$VT_HOME` and one `<connector>:<account>` name; another home, another machine or a second account
 name on the same venue account is not covered (Spec 33 section 5.6).
 
+Every `fills` read, from this command, the API, the web panel or an execution runtime reconcile,
+also keeps the page's fills in `$VT_HOME/connectors/<connector>-<account>.fills.jsonl`, one line
+per fill id with the venue's decimal strings, and its read position in
+`<connector>-<account>.fills.state.json` (both 0600, on this computer only, sent nowhere). It makes
+no extra venue call, and the page you get is unchanged: when the journal cannot be written, the
+service logs one warning and the page is still returned. The state's `read_through` and `since`
+say which span of fills is known to be stored; it is never claimed for `binance` or another
+connector without a known reach, and each venue's reach is an assumption, not checked on a real
+venue (Spec 33 section 5.7). If the venue refuses the stored cursor, delete the state file; keep
+the journal.
+
 A home from before the send journal holds its sent ids only in the order audit. While a line of
 `<connector>-<account>.orders.jsonl` is damaged (cut by a crash, joined to the next row, not one
 JSON row) and nobody has checked it, every real submit of an id the journal does not hold fails
