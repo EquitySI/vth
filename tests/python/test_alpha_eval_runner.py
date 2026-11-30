@@ -96,13 +96,12 @@ def _row(settings: Settings, turn: str) -> dict[str, Any]:
 
 
 def _fingerprint(home: Path) -> dict[str, str]:
-    """sha256 of every file of the home but the chat database, the evals folder and SQLite's
-    shared-memory index of the WAL store (a read-only reader updates it), plus the rows of the
-    run store."""
+    """sha256 of every file of the home but the chat database and the evals folder, and of the
+    rows of the run store: its WAL files change bytes when any reader checkpoints them."""
     out = {}
     for path in sorted(home.rglob("*")):
         rel = path.relative_to(home).as_posix()
-        if not path.is_file() or rel.startswith(("evals/", "chat/")) or rel.endswith("-shm"):
+        if not path.is_file() or rel.startswith(("evals/", "chat/", "data/vt.sqlite")):
             continue
         out[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     with sqlite3.connect(home / "data" / "vt.sqlite") as conn:
@@ -120,7 +119,7 @@ class Recorder:
 
     def __call__(self, argv: list[str], **options: Any) -> subprocess.Popen[bytes]:
         self.calls.append((argv, options))
-        proc = subprocess.Popen(argv, **options)  # noqa: S603
+        proc = subprocess.Popen(argv, **options)
         self.procs.append(proc)
         return proc
 
@@ -181,9 +180,7 @@ def test_apply_limits_in_a_child_sets_cpu_data_and_nice(tmp_path: Path) -> None:
         "print(json.dumps({'out': out, 'cpu': resource.getrlimit(resource.RLIMIT_CPU),\n"
         "  'data': resource.getrlimit(resource.RLIMIT_DATA), 'nice': os.nice(0) - before}))\n"
     )
-    done = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
-    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     got = json.loads(done.stdout)
     assert got["out"] is None
     assert got["cpu"] == [12, 13]
@@ -293,16 +290,18 @@ def test_a_recipe_alpha_runs_on_the_panel_its_last_run_read(person: Settings) ->
             conn.execute("SELECT request_json FROM runs WHERE id = ?", (run_id,)).fetchone()[0]
         )
         stored.pop("dataset", None)
-        conn.execute(
-            "UPDATE runs SET request_json = ? WHERE id = ?", (json.dumps(stored), run_id)
-        )
+        conn.execute("UPDATE runs SET request_json = ? WHERE id = ?", (json.dumps(stored), run_id))
     turn = _turn(person, recipe_text, _probe(RANKED.format(t=0.75), RECIPE))
     listing = sorted(p.name for p in data.iterdir())
     print_ = _fingerprint(person.home)
     sup.run_turn(person, turn)
     row = _row(person, turn)
     assert row["state"] == "done", row
-    assert row["benchmark"] == {"run_id": run_id, "dataset": "data_probe", "profile": "binance_spot"}
+    assert row["benchmark"] == {
+        "run_id": run_id,
+        "dataset": "data_probe",
+        "profile": "binance_spot",
+    }
     assert sorted(p.name for p in data.iterdir()) == listing
     assert _fingerprint(person.home) == print_
 
