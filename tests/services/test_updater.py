@@ -1,31 +1,42 @@
-"""Version check and self-update: the service, ``pbt update`` and the HTTP routes (UPD-02).
+"""Version check and self-update: the service, ``pbt update`` and the HTTP routes (UPD-02, UPD-09a).
 
-Nothing here uses the network or runs pip: GitHub is a mock transport and pip a recorder.
+Nothing here uses the network. GitHub is a mock transport and pip a recorder, except in the slow
+tests, which run the real pip against a local folder of tiny wheels with the index switched off.
+Releases are signed with test keys derived from fixed seeds and pinned by monkeypatching.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import os
 import platform
+import subprocess
 import sys
+import tarfile
 import time
+import venv
+import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+from tests.services.test_release_trust import VECTOR_LEGACY, public_line, sign, sign_sums
 from vector_trading.cli.main import app as cli_app
 from vector_trading.errors import CancelledError, ConfigError, DataError
 from vector_trading.server.app import create_app
-from vector_trading.services import updater
+from vector_trading.services import release_keys, updater
 from vector_trading.services.settings import load_settings
 from vector_trading.services.sources.base import USER_AGENT, Http
 from vector_trading.version import __version__
@@ -33,6 +44,13 @@ from vector_trading.version import __version__
 BASE = "https://github.com/EquitySI/vth-oss/releases/download/v9.0.0/"
 CDN = "https://release-assets.githubusercontent.com/github-production-release-asset/1/"
 WHEEL_BYTES = b"not really a wheel" * 100
+SUMS, SIG, LOCK = "SHA256SUMS.txt", "SHA256SUMS.txt.minisig", "vth-requirements.txt"
+LOCK_TEXT = (
+    "# a lock\n"
+    f"depa==2.0 \\\n    --hash=sha256:{'a' * 64} \\\n    --hash=sha256:{'b' * 64}\n"
+    "    # via vector-trading\n"
+    f"colorama==0.4.6 ; sys_platform == 'win32' --hash=sha256:{'c' * 64}\n"
+)
 
 
 def host_wheel(version: str = "9.0.0") -> str:
@@ -78,6 +96,8 @@ class GitHub:
     files: dict[str, bytes] = field(default_factory=dict)
     redirects: dict[str, str] = field(default_factory=dict)
     requests: list[str] = field(default_factory=list)
+    #: Sign the current ``SHA256SUMS.txt`` with test key 1 for this version when it is asked for.
+    signed_version: str | None = None
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -85,6 +105,11 @@ class GitHub:
         if request.url.host == "api.github.com":
             body: Any = self.latest if request.url.path.endswith("/latest") else self.releases
             return httpx.Response(404 if body is None else 200, json=body or [])
+        base = url.rsplit("/", 1)[0] + "/"
+        if url.endswith("/" + SIG) and self.signed_version and base + SUMS in self.files:
+            return httpx.Response(
+                200, content=sign_sums(self.files[base + SUMS], self.signed_version)
+            )
         if url in self.redirects:
             return httpx.Response(302, headers={"Location": self.redirects[url]})
         if url in self.files:
@@ -99,34 +124,62 @@ class GitHub:
         return Http(transport=self.transport, cancel=cancel, retries=0, sleep=lambda s: None)
 
 
-def published(sums: str | None = "good") -> GitHub:
-    """A release 9.0.0 with a wheel behind a CDN redirect and (by default) correct checksums."""
-    name = host_wheel()
-    assets = {name: BASE + name}
-    hub = GitHub()
-    hub.redirects[BASE + name] = CDN + "wheel?sig=secret"
-    hub.files[CDN + "wheel?sig=secret"] = WHEEL_BYTES
+def published(
+    sums: str | None = "good",
+    *,
+    version: str = "9.0.0",
+    wheel: bytes = WHEEL_BYTES,
+    lock: str = LOCK_TEXT,
+) -> GitHub:
+    """A signed release with a wheel behind a CDN redirect, its lock and (by default) correct sums.
+
+    The signature is made from the sums served at request time, so a test may change them.
+    """
+    name = host_wheel(version)
+    base = BASE.replace("v9.0.0", f"v{version}")
+    assets = {name: base + name}
+    hub = GitHub(signed_version=version)
+    hub.redirects[base + name] = CDN + "wheel?sig=secret"
+    hub.files[CDN + "wheel?sig=secret"] = wheel
     if sums is not None:
-        digest = hashlib.sha256(WHEEL_BYTES).hexdigest() if sums == "good" else "0" * 64
-        assets["SHA256SUMS.txt"] = BASE + "SHA256SUMS.txt"
-        hub.files[BASE + "SHA256SUMS.txt"] = f"{'1' * 64}  other.deb\n{digest} *{name}\n".encode()
-    hub.latest = release(assets=assets)
+        digest = hashlib.sha256(wheel).hexdigest() if sums == "good" else "0" * 64
+        lock_digest = hashlib.sha256(lock.encode()).hexdigest()
+        assets.update({SUMS: base + SUMS, SIG: base + SIG, LOCK: base + LOCK})
+        hub.files[base + SUMS] = (
+            f"{'1' * 64}  other.deb\n{digest} *{name}\n{lock_digest}  {LOCK}\n".encode()
+        )
+        hub.files[base + LOCK] = lock.encode()
+    hub.latest = release(f"v{version}", assets=assets)
     return hub
 
 
 @dataclass
 class Pip:
-    """Records the command and what the wheel contained when pip would have read it."""
+    """Records each pip command, its requirements file and the wheel it names, and answers the
+    installed-version check with the release's version (or ``installed``)."""
 
     returncode: int = 0
+    installed: str | None = None
     commands: list[list[str]] = field(default_factory=list)
+    requirements: list[str] = field(default_factory=list)
     contents: list[bytes] = field(default_factory=list)
+    checks: list[list[str]] = field(default_factory=list)
 
     def __call__(self, command: list[str], **kwargs: Any) -> Any:
         assert not kwargs.get("shell")
+        if command[1] == "-c":
+            self.checks.append(command)
+            version = self.installed or Path(self.app_wheel()).name.split("-")[1]
+            return SimpleNamespace(returncode=0, stdout=f"{version}\n", stderr="")
         self.commands.append(command)
-        self.contents.append(Path(command[-1]).read_bytes())
+        self.requirements.append(Path(command[command.index("-r") + 1]).read_text())
+        self.contents.append(Path(self.app_wheel()).read_bytes())
         return SimpleNamespace(returncode=self.returncode, stdout="", stderr="boom: no space")
+
+    def app_wheel(self) -> str:
+        """The path of the wheel in the last line of the last requirements file."""
+        uri = self.requirements[-1].splitlines()[-1].split(" @ ")[1].split(" --hash=")[0]
+        return url2pathname(urlparse(uri).path)
 
 
 @pytest.fixture(autouse=True)
@@ -134,6 +187,12 @@ def empty_cache() -> Iterator[None]:
     updater.clear_cache()
     yield
     updater.clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def pinned_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test key 1 is the release key; the shipped tuple is empty."""
+    monkeypatch.setattr(release_keys, "RELEASE_KEYS", (public_line(1),))
 
 
 def use_mode(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
@@ -242,7 +301,7 @@ def test_check_reports_a_newer_release(monkeypatch: pytest.MonkeyPatch) -> None:
     assert status["release_url"].endswith("/tag/v9.0.0")
     assert status["published_at"] == "2026-11-01T00:00:00Z"
     assert status["notes"] == "notes"
-    assert {a["name"] for a in status["assets"]} == {host_wheel(), "SHA256SUMS.txt"}
+    assert {a["name"] for a in status["assets"]} == {host_wheel(), SUMS, SIG, LOCK}
     assert hub.requests == ["https://api.github.com/repos/EquitySI/vth-oss/releases/latest"]
 
 
@@ -371,7 +430,7 @@ def test_untrusted_addresses(url: str) -> None:
     assert not updater.is_trusted_asset_url(url, redirected=True)
 
 
-@pytest.mark.parametrize("bad_asset", ["wheel", "SHA256SUMS.txt"])
+@pytest.mark.parametrize("bad_asset", ["wheel", SUMS, SIG, LOCK])
 def test_an_untrusted_asset_address_is_rejected_before_any_download(
     monkeypatch: pytest.MonkeyPatch, bad_asset: str
 ) -> None:
@@ -423,19 +482,53 @@ def test_a_wheel_install_downloads_verifies_and_runs_pip(monkeypatch: pytest.Mon
     result = install(
         hub, pip, progress=lambda stage, percent, label: steps.append((stage, percent))
     )
+    key_id = updater.release_trust.key_id_text(
+        updater.release_trust.parse_public_key(public_line(1))[0]
+    )
     assert result == {
         "updated": True,
         "version": "9.0.0",
         "restart_required": True,
         "install_mode": "pip_wheel",
-        "message": "Installed 9.0.0. Restart pbt to use it. SHA256 verified.",
+        "message": (
+            f"Installed 9.0.0. Restart vth to use it. Signed by release key {key_id}; the wheel "
+            "and every dependency matched their SHA256."
+        ),
     }
+    assert hub.requests == [
+        "https://api.github.com/repos/EquitySI/vth-oss/releases/latest",
+        BASE + SUMS,
+        BASE + SIG,
+        BASE + LOCK,
+        BASE + host_wheel(),
+        CDN + "wheel?sig=secret",
+    ]
     (command,) = pip.commands
-    assert command[:5] == [sys.executable, "-m", "pip", "install", "--upgrade"]
-    assert len(command) == 6
-    assert Path(command[5]).name == host_wheel()
+    requirements = command[-1]
+    assert command == [
+        sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--no-input",
+        "--require-hashes",
+        "--only-binary=:all:",
+        "-r",
+        requirements,
+    ]
+    wheel = Path(requirements).with_name(host_wheel())
+    assert pip.requirements == [
+        f"depa==2.0 --hash=sha256:{'a' * 64} --hash=sha256:{'b' * 64}\n"
+        f"colorama==0.4.6 ; sys_platform == 'win32' --hash=sha256:{'c' * 64}\n"
+        f"vector-trading @ {wheel.resolve().as_uri()} "
+        f"--hash=sha256:{hashlib.sha256(WHEEL_BYTES).hexdigest()}\n"
+    ]
     assert pip.contents == [WHEEL_BYTES]
-    assert not Path(command[5]).exists()  # the temporary folder is removed
+    assert pip.checks == [
+        [sys.executable, "-c", "import importlib.metadata as m; print(m.version('vector-trading'))"]
+    ]
+    assert not Path(requirements).exists()  # the temporary folder is removed
     stages = [stage for stage, _ in steps]
     assert list(dict.fromkeys(stages)) == [
         "checking",
@@ -518,8 +611,9 @@ def test_a_repeated_identical_line_still_installs(monkeypatch: pytest.MonkeyPatc
     use_mode(monkeypatch, "pip_wheel")
     hub, pip = published(), Pip()
     digest = hashlib.sha256(WHEEL_BYTES).hexdigest()
+    lock_line = f"{hashlib.sha256(LOCK_TEXT.encode()).hexdigest()}  {LOCK}\n"
     hub.files[BASE + "SHA256SUMS.txt"] = (
-        f"{digest}  {host_wheel()}\n{digest.upper()} *{host_wheel()}\r\n".encode()
+        f"{digest}  {host_wheel()}\n{digest.upper()} *{host_wheel()}\r\n{lock_line}".encode()
     )
     assert install(hub, pip)["updated"] is True
     assert pip.contents == [WHEEL_BYTES]
@@ -645,23 +739,23 @@ def test_up_to_date_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_force_reinstalls_the_current_version(monkeypatch: pytest.MonkeyPatch) -> None:
     use_mode(monkeypatch, "pip_wheel")
-    name = host_wheel(__version__)
-    sums = f"{hashlib.sha256(WHEEL_BYTES).hexdigest()}  {name}\n".encode()
-    assets = {name: BASE + name, "SHA256SUMS.txt": BASE + "SHA256SUMS.txt"}
-    hub = GitHub(latest=release(f"v{__version__}", assets=assets))
-    hub.files[BASE + name] = WHEEL_BYTES
-    hub.files[BASE + "SHA256SUMS.txt"] = sums
-    pip = Pip()
+    hub, pip = published(version=__version__), Pip()
     assert install(hub, pip, force=True)["updated"] is True
-    assert pip.commands[0][5:7] == ["--force-reinstall", "--no-deps"]
+    (command,) = pip.commands
+    assert command[8:] == ["--force-reinstall", "-r", command[-1]]
+    assert "--no-deps" not in command
+    assert "depa==2.0" in pip.requirements[0]  # the pinned dependencies are reinstalled too
 
 
 def test_a_pip_failure_is_reported_and_the_next_update_can_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     use_mode(monkeypatch, "pip_wheel")
-    with pytest.raises(DataError, match="pip failed with exit code 1: boom"):
-        install(published(), Pip(returncode=1))
+    failing = Pip(returncode=1)
+    with pytest.raises(DataError, match="pip failed with exit code 1: boom") as caught:
+        install(published(), failing)
+    assert "run `vth update install` again, which installs the same files" in str(caught.value)
+    assert failing.checks == []
     assert install(published(), Pip())["updated"] is True
 
 
@@ -670,6 +764,8 @@ def test_a_second_concurrent_update_is_refused(monkeypatch: pytest.MonkeyPatch) 
     refused: list[str] = []
 
     def during_pip(command: list[str], **kwargs: Any) -> Any:
+        if command[1] == "-c":  # the installed-version check after pip
+            return SimpleNamespace(returncode=0, stdout="9.0.0\n", stderr="")
         with pytest.raises(ConfigError, match="already running") as caught:
             install(published(), Pip())
         refused.append(str(caught.value))
@@ -691,6 +787,136 @@ def test_cancel_stops_before_pip(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(CancelledError):
         install(hub, pip, cancel=Cancel())
     assert pip.commands == []
+
+
+# -- signature and lock (UPD-09a) ------------------------------------------------------------------
+
+
+def test_no_pinned_key_refuses_before_any_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    monkeypatch.setattr(release_keys, "RELEASE_KEYS", ())
+    hub, pip = published(), Pip()
+    with pytest.raises(DataError, match="has no release signing key") as caught:
+        install(hub, pip, force=True)
+    assert "nothing was downloaded" in str(caught.value)
+    assert '"Verify a release"' in str(caught.value)
+    assert hub.requests == []
+    assert pip.commands == []
+
+
+def test_the_shipped_build_has_no_key_and_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.undo()  # the shipped RELEASE_KEYS, not the test key
+    use_mode(monkeypatch, "pip_wheel")
+    assert release_keys.RELEASE_KEYS == ()
+    hub = published()
+    with pytest.raises(DataError, match="has no release signing key"):
+        install(hub, Pip())
+    assert hub.requests == []
+
+
+@pytest.mark.parametrize("missing", [SIG, LOCK])
+def test_a_release_without_a_signature_or_lock_is_refused_before_any_download(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    hub, pip = published(), Pip()
+    assert hub.latest is not None
+    hub.latest["assets"] = [a for a in hub.latest["assets"] if a["name"] != missing]
+    with pytest.raises(DataError, match=f"has no {missing}") as caught:
+        install(hub, pip)
+    assert_nothing_installed(hub, pip, caught.value)
+    assert all(url.startswith("https://api.github.com/") for url in hub.requests)
+
+
+def test_an_older_newest_release_is_refused_even_with_force(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    hub, pip = published(version="0.0.1"), Pip()
+    with pytest.raises(DataError, match="is older than this version") as caught:
+        install(hub, pip, force=True)
+    assert "never installs an older version" in str(caught.value)
+    assert all(url.startswith("https://api.github.com/") for url in hub.requests)
+    assert pip.commands == []
+
+
+def bad_signatures() -> dict[str, Any]:
+    """Ways a signature can fail, each a function of the sums it should cover."""
+    return {
+        "changed-sums": lambda sums: sign_sums(sums + b"\n"),
+        "unknown-key": lambda sums: sign_sums(sums, number=2),
+        "replayed-version": lambda sums: sign_sums(sums, "8.0.0"),
+        "legacy-form": lambda sums: sign(sums, "vth 9.0.0 SHA256SUMS.txt", prehashed=False),
+        "public-vector-legacy": lambda sums: VECTOR_LEGACY,
+        "garbage": lambda sums: b"not a signature",
+    }
+
+
+@pytest.mark.parametrize("case", sorted(bad_signatures()))
+def test_a_bad_signature_stops_before_the_lock_and_the_wheel(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    hub, pip = published(), Pip()
+    hub.signed_version = None
+    hub.files[BASE + SIG] = bad_signatures()[case](hub.files[BASE + SUMS])
+    with pytest.raises(DataError, match=r"Nothing was installed\. Report it") as caught:
+        install(hub, pip)
+    assert hub.requests[1:] == [BASE + SUMS, BASE + SIG]
+    assert pip.commands == []
+    assert pip.checks == []
+    assert "sig=" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("lock", "message"),
+    [
+        (LOCK_TEXT + "\n", "checksum mismatch for vth-requirements.txt"),
+        (f"--index-url https://evil.example/simple\n{LOCK_TEXT}", "may not hold an option line"),
+        (f"depa>=2.0 --hash=sha256:{'a' * 64}\n", "is not 'name==version"),
+        ("\udcff", "is not 'name==version"),
+    ],
+    ids=["mismatch", "option-line", "range", "not-utf8"],
+)
+def test_a_bad_lock_stops_before_the_wheel(
+    monkeypatch: pytest.MonkeyPatch, lock: str, message: str
+) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    hub, pip = published(), Pip()
+    served = lock.encode("utf-8", errors="surrogateescape")
+    hub.files[BASE + LOCK] = served
+    if not message.startswith("checksum"):  # listed in the signed sums: only the grammar refuses it
+        sums = hub.files[BASE + SUMS].decode().splitlines()
+        sums[-1] = f"{hashlib.sha256(served).hexdigest()}  {LOCK}"
+        hub.files[BASE + SUMS] = ("\n".join(sums) + "\n").encode()
+    with pytest.raises(DataError, match=message):
+        install(hub, pip)
+    assert hub.requests[-1] == BASE + LOCK
+    assert not any(url.startswith(CDN) for url in hub.requests)
+    assert pip.commands == []
+
+
+def test_another_installed_version_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    pip = Pip(installed=__version__)
+    with pytest.raises(DataError, match="pip reported success, but this Python") as caught:
+        install(published(), pip)
+    assert f"still runs vector-trading {__version__}, not 9.0.0" in str(caught.value)
+    assert "pip target, prefix or user setting" in str(caught.value)
+    assert "python -m pip config list" in str(caught.value)
+    assert len(pip.commands) == 1
+
+
+def test_a_failed_version_check_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+
+    def run(command: list[str], **kwargs: Any) -> Any:
+        failed = command[1] == "-c"
+        return SimpleNamespace(returncode=int(failed), stdout="", stderr="PackageNotFoundError")
+
+    hub = published()
+    with pytest.raises(DataError, match="still runs vector-trading unknown"):
+        updater.install_update(hub.http(), transport=hub.transport, run=run)
 
 
 @pytest.mark.parametrize(
@@ -804,6 +1030,20 @@ def test_cli_install_refuses_an_unverifiable_release(
     assert last["error"]["code"] == "DATA_ERROR"
     assert "has no SHA256SUMS.txt" in last["error"]["message"]
     assert "sig=" not in out.output
+    assert pip.commands == []
+
+
+def test_cli_install_refuses_a_bad_signature(cli: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    pip = Pip()
+    real = updater.install_update
+    monkeypatch.setattr(updater, "install_update", lambda *a, **kw: real(*a, **kw, run=pip))
+    cli.hub.signed_version = "8.0.0"
+    out = cli("update", "install", "--ndjson")
+    assert out.exit_code == 1, out.output
+    last = json.loads(out.stdout.splitlines()[-1])
+    assert last["error"]["code"] == "DATA_ERROR"
+    assert "not 'vth 9.0.0 SHA256SUMS.txt'" in last["error"]["message"]
     assert pip.commands == []
 
 
@@ -923,6 +1163,27 @@ def test_post_install_fails_the_job_for_an_unverifiable_release(
     assert pip.commands == []
 
 
+def test_post_install_fails_the_job_for_a_bad_signature(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, hub: GitHub
+) -> None:
+    use_mode(monkeypatch, "pip_wheel")
+    pip = Pip()
+    real = updater.install_update
+    monkeypatch.setattr(
+        updater,
+        "install_update",
+        lambda *a, **kw: real(*a, **kw, run=pip, transport=hub.transport),
+    )
+    hub.signed_version = None
+    hub.files[BASE + SIG] = sign_sums(hub.files[BASE + SUMS], number=2)
+    started = client.post("/api/v1/system/update/install", json={})
+    job = finished_job(client, started.json()["job_id"])
+    assert job["state"] == "failed", job
+    assert job["error"]["kind"] == "DataError"
+    assert "not a release key of vth" in job["error"]["message"]
+    assert pip.commands == []
+
+
 def test_post_install_needs_a_json_body(client: TestClient) -> None:
     # A bodyless POST is what another web page can send without a CORS preflight.
     assert client.post("/api/v1/system/update/install").status_code == 422
@@ -932,3 +1193,176 @@ def test_the_routes_are_documented(client: TestClient) -> None:
     paths = client.get("/openapi.json").json()["paths"]
     assert "get" in paths["/api/v1/system/update"]
     assert "post" in paths["/api/v1/system/update/install"]
+
+
+# -- the real pip (slow) ---------------------------------------------------------------------------
+
+
+def wheel_file(
+    folder: Path, name: str, version: str, *, tag: str = "py3-none-any", **extra: str
+) -> Path:
+    """A tiny real wheel of package ``name`` (``vector-trading`` installs module ``vt_probe``)."""
+    dist = name.replace("-", "_")
+    module = "vt_probe" if name == "vector-trading" else dist
+    info = f"{dist}-{version}.dist-info"
+    requires = "".join(f"Requires-Dist: {r}\n" for r in extra.get("requires", "").split(",") if r)
+    files = {
+        f"{module}/__init__.py": f"VERSION = {version!r}\n{extra.get('body', '')}\n",
+        f"{info}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n{requires}",
+        f"{info}/WHEEL": f"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: {tag}\n",
+    }
+    record = []
+    for path, text in files.items():
+        digest = base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).rstrip(b"=")
+        record.append(f"{path},sha256={digest.decode()},{len(text.encode())}")
+    files[f"{info}/RECORD"] = "\n".join([*record, f"{info}/RECORD,,"]) + "\n"
+    target = folder / f"{dist}-{version}-{tag}.whl"
+    with zipfile.ZipFile(target, "w") as archive:
+        for path, text in files.items():
+            archive.writestr(zipfile.ZipInfo(path, (2026, 1, 1, 0, 0, 0)), text)
+    return target
+
+
+def sdist_file(folder: Path, marker: Path) -> Path:
+    """``depb 1.0`` as an sdist only, whose build backend writes ``marker`` when it is loaded."""
+    source = folder / "depb-src" / "depb-1.0"
+    source.mkdir(parents=True)
+    (source / "pyproject.toml").write_text(
+        '[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n'
+    )
+    (source / "backend.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+    (source / "PKG-INFO").write_text("Metadata-Version: 2.1\nName: depb\nVersion: 1.0\n")
+    target = folder / "depb-1.0.tar.gz"
+    with tarfile.open(target, "w:gz") as archive:
+        archive.add(source, arcname="depb-1.0")
+    return target
+
+
+def lock_line(name: str, version: str, path: Path) -> str:
+    return f"{name}=={version} --hash=sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}\n"
+
+
+@dataclass
+class RealPip:
+    """Runs the update's commands for a throwaway venv instead of this interpreter."""
+
+    python: str
+
+    def __call__(self, command: list[str], **kwargs: Any) -> Any:
+        assert command[0] == sys.executable
+        if command[1:3] == ["-m", "pip"]:
+            command = [sys.executable, "-m", "pip", "--python", self.python, *command[3:]]
+        else:
+            command = [self.python, *command[1:]]
+        return subprocess.run(command, **kwargs)
+
+    def version(self, name: str) -> str | None:
+        code = f"import importlib.metadata as m; print(m.version({name!r}))"
+        done = subprocess.run(
+            [self.python, "-c", code], capture_output=True, text=True, check=False
+        )
+        return done.stdout.strip() if done.returncode == 0 else None
+
+
+@pytest.fixture
+def real(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    """A throwaway venv with ``depa 1.0``, a folder of wheels as the only index, and a release."""
+    use_mode(monkeypatch, "pip_wheel")
+    found = tmp_path / "files"
+    found.mkdir()
+    for name, value in {
+        "PIP_NO_INDEX": "1",
+        "PIP_FIND_LINKS": str(found),
+        "PIP_CONFIG_FILE": os.devnull,
+        "PIP_NO_CACHE_DIR": "1",
+        "HOME": str(tmp_path / "home"),
+    }.items():
+        monkeypatch.setenv(name, value)
+    for name in [
+        n
+        for n in os.environ
+        if n.startswith("PIP_")
+        and n not in ("PIP_NO_INDEX", "PIP_FIND_LINKS", "PIP_CONFIG_FILE", "PIP_NO_CACHE_DIR")
+    ]:
+        monkeypatch.delenv(name)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    old_depa = wheel_file(staging, "depa", "1.0")
+    depa = wheel_file(found, "depa", "2.0")
+    app = wheel_file(staging, "vector-trading", "9.0.0", requires="depa>=2.0")
+    environment = tmp_path / "venv"
+    venv.create(environment, with_pip=False)
+    python = str(environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+    pip = RealPip(python)
+    done = pip(
+        [sys.executable, "-m", "pip", "install", "--no-deps", str(old_depa)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    return SimpleNamespace(
+        tmp=tmp_path,
+        files=found,
+        staging=staging,
+        app=app,
+        depa=depa,
+        pip=pip,
+        lock=lock_line("depa", "2.0", depa),
+    )
+
+
+def release_with(real: Any, lock: str) -> GitHub:
+    return published(wheel=real.app.read_bytes(), lock=lock)
+
+
+@pytest.mark.slow
+def test_real_pip_installs_the_app_and_replaces_a_dependency_with_its_pin(real: Any) -> None:
+    hub = release_with(real, real.lock)
+    result = updater.install_update(hub.http(), transport=hub.transport, run=real.pip)
+    assert result["updated"] is True, result
+    assert real.pip.version("vector-trading") == "9.0.0"
+    assert real.pip.version("depa") == "2.0"
+
+
+@pytest.mark.slow
+def test_real_pip_refuses_a_substituted_dependency_and_changes_nothing(real: Any) -> None:
+    real.depa.unlink()
+    wheel_file(real.files, "depa", "2.0", body="SUBSTITUTED = True")
+    hub = release_with(real, real.lock)
+    with pytest.raises(DataError, match="pip failed") as caught:
+        updater.install_update(hub.http(), transport=hub.transport, run=real.pip)
+    assert "HASH" in str(caught.value).upper()
+    assert real.pip.version("vector-trading") is None
+    assert real.pip.version("depa") == "1.0"
+
+
+@pytest.mark.slow
+def test_real_pip_never_builds_an_sdist_dependency(real: Any) -> None:
+    marker = real.tmp / "built"
+    depb = sdist_file(real.files, marker)
+    hub = release_with(real, real.lock + lock_line("depb", "1.0", depb))
+    with pytest.raises(DataError, match="pip failed"):
+        updater.install_update(hub.http(), transport=hub.transport, run=real.pip)
+    assert not marker.exists()
+    assert real.pip.version("vector-trading") is None
+
+
+@pytest.mark.slow
+def test_real_pip_ignores_a_no_binary_setting(real: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PIP_NO_BINARY", ":all:")
+    hub = release_with(real, real.lock)
+    assert updater.install_update(hub.http(), transport=hub.transport, run=real.pip)["updated"]
+    assert real.pip.version("vector-trading") == "9.0.0"
+    assert real.pip.version("depa") == "2.0"
+
+
+@pytest.mark.slow
+def test_real_pip_with_a_target_setting_is_refused(
+    real: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PIP_TARGET", str(real.tmp / "elsewhere"))
+    hub = release_with(real, real.lock)
+    with pytest.raises(DataError, match="pip reported success, but this Python"):
+        updater.install_update(hub.http(), transport=hub.transport, run=real.pip)
+    assert real.pip.version("vector-trading") is None

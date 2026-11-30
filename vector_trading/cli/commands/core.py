@@ -17,7 +17,13 @@ update_app = typer.Typer(help="Check for and install a newer release.", no_args_
 _FORCE_CHECK = Annotated[bool, typer.Option("--force", help="Ignore the 15-minute cache.")]
 _FORCE_INSTALL = Annotated[
     bool,
-    typer.Option("--force", help="Ignore the cache and reinstall even when it is not newer."),
+    typer.Option(
+        "--force",
+        help=(
+            "Ask GitHub again; when the newest release is this version, reinstall it with its "
+            "pinned dependencies. Never installs an older version."
+        ),
+    ),
 ]
 _PRERELEASE = Annotated[bool, typer.Option("--prerelease", help="Include pre-releases.")]
 
