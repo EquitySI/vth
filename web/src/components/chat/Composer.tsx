@@ -4,7 +4,8 @@ import type { HarnessInfo, ModelInfo } from "../../api/commands";
 import { useI18n } from "../../lib/i18n";
 import { isReady } from "./harness";
 
-const pill = "input py-1 text-xs";
+// `.input` is plain CSS and sets the full width, so the pill sizes are forced.
+const pill = "input !w-auto max-w-[16rem] !py-1 text-xs";
 
 /** Harness choice: every harness is listed; one that is not ready is disabled with its reason. */
 export function HarnessPill({ items, value, onChange }: { items: HarnessInfo[]; value: string | null; onChange: (name: string) => void }) {
@@ -53,7 +54,7 @@ export function ModelPill({ models, value, onChange, custom, onCustom, source, n
           placeholder={t("chat.customModelPlaceholder")}
           value={custom}
           onChange={(e) => onCustom(e.target.value)}
-          className={`${pill} w-40`}
+          className={`${pill} !w-40`}
         />
       )}
       <button type="button" onClick={() => onCustom(custom === null ? "" : null)} className="text-[11px] text-accent underline">
@@ -132,7 +133,7 @@ export function Composer({ value, onChange, onSend, onStop, busy, disabled, cann
         />
         <div className="flex flex-col justify-end">
           {busy ? (
-            <button type="button" onClick={onStop} className="btn flex items-center gap-1 bg-bad px-3 py-2 text-xs text-white hover:bg-bad/80" title={t("botChat.stopGeneration")}>
+            <button type="button" onClick={onStop} className="btn flex items-center gap-1 !border-bad !bg-bad px-3 py-2 text-xs !text-white hover:!bg-bad/80" title={t("botChat.stopGeneration")}>
               <Square size={14} /> {t("botChat.stop")}
             </button>
           ) : (

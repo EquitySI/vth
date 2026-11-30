@@ -184,7 +184,7 @@ export function Chat() {
               placeholder={t("chat.search")}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="input w-full pl-8 text-xs"
+              className="input w-full !pl-8 text-xs"
             />
             {searchQuery && (
               <button type="button" className="absolute right-2 top-2 text-muted hover:text-fg" onClick={() => setSearchQuery("")} aria-label={t("chat.clearSearch")}>
@@ -264,7 +264,7 @@ export function Chat() {
               value={selectedBot}
               onChange={(e) => setSelectedBot(e.target.value)}
               disabled={Boolean(sessionId)}
-              className="input py-1 text-xs font-medium"
+              className="input !w-auto !py-1 text-xs font-medium"
             >
               <option value="father">{t("bots.chiefOfStaff")}</option>
               {otherEnabledBots.map((b) => (
