@@ -81,9 +81,7 @@ def test_a_syntax_error_gives_none() -> None:
 
 def test_a_file_that_raises_at_its_top_level_is_only_parsed(tmp_path: Path) -> None:
     marker = tmp_path / "ran"
-    text = (
-        f"open({str(marker)!r}, 'w').write('x')\nraise SystemExit(3)\n\n" + _alpha("quiet")
-    )
+    text = f"open({str(marker)!r}, 'w').write('x')\nraise SystemExit(3)\n\n" + _alpha("quiet")
     assert snap.alpha_names(text) == ["quiet"]
     assert not marker.exists()
 

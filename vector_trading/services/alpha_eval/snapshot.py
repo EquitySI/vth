@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 __all__ = [
-    "MAX_FILES",
     "MAX_BYTES",
+    "MAX_FILES",
     "Change",
     "RecordPlan",
     "Snapshot",
@@ -71,9 +71,7 @@ class RecordPlan:
 def _alpha_files(alphas_dir: Path) -> list[Path]:
     if not alphas_dir.is_dir():
         return []
-    return sorted(
-        p for p in alphas_dir.glob("*.py") if not p.name.startswith("_") and p.is_file()
-    )
+    return sorted(p for p in alphas_dir.glob("*.py") if not p.name.startswith("_") and p.is_file())
 
 
 def snapshot(alphas_dir: Path) -> Snapshot | None:
