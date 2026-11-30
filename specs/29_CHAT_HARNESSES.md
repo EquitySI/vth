@@ -310,7 +310,7 @@ Which turns are recorded:
 1. Only a turn that reached the driver on a known, detected and enabled harness. A usage error, an unknown session, a harness that is not detected or is disabled, and a bot or schedule refusal record nothing.
 2. A turn that ends with a result records `{ok: true, code: null, message: null}`.
 3. A failed turn records `ok: false` and `code`, the error code of the CLI's error envelope (for example `CONFIG_ERROR`); an error that is not a vth error records `INTERNAL`.
-4. A cancelled or interrupted turn changes nothing.
+4. A cancelled or interrupted turn changes nothing. A turn is also interrupted when vth cannot write a `delta` event, for example when the program reading `--ndjson` closes the pipe: the harness did not fail.
 
 `message` holds only wording written by vth, otherwise `null`; it is never prompt, output or CLI text. It is built again from this fixed list of sentences, the current harness id `<h>` and one bounded number `<n>` (`-?[0-9]{1,6}`, or `[0-9]{1,6}(.[0-9]{1,3})?` for seconds):
 - `Harness '<h>' exited with code <n>`
