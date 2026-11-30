@@ -162,10 +162,12 @@ vth live drift <connector>:<account> [--threshold-bps N] [--since ISO8601] [--li
 
 `vth live drift` reports how far the venue price at submit was from the decision bar's close, per order
 and per symbol, with an alert when a symbol's weighted slippage is above `--threshold-bps` (default 25).
-It only reads: the account's order audit and the paper state (`paper.sqlite3`, opened with SQLite
-`mode=ro`). It builds no connector service, reads no credential and calls no venue; a missing file is
-reported in `notes` and is not created. Venue fills are not stored, so implementation shortfall, fill
-rate, fee delta and tracking error read `unknown: fills not stored`, never `0`.
+It only reads: the account's order audit, its fill journal (the fills `vth connectors fills`, the web
+panel and the execution runtime already read, [11_connectors.md](11_connectors.md)) and the paper state
+(`paper.sqlite3`, opened with SQLite `mode=ro`). It builds no connector service, reads no credential and
+calls no venue; a missing file is reported in `notes` and is not created. A fill metric the stored fills
+cannot support reads `unknown: <reason>`, never `0`. With no fill journal the four read
+`unknown: fills not stored`.
 
 | Metric | Definition |
 |---|---|
@@ -176,10 +178,22 @@ rate, fee delta and tracking error read `unknown: fills not stored`, never `0`.
 | mean, weighted, worst (bps) | Over the measured orders: the plain mean, the mean weighted by `qty x decision price`, and the largest value. `null` when no order was measured. |
 | latency (ms) | The audit's `latency_ms` of the submits with `sent: true`: the guard, the touch read and the venue write until the acknowledgement. Median, p95 (nearest rank) and max. It is not time to fill. |
 | alert | A symbol alerts when its weighted slippage is above `threshold_bps` (default 25). The report is `alert` when any symbol alerts, `unknown` when no order was measured, else `ok`. |
-| implementation shortfall, fill rate, fee delta, tracking error | Always `null` with `fills.reason: "unknown: fills not stored"`: venue fills (price, quantity, fee) are not stored, and the command makes no venue call to fetch them. |
+| fills of an order | The fill journal's lines with its `client_order_id` (Spec 33 section 5.7), one per `fill_id` (the first line is kept). `filled qty` is their summed qty and `fill price` is `sum(qty x price) / filled qty`, rounded half-even to 12 places. Arithmetic is `Decimal` (50 digits, half-even); bps and rates are rounded to 4 places. |
+| claim | Read only through `FillJournal.state()`, before and after the fills; when the two differ the read is retried, and after 3 tries the claim is void. `fake`, `okx`, `bybit` and `dnse` claim every fill with `at` in [`since`, `read_through`]; `since: null` is the whole history on `fake` only. `binance` and other connectors never claim. A damaged, cut or edited journal empties the state: it claims nothing and none of its fills is used, so every sent order is `not_read`. A journal over 64 MiB is not read. |
+| fill state | Per sent order (`null` when not sent): `filled` when the filled qty equals the order qty; else `partial` (filled qty above 0) or `unfilled` when the claim covers the order and is settled; else `not_read` with `fill_unknown_reason`. Covered: the order and all its fills are at or after `since`. Settled: `read_through` is at least 60 s after the order's audit time. An order whose fills exceed its qty, have another symbol or side, or whose id was sent more than once (not counting `duplicate: true` answers) is `not_read`. A resting order can still fill after it shows `partial` or `unfilled`. |
+| implementation shortfall (bps) | `side x (fill price - decision) / decision x 10000` over the filled part; positive is a cost. The summary and each symbol take the mean weighted by `filled qty x decision`. |
+| fill rate | `sum(min(filled qty, qty)) / sum(qty)` over the sent orders. |
+| fee delta (bps) | `sum(fee) / sum(qty x price) x 10000` minus the expected rate of the newest paper session's profile (`taker_fee_bps` for `MARKET`, `maker_fee_bps` for `LIMIT`); the summary is weighted by fill notional. A fee counts in the profile's `currency`, as `fee x price` when paid in the symbol's base asset, or as 0 when it is 0; any other currency is `fee paid in <currency>`, never converted. Only a profile id is resolved; a path stored in a session is not opened. |
+| tracking error (bps) | The sample standard deviation (n - 1) across decision bars of each bar's weighted shortfall; `null` below 2 bars. |
+| unknown | A summary or symbol value is `null`, with its reason in `fills.reasons`, when any of its sent orders is `not_read` (counted in `fills.orders_not_read`) or any filled order lacks the value: never a mean over the rest, never `0`. Per-order values stay for the orders that are read. `fills.state` is `unknown` with no journal (the v1 block of six keys), `read` when the claim holds, is settled for the newest sent order and leaves no sent order `not_read`, else `stale` with `reason` and, when a read can help, `next`: the `vth connectors fills` command that reads on from the stored cursor. |
 
 The gateway, the web UI's Paper page and the phone may run it, as they may run `connectors fills`.
 `--db` reads another paper file, so only a person at the terminal may pass it; the phone's rule has no
 `--db` and the Father may not set it. `GET /api/v1/live/drift?account=<connector>:<account>` returns the
 same data in local mode only. Output: `vt.live.drift.v1` ([07_json_schemas.md](07_json_schemas.md)
 §4.46).
+
+When `fills` is `stale`, run the `next` command it prints (for example
+`vth connectors fills fake:main --since 3`) until the page is empty, then run `vth live drift` again. An
+account whose fills nobody reads, such as one used only by `vth live run`, stays `stale`. On `binance`
+the fills are never claimed complete, so only fully filled orders are measured there.
