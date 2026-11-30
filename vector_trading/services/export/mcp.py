@@ -1,10 +1,12 @@
-"""The MCP endpoint of the export (Spec 38 section 7): JSON-RPC messages and seven read-only tools.
+"""The MCP endpoint of the export (Spec 38 section 7): JSON-RPC messages, seven read-only tools
+and, for a key with an act grant on a local connection, the four acting tools of ``mcp_act``.
 
 :func:`handle` takes one parsed JSON body, the MCP request headers and the caller's export key,
 and returns the HTTP status and the JSON answer. It serves the modern era (2026-07-28, version
 in ``_meta`` on every request) and the legacy ``initialize`` era without any session state.
-The tools read only through the feed and its sources; no tool writes, calls a venue or builds a
-path from its input. No web type is used here.
+The read-only tools read only through the feed and its sources; they write nothing. The acting
+tools write only to the act store. No tool calls a venue or builds a path from its input. No web
+type is used here.
 """
 
 from __future__ import annotations
@@ -19,8 +21,11 @@ from typing import Any, Final
 
 from vector_trading.connectors.errors import ConnectorConfigError
 from vector_trading.connectors.service import AccountRef
+from vector_trading.services.export import mcp_act
+from vector_trading.services.export.act import ActStore
 from vector_trading.services.export.events import TOPICS, Change, ExportEvent
 from vector_trading.services.export.feed import Feed, Source
+from vector_trading.services.export.mcp_act import Caller
 from vector_trading.services.export_keys import ExportKey
 
 __all__ = [
@@ -29,6 +34,7 @@ __all__ = [
     "SERVER_NAME",
     "SUPPORTED",
     "TOOL_NAMES",
+    "Caller",
     "handle",
 ]
 
@@ -332,8 +338,29 @@ _BY_NAME: Final = {tool.name: tool for tool in _TOOLS}
 TOOL_NAMES: Final = tuple(tool.name for tool in _TOOLS)
 
 
-def _listed(key: ExportKey) -> list[dict[str, Any]]:
-    return [tool.definition() for tool in _TOOLS if tool.topic is None or tool.topic in key.topics]
+@dataclass(frozen=True)
+class _Request:
+    """The caller of one message: its key, the feed, and the act store and connection."""
+
+    key: ExportKey
+    feed: Feed
+    act: ActStore | None
+    caller: Caller | None
+
+    def acting(self) -> bool:
+        return mcp_act.listed(self.key, self.act, self.caller)
+
+
+def _listed(req: _Request) -> list[dict[str, Any]]:
+    topics = req.key.topics
+    tools = [tool.definition() for tool in _TOOLS if tool.topic is None or tool.topic in topics]
+    if req.acting():
+        tools.extend(mcp_act.definitions())
+    return tools
+
+
+def _instructions(req: _Request) -> str:
+    return f"{INSTRUCTIONS} {mcp_act.ACT_INSTRUCTIONS}" if req.acting() else INSTRUCTIONS
 
 
 def _content(payload: dict[str, Any], is_error: bool) -> dict[str, Any]:
@@ -349,23 +376,36 @@ def _error_content(message: str) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": message}], "isError": True}
 
 
-def _call(params: Mapping[str, Any], key: ExportKey, feed: Feed) -> dict[str, Any]:
+def _act_call(name: str, raw: Any, req: _Request) -> dict[str, Any]:
+    try:
+        return mcp_act.call(name, raw, req.key, req.act, req.caller)
+    except mcp_act.InvalidArguments as error:
+        raise _invalid(str(error)) from None
+    except Exception as exc:
+        logger.warning("export MCP tool %s failed: %s", name, type(exc).__name__)
+        return _error_content("the tool could not complete; nothing was sent")
+
+
+def _call(params: Mapping[str, Any], req: _Request) -> dict[str, Any]:
+    key = req.key
     name = params.get("name")
     if not isinstance(name, str):
         raise _invalid("name must be a string")
-    tool = _BY_NAME.get(name)
-    if tool is None:
-        raise _invalid("unknown tool")
     raw = params.get("arguments")
     if raw is None:
         raw = {}
+    if name in mcp_act.ACT_TOOL_NAMES:
+        return _act_call(name, raw, req)
+    tool = _BY_NAME.get(name)
+    if tool is None:
+        raise _invalid("unknown tool")
     if not isinstance(raw, dict):
         raise _invalid("arguments must be an object")
     try:
         if tool.topic is not None:
             _require(key, tool.topic)
         args = _arguments(raw, tool.fields)
-        payload = tool.run(key, feed, args)
+        payload = tool.run(key, req.feed, args)
     except _Denied as denied:
         return _error_content(f"this key does not allow topic {denied.topic}")
     except _RpcError:
@@ -430,8 +470,7 @@ def _modern(
     method: str,
     params: Mapping[str, Any],
     headers: Mapping[str, str],
-    key: ExportKey,
-    feed: Feed,
+    req: _Request,
     server_version: str,
 ) -> dict[str, Any]:
     header_version = headers.get("mcp-protocol-version")
@@ -453,7 +492,7 @@ def _modern(
             "resultType": "complete",
             "supportedVersions": list(SUPPORTED),
             "capabilities": _capabilities(),
-            "instructions": INSTRUCTIONS,
+            "instructions": _instructions(req),
             "ttlMs": 0,
             "cacheScope": "private",
             "_meta": meta_out,
@@ -461,13 +500,13 @@ def _modern(
     if method == "tools/list":
         return {
             "resultType": "complete",
-            "tools": _listed(key),
+            "tools": _listed(req),
             "ttlMs": 0,
             "cacheScope": "private",
             "_meta": meta_out,
         }
     if method == "tools/call":
-        return {"resultType": "complete", **_call(params, key, feed), "_meta": meta_out}
+        return {"resultType": "complete", **_call(params, req), "_meta": meta_out}
     raise _RpcError(404, METHOD_NOT_FOUND, "method not found")
 
 
@@ -475,8 +514,7 @@ def _legacy(
     method: str,
     params: Mapping[str, Any],
     headers: Mapping[str, str],
-    key: ExportKey,
-    feed: Feed,
+    req: _Request,
     server_version: str,
 ) -> dict[str, Any]:
     version = headers.get("mcp-protocol-version", NO_HEADER_VERSION)
@@ -489,14 +527,14 @@ def _legacy(
             "protocolVersion": asked if legacy else LEGACY_DEFAULT,
             "capabilities": _capabilities(),
             "serverInfo": _server_info(server_version),
-            "instructions": INSTRUCTIONS,
+            "instructions": _instructions(req),
         }
     if method == "ping":
         return {}
     if method == "tools/list":
-        return {"tools": _listed(key)}
+        return {"tools": _listed(req)}
     if method == "tools/call":
-        return _call(params, key, feed)
+        return _call(params, req)
     raise _RpcError(200, METHOD_NOT_FOUND, "method not found")
 
 
@@ -513,11 +551,18 @@ def handle(
     key: ExportKey,
     feed: Feed,
     server_version: str,
+    *,
+    act: ActStore | None = None,
+    caller: Caller | None = None,
 ) -> tuple[int, dict[str, Any] | None]:
     """The HTTP status and JSON answer of one parsed message; ``None`` means 202 with no body.
 
     ``headers`` maps the lower-case names ``mcp-protocol-version``, ``mcp-method`` and
     ``mcp-name`` to their values; any other entry is ignored, ``Mcp-Session-Id`` included.
+
+    ``act`` and ``caller`` enable the acting tools (Spec 38 section 7.4.4): they are listed
+    only with a store, a local caller without ``Origin`` and an active grant of the key. With
+    the defaults the list is the seven read-only tools, and an acting call is refused.
     """
     if isinstance(body, list):
         error = _RpcError(400, INVALID_REQUEST, "batches are not supported")
@@ -540,7 +585,7 @@ def handle(
         return 202, None
     serve = _modern if _is_modern(params, headers) else _legacy
     try:
-        result = serve(method, params, headers, key, feed, server_version)
+        result = serve(method, params, headers, _Request(key, feed, act, caller), server_version)
     except _RpcError as error:
         return error.status, _error_response(request_id, error)
     return 200, _response(request_id, result)
