@@ -1,5 +1,5 @@
 import { Bot as BotIcon, Check, Copy, RotateCcw } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import type { ChatMessage } from "../../api/commands";
 import { useI18n } from "../../lib/i18n";
 import { parseMarkdownBlocks } from "../../lib/markdown";
@@ -119,10 +119,12 @@ export interface TranscriptProps {
   /** Shown when there is nothing to read yet. */
   empty?: ReactNode;
   loading?: ReactNode;
+  /** Shown right after a stored message, such as the evaluation of the turn it answered. */
+  after?: (message: ChatMessage) => ReactNode;
 }
 
 /** The turns of a session: the stored messages, then the turn in flight. */
-export function Transcript({ messages, turn, onRetry, empty, loading }: TranscriptProps) {
+export function Transcript({ messages, turn, onRetry, empty, loading, after }: TranscriptProps) {
   const { t } = useI18n();
   const scroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -147,19 +149,21 @@ export function Transcript({ messages, turn, onRetry, empty, loading }: Transcri
         ) : null)}
       {!loading &&
         messages.map((m) => (
-          <Bubble
-            key={m.id}
-            role={m.role}
-            meta={
-              <>
-                <span className="font-semibold uppercase">{m.role}</span>
-                <span>{new Date(m.created_at).toLocaleTimeString()}</span>
-                {m.usage && typeof m.usage.total_tokens === "number" && <span>{t("chat.tokens", { n: m.usage.total_tokens })}</span>}
-              </>
-            }
-          >
-            {m.role === "user" ? m.content : <MessageBody content={m.content} />}
-          </Bubble>
+          <Fragment key={m.id}>
+            <Bubble
+              role={m.role}
+              meta={
+                <>
+                  <span className="font-semibold uppercase">{m.role}</span>
+                  <span>{new Date(m.created_at).toLocaleTimeString()}</span>
+                  {m.usage && typeof m.usage.total_tokens === "number" && <span>{t("chat.tokens", { n: m.usage.total_tokens })}</span>}
+                </>
+              }
+            >
+              {m.role === "user" ? m.content : <MessageBody content={m.content} />}
+            </Bubble>
+            {after?.(m)}
+          </Fragment>
         ))}
       {turn && liveTurn && !promptStored && <Bubble role="user">{turn.prompt}</Bubble>}
       {turn?.notice && (

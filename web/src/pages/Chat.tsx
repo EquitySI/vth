@@ -21,6 +21,7 @@ import { Transcript } from "../components/chat/Transcript";
 import { useChatTurn } from "../components/chat/useChatTurn";
 import { Page } from "../components/Layout";
 import { useI18n } from "../lib/i18n";
+import { EvalDeltaCard } from "../components/evals/EvalDeltaCard";
 
 export function Chat() {
   const { t, locale } = useI18n();
@@ -284,6 +285,7 @@ export function Chat() {
             messages={sessionId ? sessionDetail?.messages ?? [] : []}
             turn={turn}
             onRetry={turn ? () => sendText(turn.prompt) : undefined}
+            after={(m) => (m.role === "assistant" ? <EvalDeltaCard sessionId={sessionId} messageId={m.id} /> : null)}
             empty={
               <div className="flex h-full flex-col items-center justify-center text-center text-muted">
                 <Bot size={40} className="mb-2 text-line" />

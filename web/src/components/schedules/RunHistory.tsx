@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { errorText } from "../../api/cli";
 import { type RunInfo, scheduleRuns } from "../../api/schedules";
+import { EvalCell } from "../evals/EvalDeltaCard";
 import { useI18n } from "../../lib/i18n";
 import { formatLocalTime } from "./TriggerPicker";
 import { RunStatusBadge } from "./ScheduleStatusBadge";
@@ -57,6 +58,7 @@ export function RunHistory({ bot, scheduleId }: RunHistoryProps) {
                 <th scope="col">{t("schedules.colDuration")}</th>
                 <th scope="col">{t("schedules.session")}</th>
                 <th scope="col">{t("schedules.colError")}</th>
+                <th scope="col">{t("evals.col")}</th>
               </tr>
             </thead>
             <tbody>
@@ -84,6 +86,9 @@ export function RunHistory({ bot, scheduleId }: RunHistoryProps) {
                     ) : (
                       "-"
                     )}
+                  </td>
+                  <td className="text-xs">
+                    <EvalCell sessionId={run.session_id} messageId={run.message_id} />
                   </td>
                 </tr>
               ))}

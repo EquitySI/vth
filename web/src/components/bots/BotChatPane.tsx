@@ -10,6 +10,7 @@ import { SessionList } from "../chat/SessionList";
 import { Transcript } from "../chat/Transcript";
 import { useChatTurn } from "../chat/useChatTurn";
 import { Loading } from "../ui";
+import { EvalDeltaCard } from "../evals/EvalDeltaCard";
 
 export interface BotChatPaneProps {
   bot: BotInfo;
@@ -148,6 +149,7 @@ export function BotChatPane({ bot }: BotChatPaneProps) {
           messages={sessionId ? messages : []}
           turn={turn}
           onRetry={turn ? () => sendText(turn.prompt) : undefined}
+          after={(m) => (m.role === "assistant" ? <EvalDeltaCard sessionId={sessionId} messageId={m.id} /> : null)}
           loading={detailQuery.isLoading && sessionId ? <Loading label={t("botChat.loadingMessages")} /> : undefined}
           empty={
             <div className="flex h-full flex-col items-center justify-center text-center text-muted">

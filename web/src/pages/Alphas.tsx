@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { errorText } from "../api/client";
 import { useLibrary } from "../api/hooks";
 import { Dossier } from "../components/alphas/Dossier";
+import { AutoEvalSwitch } from "../components/evals/EvalDeltaCard";
 import { Library } from "../components/alphas/Library";
 import { PoolPanel } from "../components/alphas/PoolPanel";
 import { Page } from "../components/Layout";
@@ -51,6 +52,7 @@ export function Alphas() {
           <span className="flex items-center gap-2 text-muted">{t("alphas.inPool", { n: pool.length })}<button className="chip on" onClick={() => q.set({ tab: "pool" })}>{t("alphas.compare")}</button><button className="chip" onClick={() => setPool([])}>{t("shared.clear")}</button></span>
         )}
       </div>
+      <AutoEvalSwitch />
       {lib.isLoading && <Loading label={t("shared.loading")} />}
       {lib.isError && <pre className="whitespace-pre-wrap text-bad">{errorText(lib.error)}</pre>}
       {lib.data && tab === "library" && <Library rows={rows} pool={pool} onPool={setPool} onOpen={(n) => q.set({ open: n })} />}
