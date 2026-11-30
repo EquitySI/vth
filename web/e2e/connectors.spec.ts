@@ -68,25 +68,66 @@ test("connectors: one-step and two-step wizards, dry run, and the live guard", a
   await expect(page.getByText("Buying power")).toBeVisible();
   await expect(page.getByRole("list", { name: "Doctor checks" })).toBeVisible();
   const ticket = page.getByRole("region", { name: "Order ticket" });
-  await ticket.getByLabel("Symbol").selectOption({ index: 1 });
+  await ticket.getByLabel("Symbol").selectOption("BTCUSDT");
   await ticket.getByLabel("Quantity").fill("0.01");
-  await ticket.getByLabel("Reference price").fill("1000");
+  await expect(ticket.getByLabel("Reference price")).toHaveCount(0);
   await ticket.getByRole("button", { name: "Dry run" }).click();
-  await expect(ticket.getByText("would_submit: false")).toBeVisible(); // no cap yet
+  await expect(ticket.getByText("would_submit: false")).toBeVisible(); // no cap and no caps currency yet
+  // the fake's touch is 31000 ± 5 ticks: a BUY MARKET is valued at the ask, exactly
+  await expect(ticket.getByTestId("order-price")).toHaveText("31000.05");
+  await expect(ticket.getByTestId("price-source")).toHaveText("venue ask");
+  await expect(ticket.getByTestId("order-value")).toHaveText("310.0005");
+  await expect(ticket.getByTestId("risk-currency")).toHaveText("none set");
+  await expect(ticket.getByTestId("caps-currency-reason")).toBeVisible();
 
-  // live submit is blocked until enable
+  // live submit is blocked until enable, which needs a stated caps currency
   await expect(ticket.getByRole("button", { name: "Send live…" })).toBeDisabled();
+  await expect(page.getByTestId("caps-currency")).toHaveText(/no caps currency/);
   await page.getByRole("button", { name: "Enable live…" }).click();
-  const enable = page.getByRole("dialog");
+  let enable = page.getByRole("dialog");
   await expect(enable.getByRole("button", { name: "Enable" })).toBeDisabled();
   await enable.getByLabel("Account name").fill("e2e-one");
   await enable.getByLabel("Max order value").fill("1000");
+  await expect(enable.getByLabel("Caps currency")).toHaveValue("");
+  await expect(enable.getByRole("button", { name: "Enable" })).toBeDisabled();
+  await enable.getByLabel("Caps currency").fill("usd");
+  await expect(enable.getByLabel("Caps currency")).toHaveValue("USD");
+  await enable.screenshot({ path: `${SHOTS}/enable-caps-currency.png` });
   await enable.getByRole("button", { name: "Enable" }).click();
   await expect(page.getByText("cap 1000")).toBeVisible();
+  await expect(page.getByTestId("caps-currency")).toHaveText("caps in USD");
+
+  // a symbol quoted in another currency than the caps is never sent: nothing is converted
+  await ticket.getByRole("button", { name: "Dry run" }).click();
+  await expect(ticket.getByText("would_submit: false")).toBeVisible();
+  await expect(ticket.getByTestId("caps-currency-reason")).toHaveText(/not quoted in USD/);
+  await expect(ticket.getByTestId("order-value")).toHaveText("310.0005 USD");
+  await expect(ticket.getByRole("button", { name: "Send live…" })).toBeDisabled();
+
+  await page.getByRole("button", { name: "Enable live…" }).click();
+  enable = page.getByRole("dialog");
+  await expect(enable.getByLabel("Caps currency")).toHaveValue("");
+  await enable.getByLabel("Account name").fill("e2e-one");
+  await enable.getByLabel("Max order value").fill("1000");
+  await enable.getByLabel("Caps currency").fill("USDT");
+  await enable.getByRole("button", { name: "Enable" }).click();
+  await expect(page.getByTestId("caps-currency")).toHaveText("caps in USDT");
   await ticket.getByRole("button", { name: "Dry run" }).click();
   await expect(ticket.getByText("would_submit: true")).toBeVisible();
+  await expect(ticket.getByTestId("order-value")).toHaveText("310.0005 USDT");
+  await expect(ticket.getByTestId("risk-cap")).toHaveText("1000 USDT");
+  await ticket.screenshot({ path: `${SHOTS}/ticket-trusted-value.png` });
+
+  // a changed ticket drops the check until it is dry run again
+  await ticket.getByLabel("Quantity").fill("0.02");
+  await expect(ticket.getByText(/would_submit/)).toHaveCount(0);
+  await expect(ticket.getByRole("button", { name: "Send live…" })).toBeDisabled();
+  await ticket.getByRole("button", { name: "Dry run" }).click();
+  await expect(ticket.getByTestId("order-value")).toHaveText("620.001 USDT");
+
   await ticket.getByRole("button", { name: "Send live…" }).click();
   const confirm = page.getByRole("dialog");
+  await expect(confirm.getByTestId("order-value")).toHaveText("620.001 USDT");
   await expect(confirm.getByRole("button", { name: "Send live" })).toBeDisabled();
   await confirm.getByLabel("Account name").fill("e2e-one");
   await confirm.getByRole("button", { name: "Send live" }).click();
