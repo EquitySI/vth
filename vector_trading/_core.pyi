@@ -59,6 +59,7 @@ __all__ = [
     "VectorTradingError",
     "__version__",
     "_alpha_eval",
+    "_datetime_ns",
     "_panel_from_columns",
     "errors",
     "metrics_catalog",
@@ -773,6 +774,7 @@ class DataFrame:
     @property
     def loc(self) -> NoReturn: ...
 
+def _datetime_ns(df: DataFrame) -> list[int | None]: ...
 @overload
 def _panel_from_columns(columns: Mapping[str, list[Any]]) -> DataFrame: ...
 @overload
