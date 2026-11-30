@@ -110,6 +110,7 @@ from vector_trading.connectors.models import (
 from vector_trading.connectors.send_journal import (
     Reservation,
     SendJournal,
+    counted_sends,
     reservations,
     same_order,
     stored_ack,
@@ -285,6 +286,16 @@ class _Attempt:
         }
     )
     sent: bool = False
+
+
+@dataclass(frozen=True)
+class _Holdings:
+    """What the guard reads under the account lock (section 5.6)."""
+
+    held: dict[str, Reservation]
+    sends: list[Reservation]
+    damaged: list[DamagedLine]
+    journal: dict[str, Reservation]
 
 
 class _GuardFailed(Exception):
@@ -540,14 +551,8 @@ class ConnectorService:
         ref = AccountRef.parse(target)
         return SendJournal(self.root / f"{ref.connector}-{ref.account}.sends.jsonl")
 
-    def _held(self, ref: AccountRef) -> dict[str, Reservation]:
-        """Every id this home ever handed to the connector; ``CONNECTOR_CONFIG`` when unusable."""
-        return self._holdings(ref)[0]
-
-    def _holdings(
-        self, ref: AccountRef
-    ) -> tuple[dict[str, Reservation], list[DamagedLine], dict[str, Reservation]]:
-        """The held ids, the damaged audit lines no person has checked, and the journal.
+    def _holdings(self, ref: AccountRef) -> _Holdings:
+        """The held ids, the sends the caps count, unchecked damaged audit lines, the journal.
 
         An id still readable in a damaged line is held too, checked or not (section 5.6).
         """
@@ -558,7 +563,7 @@ class ConnectorService:
             for order_id in line.ids:
                 held.setdefault(order_id, Reservation(order_id, "", None, None))
         damaged = unchecked(scan, self._checked_path(ref)) if scan.damaged else []
-        return held, damaged, journal
+        return _Holdings(held, counted_sends(journal, scan.rows), damaged, journal)
 
     def _checked_path(self, ref: AccountRef) -> Path:
         """``<connector>-<account>.audit-checked.jsonl``: written by hand only, never by code."""
@@ -1090,31 +1095,22 @@ class ConnectorService:
 
     def _sent_today(self, target: str, now: datetime) -> tuple[set[str], Decimal]:
         """Ids handed to the venue today (UTC) and their summed value, as the caps count them."""
-        ids, total, _ = self._held_today(self._held(AccountRef.parse(target)), now)
-        return ids, total
+        today = self._sends_today(self._holdings(AccountRef.parse(target)).sends, now)
+        return {item.client_order_id for item in today}, self._sum(today)[0]
 
     @staticmethod
-    def _held_today(
-        held: Mapping[str, Reservation], now: datetime
-    ) -> tuple[set[str], Decimal, bool]:
-        """Ids handed to the venue today (UTC), their summed value and whether one has none.
-
-        Every reserved id counts, whatever its outcome: one killed mid-send or never answered
-        too. The sum is exact (``valuation.exact_sum``): ``InexactValue`` when it would round.
-        """
+    def _sends_today(sends: list[Reservation], now: datetime) -> list[Reservation]:
+        """The sends of today (UTC). Every send counts, whatever its outcome: one killed
+        mid-send or never answered too, and each resend an older release made."""
         day = format_audit_timestamp(now)[:10]
-        ids: set[str] = set()
-        values: list[Decimal] = []
-        unvalued = False
-        for order_id, item in held.items():
-            if not item.at.startswith(day):
-                continue
-            ids.add(order_id)
-            if item.order_value is None:
-                unvalued = True
-            else:
-                values.append(item.order_value)
-        return ids, valuation.exact_sum(values), unvalued
+        return [item for item in sends if item.at.startswith(day)]
+
+    @staticmethod
+    def _sum(sends: list[Reservation]) -> tuple[Decimal, bool]:
+        """The summed value and whether a send has none; exact (``valuation.exact_sum``),
+        ``InexactValue`` when it would round."""
+        values = [item.order_value for item in sends if item.order_value is not None]
+        return valuation.exact_sum(values), len(values) < len(sends)
 
     async def submit(
         self,
@@ -1441,11 +1437,13 @@ class ConnectorService:
             )
 
         try:
-            held, damaged, journal = self._holdings(ref)
+            holdings = self._holdings(ref)
         except ConnectorConfigError as error:
             check(error.field or "send_journal", False, str(error), error)
             return
-        sent_ids, sent_value, unvalued = self._held_today(held, self._clock())
+        held, damaged, journal = holdings.held, holdings.damaged, holdings.journal
+        today = self._sends_today(holdings.sends, self._clock())
+        sent_value, unvalued = self._sum(today)
         repeat = request.client_order_id in held
         if damaged and request.client_order_id not in journal:
             refusal = damage_refusal(
@@ -1453,7 +1451,7 @@ class ConnectorService:
             )
             check("order_audit", False, f"{len(damaged)} damaged audit line(s)", refusal)
         if document.max_orders_per_day is not None:
-            count = len(sent_ids) + (0 if repeat else 1)
+            count = len(today) + (0 if repeat else 1)
             check(
                 "max_orders_per_day",
                 count <= document.max_orders_per_day,
@@ -1527,17 +1525,18 @@ class ConnectorService:
         """
         order_id = request.client_order_id
         try:
-            held, damaged, journal = self._holdings(ref)
+            holdings = self._holdings(ref)
         except ConnectorConfigError as error:
             check(error.field or "send_journal", False, str(error), error)
             return None
-        if damaged and order_id not in journal:
+        damaged = holdings.damaged
+        if damaged and order_id not in holdings.journal:
             refusal = damage_refusal(
                 self.audit(ref.key).path, self._checked_path(ref), order_id, damaged
             )
             check("order_audit", False, f"{len(damaged)} damaged audit line(s)", refusal)
             return None
-        first = held.get(order_id)
+        first = holdings.held.get(order_id)
         if first is None:
             try:
                 self.send_journal(ref.key).reserve(
