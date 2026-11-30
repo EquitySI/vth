@@ -62,7 +62,10 @@ Re-running the `publish` job can create a second draft for the same tag; delete 
 ## Keeping the lock
 
 `vth-requirements.txt` pins every runtime dependency of `pyproject.toml` for every system and
-Python from 3.11 on, wheels only, with the SHA256 of every file. `make lock` makes it with
+Python from 3.11 on, with the SHA256 of every file of each pinned version, source packages
+included: `uv` resolves with `--only-binary :all:`, which does not leave their hashes out. It is the
+update that asks pip for wheels only (the user's own pip settings can change that:
+[`../SECURITY.md`](../SECURITY.md), "Verify a release"). `make lock` makes the file with
 [uv](https://docs.astral.sh/uv/), which must be on `PATH`.
 
 - Run `make lock` whenever the `dependencies` or `requires-python` of `pyproject.toml` change, and

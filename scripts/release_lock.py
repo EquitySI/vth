@@ -6,12 +6,12 @@ Usage, from anywhere (``make lock`` runs it):
     python3 scripts/release_lock.py              # keep the existing pins where they still fit
     python3 scripts/release_lock.py --upgrade    # take the newest versions (make lock UPGRADE=1)
 
-It runs ``uv pip compile`` on ``pyproject.toml`` for every system and Python from 3.11 on, wheels
-only, with the SHA256 of every file, checks the result with the grammar the update accepts and puts
-three comment lines on top: what the file is, that it is generated, and the digest of the
-``[project]`` dependencies it was made from (the tests compare that digest). Needs ``uv`` on
-``PATH``; ``UV_*`` and ``PIP_*`` variables are not passed on. Exits 0 when written, 1 when the
-result is refused and 2 without uv or on a failed resolution.
+It runs ``uv pip compile --only-binary :all:`` on ``pyproject.toml`` for every system and Python
+from 3.11 on, with the SHA256 of every file of each pinned version (source packages too), checks the
+result with the grammar the update accepts and puts three comment lines on top: what the file is,
+that it is generated, and the digest of the ``[project]`` dependencies it was made from (the tests
+compare that digest). Needs ``uv`` on ``PATH``; ``UV_*`` and ``PIP_*`` variables are not passed on.
+Exits 0 when written, 1 when the result is refused and 2 without uv or on a failed resolution.
 """
 
 from __future__ import annotations
