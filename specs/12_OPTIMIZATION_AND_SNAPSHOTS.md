@@ -372,7 +372,7 @@ CREATE INDEX runs_created ON runs(created DESC);
 CREATE TABLE run_series (
     run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     name TEXT NOT NULL,                  -- 'equity' | 'trades' | 'positions' | 'steps'
-    payload BLOB NOT NULL,               -- zlib-compressed JSON
+    payload BLOB NOT NULL,               -- zlib-compressed JSON (version 3: see below)
     PRIMARY KEY (run_id, name)
 );
 ```
@@ -426,6 +426,24 @@ CREATE TABLE run_artifacts (
 
 CREATE INDEX idx_steps_run_rank ON run_steps(run_id, rank);
 ```
+
+**Version 3, built (D-105).** It only adds two nullable `run_series` columns; no row is rewritten,
+and the upgrade first copies the file to `<file>.v2.bak` like every upgrade.
+
+```sql
+ALTER TABLE run_series ADD COLUMN format TEXT;  -- 'parquet+zstd' | 'json+zlib'; NULL = json+zlib
+ALTER TABLE run_series ADD COLUMN chart BLOB;   -- the chart index of an equity table, or NULL
+```
+
+A series that is a table (a dict of text names to lists of one length, at least one row, the
+values of each list other than `null` all of one type among float, int, bool and text, and the
+integers within 64 bits) is stored as Parquet with zstd, written and read with Python polars; it
+reads back as exactly the values stored. Anything else (the `steps` list, mixed types, nested
+values) stays zlib-compressed JSON, byte for byte as before. A run stored before version 3 keeps
+its rows with `format` NULL and reads as before. An equity table of at least 16,384 rows whose
+`equity` column is float or int without NaN also stores `chart`: Parquet of the rows each block
+of 64 rows keeps under the downsampling rule of Spec 26 rule 8 (at most four per block), with
+the columns `__row` and `__block`. An unknown `format` raises `StoreError`.
 
 Where a run's data lives from version 2 on (contract, not built; today only the two `run_series`
 rows apply):

@@ -20,7 +20,7 @@ from vector_trading.server.schemas import (
     RunModel,
 )
 from vector_trading.services import backtest as backtest_service
-from vector_trading.services.series import downsample
+from vector_trading.services.series import downsample, thin, thin_chart
 from vector_trading.services.store import new_run_id
 
 router = APIRouter()
@@ -102,10 +102,15 @@ def equity(
     ctx: Context = Depends(get_context),
 ) -> dict[str, list[Any]]:
     _run(ctx, run_id)
-    series = ctx.store.get_series(run_id, "equity")
-    if series is None:
+    chart = ctx.store.get_series_chart(run_id, "equity")
+    if chart is not None:
+        thinned = thin_chart(chart, max_points)
+        if thinned is not None:
+            return thinned
+    found = ctx.store.get_series_table(run_id, "equity")
+    if found is None:
         raise AlphaNotFoundError(f"run '{run_id}' has no equity series.")
-    return downsample(series, "equity", max_points)
+    return thin(found, "equity", max_points)
 
 
 @router.get("/runs/{run_id}/trades", tags=["runs"])

@@ -1,5 +1,6 @@
-"""Stored run series (``Store.finish_run``): each one the zlib of its JSON, the same bytes as
-compressing them one by one, stored in the order given and rolled back with the run update."""
+"""Stored run series (``Store.finish_run``): a table as Parquet that reads back exactly, any other
+series the zlib of its JSON, the same bytes as compressing them one by one, stored in the order
+given and rolled back with the run update."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from vector_trading.services.series import JSON, PARQUET
 from vector_trading.services.store import Store
 
 SERIES: dict[str, Any] = {
@@ -30,12 +32,24 @@ def one_by_one(series: dict[str, Any]) -> dict[str, bytes]:
     return {name: zlib.compress(json.dumps(p).encode("utf-8"), 6) for name, p in series.items()}
 
 
+#: The series of ``SERIES`` that are tables, stored as Parquet; the others stay zlib JSON.
+TABLES = {"equity", "positions"}
+
+
 def stored(path: Path, run_id: str) -> list[tuple[str, bytes]]:
     with sqlite3.connect(path) as db:
         rows = db.execute(
             "SELECT name, payload FROM run_series WHERE run_id=? ORDER BY rowid", (run_id,)
         )
         return [(name, bytes(payload)) for name, payload in rows]
+
+
+def formats(path: Path, run_id: str) -> list[tuple[str, str]]:
+    with sqlite3.connect(path) as db:
+        rows = db.execute(
+            "SELECT name, format FROM run_series WHERE run_id=? ORDER BY rowid", (run_id,)
+        )
+        return [(name, fmt) for name, fmt in rows]
 
 
 @pytest.fixture
@@ -49,10 +63,15 @@ def test_each_series_is_stored_as_compressing_it_alone_in_the_given_order(
     store: Store, tmp_path: Path
 ) -> None:
     store.finish_run("r_series01", "succeeded", 5, series=SERIES)
+    path = tmp_path / "runs.sqlite3"
     expected = one_by_one(SERIES)
-    assert stored(tmp_path / "runs.sqlite3", "r_series01") == list(expected.items())
+    assert [name for name, _ in stored(path, "r_series01")] == list(SERIES)
+    assert formats(path, "r_series01") == [(n, PARQUET if n in TABLES else JSON) for n in SERIES]
+    for name, blob in stored(path, "r_series01"):
+        if name not in TABLES:
+            assert blob == expected[name]
     for name, payload in SERIES.items():
-        assert store.get_series("r_series01", name) == payload
+        assert repr(store.get_series("r_series01", name)) == repr(payload)
 
 
 def test_a_series_that_is_not_json_stores_nothing_of_the_run(store: Store, tmp_path: Path) -> None:
@@ -99,5 +118,7 @@ def test_a_run_stored_while_the_process_shuts_down_keeps_its_series(
     assert done.returncode == 0, done.stderr
     assert "Error" not in done.stderr, done.stderr
     expected = one_by_one({"equity": {"equity": [1.0, 1.5]}, "trades": {"qty": []}})
-    assert stored(path, "r_series01") == list(expected.items())
+    assert stored(path, "r_series01")[1] == ("trades", expected["trades"])
+    assert formats(path, "r_series01") == [("equity", PARQUET), ("trades", JSON)]
+    assert repr(store.get_series("r_series01", "equity")) == repr({"equity": [1.0, 1.5]})
     assert store.get_run("r_series01")["state"] == "succeeded"
