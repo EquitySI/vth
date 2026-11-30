@@ -73,7 +73,8 @@ async function mapErrorResponse(
   }
 
   if (status === 404) {
-    return new RemoteError("NOT_FOUND", msg, status, details, retryAfterS);
+    const kind = errObj?.kind === "CALL_NOT_FOUND" ? "CALL_NOT_FOUND" : "NOT_FOUND";
+    return new RemoteError(kind, msg, status, details, retryAfterS);
   }
 
   if (errObj?.kind) {
@@ -84,6 +85,7 @@ async function mapErrorResponse(
       "PAIR_RATE_LIMITED",
       "TOO_MANY_CALLS",
       "NOT_FOUND",
+      "CALL_NOT_FOUND",
       "INVALID_REQUEST",
       "SERVER",
       "BAD_RESPONSE",
@@ -97,6 +99,11 @@ async function mapErrorResponse(
   }
 
   return new RemoteError("SERVER", msg, status, details, retryAfterS);
+}
+
+/** A `chat send` argv: the one command the PC lets run detached (Spec 30 section 11.2). */
+export function isChatSend(argv: string[]): boolean {
+  return argv[0] === "chat" && argv[1] === "send";
 }
 
 export function createHttpTransport(options: HttpTransportOptions): Transport {
@@ -117,7 +124,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
     return headers;
   };
 
-  return {
+  const transport: Transport = {
     async run(argv: string[], runOpts?: RunOptions): Promise<Envelope> {
       const isLongRun =
         (argv[0] === "runs" && argv[1] === "compare") ||
@@ -198,6 +205,27 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
       onEvent: (event: CliEvent) => void,
       runOpts?: RunOptions
     ): StreamHandle {
+      const body = isChatSend(argv) ? { argv, detach: true } : { argv };
+      return openStream(body, argv, null, onEvent, runOpts);
+    },
+
+    attach(
+      callId: string,
+      after: number,
+      onEvent: (event: CliEvent) => void,
+      runOpts?: RunOptions
+    ): StreamHandle {
+      return openStream({ attach: callId, after }, undefined, callId, onEvent, runOpts);
+    },
+  };
+
+  function openStream(
+    requestBody: Record<string, unknown>,
+    argv: string[] | undefined,
+    attachedCallId: string | null,
+    onEvent: (event: CliEvent) => void,
+    runOpts?: RunOptions
+  ): StreamHandle {
       const initialTimeoutMs = runOpts?.timeoutMs ?? options.timeoutMs ?? 15000;
       const controller = new AbortController();
       let firstEventReceived = false;
@@ -227,7 +255,10 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
         resolveCallId = resolve;
       });
 
-      let knownCallId: string | null = null;
+      let knownCallId: string | null = attachedCallId;
+      if (attachedCallId) {
+        resolveCallId(attachedCallId);
+      }
       let isCancelled = false;
 
       const handleEvent = (event: CliEvent) => {
@@ -252,7 +283,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
           const response = await fetchFn(`${base}/api/v1/cli/stream`, {
             method: "POST",
             headers,
-            body: JSON.stringify({ argv }),
+            body: JSON.stringify(requestBody),
             signal: controller.signal,
             redirect: "error",
           });
@@ -329,6 +360,7 @@ export function createHttpTransport(options: HttpTransportOptions): Transport {
         },
         done: donePromise,
       };
-    },
-  };
+  }
+
+  return transport;
 }

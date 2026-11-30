@@ -472,6 +472,7 @@ export interface Translations {
     typing: string;
     stopped: string;
     keepAppOpen: string;
+    reconnecting: string;
     typeMessagePlaceholder: string;
     harness: string;
     model: string;

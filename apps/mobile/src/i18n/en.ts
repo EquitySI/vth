@@ -516,6 +516,7 @@ export const en: Translations = {
     typing: "(typing...)",
     stopped: "(stopped)",
     keepAppOpen: "Keep the app open until the reply finishes",
+    reconnecting: "Connection lost. Reconnecting to the reply on the PC…",
     typeMessagePlaceholder: "Type a message...",
     harness: "Harness",
     model: "Model",
