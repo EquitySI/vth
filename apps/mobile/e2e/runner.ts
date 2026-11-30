@@ -11,6 +11,8 @@ import type { CliEvent, Envelope, Transport } from "../src/api/transport";
 import type { BotsList, ChatSession, SchedulesList, SendResult } from "../src/api/types";
 import { normalizeCrockfordCode, parsePairLink } from "../src/features/pair/link";
 import { harnessItems, isReady, pickHarness } from "../src/features/chat/harness";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   cancelCall,
   checkAudit,
@@ -21,8 +23,10 @@ import {
   pairDevice,
   requiredEnv,
   sendChat,
+  startDetachedChat,
   startSlowChat,
   targetFromArgs,
+  waitForEvent,
   waitForRevokeSignal,
   whoAmI,
 } from "./client";
@@ -182,6 +186,76 @@ async function main(): Promise<void> {
   );
   milestone("chat_cancel_handle", { outcome: handledOutcome });
 
+  // Detached chat (Spec 30 section 11): the connection drops after the first delta, the turn keeps
+  // running on the PC, another device cannot see it, and a re-attach with the last seq replays the
+  // rest and ends with the result.
+  const detached = startDetachedChat(transport, `${slowText} gate`, "claude");
+  await detached.waitForFirstDelta();
+  const detachedId = await detached.callId;
+  check(detachedId !== null, "the detached stream had no call id");
+  check(detached.events[0]?.detached === true, "the chat send stream did not start detached");
+  const lastSeq = detached.lastSeq();
+  check(lastSeq >= 1, "the detached stream carries no seq");
+  detached.drop();
+  let dropOutcome = "resolved";
+  try {
+    await detached.done;
+  } catch (error) {
+    dropOutcome = error instanceof RemoteError ? error.kind : "error";
+  }
+  check(dropOutcome === "ABORTED", `dropping the connection ended with ${dropOutcome}`);
+  await delay(500);
+
+  const second = await pairDevice(target, requiredEnv("VT_E2E_PAIR_CODE_2"), `${deviceName} 2`, platform);
+  const secondTransport = createHttpTransport({
+    baseUrl: `${target.scheme}://${target.host}:${target.port}`,
+    getToken: () => second.pairing.token,
+  });
+  let otherError: RemoteError | null = null;
+  try {
+    await secondTransport.attach!(detachedId, 0, () => undefined).done;
+  } catch (error) {
+    if (error instanceof RemoteError) {
+      otherError = error;
+    } else {
+      throw error;
+    }
+  }
+  check(otherError !== null, "another device attached to the call");
+  check(otherError.kind === "CALL_NOT_FOUND", `another device got ${otherError.kind}`);
+  check(otherError.status === 404, `another device got status ${otherError.status}`);
+
+  const replay: CliEvent[] = [];
+  const attachHandle = transport.attach!(detachedId, lastSeq, (event) => {
+    replay.push(event);
+  });
+  const attachedEvent = await waitForEvent(replay, (event) => event.event === "attached");
+  check(attachedEvent.running === true, "the detached call stopped while nobody was attached");
+  check(attachedEvent.last === lastSeq, "the PC buffered events after the drop with nobody attached");
+  writeFileSync(join(home, "e2e-gate"), "");
+  const detachedEnvelope = await attachHandle.done;
+  check(detachedEnvelope.ok, "the re-attached call did not finish ok");
+  const replayedSeqs = replay.filter((e) => typeof e.seq === "number").map((e) => e.seq as number);
+  check(
+    replayedSeqs.every((seq, index) => seq === lastSeq + 1 + index),
+    `the replay is not numbered from ${lastSeq + 1} without gaps`
+  );
+  const replayedText = replay
+    .filter((e) => e.event === "delta" && typeof e.text === "string")
+    .map((e) => e.text as string)
+    .join("");
+  const finalText = (unwrap(detachedEnvelope) as SendResult).message.content;
+  check(
+    detached.deltas.join("") + replayedText === finalText,
+    "the text before the drop and the replayed text are not the whole reply"
+  );
+  milestone("chat_detached", {
+    call_id: detachedId,
+    after: lastSeq,
+    replayed: replayedSeqs.length,
+    other_device: otherError.kind,
+  });
+
   const forbidden = await expectForbidden(transport);
   check(forbidden.kind === "FORBIDDEN_COMMAND", "a forbidden command returned another error");
   check(forbidden.status === 403, "a forbidden command returned another status");
@@ -320,6 +394,14 @@ async function main(): Promise<void> {
     store_token_absent: auditBefore.storeTokenAbsent,
   });
 
+  // A detached call with nobody attached that only the revoke can stop (Spec 30 section 11.7).
+  const held = startDetachedChat(transport, `${slowText} hold`, "claude");
+  await held.waitForFirstDelta();
+  const heldId = await held.callId;
+  check(heldId !== null, "the held stream had no call id");
+  held.drop();
+  milestone("chat_held", { call_id: heldId });
+
   milestone("ready", { device_id: pairing.deviceId });
   const signal = await waitForRevokeSignal();
   check(signal === "revoked", `unexpected revoke signal: ${signal}`);
@@ -337,6 +419,17 @@ async function main(): Promise<void> {
   check(unauthorized !== null, "a revoked token was still accepted");
   check(unauthorized.kind === "UNAUTHORIZED", "a revoked token returned another error");
   check(unauthorized.status === 401, "a revoked token returned another status");
+  let heldError: RemoteError | null = null;
+  try {
+    await transport.attach!(heldId, 0, () => undefined).done;
+  } catch (error) {
+    if (error instanceof RemoteError) {
+      heldError = error;
+    } else {
+      throw error;
+    }
+  }
+  check(heldError?.kind === "UNAUTHORIZED", "a revoked device could attach to its detached call");
 
   await delay(250);
   const auditAfter = checkAudit(home, pairing.token, code, [chatText, slowText]);
