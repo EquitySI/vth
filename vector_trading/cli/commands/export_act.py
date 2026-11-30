@@ -496,16 +496,20 @@ def add(export_app: typer.Typer) -> None:
 
         if env.call.capture:
             raise _refused("ACT_NEEDS_TERMINAL", act_send.NEEDS_TERMINAL)
-        with act_send.open_terminal(lambda: bool(env.cancel.cancelled)) as tty:
-            store = _store(env)
-            names = {key.id: key.name for key in _keys(env).list()}
-            done = _run(
-                env,
-                lambda service: act_send.confirm(
-                    store, service, proposal_id, read_code=tty.read_code, show=tty.show,
-                    clock=_now, key_name=names.get,
-                ),
-            )  # fmt: skip
+        try:
+            with act_send.open_terminal(lambda: bool(env.cancel.cancelled)) as tty:
+                store = _store(env)
+                names = {key.id: key.name for key in _keys(env).list()}
+                done = _run(
+                    env,
+                    lambda service: act_send.confirm(
+                        store, service, proposal_id, read_code=tty.read_code, show=tty.show,
+                        clock=_now, key_name=names.get,
+                    ),
+                )  # fmt: skip
+        except Exception as error:
+            act_send.printable(error)
+            raise
         return Result(ACTION_SCHEMA, done.to_dict(), done.text, exit_code=done.exit_code)
 
 

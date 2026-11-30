@@ -54,6 +54,32 @@ LAUNCHER = (
     "from vector_trading.cli.main import main\n"
     "main()\n"
 )
+#: The fake venue in the child, as EVT14_PLAN says: "slow" waits in flight before its book
+#: holds the order, "slow-booked" after; "hostile" fails the dry run with terminal controls.
+#: Every request that reaches it is a line of ``venue.log``; ``in-flight`` marks the wait.
+VENUE_PLAN = (
+    "import asyncio, pathlib\n"
+    "from vector_trading.connectors.errors import VenueUnavailable\n"
+    "from vector_trading.connectors.fake import FakeConnector\n"
+    "PLAN = os.environ['EVT14_PLAN']\n"
+    "ROOT = pathlib.Path(os.environ['VT_HOME']) / 'connectors'\n"
+    "real = FakeConnector.submit\n"
+    "async def submit(self, order):\n"
+    "    if PLAN.startswith('slow'):\n"
+    "        with (ROOT / 'venue.log').open('a') as log:\n"
+    "            log.write(f'submit {order.client_order_id}\\n')\n"
+    "        ack = await real(self, order) if PLAN == 'slow-booked' else None\n"
+    "        (ROOT / 'in-flight').write_text('1')\n"
+    "        await asyncio.sleep(TIMEOUT)\n"
+    "        return ack or await real(self, order)\n"
+    "    return await real(self, order)\n"
+    "async def constraints(self, symbol):\n"
+    "    raise VenueUnavailable(HOSTILE)\n"
+    "FakeConnector.submit = submit\n"
+    "if PLAN == 'hostile':\n"
+    "    FakeConnector.constraints = constraints\n"
+)
+HOSTILE = "evil\x1b[2J\x1b[HCode  AAAA-BBBB\rspoof"
 TIMEOUT = 60.0
 
 
@@ -135,18 +161,32 @@ def run_in_pty(
     answer: Callable[[bytes], bytes | None] | None = None,
     stdin: bytes = b"",
     then: Callable[[subprocess.Popen[bytes]], None] | None = None,
+    plan: str | None = None,
+    then_tty: Callable[[subprocess.Popen[bytes], int], None] | None = None,
+    output_on_tty: bool = False,
 ) -> Run:
     """Run ``vth ARGS`` with a pseudo-terminal as its controlling terminal; ``answer`` gets the
-    screen up to the prompt and returns what to type, or ``then`` acts on the process there."""
+    screen up to the prompt and returns what to type, or ``then`` acts on the process there
+    (``then_tty`` also gets the terminal's master side). ``plan`` sets the venue's ``VENUE_PLAN``;
+    ``output_on_tty`` puts stdout and stderr on the terminal too."""
     master, slave = os.openpty()
     name = os.ttyname(slave)
     before = termios.tcgetattr(slave)
+    env = child_env(home)
+    launcher = LAUNCHER
+    if plan is not None:
+        env["EVT14_PLAN"] = plan
+        venue = f"HOSTILE = {HOSTILE!r}\nTIMEOUT = {TIMEOUT!r}\n{VENUE_PLAN}"
+        launcher = LAUNCHER.replace(
+            "from vector_trading.cli.main", venue + "from vector_trading.cli.main"
+        )
+    out = slave if output_on_tty else subprocess.PIPE
     proc = subprocess.Popen(
-        [sys.executable, "-c", LAUNCHER, name, *args, "--home", str(home)],
+        [sys.executable, "-c", launcher, name, *args, "--home", str(home)],
         stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=child_env(home),
+        stdout=out,
+        stderr=out,
+        env=env,
         cwd=str(home),
     )
     seen = bytearray()
@@ -155,7 +195,7 @@ def run_in_pty(
         assert proc.stdin is not None
         proc.stdin.write(stdin)
         proc.stdin.close()
-        if answer is not None or then is not None:
+        if answer is not None or then is not None or then_tty is not None:
             _read_until(master, seen, PROMPT, deadline)
         if answer is not None:
             typed = answer(bytes(seen))
@@ -163,6 +203,8 @@ def run_in_pty(
                 os.write(master, typed)
         if then is not None:
             then(proc)
+        if then_tty is not None:
+            then_tty(proc, master)
         while proc.poll() is None:
             assert time.monotonic() < deadline, f"vth did not end: {bytes(seen)!r}"
             ready, _, _ = select.select([master], [], [], 0.1)
@@ -328,6 +370,72 @@ def test_an_unknown_outcome_prints_the_reconcile_commands(granted: ActStore, hom
     ]
     assert "Nothing was sent" not in run.stdout
     assert proposal_state(granted, pid) == "UNKNOWN"
+
+
+def venue_log(home: Path) -> list[str]:
+    path = home / "connectors" / "venue.log"
+    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+
+UNKNOWN_ON_TTY = (
+    "UNKNOWN: the order may be at the venue. It is never sent again. Check it with:\r\n"
+    "  vth connectors orders fake:main --open\r\n"
+    "  vth connectors fills fake:main\r\n"
+)
+
+
+@pytest.mark.parametrize("booked", [False, True], ids=["in-flight", "booked"])
+@pytest.mark.parametrize("how", ["ctrl-c", "sigterm", "ctrl-c-twice"])
+def test_an_interrupt_during_the_send_shows_unknown_and_the_reconcile_commands(
+    granted: ActStore, home: Path, how: str, booked: bool
+) -> None:
+    pid = propose(granted)
+    flight = home / "connectors" / "in-flight"
+
+    def interrupt(proc: subprocess.Popen[bytes], master: int) -> None:
+        deadline = time.monotonic() + TIMEOUT
+        while not flight.exists():
+            assert time.monotonic() < deadline and proc.poll() is None, "the send never began"
+            time.sleep(0.02)
+        if how == "sigterm":
+            proc.send_signal(signal.SIGTERM)
+            return
+        os.write(master, b"\x03")
+        if how == "ctrl-c-twice":  # inside the 0.05 s cancel poll, so the work is still running
+            time.sleep(0.01)
+            os.write(master, b"\x03")
+
+    plan = "slow-booked" if booked else "slow"
+    run = run_in_pty(home, *PATH.split(), pid, answer=type_code, then_tty=interrupt, plan=plan)
+    assert run.code == 4, run
+    assert UNKNOWN_ON_TTY in run.screen, run.screen
+    assert run.stdout == ""
+    assert proposal_state(granted, pid) == "UNKNOWN"
+    assert venue_log(home) == [f"submit mcp-{pid}"]
+    assert list(venue_orders(home)) == ([f"mcp-{pid}"] if booked else [])
+    for form in code_forms(granted, pid):
+        assert form not in run.stdout + run.stderr
+    again = run_in_pty(home, *PATH.split(), pid, "--json", plan=plan)
+    assert again.code == 5, again
+    assert json.loads(again.stdout)["error"]["code"] == "ACT_STATE"
+    assert venue_log(home) == [f"submit mcp-{pid}"]
+    assert list(venue_orders(home)) == ([f"mcp-{pid}"] if booked else [])
+
+
+def test_a_hostile_venue_error_reaches_the_terminal_escaped(granted: ActStore, home: Path) -> None:
+    pid = propose(granted)
+    run = run_in_pty(home, *PATH.split(), pid, plan="hostile", output_on_tty=True)
+    assert run.code == 5, run
+    assert "\x1b" not in run.screen
+    assert "\rspoof" not in run.screen
+    assert "Error [VENUE_UNAVAILABLE]: evil\\x1b[2J\\x1b[HCode  AAAA-BBBB\\x0dspoof" in run.screen
+    assert proposal_state(granted, pid) == "PENDING"
+    assert venue_orders(home) == {}
+    as_json = run_in_pty(home, *PATH.split(), pid, "--json", plan="hostile")
+    assert as_json.code == 5, as_json
+    error = json.loads(as_json.stdout)["error"]
+    assert error["code"] == "VENUE_UNAVAILABLE"
+    assert error["message"] == "evil\\x1b[2J\\x1b[HCode  AAAA-BBBB\\x0dspoof"
 
 
 # -- surfaces that must never confirm ----------------------------------------------------------

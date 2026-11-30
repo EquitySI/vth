@@ -50,6 +50,7 @@ __all__ = [
     "escape",
     "open_terminal",
     "order_request",
+    "printable",
     "read_audit",
 ]
 
@@ -65,6 +66,7 @@ _ORDER_KEYS: Final = frozenset(
 _CANCEL_KEYS: Final = frozenset({"v", "action", "account", "target", "client_order_id", "nonce"})
 _MAX_CODE_BYTES: Final = 64
 _POLL_SECONDS: Final = 0.2
+_RECONCILE: Final = ("vth connectors orders {} --open", "vth connectors fills {}")
 _UNKNOWN_MESSAGE: Final = (
     "the outcome is unknown: the order may be at the venue. It is never sent again; reconcile "
     "at the venue."
@@ -119,10 +121,8 @@ class Confirmed:
         return {"FAILED": 1, "UNKNOWN": 3}.get(self.proposal.state, 0)
 
     def reconcile(self) -> list[str]:
-        if self.proposal.state != "UNKNOWN":
-            return []
-        account = self.proposal.account
-        return [f"vth connectors orders {account} --open", f"vth connectors fills {account}"]
+        p = self.proposal
+        return [c.format(p.account) for c in _RECONCILE] if p.state == "UNKNOWN" else []
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -137,11 +137,7 @@ class Confirmed:
         p = self.proposal
         lines: list[str] = []
         if p.state == "UNKNOWN":
-            lines.append(
-                "UNKNOWN: the order may be at the venue. It is never sent again. Check it with:"
-            )
-            lines.extend(f"  {escape(command)}" for command in self.reconcile())
-            lines.append("")
+            lines.extend([_unknown_text(p.account), ""])
         elif p.state == "FAILED":
             lines.append("FAILED: nothing was sent.")
         elif p.state == "CHECKED":
@@ -164,6 +160,29 @@ class Confirmed:
         width = max(len(name) for name, _ in rows)
         lines.extend(f"{name.ljust(width)}  {escape(value)}" for name, value in rows)
         return "\n".join(lines)
+
+
+def _unknown_text(account: str) -> str:
+    lines = ["UNKNOWN: the order may be at the venue. It is never sent again. Check it with:"]
+    return "\n".join(lines + [f"  {escape(c.format(account))}" for c in _RECONCILE])
+
+
+def printable(error: Exception) -> Exception:
+    """``error`` itself, its message and ``details`` strings escaped if not printable ASCII."""
+    if _printable(str(error)) != str(error):
+        error.args = (escape(str(error)),)
+    if isinstance(getattr(error, "details", None), dict):
+        error.details = _printable(error.details)  # type: ignore[attr-defined]
+    return error
+
+
+def _printable(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {_printable(str(key)): _printable(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_printable(item) for item in value]
+    raw = isinstance(value, str) and any(not " " <= c <= "~" for c in value)
+    return escape(value) if raw else value
 
 
 def _what(p: Proposal) -> str:
@@ -216,7 +235,7 @@ async def confirm(
     if started.mode == "dry-run":
         outcome = {} if dry_run is None else {k: dry_run[k] for k in ("would_submit", "problems")}
         return Confirmed(store.finish(proposal.id, "CHECKED", outcome), dry_run, None, None)
-    return await _send(store, service, started, request, before, dry_run)
+    return await _send(store, service, started, request, before, dry_run, show)
 
 
 async def _send(
@@ -226,6 +245,7 @@ async def _send(
     request: OrderRequest | None,
     before: bytes | None,
     dry_run: Mapping[str, Any] | None,
+    show: Callable[[str], None],
 ) -> Confirmed:
     """Step 9: one call to the service, then the outcome; every path records one."""
     action = "submit" if request is not None else "cancel"
@@ -241,7 +261,7 @@ async def _send(
         try:
             unsent = _proven_unsent(service, proposal.account, action, order_id, before, error)
         except BaseException:
-            _finish_unknown(store, proposal.id, error.code)
+            _interrupted(store, proposal, show, error.code)
             raise
         if not unsent:
             done = _finish_unknown(store, proposal.id, error.code)
@@ -250,7 +270,7 @@ async def _send(
         outcome = {"code": error.code, "message": str(error)}
         return Confirmed(store.finish(proposal.id, "FAILED", outcome), dry_run, None, outcome)
     except BaseException:
-        _finish_unknown(store, proposal.id, "INTERRUPTED")
+        _interrupted(store, proposal, show, "INTERRUPTED")
         raise
     return Confirmed(store.finish(proposal.id, "SENT", ack), dry_run, ack, None)
 
@@ -258,6 +278,16 @@ async def _send(
 def _finish_unknown(store: ActStore, proposal_id: str, code: str) -> Proposal:
     """Record ``UNKNOWN``; when even that fails the stale recovery sets it within 120 s."""
     return store.finish(proposal_id, "UNKNOWN", {"code": code, "message": _UNKNOWN_MESSAGE})
+
+
+def _interrupted(store: ActStore, p: Proposal, show: Callable[[str], None], code: str) -> None:
+    """Interrupted after ``begin``: record ``UNKNOWN``, then show it even if that failed; a
+    terminal that is gone or a second signal never replaces the caller's exception."""
+    try:
+        _finish_unknown(store, p.id, code)
+    finally:
+        with contextlib.suppress(BaseException):
+            show(_unknown_text(p.account))
 
 
 def _proven_unsent(
