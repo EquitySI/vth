@@ -53,6 +53,9 @@ from vector_trading.connectors.venues.binance.testing import (
 from vector_trading.connectors.venues.binance.testing import (
     ContractCase as BinanceCase,
 )
+from vector_trading.connectors.venues.bybit.sandbox import BybitSandbox
+from vector_trading.connectors.venues.bybit.testing import BybitMock
+from vector_trading.connectors.venues.bybit.testing import ContractCase as BybitCase
 from vector_trading.connectors.venues.dnse import wire as dnse_wire
 from vector_trading.connectors.venues.dnse.sandbox import DnseSandbox
 from vector_trading.connectors.venues.dnse.testing import (
@@ -308,6 +311,7 @@ class TestRegistry:
         documents = registry.describe_all()
         assert [item["id"] for item in documents] == [
             "binance",
+            "bybit",
             "dnse",
             "fake",
             "fake-otp",
@@ -369,6 +373,7 @@ class TestRegistry:
             registry.get("nope")
         assert caught.value.details["known"] == [
             "binance",
+            "bybit",
             "dnse",
             "fake",
             "fake-otp",
@@ -598,8 +603,25 @@ def _dnse_venue() -> _Venue:
     return _Venue(case, connector, mock, http)
 
 
+def _bybit_venue() -> _Venue:
+    case = BybitCase()
+    mock = BybitMock()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
+    config = ConnectorConfig(
+        connector_id="bybit",
+        account="main",
+        environment=Environment.SANDBOX,
+        fields=case.credentials(),
+    )
+    connector = BybitSandbox(config, http=http, clock=mock.client_clock)
+    asyncio.run(connector.connect())
+    return _Venue(case, connector, mock, http)
+
+
 @pytest.mark.parametrize(
-    "build", [_binance_venue, _okx_venue, _dnse_venue], ids=["binance", "okx", "dnse"]
+    "build",
+    [_binance_venue, _okx_venue, _dnse_venue, _bybit_venue],
+    ids=["binance", "okx", "dnse", "bybit"],
 )
 def test_behaviour_29_runs_for_every_core_venue(build: Any) -> None:
     """C22: every core venue declares a touch and behaviour 29 proves it, or declares none."""

@@ -96,6 +96,7 @@ def test_list_needs_no_connector_directory_and_creates_nothing(pbt: Pbt, home: P
     assert one_document(out)["schema"] == "vt.connectors.list.v1"
     assert [item["id"] for item in data["connectors"]] == [
         "binance",
+        "bybit",
         "dnse",
         "fake",
         "fake-otp",
@@ -121,6 +122,7 @@ def test_show_renders_every_descriptor_and_refuses_an_unknown_id(pbt: Pbt) -> No
     error = failed(pbt("connectors", "show", "nope", "--json"), "CONNECTOR_NOT_FOUND", 1)
     assert error["details"]["known"] == [
         "binance",
+        "bybit",
         "dnse",
         "fake",
         "fake-otp",

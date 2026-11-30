@@ -201,6 +201,7 @@ the touch through that service call and refuses best-bid-ask with `EXEC_NO_QUOTE
 | `binance` | `GET /api/v3/ticker/bookTicker` (public; no venue timestamp, stamped at the caller's reading) | `true` on `SANDBOX` and on `LIVE` |
 | `okx` | `GET /api/v5/market/ticker` (public; `ts` is the quote's `at`) | `true` on `SANDBOX` and on `LIVE` |
 | `dnse` | `GET /price/{symbol}/quotes/latest` (signed market data; G1 depth, prices in thousands of VND scaled to VND, GMT+7 `time` is `at`) | `true` on `SANDBOX` and on `LIVE` |
+| `bybit` | `GET /v5/market/tickers?category=spot` (public; the response `time` is the quote's `at`) | `true` on `SANDBOX`; the `LIVE` half is not shipped yet |
 
 The touch comes from the half, not the venue: the endpoint in the table is the core `SANDBOX` half
 shipped here. The `LIVE` halves live in the external `vector-trading-connectors` distribution

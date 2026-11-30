@@ -186,6 +186,7 @@ def test_an_id_served_nowhere_is_not_found_not_environment_unavailable() -> None
     assert caught.value.code == "CONNECTOR_NOT_FOUND"
     assert caught.value.details["known"] == [
         "binance",
+        "bybit",
         "dnse",
         "fake",
         "fake-otp",
@@ -241,6 +242,7 @@ def test_describe_all_keeps_the_three_fakes_and_adds_core_halves() -> None:
     rows = registry.describe_all()
     assert [row["id"] for row in rows] == [
         "binance",
+        "bybit",
         "dnse",
         "fake",
         "fake-otp",
