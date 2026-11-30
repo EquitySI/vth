@@ -11,9 +11,13 @@ the source it was loaded from, for a run that must not see values kept by an ear
 
 from __future__ import annotations
 
+import builtins
 import contextvars
 import hashlib
 import inspect
+import io
+import itertools
+import math
 import re
 import sys
 import threading
@@ -92,6 +96,7 @@ class AlphaSpec:
         fn = self.fn
 
         def bound(df: Any) -> Any:
+            _alpha_code_ran()
             return fn(df, **values)
 
         return bound
@@ -151,6 +156,20 @@ ALPHAS: dict[str, AlphaSpec] = {}
 _COLLECT: contextvars.ContextVar[list[AlphaSpec] | None] = contextvars.ContextVar(
     "alpha_collector", default=None
 )
+
+
+#: Counts runs of alpha code: :func:`load_source` before it executes a source (except the loads
+#: of :func:`rediscover`), and every call of an alpha function through ``evaluate`` or
+#: :meth:`AlphaSpec.bind`. ``next`` on it is atomic, so a thread reads and counts in one step.
+_RAN = itertools.count()
+#: True while :func:`rediscover` loads a file: that load is not counted (the alpha code it calls
+#: is).
+_LISTING_LOAD: contextvars.ContextVar[bool] = contextvars.ContextVar("listing_load", default=False)
+
+
+def _alpha_code_ran() -> int:
+    """Count a run of alpha code; returns the new count."""
+    return next(_RAN)
 
 
 def _param_type(annotation: Any, default: Any) -> tuple[str, tuple[Any, ...] | None]:
@@ -349,6 +368,9 @@ def load_source(
     if _STALE and not before:  # a fixture cleared both registries: a fresh start
         _forget_loads()
     LOADED[digest] = (filename, source, unsafe_imports)  # before it runs: a failed load ran too
+    if not _LISTING_LOAD.get():
+        _alpha_code_ran()
+    listing = _LISTING_LOAD.set(False)  # alpha code this load calls counts
     try:
         with _collecting() as found:
             try:
@@ -361,6 +383,7 @@ def load_source(
                     "Fix the error and save again."
                 ) from exc
     finally:
+        _LISTING_LOAD.reset(listing)
         sys.modules.pop(module.__name__, None)
         _record_operators(before, module.__dict__, digest)
     names = [spec.name for spec in found]
@@ -493,7 +516,11 @@ def load_file(path: Path | str, *, unsafe_imports: bool = False) -> list[AlphaSp
     """Load an alpha file and register its alphas, replacing that file's earlier registration.
     On any error the previous registration stays."""
     path = Path(path)
-    source = path.read_text(encoding="utf-8")
+    return _register(path, path.read_text(encoding="utf-8"), unsafe_imports)
+
+
+def _register(path: Path, source: str, unsafe_imports: bool) -> list[AlphaSpec]:
+    """The body of :func:`load_file` once the file is read."""
     found = load_source(source, filename=str(path), unsafe_imports=unsafe_imports)
     names = [s.name for s in found]
     for other, spec in ALPHAS.items():
@@ -523,10 +550,138 @@ def discover_alphas(directory: Path | str, *, unsafe_imports: bool = False) -> d
     return errors
 
 
+@dataclass
+class _Listing:
+    """One directory's last full discovery by :func:`rediscover`."""
+
+    files: tuple[tuple[str, bytes], ...]  # (file name, exact bytes), sorted by name
+    inputs: tuple[Any, ...]  # :func:`_load_inputs` after the run
+    count: int  # the count of :data:`_RAN` after the run, or after the last reuse
+    result: tuple[Any, ...]  # :func:`_listing_result` of the run
+    errors: dict[str, str]
+    settled: bool  # the run before gave the same result from the same inputs
+
+
+_LISTINGS: dict[str, _Listing] = {}
+_LISTING_LOCK = threading.Lock()
+
+
+def _alpha_files(directory: Path) -> list[Path]:
+    """The files :func:`discover_alphas` loads, in its order."""
+    return [p for p in sorted(directory.glob("*.py")) if not p.name.startswith("_")]
+
+
+def _read_all(paths: list[Path]) -> tuple[tuple[str, bytes], ...] | None:
+    """``(name, bytes)`` of each file; None when one cannot be read."""
+    try:
+        return tuple((p.name, p.read_bytes()) for p in paths)
+    except OSError:
+        return None
+
+
+def _identities(namespace: dict[str, Any]) -> tuple[tuple[str, int], ...]:
+    return tuple((name, id(value)) for name, value in namespace.items())
+
+
+def _load_inputs() -> tuple[Any, ...]:
+    """Everything besides the file bytes that a checked load reads or a listing shows, by
+    identity: the import check (its function here, its rules and the alpha surface), the module
+    objects it resolves names against and the builtins alpha code runs with, ``ta`` with its
+    custom operators and ``__all__``, the registered alphas and the load records. A value
+    rebound anywhere in them changes this tuple. When the check comes to read another value
+    (run-time configuration, say), that value belongs here."""
+    from vector_trading.host import import_check, surface
+
+    package = sys.modules["vector_trading"]
+    return (
+        id(check_imports),
+        _identities(vars(import_check)),
+        _identities(vars(surface)),
+        _identities(vars(package)),
+        _identities(vars(ta)),
+        _identities(_custom()),
+        tuple(ta.__all__),
+        _identities(vars(math)),
+        _identities(vars(typing)),
+        _identities(vars(builtins)),
+        _identities(ALPHAS),
+        tuple(LOADED),
+        bool(_STALE),
+    )
+
+
+def _listing_result(errors: dict[str, str]) -> tuple[Any, ...]:
+    """What a listing shows after a discovery, by value: the errors, the registered alphas and
+    ``ta.__all__``."""
+    alphas = tuple((name, spec.file, repr(spec.to_dict())) for name, spec in ALPHAS.items())
+    return (tuple(errors.items()), alphas, tuple(ta.__all__))
+
+
+def _decoded(data: bytes) -> str:
+    """``data`` as :meth:`Path.read_text` decodes a file holding it (universal newlines)."""
+    return io.TextIOWrapper(io.BytesIO(data), encoding="utf-8").read()
+
+
+def rediscover(directory: Path | str) -> dict[str, str]:
+    """:func:`discover_alphas` with the import check on, for the alpha listing; the same
+    result, but a settled listing is reused instead of loading the files again.
+
+    A full discovery is kept when no other alpha code ran while it did (:data:`_RAN`) and no
+    custom operator is registered: an operator outlives its load and later loads may call it
+    and see what earlier ones left in it. It settles when the discovery before it read the same
+    bytes, nothing changed in between (:func:`_load_inputs`, :data:`_RAN`) and both gave the same
+    :func:`_listing_result`. A settled listing is reused while the files hold the same bytes,
+    :func:`_load_inputs` is unchanged and no alpha code ran. Every byte that is reused was
+    checked with the same rules, check and module objects, so checking it again could only give
+    the same answer. Called from alpha code, it is :func:`discover_alphas` and keeps nothing."""
+    if _alpha_on_stack():
+        return discover_alphas(directory)
+    folder = Path(directory)
+    key = str(folder.resolve())
+    with _LISTING_LOCK:
+        paths = _alpha_files(folder)
+        files = _read_all(paths)
+        last = _LISTINGS.pop(key, None)
+        start = _alpha_code_ran()
+        inputs = _load_inputs()
+        same = (
+            last is not None
+            and files is not None
+            and last.files == files
+            and last.count + 1 == start
+            and last.inputs == inputs
+        )
+        if same and last is not None and last.settled:
+            last.count = start
+            _LISTINGS[key] = last
+            return dict(last.errors)
+        errors: dict[str, str] = {}
+        token = _LISTING_LOAD.set(True)
+        try:
+            if files is None:
+                errors = discover_alphas(folder)
+            else:
+                for path, (_, data) in zip(paths, files, strict=True):
+                    try:
+                        _register(path, _decoded(data), False)
+                    except Exception as exc:
+                        errors[path.name] = str(exc)
+        finally:
+            _LISTING_LOAD.reset(token)
+        end = _alpha_code_ran()
+        if files is None or end != start + 1 or _custom():
+            return errors
+        result = _listing_result(errors)
+        settled = same and last is not None and last.result == result
+        _LISTINGS[key] = _Listing(files, _load_inputs(), end, result, dict(errors), settled)
+        return errors
+
+
 def clear() -> None:
     """Forget every registered alpha (test fixtures). The loads recorded stay while a custom
     operator they made is registered, and go at the next load that starts with none."""
     ALPHAS.clear()
+    _LISTINGS.clear()
     if _custom():
         _STALE[:] = [True]
     else:
