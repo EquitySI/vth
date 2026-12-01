@@ -23,7 +23,6 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
-    prompt_word,
     spawn_options,
     terminate_process_tree,
 )
@@ -321,7 +320,7 @@ class OpencodeDriver(Driver):
             argv.extend(request.extra_args)
         if "--" not in request.extra_args:
             argv.append("--")
-        argv.append(prompt_word(request.prompt))
+        argv.append(request.prompt)
         return argv
 
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
