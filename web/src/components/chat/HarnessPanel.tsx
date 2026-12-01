@@ -7,7 +7,8 @@ import { useI18n } from "../../lib/i18n";
 import { Badge, Modal } from "../ui";
 import { isReady } from "./harness";
 
-function CopyCommand({ text }: { text: string }) {
+/** A command shown as code, with a button that copies it. */
+export function CopyCommand({ text }: { text: string }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -29,13 +30,15 @@ function CopyCommand({ text }: { text: string }) {
   );
 }
 
-/** The settings of one harness (path, default model, extra arguments, enabled); web and desktop only. */
+/**
+ * The settings of one harness; web and desktop only. The default model and enabled state are saved
+ * here; the program path and extra arguments are shown read-only, because only a command the person
+ * types on their own terminal may set them (Spec 29 section 3 rule 5).
+ */
 function SettingsForm({ harness, onDone }: { harness: HarnessInfo; onDone: () => void }) {
   const { t } = useI18n();
   const qc = useQueryClient();
-  const [path, setPath] = useState(harness.path ?? "");
   const [model, setModel] = useState(harness.default_model ?? "");
-  const [args, setArgs] = useState(harness.extra_args.join(" "));
   const [enabled, setEnabled] = useState(harness.enabled);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,12 +47,7 @@ function SettingsForm({ harness, onDone }: { harness: HarnessInfo; onDone: () =>
     setSaving(true);
     setError(null);
     try {
-      await chatHarnessSet(harness.name, {
-        path: path || null,
-        model: model || null,
-        enabled,
-        extra_args: args.split(" ").map((a) => a.trim()).filter(Boolean),
-      });
+      await chatHarnessSet(harness.name, { model: model || null, enabled });
       await qc.invalidateQueries({ queryKey: ["chat-harnesses"] });
       await qc.invalidateQueries({ queryKey: ["chat-models", harness.name] });
       onDone();
@@ -63,20 +61,25 @@ function SettingsForm({ harness, onDone }: { harness: HarnessInfo; onDone: () =>
   const id = `harness-${harness.name}`;
   return (
     <div className="mt-2 space-y-3 rounded-lg border border-line p-3 text-xs">
-      <label className="block">
-        <span className="mb-1 block font-medium text-muted">{t("chat.binaryPath")}</span>
-        <input value={path} onChange={(e) => setPath(e.target.value)} className="input w-full text-xs" />
-        <span className="text-[11px] text-muted">{t("chat.binaryPathHint", { path: harness.path || t("chat.notFound") })}</span>
-      </label>
+      <div>
+        <span id={`${id}-path`} className="mb-1 block font-medium text-muted">{t("chat.binaryPath")}</span>
+        <code aria-labelledby={`${id}-path`} className="block rounded bg-bg px-1.5 py-1 font-mono text-[11px]">
+          {harness.path || t("chat.notFound")}
+        </code>
+      </div>
       <label className="block">
         <span className="mb-1 block font-medium text-muted">{t("chat.defaultModel")}</span>
         <input value={model} onChange={(e) => setModel(e.target.value)} className="input w-full text-xs" />
       </label>
-      <label className="block">
-        <span className="mb-1 block font-medium text-muted">{t("chat.extraArgs")}</span>
-        <input value={args} onChange={(e) => setArgs(e.target.value)} className="input w-full text-xs" />
-        <span className="text-[11px] text-muted">{t("chat.extraArgsHint")}</span>
-      </label>
+      <div>
+        <span id={`${id}-args`} className="mb-1 block font-medium text-muted">{t("chat.extraArgs")}</span>
+        <code aria-labelledby={`${id}-args`} className="block rounded bg-bg px-1.5 py-1 font-mono text-[11px]">
+          {harness.extra_args.length > 0 ? harness.extra_args.join(" ") : t("chat.noExtraArgs")}
+        </code>
+        <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+          {t("chat.programOnTerminal")} <CopyCommand text={`vth chat harnesses set ${harness.name} --path PATH --arg FLAG`} />
+        </span>
+      </div>
       <div className="flex items-center gap-2">
         <input type="checkbox" id={`${id}-enabled`} checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
         <label htmlFor={`${id}-enabled`}>{t("chat.enableHarness")}</label>

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, setTransport, type Transport } from "../src/api/transport";
 import { ActivityTab } from "../src/components/bots/tabs/ActivityTab";
 import { FilesTab } from "../src/components/bots/tabs/FilesTab";
@@ -509,6 +509,44 @@ describe("Bot workspace tabs", () => {
 
       // Delete bot button exists in danger zone
       expect(screen.getByRole("button", { name: "Delete bot…" })).toBeInTheDocument();
+    });
+
+    it("shows extra arguments read-only with the command to copy, and can only remove them", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      setTransport(
+        makeTransport((argv) => {
+          if (argv[0] === "chat") {
+            return { ok: true, schema: "vt.chat.list.v1", data: { harness: "claude", items: [], source: "static" } };
+          }
+          if (argv[0] === "departments") {
+            return { ok: true, schema: "vt.departments.list.v1", data: FIXTURE_DEPARTMENTS_LIST };
+          }
+          return { ok: true, schema: "vt.ok.v1", data: {} };
+        }),
+      );
+      const bot = { ...FIXTURE_BOT_ANALYST, harness: { ...FIXTURE_BOT_ANALYST.harness, extra_args: ["--keep-me"] } };
+      render(
+        <QueryClientProvider client={createTestQueryClient()}>
+          <MemoryRouter>
+            <SettingsTab bot={bot} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(screen.getByDisplayValue("Analyst")).toBeInTheDocument());
+
+      expect(screen.getByLabelText("Extra arguments")).toHaveTextContent("--keep-me");
+      expect(screen.queryByDisplayValue("--keep-me")).not.toBeInTheDocument();
+      const command = "vth bots edit analyst --arg FLAG";
+      fireEvent.click(screen.getByRole("button", { name: `Copy ${command}` }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
+
+      fireEvent.click(screen.getByLabelText("Remove all extra arguments when saving"));
+      fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      await waitFor(() => expect(seenCalls.some((c) => c.argv[1] === "edit")).toBe(true));
+      const edits = seenCalls.filter((c) => c.argv[0] === "bots" && c.argv[1] === "edit");
+      expect(edits.map((c) => c.argv.includes("--clear-args"))).toEqual([true]);
+      expect(edits.map((c) => c.argv.includes("--arg"))).toEqual([false]);
     });
 
     it("renders Father settings with only name and description (no Delete, Disable or Move)", async () => {

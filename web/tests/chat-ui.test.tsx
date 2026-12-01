@@ -288,6 +288,41 @@ describe("harness panel", () => {
   });
 });
 
+describe("harness settings", () => {
+  it("shows the program and its arguments read-only and saves only the model and enabled state", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    setTransport(transport([]));
+    const qc = new QueryClient();
+    render(
+      <QueryClientProvider client={qc}>
+        <HarnessPanel
+          harnesses={[harness("claude", { path: "/opt/claude", extra_args: ["--keep-me"] })]}
+          selected="claude"
+          onSelect={() => {}}
+          onClose={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    const row = screen.getByTestId("harness-claude");
+    fireEvent.click(within(row).getByRole("button", { name: "CLAUDE Settings" }));
+
+    expect(within(row).getByLabelText("Binary Executable Path")).toHaveTextContent("/opt/claude");
+    expect(within(row).getByLabelText("Extra Arguments")).toHaveTextContent("--keep-me");
+    expect(within(row).getAllByRole("textbox")).toHaveLength(1);
+    const command = "vth chat harnesses set claude --path PATH --arg FLAG";
+    fireEvent.click(within(row).getByRole("button", { name: `Copy ${command}` }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
+
+    fireEvent.change(within(row).getByLabelText("Default Model"), { target: { value: "m2" } });
+    fireEvent.click(within(row).getByLabelText("Enable this harness"));
+    fireEvent.click(within(row).getByRole("button", { name: "Save Settings" }));
+    await waitFor(() => expect(runs).toContainEqual(["chat", "harnesses", "set", "claude", "--model", "m2", "--disable"]));
+    const sets = runs.filter((argv) => argv[2] === "set");
+    expect(sets.map((argv) => argv.includes("--path") || argv.includes("--arg"))).toEqual([false]);
+  });
+});
+
 describe("narrow layout", () => {
   it("below md the session list is a drawer opened from the header", async () => {
     const session = { id: "s_9", harness: "claude", model: "m1", conversation_id: null, title: "Drawer chat", created_at: "2026-11-30T00:00:00Z", updated_at: "2026-11-30T00:00:00Z", message_count: 2, bot_id: null, schedule_id: null };
