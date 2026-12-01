@@ -27,7 +27,6 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
-    prompt_word,
     spawn_options,
     terminate_process_tree,
 )
@@ -372,7 +371,7 @@ class DevinDriver(Driver):
             argv.extend(["-r", request.conversation_id])
         if request.extra_args:
             argv.extend(request.extra_args)
-        argv.extend(["--", prompt_word(request.prompt)])
+        argv.extend(["--", request.prompt])
         return argv
 
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:

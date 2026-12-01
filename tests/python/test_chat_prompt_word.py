@@ -1,8 +1,9 @@
 """A prompt that starts with ``-`` reaches every harness as text, never as one of its options.
 
-Each driver passes the prompt as a word of the harness's command line. A prompt starting with
-``-`` gets one leading newline there, so the harness cannot read it as a flag (#459). Every other
-prompt is passed byte for byte. A fake harness per driver records the argv it gets.
+Each driver passes the prompt as a word of the harness's command line. Where that word is a bare
+argument, a prompt starting with ``-`` gets one leading newline (#459). Where the driver puts
+``--`` before it, the prompt is passed as it is. Every other prompt is passed byte for byte. A fake
+harness per driver records the argv it gets.
 """
 
 from __future__ import annotations
@@ -31,6 +32,20 @@ REPLIES: dict[str, dict[str, object]] = {
     "qwen": {"type": "result", "session_id": "c-1", "result": "ok"},
 }
 
+# How the driver keeps a prompt from reading as an option. A driver missing here fails the table.
+BARE = "newline"
+AFTER_DD = "after --"
+FORMS: dict[str, str] = {
+    "agy": BARE,
+    "claude": BARE,
+    "codex": BARE,
+    "devin": AFTER_DD,
+    "grok": AFTER_DD,
+    "omp": BARE,
+    "opencode": AFTER_DD,
+    "qwen": BARE,
+}
+
 DASH_PROMPTS = ["-x", "--help", "-", "--", "-p hi", "--model=x", "-\nline two"]
 PLAIN_PROMPTS = ["hello", " -x", "\n-x", "a -b", "\u2014dash", "x\n--help"]
 EXTRA_ARGS = [[], ["--flag-y"], ["--", "tail"]]
@@ -38,7 +53,7 @@ CONVERSATIONS = [None, "conv-1"]
 
 
 def test_every_registered_driver_has_a_row() -> None:
-    assert sorted(KNOWN_DRIVERS) == sorted(REPLIES)
+    assert sorted(KNOWN_DRIVERS) == sorted(REPLIES) == sorted(FORMS)
 
 
 def test_prompt_word() -> None:
@@ -84,11 +99,19 @@ def test_a_prompt_starting_with_a_dash_is_never_an_option(
     tmp_path: Path, harness: str, conversation: str | None, extra: list[str]
 ) -> None:
     baseline = _argv(tmp_path, harness, "PLAIN", conversation, extra)
+    at = baseline.index("PLAIN")
     for prompt in DASH_PROMPTS:
         argv = _argv(tmp_path, harness, prompt, conversation, extra)
-        expected = [("\n" + prompt) if word == "PLAIN" else word for word in baseline]
-        assert argv == expected, (harness, prompt)
-        assert not argv[baseline.index("PLAIN")].startswith("-"), (harness, prompt)
+        if FORMS[harness] == BARE:
+            expected = [("\n" + prompt) if word == "PLAIN" else word for word in baseline]
+            assert argv == expected, (harness, prompt)
+            assert not argv[at].startswith("-"), (harness, prompt)
+        else:
+            assert argv == [prompt if word == "PLAIN" else word for word in baseline], harness
+            if "--" in extra:
+                assert "--" in argv[:at], (harness, argv)
+            else:
+                assert argv[at - 1] == "--", (harness, argv)
 
 
 @pytest.mark.parametrize("conversation", CONVERSATIONS, ids=["first", "resume"])
