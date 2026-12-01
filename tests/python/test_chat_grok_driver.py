@@ -347,7 +347,7 @@ def test_grok_send_prompt_with_leading_dash(tmp_path: Path) -> None:
     list(driver.send(str(fake_bin), req))
 
     logged_argv = json.loads(argv_log.read_text(encoding="utf-8"))
-    assert logged_argv[-2:] == ["--", "-p --flag test"]
+    assert logged_argv[-2:] == ["--", "\n-p --flag test"]
 
 
 def test_grok_send_extra_args(tmp_path: Path) -> None:
