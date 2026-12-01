@@ -7,6 +7,7 @@ whole history. Both run the alpha; neither reads its code.
 
 from __future__ import annotations
 
+import itertools
 import math
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager, nullcontext
@@ -184,25 +185,16 @@ class _Alpha:
         """``(frame, weights)``: ``alpha(frame)`` on ``frame``, a copy of ``df``, evaluated by a
         new process that loaded the alpha again. The defaults come from that process's own
         module; the parameters the caller gave keep their values."""
-        ((frame, weights),) = self.run_many([df])
+        found = self.run_then_at(df, [])
+        try:
+            frame, weights = next(found)
+        finally:
+            found.close()
         return frame, weights
-
-    def run_many(self, frames: list[Any]) -> list[tuple[Any, list[Any]]]:
-        """:meth:`run` of each of ``frames``, several processes at once, in their order."""
-        copies = (df.slice_time() for df in frames)
-        out: list[tuple[Any, list[Any]]] = []
-        results = check_process.evaluate_many(self.request, copies, self.given, self.cancel)
-        for frame, (dtype, weights, seconds) in results:
-            self.seconds = seconds
-            self.dtype = dtype
-            out.append((frame, weights))
-        return out
 
     def rows(self, df: Any) -> list[tuple[datetime, str, float | None]]:
         """``(datetime, symbol, weight)`` for every row of ``alpha(df)`` (see :meth:`run`)."""
-        frame, values = self.run(df)
-        times = frame["datetime"].to_list()
-        return list(zip(times, frame["symbol"].to_list(), values, strict=True))
+        return _all_rows(*self.run(df))
 
     def rows_at(self, df: Any, moments: list[datetime]) -> dict[tuple[datetime, str], float | None]:
         """The weights of ``alpha(df)`` (see :meth:`run`) at ``moments``, by ``(moment,
@@ -211,15 +203,7 @@ class _Alpha:
         :func:`_rows_of_bar`)."""
         frame, values = self.run(df)
         self.full = values
-        symbols = frame["symbol"].to_list()
-        times = frame["datetime"]
-        found: dict[tuple[datetime, str], float | None] = {}
-        for moment in moments:
-            keep = _rows_of_bar(times, moment)
-            for at_moment, symbol, value in zip(keep, symbols, values, strict=True):
-                if at_moment:
-                    found[(moment, symbol)] = value
-        return found
+        return _rows_at_bars(frame, values, moments)
 
     def at(self, first: int | None, last: int) -> dict[str, float | None]:
         """The weights at bar ``last`` of the alpha run on bars ``first..last``, by symbol."""
@@ -240,20 +224,51 @@ class _Alpha:
         :func:`_rows_of_bar`), so the datetimes of the other rows are never made into Python
         objects. A frame is cut only when a process is about to take it, so only the frames of
         the running processes are held."""
-        frames = (
-            self.panel.slice_time(
-                start=None if first is None else self.times[first], end=self.times[last]
-            )
-            for first, last in spans
-        )
+        return self.run_then_at(None, spans)
+
+    def run_then_at(
+        self, df: Any, spans: list[tuple[int | None, int]]
+    ) -> Generator[Any, None, None]:
+        """``(frame, weights)`` of :meth:`run` on ``df`` unless it is ``None``, then
+        :meth:`at_each` of ``spans``, from one stream of evaluations: the processes of the
+        first spans start while that of ``df`` runs, each its own fresh process, and the
+        results and the first failure come in this order."""
+        whole = (df.slice_time() for _ in range(df is not None))
+        cuts = ((None if i is None else self.times[i], self.times[j]) for i, j in spans)
+        frames = itertools.chain(whole, (self.panel.slice_time(start=s, end=e) for s, e in cuts))
         results = check_process.evaluate_many(self.request, frames, self.given, self.cancel)
         try:
+            for frame, (dtype, weights, seconds) in itertools.islice(results, df is not None):
+                self.seconds = seconds
+                self.dtype = dtype
+                yield frame, weights
             for (_, last), (frame, (_, values, _)) in zip(spans, results, strict=False):
                 at_moment = _rows_of_bar(frame["datetime"], self.times[last])
                 rows = zip(at_moment, frame["symbol"].to_list(), values, strict=True)
                 yield {symbol: value for keep, symbol, value in rows if keep}
         finally:
             results.close()
+
+
+def _all_rows(frame: Any, values: list[Any]) -> list[tuple[datetime, str, float | None]]:
+    """``(datetime, symbol, weight)`` of every row of ``frame``."""
+    times = frame["datetime"].to_list()
+    return list(zip(times, frame["symbol"].to_list(), values, strict=True))
+
+
+def _rows_at_bars(
+    frame: Any, values: list[Any], moments: list[datetime]
+) -> dict[tuple[datetime, str], float | None]:
+    """The rows of :func:`_all_rows` at ``moments`` (see :meth:`_Alpha.rows_at`)."""
+    symbols = frame["symbol"].to_list()
+    times = frame["datetime"]
+    found: dict[tuple[datetime, str], float | None] = {}
+    for moment in moments:
+        keep = _rows_of_bar(times, moment)
+        for at_moment, symbol, value in zip(keep, symbols, values, strict=True):
+            if at_moment:
+                found[(moment, symbol)] = value
+    return found
 
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -294,14 +309,27 @@ def _tested(alpha: _Alpha, options: CheckOptions) -> list[int]:
 
 
 def _full_weights(
-    alpha: _Alpha, panel: Any, tested: list[int]
+    alpha: _Alpha, frame: Any, values: list[Any], tested: list[int]
 ) -> dict[tuple[datetime, str], float | None]:
     """The whole run's weights by ``(datetime, symbol)``, at least at the ``tested`` bars."""
+    alpha.full = values
     if len(tested) > FEW_BARS:
-        rows = alpha.rows(panel)
-        alpha.full = [value for _, _, value in rows]
-        return {(when, symbol): value for when, symbol, value in rows}
-    return alpha.rows_at(panel, [alpha.times[index] for index in tested])
+        return {(when, symbol): value for when, symbol, value in _all_rows(frame, values)}
+    return _rows_at_bars(frame, values, [alpha.times[index] for index in tested])
+
+
+def _full_and_prefix(
+    alpha: _Alpha, panel: Any, tested: list[int], options: CheckOptions
+) -> tuple[float, _Prefix]:
+    """The whole run's evaluation seconds and the prefix test at the ``tested`` bars, from one
+    stream of evaluations (:meth:`_Alpha.run_then_at`)."""
+    found = alpha.run_then_at(panel, [(None, i) for i in tested])
+    try:
+        frame, values = next(found)
+        full = _full_weights(alpha, frame, values, tested)
+        return alpha.seconds, _prefix_test(alpha, full, tested, options, found)
+    finally:
+        found.close()
 
 
 def _prefix_test(
@@ -309,13 +337,14 @@ def _prefix_test(
     full: dict[tuple[datetime, str], float | None],
     tested: list[int],
     options: CheckOptions,
+    results: Iterator[dict[str, float | None]],
 ) -> _Prefix:
     if not tested:
         return _Prefix("SKIP", 0, 0, (), None)
     mismatches: list[Mismatch] = []
     first: Mismatch | None = None
     rows = 0
-    for index, found_at in zip(tested, alpha.at_many([(None, i) for i in tested]), strict=True):
+    for index, found_at in zip(tested, results, strict=True):
         moment = alpha.times[index]
         for symbol, value in sorted(found_at.items()):
             rows += 1
@@ -494,12 +523,10 @@ def run_check(
         panel, _ = window_service.load_window(settings, dataset, request)
     alpha = _Alpha(spec, panel, request.get("params"), cancel)
     tested = _tested(alpha, options)
-    full = _full_weights(alpha, panel, tested)
-    eval_seconds = alpha.seconds
+    eval_seconds, prefix = _full_and_prefix(alpha, panel, tested, options)
     if keep is not None:
         keep["weights"] = alpha.full
         keep["dtype"] = alpha.dtype
-    prefix = _prefix_test(alpha, full, tested, options)
     declared = spec.lookback
     found = _Lookback("SKIP", None, None, None)
     if options.lookback:
