@@ -390,7 +390,7 @@ and the empty directories `skills/` and `files/`. Default `AGENT.md` (exact temp
 | E4 | A `vth` process started with `VT_BOT_ID` set applies the bot scope (another bot) or the Father scope (`father`) before it parses the command (section 5). | `cli/main.py` guard |
 | E5 | In the bot scope every command that names a bot must name the caller's own bot; `chat sessions list` needs `--bot <own id>`; `chat sessions show` refuses a session of another bot. | scopes, `chat.py` |
 | E6 | The phone runs only the `mobile` scope (Spec 30); this spec adds read-only bot commands and the `--bot` option of chat to it (section 9.1). | `remote/scopes.py` |
-| E7 | Only the user (no `VT_BOT_ID`) may set `extra_args` of a bot (they run code like `chat harnesses set`, Spec 30 M-9). | Father scope option rule, `bots edit` |
+| E7 | Only the user (no `VT_BOT_ID`) may set `extra_args` of a bot (they run code like `chat harnesses set`, Spec 30 M-9), and only on a command they type on their own terminal: `bots create --arg` and `bots edit --arg` from the gateway (web), a program that starts vth (desktop), the server or the phone are refused with `CONFIG_ERROR` before anything is stored (#459; a same-user program with its own pseudo-terminal still passes, 4.2). `bots edit --clear-args` stays open to every caller the scopes allow. | Father scope option rule, `bots create`, `bots edit` (`common.local_program_setting`) |
 | E8 | A disabled bot cannot receive a chat message. | `chat send` |
 
 ### 4.2 What is not enforceable, said plainly
@@ -421,7 +421,8 @@ data need separate homes or separate operating-system users (open point 14.3).
 4. **Harness permission flags**: `bot.json` `harness.extra_args` carries the harness's own sandbox
    or permission flags (for example a mode that limits file writes to the working directory). The
    web Settings tab shows the recommended flags per harness as text (section 10.6); defaults are
-   empty because the flags of several harnesses are not verified here (open point 14.2).
+   empty because the flags of several harnesses are not verified here (open point 14.2). The user
+   sets them on their own terminal (E7); the web Settings tab shows them read-only.
 5. **Audit**: every command a bot's `vth` runs or is refused, and every change to bots and
    departments, is one line of `<home>/bots/audit.log` (section 12.3).
 6. **Docs**: `docs/bots.md` (BOT-14) repeats 4.2 and advises a home outside any repository.
@@ -873,6 +874,9 @@ Command rules:
 - `edit`: at least one option (`BOT_INVALID` reason `nothing`); the Father refuses
   `--platform-access` and `--arg`/`--clear-args` from anyone (`BOT_FORBIDDEN` reason `father`); a
   changed `--harness` without `--model` clears `model` and `reasoning`.
+- `create --arg` and `edit --arg` work only on a command a person types on their own terminal
+  (E7); any other caller gets `CONFIG_ERROR` before the other checks, the Father's included, and
+  nothing is stored.
 - `enable`/`disable` of the Father, `delete` of the Father, `move` of the Father: `BOT_FORBIDDEN`
   reason `father`, message `the Father cannot be <deleted | disabled | moved>`.
 - `delete`: removes the bot from its department (and as head), then renames the directory to
@@ -1155,6 +1159,10 @@ been deleted)." and a link back to `/bots`.
 Shown under "Extra arguments" (exact): "Extra arguments go to the harness after its own. Use them for
 the harness's permission or sandbox flags so the agent can only write in the bot's folder; see the
 harness's --help. Never put keys or passwords here."
+
+The Settings tab shows the bot's extra arguments read-only, with the command to copy
+(`vth bots edit <bot_id> --arg FLAG`) and a button that removes them all (`--clear-args`); it
+cannot set them (E7).
 
 ### 10.7 Accessibility
 

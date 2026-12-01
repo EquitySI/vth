@@ -274,6 +274,8 @@ Per-harness configuration is persisted in JSON format at `<home>/chat/harnesses.
 2. **Atomic writes**: Saving config writes to a temporary file in the same directory (`<home>/chat/harnesses.json.tmp.<pid>`) before atomic rename/replace.
 3. **Invalid JSON handling**: Corrupted or unparseable JSON raises a descriptive `ConfigError` and never crashes the runtime.
 4. **Driver arguments (`extra_args`)**: Extra CLI flags (such as permission flags) are user-configurable per harness and default to empty.
+5. **Who sets the program**: `path` and `extra_args` choose a program vth runs and words of its command line, so `chat harnesses set --path/--arg` work only on a command a person types on their own terminal (`common.local_program_setting`, the caller rule of `runner._typed_local`). The gateway (web), a program that starts vth (desktop), the server and its jobs, bots and the phone get one `CONFIG_ERROR` before anything is stored or run; the web and desktop show both values read-only with the command to copy. `--model` and `--enable/--disable` work for every caller the scopes allow. A program of the same user with its own pseudo-terminal still passes, and such a program can edit `harnesses.json` itself ([Spec 31](31_BOT_MODE.md) section 4.2).
+6. **Model and reasoning words**: a `--model` or `--reasoning` value of `chat send`, `chat sessions new` or `chat harnesses set` that starts with `-` is refused for every caller, and a stored one is refused before the send: the value is a word of the harness's command line, where it would read as a flag.
 
 ### 3.1 Model and Reasoning Cache Contract
 
@@ -441,7 +443,7 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 | Command | Schema | G | S | Description |
 |---|---|---|---|---|
 | `vth chat harnesses` | `vt.chat.harnesses.v1` | G | | List detected and configured harnesses |
-| `vth chat harnesses set <name>` | `vt.chat.harness_set.v1` | G | | Configure harness path, default model, enabled state, extra args |
+| `vth chat harnesses set <name>` | `vt.chat.harness_set.v1` | G | | Configure harness path, default model, enabled state, extra args (path and extra args only on a person's own terminal, section 3 rule 5) |
 | `vth chat models <harness> [--refresh]` | `vt.chat.models.v1` | G | | List models supported by the harness |
 | `vth chat reasoning <harness> [--model M] [--refresh]` | `vt.chat.reasoning.v1` | G | | List reasoning levels supported by the harness |
 | `vth chat sessions list` | `vt.chat.sessions.list.v1` | G | | List stored chat sessions |
