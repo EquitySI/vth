@@ -86,6 +86,14 @@ def _load_bot_for_session(home: Path, sess: Any, bot_opt: str | None) -> Any:
     return bot_obj
 
 
+def _check_stored(model: str | None, reasoning: str | None) -> None:
+    """Refuse a stored model or reasoning that a harness would read as a flag, before any send."""
+    from vector_trading.services.chat import check_argv_value
+
+    check_argv_value(model, "the stored model")
+    check_argv_value(reasoning, "the stored reasoning")
+
+
 def _resolve_new_session_params(
     cfg: Any,
     harness: str | None,
@@ -110,6 +118,7 @@ def _resolve_new_session_params(
     selected_reasoning = (
         reasoning if reasoning is not None else (bot_obj.harness.reasoning if use_bot else None)
     )
+    _check_stored(selected_model, selected_reasoning)
     return h_name, driver, h_cfg, selected_model, selected_reasoning
 
 
@@ -214,8 +223,19 @@ def add(app: typer.Typer) -> None:
             typer.Option("--arg", "-a", help="Extra CLI flag (repeatable)."),
         ] = None,
     ) -> Result:
-        """Configure binary path, model, enabled state or extra arguments for a harness."""
+        """Configure binary path, model, enabled state or extra arguments for a harness.
+
+        ``--path`` and ``--arg`` work only on a person's own terminal
+        (:func:`common.local_program_setting`); the model and enable/disable work for every caller.
+        """
+        from vector_trading.cli.commands.common import local_program_setting
         from vector_trading.services.chat import get_config_path, update_harness_config
+
+        fix = f"Run it on your terminal: vth chat harnesses set {name} --path PATH --arg FLAG"
+        if path is not None:
+            local_program_setting("chat harnesses set", "--path", "-p", [path], fix)
+        if arg is not None:
+            local_program_setting("chat harnesses set", "--arg", "-a", arg, fix)
 
         config_path = get_config_path(env.settings.home)
         info = update_harness_config(
@@ -437,11 +457,14 @@ def add(app: typer.Typer) -> None:
         """Create a new chat session."""
         from vector_trading.services.chat import (
             ChatStore,
+            check_argv_value,
             get_config_path,
             get_db_path,
             load_config,
         )
 
+        check_argv_value(model, "--model")
+        check_argv_value(reasoning, "--reasoning")
         home = env.settings.home
         bot_obj = _load_bot_for_new(home, bot) if bot is not None else None
         cfg = load_config(get_config_path(home))
@@ -569,6 +592,7 @@ def add(app: typer.Typer) -> None:
             ChatStore,
             SendRequest,
             Session,
+            check_argv_value,
             get_config_path,
             get_db_path,
             get_driver,
@@ -576,6 +600,8 @@ def add(app: typer.Typer) -> None:
             record_turn,
         )
 
+        check_argv_value(model, "--model")
+        check_argv_value(reasoning, "--reasoning")
         is_new, session_id, prompt_text = _resolve_send_args(env, new, target, text)
         home = env.settings.home
         if bot is not None:
@@ -647,6 +673,7 @@ def add(app: typer.Typer) -> None:
             h_cfg = cfg.harnesses.get(h_name)
             selected_model = model or sess.model
             selected_reasoning = reasoning if reasoning is not None else sess.reasoning
+            _check_stored(selected_model, selected_reasoning)
             if reasoning is not None and reasoning != sess.reasoning:
                 sess = store.update_session(sess.id, reasoning=reasoning)
 

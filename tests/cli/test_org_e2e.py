@@ -19,6 +19,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from tests.cli.test_harness_program_caller import seed_harness
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 FAKE_CLAUDE = '''#!@PYTHON@
@@ -212,10 +214,9 @@ def test_org_e2e_head_creates_schedule_run_pause_and_demotion(tmp_path: Path) ->
     fake_claude = _write_fake_claude(tmp_path, record_dir)
 
     # 1. The person builds the organization: research (head lead) and ops (runner).
-    set_harness = _pbt(
-        home, "chat", "harnesses", "set", "claude", "--path", str(fake_claude), "--json"
-    )
-    assert _ok(set_harness)["status"] == "ready"
+    seed_harness(home, "claude", fake_claude)
+    items = _ok(_pbt(home, "chat", "harnesses", "--json"))["items"]
+    assert next(h for h in items if h["name"] == "claude")["status"] == "ready"
     _ok(_pbt(home, "departments", "create", "research", "--json"))
     _ok(_pbt(home, "departments", "create", "ops", "--json"))
     assert (

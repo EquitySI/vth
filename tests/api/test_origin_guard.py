@@ -104,17 +104,10 @@ def test_every_route_refuses_a_rebound_host_and_a_foreign_origin(ui: TestClient)
             )
 
 
-def _fake_harness(home: Path) -> Path:
-    fake = home / "fake-agy"
-    fake.write_text("#!/bin/sh\necho ok\n")
-    fake.chmod(0o755)
-    return fake
-
-
 @pytest.mark.parametrize("route", ["/api/v1/cli", "/api/v1/cli/stream"])
 def test_a_rebound_host_cannot_write(ui: TestClient, home: Path, route: str) -> None:
     harnesses = home / "chat" / "harnesses.json"
-    argv = ["chat", "harnesses", "set", "agy", "--path", str(_fake_harness(home))]
+    argv = ["chat", "harnesses", "set", "agy", "--model", "m1"]
     resp = ui.post(route, json={"argv": argv}, headers={"Host": REBOUND})
     assert resp.status_code == 400
     assert not harnesses.exists()

@@ -412,6 +412,19 @@ def list_harnesses(
     return result
 
 
+def check_argv_value(value: str | None, label: str) -> None:
+    """Refuse a model or reasoning value that a harness would read as one of its own flags.
+
+    The value becomes a word of the harness's command line (``--model VALUE``), so it must not
+    start with ``-``, the rule bots and schedules already have (Spec 31 section 2.3). The message
+    does not repeat the value.
+    """
+    if value is not None and value.startswith("-"):
+        raise ConfigError(
+            f"{label} must not start with '-': the harness would read it as one of its own flags"
+        )
+
+
 def update_harness_config(
     config_path: Path,
     name: str,
@@ -421,6 +434,7 @@ def update_harness_config(
     extra_args: list[str] | None = None,
 ) -> HarnessInfo:
     """Update settings for a harness and persist to harnesses.json."""
+    check_argv_value(model, "--model")
     driver = get_driver(name)
     cfg = load_config(config_path)
     h_cfg = cfg.harnesses.get(name, HarnessConfig())

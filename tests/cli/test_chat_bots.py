@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
+from tests.cli.test_harness_program_caller import seed_harness
 from vector_trading.cli.main import app
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
@@ -119,21 +120,9 @@ def _setup_bot_env(
 ) -> tuple[BotStore, Path, Callable[[], dict[str, Any]]]:
     record_file = home / "claude_record.json"
     fake_claude = _make_fake_claude(home, record_file)
-    res = pbt(
-        "chat",
-        "harnesses",
-        "set",
-        "claude",
-        "--path",
-        str(fake_claude),
-        "--model",
-        "haiku",
-        "--enable",
-        "--arg",
-        "--harness-flag",
-        "--json",
+    seed_harness(
+        home, "claude", fake_claude, model="haiku", enabled=True, extra_args=["--harness-flag"]
     )
-    assert res.code == 0, res.stderr
     bot_store = BotStore(home, _fixed_clock, departments=None)
     bot_store.ensure_father()
     bot_store.create(

@@ -70,6 +70,33 @@ def local_file(value: str, label: str, form: str, fix: str) -> None:
     )
 
 
+def local_program_setting(
+    command: str, option: str, short: str | None, values: list[str], fix: str
+) -> None:
+    """Refuse a setting that chooses a program vth runs, or words of its command line, unless a
+    person typed every value on this terminal (``runner._typed_local``, #459).
+
+    ``values`` are the values given to ``option`` (short form ``short``); each must be in this
+    process's argv as its own word, as ``OPTION=VALUE`` or as the short form joined to it. The
+    gateway (web), the server and its jobs, a program that starts vth (desktop), bots and the
+    phone are refused before anything is stored or run; the message repeats no value. A
+    program of the same user with its own pseudo-terminal still passes (Spec 31 section 4.2).
+    """
+    from vector_trading.cli import runner
+
+    for value in values:
+        forms = [value, f"{option}={value}"]
+        if short is not None:
+            forms.append(f"{short}{value}")
+        if not runner._typed_local(tuple(forms)):
+            raise ConfigError(
+                f"{command} {option} chooses a program vth runs or its arguments, so it and the "
+                f"other options of that kind work only on a command a person types on their own "
+                f"terminal; the gateway, the web and desktop apps, the server and its jobs, "
+                f"bots, the phone and programs that start vth cannot set them. {fix}"
+            )
+
+
 def _option_file(env: Env, value: str, label: str) -> None:
     """The caller check of an ``@file`` given to ``label``, for every command."""
     local_file(value, label, "@FILE", "Pass the value as JSON text, or as - on standard input.")

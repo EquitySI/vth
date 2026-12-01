@@ -23,6 +23,7 @@ import uvicorn
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+from tests.cli.test_harness_program_caller import seed_harness
 from vector_trading.cli.main import app as cli_app
 from vector_trading.cli.runner import dumps
 from vector_trading.server.app import create_app
@@ -65,9 +66,11 @@ def home(tmp_path: Path) -> Path:
     fake.chmod(0o755)
     runner = CliRunner()
     for name in sorted(KNOWN_DRIVERS):
+        if name == "claude":
+            seed_harness(tmp_path, name, fake)
+            continue
         argv = ["chat", "harnesses", "set", name, "--home", str(tmp_path), "--json"]
-        extra = ["--path", str(fake)] if name == "claude" else ["--disable"]
-        assert runner.invoke(cli_app, [*argv, *extra]).exit_code == 0
+        assert runner.invoke(cli_app, [*argv, "--disable"]).exit_code == 0
     return tmp_path
 
 

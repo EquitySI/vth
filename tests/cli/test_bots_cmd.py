@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from tests.cli.conftest import Out
+from tests.cli.test_harness_program_caller import as_person
 
 BOT_INFO_FIELDS = {
     "id",
@@ -244,14 +245,20 @@ def test_bots_create_refuses_a_bad_id_a_bad_harness_and_an_unknown_department(
     assert got["code"] == "DEPARTMENT_NOT_FOUND"
 
 
-def test_bots_create_refuses_a_secret_in_an_extra_argument(pbt: Callable[..., Out]) -> None:
+def test_bots_create_refuses_a_secret_in_an_extra_argument(
+    pbt: Callable[..., Out], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    as_person(monkeypatch, "--arg", "api_key=abc")
     got = error(pbt("bots", "create", "analyst", "--arg", "api_key=abc", "--json"))
 
     assert got["code"] == "BOT_INVALID"
     assert got["details"]["reason"] == "secret"
 
 
-def test_bots_create_keeps_the_extra_arguments(pbt: Callable[..., Out]) -> None:
+def test_bots_create_keeps_the_extra_arguments(
+    pbt: Callable[..., Out], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    as_person(monkeypatch, "--arg=--yolo", "--arg=--sandbox")
     data = ok(pbt("bots", "create", "analyst", "--arg=--yolo", "--arg=--sandbox", "--json"))
 
     assert data["harness"]["extra_args"] == ["--yolo", "--sandbox"]
@@ -312,12 +319,13 @@ def test_bots_edit_clears_the_model_and_the_reasoning(pbt: Callable[..., Out]) -
 
 
 def test_bots_edit_of_the_father_refuses_the_access_and_the_arguments(
-    pbt: Callable[..., Out],
+    pbt: Callable[..., Out], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     got = error(pbt("bots", "edit", "father", "--platform-access", "none", "--json"))
     assert got["code"] == "BOT_FORBIDDEN"
     assert got["details"]["reason"] == "father"
 
+    as_person(monkeypatch, "--arg", "--yolo")
     got = error(pbt("bots", "edit", "father", "--arg", "--yolo", "--json"))
     assert got["code"] == "BOT_FORBIDDEN"
     assert got["details"]["reason"] == "father"

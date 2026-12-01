@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from tests.cli.conftest import Out
+from tests.cli.test_harness_program_caller import as_person, seed_harness
 
 
 def _make_fake_agy(directory: Path) -> Path:
@@ -63,7 +64,9 @@ exit 0
     return fake_bin
 
 
-def test_chat_harnesses_and_set(pbt: Callable[..., Out], home: Path) -> None:
+def test_chat_harnesses_and_set(
+    pbt: Callable[..., Out], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # 1. List harnesses (empty config / detection)
     res = pbt("chat", "harnesses", "--json")
     assert res.code == 0
@@ -87,6 +90,7 @@ def test_chat_harnesses_and_set(pbt: Callable[..., Out], home: Path) -> None:
 
     # 2. Configure harness
     fake_bin = _make_fake_agy(home)
+    as_person(monkeypatch, "--path", str(fake_bin), "--arg", "--dangerously-skip-permissions")
     res_set = pbt(
         "chat",
         "harnesses",
@@ -122,7 +126,7 @@ def test_chat_harnesses_and_set(pbt: Callable[..., Out], home: Path) -> None:
 
 def test_chat_models(pbt: Callable[..., Out], home: Path) -> None:
     fake_bin = _make_fake_agy(home)
-    pbt("chat", "harnesses", "set", "agy", "--path", str(fake_bin))
+    seed_harness(home, "agy", fake_bin)
 
     res = pbt("chat", "models", "agy", "--json")
     assert res.code == 0
@@ -157,7 +161,7 @@ def test_chat_models(pbt: Callable[..., Out], home: Path) -> None:
 
 def test_chat_reasoning(pbt: Callable[..., Out], home: Path) -> None:
     fake_bin = _make_fake_agy(home)
-    pbt("chat", "harnesses", "set", "agy", "--path", str(fake_bin))
+    seed_harness(home, "agy", fake_bin)
 
     res = pbt("chat", "reasoning", "agy", "--json")
     assert res.code == 0
@@ -265,7 +269,7 @@ def test_chat_sessions_crud(pbt: Callable[..., Out]) -> None:
 
 def test_chat_send_and_streaming(pbt: Callable[..., Out], home: Path) -> None:
     fake_bin = _make_fake_agy(home)
-    pbt("chat", "harnesses", "set", "agy", "--path", str(fake_bin))
+    seed_harness(home, "agy", fake_bin)
 
     # Send --new with reasoning
     res = pbt(
@@ -320,7 +324,7 @@ def test_chat_send_and_streaming(pbt: Callable[..., Out], home: Path) -> None:
 
 def test_chat_search(pbt: Callable[..., Out], home: Path) -> None:
     fake_bin = _make_fake_agy(home)
-    pbt("chat", "harnesses", "set", "agy", "--path", str(fake_bin))
+    seed_harness(home, "agy", fake_bin)
 
     # Seed conversation with specific keyword
     pbt("chat", "send", "--new", "explain arbitrage", "--json")
@@ -422,7 +426,7 @@ def test_cli_text_never_reaches_the_status_file(
     pbt: Callable[..., Out], home: Path, mode: str, message: str
 ) -> None:
     fake = _fake_cli(home, "claude", mode)
-    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+    seed_harness(home, "claude", fake)
 
     res = pbt("chat", "send", "--harness", "claude", "--new", "--json", "new", PROMPT)
 
@@ -452,7 +456,7 @@ def test_raw_devin_text_that_looks_like_a_vth_sentence_is_rebuilt(
 ) -> None:
     fake = _fake_cli(home, "devin", "devin")
     (fake.parent / "devin_message").write_text(raw, encoding="utf-8")
-    pbt("chat", "harnesses", "set", "devin", "--path", str(fake))
+    seed_harness(home, "devin", fake)
 
     res = pbt("chat", "send", "--harness", "devin", "--new", "--json", "new", PROMPT)
 
@@ -467,7 +471,7 @@ def test_raw_devin_text_that_looks_like_a_vth_sentence_is_rebuilt(
 @posix_only
 def test_a_failed_turn_then_a_good_one(pbt: Callable[..., Out], home: Path) -> None:
     fake = _fake_cli(home, "claude", "stderr")
-    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+    seed_harness(home, "claude", fake)
     assert _last_turns(pbt)["claude"] is None
 
     assert pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT).code != 0
@@ -487,7 +491,7 @@ def test_a_cancelled_turn_keeps_the_old_value(
     pbt: Callable[..., Out], home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = _fake_cli(home, "claude", "stderr")
-    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+    seed_harness(home, "claude", fake)
     pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT)
     before = _status_text(home)
 
@@ -507,7 +511,7 @@ def test_a_reader_that_closes_the_ndjson_pipe_records_nothing(
     pbt: Callable[..., Out], home: Path
 ) -> None:
     fake = _fake_cli(home, "claude")
-    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+    seed_harness(home, "claude", fake)
     assert pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT).code == 0
     before = _status_text(home)
     (fake.parent / "mode").write_text("paced", encoding="utf-8")
@@ -532,7 +536,7 @@ def test_a_driver_error_that_is_not_a_vth_error_records_internal(
     pbt: Callable[..., Out], home: Path
 ) -> None:
     fake = _fake_cli(home, "claude", "binary")
-    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+    seed_harness(home, "claude", fake)
 
     assert pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT).code != 0
 
@@ -544,7 +548,7 @@ def test_a_driver_error_that_is_not_a_vth_error_records_internal(
 @posix_only
 def test_a_turn_that_never_started_records_nothing(pbt: Callable[..., Out], home: Path) -> None:
     fake = _fake_cli(home, "claude")
-    pbt("chat", "harnesses", "set", "claude", "--path", str(fake), "--disable")
+    seed_harness(home, "claude", fake, enabled=False)
 
     assert pbt("chat", "send", "--harness", "claude", "--new", "new", PROMPT).code != 0
     assert pbt("chat", "send", "s_nosuch", "hello", "--json").code != 0
@@ -558,7 +562,7 @@ def test_a_turn_that_never_started_records_nothing(pbt: Callable[..., Out], home
 def test_vth_runs_no_login_or_status_command(pbt: Callable[..., Out], home: Path) -> None:
     for name in ("codex", "grok", "devin"):
         fake = _fake_cli(home, name)
-        pbt("chat", "harnesses", "set", name, "--path", str(fake))
+        seed_harness(home, name, fake)
 
     pbt("chat", "harnesses", "list", "--json")
 
@@ -570,7 +574,7 @@ def test_vth_runs_no_login_or_status_command(pbt: Callable[..., Out], home: Path
 @posix_only
 def test_an_unwritable_status_file_changes_no_turn(pbt: Callable[..., Out], home: Path) -> None:
     fake = _fake_cli(home, "claude")
-    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+    seed_harness(home, "claude", fake)
     status = home / "chat" / "harness_status.json"
     status.mkdir()
 
@@ -591,7 +595,7 @@ def test_gateway_send_without_ndjson_streams_deltas_and_keeps_cli_output(
     from vector_trading.services.settings import load_settings
 
     fake = _fake_cli(home, "claude")
-    pbt("chat", "harnesses", "set", "claude", "--path", str(fake))
+    seed_harness(home, "claude", fake)
     events: list[dict[str, Any]] = []
     shared = runner.Shared(load_settings({"VT_HOME": str(home)}).ensure())
 
