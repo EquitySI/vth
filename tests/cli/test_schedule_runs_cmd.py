@@ -21,6 +21,7 @@ import pytest
 from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
+from tests.cli.test_harness_program_caller import seed_harness
 from vector_trading.cli import runner
 from vector_trading.cli.main import app, root_command
 from vector_trading.services.bots._lock import FileLock, bots_lock
@@ -145,7 +146,7 @@ def _write_fake_claude(tmp_path: Path) -> tuple[Path, Path]:
 def _setup(pbt: Callable[..., Out], tmp_path: Path, bot_id: str = "analyst") -> tuple[Path, Path]:
     """Configure the fake harness and create one bot; return the harness record and the bot."""
     script, record = _write_fake_claude(tmp_path)
-    ok(pbt("chat", "harnesses", "set", "claude", "--path", str(script), "--json"))
+    seed_harness(tmp_path, "claude", script)
     ok(pbt("bots", "create", bot_id, "--harness", "claude", "--json"))
     return script, record
 

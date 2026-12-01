@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.cli.test_chat import _make_fake_agy
+from tests.cli.test_harness_program_caller import seed_harness
 from vector_trading.server.app import create_app
 from vector_trading.services.settings import load_settings
 
@@ -77,12 +78,7 @@ def test_chat_send_stream_deltas_through_gateway(client: TestClient) -> None:
     home: Path = client.app.state.ctx.settings.home
     fake_bin = _make_fake_agy(home)
 
-    set_res = client.post(
-        "/api/v1/cli",
-        json={"argv": ["chat", "harnesses", "set", "agy", "--path", str(fake_bin)]},
-    )
-    assert set_res.status_code == 200
-    assert set_res.json()["ok"] is True
+    seed_harness(home, "agy", fake_bin)
 
     stream_res = client.post(
         "/api/v1/cli/stream",

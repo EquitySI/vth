@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from tests.cli.test_harness_program_caller import seed_harness
 from vector_trading.services.bots.instructions import MARKER
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -140,11 +141,11 @@ def test_chat_with_a_bot_runs_pbt_under_the_bot_scope(tmp_path: Path) -> None:
     fake_claude = _write_fake_claude(tmp_path, record_file)
 
     # 1. The person configures the fake harness and creates the bot.
-    set_harness = _pbt(
-        home, "chat", "harnesses", "set", "claude", "--path", str(fake_claude), "--json"
-    )
+    seed_harness(home, "claude", fake_claude)
+    set_harness = _pbt(home, "chat", "harnesses", "--json")
     assert set_harness.returncode == 0, set_harness.stderr
-    assert _envelope(set_harness)["data"]["status"] == "ready"
+    items = _envelope(set_harness)["data"]["items"]
+    assert next(h for h in items if h["name"] == "claude")["status"] == "ready"
 
     create = _pbt(
         home,

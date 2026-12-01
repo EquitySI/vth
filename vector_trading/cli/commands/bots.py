@@ -247,7 +247,15 @@ def add(app: typer.Typer) -> None:
         ] = None,
     ) -> Result:
         """Create a bot with its directory, its instructions and its memory index."""
+        from vector_trading.cli.commands.common import local_program_setting
         from vector_trading.services.bots.authority import authorized
+
+        if extra_args is not None:
+            local_program_setting(
+                "bots create", "--arg", None, extra_args,
+                f"Create the bot without --arg, then run on your terminal: "
+                f"vth bots edit {bot_id} --arg FLAG",
+            )  # fmt: skip
 
         services = _services(env)
         guard = (
@@ -303,9 +311,20 @@ def add(app: typer.Typer) -> None:
             bool, typer.Option("--clear-args", help="Remove every extra harness argument.")
         ] = False,
     ) -> Result:
-        """Change the configuration of a bot."""
+        """Change the configuration of a bot.
+
+        ``--arg`` works only on a person's own terminal (:func:`common.local_program_setting`);
+        ``--clear-args`` works for every caller the scopes allow.
+        """
+        from vector_trading.cli.commands.common import local_program_setting
         from vector_trading.services.bots.authority import authorized
         from vector_trading.services.bots.store import UNSET
+
+        if extra_args is not None:
+            local_program_setting(
+                "bots edit", "--arg", None, extra_args,
+                f"Run it on your terminal: vth bots edit {bot_id} --arg FLAG",
+            )  # fmt: skip
 
         store = _services(env).store
         with authorized(env.settings.home, "bots edit", bot_id, "member"):
