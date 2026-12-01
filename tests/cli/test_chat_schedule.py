@@ -21,6 +21,7 @@ import pytest
 from typer.testing import CliRunner
 
 from tests.cli.conftest import Out
+from tests.cli.test_harness_program_caller import seed_harness
 from vector_trading.cli import runner
 from vector_trading.cli.main import app, root_command
 from vector_trading.services.bots.schedule_store import ScheduleStore
@@ -104,23 +105,11 @@ def pbt(home: Path) -> Callable[..., Out]:
 
 
 @pytest.fixture
-def setup(home: Path, pbt: Callable[..., Out]) -> tuple[Path, Path]:
+def setup(home: Path) -> tuple[Path, Path]:
     """A home with the ``analyst`` bot, a fake ``claude`` and two schedules."""
     record_file = home / "claude_record.json"
     fake = _make_fake_claude(home, record_file)
-    res = pbt(
-        "chat",
-        "harnesses",
-        "set",
-        "claude",
-        "--path",
-        str(fake),
-        "--model",
-        "sonnet",
-        "--enable",
-        "--json",
-    )
-    assert res.code == 0, res.stderr
+    seed_harness(home, "claude", fake, model="sonnet", enabled=True)
     bot_store = BotStore(home, lambda: datetime.now(UTC), departments=None)
     bot_store.ensure_father()
     bot_store.create(
