@@ -103,6 +103,17 @@ class DriverResult:
         }
 
 
+def prompt_word(prompt: str) -> str:
+    """The prompt as a word of a harness command line.
+
+    A prompt that starts with ``-`` gets one leading newline, so the harness reads it as text
+    and never as one of its options. Every other prompt is returned unchanged.
+    """
+    if prompt.startswith("-"):
+        return "\n" + prompt
+    return prompt
+
+
 def spawn_options(request: SendRequest) -> dict[str, Any]:
     """The ``cwd`` and ``env`` arguments a send passes to its child process, when set.
 

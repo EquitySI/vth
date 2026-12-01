@@ -25,6 +25,7 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    prompt_word,
     spawn_options,
     terminate_process_tree,
 )
@@ -442,7 +443,7 @@ class CodexDriver(Driver):
                 argv.extend(["-c", f'model_reasoning_effort="{request.reasoning}"'])
             if request.extra_args:
                 argv.extend(request.extra_args)
-            argv.extend([request.conversation_id, request.prompt])
+            argv.extend([request.conversation_id, prompt_word(request.prompt)])
         else:
             argv = [binary_path, "exec", "--json", "--skip-git-repo-check"]
             if model:
@@ -451,7 +452,7 @@ class CodexDriver(Driver):
                 argv.extend(["-c", f'model_reasoning_effort="{request.reasoning}"'])
             if request.extra_args:
                 argv.extend(request.extra_args)
-            argv.append(request.prompt)
+            argv.append(prompt_word(request.prompt))
 
         self._cancelled = False
         self._timed_out = False

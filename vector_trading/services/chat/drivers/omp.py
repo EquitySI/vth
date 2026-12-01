@@ -24,6 +24,7 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    prompt_word,
     spawn_options,
     terminate_process_tree,
 )
@@ -321,7 +322,7 @@ class OmpDriver(Driver):
             argv.extend(["--resume", request.conversation_id])
         if request.extra_args:
             argv.extend(request.extra_args)
-        argv.append(request.prompt)
+        argv.append(prompt_word(request.prompt))
 
         self._cancelled = False
         stop_watcher = threading.Event()
