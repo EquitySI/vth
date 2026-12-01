@@ -19,7 +19,7 @@ import stat
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import polars as pl
 
@@ -264,12 +264,28 @@ def iso_range(column: pl.Series) -> tuple[str | None, str | None]:
     A column that holds no times, or times that cannot be read as UTC, gives ``(None, None)``.
     """
     try:
-        ns = _utc_ns(column.drop_nulls())
+        ns = _utc_ns_column(column.drop_nulls())
     except (DataError, pl.exceptions.PolarsError):
         return None, None
-    if not ns:
+    if ns.is_empty():
         return None, None
-    return _iso(min(ns)), _iso(max(ns))
+    return _iso(int(cast(int, ns.min()))), _iso(int(cast(int, ns.max())))
+
+
+def _utc_ns_column(column: pl.Series) -> pl.Series:
+    """:func:`_utc_ns` kept as a Polars integer column, for :func:`iso_range` only: the same
+    conversions and refusals, without building a Python list of every time."""
+    if column.dtype == pl.String:
+        column = column.str.to_datetime(time_zone="UTC")
+    if isinstance(column.dtype, pl.Datetime):
+        if column.dtype.time_zone is None:
+            column = column.dt.replace_time_zone("UTC")
+        column = column.dt.epoch("ns")
+    if column.dtype.is_integer():
+        if column.null_count():
+            raise DataError("column 'datetime' has missing values.")
+        return column
+    raise DataError(f"column 'datetime' has type {column.dtype}.")
 
 
 def list_datasets(settings: Settings) -> list[dict[str, Any]]:
