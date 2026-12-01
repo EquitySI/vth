@@ -24,6 +24,7 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    prompt_word,
     spawn_options,
     terminate_process_tree,
 )
@@ -336,7 +337,7 @@ class QwenDriver(Driver):
         )
 
     def _build_argv(self, binary_path: str, request: SendRequest) -> list[str]:
-        argv = [binary_path, "-p", request.prompt]
+        argv = [binary_path, "-p", prompt_word(request.prompt)]
         model = request.model or self.default_model
         if model:
             argv.extend(["--model", model])

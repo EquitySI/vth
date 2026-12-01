@@ -24,6 +24,7 @@ from vector_trading.services.chat.drivers.base import (
     ListResult,
     ModelInfo,
     SendRequest,
+    prompt_word,
     spawn_options,
     terminate_process_tree,
 )
@@ -331,7 +332,7 @@ class GrokDriver(Driver):
             argv.extend(["--resume", request.conversation_id])
         if request.extra_args:
             argv.extend(request.extra_args)
-        argv.extend(["--", request.prompt])
+        argv.extend(["--", prompt_word(request.prompt)])
         return argv
 
     def send(self, binary_path: str, request: SendRequest) -> Iterator[dict[str, Any]]:
