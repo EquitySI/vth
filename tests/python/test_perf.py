@@ -539,13 +539,64 @@ def one_gb_file(tmp_path: Path) -> Iterator[Path]:
         target.unlink(missing_ok=True)
 
 
+# Runs argv[2:] as the command line of a new terminal, as a shell with job control starts it:
+# the child leads its session and the foreground process group of a new pseudo-terminal, so
+# ``data inspect`` may read the file it names (the caller rule, ``runner._typed_local``). Its
+# standard output and error stay this process's pipes. The seconds from the fork to the child's
+# exit go to the file argv[1], so the start-up of this wrapper is not timed.
+TERMINAL = """\
+import os, pty, sys, time
+out, err = os.dup(1), os.dup(2)
+started = time.perf_counter()
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(out, 1)
+    os.dup2(err, 2)
+    os.execv(sys.argv[2], sys.argv[2:])
+os.close(out)
+os.close(err)
+while True:
+    try:
+        if not os.read(fd, 65536):
+            break
+    except OSError:
+        break
+status = os.waitpid(pid, 0)[1]
+with open(sys.argv[1], "w") as timing:
+    timing.write(repr(time.perf_counter() - started))
+sys.exit(os.waitstatus_to_exitcode(status))
+"""
+
+
+def timed_terminal_vth(home: Home, *args: str) -> Callable[[], float]:
+    """Times one ``vth --json`` call typed by a person on their own terminal."""
+    timing = home.path / "terminal_seconds.txt"
+
+    def run() -> float:
+        timing.unlink(missing_ok=True)
+        done = subprocess.run(
+            [sys.executable, "-c", TERMINAL, str(timing), str(VTH), *args],
+            env=home.env,
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=600,
+            check=False,
+        )
+        assert done.returncode == 0, f"vth {' '.join(args)} failed: {done.stderr}{done.stdout}"
+        assert json.loads(done.stdout)["ok"] is True, done.stdout[:300]
+        return float(timing.read_text())
+
+    return run
+
+
 @pytest.mark.perf
 @pytest.mark.slow
 def test_vth_data_inspect_of_a_1_gb_file_under_2_s(
     home: Home, factor: float, one_gb_file: Path
 ) -> None:
     size = one_gb_file.stat().st_size
-    seconds = best_of(timed_vth(home, "data", "inspect", str(one_gb_file), "--json"))
+    seconds = best_of(timed_terminal_vth(home, "data", "inspect", str(one_gb_file), "--json"))
     check_budget(
         f"vth data inspect, {size / GB:.2f} GB parquet",
         seconds,
