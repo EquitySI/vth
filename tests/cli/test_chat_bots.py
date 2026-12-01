@@ -296,6 +296,8 @@ def test_prompt_text_stays_byte_identical_for_new_and_existing_sessions(
     pbt: Callable[..., Out], home: Path, prompt: str
 ) -> None:
     _bot_store, _record_file, read_record = _setup_bot_env(pbt, home)
+    # A prompt starting with "-" reaches the harness after one newline (#459); stored as typed.
+    word = "\n" + prompt if prompt.startswith("-") else prompt
 
     # New session via ['chat', 'send', '--json', '--new', '--bot', 'analyst', '--', 'new', prompt]
     res_new = pbt("chat", "send", "--json", "--new", "--bot", "analyst", "--", "new", prompt)
@@ -304,10 +306,10 @@ def test_prompt_text_stays_byte_identical_for_new_and_existing_sessions(
     sess_id = data_new["session"]["id"]
 
     rec_new = read_record()
-    assert rec_new["prompt"] == prompt
+    assert rec_new["prompt"] == word
     p_idx = rec_new["argv"].index("-p")
-    assert rec_new["argv"][p_idx + 1] == prompt
-    assert data_new["message"]["content"] == prompt
+    assert rec_new["argv"][p_idx + 1] == word
+    assert data_new["message"]["content"] == word  # the fake replies with the word it got
 
     show_new = pbt("chat", "sessions", "show", "--json", "--", sess_id).json()["data"]
     user_msgs = [m for m in show_new["messages"] if m["role"] == "user"]
@@ -317,9 +319,9 @@ def test_prompt_text_stays_byte_identical_for_new_and_existing_sessions(
     res_existing = pbt("chat", "send", "--json", "--", sess_id, prompt)
     assert res_existing.code == 0, res_existing.stderr
     rec_existing = read_record()
-    assert rec_existing["prompt"] == prompt
+    assert rec_existing["prompt"] == word
     p_idx2 = rec_existing["argv"].index("-p")
-    assert rec_existing["argv"][p_idx2 + 1] == prompt
+    assert rec_existing["argv"][p_idx2 + 1] == word
 
     show_after = pbt("chat", "sessions", "show", "--json", "--", sess_id).json()["data"]
     user_msgs_after = [m for m in show_after["messages"] if m["role"] == "user"]
@@ -330,9 +332,9 @@ def test_prompt_text_stays_byte_identical_for_new_and_existing_sessions(
     res_single = pbt("chat", "send", "--json", "--new", "--bot", "analyst", "--", prompt)
     assert res_single.code == 0, res_single.stderr
     rec_single = read_record()
-    assert rec_single["prompt"] == prompt
+    assert rec_single["prompt"] == word
     p_idx3 = rec_single["argv"].index("-p")
-    assert rec_single["argv"][p_idx3 + 1] == prompt
+    assert rec_single["argv"][p_idx3 + 1] == word
 
 
 def test_chat_send_and_sessions_new_bot_error_rules(pbt: Callable[..., Out], home: Path) -> None:
