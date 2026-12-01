@@ -23,6 +23,7 @@ import {
   type ModelInfo,
 } from "../../../api/commands";
 import { useI18n } from "../../../lib/i18n";
+import { CopyCommand } from "../../chat/HarnessPanel";
 import { DeleteBotDialog } from "../DeleteBotDialog";
 import type { BotTabProps } from "./index";
 
@@ -42,7 +43,8 @@ export function SettingsTab({ bot }: BotTabProps) {
   const [isCustomModel, setIsCustomModel] = useState(false);
   const [reasoning, setReasoning] = useState(bot.harness.reasoning ?? "");
   const [platformAccess, setPlatformAccess] = useState<PlatformAccess>(bot.platform_access);
-  const [extraArgsText, setExtraArgsText] = useState((bot.harness.extra_args ?? []).join("\n"));
+  const extraArgs = bot.harness.extra_args ?? [];
+  const [clearArgs, setClearArgs] = useState(false);
   const [enabled, setEnabled] = useState(bot.enabled);
   const [deptId, setDeptId] = useState(bot.department ?? "");
 
@@ -159,17 +161,9 @@ export function SettingsTab({ bot }: BotTabProps) {
           hasEdit = true;
         }
 
-        const newArgs = extraArgsText
-          .split("\n")
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const oldArgs = bot.harness.extra_args ?? [];
-        if (JSON.stringify(newArgs) !== JSON.stringify(oldArgs)) {
-          if (newArgs.length > 0) {
-            editInput.args = newArgs;
-          } else {
-            editInput.clearArgs = true;
-          }
+        // Extra arguments are set only on the person's own terminal; this tab can only remove them.
+        if (clearArgs && extraArgs.length > 0) {
+          editInput.clearArgs = true;
           hasEdit = true;
         }
       }
@@ -201,6 +195,7 @@ export function SettingsTab({ bot }: BotTabProps) {
         qc.invalidateQueries({ queryKey: ["bots", bot.id] }),
       ]);
 
+      setClearArgs(false);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2500);
     } catch (err: unknown) {
@@ -331,18 +326,24 @@ export function SettingsTab({ bot }: BotTabProps) {
               </p>
             </div>
 
-            {/* Extra arguments */}
+            {/* Extra arguments: read-only here, set on the person's own terminal (Spec 31 E7) */}
             <div>
-              <label className="block text-xs font-semibold text-fg mb-1">{t("settings.extraArgs")}</label>
-              <textarea
-                className="input font-mono text-xs resize-y min-h-[80px]"
-                placeholder="--permission-flag&#10;--sandbox-flag"
-                value={extraArgsText}
-                onChange={(e) => setExtraArgsText(e.target.value)}
-              />
+              <span id="bot-extra-args" className="block text-xs font-semibold text-fg mb-1">{t("settings.extraArgs")}</span>
+              <pre aria-labelledby="bot-extra-args" className="rounded bg-bg px-2 py-1.5 font-mono text-xs whitespace-pre-wrap">
+                {extraArgs.length > 0 ? extraArgs.join("\n") : t("settings.noExtraArgs")}
+              </pre>
               <p className="text-xs text-muted mt-1 leading-relaxed">
                 {t("settings.extraArgsAbout")}
               </p>
+              <p className="text-xs text-muted mt-1 flex flex-wrap items-center gap-1.5">
+                {t("settings.extraArgsOnTerminal")} <CopyCommand text={`vth bots edit ${bot.id} --arg FLAG`} />
+              </p>
+              {extraArgs.length > 0 && (
+                <label className="mt-1.5 flex items-center gap-2 text-xs text-fg">
+                  <input type="checkbox" checked={clearArgs} onChange={(e) => setClearArgs(e.target.checked)} />
+                  {t("settings.clearExtraArgs")}
+                </label>
+              )}
             </div>
 
             {/* Enabled switch */}
