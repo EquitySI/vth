@@ -188,6 +188,22 @@
     "stream": false
   },
   {
+    "name": "bots shared-skills delete",
+    "stream": false
+  },
+  {
+    "name": "bots shared-skills list",
+    "stream": false
+  },
+  {
+    "name": "bots shared-skills set",
+    "stream": false
+  },
+  {
+    "name": "bots shared-skills show",
+    "stream": false
+  },
+  {
     "name": "bots show",
     "stream": false
   },

@@ -24,6 +24,7 @@ from vector_trading.cli.runner import EXIT_USER, Env, Result, cmd
 if TYPE_CHECKING:
     from vector_trading.services.bots.content import BotContent
     from vector_trading.services.bots.departments import Departments
+    from vector_trading.services.bots.shared import SharedSkills
     from vector_trading.services.bots.store import BotStore
 
 bots_app = typer.Typer(
@@ -34,6 +35,7 @@ soul_app = typer.Typer(help="The soul of a bot (SOUL.md).", no_args_is_help=True
 profile_app = typer.Typer(help="The profile files and skills of a bot.", no_args_is_help=True)
 templates_app = typer.Typer(help="The templates a bot can start from.", no_args_is_help=True)
 skills_app = typer.Typer(help="The skills of a bot.", no_args_is_help=True)
+shared_skills_app = typer.Typer(help="The skills shared by every bot.", no_args_is_help=True)
 memory_app = typer.Typer(help="The memory of a bot.", no_args_is_help=True)
 files_app = typer.Typer(help="The files of a bot.", no_args_is_help=True)
 
@@ -98,6 +100,13 @@ def _content(env: Env) -> "BotContent":
     from vector_trading.services.bots.content import BotContent
 
     return BotContent(_services(env).store)
+
+
+def _shared(env: Env) -> "SharedSkills":
+    """The shared skills of the home of this call."""
+    from vector_trading.services.bots.shared import SharedSkills
+
+    return SharedSkills(_services(env).store)
 
 
 def _stdin(env: Env, marker: str) -> str:
@@ -230,6 +239,7 @@ def add(app: typer.Typer) -> None:
     bots_app.add_typer(profile_app, name="profile")
     bots_app.add_typer(templates_app, name="templates")
     bots_app.add_typer(skills_app, name="skills")
+    bots_app.add_typer(shared_skills_app, name="shared-skills")
     bots_app.add_typer(memory_app, name="memory")
     bots_app.add_typer(files_app, name="files")
 
@@ -769,6 +779,62 @@ def add(app: typer.Typer) -> None:
         with authorized(env.settings.home, "bots skills delete", bot_id, "self-or-member"):
             data = content.skills_delete(bot_id, skill)
         return Result("vt.bots.skills.delete.v1", data, f"Deleted skill {skill} of {bot_id}")
+
+    # -- shared skills ------------------------------------------------------------------------
+
+    @cmd(shared_skills_app, "list", "vt.bots.shared_skills.list.v1", group="bots shared-skills")
+    def bots_shared_skills_list(env: Env) -> Result:
+        """List the skills shared by every bot."""
+        data = _shared(env).list()
+        rows = [
+            {
+                "name": item["name"],
+                "description": item["description"],
+                "bytes": item["bytes"],
+                "valid": item["valid"],
+            }
+            for item in data["items"]
+        ]
+        table = render.table(
+            rows,
+            [
+                ("name", "Name", "l"),
+                ("description", "Description", "l"),
+                ("bytes", "Bytes", "r"),
+                ("valid", "Valid", "l"),
+            ],
+        )
+        return Result("vt.bots.shared_skills.list.v1", data, table)
+
+    @cmd(shared_skills_app, "show", "vt.bots.shared_skills.show.v1", group="bots shared-skills")
+    def bots_shared_skills_show(
+        env: Env, skill: Annotated[str, typer.Argument(help="Skill name.")]
+    ) -> Result:
+        """Show one shared skill."""
+        data = _shared(env).show(skill)
+        return Result("vt.bots.shared_skills.show.v1", data, data["text"])
+
+    @cmd(shared_skills_app, "set", "vt.bots.shared_skills.set.v1", group="bots shared-skills")
+    def bots_shared_skills_set(
+        env: Env,
+        skill: Annotated[str, typer.Argument(help="Skill name.")],
+        source: Annotated[str, typer.Argument(help="Content ('-' reads standard input).")],
+        if_match: Annotated[
+            str | None, typer.Option("--if-match", help="Refuse if the file changed.")
+        ] = None,
+    ) -> Result:
+        """Write one shared skill from standard input."""
+        text = _stdin(env, source)
+        data = _shared(env).set(skill, text, if_match=if_match)
+        return Result("vt.bots.shared_skills.set.v1", data, f"Saved shared skill {skill}")
+
+    @cmd(shared_skills_app, "delete", "vt.bots.shared_skills.delete.v1", group="bots shared-skills")
+    def bots_shared_skills_delete(
+        env: Env, skill: Annotated[str, typer.Argument(help="Skill name.")]
+    ) -> Result:
+        """Delete one shared skill."""
+        data = _shared(env).delete(skill)
+        return Result("vt.bots.shared_skills.delete.v1", data, f"Deleted shared skill {skill}")
 
     # -- memory -------------------------------------------------------------------------------
 

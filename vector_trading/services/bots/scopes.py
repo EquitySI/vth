@@ -57,7 +57,8 @@ _SCHEDULE_USER_PATHS: Final = frozenset(
 )
 
 #: Rules a non-Father bot may always run on its own bot id and its own chats (Spec 31 section 5.2,
-#: Spec 32 section 5.3), and the two read-only template commands, which show package texts only.
+#: Spec 32 section 5.3), and the read-only template and shared-skill commands, which show package
+#: texts and the skills every bot gets anyway.
 BOT_SELF: Mapping[str, Rule] = {
     "bots show": Rule("bots show", 1, 1, {}, bound_positional=0),
     "bots agent show": Rule("bots agent show", 1, 1, {}, bound_positional=0),
@@ -65,6 +66,8 @@ BOT_SELF: Mapping[str, Rule] = {
     "bots profile show": Rule("bots profile show", 1, 1, {}, bound_positional=0),
     "bots templates list": Rule("bots templates list", 0, 0, {}),
     "bots templates show": Rule("bots templates show", 1, 1, {}),
+    "bots shared-skills list": Rule("bots shared-skills list", 0, 0, {}),
+    "bots shared-skills show": Rule("bots shared-skills show", 1, 1, {}),
     "bots skills list": Rule("bots skills list", 1, 1, {}, bound_positional=0),
     "bots skills show": Rule("bots skills show", 2, 2, {}, bound_positional=0),
     "bots skills set": Rule(
@@ -267,6 +270,8 @@ HEAD: Mapping[str, HeadRule] = {
     ),
     "bots templates list": HeadRule(Rule("bots templates list", 0, 0, {})),
     "bots templates show": HeadRule(Rule("bots templates show", 1, 1, {})),
+    "bots shared-skills list": HeadRule(Rule("bots shared-skills list", 0, 0, {})),
+    "bots shared-skills show": HeadRule(Rule("bots shared-skills show", 1, 1, {})),
     "bots skills list": HeadRule(
         Rule("bots skills list", 1, 1, {}),
         positional=BIND_SELF_OR_MEMBER,
@@ -552,6 +557,8 @@ FATHER_CONFIRM: frozenset[str] = frozenset(
         "ohlcv delete",
         "ohlcv sync",
         "update install",
+        "bots shared-skills set",
+        "bots shared-skills delete",
     }
 )
 
@@ -613,6 +620,8 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "bots schedules runs",
         "bots schedules show",
         "bots schedules status",
+        "bots shared-skills list",
+        "bots shared-skills show",
         "bots show",
         "bots skills delete",
         "bots skills list",

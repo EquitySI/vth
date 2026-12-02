@@ -17,8 +17,10 @@ from vector_trading.services.bots.builtin import (
     MANAGE_DEPARTMENT_SKILL,
     PLATFORM_SKILL,
     SCHEDULES_SKILL,
+    BuiltinSkill,
     builtins_for,
     effective_builtins,
+    effective_skills,
     sync,
 )
 from vector_trading.services.bots.defaults import LEGACY_FATHER_SKILLS
@@ -234,3 +236,80 @@ def test_sync_refuses_a_linked_or_non_directory_vt(tmp_path: Path) -> None:
         sync(store.root, "analyst", builtins_for("worker", "analyst", None))
     assert caught.value.reason == "symlink"
     assert list(outside.iterdir()) == []
+
+
+def _shared(name: str, text: str = "shared text\n") -> BuiltinSkill:
+    return BuiltinSkill(name=name, description=f"Shared {name}.", text=text, source="shared")
+
+
+def test_a_builtin_skill_is_a_builtin_unless_it_says_shared() -> None:
+    assert {skill.source for skill in builtins_for("chief", "analyst", None)} == {"builtin"}
+    assert _shared("risk-rules").source == "shared"
+
+
+def test_effective_skills_resolve_own_then_shared_then_builtin(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    own = store.root / "analyst" / ".agents" / "skills"
+    entries = [
+        *builtins_for("chief", "analyst", None),
+        _shared("schedules"),
+        _shared("risk-rules"),
+        _shared("mine"),
+    ]
+    (own / "mine").mkdir(parents=True)
+    (own / "platform").mkdir()
+
+    effective = effective_skills(store.root, "analyst", entries)
+
+    assert [(skill.name, skill.source) for skill in effective] == [
+        ("manage-bots", "builtin"),
+        ("risk-rules", "shared"),
+        ("schedules", "shared"),
+    ]
+    assert effective_skills(store.root, "analyst", list(reversed(entries))) == effective
+
+
+def test_effective_skills_refuse_a_bad_name(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+
+    with pytest.raises(ValueError, match="invalid skill name"):
+        effective_skills(store.root, "analyst", [_shared("../escape")])
+
+
+def test_sync_copies_shared_skills_and_removes_the_copy_a_change_hides(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    base = store.root / "analyst" / ".vt" / "skills"
+    entries = [*builtins_for("worker", "analyst", None), _shared("risk-rules")]
+
+    written = sync(store.root, "analyst", entries)
+    assert [(skill.name, skill.source) for skill in written] == [
+        ("risk-rules", "shared"),
+        ("schedules", "builtin"),
+    ]
+    assert (base / "risk-rules" / "SKILL.md").read_text(encoding="utf-8") == "shared text\n"
+    (base / "risk-rules" / "extra.txt").write_text("stray\n", encoding="utf-8")
+
+    sync(store.root, "analyst", entries)
+    assert (base / "risk-rules" / "extra.txt").exists()  # an unchanged copy is left as it is
+
+    own = store.root / "analyst" / ".agents" / "skills" / "risk-rules"
+    own.mkdir(parents=True)
+    written = sync(store.root, "analyst", entries)
+    assert [skill.name for skill in written] == ["schedules"]
+    assert not (base / "risk-rules").exists()
+
+    own.rmdir()
+    sync(store.root, "analyst", [*builtins_for("worker", "analyst", None)])
+    assert sorted(p.name for p in base.iterdir()) == ["schedules"]
+
+
+def test_sync_hides_a_builtin_that_an_own_skill_replaces(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    base = store.root / "analyst" / ".vt" / "skills"
+    sync(store.root, "analyst", builtins_for("worker", "analyst", None))
+    assert (base / "schedules" / "SKILL.md").is_file()
+
+    (store.root / "analyst" / ".agents" / "skills" / "schedules").mkdir(parents=True)
+
+    assert sync(store.root, "analyst", builtins_for("worker", "analyst", None)) == []
+    assert list(base.iterdir()) == []

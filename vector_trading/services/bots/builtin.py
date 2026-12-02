@@ -1,8 +1,9 @@
-"""Built-in role skills (Spec 32 sections 6.1 and 6.2).
+"""Built-in role skills and shared skills (Spec 32 sections 6.1 and 6.2, Spec 39 section 7).
 
 The platform owns ``<bot>/.vt/skills/``: before each turn :func:`sync` writes the skills of the
-bot's current role and removes everything else in that directory. A user skill with the same name
-in ``.agents/skills/`` replaces the built-in for that bot.
+bot's current role plus the shared skills and removes everything else in that directory. The
+precedence is own, then shared, then built-in: a skill of the bot in ``.agents/skills/`` hides a
+shared skill and a built-in of the same name, and a shared skill hides a built-in.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import stat
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
 from vector_trading.services.bots.atomic import atomic_write
 from vector_trading.services.bots.authority import Role
@@ -159,15 +160,20 @@ _BY_ROLE: Final[dict[Role, tuple[str, ...]]] = {
 }
 
 
+SkillSource = Literal["builtin", "shared"]
+
+
 @dataclass(frozen=True)
 class BuiltinSkill:
-    """One platform-owned skill for the bot's current role."""
+    """One skill the platform copies into ``.vt/skills``: a built-in or a shared skill."""
 
     name: str
     #: The front-matter description, placeholders replaced.
     description: str
     #: The whole ``SKILL.md`` text, placeholders replaced.
     text: str
+    #: ``builtin`` for a role skill of the platform, ``shared`` for a skill of ``.shared/skills``.
+    source: SkillSource = "builtin"
 
 
 def _description(text: str) -> str:
@@ -228,16 +234,37 @@ def _make_directory(path: Path) -> None:
 def effective_builtins(
     root: Path, bot_id: str, skills: Sequence[BuiltinSkill]
 ) -> list[BuiltinSkill]:
-    """The given built-ins minus those a user skill of the same name replaces."""
-    user_skills = own_skills_dir(root, bot_id)
-    return [skill for skill in skills if not _is_real_directory(user_skills / skill.name)]
+    """The given skills minus those a skill of the bot with the same name hides."""
+    own_skills = own_skills_dir(root, bot_id)
+    return [skill for skill in skills if not _is_real_directory(own_skills / skill.name)]
 
 
-def sync(root: Path, bot_id: str, skills: Sequence[BuiltinSkill]) -> list[BuiltinSkill]:
-    """Write the effective built-ins into ``.vt/skills`` and remove every other entry.
+def effective_skills(
+    root: Path, bot_id: str, entries: Sequence[BuiltinSkill]
+) -> list[BuiltinSkill]:
+    """Resolve the precedence own, shared, built-in; return the copies to write, sorted by name.
 
-    The caller holds :func:`bots_lock`. A ``.vt`` or ``.vt/skills`` that is a link, junction or
-    not a directory refuses the whole operation with :class:`BotForbidden`, reason ``symlink``.
+    Of two entries with one name the shared one wins, then an entry of the bot's own skills hides
+    what is left.
+    """
+    chosen: dict[str, BuiltinSkill] = {}
+    for skill in entries:
+        if SKILL_RE.match(skill.name) is None:
+            raise ValueError(f"invalid skill name '{skill.name}'")
+        current = chosen.get(skill.name)
+        if current is None or (skill.source == "shared" and current.source != "shared"):
+            chosen[skill.name] = skill
+    return effective_builtins(root, bot_id, [chosen[name] for name in sorted(chosen)])
+
+
+def sync(root: Path, bot_id: str, entries: Sequence[BuiltinSkill]) -> list[BuiltinSkill]:
+    """Write the effective skills into ``.vt/skills`` and remove every other entry.
+
+    ``entries`` are the built-ins of the bot's role and the shared skills; :func:`effective_skills`
+    picks what is written, so a copy that a shared skill or an own skill now hides is removed like
+    a copy of a skill that no longer exists. The caller holds :func:`bots_lock`. A ``.vt`` or
+    ``.vt/skills`` that is a link, junction or not a directory refuses the whole operation with
+    :class:`BotForbidden`, reason ``symlink``.
     """
     base = bot_dir(root, bot_id) / ".vt"
     target = builtin_skills_dir(root, bot_id)
@@ -245,17 +272,12 @@ def sync(root: Path, bot_id: str, skills: Sequence[BuiltinSkill]) -> list[Builti
         if os.path.lexists(path) and (_is_link_or_junction(path) or not path.is_dir()):
             raise BotForbidden(f".vt in bot '{bot_id}' is a link", reason="symlink")
 
-    wanted: dict[str, BuiltinSkill] = {}
-    for skill in skills:
-        if SKILL_RE.match(skill.name) is None:
-            raise ValueError(f"invalid built-in skill name '{skill.name}'")
-        wanted[skill.name] = skill
-
+    wanted = {skill.name: skill for skill in effective_skills(root, bot_id, entries)}
     _make_directory(base)
     _make_directory(target)
     with os.scandir(target) as scan:
-        entries = list(scan)
-    for entry in entries:
+        present = list(scan)
+    for entry in present:
         if entry.name not in wanted:
             _remove_entry(Path(entry.path))
     for name in sorted(wanted):
@@ -283,7 +305,9 @@ __all__ = [
     "PLATFORM_SKILL",
     "SCHEDULES_SKILL",
     "BuiltinSkill",
+    "SkillSource",
     "builtins_for",
     "effective_builtins",
+    "effective_skills",
     "sync",
 ]

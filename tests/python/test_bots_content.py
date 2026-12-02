@@ -278,6 +278,8 @@ def test_skills_list_and_show_report_the_builtins_of_the_role(tmp_path: Path) ->
             "problem": None,
             "builtin": True,
             "replaces_builtin": False,
+            "source": "builtin",
+            "path": ".vt/skills/schedules/SKILL.md",
         }
     ]
 

@@ -28,6 +28,8 @@ SOUL_FILE: Final = "SOUL.md"
 MEMORY_INDEX_FILE: Final = "MEMORY.md"
 #: The own skills of a bot: ``<bot>/.agents/skills/<skill>/SKILL.md``.
 SKILLS_PARTS: Final = (".agents", "skills")
+#: The shared skills, relative to the bots root: ``<root>/.shared/skills/<skill>/SKILL.md``.
+SHARED_SKILLS_PARTS: Final = (".shared", "skills")
 
 
 class Area(enum.Enum):
@@ -98,6 +100,11 @@ def own_skills_dir(root: Path, bot_id: str) -> Path:
     """Return ``<root>/<bot_id>/.agents/skills``, the own skills of one bot."""
     check_bot_id(bot_id, creating=False)
     return root.joinpath(bot_id, *SKILLS_PARTS)
+
+
+def shared_skills_dir(root: Path) -> Path:
+    """Return ``<root>/.shared/skills``, the skills every bot gets (Spec 39 section 7)."""
+    return root.joinpath(*SHARED_SKILLS_PARTS)
 
 
 def builtin_skills_dir(root: Path, bot_id: str) -> Path:
@@ -341,9 +348,48 @@ def confine(root: Path, bot_id: str, area: Area, rel: str, *, for_write: bool) -
     return target
 
 
+def confine_shared(root: Path, name: str, *, for_write: bool) -> Path:
+    """Confine a shared skill ``name`` to ``<root>/.shared/skills/<name>/SKILL.md`` (Spec 39 7.1).
+
+    It applies the link walk of :func:`confine` from the bots root: a link or junction at
+    ``.shared``, ``skills``, the skill folder or ``SKILL.md`` is refused with reason ``symlink``,
+    the resolved target must stay inside ``.shared``, and a read refuses a file with more than one
+    hard link. Returns the target path; the file and its folders need not exist.
+    """
+    if not isinstance(name, str) or SKILL_RE.match(name) is None:
+        raise BotInvalid(f"invalid shared skill name '{name}'", reason="name")
+    abs_root = root if root.is_absolute() else Path(os.path.abspath(root))
+    sub_parts = [*SHARED_SKILLS_PARTS, name, "SKILL.md"]
+    current = abs_root
+    for part in sub_parts:
+        current = current / part
+        if is_link_or_junction(current):
+            raise BotForbidden(
+                f"symbolic link refused at '{part}' of the shared skills",
+                reason="symlink",
+            )
+    target = abs_root.joinpath(*sub_parts)
+    shared = abs_root / SHARED_SKILLS_PARTS[0]
+    resolved = target.resolve(strict=False)
+    if shared.resolve(strict=False) not in resolved.parents:
+        raise BotForbidden(f"shared skill '{name}' escapes the shared skills", reason="escape")
+    if not for_write:
+        try:
+            info = os.lstat(target)
+        except FileNotFoundError:
+            info = None
+        if info is not None and stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+            raise BotForbidden(
+                f"shared skill '{name}' has multiple hard links",
+                reason="hardlink",
+            )
+    return target
+
+
 __all__ = [
     "AGENTS_FILE",
     "MEMORY_INDEX_FILE",
+    "SHARED_SKILLS_PARTS",
     "SKILLS_PARTS",
     "SOUL_FILE",
     "Area",
@@ -353,6 +399,7 @@ __all__ = [
     "builtin_skills_dir",
     "check_movable",
     "confine",
+    "confine_shared",
     "is_link_or_junction",
     "is_real_dir",
     "list_bot_ids",
@@ -366,5 +413,6 @@ __all__ = [
     "scheduler_file",
     "schedules_root",
     "settings_file",
+    "shared_skills_dir",
     "unique_path",
 ]

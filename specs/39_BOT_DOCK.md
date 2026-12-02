@@ -541,3 +541,109 @@ Father sets still partition the command registry. Both new commands are in the d
 
 None. The templates are read from the installed package, and the commands write only inside the bot
 directory they create and the audit line `bots create`.
+
+---
+
+## 7. Shared skills
+
+A skill written once reaches every bot, below the bot's own skills. Shared skills live in
+`<home>/bots/.shared/skills/<skill>/SKILL.md`. A harness reads inside its working folder, so before each
+turn the platform copies the shared skills into `<bot>/.vt/skills/<skill>/SKILL.md`; the hidden name
+`.shared` keeps the folder away from bot ids (a bot id never starts with `.`) and from the bot file
+commands. The code is `vector_trading/services/bots/shared.py` (`SharedSkills`: list, show, set, delete),
+`paths.py` (`confine_shared`), `builtin.py` (`effective_skills`, `sync`), `content.py` (the `source` and
+`path` of `bots skills`) and `instructions.py` (the `shared` tag). No HTTP route and no error code is
+added: `BOT_INVALID`, `BOT_LIMIT`, `BOT_CONFLICT` and `BOT_FORBIDDEN` are reused.
+
+### 7.1 The folder and the limits
+
+```
+<home>/bots/.shared/skills/<skill>/SKILL.md      one file in each skill folder
+```
+
+- A shared skill has the format and the limits of an own skill (Section 2.5, Spec 31 section 2.7):
+  the front-matter subset with `name` equal to the folder name (`SKILL_RE`) and a one-line `description` of
+  1 to 300 characters, UTF-8, at most 65,536 bytes. A shared skill is this one file; a folder holds
+  nothing else that is used.
+- At most 50 shared skills. Writing a 51st is `BOT_LIMIT` (`limit` `shared_skills`); changing one that
+  exists is never a new skill.
+- A shared skill that breaks a rule on disk (it was edited by hand) is listed with `valid: false` and its
+  `problem`, and is never copied or listed to a bot.
+- `confine_shared(root, name)` applies the link walk of `confine` (Section 1.2) from `<home>/bots`: a
+  link or junction at `.shared`, at `skills`, at the skill folder or at `SKILL.md` is refused with
+  `BOT_FORBIDDEN` (reason `symlink`), a read refuses a `SKILL.md` with more than one hard link (reason
+  `hardlink`), and the resolved path must stay inside `.shared`. `.shared` can never be a bot id.
+  `list` shows a skill folder that is a link, or a `SKILL.md` that is a link or has more than one hard
+  link, as invalid with the reason; a link at `.shared` or at `skills` refuses the whole command.
+
+### 7.2 Precedence and the copies
+
+For one bot and one name the first of these wins:
+
+1. an own skill, the folder `.agents/skills/<name>` (valid or not);
+2. a shared skill, `.shared/skills/<name>`;
+3. a built-in skill of the bot's role (Spec 32 section 6).
+
+`builtin.sync(root, bot_id, entries)` takes the built-ins of the role and the valid shared skills,
+applies this precedence (`effective_skills`) and makes `<bot>/.vt/skills/` hold exactly the winners
+that are not own skills, each as the `SKILL.md` text. Every other entry is removed, so a copy is
+removed when the shared skill is deleted and when an own skill now hides it, and comes back when the
+own skill goes. A copy that already has the right bytes is not written again, so a second turn changes
+nothing. The shared skills are read inside the bots lock before every turn (`materialize`), so a
+skill set a moment ago is in the next turn of every bot. When `.shared` or `skills` is a link, no
+shared skill is copied and the turn gets the notice
+`.shared in the bots directory is a link; shared skills are not copied`.
+
+The `## Skills` section of the tail (Section 2.1) lists the winners sorted by name:
+
+```
+- <name>: <description> (<path>[, shared|, built in])
+```
+
+An own skill has the path `.agents/skills/<name>/SKILL.md` and no tag; a shared skill has
+`.vt/skills/<name>/SKILL.md, shared`; a built-in has `.vt/skills/<name>/SKILL.md, built in`.
+
+### 7.3 Commands
+
+| argv | data (schema) | errors |
+|---|---|---|
+| `bots shared-skills list` | `vt.bots.shared_skills.list.v1` `{items: [{name, description, bytes, sha256, updated_at, valid, problem, source: "shared", path}], total}` | `BOT_FORBIDDEN` (link) |
+| `bots shared-skills show <s>` | `vt.bots.shared_skills.show.v1` `{name, description, text, bytes, sha256, updated_at, source, path}` | `BOT_INVALID` (name, missing, front-matter), `BOT_FORBIDDEN` |
+| `bots shared-skills set <s> - [--if-match H]` | `vt.bots.shared_skills.set.v1` `{name, description, bytes, sha256, updated_at, created, source, path}` | `BOT_INVALID` (size, front-matter, name), `BOT_LIMIT`, `BOT_CONFLICT`, `BOT_FORBIDDEN` |
+| `bots shared-skills delete <s>` | `vt.bots.shared_skills.delete.v1` `{name, deleted}` | `BOT_INVALID` (name, missing), `BOT_FORBIDDEN` |
+
+The text of `set` comes from standard input (`-`), like `bots skills set`. `--if-match` is the `sha256`
+of the file as `show` or `list` returned it; a different or missing file is `BOT_CONFLICT` with the
+current digest. `path` is relative to `<home>/bots`.
+
+`bots skills list <bot>` (Spec 31 section 7.3) keeps every field and adds `source` (`own`, `shared` or
+`builtin`) and `path` to every item: `.agents/skills/<name>/SKILL.md` for `own`, and
+`.vt/skills/<name>/SKILL.md` for the copies. `builtin` stays true only for `source: "builtin"`, and
+`replaces_builtin` is the skill name when an own or a shared skill hides a built-in of the bot's role. A
+shared skill that an own skill hides is not listed as shared. `bots skills show <bot> <s>` follows the same
+precedence and keeps its fields (`builtin` is false for a shared skill). `bots skills delete <bot> <s>` of a
+skill that is only shared is `BOT_INVALID` (reason `shared`) and names `bots shared-skills delete`.
+`bots profile show` lists the same skills.
+
+Each `set` and `delete` writes one audit line, `shared_skill.set` or `shared_skill.delete`, with the skill
+name as its target, and never the text (Spec 31 section 12.3).
+
+### 7.4 Who may run them
+
+| Command | Worker | Head | Chief | Phone |
+|---|---|---|---|---|
+| `bots shared-skills list`, `show` | allowed, also with platform access `none` | allowed | allowed | refused |
+| `bots shared-skills set`, `delete` | not allowed | not allowed | needs the user's confirmation | refused |
+
+A bot that is not the chief and runs `set` or `delete` is refused with `BOT_FORBIDDEN`; the chief gets
+`BOT_CONFIRM_REQUIRED` and the command to hand to the user (`FATHER_CONFIRM`); a phone token gets 403.
+A shared skill is text every bot of the home reads as instructions, so only the person writes it.
+The classification is in `services/bots/scopes.py` (`BOT_SELF`, `HEAD`, `FATHER_ALLOWED`,
+`FATHER_CONFIRM`) and `services/remote/scopes.py` (`REFUSED`); the three Father sets still partition the
+command registry. All four commands are in the desktop allow-list.
+
+### 7.5 Outbound data
+
+None of these commands makes a network call or sends telemetry. `set` and `delete` write inside
+`.shared/skills`, and the copies are written inside each bot's `.vt/skills`. A shared skill reaches a
+harness as a file in the bot's working directory, the way an own skill does.
