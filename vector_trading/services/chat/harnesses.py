@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import sys
 import tempfile
 import threading
 from dataclasses import dataclass, field
@@ -240,14 +241,19 @@ class HarnessConfig:
     enabled: bool = True
     default_model: str = ""
     extra_args: list[str] = field(default_factory=list)
+    #: The folder the harness is installed in or keeps its settings in (Spec 29 section 3 rule 6).
+    home: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "path": self.path,
             "enabled": self.enabled,
             "default_model": self.default_model,
             "extra_args": self.extra_args,
         }
+        if self.home is not None:
+            data["home"] = self.home
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> HarnessConfig:
@@ -256,6 +262,7 @@ class HarnessConfig:
             enabled=bool(data.get("enabled", True)),
             default_model=str(data.get("default_model", "")),
             extra_args=list(data.get("extra_args") or []),
+            home=str(data["home"]) if data.get("home") else None,
         )
 
 
@@ -351,6 +358,69 @@ def save_config(config_path: Path, config: ChatConfig) -> None:
         raise ConfigError(f"Failed to save harness config to {config_path}: {exc}") from exc
 
 
+#: The variable each harness reads for its own settings folder.
+HOME_VARIABLES: dict[str, str] = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
+#: Where, inside a harness home, its program may be (the first existing file wins).
+_HOME_SUBFOLDERS = (
+    "bin",
+    "local",
+    ".local/bin",
+    "local/node_modules/.bin",
+    "node_modules/.bin",
+    "",
+)
+
+
+def home_variable_name(harness: str) -> str:
+    """``VT_<NAME>_HOME``: the variable that sets a harness home, for claude."""
+    return "VT_" + re.sub(r"[^A-Za-z0-9]", "_", harness).upper() + "_HOME"
+
+
+def harness_home(harness: str, h_cfg: HarnessConfig | None) -> Path | None:
+    """The home folder of a harness: ``VT_<NAME>_HOME`` wins over ``home`` in harnesses.json."""
+    raw = os.environ.get(home_variable_name(harness), "").strip()
+    if not raw and h_cfg is not None and h_cfg.home:
+        raw = h_cfg.home.strip()
+    return Path(raw).expanduser() if raw else None
+
+
+def home_candidates(binary_names: list[str], home: Path) -> list[Path]:
+    """The files inside ``home`` that may be the program, most specific folder first."""
+    names = list(binary_names)
+    if sys.platform == "win32":
+        names += [f"{n}{ext}" for n in binary_names for ext in (".exe", ".cmd")]
+    return [home / sub / name if sub else home / name for sub in _HOME_SUBFOLDERS for name in names]
+
+
+def detect_harness(driver: Driver, h_cfg: HarnessConfig | None) -> tuple[str | None, str | None]:
+    """Path and version of a harness: its own detection first, then the program inside its home.
+
+    A configured ``path`` still wins. The home is only searched when nothing else found the
+    program, so a person with the program on ``PATH`` sees no change.
+    """
+    path, version = driver.detect(configured_path=h_cfg.path if h_cfg else None)
+    if path is not None:
+        return path, version
+    home = harness_home(driver.name, h_cfg)
+    if home is None or not home.is_dir():
+        return None, None
+    for candidate in home_candidates(list(driver.binary_names), home):
+        if candidate.is_file():
+            found, found_version = driver.detect(configured_path=str(candidate))
+            if found is not None:
+                return found, found_version
+    return None, None
+
+
+def harness_environment(harness: str, h_cfg: HarnessConfig | None) -> dict[str, str]:
+    """The variables a harness process gets for its home folder (none when no home is set)."""
+    home = harness_home(harness, h_cfg)
+    variable = HOME_VARIABLES.get(harness)
+    if home is None or variable is None:
+        return {}
+    return {variable: str(home)}
+
+
 def get_driver(name: str) -> Driver:
     """Retrieve driver by harness name."""
     driver = KNOWN_DRIVERS.get(name)
@@ -372,7 +442,6 @@ def list_harnesses(
     result: list[HarnessInfo] = []
     for name, driver in KNOWN_DRIVERS.items():
         h_cfg = config.harnesses.get(name)
-        cfg_path = h_cfg.path if h_cfg else None
         enabled = h_cfg.enabled if h_cfg else True
         extra_args = h_cfg.extra_args if h_cfg else []
         default_model = (
@@ -382,7 +451,7 @@ def list_harnesses(
         )
 
         is_planned = isinstance(driver, PlannedDriver)
-        path, version = driver.detect(configured_path=cfg_path)
+        path, version = detect_harness(driver, h_cfg)
         detected = path is not None
 
         if is_planned:
@@ -432,8 +501,11 @@ def update_harness_config(
     model: str | None = None,
     enabled: bool | None = None,
     extra_args: list[str] | None = None,
+    home: str | None = None,
 ) -> HarnessInfo:
-    """Update settings for a harness and persist to harnesses.json."""
+    """Update settings for a harness and persist to harnesses.json.
+
+    An empty ``home`` removes the setting."""
     check_argv_value(model, "--model")
     driver = get_driver(name)
     cfg = load_config(config_path)
@@ -447,12 +519,14 @@ def update_harness_config(
         h_cfg.enabled = enabled
     if extra_args is not None:
         h_cfg.extra_args = extra_args
+    if home is not None:
+        h_cfg.home = home.strip() or None
 
     cfg.harnesses[name] = h_cfg
     save_config(config_path, cfg)
 
     # Re-evaluate status
-    resolved_path, version = driver.detect(configured_path=h_cfg.path)
+    resolved_path, version = detect_harness(driver, h_cfg)
     detected = resolved_path is not None
     is_planned = isinstance(driver, PlannedDriver)
 

@@ -283,10 +283,18 @@ def add(app: typer.Typer) -> None:
             list[str] | None,
             typer.Option("--arg", "-a", help="Extra CLI flag (repeatable)."),
         ] = None,
+        harness_home: Annotated[
+            str | None,
+            typer.Option(
+                "--harness-home",
+                help="Folder the harness is installed in or keeps its settings in "
+                "(empty removes it). Also set by VT_<NAME>_HOME (the harness name in capitals).",
+            ),
+        ] = None,
     ) -> Result:
         """Configure binary path, model, enabled state or extra arguments for a harness.
 
-        ``--path`` and ``--arg`` work only on a person's own terminal
+        ``--path``, ``--harness-home`` and ``--arg`` work only on a person's own terminal
         (:func:`common.local_program_setting`); the model and enable/disable work for every caller.
         """
         from vector_trading.cli.commands.common import local_program_setting
@@ -295,6 +303,8 @@ def add(app: typer.Typer) -> None:
         fix = f"Run it on your terminal: vth chat harnesses set {name} --path PATH --arg FLAG"
         if path is not None:
             local_program_setting("chat harnesses set", "--path", "-p", [path], fix)
+        if harness_home is not None:
+            local_program_setting("chat harnesses set", "--harness-home", None, [harness_home], fix)
         if arg is not None:
             local_program_setting("chat harnesses set", "--arg", "-a", arg, fix)
 
@@ -306,6 +316,7 @@ def add(app: typer.Typer) -> None:
             model=model,
             enabled=enable,
             extra_args=arg,
+            home=harness_home,
         )
         record = render.record(list(info.to_dict().items()))
         return Result("vt.chat.harness_set.v1", info.to_dict(), record)
@@ -331,7 +342,9 @@ def add(app: typer.Typer) -> None:
         cfg = load_config(get_config_path(env.settings.home))
         h_cfg = cfg.harnesses.get(harness)
         driver = get_driver(harness)
-        resolved_path, _ = driver.detect(configured_path=h_cfg.path if h_cfg else None)
+        from vector_trading.services.chat.harnesses import detect_harness
+
+        resolved_path, _ = detect_harness(driver, h_cfg)
         if not resolved_path:
             raise ConfigError(
                 f"Harness '{harness}' is not installed or detected. "
@@ -386,7 +399,9 @@ def add(app: typer.Typer) -> None:
         cfg = load_config(get_config_path(env.settings.home))
         h_cfg = cfg.harnesses.get(harness)
         driver = get_driver(harness)
-        resolved_path, _ = driver.detect(configured_path=h_cfg.path if h_cfg else None)
+        from vector_trading.services.chat.harnesses import detect_harness
+
+        resolved_path, _ = detect_harness(driver, h_cfg)
         if not resolved_path:
             raise ConfigError(
                 f"Harness '{harness}' is not installed or detected. "
@@ -827,7 +842,9 @@ def add(app: typer.Typer) -> None:
             selected_model = sess.model
             selected_reasoning = sess.reasoning
 
-        resolved_path, _ = driver.detect(configured_path=h_cfg.path if h_cfg else None)
+        from vector_trading.services.chat.harnesses import detect_harness
+
+        resolved_path, _ = detect_harness(driver, h_cfg)
         if not resolved_path:
             raise ConfigError(
                 f"Harness '{h_name}' is not installed or detected. "
@@ -860,6 +877,11 @@ def add(app: typer.Typer) -> None:
                 "VT_BOT_ORIGIN": origin,
             }
             extra_args = [*extra_args, *bot_obj.harness.extra_args]
+        from vector_trading.services.chat.harnesses import harness_environment
+
+        home_env = harness_environment(h_name, h_cfg)
+        if home_env:
+            req_env = {**home_env, **(req_env or {})}
 
         # The block goes only into the harness prompt word and into context_json; the stored
         # message stays as typed (Spec 29 section 6.3).

@@ -1,0 +1,167 @@
+"""The home folder of a harness: set in harnesses.json or by ``VT_<NAME>_HOME``, searched for the
+program when nothing else finds it, and given to the harness process (Spec 29 section 3 rule 6)."""
+
+from __future__ import annotations
+
+import os
+import stat
+from pathlib import Path
+
+import pytest
+
+from vector_trading.services.chat import (
+    ChatConfig,
+    HarnessConfig,
+    detect_harness,
+    get_driver,
+    harness_environment,
+    list_harnesses,
+    load_config,
+    save_config,
+    update_harness_config,
+)
+from vector_trading.services.chat.harnesses import home_candidates, home_variable_name
+
+
+@pytest.fixture(autouse=True)
+def no_ambient_harness(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """An empty PATH and home, so no harness of the machine is found by itself."""
+    empty = tmp_path / "empty-path"
+    empty.mkdir()
+    fake_home = tmp_path / "fake-home"
+    fake_home.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    monkeypatch.setenv("HOME", str(fake_home))
+    for name in ("CLAUDE", "CODEX", "AGY", "QWEN"):
+        monkeypatch.delenv(f"VT_{name}_HOME", raising=False)
+    return tmp_path
+
+
+def _program(folder: Path, name: str = "claude") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_text("#!/bin/sh\necho 1.2.3\n", encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+def test_the_variable_name_follows_the_harness_name() -> None:
+    assert home_variable_name("claude") == "VT_CLAUDE_HOME"
+    assert home_variable_name("oh-my-pi") == "VT_OH_MY_PI_HOME"
+
+
+def test_nothing_found_without_a_home(no_ambient_harness: Path) -> None:
+    path, _ = detect_harness(get_driver("claude"), None)
+    assert path is None
+
+
+def test_the_program_inside_the_configured_home_is_found(no_ambient_harness: Path) -> None:
+    home = no_ambient_harness / "tools" / "claude-home"
+    program = _program(home / "local")
+    path, _ = detect_harness(get_driver("claude"), HarnessConfig(home=str(home)))
+    assert path is not None
+    assert Path(path).resolve() == program.resolve()
+
+
+def test_the_variable_beats_the_file(
+    no_ambient_harness: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file_home = no_ambient_harness / "from-file"
+    _program(file_home / "bin")
+    env_home = no_ambient_harness / "from-env"
+    program = _program(env_home / "bin")
+    monkeypatch.setenv("VT_CLAUDE_HOME", str(env_home))
+    path, _ = detect_harness(get_driver("claude"), HarnessConfig(home=str(file_home)))
+    assert path is not None
+    assert Path(path).resolve() == program.resolve()
+
+
+def test_a_configured_path_still_wins(no_ambient_harness: Path) -> None:
+    home = no_ambient_harness / "home"
+    _program(home / "bin")
+    own = _program(no_ambient_harness / "own")
+    path, _ = detect_harness(get_driver("claude"), HarnessConfig(path=str(own), home=str(home)))
+    assert path is not None
+    assert Path(path).resolve() == own.resolve()
+
+
+def test_a_missing_home_folder_finds_nothing(no_ambient_harness: Path) -> None:
+    path, _ = detect_harness(
+        get_driver("claude"), HarnessConfig(home=str(no_ambient_harness / "nope"))
+    )
+    assert path is None
+
+
+def test_candidates_cover_the_usual_places(tmp_path: Path) -> None:
+    names = {str(p.relative_to(tmp_path)) for p in home_candidates(["claude"], tmp_path)}
+    assert {"bin/claude", "local/claude", ".local/bin/claude", "claude"} <= names
+
+
+def test_the_home_goes_to_the_harness_process(
+    no_ambient_harness: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert harness_environment("claude", None) == {}
+    cfg = HarnessConfig(home="/opt/c")
+    assert harness_environment("claude", cfg) == {"CLAUDE_CONFIG_DIR": "/opt/c"}
+    assert harness_environment("codex", HarnessConfig(home="/opt/x")) == {"CODEX_HOME": "/opt/x"}
+    # a harness without a known settings variable gets nothing
+    assert harness_environment("qwen", HarnessConfig(home="/opt/q")) == {}
+    monkeypatch.setenv("VT_CODEX_HOME", "/srv/codex")
+    assert harness_environment("codex", None) == {"CODEX_HOME": "/srv/codex"}
+
+
+def test_home_is_stored_and_listed(no_ambient_harness: Path) -> None:
+    home = no_ambient_harness / "h"
+    _program(home / "bin")
+    config_path = no_ambient_harness / "chat" / "harnesses.json"
+    info = update_harness_config(config_path, "claude", home=str(home))
+    assert info.detected is True
+    assert load_config(config_path).harnesses["claude"].home == str(home)
+    rows = {h.name: h for h in list_harnesses(load_config(config_path))}
+    assert rows["claude"].status == "ready"
+    # an empty value removes the setting
+    update_harness_config(config_path, "claude", home="")
+    assert load_config(config_path).harnesses["claude"].home is None
+
+
+def test_a_file_without_home_keeps_its_old_shape() -> None:
+    cfg = ChatConfig(harnesses={"claude": HarnessConfig(path="/bin/claude")})
+    assert "home" not in cfg.to_dict()["harnesses"]["claude"]
+
+
+def test_a_saved_home_round_trips(tmp_path: Path) -> None:
+    path = tmp_path / "harnesses.json"
+    save_config(path, ChatConfig(harnesses={"codex": HarnessConfig(home="/opt/codex")}))
+    assert load_config(path).harnesses["codex"].home == "/opt/codex"
+    assert os.path.exists(path)
+
+
+def test_harness_home_is_refused_when_no_person_typed_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Like ``--path``, it chooses a program vth runs: a caller that is not a person's terminal is refused."""
+    import json
+
+    from typer.testing import CliRunner
+
+    from vector_trading.cli.main import app
+
+    monkeypatch.setattr("sys.argv", ["pytest"])
+    result = CliRunner().invoke(
+        app,
+        [
+            "chat",
+            "harnesses",
+            "set",
+            "claude",
+            "--harness-home",
+            "/opt/x",
+            "--home",
+            str(tmp_path),
+            "--json",
+        ],
+    )
+    envelope = json.loads(result.stdout)
+    assert envelope["ok"] is False
+    assert envelope["error"]["code"] == "CONFIG_ERROR"
+    assert "/opt/x" not in json.dumps(envelope)

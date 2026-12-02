@@ -1,5 +1,5 @@
-"""The default compose file is local only; the Traefik override reads its host from the
-environment (Spec 26 section 4.7, docs/server_access.md)."""
+"""The compose files: the home is one mounted folder, the address comes from variables, and the
+Traefik override has a default host (Spec 26 section 4.7, docs/docker.md, docs/server_access.md)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ from typing import Any
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST_VARIABLE = "${VT_TRAEFIK_HOST:?"
+HOST_VARIABLE = "${VT_TRAEFIK_HOST:-"
+DEFAULT_HOST = "vector-trading.equitysi.local"
 RULE = "traefik.http.routers.vector-trading.rule"
 
 
@@ -33,29 +34,36 @@ def _pairs(items: list[str]) -> dict[str, str]:
     return pairs
 
 
-def test_default_compose_is_local_only() -> None:
+def test_default_compose_adds_no_proxy_settings() -> None:
     doc = _load("compose.yaml")
     app = _app(doc)
     assert "networks" not in doc
     assert "networks" not in app
     assert "labels" not in app
     assert "VT_ALLOWED_HOSTS" not in _pairs(app["environment"])
-    assert app["ports"] == ["127.0.0.1:8000:8000"]
+
+
+def test_default_compose_publishes_the_address_from_two_variables() -> None:
+    app = _app(_load("compose.yaml"))
+    assert app["ports"] == ["${VT_HOST:-0.0.0.0}:${VT_PORT:-8976}:${VT_PORT:-8976}"]
+
+
+def test_default_compose_mounts_one_home_folder() -> None:
+    app = _app(_load("compose.yaml"))
+    assert app["volumes"] == ["${VT_HOME_DIR:-${HOME}/.vth}:/vth"]
+    environment = _pairs(app["environment"])
+    assert environment["VT_HOME"] == "/vth"
+    # inside the container the server listens on every address; VT_HOST only picks the published one
+    assert environment["VT_HOST"] == "0.0.0.0"  # noqa: S104
+    assert environment["VT_PORT"] == "${VT_PORT:-8976}"
+    assert sorted(environment) == ["HOME", "VT_HOME", "VT_HOST", "VT_PORT"]
 
 
 def test_default_compose_keeps_the_service() -> None:
     app = _app(_load("compose.yaml"))
     assert app["image"] == "vth:latest"
     assert app["container_name"] == "vth"
-    assert app["user"] == "1000:1000"
-    assert app["volumes"] == [
-        "./alphas:/app/alphas",
-        "./data:/app/data",
-        "./profiles:/app/profiles",
-    ]
-    environment = _pairs(app["environment"])
-    assert sorted(environment) == ["HOME", "VT_HOME"]
-    assert environment["VT_HOME"] == "/app"
+    assert app["user"] == "${VT_UID:-1000}:${VT_GID:-1000}"
 
 
 def test_default_compose_builds_the_image_and_never_pulls_it() -> None:
@@ -80,13 +88,16 @@ def test_override_holds_the_traefik_route() -> None:
     assert labels["traefik.enable"] == "true"
     assert labels["traefik.docker.network"] == "traefik-network"
     assert labels["traefik.http.routers.vector-trading.entrypoints"] == "web"
-    assert labels["traefik.http.services.vector-trading.loadbalancer.server.port"] == "8000"
+    assert (
+        labels["traefik.http.services.vector-trading.loadbalancer.server.port"]
+        == "${VT_PORT:-8976}"
+    )
     assert "ports" not in app
 
 
-def test_override_reads_one_host_variable() -> None:
+def test_override_reads_one_host_variable_with_a_default_domain() -> None:
     app = _app(_load("compose.traefik.yaml"))
     allowed = _pairs(app["environment"])["VT_ALLOWED_HOSTS"]
     rule = _pairs(app["labels"])[RULE]
-    assert allowed.startswith(HOST_VARIABLE)
+    assert allowed == f"{HOST_VARIABLE}{DEFAULT_HOST}}}"
     assert rule == f"Host(`{allowed}`)"

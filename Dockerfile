@@ -21,8 +21,16 @@ FROM python:3.12-slim
 COPY --from=build /dist/*.whl /tmp/
 RUN pip install /tmp/*.whl && rm /tmp/*.whl
 WORKDIR /app
-COPY alphas ./alphas
+# The home of the install is a mounted folder (the host's ~/.vth). The sample alphas are only a seed.
+COPY alphas ./seed-alphas
 COPY --from=web /web/dist ./web/dist
-ENV VT_HOME=/app WEB_DIST=/app/web/dist
-EXPOSE 8000
-CMD ["vth", "serve", "--host", "0.0.0.0", "--port", "8000", "--allow-remote"]
+COPY docker/entrypoint.sh /usr/local/bin/vth-entrypoint
+# files copied from a checkout keep its modes: make them readable for any user the container runs as
+RUN mkdir -m 0777 /vth && chmod 0755 /usr/local/bin/vth-entrypoint && chmod -R a+rX /app
+ENV VT_HOME=/vth VT_HOST=0.0.0.0 VT_PORT=8976 WEB_DIST=/app/web/dist VT_SEED_ALPHAS=/app/seed-alphas
+EXPOSE 8976
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import os,urllib.request as u; u.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('VT_PORT','8976'), timeout=4)"
+ENTRYPOINT ["vth-entrypoint"]
+# The host and port come from VT_HOST and VT_PORT.
+CMD ["vth", "serve", "--allow-remote"]

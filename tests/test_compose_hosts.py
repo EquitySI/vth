@@ -68,7 +68,7 @@ def test_the_override_lists_its_router_name() -> None:
     names = _allowed(_pairs(service.get("environment")))
     assert names == _router_names(_pairs(service.get("labels")))
     assert len(names) == 1
-    assert next(iter(names)).startswith("${vt_traefik_host:?")
+    assert next(iter(names)).startswith("${vt_traefik_host:-")
 
 
 MAIN = """

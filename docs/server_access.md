@@ -1,7 +1,8 @@
 # Server access: host names, other sites and reads
 
 `vth serve` and `vth ui` start a server that runs your alpha code and has no login. It binds
-`127.0.0.1` unless you pass `--host` with `--allow-remote`. On top of that, a guard in front of
+`127.0.0.1` unless you pass `--host` (or set `VT_HOST`) with `--allow-remote`. The Docker install binds
+`0.0.0.0:8976`: see [Run the site in Docker](docker.md). On top of that, a guard in front of
 every route refuses requests that a web page could send on your behalf: a host name the server was
 not given, a page from another site, and, in local mode, a cross-site read of `/api/`. This page
 says what passes, how to allow a name or an origin, what changes behind a proxy, and what the guard

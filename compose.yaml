@@ -1,3 +1,9 @@
+# One command starts the site: `make docker-up` (or `docker compose up -d --build`).
+# Everything the server keeps lives in one folder of the host, mounted as its home:
+#   VT_HOME_DIR  host folder, default ~/.vth (config, data parquet, alphas, profiles, chat settings)
+#   VT_HOST      address the port is published on, default 0.0.0.0
+#   VT_PORT      port of the site, default 8976
+# The server has no login: keep VT_HOST=127.0.0.1 unless the network is one you trust (docs/docker.md).
 services:
   app:
     image: vth:latest
@@ -5,13 +11,13 @@ services:
     pull_policy: build       # build vth:latest from this checkout instead of pulling it
     container_name: vth
     restart: unless-stopped
-    user: "1000:1000"          # files written to ./data belong to you, not root
+    user: "${VT_UID:-1000}:${VT_GID:-1000}"   # files written to the folder belong to you, not root
     environment:
-      - VT_HOME=/app
+      - VT_HOME=/vth
+      - VT_HOST=0.0.0.0      # inside the container; VT_HOST above only chooses where the port is published
+      - VT_PORT=${VT_PORT:-8976}
       - HOME=/tmp            # caches (editor completion) need a writable home for a non-root user
     volumes:
-      - ./alphas:/app/alphas
-      - ./data:/app/data
-      - ./profiles:/app/profiles
+      - ${VT_HOME_DIR:-${HOME}/.vth}:/vth
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${VT_HOST:-0.0.0.0}:${VT_PORT:-8976}:${VT_PORT:-8976}"

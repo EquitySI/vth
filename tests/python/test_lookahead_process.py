@@ -410,8 +410,8 @@ def test_every_vt_variable_the_app_reads_is_kept_or_dropped_on_purpose() -> None
     ``APP_ENV`` (no secret) or listed here as dropped."""
     dropped = {
         "VT_ALLOWED_HOSTS", "VT_ALLOWED_ORIGINS", "VT_BOT_", "VT_CANCEL_FILE", "VT_CONNECTORS",
-        "VT_CONNECTORS_", "VT_CONNECTORS_KEY", "VT_MAX_JOBS", "VT_MAX_UPLOAD_MB", "VT_REMOTE",
-        "VT_REMOTE_HOST", "VT_REMOTE_NAME", "VT_REMOTE_PORT", "VT_SCHEDULER",
+        "VT_CONNECTORS_", "VT_CONNECTORS_KEY", "VT_HOST", "VT_MAX_JOBS", "VT_MAX_UPLOAD_MB", "VT_REMOTE",
+        "VT_PORT", "VT_REMOTE_HOST", "VT_REMOTE_NAME", "VT_REMOTE_PORT", "VT_SCHEDULER",
     }  # fmt: skip
     package = Path(check_process.__file__).resolve().parents[1]
     found: set[str] = set()
