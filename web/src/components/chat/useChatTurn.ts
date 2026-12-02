@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { errorText, stream } from "../../api/cli";
+import type { DockContextEvent } from "../../api/dock-types";
 import type { Envelope, StreamHandle } from "../../api/transport";
 
 /**
@@ -18,6 +19,8 @@ export interface ChatTurn {
   startedAt: number;
   endedAt: number | null;
   reason: string | null;
+  /** What the `start` event says about the page context that went with the prompt; null when none was sent. */
+  context: DockContextEvent | null;
 }
 
 export interface ChatTurnHooks {
@@ -28,6 +31,18 @@ export interface ChatTurnHooks {
 }
 
 export const isActive = (turn: ChatTurn | null) => turn?.phase === "sending" || turn?.phase === "streaming";
+
+/** `--context-url <url>` goes before `--`, so the text after it is never read as an option. */
+function withContext(argv: string[], contextUrl: string | null | undefined): string[] {
+  if (!contextUrl) return argv;
+  const at = argv.indexOf("--");
+  const head = at < 0 ? argv : argv.slice(0, at);
+  return [...head, "--context-url", contextUrl, ...(at < 0 ? [] : argv.slice(at))];
+}
+
+function contextOf(value: unknown): DockContextEvent | null {
+  return value && typeof value === "object" && "url" in value && typeof value.url === "string" ? (value as DockContextEvent) : null;
+}
 
 function sessionOf(value: unknown): string | null {
   if (value && typeof value === "object" && "id" in value && typeof value.id === "string") return value.id;
@@ -48,7 +63,7 @@ export function useChatTurn(hooks: ChatTurnHooks = {}) {
   }, []);
 
   const send = useCallback(
-    async (prompt: string, argv: string[]) => {
+    async (prompt: string, argv: string[], contextUrl?: string | null) => {
       seq.current += 1;
       const n = seq.current;
       stopped.current = false;
@@ -59,12 +74,12 @@ export function useChatTurn(hooks: ChatTurnHooks = {}) {
           hooksRef.current.onSession?.(id);
         }
       };
-      setTurn({ seq: n, prompt, text: "", notice: null, phase: "sending", startedAt: Date.now(), endedAt: null, reason: null });
+      setTurn({ seq: n, prompt, text: "", notice: null, phase: "sending", startedAt: Date.now(), endedAt: null, reason: null, context: null });
 
       let envelope: Envelope | null = null;
       let failure: string | null = null;
       try {
-        const h = await stream(argv, (ev) => {
+        const h = await stream(withContext(argv, contextUrl), (ev) => {
           if (ev.event === "delta" && typeof ev.text === "string") {
             const piece = ev.text;
             update(n, (t) => (t.phase === "stopped" ? t : { ...t, phase: "streaming", text: t.text + piece }));
@@ -73,6 +88,8 @@ export function useChatTurn(hooks: ChatTurnHooks = {}) {
             update(n, (t) => ({ ...t, notice: message }));
           } else if (ev.event === "start") {
             noteSession(sessionOf(ev.session));
+            const context = contextOf(ev.context);
+            if (context) update(n, (t) => ({ ...t, context }));
           }
         });
         handle.current = h;

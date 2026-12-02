@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play, Save, ShieldCheck } from "lucide-react";
 import type * as Monaco from "monaco-editor";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { errorText } from "../api/client";
 import { lintSource, makeSample, saveAlpha, startBacktest, startCheck as startCheckJob, startCompare } from "../api/commands";
 import { cancelJob } from "../api/jobs";
@@ -52,7 +52,10 @@ export function Studio() {
   const resolved = useResolvedTheme();
   const [params, setParams] = useState<Record<string, unknown>>({});
   const [diagnostics, setDiagnostics] = useState<Diagnostic[]>([]);
-  const [tab, setTab] = useState<Tab>("problems");
+  // The address names the run shown in Result (`?run=<id>`), so a link and the dock's page context find it again.
+  const [query, setQuery] = useSearchParams();
+  const urlRun = query.get("run") ?? undefined;
+  const [tab, setTab] = useState<Tab>(urlRun ? "result" : "problems");
   const [notice, setNotice] = useState("");
   const [jobId, setJobId] = useState<string | null>(null);
   const [checkId, setCheckId] = useState<string | null>(null);
@@ -137,9 +140,18 @@ export function Studio() {
   });
   const check = useJobStream(checkId, () => setTab("output"));
   const compare = useJobStream(compareId, () => setTab("result"));
-  const runId = (job.result?.run_id as string | undefined) ?? undefined;
-  const run = useRun(job.state === "succeeded" ? runId : undefined);
-  const equity = useEquity(job.state === "succeeded" ? runId : undefined);
+  const jobRunId = job.state === "succeeded" ? ((job.result?.run_id as string | undefined) ?? undefined) : undefined;
+  // A run that just finished wins; before any run in this visit the one in the address is shown.
+  const runId = jobRunId ?? urlRun;
+  const run = useRun(runId);
+  const equity = useEquity(runId);
+  useEffect(() => {
+    if (jobRunId && query.get("run") !== jobRunId) {
+      const next = new URLSearchParams(query);
+      next.set("run", jobRunId);
+      setQuery(next, { replace: true });
+    }
+  }, [jobRunId, query, setQuery]);
 
   const start = async () => {
     if (!name || !canRun) return;

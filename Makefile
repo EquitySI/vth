@@ -1,4 +1,4 @@
-.PHONY: install format lint types test check check-stubs coverage-rust check-rust check-web check-apps check-all mobile-e2e perf clean lock
+.PHONY: install format lint types test check check-stubs coverage-rust check-rust check-web check-apps check-all mobile-e2e web-e2e perf clean lock
 
 VENV_DIR ?= .venv
 VENV_BIN := $(if $(wildcard $(VENV_DIR)/bin),$(VENV_DIR)/bin/,)
@@ -164,3 +164,11 @@ check-all: check check-rust check-web check-apps
 mobile-e2e:
 	@echo "Running: $(PYTHON) scripts/mobile_e2e.py"
 	@PYTHONPATH=$(CURDIR) $(PYTHON) scripts/mobile_e2e.py
+
+# The web UI in a real browser (Spec 26 section 9.4). It makes a temporary home with a fake chat harness,
+# builds the UI, starts `vth serve` on a free loopback port and runs the Playwright specs of web/e2e
+# (default: the Bot Dock; `make web-e2e SPECS="e2e/dock.spec.ts e2e/alphas.spec.ts"` picks others).
+# Needs Node.js 22+ and the Playwright browser (`cd web && npx playwright install chromium`).
+web-e2e:
+	@echo "Running: $(PYTHON) scripts/web_e2e.py $(SPECS)"
+	@PYTHONPATH=$(CURDIR) $(PYTHON) scripts/web_e2e.py $(SPECS)
