@@ -1,10 +1,11 @@
-"""Tests for bot content: AGENT.md, skills, memory and files (Spec 31 section 13.1)."""
+"""Tests for bot content: AGENTS.md, skills, memory and files (Spec 31 section 13.1)."""
 
 from __future__ import annotations
 
 import base64
 import hashlib
 import os
+import shutil
 import stat
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,9 +22,12 @@ from vector_trading.services.bots.content import (
     MAX_MEMORY_FILES,
     MAX_SKILL_BYTES,
     MAX_SKILLS,
+    MAX_SOUL_BYTES,
     BotContent,
+    read_agent_text,
+    read_soul_text,
 )
-from vector_trading.services.bots.defaults import BOT_AGENT_MD, CHIEF_AGENT_MD
+from vector_trading.services.bots.defaults import BOT_AGENT_MD, CHIEF_AGENT_MD, DEFAULT_SOUL_MD
 from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.errors import (
     BotConflict,
@@ -32,6 +36,7 @@ from vector_trading.services.bots.errors import (
     BotLimit,
 )
 from vector_trading.services.bots.frontmatter import parse
+from vector_trading.services.bots.layout import TAIL_MARKER
 from vector_trading.services.bots.store import BotStore
 
 FIXED = datetime(2026, 11, 22, 5, 0, 0, tzinfo=UTC)
@@ -77,7 +82,7 @@ def _skill_text(name: str, description: str = "Does one thing.") -> str:
 
 
 def _write_skill(root: Path, name: str) -> None:
-    directory = root / "bots" / "analyst" / "skills" / name
+    directory = root / "bots" / "analyst" / ".agents" / "skills" / name
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "SKILL.md").write_text(_skill_text(name), encoding="utf-8")
 
@@ -117,9 +122,10 @@ def test_frontmatter_parser_rejects_everything_else(text: str) -> None:
 
 def test_agent_show_set_reset_and_if_match(tmp_path: Path) -> None:
     content = _content(tmp_path)
-    agent = tmp_path / "bots" / "analyst" / "AGENT.md"
+    agent = tmp_path / "bots" / "analyst" / "AGENTS.md"
 
     shown = content.agent_show("analyst")
+    assert shown["file"] == "AGENTS.md"
     assert shown["text"] == BOT_AGENT_MD.format(name="Analyst", description="Reads runs.")
     assert shown["bytes"] == len(shown["text"].encode("utf-8"))
     assert shown["sha256"] == _digest(shown["text"])
@@ -129,6 +135,7 @@ def test_agent_show_set_reset_and_if_match(tmp_path: Path) -> None:
     saved = content.agent_set("analyst", text)
     assert saved == {
         "bot_id": "analyst",
+        "file": "AGENTS.md",
         "bytes": len(text),
         "sha256": _digest(text),
         "updated_at": FIXED_TEXT,
@@ -161,7 +168,7 @@ def test_agent_show_set_reset_and_if_match(tmp_path: Path) -> None:
     )
 
     assert content.agent_reset("father")["sha256"] == _digest(CHIEF_AGENT_MD)
-    father_agent = tmp_path / "bots" / "father" / "AGENT.md"
+    father_agent = tmp_path / "bots" / "father" / "AGENTS.md"
     assert father_agent.read_text(encoding="utf-8") == CHIEF_AGENT_MD
 
 
@@ -179,9 +186,9 @@ def test_skills_set_list_show_delete_and_frontmatter_rules(tmp_path: Path) -> No
         "updated_at": FIXED_TEXT,
         "created": True,
     }
-    assert (tmp_path / "bots" / "analyst" / "skills" / "weekly-report" / "SKILL.md").read_text(
-        encoding="utf-8"
-    ) == text
+    assert (
+        tmp_path / "bots" / "analyst" / ".agents" / "skills" / "weekly-report" / "SKILL.md"
+    ).read_text(encoding="utf-8") == text
 
     shown = content.skills_show("analyst", "weekly-report")
     assert shown["text"] == text
@@ -226,7 +233,7 @@ def test_skills_set_list_show_delete_and_frontmatter_rules(tmp_path: Path) -> No
         content.skills_show("analyst", "missing")
     assert caught.value.reason == "missing"
 
-    broken = tmp_path / "bots" / "analyst" / "skills" / "broken"
+    broken = tmp_path / "bots" / "analyst" / ".agents" / "skills" / "broken"
     broken.mkdir()
     (broken / "SKILL.md").write_text("# no front-matter\n", encoding="utf-8")
     items = content.skills_list("analyst")["items"]
@@ -237,14 +244,14 @@ def test_skills_set_list_show_delete_and_frontmatter_rules(tmp_path: Path) -> No
     with pytest.raises(BotInvalid):
         content.skills_show("analyst", "broken")
 
-    extra = tmp_path / "bots" / "analyst" / "skills" / "alpha" / "notes.txt"
+    extra = tmp_path / "bots" / "analyst" / ".agents" / "skills" / "alpha" / "notes.txt"
     extra.write_text("kept with the skill\n", encoding="utf-8")
     assert content.skills_delete("analyst", "alpha") == {
         "bot_id": "analyst",
         "name": "alpha",
         "deleted": True,
     }
-    assert not (tmp_path / "bots" / "analyst" / "skills" / "alpha").exists()
+    assert not (tmp_path / "bots" / "analyst" / ".agents" / "skills" / "alpha").exists()
     with pytest.raises(BotInvalid):
         content.skills_delete("analyst", "alpha")
 
@@ -341,6 +348,7 @@ def test_skills_limits(tmp_path: Path) -> None:
 def test_memory_append_show_and_list(tmp_path: Path) -> None:
     content = _content(tmp_path)
     memory = tmp_path / "bots" / "analyst" / "memory"
+    index = tmp_path / "bots" / "analyst" / "MEMORY.md"
 
     appended = content.memory_append("analyst", "looked at the runs")
     assert appended == {
@@ -351,9 +359,7 @@ def test_memory_append_show_and_list(tmp_path: Path) -> None:
         "sha256": _digest("# Memory\n- 2026-11-22: looked at the runs\n"),
         "updated_at": FIXED_TEXT,
     }
-    assert (memory / "MEMORY.md").read_text(encoding="utf-8") == (
-        "# Memory\n- 2026-11-22: looked at the runs\n"
-    )
+    assert index.read_text(encoding="utf-8") == ("# Memory\n- 2026-11-22: looked at the runs\n")
 
     content.memory_append("analyst", "first note", file="notes.md")
     assert (memory / "notes.md").read_text(encoding="utf-8") == "- 2026-11-22: first note\n"
@@ -401,7 +407,7 @@ def test_memory_limits_and_index_protection(tmp_path: Path) -> None:
     with pytest.raises(BotInvalid) as caught:
         content.memory_delete("analyst", "MEMORY.md")
     assert caught.value.reason == "memory-index"
-    assert (memory / "MEMORY.md").exists()
+    assert (tmp_path / "bots" / "analyst" / "MEMORY.md").exists()
 
     assert content.memory_delete("analyst", "note-000.md") == {
         "bot_id": "analyst",
@@ -579,3 +585,213 @@ def test_files_delete_recursive_and_links(tmp_path: Path) -> None:
     assert outside.read_text(encoding="utf-8") == "keep me\n"
     assert content.files_delete("analyst", "link-dir")["deleted"] is True
     assert tmp_path.exists()
+
+
+# ----- layout 2: AGENTS.md user part, SOUL.md, root MEMORY.md, .agents/skills -----
+
+
+def _tail_file(user: str) -> str:
+    return f"{user}{TAIL_MARKER}\n# Platform\ngenerated\n"
+
+
+def test_agent_show_and_set_act_on_the_user_part_and_keep_the_tail(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    agents = tmp_path / "bots" / "analyst" / "AGENTS.md"
+    agents.write_text(_tail_file("# Mine\n\nRules.\n"), encoding="utf-8")
+
+    shown = content.agent_show("analyst")
+    assert shown["file"] == "AGENTS.md"
+    assert shown["text"] == "# Mine\n\nRules.\n"
+    assert shown["bytes"] == len("# Mine\n\nRules.\n")
+    assert shown["sha256"] == _digest("# Mine\n\nRules.\n")
+
+    saved = content.agent_set("analyst", "# New\n", if_match=shown["sha256"])
+    assert saved["file"] == "AGENTS.md"
+    assert saved["sha256"] == _digest("# New\n")
+    assert agents.read_text(encoding="utf-8") == _tail_file("# New\n")
+
+    with pytest.raises(BotConflict):
+        content.agent_set("analyst", "other\n", if_match=shown["sha256"])
+
+    content.agent_reset("analyst")
+    assert agents.read_text(encoding="utf-8").endswith(f"{TAIL_MARKER}\n# Platform\ngenerated\n")
+    assert content.agent_show("analyst")["text"] == BOT_AGENT_MD.format(
+        name="Analyst", description="Reads runs."
+    )
+
+
+def test_agent_set_normalises_a_missing_final_newline_before_the_marker(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    agents = tmp_path / "bots" / "analyst" / "AGENTS.md"
+    agents.write_text(_tail_file("old\n"), encoding="utf-8")
+
+    saved = content.agent_set("analyst", "no newline")
+    assert saved["sha256"] == _digest("no newline\n")
+    assert content.agent_show("analyst")["text"] == "no newline\n"
+
+
+def test_agent_set_refuses_the_marker_line_and_too_long_a_user_part(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    for text in (
+        f"a\n{TAIL_MARKER}\nb\n",
+        f"{TAIL_MARKER}\n",
+        f"a\r\n{TAIL_MARKER}\r\n",
+        f"﻿{TAIL_MARKER}\n",
+    ):
+        with pytest.raises(BotInvalid) as caught:
+            content.agent_set("analyst", text)
+        assert caught.value.reason == "marker"
+    assert TAIL_MARKER not in content.agent_show("analyst")["text"]
+
+    inside_a_line = f"see {TAIL_MARKER} for details\n"
+    assert content.agent_set("analyst", inside_a_line)["bytes"] == len(inside_a_line)
+
+    exact = "x" * MAX_AGENT_BYTES
+    assert content.agent_set("analyst", exact)["bytes"] == MAX_AGENT_BYTES
+    with pytest.raises(BotInvalid) as caught:
+        content.agent_set("analyst", exact + "x")
+    assert caught.value.reason == "size"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["line one\r\nline two\r\n", "﻿# Mine\n", "﻿# Mine\r\n\r\ntext\r\n"],
+    ids=["crlf", "bom", "bom-and-crlf"],
+)
+def test_agent_set_accepts_crlf_and_a_bom(tmp_path: Path, text: str) -> None:
+    content = _content(tmp_path)
+    saved = content.agent_set("analyst", text)
+    assert saved["bytes"] == len(text.encode("utf-8"))
+    agents = tmp_path / "bots" / "analyst" / "AGENTS.md"
+    assert agents.read_bytes() == text.encode("utf-8")
+    assert content.agent_show("analyst")["text"] == text
+    agents.write_bytes(_tail_file(text).encode("utf-8"))
+    assert content.agent_show("analyst")["text"] == text
+
+
+def test_agent_show_of_a_crlf_file_with_a_crlf_marker_line(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    agents = tmp_path / "bots" / "analyst" / "AGENTS.md"
+    agents.write_bytes(f"mine\r\n{TAIL_MARKER}\r\ntail\r\n".encode())
+    assert content.agent_show("analyst")["text"] == "mine\r\n"
+    assert read_agent_text(tmp_path / "bots", "analyst") == "mine\r\n"
+
+
+def test_agent_show_refuses_a_missing_or_linked_agents_file(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    agents = tmp_path / "bots" / "analyst" / "AGENTS.md"
+    outside = tmp_path / "outside.md"
+    outside.write_text("secret\n", encoding="utf-8")
+    agents.unlink()
+    with pytest.raises(BotInvalid) as missing:
+        content.agent_show("analyst")
+    assert missing.value.reason == "missing"
+    os.symlink(outside, agents)
+    with pytest.raises(BotForbidden) as linked:
+        content.agent_show("analyst")
+    assert linked.value.reason == "symlink"
+    with pytest.raises(BotForbidden):
+        content.agent_set("analyst", "x\n")
+    assert outside.read_text(encoding="utf-8") == "secret\n"
+
+
+def test_soul_reads_are_capped_and_tolerate_a_missing_file(tmp_path: Path) -> None:
+    _content(tmp_path)
+    root = tmp_path / "bots"
+    assert MAX_SOUL_BYTES == 16 * 1024
+    assert read_soul_text(root, "analyst") == DEFAULT_SOUL_MD
+    (root / "analyst" / "SOUL.md").write_bytes(b"x" * (MAX_SOUL_BYTES * 4))
+    assert len(read_soul_text(root, "analyst")) == MAX_SOUL_BYTES + 4
+    (root / "analyst" / "SOUL.md").unlink()
+    assert read_soul_text(root, "analyst") == ""
+
+
+def test_the_memory_index_is_at_the_bot_root_and_the_notes_stay_in_memory(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    bot = tmp_path / "bots" / "analyst"
+    content.memory_append("analyst", "root fact")
+    content.memory_set("analyst", "topic.md", "note\n")
+    assert (bot / "MEMORY.md").read_text(encoding="utf-8").endswith("- 2026-11-22: root fact\n")
+    assert not (bot / "memory" / "MEMORY.md").exists()
+    assert (bot / "memory" / "topic.md").read_text(encoding="utf-8") == "note\n"
+
+    listed = content.memory_list("analyst")
+    assert [item["file"] for item in listed["items"]] == ["MEMORY.md", "topic.md"]
+    assert content.memory_show("analyst")["text"].startswith("# Memory\n")
+
+    stray = bot / "memory" / "MEMORY.md"
+    stray.write_text("old index\n", encoding="utf-8")
+    assert [item["file"] for item in content.memory_list("analyst")["items"]] == [
+        "MEMORY.md",
+        "topic.md",
+    ]
+
+
+def test_memory_refuses_a_linked_notes_directory_and_a_linked_index(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    bot = tmp_path / "bots" / "analyst"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "x.md").write_text("x\n", encoding="utf-8")
+    (bot / "memory").rmdir()
+    os.symlink(outside, bot / "memory")
+    with pytest.raises(BotForbidden):
+        content.memory_list("analyst")
+    with pytest.raises(BotForbidden):
+        content.memory_set("analyst", "y.md", "y\n")
+    assert not (outside / "y.md").exists()
+
+    os.unlink(bot / "memory")
+    (bot / "MEMORY.md").unlink()
+    os.symlink(outside / "x.md", bot / "MEMORY.md")
+    with pytest.raises(BotForbidden):
+        content.memory_append("analyst", "line")
+    assert (outside / "x.md").read_text(encoding="utf-8") == "x\n"
+
+
+def test_skills_live_in_agents_skills_and_a_link_there_is_refused(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    bot = tmp_path / "bots" / "analyst"
+    content.skills_set("analyst", "alpha", _skill_text("alpha", "First."))
+    assert (bot / ".agents" / "skills" / "alpha" / "SKILL.md").is_file()
+    assert not (bot / "skills").exists()
+    assert [i["name"] for i in content.skills_list("analyst")["items"] if not i["builtin"]] == [
+        "alpha"
+    ]
+
+    outside = tmp_path / "outside"
+    (outside / "stolen").mkdir(parents=True)
+    (outside / "stolen" / "SKILL.md").write_text(_skill_text("stolen"), encoding="utf-8")
+    shutil.rmtree(bot / ".agents")
+    os.symlink(outside, bot / ".agents")
+    with pytest.raises(BotForbidden):
+        content.skills_list("analyst")
+    with pytest.raises(BotForbidden):
+        content.skills_set("analyst", "beta", _skill_text("beta"))
+    with pytest.raises(BotForbidden):
+        content.skills_delete("analyst", "stolen")
+    assert (outside / "stolen" / "SKILL.md").is_file()
+
+
+def test_stats_and_info_count_the_new_locations(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    store = content._store
+    bot = tmp_path / "bots" / "analyst"
+    content.skills_set("analyst", "alpha", _skill_text("alpha"))
+    content.memory_set("analyst", "topic.md", "note\n")
+    stats = store.stats("analyst")
+    assert stats["skills"] == 1
+    assert stats["memory_files"] == 2
+    assert stats["memory_bytes"] == len("# Memory\n") + len("note\n")
+    assert store.info(store.get("analyst"))["template"] is None
+
+    (bot / ".vt").mkdir(exist_ok=True)
+    origin = bot / ".vt" / "origin.json"
+    origin.write_text(
+        '{"schema":"vt.bot_origin.v1","template":"quant-researcher","template_version":1}',
+        encoding="utf-8",
+    )
+    assert store.info(store.get("analyst"))["template"] == "quant-researcher"
+    for broken in ("not json", '{"schema":"other","template":"x1"}', '{"template":"Bad Id"}'):
+        origin.write_text(broken, encoding="utf-8")
+        assert store.info(store.get("analyst"))["template"] is None

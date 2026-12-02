@@ -2,7 +2,7 @@
 
 The platform owns ``<bot>/.vt/skills/``: before each turn :func:`sync` writes the skills of the
 bot's current role and removes everything else in that directory. A user skill with the same name
-in ``skills/`` replaces the built-in for that bot.
+in ``.agents/skills/`` replaces the built-in for that bot.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from vector_trading.services.bots.authority import Role
 from vector_trading.services.bots.errors import BotForbidden
 from vector_trading.services.bots.frontmatter import parse
 from vector_trading.services.bots.ids import SKILL_RE
-from vector_trading.services.bots.paths import bot_dir, builtin_skills_dir
+from vector_trading.services.bots.paths import bot_dir, builtin_skills_dir, own_skills_dir
 
 #: The names of the platform-owned skills, always in step with :data:`_BY_ROLE`.
 BUILTIN_NAMES: Final[frozenset[str]] = frozenset(
@@ -229,7 +229,7 @@ def effective_builtins(
     root: Path, bot_id: str, skills: Sequence[BuiltinSkill]
 ) -> list[BuiltinSkill]:
     """The given built-ins minus those a user skill of the same name replaces."""
-    user_skills = bot_dir(root, bot_id) / "skills"
+    user_skills = own_skills_dir(root, bot_id)
     return [skill for skill in skills if not _is_real_directory(user_skills / skill.name)]
 
 

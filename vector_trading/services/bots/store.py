@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -22,7 +23,9 @@ from vector_trading.services.bots.defaults import (
     CHIEF_AGENT_MD_V2,
     CHIEF_DESCRIPTION,
     CHIEF_NAME,
+    CHIEF_SOUL_MD,
     DEFAULT_DESCRIPTION,
+    DEFAULT_SOUL_MD,
     FATHER_AGENT_MD_V1,
     FATHER_DESCRIPTION_V1,
     FATHER_NAME_V1,
@@ -39,6 +42,16 @@ from vector_trading.services.bots.errors import (
     ScheduleBusy,
 )
 from vector_trading.services.bots.ids import check_bot_id, default_name
+from vector_trading.services.bots.layout import (
+    LAYOUT,
+    LEGACY_AGENT_FILE,
+    LEGACY_MEMORY_DIR,
+    LEGACY_SKILLS_DIR,
+    compose_agents,
+    migrate_home,
+    read_layout,
+    split_agents,
+)
 from vector_trading.services.bots.model import (
     FATHER_ID,
     Bot,
@@ -54,6 +67,10 @@ from vector_trading.services.bots.model import (
     load_bot,
 )
 from vector_trading.services.bots.paths import (
+    AGENTS_FILE,
+    MEMORY_INDEX_FILE,
+    SKILLS_PARTS,
+    SOUL_FILE,
     bots_root,
     list_bot_ids,
     lock_path,
@@ -74,6 +91,10 @@ _UPGRADED_AGENT_MD: Final = frozenset(
 )
 
 _MEMORY_NAME_RE = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\.md\Z", re.ASCII)
+
+#: ``.vt/origin.json``: the template a bot was made from (Spec 39 section 1); read when present.
+ORIGIN_SCHEMA: Final = "vt.bot_origin.v1"
+_MAX_ORIGIN_BYTES: Final = 1024
 
 
 class DepartmentsPort(Protocol):
@@ -141,24 +162,69 @@ def _count_skills(path: Path) -> int:
     return count
 
 
-def _memory_stats(path: Path) -> tuple[int, int, bool]:
+def _memory_stats(directory: Path) -> tuple[int, int, bool]:
+    """Count the index at the bot root and the notes in ``memory/``."""
     count = 0
     total = 0
     over = False
-    for entry in _entries(path):
-        if entry.name != "MEMORY.md" and _MEMORY_NAME_RE.match(entry.name) is None:
-            continue
-        try:
-            info = entry.stat(follow_symlinks=False)
-        except OSError:
-            continue
-        if not stat.S_ISREG(info.st_mode):
+    candidates: list[tuple[str, os.stat_result]] = []
+    try:
+        info = os.lstat(directory / MEMORY_INDEX_FILE)
+    except OSError:
+        info = None
+    if info is not None:
+        candidates.append((MEMORY_INDEX_FILE, info))
+    notes = directory / "memory"
+    if not _is_link_or_junction(notes):
+        for entry in _entries(notes):
+            if _MEMORY_NAME_RE.match(entry.name) is None:
+                continue
+            try:
+                candidates.append((entry.name, entry.stat(follow_symlinks=False)))
+            except OSError:
+                continue
+    for _name, details in candidates:
+        if not stat.S_ISREG(details.st_mode):
             continue
         count += 1
-        total += info.st_size
-        if info.st_size > MAX_MEMORY_FILE_BYTES:
+        total += details.st_size
+        if details.st_size > MAX_MEMORY_FILE_BYTES:
             over = True
     return count, total, over or count > MAX_MEMORY_FILES or total > MAX_MEMORY_BYTES
+
+
+def _own_skills_count(directory: Path) -> int:
+    """Count ``.agents/skills/<s>/SKILL.md``; a link at ``.agents`` or ``skills`` counts none."""
+    current = directory
+    for part in SKILLS_PARTS:
+        current = current / part
+        if _is_link_or_junction(current):
+            return 0
+    return _count_skills(current)
+
+
+def read_origin(directory: Path) -> str | None:
+    """Return the template id of ``.vt/origin.json``, or ``None`` when it is missing or invalid."""
+    path = directory / ".vt" / "origin.json"
+    if _is_link_or_junction(directory / ".vt") or not _is_regular_file(path):
+        return None
+    try:
+        info = os.lstat(path)
+        if info.st_size > _MAX_ORIGIN_BYTES:
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("schema") != ORIGIN_SCHEMA:
+        return None
+    template = data.get("template")
+    if not isinstance(template, str):
+        return None
+    try:
+        check_bot_id(template, creating=False)
+    except BotInvalid:
+        return None
+    return template
 
 
 def _files_stats(path: Path) -> tuple[int, int, bool]:
@@ -255,7 +321,12 @@ class BotStore:
             atomic_write(directory / "bot.json", dump_bot(bot))
 
     def ensure_father(self) -> None:
-        """Create the chief of staff and its default files when missing (Spec 32 section 4.3)."""
+        """Create the chief of staff and its default files when missing (Spec 32 section 4.3).
+
+        A home that is not in layout 2 is migrated here, after the unchanged legacy skills of
+        the chief are removed (they would otherwise move to ``.agents/skills``) and before its
+        legacy instruction text is upgraded (that text is read from the ``AGENTS.md`` user part).
+        """
         with bots_lock(self.root):
             self._ensure_dir(self.root)
             father = self.root / FATHER_ID
@@ -275,19 +346,27 @@ class BotStore:
                     updated_at=now,
                 )
                 atomic_write(bot_json, dump_bot(created))
-            self._ensure_file(father / "AGENT.md", CHIEF_AGENT_MD)
-            self._ensure_dir(father / "skills")
-            self._ensure_dir(father / "memory")
-            self._ensure_file(father / "memory" / "MEMORY.md", MEMORY_INDEX)
+            if not _path_exists(father / AGENTS_FILE) and not _path_exists(
+                father / LEGACY_AGENT_FILE
+            ):
+                self._ensure_file(father / AGENTS_FILE, CHIEF_AGENT_MD)
+            self._ensure_file(father / SOUL_FILE, CHIEF_SOUL_MD)
+            if not _path_exists(father / LEGACY_MEMORY_DIR / MEMORY_INDEX_FILE):
+                self._ensure_file(father / MEMORY_INDEX_FILE, MEMORY_INDEX)
+            self._ensure_dir(father / LEGACY_MEMORY_DIR)
+            self._ensure_dir(father.joinpath(*SKILLS_PARTS))
             self._ensure_dir(father / "files")
             self._upgrade_father(father)
+            if read_layout(self.root) != LAYOUT:
+                migrate_home(self.root, clock=self._clock, actor=self.actor, origin=self.origin)
+            self._upgrade_father_agents(father)
             load_bot(father)
 
     def _upgrade_father(self, father: Path) -> None:
-        """Upgrade unchanged old content of the chief of staff (Spec 32 section 4.3).
+        """Upgrade unchanged old names and skills of the chief of staff (Spec 32 section 4.3).
 
         Every step is independent and idempotent, writes no audit line, and keeps content the
-        user changed.
+        user changed. The legacy skills are looked for in ``skills/`` and ``.agents/skills/``.
         """
         bot_json = father / "bot.json"
         bot = load_bot(father)
@@ -307,18 +386,34 @@ class BotStore:
                     )
                 ),
             )
-        agent = father / "AGENT.md"
-        if _is_regular_file(agent):
-            try:
-                agent_bytes = agent.read_bytes()
-            except OSError:
-                agent_bytes = b""
-            if agent_bytes in _UPGRADED_AGENT_MD:
-                atomic_write(agent, CHIEF_AGENT_MD.encode("utf-8"))
-        for name, text in LEGACY_FATHER_SKILLS.items():
-            directory = father / "skills" / name
-            if self._is_legacy_skill_directory(directory, text):
-                shutil.rmtree(directory)
+        for parts in ((LEGACY_SKILLS_DIR,), SKILLS_PARTS):
+            if any(
+                _is_link_or_junction(father.joinpath(*parts[: index + 1]))
+                for index in range(len(parts))
+            ):
+                continue
+            for name, text in LEGACY_FATHER_SKILLS.items():
+                directory = father.joinpath(*parts, name)
+                if self._is_legacy_skill_directory(directory, text):
+                    shutil.rmtree(directory)
+
+    def _upgrade_father_agents(self, father: Path) -> None:
+        """Replace an unchanged legacy text in the ``AGENTS.md`` user part of the chief.
+
+        The tail below the marker line is kept; a user part the user changed is left alone.
+        """
+        agents = father / AGENTS_FILE
+        if not _is_regular_file(agents):
+            return
+        try:
+            text = agents.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            return
+        user, tail = split_agents(text)
+        if user.encode("utf-8") not in _UPGRADED_AGENT_MD:
+            return
+        upgraded = CHIEF_AGENT_MD if tail is None else compose_agents(CHIEF_AGENT_MD, tail)
+        atomic_write(agents, upgraded.encode("utf-8"))
 
     @staticmethod
     def _is_legacy_skill_directory(directory: Path, text: str) -> bool:
@@ -351,8 +446,8 @@ class BotStore:
     def stats(self, bot_id: str) -> dict[str, Any]:
         """Return the ``stats`` object of BotInfo (Spec 31 section 7.1)."""
         directory = self._existing_dir(bot_id)
-        skills = _count_skills(directory / "skills")
-        memory_files, memory_bytes, memory_over = _memory_stats(directory / "memory")
+        skills = _own_skills_count(directory)
+        memory_files, memory_bytes, memory_over = _memory_stats(directory)
         files, files_bytes, files_over = _files_stats(directory / "files")
         return {
             "skills": skills,
@@ -384,6 +479,7 @@ class BotStore:
                 "extra_args": list(bot.harness.extra_args),
             },
             "platform_access": bot.platform_access,
+            "template": read_origin(self.root / bot.id),
             "dir": f"bots/{bot.id}",
             "created_at": bot.created_at,
             "updated_at": bot.updated_at,
@@ -479,11 +575,13 @@ class BotStore:
             name=bot.name,
             description=bot.description or DEFAULT_DESCRIPTION,
         )
-        atomic_write(directory / "AGENT.md", agent_text.encode("utf-8"))
-        memory = directory / "memory"
-        memory.mkdir(mode=0o700)
-        atomic_write(memory / "MEMORY.md", MEMORY_INDEX.encode("utf-8"))
-        (directory / "skills").mkdir(mode=0o700)
+        atomic_write(directory / AGENTS_FILE, agent_text.encode("utf-8"))
+        atomic_write(directory / SOUL_FILE, DEFAULT_SOUL_MD.encode("utf-8"))
+        atomic_write(directory / MEMORY_INDEX_FILE, MEMORY_INDEX.encode("utf-8"))
+        (directory / "memory").mkdir(mode=0o700)
+        agents_dir = directory / SKILLS_PARTS[0]
+        agents_dir.mkdir(mode=0o700)
+        (agents_dir / SKILLS_PARTS[1]).mkdir(mode=0o700)
         (directory / "files").mkdir(mode=0o700)
 
     def edit(
@@ -664,4 +762,5 @@ __all__ = [
     "MAX_MEMORY_FILE_BYTES",
     "BotStore",
     "DepartmentsPort",
+    "read_origin",
 ]

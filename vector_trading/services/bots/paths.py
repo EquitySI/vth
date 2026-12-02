@@ -8,6 +8,7 @@ import os
 import re
 import stat
 from pathlib import Path
+from typing import Final
 
 from vector_trading.services.bots.errors import BotForbidden, BotInvalid, BotNotFound
 from vector_trading.services.bots.ids import SKILL_RE, check_bot_id
@@ -20,10 +21,23 @@ _MAX_REL_LEN = 1024
 _MAX_FILES_COMPONENTS = 8
 
 
+#: The profile files of layout 2 (Spec 39 section 1), relative to a bot directory.
+AGENTS_FILE: Final = "AGENTS.md"
+SOUL_FILE: Final = "SOUL.md"
+MEMORY_INDEX_FILE: Final = "MEMORY.md"
+#: The own skills of a bot: ``<bot>/.agents/skills/<skill>/SKILL.md``.
+SKILLS_PARTS: Final = (".agents", "skills")
+
+
 class Area(enum.Enum):
-    """One of the four addressable areas inside a bot directory (Spec 31 section 4.4)."""
+    """One of the addressable areas inside a bot directory (Spec 31 section 4.4, Spec 39 section 1).
+
+    ``AGENT`` is ``AGENTS.md``, ``SOUL`` is ``SOUL.md``, ``MEMORY`` is the root ``MEMORY.md`` or a
+    note ``memory/<n>``, ``SKILLS`` is ``.agents/skills/<n>/SKILL.md`` and ``FILES`` is ``files/``.
+    """
 
     AGENT = "agent"
+    SOUL = "soul"
     SKILLS = "skills"
     MEMORY = "memory"
     FILES = "files"
@@ -77,6 +91,12 @@ def lock_path(root: Path, name: str) -> Path:
     elif name != "scheduler" and _SLOT_LOCK_RE.match(name) is None:
         raise ValueError(f"invalid lock name '{name}'")
     return schedules_root(root) / "locks" / f"{name}.lock"
+
+
+def own_skills_dir(root: Path, bot_id: str) -> Path:
+    """Return ``<root>/<bot_id>/.agents/skills``, the own skills of one bot."""
+    check_bot_id(bot_id, creating=False)
+    return root.joinpath(bot_id, *SKILLS_PARTS)
 
 
 def builtin_skills_dir(root: Path, bot_id: str) -> Path:
@@ -135,10 +155,10 @@ def confine(root: Path, bot_id: str, area: Area, rel: str, *, for_write: bool) -
             f"invalid path in bot '{bot_id}': path must be text",
             reason="path",
         )
-    if area is Area.AGENT:
+    if area in (Area.AGENT, Area.SOUL):
         if rel != "":
             raise BotForbidden(
-                f"invalid path '{rel}' for AGENT.md in bot '{bot_id}'",
+                f"invalid path '{rel}' for the {area.value} file in bot '{bot_id}'",
                 reason="path",
             )
         parts: list[str] = []
@@ -163,21 +183,23 @@ def confine(root: Path, bot_id: str, area: Area, rel: str, *, for_write: bool) -
 
     # Step 3 & Step 4: validate area-specific name rules and build target path.
     if area is Area.AGENT:
-        sub_parts = ["AGENT.md"]
+        sub_parts = [AGENTS_FILE]
+    elif area is Area.SOUL:
+        sub_parts = [SOUL_FILE]
     elif area is Area.SKILLS:
         if len(parts) != 1 or SKILL_RE.match(rel) is None:
             raise BotInvalid(
                 f"invalid skill name '{rel}' in bot '{bot_id}'",
                 reason="name",
             )
-        sub_parts = ["skills", rel, "SKILL.md"]
+        sub_parts = [*SKILLS_PARTS, rel, "SKILL.md"]
     elif area is Area.MEMORY:
-        if len(parts) != 1 or (rel != "MEMORY.md" and _MEMORY_FILE_RE.match(rel) is None):
+        if len(parts) != 1 or (rel != MEMORY_INDEX_FILE and _MEMORY_FILE_RE.match(rel) is None):
             raise BotInvalid(
                 f"invalid memory file name '{rel}' in bot '{bot_id}'",
                 reason="name",
             )
-        sub_parts = ["memory", rel]
+        sub_parts = [MEMORY_INDEX_FILE] if rel == MEMORY_INDEX_FILE else ["memory", rel]
     elif area is Area.FILES:
         if len(parts) > _MAX_FILES_COMPONENTS:
             raise BotInvalid(
@@ -237,6 +259,10 @@ def confine(root: Path, bot_id: str, area: Area, rel: str, *, for_write: bool) -
 
 
 __all__ = [
+    "AGENTS_FILE",
+    "MEMORY_INDEX_FILE",
+    "SKILLS_PARTS",
+    "SOUL_FILE",
     "Area",
     "bot_dir",
     "bots_root",
@@ -244,6 +270,7 @@ __all__ = [
     "confine",
     "list_bot_ids",
     "lock_path",
+    "own_skills_dir",
     "runs_file",
     "schedule_file",
     "scheduler_file",

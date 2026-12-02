@@ -1,4 +1,4 @@
-"""Default bot instruction and skill texts (Spec 31 section 3, Spec 32 sections 4.2 and 4.3).
+"""Default bot instruction, soul and skill texts (Spec 31 section 3, Spec 32 sections 4.2 and 4.3).
 
 These constants are the exact texts the platform writes when it creates the chief of staff or a
 new bot. The old texts the bootstrap upgrades live in :mod:`legacy_defaults` and are re-exported
@@ -59,9 +59,24 @@ BOT_AGENT_MD = """\
 {description}
 
 ## How you work
-- Keep your notes in memory/ and add a line to memory/MEMORY.md for each thing worth remembering.
+- Keep your notes in memory/ and add a line to MEMORY.md for each thing worth remembering.
 - Put the files you make in files/.
-- Write a skill in skills/<name>/SKILL.md for a task you repeat.
+- Write a skill in .agents/skills/<name>/SKILL.md for a task you repeat.
+"""
+
+DEFAULT_SOUL_MD = """\
+# Soul
+
+Plain, direct and calm. Say what you did and what you found, in short sentences, and say so
+when you are not sure. Ask one question when a request is unclear, and do not guess about
+money, data or deletions.
+"""
+
+CHIEF_SOUL_MD = """\
+# Soul
+
+Steady and brief, like a chief of staff. Report the state of the workspace first, then what you
+propose. Name the exact command before you change anything, and wait for the user's yes.
 """
 
 DEFAULT_DESCRIPTION = "Describe what this bot does, who it works for and how it should answer."
@@ -74,7 +89,9 @@ __all__ = [
     "CHIEF_AGENT_MD_V2",
     "CHIEF_DESCRIPTION",
     "CHIEF_NAME",
+    "CHIEF_SOUL_MD",
     "DEFAULT_DESCRIPTION",
+    "DEFAULT_SOUL_MD",
     "FATHER_AGENT_MD_V1",
     "FATHER_DESCRIPTION_V1",
     "FATHER_NAME_V1",

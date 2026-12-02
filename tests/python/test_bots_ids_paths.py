@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+import shutil
 from datetime import UTC, datetime
 from multiprocessing.synchronize import Event as MpEvent
 from pathlib import Path
@@ -41,9 +42,13 @@ from vector_trading.services.bots import (
     list_bot_ids,
 )
 from vector_trading.services.bots.audit import AUDIT_KINDS, BotAudit
+from vector_trading.services.bots.content import BotContent
+from vector_trading.services.bots.layout import TAIL_MARKER
 from vector_trading.services.bots.paths import (
+    SKILLS_PARTS,
     builtin_skills_dir,
     lock_path,
+    own_skills_dir,
     runs_file,
     schedule_file,
     scheduler_file,
@@ -54,12 +59,13 @@ from vector_trading.services.bots.paths import (
 
 def _make_bot(root: Path, bot_id: str = "analyst") -> Path:
     bdir = root / bot_id
-    (bdir / "skills").mkdir(parents=True, exist_ok=True)
+    (bdir / ".agents" / "skills").mkdir(parents=True, exist_ok=True)
     (bdir / "memory").mkdir(parents=True, exist_ok=True)
     (bdir / "files").mkdir(parents=True, exist_ok=True)
     (bdir / "bot.json").write_text('{"schema": "vt.bot.v1"}\n', encoding="utf-8")
-    (bdir / "AGENT.md").write_text("# Analyst\n", encoding="utf-8")
-    (bdir / "memory" / "MEMORY.md").write_text("# Memory\n", encoding="utf-8")
+    (bdir / "AGENTS.md").write_text("# Analyst\n", encoding="utf-8")
+    (bdir / "SOUL.md").write_text("# Soul\n", encoding="utf-8")
+    (bdir / "MEMORY.md").write_text("# Memory\n", encoding="utf-8")
     return bdir
 
 
@@ -198,15 +204,13 @@ def test_confine_valid_paths_and_not_found(tmp_path: Path) -> None:
     with pytest.raises(BotNotFound):
         confine(root, "missing", Area.AGENT, "", for_write=False)
 
-    assert confine(root, "analyst", Area.AGENT, "", for_write=False) == bdir / "AGENT.md"
+    assert confine(root, "analyst", Area.AGENT, "", for_write=False) == bdir / "AGENTS.md"
+    assert confine(root, "analyst", Area.SOUL, "", for_write=False) == bdir / "SOUL.md"
     assert (
         confine(root, "analyst", Area.SKILLS, "weekly-report", for_write=True)
-        == bdir / "skills" / "weekly-report" / "SKILL.md"
+        == bdir / ".agents" / "skills" / "weekly-report" / "SKILL.md"
     )
-    assert (
-        confine(root, "analyst", Area.MEMORY, "MEMORY.md", for_write=False)
-        == bdir / "memory" / "MEMORY.md"
-    )
+    assert confine(root, "analyst", Area.MEMORY, "MEMORY.md", for_write=False) == bdir / "MEMORY.md"
     assert (
         confine(root, "analyst", Area.MEMORY, "notes-2026_11.md", for_write=True)
         == bdir / "memory" / "notes-2026_11.md"
@@ -258,8 +262,12 @@ def test_confine_area_specific_rejections(tmp_path: Path) -> None:
     _make_bot(root, "analyst")
 
     with pytest.raises(BotForbidden) as exc_agent:
-        confine(root, "analyst", Area.AGENT, "AGENT.md", for_write=False)
+        confine(root, "analyst", Area.AGENT, "AGENTS.md", for_write=False)
     assert exc_agent.value.details["reason"] == "path"
+
+    with pytest.raises(BotForbidden) as exc_soul:
+        confine(root, "analyst", Area.SOUL, "SOUL.md", for_write=False)
+    assert exc_soul.value.details["reason"] == "path"
 
     with pytest.raises(BotInvalid) as exc_skill:
         confine(root, "analyst", Area.SKILLS, "Bad_Skill", for_write=True)
@@ -295,8 +303,8 @@ def test_confine_symlink_cases(tmp_path: Path) -> None:
             confine(root, "analyst", Area.FILES, "dir/MEMORY.md", for_write=for_write)
         assert exc.value.details["reason"] == "symlink"
 
-    # 3. memory/MEMORY.md a link (read and write refused)
-    mem_index = bdir / "memory" / "MEMORY.md"
+    # 3. MEMORY.md a link (read and write refused)
+    mem_index = bdir / "MEMORY.md"
     mem_index.unlink()
     outside = tmp_path / "outside.md"
     outside.write_text("secret\n", encoding="utf-8")
@@ -319,8 +327,73 @@ def test_confine_symlink_cases(tmp_path: Path) -> None:
     os.symlink(root, linked_root)
     assert (
         confine(linked_root, "analyst", Area.AGENT, "", for_write=False)
-        == linked_root / "analyst" / "AGENT.md"
+        == linked_root / "analyst" / "AGENTS.md"
     )
+
+
+def test_confine_refuses_a_link_at_agents_or_skills_and_profile_files(tmp_path: Path) -> None:
+    root = bots_root(tmp_path)
+    bdir = _make_bot(root, "analyst")
+    outside = tmp_path / "outside"
+    (outside / "skills" / "weekly-report").mkdir(parents=True)
+    (outside / "skills" / "weekly-report" / "SKILL.md").write_text("x\n", encoding="utf-8")
+
+    # `.agents` is a link to a directory outside the bot.
+    shutil.rmtree(bdir / ".agents")
+    os.symlink(outside, bdir / ".agents")
+    for for_write in (False, True):
+        with pytest.raises(BotForbidden) as exc:
+            confine(root, "analyst", Area.SKILLS, "weekly-report", for_write=for_write)
+        assert exc.value.details["reason"] == "symlink"
+
+    # `.agents/skills` is a link, `.agents` itself a real directory.
+    os.unlink(bdir / ".agents")
+    (bdir / ".agents").mkdir()
+    os.symlink(outside / "skills", bdir / ".agents" / "skills")
+    with pytest.raises(BotForbidden) as exc_skills:
+        confine(root, "analyst", Area.SKILLS, "weekly-report", for_write=False)
+    assert exc_skills.value.details["reason"] == "symlink"
+
+    # AGENTS.md and SOUL.md as links are refused for reads and writes.
+    for area, name in ((Area.AGENT, "AGENTS.md"), (Area.SOUL, "SOUL.md")):
+        (bdir / name).unlink()
+        os.symlink(outside / "skills" / "weekly-report" / "SKILL.md", bdir / name)
+        for for_write in (False, True):
+            with pytest.raises(BotForbidden) as exc_file:
+                confine(root, "analyst", area, "", for_write=for_write)
+            assert exc_file.value.details["reason"] == "symlink"
+
+
+def test_the_tail_marker_line_is_refused_in_the_user_part_and_the_file_is_untouched(
+    tmp_path: Path,
+) -> None:
+    from vector_trading.services.bots.store import BotStore
+
+    store = BotStore(tmp_path, lambda: datetime(2026, 11, 22, tzinfo=UTC))
+    store.ensure_father()
+    store.create("analyst")
+    content = BotContent(store)
+    agents = tmp_path / "bots" / "analyst" / "AGENTS.md"
+    before = agents.read_bytes()
+    for text in (TAIL_MARKER, f"x\n{TAIL_MARKER}\ny\n", f"x\r\n{TAIL_MARKER}\r\n"):
+        with pytest.raises(BotInvalid) as exc:
+            content.agent_set("analyst", text)
+        assert exc.value.details["reason"] == "marker"
+    assert agents.read_bytes() == before
+    assert SKILLS_PARTS == (".agents", "skills")
+    assert own_skills_dir(bots_root(tmp_path), "analyst") == (
+        tmp_path / "bots" / "analyst" / ".agents" / "skills"
+    )
+
+
+def test_confine_refuses_a_hard_link_on_read_for_the_root_index(tmp_path: Path) -> None:
+    root = bots_root(tmp_path)
+    bdir = _make_bot(root, "analyst")
+    os.link(bdir / "MEMORY.md", tmp_path / "second-name.md")
+    with pytest.raises(BotForbidden) as exc:
+        confine(root, "analyst", Area.MEMORY, "MEMORY.md", for_write=False)
+    assert exc.value.details["reason"] == "hardlink"
+    assert confine(root, "analyst", Area.MEMORY, "MEMORY.md", for_write=True) == bdir / "MEMORY.md"
 
 
 @pytest.mark.skipif(
@@ -390,12 +463,13 @@ def test_confine_property_2000_random_strings(tmp_path: Path) -> None:
         return (state >> 32) % bound
 
     area_bases = {
-        Area.AGENT: (bdir / "AGENT.md").resolve(strict=False),
-        Area.SKILLS: (bdir / "skills").resolve(strict=False),
+        Area.AGENT: (bdir / "AGENTS.md").resolve(strict=False),
+        Area.SOUL: (bdir / "SOUL.md").resolve(strict=False),
+        Area.SKILLS: (bdir / ".agents" / "skills").resolve(strict=False),
         Area.MEMORY: (bdir / "memory").resolve(strict=False),
         Area.FILES: (bdir / "files").resolve(strict=False),
     }
-    areas = (Area.FILES, Area.MEMORY, Area.SKILLS, Area.AGENT)
+    areas = (Area.FILES, Area.MEMORY, Area.SKILLS, Area.AGENT, Area.SOUL)
 
     for i in range(2000):
         length = _next_int(25)
@@ -414,7 +488,7 @@ def test_confine_property_2000_random_strings(tmp_path: Path) -> None:
 
         resolved = target.resolve(strict=False)
         area_base = area_bases[area]
-        if area is Area.AGENT:
+        if area in (Area.AGENT, Area.SOUL):
             assert resolved == area_base
         else:
             assert area_base in resolved.parents
