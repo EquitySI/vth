@@ -348,7 +348,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     conversation_id TEXT,
     title TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    reasoning TEXT,
+    bot_id TEXT,
+    schedule_id TEXT,
+    home INTEGER NOT NULL DEFAULT 0,
+    home_until TEXT
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -357,15 +362,64 @@ CREATE TABLE IF NOT EXISTS messages (
     role TEXT NOT NULL,
     content TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    usage TEXT
+    usage TEXT,
+    harness TEXT,
+    model TEXT,
+    context_json TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_home ON sessions(bot_id) WHERE home = 1;
 ```
+
+The columns after `updated_at` are added to a database that lacks them (a `PRAGMA table_info` check
+before each `ALTER TABLE`), so an existing database opens unchanged and every old row has `home = 0`.
+Every read names its columns, so an older vth ignores the added ones.
 
 | Table | Rows | Written by |
 |---|---|---|
 | `alpha_evals` | One evaluation record per alpha a turn changed (section 9.4); `session_id REFERENCES sessions(id) ON DELETE CASCADE`, indexes on `(session_id, created_at)` and `(turn_id)` | `services/alpha_eval/store.py`; read by `vth alphas evals` |
+
+### 5.1 Messages
+
+- A user message stores its text as typed. `context_json` is `NULL` unless page context was sent with it.
+- An assistant message stores the `harness` and `model` that answered it.
+- `Message.to_dict` carries `harness`, `model` and `context` (`null` when absent); `Session.to_dict` carries
+  `home` (boolean) and `home_until` (`YYYY-MM-DDTHH:MM:SSZ` or `null`).
+
+### 5.2 Home session
+
+Every bot has at most one current Home session: the row with `bot_id = B AND home = 1`. The partial unique
+index makes a second one impossible.
+
+- **Create.** `ChatStore.home_session(bot_id, defaults, bot_created_at)` returns the Home and whether this call
+  created it. A missing Home is created inside `BEGIN IMMEDIATE`, with the title `Home`, no conversation id and
+  the defaults a new session of that bot gets (the bot's harness, model and reasoning). Two connections that ask
+  at once get one session; an `IntegrityError` is answered by reading the row again. No other path creates a
+  Home.
+- **Stale Home.** A Home created before the bot's `created_at` belongs to an earlier bot with the same id; it is
+  released like a renewed Home, and a new one is created.
+- **Renew.** `ChatStore.renew_home(bot_id, defaults, if_home)` runs in one transaction: the old Home gets
+  `home = 0` and `home_until = now` (its title becomes `Home until YYYY-MM-DD HH:MM UTC` only while it is still
+  `Home`), and a new Home is created from the bot's current defaults. When `if_home` is given and is not the id
+  of the current Home, nothing changes and the call fails with `BotConflict` (`BOT_CONFLICT`). The old session
+  stays an ordinary session: listed, searchable, continuable, renamable and deletable.
+- **Delete.** Deleting the current Home fails with `BotForbidden` (`BOT_FORBIDDEN`, `reason = "home"`); the
+  message names `vth chat sessions renew --bot <id>`. Renaming is allowed.
+- **Unchanged.** Schedules and the phone create their sessions with `--new`, never as Home, and no existing
+  session becomes a Home.
+
+### 5.3 Changing the harness of a session
+
+`ChatStore.set_session_harness(session_id, harness, model, reasoning)` stores the three values and sets
+`conversation_id` to `NULL` when the harness differs from the stored one (a conversation id belongs to one
+driver, and nothing replays the earlier messages to the new harness). It returns the session and whether the
+conversation was reset. A change of model or reasoning alone keeps the conversation id.
+
+`vth chat sessions harness` and `vth chat send` with `--harness`, `--model` or `--reasoning` on an existing
+session both go through it. A harness that differs from the stored one starts from its own default model and
+reasoning (the bot's, when it is the bot's harness) unless they are given; a model of one harness is never
+carried to another.
 
 ### Search
 Full-text search indexing is implemented using SQLite `FTS5` virtual tables over `messages(content, session_id)`.
@@ -451,7 +505,10 @@ All commands are callable via the gateway (`G`). `send` supports streaming (`S`)
 | `vth chat sessions show <id>` | `vt.chat.sessions.show.v1` | G | | Show session detail and message history |
 | `vth chat sessions new` | `vt.chat.sessions.new.v1` | G | | Create a new chat session |
 | `vth chat sessions rename <id> <title>` | `vt.chat.sessions.rename.v1` | G | | Rename a session |
-| `vth chat sessions delete <id>` | `vt.chat.sessions.delete.v1` | G | | Delete a session and its messages |
+| `vth chat sessions delete <id>` | `vt.chat.sessions.delete.v1` | G | | Delete a session and its messages; the current Home of a bot is refused with `BOT_FORBIDDEN` (section 5.2) |
+| `vth chat sessions home --bot <id>` | `vt.chat.sessions.home.v1` | G | | The Home session of a bot, created on the first request: `{session, created}`; `BOT_NOT_FOUND`; refused to a bot's own process and to the phone |
+| `vth chat sessions renew --bot <id> [--if-home <sid>]` | `vt.chat.sessions.renew.v1` | G | | End the Home and start a new one: `{home, previous}`; a stale `--if-home` gives `BOT_CONFLICT`; refused to a bot's own process and to the phone |
+| `vth chat sessions harness <id> --harness H [--model M] [--reasoning R]` | `vt.chat.sessions.harness.v1` | G | | Change the harness of a session: `{session, conversation_reset}`; `CONFIG_ERROR` for an unknown harness or session; refused to a bot's own process and to the phone |
 | `vth chat search <query>` | `vt.chat.search.v1` | G | | Search across stored sessions and messages |
 | `vth chat send <session|--new> <text>` | `vt.chat.send.v1` | G | S | Send text to a harness session, streaming output (`-` for stdin) |
 | `vth alphas evals [--session ID] [--limit N]` | `vt.alphas.evals.v1` | G | | The evaluation records, newest first (section 9); refused to the phone |

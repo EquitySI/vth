@@ -122,6 +122,67 @@ def _resolve_new_session_params(
     return h_name, driver, h_cfg, selected_model, selected_reasoning
 
 
+def _home_context(home: Path, bot_id: str) -> tuple[Any, Any]:
+    """The bot and the defaults of its Home session; a disabled bot still has a Home to show."""
+    from datetime import UTC, datetime
+
+    from vector_trading.services.bots.store import BotStore
+    from vector_trading.services.chat import get_config_path, load_config
+    from vector_trading.services.chat.store import HomeDefaults
+
+    bot_store = BotStore(home, lambda: datetime.now(UTC), departments=None)
+    bot_store.ensure_father()
+    bot_obj = bot_store.get(bot_id)
+    cfg = load_config(get_config_path(home))
+    h_name, _driver, _h_cfg, model, reasoning = _resolve_new_session_params(
+        cfg, None, None, None, bot_obj
+    )
+    return bot_obj, HomeDefaults(harness=h_name, model=model, reasoning=reasoning)
+
+
+def _apply_harness(
+    home: Path,
+    store: Any,
+    sess: Any,
+    harness: str | None,
+    model: str | None,
+    reasoning: str | None,
+) -> tuple[Any, bool]:
+    """Store a harness, model or reasoning change of an existing session; no change writes nothing.
+
+    A new harness takes the model and reasoning of its own defaults unless they are given: a model
+    of one harness is not valid for another.
+    """
+    from datetime import UTC, datetime
+
+    from vector_trading.services.bots.errors import BotNotFound
+    from vector_trading.services.bots.store import BotStore
+    from vector_trading.services.chat import get_config_path, load_config
+
+    h_name = harness or sess.harness
+    if h_name != sess.harness:
+        bot_obj = None
+        if sess.bot_id is not None:
+            try:
+                bot_obj = BotStore(home, lambda: datetime.now(UTC), departments=None).get(
+                    sess.bot_id
+                )
+            except BotNotFound:
+                bot_obj = None
+        cfg = load_config(get_config_path(home))
+        _, _driver, _h_cfg, new_model, new_reasoning = _resolve_new_session_params(
+            cfg, h_name, model, reasoning, bot_obj
+        )
+    else:
+        new_model = model or sess.model
+        new_reasoning = reasoning if reasoning is not None else sess.reasoning
+        _check_stored(new_model, new_reasoning)
+    if (h_name, new_model, new_reasoning) == (sess.harness, sess.model, sess.reasoning):
+        return sess, False
+    changed, reset = store.set_session_harness(sess.id, h_name, new_model, new_reasoning)
+    return changed, bool(reset)
+
+
 def _record_failure(home: Path, harness: str, binary_path: str, exc: Exception) -> None:
     """Store a failed turn: the error's code and a vth sentence, never the error's text."""
     from vector_trading.cli.runner import error_info
@@ -522,6 +583,85 @@ def add(app: typer.Typer) -> None:
             f"Deleted session {session_id}",
         )
 
+    # -- sessions home / renew / harness -----------------------------------------------------
+
+    @cmd(sessions_app, "home", "vt.chat.sessions.home.v1", group="chat sessions")
+    def sessions_home(
+        env: Env,
+        bot: Annotated[str, typer.Option("--bot", help="Bot ID.")],
+    ) -> Result:
+        """Show the Home session of a bot; it is created on the first request and never deleted."""
+        from vector_trading.services.chat import ChatStore, get_db_path
+
+        bot_obj, defaults = _home_context(env.settings.home, bot)
+        store = ChatStore(get_db_path(env.settings.home))
+        sess, created = store.home_session(bot_obj.id, defaults, bot_obj.created_at)
+        text = f"Home of bot {bot_obj.id}: {sess.id}" + (" (created)" if created else "")
+        return Result(
+            "vt.chat.sessions.home.v1", {"session": sess.to_dict(), "created": created}, text
+        )
+
+    @cmd(sessions_app, "renew", "vt.chat.sessions.renew.v1", group="chat sessions")
+    def sessions_renew(
+        env: Env,
+        bot: Annotated[str, typer.Option("--bot", help="Bot ID.")],
+        if_home: Annotated[
+            str | None,
+            typer.Option("--if-home", help="Renew only if this is the current Home session ID."),
+        ] = None,
+    ) -> Result:
+        """End the Home session of a bot and start a new one; the old session is kept."""
+        from vector_trading.services.chat import ChatStore, get_db_path
+
+        bot_obj, defaults = _home_context(env.settings.home, bot)
+        store = ChatStore(get_db_path(env.settings.home))
+        new_home, previous = store.renew_home(bot_obj.id, defaults, if_home)
+        text = f"Home of bot {bot_obj.id}: {new_home.id}" + (
+            f" (previous {previous.id} kept)" if previous is not None else ""
+        )
+        return Result(
+            "vt.chat.sessions.renew.v1",
+            {
+                "home": new_home.to_dict(),
+                "previous": previous.to_dict() if previous is not None else None,
+            },
+            text,
+        )
+
+    @cmd(sessions_app, "harness", "vt.chat.sessions.harness.v1", group="chat sessions")
+    def sessions_harness(
+        env: Env,
+        session_id: Annotated[str, typer.Argument(help="Session ID.")],
+        harness: Annotated[
+            str | None, typer.Option("--harness", "-h", help="Harness to use.")
+        ] = None,
+        model: Annotated[str | None, typer.Option("--model", "-m", help="Model ID.")] = None,
+        reasoning: Annotated[
+            str | None, typer.Option("--reasoning", "-r", help="Reasoning / effort level.")
+        ] = None,
+    ) -> Result:
+        """Change the harness of a session; the new harness does not see earlier messages."""
+        from vector_trading.services.chat import ChatStore, check_argv_value, get_db_path
+
+        if harness is None:
+            raise ConfigError("--harness is required.")
+        check_argv_value(model, "--model")
+        check_argv_value(reasoning, "--reasoning")
+        home = env.settings.home
+        store = ChatStore(get_db_path(home))
+        existing = store.get_session(session_id)
+        if existing is None:
+            raise ConfigError(f"Chat session '{session_id}' not found.")
+        sess, reset = _apply_harness(home, store, existing, harness, model, reasoning)
+        text = f"Session {sess.id} uses {sess.harness} ({sess.model})" + (
+            "; its conversation was reset" if reset else ""
+        )
+        return Result(
+            "vt.chat.sessions.harness.v1",
+            {"session": sess.to_dict(), "conversation_reset": reset},
+            text,
+        )
+
     # -- search --------------------------------------------------------------------------------
 
     @cmd(chat_app, "search", "vt.chat.search.v1", group="chat")
@@ -668,14 +808,12 @@ def add(app: typer.Typer) -> None:
                 raise ConfigError(f"Chat session '{session_id}' not found.")
             sess = existing
             bot_obj = _load_bot_for_session(home, sess, bot)
-            h_name = harness or sess.harness
+            sess, _reset = _apply_harness(home, store, sess, harness, model, reasoning)
+            h_name = sess.harness
             driver = get_driver(h_name)
             h_cfg = cfg.harnesses.get(h_name)
-            selected_model = model or sess.model
-            selected_reasoning = reasoning if reasoning is not None else sess.reasoning
-            _check_stored(selected_model, selected_reasoning)
-            if reasoning is not None and reasoning != sess.reasoning:
-                sess = store.update_session(sess.id, reasoning=reasoning)
+            selected_model = sess.model
+            selected_reasoning = sess.reasoning
 
         resolved_path, _ = driver.detect(configured_path=h_cfg.path if h_cfg else None)
         if not resolved_path:
@@ -767,7 +905,14 @@ def add(app: typer.Typer) -> None:
             raise
         record_turn(home, h_name, True, None, None)
 
-        asst_msg = store.add_message(sess.id, role="assistant", content=full_reply, usage=usage)
+        asst_msg = store.add_message(
+            sess.id,
+            role="assistant",
+            content=full_reply,
+            usage=usage,
+            harness=h_name,
+            model=selected_model,
+        )
         final_sess = store.update_session(
             sess.id,
             conversation_id=conversation_id,
