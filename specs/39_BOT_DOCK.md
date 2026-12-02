@@ -425,3 +425,119 @@ through the gateway are in the desktop allow-list, and `bots migrate` is not.
 
 None of these commands makes a network call or sends telemetry. They read and write files inside one bot
 directory (and the bots root for `.layout`, `audit.log` and `.lock`).
+
+---
+
+## 6. Bot templates
+
+Five templates ship with vth, and `bots create <id> --template <tid>` makes a bot from one. A template
+is package data: nothing is downloaded, and no network call, telemetry or upload is made. The code is
+`vector_trading/services/bots/template_store.py` (`Template`, `list_templates`, `load_template`), the
+files are in `vector_trading/services/bots/templates/<tid>/`, and `BotStore.create(..., template=...)`
+writes them. No HTTP route and no error code is added: `BOT_NOT_FOUND`, `BOT_EXISTS`, `BOT_INVALID` and
+`BOT_LIMIT` are reused.
+
+### 6.1 The template folder
+
+```
+templates/<tid>/
+  template.json                 the manifest (6.2)
+  AGENTS.md                     becomes the user part of the bot's AGENTS.md (at most 65,536 bytes)
+  SOUL.md                       becomes SOUL.md (at most 16,384 bytes)
+  MEMORY.md                     optional; becomes MEMORY.md (at most 65,536 bytes), else `# Memory`
+  skills/<name>/SKILL.md        one folder for each skill of the manifest, with this one file
+```
+
+A template holds no other file: an extra file or folder, a skill folder that the manifest does not list,
+a listed skill that is missing, a file that is not UTF-8 text or holds a NUL byte, an `AGENTS.md` that
+holds the line that starts the generated tail (2.1), and a `SKILL.md` whose front-matter breaks the rules
+of Spec 31 section 2.7 (`name` equal to the folder, a one-line `description` of 1 to 300 characters,
+at most 65,536 bytes) are all `BOT_INVALID` with reason `template`. A template id follows the bot id
+rule (Spec 31 section 2.2); an id that does not is `BOT_INVALID` and one that no template has is
+`BOT_NOT_FOUND`, so an id never names a path. The files are read through `importlib.resources`, and
+only the names the format allows are opened.
+
+The maturin `include` of `pyproject.toml` lists `templates/*/*.json`, `templates/*/*.md` and
+`templates/*/skills/*/SKILL.md`, so the wheel carries them; `tests/python/test_bot_templates.py` checks
+that every template file matches one of these globs. The texts are plain English and name no other
+product (`scripts/check_names.py` reads them).
+
+### 6.2 The manifest
+
+`template.json` is a closed object, `vt.bot_template.v1`:
+
+```json
+{"schema": "vt.bot_template.v1", "id": "quant-researcher", "version": 1, "name": "Quant Researcher",
+ "description": "Finds, writes and tunes alphas; explains runs.", "platform_access": "read",
+ "skills": ["alpha-ideas", "explain-run"]}
+```
+
+| Key | Rule |
+|---|---|
+| `schema` | exactly `vt.bot_template.v1` |
+| `id` | the bot id rule, and the name of the folder |
+| `version` | an integer of at least 1; it is raised when the texts change |
+| `name`, `description` | as for a bot (Spec 31 section 2.2) |
+| `platform_access` | `read` or `none`; every shipped template has `read` |
+| `skills` | 1 to 50 unique skill names |
+
+An unknown or missing key is refused.
+
+### 6.3 The five templates
+
+| id | skills | what its `AGENTS.md` asks for |
+|---|---|---|
+| `quant-researcher` | `alpha-ideas`, `explain-run` | write and tune alphas with `vth alphas ...`, explain metrics |
+| `backtester` | `run-backtest`, `walk-forward` | backtests, optimizations and robustness checks |
+| `risk-officer` | `risk-review` | drawdown, exposure and the risk settings of a profile; reads only |
+| `paper-trader` | `paper-status` | reads `vth paper status`; never starts, stops or orders; proposes commands for the person |
+| `data-steward` | `dataset-check`, `download-data` | datasets, gaps and downloads |
+
+The Paper Trader text names `vth paper start`, `vth paper stop` and `vth live` only to forbid them or to
+propose them to the person; the test refuses any other use. No template asks a bot to place an order,
+change a connector or delete data. A template's skills are ordinary own skills of the new bot (`bots skills
+list` shows them with source `own`), so the person and the bot can edit them.
+
+### 6.4 `bots templates` and `bots create --template`
+
+| argv | data (schema) | errors |
+|---|---|---|
+| `bots templates list` | `vt.bots.templates.v1` `{items: [{id, version, name, description, skills}], total}` | none |
+| `bots templates show <tid>` | `vt.bots.templates.show.v1`: the item of `list` plus `agents_md`, `soul_md`, `memory_md` | `BOT_NOT_FOUND`, `BOT_INVALID` |
+| `bots create <id> --template <tid> [--name --description --department --harness --model --reasoning]` | `vt.bots.create.v1`: BotInfo, whose `template` is `<tid>` | `BOT_NOT_FOUND` (template), `BOT_EXISTS`, `BOT_INVALID`, `BOT_LIMIT` |
+
+`memory_md` is the text of the template's `MEMORY.md`, or `# Memory` when it has none. `list` and `show`
+read no bot and write nothing.
+
+**Create flow.** The command loads and checks the template first, so an unknown template changes
+nothing. `BotStore.create` then follows the steps of Spec 31 section 7.3, and builds the bot in
+`.<id>.creating.<pid>`: `bot.json`, `AGENTS.md`, `SOUL.md`, `MEMORY.md`, `memory/`, `.agents/skills/<name>/SKILL.md`
+for each skill, `files/` and `.vt/origin.json`, and only then renames the folder to `<id>`. A failure
+anywhere in the copy removes the temporary folder, so a failed create leaves nothing behind.
+
+**Defaults.** `name`, `description` and `platform_access` of the bot come from the manifest. An option that is
+given wins: `--name`, `--description` and `--platform-access` replace them. The harness, model and
+reasoning are not part of a template: the bot gets the platform defaults unless an option names them.
+The id is always given (`bots create <id>`). A client that offers a default proposes the template id,
+or `<tid>-2`, `<tid>-3` and so on when that id is taken.
+
+**Origin.** `.vt/origin.json` is `{"schema": "vt.bot_origin.v1", "template": "<tid>",
+"template_version": <n>}` (Section 1.3). It is written inside the temporary folder, so it exists
+exactly when the bot does. `bot.json` and its schema `vt.bot.v1` do not change.
+
+### 6.5 Who may run them
+
+| Command | Worker | Head | Chief | Phone |
+|---|---|---|---|---|
+| `bots templates list`, `bots templates show` | allowed, also with platform access `none` | allowed | allowed | refused |
+| `bots create ... --template` | as `bots create` | as `bots create` (`--department` of its own, `--template` allowed) | as `bots create` | refused |
+
+The two read commands show package texts and no bot data. `--template` is in the option map of the head's
+`bots create` row; the chief's forbidden options (`--arg`, `--platform-access`) are unchanged. The
+classification is in `services/bots/scopes.py` and `services/remote/scopes.py` (`REFUSED`), and the three
+Father sets still partition the command registry. Both new commands are in the desktop allow-list.
+
+### 6.6 Outbound data
+
+None. The templates are read from the installed package, and the commands write only inside the bot
+directory they create and the audit line `bots create`.

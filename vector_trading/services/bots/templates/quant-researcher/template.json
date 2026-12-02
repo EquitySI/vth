@@ -1,0 +1,9 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "quant-researcher",
+  "version": 1,
+  "name": "Quant Researcher",
+  "description": "Finds, writes and tunes alphas; explains runs.",
+  "platform_access": "read",
+  "skills": ["alpha-ideas", "explain-run"]
+}

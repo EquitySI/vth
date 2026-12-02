@@ -1,0 +1,9 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "data-steward",
+  "version": 1,
+  "name": "Data Steward",
+  "description": "Checks datasets for gaps and bad values and proposes downloads.",
+  "platform_access": "read",
+  "skills": ["dataset-check", "download-data"]
+}
