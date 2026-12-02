@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import os
 import re
@@ -129,11 +130,93 @@ def list_bot_ids(root: Path) -> list[str]:
     return others
 
 
-def _is_link_or_junction(path: Path) -> bool:
+def is_link_or_junction(path: Path) -> bool:
     if os.path.islink(path):
         return True
     isjunction = getattr(os.path, "isjunction", None)
     return bool(isjunction is not None and isjunction(path))
+
+
+# No-follow file helpers shared with the layout migration (Spec 39 section 3).
+
+
+class LeftInPlace(Exception):
+    """A path the migration leaves in place; the message says why."""
+
+
+def lstat_or_none(path: Path) -> os.stat_result | None:
+    try:
+        return os.lstat(path)
+    except FileNotFoundError:
+        return None
+
+
+def is_real_dir(path: Path) -> bool:
+    info = lstat_or_none(path)
+    return info is not None and stat.S_ISDIR(info.st_mode) and not is_link_or_junction(path)
+
+
+def read_regular(path: Path, label: str) -> bytes:
+    """Read a regular file with one link; refuse a link, another type and a hard link."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        raise LeftInPlace(f"{label} cannot be read without following a link") from exc
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode):
+            raise LeftInPlace(f"{label} is not a regular file")
+        if info.st_nlink > 1:
+            raise LeftInPlace(f"{label} has multiple hard links")
+        chunks: list[bytes] = []
+        while True:
+            chunk = os.read(descriptor, 1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(descriptor)
+
+
+def check_movable(path: Path, label: str) -> None:
+    """Refuse a link or a hard-linked file; a rename moves only the directory entry."""
+    info = lstat_or_none(path)
+    if info is None:
+        return
+    if is_link_or_junction(path) or stat.S_ISLNK(info.st_mode):
+        raise LeftInPlace(f"{label} is a link")
+    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+        raise LeftInPlace(f"{label} has multiple hard links")
+
+
+def make_tree(base: Path, parts: tuple[str, ...]) -> Path:
+    """Create ``base/<parts...>`` one level at a time with mode ``0700`` and return it."""
+    current = base
+    for part in parts:
+        current = current / part
+        if not os.path.lexists(current):
+            current.mkdir(mode=0o700)
+            if os.name == "posix":
+                with contextlib.suppress(OSError):
+                    current.chmod(0o700)
+    return current
+
+
+def unique_path(directory: Path, name: str) -> Path:
+    """Return ``directory/name`` or, when taken, the same name with ``-2``, ``-3`` ... before the
+    extension."""
+    candidate = directory / name
+    stem, dot, extension = name.rpartition(".")
+    if not dot:
+        stem, extension = name, ""
+    counter = 2
+    while os.path.lexists(candidate):
+        suffix = f".{extension}" if extension else ""
+        candidate = directory / f"{stem}-{counter}{suffix}"
+        counter += 1
+    return candidate
 
 
 def confine(root: Path, bot_id: str, area: Area, rel: str, *, for_write: bool) -> Path:
@@ -146,7 +229,7 @@ def confine(root: Path, bot_id: str, area: Area, rel: str, *, for_write: bool) -
     check_bot_id(bot_id, creating=False)
     abs_root = root if root.is_absolute() else Path(os.path.abspath(root))
     bdir = abs_root / bot_id
-    if not _is_link_or_junction(bdir) and (not bdir.is_dir() or not (bdir / "bot.json").is_file()):
+    if not is_link_or_junction(bdir) and (not bdir.is_dir() or not (bdir / "bot.json").is_file()):
         raise BotNotFound(f"bot '{bot_id}' not found")
 
     # Step 2: validate rel text syntax.
@@ -220,14 +303,14 @@ def confine(root: Path, bot_id: str, area: Area, rel: str, *, for_write: bool) -
 
     # Step 5: walk from root (excluded) through bdir and every component of target.
     current = bdir
-    if _is_link_or_junction(current):
+    if is_link_or_junction(current):
         raise BotForbidden(
             f"symbolic link refused in bot '{bot_id}'",
             reason="symlink",
         )
     for part in sub_parts:
         current = current / part
-        if _is_link_or_junction(current):
+        if is_link_or_junction(current):
             raise BotForbidden(
                 f"symbolic link refused at '{rel}' in bot '{bot_id}'",
                 reason="symlink",
@@ -264,16 +347,24 @@ __all__ = [
     "SKILLS_PARTS",
     "SOUL_FILE",
     "Area",
+    "LeftInPlace",
     "bot_dir",
     "bots_root",
     "builtin_skills_dir",
+    "check_movable",
     "confine",
+    "is_link_or_junction",
+    "is_real_dir",
     "list_bot_ids",
     "lock_path",
+    "lstat_or_none",
+    "make_tree",
     "own_skills_dir",
+    "read_regular",
     "runs_file",
     "schedule_file",
     "scheduler_file",
     "schedules_root",
     "settings_file",
+    "unique_path",
 ]

@@ -34,8 +34,16 @@ from vector_trading.services.bots.paths import (
     MEMORY_INDEX_FILE,
     SKILLS_PARTS,
     SOUL_FILE,
+    LeftInPlace,
     bot_dir,
+    check_movable,
+    is_link_or_junction,
+    is_real_dir,
     list_bot_ids,
+    lstat_or_none,
+    make_tree,
+    read_regular,
+    unique_path,
 )
 
 LAYOUT: Final = 2
@@ -124,11 +132,6 @@ class MigrationReport:
         }
 
 
-# ---------------------------------------------------------------------------------------------
-# AGENTS.md: the marker and the split
-# ---------------------------------------------------------------------------------------------
-
-
 def split_agents(text: str) -> tuple[str, str | None]:
     """Split ``AGENTS.md`` into the user part and the generated tail.
 
@@ -179,97 +182,6 @@ def starts_with_legacy_marker(data: bytes) -> bool:
     return _first_line(data) in LEGACY_MARKERS
 
 
-# ---------------------------------------------------------------------------------------------
-# File helpers: lstat, no link followed
-# ---------------------------------------------------------------------------------------------
-
-
-class _Left(Exception):
-    """A path the migration leaves in place; the message says why."""
-
-
-def _lstat(path: Path) -> os.stat_result | None:
-    try:
-        return os.lstat(path)
-    except FileNotFoundError:
-        return None
-
-
-def _is_link(path: Path) -> bool:
-    if os.path.islink(path):
-        return True
-    isjunction = getattr(os.path, "isjunction", None)
-    return bool(isjunction is not None and isjunction(path))
-
-
-def _is_dir(path: Path) -> bool:
-    info = _lstat(path)
-    return info is not None and stat.S_ISDIR(info.st_mode) and not _is_link(path)
-
-
-def _read_regular(path: Path, label: str) -> bytes:
-    """Read a regular file with one link; refuse a link, another type and a hard link."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        descriptor = os.open(path, flags)
-    except OSError as exc:
-        raise _Left(f"{label} cannot be read without following a link") from exc
-    try:
-        info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode):
-            raise _Left(f"{label} is not a regular file")
-        if info.st_nlink > 1:
-            raise _Left(f"{label} has multiple hard links")
-        chunks: list[bytes] = []
-        while True:
-            chunk = os.read(descriptor, 1024 * 1024)
-            if not chunk:
-                break
-            chunks.append(chunk)
-        return b"".join(chunks)
-    finally:
-        os.close(descriptor)
-
-
-def _check_movable(path: Path, label: str) -> None:
-    """Refuse a link or a hard-linked file; a rename moves only the directory entry."""
-    info = _lstat(path)
-    if info is None:
-        return
-    if _is_link(path) or stat.S_ISLNK(info.st_mode):
-        raise _Left(f"{label} is a link")
-    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
-        raise _Left(f"{label} has multiple hard links")
-
-
-def _make_tree(base: Path, parts: tuple[str, ...]) -> Path:
-    """Create ``base/<parts...>`` one level at a time with mode ``0700`` and return it."""
-    current = base
-    for part in parts:
-        current = current / part
-        if not os.path.lexists(current):
-            current.mkdir(mode=0o700)
-            if os.name == "posix":
-                with contextlib.suppress(OSError):
-                    current.chmod(0o700)
-    return current
-
-
-def _unique(directory: Path, name: str) -> Path:
-    """Return ``directory/name`` or, when taken, the same name with ``-2``, ``-3`` ... before the
-    extension."""
-    candidate = directory / name
-    stem, dot, extension = name.rpartition(".")
-    if not dot:
-        stem, extension = name, ""
-    counter = 2
-    while os.path.lexists(candidate):
-        suffix = f".{extension}" if extension else ""
-        candidate = directory / f"{stem}-{counter}{suffix}"
-        counter += 1
-    return candidate
-
-
 @dataclass
 class _Context:
     bdir: Path
@@ -281,18 +193,18 @@ class _Context:
         current = self.bdir
         for part in MIGRATED_V1:
             current = current / part
-            if os.path.lexists(current) and not _is_dir(current):
-                raise _Left(f"{part} is a link or not a directory")
+            if os.path.lexists(current) and not is_real_dir(current):
+                raise LeftInPlace(f"{part} is a link or not a directory")
         if self.apply:
-            _make_tree(self.bdir, MIGRATED_V1)
+            make_tree(self.bdir, MIGRATED_V1)
         return current
 
     def move_aside(self, source: Path, name: str, *, label: str) -> None:
         """Move ``source`` to ``.vt/migrated-v1/<name>`` (a numbered name when taken)."""
-        _check_movable(source, label)
+        check_movable(source, label)
         directory = self.aside_directory()
         if self.apply:
-            os.replace(source, _unique(directory, name))
+            os.replace(source, unique_path(directory, name))
 
 
 @dataclass(frozen=True)
@@ -302,19 +214,14 @@ class _Outcome:
     count: int = 0
 
 
-# ---------------------------------------------------------------------------------------------
-# The five steps
-# ---------------------------------------------------------------------------------------------
-
-
 def _step_agent(ctx: _Context) -> _Outcome:
     old = ctx.bdir / LEGACY_AGENT_FILE
     new = ctx.bdir / AGENTS_FILE
-    old_info = _lstat(old)
-    new_info = _lstat(new)
+    old_info = lstat_or_none(old)
+    new_info = lstat_or_none(new)
     new_raw: bytes | None = None
     if new_info is not None:
-        new_raw = _read_regular(new, AGENTS_FILE)
+        new_raw = read_regular(new, AGENTS_FILE)
     generated = new_raw is not None and starts_with_legacy_marker(new_raw)
 
     if old_info is None:
@@ -325,7 +232,7 @@ def _step_agent(ctx: _Context) -> _Outcome:
             Step("agent", "done", f"the generated {AGENTS_FILE} of layout 1 was moved aside"), 1
         )
 
-    old_raw = _read_regular(old, LEGACY_AGENT_FILE)
+    old_raw = read_regular(old, LEGACY_AGENT_FILE)
     ctx.aside_directory()
     detail = f"{LEGACY_AGENT_FILE} became the user part of {AGENTS_FILE}"
     status: Status = "done"
@@ -370,13 +277,13 @@ def _has_marker_line(raw: bytes) -> bool:
 
 def _step_soul(ctx: _Context) -> _Outcome:
     target = ctx.bdir / SOUL_FILE
-    info = _lstat(target)
+    info = lstat_or_none(target)
     if info is None:
         if ctx.apply:
             text = CHIEF_SOUL_MD if ctx.bot_id == FATHER_ID else DEFAULT_SOUL_MD
             atomic_write(target, text.encode("utf-8"))
         return _Outcome(Step("soul", "done", f"{SOUL_FILE} written with the default text"), 1)
-    if _is_link(target) or not stat.S_ISREG(info.st_mode):
+    if is_link_or_junction(target) or not stat.S_ISREG(info.st_mode):
         return _Outcome(Step("soul", "conflict", f"{SOUL_FILE} is a link or not a file; left"))
     return _Outcome(Step("soul", "skipped", f"{SOUL_FILE} exists"))
 
@@ -385,16 +292,16 @@ def _step_memory(ctx: _Context) -> _Outcome:
     directory = ctx.bdir / LEGACY_MEMORY_DIR
     old = directory / MEMORY_INDEX_FILE
     new = ctx.bdir / MEMORY_INDEX_FILE
-    new_info = _lstat(new)
-    if new_info is not None and (_is_link(new) or not stat.S_ISREG(new_info.st_mode)):
+    new_info = lstat_or_none(new)
+    if new_info is not None and (is_link_or_junction(new) or not stat.S_ISREG(new_info.st_mode)):
         return _Outcome(
             Step("memory", "conflict", f"{MEMORY_INDEX_FILE} is a link or not a file; left")
         )
-    if _lstat(directory) is not None and not _is_dir(directory):
+    if lstat_or_none(directory) is not None and not is_real_dir(directory):
         return _Outcome(
             Step("memory", "conflict", f"{LEGACY_MEMORY_DIR} is a link or not a directory; left")
         )
-    old_info = _lstat(old)
+    old_info = lstat_or_none(old)
     if old_info is None:
         if new_info is not None:
             return _Outcome(Step("memory", "skipped", f"{MEMORY_INDEX_FILE} exists"))
@@ -405,13 +312,13 @@ def _step_memory(ctx: _Context) -> _Outcome:
         return _Outcome(
             Step("memory", "conflict", f"{LEGACY_MEMORY_DIR}/{MEMORY_INDEX_FILE} is not a file")
         )
-    _check_movable(old, f"{LEGACY_MEMORY_DIR}/{MEMORY_INDEX_FILE}")
+    check_movable(old, f"{LEGACY_MEMORY_DIR}/{MEMORY_INDEX_FILE}")
     if new_info is None:
         if ctx.apply:
             os.replace(old, new)
         return _Outcome(Step("memory", "done", f"the index moved to {MEMORY_INDEX_FILE}"), 1)
     if ctx.apply:
-        os.replace(old, _unique(directory, NOTE_INDEX_V1))
+        os.replace(old, unique_path(directory, NOTE_INDEX_V1))
     return _Outcome(
         Step(
             "memory",
@@ -425,17 +332,17 @@ def _step_memory(ctx: _Context) -> _Outcome:
 
 def _step_skills(ctx: _Context) -> _Outcome:
     source = ctx.bdir / LEGACY_SKILLS_DIR
-    info = _lstat(source)
+    info = lstat_or_none(source)
     if info is None:
         return _Outcome(Step("skills", "skipped", f"no {LEGACY_SKILLS_DIR}/"))
-    if not _is_dir(source):
+    if not is_real_dir(source):
         return _Outcome(
             Step("skills", "conflict", f"{LEGACY_SKILLS_DIR} is a link or not a directory; left")
         )
     base = ctx.bdir
     for part in SKILLS_PARTS:
         base = base / part
-        if os.path.lexists(base) and not _is_dir(base):
+        if os.path.lexists(base) and not is_real_dir(base):
             return _Outcome(
                 Step("skills", "conflict", f"{part} is a link or not a directory; skills left")
             )
@@ -443,7 +350,7 @@ def _step_skills(ctx: _Context) -> _Outcome:
         with os.scandir(source) as scan:
             names = sorted(entry.name for entry in scan)
     except OSError as exc:
-        raise _Left(f"{LEGACY_SKILLS_DIR} cannot be listed") from exc
+        raise LeftInPlace(f"{LEGACY_SKILLS_DIR} cannot be listed") from exc
     if not names:
         if ctx.apply:
             with contextlib.suppress(OSError):
@@ -455,17 +362,17 @@ def _step_skills(ctx: _Context) -> _Outcome:
         if name.startswith(".") or SKILL_RE.match(name) is None:
             continue
         skill = source / name
-        if _is_link(skill):
+        if is_link_or_junction(skill):
             left.append(f"{name} (a link)")
             continue
-        if not _is_dir(skill):
+        if not is_real_dir(skill):
             continue
         target = base / name
         if os.path.lexists(target):
             left.append(f"{name} (already in {'/'.join(SKILLS_PARTS)})")
             continue
         if ctx.apply:
-            _make_tree(ctx.bdir, SKILLS_PARTS)
+            make_tree(ctx.bdir, SKILLS_PARTS)
             os.replace(skill, target)
         moved += 1
     if ctx.apply:
@@ -483,21 +390,14 @@ def _step_copies(ctx: _Context) -> _Outcome:
     stale: list[str] = []
     for name in ("CLAUDE.md", "QWEN.md"):
         path = ctx.bdir / name
-        info = _lstat(path)
-        if info is None or _is_link(path) or not stat.S_ISREG(info.st_mode):
+        info = lstat_or_none(path)
+        if info is None or is_link_or_junction(path) or not stat.S_ISREG(info.st_mode):
             continue
-        try:
-            with open(path, "rb") as handle:
-                head = handle.readline(4096)
-        except OSError:
-            continue
-        if starts_with_legacy_marker(head):
-            stale.append(name)
-    if not stale:
-        return _Outcome(Step("copies", "skipped", "no generated copy of layout 1"))
-    return _Outcome(
-        Step("copies", "skipped", f"{', '.join(stale)} is rewritten by the next turn"),
-    )
+        with contextlib.suppress(OSError), open(path, "rb") as handle:
+            if starts_with_legacy_marker(handle.readline(4096)):
+                stale.append(name)
+    detail = f"{', '.join(stale)} is rewritten by the next turn" if stale else "no generated copy"
+    return _Outcome(Step("copies", "skipped", detail))
 
 
 _STEPS: Final[dict[str, Callable[[_Context], _Outcome]]] = {
@@ -514,14 +414,9 @@ def _run_steps(ctx: _Context) -> list[_Outcome]:
     for name in _STEP_ORDER:
         try:
             outcomes.append(_STEPS[name](ctx))
-        except _Left as exc:
+        except LeftInPlace as exc:
             outcomes.append(_Outcome(Step(name, "conflict", f"left in place: {exc}")))
     return outcomes
-
-
-# ---------------------------------------------------------------------------------------------
-# Public entry points
-# ---------------------------------------------------------------------------------------------
 
 
 def _clock_now() -> datetime:
@@ -530,33 +425,23 @@ def _clock_now() -> datetime:
 
 def _checked_directory(root: Path, bot_id: str) -> Path:
     directory = bot_dir(root, bot_id)
-    info = _lstat(directory / "bot.json")
-    if _lstat(directory) is None or info is None or not stat.S_ISREG(info.st_mode):
+    info = lstat_or_none(directory / "bot.json")
+    if lstat_or_none(directory) is None or info is None or not stat.S_ISREG(info.st_mode):
         raise BotNotFound(f"bot '{bot_id}' not found")
-    if _is_link(directory):
+    if is_link_or_junction(directory):
         raise BotForbidden(f"symbolic link refused in bot '{bot_id}'", reason="symlink")
     return directory
 
 
 def _audit_line(
-    audit: BotAudit,
-    bot_id: str,
-    outcomes: list[_Outcome],
-    *,
-    actor: str,
-    origin: str,
-    code: str | None = None,
+    audit: BotAudit, bot_id: str, command: str, *, actor: str, origin: str, code: str | None = None
 ) -> None:
-    """One ``bot.migrate`` line: step names, statuses and counts, never content."""
-    parts = [
-        f"{item.step.step}={item.step.status}" + (f"/{item.count}" if item.count else "")
-        for item in outcomes
-    ]
+    """One ``bot.migrate`` line; the command holds step names, statuses and counts, no content."""
     audit.write(
         kind="mutation",
         actor=actor,
         origin=origin,
-        command="bot.migrate " + " ".join(parts),
+        command=command,
         target=bot_id,
         ok=code is None,
         code=code,
@@ -578,7 +463,11 @@ def _migrate_one(
     outcomes = _run_steps(_Context(directory, bot_id, apply))
     changed = any(item.step.status != "skipped" or item.count for item in outcomes)
     if apply and changed:
-        _audit_line(audit, bot_id, outcomes, actor=actor, origin=origin)
+        parts = [
+            f"{item.step.step}={item.step.status}" + (f"/{item.count}" if item.count else "")
+            for item in outcomes
+        ]
+        _audit_line(audit, bot_id, "bot.migrate " + " ".join(parts), actor=actor, origin=origin)
     return outcomes
 
 
@@ -610,7 +499,7 @@ def migrate_bot(
 def read_layout(root: Path) -> int:
     """Return the number in ``<root>/.layout``, or 1 when it is missing or not a number."""
     path = root / LAYOUT_FILE
-    info = _lstat(path)
+    info = lstat_or_none(path)
     if info is None or not stat.S_ISREG(info.st_mode) or info.st_size > 64:
         return 1
     try:
@@ -657,17 +546,7 @@ def migrate_home(
                 _log.warning("bot '%s' could not be migrated to layout 2: %s", bot_id, exc)
                 if not dry_run:
                     code = exc.code if isinstance(exc, BotError) else "CONFIG_ERROR"
-                    audit.write(
-                        kind="mutation",
-                        actor=actor,
-                        origin=origin,
-                        command="bot.migrate",
-                        target=bot_id,
-                        ok=False,
-                        code=code,
-                        exit=None,
-                        duration_ms=0,
-                    )
+                    _audit_line(audit, bot_id, "bot.migrate", actor=actor, origin=origin, code=code)
             else:
                 bots.append(BotMigration(bot_id, tuple(item.step for item in outcomes)))
         if not dry_run and not failed and current != LAYOUT:
@@ -683,25 +562,3 @@ def migrate_home(
             tuple(bots),
             tuple(failed),
         )
-
-
-__all__ = [
-    "GENERATED_AGENTS_V1",
-    "LAYOUT",
-    "LAYOUT_FILE",
-    "LEGACY_AGENT_FILE",
-    "LEGACY_MARKERS",
-    "MARKER",
-    "NOTE_INDEX_V1",
-    "TAIL_MARKER",
-    "BotMigration",
-    "MigrationReport",
-    "Step",
-    "compose_agents",
-    "is_generated_copy",
-    "migrate_bot",
-    "migrate_home",
-    "read_layout",
-    "split_agents",
-    "starts_with_legacy_marker",
-]
