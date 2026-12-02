@@ -70,3 +70,112 @@ export interface DockState {
   /** Whether the page context goes with each prompt. */
   sendContext: boolean;
 }
+
+/** One file of a bot profile as `bots profile show` and `bots soul` return it (spec 39 sections 5.1 and 5.2). */
+export interface ProfileFile {
+  text: string;
+  bytes: number;
+  sha256: string;
+  /** True when the bytes are the default text of the file. */
+  default: boolean;
+}
+
+export type ProfileFileName = "AGENTS.md" | "SOUL.md" | "MEMORY.md";
+
+export type SkillSource = "own" | "shared" | "builtin";
+
+export interface ProfileSkill {
+  name: string;
+  description: string;
+  source: SkillSource;
+  /** Relative to the bot directory. */
+  path: string;
+}
+
+/** `vt.bots.profile.v1`: everything the config popup needs in one call. */
+export interface BotProfile {
+  bot: string;
+  /** The template the bot was made from, or null. */
+  template: string | null;
+  files: Record<ProfileFileName, ProfileFile>;
+  skills: ProfileSkill[];
+}
+
+/** `vt.bots.soul.v1`. */
+export interface SoulResponse extends ProfileFile {
+  bot: string;
+  file: "SOUL.md";
+}
+
+/** An item of `bots skills list` with the fields layout 2 adds (spec 39 section 7.3). */
+export interface DockSkillItem {
+  name: string;
+  description: string;
+  bytes: number;
+  sha256: string;
+  updated_at: string;
+  valid: boolean;
+  problem: string | null;
+  source: SkillSource;
+  path: string;
+}
+
+export interface BotTemplateItem {
+  id: string;
+  version: number;
+  name: string;
+  description: string;
+  skills: string[];
+}
+
+/** `vt.bots.templates.show.v1`. */
+export interface BotTemplateDetail extends BotTemplateItem {
+  agents_md: string;
+  soul_md: string;
+  memory_md: string;
+}
+
+export interface SharedSkillItem {
+  name: string;
+  description: string;
+  bytes: number;
+  sha256: string;
+  updated_at: string;
+  valid: boolean;
+  problem: string | null;
+  source: "shared";
+  path: string;
+}
+
+export interface SharedSkillDetail {
+  name: string;
+  description: string;
+  text: string;
+  bytes: number;
+  sha256: string;
+  updated_at: string;
+  source: "shared";
+  path: string;
+}
+
+export interface SharedSkillSetResponse {
+  name: string;
+  description: string;
+  bytes: number;
+  sha256: string;
+  updated_at: string;
+  created: boolean;
+  source: "shared";
+  path: string;
+}
+
+export interface BotFromTemplateInput {
+  id: string;
+  template: string;
+  name?: string;
+  description?: string;
+  department?: string;
+  harness?: string;
+  model?: string;
+  reasoning?: string;
+}

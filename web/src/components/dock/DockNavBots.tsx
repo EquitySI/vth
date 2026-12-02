@@ -1,10 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
+import { useState } from "react";
 import { botsList } from "../../api/bots";
 import type { BotInfo } from "../../api/bots-types";
 import { sessionsForBots } from "../../api/dock";
 import type { DockSession } from "../../api/dock-types";
 import { useI18n } from "../../lib/i18n";
 import { BotAvatar } from "../bots/BotAvatar";
+import { NewBotFromTemplateDialog } from "./NewBotFromTemplateDialog";
 import { CHIEF_ID } from "./useDockState";
 
 /** The chief first, then the others by name. */
@@ -41,6 +44,7 @@ export function DockNavBots({ slim, active, busyBot, onOpen }: DockNavBotsProps)
   const sessions = useQuery({ queryKey: ["chat-sessions", "all"], queryFn: () => sessionsForBots(100), staleTime: 5_000 });
   const titles = newestTitles(sessions.data ?? []);
   const items = orderBots(bots.data?.items ?? []);
+  const [creating, setCreating] = useState(false);
   if (items.length === 0) return null;
   return (
     <div className="mt-3 border-t border-line pt-2" data-testid="dock-nav-bots">
@@ -73,6 +77,17 @@ export function DockNavBots({ slim, active, busyBot, onOpen }: DockNavBotsProps)
           </button>
         );
       })}
+      <button
+        type="button"
+        title={t("tpl.newFromTemplate")}
+        aria-label={t("tpl.newFromTemplate")}
+        onClick={() => setCreating(true)}
+        className={`mb-0.5 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-muted hover:bg-hover hover:text-fg ${slim ? "justify-center" : ""}`}
+      >
+        <Plus size={16} className="shrink-0" />
+        {!slim && <span className="truncate">{t("tpl.newFromTemplate")}</span>}
+      </button>
+      {creating && <NewBotFromTemplateDialog onClose={() => setCreating(false)} onCreated={onOpen} />}
     </div>
   );
 }

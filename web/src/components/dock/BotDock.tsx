@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot as BotIcon, Settings, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import { botsList } from "../../api/bots";
 import { errorText } from "../../api/cli";
 import { chatHarnessesList } from "../../api/commands";
@@ -13,6 +12,7 @@ import { Composer } from "../chat/Composer";
 import { isReady } from "../chat/harness";
 import { Transcript } from "../chat/Transcript";
 import { useChatTurn } from "../chat/useChatTurn";
+import { BotConfigDialog } from "./BotConfigDialog";
 import { ContextCard } from "./ContextCard";
 import { DockToolbar } from "./DockToolbar";
 import { SessionPicker } from "./SessionPicker";
@@ -32,6 +32,7 @@ export function BotDock({ state, patch, page, onBusyChange }: BotDockProps) {
   const { t } = useI18n();
   const qc = useQueryClient();
   const [input, setInput] = useState("");
+  const [configOpen, setConfigOpen] = useState(false);
   const [notice, setNotice] = useState<{ kind: "error" | "info"; text: string } | null>(null);
 
   const bots = useQuery({ queryKey: ["bots"], queryFn: () => botsList(), staleTime: 30_000 });
@@ -167,9 +168,9 @@ export function BotDock({ state, patch, page, onBusyChange }: BotDockProps) {
         <BotAvatar bot={bot ?? { id: botId }} size={26} />
         <div className="min-w-0 truncate font-semibold" title={botName}>{botName}</div>
         <SessionPicker sessions={known} homeId={homeId} value={activeId} onChange={choose} disabled={busy} />
-        <Link className="iconbtn" to={`/bots/${botId}`} aria-label={t("dock.settings")} title={t("dock.settings")}>
+        <button type="button" className="iconbtn" aria-label={t("dock.settings")} title={t("dock.settings")} onClick={() => setConfigOpen(true)} disabled={!bot}>
           <Settings size={14} />
-        </Link>
+        </button>
         <button type="button" className="iconbtn" aria-label={t("dock.close")} title={t("dock.close")} onClick={() => patch({ open: false })}>
           <X size={14} />
         </button>
@@ -242,6 +243,7 @@ export function BotDock({ state, patch, page, onBusyChange }: BotDockProps) {
           </div>
         }
       />
+      {configOpen && bot && <BotConfigDialog key={bot.id} bot={bot} onClose={() => setConfigOpen(false)} />}
     </aside>
   );
 }

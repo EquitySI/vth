@@ -2,8 +2,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { agentReset, agentSet, agentShow } from "../../../api/bots";
+import type { BotInfo } from "../../../api/bots-types";
 import { ApiError, errorText } from "../../../api/cli";
+import { soulReset, soulSet, soulShow } from "../../../api/dock";
 import { useI18n } from "../../../lib/i18n";
+import { ProfileFileEditor } from "../../dock/ProfileFileEditor";
 import { Loading, Modal } from "../../ui";
 import type { BotTabProps } from "./index";
 
@@ -254,6 +257,86 @@ export function InstructionsTab({ bot }: BotTabProps) {
           </p>
         </Modal>
       )}
+      <SoulSection bot={bot} />
     </div>
+  );
+}
+
+/** SOUL.md of the bot: who it is and how it works, beside its AGENTS.md instructions. */
+function SoulSection({ bot }: { bot: BotInfo }) {
+  const { t } = useI18n();
+  const qc = useQueryClient();
+  const query = useQuery({ queryKey: ["bots", bot.id, "soul"], queryFn: () => soulShow(bot.id) });
+  const [text, setText] = useState("");
+  const [sha, setSha] = useState("");
+  const [original, setOriginal] = useState("");
+  const [conflict, setConflict] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!query.data) return;
+    setText(query.data.text);
+    setOriginal(query.data.text);
+    setSha(query.data.sha256);
+    setConflict(false);
+  }, [query.data]);
+
+  if (query.isLoading) return null;
+  if (query.isError) return null;
+
+  const save = async (overwrite = false) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await soulSet(bot.id, text, overwrite ? undefined : sha);
+      setSha(res.sha256);
+      setOriginal(text);
+      setConflict(false);
+      void qc.invalidateQueries({ queryKey: ["bots", bot.id, "soul"] });
+    } catch (e) {
+      if (e instanceof ApiError && e.kind === "BOT_CONFLICT") setConflict(true);
+      else setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const reset = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await soulReset(bot.id);
+      setText(res.text);
+      setOriginal(res.text);
+      setSha(res.sha256);
+      setConflict(false);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="flex flex-col gap-2 border-t border-line pt-4" data-testid="soul-section">
+      <h3 className="text-sm font-semibold">SOUL.md</h3>
+      {error && <div role="alert" className="rounded-lg border border-bad bg-bad-bg p-2 text-xs text-bad">{error}</div>}
+      <ProfileFileEditor
+        file="SOUL.md"
+        value={text}
+        onChange={setText}
+        isDefault={query.data?.default && text === original}
+        conflict={conflict}
+        onReload={() => void query.refetch()}
+        onOverwrite={() => void save(true)}
+        onResetDefault={() => void reset()}
+        disabled={busy}
+      />
+      <div className="flex justify-end">
+        <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={busy || text === original}>
+          {busy ? t("bots.saving") : t("cfg.saveSoul")}
+        </button>
+      </div>
+    </section>
   );
 }

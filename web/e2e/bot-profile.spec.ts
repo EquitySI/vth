@@ -1,0 +1,109 @@
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { cli } from "./cli";
+
+async function data<T>(request: APIRequestContext, argv: string[]): Promise<T> {
+  const body = await (await cli(request, argv)).json();
+  expect(body.ok, JSON.stringify(body.error)).toBe(true);
+  return body.data as T;
+}
+
+interface Profile {
+  template: string | null;
+  files: Record<"AGENTS.md" | "SOUL.md" | "MEMORY.md", { text: string }>;
+  skills: { name: string; source: string }[];
+}
+
+const purge = (request: APIRequestContext, id: string) => cli(request, ["bots", "delete", "--purge", "--", id]);
+
+/** Opens the settings popup of the bot the dock shows. */
+async function openConfig(page: Page, botLabel: RegExp) {
+  await page.getByTestId("dock-nav-bots").getByRole("button", { name: botLabel }).click();
+  const dock = page.getByTestId("bot-dock");
+  await expect(dock.getByRole("combobox", { name: "Session" })).toBeVisible();
+  await dock.getByRole("button", { name: "Bot settings" }).click();
+  // the footer (Save, Close) sits beside the test id of the body, so the dialog is found by its role
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByTestId("config-template")).toBeVisible();
+  return dialog;
+}
+
+test("create bot from template: the nav lists it, the dock opens on its Home", async ({ page, request }) => {
+  const id = "qr-e2e";
+  await purge(request, id);
+  try {
+    await page.goto("/");
+    await page.getByRole("button", { name: "New bot from template" }).click();
+    await page.getByRole("radio", { name: /Quant Researcher/ }).click();
+    const idField = page.getByLabel("Bot id");
+    await idField.fill(id);
+    await page.getByRole("button", { name: "Create bot" }).click();
+
+    const dock = page.getByTestId("bot-dock");
+    await expect(dock).toBeVisible();
+    await expect(dock.getByRole("combobox", { name: "Session" }).locator("option").first()).toHaveText("Home");
+    await expect(page.getByTestId("dock-nav-bots").getByRole("button", { name: /Quant Researcher/ })).toBeVisible();
+
+    const profile = await data<Profile>(request, ["bots", "profile", "show", "--", id]);
+    const template = await data<{ agents_md: string }>(request, ["bots", "templates", "show", "--", "quant-researcher"]);
+    expect(profile.template).toBe("quant-researcher");
+    expect(profile.files["AGENTS.md"].text.trim()).toBe(template.agents_md.trim());
+    const own = profile.skills.filter((s) => s.source === "own").map((s) => s.name);
+    expect(own).toEqual(expect.arrayContaining(["alpha-ideas", "explain-run"]));
+  } finally {
+    await purge(request, id);
+  }
+});
+
+test("edit in popup: AGENTS.md, SOUL.md and a skill are saved; a second tab's edit shows the conflict banner", async ({ page, context, request }) => {
+  const id = "cfg-e2e";
+  await purge(request, id);
+  await data(request, ["bots", "create", id, "--name", "Config E2E"]);
+  try {
+    await page.goto("/");
+    let dialog = await openConfig(page, /Config E2E/);
+
+    await dialog.getByRole("tab", { name: "AGENTS.md" }).click();
+    const agents = dialog.getByRole("textbox", { name: "AGENTS.md" });
+    await agents.fill(`${await agents.inputValue()}\nRule: answer in one paragraph.\n`);
+    await dialog.getByRole("tab", { name: "SOUL.md" }).click();
+    await dialog.getByRole("textbox", { name: "SOUL.md" }).fill("Dry and exact.");
+    await dialog.getByRole("tab", { name: "Skills" }).click();
+    await dialog.getByRole("textbox", { name: "Skill name" }).fill("e2e-skill");
+    await dialog.getByRole("button", { name: "Add skill" }).click();
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog.getByRole("status")).toHaveText("Saved");
+
+    const saved = await data<Profile>(request, ["bots", "profile", "show", "--", id]);
+    expect(saved.files["AGENTS.md"].text).toContain("Rule: answer in one paragraph.");
+    expect(saved.files["SOUL.md"].text).toBe("Dry and exact.");
+    expect(saved.skills.some((s) => s.name === "e2e-skill" && s.source === "own")).toBe(true);
+
+    // reopening shows the edits
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    dialog = await openConfig(page, /Config E2E/);
+    await dialog.getByRole("tab", { name: "SOUL.md" }).click();
+    await expect(dialog.getByRole("textbox", { name: "SOUL.md" })).toHaveValue("Dry and exact.");
+
+    // a second tab edits AGENTS.md first; the first tab must not overwrite it
+    await dialog.getByRole("tab", { name: "AGENTS.md" }).click();
+    const mine = dialog.getByRole("textbox", { name: "AGENTS.md" });
+    await mine.fill("My text from the first tab.");
+    const other = await context.newPage();
+    await other.goto("/");
+    const otherDialog = await openConfig(other, /Config E2E/);
+    await otherDialog.getByRole("tab", { name: "AGENTS.md" }).click();
+    await otherDialog.getByRole("textbox", { name: "AGENTS.md" }).fill("Text from the second tab.");
+    await otherDialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(otherDialog.getByRole("status")).toHaveText("Saved");
+    await other.close();
+
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog.getByRole("alert").filter({ hasText: "changed on disk" })).toBeVisible();
+    const after = await data<Profile>(request, ["bots", "profile", "show", "--", id]);
+    expect(after.files["AGENTS.md"].text).toContain("Text from the second tab.");
+    expect(after.files["AGENTS.md"].text).not.toContain("My text from the first tab.");
+  } finally {
+    await purge(request, id);
+  }
+});

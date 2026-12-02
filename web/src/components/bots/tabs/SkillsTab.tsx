@@ -9,11 +9,16 @@ import {
   validateBotId,
 } from "../../../api/bots";
 import type { SkillListItem } from "../../../api/bots-types";
+import type { SkillSource } from "../../../api/dock-types";
 import { ApiError, errorText } from "../../../api/cli";
 import { useI18n } from "../../../lib/i18n";
 import { Badge, Empty, Loading, Modal } from "../../ui";
 import { idError } from "../idError";
 import type { BotTabProps } from "./index";
+
+/** `bots skills list` names the source of each skill since layout 2; an older answer has none and means own. */
+const sourceOf = (s: SkillListItem): SkillSource => (s as { source?: SkillSource }).source ?? "own";
+const SOURCE_LABEL = { own: "cfg.skillOwn", shared: "cfg.skillShared", builtin: "cfg.skillBuiltin" } as const;
 
 function formatBytes(bytes: number | null | undefined): string {
   if (bytes == null) return "-";
@@ -99,6 +104,7 @@ export function SkillsTab({ bot }: BotTabProps) {
   const deleteText = t("skills.deleteAbout").split("{name}");
   const selectedSkill = skills.find((s) => s.name === selectedSkillName);
   const isDirty = text !== originalText;
+  const readOnly = selectedSkill ? sourceOf(selectedSkill) !== "own" : false;
 
   const handleCreateSkill = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -222,6 +228,7 @@ Instructions for ${newSkillName}...
                     <span className="font-mono text-xs font-semibold text-fg truncate">
                       {s.name}
                     </span>
+                    <Badge kind={sourceOf(s) === "own" ? "accent" : ""}>{t(SOURCE_LABEL[sourceOf(s)])}</Badge>
                     {!s.valid && (
                       <Badge kind="warn" title={s.problem ?? t("skills.invalidTitle")}>
                         {t("skills.invalid")}
@@ -299,6 +306,7 @@ Instructions for ${newSkillName}...
                 </div>
               )}
 
+              {readOnly && <div className="text-xs text-muted">{t("cfg.skillReadOnly")}</div>}
               <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
                 <div>
                   <h3 className="font-mono text-sm font-bold text-fg">
@@ -309,28 +317,33 @@ Instructions for ${newSkillName}...
                   )}
                 </div>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    className="btn btn-sm text-bad hover:border-bad"
-                    onClick={() => setConfirmDelete(true)}
-                    disabled={saving}
-                  >
-                    <Trash2 size={13} /> {t("bots.delete")}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    onClick={() => void handleSave(false)}
-                    disabled={saving || !isDirty}
-                  >
-                    {t(saving ? "bots.saving" : "bots.save")}
-                  </button>
+                  {!readOnly && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-sm text-bad hover:border-bad"
+                        onClick={() => setConfirmDelete(true)}
+                        disabled={saving}
+                      >
+                        <Trash2 size={13} /> {t("bots.delete")}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() => void handleSave(false)}
+                        disabled={saving || !isDirty}
+                      >
+                        {t(saving ? "bots.saving" : "bots.save")}
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
               <textarea
                 aria-label={t("skills.editorLabel")}
                 value={text}
+                readOnly={readOnly}
                 onChange={(e) => setText(e.target.value)}
                 className="w-full flex-1 min-h-[420px] font-mono text-xs sm:text-sm bg-panel border border-line rounded-xl p-4 resize-y outline-none focus:border-accent"
                 placeholder="---\nname: skill\ndescription: ...\n---\n..."
