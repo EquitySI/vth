@@ -167,7 +167,7 @@ mobile-e2e:
 
 # The web UI in a real browser (Spec 26 section 9.4). It makes a temporary home with a fake chat harness,
 # builds the UI, starts `vth serve` on a free loopback port and runs the Playwright specs of web/e2e
-# (default: the Bot Dock; `make web-e2e SPECS="e2e/dock.spec.ts e2e/alphas.spec.ts"` picks others).
+# (default: the Bot Dock and the bot profile; `make web-e2e SPECS="e2e/dock.spec.ts e2e/alphas.spec.ts"` picks others).
 # Needs Node.js 22+ and the Playwright browser (`cd web && npx playwright install chromium`).
 web-e2e:
 	@echo "Running: $(PYTHON) scripts/web_e2e.py $(SPECS)"

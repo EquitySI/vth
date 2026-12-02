@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Plus } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   botCreate,
   botDelete,
@@ -32,10 +32,12 @@ import { MakeHeadDialog } from "../components/bots/MakeHeadDialog";
 import { ManageDepartmentDialog } from "../components/bots/ManageDepartmentDialog";
 import { MoveBotDialog } from "../components/bots/MoveBotDialog";
 import { NewBotDialog } from "../components/bots/NewBotDialog";
+import { NewBotFromTemplateDialog } from "../components/dock/NewBotFromTemplateDialog";
 import { Empty, Loading } from "../components/ui";
 import { useI18n } from "../lib/i18n";
 
 export function Bots() {
+  const navigate = useNavigate();
   const { t } = useI18n();
   const qc = useQueryClient();
 
@@ -51,6 +53,7 @@ export function Bots() {
 
   // Dialog states
   const [newBotOpen, setNewBotOpen] = useState(false);
+  const [templateOpen, setTemplateOpen] = useState(false);
   const [newDeptOpen, setNewDeptOpen] = useState(false);
   const [editDept, setEditDept] = useState<Department | null>(null);
   const [deleteDept, setDeleteDept] = useState<Department | null>(null);
@@ -238,6 +241,10 @@ export function Bots() {
             <Plus size={14} />
             {t("bots.newBot")}
           </button>
+          <button type="button" className="btn" onClick={() => setTemplateOpen(true)} aria-label={t("tpl.newFromTemplate")}>
+            <Plus size={14} />
+            {t("tpl.newFromTemplate")}
+          </button>
           <Link className="btn" to="/bots/schedules" aria-label={t("bots.schedules")}>
             <CalendarClock size={14} />
             {t("bots.schedules")}
@@ -326,6 +333,14 @@ export function Bots() {
           departments={departments}
           onClose={() => setNewBotOpen(false)}
           onSubmit={handleCreateBot}
+        />
+      )}
+
+      {templateOpen && (
+        <NewBotFromTemplateDialog
+          departments={departments.map((d) => ({ id: d.id, name: d.name }))}
+          onClose={() => setTemplateOpen(false)}
+          onCreated={(id) => navigate(`/bots/${id}`)}
         />
       )}
 

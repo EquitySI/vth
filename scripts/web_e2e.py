@@ -37,7 +37,7 @@ WEB = ROOT / "web"
 
 #: The bot the dock specs talk to; it uses the fake ``claude`` harness.
 E2E_BOT_ID = "analyst-e2e"
-DEFAULT_SPECS = ["e2e/dock.spec.ts"]
+DEFAULT_SPECS = ["e2e/dock.spec.ts", "e2e/bot-profile.spec.ts"]
 
 FAKE_HARNESS = '''#!@PYTHON@
 """Fake claude CLI for the web E2E check: stream-json that echoes the prompt word."""

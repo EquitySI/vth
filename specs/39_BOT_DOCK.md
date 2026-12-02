@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Sections 1 to 4 are the contract of the profile folder (layout 2) and of the automatic migration. Later work packages of the Bot Dock add sections 5 and up (commands, templates, shared skills, the dock and its pages). |
+| **Status** | Ready. Sections 1 to 4 are the contract of the profile folder (layout 2) and of the automatic migration; sections 5 to 7 are the commands, templates and shared skills; section 8 is the settings popup and new bot from a template. |
 | **Milestone** | M4 |
 | **Code** | `vector_trading/services/bots/` (`paths.py`, `layout.py` new, `instructions.py`, `content.py`, `store.py`, `defaults.py`, `builtin.py`) |
 | **Amends** | [Spec 31](31_BOT_MODE.md) sections 2.1, 2.5, 2.7, 2.8, 3.2, 4.4 and 6.2 (each marked "amended by Spec 39" there) and [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 6.3 (the platform texts of section 2.4 here replace the texts and the layout of the generated file) |
@@ -647,3 +647,77 @@ command registry. All four commands are in the desktop allow-list.
 None of these commands makes a network call or sends telemetry. `set` and `delete` write inside
 `.shared/skills`, and the copies are written inside each bot's `.vt/skills`. A shared skill reaches a
 harness as a file in the bot's working directory, the way an own skill does.
+
+---
+
+## 8. The settings popup and new bot from a template (web and desktop)
+
+The popup and the template dialog are views over the commands of sections 5 to 7. They add no command, no
+HTTP route and no error code. The code is `web/src/components/dock/` (`BotConfigDialog.tsx`,
+`ProfileFileEditor.tsx`, `SkillsPanel.tsx`, `SharedSkillsDialog.tsx`, `NewBotFromTemplateDialog.tsx`,
+`DockNavBots.tsx`) and `web/src/api/dock.ts`. Desktop uses the same build and the allow-listed commands.
+
+### 8.1 The settings popup
+
+The gear in the header of the Bot Dock opens `BotConfigDialog` for the bot the dock shows. It loads
+`bots profile show <id>` once and has six tabs:
+
+| Tab | What it edits | Commands on Save |
+|---|---|---|
+| General | name, description, default harness, model and reasoning; the template is shown and cannot be changed | `bots edit` |
+| `AGENTS.md` | the user part (Section 2.1), at most 65 536 bytes | `bots agent set <id> - --if-match <sha>` |
+| `SOUL.md` | the soul, at most 16 384 bytes; "Reset SOUL.md to default" runs `bots soul reset` at once | `bots soul set <id> - --if-match <sha>` |
+| `MEMORY.md` | the memory index, at most 65 536 bytes | `bots memory set <id> MEMORY.md - --if-match <sha>` |
+| Skills | own skills: add, edit, delete. Shared and built-in skills are read-only and carry a source chip (`own`, `shared`, `built in`); "Edit shared skills" opens the shared list (Section 8.3) | `bots skills set` / `bots skills delete` |
+| Sessions | Home is marked "always kept · renew only" and has no delete or rename; every other session can be renamed and deleted | `chat sessions rename`, `chat sessions delete` (at once) |
+
+**Save sends only what changed.** A file whose text equals the text loaded is not written, and a bot whose
+General fields are unchanged gets no `bots edit`. Each file is written with the digest loaded with it
+(`--if-match`), so a write never covers a change made elsewhere.
+
+**Conflict.** `BOT_CONFLICT` on a file shows a banner on that tab ("`<file>` changed on disk since you opened
+it") with two buttons: Reload (loads the file again and drops the typed text) and Overwrite (writes the typed
+text without `--if-match`). Nothing is overwritten without a click on Overwrite. The other files and skills
+of the same Save are still written.
+
+**Father (the chief).** The General fields are read-only; the three files and the skills can be edited.
+
+### 8.2 New bot from a template
+
+"+ New bot from template" (the last row of the "Bots" section of the left menu, and a button on the Bots page)
+opens `NewBotFromTemplateDialog`:
+
+1. A card for each item of `bots templates list` (name, description, skills).
+2. After a card is picked: the id (proposed by `proposeBotId`: the template id, then `<tid>-2`, `<tid>-3` while
+   the id is taken), the name (empty keeps the manifest name), the department (Bots page only) and the harness
+   (empty is the platform default). The id is checked with `validateBotId` and against the bots that exist
+   before Create is enabled.
+3. Create runs `bots create <id> --template <tid> [--name N] [--department D] [--harness H]`. Only the options
+   that were filled are sent. The nav and the bot list are loaded again and the dock opens on the new bot (its
+   Home is created by the first `chat sessions home`). On the Bots page the page of the new bot opens instead.
+
+### 8.3 Shared skills
+
+`SharedSkillsDialog` lists `bots shared-skills list`, shows a skill with `bots shared-skills show` and writes
+with `bots shared-skills set <skill> - --if-match <sha>` or `bots shared-skills delete <skill>` (after a
+confirmation). A conflict shows the same banner as 8.1. Only the person writes shared skills: a bot that tries
+is refused (Section 7.4). After each change the bot profiles and lists are loaded again, because every bot
+sees the change.
+
+### 8.4 The older Bots page
+
+`InstructionsTab` keeps the `AGENTS.md` editor and gains a `SOUL.md` editor below it. `SkillsTab` shows the
+`source` chip of each skill from `bots skills list` and makes shared and built-in skills read-only (an answer
+without `source` means `own`).
+
+### 8.5 Tests
+
+- Unit: `web/tests/bot-config.test.tsx` (profile load, changed files only with `--if-match`, the conflict banner,
+  own-skill argv, read-only shared skills) and `web/tests/bot-templates.test.tsx` (cards, the proposed id, id
+  checks, the argv).
+- End to end (`make web-e2e`): `web/e2e/bot-profile.spec.ts`, "create bot from template" and "edit in popup".
+
+### 8.6 Outbound data
+
+None. The popup and the dialog call only the commands above on the local gateway or the desktop spawn. They send
+no text to a harness and no telemetry.
