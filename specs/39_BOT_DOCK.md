@@ -272,7 +272,7 @@ line with `ok` false. Never content, file names or text.
 Five commands read and edit the profile files, and one plans, runs and undoes the migration. They add
 no HTTP route and no error code: `BOT_NOT_FOUND`, `BOT_INVALID`, `BOT_CONFLICT`, `BOT_FORBIDDEN` and
 `BOT_BUSY` are reused. The code is `vector_trading/cli/commands/bots.py`, `services/bots/content.py`
-(`soul_show`, `soul_set`, `soul_reset`, `profile_show`) and `services/bots/layout.py` (`rollback_bot`,
+(`soul_show`, `soul_set`, `soul_reset`, `profile_show`) and `services/bots/layout_rollback.py` (`rollback_bot`,
 `rollback_home`).
 
 | argv | data (schema) | extra errors |
@@ -369,8 +369,8 @@ vth bots migrate --rollback --dry-run     # list what would move; nothing is wri
 vth bots migrate --rollback               # go back to layout 1
 ```
 
-then install the older version. `vth bots migrate --rollback` is `layout.rollback_home(root)`; one bot is
-`layout.rollback_bot(root, bot_id)`. Only a home whose `.layout` is `2` is rolled back; layout 1 and a
+then install the older version. `vth bots migrate --rollback` is `layout_rollback.rollback_home(root)`; one bot is
+`layout_rollback.rollback_bot(root, bot_id)`. Only a home whose `.layout` is `2` is rolled back; layout 1 and a
 newer layout give an empty report (`from` and `to` are the layout that is there, `bots` is empty).
 
 | Step | What it does |
