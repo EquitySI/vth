@@ -29,6 +29,8 @@ SELF_ALLOWED = frozenset(
     {
         "bots show",
         "bots agent show",
+        "bots soul show",
+        "bots profile show",
         "bots skills list",
         "bots skills show",
         "bots skills set",

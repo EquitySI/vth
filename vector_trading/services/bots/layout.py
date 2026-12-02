@@ -8,6 +8,10 @@ The migration works out what to do from the files, so every step is idempotent a
 two steps is repaired by the next run. It moves files with ``os.replace`` inside one bot directory,
 never follows a link, never deletes: what it replaces is kept in ``.vt/migrated-v1/``. Everything
 runs under :func:`bots_lock`.
+
+One planner (the ``_Context`` with its ``apply`` flag, driven by a :class:`Flow`) serves the dry
+run, the migration and the rollback of :mod:`vector_trading.services.bots.layout_rollback`, so a
+dry run lists exactly what the real run does.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ from vector_trading.services.bots.audit import BotAudit
 from vector_trading.services.bots.defaults import CHIEF_SOUL_MD, DEFAULT_SOUL_MD, MEMORY_INDEX
 from vector_trading.services.bots.errors import BotError, BotForbidden, BotInvalid, BotNotFound
 from vector_trading.services.bots.ids import SKILL_RE
+from vector_trading.services.bots.layout_report import BotMigration, MigrationReport, Status, Step
 from vector_trading.services.bots.model import FATHER_ID
 from vector_trading.services.bots.paths import (
     AGENTS_FILE,
@@ -71,65 +76,16 @@ LEGACY_MEMORY_DIR: Final = "memory"
 MIGRATED_V1: Final = (".vt", "migrated-v1")
 NOTE_INDEX_V1: Final = "memory-index-v1.md"
 GENERATED_AGENTS_V1: Final = "AGENTS.generated.md"
+#: The most an ``AGENT.md`` (layout 1) or the user part of ``AGENTS.md`` (layout 2) holds.
+MAX_AGENT_BYTES: Final = 64 * 1024
 
 _BOM: Final = "﻿"
 _STEP_ORDER: Final = ("agent", "soul", "memory", "skills", "copies")
+_COPY_FILES: Final = ("CLAUDE.md", "QWEN.md")
+
+Direction = Literal["migrate", "rollback"]
 
 _log = logging.getLogger(__name__)
-
-Status = Literal["done", "skipped", "conflict"]
-
-
-@dataclass(frozen=True)
-class Step:
-    """The result of one migration step of one bot."""
-
-    step: str
-    status: Status
-    detail: str = ""
-
-    def as_dict(self) -> dict[str, str]:
-        """Return the ``steps`` item of ``vt.bots.migrate.v1``."""
-        return {"step": self.step, "status": self.status, "detail": self.detail}
-
-
-@dataclass(frozen=True)
-class BotMigration:
-    """The steps of one bot."""
-
-    id: str
-    steps: tuple[Step, ...]
-
-    def as_dict(self) -> dict[str, object]:
-        """Return the ``bots`` item of ``vt.bots.migrate.v1``."""
-        return {"id": self.id, "steps": [step.as_dict() for step in self.steps]}
-
-
-@dataclass(frozen=True)
-class MigrationReport:
-    """What :func:`migrate_home` did, or would do with ``dry_run``."""
-
-    from_layout: int
-    to_layout: int
-    dry_run: bool
-    bots: tuple[BotMigration, ...] = ()
-    #: ``(bot id, message)`` of every bot whose migration raised; ``.layout`` is not written then.
-    failed: tuple[tuple[str, str], ...] = ()
-
-    @property
-    def conflicts(self) -> int:
-        """The number of steps that left something in place for the person to settle."""
-        return sum(1 for bot in self.bots for step in bot.steps if step.status == "conflict")
-
-    def as_dict(self) -> dict[str, object]:
-        """Return the data of ``vt.bots.migrate.v1``."""
-        return {
-            "from": self.from_layout,
-            "to": self.to_layout,
-            "dry_run": self.dry_run,
-            "bots": [bot.as_dict() for bot in self.bots],
-            "conflicts": self.conflicts,
-        }
 
 
 def split_agents(text: str) -> tuple[str, str | None]:
@@ -187,20 +143,22 @@ class _Context:
     bdir: Path
     bot_id: str
     apply: bool
+    #: The directory below the bot directory that receives what a step replaces.
+    aside: tuple[str, ...] = MIGRATED_V1
 
     def aside_directory(self) -> Path:
-        """``.vt/migrated-v1``, created when writing; refuses a link at ``.vt`` or below."""
+        """``.vt/migrated-v1`` (``-v2`` for a rollback), created when writing; refuses a link."""
         current = self.bdir
-        for part in MIGRATED_V1:
+        for part in self.aside:
             current = current / part
             if os.path.lexists(current) and not is_real_dir(current):
                 raise LeftInPlace(f"{part} is a link or not a directory")
         if self.apply:
-            make_tree(self.bdir, MIGRATED_V1)
+            make_tree(self.bdir, self.aside)
         return current
 
     def move_aside(self, source: Path, name: str, *, label: str) -> None:
-        """Move ``source`` to ``.vt/migrated-v1/<name>`` (a numbered name when taken)."""
+        """Move ``source`` to ``<aside>/<name>`` (a numbered name when taken)."""
         check_movable(source, label)
         directory = self.aside_directory()
         if self.apply:
@@ -419,6 +377,9 @@ def _run_steps(ctx: _Context) -> list[_Outcome]:
     return outcomes
 
 
+# ----- one bot, then the home -----
+
+
 def _clock_now() -> datetime:
     return datetime.now(UTC)
 
@@ -436,7 +397,7 @@ def _checked_directory(root: Path, bot_id: str) -> Path:
 def _audit_line(
     audit: BotAudit, bot_id: str, command: str, *, actor: str, origin: str, code: str | None = None
 ) -> None:
-    """One ``bot.migrate`` line; the command holds step names, statuses and counts, no content."""
+    """One ``bot.migrate`` or ``bot.rollback`` line: step names, statuses and counts, no content."""
     audit.write(
         kind="mutation",
         actor=actor,
@@ -450,24 +411,34 @@ def _audit_line(
     )
 
 
-def _migrate_one(
-    root: Path,
-    bot_id: str,
-    *,
-    apply: bool,
-    audit: BotAudit,
-    actor: str,
-    origin: str,
+@dataclass(frozen=True)
+class Flow:
+    """One direction of the move: its end layout, where it keeps what it replaces, its steps."""
+
+    direction: Direction
+    target: int
+    aside: tuple[str, ...]
+    steps: Callable[[_Context], list[_Outcome]]
+
+
+#: The steps are looked up by name on each call, so a test can replace one.
+MIGRATE: Final = Flow("migrate", LAYOUT, MIGRATED_V1, lambda ctx: _run_steps(ctx))
+
+
+def _process_one(
+    root: Path, bot_id: str, flow: Flow, *, apply: bool, audit: BotAudit, actor: str, origin: str
 ) -> list[_Outcome]:
+    """The one planner: ``apply`` false plans what ``apply`` true does, and writes nothing."""
     directory = _checked_directory(root, bot_id)
-    outcomes = _run_steps(_Context(directory, bot_id, apply))
+    outcomes = flow.steps(_Context(directory, bot_id, apply, flow.aside))
     changed = any(item.step.status != "skipped" or item.count for item in outcomes)
     if apply and changed:
         parts = [
             f"{item.step.step}={item.step.status}" + (f"/{item.count}" if item.count else "")
             for item in outcomes
         ]
-        _audit_line(audit, bot_id, "bot.migrate " + " ".join(parts), actor=actor, origin=origin)
+        command = f"bot.{flow.direction} " + " ".join(parts)
+        _audit_line(audit, bot_id, command, actor=actor, origin=origin)
     return outcomes
 
 
@@ -485,9 +456,10 @@ def migrate_bot(
     and no audit line. ``bot.migrate`` is written when a step did something or found a conflict.
     """
     with bots_lock(root):
-        outcomes = _migrate_one(
+        outcomes = _process_one(
             root,
             bot_id,
+            MIGRATE,
             apply=True,
             audit=BotAudit(root, clock),
             actor=actor,
@@ -508,6 +480,74 @@ def read_layout(root: Path) -> int:
         return 1
 
 
+def run_home(
+    root: Path,
+    flow: Flow,
+    *,
+    dry_run: bool,
+    force: bool,
+    clock: Callable[[], datetime],
+    actor: str,
+    origin: str,
+) -> MigrationReport:
+    target = flow.target
+    if not root.is_dir():
+        return MigrationReport(1, 1, dry_run)
+    with bots_lock(root):
+        current = read_layout(root)
+        if flow.direction == "migrate":
+            idle = (current >= LAYOUT and not force and not dry_run) or current > LAYOUT
+        else:
+            idle = current != LAYOUT
+        if idle:
+            return MigrationReport(current, current, dry_run)
+        audit = BotAudit(root, clock)
+        bots: list[BotMigration] = []
+        failed: list[tuple[str, str]] = []
+        for bot_id in list_bot_ids(root):
+            try:
+                outcomes = _process_one(
+                    root,
+                    bot_id,
+                    flow,
+                    apply=not dry_run,
+                    audit=audit,
+                    actor=actor,
+                    origin=origin,
+                )
+            except (BotForbidden, BotInvalid) as exc:
+                step = Step("bot", "conflict", f"left in place: {exc}")
+                bots.append(BotMigration(bot_id, (step,)))
+            except (BotError, OSError) as exc:
+                failed.append((bot_id, str(exc)))
+                _log.warning("bot '%s' could not be moved to layout %d: %s", bot_id, target, exc)
+                if not dry_run:
+                    code = exc.code if isinstance(exc, BotError) else "CONFIG_ERROR"
+                    _audit_line(
+                        audit,
+                        bot_id,
+                        f"bot.{flow.direction}",
+                        actor=actor,
+                        origin=origin,
+                        code=code,
+                    )
+            else:
+                bots.append(BotMigration(bot_id, tuple(item.step for item in outcomes)))
+        if not dry_run and not failed and current != target:
+            try:
+                atomic_write(root / LAYOUT_FILE, f"{target}\n".encode("ascii"))
+            except OSError as exc:
+                failed.append((LAYOUT_FILE, str(exc)))
+                _log.warning("%s could not be written: %s", LAYOUT_FILE, exc)
+        return MigrationReport(
+            current,
+            target if dry_run or not failed else current,
+            dry_run,
+            tuple(bots),
+            tuple(failed),
+        )
+
+
 def migrate_home(
     root: Path,
     *,
@@ -524,41 +564,6 @@ def migrate_home(
     ``failed`` and the others continue; ``.layout`` is written only when none failed, and a
     conflict is not a failure.
     """
-    if not root.is_dir():
-        return MigrationReport(1, 1, dry_run)
-    with bots_lock(root):
-        current = read_layout(root)
-        if (current >= LAYOUT and not force and not dry_run) or current > LAYOUT:
-            return MigrationReport(current, current, dry_run)
-        audit = BotAudit(root, clock)
-        bots: list[BotMigration] = []
-        failed: list[tuple[str, str]] = []
-        for bot_id in list_bot_ids(root):
-            try:
-                outcomes = _migrate_one(
-                    root, bot_id, apply=not dry_run, audit=audit, actor=actor, origin=origin
-                )
-            except (BotForbidden, BotInvalid) as exc:
-                step = Step("bot", "conflict", f"left in place: {exc}")
-                bots.append(BotMigration(bot_id, (step,)))
-            except (BotError, OSError) as exc:
-                failed.append((bot_id, str(exc)))
-                _log.warning("bot '%s' could not be migrated to layout 2: %s", bot_id, exc)
-                if not dry_run:
-                    code = exc.code if isinstance(exc, BotError) else "CONFIG_ERROR"
-                    _audit_line(audit, bot_id, "bot.migrate", actor=actor, origin=origin, code=code)
-            else:
-                bots.append(BotMigration(bot_id, tuple(item.step for item in outcomes)))
-        if not dry_run and not failed and current != LAYOUT:
-            try:
-                atomic_write(root / LAYOUT_FILE, f"{LAYOUT}\n".encode("ascii"))
-            except OSError as exc:
-                failed.append((LAYOUT_FILE, str(exc)))
-                _log.warning("%s could not be written: %s", LAYOUT_FILE, exc)
-        return MigrationReport(
-            current,
-            LAYOUT if dry_run or not failed else current,
-            dry_run,
-            tuple(bots),
-            tuple(failed),
-        )
+    return run_home(
+        root, MIGRATE, dry_run=dry_run, force=force, clock=clock, actor=actor, origin=origin
+    )

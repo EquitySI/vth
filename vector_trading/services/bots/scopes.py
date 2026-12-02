@@ -61,6 +61,8 @@ _SCHEDULE_USER_PATHS: Final = frozenset(
 BOT_SELF: Mapping[str, Rule] = {
     "bots show": Rule("bots show", 1, 1, {}, bound_positional=0),
     "bots agent show": Rule("bots agent show", 1, 1, {}, bound_positional=0),
+    "bots soul show": Rule("bots soul show", 1, 1, {}, bound_positional=0),
+    "bots profile show": Rule("bots profile show", 1, 1, {}, bound_positional=0),
     "bots skills list": Rule("bots skills list", 1, 1, {}, bound_positional=0),
     "bots skills show": Rule("bots skills show", 2, 2, {}, bound_positional=0),
     "bots skills set": Rule(
@@ -244,6 +246,22 @@ HEAD: Mapping[str, HeadRule] = {
     "bots agent reset": HeadRule(
         Rule("bots agent reset", 1, 1, {}),
         positional=BIND_MEMBER,
+    ),
+    "bots soul show": HeadRule(
+        Rule("bots soul show", 1, 1, {}),
+        positional=BIND_SELF_OR_MEMBER,
+    ),
+    "bots soul set": HeadRule(
+        Rule("bots soul set", 2, 2, {"--if-match": "str"}),
+        positional=BIND_MEMBER,
+    ),
+    "bots soul reset": HeadRule(
+        Rule("bots soul reset", 1, 1, {}),
+        positional=BIND_MEMBER,
+    ),
+    "bots profile show": HeadRule(
+        Rule("bots profile show", 1, 1, {}),
+        positional=BIND_SELF_OR_MEMBER,
     ),
     "bots skills list": HeadRule(
         Rule("bots skills list", 1, 1, {}),
@@ -498,6 +516,7 @@ FATHER_DENY: frozenset[str] = frozenset(
         "chat sessions home",
         "chat sessions renew",
         "chat sessions harness",
+        "bots migrate",
         "data inspect",
         "data validate",
         "profiles init",
@@ -576,6 +595,7 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "bots memory set",
         "bots memory show",
         "bots move",
+        "bots profile show",
         "bots schedules add",
         "bots schedules config",
         "bots schedules delete",
@@ -593,6 +613,9 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "bots skills list",
         "bots skills set",
         "bots skills show",
+        "bots soul reset",
+        "bots soul set",
+        "bots soul show",
         "chat harnesses",
         "chat harnesses list",
         "chat models",

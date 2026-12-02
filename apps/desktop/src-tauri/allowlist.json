@@ -136,6 +136,10 @@
     "stream": false
   },
   {
+    "name": "bots profile show",
+    "stream": false
+  },
+  {
     "name": "bots schedules add",
     "stream": false
   },
@@ -201,6 +205,18 @@
   },
   {
     "name": "bots skills show",
+    "stream": false
+  },
+  {
+    "name": "bots soul reset",
+    "stream": false
+  },
+  {
+    "name": "bots soul set",
+    "stream": false
+  },
+  {
+    "name": "bots soul show",
     "stream": false
   },
   {

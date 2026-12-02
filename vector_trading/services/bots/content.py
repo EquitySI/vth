@@ -1,5 +1,5 @@
-"""Reads and writes of a bot's AGENTS.md, skills, memory and files (Spec 31 sections 2.5 to 2.9,
-Spec 39 section 2).
+"""Reads and writes of a bot's AGENTS.md, SOUL.md, skills, memory and files (Spec 31 sections 2.5
+to 2.9, Spec 39 sections 2 and 5).
 
 Every path goes through :func:`confine`, every write takes :func:`bots_lock`, and every write that
 takes ``--if-match`` compares the current digest inside that lock. The module also exposes the
@@ -29,17 +29,26 @@ from vector_trading.services.bots.builtin import BuiltinSkill, builtins_for, eff
 from vector_trading.services.bots.defaults import (
     BOT_AGENT_MD,
     CHIEF_AGENT_MD,
+    CHIEF_SOUL_MD,
     DEFAULT_DESCRIPTION,
+    DEFAULT_SOUL_MD,
 )
+from vector_trading.services.bots.defaults import MEMORY_INDEX as DEFAULT_MEMORY_INDEX
 from vector_trading.services.bots.errors import BotConflict, BotForbidden, BotInvalid, BotLimit
 from vector_trading.services.bots.frontmatter import parse
 from vector_trading.services.bots.ids import SKILL_RE
-from vector_trading.services.bots.layout import TAIL_MARKER, compose_agents, split_agents
-from vector_trading.services.bots.model import load_bot
+from vector_trading.services.bots.layout import (
+    MAX_AGENT_BYTES,
+    TAIL_MARKER,
+    compose_agents,
+    split_agents,
+)
+from vector_trading.services.bots.model import Bot, load_bot
 from vector_trading.services.bots.paths import (
     AGENTS_FILE,
     MEMORY_INDEX_FILE,
     SKILLS_PARTS,
+    SOUL_FILE,
     Area,
     bot_dir,
     confine,
@@ -51,9 +60,9 @@ from vector_trading.services.bots.store import (
     MAX_MEMORY_FILE_BYTES,
     MAX_MEMORY_FILES,
     BotStore,
+    read_origin,
 )
 
-MAX_AGENT_BYTES: Final = 64 * 1024
 MAX_SOUL_BYTES: Final = 16 * 1024
 MAX_SKILL_BYTES: Final = 64 * 1024
 MAX_SKILLS: Final = 50
@@ -587,6 +596,155 @@ class BotContent:
             "updated_at": self._now_ts(),
         }
 
+    # -- SOUL.md and the profile (Spec 39 section 5) ----------------------------------------
+
+    @staticmethod
+    def _default_soul(bot: Bot) -> bytes:
+        return (CHIEF_SOUL_MD if bot.kind == "father" else DEFAULT_SOUL_MD).encode("utf-8")
+
+    @staticmethod
+    def _default_agents(bot: Bot) -> bytes:
+        if bot.kind == "father":
+            return CHIEF_AGENT_MD.encode("utf-8")
+        text = BOT_AGENT_MD.format(
+            name=bot.name, description=bot.description or DEFAULT_DESCRIPTION
+        )
+        return text.encode("utf-8")
+
+    @staticmethod
+    def _file_entry(raw: bytes | None, default: bytes) -> dict[str, Any]:
+        """``{text, bytes, sha256, default}`` of one profile file; a missing file is empty."""
+        data = b"" if raw is None else raw
+        return {
+            "text": data.decode("utf-8", errors="replace"),
+            "bytes": len(data),
+            "sha256": _sha256(data),
+            "default": raw is not None and data == default,
+        }
+
+    @staticmethod
+    def _read_profile_file(target: Path, label: str) -> bytes | None:
+        """The bytes of a profile file, or ``None`` when it is missing; no link is followed."""
+        info = _lstat(target)
+        if info is None:
+            return None
+        if not stat.S_ISREG(info.st_mode):
+            raise BotInvalid(f"{label} is not a regular file", reason="file")
+        if info.st_size > MAX_TEXT_READ_BYTES:
+            raise BotInvalid(f"{label} is larger than {MAX_TEXT_READ_BYTES} bytes", reason="size")
+        return _read_bytes(target)
+
+    def _soul_data(self, bot: Bot, raw: bytes | None) -> dict[str, Any]:
+        return {
+            "bot": bot.id,
+            "file": SOUL_FILE,
+            **self._file_entry(raw, self._default_soul(bot)),
+        }
+
+    @staticmethod
+    def _soul_bytes(bot_id: str, text: str) -> bytes:
+        """Check a new ``SOUL.md``: UTF-8, no NUL byte, at most ``MAX_SOUL_BYTES``."""
+        label = f"SOUL.md of bot '{bot_id}'"
+        raw = _encode_text(text, label)
+        if "\x00" in text:
+            raise BotInvalid(f"{label} contains a NUL byte", reason="content")
+        if len(raw) > MAX_SOUL_BYTES:
+            raise BotInvalid(
+                f"{label} is limited to {MAX_SOUL_BYTES} bytes",
+                reason="size",
+                limit="soul_bytes",
+            )
+        return raw
+
+    def soul_show(self, bot_id: str) -> dict[str, Any]:
+        """Return ``vt.bots.soul.v1`` data for ``SOUL.md``; a missing file is the empty text."""
+        bot = self._store.get(bot_id)
+        target = confine(self.root, bot_id, Area.SOUL, "", for_write=False)
+        raw = self._read_profile_file(target, f"SOUL.md of bot '{bot_id}'")
+        return self._soul_data(bot, raw)
+
+    def _write_soul(
+        self, bot_id: str, raw: bytes, if_match: str | None, command: str
+    ) -> dict[str, Any]:
+        label = f"SOUL.md of bot '{bot_id}'"
+        with bots_lock(self.root):
+            bot = self._store.get(bot_id)
+            target = confine(self.root, bot_id, Area.SOUL, "", for_write=True)
+            current = self._read_profile_file(target, label)
+            if if_match is not None:
+                digest = _sha256(b"" if current is None else current)
+                if digest != if_match:
+                    raise BotConflict(
+                        f"{label} changed since it was read; read it again", current=digest
+                    )
+            atomic_write(target, raw)
+        self._audit(command, bot_id)
+        return self._soul_data(bot, raw)
+
+    def soul_set(self, bot_id: str, text: str, *, if_match: str | None = None) -> dict[str, Any]:
+        """Write ``SOUL.md`` from standard input; ``--if-match`` compares the digest of the file.
+
+        A file that is missing has the digest of the empty text, so the first write can be
+        guarded too.
+        """
+        return self._write_soul(bot_id, self._soul_bytes(bot_id, text), if_match, "soul.set")
+
+    def soul_reset(self, bot_id: str) -> dict[str, Any]:
+        """Write the default ``SOUL.md`` of the bot kind (the chief's for the chief of staff)."""
+        bot = self._store.get(bot_id)
+        return self._write_soul(bot_id, self._default_soul(bot), None, "soul.reset")
+
+    def profile_show(self, bot_id: str) -> dict[str, Any]:
+        """Return ``vt.bots.profile.v1`` data: the three profile files, the skills, the template."""
+        bot = self._store.get(bot_id)
+        base = _bot_directory(self.root, bot_id)
+        agents = confine(self.root, bot_id, Area.AGENT, "", for_write=False)
+        soul = confine(self.root, bot_id, Area.SOUL, "", for_write=False)
+        memory = confine(self.root, bot_id, Area.MEMORY, MEMORY_INDEX, for_write=False)
+        raw_agents = self._read_profile_file(agents, f"AGENTS.md of bot '{bot_id}'")
+        user = (
+            None
+            if raw_agents is None
+            else split_agents(raw_agents.decode("utf-8", errors="replace"))[0].encode("utf-8")
+        )
+        files = {
+            AGENTS_FILE: self._file_entry(user, self._default_agents(bot)),
+            SOUL_FILE: self._file_entry(
+                self._read_profile_file(soul, f"SOUL.md of bot '{bot_id}'"),
+                self._default_soul(bot),
+            ),
+            MEMORY_INDEX: self._file_entry(
+                self._read_profile_file(memory, f"MEMORY.md of bot '{bot_id}'"),
+                DEFAULT_MEMORY_INDEX.encode("utf-8"),
+            ),
+        }
+        skills: list[dict[str, Any]] = [
+            {
+                "name": info.name,
+                "description": info.description,
+                "source": "own",
+                "path": f".agents/skills/{info.name}/SKILL.md",
+            }
+            for info in scan_skills(self.root, bot_id)
+            if info.valid
+        ]
+        skills.extend(
+            {
+                "name": skill.name,
+                "description": skill.description,
+                "source": "builtin",
+                "path": f".vt/skills/{skill.name}/SKILL.md",
+            }
+            for skill in effective_builtins(self.root, bot_id, _role_builtins(self.root, bot_id))
+        )
+        skills.sort(key=lambda item: item["name"])
+        return {
+            "bot": bot_id,
+            "template": read_origin(base),
+            "files": files,
+            "skills": skills,
+        }
+
     def skills_list(self, bot_id: str) -> dict[str, Any]:
         """Return ``vt.bots.skills.list.v1`` data, invalid skills and built-ins included."""
         user_skills = scan_skills(self.root, bot_id)
@@ -1059,6 +1217,7 @@ __all__ = [
     "MAX_SKILLS",
     "MAX_SKILL_BYTES",
     "MAX_SKILL_DESCRIPTION_LENGTH",
+    "MAX_SOUL_BYTES",
     "MAX_TEXT_READ_BYTES",
     "MEMORY_INDEX",
     "BotContent",
