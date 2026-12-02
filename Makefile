@@ -1,4 +1,4 @@
-.PHONY: install format lint types test check check-stubs coverage-rust check-rust check-web check-apps check-all mobile-e2e web-e2e perf clean lock
+.PHONY: install format lint types test check check-stubs coverage-rust check-rust check-web check-apps check-all mobile-e2e web-e2e docker-up docker-down perf clean lock
 
 VENV_DIR ?= .venv
 VENV_BIN := $(if $(wildcard $(VENV_DIR)/bin),$(VENV_DIR)/bin/,)
@@ -172,3 +172,14 @@ mobile-e2e:
 web-e2e:
 	@echo "Running: $(PYTHON) scripts/web_e2e.py $(SPECS)"
 	@PYTHONPATH=$(CURDIR) $(PYTHON) scripts/web_e2e.py $(SPECS)
+
+# The site in Docker (docs/docker.md): the home folder (VT_HOME_DIR, default ~/.vth) is created on the host
+# and mounted into the container; VT_HOST and VT_PORT choose the address (default 0.0.0.0:8976).
+docker-up:
+	@mkdir -p "$${VT_HOME_DIR:-$$HOME/.vth}"
+	@echo "Running: docker compose up -d --build"
+	@docker compose up -d --build
+
+docker-down:
+	@echo "Running: docker compose down"
+	@docker compose down

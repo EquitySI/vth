@@ -751,6 +751,7 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("plugins install", "path"): "runner._typed_local; gateway=False",
     ("runs export", "out"): "writes a file",
     ("chat harnesses set", "path"): "a program to run later, not a file read",
+    ("chat harnesses set", "harness_home"): "a folder searched for a program, not a file read",
     ("tui", "binary"): "a program to run; gateway=False",
     ("sources groups", "source"): "a source id",
     ("sources symbols", "source"): "a source id",

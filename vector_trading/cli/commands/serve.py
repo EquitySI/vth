@@ -34,6 +34,22 @@ def _check_port(port: int) -> None:
         raise ConfigError("--port must be between 1 and 65535")
 
 
+def _env_host() -> str | None:
+    """``VT_HOST``: the address to bind when ``--host`` is not given; empty counts as unset."""
+    value = os.environ.get("VT_HOST", "").strip()
+    return value or None
+
+
+def _env_port() -> int | None:
+    """``VT_PORT``: the port when ``--port`` is not given; empty counts as unset."""
+    value = os.environ.get("VT_PORT", "").strip()
+    if not value:
+        return None
+    if not value.isascii() or not value.isdigit():
+        raise ConfigError("VT_PORT must be a whole number between 1 and 65535")
+    return int(value)
+
+
 def _uvicorn(host: str, port: int, **options: Any) -> None:
     """Run the app with uvicorn. uvicorn exits the process when the server cannot start; that
     becomes a ``ConfigError``, so ``--json`` still prints one error envelope (Spec 13 section 8)."""
@@ -156,12 +172,15 @@ def add(app: typer.Typer) -> None:
         host: Annotated[
             str | None,
             typer.Option(
-                help="Address to bind (default 127.0.0.1 without --remote, auto with --remote)."
+                help="Address to bind (default $VT_HOST, else 127.0.0.1 without --remote; "
+                "auto with --remote)."
             ),
         ] = None,
         port: Annotated[
             int | None,
-            typer.Option(help="Port (default 8000 without --remote, 8765 with --remote)."),
+            typer.Option(
+                help="Port (default $VT_PORT, else 8000 without --remote; 8765 with --remote)."
+            ),
         ] = None,
         allow_remote: Annotated[bool, typer.Option(help="Allow a non-local address.")] = False,
         allow_host: Annotated[
@@ -240,8 +259,9 @@ def add(app: typer.Typer) -> None:
                 raise ConfigError("--tls is only allowed with --remote")
             hosts, origins = _allow_lists(allow_host or [], allow_origin or [])
 
-            final_host = host if host is not None else "127.0.0.1"
-            final_port = port if port is not None else 8000
+            final_host = host if host is not None else (_env_host() or "127.0.0.1")
+            env_port = _env_port() if port is None else None
+            final_port = port if port is not None else (env_port if env_port is not None else 8000)
             _check_port(final_port)
             _local(final_host, allow_remote)
             typer.echo(
