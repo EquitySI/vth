@@ -12,104 +12,22 @@ import json
 import sqlite3
 import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import ConfigError
 from vector_trading.services.bots.errors import BotConflict, BotForbidden
+from vector_trading.services.chat.records import (
+    HOME_TITLE,
+    HomeDefaults,
+    Message,
+    Session,
+    parse_stamp,
+    stamp,
+)
 
 __all__ = ["ChatStore", "HomeDefaults", "Message", "Session"]
-
-#: The title of a bot's current Home session (Spec 29 section 5.2).
-HOME_TITLE = "Home"
-
-
-def _stamp(moment: datetime) -> str:
-    """A UTC second-resolution timestamp, ``YYYY-MM-DDTHH:MM:SSZ``."""
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _parse(value: str) -> datetime | None:
-    try:
-        moment = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-
-
-@dataclass(frozen=True)
-class HomeDefaults:
-    """The harness, model and reasoning a new Home session starts with."""
-
-    harness: str
-    model: str
-    reasoning: str | None = None
-
-
-@dataclass(frozen=True)
-class Session:
-    """A chat session with an agent CLI harness."""
-
-    id: str
-    harness: str
-    model: str
-    conversation_id: str | None
-    title: str
-    created_at: str
-    updated_at: str
-    message_count: int = 0
-    reasoning: str | None = None
-    bot_id: str | None = None
-    schedule_id: str | None = None
-    home: bool = False
-    home_until: str | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "harness": self.harness,
-            "model": self.model,
-            "reasoning": self.reasoning,
-            "conversation_id": self.conversation_id,
-            "title": self.title,
-            "created_at": self.created_at,
-            "updated_at": self.updated_at,
-            "message_count": self.message_count,
-            "bot_id": self.bot_id,
-            "home": self.home,
-            "home_until": self.home_until,
-            "schedule_id": self.schedule_id,
-        }
-
-
-@dataclass(frozen=True)
-class Message:
-    """A single message within a chat session."""
-
-    id: str
-    session_id: str
-    role: str
-    content: str
-    created_at: str
-    usage: dict[str, Any] | None = None
-    harness: str | None = None
-    model: str | None = None
-    context: dict[str, Any] | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "session_id": self.session_id,
-            "role": self.role,
-            "content": self.content,
-            "created_at": self.created_at,
-            "usage": self.usage,
-            "harness": self.harness,
-            "model": self.model,
-            "context": self.context,
-        }
 
 
 class ChatStore:
@@ -129,11 +47,7 @@ class ChatStore:
 
     @contextlib.contextmanager
     def _immediate(self) -> Iterator[sqlite3.Connection]:
-        """One write transaction that takes the database lock first (``BEGIN IMMEDIATE``).
-
-        Two connections that both look for a missing Home take turns, so the second sees the row
-        the first wrote.
-        """
+        """One write transaction that takes the lock first (``BEGIN IMMEDIATE``)."""
         conn = self._connect()
         conn.isolation_level = None
         try:
@@ -168,16 +82,15 @@ class ChatStore:
             # Safe schema migration for pre-existing databases lacking reasoning or bot_id column
             cursor = conn.execute("PRAGMA table_info(sessions);")
             columns = {row["name"] for row in cursor.fetchall()}
-            if "reasoning" not in columns:
-                conn.execute("ALTER TABLE sessions ADD COLUMN reasoning TEXT;")
-            if "bot_id" not in columns:
-                conn.execute("ALTER TABLE sessions ADD COLUMN bot_id TEXT;")
-            if "schedule_id" not in columns:
-                conn.execute("ALTER TABLE sessions ADD COLUMN schedule_id TEXT;")
-            if "home" not in columns:
-                conn.execute("ALTER TABLE sessions ADD COLUMN home INTEGER NOT NULL DEFAULT 0;")
-            if "home_until" not in columns:
-                conn.execute("ALTER TABLE sessions ADD COLUMN home_until TEXT;")
+            for column, ddl in (
+                ("reasoning", "TEXT"),
+                ("bot_id", "TEXT"),
+                ("schedule_id", "TEXT"),
+                ("home", "INTEGER NOT NULL DEFAULT 0"),
+                ("home_until", "TEXT"),
+            ):
+                if column not in columns:
+                    conn.execute(f"ALTER TABLE sessions ADD COLUMN {column} {ddl};")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_sessions_bot ON sessions(bot_id, updated_at);"
             )
@@ -304,6 +217,13 @@ class ChatStore:
         ).fetchone()
         return ChatStore._session_from_row(row) if row else None
 
+    @staticmethod
+    def _require_session(conn: sqlite3.Connection, session_id: str) -> Session:
+        sess = ChatStore._read_session(conn, session_id)
+        if sess is None:
+            raise ConfigError(f"Chat session '{session_id}' not found.")
+        return sess
+
     def get_session(self, session_id: str) -> Session | None:
         """Retrieve a session by its ID."""
         with self._connect() as conn:
@@ -330,18 +250,7 @@ class ChatStore:
 
     def rename_session(self, session_id: str, new_title: str) -> Session:
         """Rename a session."""
-        now = datetime.now(UTC).isoformat()
-        with self._connect() as conn:
-            res = conn.execute(
-                "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?;",
-                (new_title, now, session_id),
-            )
-            if res.rowcount == 0:
-                raise ConfigError(f"Chat session '{session_id}' not found.")
-        sess = self.get_session(session_id)
-        if sess is None:
-            raise ConfigError(f"Chat session '{session_id}' not found.")
-        return sess
+        return self.update_session(session_id, title=new_title)
 
     def update_session(
         self,
@@ -412,7 +321,7 @@ class ChatStore:
     @staticmethod
     def _release_home(conn: sqlite3.Connection, session_id: str, moment: datetime) -> None:
         """Make a Home an ordinary session; the title records the day it ended, if untouched."""
-        until = _stamp(moment)
+        until = stamp(moment)
         label = f"{HOME_TITLE} until {moment.astimezone(UTC).strftime('%Y-%m-%d %H:%M')} UTC"
         conn.execute(
             """
@@ -438,29 +347,24 @@ class ChatStore:
         defaults: HomeDefaults,
         bot_created_at: str | None = None,
     ) -> tuple[Session, bool]:
-        """Return the Home session of a bot and whether this call created it.
+        """The Home of a bot and whether this call created it (Spec 29 section 5.2).
 
-        The Home is the session with ``bot_id`` and ``home = 1``. It is created on first request,
-        under ``BEGIN IMMEDIATE``, with the title ``Home`` and the given defaults. A Home that is
-        older than the bot (``bot_created_at``) belongs to an earlier bot with the same id; it is
-        released and a new Home is created.
+        A Home older than the bot (``bot_created_at``) belongs to an earlier bot with the same id:
+        it is released and a new one is created.
         """
-        created_after = _parse(bot_created_at) if bot_created_at else None
+        created_after = parse_stamp(bot_created_at) if bot_created_at else None
         for _attempt in range(2):
             try:
                 with self._immediate() as conn:
                     current = self._current_home(conn, bot_id)
                     now = datetime.now(UTC)
                     if current is not None:
-                        born = _parse(current.created_at)
+                        born = parse_stamp(current.created_at)
                         if born is None or created_after is None or born >= created_after:
                             return current, False
                         self._release_home(conn, current.id, now)
                     session_id = self._insert_home(conn, bot_id, defaults, now)
-                    created = self._read_session(conn, session_id)
-                    if created is None:  # pragma: no cover - the row was just written
-                        raise ConfigError(f"Chat session '{session_id}' not found.")
-                    return created, True
+                    return self._require_session(conn, session_id), True
             except sqlite3.IntegrityError:
                 continue
         existing = self.get_home(bot_id)
@@ -479,12 +383,9 @@ class ChatStore:
         defaults: HomeDefaults,
         if_home: str | None = None,
     ) -> tuple[Session, Session | None]:
-        """End the current Home and start a new one in one transaction.
+        """End the current Home and start a new one; returns ``(new_home, previous)``.
 
-        Returns ``(new_home, previous)``. The previous Home stays as an ordinary session with
-        ``home_until`` set, and its title becomes ``Home until YYYY-MM-DD HH:MM UTC`` while it is
-        still ``Home``. When ``if_home`` is not the id of the current Home, nothing changes and
-        :class:`BotConflict` is raised.
+        When ``if_home`` is not the id of the current Home, nothing changes: :class:`BotConflict`.
         """
         with self._immediate() as conn:
             current = self._current_home(conn, bot_id)
@@ -497,12 +398,9 @@ class ChatStore:
             previous: Session | None = None
             if current is not None:
                 self._release_home(conn, current.id, now)
-                previous = self._read_session(conn, current.id)
+                previous = self._require_session(conn, current.id)
             session_id = self._insert_home(conn, bot_id, defaults, now)
-            created = self._read_session(conn, session_id)
-            if created is None:  # pragma: no cover - the row was just written
-                raise ConfigError(f"Chat session '{session_id}' not found.")
-            return created, previous
+            return self._require_session(conn, session_id), previous
 
     def set_session_harness(
         self,
@@ -533,10 +431,7 @@ class ChatStore:
                 """,
                 (harness, model, reasoning, now, 1 if reset else 0, session_id),
             )
-            sess = self._read_session(conn, session_id)
-        if sess is None:  # pragma: no cover - the row was just updated
-            raise ConfigError(f"Chat session '{session_id}' not found.")
-        return sess, reset
+            return self._require_session(conn, session_id), reset
 
     def delete_session(self, session_id: str) -> bool:
         """Delete a session and all its messages.
@@ -652,69 +547,53 @@ class ChatStore:
         if not clean_query:
             return []
 
-        results: list[dict[str, Any]] = []
+        columns = (
+            "m.id, m.session_id, m.role, m.content, m.created_at, "
+            "s.title as session_title, s.harness, s.model, s.bot_id"
+        )
+        rows: list[sqlite3.Row] = []
         with self._connect() as conn:
             if self._fts_available:
                 try:
                     escaped_query = clean_query.replace('"', '""')
-                    safe_query = f'"{escaped_query}"'
                     rows = conn.execute(
-                        """
-                        SELECT m.id, m.session_id, m.role, m.content, m.created_at,
-                               s.title as session_title, s.harness, s.model, s.bot_id
+                        f"""
+                        SELECT {columns}
                         FROM messages_fts f
                         JOIN messages m ON f.message_id = m.id
                         JOIN sessions s ON m.session_id = s.id
                         WHERE messages_fts MATCH ?
                         ORDER BY m.created_at DESC
                         LIMIT ?;
-                        """,
-                        (safe_query, limit),
+                        """,  # noqa: S608 - the columns are a constant
+                        (f'"{escaped_query}"', limit),
                     ).fetchall()
-                    for r in rows:
-                        results.append(
-                            {
-                                "message_id": r["id"],
-                                "session_id": r["session_id"],
-                                "session_title": r["session_title"],
-                                "harness": r["harness"],
-                                "model": r["model"],
-                                "role": r["role"],
-                                "content": r["content"],
-                                "created_at": r["created_at"],
-                                "bot_id": r["bot_id"],
-                            }
-                        )
-                    if results:
-                        return results
                 except sqlite3.OperationalError:
-                    pass
-
-            like_pat = f"%{clean_query}%"
-            rows = conn.execute(
-                """
-                SELECT m.id, m.session_id, m.role, m.content, m.created_at,
-                       s.title as session_title, s.harness, s.model, s.bot_id
-                FROM messages m
-                JOIN sessions s ON m.session_id = s.id
-                WHERE m.content LIKE ? OR s.title LIKE ?
-                ORDER BY m.created_at DESC
-                LIMIT ?;
-                """,
-                (like_pat, like_pat, limit),
-            ).fetchall()
-            for r in rows:
-                results.append(
-                    {
-                        "message_id": r["id"],
-                        "session_id": r["session_id"],
-                        "session_title": r["session_title"],
-                        "harness": r["harness"],
-                        "model": r["model"],
-                        "role": r["role"],
-                        "content": r["content"],
-                        "created_at": r["created_at"],
-                        "bot_id": r["bot_id"],
-                    }
-                )
-        return results
+                    rows = []
+            if not rows:
+                like_pat = f"%{clean_query}%"
+                rows = conn.execute(
+                    f"""
+                    SELECT {columns}
+                    FROM messages m
+                    JOIN sessions s ON m.session_id = s.id
+                    WHERE m.content LIKE ? OR s.title LIKE ?
+                    ORDER BY m.created_at DESC
+                    LIMIT ?;
+                    """,  # noqa: S608 - the columns are a constant
+                    (like_pat, like_pat, limit),
+                ).fetchall()
+        return [
+            {
+                "message_id": r["id"],
+                "session_id": r["session_id"],
+                "session_title": r["session_title"],
+                "harness": r["harness"],
+                "model": r["model"],
+                "role": r["role"],
+                "content": r["content"],
+                "created_at": r["created_at"],
+                "bot_id": r["bot_id"],
+            }
+            for r in rows
+        ]

@@ -126,7 +126,7 @@ exists, has its text and JSON form and a test.
 | paper | `paper start` | G | S | [x] |
 | paper | `paper status`, `pause`, `resume`, `stop`, `table` | G | | [x] |
 | chat | `chat harnesses`, `chat harnesses set`, `chat models`, `chat reasoning` | G | | [x] |
-| chat | `chat sessions list`, `chat sessions show`, `chat sessions new`, `chat sessions rename`, `chat sessions delete` | G | | [x] |
+| chat | `chat sessions list`, `chat sessions show`, `chat sessions new`, `chat sessions rename`, `chat sessions delete`, `chat sessions home`, `chat sessions renew`, `chat sessions harness` ([Spec 29](29_CHAT_HARNESSES.md) section 5.2) | G | | [x] |
 | chat | `chat search` | G | | [x] |
 | chat | `chat send` | G | S | [x] |
 | remote | `remote pair`, `remote devices`, `remote revoke`, `remote status`; `serve --remote` ([Spec 30](30_MOBILE_REMOTE.md) section 5) | | | [x] |
