@@ -24,7 +24,7 @@ from vector_trading.services.bots.content import (
 from vector_trading.services.bots.defaults import MEMORY_INDEX
 from vector_trading.services.bots.errors import BotInvalid, BotNotFound
 from vector_trading.services.bots.frontmatter import parse
-from vector_trading.services.bots.ids import SKILL_RE, check_bot_id, check_skill_name
+from vector_trading.services.bots.ids import SKILL_RE, check_bot_id
 from vector_trading.services.bots.layout import MAX_AGENT_BYTES, split_agents
 from vector_trading.services.bots.model import (
     check_description,
@@ -172,8 +172,6 @@ def _load(tid: str, folder: Traversable) -> Template:
         name = check_name(manifest["name"])
         description = check_description(manifest["description"])
         access = check_platform_access(manifest["platform_access"])
-        for skill in names:
-            check_skill_name(skill)
     except BotInvalid as exc:
         raise _invalid(tid, str(exc)) from exc
     agents = _read_text(tid, folder / AGENTS_FILE, AGENTS_FILE, MAX_AGENT_BYTES)
