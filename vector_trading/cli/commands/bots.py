@@ -613,7 +613,7 @@ def add(app: typer.Typer) -> None:
         ] = False,
     ) -> Result:
         """Move the bots to layout 2 now, or back to layout 1 with --rollback."""
-        from vector_trading.services.bots import layout
+        from vector_trading.services.bots import layout, layout_rollback
         from vector_trading.services.bots.paths import bots_root
 
         root = bots_root(env.settings.home)
@@ -624,7 +624,7 @@ def add(app: typer.Typer) -> None:
             "origin": _origin(env),
         }
         if rollback:
-            report = layout.rollback_home(root, **common)
+            report = layout_rollback.rollback_home(root, **common)
         else:
             report = layout.migrate_home(root, force=True, **common)
         data = report.as_dict()

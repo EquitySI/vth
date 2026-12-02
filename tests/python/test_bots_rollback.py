@@ -22,16 +22,18 @@ from tests.python.test_bots_layout import (
     _v1_bot,
     _without_audit,
 )
-from vector_trading.services.bots import layout
+from vector_trading.services.bots import layout, layout_rollback
 from vector_trading.services.bots.defaults import CHIEF_SOUL_MD, DEFAULT_SOUL_MD
 from vector_trading.services.bots.instructions import materialize
 from vector_trading.services.bots.layout import (
     LAYOUT,
     MARKER,
-    ROLLBACK_LAYOUT,
     TAIL_MARKER,
     migrate_home,
     read_layout,
+)
+from vector_trading.services.bots.layout_rollback import (
+    ROLLBACK_LAYOUT,
     rollback_bot,
     rollback_home,
 )
@@ -648,14 +650,14 @@ def test_a_bot_that_fails_does_not_stop_the_others_and_layout_stays(
     for bot_id in ("alpha", "beta", "gamma"):
         _v1_bot(root, bot_id)
     migrate_home(root)
-    real = layout._ROLLBACK_STEPS["memory"]
+    real = layout_rollback._ROLLBACK_STEPS["memory"]
 
     def failing(ctx: Any, plan: Any) -> Any:
         if ctx.bot_id == "beta":
             raise OSError("disk full")
         return real(ctx, plan)
 
-    monkeypatch.setitem(layout._ROLLBACK_STEPS, "memory", failing)
+    monkeypatch.setitem(layout_rollback._ROLLBACK_STEPS, "memory", failing)
 
     report = rollback_home(root)
 
@@ -668,7 +670,7 @@ def test_a_bot_that_fails_does_not_stop_the_others_and_layout_stays(
     failure = [line for line in _audit_lines(root) if line["target"] == "beta"][-1]
     assert (failure["command"], failure["ok"]) == ("bot.rollback", False)
 
-    monkeypatch.setitem(layout._ROLLBACK_STEPS, "memory", real)
+    monkeypatch.setitem(layout_rollback._ROLLBACK_STEPS, "memory", real)
     again = rollback_home(root)
 
     assert again.failed == ()
@@ -799,7 +801,7 @@ def test_a_process_killed_by_sigterm_mid_rollback_is_repaired(tmp_path: Path, po
         f"""
         import os, signal, sys
         from pathlib import Path
-        from vector_trading.services.bots.layout import rollback_home
+        from vector_trading.services.bots.layout_rollback import rollback_home
         real = os.replace
         count = [0]
         def dying(src, dst):
@@ -835,7 +837,7 @@ def test_the_rollback_runs_under_the_bots_lock(
 ) -> None:
     root = _v2_home(tmp_path)
     held: list[bool] = []
-    original = layout._run_rollback_steps
+    original = layout_rollback._run_rollback_steps
 
     def checking(ctx: Any) -> Any:
         from vector_trading.services.bots import _lock
@@ -843,7 +845,7 @@ def test_the_rollback_runs_under_the_bots_lock(
         held.append(_lock._thread_depths.depths.get(str(root.resolve()), 0) > 0)
         return original(ctx)
 
-    monkeypatch.setattr(layout, "_run_rollback_steps", checking)
+    monkeypatch.setattr(layout_rollback, "_run_rollback_steps", checking)
 
     rollback_home(root)
     rollback_home(root)
