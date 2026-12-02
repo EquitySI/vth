@@ -27,6 +27,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from vector_trading.services.chat import get_config_path, update_harness_config
 from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
 
 __all__ = ["main"]
@@ -122,8 +123,10 @@ def _prepare_home(home: Path) -> None:
     fake = home / "fake_claude.py"
     fake.write_text(FAKE_HARNESS.replace("@PYTHON@", sys.executable), encoding="utf-8")
     fake.chmod(0o755)
-    harness = _cli(home, "chat", "harnesses", "set", "claude", "--path", str(fake))["data"]
-    if harness.get("status") != "ready":
+    # Choosing a harness program works only on a person's own terminal (Spec 29), so the script
+    # writes the setting through the service, as the tests do.
+    info = update_harness_config(get_config_path(home), "claude", path=str(fake), enabled=True)
+    if info.status != "ready":
         raise E2EFailure("the fake claude harness is not ready")
     print("  fake claude harness configured")
 
@@ -149,7 +152,7 @@ def _wait_health(port: int, proc: subprocess.Popen[bytes], timeout: float = 30.0
         if proc.poll() is not None:
             raise E2EFailure(f"the server exited early with code {proc.returncode}")
         try:
-            with urllib.request.urlopen(url, timeout=1.0) as response:  # noqa: S310 - local URL
+            with urllib.request.urlopen(url, timeout=1.0) as response:
                 if json.load(response).get("status") == "ok":
                     return
         except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
@@ -181,18 +184,33 @@ def run(specs: list[str], *, keep: bool) -> int:
         with log.open("wb") as out:
             server = subprocess.Popen(  # noqa: S603 - argv is built here
                 [
-                    sys.executable, "-m", "vector_trading.cli.main", "serve",
-                    "--host", "127.0.0.1", "--port", str(port), "--home", str(home),
+                    sys.executable,
+                    "-m",
+                    "vector_trading.cli.main",
+                    "serve",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(port),
+                    "--home",
+                    str(home),
                 ],
-                cwd=ROOT, env=_env(), stdout=out, stderr=out, start_new_session=True,
+                cwd=ROOT,
+                env=_env(),
+                stdout=out,
+                stderr=out,
+                start_new_session=True,
             )
         _wait_health(port, server)
         print(f"  server on 127.0.0.1:{port}")
         env = _env()
         env["VT_E2E_URL"] = f"http://127.0.0.1:{port}"
         env["VT_E2E_BOT"] = E2E_BOT_ID
-        result = subprocess.run(  # noqa: S603, S607
-            ["npx", "playwright", "test", *specs], cwd=WEB, env=env, check=False
+        result = subprocess.run(  # noqa: S603
+            ["npx", "playwright", "test", *specs],  # noqa: S607
+            cwd=WEB,
+            env=env,
+            check=False,
         )
         if result.returncode != 0 and log.is_file():
             tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]

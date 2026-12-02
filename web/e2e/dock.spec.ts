@@ -98,10 +98,13 @@ test("the switch sends no page context", async ({ page, request }) => {
   const dock = await openBot(page);
   await dock.getByRole("switch", { name: "Send page context" }).uncheck();
   await expect(dock.getByTestId("dock-context-line")).toContainText("Page context is off");
+  // Home is shared with the other scenarios, so count the cards that are already there.
+  const before = await dock.getByTestId("context-card").count();
   await dock.getByLabel("Message to the bot").fill("no context please");
   await dock.getByRole("button", { name: "Send" }).click();
-  await expect(dock.getByText("echo:", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
-  await expect(dock.getByTestId("context-card")).toHaveCount(0);
+  await expect(dock.getByText("no context please").first()).toBeVisible();
+  await expect(dock.getByRole("button", { name: "Send" })).toBeVisible({ timeout: 30_000 });
+  await expect(dock.getByTestId("context-card")).toHaveCount(before);
   const home = await data<{ session: { id: string } }>(request, ["chat", "sessions", "home", "--bot", BOT]);
   const shown = await data<{ messages: { role: string; content: string }[] }>(request, ["chat", "sessions", "show", home.session.id]);
   const reply = shown.messages.filter((m) => m.role === "assistant").at(-1)!;
