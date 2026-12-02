@@ -32,21 +32,6 @@ from vector_trading.errors import (
 if TYPE_CHECKING:
     from vector_trading.services.settings import Settings
 
-__all__ = [
-    "MAX_BLOCK_BYTES",
-    "MAX_LINE_CHARS",
-    "MAX_SOURCE_BYTES",
-    "MAX_URL_CHARS",
-    "ROUTES",
-    "TAG",
-    "PageContext",
-    "PageEnv",
-    "Route",
-    "frame",
-    "parse_url",
-    "resolve",
-]
-
 MAX_BLOCK_BYTES = 12_288
 MAX_SOURCE_BYTES = 8_192
 MAX_LINE_CHARS = 300
@@ -120,25 +105,12 @@ class PageContext:
 
     def to_record(self) -> dict[str, Any]:
         """What ``messages.context_json`` keeps: the exact block that was sent, with its facts."""
-        return {
-            "url": self.url,
-            "kind": self.kind,
-            "ids": dict(self.ids),
-            "summary": list(self.summary),
-            "text": frame(self),
-            "bytes": self.bytes,
-            "truncated": self.truncated,
-            "redacted": self.redacted,
-            "sent_to": self.sent_to,
-        }
+        return {**self.to_event(), "ids": dict(self.ids), "text": frame(self)}
 
 
 def frame(ctx: PageContext) -> str:
     """The block that goes in front of the person's text, as sent."""
     return f"<{TAG}>\n{INTRO}\n{ctx.text}\n</{TAG}>"
-
-
-# -- the URL --------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -184,8 +156,6 @@ def parse_url(raw: str) -> _Url:
     return _Url(path=path, query=query)
 
 
-# -- lines ----------------------------------------------------------------------------------
-
 _CORE, _LIST, _SOURCE = 0, 1, 2
 
 
@@ -228,11 +198,9 @@ def _one_line(value: object) -> str:
 
 
 def _number(value: Any) -> str:
-    if isinstance(value, bool) or value is None:
-        return str(value).lower() if value is not None else "none"
     if isinstance(value, float):
         return f"{value:.6g}"
-    return _one_line(value)
+    return "none" if value is None else _one_line(value)
 
 
 def _scalars(table: Any) -> list[tuple[str, str]]:
@@ -273,15 +241,16 @@ def _plain_paths(text: str, home: Path) -> str:
 def _secret(line: str) -> bool:
     from vector_trading.services.bots.model import _SECRET_PREFIXES, _SECRET_RE
 
-    if _SECRET_RE.search(line):
-        return True
-    return any(
-        re.search(rf"(?<![A-Za-z0-9_]){re.escape(prefix)}[A-Za-z0-9]", line)
-        for prefix in _SECRET_PREFIXES
-    )
+    prefixes = "|".join(re.escape(x) for x in _SECRET_PREFIXES)
+    word = re.search(rf"(?<![A-Za-z0-9_])(?:{prefixes})[A-Za-z0-9]", line)
+    return _SECRET_RE.search(line) is not None or word is not None
 
 
-# -- the readers ----------------------------------------------------------------------------
+def _missing(kind: str, kept: dict[str, str]) -> tuple[str, _Parts, dict[str, str]]:
+    """The reading of an object that does not resolve: the one line ``status: not found``."""
+    parts = _Parts()
+    parts.core(NOT_FOUND)
+    return kind, parts, kept
 
 
 def _alpha(env: PageEnv, url: _Url, name: str) -> tuple[str, _Parts, dict[str, str]]:
@@ -293,15 +262,11 @@ def _alpha(env: PageEnv, url: _Url, name: str) -> tuple[str, _Parts, dict[str, s
     if run_id is not None and _OBJECT_ID.fullmatch(run_id):
         kept["run"] = run_id
     parts = _Parts()
-    if not registry.NAME_RE.match(name):
-        parts.core(NOT_FOUND)
-        return "alpha", parts, kept
     try:
         src = alpha_service.read_source(env.settings, name)
         spec = registry.get_alpha(name).to_dict()
     except (AlphaNotFoundError, ConfigError, OSError):
-        parts.core(NOT_FOUND)
-        return "alpha", parts, kept
+        return _missing("alpha", kept)
     home = env.settings.home
     parts.ids["alpha"] = name
     params = list(spec.get("params") or [])
@@ -349,11 +314,8 @@ def _run_lines(parts: _Parts, run: dict[str, Any], *, with_alpha: bool = False) 
         parts.core("metrics:")
         parts.capped([f"  {k}: {v}" for k, v in metrics], MAX_METRICS, "metrics")
     best = dict(metrics).get("sharpe")
-    note = (
-        f" · sharpe {best}"
-        if best is not None
-        else (f" · {metrics[0][0]} {metrics[0][1]}" if metrics else "")
-    )
+    first = ("sharpe", best) if best is not None else (metrics[0] if metrics else None)
+    note = f" · {first[0]} {first[1]}" if first else ""
     parts.summary.append(f"run: {_one_line(run.get('id'))}{note}")
     if run.get("error"):
         parts.core(f"error: {_one_line(run['error'])}")
@@ -376,14 +338,12 @@ def _source_lines(parts: _Parts, source: str) -> None:
 def _run(env: PageEnv, url: _Url, run_id: str) -> tuple[str, _Parts, dict[str, str]]:
     parts = _Parts()
     run: dict[str, Any] | None = None
-    if _OBJECT_ID.fullmatch(run_id):
-        try:
-            run = env.store.get_run(run_id)
-        except (StoreError, ConfigError):
-            run = None
+    try:
+        run = env.store.get_run(run_id) if _OBJECT_ID.fullmatch(run_id) else None
+    except (StoreError, ConfigError):
+        run = None
     if run is None:
-        parts.core(NOT_FOUND)
-        return "run", parts, {}
+        return _missing("run", {})
     parts.ids["run"] = str(run["id"])
     parts.core(f"alpha: {_one_line(run.get('alpha'))}")
     parts.core(f"dataset: {_one_line(run.get('dataset'))}")
@@ -410,14 +370,12 @@ def _dataset(env: PageEnv, url: _Url, dataset_id: str) -> tuple[str, _Parts, dic
 
     parts = _Parts()
     if not data.ID_RE.match(dataset_id):
-        parts.core(NOT_FOUND)
-        return "dataset", parts, {}
+        return _missing("dataset", {})
     try:
         info = data.dataset_info(env.settings, dataset_id)
         columns = catalog.columns(env.settings, dataset_id)
     except (DataError, ConfigError, OSError):
-        parts.core(NOT_FOUND)
-        return "dataset", parts, {}
+        return _missing("dataset", {})
     parts.ids["dataset"] = dataset_id
     symbols = [str(s) for s in info.get("symbols") or []]
     for key in ("id", "rows", "interval", "start", "end", "source"):
@@ -446,18 +404,15 @@ def _paper(env: PageEnv, url: _Url, _name: str = "") -> tuple[str, _Parts, dict[
     try:
         state = paper.status(db)
     except (PaperError, OSError, sqlite3.Error, ValueError, KeyError):
-        parts.core(NOT_FOUND)
-        return "paper", parts, kept
+        return _missing("paper", kept)
     session = state.get("session")
     if session is None:
-        parts.core(NOT_FOUND)
-        return "paper", parts, kept
+        return _missing("paper", kept)
     latest = str(session["id"])
     if "session" in kept and kept["session"] != latest:
         row = _paper_row(paper, db, kept["session"])
         if row is None:
-            parts.core(NOT_FOUND)
-            return "paper", parts, kept
+            return _missing("paper", kept)
         parts.ids["session"] = str(row["id"])
         _paper_session_lines(parts, row)
         parts.core("note: an older session; its live state is not shown")
@@ -526,17 +481,9 @@ def _bot(env: PageEnv, url: _Url, bot_id: str) -> tuple[str, _Parts, dict[str, s
         bot = BotStore(home, clock, departments=departments).get(bot_id)
         department, is_head = departments.department_of(bot.id)
     except (BotError, OSError):
-        parts.core(NOT_FOUND)
-        return "bot", parts, {}
-    role = (
-        "chief of staff"
-        if bot.kind == "father"
-        else "head"
-        if is_head
-        else "member"
-        if department
-        else "none"
-    )
+        return _missing("bot", {})
+    chief = "chief of staff" if bot.kind == "father" else ""
+    role = chief or ("head" if is_head else "member" if department else "none")
     parts.ids["bot"] = bot.id
     parts.core(f"bot: {bot.id}")
     parts.core(f"name: {_one_line(bot.name)}")
@@ -570,9 +517,6 @@ ROUTES: tuple[Route, ...] = (
 )
 
 
-# -- the block ------------------------------------------------------------------------------
-
-
 def _clean(parts_lines: list[_Line], home: Path) -> tuple[list[_Line], int, bool]:
     """Quote the tag, remove secret lines, make paths plain and cap each line."""
     out: list[_Line] = []
@@ -595,9 +539,12 @@ def _clean(parts_lines: list[_Line], home: Path) -> tuple[list[_Line], int, bool
     return out, redacted, clipped
 
 
+def _body(head: list[str], lines: list[_Line], cut: bool) -> str:
+    return "\n".join([*head, *(x.text for x in lines), *([CUT_LINE] if cut else [])])
+
+
 def _size(head: list[str], lines: list[_Line], cut: bool) -> int:
-    body = "\n".join([*head, *(x.text for x in lines), *([CUT_LINE] if cut else [])])
-    return len(frame(PageContext(url="", kind="", text=body)).encode("utf-8"))
+    return len(frame(PageContext(url="", kind="", text=_body(head, lines, cut))).encode("utf-8"))
 
 
 def _fit(head: list[str], lines: list[_Line]) -> tuple[list[_Line], bool]:
@@ -635,13 +582,12 @@ def resolve(env: PageEnv, url: str) -> PageContext:
     head_lines, _, _ = _clean([_Line(h) for h in head], home)
     head = [x.text for x in head_lines]
     lines, cut = _fit(head, lines)
-    body = "\n".join([*head, *(x.text for x in lines), *([CUT_LINE] if cut else [])])
     ctx = PageContext(
         url=shown,
         kind=kind,
         ids=parts.ids,
         summary=[_summary_line(x, home) for x in parts.summary],
-        text=body,
+        text=_body(head, lines, cut),
         truncated=parts.truncated or clipped or cut,
         redacted=redacted,
     )

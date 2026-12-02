@@ -10,7 +10,6 @@ import typer
 from vector_trading.cli import render
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
-from vector_trading.services.chat import page_context
 
 chat_app = typer.Typer(help="Chat with coding agent CLI harnesses.", no_args_is_help=True)
 harnesses_app = typer.Typer(
@@ -724,7 +723,7 @@ def add(app: typer.Typer) -> None:
             str | None,
             typer.Option(
                 "--context-url",
-                help="Page path and query whose object is sent in front of the prompt as data.",
+                help="Page route and query whose object is sent in front of the prompt as data.",
             ),
         ] = None,
     ) -> Result:
@@ -745,6 +744,7 @@ def add(app: typer.Typer) -> None:
             get_db_path,
             get_driver,
             load_config,
+            page_context,
             record_turn,
         )
 
