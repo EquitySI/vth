@@ -719,6 +719,13 @@ def add(app: typer.Typer) -> None:
             str | None,
             typer.Option("--schedule", help="Schedule ID that owns this turn."),
         ] = None,
+        context_url: Annotated[
+            str | None,
+            typer.Option(
+                "--context-url",
+                help="Page route and query whose object is sent in front of the prompt as data.",
+            ),
+        ] = None,
     ) -> Result:
         """Send a prompt to an agent harness and stream the response."""
         from datetime import UTC, datetime
@@ -737,6 +744,7 @@ def add(app: typer.Typer) -> None:
             get_db_path,
             get_driver,
             load_config,
+            page_context,
             record_turn,
         )
 
@@ -749,6 +757,10 @@ def add(app: typer.Typer) -> None:
             from vector_trading.services.bots.paths import bots_root
 
             require_target(bots_root(home), os.environ, "chat send", bot, "member")
+        # Read before any session or message exists, so a bad URL stores nothing.
+        page: page_context.PageContext | None = None
+        if context_url is not None:
+            page = page_context.resolve(env, context_url)
         store = ChatStore(get_db_path(home))
         cfg = load_config(get_config_path(home))
 
@@ -849,13 +861,27 @@ def add(app: typer.Typer) -> None:
             }
             extra_args = [*extra_args, *bot_obj.harness.extra_args]
 
-        store.add_message(sess.id, role="user", content=prompt_text)
-        env.event("start", session=sess.to_dict())
+        # The block goes only into the harness prompt word and into context_json; the stored
+        # message stays as typed (Spec 29 section 6.3).
+        sent_prompt = prompt_text
+        if page is not None:
+            page = dataclasses.replace(page, sent_to=h_name)
+            sent_prompt = f"{page_context.frame(page)}\n\n{prompt_text}"
+        store.add_message(
+            sess.id,
+            role="user",
+            content=prompt_text,
+            context=page.to_record() if page is not None else None,
+        )
+        if page is None:
+            env.event("start", session=sess.to_dict())
+        else:
+            env.event("start", session=sess.to_dict(), context=page.to_event())
         if notice is not None:
             env.notice(notice)
 
         req = SendRequest(
-            prompt=prompt_text,
+            prompt=sent_prompt,
             session_id=sess.id,
             model=selected_model,
             reasoning=selected_reasoning,
@@ -930,4 +956,6 @@ def add(app: typer.Typer) -> None:
             "usage": usage,
             "evaluation": None if origin == "remote" else evaluation,
         }
+        if page is not None:
+            result_data["context"] = page.to_event()
         return Result("vt.chat.send.v1", result_data, full_reply)
