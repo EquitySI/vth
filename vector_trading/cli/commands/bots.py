@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 import typer
 
 from vector_trading.cli import render
-from vector_trading.cli.runner import Env, Result, cmd
+from vector_trading.cli.runner import EXIT_USER, Env, Result, cmd
 
 if TYPE_CHECKING:
     from vector_trading.services.bots.content import BotContent
@@ -29,7 +29,9 @@ if TYPE_CHECKING:
 bots_app = typer.Typer(
     help="Bots: named agents that work in their own directory.", no_args_is_help=True
 )
-agent_app = typer.Typer(help="The instructions of a bot (AGENT.md).", no_args_is_help=True)
+agent_app = typer.Typer(help="The instructions of a bot (AGENTS.md).", no_args_is_help=True)
+soul_app = typer.Typer(help="The soul of a bot (SOUL.md).", no_args_is_help=True)
+profile_app = typer.Typer(help="The profile files and skills of a bot.", no_args_is_help=True)
 skills_app = typer.Typer(help="The skills of a bot.", no_args_is_help=True)
 memory_app = typer.Typer(help="The memory of a bot.", no_args_is_help=True)
 files_app = typer.Typer(help="The files of a bot.", no_args_is_help=True)
@@ -103,7 +105,10 @@ def _stdin(env: Env, marker: str) -> str:
 
     if marker != "-":
         raise BotInvalid("the content is read from standard input", reason="stdin")
-    return env.stdin_text()
+    try:
+        return env.stdin_text()
+    except UnicodeDecodeError as exc:
+        raise BotInvalid("standard input is not valid UTF-8 text", reason="content") from exc
 
 
 def _bot_record(info: dict[str, Any]) -> str:
@@ -137,10 +142,60 @@ def _bot_record(info: dict[str, Any]) -> str:
     )
 
 
+def _profile_text(data: dict[str, Any]) -> str:
+    """The text form of ``vt.bots.profile.v1``."""
+    files = data["files"]
+    head = render.record(
+        [
+            ("bot", data["bot"]),
+            ("template", data["template"]),
+            *(
+                (name, f"{entry['bytes']} bytes{' (default)' if entry['default'] else ''}")
+                for name, entry in files.items()
+            ),
+        ]
+    )
+    table = render.table(
+        data["skills"],
+        [
+            ("name", "Skill", "l"),
+            ("source", "Source", "l"),
+            ("path", "Path", "l"),
+            ("description", "Description", "l"),
+        ],
+    )
+    return render.join(head, table)
+
+
+def _migrate_text(data: dict[str, Any]) -> str:
+    """The text form of ``vt.bots.migrate.v1``: one line per step."""
+    rows = [{"bot": bot["id"], **step} for bot in data["bots"] for step in bot["steps"]]
+    head = render.record(
+        [
+            ("from", data["from"]),
+            ("to", data["to"]),
+            ("dry_run", data["dry_run"]),
+            ("conflicts", data["conflicts"]),
+        ]
+    )
+    table = render.table(
+        rows,
+        [
+            ("bot", "Bot", "l"),
+            ("step", "Step", "l"),
+            ("status", "Status", "l"),
+            ("detail", "Detail", "l"),
+        ],
+    )
+    return render.join(head, table)
+
+
 def add(app: typer.Typer) -> None:
     """Register the ``bots`` commands."""
     app.add_typer(bots_app, name="bots")
     bots_app.add_typer(agent_app, name="agent")
+    bots_app.add_typer(soul_app, name="soul")
+    bots_app.add_typer(profile_app, name="profile")
     bots_app.add_typer(skills_app, name="skills")
     bots_app.add_typer(memory_app, name="memory")
     bots_app.add_typer(files_app, name="files")
@@ -460,7 +515,7 @@ def add(app: typer.Typer) -> None:
 
     @cmd(agent_app, "show", "vt.bots.agent.show.v1", group="bots agent")
     def bots_agent_show(env: Env, bot_id: Annotated[str, typer.Argument(help="Bot id.")]) -> Result:
-        """Show the instructions of a bot (AGENT.md)."""
+        """Show the instructions of a bot (the user part of AGENTS.md)."""
         data = _content(env).agent_show(bot_id)
         return Result("vt.bots.agent.show.v1", data, data["text"])
 
@@ -496,6 +551,90 @@ def add(app: typer.Typer) -> None:
             data = content.agent_reset(bot_id)
         return Result(
             "vt.bots.agent.set.v1", data, f"Saved AGENT.md of {bot_id} ({data['bytes']} bytes)"
+        )
+
+    # -- soul ---------------------------------------------------------------------------------
+
+    @cmd(soul_app, "show", "vt.bots.soul.v1", group="bots soul")
+    def bots_soul_show(env: Env, bot_id: Annotated[str, typer.Argument(help="Bot id.")]) -> Result:
+        """Show the soul of a bot (SOUL.md)."""
+        data = _content(env).soul_show(bot_id)
+        return Result("vt.bots.soul.v1", data, data["text"])
+
+    @cmd(soul_app, "set", "vt.bots.soul.v1", group="bots soul")
+    def bots_soul_set(
+        env: Env,
+        bot_id: Annotated[str, typer.Argument(help="Bot id.")],
+        source: Annotated[str, typer.Argument(help="Content ('-' reads standard input).")],
+        if_match: Annotated[
+            str | None, typer.Option("--if-match", help="Refuse if the file changed.")
+        ] = None,
+    ) -> Result:
+        """Write the soul of a bot from standard input."""
+        from vector_trading.services.bots.authority import authorized
+
+        text = _stdin(env, source)
+        content = _content(env)
+        with authorized(env.settings.home, "bots soul set", bot_id, "member"):
+            data = content.soul_set(bot_id, text, if_match=if_match)
+        return Result("vt.bots.soul.v1", data, f"Saved SOUL.md of {bot_id} ({data['bytes']} bytes)")
+
+    @cmd(soul_app, "reset", "vt.bots.soul.v1", group="bots soul")
+    def bots_soul_reset(env: Env, bot_id: Annotated[str, typer.Argument(help="Bot id.")]) -> Result:
+        """Write the default soul of a bot."""
+        from vector_trading.services.bots.authority import authorized
+
+        content = _content(env)
+        with authorized(env.settings.home, "bots soul reset", bot_id, "member"):
+            data = content.soul_reset(bot_id)
+        return Result("vt.bots.soul.v1", data, f"Saved SOUL.md of {bot_id} ({data['bytes']} bytes)")
+
+    # -- profile ------------------------------------------------------------------------------
+
+    @cmd(profile_app, "show", "vt.bots.profile.v1", group="bots profile")
+    def bots_profile_show(
+        env: Env, bot_id: Annotated[str, typer.Argument(help="Bot id.")]
+    ) -> Result:
+        """Show the profile of a bot: AGENTS.md, SOUL.md, MEMORY.md and the skills."""
+        data = _content(env).profile_show(bot_id)
+        return Result("vt.bots.profile.v1", data, lambda: _profile_text(data))
+
+    # -- migrate ------------------------------------------------------------------------------
+
+    @cmd(bots_app, "migrate", "vt.bots.migrate.v1", group="bots", gateway=False)
+    def bots_migrate(
+        env: Env,
+        dry_run: Annotated[
+            bool, typer.Option("--dry-run", help="List what would be done and write nothing.")
+        ] = False,
+        rollback: Annotated[
+            bool,
+            typer.Option("--rollback", help="Go back to layout 1, for an older version of vth."),
+        ] = False,
+    ) -> Result:
+        """Move the bots to layout 2 now, or back to layout 1 with --rollback."""
+        from vector_trading.services.bots import layout
+        from vector_trading.services.bots.paths import bots_root
+
+        root = bots_root(env.settings.home)
+        common: dict[str, Any] = {
+            "dry_run": dry_run,
+            "clock": _clock,
+            "actor": _actor(),
+            "origin": _origin(env),
+        }
+        if rollback:
+            report = layout.rollback_home(root, **common)
+        else:
+            report = layout.migrate_home(root, force=True, **common)
+        data = report.as_dict()
+        warnings = [f"bot '{bot_id}' failed: {message}" for bot_id, message in report.failed]
+        return Result(
+            "vt.bots.migrate.v1",
+            data,
+            lambda: _migrate_text(data),
+            exit_code=EXIT_USER if report.failed else 0,
+            warnings=warnings,
         )
 
     # -- skills -------------------------------------------------------------------------------

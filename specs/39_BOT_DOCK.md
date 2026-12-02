@@ -264,3 +264,164 @@ line with `ok` false. Never content, file names or text.
 - An older version that meets layout 2 keeps loading every bot (`bot.json` is unchanged) but looks for
   `AGENT.md`, `skills/` and `memory/MEMORY.md`. A command to go back is specified with the commands of
   the Bot Dock (section 5).
+
+---
+
+## 5. Commands: SOUL.md, the profile and the migration
+
+Five commands read and edit the profile files, and one plans, runs and undoes the migration. They add
+no HTTP route and no error code: `BOT_NOT_FOUND`, `BOT_INVALID`, `BOT_CONFLICT`, `BOT_FORBIDDEN` and
+`BOT_BUSY` are reused. The code is `vector_trading/cli/commands/bots.py`, `services/bots/content.py`
+(`soul_show`, `soul_set`, `soul_reset`, `profile_show`) and `services/bots/layout.py` (`rollback_bot`,
+`rollback_home`).
+
+| argv | data (schema) | extra errors |
+|---|---|---|
+| `bots soul show <id>` | `vt.bots.soul.v1` | `BOT_NOT_FOUND` |
+| `bots soul set <id> - [--if-match H]` | `vt.bots.soul.v1` | `BOT_CONFLICT`, `BOT_INVALID` |
+| `bots soul reset <id>` | `vt.bots.soul.v1` | `BOT_NOT_FOUND` |
+| `bots profile show <id>` | `vt.bots.profile.v1` | `BOT_NOT_FOUND` |
+| `bots migrate [--dry-run] [--rollback]` | `vt.bots.migrate.v1` | `BOT_BUSY` |
+
+A write reads its text from standard input (the positional `-`), like `bots agent set`.
+
+### 5.1 `bots soul`
+
+`vt.bots.soul.v1` is the same for `show`, `set` and `reset`:
+
+```json
+{"bot": "analyst", "file": "SOUL.md", "text": "# Soul\n...", "bytes": 120, "sha256": "...", "default": true}
+```
+
+- `text`, `bytes` and `sha256` are those of the file as it is after the call. `default` is true when
+  the bytes are exactly `DEFAULT_SOUL_MD` (`CHIEF_SOUL_MD` for `father`).
+- A `SOUL.md` that is missing reads as the empty text (`bytes` 0, `default` false) and the digest of the
+  empty text, so the first write can be guarded with `--if-match` too. Bytes that are not UTF-8 are
+  shown with the replacement character; the digest is that of the bytes on disk.
+- `set` writes the text that follows. It is refused with `BOT_INVALID` when the text is longer than
+  16 384 bytes (`MAX_SOUL_BYTES`, reason `size`, `details.limit` `soul_bytes`), holds a NUL byte, or is
+  not valid UTF-8 (reason `content`). 16 384 bytes is accepted. A byte order mark and CRLF line
+  breaks are kept as they are.
+- `--if-match H` compares `H` with the digest of the file inside the bots lock; a stale digest is
+  `BOT_CONFLICT` and `details.current` holds the digest that is on disk. `reset` takes no `--if-match`.
+- `reset` writes the default text of the bot kind.
+- A link, a directory or a hard-linked file at `SOUL.md` is refused like every profile path (Section 1.2).
+- Each write adds one audit line, `soul.set` or `soul.reset`, with the bot id and never the text.
+
+### 5.2 `bots profile show`
+
+`vt.bots.profile.v1` gives an editor everything it needs in one call:
+
+```json
+{"bot": "analyst", "template": null,
+ "files": {"AGENTS.md": {"text": "...", "bytes": 30, "sha256": "...", "default": false},
+           "SOUL.md":   {"text": "...", "bytes": 120, "sha256": "...", "default": true},
+           "MEMORY.md": {"text": "...", "bytes": 9, "sha256": "...", "default": true}},
+ "skills": [{"name": "schedules", "description": "...", "source": "builtin",
+             "path": ".vt/skills/schedules/SKILL.md"},
+            {"name": "weekly", "description": "...", "source": "own",
+             "path": ".agents/skills/weekly/SKILL.md"}]}
+```
+
+- The `AGENTS.md` entry is the user part, the text, the byte count and the digest that
+  `bots agent show` returns, so `--if-match` works with either command. `default` is true when it is
+  the text `bots agent reset` writes. `MEMORY.md` is the index; `default` is true for `# Memory`.
+- `template` is the id in `.vt/origin.json` (Section 1.3), or `null`.
+- `skills` has the valid own skills and the built-in skills of the role that no own skill replaces,
+  sorted by name. `source` is `own` or `builtin`, and `path` is relative to the bot directory.
+- A file that is missing is the empty text. A file that is a link or a hard link is `BOT_FORBIDDEN`.
+
+### 5.3 `bots migrate`
+
+`vth bots migrate` moves every bot to layout 2 now, with the steps of Section 3. It is for the terminal
+only: it is registered with `gateway=False`, so `POST /api/v1/cli` refuses it, it is not in the desktop
+allow-list, and the phone is refused. The chief of staff may not run it (`FATHER_DENY`), and a worker
+or a head has no row for it.
+
+`vt.bots.migrate.v1` is the report of Section 3.4:
+
+```json
+{"from": 1, "to": 2, "dry_run": false,
+ "bots": [{"id": "analyst", "steps": [{"step": "agent", "status": "done", "detail": "..."}]}],
+ "conflicts": 0}
+```
+
+- `--dry-run` plans every bot and writes nothing. The planner is the one the run uses (the `_Context`
+  with its `apply` flag, run for the five steps), so a dry run lists exactly the steps, statuses and
+  details the run reports, and the tree of the home has the same hash before and after it. It writes no
+  audit line and no directory, not even `.layout`.
+- The run takes every bot, also in a home whose `.layout` is already `2`, and every step then works from
+  the files: a bot that has nothing left to move gives five `skipped` steps and no audit line.
+- The command does not go through `BotStore.ensure_father`, which would migrate the home before the
+  dry run could list it. A bot that fails (a file cannot be written) is a warning
+  `bot '<id>' failed: <message>` and the exit code is 1; the others go on and `.layout` is not written.
+  A `conflict` is not a failure: the exit code is 0 and `conflicts` counts them.
+- `BOT_BUSY` when another process holds the bots lock for more than 5 seconds. The lock is held for
+  the whole command, dry run included.
+
+### 5.4 Rollback: going back to an older vth
+
+An older version of vth (layout 1) looks for `AGENT.md`, `skills/` and `memory/MEMORY.md`. To use one
+after a newer version has migrated the home:
+
+```text
+vth bots migrate --rollback --dry-run     # list what would move; nothing is written
+vth bots migrate --rollback               # go back to layout 1
+```
+
+then install the older version. `vth bots migrate --rollback` is `layout.rollback_home(root)`; one bot is
+`layout.rollback_bot(root, bot_id)`. Only a home whose `.layout` is `2` is rolled back; layout 1 and a
+newer layout give an empty report (`from` and `to` are the layout that is there, `bots` is empty).
+
+| Step | What it does |
+|---|---|
+| `agent` | `AGENT.md` is written with the user part of `AGENTS.md`, byte for byte, and then `AGENTS.md` goes to `.vt/migrated-v2/AGENTS.md`. When `SOUL.md` is not the default text of the bot kind (and is not blank), the text is followed by a blank line, the line `## Soul`, a blank line and the text of `SOUL.md` (with a final line break added when it has none), so an edited soul is not lost. When `SOUL.md` is the default, `AGENT.md` is exactly the user part, so a round trip (layout 1, migrate, rollback) restores the bytes of `AGENT.md`, a CRLF file and a byte order mark included. A user part that had no line break at its end got one when the platform first wrote the tail, and keeps it. |
+| `soul` | `SOUL.md` goes to `.vt/migrated-v2/SOUL.md`. |
+| `memory` | The index `MEMORY.md` moves to `memory/MEMORY.md`. When `memory/MEMORY.md` exists too, the root index is the one that is kept live, the old file becomes `memory/memory-index-v2.md` (a number is added when that name is taken) and a `conflict` is reported. |
+| `skills` | Each `.agents/skills/<s>` moves to `skills/<s>`. A target that exists, or a skill directory that is a link, is left in place and reported as a `conflict`. A link at `.agents`, `.agents/skills` or `skills` leaves the whole step as a `conflict`. An empty `.agents/skills` and an empty `.agents` are removed. |
+| `copies` | A `CLAUDE.md` or `QWEN.md` whose first line is `MARKER` goes to `.vt/migrated-v2/`. A hand-written one, and one that starts with a legacy marker (layout 1 owns it and rewrites it), is not touched. |
+
+Rules:
+
+- **Over 64 KiB.** `AGENT.md` of layout 1 holds at most 65 536 bytes. When the text above, with the
+  soul, is longer, the first step is a `conflict` (`detail` has the size) and the other four are
+  `skipped`: the bot is left exactly as it is, for the person to shorten `AGENTS.md` or `SOUL.md` and
+  run it again. The same holds for everything that makes the text unsafe to write: `AGENTS.md` or
+  `SOUL.md` that is a link or has several hard links, `AGENTS.md` that is not UTF-8 or holds a NUL
+  byte, a `.vt` that is a link, and an `AGENT.md` that exists and is not the text this step would
+  write. Nothing is moved before the bot is planned as a whole.
+- **Safety.** The same as the migration (Section 3.1): `lstat` and `os.replace` inside one bot
+  directory, no link followed, no file with several hard links moved, every step idempotent and
+  worked out from the files, so a kill at any point is repaired by the next run. `AGENT.md` is
+  written before `AGENTS.md` is moved, so the text is in one of the two files at every point. A bot
+  that fails does not stop the others, and everything runs under `bots_lock`.
+- **Nothing is deleted.** What a step replaces is kept in `.vt/migrated-v2/`, next to what the
+  migration kept in `.vt/migrated-v1/`. A name that is taken gets a number.
+- **`.layout`** is written as `1` after the last bot, and only when no bot failed. Running the newer
+  version again migrates again: `AGENT.md` becomes the user part of `AGENTS.md`, a missing `SOUL.md` is
+  written with the default text, and so on (Section 3.2), and a soul that was added to `AGENT.md`
+  stays in the user part.
+- **Audit.** Each bot that a run changed or found a conflict in gets one line with `command`
+  `bot.rollback` followed by the steps and counts, like `bot.migrate` in Section 3.4, and never
+  content. A dry run writes none.
+- A second rollback changes nothing. A second dry run lists the same steps.
+
+### 5.5 Who may run them
+
+| Command | Worker (own bot) | Head | Chief | Phone |
+|---|---|---|---|---|
+| `bots soul show`, `bots profile show` | own id only | itself and its members | allowed | refused |
+| `bots soul set`, `bots soul reset` | not allowed | members only (not itself) | allowed | refused |
+| `bots migrate` | not allowed | not allowed | denied (`FATHER_DENY`) | refused |
+
+A worker may show its own soul and profile also when its platform access is `none`. A head that
+names itself in `set` or `reset`, a bot of another department or the chief is refused with
+`BOT_FORBIDDEN`. The classification is in `services/bots/scopes.py` (`BOT_SELF`, `HEAD`,
+`FATHER_ALLOWED`, `FATHER_DENY`) and `services/remote/scopes.py` (`REFUSED`); `tests/python/test_bots_scopes.py`
+checks that the three Father sets still partition the command registry. The four commands that run
+through the gateway are in the desktop allow-list, and `bots migrate` is not.
+
+### 5.6 Outbound data
+
+None of these commands makes a network call or sends telemetry. They read and write files inside one bot
+directory (and the bots root for `.layout`, `audit.log` and `.lock`).

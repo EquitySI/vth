@@ -27,13 +27,19 @@ from vector_trading.services.bots.content import (
     read_agent_text,
     read_soul_text,
 )
-from vector_trading.services.bots.defaults import BOT_AGENT_MD, CHIEF_AGENT_MD, DEFAULT_SOUL_MD
+from vector_trading.services.bots.defaults import (
+    BOT_AGENT_MD,
+    CHIEF_AGENT_MD,
+    CHIEF_SOUL_MD,
+    DEFAULT_SOUL_MD,
+)
 from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.errors import (
     BotConflict,
     BotForbidden,
     BotInvalid,
     BotLimit,
+    BotNotFound,
 )
 from vector_trading.services.bots.frontmatter import parse
 from vector_trading.services.bots.layout import TAIL_MARKER
@@ -795,3 +801,295 @@ def test_stats_and_info_count_the_new_locations(tmp_path: Path) -> None:
     for broken in ("not json", '{"schema":"other","template":"x1"}', '{"template":"Bad Id"}'):
         origin.write_text(broken, encoding="utf-8")
         assert store.info(store.get("analyst"))["template"] is None
+
+
+# ----- SOUL.md and the profile (Spec 39 section 5) -----
+
+SOUL_KEYS = {"bot", "file", "text", "bytes", "sha256", "default"}
+
+
+def test_soul_show_set_reset_return_the_same_shape(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    bot = tmp_path / "bots" / "analyst"
+
+    shown = content.soul_show("analyst")
+    assert set(shown) == SOUL_KEYS
+    assert shown == {
+        "bot": "analyst",
+        "file": "SOUL.md",
+        "text": DEFAULT_SOUL_MD,
+        "bytes": len(DEFAULT_SOUL_MD.encode()),
+        "sha256": _digest(DEFAULT_SOUL_MD),
+        "default": True,
+    }
+
+    saved = content.soul_set("analyst", "# Soul\n\nDry and exact.\n")
+    assert set(saved) == SOUL_KEYS
+    assert saved["default"] is False
+    assert saved["sha256"] == _digest("# Soul\n\nDry and exact.\n")
+    assert (bot / "SOUL.md").read_text(encoding="utf-8") == "# Soul\n\nDry and exact.\n"
+    assert content.soul_show("analyst") == saved
+
+    reset = content.soul_reset("analyst")
+    assert set(reset) == SOUL_KEYS
+    assert reset["default"] is True
+    assert (bot / "SOUL.md").read_text(encoding="utf-8") == DEFAULT_SOUL_MD
+
+
+def test_the_chief_default_soul_is_its_own(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    assert content.soul_show("father")["default"] is True
+    content.soul_set("father", DEFAULT_SOUL_MD)
+    assert content.soul_show("father")["default"] is False
+    assert content.soul_reset("father")["text"] == CHIEF_SOUL_MD
+    content.soul_set("analyst", CHIEF_SOUL_MD)
+    assert content.soul_show("analyst")["default"] is False
+
+
+def test_soul_limits_16384_bytes_is_the_most(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    assert MAX_SOUL_BYTES == 16384
+
+    assert content.soul_set("analyst", "x" * 16384)["bytes"] == 16384
+    assert content.soul_set("analyst", "é" * 8192)["bytes"] == 16384
+    for text in ("x" * 16385, "é" * 8192 + "a"):
+        with pytest.raises(BotInvalid) as caught:
+            content.soul_set("analyst", text)
+        assert caught.value.reason == "size"
+        assert caught.value.details["limit"] == "soul_bytes"
+    assert content.soul_show("analyst")["bytes"] == 16384
+
+
+@pytest.mark.parametrize(
+    "text", ["a\x00b", "\x00", "lone \ud800 surrogate"], ids=["nul", "only-nul", "surrogate"]
+)
+def test_soul_refuses_nul_and_text_that_is_not_utf_8(tmp_path: Path, text: str) -> None:
+    content = _content(tmp_path)
+    before = (tmp_path / "bots" / "analyst" / "SOUL.md").read_bytes()
+    with pytest.raises(BotInvalid) as caught:
+        content.soul_set("analyst", text)
+    assert caught.value.reason == "content"
+    assert (tmp_path / "bots" / "analyst" / "SOUL.md").read_bytes() == before
+
+
+def test_soul_accepts_crlf_a_bom_and_the_empty_text(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    for text in ("a\r\nb\r\n", "\ufeff# Soul\n", ""):
+        saved = content.soul_set("analyst", text)
+        assert saved["bytes"] == len(text.encode())
+        assert (tmp_path / "bots" / "analyst" / "SOUL.md").read_bytes() == text.encode()
+        assert content.soul_show("analyst")["text"] == text
+
+
+def test_soul_if_match_compares_the_digest_of_the_file(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    digest = content.soul_show("analyst")["sha256"]
+
+    saved = content.soul_set("analyst", "one\n", if_match=digest)
+    assert saved["sha256"] == _digest("one\n")
+
+    with pytest.raises(BotConflict) as caught:
+        content.soul_set("analyst", "two\n", if_match=digest)
+    assert caught.value.details["current"] == _digest("one\n")
+    assert content.soul_show("analyst")["text"] == "one\n"
+
+    # a hand edit between the read and the write is a conflict too
+    (tmp_path / "bots" / "analyst" / "SOUL.md").write_text("edited\n", encoding="utf-8")
+    with pytest.raises(BotConflict):
+        content.soul_set("analyst", "three\n", if_match=_digest("one\n"))
+    assert content.soul_set("analyst", "three\n", if_match=_digest("edited\n"))["text"] == "three\n"
+
+
+def test_soul_reset_has_no_if_match_and_a_missing_file_is_the_empty_text(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    soul = tmp_path / "bots" / "analyst" / "SOUL.md"
+    soul.unlink()
+
+    shown = content.soul_show("analyst")
+    assert (shown["text"], shown["bytes"], shown["default"]) == ("", 0, False)
+    assert shown["sha256"] == _digest(b"")
+    with pytest.raises(BotConflict):
+        content.soul_set("analyst", "x\n", if_match=_digest("other"))
+    assert content.soul_set("analyst", "x\n", if_match=shown["sha256"])["text"] == "x\n"
+
+    soul.unlink()
+    assert content.soul_reset("analyst")["default"] is True
+
+
+def test_soul_refuses_a_link_a_directory_and_an_unknown_bot(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    soul = tmp_path / "bots" / "analyst" / "SOUL.md"
+    outside = tmp_path / "outside.md"
+    outside.write_text("secret\n", encoding="utf-8")
+    soul.unlink()
+    os.symlink(outside, soul)
+    for call in (
+        lambda: content.soul_show("analyst"),
+        lambda: content.soul_set("analyst", "x\n"),
+        lambda: content.soul_reset("analyst"),
+    ):
+        with pytest.raises(BotForbidden) as caught:
+            call()
+        assert caught.value.reason == "symlink"
+    assert outside.read_text(encoding="utf-8") == "secret\n"
+
+    soul.unlink()
+    soul.mkdir()
+    with pytest.raises(BotInvalid):
+        content.soul_show("analyst")
+    with pytest.raises(BotInvalid):
+        content.soul_set("analyst", "x\n")
+
+    with pytest.raises(BotNotFound):
+        content.soul_show("nobody")
+    with pytest.raises(BotNotFound):
+        content.soul_set("nobody", "x\n")
+
+
+def test_soul_show_of_a_hand_edited_file_is_lenient_and_a_hard_link_is_refused(
+    tmp_path: Path,
+) -> None:
+    content = _content(tmp_path)
+    soul = tmp_path / "bots" / "analyst" / "SOUL.md"
+    soul.write_bytes(b"caf\xe9\n")
+    shown = content.soul_show("analyst")
+    assert shown["text"] == "caf\ufffd\n"
+    assert shown["bytes"] == 5
+    assert shown["sha256"] == _digest(b"caf\xe9\n")
+    assert content.soul_set("analyst", "ok\n", if_match=shown["sha256"])["text"] == "ok\n"
+
+    os.link(soul, tmp_path / "other-name.md")
+    with pytest.raises(BotForbidden) as caught:
+        content.soul_show("analyst")
+    assert caught.value.reason == "hardlink"
+
+
+def test_soul_writes_are_audited_without_content(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    content.soul_set("analyst", "SECRET-SOUL\n")
+    content.soul_reset("analyst")
+    log = (tmp_path / "bots" / "audit.log").read_text(encoding="utf-8")
+    assert '"command":"soul.set"' in log
+    assert '"command":"soul.reset"' in log
+    assert "SECRET-SOUL" not in log
+
+
+def test_profile_show_has_the_three_files_the_skills_and_the_template(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    bot = tmp_path / "bots" / "analyst"
+    content.skills_set("analyst", "weekly-report", _skill_text("weekly-report", "Writes it."))
+    content.memory_append("analyst", "a fact")
+    (bot / "AGENTS.md").write_text(_tail_file("# Mine\n"), encoding="utf-8")
+
+    profile = content.profile_show("analyst")
+
+    assert list(profile) == ["bot", "template", "files", "skills"]
+    assert profile["bot"] == "analyst"
+    assert profile["template"] is None
+    files = profile["files"]
+    assert list(files) == ["AGENTS.md", "SOUL.md", "MEMORY.md"]
+    for entry in files.values():
+        assert set(entry) == {"text", "bytes", "sha256", "default"}
+    # AGENTS.md is the user part, as `bots agent show` returns it
+    agent = content.agent_show("analyst")
+    assert files["AGENTS.md"] == {
+        "text": "# Mine\n",
+        "bytes": agent["bytes"],
+        "sha256": agent["sha256"],
+        "default": False,
+    }
+    assert files["SOUL.md"]["default"] is True
+    assert files["SOUL.md"]["text"] == DEFAULT_SOUL_MD
+    memory = content.memory_show("analyst")
+    assert files["MEMORY.md"] == {
+        "text": memory["text"],
+        "bytes": memory["bytes"],
+        "sha256": memory["sha256"],
+        "default": False,
+    }
+    assert profile["skills"] == [
+        {
+            "name": "schedules",
+            "description": profile["skills"][0]["description"],
+            "source": "builtin",
+            "path": ".vt/skills/schedules/SKILL.md",
+        },
+        {
+            "name": "weekly-report",
+            "description": "Writes it.",
+            "source": "own",
+            "path": ".agents/skills/weekly-report/SKILL.md",
+        },
+    ]
+    assert profile["skills"][0]["description"]
+
+
+def test_profile_show_marks_the_defaults_and_reads_the_template_from_origin(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    bot = tmp_path / "bots" / "analyst"
+    (bot / "AGENTS.md").write_text(
+        BOT_AGENT_MD.format(name="Analyst", description="Reads runs."), encoding="utf-8"
+    )
+    profile = content.profile_show("analyst")
+    assert profile["files"]["AGENTS.md"]["default"] is True
+    assert profile["files"]["MEMORY.md"]["default"] is True
+    assert profile["files"]["MEMORY.md"]["text"] == "# Memory\n"
+    (bot / ".vt").mkdir(exist_ok=True)
+    (bot / ".vt" / "origin.json").write_text(
+        '{"schema":"vt.bot_origin.v1","template":"quant-researcher","template_version":1}',
+        encoding="utf-8",
+    )
+    assert content.profile_show("analyst")["template"] == "quant-researcher"
+    assert content.profile_show("father")["files"]["AGENTS.md"]["text"] == CHIEF_AGENT_MD
+
+
+def test_profile_show_lists_the_skills_a_head_and_the_chief_have_and_own_ones_replace(
+    tmp_path: Path,
+) -> None:
+    content = _content_org(tmp_path)
+    names = [(item["name"], item["source"]) for item in content.profile_show("lead")["skills"]]
+    assert names == [("manage-department", "builtin"), ("schedules", "builtin")]
+
+    content.skills_set("lead", "schedules", _skill_text("schedules", "Mine."))
+    items = {item["name"]: item for item in content.profile_show("lead")["skills"]}
+    assert items["schedules"]["source"] == "own"
+    assert items["schedules"]["description"] == "Mine."
+    assert items["manage-department"]["source"] == "builtin"
+    assert [item["name"] for item in content.profile_show("father")["skills"]] == [
+        "manage-bots",
+        "platform",
+        "schedules",
+    ]
+
+
+def test_profile_show_skips_an_invalid_skill_and_tolerates_missing_files(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    bot = tmp_path / "bots" / "analyst"
+    broken = bot / ".agents" / "skills" / "broken"
+    broken.mkdir(parents=True)
+    (broken / "SKILL.md").write_text("no front matter\n", encoding="utf-8")
+    (bot / "SOUL.md").unlink()
+    (bot / "MEMORY.md").unlink()
+    (bot / "AGENTS.md").unlink()
+
+    profile = content.profile_show("analyst")
+
+    assert [item["name"] for item in profile["skills"]] == ["schedules"]
+    for entry in profile["files"].values():
+        assert (entry["text"], entry["bytes"], entry["default"]) == ("", 0, False)
+        assert entry["sha256"] == _digest(b"")
+
+
+def test_profile_show_refuses_a_link_and_an_unknown_bot(tmp_path: Path) -> None:
+    content = _content(tmp_path)
+    outside = tmp_path / "outside.md"
+    outside.write_text("secret\n", encoding="utf-8")
+    soul = tmp_path / "bots" / "analyst" / "SOUL.md"
+    soul.unlink()
+    os.symlink(outside, soul)
+    with pytest.raises(BotForbidden):
+        content.profile_show("analyst")
+    with pytest.raises(BotNotFound):
+        content.profile_show("nobody")
+    with pytest.raises(BotInvalid):
+        content.profile_show("Bad Id")

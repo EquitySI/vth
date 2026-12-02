@@ -22,10 +22,11 @@ from vector_trading.services.bots.scopes import (
     bot_rules,
     check_bot,
     check_father,
+    check_head,
     confirm_message,
     parse_bot,
 )
-from vector_trading.services.remote.scopes import GLOBAL_FLAGS, MOBILE
+from vector_trading.services.remote.scopes import GLOBAL_FLAGS, MOBILE, REFUSED
 
 
 def _find_command(root: Any, path: str) -> Any:
@@ -1220,3 +1221,175 @@ def test_father_scope_step_6a_schedule_origin(
     assert str(exc.value) == expected_message
     resolved = " ".join(argv[:2]) if argv[0] == "chat" else " ".join(argv[:3])
     assert exc.value.details["command"] == resolved
+
+
+# ----- SOUL.md, the profile and the migration (Spec 39 section 5) -----
+
+SOUL_READ = ("bots soul show", "bots profile show")
+SOUL_WRITE = ("bots soul set", "bots soul reset")
+PROFILE_COMMANDS = (*SOUL_READ, *SOUL_WRITE, "bots migrate")
+
+
+def test_every_soul_profile_and_migrate_command_is_classified_in_every_scope() -> None:
+    root_command()
+    registry = set(runner.REGISTRY)
+    assert set(PROFILE_COMMANDS) <= registry
+
+    # a worker shows its own soul and profile; it never writes them or migrates
+    assert set(SOUL_READ) <= set(BOT_SELF)
+    assert not {*SOUL_WRITE, "bots migrate"} & (set(BOT_SELF) | set(PLATFORM_READ))
+    for path in SOUL_READ:
+        assert BOT_SELF[path].bound_positional == 0
+
+    # a head shows its own and its members', writes only its members'; it never migrates
+    assert HEAD["bots soul show"].positional == "self-or-member"
+    assert HEAD["bots profile show"].positional == "self-or-member"
+    assert HEAD["bots soul set"].positional == "member"
+    assert HEAD["bots soul reset"].positional == "member"
+    assert HEAD["bots soul set"].rule.options == {"--if-match": "str"}
+    assert "bots migrate" not in HEAD
+
+    # the chief runs them all but migrate, which only a person at a terminal runs
+    assert {*SOUL_READ, *SOUL_WRITE} <= FATHER_ALLOWED
+    assert "bots migrate" in FATHER_DENY
+    assert "bots migrate" not in FATHER_ALLOWED | FATHER_CONFIRM
+
+    # none of them is for the phone, which keeps its 403
+    assert set(PROFILE_COMMANDS) <= set(REFUSED)
+    assert not set(PROFILE_COMMANDS) & set(MOBILE)
+    assert not set(PROFILE_COMMANDS) & set(REMOTE_ALLOWED)
+
+    # only migrate stays out of the gateway and so out of the desktop allow-list
+    assert runner.REGISTRY["bots migrate"].gateway is False
+    assert all(runner.REGISTRY[path].gateway for path in (*SOUL_READ, *SOUL_WRITE))
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_path"),
+    [
+        (["bots", "soul", "show", "analyst"], "bots soul show"),
+        (["bots", "soul", "show", "--", "analyst"], "bots soul show"),
+        (["bots", "profile", "show", "analyst"], "bots profile show"),
+    ],
+)
+def test_a_bot_may_show_its_own_soul_and_profile_even_without_platform_access(
+    argv: list[str], expected_path: str
+) -> None:
+    for access in ("read", "none"):
+        bot = _make_bot("analyst", platform_access=access)
+        assert check_bot(argv, bot) == expected_path
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_command", "reason"),
+    [
+        (["bots", "soul", "show", "other"], "bots soul show", "bound"),
+        (["bots", "soul", "show", "father"], "bots soul show", "bound"),
+        (["bots", "profile", "show", "other"], "bots profile show", "bound"),
+        (["bots", "soul", "set", "analyst", "-"], "bots soul set", "command"),
+        (
+            ["bots", "soul", "set", "--if-match", "abc", "--", "analyst", "-"],
+            "bots soul set",
+            "command",
+        ),
+        (["bots", "soul", "reset", "analyst"], "bots soul reset", "command"),
+        (["bots", "migrate"], "bots migrate", "command"),
+        (["bots", "migrate", "--dry-run"], "bots migrate", "command"),
+        (["bots", "migrate", "--rollback"], "bots migrate", "command"),
+    ],
+)
+def test_a_bot_is_refused_other_bots_and_every_write_and_migrate(
+    argv: list[str], expected_command: str, reason: str
+) -> None:
+    bot = _make_bot("analyst", platform_access="read")
+    with pytest.raises(BotForbidden) as exc:
+        check_bot(argv, bot)
+    assert exc.value.reason == reason
+    assert exc.value.details["command"] == expected_command
+    assert str(exc.value) == f"'{expected_command}' is not allowed for bot 'analyst' ({reason})"
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_path"),
+    [
+        (["bots", "soul", "show", "scout"], "bots soul show"),
+        (["bots", "soul", "show", "lead"], "bots soul show"),
+        (["bots", "soul", "set", "scout", "-"], "bots soul set"),
+        (["bots", "soul", "set", "--if-match", "abc", "--", "scout", "-"], "bots soul set"),
+        (["bots", "soul", "reset", "quant"], "bots soul reset"),
+        (["bots", "profile", "show", "scout"], "bots profile show"),
+        (["bots", "profile", "show", "lead"], "bots profile show"),
+    ],
+)
+def test_a_head_runs_the_soul_and_profile_commands_on_its_members(
+    argv: list[str], expected_path: str
+) -> None:
+    bot = _make_bot("lead")
+    assert check_head(argv, bot, "research", ("lead", "scout", "quant")) == expected_path
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_command", "reason"),
+    [
+        (["bots", "soul", "set", "lead", "-"], "bots soul set", "self"),
+        (["bots", "soul", "reset", "lead"], "bots soul reset", "self"),
+        (["bots", "soul", "set", "runner", "-"], "bots soul set", "department"),
+        (["bots", "soul", "set", "father", "-"], "bots soul set", "department"),
+        (["bots", "soul", "show", "runner"], "bots soul show", "department"),
+        (["bots", "profile", "show", "father"], "bots profile show", "department"),
+        (["bots", "migrate"], "bots migrate", "command"),
+        (["bots", "migrate", "--rollback"], "bots migrate", "command"),
+    ],
+)
+def test_a_head_is_refused_itself_other_departments_and_migrate(
+    argv: list[str], expected_command: str, reason: str
+) -> None:
+    bot = _make_bot("lead")
+    with pytest.raises(BotForbidden) as exc:
+        check_head(argv, bot, "research", ("lead", "scout", "quant"))
+    assert exc.value.reason == reason
+    assert exc.value.details["command"] == expected_command
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_path"),
+    [
+        (["bots", "soul", "show", "analyst"], "bots soul show"),
+        (["bots", "soul", "set", "analyst", "-"], "bots soul set"),
+        (["bots", "soul", "set", "--if-match", "abc", "--", "father", "-"], "bots soul set"),
+        (["bots", "soul", "reset", "analyst"], "bots soul reset"),
+        (["bots", "profile", "show", "analyst"], "bots profile show"),
+    ],
+)
+def test_the_chief_runs_the_soul_and_profile_commands_at_the_pc(
+    argv: list[str], expected_path: str
+) -> None:
+    assert check_father(argv, "local") == expected_path
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["bots", "migrate"], ["bots", "migrate", "--dry-run"], ["bots", "migrate", "--rollback"]],
+)
+def test_the_chief_may_never_migrate(argv: list[str]) -> None:
+    with pytest.raises(BotForbidden) as exc:
+        check_father(argv, "local")
+    assert exc.value.reason == "command"
+    assert str(exc.value) == "'bots migrate' is not allowed for bot 'father' (command)"
+    with pytest.raises(BotForbidden):
+        check_father(argv, "remote")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["bots", "soul", "show", "analyst"],
+        ["bots", "soul", "set", "analyst", "-"],
+        ["bots", "soul", "reset", "analyst"],
+        ["bots", "profile", "show", "analyst"],
+    ],
+)
+def test_the_chief_is_sent_to_the_pc_when_the_user_is_on_a_phone(argv: list[str]) -> None:
+    with pytest.raises(BotConfirmRequired) as exc:
+        check_father(argv, "remote")
+    assert exc.value.details["reason"] == "remote"
