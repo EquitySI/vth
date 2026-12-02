@@ -27,6 +27,7 @@ from vector_trading.services.bots.content import (
     read_memory_text,
     read_soul_text,
     scan_skills,
+    shared_skill_copies,
 )
 from vector_trading.services.bots.departments import Departments
 from vector_trading.services.bots.errors import (
@@ -207,7 +208,12 @@ def _skill_section(skills: list[SkillInfo], builtins: Sequence[BuiltinSkill]) ->
         if skill.valid
     ]
     entries.extend(
-        (skill.name, skill.description, f".vt/skills/{skill.name}/SKILL.md, built in")
+        (
+            skill.name,
+            skill.description,
+            f".vt/skills/{skill.name}/SKILL.md, "
+            + ("shared" if skill.source == "shared" else "built in"),
+        )
         for skill in builtins
     )
     entries.sort(key=lambda entry: entry[0])
@@ -334,14 +340,22 @@ def materialize(root: Path, bot_id: str, file: str) -> str | None:
             )
         info = role_of(root, bot_id)
         try:
+            shared = shared_skill_copies(root)
+        except BotForbidden:
+            shared = []
+            notices.append(".shared in the bots directory is a link; shared skills are not copied")
+        try:
             effective = sync(
                 root,
                 bot_id,
-                builtins_for(
-                    info.role,
-                    bot_id,
-                    info.department if info.role == "head" else None,
-                ),
+                [
+                    *builtins_for(
+                        info.role,
+                        bot_id,
+                        info.department if info.role == "head" else None,
+                    ),
+                    *shared,
+                ],
             )
         except BotForbidden:
             effective = []

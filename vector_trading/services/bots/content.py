@@ -25,7 +25,7 @@ from typing import Any, Final
 from vector_trading.services.bots._lock import bots_lock
 from vector_trading.services.bots.atomic import atomic_write
 from vector_trading.services.bots.authority import role_of
-from vector_trading.services.bots.builtin import BuiltinSkill, builtins_for, effective_builtins
+from vector_trading.services.bots.builtin import BuiltinSkill, builtins_for, effective_skills
 from vector_trading.services.bots.defaults import (
     BOT_AGENT_MD,
     CHIEF_AGENT_MD,
@@ -52,6 +52,8 @@ from vector_trading.services.bots.paths import (
     Area,
     bot_dir,
     confine,
+    confine_shared,
+    shared_skills_dir,
 )
 from vector_trading.services.bots.store import (
     MAX_FILE_BYTES,
@@ -100,6 +102,8 @@ class SkillInfo:
             "updated_at": self.updated_at,
             "valid": self.valid,
             "problem": self.problem,
+            "source": "own",
+            "path": f".agents/skills/{self.name}/SKILL.md",
         }
 
 
@@ -326,7 +330,11 @@ def _skill_problem(name: str, fields: dict[str, str]) -> str | None:
 
 
 def _skill_info(root: Path, bot_id: str, name: str) -> SkillInfo | None:
-    target = confine(root, bot_id, Area.SKILLS, name, for_write=False)
+    return _skill_info_at(confine(root, bot_id, Area.SKILLS, name, for_write=False), name)
+
+
+def _skill_info_at(target: Path, name: str) -> SkillInfo | None:
+    """Read and check the ``SKILL.md`` at ``target``; ``None`` when it is not a regular file."""
     info = _lstat(target)
     if info is None or not stat.S_ISREG(info.st_mode):
         return None
@@ -397,14 +405,67 @@ def scan_skills(root: Path, bot_id: str) -> list[SkillInfo]:
     return infos
 
 
+def scan_shared_skills(root: Path) -> list[SkillInfo]:
+    """Return every shared skill sorted by name, invalid ones included (Spec 39 section 7).
+
+    A link or junction at ``.shared`` or ``skills`` refuses the scan with :class:`BotForbidden`.
+    A skill folder that is a link, or whose ``SKILL.md`` is a link or has more than one hard link,
+    is listed as invalid with the reason.
+    """
+    directory = shared_skills_dir(root)
+    for path in (directory.parent, directory):
+        _refuse_link(path, f"{path.name}/ of the shared skills")
+    try:
+        with os.scandir(directory) as scan:
+            entries = list(scan)
+    except OSError:
+        return []
+    infos: list[SkillInfo] = []
+    for entry in entries:
+        if entry.name.startswith(".") or SKILL_RE.match(entry.name) is None:
+            continue
+        if _is_link_or_junction(Path(entry.path)):
+            infos.append(SkillInfo(name=entry.name, valid=False, problem="symbolic link refused"))
+            continue
+        if not entry.is_dir(follow_symlinks=False):
+            continue
+        try:
+            info = _skill_info_at(confine_shared(root, entry.name, for_write=False), entry.name)
+        except BotForbidden as exc:
+            info = SkillInfo(name=entry.name, valid=False, problem=str(exc))
+        if info is not None:
+            infos.append(info)
+    infos.sort(key=lambda info: info.name)
+    return infos
+
+
+def shared_skill_copies(root: Path) -> list[BuiltinSkill]:
+    """The valid shared skills as the copies :func:`builtin.sync` writes into ``.vt/skills``."""
+    copies: list[BuiltinSkill] = []
+    for info in scan_shared_skills(root):
+        if not info.valid:
+            continue
+        target = confine_shared(root, info.name, for_write=False)
+        try:
+            text = _read_bytes(target).decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        copies.append(
+            BuiltinSkill(name=info.name, description=info.description, text=text, source="shared")
+        )
+    return copies
+
+
 def _role_builtins(root: Path, bot_id: str) -> list[BuiltinSkill]:
     """The built-in skills of the bot's current role (Spec 32 section 6.4)."""
     info = role_of(root, bot_id)
     return builtins_for(info.role, bot_id, info.department if info.role == "head" else None)
 
 
-def _builtin_item(skill: BuiltinSkill) -> dict[str, Any]:
+def _copy_item(skill: BuiltinSkill, replaceable: frozenset[str]) -> dict[str, Any]:
+    """The item of a skill the platform copies into ``.vt/skills``: a built-in or a shared one."""
     raw = skill.text.encode("utf-8")
+    builtin = skill.source == "builtin"
     return {
         "name": skill.name,
         "description": skill.description,
@@ -413,9 +474,20 @@ def _builtin_item(skill: BuiltinSkill) -> dict[str, Any]:
         "updated_at": None,
         "valid": True,
         "problem": None,
-        "builtin": True,
-        "replaces_builtin": False,
+        "builtin": builtin,
+        "replaces_builtin": False if builtin or skill.name not in replaceable else skill.name,
+        "source": skill.source,
+        "path": f".vt/skills/{skill.name}/SKILL.md",
     }
+
+
+def _effective_copies(root: Path, bot_id: str) -> list[BuiltinSkill]:
+    """The built-ins of the role and the shared skills that no own skill of the bot hides."""
+    try:
+        shared = shared_skill_copies(root)
+    except BotForbidden:
+        shared = []
+    return effective_skills(root, bot_id, [*_role_builtins(root, bot_id), *shared])
 
 
 def read_agents_file(root: Path, bot_id: str) -> str | None:
@@ -732,10 +804,10 @@ class BotContent:
             {
                 "name": skill.name,
                 "description": skill.description,
-                "source": "builtin",
+                "source": skill.source,
                 "path": f".vt/skills/{skill.name}/SKILL.md",
             }
-            for skill in effective_builtins(self.root, bot_id, _role_builtins(self.root, bot_id))
+            for skill in _effective_copies(self.root, bot_id)
         )
         skills.sort(key=lambda item: item["name"])
         return {
@@ -748,8 +820,7 @@ class BotContent:
     def skills_list(self, bot_id: str) -> dict[str, Any]:
         """Return ``vt.bots.skills.list.v1`` data, invalid skills and built-ins included."""
         user_skills = scan_skills(self.root, bot_id)
-        role_builtins = _role_builtins(self.root, bot_id)
-        replaceable = {skill.name for skill in role_builtins}
+        replaceable = frozenset(skill.name for skill in _role_builtins(self.root, bot_id))
         items: list[dict[str, Any]] = []
         for info in user_skills:
             item = info.as_item()
@@ -757,41 +828,35 @@ class BotContent:
             item["replaces_builtin"] = info.name if info.name in replaceable else False
             items.append(item)
         items.extend(
-            _builtin_item(skill) for skill in effective_builtins(self.root, bot_id, role_builtins)
+            _copy_item(skill, replaceable) for skill in _effective_copies(self.root, bot_id)
         )
         items.sort(key=lambda item: item["name"])
         return {"bot_id": bot_id, "items": items}
 
     def skills_show(self, bot_id: str, skill: str) -> dict[str, Any]:
-        """Return ``vt.bots.skills.show.v1`` data for one user or built-in skill."""
+        """Return ``vt.bots.skills.show.v1`` data for one own, shared or built-in skill."""
         target = confine(self.root, bot_id, Area.SKILLS, skill, for_write=False)
         info = next(
             (item for item in scan_skills(self.root, bot_id) if item.name == skill),
             None,
         )
         if info is None:
-            builtin = next(
-                (
-                    item
-                    for item in effective_builtins(
-                        self.root, bot_id, _role_builtins(self.root, bot_id)
-                    )
-                    if item.name == skill
-                ),
+            copy = next(
+                (item for item in _effective_copies(self.root, bot_id) if item.name == skill),
                 None,
             )
-            if builtin is None:
+            if copy is None:
                 raise BotInvalid(f"skill '{skill}' of bot '{bot_id}' not found", reason="missing")
-            raw = builtin.text.encode("utf-8")
+            raw = copy.text.encode("utf-8")
             return {
                 "bot_id": bot_id,
                 "name": skill,
-                "description": builtin.description,
-                "text": builtin.text,
+                "description": copy.description,
+                "text": copy.text,
                 "bytes": len(raw),
                 "sha256": _sha256(raw),
                 "updated_at": None,
-                "builtin": True,
+                "builtin": copy.source == "builtin",
             }
         if not info.valid:
             raise BotInvalid(
@@ -856,6 +921,15 @@ class BotContent:
             target = confine(self.root, bot_id, Area.SKILLS, skill, for_write=True)
             info = _lstat(target.parent)
             if info is None or not stat.S_ISDIR(info.st_mode):
+                if any(
+                    item.name == skill and item.source == "shared"
+                    for item in _effective_copies(self.root, bot_id)
+                ):
+                    raise BotInvalid(
+                        f"skill '{skill}' is shared; write a skill with the same name to hide it"
+                        " or delete it with bots shared-skills delete",
+                        reason="shared",
+                    )
                 if any(item.name == skill for item in _role_builtins(self.root, bot_id)):
                     raise BotInvalid(
                         f"skill '{skill}' is built in; "
@@ -1224,5 +1298,7 @@ __all__ = [
     "SkillInfo",
     "read_agent_text",
     "read_memory_text",
+    "scan_shared_skills",
     "scan_skills",
+    "shared_skill_copies",
 ]

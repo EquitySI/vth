@@ -760,10 +760,10 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("chat send", "target"): "a session id or prompt text",
     **{(c, "if_match"): "an etag"
        for c in ("alphas save", "bots agent set", "bots files write", "bots memory set",
-                 "bots skills set", "bots soul set")},
+                 "bots shared-skills set", "bots skills set", "bots soul set")},
     **{(c, "source"): "'-' only: standard input"
-       for c in ("bots agent set", "bots files write", "bots memory set", "bots skills set",
-                 "bots soul set")},
+       for c in ("bots agent set", "bots files write", "bots memory set",
+                 "bots shared-skills set", "bots skills set", "bots soul set")},
     **{(c, p): "below the bot directory: services.bots.paths.confine (Spec 31 section 4.4)"
        for c, p in (("bots files delete", "path"), ("bots files list", "path"),
                     ("bots files read", "path"), ("bots files write", "path"),
