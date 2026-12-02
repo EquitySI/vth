@@ -220,6 +220,14 @@
     "stream": false
   },
   {
+    "name": "bots templates list",
+    "stream": false
+  },
+  {
+    "name": "bots templates show",
+    "stream": false
+  },
+  {
     "name": "chat harnesses",
     "stream": false
   },

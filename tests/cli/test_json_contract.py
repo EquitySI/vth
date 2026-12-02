@@ -509,6 +509,8 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "bots soul set": (("analyst", "-"), "# Soul\n"),
     "bots soul reset": (("analyst",), None),
     "bots profile show": (("analyst",), None),
+    "bots templates list": ((), None),
+    "bots templates show": (("backtester",), None),
     "bots migrate": (("--dry-run",), None),
     "bots skills list": (("analyst",), None),
     "bots skills show": (("analyst", "nope"), None),

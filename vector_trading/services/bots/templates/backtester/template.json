@@ -1,0 +1,9 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "backtester",
+  "version": 1,
+  "name": "Backtester",
+  "description": "Runs backtests, optimizations and robustness checks, and reports what they show.",
+  "platform_access": "read",
+  "skills": ["run-backtest", "walk-forward"]
+}

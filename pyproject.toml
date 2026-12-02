@@ -54,7 +54,13 @@ manifest-path = "crates/vt-py/Cargo.toml"
 module-name = "vector_trading._core"
 python-packages = ["vector_trading"]
 features = ["pyo3/abi3-py311"]
-include = ["vector_trading/ta/__init__.pyi", "vector_trading/profiles/*.yaml"]
+include = [
+    "vector_trading/ta/__init__.pyi",
+    "vector_trading/profiles/*.yaml",
+    "vector_trading/services/bots/templates/*/*.json",
+    "vector_trading/services/bots/templates/*/*.md",
+    "vector_trading/services/bots/templates/*/skills/*/SKILL.md",
+]
 
 [tool.ruff]
 line-length = 100

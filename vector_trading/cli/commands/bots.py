@@ -32,6 +32,7 @@ bots_app = typer.Typer(
 agent_app = typer.Typer(help="The instructions of a bot (AGENTS.md).", no_args_is_help=True)
 soul_app = typer.Typer(help="The soul of a bot (SOUL.md).", no_args_is_help=True)
 profile_app = typer.Typer(help="The profile files and skills of a bot.", no_args_is_help=True)
+templates_app = typer.Typer(help="The templates a bot can start from.", no_args_is_help=True)
 skills_app = typer.Typer(help="The skills of a bot.", no_args_is_help=True)
 memory_app = typer.Typer(help="The memory of a bot.", no_args_is_help=True)
 files_app = typer.Typer(help="The files of a bot.", no_args_is_help=True)
@@ -122,6 +123,7 @@ def _bot_record(info: dict[str, Any]) -> str:
             ("description", info.get("description")),
             ("kind", info.get("kind")),
             ("enabled", info.get("enabled")),
+            ("template", info.get("template")),
             ("department", info.get("department")),
             ("is_head", info.get("is_head")),
             ("harness", harness.get("name")),
@@ -167,6 +169,36 @@ def _profile_text(data: dict[str, Any]) -> str:
     return render.join(head, table)
 
 
+def _templates_text(data: dict[str, Any]) -> str:
+    """The text form of ``vt.bots.templates.v1``: one line per template."""
+    rows = [{**item, "skills": ", ".join(item["skills"])} for item in data["items"]]
+    return render.table(
+        rows,
+        [
+            ("id", "ID", "l"),
+            ("name", "Name", "l"),
+            ("version", "Version", "r"),
+            ("skills", "Skills", "l"),
+            ("description", "Description", "l"),
+        ],
+    )
+
+
+def _template_text(data: dict[str, Any]) -> str:
+    """The text form of ``bots templates show``: the manifest, then the three profile files."""
+    head = render.record(
+        [
+            ("id", data["id"]),
+            ("name", data["name"]),
+            ("version", data["version"]),
+            ("description", data["description"]),
+            ("skills", ", ".join(data["skills"])),
+        ]
+    )
+    files = (("AGENTS.md", "agents_md"), ("SOUL.md", "soul_md"), ("MEMORY.md", "memory_md"))
+    return render.join(head, *(f"--- {label} ---\n{data[key]}" for label, key in files))
+
+
 def _migrate_text(data: dict[str, Any]) -> str:
     """The text form of ``vt.bots.migrate.v1``: one line per step."""
     rows = [{"bot": bot["id"], **step} for bot in data["bots"] for step in bot["steps"]]
@@ -196,6 +228,7 @@ def add(app: typer.Typer) -> None:
     bots_app.add_typer(agent_app, name="agent")
     bots_app.add_typer(soul_app, name="soul")
     bots_app.add_typer(profile_app, name="profile")
+    bots_app.add_typer(templates_app, name="templates")
     bots_app.add_typer(skills_app, name="skills")
     bots_app.add_typer(memory_app, name="memory")
     bots_app.add_typer(files_app, name="files")
@@ -295,15 +328,21 @@ def add(app: typer.Typer) -> None:
             str | None, typer.Option("--reasoning", help="Reasoning effort of the harness.")
         ] = None,
         platform_access: Annotated[
-            str, typer.Option("--platform-access", help="Read-only platform access: read or none.")
-        ] = "read",
+            str | None,
+            typer.Option("--platform-access", help="Read-only platform access: read or none."),
+        ] = None,
         extra_args: Annotated[
             list[str] | None, typer.Option("--arg", help="Extra harness argument (repeat).")
+        ] = None,
+        template: Annotated[
+            str | None,
+            typer.Option("--template", help="Start from this template (vth bots templates list)."),
         ] = None,
     ) -> Result:
         """Create a bot with its directory, its instructions and its memory index."""
         from vector_trading.cli.commands.common import local_program_setting
         from vector_trading.services.bots.authority import authorized
+        from vector_trading.services.bots.template_store import load_template
 
         if extra_args is not None:
             local_program_setting(
@@ -312,6 +351,7 @@ def add(app: typer.Typer) -> None:
                 f"vth bots edit {bot_id} --arg FLAG",
             )  # fmt: skip
 
+        started_from = None if template is None else load_template(template)
         services = _services(env)
         guard = (
             authorized(env.settings.home, "bots create", department, "department")
@@ -329,9 +369,31 @@ def add(app: typer.Typer) -> None:
                 reasoning=reasoning,
                 platform_access=platform_access,
                 extra_args=extra_args,
+                template=started_from,
             )
         info = services.store.info(services.store.get(bot_id))
         return Result("vt.bots.create.v1", info, _bot_record(info))
+
+    # -- templates ----------------------------------------------------------------------------
+
+    @cmd(templates_app, "list", "vt.bots.templates.v1", group="bots templates")
+    def bots_templates_list(env: Env) -> Result:
+        """List the templates that ship with vth."""
+        from vector_trading.services.bots.template_store import list_templates
+
+        items = [template.summary() for template in list_templates()]
+        data = {"items": items, "total": len(items)}
+        return Result("vt.bots.templates.v1", data, lambda: _templates_text(data))
+
+    @cmd(templates_app, "show", "vt.bots.templates.show.v1", group="bots templates")
+    def bots_templates_show(
+        env: Env, template_id: Annotated[str, typer.Argument(help="Template id.")]
+    ) -> Result:
+        """Show one template: its manifest and its AGENTS.md, SOUL.md and MEMORY.md."""
+        from vector_trading.services.bots.template_store import load_template
+
+        data = load_template(template_id).detail()
+        return Result("vt.bots.templates.show.v1", data, lambda: _template_text(data))
 
     # -- edit ---------------------------------------------------------------------------------
 

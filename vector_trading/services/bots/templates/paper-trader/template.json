@@ -1,0 +1,9 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "paper-trader",
+  "version": 1,
+  "name": "Paper Trader",
+  "description": "Watches paper trading sessions and proposes commands for the person to run.",
+  "platform_access": "read",
+  "skills": ["paper-status"]
+}

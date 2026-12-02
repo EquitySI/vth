@@ -361,6 +361,8 @@ REFUSED: frozenset[str] = frozenset(
         "bots soul set",
         "bots soul reset",
         "bots profile show",
+        "bots templates list",
+        "bots templates show",
         "bots migrate",
         "bots skills list",
         "bots skills show",

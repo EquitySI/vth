@@ -57,12 +57,14 @@ _SCHEDULE_USER_PATHS: Final = frozenset(
 )
 
 #: Rules a non-Father bot may always run on its own bot id and its own chats (Spec 31 section 5.2,
-#: Spec 32 section 5.3).
+#: Spec 32 section 5.3), and the two read-only template commands, which show package texts only.
 BOT_SELF: Mapping[str, Rule] = {
     "bots show": Rule("bots show", 1, 1, {}, bound_positional=0),
     "bots agent show": Rule("bots agent show", 1, 1, {}, bound_positional=0),
     "bots soul show": Rule("bots soul show", 1, 1, {}, bound_positional=0),
     "bots profile show": Rule("bots profile show", 1, 1, {}, bound_positional=0),
+    "bots templates list": Rule("bots templates list", 0, 0, {}),
+    "bots templates show": Rule("bots templates show", 1, 1, {}),
     "bots skills list": Rule("bots skills list", 1, 1, {}, bound_positional=0),
     "bots skills show": Rule("bots skills show", 2, 2, {}, bound_positional=0),
     "bots skills set": Rule(
@@ -263,6 +265,8 @@ HEAD: Mapping[str, HeadRule] = {
         Rule("bots profile show", 1, 1, {}),
         positional=BIND_SELF_OR_MEMBER,
     ),
+    "bots templates list": HeadRule(Rule("bots templates list", 0, 0, {})),
+    "bots templates show": HeadRule(Rule("bots templates show", 1, 1, {})),
     "bots skills list": HeadRule(
         Rule("bots skills list", 1, 1, {}),
         positional=BIND_SELF_OR_MEMBER,
@@ -327,6 +331,7 @@ HEAD: Mapping[str, HeadRule] = {
                 "--harness": "str",
                 "--model": "str",
                 "--reasoning": "str",
+                "--template": "str",
             },
         ),
         option_binds=(("--department", BIND_DEPARTMENT),),
@@ -616,6 +621,8 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "bots soul reset",
         "bots soul set",
         "bots soul show",
+        "bots templates list",
+        "bots templates show",
         "chat harnesses",
         "chat harnesses list",
         "chat models",

@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from vector_trading.services.bots._lock import bots_lock, is_locked
 from vector_trading.services.bots.atomic import atomic_write
@@ -77,6 +77,9 @@ from vector_trading.services.bots.paths import (
     runs_file,
     schedule_file,
 )
+
+if TYPE_CHECKING:
+    from vector_trading.services.bots.template_store import Template
 
 MAX_BOTS_BESIDES_FATHER: Final = 100
 MAX_MEMORY_FILES: Final = 100
@@ -496,16 +499,29 @@ class BotStore:
         harness: str | None = None,
         model: str | None = None,
         reasoning: str | None = None,
-        platform_access: str = "read",
+        platform_access: str | None = None,
         extra_args: Sequence[str] | None = None,
+        template: Template | None = None,
     ) -> dict[str, Any]:
-        """Create a bot from the options of ``bots create`` (Spec 31 section 7.3)."""
+        """Create a bot from the options of ``bots create`` (Spec 31 section 7.3).
+
+        With ``template`` the bot starts from its files, and its name, description and platform
+        access default to the manifest; an option that is given wins (Spec 39 section 6).
+        """
         check_bot_id(bot_id, creating=True)
-        display_name = default_name(bot_id) if name is None else check_name(name)
-        bot_description = "" if description is None else check_description(description)
+        if name is not None:
+            display_name = check_name(name)
+        else:
+            display_name = default_name(bot_id) if template is None else template.name
+        if description is not None:
+            bot_description = check_description(description)
+        else:
+            bot_description = "" if template is None else template.description
         harness_name = check_harness_name(harness)
         model_value = check_harness_model(model)
         reasoning_value = check_harness_reasoning(reasoning)
+        if platform_access is None:
+            platform_access = "read" if template is None else template.platform_access
         access = check_platform_access(platform_access)
         args = check_extra_args(extra_args)
         departments = self._departments
@@ -550,7 +566,7 @@ class BotStore:
             self._remove_path(runs_file(self.root, bot_id))
             self._remove_path(lock_path(self.root, f"run-{bot_id}"))
             try:
-                self._write_new_bot(temporary, bot)
+                self._write_new_bot(temporary, bot, template)
                 try:
                     os.rename(temporary, target)
                 except OSError as exc:
@@ -565,24 +581,44 @@ class BotStore:
         self._audit("bots create", bot_id)
         return self.info(self.get(bot_id))
 
-    def _write_new_bot(self, directory: Path, bot: Bot) -> None:
+    def _write_new_bot(self, directory: Path, bot: Bot, template: Template | None) -> None:
         directory.mkdir(mode=0o700)
         if os.name == "posix":
             with contextlib.suppress(OSError):
                 directory.chmod(0o700)
         atomic_write(directory / "bot.json", dump_bot(bot))
-        agent_text = BOT_AGENT_MD.format(
-            name=bot.name,
-            description=bot.description or DEFAULT_DESCRIPTION,
-        )
+        if template is None:
+            agent_text = BOT_AGENT_MD.format(
+                name=bot.name,
+                description=bot.description or DEFAULT_DESCRIPTION,
+            )
+            soul_text, memory_text = DEFAULT_SOUL_MD, MEMORY_INDEX
+        else:
+            agent_text, soul_text = template.agents_md, template.soul_md
+            memory_text = MEMORY_INDEX if template.memory_md is None else template.memory_md
         atomic_write(directory / AGENTS_FILE, agent_text.encode("utf-8"))
-        atomic_write(directory / SOUL_FILE, DEFAULT_SOUL_MD.encode("utf-8"))
-        atomic_write(directory / MEMORY_INDEX_FILE, MEMORY_INDEX.encode("utf-8"))
+        atomic_write(directory / SOUL_FILE, soul_text.encode("utf-8"))
+        atomic_write(directory / MEMORY_INDEX_FILE, memory_text.encode("utf-8"))
         (directory / "memory").mkdir(mode=0o700)
         agents_dir = directory / SKILLS_PARTS[0]
         agents_dir.mkdir(mode=0o700)
-        (agents_dir / SKILLS_PARTS[1]).mkdir(mode=0o700)
+        skills_dir = agents_dir / SKILLS_PARTS[1]
+        skills_dir.mkdir(mode=0o700)
         (directory / "files").mkdir(mode=0o700)
+        if template is not None:
+            for skill, text in template.skills:
+                (skills_dir / skill).mkdir(mode=0o700)
+                atomic_write(skills_dir / skill / "SKILL.md", text.encode("utf-8"))
+            (directory / ".vt").mkdir(mode=0o700)
+            origin = {
+                "schema": ORIGIN_SCHEMA,
+                "template": template.id,
+                "template_version": template.version,
+            }
+            atomic_write(
+                directory / ".vt" / "origin.json",
+                (json.dumps(origin, indent=2) + "\n").encode("utf-8"),
+            )
 
     def edit(
         self,

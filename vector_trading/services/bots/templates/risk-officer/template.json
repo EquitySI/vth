@@ -1,0 +1,9 @@
+{
+  "schema": "vt.bot_template.v1",
+  "id": "risk-officer",
+  "version": 1,
+  "name": "Risk Officer",
+  "description": "Reviews drawdown, exposure and risk settings of runs and profiles; read only.",
+  "platform_access": "read",
+  "skills": ["risk-review"]
+}
