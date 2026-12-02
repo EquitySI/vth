@@ -360,6 +360,24 @@ def test_bot_scope_platform_access_none_refuses_with_access(argv: list[str]) -> 
             "'chat search' is not allowed for bot 'analyst' (command)",
         ),
         (
+            ["chat", "sessions", "home", "--bot", "analyst"],
+            "chat sessions home",
+            "command",
+            "'chat sessions home' is not allowed for bot 'analyst' (command)",
+        ),
+        (
+            ["chat", "sessions", "renew", "--bot", "analyst"],
+            "chat sessions renew",
+            "command",
+            "'chat sessions renew' is not allowed for bot 'analyst' (command)",
+        ),
+        (
+            ["chat", "sessions", "harness", "s_1", "--harness", "qwen"],
+            "chat sessions harness",
+            "command",
+            "'chat sessions harness' is not allowed for bot 'analyst' (command)",
+        ),
+        (
             ["runs", "delete", "r_1"],
             "runs delete",
             "command",
@@ -660,6 +678,27 @@ def test_father_scope_allowed_commands(
             "command",
             None,
             "'chat harnesses set' is not allowed for bot 'father' (command)",
+        ),
+        (
+            ["chat", "sessions", "home", "--bot", "analyst"],
+            "chat sessions home",
+            "command",
+            None,
+            "'chat sessions home' is not allowed for bot 'father' (command)",
+        ),
+        (
+            ["chat", "sessions", "renew", "--bot", "analyst", "--if-home", "s_1"],
+            "chat sessions renew",
+            "command",
+            None,
+            "'chat sessions renew' is not allowed for bot 'father' (command)",
+        ),
+        (
+            ["chat", "sessions", "harness", "s_1", "--harness", "qwen"],
+            "chat sessions harness",
+            "command",
+            None,
+            "'chat sessions harness' is not allowed for bot 'father' (command)",
         ),
         (
             ["data", "inspect", "/nonexistent/a.parquet"],

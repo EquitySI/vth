@@ -236,6 +236,14 @@
     "stream": false
   },
   {
+    "name": "chat sessions harness",
+    "stream": false
+  },
+  {
+    "name": "chat sessions home",
+    "stream": false
+  },
+  {
     "name": "chat sessions list",
     "stream": false
   },
@@ -245,6 +253,10 @@
   },
   {
     "name": "chat sessions rename",
+    "stream": false
+  },
+  {
+    "name": "chat sessions renew",
     "stream": false
   },
   {
