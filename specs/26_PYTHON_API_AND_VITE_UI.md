@@ -711,6 +711,44 @@ These checks are static (`ast`); the authoritative proof of causality is still t
   the profile's currency (2,000,000,000 for VND, otherwise 10,000): one VN30 contract is about 180
   million VND, so the default capital of a crypto account would never trade it.
 
+#### 9.2.2 Bot Dock
+
+A panel on the right of every page and of the desktop app, except `/setup`. It talks to one bot at a time
+and sends nothing the person did not type except the page address, when the switch is on. There is no new
+HTTP route: every call is a gateway argv through `run` and `stream` (`web/src/api/dock.ts`), and the
+desktop spawns the same argv.
+
+* **Layout:** the rail, `<main>` and the dock. The top bar shows the page address (path and query) as a pill
+  that copies it. Below 900 px the dock opens as a full-width sheet. The width is dragged at the left edge.
+* **Nav section "Bots":** the chief first, then the others by name; a row shows the avatar, the name and
+  the title of the bot's newest session (one `chat sessions list --limit 100`), and a dot while this tab runs
+  a turn. A disabled bot is muted. A click opens the dock on that bot; while a turn runs, the other rows and
+  the session picker are closed.
+* **Header:** the bot, the session picker (Home first, the other sessions newest first, then **History** for
+  the sessions of earlier Homes, which have `home_until`) and a link to the bot's workspace.
+* **Toolbar:** harness, model and reasoning pills call `chat sessions harness`; a new harness starts a new
+  conversation and the dock says that it does not see the earlier messages. **New session** calls
+  `chat sessions new --bot`. **Renew Home** asks for confirmation and calls `chat sessions renew --bot --if-home`;
+  a `BOT_CONFLICT` (another tab renewed first) is shown and the Home is read again.
+* **Feed and composer:** the transcript, with a **context card** on each user message that was sent with page
+  context ("Context sent to `<harness>`": the page address and the summary lines; it opens to the exact block
+  that was sent). The composer says `Context: <address> · sent to <harness>` before sending, and has a
+  **Send page context** switch, on by default. A turn is `chat send [--context-url <path?query>] -- <session>
+  <text>`; the stored user message is the text as typed (Spec 29 section 6.3).
+* **What the page sends:** only the path and the keys `run` and `session` of the query, percent-encoded to
+  the characters `--context-url` accepts. A page it cannot name (a dot segment, more than 2,048 characters)
+  sends no context.
+* **State:** `localStorage` key `vt-dock` holds `{open, width, bot, sessionByBot, sendContext}`; reading and
+  writing are in try/catch like `vt-rail`, so a browser without storage still works for the page's lifetime.
+  Server state is in the TanStack Query keys `["bots"]`, `["chat-home", bot]`, `["chat-sessions", bot]`,
+  `["chat-session", id]` and `["chat-harnesses"]`. The dock never changes the page address.
+* **Page addresses:** the objects the server reads for context have an address: `/alphas/:name`, `/runs/:id`,
+  `/optimize/:id`, `/datasets/:id` and `/bots/:id`; Studio writes `?run=<id>` (with `replace`) when a
+  backtest finishes and shows that run when it opens with one, and Paper writes `?session=<id>` from
+  `paper status`.
+* **Tests:** `web/tests/dock.test.tsx` and `web/tests/page-urls.test.tsx` (Vitest), and `web/e2e/dock.spec.ts`
+  (Playwright, through `make web-e2e`, which starts its own server on a temporary home with a fake `claude`).
+
 ### 9.3 Alpha Studio
 
 ```
@@ -754,9 +792,13 @@ web/
 │   ├── editor/         # Monaco setup, completion/hover/signature providers, markers
 │   ├── features/       # alphas, runs, datasets, profiles, optimize, jobs
 │   ├── components/     # Chart, MetricsGrid, DataTable, ParamForm, JobProgress
+│   │   └── dock/       # Bot Dock: BotDock, DockNavBots, SessionPicker, DockToolbar, ContextCard, useDockState, usePageContext
 │   └── styles/
-└── tests/  e2e/
+└── tests/  e2e/        # e2e/dock.spec.ts runs through `make web-e2e` (scripts/web_e2e.py)
 ```
+
+`web/src/api/dock.ts` and `dock-types.ts` hold the commands and types of the dock (`sessionHome`,
+`sessionRenew`, `sessionHarness`, `sessionsForBots`, `sendDockTurn`).
 
 The built app (`web/dist`) is served by the FastAPI process (`StaticMount`) so a user runs one command:
 `vth serve` (or `uvicorn vector_trading.server.app:create_app --factory`). In development Vite runs on

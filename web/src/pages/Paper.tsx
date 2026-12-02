@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pause, Play, Square } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { errorText } from "../api/client";
 import { paperControl, paperTable, startPaper } from "../api/commands";
 import { useAlphas, useDatasets, usePaperStatus, useProfiles } from "../api/hooks";
@@ -33,6 +34,17 @@ export function Paper() {
   const [fresh, setFresh] = useState(false);
   const [risk, setRisk] = useState<RiskForm>({});
   const [error, setError] = useState("");
+
+  // The address names the session this page shows, so the dock can send it as context.
+  const [query, setQuery] = useSearchParams();
+  const sessionId = status.data?.session?.id;
+  useEffect(() => {
+    if (sessionId && query.get("session") !== sessionId) {
+      const next = new URLSearchParams(query);
+      next.set("session", sessionId);
+      setQuery(next, { replace: true });
+    }
+  }, [sessionId, query, setQuery]);
 
   const running = jobs.find((j) => j.kind === "paper" && (j.state === "running" || j.state === "queued"));
   const data = status.data;

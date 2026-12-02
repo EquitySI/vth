@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Bot, BookOpen,
   Code2, Database, FlaskConical, History, Home, Layers, Link2, Monitor, Moon, Network, PanelLeftClose, PanelLeftOpen, RefreshCw,
-  Plug, Puzzle, Radio, SlidersHorizontal, Sun, ArrowUpCircle,
+  Plug, Puzzle, Radio, SlidersHorizontal, Sun, ArrowUpCircle, Link as LinkIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
@@ -13,6 +13,10 @@ import { LOCALES, useI18n, type Locale, type MessageKey } from "../lib/i18n";
 import { useThemePref, type Pref } from "../lib/theme";
 import { JobsTray } from "./JobsTray";
 import { UpdateDialog, useInstalling, useUpdateCheck } from "./UpdateDialog";
+import { BotDock } from "./dock/BotDock";
+import { DockNavBots } from "./dock/DockNavBots";
+import { useDockState } from "./dock/useDockState";
+import { usePageContext } from "./dock/usePageContext";
 
 const NAV: { to: string; label: MessageKey; icon: typeof Home }[] = [
   { to: "/", label: "nav.overview", icon: Home },
@@ -47,6 +51,28 @@ const useClock = () => {
   return now.toLocaleTimeString("en-GB");
 };
 
+/** The address of the page, path and query: the part the dock sends as context. A click copies it. */
+function PageUrl() {
+  const { t } = useI18n();
+  const { url } = usePageContext();
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <button type="button" className="chip max-w-[26rem] min-w-0 font-mono" title={t("dock.copyUrl")} aria-label={t("dock.copyUrl")} onClick={() => void copy()} data-testid="page-url">
+      <LinkIcon size={11} className="shrink-0" />
+      <span className="truncate">{copied ? t("common.copied") : url}</span>
+    </button>
+  );
+}
+
 function TopBar() {
   const jobs = useJobs();
   const qc = useQueryClient();
@@ -69,6 +95,7 @@ function TopBar() {
     <>
     <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-bg/90 px-6 py-2.5 backdrop-blur">
       <div className="min-w-0 flex-1 truncate text-muted">{here ? t(here.label) : "Vector Trading Harness"}</div>
+      <PageUrl />
       <span className="chip" title={t("topbar.pbtAnswers")}><i className={`swatch !mr-0 ${health.isError ? "bg-bad" : "bg-good"}`} style={{ borderRadius: 99 }} /> {health.isError ? t("topbar.offline") : "vth"}</span>
       <button
         className={`chip ${newer || installing ? "on" : ""}`}
@@ -102,6 +129,12 @@ export function Layout() {
   const { t } = useI18n();
   const [slim, setSlim] = useState(() => { try { return localStorage.getItem("vt-rail") === "slim"; } catch { return false; } });
   const toggle = () => { setSlim(!slim); try { localStorage.setItem("vt-rail", slim ? "wide" : "slim"); } catch { /* ignore */ } };
+  const loc = useLocation();
+  const page = usePageContext();
+  const [dock, patchDock] = useDockState();
+  const [busyBot, setBusyBot] = useState<string | null>(null);
+  // Setup runs before the CLI is ready, so there is nothing to talk to yet.
+  const showDock = loc.pathname !== "/setup";
   return (
     <div className="flex h-full">
       <nav className={`flex shrink-0 flex-col overflow-auto border-r border-line bg-panel p-2.5 transition-[width] ${slim ? "w-[58px]" : "w-52"}`}>
@@ -120,12 +153,14 @@ export function Layout() {
             <Icon size={15} /> {!slim && t(label)}
           </NavLink>
         ))}
+        {showDock && <DockNavBots slim={slim} active={dock.open ? dock.bot : null} busyBot={busyBot} onOpen={(bot) => patchDock({ open: true, bot })} />}
         {!slim && <JobsTray />}
       </nav>
       <main className="min-w-0 flex-1 overflow-auto">
         <TopBar />
         <Outlet />
       </main>
+      {showDock && <BotDock state={dock} patch={patchDock} page={page} onBusyChange={setBusyBot} />}
     </div>
   );
 }
