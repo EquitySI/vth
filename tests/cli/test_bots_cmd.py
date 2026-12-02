@@ -25,6 +25,7 @@ BOT_INFO_FIELDS = {
     "dir",
     "created_at",
     "updated_at",
+    "template",
     "stats",
 }
 
@@ -587,7 +588,7 @@ def test_bots_skills_set_refuses_a_broken_front_matter(pbt: Callable[..., Out]) 
 
 def test_bots_skills_list_reports_an_invalid_skill(pbt: Callable[..., Out], home: Path) -> None:
     make_bot(pbt, "analyst")
-    directory = home / "bots" / "analyst" / "skills" / "broken"
+    directory = home / "bots" / "analyst" / ".agents" / "skills" / "broken"
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "SKILL.md").write_text("no front matter\n", encoding="utf-8")
 
@@ -831,7 +832,7 @@ def test_bots_list_creates_the_father_on_a_fresh_home(pbt: Callable[..., Out], h
 
     assert result["ok"] is True
     assert result["schema"] == "vt.bots.list.v1"
-    assert (home / "bots" / "father" / "AGENT.md").is_file()
+    assert (home / "bots" / "father" / "AGENTS.md").is_file()
     assert (home / "bots" / "father" / "bot.json").is_file()
 
 

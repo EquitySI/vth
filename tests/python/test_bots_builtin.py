@@ -134,7 +134,7 @@ def test_builtins_for_each_role_replaces_the_placeholders() -> None:
 
 def test_a_user_skill_replaces_a_builtin(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    skills = store.root / "analyst" / "skills"
+    skills = store.root / "analyst" / ".agents" / "skills"
     assert [
         skill.name
         for skill in effective_builtins(
