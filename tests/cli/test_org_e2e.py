@@ -331,7 +331,7 @@ def test_org_e2e_head_creates_schedule_run_pause_and_demotion(tmp_path: Path) ->
     assert runs["items"][0]["status"] == "ok"
     assert runs["items"][0]["session_id"] == sessions["items"][0]["id"]
 
-    memory = (home / "bots" / "helper" / "memory" / "MEMORY.md").read_text(encoding="utf-8")
+    memory = (home / "bots" / "helper" / "MEMORY.md").read_text(encoding="utf-8")
     assert "daily done" in memory
 
     audit = _audit(home)

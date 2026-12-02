@@ -70,6 +70,8 @@ D-69), the web UI and the desktop app (same React build), and the mobile app (wa
 
 > Amended by Spec 32: new platform-owned paths `<home>/bots/.schedules/` and `<bot>/.vt/skills/` ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) sections 6.1 and 7.1).
 
+> Amended by Spec 39: the bot directory is the profile folder of layout 2. `AGENT.md` becomes `AGENTS.md` (the user part, then a generated tail), `skills/` becomes `.agents/skills/`, `memory/MEMORY.md` becomes `MEMORY.md`, and `SOUL.md` is new; a home of layout 1 is migrated by itself ([Spec 39](39_BOT_DOCK.md) sections 1 to 3). The tree below is layout 1.
+
 ```text
 <home>/bots/
   departments.json                 # all departments, their order, members and heads (2.4)
@@ -204,6 +206,8 @@ A missing file means "no departments". A file that is not valid JSON or has anot
 
 ### 2.5 `AGENT.md`
 
+> Amended by Spec 39: the text is the user part of `AGENTS.md` ([Spec 39](39_BOT_DOCK.md) section 2.1); `bots agent show|set|reset` act on it.
+
 UTF-8 Markdown, at most 64 KiB (65 536 bytes), no NUL byte. The text people (and the Father) write to
 say who the bot is and how it works. Never parsed. Created at bot creation with the default text of
 section 3.2 (Father: 3.1).
@@ -223,6 +227,8 @@ section 3.2 (Father: 3.1).
   (section 7.2) happens inside it. Reads take no lock.
 
 ### 2.7 Skills: `skills/<skill>/SKILL.md`
+
+> Amended by Spec 39: the skills live in `.agents/skills/<skill>/SKILL.md` ([Spec 39](39_BOT_DOCK.md) section 2.5); the format and limits below are unchanged.
 
 ```markdown
 ---
@@ -247,6 +253,8 @@ description: Write the weekly report of the research runs into files/reports/.
   problem text, instead of failing the whole list.
 
 ### 2.8 Memory: `memory/`
+
+> Amended by Spec 39: the index `MEMORY.md` is at the bot root; the notes stay in `memory/` ([Spec 39](39_BOT_DOCK.md) section 2.5).
 
 - Files directly in `memory/` (no sub-directories), names matching `^[a-z0-9][a-z0-9._-]{0,63}\.md$`.
 - `MEMORY.md` is the index, created empty-with-heading at bot creation (`# Memory\n`) and cannot be
@@ -358,8 +366,9 @@ Add `--json` to read results as data. Errors print `Error [CODE]: message`.
 
 ### 3.2 A new bot
 
-`bots create` writes `bot.json` (from the options), `AGENT.md`, `memory/MEMORY.md` (`# Memory\n`),
-and the empty directories `skills/` and `files/`. Default `AGENT.md` (exact template,
+`bots create` writes `bot.json` (from the options), `AGENTS.md`, `SOUL.md`, `MEMORY.md` (`# Memory\n`),
+and the empty directories `memory/`, `.agents/skills/` and `files/` ([Spec 39](39_BOT_DOCK.md)
+section 1). Default `AGENTS.md` user part (exact template,
 `defaults.py: BOT_AGENT_MD`, `{name}` and `{description}` replaced; an empty description becomes
 `Describe what this bot does, who it works for and how it should answer.`):
 
@@ -369,9 +378,9 @@ and the empty directories `skills/` and `files/`. Default `AGENT.md` (exact temp
 {description}
 
 ## How you work
-- Keep your notes in memory/ and add a line to memory/MEMORY.md for each thing worth remembering.
+- Keep your notes in memory/ and add a line to MEMORY.md for each thing worth remembering.
 - Put the files you make in files/.
-- Write a skill in skills/<name>/SKILL.md for a task you repeat.
+- Write a skill in .agents/skills/<name>/SKILL.md for a task you repeat.
 ```
 
 ---
@@ -665,6 +674,8 @@ def list_sessions(self, limit: int = 100, bot_id: str | None = None) -> list[Ses
 ### 6.2 Instructions reach the harness through its own instruction file
 
 > Amended by Spec 32: rendering by role, a Department section for heads, built-in skills and new platform texts ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 6).
+
+> Amended by Spec 39: the generated text is the tail of `AGENTS.md` below one marker line, and `CLAUDE.md` and `QWEN.md` are the copy marker line plus a copy of `AGENTS.md`. The markers, the tail sections and the platform texts are in [Spec 39](39_BOT_DOCK.md) section 2; they replace the `MARKER`, the layout and the platform texts below.
 
 The user's text is passed **unchanged** to the harness (Spec 29 section 6): no prefix, no
 template, no system prompt. Instead, before each turn, the platform writes the harness's

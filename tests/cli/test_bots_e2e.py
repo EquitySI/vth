@@ -188,7 +188,7 @@ def test_chat_with_a_bot_runs_pbt_under_the_bot_scope(tmp_path: Path) -> None:
     append, show_father, delete_run = record["calls"]
     assert append["argv"] == ["bots", "memory", "append", "analyst", "--", "note"]
     assert append["returncode"] == 0, append["stderr"]
-    memory = (bot_dir / "memory" / "MEMORY.md").read_text(encoding="utf-8")
+    memory = (bot_dir / "MEMORY.md").read_text(encoding="utf-8")
     assert "note" in memory
 
     for call, reason in ((show_father, "bound"), (delete_run, "command")):

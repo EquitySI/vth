@@ -233,13 +233,13 @@ def test_ensure_father_creates_the_exact_default_files(tmp_path: Path) -> None:
     store.ensure_father()
     father = _father(tmp_path)
 
-    assert (father / "AGENT.md").read_text(encoding="utf-8") == CHIEF_AGENT_MD
-    assert not (father / "skills" / "manage-bots").exists()
-    assert not (father / "skills" / "platform").exists()
-    assert (father / "memory" / "MEMORY.md").read_text(encoding="utf-8") == MEMORY_INDEX
+    assert (father / "AGENTS.md").read_text(encoding="utf-8") == CHIEF_AGENT_MD
+    assert not (father / ".agents" / "skills" / "manage-bots").exists()
+    assert not (father / ".agents" / "skills" / "platform").exists()
+    assert (father / "MEMORY.md").read_text(encoding="utf-8") == MEMORY_INDEX
     assert (father / "files").is_dir()
-    assert (father / "skills").is_dir()
-    assert list((father / "skills").iterdir()) == []
+    assert (father / ".agents" / "skills").is_dir()
+    assert list((father / ".agents" / "skills").iterdir()) == []
 
     payload = _read_json(father / "bot.json")
     assert list(payload) == BOT_JSON_FIELDS
@@ -260,7 +260,7 @@ def test_ensure_father_creates_the_exact_default_files(tmp_path: Path) -> None:
 
     if os.name == "posix":
         assert stat.S_IMODE(father.stat().st_mode) == 0o700
-        assert stat.S_IMODE((father / "AGENT.md").stat().st_mode) == 0o600
+        assert stat.S_IMODE((father / "AGENTS.md").stat().st_mode) == 0o600
         assert stat.S_IMODE((father / "bot.json").stat().st_mode) == 0o600
 
     info = store.info(store.get("father"))
@@ -277,6 +277,7 @@ def test_ensure_father_creates_the_exact_default_files(tmp_path: Path) -> None:
         "dir": "bots/father",
         "created_at": "2026-11-22T05:00:00Z",
         "updated_at": "2026-11-22T05:00:00Z",
+        "template": None,
         "stats": {
             "skills": 0,
             "memory_files": 1,
@@ -293,15 +294,15 @@ def test_ensure_father_never_overwrites_existing_files(tmp_path: Path) -> None:
     store = _store(tmp_path, clock)
     store.ensure_father()
     father = _father(tmp_path)
-    (father / "AGENT.md").write_text("my instructions\n", encoding="utf-8")
-    skill = father / "skills" / "platform" / "SKILL.md"
+    (father / "AGENTS.md").write_text("my instructions\n", encoding="utf-8")
+    skill = father / ".agents" / "skills" / "platform" / "SKILL.md"
     skill.parent.mkdir()
     skill.write_text("my platform skill\n", encoding="utf-8")
     clock.moment = FIXED.replace(minute=10)
     store.edit("father", description="My father")
     store.ensure_father()
 
-    assert (father / "AGENT.md").read_text(encoding="utf-8") == "my instructions\n"
+    assert (father / "AGENTS.md").read_text(encoding="utf-8") == "my instructions\n"
     assert skill.read_text(encoding="utf-8") == "my platform skill\n"
     assert store.get("father").description == "My father"
     assert store.get("father").updated_at == "2026-11-22T05:10:00Z"
@@ -337,9 +338,9 @@ def _make_version_one_father(father: Path) -> None:
     payload["created_at"] = "2026-01-02T03:04:05Z"
     payload["updated_at"] = "2026-01-02T03:04:05Z"
     _write_json(father / "bot.json", payload)
-    (father / "AGENT.md").write_text(FATHER_AGENT_MD_V1, encoding="utf-8")
+    (father / "AGENTS.md").write_text(FATHER_AGENT_MD_V1, encoding="utf-8")
     for name, text in LEGACY_FATHER_SKILLS.items():
-        directory = father / "skills" / name
+        directory = father / ".agents" / "skills" / name
         directory.mkdir()
         (directory / "SKILL.md").write_text(text, encoding="utf-8")
 
@@ -365,10 +366,10 @@ def test_ensure_father_upgrades_the_unchanged_version_1_texts(tmp_path: Path) ->
         "reasoning": "high",
         "extra_args": ["--x"],
     }
-    assert (father / "AGENT.md").read_text(encoding="utf-8") == CHIEF_AGENT_MD
-    assert not (father / "skills" / "manage-bots").exists()
-    assert not (father / "skills" / "platform").exists()
-    assert list((father / "skills").iterdir()) == []
+    assert (father / "AGENTS.md").read_text(encoding="utf-8") == CHIEF_AGENT_MD
+    assert not (father / ".agents" / "skills" / "manage-bots").exists()
+    assert not (father / ".agents" / "skills" / "platform").exists()
+    assert list((father / ".agents" / "skills").iterdir()) == []
 
 
 def test_ensure_father_upgrades_each_step_independently(tmp_path: Path) -> None:
@@ -379,14 +380,14 @@ def test_ensure_father_upgrades_each_step_independently(tmp_path: Path) -> None:
     payload["name"] = FATHER_NAME_V1
     payload["description"] = FATHER_DESCRIPTION_V1
     _write_json(father / "bot.json", payload)
-    (father / "AGENT.md").write_text("my own instructions\n", encoding="utf-8")
+    (father / "AGENTS.md").write_text("my own instructions\n", encoding="utf-8")
 
     store.ensure_father()
 
     upgraded = _read_json(father / "bot.json")
     assert upgraded["name"] == CHIEF_NAME
     assert upgraded["description"] == CHIEF_DESCRIPTION
-    assert (father / "AGENT.md").read_text(encoding="utf-8") == "my own instructions\n"
+    assert (father / "AGENTS.md").read_text(encoding="utf-8") == "my own instructions\n"
 
 
 def test_ensure_father_keeps_the_changed_version_1_content(tmp_path: Path) -> None:
@@ -397,13 +398,13 @@ def test_ensure_father_keeps_the_changed_version_1_content(tmp_path: Path) -> No
     payload["name"] = FATHER_NAME_V1
     payload["description"] = "Written by the user."
     _write_json(father / "bot.json", payload)
-    (father / "AGENT.md").write_text(FATHER_AGENT_MD_V1 + "\nextra\n", encoding="utf-8")
-    edited = father / "skills" / "platform"
+    (father / "AGENTS.md").write_text(FATHER_AGENT_MD_V1 + "\nextra\n", encoding="utf-8")
+    edited = father / ".agents" / "skills" / "platform"
     edited.mkdir()
     (edited / "SKILL.md").write_text(
         LEGACY_FATHER_SKILLS["platform"] + "\nextra\n", encoding="utf-8"
     )
-    extended = father / "skills" / "manage-bots"
+    extended = father / ".agents" / "skills" / "manage-bots"
     extended.mkdir()
     (extended / "SKILL.md").write_text(LEGACY_FATHER_SKILLS["manage-bots"], encoding="utf-8")
     (extended / "notes.txt").write_text("kept\n", encoding="utf-8")
@@ -413,7 +414,7 @@ def test_ensure_father_keeps_the_changed_version_1_content(tmp_path: Path) -> No
     kept = _read_json(father / "bot.json")
     assert kept["name"] == FATHER_NAME_V1
     assert kept["description"] == "Written by the user."
-    assert (father / "AGENT.md").read_text(encoding="utf-8").startswith(FATHER_AGENT_MD_V1)
+    assert (father / "AGENTS.md").read_text(encoding="utf-8").startswith(FATHER_AGENT_MD_V1)
     assert (edited / "SKILL.md").read_text(encoding="utf-8").endswith("\nextra\n")
     assert extended.is_dir()
     assert (extended / "notes.txt").read_text(encoding="utf-8") == "kept\n"
@@ -426,15 +427,15 @@ def test_ensure_father_upgrades_the_unchanged_version_2_agent_md_once(
     store = _store(tmp_path, clock)
     store.ensure_father()
     father = _father(tmp_path)
-    (father / "AGENT.md").write_text(CHIEF_AGENT_MD_V2, encoding="utf-8")
+    (father / "AGENTS.md").write_text(CHIEF_AGENT_MD_V2, encoding="utf-8")
     before = _read_json(father / "bot.json")
     clock.moment = FIXED.replace(minute=10)
 
     store.ensure_father()
 
-    assert (father / "AGENT.md").read_bytes() == CHIEF_AGENT_MD.encode("utf-8")
+    assert (father / "AGENTS.md").read_bytes() == CHIEF_AGENT_MD.encode("utf-8")
     assert _read_json(father / "bot.json") == before
-    assert list((father / "skills").iterdir()) == []
+    assert list((father / ".agents" / "skills").iterdir()) == []
     assert not (tmp_path / "bots" / "audit.log").exists()
 
     writes: list[Path] = []
@@ -444,7 +445,7 @@ def test_ensure_father_upgrades_the_unchanged_version_2_agent_md_once(
     )
     store.ensure_father()
     assert writes == []
-    assert (father / "AGENT.md").read_bytes() == CHIEF_AGENT_MD.encode("utf-8")
+    assert (father / "AGENTS.md").read_bytes() == CHIEF_AGENT_MD.encode("utf-8")
 
 
 @pytest.mark.parametrize(
@@ -460,11 +461,11 @@ def test_ensure_father_keeps_an_edited_version_2_agent_md(tmp_path: Path, edited
     store = _store(tmp_path)
     store.ensure_father()
     father = _father(tmp_path)
-    (father / "AGENT.md").write_bytes(edited.encode("utf-8"))
+    (father / "AGENTS.md").write_bytes(edited.encode("utf-8"))
 
     store.ensure_father()
 
-    assert (father / "AGENT.md").read_bytes() == edited.encode("utf-8")
+    assert (father / "AGENTS.md").read_bytes() == edited.encode("utf-8")
 
 
 def _run_cli(home: Path, *args: str) -> dict[str, object]:
@@ -491,18 +492,18 @@ def test_cli_upgrades_a_version_2_chief_and_keeps_an_edited_one(tmp_path: Path) 
     edited = tmp_path / "edited"
     for home in (upgraded, edited):
         _store(home).ensure_father()
-    (upgraded / "bots" / "father" / "AGENT.md").write_text(CHIEF_AGENT_MD_V2, encoding="utf-8")
+    (upgraded / "bots" / "father" / "AGENTS.md").write_text(CHIEF_AGENT_MD_V2, encoding="utf-8")
     own = CHIEF_AGENT_MD_V2 + "- My own rule.\n"
-    (edited / "bots" / "father" / "AGENT.md").write_text(own, encoding="utf-8")
+    (edited / "bots" / "father" / "AGENTS.md").write_text(own, encoding="utf-8")
 
     assert _run_cli(upgraded, "bots", "agent", "show", "father", "--json")["text"] == (
         CHIEF_AGENT_MD
     )
-    assert (upgraded / "bots" / "father" / "AGENT.md").read_text(encoding="utf-8") == (
+    assert (upgraded / "bots" / "father" / "AGENTS.md").read_text(encoding="utf-8") == (
         CHIEF_AGENT_MD
     )
     assert _run_cli(edited, "bots", "agent", "show", "father", "--json")["text"] == own
-    assert (edited / "bots" / "father" / "AGENT.md").read_text(encoding="utf-8") == own
+    assert (edited / "bots" / "father" / "AGENTS.md").read_text(encoding="utf-8") == own
 
     platform = _run_cli(upgraded, "bots", "skills", "show", "father", "platform", "--json")
     assert platform["builtin"] is True
@@ -554,12 +555,12 @@ def test_create_writes_bot_json_agent_memory_and_stats(tmp_path: Path) -> None:
         "reasoning": "high",
         "extra_args": ["--max-turns", "2"],
     }
-    agent = (directory / "AGENT.md").read_text(encoding="utf-8")
+    agent = (directory / "AGENTS.md").read_text(encoding="utf-8")
     assert agent == BOT_AGENT_MD.format(
         name="Analyst", description="Reads the runs and writes weekly notes."
     )
-    assert (directory / "memory" / "MEMORY.md").read_text(encoding="utf-8") == MEMORY_INDEX
-    assert (directory / "skills").is_dir()
+    assert (directory / "MEMORY.md").read_text(encoding="utf-8") == MEMORY_INDEX
+    assert (directory / ".agents" / "skills").is_dir()
     assert (directory / "files").is_dir()
     assert load_bot(directory).name == "Analyst"
 
@@ -570,7 +571,7 @@ def test_create_uses_the_default_name_and_description_placeholder(tmp_path: Path
     info = store.create("risk-desk")
     assert info["name"] == "Risk desk"
     assert info["description"] == ""
-    agent = (_bot(tmp_path, "risk-desk") / "AGENT.md").read_text(encoding="utf-8")
+    agent = (_bot(tmp_path, "risk-desk") / "AGENTS.md").read_text(encoding="utf-8")
     assert agent == BOT_AGENT_MD.format(name="Risk desk", description=DEFAULT_DESCRIPTION)
     assert DEFAULT_DESCRIPTION == (
         "Describe what this bot does, who it works for and how it should answer."
@@ -972,9 +973,11 @@ def test_stats_counts_skills_memory_and_files_and_reports_over_limit(tmp_path: P
     store.ensure_father()
     store.create("analyst")
     directory = _bot(tmp_path)
-    (directory / "skills" / "weekly").mkdir()
-    (directory / "skills" / "weekly" / "SKILL.md").write_text("skill\n", encoding="utf-8")
-    (directory / "skills" / "empty").mkdir()
+    (directory / ".agents" / "skills" / "weekly").mkdir()
+    (directory / ".agents" / "skills" / "weekly" / "SKILL.md").write_text(
+        "skill\n", encoding="utf-8"
+    )
+    (directory / ".agents" / "skills" / "empty").mkdir()
     (directory / "memory" / "note.md").write_text("abc", encoding="utf-8")
     (directory / "memory" / "ignore.txt").write_text("x", encoding="utf-8")
     files = directory / "files"
@@ -1013,7 +1016,7 @@ def test_each_mutation_writes_one_audit_line_without_bot_text(tmp_path: Path) ->
         name="Secret Name Zeta",
         description="Secret Description Zeta",
     )
-    agent_before = (_bot(tmp_path) / "AGENT.md").read_text(encoding="utf-8")
+    agent_before = (_bot(tmp_path) / "AGENTS.md").read_text(encoding="utf-8")
     assert "Secret Name Zeta" in agent_before
     store.edit("analyst", description="Changed Secret Description")
     store.set_enabled("analyst", False)

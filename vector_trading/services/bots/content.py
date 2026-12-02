@@ -1,4 +1,5 @@
-"""Reads and writes of a bot's AGENT.md, skills, memory and files (Spec 31 sections 2.5 to 2.9).
+"""Reads and writes of a bot's AGENTS.md, skills, memory and files (Spec 31 sections 2.5 to 2.9,
+Spec 39 section 2).
 
 Every path goes through :func:`confine`, every write takes :func:`bots_lock`, and every write that
 takes ``--if-match`` compares the current digest inside that lock. The module also exposes the
@@ -33,8 +34,16 @@ from vector_trading.services.bots.defaults import (
 from vector_trading.services.bots.errors import BotConflict, BotForbidden, BotInvalid, BotLimit
 from vector_trading.services.bots.frontmatter import parse
 from vector_trading.services.bots.ids import SKILL_RE
+from vector_trading.services.bots.layout import TAIL_MARKER, compose_agents, split_agents
 from vector_trading.services.bots.model import load_bot
-from vector_trading.services.bots.paths import Area, bot_dir, confine
+from vector_trading.services.bots.paths import (
+    AGENTS_FILE,
+    MEMORY_INDEX_FILE,
+    SKILLS_PARTS,
+    Area,
+    bot_dir,
+    confine,
+)
 from vector_trading.services.bots.store import (
     MAX_FILE_BYTES,
     MAX_FILES_BYTES,
@@ -45,12 +54,13 @@ from vector_trading.services.bots.store import (
 )
 
 MAX_AGENT_BYTES: Final = 64 * 1024
+MAX_SOUL_BYTES: Final = 16 * 1024
 MAX_SKILL_BYTES: Final = 64 * 1024
 MAX_SKILLS: Final = 50
 MAX_SKILL_DESCRIPTION_LENGTH: Final = 300
 MAX_MEMORY_APPEND_TEXT: Final = 2000
 MAX_TEXT_READ_BYTES: Final = 1024 * 1024
-MEMORY_INDEX: Final = "MEMORY.md"
+MEMORY_INDEX: Final = MEMORY_INDEX_FILE
 
 _MEMORY_NAME_RE: Final[re.Pattern[str]] = re.compile(r"\A[a-z0-9][a-z0-9._-]{0,63}\.md\Z", re.ASCII)
 
@@ -96,6 +106,15 @@ def _refuse_link(path: Path, label: str) -> None:
         raise BotForbidden(f"symbolic link refused at {label}", reason="symlink")
 
 
+def _skills_directory(root: Path, bot_id: str) -> Path:
+    """``<bot>/.agents/skills``, after refusing a link at ``.agents`` or ``skills``."""
+    current = _bot_directory(root, bot_id)
+    for part in SKILLS_PARTS:
+        current = current / part
+        _refuse_link(current, f"{part}/ of bot '{bot_id}'")
+    return current
+
+
 def _make_directories(directory: Path) -> None:
     """Create ``directory`` and its missing parents with mode ``0700`` (Spec 31 section 2.1)."""
     missing: list[Path] = []
@@ -128,16 +147,22 @@ def _lstat(path: Path) -> os.stat_result | None:
         return None
 
 
-def _read_bytes(path: Path) -> bytes:
+def _read_bytes(path: Path, limit: int | None = None) -> bytes:
+    """Read a file without following a link; with ``limit``, at most that many bytes."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(path, flags)
     try:
         chunks: list[bytes] = []
-        while True:
-            chunk = os.read(descriptor, 1024 * 1024)
+        remaining = limit
+        while remaining is None or remaining > 0:
+            chunk = os.read(
+                descriptor, 1024 * 1024 if remaining is None else min(remaining, 1024 * 1024)
+            )
             if not chunk:
                 break
             chunks.append(chunk)
+            if remaining is not None:
+                remaining -= len(chunk)
         return b"".join(chunks)
     finally:
         os.close(descriptor)
@@ -196,30 +221,36 @@ def _bot_directory(root: Path, bot_id: str) -> Path:
     return directory
 
 
-def _memory_directory(root: Path, bot_id: str) -> Path:
-    directory = _bot_directory(root, bot_id) / "memory"
-    _refuse_link(directory, f"memory/ of bot '{bot_id}'")
-    return directory
+def _memory_path(base: Path, name: str) -> Path:
+    """The index is ``<bot>/MEMORY.md``; every other memory file is ``<bot>/memory/<name>``."""
+    return base / MEMORY_INDEX if name == MEMORY_INDEX else base / "memory" / name
 
 
-def _memory_entries(directory: Path) -> list[tuple[str, int, float]]:
+def _memory_entries(root: Path, bot_id: str) -> list[tuple[str, int, float]]:
+    """``(name, size, mtime)`` of the index and the notes, the index first."""
+    base = _bot_directory(root, bot_id)
+    notes = base / "memory"
+    _refuse_link(notes, f"memory/ of bot '{bot_id}'")
     entries: list[tuple[str, int, float]] = []
+    info = _lstat(base / MEMORY_INDEX)
+    if info is not None and stat.S_ISREG(info.st_mode):
+        entries.append((MEMORY_INDEX, info.st_size, info.st_mtime))
+    found: list[tuple[str, int, float]] = []
     try:
-        with os.scandir(directory) as scan:
+        with os.scandir(notes) as scan:
             for entry in scan:
-                name = entry.name
-                if name != MEMORY_INDEX and _MEMORY_NAME_RE.match(name) is None:
+                if _MEMORY_NAME_RE.match(entry.name) is None:
                     continue
                 try:
-                    info = entry.stat(follow_symlinks=False)
+                    details = entry.stat(follow_symlinks=False)
                 except OSError:
                     continue
-                if stat.S_ISREG(info.st_mode):
-                    entries.append((name, info.st_size, info.st_mtime))
+                if stat.S_ISREG(details.st_mode):
+                    found.append((entry.name, details.st_size, details.st_mtime))
     except OSError:
-        return []
-    entries.sort(key=lambda item: (item[0] != MEMORY_INDEX, item[0]))
-    return entries
+        found = []
+    found.sort(key=lambda item: item[0])
+    return entries + found
 
 
 def _files_directory(root: Path, bot_id: str, rel: str) -> Path:
@@ -338,9 +369,7 @@ def _skill_info(root: Path, bot_id: str, name: str) -> SkillInfo | None:
 
 def scan_skills(root: Path, bot_id: str) -> list[SkillInfo]:
     """Return every skill of one bot sorted by name, invalid ones included (Spec 31 section 2.7)."""
-    directory = _bot_directory(root, bot_id)
-    skills = directory / "skills"
-    _refuse_link(skills, f"skills/ of bot '{bot_id}'")
+    skills = _skills_directory(root, bot_id)
     try:
         with os.scandir(skills) as scan:
             entries = list(scan)
@@ -380,19 +409,47 @@ def _builtin_item(skill: BuiltinSkill) -> dict[str, Any]:
     }
 
 
-def read_agent_text(root: Path, bot_id: str) -> str:
-    """Return the AGENT.md text of one bot (Spec 31 section 2.5)."""
+def read_agents_file(root: Path, bot_id: str) -> str | None:
+    """Return the whole ``AGENTS.md`` text of one bot, or ``None`` when the file is missing."""
     target = confine(root, bot_id, Area.AGENT, "", for_write=False)
-    label = f"AGENT.md of bot '{bot_id}'"
+    label = f"AGENTS.md of bot '{bot_id}'"
+    if _lstat(target) is None:
+        return None
     _raw, text = _read_text_file(target, label)
     if "\x00" in text:
         raise BotInvalid(f"{label} contains a NUL byte", reason="content")
     return text
 
 
-def read_memory_text(root: Path, bot_id: str, file: str = MEMORY_INDEX) -> str:
-    """Return one memory file of a bot (Spec 31 section 2.8)."""
+def read_agent_text(root: Path, bot_id: str) -> str:
+    """Return the user part of the ``AGENTS.md`` of one bot (Spec 39 section 2)."""
+    text = read_agents_file(root, bot_id)
+    if text is None:
+        raise BotInvalid(f"AGENTS.md of bot '{bot_id}' is missing", reason="missing")
+    return split_agents(text)[0]
+
+
+def read_soul_text(root: Path, bot_id: str) -> str:
+    """Return ``SOUL.md`` of one bot as text, cut after ``MAX_SOUL_BYTES`` plus a few bytes.
+
+    A missing file is the empty text; bytes that are not UTF-8 are replaced.
+    """
+    target = confine(root, bot_id, Area.SOUL, "", for_write=False)
+    info = _lstat(target)
+    if info is None:
+        return ""
+    if not stat.S_ISREG(info.st_mode):
+        raise BotInvalid(f"SOUL.md of bot '{bot_id}' is not a regular file", reason="file")
+    return _read_bytes(target, MAX_SOUL_BYTES + 4).decode("utf-8", errors="replace")
+
+
+def read_memory_text(
+    root: Path, bot_id: str, file: str = MEMORY_INDEX, *, missing_ok: bool = False
+) -> str:
+    """Return one memory file of a bot (Spec 31 section 2.8); ``missing_ok`` gives ``""``."""
     target = confine(root, bot_id, Area.MEMORY, file, for_write=False)
+    if missing_ok and _lstat(target) is None:
+        return ""
     _raw, text = _read_text_file(target, f"memory/{file} of bot '{bot_id}'")
     return text
 
@@ -420,50 +477,93 @@ class BotContent:
             duration_ms=0,
         )
 
-    def agent_show(self, bot_id: str) -> dict[str, Any]:
-        """Return ``vt.bots.agent.show.v1`` data for ``AGENT.md``."""
-        target = confine(self.root, bot_id, Area.AGENT, "", for_write=False)
-        label = f"AGENT.md of bot '{bot_id}'"
-        info = _lstat(target)
-        raw, text = _read_text_file(target, label)
+    def _agents_state(self, bot_id: str, target: Path) -> tuple[str, str | None]:
+        """The user part and the tail of ``AGENTS.md``; ``("", None)`` when it is missing."""
+        label = f"AGENTS.md of bot '{bot_id}'"
+        if _lstat(target) is None:
+            return "", None
+        _raw, text = _read_text_file(target, label)
         if "\x00" in text:
             raise BotInvalid(f"{label} contains a NUL byte", reason="content")
-        updated = "" if info is None else _timestamp(info.st_mtime)
-        return {
-            "bot_id": bot_id,
-            "text": text,
-            "bytes": len(raw),
-            "sha256": _sha256(raw),
-            "updated_at": updated,
-        }
+        return split_agents(text)
 
-    def agent_set(self, bot_id: str, text: str, *, if_match: str | None = None) -> dict[str, Any]:
-        """Write ``AGENT.md`` from standard input (Spec 31 sections 2.5 and 7.2)."""
-        label = f"AGENT.md of bot '{bot_id}'"
+    @staticmethod
+    def _user_part_bytes(bot_id: str, text: str) -> bytes:
+        """Check a user part: UTF-8, no NUL, no tail marker line, at most 64 KiB."""
+        label = f"the user part of AGENTS.md of bot '{bot_id}'"
         raw = _encode_text(text, label)
         if "\x00" in text:
             raise BotInvalid(f"{label} contains a NUL byte", reason="content")
+        if split_agents(text)[1] is not None:
+            raise BotInvalid(
+                f"{label} may not contain the line {TAIL_MARKER!r}; it starts the generated tail",
+                reason="marker",
+            )
         if len(raw) > MAX_AGENT_BYTES:
             raise BotInvalid(
                 f"{label} is limited to {MAX_AGENT_BYTES} bytes",
                 reason="size",
                 limit="agent_bytes",
             )
+        return raw
+
+    def _write_user_part(self, target: Path, user: bytes, tail: str | None) -> bytes:
+        """Write the user part and keep the tail; return the user part as stored."""
+        text = user.decode("utf-8")
+        if tail is None:
+            atomic_write(target, user)
+            return user
+        data = compose_agents(text, tail)
+        atomic_write(target, data.encode("utf-8"))
+        return split_agents(data)[0].encode("utf-8")
+
+    def agent_show(self, bot_id: str) -> dict[str, Any]:
+        """Return ``vt.bots.agent.show.v1`` data: the user part of ``AGENTS.md``."""
+        target = confine(self.root, bot_id, Area.AGENT, "", for_write=False)
+        label = f"AGENTS.md of bot '{bot_id}'"
+        info = _lstat(target)
+        if info is None:
+            raise BotInvalid(f"{label} is missing", reason="missing")
+        user, _tail = self._agents_state(bot_id, target)
+        raw = user.encode("utf-8")
+        return {
+            "bot_id": bot_id,
+            "file": AGENTS_FILE,
+            "text": user,
+            "bytes": len(raw),
+            "sha256": _sha256(raw),
+            "updated_at": _timestamp(info.st_mtime),
+        }
+
+    def agent_set(self, bot_id: str, text: str, *, if_match: str | None = None) -> dict[str, Any]:
+        """Write the user part of ``AGENTS.md`` from standard input; the tail is kept.
+
+        ``--if-match`` compares the digest of the user part, the one ``agent show`` returns.
+        """
+        label = f"AGENTS.md of bot '{bot_id}'"
+        raw = self._user_part_bytes(bot_id, text)
         with bots_lock(self.root):
             target = confine(self.root, bot_id, Area.AGENT, "", for_write=True)
-            _check_if_match(target, if_match, label)
             _require_writable_regular(target, label)
-            atomic_write(target, raw)
+            current, tail = self._agents_state(bot_id, target)
+            if if_match is not None:
+                digest = _sha256(current.encode("utf-8")) if _lstat(target) is not None else ""
+                if not digest or digest != if_match:
+                    raise BotConflict(
+                        f"{label} changed since it was read; read it again", current=digest
+                    )
+            stored = self._write_user_part(target, raw, tail)
         self._audit("bots agent set", bot_id)
         return {
             "bot_id": bot_id,
-            "bytes": len(raw),
-            "sha256": _sha256(raw),
+            "file": AGENTS_FILE,
+            "bytes": len(stored),
+            "sha256": _sha256(stored),
             "updated_at": self._now_ts(),
         }
 
     def agent_reset(self, bot_id: str) -> dict[str, Any]:
-        """Write the default ``AGENT.md`` of the bot kind (Spec 31 sections 3.1 and 3.2)."""
+        """Write the default user part of the bot kind (Spec 31 sections 3.1 and 3.2)."""
         bot = self._store.get(bot_id)
         if bot.kind == "father":
             text = CHIEF_AGENT_MD
@@ -475,13 +575,15 @@ class BotContent:
         raw = text.encode("utf-8")
         with bots_lock(self.root):
             target = confine(self.root, bot_id, Area.AGENT, "", for_write=True)
-            _require_writable_regular(target, f"AGENT.md of bot '{bot_id}'")
-            atomic_write(target, raw)
+            _require_writable_regular(target, f"AGENTS.md of bot '{bot_id}'")
+            _current, tail = self._agents_state(bot_id, target)
+            stored = self._write_user_part(target, raw, tail)
         self._audit("bots agent reset", bot_id)
         return {
             "bot_id": bot_id,
-            "bytes": len(raw),
-            "sha256": _sha256(raw),
+            "file": AGENTS_FILE,
+            "bytes": len(stored),
+            "sha256": _sha256(stored),
             "updated_at": self._now_ts(),
         }
 
@@ -554,7 +656,7 @@ class BotContent:
     def skills_set(
         self, bot_id: str, skill: str, text: str, *, if_match: str | None = None
     ) -> dict[str, Any]:
-        """Write ``skills/<skill>/SKILL.md`` (Spec 31 sections 2.7 and 7.2)."""
+        """Write ``.agents/skills/<skill>/SKILL.md`` (Spec 31 sections 2.7 and 7.2)."""
         label = f"skill '{skill}' of bot '{bot_id}'"
         raw = _encode_text(text, label)
         if len(raw) > MAX_SKILL_BYTES:
@@ -571,14 +673,12 @@ class BotContent:
             target = confine(self.root, bot_id, Area.SKILLS, skill, for_write=True)
             _check_if_match(target, if_match, label)
             created = _require_writable_regular(target, label) is None
-            if created:
-                skills = _bot_directory(self.root, bot_id) / "skills"
-                if _count_skills(skills) >= MAX_SKILLS:
-                    raise BotLimit(
-                        f"bot '{bot_id}' is limited to {MAX_SKILLS} skills",
-                        reason="limit",
-                        limit="skills",
-                    )
+            if created and _count_skills(_skills_directory(self.root, bot_id)) >= MAX_SKILLS:
+                raise BotLimit(
+                    f"bot '{bot_id}' is limited to {MAX_SKILLS} skills",
+                    reason="limit",
+                    limit="skills",
+                )
             _make_directories(target.parent)
             atomic_write(target, raw)
         self._audit("bots skills set", bot_id)
@@ -611,8 +711,8 @@ class BotContent:
 
     def memory_list(self, bot_id: str) -> dict[str, Any]:
         """Return ``vt.bots.memory.list.v1`` data (Spec 31 section 2.8)."""
-        directory = _memory_directory(self.root, bot_id)
-        entries = _memory_entries(directory)
+        base = _bot_directory(self.root, bot_id)
+        entries = _memory_entries(self.root, bot_id)
         total = sum(size for _name, size, _mtime in entries)
         over_limit = (
             total > MAX_MEMORY_BYTES
@@ -621,7 +721,7 @@ class BotContent:
         )
         items: list[dict[str, Any]] = []
         for name, _size, mtime in entries:
-            raw = _read_bytes(directory / name)
+            raw = _read_bytes(_memory_path(base, name))
             items.append(
                 {
                     "file": name,
@@ -669,7 +769,7 @@ class BotContent:
                 reason="limit",
                 limit="memory_file_bytes",
             )
-        entries = _memory_entries(_memory_directory(self.root, bot_id))
+        entries = _memory_entries(self.root, bot_id)
         if len(entries) > MAX_MEMORY_FILES:
             raise BotLimit(
                 f"bot '{bot_id}' has more than {MAX_MEMORY_FILES} memory files; delete one",

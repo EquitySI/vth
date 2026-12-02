@@ -20,7 +20,7 @@ from tests.cli.test_harness_program_caller import seed_harness
 from vector_trading.cli.main import app
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
-from vector_trading.services.bots.instructions import MARKER
+from vector_trading.services.bots.instructions import MARKER, TAIL_MARKER
 from vector_trading.services.bots.store import BotStore
 from vector_trading.services.chat.store import ChatStore
 from vector_trading.services.settings import load_settings
@@ -220,13 +220,16 @@ def test_chat_send_bot_new_and_existing_session_and_instruction_file(
         "VT_BOT_ORIGIN": "local",
     }
     assert rec["claude_md_exists"] is True
-    assert rec["claude_md_text"].startswith(MARKER + "\n# Analyst (bot `analyst`)\n")
+    assert rec["claude_md_text"].startswith(MARKER + "\n# Analyst\n")
+    assert f"\n{TAIL_MARKER}\n# Platform\nYou are the bot `analyst`" in rec["claude_md_text"]
+    assert "\n## Soul\n" in rec["claude_md_text"]
+    assert "\n## Memory\n# Memory" in rec["claude_md_text"]
     assert "--harness-flag" in rec["argv"]
     assert "--bot-flag" in rec["argv"]
     assert rec["argv"].index("--harness-flag") < rec["argv"].index("--bot-flag")
 
     # 2. Existing session without --bot keeps bot_id, cwd, env, and re-materializes instructions
-    (bot_dir / "AGENT.md").write_text(
+    (bot_dir / "AGENTS.md").write_text(
         "# Analyst\n\nUpdated agent instructions.\n", encoding="utf-8"
     )
     res_cont = pbt("chat", "send", "--json", "--", session_id, "second turn")
@@ -250,7 +253,7 @@ def test_chat_send_bot_new_and_existing_session_and_instruction_file(
     assert len(notice_events) == 1
     assert (
         notice_events[0]["message"]
-        == "CLAUDE.md in bot 'analyst' was written by hand; AGENT.md is not used for this message"
+        == "CLAUDE.md in bot 'analyst' was written by hand; AGENTS.md is not used for this message"
     )
     assert (bot_dir / "CLAUDE.md").read_text(encoding="utf-8") == hand_text
 
@@ -258,7 +261,7 @@ def test_chat_send_bot_new_and_existing_session_and_instruction_file(
     res_text_notice = pbt("chat", "send", "--", session_id, "fourth turn")
     assert res_text_notice.code == 0
     assert (
-        "CLAUDE.md in bot 'analyst' was written by hand; AGENT.md is not used for this message"
+        "CLAUDE.md in bot 'analyst' was written by hand; AGENTS.md is not used for this message"
         in res_text_notice.stderr
     )
 
