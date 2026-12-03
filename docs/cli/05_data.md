@@ -295,6 +295,25 @@ Example: `vth data sample -o data/sample_crypto_panel.parquet --seed 7`.
 
 ---
 
+### 5.1 A simulated market with structure
+
+`vth data sample` makes a plain panel. For a worked example that shows results, download the simulated
+market `factor-sim` of the offline `synthetic` source (no network; the same request gives the same bars):
+
+```bash
+vth data download --id example_sim -s synthetic -m factor-sim \
+    --symbols ALPHA,BRAVO,CHARLIE,DELTA,ECHO,FOXTROT,GOLF,HOTEL --interval 1d \
+    --start 2021-01-01 --end 2024-12-31
+vth backtest -a demo_momentum -d example_sim -p binance_perp
+vth optimize -a demo_momentum -d example_sim -p binance_perp -g 'lookback=[10,20,40,60]'
+```
+
+Every symbol shares one market factor and has a slow trend and a fast reverting gap, so the four demo
+alphas (`demo_momentum`, `demo_reversion`, `demo_trend`, `demo_blend`) earn, and the optimization shows a
+short momentum lookback failing. See [Spec 27](../../specs/27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 2.
+
+---
+
 ## 6. `vth data fetch binance`
 
 **Purpose.** Download **public** Binance klines and symbol filters into a Parquet panel with progress
