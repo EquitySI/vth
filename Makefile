@@ -174,12 +174,16 @@ web-e2e:
 	@PYTHONPATH=$(CURDIR) $(PYTHON) scripts/web_e2e.py $(SPECS)
 
 # The site in Docker (docs/docker.md): the home folder (VT_HOME_DIR, default ~/.vth) is created on the host
-# and mounted into the container; VT_HOST and VT_PORT choose the address (default 0.0.0.0:8976).
+# and mounted into the container; VT_HOST and VT_PORT choose the address (default 0.0.0.0:8976). Behind Traefik
+# (the network traefik-network exists) the route file is used too, and the target prints how to open the site.
 docker-up:
 	@mkdir -p "$${VT_HOME_DIR:-$$HOME/.vth}"
-	@echo "Running: docker compose up -d --build"
-	@docker compose up -d --build
+	@files="$$(sh scripts/docker_files.sh files)"; \
+	echo "Running: docker compose $$files up -d --build"; \
+	VT_UID="$${VT_UID:-$$(id -u)}" VT_GID="$${VT_GID:-$$(id -g)}" docker compose $$files up -d --build \
+	&& sh scripts/docker_files.sh access
 
 docker-down:
-	@echo "Running: docker compose down"
-	@docker compose down
+	@files="$$(sh scripts/docker_files.sh files)"; \
+	echo "Running: docker compose $$files down"; \
+	docker compose $$files down
