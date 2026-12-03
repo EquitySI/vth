@@ -37,6 +37,15 @@ Columns `datetime` (bar **end**, UTC), `symbol`, `open`, `high`, `low`, `close`,
 | `yahoo` daily | 00:00 UTC of the next day (so symbols of different exchanges line up) | listing currency |
 | `synthetic` | open time + interval | arbitrary |
 
+**The `synthetic` source** serves two offline markets, both reproducible (the same request gives the same
+bars, with no network). `random-walk` is a geometric random walk with volatility regimes: no structure, for
+tests and for trying the platform. `factor-sim` ("Simulated market with structure") is calibrated for daily
+bars: eight symbols (`ALPHA` to `HOTEL`) share one market factor with a calm and a stress regime, and each
+has its own beta and strength, a slow trend (a latent daily drift with a half-life of about 34 bars, so
+momentum and trend following earn) and a fast gap (a mean-reverting term with a half-life of about two
+bars, so short-term reversal earns). The demo alphas `demo_momentum`, `demo_reversion`, `demo_trend` and
+`demo_blend` in `alphas/` are written for it. It is not market data.
+
 `scale` (request field) multiplies prices: **VN30 futures are quoted in index points**; a contract is
 worth `points x 100,000 VND`, and Spec 07 has no contract multiplier, so a download of a futures
 market defaults to `scale = 100000` and the panel then holds the value of one contract in VND.
