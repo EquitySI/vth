@@ -4,10 +4,13 @@ One command builds the image and starts the web site. Everything the server keep
 folder of your computer, `~/.vth`, which is mounted into the container as its home.
 
 ```bash
-make docker-up          # creates ~/.vth, builds the image, starts the site
+make docker-up          # creates ~/.vth, builds the image, starts the site, prints how to open it
 # open http://localhost:8976
 make docker-down        # stops it; ~/.vth stays
 ```
+
+`make docker-up` also uses the Traefik route (below) when the Docker network `traefik-network` exists on the
+computer; `VT_COMPOSE_FILES="compose.yaml"` (or any list of files) overrides that choice.
 
 Without `make`: `mkdir -p ~/.vth && docker compose up -d --build`.
 
@@ -62,9 +65,22 @@ Keep credentials in the mounted folders: never write one into an image.
 ## Behind Traefik
 
 ```bash
-docker compose -f compose.yaml -f compose.traefik.yaml up -d
+make docker-up          # adds compose.traefik.yaml by itself when traefik-network exists
+docker compose -p vector-trading -f compose.yaml -f compose.traefik.yaml up -d      # the same, by hand
 ```
 
 The route is `Host(`vector-trading.equitysi.local`)` on the `web` entrypoint, to port `VT_PORT`, on the external
-network `traefik-network`. Set `VT_TRAEFIK_HOST` for another name. Point that name at the Traefik host (for
-example in `/etc/hosts`). The server has no login: use this only behind authentication or on a trusted network.
+network `traefik-network`. Set `VT_TRAEFIK_HOST` for another name. The server has no login: use this only behind
+authentication or on a trusted network.
+
+**The name must be mapped on the computer of the browser.** A `.local` name has no DNS entry, so the browser
+cannot find it until the computer that runs the browser knows the address of the Traefik host. Add one line to
+`/etc/hosts` (Windows: `C:\Windows\System32\drivers\etc\hosts`), with the address of the computer that runs
+Traefik; `make docker-up` prints the line:
+
+```
+192.168.1.107 vector-trading.equitysi.local
+```
+
+Check the route without a browser: `curl -H 'Host: vector-trading.equitysi.local' http://<traefik host>/healthz`.
+If that answers but the browser does not, the hosts line is missing on the browser's computer.
