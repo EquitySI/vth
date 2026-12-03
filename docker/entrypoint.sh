@@ -12,4 +12,10 @@ if [ -d "$seed" ] && [ -z "$(ls -A "$home/alphas" 2>/dev/null)" ]; then
     cp -R "$seed"/. "$home/alphas"/
 fi
 
+# The example (docs/docker.md): built once, when the container starts the server. VT_EXAMPLES=0 turns it
+# off, and a failed step is logged to $home/examples.log: it never stops the server.
+if [ "${1:-}" = "vth" ] && [ "${2:-}" = "serve" ]; then
+    vth-seed-examples || echo "examples: failed, see $home/examples.log" >&2
+fi
+
 exec "$@"

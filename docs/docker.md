@@ -39,9 +39,31 @@ publish it only on a network you trust ([server access](server_access.md)).
   chat/        harnesses.json (harness settings), chat.sqlite3, harness status
   bots/        bot profile folders
   connectors/  encrypted connector credentials
+  EXAMPLES.md  what the first start built for you to read (below)
+  examples.log what each step of it did
 ```
 
 Configuration and updates come from here, so a rebuilt image keeps them. Back the folder up as it is.
+
+## The example
+
+The first start fills the home with a worked example, so you can open the site and read alphas, runs, an
+optimization and bots. It is simulated and generated offline: it is **not market data**.
+
+- the dataset `example_sim` (8 symbols, daily bars 2021 to 2024, from the `factor-sim` market of the `synthetic` source);
+- the alphas `demo_momentum`, `demo_reversion`, `demo_trend` and `demo_blend` in `alphas/`;
+- a backtest of each, a comparison of `demo_trend` with its risk controls, an optimization of `demo_momentum`
+  with a train and test split and a walk-forward optimization of `demo_reversion` (the Runs page);
+- the department `research` with the bots `demo-researcher`, `demo-backtester` and `demo-risk`, made from the shipped templates;
+- `EXAMPLES.md` in the home: what was created and the commands to read it.
+
+It takes about half a minute and runs once (the marker `~/.vth/.examples-seeded`); it never overwrites a file of
+the home, and a failed step is written to `~/.vth/examples.log` and does not stop the server.
+
+```bash
+docker exec vth vth-seed-examples --force     # run it again (the same inputs reuse the stored runs)
+VT_EXAMPLES=0 docker compose up -d            # no example at all (add it to compose.override.yaml to keep it off)
+```
 
 ## Harness homes
 

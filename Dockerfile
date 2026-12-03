@@ -25,11 +25,13 @@ WORKDIR /app
 COPY alphas ./seed-alphas
 COPY --from=web /web/dist ./web/dist
 COPY docker/entrypoint.sh /usr/local/bin/vth-entrypoint
+COPY docker/seed_examples.py /usr/local/bin/vth-seed-examples
 # files copied from a checkout keep its modes: make them readable for any user the container runs as
-RUN mkdir -m 0777 /vth && chmod 0755 /usr/local/bin/vth-entrypoint && chmod -R a+rX /app
+RUN mkdir -m 0777 /vth && chmod 0755 /usr/local/bin/vth-entrypoint /usr/local/bin/vth-seed-examples \
+    && chmod -R a+rX /app
 ENV VT_HOME=/vth VT_HOST=0.0.0.0 VT_PORT=8976 WEB_DIST=/app/web/dist VT_SEED_ALPHAS=/app/seed-alphas
 EXPOSE 8976
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
     CMD python -c "import os,urllib.request as u; u.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('VT_PORT','8976'), timeout=4)"
 ENTRYPOINT ["vth-entrypoint"]
 # The host and port come from VT_HOST and VT_PORT.
