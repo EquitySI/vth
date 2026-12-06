@@ -7,7 +7,7 @@
 | **Decisions** | [D-75](24_DECISIONS_AND_OPEN_QUESTIONS.md) (mobile app as a remote), M-1 to M-9 below, [D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the CLI is the one interface), [D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the gateway) |
 | **Code** | `vector_trading/services/remote/`, `vector_trading/server/remote.py`, `vector_trading/server/` (small hooks), `vector_trading/cli/commands/remote.py`, `vector_trading/cli/commands/serve.py`, `apps/mobile/`, `scripts/mobile_e2e.py` |
 | **Related** | [28 CLI and clients](28_CLI_CORE_AND_CLIENTS.md), [29 Chat harnesses](29_CHAT_HARNESSES.md), [13 CLI](13_CLI.md) section 3, [26 Server](26_PYTHON_API_AND_VITE_UI.md) section 7, [15 Paper trading](15_PAPER_TRADING.md), [19 Coding rules](19_CODING_RULES.md), [20 Testing](20_TESTING_AND_QUALITY.md) |
-| **Planned** | Section 12: pairing by a short link and a typed code, no QR ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Section 13: the tablet and phone in the workspace plan of [Spec 16](16_WEB_UI.md) sections 11 to 20, and the live halt from the phone ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Not built; the sections they replace stay true until a build card lands them. |
+| **Planned** | Section 12: pairing by a short link and a typed code, no QR ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Section 13: the tablet and phone in the workspace plan of [Spec 16](16_WEB_UI.md) sections 11 to 20, and the live halt from the phone ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Section 14: an in-app alerts list, which amends M-8 for the list only; push notifications and a cloud relay stay out ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Not built; the sections they replace stay true until a build card lands them. |
 
 Every shape marked "real output" in this spec was produced by running the command on the code of
 `main` (version 0.1.0) against a throwaway home with `vth data sample`, two backtests, one
@@ -80,6 +80,11 @@ These are the decisions M-1 to M-9 of the epic (issue #46), with the corrections
 | M-7 | Transport encryption: v1 relies on the private network (a VPN encrypts; a plain LAN does not). A VPN address is the supported secure path. The app shows a "not encrypted" badge for every address that is not loopback or VPN. **Corrected:** optional TLS (`vth serve --remote --tls`, issue #56) is server-side only in v1: the app stores and shows the certificate fingerprint but cannot compare it with the certificate the server presents, and a phone does not trust the self-signed certificate by default, so its badge is "Encrypted, not pinned" (section 5.9). Real pinning needs a development build with a native module (issue #78, not v1). The pairing code and the token are sent only to the paired host and port; the app never follows a redirect. |
 | M-8 | No push notifications and no cloud relay in v1. The app refreshes while open. |
 | M-9 | Mobile never changes harness configuration (`extra_args` run code on the PC): `chat harnesses set` is refused by the scope. |
+
+> **M-8, amended (planned):** [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md) amends M-8 for an in-app
+> alerts list only: the PC records alerts, and the app reads them while it is open (section 14).
+> Push notifications, a cloud relay and background fetch stay out. The row keeps the epic's text
+> until the build card lands.
 
 ---
 
@@ -2605,7 +2610,7 @@ One new row in the allow-list of 4.1, added with the code by the card that build
 | Screen ([Spec 16](16_WEB_UI.md) section 13.3) | App route | Data |
 |---|---|---|
 | S-02 App shell | `/(tabs)` | Spec 16 section 18.2; 6.6 and 6.7 here |
-| S-03 Home | `/(tabs)/index` | 6.10.2, plus the live card of Spec 16 section 18.3 |
+| S-03 Home | `/(tabs)/index` | 6.10.2, plus the live card of Spec 16 section 18.3 and the alerts bell of 14.9 |
 | S-04, S-05 Alphas | `/alphas`, `/alphas/[name]` | 6.10.6 |
 | S-08, S-09, S-10 Runs | `/(tabs)/runs`, `/(tabs)/runs/[id]`, `/(tabs)/runs/compare` | 6.10.3 to 6.10.5 |
 | S-12, S-13 Datasets | `/datasets`, `/datasets/[id]` | 6.10.7 |
@@ -2615,3 +2620,437 @@ One new row in the allow-list of 4.1, added with the code by the card that build
 | S-24 Chat | `/(tabs)/chat`, `/(tabs)/chat/[session]` | 6.10.9 and 6.11 |
 | S-30 Pair | `/pair` | 12.8 |
 | S-31 Settings | `/(tabs)/settings` | 6.10.10 and Spec 16 section 18.28 |
+| S-37 Alerts | `/alerts` | 14.9 and 14.10, and Spec 16 section 18.34 |
+
+## 14. Alerts (planned, issue #583)
+
+> Planned ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. It amends M-8 (section 2) for one
+> thing only: the PC records alerts, and the app reads them while it is open. Push notifications, a
+> cloud relay and background fetch stay out (14.13). Until the build card lands, M-8 and the non-goal
+> of 1.2 stay as written. [Spec 16](16_WEB_UI.md) section 18.34 holds the screens of every platform.
+
+### 14.1 Goal
+
+A person away from the PC learns, the next time they open the app, what happened that may need
+them: a live account was halted, a paper session stopped or paused itself, an account needs a
+sign-in, a run finished or failed, or the examples are ready. The PC records each event once, as an
+alert, where the event happens. Every client reads the same list: the phone and the tablet through
+the gateway with their device token, the PC in its status bar, on Overview and on its Alerts page.
+The PC sends nothing on its own; a client asks.
+
+### 14.2 Kinds
+
+| Kind | Raised when | Severity | `ref` | `link` |
+|---|---|---|---|---|
+| `live_halted` | an account's halt file is written (`connectors halt`, at the PC or from the phone, 13.2); halting an account that is already halted raises nothing | `critical` for a `LIVE` account, `warning` for a `SANDBOX` one | the account key | `/connectors?account=<key>` |
+| `paper_stopped` | a paper session ends: its controls or the STOP file stopped it (`stopped`), its feed ran out of bars, as a replay does at its end (`data_end`), its command was cancelled (`cancelled`), or an error ended it (`error`) | `info` for `stopped` and `data_end`, `warning` for `cancelled`, `critical` for `error` | the session id | `/paper` |
+| `paper_paused` | the engine pauses a session after `MAX_ALPHA_ERRORS` (3) alpha errors in a row | `warning` | the session id | `/paper` |
+| `needs_sign_in` | an account needs a person to sign in again: a call needed it and a sign-in step is pending (`required`), its stored credentials were refused (`failed`), or its stored session expired (`expired`) | `warning` | the account key | `/connectors?account=<key>` |
+| `run_finished` | a run ends `succeeded` | `info` | the run id | `/runs/<id>` |
+| `run_failed` | a run ends `failed` | `warning` | the run id | `/runs/<id>` |
+| `examples_done` | `vth examples generate` ends after running its steps ([Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8) | `info`, or `warning` when a step failed | `examples` | `/` |
+
+A run that ends `cancelled` raises nothing: a person cancelled it. The runs that `vth examples
+generate` makes raise no run alert; its one `examples_done` alert stands for them.
+
+The three severities: `info` is for the record, `warning` asks a person to look when they can, and
+`critical` means that trading stopped or a session died and a person must act. Every client shows
+the word with its icon, never a colour alone.
+
+### 14.3 The alert
+
+| Field | Type | Rule |
+|---|---|---|
+| `id` | string | `al_` and the store's sequence number in decimal (`al_1046`); it rises with each new alert and is never reused |
+| `kind` | string | one of 14.2 |
+| `severity` | string | `info`, `warning` or `critical` (14.2) |
+| `subject` | string | one line of plain text, at most 80 characters, that names the object |
+| `message` | string | plain text, at most 280 characters: what happened and where to act |
+| `time` | string | when the event happened, UTC `YYYY-MM-DDTHH:MM:SSZ` from the producer's injected clock ([Spec 19](19_CODING_RULES.md) section 6); a client shows local time (6.9) |
+| `read` | bool | true once any client marked it read |
+| `read_at` | string or null | when it was marked read, UTC like `time` |
+| `count` | int | how many events this alert stands for, 1 or more (14.5) |
+| `ref` | string | the object's id: an account key, a session id, a run id, or `examples` |
+| `link` | string | the PC address of the screen that shows the object ([Spec 16](16_WEB_UI.md) section 13.3); the app maps it to its route (14.9) |
+| `details` | object | the facts of the kind (below), so a client can build its own words |
+
+`subject` and `message` are English and written by the PC, like every message of the CLI; a client
+that shows another language builds its words from `kind`, `count` and `details`. A text longer than
+its limit is cut and ends with `...`. No field ever holds a credential, a token or a file path.
+
+| Kind | `details` |
+|---|---|
+| `live_halted` | `account`, `environment` (`SANDBOX` or `LIVE`), `reason` (the halt's `--reason`, at most 120 characters) |
+| `paper_stopped` | `session`, `alpha`, `reason` (`stopped`, `data_end`, `cancelled` or `error`), `by` (the control row's `updated_by`, such as `cli` or `STOP file`; null unless `stopped`), `error` (text or null), `equity`, `bars` |
+| `paper_paused` | `session`, `alpha`, `errors` (3), `last_error` |
+| `needs_sign_in` | `account`, `environment`, `cause` (`required`, `failed` or `expired`) |
+| `run_finished`, `run_failed` | of the newest run: `run_kind` (`backtest`, `optimization` or `compare`), `alpha`, `dataset`, `duration_ms`, `total_return` and `sharpe_ratio` (null when the run has none), `error` (text or null) |
+| `examples_done` | `done`, `failed`, `skipped` (the step counts of Spec 18 section 8.3) |
+
+```ts
+export type AlertKind = "live_halted" | "paper_stopped" | "paper_paused" | "needs_sign_in"
+  | "run_finished" | "run_failed" | "examples_done";
+export type Severity = "info" | "warning" | "critical";
+export interface Alert {
+  id: string; kind: AlertKind; severity: Severity; subject: string; message: string;
+  time: string; read: boolean; read_at: string | null; count: number;
+  ref: string; link: string; details: Record<string, string | number | null>;
+}
+```
+
+### 14.4 One example per kind
+
+Mock data: the ids, times and texts are illustrative, and together they are one morning on one PC.
+The gaps in the ids are alerts that were replaced (14.5).
+
+`live_halted`, from the phone (13.2):
+
+```json
+{"id": "al_1046", "kind": "live_halted", "severity": "critical", "subject": "binance:main halted",
+ "message": "New orders are refused until someone resumes the account on the PC. Reason: halted from work phone.",
+ "time": "2026-12-06T09:41:07Z", "read": false, "read_at": null, "count": 1,
+ "ref": "binance:main", "link": "/connectors?account=binance:main",
+ "details": {"account": "binance:main", "environment": "LIVE", "reason": "halted from work phone"}}
+```
+
+`paper_stopped` by its controls, and one that an error ended:
+
+```json
+{"id": "al_1047", "kind": "paper_stopped", "severity": "info",
+ "subject": "Paper session p_406287ca stopped",
+ "message": "Stopped by its controls (cli) after 1204 bars; equity 8578.57.",
+ "time": "2026-12-06T10:02:40Z", "read": false, "read_at": null, "count": 1,
+ "ref": "p_406287ca", "link": "/paper",
+ "details": {"session": "p_406287ca", "alpha": "mom_demo", "reason": "stopped", "by": "cli",
+             "error": null, "equity": 8578.57, "bars": 1204}}
+```
+
+```json
+{"id": "al_1039", "kind": "paper_stopped", "severity": "critical",
+ "subject": "Paper session p_1b9e3d70 stopped on an error",
+ "message": "The paper loop ended on an error: the live feed timed out after 30 s. Start the session again on the PC.",
+ "time": "2026-12-06T08:15:30Z", "read": true, "read_at": "2026-12-06T08:20:02Z", "count": 1,
+ "ref": "p_1b9e3d70", "link": "/paper",
+ "details": {"session": "p_1b9e3d70", "alpha": "demo_trend", "reason": "error", "by": null,
+             "error": "the live feed timed out after 30 s", "equity": 10112.4, "bars": 311}}
+```
+
+`paper_paused`:
+
+```json
+{"id": "al_1043", "kind": "paper_paused", "severity": "warning",
+ "subject": "Paper session p_406287ca paused itself",
+ "message": "3 alpha errors in a row; the last: name 'lookbak' is not defined. The session waits, paused.",
+ "time": "2026-12-06T09:05:12Z", "read": false, "read_at": null, "count": 1,
+ "ref": "p_406287ca", "link": "/paper",
+ "details": {"session": "p_406287ca", "alpha": "mom_demo", "errors": 3,
+             "last_error": "name 'lookbak' is not defined"}}
+```
+
+`needs_sign_in`:
+
+```json
+{"id": "al_1042", "kind": "needs_sign_in", "severity": "warning",
+ "subject": "dnse:main needs a sign-in",
+ "message": "Its stored session expired. Sign in again on the PC: Accounts, dnse:main.",
+ "time": "2026-12-06T08:40:00Z", "read": true, "read_at": "2026-12-06T08:52:19Z", "count": 1,
+ "ref": "dnse:main", "link": "/connectors?account=dnse:main",
+ "details": {"account": "dnse:main", "environment": "LIVE", "cause": "expired"}}
+```
+
+`run_finished`, standing for three runs of one alpha (it replaced `al_1040` and `al_1041`):
+
+```json
+{"id": "al_1044", "kind": "run_finished", "severity": "info",
+ "subject": "3 runs of mom_demo finished",
+ "message": "The newest, a backtest on sample_panel, took 2m 41s: total return +18.34%, Sharpe 1.42.",
+ "time": "2026-12-06T09:12:30Z", "read": false, "read_at": null, "count": 3,
+ "ref": "5c1e9a07d3b24f86", "link": "/runs/5c1e9a07d3b24f86",
+ "details": {"run_kind": "backtest", "alpha": "mom_demo", "dataset": "sample_panel",
+             "duration_ms": 161000, "total_return": 0.1834, "sharpe_ratio": 1.42, "error": null}}
+```
+
+`run_failed`:
+
+```json
+{"id": "al_1045", "kind": "run_failed", "severity": "warning",
+ "subject": "Optimization of demo_reversion failed",
+ "message": "After 12 s: dataset 'example_sim' not found.",
+ "time": "2026-12-06T09:20:31Z", "read": false, "read_at": null, "count": 1,
+ "ref": "e07f4b623d8a1c90", "link": "/runs/e07f4b623d8a1c90",
+ "details": {"run_kind": "optimization", "alpha": "demo_reversion", "dataset": "example_sim",
+             "duration_ms": 12400, "total_return": null, "sharpe_ratio": null,
+             "error": "dataset 'example_sim' not found"}}
+```
+
+`examples_done`, with one failed step:
+
+```json
+{"id": "al_1038", "kind": "examples_done", "severity": "warning",
+ "subject": "Examples ready, 1 step failed",
+ "message": "13 of 14 steps done; failed: create the bot demo-backtester (no bot template 'backtester'). Run the failed steps again from Overview on the PC.",
+ "time": "2026-12-06T08:03:12Z", "read": true, "read_at": "2026-12-06T08:10:00Z", "count": 1,
+ "ref": "examples", "link": "/",
+ "details": {"done": 13, "failed": 1, "skipped": 0}}
+```
+
+### 14.5 How the PC records alerts
+
+One module, `vector_trading/services/alerts.py`, owns the table and its rules: `AlertStore(path,
+clock)` with `record`, `list` and `mark_read`. A producer hands it an event (kind, severity, object,
+`ref`, `link`, texts and `details`) after its own change is stored. An alert that cannot be written
+is logged (`logger.warning`) and never fails its producer: a halt, a stop or a run end happens even
+when its alert does not.
+
+| Kind | Producer | When |
+|---|---|---|
+| `live_halted` | `ConnectorService.halt` (`vector_trading/connectors/service.py`) | after the halt file is written, through an `on_alert` callable the service receives when it is built, like its clock: the connector package imports nothing outside itself |
+| `needs_sign_in` | `ensure_authenticated` (`vector_trading/connectors/auth.py`) | through the same callable, when it raises `AuthRequired` (`required`), or when the stored credentials raise `AuthFailed` (`failed`) |
+| `needs_sign_in` | the server's alert check, a thread the server starts like the bot scheduler (`vector_trading/server/app.py`) | every 60 s while `vth serve` runs: an account that signed in before (`authenticated_at` set), whose stored session has expired (`has_live_session` is false) and whose connector cannot sign in again without a person (not a credentials-only plan) is `expired`. The check reads the local account files and calls no venue |
+| `paper_stopped`, `paper_paused` | `run_paper` (`vector_trading/services/paper.py`) | when it returns (`stopped` when the session was stopped, else `data_end`), on `CancelledError` (`cancelled`), on any other exception (`error`, and the exception goes on), and where the engine sets `paused` |
+| `run_finished`, `run_failed` | `Store.finish_run` (`vector_trading/services/store.py`) | after the run's end is committed; its state decides the kind |
+| `examples_done` | `vth examples generate` | once, at its end; an answer with `already: true` raises nothing |
+
+Rules:
+
+- **One unread alert per kind and object.** The object is the account for `live_halted` and
+  `needs_sign_in`, the session for the paper kinds, the alpha for the run kinds, and `examples` for
+  `examples_done`. An event that finds an unread alert of the same kind and object replaces it in
+  one transaction: the old row is deleted and a new one is inserted with a new id, `count` one
+  higher, and the new event's texts, `ref`, `link`, `details` and `time`, so the list stays in id
+  order. A read alert is never changed; the next event makes a new alert.
+- **A sign-in alert once per lost session.** `needs_sign_in` is not raised while the account has a
+  `needs_sign_in` alert, read or not, newer than its last sign-in (`authenticated_at`), or any
+  `needs_sign_in` alert when `authenticated_at` is empty.
+- **Clocks.** `time` comes from the clock the producer was given; the server's check uses the
+  server's.
+
+### 14.6 Store, order, retention and limits
+
+The table is version 4 of the home's store, `<home>/data/vt.sqlite`
+([Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.3), in
+`vector_trading/services/migrations/0004_alerts.sql`. It only adds a table, and the upgrade copies
+the file first, like every upgrade.
+
+```sql
+CREATE TABLE alerts (
+    seq       INTEGER PRIMARY KEY AUTOINCREMENT,  -- the id is 'al_' || seq, never reused
+    kind      TEXT NOT NULL,
+    severity  TEXT NOT NULL,
+    object    TEXT NOT NULL,                      -- the object of 14.5: 'binance:main', 'p_406287ca', 'mom_demo'
+    ref       TEXT NOT NULL,
+    link      TEXT NOT NULL,
+    subject   TEXT NOT NULL,
+    message   TEXT NOT NULL,
+    details   TEXT NOT NULL,                      -- a JSON object
+    count     INTEGER NOT NULL DEFAULT 1,
+    time      TEXT NOT NULL,                      -- UTC 'YYYY-MM-DDTHH:MM:SSZ'
+    read_at   TEXT                                -- NULL while unread
+);
+CREATE INDEX idx_alerts_unread ON alerts(read_at, seq);
+CREATE INDEX idx_alerts_object ON alerts(kind, object, read_at);
+```
+
+- **Processes.** The server, a terminal command and a paper loop each write through their own
+  connection: WAL, a busy timeout of 5 s, and one short transaction per alert. `AlertStore` applies
+  the migrations but never the run store's opening step (`Store.__init__` marks every `running` run
+  `failed` with `interrupted`), so a paper loop that records an alert never touches a run.
+- **Order.** Newest first by `seq`, the order in which the PC recorded them. `time` follows that
+  order except for the moment between reading the clock and writing; the list never re-sorts by
+  `time`, so a page boundary never moves.
+- **Retention**, applied in the transaction of every insert: a read alert older than 30 days and any
+  alert older than 90 days are deleted (by `time`), then every alert but the 500 newest.
+- **Limits.** `subject` 80 characters, `message` 280, `details` 2 KiB of JSON; 500 alerts kept; a
+  page of 1 to 200 alerts, 50 by default.
+- **Read state is one per home.** An alert marked read on the phone is read on the PC and on every
+  other device. The audit log (3.10) records the device of each `alerts read`.
+
+### 14.7 Commands
+
+`vth alerts list [--unread] [--limit N] [--before ID]` answers `vt.alerts.list.v1`, newest first.
+`--unread` keeps only unread alerts. `--limit` is 0 to 200, 50 by default; 0 answers the counts
+with no items, which is all a badge needs. `--before ID` lists the alerts older than that id, for
+the next page. `vth alerts read ID [--through]` marks one alert read, or with `--through` that
+alert and every older unread one, and answers `vt.alerts.read.v1`; an alert already read is left
+as it is. Both commands run in local mode, through the gateway and in the desktop app's allow-list
+([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.3).
+
+The text output is an aligned table and a counts line:
+
+```text
+ID       TIME                  SEVERITY  KIND           READ  SUBJECT
+al_1047  2026-12-06T10:02:40Z  info      paper_stopped  no    Paper session p_406287ca stopped
+al_1046  2026-12-06T09:41:07Z  critical  live_halted    no    binance:main halted
+unread  5  total  8  next  al_1046
+```
+
+`vth alerts list --limit 2 --json`:
+
+```json
+{"ok": true, "schema": "vt.alerts.list.v1", "data": {
+  "unread": 5, "total": 8, "worst": "critical", "newest": "al_1047", "next": "al_1046",
+  "items": [
+    {"id": "al_1047", "kind": "paper_stopped", "severity": "info",
+     "subject": "Paper session p_406287ca stopped",
+     "message": "Stopped by its controls (cli) after 1204 bars; equity 8578.57.",
+     "time": "2026-12-06T10:02:40Z", "read": false, "read_at": null, "count": 1,
+     "ref": "p_406287ca", "link": "/paper",
+     "details": {"session": "p_406287ca", "alpha": "mom_demo", "reason": "stopped", "by": "cli",
+                 "error": null, "equity": 8578.57, "bars": 1204}},
+    {"id": "al_1046", "kind": "live_halted", "severity": "critical", "subject": "binance:main halted",
+     "message": "New orders are refused until someone resumes the account on the PC. Reason: halted from work phone.",
+     "time": "2026-12-06T09:41:07Z", "read": false, "read_at": null, "count": 1,
+     "ref": "binance:main", "link": "/connectors?account=binance:main",
+     "details": {"account": "binance:main", "environment": "LIVE", "reason": "halted from work phone"}}]}}
+```
+
+| Field | Meaning |
+|---|---|
+| `unread` | unread alerts in the home, whatever the filter |
+| `total` | alerts that match the filter |
+| `worst` | the highest severity among the unread alerts, or null |
+| `newest` | the id of the newest alert, read or not, or null; a client compares it with the last one it saw to find new alerts |
+| `next` | the `--before` value of the next page (the last item's id), or null on the last page and with `--limit 0` |
+| `items` | `Alert` objects (14.3) |
+
+`vth alerts list --limit 0 --json`, the badge's call:
+
+```json
+{"ok": true, "schema": "vt.alerts.list.v1", "data": {"unread": 5, "total": 8, "worst": "critical", "newest": "al_1047", "next": null, "items": []}}
+```
+
+`vth alerts read al_1047 --through --json`, Mark all read:
+
+```json
+{"ok": true, "schema": "vt.alerts.read.v1", "data": {"marked": 5, "unread": 0, "worst": null, "newest": "al_1047"}}
+```
+
+| Error code | When | Exit |
+|---|---|---|
+| `ALERT_NOT_FOUND` | `alerts read` names an id the store does not hold: retention deleted it, or a newer alert of the same kind and object replaced it (14.5) | 1 |
+| `CONFIG_ERROR` | an id that is not `al_` and digits, or a `--limit` outside 0 to 200 | 1 |
+
+```json
+{"ok": false, "schema": "vt.error.v1", "error": {"code": "ALERT_NOT_FOUND", "message": "no alert al_1040: it was deleted or replaced by a newer alert", "details": {"id": "al_1040"}}}
+```
+
+### 14.8 The phone reads and marks (a CCR on 4.1)
+
+The app sends both commands through `POST /api/v1/cli` with `Authorization: Bearer <device token>`,
+like every other command (3.9, 6.4); no route is added (M-2). Two new rows in the allow-list of 4.1,
+added with the code by the card that builds it:
+
+| Command path | Positionals | Allowed options | Schema |
+|---|---|---|---|
+| `alerts list` | 0 | `--unread flag`, `--limit int`, `--before str` | `vt.alerts.list.v1` |
+| `alerts read` | 1 (`alert_id`) | `--through flag` | `vt.alerts.read.v1` |
+
+```http
+POST /api/v1/cli HTTP/1.1
+Authorization: Bearer <device token>
+Content-Type: application/json
+
+{"argv": ["alerts", "read", "--through", "--", "al_1047"]}
+```
+
+The answer is the envelope of 14.7. A revoked or unknown token gets the 401 of 3.3, and a command
+outside the list the 403 `FORBIDDEN_COMMAND` of 4.4, as for every other command.
+
+- Marking read is the phone's one new write, and it changes nothing but `read_at`.
+- No bot, head or Father scope gains `alerts` ([Spec 31](31_BOT_MODE.md) section 5): a bot that
+  marked an alert read would hide it from the person. A bot sees the Alerts page only as its address
+  ([Spec 39](39_BOT_DOCK.md) section 9.7).
+- Threat: a stolen token can read the alerts (account keys, session and run ids, run results, halt
+  reasons; never a credential) and mark them read, which hides them from every badge. They stay in
+  the list as read for 30 days, the audit log names the device, and a halt still shows in the
+  status bar's halted count and in the account center. Revoke the device.
+
+### 14.9 The app: the badge, the Alerts screen and the tablet
+
+- **The count.** The app shell (S-02) sends `["alerts", "list", "--limit", "0"]` when the app
+  becomes active, every 30 s while it is active, and after every `alerts read`, under the polling
+  rules of 6.8: nothing runs in the background.
+- **Phone Home.** A bell in the Home header carries the unread count as a badge: hidden at 0, `99+`
+  above 99, in the colour of `worst`. The Home tab icon carries the same badge, so it shows on every
+  tab. The bell opens `/alerts`, a stacked screen like `/alphas`.
+- **The Alerts screen** (`/alerts`). All and Unread at the top, Mark all read in the header, newest
+  first, 50 to a page with the next page loaded at the end of the list (`--before`), pull to
+  refresh, and a refresh on focus and every 30 s while focused. A row shows the severity's icon and
+  word, the subject, up to four lines of the message, the local time (6.9), `x2` when `count` is
+  above 1, and a dot while unread. A tap marks the alert read (`alerts read <id>`) and opens its
+  link. Mark all read sends `alerts read <newest id shown> --through`, so an alert that came after
+  the list loaded stays unread.
+- **The tablet** (700 points and up, [Spec 16](16_WEB_UI.md) section 15). The bell sits at the top of
+  the side rail with the same badge, and `/alerts` is a list and a detail. Selecting a row marks it
+  read and shows its full message, its time, its `details` as label and value lines, and Open for
+  its link.
+
+| `link` | App route |
+|---|---|
+| `/connectors?account=<key>` | `/(tabs)/connectors`, with the account pane of `<key>` open |
+| `/paper` | `/(tabs)/paper` |
+| `/runs/<id>` | `/(tabs)/runs/[id]` |
+| `/` | `/(tabs)/index` |
+| any other | none: the row shows "Open this on the PC" ([Spec 16](16_WEB_UI.md) section 15) |
+
+### 14.10 States
+
+| State | When | Alerts screen | Badge |
+|---|---|---|---|
+| loading | the first answer has not come | a spinner with the title (6.8) | none yet |
+| empty | `total` is 0 | "No alerts. The PC lists here when a live account halts, paper trading stops or pauses, an account needs a sign-in, a run ends, or the examples are ready." With Unread: "No unread alerts." | hidden |
+| error | `CommandError` | the message and `problems` verbatim, and Retry; `ALERT_NOT_FOUND` after a tap still opens the link and reloads the list | the last count, dimmed |
+| forbidden | `FORBIDDEN_COMMAND` for `alerts list`: the PC runs a vth without alerts | "Update the PC to see alerts here." | no bell |
+| full | at least one alert | the list (14.4) | the count |
+| offline, unreachable | the connection is not `connected` | the last list, dimmed, under the banner (6.6) | the last count, dimmed |
+
+The empty answer:
+
+```json
+{"ok": true, "schema": "vt.alerts.list.v1", "data": {"unread": 0, "total": 0, "worst": null, "newest": null, "next": null, "items": []}}
+```
+
+### 14.11 Sections this changes when built
+
+| Section | Change |
+|---|---|
+| 1.1 | The phone also reads the alerts and marks them read |
+| 1.2 | The non-goal reads: no push notifications, no cloud relay and no background fetch; the app reads the alerts while it is open |
+| 2 | M-8 as amended by D-118 (the note under the table) |
+| 4.1 | The two rows of 14.8 |
+| 5.4 | The banner's phone line names the alerts; `_format_banner` changes in the same pull request, because `tests/cli/test_remote_cmd.py` compares the two |
+| 6.10.2 | The bell of 14.9 |
+| [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2 | The `alerts` group: `tests/cli/test_commands.py` wants every registered command there |
+| [Spec 12](12_OPTIMIZATION_AND_SNAPSHOTS.md) section 5.3 | Version 4, the `alerts` table |
+| [Spec 13](13_CLI.md) section 5 | `vt.alerts.list.v1` and `vt.alerts.read.v1` in the schema table, with their schema files |
+
+### 14.12 Tests
+
+- `tests/python/test_alerts.py`: each producer records its kind with the fields of 14.4 under a fake
+  clock; an event replaces the unread alert of its kind and object (count, new id, order); a read
+  alert never changes; `needs_sign_in` once per lost session; retention at 30 days, 90 days and 500
+  alerts; the order and the `--before` pages; `--limit 0`; one alert and `--through`;
+  `ALERT_NOT_FOUND`; a failed alert write leaves the halt, the stop and the run end done; two
+  processes writing at once; a run made by `examples generate` raises no run alert.
+- `tests/cli/test_alerts_cmd.py`: the text and the JSON of 14.7 against a temporary home.
+- `tests/python/test_remote_scopes.py`: the two rows; `alerts read` with no positional, with two, or
+  with `--before` is refused; no bot scope holds an `alerts` command.
+- jest: the badge (hidden at 0, `99+`, the colour of `worst`); the Alerts screen in each state of
+  14.10; a tap marks read and opens the route of 14.9; Mark all read sends `--through` with the
+  newest id shown; `FORBIDDEN_COMMAND` hides the bell; no request in the background (fake timers and
+  a mocked `AppState`).
+
+### 14.13 What stays out
+
+- Push notifications through the platform push services, and any relay outside the PC: later, by
+  their own decision ([Q-29](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Nothing about an alert leaves the
+  PC except in the answer to a paired device that asks.
+- Background fetch: a closed app learns nothing until it is opened.
+- Mail, chat-app and webhook delivery.
+- An alert for work whose process died before it ended (a run left `running`, a paper loop that was
+  killed). The run store's opening step marks such runs `failed` with `interrupted` in every process
+  that opens the store, so it cannot tell a dead run from one that another process still runs, and
+  an alert from it could be false.
+- The `alert` state of a drift report ([Spec 33](33_LIVE_CONNECTORS.md) section 10.2) is not an alert
+  of this list; a later kind may raise one.
+- A read state per device, snoozing, muting, and settings per kind.

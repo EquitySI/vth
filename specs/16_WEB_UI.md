@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Sections 1 to 10: **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. Sections 11 to 20: **Ready, planned and not built** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one workspace UI for desktop, web, tablet and phone, with the data of every screen, including the book, example, account center and dataset screens. |
+| **Status** | Sections 1 to 10: **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. Sections 11 to 20: **Ready, planned and not built** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one workspace UI for desktop, web, tablet and phone, with the data of every screen, including the book, example, account center, dataset and alerts screens. |
 | **Milestone** | M4 (sections 1 to 10); sections 11 to 20 are not on a milestone yet |
 | **Owner lane** | WEB (PC), MOB (tablet and phone) |
 | **Code** | `web/`, `apps/desktop/`, `apps/mobile/` |
@@ -239,7 +239,7 @@ to fix what is missing.
 ## 11. What is missing, and what to build
 
 > Sections 11 to 20 are a plan ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to
-> [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Nothing in them is built yet. Where they
+> [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Nothing in them is built yet. Where they
 > change something that is built, the built behaviour stays as [Spec 26](26_PYTHON_API_AND_VITE_UI.md)
 > section 9, [Spec 30](30_MOBILE_REMOTE.md) and [Spec 39](39_BOT_DOCK.md) describe it until the build
 > card that changes it lands, and that card updates those sections in the same pull request.
@@ -249,7 +249,8 @@ backtests and optimizations, paper trading, bots that work through agent CLIs, a
 `vth`, that every client calls. Two things are missing for a person who wants to go from a backtest
 to a live account without living in a terminal: live trading that has been proven, and an easy UI.
 The table also names the smaller gaps this plan closes: pairing, books on several profiles, examples
-from the UI, sandbox connectors that stand alone, more brokers and exchanges, and one dataset format.
+from the UI, sandbox connectors that stand alone, more brokers and exchanges, one dataset format, and
+alerts.
 
 | Missing | Today | What to build | Spec |
 |---|---|---|---|
@@ -261,6 +262,7 @@ from the UI, sandbox connectors that stand alone, more brokers and exchanges, an
 | Sandbox connectors that stand alone | A venue id has a sandbox half and a live half; the account picks the environment | `<venue>-sandbox` connectors in vth, live connectors in the connector package, a Sandbox or Live badge on every account | [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12 |
 | More brokers and exchanges | Binance, OKX, Bybit (spot), DNSE and SSI; the connectors screen lists connectors, not venues | Alpaca Markets and Interactive Brokers (stock brokers), Bitget, Gate.io and HTX (crypto exchanges) on the same split; an account center that shows every venue as a stock broker or a crypto exchange, Connected or Not connected | [Spec 33](33_LIVE_CONNECTORS.md) section 15, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12.7, section 18.18 |
 | One dataset format | Four sidecar shapes, two daily times for Vietnamese bars, microsecond time in downloads, and a union merge that can join two venues into one series | One format and one sidecar (`vt.dataset.v2`) for every source and market, with the venue in every dataset's identity | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10, sections 18.12 and 18.13 |
+| Alerts | The app refreshes only what it shows while it is open, so a person learns of a halt, a stopped session or a finished run only by looking for it; the PC shows a job's end only in its jobs panel | An alerts list that the PC records and every client reads: a badge on the phone's Home and an Alerts screen; the status bar, an Overview card and an Alerts page on the PC; push later | [Spec 30](30_MOBILE_REMOTE.md) section 14, section 18.34 |
 
 What does not change: the CLI is the one interface ([D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md));
 every screen is a view over `vth` commands through the gateway or the desktop spawn and holds no
@@ -289,7 +291,9 @@ a larger layout (section 15). "PC" below means desktop and web together.
 **Yes** is the full feature, **View** is reading only, **No** is absent. The tablet and phone columns
 never grant more than the `mobile` scope allows ([Spec 30](30_MOBILE_REMOTE.md) section 4.1, with
 the amendments of [Spec 31](31_BOT_MODE.md) section 9.1 and [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md)
-section 11.1); the one new phone command is the live halt of row 16 ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+section 11.1); the new phone commands are the live halt of row 16
+([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)) and the two alerts commands of row 42
+([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 | # | Feature | Desktop | Web | Tablet | Phone | Reason |
 |---|---|---|---|---|---|---|
@@ -334,6 +338,8 @@ section 11.1); the one new phone command is the live halt of row 16 ([D-111](24_
 | 39 | Book backtest: set up legs on several profiles and start it ([Spec 10](10_BACKTEST_ENGINE.md) section 13) | Yes | Yes | No | No | Choosing profiles, datasets, alphas and limits is authoring; the form picks profiles and never defines one |
 | 40 | Book results: the book and each leg side by side, rolls and margin events, the realized hedge ratio | Yes | Yes | Yes | Yes | They are part of the run detail, which every platform reads |
 | 41 | Account center: every venue in two groups (stock brokers, crypto exchanges), each Connected or Not connected, with its sandbox and live connectors, its accounts, its capabilities and its market data | Yes | Yes | View | View | It reads the two connector lists the phone may already call; adding an account stays at the PC (row 18) |
+| 42 | Alerts: the list, the unread badge, open and mark read | Yes | Yes | Yes | Yes | The PC records what happened; a person away from it learns it the next time they open the app, and marking read changes nothing else ([Spec 30](30_MOBILE_REMOTE.md) section 14) |
+| 43 | Push notifications of alerts to a closed app | No | No | No | No | Later ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a push needs a relay outside the PC. The desktop's system notification (12.4) is local and needs the app running |
 
 ### 12.3 PC only
 
@@ -353,7 +359,7 @@ Desktop and web are the same UI. The desktop app adds only what a browser cannot
 | Runs `vth` directly, with no server port and no browser | The app spawns the allow-listed argv ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5) | Built |
 | Setup: choose the `vth` program and the home (`/setup`) | Only the app starts `vth` itself (`app_status`, `app_set_config` in `web/src/api/desktop.ts`) | Built |
 | Native open and save dialogs for alpha files, profile YAML and exports | A browser can only upload and download; the app already depends on `tauri-plugin-dialog` | Planned |
-| A system notification when a job ends, a paper session stops or a live account halts | A browser tab may be closed or asleep; the web shows the same event as an in-page toast | Planned |
+| A system notification for each new alert of severity `warning` or `critical` (section 18.34), such as a halted live account, a paper session ended by an error or a failed run | A browser tab may be closed or asleep; the web shows the same alert as an in-page toast | Planned |
 
 ## 13. Information architecture
 
@@ -364,7 +370,7 @@ A group is a heading in the wide rail and a divider in the slim rail.
 
 | Group | Entries (route) |
 |---|---|
-| Home | Overview (`/`) |
+| Home | Overview (`/`), Alerts (`/alerts`, new) |
 | Research | Alphas (`/alphas`), Runs (`/runs`), Optimize (`/optimize`) |
 | Data | Datasets (`/datasets`), OHLCV (`/ohlcv`), Profiles (`/profiles`) |
 | Trading | Paper (`/paper`), Accounts (`/connectors`, the account center) |
@@ -377,9 +383,9 @@ The jobs list leaves the rail for the bottom panel (section 14.5). `/setup` has 
 
 Every tab is one address, path and query, as [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2
 defines them. A list screen (Runs, Datasets, Paper) has one tab; an object (a run, an alpha, a
-dataset, an optimization, a bot, an account) opens one tab per object. New addresses: `/devices`,
-`/settings`, `/runs/book` (the book form, opened from Runs with "New book backtest"), and
-`/connectors?account=<connector>:<account>` for one account. The dock sends only the
+dataset, an optimization, a bot, an account) opens one tab per object. New addresses: `/alerts`,
+`/devices`, `/settings`, `/runs/book` (the book form, opened from Runs with "New book backtest"),
+and `/connectors?account=<connector>:<account>` for one account. The dock sends only the
 keys `run` and `session` of a query, so the account key is never sent as context.
 
 ### 13.3 Screen list
@@ -424,6 +430,7 @@ D desktop, W web, T tablet, P phone. The data column names the section that hold
 | S-34 | Command palette | an overlay over every tab | - | D W | 18.31 |
 | S-35 | Generate examples: the action, its confirmation and its progress | the Overview empty state and the palette | - (the app's Home says "On the PC") | D W | 18.32 |
 | S-36 | Book backtest form | `/runs/book` | - | D W | 18.33 |
+| S-37 | Alerts: the list, the status bar item and the Overview card | `/alerts` | `/alerts`, from the bell on Home (phone) or at the top of the rail (tablet) | D W T P | 18.34 |
 
 ## 14. Layout rules (PC)
 
@@ -483,8 +490,9 @@ D desktop, W web, T tablet, P phone. The data column names the section that hold
   drags from 120 px to half the window. Alpha Studio keeps its own Problems, Output and Result panel
   inside its tab, as built ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.3).
 - The status bar is one line at the bottom of the window. Items, left to right: server state, running
-  jobs, paper state, live accounts (live and halted counts), paired devices, update, language, theme,
-  clock. Each item opens its screen; data in section 18.1.
+  jobs, paper state, live accounts (live and halted counts), alerts (the unread count, in the colour
+  of the worst unread severity), paired devices, update, language, theme, clock. Each item opens its
+  screen; data in section 18.1.
 
 ### 14.6 Narrow windows
 
@@ -543,6 +551,9 @@ layout; the feature set is the same on both (12.1).
 - Touch targets are at least 44 by 44 points; no action needs hover; pull to refresh on every list.
 - Paper stop, stop and flatten, and live halt ask for confirmation in a sheet that names the session or
   the account.
+- Alerts open from a bell with the unread count: in the Home header on a phone, with the same badge
+  on the Home tab, and at the top of the side rail on a tablet ([Spec 30](30_MOBILE_REMOTE.md) section
+  14.9).
 - A screen the phone may not open (a PC-only feature) is not shown; a link to one shows "Open this on
   the PC".
 
@@ -641,8 +652,9 @@ the real output and type of a phone screen, the section points to it instead of 
 
 Sources: `["version"]` (`vt.version.v1`, every 15 s, as built), the jobs list (section 18.25),
 `["paper", "status"]` (every 15 s), `["connectors", "accounts"]` (every 30 s),
-`["remote", "status"]` (every 30 s; a gateway command after [Spec 30](30_MOBILE_REMOTE.md) section
-12.5), `["update", "check"]` (as built), and `localStorage` `vt-workspace`, `vt-rail`, `vt-dock`.
+`["alerts", "list", "--limit", "0"]` (every 15 s; section 18.34), `["remote", "status"]` (every
+30 s; a gateway command after [Spec 30](30_MOBILE_REMOTE.md) section 12.5), `["update", "check"]`
+(as built), and `localStorage` `vt-workspace`, `vt-rail`, `vt-dock`.
 
 ```ts
 interface ShellView {
@@ -650,6 +662,7 @@ interface ShellView {
   jobs: { running: number; queued: number };
   paper: { state: "none" | "running" | "paused" | "stopped"; session_id: string | null };
   live: { live: number; halted: number; needs_auth: number };   // counts of accounts by status
+  alerts: { unread: number; worst: "info" | "warning" | "critical" | null; newest: string | null };
   remote: { running: boolean; devices_active: number; pending_codes: number };
   update: { current: string; latest: string | null; available: boolean } | null;
   locale: "en" | "vi";
@@ -670,6 +683,7 @@ interface WorkspaceSession {          // localStorage "vt-workspace", version 1
  "jobs": {"running": 1, "queued": 0},
  "paper": {"state": "running", "session_id": "p_406287ca"},
  "live": {"live": 1, "halted": 0, "needs_auth": 1},
+ "alerts": {"unread": 5, "worst": "critical", "newest": "al_1047"},
  "remote": {"running": true, "devices_active": 1, "pending_codes": 0},
  "update": {"current": "0.3.0", "latest": "0.3.1", "available": true},
  "locale": "en", "theme": "auto"}
@@ -684,13 +698,16 @@ interface WorkspaceSession {          // localStorage "vt-workspace", version 1
 
 States: each status item has its own state; an item whose source fails shows `-` with the error as
 its tooltip, and the shell never blocks on it. `paper.state` is `none` when `paper status` answers
-that there is no session. A missing or unreadable `vt-workspace` opens one pane with Overview.
+that there is no session. The alerts item shows the bell with no count until its first answer, and
+feeds the notifications of section 18.34. A missing or unreadable `vt-workspace` opens one pane
+with Overview.
 
 ### 18.2 App shell (S-02)
 
-Source: the connection machine of [Spec 30](30_MOBILE_REMOTE.md) section 6.6 and
+Source: the connection machine of [Spec 30](30_MOBILE_REMOTE.md) section 6.6,
 `["connectors", "accounts"]` (the Connectors destination appears only when an account exists, as
-built).
+built), and `["alerts", "list", "--limit", "0"]` (when the app becomes active, then every 30 s;
+Spec 30 section 14.9).
 
 ```ts
 interface AppShellView {
@@ -699,23 +716,28 @@ interface AppShellView {
   server_name: string;
   destinations: ("home" | "runs" | "paper" | "connectors" | "bots" | "chat" | "settings")[];
   chat_panel_open: boolean;           // tablet_wide only
+  // null while the PC answers FORBIDDEN_COMMAND for alerts list (a PC without alerts)
+  alerts: { unread: number; worst: "info" | "warning" | "critical" | null } | null;
 }
 ```
 
 ```json
 {"width_class": "tablet_wide", "connection": "connected", "server_name": "workstation",
  "destinations": ["home", "runs", "paper", "connectors", "bots", "chat", "settings"],
- "chat_panel_open": true}
+ "chat_panel_open": true, "alerts": {"unread": 5, "worst": "critical"}}
 ```
 
 States: `unpaired` shows the Pair screen (S-30) instead of the shell; the banners are those of Spec 30
-section 6.6.
+section 6.6. `alerts` is null, and the bell hidden, while the PC answers `FORBIDDEN_COMMAND` for
+`alerts list` (a PC without alerts).
 
 ### 18.3 Overview and Home (S-03)
 
 PC source: `["runs", "list", "--page-size", "8"]`, `["alphas", "library"]`, `["data", "list"]`,
-`["ohlcv", "catalog"]`, `["paper", "status"]`, `["connectors", "accounts"]`. App source: the cards of
-[Spec 30](30_MOBILE_REMOTE.md) section 6.10.2, plus the live card below.
+`["ohlcv", "catalog"]`, `["paper", "status"]`, `["connectors", "accounts"]`,
+`["alerts", "list", "--unread", "--limit", "5"]`. App source: the cards of
+[Spec 30](30_MOBILE_REMOTE.md) section 6.10.2, plus the live card below and the alerts bell of Spec 30
+section 14.9.
 
 ```ts
 interface OverviewView {
@@ -728,6 +750,9 @@ interface OverviewView {
   live: { key: string; environment: "SANDBOX" | "LIVE";
           status: "needs_auth" | "ready" | "halted" | "live" }[];
   venues: { source: string; market: string; series: number }[];   // PC only: the store's series per venue
+  alerts: { unread: number;           // PC only: the card of the five newest unread alerts
+            items: { id: string; severity: "info" | "warning" | "critical"; subject: string;
+                     time: string; link: string }[] };
 }
 ```
 
@@ -739,7 +764,12 @@ interface OverviewView {
  "paper": {"state": "running", "session_id": "p_406287ca", "equity": 8578.57, "drawdown": -0.1709,
            "last_bar": "2024-03-03T12:00:00Z"},
  "live": [{"key": "binance:main", "environment": "SANDBOX", "status": "ready"}],
- "venues": [{"source": "binance", "market": "spot-usdt", "series": 4}, {"source": "dnse", "market": "hose", "series": 30}]}
+ "venues": [{"source": "binance", "market": "spot-usdt", "series": 4}, {"source": "dnse", "market": "hose", "series": 30}],
+ "alerts": {"unread": 5, "items": [
+   {"id": "al_1047", "severity": "info", "subject": "Paper session p_406287ca stopped",
+    "time": "2026-12-06T10:02:40Z", "link": "/paper"},
+   {"id": "al_1046", "severity": "critical", "subject": "binance:main halted",
+    "time": "2026-12-06T09:41:07Z", "link": "/connectors?account=binance:main"}]}}
 ```
 
 Empty: on the PC, "Nothing here yet." with the primary action **Generate examples** (S-35, section
@@ -747,6 +777,10 @@ Empty: on the PC, "Nothing here yet." with the primary action **Generate example
 "Nothing here yet. On the PC, choose Generate examples." Each card has its own state; one failed card
 never empties the others. The empty state is shown when `counts.alphas`, `counts.runs` and
 `counts.datasets` are all 0 and `vth examples status` answers `generated: false`.
+
+The alerts card (PC) lists the five newest unread alerts (the example shows two) with their severity
+in words, Open and Mark all read (section 18.34); with none it reads "No unread alerts" and stays one
+line high. The app's Home shows the bell instead ([Spec 30](30_MOBILE_REMOTE.md) section 14.9).
 
 ### 18.4 Alpha library (S-04)
 
@@ -1424,7 +1458,8 @@ States of the account center:
 | `full` | at least one account | the example above |
 
 The Connected and Not connected words come from the two answers on every refresh. A venue that was
-connected and is now `needs_auth` changes its words with no alert.
+connected and is now `needs_auth` changes its words; the screen adds no notice of its own, and the PC
+records a `needs_sign_in` alert for the account (section 18.34).
 
 ### 18.19 Account detail with halt (S-19)
 
@@ -1860,6 +1895,72 @@ interface BookFormView {
 The profile picker shows each profile's kind and currency and never edits a profile. A second leg
 offers Alpha or Hedge; Hedge picks the alpha leg, the ratio and one symbol of the leg's dataset.
 
+### 18.34 Alerts (S-37)
+
+Planned with [Spec 30](30_MOBILE_REMOTE.md) section 14 ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
+which defines the alert, its kinds, the commands and the app's screens; this section is the PC's page
+and the view every platform shares. Source: `["alerts", "list", "--limit", "50"]`, with `--unread`
+for the Unread filter and `--before <next>` for the next page (`vt.alerts.list.v1`);
+`["alerts", "read", "<id>"]` when an alert is opened, and
+`["alerts", "read", "<newest id shown>", "--through"]` for Mark all read (`vt.alerts.read.v1`). The
+`Alert` and `Severity` types are those of Spec 30 section 14.3.
+
+```ts
+interface AlertsView {
+  filter: "all" | "unread";
+  unread: number;
+  total: number;
+  worst: Severity | null;
+  newest: string | null;
+  items: Alert[];                  // newest first (Spec 30 section 14.6)
+  next: string | null;             // the --before value of the next page
+  selected: string | null;         // the alert in the detail: the other pane (PC) or the detail (tablet)
+  notified: string | null;         // PC: the newest id this window has notified
+}
+```
+
+```json
+{"filter": "all", "unread": 5, "total": 8, "worst": "critical", "newest": "al_1047",
+ "next": "al_1046", "selected": "al_1046", "notified": "al_1047",
+ "items": [
+  {"id": "al_1047", "kind": "paper_stopped", "severity": "info",
+   "subject": "Paper session p_406287ca stopped",
+   "message": "Stopped by its controls (cli) after 1204 bars; equity 8578.57.",
+   "time": "2026-12-06T10:02:40Z", "read": false, "read_at": null, "count": 1,
+   "ref": "p_406287ca", "link": "/paper",
+   "details": {"session": "p_406287ca", "alpha": "mom_demo", "reason": "stopped", "by": "cli",
+               "error": null, "equity": 8578.57, "bars": 1204}},
+  {"id": "al_1046", "kind": "live_halted", "severity": "critical", "subject": "binance:main halted",
+   "message": "New orders are refused until someone resumes the account on the PC. Reason: halted from work phone.",
+   "time": "2026-12-06T09:41:07Z", "read": false, "read_at": null, "count": 1,
+   "ref": "binance:main", "link": "/connectors?account=binance:main",
+   "details": {"account": "binance:main", "environment": "LIVE", "reason": "halted from work phone"}}]}
+```
+
+| Platform | Where | What it shows |
+|---|---|---|
+| Desktop, web | the status bar item (a bell, the unread count, the colour of `worst`), the Overview card (the five newest unread, 18.3), and `/alerts` as a tab | a table of severity (icon and word), time, subject and message, with unread rows in bold and Open on each row; All and Unread; Mark all read; with two panes, the selected alert's detail in the other pane |
+| Tablet | the bell at the top of the side rail; `/alerts` | a list and a detail ([Spec 30](30_MOBILE_REMOTE.md) section 14.9) |
+| Phone | the bell in the Home header and the badge on the Home tab; `/alerts` | one list; a tap marks the alert read and opens its link (Spec 30 section 14.9) |
+
+- Opening an alert, from its row, its Open or its notification, marks it read and opens its `link`
+  as a tab.
+- **Notifications.** The status bar reads the counts every 15 s (18.1). When `newest` is a later id
+  than the last one this window notified (the numbers after `al_` compare), the shell reads
+  `["alerts", "list", "--unread", "--limit", "20"]` and notifies each new alert of severity
+  `warning` or `critical`: a system notification on the desktop (12.4), an in-page toast on the web;
+  at most three at once, then one line "and N more". An `info` alert changes only the badge. The
+  first answer after a start only records `newest`, so an old alert never pops up.
+- The PC holds no alert rule of its own: what an alert is, its severity and its words come from
+  `vth` (section 2, rule 1).
+
+| State | Desktop and web | Tablet and phone |
+|---|---|---|
+| `loading` | the table's skeleton; the status bar item shows the bell with no count | [Spec 30](30_MOBILE_REMOTE.md) section 14.10 |
+| `empty` | "No alerts. The PC lists here when a live account halts, paper trading stops or pauses, an account needs a sign-in, a run ends, or the examples are ready."; with Unread, "No unread alerts."; no primary action | the same words |
+| `error` | the `ErrorView` of 17.2 and Retry; the status bar item shows `-` with the error as its tooltip | Spec 30 section 14.10; a PC without alerts hides the bell |
+| `full` | the example above | the same alerts, newest first |
+
 ## 19. Code that changes
 
 | Part | Files | Spec section |
@@ -1869,6 +1970,7 @@ offers Alpha or Hedge; Hedge picks the alpha leg, the ratio and one symbol of th
 | Account halt | `web/src/pages/Connectors.tsx` and its components; `apps/mobile/src/features/connectors/AccountDetail.tsx` | 18.19 |
 | Account center | `web/src/pages/Connectors.tsx` (the two venue groups, the cards, Add account with a venue chosen); `apps/mobile/app/(tabs)/connectors.tsx` and `apps/mobile/src/features/connectors/` (the same groups, read only) | 18.18 |
 | Datasets by venue | `web/src/pages/Datasets.tsx` (venue label, filters, import fields), `web/src/pages/DatasetView.tsx` (venue block, merge refusal and prefixes); `apps/mobile/src/features/data/` (venue label) | 18.12, 18.13 |
+| Alerts | `web/src/pages/Alerts.tsx` (new), the status bar item in `web/src/components/Layout.tsx`, the card in `web/src/pages/Overview.tsx`; the notification in `apps/desktop/src-tauri` (a notification plugin, a new dependency, granted only its own capability); `apps/mobile/app/alerts.tsx` (new), `apps/mobile/src/features/alerts/` (new: the list and the badge), the bell in `apps/mobile/src/features/home/` and in the rail of `apps/mobile/app/(tabs)/_layout.tsx` | 18.34, [Spec 30](30_MOBILE_REMOTE.md) section 14.9 |
 | Tokens | `web/src/styles.css` (unchanged values), `apps/mobile/src/theme/tokens.ts` (mapped to the same values) | 16 |
 | App layout | `apps/mobile/app/(tabs)/_layout.tsx` (rail at 700 pt), list and detail screens, the chat side panel | 15 |
 | Pairing | Spec 30 section 12.9 | - |
@@ -1904,3 +2006,7 @@ offers Alpha or Hedge; Hedge picks the alpha leg, the ratio and one symbol of th
 - [ ] Every dataset row and detail names its venue and bar size; two venues are never shown as one
   series, and the Merge tab shows the refusal of a union across venues with its prefix fields
   (sections 18.12 and 18.13).
+- [ ] Alerts are one list on every platform: newest first, the four states of section 17.1, the
+  severity in words; opening one marks it read; Mark all read marks only up to the newest alert
+  shown; only `warning` and `critical` alerts notify on the desktop or toast on the web; no platform
+  offers push (section 18.34, [Spec 30](30_MOBILE_REMOTE.md) section 14).
