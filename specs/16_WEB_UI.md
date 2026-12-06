@@ -296,7 +296,7 @@ section 11.1); the one new phone command is the live halt of row 16 ([D-111](24_
 | 8 | Datasets: list, detail, preview, stats | Yes | Yes | View | View | Reads are small and explain a run |
 | 9 | Dataset download, refresh, import, merge, delete | Yes | Yes | No | No | They call vendors or change data at the PC |
 | 10 | OHLCV store | Yes | Yes | No | No | Store tools; `ohlcv delete`, `sync` and `panel --save-as` write |
-| 11 | Profiles: list and rules in plain words | Yes | Yes | View | View | A run names its profile, and the rules explain its result |
+| 11 | Profiles: list and rules in plain words | Yes | Yes | No | No | A profile matters when a run is set up, which is PC work; the run detail already names its profile, and the phone's two profile reads stay unused, as today ([Spec 30](30_MOBILE_REMOTE.md) section 4.3) |
 | 12 | Profile editor and validator | Yes | Yes | No | No | `profiles validate` reads a path; editing needs the PC |
 | 13 | Paper: status, equity, positions, fills, decisions, events | Yes | Yes | Yes | Yes | Watching paper trading is the phone's main job |
 | 14 | Paper: pause, resume, stop, stop and flatten | Yes | Yes | Yes | Yes | Control from anywhere, each behind a confirmation |
@@ -327,7 +327,7 @@ section 11.1); the one new phone command is the live halt of row 16 ([D-111](24_
 ### 12.3 PC only
 
 Everything the table marks No for the tablet and the phone stays on the PC: writing alphas, starting
-heavy work, changing data, the OHLCV store, editing profiles, starting paper trading, connector
+heavy work, changing data, the OHLCV store, profiles, starting paper trading, connector
 setup, credentials and caps, resuming a halted account, order entry and live runs, editing bots and
 schedules, page context, harness configuration, the jobs panel, plugins, export keys and acting,
 pairing codes and device revocation, the tutorial, and the workspace tools of section 14. Setup is
