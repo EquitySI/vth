@@ -309,7 +309,7 @@ section 11.1); the one new phone command is the live halt of row 16 ([D-111](24_
 | 21 | Bot files, memory editing, skills, settings popup, templates | Yes | Yes | No | No | Profile files are edited in the editor of [Spec 39](39_BOT_DOCK.md) section 8 |
 | 22 | Schedules: list, runs, pause, resume, run now | Yes | Yes | Yes | Yes | Allowed for the phone by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1 |
 | 23 | Schedules: add, edit, delete | Yes | Yes | No | No | Refused for the phone by the same section |
-| 24 | Chat with a bot (the Bot Dock) | Yes, dock | Yes, dock | Yes, side panel in landscape | Yes, Chat tab | Asking is the phone's other main job |
+| 24 | Chat with a bot (the Bot Dock) | Yes, dock | Yes, dock | Yes, side panel from 1 100 pt, else Chat tab | Yes, Chat tab | Asking is the phone's other main job |
 | 25 | Send the page as context with a message | Yes | Yes | No | No | The phone's `chat send` takes no `--context-url` |
 | 26 | Chat sessions: new, rename, delete, search | Yes | Yes | Yes | Yes | Allowed for the phone |
 | 27 | Harness configuration | Yes | Yes | No | No | Its `extra_args` run code on the PC (M-9 of Spec 30) |
@@ -321,8 +321,8 @@ section 11.1); the one new phone command is the live halt of row 16 ([D-111](24_
 | 33 | Update the PC: check and install | Yes | Yes | Yes | Yes | The newest published release only (CCR PHN-01) |
 | 34 | Settings: theme and language | Yes | Yes | Yes | Yes | Display choices belong to each device |
 | 35 | Setup: choose the `vth` program and the home | Yes | No | No | No | Only the desktop app starts `vth` itself; the web is served by a running `vth` |
-| 37 | Tutorial | Yes | Yes | No | No | It teaches the PC workflow |
 | 36 | Tabs, two panes, bottom panel, command palette, shortcuts | Yes | Yes | No | No | They need a pointer, a keyboard and width; the app uses list and detail instead (section 15) |
+| 37 | Tutorial | Yes | Yes | No | No | It teaches the PC workflow |
 
 ### 12.3 PC only
 
@@ -400,7 +400,7 @@ D desktop, W web, T tablet, P phone. The data column names the section that hold
 | S-22 | Bot workspace (PC) and bot view (app) | `/bots/:id` | `/(tabs)/bots/[id]` | D W T P | 18.22 |
 | S-23 | Schedules | `/bots/schedules` | `/(tabs)/bots/[id]/schedules` | D W T P | 18.23 |
 | S-24 | Chat | `/chat` | `/(tabs)/chat`, `/(tabs)/chat/[session]` | D W T P | 18.24 |
-| S-25 | Bot Dock | the right panel | the chat side panel (tablet landscape) | D W T | [Spec 39](39_BOT_DOCK.md) section 9 |
+| S-25 | Bot Dock | the right panel | the chat side panel (tablet, 1 100 pt and up) | D W T | [Spec 39](39_BOT_DOCK.md) section 9 |
 | S-26 | Jobs panel | the bottom panel | - | D W | 18.25 |
 | S-27 | Plugins | `/plugins` | - | D W | 18.26 |
 | S-28 | Connections (export keys, acting) | `/connections` | - | D W | 18.27 |
@@ -499,9 +499,14 @@ Two things are called sessions, and they are kept apart:
 | Ctrl+K | Command palette (section 18.31) |
 | Ctrl+J | Show or hide the bottom panel |
 | Ctrl+\ | Split right |
-| Ctrl+W | Close the active tab |
+| Alt+W (Option+W on macOS) | Close the active tab |
 | Ctrl+1 to Ctrl+9 | Go to tab 1 to 9 of the focused pane |
 | Ctrl+Shift+D | Show or hide the dock |
+
+The keys are the same in the desktop app and the browser. None is a key the browser keeps for itself
+(Ctrl+N, Ctrl+T, Ctrl+W, Ctrl+Tab and their Shift forms): a page cannot take those, so closing a tab
+is Alt+W. A shortcut is matched on the physical key (`KeyboardEvent.code`), so the macOS Option keys
+work although they type a character.
 
 Every action also has a visible control; no feature is reachable by keys only. A workspace shortcut
 never fires while the focus is in the code editor (its own keys of [Spec 26](26_PYTHON_API_AND_VITE_UI.md)
