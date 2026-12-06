@@ -1,12 +1,12 @@
-# Spec 16: Web UI (Research Dashboard)
+# Spec 16: Web UI and the Workspace on Every Device
 
 | | |
 |---|---|
-| **Status** | **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. |
-| **Milestone** | M4 |
-| **Owner lane** | WEB |
-| **Code** | `web/` |
-| **Depends on** | [13 CLI](13_CLI.md) (JSON schemas, NDJSON events) |
+| **Status** | Sections 1 to 10: **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. Sections 11 to 20: **Ready, planned and not built** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one workspace UI for desktop, web, tablet and phone, with the data of every screen, including the book, example and connector screens. |
+| **Milestone** | M4 (sections 1 to 10); sections 11 to 20 are not on a milestone yet |
+| **Owner lane** | WEB (PC), MOB (tablet and phone) |
+| **Code** | `web/`, `apps/desktop/`, `apps/mobile/` |
+| **Depends on** | [13 CLI](13_CLI.md) (JSON schemas, NDJSON events); for sections 11 to 20 also [26](26_PYTHON_API_AND_VITE_UI.md) section 9, [28](28_CLI_CORE_AND_CLIENTS.md) section 5, [30](30_MOBILE_REMOTE.md), [33](33_LIVE_CONNECTORS.md), [34](34_SANDBOX_LIVE_SPLIT.md), [39](39_BOT_DOCK.md), and for the book and example screens [07](07_MARKET_PROFILES.md), [10](10_BACKTEST_ENGINE.md) and [18](18_AGENT_SKILL_AND_SETUP.md) |
 
 ---
 
@@ -233,3 +233,1458 @@ to fix what is missing.
 ## 10. Tasks
 
 `WEB-01` to `WEB-14` on the [task board](23_TASK_BOARD.md).
+
+---
+
+## 11. What is missing, and what to build
+
+> Sections 11 to 20 are a plan ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to
+> [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Nothing in them is built yet. Where they
+> change something that is built, the built behaviour stays as [Spec 26](26_PYTHON_API_AND_VITE_UI.md)
+> section 9, [Spec 30](30_MOBILE_REMOTE.md) and [Spec 39](39_BOT_DOCK.md) describe it until the build
+> card that changes it lands, and that card updates those sections in the same pull request.
+
+vth is a harness for quantitative research: alphas in Python, a Rust core that runs vectorized
+backtests and optimizations, paper trading, bots that work through agent CLIs, and one command line,
+`vth`, that every client calls. Two things are missing for a person who wants to go from a backtest
+to a live account without living in a terminal: live trading that has been proven, and an easy UI.
+The table also names the smaller gaps this plan closes: pairing, books on several profiles, examples
+from the UI and sandbox connectors that stand alone.
+
+| Missing | Today | What to build | Spec |
+|---|---|---|---|
+| Proven live trading | Core ships the `Connector` contract, the live guard and the sandbox half of four venues; the connector package ships the live half of five venues; no venue has run against a real account, and every venue test replays recorded responses | Prove each venue in its sandbox, then on a real account with small caps, one venue at a time and paper first; then the screens that show live trading and stop it | [Spec 33](33_LIVE_CONNECTORS.md) section 14 |
+| An easy UI | Fourteen pages in one flat list in the rail (`web/src/components/Layout.tsx`, `NAV`); one page at a time; running jobs listed in the rail; the tablet shows the phone layout with wider lists | One workspace around the Bot Dock: a grouped rail, tabs, two panes, a bottom panel and a status bar; one feature table for the four platforms; light and dark from one set of tokens; the data of every screen written down | Sections 12 to 20, [Spec 39](39_BOT_DOCK.md) section 9 |
+| Simple pairing | The phone scans a QR code, or the person types an address, a port and a code | The PC shows a short link and a code; the phone opens the link and types the code | [Spec 30](30_MOBILE_REMOTE.md) section 12 |
+| Several profiles in one backtest | A run has one profile; futures, margin and settlement are not modelled (D-31) | A book of one or two legs, each on its own profile, with profile kinds `stock` and `future`, and per-leg and book results | [Spec 07](07_MARKET_PROFILES.md) section 10, [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12, [Spec 10](10_BACKTEST_ENGINE.md) section 13 |
+| Examples from the UI | Only the container's first start makes examples (`docker/seed_examples.py`) | `vth examples generate` and a Generate examples action in the PC's empty state | [Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8, section 18.32 |
+| Sandbox connectors that stand alone | A venue id has a sandbox half and a live half; the account picks the environment | `<venue>-sandbox` connectors in vth, live connectors in the connector package, a Sandbox or Live badge on every account | [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12 |
+
+What does not change: the CLI is the one interface ([D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md));
+every screen is a view over `vth` commands through the gateway or the desktop spawn and holds no
+trading logic (section 2, rule 1); the input rules of section 5.1 apply to every PC screen; the phone
+is a remote whose commands the server checks against an allow-list ([Spec 30](30_MOBILE_REMOTE.md)
+section 4); the live guard lives only in the connector service ([Spec 33](33_LIVE_CONNECTORS.md) D8).
+
+## 12. Platforms and features
+
+### 12.1 The four platforms
+
+| Platform | App | Reaches the PC through | Width | Input |
+|---|---|---|---|---|
+| Desktop | `apps/desktop`: the web build in a native window | the allow-listed `vth` argv it spawns ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5) | any window size | pointer and keyboard |
+| Web | the web build in a browser on the PC (`vth ui`, `vth serve`) | the gateway on loopback | any window size | pointer and keyboard |
+| Tablet | `apps/mobile` on a screen 700 points wide or wider | the gateway in remote mode, `mobile` scope | 700 points and up | touch, sometimes a keyboard |
+| Phone | `apps/mobile` on a screen below 700 points | the same | 320 to 699 points | touch |
+
+**The feature set follows the app; the layout follows the width** ([D-107](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+Desktop and web are one build with one feature set and one layout. A narrow browser window keeps the
+PC feature set and changes only its layout (section 14.6). The tablet has the phone's feature set on
+a larger layout (section 15). "PC" below means desktop and web together.
+
+### 12.2 Feature table
+
+**Yes** is the full feature, **View** is reading only, **No** is absent. The tablet and phone columns
+never grant more than the `mobile` scope allows ([Spec 30](30_MOBILE_REMOTE.md) section 4.1, with
+the amendments of [Spec 31](31_BOT_MODE.md) section 9.1 and [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md)
+section 11.1); the one new phone command is the live halt of row 16 ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+
+| # | Feature | Desktop | Web | Tablet | Phone | Reason |
+|---|---|---|---|---|---|---|
+| 1 | Overview: counts, recent runs, paper and live state | Yes | Yes | Yes | Yes | Everyone needs the state at a glance; it only reads |
+| 2 | Alpha library and alpha detail (metrics, parameters, source) | Yes | Yes | View | View | Reading an alpha and its results away from the PC is useful and cheap |
+| 3 | Alpha pool (correlations of many alphas) | Yes | Yes | No | No | It computes over many runs; `alphas pool` is refused for the phone |
+| 4 | Alpha Studio, new alpha, lint, validate | Yes | Yes | No | No | Writing code needs the editor, a keyboard and the PC's files; authoring is a phone non-goal |
+| 5 | Start a backtest, compare, check or optimization | Yes | Yes | No | No | Heavy work starts where its cost is seen, at the PC |
+| 6 | Runs list, run detail, equity and drawdown, optimization steps | Yes | Yes | Yes | Yes | The most-read result; the payloads are small (`runs series --max-points`) |
+| 7 | Compare runs on one chart | Yes, up to 6 | Yes, up to 6 | Yes, up to 6 | Yes, up to 3 | Three lines are the most a phone chart shows readably |
+| 8 | Datasets: list, detail, preview, stats | Yes | Yes | View | View | Reads are small and explain a run |
+| 9 | Dataset download, refresh, import, merge, delete | Yes | Yes | No | No | They call vendors or change data at the PC |
+| 10 | OHLCV store | Yes | Yes | No | No | Store tools; `ohlcv delete`, `sync` and `panel --save-as` write |
+| 11 | Profiles: list and rules in plain words | Yes | Yes | No | No | A profile matters when a run is set up, which is PC work; the run detail already names its profile, and the phone's two profile reads stay unused, as today ([Spec 30](30_MOBILE_REMOTE.md) section 4.3) |
+| 12 | Profile editor and validator | Yes | Yes | No | No | `profiles validate` reads a path; editing needs the PC |
+| 13 | Paper: status, equity, positions, fills, decisions, events | Yes | Yes | Yes | Yes | Watching paper trading is the phone's main job |
+| 14 | Paper: pause, resume, stop, stop and flatten | Yes | Yes | Yes | Yes | Control from anywhere, each behind a confirmation |
+| 15 | Paper: start | Yes | Yes | No | No | Starting needs the alpha, data and profile on the PC |
+| 16 | Live: halt one account (emergency stop) | Yes | Yes | Yes | Yes | Stopping only lowers risk, and the person who must stop is often away from the PC; resume stays at the PC |
+| 17 | Connectors: sandbox and live connectors, accounts with their Sandbox or Live badge, balances, orders, fills, doctor, drift report | Yes | Yes | View | View | A person away from the PC sees what a live account holds and did (the eight reads of CCR PHN-01), and whether an account is test money or real money |
+| 18 | Connector add (a sandbox or a live connector, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12), auth, enable, caps, resume, remove | Yes | Yes | No | No | Secrets and money limits are entered only at the PC |
+| 19 | Order ticket (submit, cancel), live run, executions | Yes | Yes | No | No | No order entry on a phone ([Spec 33](33_LIVE_CONNECTORS.md) section 1) |
+| 20 | Bots: list, departments, profile | Yes | Yes | View | View | Reads that explain who answers in chat |
+| 21 | Bot files, memory editing, skills, settings popup, templates | Yes | Yes | No | No | Profile files are edited in the editor of [Spec 39](39_BOT_DOCK.md) section 8 |
+| 22 | Schedules: list, runs, pause, resume, run now | Yes | Yes | Yes | Yes | Allowed for the phone by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1 |
+| 23 | Schedules: add, edit, delete | Yes | Yes | No | No | Refused for the phone by the same section |
+| 24 | Chat with a bot (the Bot Dock) | Yes, dock | Yes, dock | Yes, side panel from 1 100 pt, else Chat tab | Yes, Chat tab | Asking is the phone's other main job |
+| 25 | Send the page as context with a message | Yes | Yes | No | No | The phone's `chat send` takes no `--context-url` |
+| 26 | Chat sessions: new, rename, delete, search | Yes | Yes | Yes | Yes | Allowed for the phone |
+| 27 | Harness configuration | Yes | Yes | No | No | Its `extra_args` run code on the PC (M-9 of Spec 30) |
+| 28 | Jobs panel: progress and cancel | Yes | Yes | No | No | Jobs are work the PC started; the phone starts none |
+| 29 | Plugins list | Yes | Yes | No | No | Plugins change the code that places orders and are managed at the PC's terminal ([D-101](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
+| 30 | Export keys and acting over MCP (Connections) | Yes | Yes | No | No | A phone never creates or sees export keys ([Spec 38](38_LIVE_EXPORT.md) section 2.5) |
+| 31 | Devices: pair a phone, list, revoke | Yes | Yes | No | No | Pairing starts at the PC the phone will trust ([Spec 30](30_MOBILE_REMOTE.md) section 12) |
+| 32 | Pair with a PC, unpair this phone | No | No | Yes | Yes | The app side of pairing |
+| 33 | Update the PC: check and install | Yes | Yes | Yes | Yes | The newest published release only (CCR PHN-01) |
+| 34 | Settings: theme and language | Yes | Yes | Yes | Yes | Display choices belong to each device |
+| 35 | Setup: choose the `vth` program and the home | Yes | No | No | No | Only the desktop app starts `vth` itself; the web is served by a running `vth` |
+| 36 | Tabs, two panes, bottom panel, command palette, shortcuts | Yes | Yes | No | No | They need a pointer, a keyboard and width; the app uses list and detail instead (section 15) |
+| 37 | Tutorial | Yes | Yes | No | No | It teaches the PC workflow |
+| 38 | Generate examples: alphas, data, runs, an optimization and bots ([Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8) | Yes | Yes | No | No | It runs backtests and optimizations and creates bots on the PC, which is heavy work that starts at the PC; the app's empty Home says where to do it |
+| 39 | Book backtest: set up legs on several profiles and start it ([Spec 10](10_BACKTEST_ENGINE.md) section 13) | Yes | Yes | No | No | Choosing profiles, datasets, alphas and limits is authoring; the form picks profiles and never defines one |
+| 40 | Book results: the book and each leg side by side, rolls and margin events, the realized hedge ratio | Yes | Yes | Yes | Yes | They are part of the run detail, which every platform reads |
+
+### 12.3 PC only
+
+Everything the table marks No for the tablet and the phone stays on the PC: writing alphas, starting
+heavy work, changing data, the OHLCV store, profiles, starting paper trading, connector
+setup, credentials and caps, resuming a halted account, order entry and live runs, editing bots and
+schedules, page context, harness configuration, the jobs panel, plugins, export keys and acting,
+pairing codes and device revocation, the tutorial, generating examples, setting up a book, and the
+workspace tools of section 14. Setup is in the desktop app only (12.4).
+
+### 12.4 Desktop app only
+
+Desktop and web are the same UI. The desktop app adds only what a browser cannot do:
+
+| Feature | Why only desktop | State |
+|---|---|---|
+| Runs `vth` directly, with no server port and no browser | The app spawns the allow-listed argv ([Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5) | Built |
+| Setup: choose the `vth` program and the home (`/setup`) | Only the app starts `vth` itself (`app_status`, `app_set_config` in `web/src/api/desktop.ts`) | Built |
+| Native open and save dialogs for alpha files, profile YAML and exports | A browser can only upload and download; the app already depends on `tauri-plugin-dialog` | Planned |
+| A system notification when a job ends, a paper session stops or a live account halts | A browser tab may be closed or asleep; the web shows the same event as an in-page toast | Planned |
+
+## 13. Information architecture
+
+### 13.1 The rail (PC)
+
+The rail keeps its two widths (`vt-rail`: wide with labels, slim with icons) and groups its entries.
+A group is a heading in the wide rail and a divider in the slim rail.
+
+| Group | Entries (route) |
+|---|---|
+| Home | Overview (`/`) |
+| Research | Alphas (`/alphas`), Runs (`/runs`), Optimize (`/optimize`) |
+| Data | Datasets (`/datasets`), OHLCV (`/ohlcv`), Profiles (`/profiles`) |
+| Trading | Paper (`/paper`), Connectors (`/connectors`) |
+| Bots | Bots (`/bots`), Schedules (`/bots/schedules`), Chat (`/chat`), then the bot rows of the dock ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2) |
+| System | Plugins (`/plugins`), Connections (`/connections`), Devices (`/devices`, new), Settings (`/settings`, new), Tutorial (`/tutorial`) |
+
+The jobs list leaves the rail for the bottom panel (section 14.5). `/setup` has no rail.
+
+### 13.2 Tabs and addresses
+
+Every tab is one address, path and query, as [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2
+defines them. A list screen (Runs, Datasets, Paper) has one tab; an object (a run, an alpha, a
+dataset, an optimization, a bot, an account) opens one tab per object. New addresses: `/devices`,
+`/settings`, `/runs/book` (the book form, opened from Runs with "New book backtest"), and
+`/connectors?account=<connector>:<account>` for one account. The dock sends only the
+keys `run` and `session` of a query, so the account key is never sent as context.
+
+### 13.3 Screen list
+
+D desktop, W web, T tablet, P phone. The data column names the section that holds the screen's data.
+
+| Id | Screen | PC address | App route (tablet, phone) | Platforms | Data |
+|---|---|---|---|---|---|
+| S-01 | Workspace shell: rail, tabs, panes, bottom panel, status bar | every address except `/setup` | - | D W | 18.1 |
+| S-02 | App shell: tab bar or rail, connection banner | - | `/(tabs)` | T P | 18.2 |
+| S-03 | Overview (PC) and Home (app) | `/` | `/(tabs)/index` | D W T P | 18.3 |
+| S-04 | Alpha library | `/alphas` | `/alphas` | D W T P | 18.4 |
+| S-05 | Alpha detail | the dialog of `/alphas` | `/alphas/[name]` | D W T P | 18.5 |
+| S-06 | Alpha pool | `/alphas` (Pool tab) | - | D W | 18.6 |
+| S-07 | Alpha Studio and New alpha | `/alphas/:name`, `/alphas/new` | - | D W | 18.7 |
+| S-08 | Runs | `/runs` | `/(tabs)/runs` | D W T P | 18.8 |
+| S-09 | Run detail | `/runs/:id` | `/(tabs)/runs/[id]` | D W T P | 18.9 |
+| S-10 | Compare runs | the Compare dialog of `/runs` | `/(tabs)/runs/compare` | D W T P | 18.10 |
+| S-11 | Optimize | `/optimize`, `/optimize/:id` | - | D W | 18.11 |
+| S-12 | Datasets | `/datasets` | `/datasets` | D W T P | 18.12 |
+| S-13 | Dataset detail | `/datasets/:id` | `/datasets/[id]` | D W T P | 18.13 |
+| S-14 | Download data | `/datasets/download` | - | D W | 18.14 |
+| S-15 | OHLCV store | `/ohlcv` | - | D W | 18.15 |
+| S-16 | Profiles | `/profiles` | - | D W | 18.16 |
+| S-17 | Paper | `/paper` | `/(tabs)/paper` | D W T P | 18.17 |
+| S-18 | Connectors and accounts | `/connectors` | `/(tabs)/connectors` | D W T P | 18.18 |
+| S-19 | Account detail with halt | `/connectors?account=<key>` | the account pane of `/(tabs)/connectors` | D W T P | 18.19 |
+| S-20 | Order ticket | a pane of `/connectors?account=<key>` | - | D W | 18.20 |
+| S-21 | Bots | `/bots` | `/(tabs)/bots` | D W T P | 18.21 |
+| S-22 | Bot workspace (PC) and bot view (app) | `/bots/:id` | `/(tabs)/bots/[id]` | D W T P | 18.22 |
+| S-23 | Schedules | `/bots/schedules` | `/(tabs)/bots/[id]/schedules` | D W T P | 18.23 |
+| S-24 | Chat | `/chat` | `/(tabs)/chat`, `/(tabs)/chat/[session]` | D W T P | 18.24 |
+| S-25 | Bot Dock | the right panel | the chat side panel (tablet, 1 100 pt and up) | D W T | [Spec 39](39_BOT_DOCK.md) section 9 |
+| S-26 | Jobs panel | the bottom panel | - | D W | 18.25 |
+| S-27 | Plugins | `/plugins` | - | D W | 18.26 |
+| S-28 | Connections (export keys, acting) | `/connections` | - | D W | 18.27 |
+| S-29 | Devices | `/devices` | - | D W | [Spec 30](30_MOBILE_REMOTE.md) section 12.7 |
+| S-30 | Pair | - | `/pair` | T P | [Spec 30](30_MOBILE_REMOTE.md) section 12.8 |
+| S-31 | Settings and update | `/settings` | `/(tabs)/settings` | D W T P | 18.28 |
+| S-32 | Setup | `/setup` | - | D | 18.29 |
+| S-33 | Tutorial | `/tutorial` | - | D W | 18.30 |
+| S-34 | Command palette | an overlay over every tab | - | D W | 18.31 |
+| S-35 | Generate examples: the action, its confirmation and its progress | the Overview empty state and the palette | - (the app's Home says "On the PC") | D W | 18.32 |
+| S-36 | Book backtest form | `/runs/book` | - | D W | 18.33 |
+
+## 14. Layout rules (PC)
+
+### 14.1 Regions
+
+```
++------+------------------------------------------------+-------------+
+| rail | tab strip: [Overview] [r_67341871 x] [mom x]   | Bot Dock    |
+|      |                         page address pill (copy)| (Spec 39    |
+|      +------------------------+-----------------------+  section 9) |
+|      | pane 1                 | pane 2 (optional)     |             |
+|      |                        |                       |             |
+|      +------------------------+-----------------------+             |
+|      | bottom panel: Jobs | Output                     |             |
++------+------------------------------------------------+-------------+
+| status bar: server . jobs . paper . live . devices . update . EN . theme |
++-------------------------------------------------------------------------+
+```
+
+1. **The base is the Bot Dock layout** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the rail on the
+   left, the main area, the dock on the right ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2,
+   [Spec 39](39_BOT_DOCK.md) section 9). Tabs, panes and the bottom panel live inside the main
+   area; nothing moves the dock or the rail.
+2. The top bar becomes the tab strip: tabs on the left, the page address pill of the focused tab on
+   the right. The chips and switches of today's top bar move to the status bar.
+
+### 14.2 Rail
+
+- Groups as in section 13.1; the wide rail is 208 px, the slim rail 58 px, as built.
+- A click opens the entry's tab, or focuses it when it is open.
+- The Bots group ends with the dock's bot rows and "+ New bot from template" ([Spec 39](39_BOT_DOCK.md) section 8.2).
+
+### 14.3 Tabs
+
+- A tab shows an icon, a title (the object's name or id) and a close button. Alpha Studio with
+  unsaved code shows a dot; closing it asks "Discard changes to `<alpha>`?".
+- A rail click or a link opens in the focused pane; Ctrl-click or a middle click opens in the other
+  pane, creating it when the width allows (14.4).
+- At most 12 tabs per pane; opening a thirteenth closes the least recently used tab that has no
+  unsaved change. A pinned tab never closes by itself.
+- Drag a tab to reorder it or to move it to the other pane.
+- A tab whose object no longer exists (a deleted run) shows the empty state of its screen with
+  "This `<kind>` no longer exists", never an error page.
+
+### 14.4 Panes
+
+- One pane, or two side by side when the main area is at least 1 280 px wide. Each pane is at least
+  480 px; the divider drags.
+- "Split right" moves the focused tab to the second pane; closing the last tab of a pane removes it.
+- The focused pane has an accent line on its tab strip. **The dock's page context is the address of
+  the focused pane's active tab.**
+
+### 14.5 Bottom panel and status bar
+
+- The bottom panel has two tabs: **Jobs** (today's `JobsTray`, section 18.25) and **Output** (the
+  events of the selected job). It is hidden until a job starts or the person opens it; its height
+  drags from 120 px to half the window. Alpha Studio keeps its own Problems, Output and Result panel
+  inside its tab, as built ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.3).
+- The status bar is one line at the bottom of the window. Items, left to right: server state, running
+  jobs, paper state, live accounts (live and halted counts), paired devices, update, language, theme,
+  clock. Each item opens its screen; data in section 18.1.
+
+### 14.6 Narrow windows
+
+| Main area width | Layout |
+|---|---|
+| 1 280 px and up | two panes allowed |
+| 900 to 1 279 px | one pane; a tab opened "in the other pane" replaces the active tab |
+| below 900 px | one pane; the rail is slim; the dock is a full-width sheet (as built); the bottom panel is a sheet |
+
+The feature set never changes with the width (12.1).
+
+### 14.7 Sessions
+
+Two things are called sessions, and they are kept apart:
+
+- **The workspace session**: the open tabs, the split, the panel and the sizes. Stored in
+  `localStorage` key `vt-workspace` (section 18.1), read and written in try/catch like `vt-rail` and
+  `vt-dock`, restored on load. It holds addresses only, never data.
+- **Bot sessions**: the chat sessions of a bot in the dock (Home first), as built
+  ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2, [Spec 39](39_BOT_DOCK.md) section 9).
+
+### 14.8 Command palette and keys
+
+| Keys (Ctrl on Windows and Linux, Cmd on macOS) | Action |
+|---|---|
+| Ctrl+K | Command palette (section 18.31) |
+| Ctrl+J | Show or hide the bottom panel |
+| Ctrl+\ | Split right |
+| Alt+W (Option+W on macOS) | Close the active tab |
+| Ctrl+1 to Ctrl+9 | Go to tab 1 to 9 of the focused pane |
+| Ctrl+Shift+D | Show or hide the dock |
+
+The keys are the same in the desktop app and the browser. None is a key the browser keeps for itself
+(Ctrl+N, Ctrl+T, Ctrl+W, Ctrl+Tab and their Shift forms): a page cannot take those, so closing a tab
+is Alt+W. A shortcut is matched on the physical key (`KeyboardEvent.code`), so the macOS Option keys
+work although they type a character.
+
+Every action also has a visible control; no feature is reachable by keys only. A workspace shortcut
+never fires while the focus is in the code editor (its own keys of [Spec 26](26_PYTHON_API_AND_VITE_UI.md)
+section 9.3 and its Ctrl+K chords win), a text field or the dock composer.
+
+## 15. Layout rules (tablet and phone)
+
+The app keeps its routes ([Spec 30](30_MOBILE_REMOTE.md) section 6.10). The width class decides the
+layout; the feature set is the same on both (12.1).
+
+| Width class | Width | Navigation | Content |
+|---|---|---|---|
+| Phone | below 700 pt | bottom tab bar (Home, Runs, Paper, Connectors when an account exists, Bots, Chat, Settings), as built | one column; a detail opens as a stacked screen |
+| Tablet | 700 to 1 099 pt | a side rail with the same destinations replaces the tab bar | list and detail side by side (list 40 %); a list without detail shows two columns, as built |
+| Tablet, wide | 1 100 pt and up | the side rail | list, detail, and the chat side panel on the right when it is open (Spec 39 section 9.3) |
+
+- The current width decides, not the device: a phone turned to landscape 700 points wide or more
+  gets the side rail and list and detail, with the same features. Rotating keeps the selected item
+  and the scroll position.
+- Touch targets are at least 44 by 44 points; no action needs hover; pull to refresh on every list.
+- Paper stop, stop and flatten, and live halt ask for confirmation in a sheet that names the session or
+  the account.
+- A screen the phone may not open (a PC-only feature) is not shown; a link to one shows "Open this on
+  the PC".
+
+## 16. Light and dark
+
+- Three choices on every platform: **Auto** (follows the system, the default), **Light** and
+  **Dark**. PC: `useThemePref` (as built); app: AsyncStorage `vt.theme` (as built).
+- **One set of tokens for every platform** ([D-108](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The names and
+  values are those of `web/src/styles.css`; the app's `src/theme/tokens.ts` maps its names to the
+  same values when the app's look is next changed, so the four platforms read as one product.
+
+| Token | Use | Dark | Light |
+|---|---|---|---|
+| `bg` | window background | `#0b0e13` | `#f4f6fa` |
+| `panel` | rail, dock, cards | `#11151c` | `#ffffff` |
+| `panel-2` | nested surfaces, tab strip | `#171c26` | `#f0f3f8` |
+| `hover` | hover and pressed rows | `#1b2230` | `#eaeff7` |
+| `border` | lines | `#222a38` | `#dde3ee` |
+| `text` | main text | `#e7eaf0` | `#151a24` |
+| `muted` | secondary text | `#8c96a8` | `#5d6779` |
+| `faint` | hints, disabled | `#5d6678` | `#8b95a8` |
+| `accent` | focus, selection, links | `#6b9bff` | `#2e62d8` |
+| `good` | gains, success, ready | `#34c47c` | `#0e9a58` |
+| `bad` | losses, errors, halted | `#f26466` | `#d63c3f` |
+| `warn` | warnings, needs attention | `#e9b350` | `#b9780b` |
+
+- No colour literal in a component; charts read the tokens and are re-created when the theme changes
+  (as built).
+- A state is never shown by colour alone: a word or an icon goes with it (halted, live, failed).
+- Text meets WCAG 2.1 AA contrast (4.5:1, large text and controls 3:1) in both themes; a new token
+  pair is checked before it is used.
+- Every screen is designed and reviewed in both themes, and the end-to-end screenshots run once per
+  theme.
+
+## 17. Screen states and the data contract
+
+### 17.1 The four states
+
+Every data screen is in exactly one state:
+
+| State | When | Shows |
+|---|---|---|
+| `loading` | the first fetch runs and nothing is cached | a skeleton of the full layout (never a blank area); after 10 s, "Still working..." |
+| `empty` | the command succeeded with no items | the screen's empty text and, on the PC, one primary action |
+| `error` | the command failed | the error's `message` and `problems` verbatim and a Retry button; on the app, a refused command shows "Not available from the phone" ([Spec 30](30_MOBILE_REMOTE.md) section 6.8) |
+| `full` | data to show | the screen |
+
+A refresh never blanks data already shown: the old data stays, marked stale, until the new data
+arrives (the rule of [Spec 30](30_MOBILE_REMOTE.md) section 6.8, now for the PC too). The app also
+keeps its `offline` and `unreachable` banners (Spec 30 section 6.6).
+
+### 17.2 Shared types
+
+```ts
+type ScreenStatus = "loading" | "empty" | "error" | "full";
+
+interface ScreenState<T> {
+  status: ScreenStatus;
+  data: T | null;              // null while loading and in error without earlier data
+  error: ErrorView | null;
+  stale: boolean;              // a refresh is running or failed while old data is shown
+  fetched_at: string | null;   // UTC ISO time of the data shown
+}
+
+interface ErrorView {
+  code: string;                // the envelope's error.code, or the HTTP kind
+  message: string;             // shown verbatim
+  problems: { field: string; message: string }[];
+  retryable: boolean;          // true for NETWORK, TIMEOUT, CONNECTOR_RATE_LIMITED and 5xx
+  command: string | null;      // the command path, never its values ("runs show")
+}
+```
+
+`ErrorView` comes from the envelope `{"ok": false, "schema": "vt.error.v1", "error": {"code",
+"message", "details"}}` of [Spec 13](13_CLI.md), with `problems` from `details.problems` when
+present, or from the HTTP error body of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 7.
+
+```json
+{"status": "error", "data": null, "stale": false, "fetched_at": null,
+ "error": {"code": "NOT_FOUND", "message": "run r_00000000 not found", "problems": [],
+           "retryable": false, "command": "runs show"}}
+```
+
+### 17.3 How to read section 18
+
+Each screen gives its **source** (the argv it sends and the schema of the answer), its **data** (the
+fields the screen uses, as TypeScript; a field the screen does not use is not listed), a **full
+example** (mock data for design, with numbers that are illustrative), its **empty text** and anything
+special about its states. The empty example of a screen is its full example with every list empty;
+its error example is an `ErrorView`. Where [Spec 30](30_MOBILE_REMOTE.md) section 6.10 already gives
+the real output and type of a phone screen, the section points to it instead of copying it.
+
+## 18. Screen data
+
+### 18.1 Workspace shell (S-01)
+
+Sources: `["version"]` (`vt.version.v1`, every 15 s, as built), the jobs list (section 18.25),
+`["paper", "status"]` (every 15 s), `["connectors", "accounts"]` (every 30 s),
+`["remote", "status"]` (every 30 s; a gateway command after [Spec 30](30_MOBILE_REMOTE.md) section
+12.5), `["update", "check"]` (as built), and `localStorage` `vt-workspace`, `vt-rail`, `vt-dock`.
+
+```ts
+interface ShellView {
+  server: { ok: boolean; version: string | null };
+  jobs: { running: number; queued: number };
+  paper: { state: "none" | "running" | "paused" | "stopped"; session_id: string | null };
+  live: { live: number; halted: number; needs_auth: number };   // counts of accounts by status
+  remote: { running: boolean; devices_active: number; pending_codes: number };
+  update: { current: string; latest: string | null; available: boolean } | null;
+  locale: "en" | "vi";
+  theme: "auto" | "light" | "dark";
+}
+
+interface WorkspaceSession {          // localStorage "vt-workspace", version 1
+  version: 1;
+  panes: { tabs: { address: string; pinned: boolean }[]; active: number }[];   // 1 or 2 panes
+  focused: 0 | 1;
+  split: number;                      // width share of pane 1, 0.3 to 0.7
+  panel: { open: boolean; tab: "jobs" | "output"; height: number };
+}
+```
+
+```json
+{"server": {"ok": true, "version": "0.3.0"},
+ "jobs": {"running": 1, "queued": 0},
+ "paper": {"state": "running", "session_id": "p_406287ca"},
+ "live": {"live": 1, "halted": 0, "needs_auth": 1},
+ "remote": {"running": true, "devices_active": 1, "pending_codes": 0},
+ "update": {"current": "0.3.0", "latest": "0.3.1", "available": true},
+ "locale": "en", "theme": "auto"}
+```
+
+```json
+{"version": 1, "focused": 0, "split": 0.55,
+ "panes": [{"tabs": [{"address": "/", "pinned": true}, {"address": "/runs/r_67341871", "pinned": false}], "active": 1},
+           {"tabs": [{"address": "/alphas/mom_demo?run=r_67341871", "pinned": false}], "active": 0}],
+ "panel": {"open": true, "tab": "jobs", "height": 220}}
+```
+
+States: each status item has its own state; an item whose source fails shows `-` with the error as
+its tooltip, and the shell never blocks on it. `paper.state` is `none` when `paper status` answers
+that there is no session. A missing or unreadable `vt-workspace` opens one pane with Overview.
+
+### 18.2 App shell (S-02)
+
+Source: the connection machine of [Spec 30](30_MOBILE_REMOTE.md) section 6.6 and
+`["connectors", "accounts"]` (the Connectors destination appears only when an account exists, as
+built).
+
+```ts
+interface AppShellView {
+  width_class: "phone" | "tablet" | "tablet_wide";
+  connection: "checking" | "connected" | "reconnecting" | "unreachable" | "offline";
+  server_name: string;
+  destinations: ("home" | "runs" | "paper" | "connectors" | "bots" | "chat" | "settings")[];
+  chat_panel_open: boolean;           // tablet_wide only
+}
+```
+
+```json
+{"width_class": "tablet_wide", "connection": "connected", "server_name": "workstation",
+ "destinations": ["home", "runs", "paper", "connectors", "bots", "chat", "settings"],
+ "chat_panel_open": true}
+```
+
+States: `unpaired` shows the Pair screen (S-30) instead of the shell; the banners are those of Spec 30
+section 6.6.
+
+### 18.3 Overview and Home (S-03)
+
+PC source: `["runs", "list", "--page-size", "8"]`, `["alphas", "library"]`, `["data", "list"]`,
+`["ohlcv", "catalog"]`, `["paper", "status"]`, `["connectors", "accounts"]`. App source: the cards of
+[Spec 30](30_MOBILE_REMOTE.md) section 6.10.2, plus the live card below.
+
+```ts
+interface OverviewView {
+  counts: { alphas: number; alphas_with_runs: number; runs: number; datasets: number; bars: number };
+  best: { name: string; sharpe_ratio: number | null; total_return: number | null; run_id: string }[];  // top 5 by Sharpe
+  recent_runs: { id: string; kind: "backtest" | "optimization"; alpha: string; state: string;
+                 created: string; total_return: number | null; sharpe_ratio: number | null }[];
+  paper: { state: "none" | "running" | "paused" | "stopped"; session_id: string | null;
+           equity: number | null; drawdown: number | null; last_bar: string | null };
+  live: { key: string; environment: "SANDBOX" | "LIVE";
+          status: "needs_auth" | "ready" | "halted" | "live" }[];
+  markets: { market: string; series: number }[];      // PC only
+}
+```
+
+```json
+{"counts": {"alphas": 7, "alphas_with_runs": 5, "runs": 42, "datasets": 3, "bars": 1250000},
+ "best": [{"name": "mom_demo", "sharpe_ratio": 1.42, "total_return": 0.1834, "run_id": "r_67341871"}],
+ "recent_runs": [{"id": "r_67341871", "kind": "backtest", "alpha": "mom_demo", "state": "succeeded",
+                  "created": "2026-11-22T04:59:14Z", "total_return": 0.1834, "sharpe_ratio": 1.42}],
+ "paper": {"state": "running", "session_id": "p_406287ca", "equity": 8578.57, "drawdown": -0.1709,
+           "last_bar": "2024-03-03T12:00:00Z"},
+ "live": [{"key": "binance:main", "environment": "SANDBOX", "status": "ready"}],
+ "markets": [{"market": "crypto", "series": 12}]}
+```
+
+Empty: on the PC, "Nothing here yet." with the primary action **Generate examples** (S-35, section
+18.32) and the line "or run `vth data sample`, then a backtest from Alpha Studio"; on the app,
+"Nothing here yet. On the PC, choose Generate examples." Each card has its own state; one failed card
+never empties the others. The empty state is shown when `counts.alphas`, `counts.runs` and
+`counts.datasets` are all 0 and `vth examples status` answers `generated: false`.
+
+### 18.4 Alpha library (S-04)
+
+Source: `["alphas", "library"]` (`vt.alphas.library.v1`, rows of type `LibraryRow`). Filters, sort and
+the pool are in the address on the PC, as built ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section
+9.2.1). The app shows the same rows ([Spec 30](30_MOBILE_REMOTE.md) section 6.10.6).
+
+```ts
+interface LibraryRow {
+  name: string; description: string; file: string | null; error: string | null;
+  runs: number; succeeded: number; best_sharpe: number | null;
+  metrics: Record<string, number | null> | null;    // of the latest successful run
+  metrics_run: string | null; datasets: string[]; profiles: string[];
+  params: { name: string; type: string; default: unknown }[];
+  data: Record<string, unknown> | null;              // the data recipe, when the alpha has one
+}
+```
+
+```json
+{"items": [
+ {"name": "mom_demo", "description": "Cross-sectional momentum, 24-bar lookback", "file": "alphas/mom_demo.py",
+  "error": null, "runs": 6, "succeeded": 6, "best_sharpe": 1.42,
+  "metrics": {"sharpe_ratio": 1.42, "total_return": 0.1834, "cagr": 0.21, "max_drawdown": -0.0912, "turnover": 0.38, "trades": 214},
+  "metrics_run": "r_67341871", "datasets": ["sample_panel"], "profiles": ["binance_spot"],
+  "params": [{"name": "lookback", "type": "int", "default": 24}], "data": null},
+ {"name": "broken_alpha", "description": "", "file": "alphas/broken_alpha.py", "error": "SyntaxError: line 12",
+  "runs": 0, "succeeded": 0, "best_sharpe": null, "metrics": null, "metrics_run": null,
+  "datasets": [], "profiles": [], "params": [], "data": null}]}
+```
+
+Empty: "No alphas. Create one with New alpha." (app: "No alphas on the PC."). A row with `error` shows
+the error in place of its metrics, and the load errors are listed at the top (section 7.4).
+
+### 18.5 Alpha detail (S-05)
+
+Source: `["alphas", "show", NAME]` (`vt.alphas.show.v1`), `["alphas", "source", NAME]`
+(`vt.alphas.source.v1`), `["runs", "list", "--alpha", NAME, "--page-size", "20"]`, and for the
+chart `["runs", "series", RUN, "--what", "equity", "--max-points", "300"]`. The app: [Spec 30](30_MOBILE_REMOTE.md)
+section 6.10.6.
+
+```ts
+interface AlphaDetailView {
+  name: string; description: string; lookback: number | null; tags: string[];
+  params: { name: string; type: string; default: unknown }[];
+  source: { source: string; path: string; etag: string };   // `alphas source`
+  latest: { run_id: string; metrics: Record<string, number | null> } | null;
+  equity: { t: string; v: number }[];                  // of the latest run
+  runs: { id: string; created: string; dataset: string; profile: string; state: string;
+          sharpe_ratio: number | null; total_return: number | null }[];
+}
+```
+
+```json
+{"name": "mom_demo", "description": "Cross-sectional momentum, 24-bar lookback", "lookback": 24, "tags": ["momentum"],
+ "params": [{"name": "lookback", "type": "int", "default": 24}],
+ "source": {"source": "@register_alpha(...)\ndef mom_demo(df, lookback=24):\n    ...", "path": "alphas/mom_demo.py", "etag": "96786eea6d99ed9c"},
+ "latest": {"run_id": "r_67341871", "metrics": {"sharpe_ratio": 1.42, "total_return": 0.1834, "max_drawdown": -0.0912}},
+ "equity": [{"t": "2024-01-01T00:00:00Z", "v": 10000.0}, {"t": "2024-03-03T12:00:00Z", "v": 11834.0}],
+ "runs": [{"id": "r_67341871", "created": "2026-11-22T04:59:14Z", "dataset": "sample_panel", "profile": "binance_spot",
+           "state": "succeeded", "sharpe_ratio": 1.42, "total_return": 0.1834}]}
+```
+
+Empty (no run yet): metrics and chart show "No backtest of this alpha yet" and, on the PC, "Open in
+Studio". Buttons on the PC: Add to pool, Open in Studio; the app has none.
+
+### 18.6 Alpha pool (S-06, PC)
+
+Source: `["alphas", "pool", ALPHA, ...]` (`vt.alphas.pool.v1`, the `PoolResult` of
+`web/openapi.json`), as built ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.1).
+
+```ts
+interface PoolView {
+  alphas: string[];                                  // the order of the matrix rows and columns
+  dates: string[];
+  matrix: (number | null)[][];                       // correlations
+  curves: Record<string, (number | null)[]>;         // compounded return of each member, on `dates`
+  pool: { sharpe: number | null; annual_return: number | null; total_return: number; mdd: number;
+          days: number; start: string | null; end: string | null; curve: (number | null)[] };
+  members: { alpha: string; run: string; sharpe: number | null; total_return: number; days: number;
+             mean_abs_corr: number | null }[];
+  suggestions: { alpha: string; run: string; sharpe: number | null; total_return: number;
+                 pool_corr: number | null; mean_abs_corr: number | null; max_corr: number | null }[];
+}
+```
+
+```json
+{"alphas": ["mom_demo", "rev_demo"], "dates": ["2024-01-01", "2024-03-03"],
+ "matrix": [[1.0, -0.22], [-0.22, 1.0]],
+ "curves": {"mom_demo": [0.0, 0.1834], "rev_demo": [0.0, 0.0921]},
+ "pool": {"sharpe": 1.61, "annual_return": 0.19, "total_return": 0.152, "mdd": -0.071, "days": 63,
+          "start": "2024-01-01", "end": "2024-03-03", "curve": [0.0, 0.152]},
+ "members": [{"alpha": "mom_demo", "run": "r_67341871", "sharpe": 1.42, "total_return": 0.1834, "days": 63, "mean_abs_corr": 0.22},
+             {"alpha": "rev_demo", "run": "r_5a0b9c12", "sharpe": 0.88, "total_return": 0.0921, "days": 63, "mean_abs_corr": 0.22}],
+ "suggestions": [{"alpha": "carry_demo", "run": "r_77aa01bc", "sharpe": 0.95, "total_return": 0.071,
+                  "pool_corr": 0.04, "mean_abs_corr": 0.06, "max_corr": 0.11}]}
+```
+
+Empty: "The pool is empty. Tick alphas in the Library to add them." Fewer than two members shows the
+figures of the one member and no heat map.
+
+### 18.7 Alpha Studio and New alpha (S-07, PC)
+
+As built ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.3 and 9.2 `/alphas/new`). Sources:
+`["alphas", "show"]`, `["alphas", "source"]`, `["alphas", "save", ...]`, `["alphas", "lint", ...]`,
+the `editor` commands, `["data", "list"]`, `["profiles", "list"]`, and the streamed `backtest`.
+
+```ts
+interface StudioView {
+  alpha: string; code: string; dirty: boolean; source_hash: string | null;
+  dataset: string | null; profile: string; capital: number; currency: string;
+  params: Record<string, unknown>;
+  problems: { line: number; column: number; severity: "error" | "warning"; message: string }[];
+  run: { state: "idle" | "running" | "succeeded" | "failed" | "cancelled"; percent: number;
+         run_id: string | null; metrics: Record<string, number | null> | null } ;
+}
+```
+
+```json
+{"alpha": "mom_demo", "code": "@register_alpha(...)\ndef mom_demo(df, lookback=24):\n    ...", "dirty": true,
+ "source_hash": "96786eea6d99ed9c", "dataset": "sample_panel", "profile": "binance_spot", "capital": 10000, "currency": "USDT",
+ "params": {"lookback": 24},
+ "problems": [{"line": 7, "column": 5, "severity": "warning", "message": "unused variable 'x'"}],
+ "run": {"state": "succeeded", "percent": 100, "run_id": "r_67341871",
+         "metrics": {"sharpe_ratio": 1.42, "total_return": 0.1834, "max_drawdown": -0.0912}}}
+```
+
+States: loading shows the editor frame; a lint `error` blocks Run and lists the line; a failed run
+shows the CLI error under the editor and keeps the code.
+
+### 18.8 Runs (S-08)
+
+Source: `["runs", "list", "--page", P, "--page-size", N, filters...]` (`vt.runs.list.v1`). Real
+output and the `Run` and `RunsPage` types: [Spec 30](30_MOBILE_REMOTE.md) section 6.10.3. The PC adds
+sort, multi-select (up to 6 for Compare) and delete with confirmation; the app keeps its infinite list.
+
+```ts
+interface RunsView {
+  page: RunsPage;                       // Spec 30 section 6.10.3
+  filters: { alpha: string | null; dataset: string | null; profile: string | null;
+             kind: "backtest" | "optimization" | null; state: string | null };
+  sort: { key: string; asc: boolean };
+  selected: string[];                   // PC only, at most 6
+}
+```
+
+```json
+{"page": {"total": 42, "page": 1, "page_size": 20, "items": [
+   {"id": "r_67341871", "kind": "backtest", "alpha": "mom_demo", "source_hash": "96786eea6d99ed9c", "dataset": "sample_panel",
+    "profile": "binance_spot", "state": "succeeded", "created": "2026-11-22T04:59:14Z", "duration_ms": 160, "error": null,
+    "dataset_fingerprint": "0c632e6881ecf70c", "request": {}, "metrics": {"total_return": 0.1834, "sharpe_ratio": 1.42,
+    "max_drawdown": -0.0912, "trades": 214}, "diagnostics": null, "events": null}]},
+ "filters": {"alpha": null, "dataset": null, "profile": null, "kind": null, "state": null},
+ "sort": {"key": "created", "asc": false}, "selected": ["r_67341871"]}
+```
+
+Empty: "No runs yet. Start a backtest from Alpha Studio." With filters: "No runs match these filters."
+A `running` row shows a progress bar and refreshes every 10 s.
+
+### 18.9 Run detail (S-09)
+
+Source: `["runs", "show", ID]` (`vt.runs.show.v1`), `["runs", "series", ID, "--what", W,
+"--max-points", "600"]` for equity and drawdown, `["runs", "steps", ID, ...]` for an optimization.
+Real output, types and the optimization branch: [Spec 30](30_MOBILE_REMOTE.md) section 6.10.4.
+
+```ts
+interface RunDetailView {
+  run: Run;                                         // Spec 30 section 6.10.3
+  equity: { t: string; v: number }[];
+  drawdown: { t: string; v: number }[];
+  steps: { page: number; total: number;             // optimization only
+           items: { params: Record<string, unknown>; train_metrics: Record<string, number | null>;
+                    test_metrics: Record<string, number | null> | null }[] } | null;
+  trades: { page: number; total: number } | null;   // PC only, loaded on demand
+}
+```
+
+```json
+{"run": {"id": "r_67341871", "kind": "backtest", "alpha": "mom_demo", "source_hash": "96786eea6d99ed9c", "dataset": "sample_panel",
+         "profile": "binance_spot", "state": "succeeded", "created": "2026-11-22T04:59:14Z", "duration_ms": 160, "error": null,
+         "dataset_fingerprint": "0c632e6881ecf70c", "request": {"params": {"lookback": 24}},
+         "metrics": {"total_return": 0.1834, "cagr": 0.21, "sharpe_ratio": 1.42, "max_drawdown": -0.0912, "trades": 214},
+         "diagnostics": {"bars": 1500, "symbols": 5, "interval": "60m", "fill_at": "NEXT_OPEN"}, "events": []},
+ "equity": [{"t": "2024-01-01T00:00:00Z", "v": 10000.0}, {"t": "2024-03-03T12:00:00Z", "v": 11834.0}],
+ "drawdown": [{"t": "2024-01-01T00:00:00Z", "v": 0.0}, {"t": "2024-03-03T12:00:00Z", "v": -0.012}],
+ "steps": null, "trades": {"page": 1, "total": 214}}
+```
+
+States: `running` shows the progress and refreshes; `failed` shows `error` in place of the metrics and
+keeps the request; an optimization with the split off shows "in-sample only" (section 9 rule).
+
+**A book run** (planned, [Spec 10](10_BACKTEST_ENGINE.md) section 13) adds `book` to the view: the
+`BookResult` of Spec 10 section 13.6 as `runs show` returns it, and the series of each leg from
+`["runs", "series", ID, "--what", "equity", "--leg", LEG, "--max-points", "600"]`.
+
+```ts
+interface BookRunView {
+  book: BookResult;                                              // Spec 10 section 13.6
+  leg_equity: Record<string, { t: string; v: number }[]>;      // by leg id
+}
+```
+
+The detail shows the book's metrics and curve first, then one column per leg (PC) or one card per
+leg (app) with its profile, kind, metrics, rejections and events; a hedge leg adds its realized hedge
+ratio (target, mean, min, max). The assumptions are listed under the metrics. States: a leg whose
+series fails shows its error in its own card; the book stays.
+
+### 18.10 Compare runs (S-10)
+
+Source: `["runs", "compare", ID, ID, ..., "--max-points", "600"]` (`vt.runs.compare.v1`); the app:
+[Spec 30](30_MOBILE_REMOTE.md) section 6.10.5.
+
+```ts
+interface CompareView {
+  runs: { id: string; alpha: string; metrics: Record<string, number | null> }[];   // 2 to 6 (phone: 3)
+  curves: { id: string; points: { t: string; v: number }[] }[];                    // equity, rebased to 1
+}
+```
+
+```json
+{"runs": [{"id": "r_67341871", "alpha": "mom_demo", "metrics": {"sharpe_ratio": 1.42, "total_return": 0.1834}},
+          {"id": "r_5a0b9c12", "alpha": "rev_demo", "metrics": {"sharpe_ratio": 0.88, "total_return": 0.0921}}],
+ "curves": [{"id": "r_67341871", "points": [{"t": "2024-01-01T00:00:00Z", "v": 1.0}, {"t": "2024-03-03T12:00:00Z", "v": 1.1834}]},
+            {"id": "r_5a0b9c12", "points": [{"t": "2024-01-01T00:00:00Z", "v": 1.0}, {"t": "2024-03-03T12:00:00Z", "v": 1.0921}]}]}
+```
+
+Empty: fewer than two runs selected shows "Pick two runs to compare."
+
+### 18.11 Optimize (S-11, PC)
+
+As built ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2 and section 7.2 here). Sources:
+`["optimize", "preview", ...]` (`vt.optimize.preview.v1`, the combination count), the streamed
+`optimize` (`vt.optimize.v1`), then `runs show` and `runs steps` of the result.
+
+```ts
+interface OptimizeView {
+  alpha: string; dataset: string; profile: string; objective: string;
+  grid: { param: string; mode: "fixed" | "list" | "range"; values: unknown[] }[];
+  constraint: string | null; split: { mode: "fraction" | "date" | "off"; value: string | number | null };
+  combinations: number | null;
+  progress: { done: number; total: number; best: Record<string, unknown> | null } | null;
+  result: { run_id: string; best_params: Record<string, unknown> | null } | null;
+}
+```
+
+```json
+{"alpha": "mom_demo", "dataset": "sample_panel", "profile": "binance_spot", "objective": "sharpe_ratio",
+ "grid": [{"param": "lookback", "mode": "range", "values": [12, 48, 12]}], "constraint": null,
+ "split": {"mode": "fraction", "value": 0.7}, "combinations": 4,
+ "progress": {"done": 4, "total": 4, "best": {"lookback": 24}},
+ "result": {"run_id": "r_9e1f2a33", "best_params": {"lookback": 24}}}
+```
+
+States: the result never shows training metrics without the test columns unless the split is off,
+and then "in-sample only" is visible (section 9).
+
+### 18.12 Datasets (S-12)
+
+Source: `["data", "list"]` (`vt.data.list.v1`); the app: [Spec 30](30_MOBILE_REMOTE.md) section
+6.10.7. The PC adds Refresh (when `refreshable`) and "Download new data".
+
+```ts
+interface DatasetRow extends Dataset {                              // Dataset: Spec 30 section 6.10.7
+  job: { id: string; percent: number; label: string } | null;     // PC: a running data job of this id
+}
+```
+
+```json
+{"items": [{"id": "sample_panel", "file": "sample_panel.parquet", "size_bytes": 293390, "modified": "2026-11-22T04:59:09Z",
+            "fingerprint": "0c632e6881ecf70c", "rows": 7500, "valid": true, "problems": [],
+            "symbols": ["BNBUSDT", "BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"], "interval": "60m",
+            "start": "2024-01-01T01:00:00Z", "end": "2024-03-03T12:00:00Z", "source": null, "market": null,
+            "refreshable": false, "live": false, "job": null},
+           {"id": "majors_1h", "file": "majors_1h.parquet", "size_bytes": 1840221, "modified": "2026-12-06T09:00:00Z",
+            "fingerprint": "a1b2c3d4e5f60718", "rows": 8736, "valid": true, "problems": [], "symbols": ["BTCUSDT", "ETHUSDT"],
+            "interval": "1h", "start": "2024-01-01T01:00:00Z", "end": "2024-06-30T00:00:00Z", "source": "binance",
+            "market": "crypto", "refreshable": true, "live": false,
+            "job": {"id": "j_4c2d", "percent": 37, "label": "ETHUSDT"}}]}
+```
+
+Empty: "No datasets. Download data or run `vth data sample`." (app: "No datasets on the PC.").
+
+### 18.13 Dataset detail (S-13)
+
+Source: `["data", "show", ID]` (`vt.data.show.v1`), `["data", "preview", ID, "--limit", "100"]`
+(`vt.data.preview.v1`), `["data", "stats", ID]` (`vt.data.stats.v1`); the app: [Spec 30](30_MOBILE_REMOTE.md)
+section 6.10.7.
+
+```ts
+interface DatasetDetailView {
+  dataset: DatasetShow;                              // Spec 30 section 6.10.7
+  preview: Preview & { symbol: string | null; page: number };
+  stats: DataStats | null;                           // null until loaded; it can take 30 s
+}
+```
+
+```json
+{"dataset": {"id": "sample_panel", "file": "sample_panel.parquet", "size_bytes": 293390, "modified": "2026-11-22T04:59:09Z",
+             "fingerprint": "0c632e6881ecf70c", "rows": 7500, "valid": true, "problems": [],
+             "symbols": ["BNBUSDT", "BTCUSDT"], "interval": "60m", "start": "2024-01-01T01:00:00Z", "end": "2024-03-03T12:00:00Z",
+             "source": null, "market": null, "refreshable": false, "live": false,
+             "columns": [{"name": "datetime", "dtype": "Datetime(time_unit='us', time_zone='UTC')"}, {"name": "close", "dtype": "Float64"}],
+             "recipe": null},
+ "preview": {"columns": ["datetime", "symbol", "close"], "rows": [["2024-01-01T01:00:00Z", "BTCUSDT", 144.02]],
+             "total": 7500, "symbol": null, "page": 1},
+ "stats": {"dataset": "sample_panel", "rows": 7500,
+           "columns": [{"name": "close", "dtype": "Float64", "nulls": 0, "mean": 272.2, "std": 93.4, "min": 113.21, "max": 462.95}],
+           "per_symbol": [{"symbol": "BNBUSDT", "rows": 1500, "start": "2024-01-01T01:00:00Z", "end": "2024-03-03T12:00:00Z",
+                           "first_close": 290.8, "last_close": 397.79, "min_close": 274.43, "max_close": 462.95, "mean_volume": 2903.9,
+                           "avg_value_traded": 1040159.5, "zero_volume_bars": 0, "volatility_per_bar": 0.0087,
+                           "max_drawdown": -0.2286, "gaps": 0, "largest_gap_seconds": 3600, "total_return": 0.3679}]}}
+```
+
+States: an invalid dataset shows its `problems` above the preview; a symbol filter with no rows shows
+"No rows for `<symbol>`".
+
+### 18.14 Download data (S-14, PC)
+
+As built (section 7.5 here, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md)). Sources:
+`["sources", "list"]`, `["sources", "symbols", ...]`, the streamed `data download` (`vt.data.download.v1`).
+
+```ts
+interface DownloadView {
+  source: string; market: string | null; symbols: string[]; interval: string;
+  from: string; to: string; name: string;
+  job: { id: string; state: "running" | "succeeded" | "failed" | "cancelled"; percent: number;
+         symbol: string | null; message: string | null } | null;
+}
+```
+
+```json
+{"source": "binance", "market": "crypto", "symbols": ["BTCUSDT", "ETHUSDT"], "interval": "1h",
+ "from": "2024-01-01", "to": "2024-06-30", "name": "majors_1h",
+ "job": {"id": "j_4c2d", "state": "running", "percent": 37, "symbol": "ETHUSDT", "message": null}}
+```
+
+States: the form validates with the rules of section 5.1 before it sends; a cancelled download leaves
+the dataset as it was and says so.
+
+### 18.15 OHLCV store (S-15, PC)
+
+As built. Source: `["ohlcv", "catalog"]` (`vt.ohlcv.catalog.v1`), `["ohlcv", "bars", ...]` for the
+instrument dialog.
+
+```ts
+interface OhlcvView {                                // the OhlcvCatalog of web/openapi.json
+  rows: number; markets: string[]; sources: string[]; intervals: string[];
+  series: { market: string; source: string; symbol: string; instrument: string; interval: string;
+            first: string; last: string; last_close: number | null; rows: number; scale: number | null }[];
+}
+```
+
+```json
+{"rows": 1250000, "markets": ["crypto", "vn"], "sources": ["binance", "dnse"], "intervals": ["1h", "1d"],
+ "series": [{"market": "crypto", "source": "binance", "symbol": "BTCUSDT", "instrument": "spot", "interval": "1h",
+             "first": "2023-01-01T01:00:00Z", "last": "2026-12-05T23:00:00Z", "last_close": 97350.1, "rows": 34000, "scale": null}]}
+```
+
+Empty: "The OHLCV store is empty. Sync a market from Datasets."
+
+### 18.16 Profiles (S-16, PC)
+
+As built. Source: `["profiles", "list"]` (`vt.profiles.list.v1`), `["profiles", "show", ID]`,
+`["profiles", "validate", ...]`.
+
+```ts
+interface ProfileRow {
+  id: string; builtin: boolean; file: string; valid: boolean; problems: unknown[];
+  profile: { market_id: string; description: string | null; currency: string; timezone: string;
+             allow_short: boolean; max_leverage: number; lot_size: number; min_qty: number;
+             min_notional: number; tick_size: number | null; taker_fee_bps: number;
+             maker_fee_bps: number } | null;    // null when the file does not load
+}
+```
+
+```json
+{"items": [{"id": "binance_spot", "builtin": true, "file": "binance_spot.yaml", "valid": true, "problems": [],
+            "profile": {"market_id": "binance_spot", "description": "Binance spot", "currency": "USDT", "timezone": "UTC",
+                        "allow_short": false, "max_leverage": 1.0, "lot_size": 0.00001, "min_qty": 0.00001, "min_notional": 5.0,
+                        "tick_size": null, "taker_fee_bps": 10.0, "maker_fee_bps": 10.0}}]}
+```
+
+The card writes the rules in plain words from `profile` ("Orders below 5 USDT are dropped"), as
+section 7.4 says. Empty: never (the built-in profiles always exist). The validator lists `problems`.
+
+### 18.17 Paper (S-17)
+
+Source: `["paper", "status"]` every 3 s on the app (Spec 30 section 6.10.8) and every 5 s on the PC,
+`["paper", "table", "--limit", N, "--", T]`, and the controls `paper pause`, `resume`, `stop
+[--flatten]`. Real output and the app's states: [Spec 30](30_MOBILE_REMOTE.md) section 6.10.8.
+
+```ts
+interface PaperView {
+  status: {
+    session: { id: string; started_at: string; alpha: string; profile: string; feed: string; interval: string;
+               max_order_value: number | null; max_orders_per_bar: number | null } | null;
+    control_state: "running" | "paused" | "stopped"; flatten_on_stop: boolean; stop_file: boolean;
+    last_bar: string | null; equity: number | null; cash: number | null; drawdown: number | null;
+    positions: { symbol: string; qty: number; avg_price: number; market_value: number | null }[];
+    counts: { bars: number; fills: number; decisions: number };
+    events: { at: string; code: string; details: Record<string, unknown> }[];
+  };
+  table: { name: "equity" | "fills" | "decisions" | "events"; columns: Record<string, (string | number | null)[]> } | null;
+  pending_control: "pause" | "resume" | "stop" | "stop_flatten" | null;   // a sent control not yet seen in status
+}
+```
+
+```json
+{"status": {"session": {"id": "p_406287ca", "started_at": "2026-11-22T04:59:37Z", "alpha": "mom_demo", "profile": "binance_spot",
+                        "feed": "dataset:sample_panel", "interval": "60m", "max_order_value": 2000.0, "max_orders_per_bar": 50},
+            "control_state": "running", "flatten_on_stop": false, "stop_file": false, "last_bar": "2024-03-03T12:00:00Z",
+            "equity": 8578.57, "cash": 16.96, "drawdown": -0.1709,
+            "positions": [{"symbol": "ETHUSDT", "qty": 19.75983, "avg_price": 213.21, "market_value": 4294.62}],
+            "counts": {"bars": 7500, "fills": 2673, "decisions": 1478},
+            "events": [{"at": "2026-11-22T05:00:15Z", "code": "CONTROL_PAUSED", "details": {"flatten": false, "by": "cli"}}]},
+ "table": {"name": "fills", "columns": {"datetime": ["2024-03-03T11:00:00Z"], "symbol": ["ETHUSDT"], "side": ["BUY"],
+           "qty": [1.04288], "price": [213.74], "fee": [0.22], "pnl": [null], "reason": ["REBALANCE"]}},
+ "pending_control": null}
+```
+
+Empty: "No paper session. Start one from Alpha Studio or with `vth paper start`." (app: "No paper
+session on the PC."). `pending_control` shows "Stopping..." until `control_state` changes.
+
+### 18.18 Connectors and accounts (S-18)
+
+Source: `["connectors", "list"]` (`vt.connectors.list.v1`) and `["connectors", "accounts"]`
+(`vt.connectors.accounts.v1`, `{"accounts": AccountView[]}`). The status badge is the one rule of
+`web/src/api/connectors.ts` `accountStatus`: halted wins, then a missing session, then live, else
+ready.
+
+```ts
+interface ConnectorsView {
+  connectors: { id: string; name: string; description: string;
+                capabilities: { environments: ("SANDBOX" | "LIVE")[]; order_types: ("MARKET" | "LIMIT")[] };
+                halves: { environment: "SANDBOX" | "LIVE"; side: "core" | "external"; module: string;
+                          version: string }[] }[];        // Spec 34 section 2.2
+  accounts: {
+    key: string; connector: string; account: string; environment: "SANDBOX" | "LIVE";
+    status: "needs_auth" | "ready" | "halted" | "live";
+    live_enabled: boolean; halted: boolean;
+    caps_currency: string | null; max_order_value: string | null;
+    max_orders_per_day: number | null; max_notional_per_day: string | null;
+    session: { present: boolean; expires_at: string | null };
+    authenticated_at: string | null; updated_at: string;
+  }[];
+}
+```
+
+```json
+{"connectors": [{"id": "binance", "name": "Binance Spot", "description": "Spot orders on Binance",
+                 "capabilities": {"environments": ["SANDBOX", "LIVE"], "order_types": ["MARKET", "LIMIT"]},
+                 "halves": [{"environment": "SANDBOX", "side": "core",
+                             "module": "vector_trading.connectors.venues.binance.sandbox", "version": "1.0.0"},
+                            {"environment": "LIVE", "side": "external",
+                             "module": "vector_trading_connectors.binance.live", "version": "0.4.0"}]}],
+ "accounts": [{"key": "binance:main", "connector": "binance", "account": "main", "environment": "SANDBOX",
+               "status": "ready", "live_enabled": false, "halted": false, "caps_currency": "USDT",
+               "max_order_value": "50", "max_orders_per_day": 20, "max_notional_per_day": "500",
+               "session": {"present": true, "expires_at": null},
+               "authenticated_at": "2026-12-05T09:12:00Z", "updated_at": "2026-12-05T09:12:00Z"}]}
+```
+
+Empty: "No connector accounts. Add one on the PC: Connectors, Add account." (the app hides the tab
+when there is none, as built). Money values are strings (D5 of Spec 33) and are shown as given,
+never re-rounded.
+
+**Sandbox and live connectors** (planned, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12): each
+connector row gains `kind: "sandbox" | "live" | "test"`, `venue: string`, `installed: boolean` and
+`install: string | null`. The Add account dialog (PC) has two groups, **Sandbox (test money)** and
+**Live (real money)**; a live connector that is not installed is shown disabled with "Install the
+connector package at the PC's terminal". Every account row and the account detail carry a **Sandbox**
+or **Live** badge, in words, never by colour alone. The add form has no environment choice: the
+connector decides it. States: the dialog's list loads with the connectors; a failed `connectors add`
+shows its `problems` under the fields.
+
+### 18.19 Account detail with halt (S-19)
+
+Source: `["connectors", "account", KEY]` (`vt.connectors.account.v1`: balances and positions),
+`["connectors", "orders", KEY, "--open"]`, `["connectors", "fills", KEY]`, `["connectors", "doctor",
+KEY]`, `["live", "drift", KEY]` (`vt.live.drift.v1`), and the action `["connectors", "halt", KEY]`
+(PC, tablet and phone; [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Resume, enable and caps are PC
+only.
+
+```ts
+interface AccountDetailView {
+  key: string; status: "needs_auth" | "ready" | "halted" | "live"; environment: "SANDBOX" | "LIVE";
+  snapshot: { currency: string; cash: string; equity: string; buying_power: string; at: string;
+              positions: { symbol: string; qty: string; avg_price: string; market_price: string;
+                           market_value: string }[] } | null;          // `connectors account`
+  open_orders: { client_order_id: string; venue_order_id: string | null; symbol: string;
+                 side: "BUY" | "SELL"; type: "MARKET" | "LIMIT"; qty: string; filled_qty: string;
+                 limit_price: string | null; status: string; updated_at: string }[];
+  fills: { fill_id: string; client_order_id: string; symbol: string; side: "BUY" | "SELL";
+           qty: string; price: string; fee: string; fee_currency: string; at: string }[];
+  doctor: { name: string; ok: boolean; detail: string; fix: string }[];
+  drift: { alert: "ok" | "alert" | "unknown"; weighted_bps: number | null; fill_rate: number | null;
+           orders: number; sent: number } | null;
+  can_halt: boolean;        // false when already halted
+}
+```
+
+```json
+{"key": "binance:main", "status": "live", "environment": "LIVE",
+ "snapshot": {"currency": "USDT", "cash": "412.50", "equity": "529.32", "buying_power": "412.50", "at": "2026-12-06T12:00:05Z",
+              "positions": [{"symbol": "BTCUSDT", "qty": "0.00120", "avg_price": "97100.00", "market_price": "97350.10",
+                             "market_value": "116.82"}]},
+ "open_orders": [{"client_order_id": "binance-main-1733486400-BTCUSDT-0", "venue_order_id": "8812331", "symbol": "BTCUSDT",
+                  "side": "BUY", "type": "LIMIT", "qty": "0.00050", "filled_qty": "0", "limit_price": "96000.00",
+                  "status": "NEW", "updated_at": "2026-12-06T12:00:03Z"}],
+ "fills": [{"fill_id": "f_8812", "client_order_id": "binance-main-1733400000-BTCUSDT-0", "symbol": "BTCUSDT", "side": "BUY",
+            "qty": "0.00120", "price": "97100.00", "fee": "0.00000120", "fee_currency": "BTC", "at": "2026-12-05T12:00:04Z"}],
+ "doctor": [{"name": "auth", "ok": true, "detail": "session valid", "fix": ""}],
+ "drift": {"alert": "ok", "weighted_bps": 3.2, "fill_rate": 1.0, "orders": 4, "sent": 4},
+ "can_halt": true}
+```
+
+States: each block (snapshot, orders, fills, doctor, drift) loads and fails on its own, because each
+calls the venue or a journal separately. `needs_auth` shows "Sign in on the PC" in place of the venue
+blocks. Halt: a confirmation sheet "Halt `binance:main`? New orders stop until someone resumes it on
+the PC."; while sent, the button shows "Halting..."; after it, the status badge is `halted`. A drift
+`null` value is shown as `-` with its reason, never as 0 (Spec 33 section 10.2).
+
+### 18.20 Order ticket (S-20, PC)
+
+As built (the web order ticket over `connectors submit`, Spec 33 section 10). Sources:
+`["connectors", "instruments", KEY, "--search", Q]`, then `["connectors", "submit", ...]`, which is a
+dry run by default, and the same argv with `--live` only after the person confirms the dry run's
+result.
+
+```ts
+interface OrderTicketView {
+  key: string; symbol: string; side: "BUY" | "SELL"; type: "MARKET" | "LIMIT";
+  qty: string; limit_price: string | null; client_order_id: string;
+  instrument: { tick_size: string; step_size: string; min_qty: string; max_qty: string;
+                min_notional: string; quote: string } | null;
+  dry_run: { would_submit: boolean; problems: { field: string; message: string }[];
+             risk: { ok: boolean; currency: string | null; cap: string | null; order_value: string | null;
+                     price_source: "limit" | "bid" | "ask" | "reference_price" | null;
+                     checks: { name: string; ok: boolean; detail: string }[] } } | null;
+  result: { status: string; duplicate: boolean; venue_order_id: string | null } | null;   // the OrderAck
+}
+```
+
+```json
+{"key": "binance:main", "symbol": "BTCUSDT", "side": "BUY", "type": "LIMIT", "qty": "0.00050", "limit_price": "96000.00",
+ "client_order_id": "ui-20261206-0001",
+ "instrument": {"tick_size": "0.01", "step_size": "0.00001", "min_qty": "0.00001", "max_qty": "9000", "min_notional": "5", "quote": "USDT"},
+ "dry_run": {"would_submit": true, "problems": [],
+             "risk": {"ok": true, "currency": "USDT", "cap": "50", "order_value": "48.00", "price_source": "limit",
+                      "checks": [{"name": "caps_currency", "ok": true, "detail": "USDT"},
+                                 {"name": "max_order_value", "ok": true, "detail": "48.00 <= 50"}]}},
+ "result": null}
+```
+
+States: Send is disabled until a dry run passed for exactly these values; any change clears the dry
+run. A refusal shows the guard's code and `problems[0].field` (Spec 33 D8).
+
+### 18.21 Bots (S-21)
+
+Source: `["bots", "list"]` (`vt.bots.list.v1`, `{items: BotInfo[], total}`), `["departments",
+"list"]`; the app: the Bots tab, as built.
+
+```ts
+interface BotsView {
+  items: { id: string; name: string; description: string; kind: "father" | "bot"; enabled: boolean;
+           department: string | null; is_head: boolean; harness: { name: string | null; model: string | null };
+           latest_session: { id: string; title: string; updated_at: string } | null }[];
+  departments: { id: string; name: string; head: string | null }[];
+}
+```
+
+```json
+{"items": [{"id": "father", "name": "Chief of staff", "description": "Runs the bots", "kind": "father", "enabled": true,
+            "department": null, "is_head": false, "harness": {"name": "claude", "model": null},
+            "latest_session": {"id": "s_1f2e3d4c", "title": "Morning check", "updated_at": "2026-12-06T07:30:00Z"}},
+           {"id": "quant", "name": "Quant", "description": "Writes and tests alphas", "kind": "bot", "enabled": true,
+            "department": "research", "is_head": true, "harness": {"name": "codex", "model": null},
+            "latest_session": null}],
+ "departments": [{"id": "research", "name": "Research", "head": "quant"}]}
+```
+
+Empty: never on the PC (the chief always exists). A disabled bot is muted and cannot be chatted with.
+
+### 18.22 Bot workspace and bot view (S-22)
+
+PC source: `["bots", "show", ID]`, `["bots", "profile", "show", ID]`, the files, memory and skills
+commands, as built ([Spec 39](39_BOT_DOCK.md) section 8). App source: `bots show`, the memory list and
+the bot's sessions, as built (`/(tabs)/bots/[id]`).
+
+```ts
+interface BotView {
+  bot: { id: string; name: string; description: string; enabled: boolean; department: string | null;
+         harness: { name: string | null; model: string | null; reasoning: string | null } };
+  stats: { skills: number; memory_files: number; files: number; over_limit: boolean };
+  sessions: { id: string; title: string; home: boolean; updated_at: string; message_count: number }[];
+  memory: { name: string; bytes: number; updated_at: string }[];
+}
+```
+
+```json
+{"bot": {"id": "quant", "name": "Quant", "description": "Writes and tests alphas", "enabled": true, "department": "research",
+         "harness": {"name": "codex", "model": null, "reasoning": "medium"}},
+ "stats": {"skills": 3, "memory_files": 2, "files": 5, "over_limit": false},
+ "sessions": [{"id": "s_9a8b7c6d", "title": "Home", "home": true, "updated_at": "2026-12-06T08:00:00Z", "message_count": 12}],
+ "memory": [{"name": "MEMORY.md", "bytes": 1840, "updated_at": "2026-12-05T18:00:00Z"}]}
+```
+
+States: the app shows the bot read-only with a Chat button; the PC opens the editors of Spec 39
+section 8.
+
+### 18.23 Schedules (S-23)
+
+Source: `["bots", "schedules", "list"]` (`{items: ScheduleInfo[], total, scheduler}`), `["bots",
+"schedules", "runs", ...]`; actions pause, resume and run now on every platform; add, edit and delete
+on the PC only.
+
+```ts
+interface SchedulesView {
+  scheduler: { enabled: boolean; running: boolean };
+  items: { bot_id: string; id: string; name: string; trigger_text: string; status:
+           "active" | "paused" | "done" | "bot-disabled" | "scheduler-paused";
+           next_run_at: string | null;
+           last_run: { run_id: string; status: "running" | "ok" | "failed" | "timeout" | "skipped";
+                       started_at: string; finished_at: string | null } | null }[];
+}
+```
+
+```json
+{"scheduler": {"enabled": true, "running": true},
+ "items": [{"bot_id": "quant", "id": "daily-report", "name": "Daily report", "trigger_text": "every day at 08:00 Asia/Ho_Chi_Minh",
+            "status": "active", "next_run_at": "2026-12-07T01:00:00Z",
+            "last_run": {"run_id": "sr_51", "status": "ok", "started_at": "2026-12-06T01:00:00Z", "finished_at": "2026-12-06T01:02:10Z"}}]}
+```
+
+Empty: "No schedules. Add one on the PC from a bot's page." A stopped scheduler shows a banner
+"Schedules are paused on the PC" above the list.
+
+### 18.24 Chat (S-24)
+
+Source: `["chat", "sessions", "list", "--limit", "100"]`, `["chat", "sessions", "show", ID]`, the
+streamed `chat send` and `["chat", "harnesses", "list"]`. Types: `ChatSession` and `ChatMessage` of
+`web/src/api/commands.ts`; the app: [Spec 30](30_MOBILE_REMOTE.md) sections 6.10.9 and 6.11.
+
+```ts
+interface ChatView {
+  sessions: { id: string; title: string; harness: string; model: string; bot_id: string | null;
+              updated_at: string; message_count: number }[];
+  active: { session: { id: string; title: string; harness: string; model: string };
+            messages: { id: string; role: "user" | "assistant"; content: string; created_at: string }[] } | null;
+  turn: { state: "idle" | "sending" | "streaming" | "done" | "failed" | "cancelled";
+          text: string; error: string | null } ;
+  harness_ready: boolean;
+}
+```
+
+```json
+{"sessions": [{"id": "s_1f2e3d4c", "title": "Morning check", "harness": "claude", "model": "default", "bot_id": "father",
+               "updated_at": "2026-12-06T07:30:00Z", "message_count": 6}],
+ "active": {"session": {"id": "s_1f2e3d4c", "title": "Morning check", "harness": "claude", "model": "default"},
+            "messages": [{"id": "m_1", "role": "user", "content": "How did paper do overnight?", "created_at": "2026-12-06T07:29:40Z"},
+                         {"id": "m_2", "role": "assistant", "content": "Equity 8,578.57, drawdown 17.1 %...", "created_at": "2026-12-06T07:30:00Z"}]},
+ "turn": {"state": "idle", "text": "", "error": null}, "harness_ready": true}
+```
+
+Empty: "No conversations yet. Ask anything." A harness that is not ready shows its `login_hint`
+(D-99) and disables Send.
+
+### 18.25 Jobs panel (S-26, PC)
+
+Source: the server job list as built (`web/src/api/jobs.ts`, `Job`), and the job's events for Output.
+
+```ts
+interface JobRow {
+  id: string; kind: string; label: string;
+  state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  progress: number;                 // 0 to 100
+  started: string; finished: string | null;
+  error: { kind: string; message: string } | null;
+  link: string | null;              // the address the result opens, e.g. "/runs/r_67341871"
+}
+```
+
+```json
+{"items": [{"id": "j_4c2d", "kind": "data_fetch", "label": "majors_1h: ETHUSDT", "state": "running", "progress": 37,
+            "started": "2026-12-06T09:00:00Z", "finished": null, "error": null, "link": null},
+           {"id": "j_3b1a", "kind": "backtest", "label": "mom_demo on sample_panel", "state": "succeeded", "progress": 100,
+            "started": "2026-12-06T08:58:00Z", "finished": "2026-12-06T08:58:01Z", "error": null, "link": "/runs/r_67341871"}]}
+```
+
+Empty: "No jobs." Cancel is shown on `queued` and `running` rows.
+
+### 18.26 Plugins (S-27, PC)
+
+As built ([Spec 37](37_PLUGIN_PACKAGES.md)). Source: `["plugins", "list"]` (`vt.plugins.list.v1`).
+
+```ts
+interface PluginsView {
+  install_mode: string; changes: "terminal" | "by_hand" | "none"; cli: string;
+  items: { name: string; kind: "connectors" | "execution"; package: string; installed: boolean;
+           version: string | null; status: "ok" | "broken" | "not_installed"; error: string | null;
+           provides: string[] }[];
+}
+```
+
+```json
+{"install_mode": "pip_wheel", "changes": "terminal", "cli": "vth",
+ "items": [{"name": "connectors", "kind": "connectors", "package": "vector-trading-connectors", "installed": true,
+            "version": "0.4.0", "status": "ok", "error": null, "provides": ["binance", "bybit", "dnse", "okx", "ssi"]},
+           {"name": "execution", "kind": "execution", "package": "vector-trading-exec", "installed": false,
+            "version": null, "status": "not_installed", "error": null, "provides": []}]}
+```
+
+States: a row never has an Install button; it shows the terminal command to run (D-101).
+
+### 18.27 Connections (S-28, PC)
+
+As built ([Spec 38](38_LIVE_EXPORT.md)). Source: `["export", "keys", "list"]` and the acting commands.
+
+```ts
+interface ExportKeyRow {
+  id: string; name: string; hint: string; topics: string[]; origins: string[];
+  created_at: string; expires_at: string | null; state: "active" | "revoked" | "expired";
+  last_used_at: string | null; use_count: number;
+}
+```
+
+```json
+{"items": [{"id": "k_7f3a9c1e2b", "name": "dashboard", "hint": "9c1f", "topics": ["runs", "paper"], "origins": ["http://localhost:5173"],
+            "created_at": "2026-12-01T10:00:00Z", "expires_at": null, "state": "active",
+            "last_used_at": "2026-12-06T09:10:00Z", "use_count": 311}]}
+```
+
+Empty: "No export keys." The secret of a new key is shown once, in its own dialog, and never again.
+
+### 18.28 Settings and update (S-31)
+
+PC source: `useThemePref`, the locale, `["version"]`, `["update", "check"]`, the streamed `update
+install`; on desktop also the app's own update status (`web/src/api/desktop.ts`). App source:
+[Spec 30](30_MOBILE_REMOTE.md) section 6.10.10, plus the device's pairing data.
+
+```ts
+interface SettingsView {
+  theme: "auto" | "light" | "dark"; locale: "en" | "vi";
+  version: { version: string; engine: string; python: string };
+  update: { current_version: string; latest_version: string | null; update_available: boolean;
+            install_mode: "pip_wheel" | "editable_git" | "frozen_sidecar"; published_at: string | null;
+            notes: string } | null;
+  install: { state: "idle" | "running" | "done" | "failed"; message: string | null };
+  device: { id: string; name: string; scope: "mobile"; paired_at: string;
+            server_name: string; host: string; port: number;
+            badge: "loopback" | "vpn" | "lan" | "name" | "public" | "encrypted_not_pinned" } | null;   // app only
+}
+```
+
+```json
+{"theme": "auto", "locale": "en",
+ "version": {"version": "0.3.0", "engine": "0.3.0", "python": "3.12.3"},
+ "update": {"current_version": "0.3.0", "latest_version": "0.3.1", "update_available": true, "install_mode": "pip_wheel",
+            "published_at": "2026-12-04T10:00:00Z", "notes": "Fixes the drift report."},
+ "install": {"state": "idle", "message": null},
+ "device": {"id": "d_8f9a2b1c3d", "name": "Alex's phone", "scope": "mobile", "paired_at": "2026-11-22T04:30:00Z",
+            "server_name": "workstation", "host": "100.101.102.103", "port": 8765, "badge": "vpn"}}
+```
+
+States: an update check that fails shows its error and keeps the installed version visible; a source
+checkout shows "Updated with git, not from here" (`editable_git`).
+
+### 18.29 Setup (S-32, PC)
+
+Desktop only, as built. Source: `app_status` and `app_set_config` of the desktop app
+(`web/src/api/desktop.ts`, `AppStatus`).
+
+```ts
+interface SetupView {
+  cli: string | null;               // the vth program the app found or was given; null: none yet
+  home: string;
+  version: { version: string; engine: string; python: string } | null;   // null: the program did not answer
+}
+```
+
+```json
+{"cli": "/home/user/.local/bin/vth", "home": "/home/user/vt", "version": {"version": "0.3.0", "engine": "0.3.0", "python": "3.12.3"}}
+```
+
+States: `cli` null is the empty state ("Choose the vth program"); a `version` of null with a `cli` is
+the error state ("This program did not answer"); Setup has no rail, tabs, panel or dock.
+
+### 18.30 Tutorial (S-33, PC)
+
+Static content shipped with the web build. It sends no command, so it has no loading, empty or
+error state.
+
+### 18.31 Command palette (S-34, PC)
+
+Source: the cached lists of sections 18.4, 18.8, 18.12, 18.21 and the fixed actions; it sends no
+command of its own while typing.
+
+```ts
+interface PaletteItem {
+  kind: "screen" | "alpha" | "run" | "dataset" | "bot" | "action";
+  label: string; detail: string | null;
+  address: string | null;         // opens this address in a tab
+  action: "new_alpha" | "pair_phone" | "toggle_theme" | "toggle_panel" | "toggle_dock" | null;
+}
+```
+
+```json
+{"query": "mom", "items": [{"kind": "alpha", "label": "mom_demo", "detail": "Sharpe 1.42", "address": "/alphas/mom_demo", "action": null},
+                           {"kind": "run", "label": "r_67341871", "detail": "mom_demo, 2026-11-22", "address": "/runs/r_67341871", "action": null}]}
+```
+
+Empty: "Nothing matches `<query>`." A list that is not cached yet is left out, not loaded.
+
+### 18.32 Generate examples (S-35, PC)
+
+Planned with [Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8. Source: `["examples", "status"]`
+(`vt.examples.status.v1`); `["examples", "generate"]` streamed through `/api/v1/cli/stream`
+(`vt.examples.step.v1` lines, then `vt.examples.generate.v1`); `["examples", "generate", "--force"]`
+for "Run the failed steps again".
+
+```ts
+interface ExamplesView {
+  phase: "offer" | "confirm" | "running" | "done" | "partial" | "error";
+  status: { generated: boolean; at: string | null; done: number; failed: number; running: boolean } | null;
+  steps: { index: number; total: number; label: string; state: "running" | "ok" | "failed" | "skipped";
+           error: { code: string; message: string } | null }[];
+  created: { alphas: string[]; datasets: string[]; runs: string[]; optimizations: string[];
+             departments: string[]; bots: string[] } | null;
+  error: ErrorView | null;          // the command could not start
+}
+```
+
+```json
+{"phase": "running",
+ "status": {"generated": false, "at": null, "done": 0, "failed": 0, "running": true},
+ "steps": [{"index": 1, "total": 14, "label": "copy the demo alphas", "state": "ok", "error": null},
+           {"index": 2, "total": 14, "label": "download the simulated dataset example_sim", "state": "ok", "error": null},
+           {"index": 3, "total": 14, "label": "backtest demo_momentum", "state": "running", "error": null}],
+ "created": null, "error": null}
+```
+
+| Phase | Shows |
+|---|---|
+| loading | the Overview skeleton while `examples status` answers |
+| `offer` (empty) | the Overview empty state with Generate examples (18.3) |
+| `confirm` | a dialog that lists what it creates (Spec 18 section 8.2) and "Nothing leaves this PC; it takes a few minutes", with Generate and Cancel |
+| `running` | a progress card on Overview, "Step 3 of 14: backtest demo_momentum", and the job in the bottom panel; Generate is disabled |
+| `done` (full) | Overview with its cards filled, and a notice "Examples ready" with Open the guide (`EXAMPLES.md`) and links to the runs and the bots |
+| `partial` | "13 of 14 steps done", each failed step with its error, and Run the failed steps again |
+| `error` | the command's message and Retry; `EXAMPLES_BUSY` reads "Examples are being generated already" |
+
+### 18.33 Book backtest form (S-36, PC)
+
+Planned with [Spec 10](10_BACKTEST_ENGINE.md) section 13. Sources: `["profiles", "list"]` (with
+`kind`, [Spec 07](07_MARKET_PROFILES.md) section 10.4), `["data", "list"]` and `["alphas", "library"]`
+fill the pickers. Check runs `["backtest", "--book-json", JSON, "--validate"]`, which answers
+`vt.backtest.book_check.v1` (`{ok, problems}`) and computes nothing. Start runs
+`["backtest", "--book-json", JSON]` as a job and opens the new run's tab (S-09). `--book-json` takes
+the mapping of Spec 10 section 13.2; the terminal's `--book <file>` reads the same mapping from a file.
+
+```ts
+interface BookFormView {
+  choices: {
+    profiles: { id: string; kind: "spot" | "stock" | "future"; currency: string; valid: boolean }[];
+    datasets: { id: string; symbols: number; interval: string; start: string; end: string }[];
+    alphas: { name: string }[];
+  };
+  book: {
+    name: string; currency: string; initial_cash: number; start: string; end: string;
+    fill_at: "NEXT_OPEN" | "NEXT_CLOSE";
+    legs: { id: string; profile: string; dataset: string; alpha: string | null;
+            params: Record<string, unknown>; hedge: { leg: string; ratio: number; symbol: string } | null;
+            weight: number; risk: Record<string, unknown> }[];
+    risk: { max_net_exposure: number | null; max_gross_leverage: number | null;
+            max_drawdown_pct: number | null };
+  };
+  check: { ok: boolean; problems: { field: string; message: string }[] } | null;
+}
+```
+
+```json
+{"choices": {"profiles": [{"id": "vn_stock_example", "kind": "stock", "currency": "VND", "valid": true},
+                          {"id": "vn30_future_roll_example", "kind": "future", "currency": "VND", "valid": true},
+                          {"id": "binance_spot", "kind": "spot", "currency": "USDT", "valid": true}],
+             "datasets": [{"id": "vn30_members_1d", "symbols": 30, "interval": "1d", "start": "2023-01-03", "end": "2025-12-31"}],
+             "alphas": [{"name": "vn_momentum"}]},
+ "book": {"name": "vn_hedged", "currency": "VND", "initial_cash": 1000000000, "start": "2024-01-02", "end": "2025-12-31",
+          "fill_at": "NEXT_OPEN",
+          "legs": [{"id": "stocks", "profile": "vn_stock_example", "dataset": "vn30_members_1d", "alpha": "vn_momentum",
+                    "params": {"lookback": 20}, "hedge": null, "weight": 0.8, "risk": {"max_gross_leverage": 1.0}},
+                   {"id": "hedge", "profile": "binance_spot", "dataset": "vn30_members_1d", "alpha": null, "params": {},
+                    "hedge": {"leg": "stocks", "ratio": 1.0, "symbol": "VN30F1M"}, "weight": 0.2, "risk": {}}],
+          "risk": {"max_net_exposure": 0.3, "max_gross_leverage": 2.0, "max_drawdown_pct": 0.25}},
+ "check": {"ok": false, "problems": [
+   {"field": "legs[1].currency", "message": "Leg 'hedge' trades in USDT; this book is in VND. Every leg uses the book currency in this version."},
+   {"field": "legs[1].hedge.symbol", "message": "Symbol 'VN30F1M' is not in dataset 'vn30_members_1d'."}]}}
+```
+
+| State | Shows |
+|---|---|
+| loading | the form frame while the pickers load |
+| empty | no dataset: "Download data first" with a link to Download (S-14); one leg is the minimum, a second is added with Add leg |
+| checking | Check shows a spinner; the form stays editable |
+| error | each problem under its field (by `field`), and a summary line at the top; Start stays disabled until Check passes for these values |
+| full | the filled form with Check passed and Start enabled |
+
+The profile picker shows each profile's kind and currency and never edits a profile. A second leg
+offers Alpha or Hedge; Hedge picks the alpha leg, the ratio and one symbol of the leg's dataset.
+
+## 19. Code that changes
+
+| Part | Files | Spec section |
+|---|---|---|
+| Shell | `web/src/components/Layout.tsx` (rail groups, tab strip, status bar), new `web/src/components/workspace/` (tabs, panes, panel, palette, `useWorkspace`) | 13, 14, 18.1, 18.31 |
+| New PC screens | `web/src/pages/Devices.tsx`, `web/src/pages/Settings.tsx`, routes in `web/src/main.tsx` | 13.3, 18.28, Spec 30 section 12.7 |
+| Account halt | `web/src/pages/Connectors.tsx` and its components; `apps/mobile/src/features/connectors/AccountDetail.tsx` | 18.19 |
+| Tokens | `web/src/styles.css` (unchanged values), `apps/mobile/src/theme/tokens.ts` (mapped to the same values) | 16 |
+| App layout | `apps/mobile/app/(tabs)/_layout.tsx` (rail at 700 pt), list and detail screens, the chat side panel | 15 |
+| Pairing | Spec 30 section 12.9 | - |
+| Tests | Vitest for the workspace state and the palette; Playwright for tabs, split, restore and both themes; jest for the width classes and the halt sheet | 20 |
+
+## 20. Checklist
+
+- [ ] Every screen of section 13.3 has its four states of section 17.1, and each state is tested with
+  the example of section 18 as mock data (the empty and error variants made from it).
+- [ ] The tablet and phone show no feature the table of section 12.2 marks No; a test walks the app's
+  routes against the table.
+- [ ] Desktop and web render the same build; the desktop-only items of section 12.4 are the only
+  differences.
+- [ ] Tabs, the split and the panel come back after a reload from `vt-workspace`; a broken value
+  opens Overview without an error.
+- [ ] The dock's page context is the focused pane's active tab (Playwright with two panes).
+- [ ] Below 900 px the dock is a sheet and the PC feature set is unchanged.
+- [ ] Every screen passes WCAG 2.1 AA contrast in both themes; the Playwright screenshots run once per
+  theme.
+- [ ] The live halt asks for confirmation on every platform, and no tablet or phone screen offers
+  resume, enable or caps.
+- [ ] No component holds a colour literal or a formula for a metric, a fee or a quantity (section 9).
+- [ ] Generate examples is offered only by the PC's empty Overview; the app's Home says to use the PC;
+  a partial result lists each failed step with its error (section 18.32).
+- [ ] The book form only picks profiles and never edits one; Start stays disabled until Check passes
+  for the current values; a book run shows the book and each leg side by side on every platform
+  (sections 18.9 and 18.33).
+- [ ] Every account shows a Sandbox or Live badge in words; Add account groups the sandbox and the
+  live connectors and disables a live connector that is not installed (section 18.18).

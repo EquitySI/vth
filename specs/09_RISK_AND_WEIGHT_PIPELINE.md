@@ -309,3 +309,61 @@ constant afterwards except for costs of the flattening.
 ## 11. Tasks
 
 `RSK-01` to `RSK-09` on the [task board](23_TASK_BOARD.md).
+
+## 12. Risk in a book (planned, issue #583)
+
+> Planned ([D-112](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. Sections 1 to 11 stay true for a
+> run with one profile. A book is [Spec 10](10_BACKTEST_ENGINE.md) section 13; its profiles are
+> [Spec 07](07_MARKET_PROFILES.md) section 10.
+
+### 12.1 Two levels, the stricter wins
+
+| Level | Config | Limits | Applied to |
+|---|---|---|---|
+| Leg | the leg's `risk`: a `RiskConfig` (section 2) | position mode, gross leverage, asset and sector caps, stops, the leg's drawdown and daily-loss breakers | the leg's own weights and positions, against the leg's own equity |
+| Book | the book's `risk`: a `BookRisk` | `max_net_exposure`, `max_gross_leverage`, `max_drawdown_pct` | every leg together, against the book's equity |
+
+A leg's weights are fractions of the **leg's** equity (its own cash and positions in its own
+currency), never of the book. A leg limit and a book limit both apply; neither relaxes the other.
+
+### 12.2 `BookRisk`
+
+| Field | Type | Default | Rule | Meaning |
+|---|---|---|---|---|
+| `max_net_exposure` | float or None | None | `>= 0` | `abs(sum of the legs' signed exposure) / book equity` |
+| `max_gross_leverage` | float or None | None | `> 0` | `sum of the legs' gross exposure / book equity` |
+| `max_drawdown_pct` | float or None | None | `> 0` and `< 1` | Book drawdown from its peak that flattens every leg and halts the book |
+
+Exposure of a position in base currency: `qty * close` for `spot` and `stock`,
+`qty * close * contract_multiplier` for `future` (signed: short is negative). Version 1 books have one
+currency, so no conversion happens.
+
+### 12.3 Order at each decision of the book
+
+1. **Each alpha leg** runs the pipeline of section 3 on its own raw weights with its own `RiskConfig`.
+2. **Each hedge leg** computes its target from the targets of the leg it hedges
+   ([Spec 10](10_BACKTEST_ENGINE.md) section 13.3).
+3. **The book check.** With `G` the book gross leverage and `N` the book net exposure of those
+   targets, `f = min(1, max_gross_leverage / G, max_net_exposure / N)` (a limit that is None is left
+   out). When `f < 1`, every alpha leg's weights are multiplied by `f`, then the hedge legs are
+   computed again from the scaled targets. One pass, never a loop; what lot rounding leaves over is
+   reported, and the book never scales up. Rule code `BOOK_SCALE`.
+4. Each leg reconciles its targets against its own account
+   ([Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md)).
+
+Scaling every alpha leg by one factor keeps a hedge's ratio: the hedge follows its scaled base leg.
+
+### 12.4 Breakers
+
+| Breaker | Measured on | Effect |
+|---|---|---|
+| A leg's `max_portfolio_dd_pct`, `daily_loss_limit_pct` | the leg's equity at its own closes | as section 5, for that leg only. A hedge leg whose base leg is flat targets zero, so it closes too |
+| `BookRisk.max_drawdown_pct` | the book equity on the book's rows ([Spec 10](10_BACKTEST_ENGINE.md) section 13.3) | every leg is flattened at its next fill and the book is `HALTED`; the run continues flat so the report shows the date |
+
+Each trigger is an event of its leg or of the book, with time, equity and the measured value.
+
+### 12.5 Tests
+
+Worked cases in `crates/vt-core` unit tests: the stricter of a leg and a book limit wins; `BOOK_SCALE`
+keeps a 1.0 hedge ratio within one lot; a leg breaker on the base leg closes the hedge; a book
+drawdown flattens both legs; a one-leg book with no `BookRisk` gives the weights of section 3.

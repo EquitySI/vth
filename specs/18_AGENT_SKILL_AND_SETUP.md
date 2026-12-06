@@ -163,3 +163,102 @@ look like real performance.
 ## 7. Tasks
 
 `DOC-01` to `DOC-06` on the [task board](23_TASK_BOARD.md).
+
+## 8. Generate examples (planned, issue #583)
+
+> Planned ([D-114](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. Today the container's first start
+> runs `docker/seed_examples.py` (`vth-seed-examples`, docs `docs/docker.md`), which calls `vth`
+> commands one by one. The build card moves those steps into one command, `vth examples generate`,
+> and the script then calls that command, so the steps exist once.
+
+### 8.1 Goal
+
+A new user opens vth and has something to work with: example alphas with their data, runs, an
+optimization and bots. The PC's empty state offers it as one action, **Generate examples**
+([Spec 16](16_WEB_UI.md) section 18.32), and the container's first start runs the same command.
+
+### 8.2 What it creates
+
+| # | Step | Creates | Command it runs |
+|---|---|---|---|
+| 1 | Copy the demo alphas | `demo_momentum`, `demo_reversion`, `demo_trend`, `demo_blend` in `<home>/alphas`; a file that exists stays as it is | (a file copy from the wheel) |
+| 2 | Simulated data | dataset `example_sim`: source `synthetic`, market `factor-sim`, symbols `ALPHA` to `HOTEL` (8), `1d`, 2021-01-01 to 2024-12-31, generated on the PC | `data download --id example_sim -s synthetic -m factor-sim ...` |
+| 3 to 6 | One backtest per demo alpha | four runs on `example_sim` with profile `binance_perp` | `backtest -a <alpha> -d example_sim -p binance_perp` |
+| 7 | A comparison | `demo_trend` raw against risk-managed | `compare -a demo_trend ...` |
+| 8 | A train and test optimization | `demo_momentum`, `lookback` in 10, 20, 40, 60 | `optimize -a demo_momentum ... -g lookback=[10,20,40,60]` |
+| 9 | A walk-forward optimization | `demo_reversion`, `window` in 2, 3, 5, 10 | `optimize -a demo_reversion ... --walk-forward rolling ...` |
+| 10 | A department | `research` | `departments create research ...` |
+| 11 to 13 | Three bots from templates | `demo-researcher`, `demo-backtester`, `demo-risk` | `bots create <id> --department research --template <template>` |
+| 14 | A guide | `<home>/EXAMPLES.md`: what was made and how to open it | - |
+
+When books are built ([Spec 10](10_BACKTEST_ENGINE.md) section 13), the set gains a two-leg example
+book on two simulated profiles, one of kind `stock` and one of kind `future`, so every kind has an
+example ([Spec 07](07_MARKET_PROFILES.md) section 10.1, rule 9).
+
+### 8.3 Commands
+
+`vth examples generate [--force]` runs the steps in order as one job: `--ndjson` streams one
+`vt.examples.step.v1` line per step, and the last line is the result `vt.examples.generate.v1`.
+`vth examples status` answers `vt.examples.status.v1`. Both are gateway commands in local mode and in
+the desktop allow-list; the `mobile` scope and every bot scope refuse both (they create bots and run
+heavy work, which start at the PC).
+
+```json
+{"schema": "vt.examples.step.v1", "index": 3, "total": 14, "label": "backtest demo_momentum",
+ "state": "ok", "error": null, "created": {"runs": ["r_9c41d2a7"]}}
+```
+
+```json
+{"ok": true, "schema": "vt.examples.generate.v1", "data": {
+  "already": false, "started": "2026-12-06T10:00:00Z", "finished": "2026-12-06T10:03:12Z",
+  "done": 13, "failed": 1, "skipped": 0,
+  "steps": [{"index": 1, "label": "copy the demo alphas", "state": "ok", "error": null},
+            {"index": 12, "label": "create the bot demo-backtester", "state": "failed",
+             "error": {"code": "TEMPLATE_NOT_FOUND", "message": "no bot template 'backtester'"}}],
+  "created": {"alphas": ["demo_momentum", "demo_reversion", "demo_trend", "demo_blend"],
+              "datasets": ["example_sim"], "runs": ["r_9c41d2a7", "r_1b7e30f5", "r_5a2c9d18", "r_e07f4b62", "r_3d8a1c90"],
+              "optimizations": ["o_72b1e4c3", "o_c95f2a07"], "departments": ["research"],
+              "bots": ["demo-researcher", "demo-risk"]},
+  "guide": "EXAMPLES.md"}}
+```
+
+```json
+{"ok": true, "schema": "vt.examples.status.v1", "data": {
+  "generated": true, "at": "2026-12-06T10:03:12Z", "done": 13, "failed": 1, "running": false,
+  "guide": "EXAMPLES.md"}}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `already` | bool | true when the examples were generated before and `--force` was not given: nothing ran, and the other fields repeat the last result |
+| `started`, `finished`, `at` | string | UTC `YYYY-MM-DDTHH:MM:SSZ` |
+| `done`, `failed`, `skipped` | int | steps by outcome; `skipped` counts a step whose input failed (a backtest after the data step failed) |
+| `steps` | list | every step of 8.2 in order (the example shows two of the fourteen) |
+| `steps[].state` | string | `ok`, `failed`, `skipped`; the stream also sends `running` |
+| `steps[].error` | object or null | the step command's `error.code` and `message` |
+| `created` | object | ids of what exists after the run, by kind; an item that existed before is listed too |
+| `running` | bool | a generate holds the home's lock |
+| `guide` | string | path of the guide, relative to the home |
+
+### 8.4 Rules
+
+- **Safe to repeat.** A demo alpha file that exists is not overwritten. A run with the same inputs is
+  reused, not computed again. A department or bot that exists counts as done. Without `--force`, a
+  second call does nothing and answers `already: true`.
+- **One at a time.** A home lock (`<home>/.examples.lock`); a second call while one runs fails with
+  `EXAMPLES_BUSY` (exit 1).
+- **A failed step never stops the others** that do not need its output; each failure is listed with
+  its error, and the command exits 0. It exits 1 only when it cannot start (the home is not writable,
+  `EXAMPLES_BUSY`).
+- **Nothing leaves the PC.** The synthetic source generates the data locally; no step uses the
+  network, a harness or an API key. Bots are created, not started.
+- **The marker** `<home>/.examples-seeded` and the log `<home>/examples.log` keep their meaning for the
+  container: its first start runs `vth examples generate` once unless `VT_EXAMPLES=0`.
+
+### 8.5 Tests
+
+- `tests/cli/test_examples_cmd.py`: the fourteen steps against a temporary home; a second call is
+  `already: true`; `--force` reuses the stored runs; a failing step is listed and the rest run;
+  `EXAMPLES_BUSY`; the stream's lines and the final result match the schemas.
+- `tests/python/test_remote_scopes.py`: both commands are refused for the phone and every bot scope.
+- `tests/test_seed_examples.py`: the container script calls the command and keeps the marker rule.
