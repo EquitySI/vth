@@ -456,7 +456,7 @@ Specs 03, 14 and 27 were read against each other and against the code on 2026-12
 | 3 | Daily bar end, Vietnam | `dnse` and `vietnam` end a daily bar at 15:00 Asia/Ho_Chi_Minh (08:00 UTC, `DAILY_CLOSE`). The Vietnamese profiles end their last session at 14:45, so Spec 03 section 1.3, and a date-only import with that profile (Spec 14 section 3), give 07:45 UTC | One rule (10.3): a daily bar ends at its market's close, 14:45 Asia/Ho_Chi_Minh (07:45 UTC) for every Vietnamese market |
 | 4 | Daily bar end, resampled | A daily bar resampled from minutes ends "where its last bar ended" (section 6a). A stock whose last trade of the day was at 10:12 gets a daily bar that ends at 03:13 UTC, so the symbols of one market no longer share a daily time | The resampled daily bar ends at the market's close too, and never before its last minute bar ends |
 | 5 | Daily bar end, `yahoo` | `yahoo` ends a daily bar at 00:00 UTC of the next day. Spec 03 section 1.3 asks for the profile's close, but the `global` market mixes exchanges and has no single close | Kept, as the close of the `global` market (10.3). It is never earlier than the end of any exchange's trading day of that date |
-| 6 | Metadata | Four shapes, none with a `schema` field. Spec 14 section 8.3 describes `vt.dataset.v1` (a `recipe`, `created_at`, a symbol count), which no code writes. A download writes `{id, source, market, interval, symbols, scale, legs, created, updated, request, skipped, live, engine}`. A merge writes `{id, merged_from, mode, rename_map, updated}`, with `updated` ending in `+00:00` rather than `Z`. An OHLCV panel writes `{id, ohlcv, instruments, created, updated, engine}`. `data sample` and `data import` write no sidecar, though Spec 14 says they do | One sidecar, `vt.dataset.v2` (10.5), written for every dataset by every writer |
+| 6 | Metadata | Four shapes, none with a `schema` field. Spec 14 section 8.3 describes `vt.dataset.v1` (a `recipe`, `created_at`, a symbol count), which no code writes. A download writes `{id, source, market, interval, symbols, scale, legs, created, updated, request, skipped, live, engine}`. A merge writes `{id, merged_from, mode, rename_map, updated}`, with `updated` ending in `+00:00` rather than `Z`. An OHLCV panel writes `{id, ohlcv, instruments, created, updated, engine}`, and an alpha's data recipe (`ohlcv.build_for_alpha`) adds `recipe_key` and `alpha` to it. `data sample` and `data import` write no sidecar, though Spec 14 says they do | One sidecar, `vt.dataset.v2` (10.5), written for every dataset by every writer |
 | 7 | Bar size spelling | The example of Spec 14 section 8.3 and the mock data of [Spec 16](16_WEB_UI.md) section 18.12 store `"1h"`; D-67 spells stored sizes in minutes and days (`60m`) | The sidecar and every list use the canonical size: `1m 5m 15m 30m 60m 120m 240m 1d` |
 | 8 | The venue in a dataset's identity | A union merge (section 5) dedupes a symbol that two datasets share on `(datetime, symbol)`, keeping the first or the last row. `BTCUSDT` of Binance and `BTCUSDT` of Bybit then become one price series that switches venue from bar to bar | A union refuses a name that two venues hold unless `rename_map` separates them (10.4). Two datasets of one venue still dedupe as today |
 | 9 | "Dataset" in the store | Section 6a calls the store's `1m` and `1d` "one dataset per bar size", each holding every venue | Wording: the store holds one dataset per source, market and bar size, kept in files per bar size. Its keys already include `source` and `market` |
@@ -601,7 +601,9 @@ interface DatasetMeta {
             skipped: string[]; live: boolean }
         | { type: "merge"; inputs: string[]; mode: "union" | "join"; prefer: "first" | "last";
             rename_map: Record<string, string | Record<string, string>> | null }
-        | { type: "panel"; selection: Record<string, unknown> }
+        | { type: "panel"; selection: Record<string, unknown>;
+            alpha: string | null; recipe_key: string | null }   // an alpha's data recipe: its alpha, and the
+                                                                // key that says the panel is current
         | { type: "import"; file: string }               // the file's name, never its directory
         | { type: "sample"; generator: string; seed: number };
   created: string;
@@ -640,12 +642,13 @@ A panel of two Vietnamese markets on one clock:
              {"name": "close", "type": "Float64", "from": null}, {"name": "age_s", "type": "Float64", "from": null}],
  "rows": 41250, "first": "2026-09-07T02:01:00Z", "last": "2026-12-05T07:45:00Z",
  "fingerprint": "vt1:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
- "origin": {"type": "panel", "selection": {"instruments": ["VN30", "VN30F1M"], "interval": "1m", "align_to": "VN30F1M"}},
+ "origin": {"type": "panel", "selection": {"instruments": ["VN30", "VN30F1M"], "interval": "1m", "align_to": "VN30F1M"},
+            "alpha": null, "recipe_key": null},
  "created": "2026-12-05T08:10:00Z", "updated": "2026-12-05T08:10:00Z", "engine": "0.9.0"}
 ```
 
 Reading: a sidecar without `schema` is an old shape. The reader maps it (`merged_from` to a merge origin,
-`ohlcv` to a panel origin, `legs` or `source: composite` to a panel download), and the next write
+`ohlcv` to a panel origin with its `recipe_key` and `alpha` when present, `legs` or `source: composite` to a panel download), and the next write
 replaces it with `vt.dataset.v2`. A Parquet file without a sidecar is listed as kind `import` with an
 unknown venue, as today.
 
@@ -686,5 +689,6 @@ read) is the `vt.dataset.v2` object. The screens are [Spec 16](16_WEB_UI.md) sec
   - each writer's sidecar validates against `vt.dataset.v2`, and a write that fails leaves the old Parquet file
     and sidecar whole;
   - a union of two venues that share a name is refused, and one of a single venue dedupes;
+  - `ohlcv.build_for_alpha` reuses a panel whose `vt.dataset.v2` sidecar holds the same `recipe_key`;
   - the migration re-stamps 08:00 rows once, and a second run changes nothing.
 - `tests/api/test_sources.py`: every built-in market's close equals its profile's last session end.
