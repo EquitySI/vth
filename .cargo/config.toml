@@ -1,0 +1,7 @@
+# Build settings shared by every clone. No rustc-wrapper and no linker here: a fresh clone and CI
+# build with the stock toolchain; sccache and mold, where a machine has them, go in ~/.cargo/config.toml.
+
+# Keep the debug info of dev and test builds out of the objects the linker reads. Linux only:
+# windows-msvc does not support unpacked split debug info.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-Csplit-debuginfo=unpacked"]

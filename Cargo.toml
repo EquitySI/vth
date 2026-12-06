@@ -51,11 +51,16 @@ dbg_macro = "deny"
 
 # Dev and test builds keep line numbers in backtraces and drop the rest of the debug info, which made
 # test binaries several times larger and linking disk-bound. For a debugger: CARGO_PROFILE_DEV_DEBUG=full.
+# incremental = false: sccache cannot cache incremental builds, and CI already sets CARGO_INCREMENTAL=0.
+# Dependencies build at opt-level 2: Polars runs the tests far faster, and they are rebuilt rarely.
+# The test profile inherits all of this. split-debuginfo is set for Linux only, in .cargo/config.toml.
 [profile.dev]
 debug = "line-tables-only"
+incremental = false
 
 [profile.dev.package."*"]
 debug = false
+opt-level = 2
 
 [profile.release]
 lto = "thin"
