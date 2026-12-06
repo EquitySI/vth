@@ -491,6 +491,7 @@ Every refusal is a `ConfigError` raised before any computation, with every probl
 | `legs[0].dataset` | "Dataset 'vn30_members_1d' starts on 2024-03-01, after the book's start 2024-01-02." |
 | `legs[1].dataset` | "Dataset 'vn30f_front_1d' has no contract column; a futures leg needs one." |
 | `legs[0].dataset` | "Dataset 'vn30_members_1d' has adj_factor values other than 1.0; books use raw prices." |
+| `legs[1].dataset` | "Dataset 'vn30f_front_1d' stores prices multiplied by its scale 100000; a futures leg reads prices in points and applies the profile's contract_multiplier. Download it again with scale 1." (the sidecar's `scale`, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10.5) |
 
 ### 13.8 Tests
 

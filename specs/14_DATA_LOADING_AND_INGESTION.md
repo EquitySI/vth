@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. **Downloading is now Python and multi-market: see [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) (D-58); sections on the Rust Binance fetcher are superseded.** |
+| **Status** | Ready. **Downloading is now Python and multi-market: see [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) (D-58); sections on the Rust Binance fetcher are superseded.** The sidecar of section 8.3 was never written by the code; the one dataset format and its sidecar are [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10 (planned, [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | **Milestone** | M1 for loader, validator, sample generator, fingerprint. M2 for the Binance fetcher. |
 | **Owner lane** | DAT |
 | **Code** | Rust: `crates/vt-core/src/{panel,sample,rng}.rs` (normalize, validate, sample), `crates/vt-io/src/{files,loader,fingerprint,catalog}.rs`, `crates/vt-io/src/binance/` (client, fetch); Python: `vector_trading/cli/commands/data.py` (the `data` commands) |
@@ -161,6 +161,11 @@ Purpose: tests, tutorials and first-run experience without any download.
 
 ## 8. Binance public data fetcher (`data/sources/binance.py`)
 
+> Superseded (D-58). The Rust fetcher, `vth data fetch` and `vth data convert` are gone from the code:
+> downloads are `vth data download` and `refresh`, and files come in with `vth data import`
+> ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md)). No source writes `quote_volume` or `trades`; the
+> columns every dataset has are [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10.2.
+
 Fetches **public market data only**: no API key, no account endpoint, nothing signed. The same
 client is used by the paper trading feed ([Spec 15](15_PAPER_TRADING.md), section 5), which also
 lists the endpoint design, intervals and rate-limit behaviour. The values are verified by a person
@@ -211,6 +216,13 @@ class BinanceClient:
   section 3.4).
 
 ### 8.3 Datasets and the sidecar file
+
+> Replaced. No code writes the `vt.dataset.v1` shape below, `data sample` and `data import` write no
+> sidecar today, and a stored bar size is spelled in minutes (`60m`, not `1h`; D-67). The one sidecar,
+> written by every writer, is `vt.dataset.v2` ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section
+> 10.5, planned, [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and a dataset id follows `data.ID_RE`
+> (`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`). The rules on atomic writes and on a fingerprint that no longer
+> matches still hold.
 
 A **dataset** is a Parquet panel in the data directory (default `data/`) with an optional sidecar
 `<name>.meta.json` next to it. `<name>` is the file name without `.parquet`, matching
