@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). |
+| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`), `vector_trading/connectors/venues/**` (the core sandbox halves), `tests/python/test_connector_contract.py`, `tests/python/test_venue_halves.py` |
 | **Amends** | [Spec 15](15_PAPER_TRADING.md) section 10 (the "custom broker" is this `Connector`), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (one Python carve-out) |
@@ -687,11 +687,13 @@ output.
 - [ ] `pytest tests/python/test_connector_contract.py -q` passes for `fake`, `fake-otp`,
   `fake-shared` and `fake-no-echo`, and `pytest tests/python/test_venue_halves.py -q` passes each
   core sandbox half.
-- [ ] With the core halves, `describe_all()` ids are exactly `binance`, `dnse`, `fake`, `fake-otp`,
-  `fake-shared` and `okx`: the three fakes serve both environments (`side: "core"` for each half);
-  `binance`, `okx` and `dnse` are SANDBOX-only until CNX-04 installs their LIVE half from the
-  external package ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 9). With no venue installed the ids
-  are exactly `fake`, `fake-otp` and `fake-shared`, each with two `halves` entries.
+- [ ] With the core halves, `describe_all()` ids are exactly `binance`, `bybit`, `dnse`, `fake`,
+  `fake-otp`, `fake-shared` and `okx`: the three fakes serve both environments (`side: "core"` for
+  each half); `binance`, `okx`, `dnse` and `bybit` are SANDBOX-only until their LIVE half is
+  installed from the external package ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 9;
+  `tests/python/test_venue_halves.py::test_describe_all_lists_the_three_fakes_and_three_core_halves`).
+  With no venue installed the ids are exactly `fake`, `fake-otp` and `fake-shared`, each with two
+  `halves` entries.
 - [ ] `resolve(id, env)` never returns a class that does not serve `env`; two classes on one
   `(id, env)` key fail `discover()` naming both modules (C15).
 - [ ] Behaviour 27: a half that redefines `sign` fails, and a half that overrides `submit` passes all
@@ -708,3 +710,106 @@ output.
   journal sends nothing (section 5.6).
 - [ ] A `SANDBOX` config resolves inside `hosts[SANDBOX]`; a shared host carries every declared marker
   on every request, and a `LIVE` request carries none.
+
+## 14. Live trading: what is missing and what to build (planned, issue #583)
+
+> Planned ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. Sections 1 to 13 stay the contract;
+> this section changes none of it. Each step below is built by its own card under the review rule of
+> section 11, and a step that changes a contract carries its CCR (section 12).
+
+### 14.1 What exists (checked on 2026-12-06)
+
+The contract, the registry, the fakes, the contract suite, the guard in `ConnectorService`, the
+send journal, `vth live run` (one shot per bar, D12), `vth exec run` and `vth live drift` are built.
+Five venues have a live half; none has been proven against a real venue.
+
+| Venue (`id`) | Market | Sandbox half (core) | Live half (`vector-trading-connectors`) | Authentication | Proof |
+|---|---|---|---|---|---|
+| Binance Spot (`binance`) | crypto spot | the spot testnet host | yes | API key and secret (HMAC-SHA256) | recorded fixtures only |
+| OKX Spot (`okx`) | crypto spot | the production host with the demo marker | yes | API key, secret and passphrase | recorded fixtures only |
+| Bybit v5 Spot (`bybit`) | crypto spot | the demo trading host | yes | API key and secret (HMAC-SHA256) | recorded fixtures only |
+| DNSE OpenAPI (`dnse`) | Vietnam equities | the UAT host | yes | API key and secret, then an email or Smart OTP that mints an 8-hour trading token | recorded fixtures only |
+| SSI FastConnect (`ssi`) | Vietnam equities | none: the venue publishes no test host | yes, LIVE only | consumer id, secret and RSA key, then a second factor that issues an 8-hour token | recorded fixtures only |
+
+Sources: `KNOWN_HALVES` in `vector_trading/connectors/venues/__init__.py`, the core sandbox halves in
+`vector_trading/connectors/venues/`, and the venue table of the connector package, which states that
+no venue has run against a real account and that its suites replay recorded responses through a mock
+transport with no network test.
+
+### 14.2 What is missing
+
+| Gap | Why it matters |
+|---|---|
+| No venue has answered a real request | Recorded fixtures prove the mapping of what was recorded, not what a venue sends today |
+| No supervised first live order | Nobody has watched an order go from the guard to a venue fill and back through `fills_since` |
+| No continuous live session | `vth live run` decides one bar; running every bar needs a person or an outside scheduler (D12) |
+| No live state on the screens | The workspace and the phone show accounts but not a running live session; the phone cannot stop an account |
+| No derivatives | Vietnam futures and crypto perpetuals need margin, leverage and funding in the contract |
+
+### 14.3 Order of work
+
+Each step starts only when the step before it passed its gate.
+
+| Step | What | Repository | Gate |
+|---|---|---|---|
+| 1. Sandbox proof | For `binance`, `okx`, `bybit` and `dnse`: an opt-in test module marked `network` runs authentication, account, instruments, quote, one LIMIT order priced where it cannot fill, its cancel, open orders and `fills_since` against the venue's sandbox, with sandbox keys from the environment; it is skipped without them and never runs in CI. Differences from the recorded fixtures become new sanitized fixtures and fixes in the sandbox half or `wire.py` | this repository | each of the four venues passes the module by hand, and the contract suite passes on the new fixtures |
+| 2. Supervised live proof, one venue at a time | A person at the terminal follows the first-live-order runbook (14.5) on a real account with the smallest caps: `binance`, then `okx`, `bybit`, `dnse`, and `ssi` last because it has no sandbox | the connector package for a live-half fix; this repository for the service, `wire.py` and the runbook | the runbook passes for the venue, and the person records the sanitized result in the venue notes |
+| 3. Live session | `vth live start`, `status` and `stop`: the one-shot run of section 10.1 called each bar by one runner per account, with the same guard, journal and halt file; it stops on the first error it cannot classify; it refuses to start without the paper evidence of rule 4 (14.4). This is the later card of D12; its status schema is part of its CCR | this repository | a fake-connector session runs, halts and resumes in tests; a sandbox session runs one day by hand |
+| 4. Live on the screens | The live state in the status bar and Overview, the account detail with halt on every platform (the phone's halt is [Spec 30](30_MOBILE_REMOTE.md) section 13.2), the drift alert, and the desktop notification ([Spec 16](16_WEB_UI.md) sections 12.4 and 18.18 to 18.20) | this repository | the screens' checklist of [Spec 16](16_WEB_UI.md) section 20 for these screens |
+| 5. Derivatives | Vietnam index futures, then crypto perpetuals, on venues already proven | both | a CCR on models and the guard (margin, leverage, funding) accepted before any code |
+
+No new spot venue is added before step 2 has passed for the five venues; a new venue then follows
+the template of [Spec 34](34_SANDBOX_LIVE_SPLIT.md) (a core sandbox half when the venue has a sandbox,
+the live half in the package).
+
+### 14.4 Safety rules
+
+1. **No real money in tests.** Every automated test uses the fakes or recorded fixtures through a mock
+   transport; `make check` opens no socket. A `network` test talks only to a sandbox host with sandbox
+   keys from the environment, is skipped without them and never runs in CI. A `LIVE` config never
+   reaches a sandbox class, and a test never builds a `LIVE` account (behaviour 28).
+2. **Real money only by hand at first.** Until a venue has passed step 2, only a person at the terminal
+   sends `LIVE` orders to it; no bot, agent, schedule or MCP client does. MCP orders still need
+   `vth export actions confirm` in a terminal (D11).
+3. **The guard stays where it is.** Dry run by default; `live_enabled`, `max_order_value` and
+   `caps_currency` for `LIVE`; the daily caps; the halt file; the audit row; one send per id; the
+   trusted price (D8, D9). No step moves a check out of `ConnectorService` or weakens one, and a venue
+   half never decides whether an order is allowed.
+4. **Paper first.** An alpha goes live only with the parameters and profile it ran with in paper
+   trading, after at least 100 decided bars there, and after a person read its paper report; a venue
+   goes live only after its sandbox proof (step 1). The live session of step 3 checks the paper
+   evidence itself and refuses to start without it.
+5. **Small first.** During a venue's first live week, `max_order_value` is at most twice the venue's
+   smallest valid order (crypto spot: its `min_notional`; Vietnam equities: one lot), with
+   `max_orders_per_day` at most 5.
+6. **Stopping wins.** Halt is one action on every platform, the phone included
+   ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)); resume, enable and caps stay at the PC.
+7. **Secrets stay on the PC.** Keys are entered only at the PC and stored encrypted (D7); never in a
+   spec, issue, log, fixture, test or chat.
+8. **Review.** A change that can reach `LIVE` gets the independent review and the money-path checklist
+   of section 11.
+
+### 14.5 The first-live-order runbook (step 2)
+
+Run by a person, at the PC, during the venue's trading hours, one venue at a time:
+
+1. `vth connectors add <id> --account <account> --env live`, then `vth connectors auth <id>:<account>`.
+2. `vth connectors enable <id>:<account> --live --i-understand-live-risk --max-order-value <N>
+   --max-orders-per-day 5 --caps-currency <CUR>` with the caps of rule 5.
+3. `vth connectors doctor <id>:<account>`: every check passes.
+4. `vth connectors account <id>:<account>`: the cash and positions match the venue's own page.
+5. A LIMIT BUY priced at least 10 % below the touch, with `vth connectors submit <id>:<account>
+   --order <file>`: first without `--live` (a dry run), then with `--live`. The order shows in
+   `vth connectors orders <id>:<account> --open` and on the venue's page.
+6. `vth connectors cancel <id>:<account> --client-order-id <id>`: it leaves the open orders on both
+   sides.
+7. The smallest MARKET BUY with `--live`, then the matching SELL: both fill; `vth connectors fills`
+   shows the fills with fees, and the venue's page agrees.
+8. Repeat step 7's BUY with the same `client_order_id`: the answer is `duplicate: true` and the venue
+   shows no second order.
+9. `vth connectors halt <id>:<account>`: a further submit is refused with `CONNECTOR_HALTED`; then
+   `vth connectors resume <id>:<account>`.
+10. `vth live drift <id>:<account>`: the report reads both orders.
+
+The person records the date, the venue, the caps and each step's outcome, with no key, account number
+or order id of the venue, in the venue notes of the connector package.

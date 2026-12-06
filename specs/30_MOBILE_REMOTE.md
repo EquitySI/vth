@@ -7,6 +7,7 @@
 | **Decisions** | [D-75](24_DECISIONS_AND_OPEN_QUESTIONS.md) (mobile app as a remote), M-1 to M-9 below, [D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the CLI is the one interface), [D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the gateway) |
 | **Code** | `vector_trading/services/remote/`, `vector_trading/server/remote.py`, `vector_trading/server/` (small hooks), `vector_trading/cli/commands/remote.py`, `vector_trading/cli/commands/serve.py`, `apps/mobile/`, `scripts/mobile_e2e.py` |
 | **Related** | [28 CLI and clients](28_CLI_CORE_AND_CLIENTS.md), [29 Chat harnesses](29_CHAT_HARNESSES.md), [13 CLI](13_CLI.md) section 3, [26 Server](26_PYTHON_API_AND_VITE_UI.md) section 7, [15 Paper trading](15_PAPER_TRADING.md), [19 Coding rules](19_CODING_RULES.md), [20 Testing](20_TESTING_AND_QUALITY.md) |
+| **Planned** | Section 12: pairing by a short link and a typed code, no QR ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Section 13: the tablet and phone in the workspace plan of [Spec 16](16_WEB_UI.md) sections 11 to 20, and the live halt from the phone ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Not built; the sections they replace stay true until a build card lands them. |
 
 Every shape marked "real output" in this spec was produced by running the command on the code of
 `main` (version 0.1.0) against a throwaway home with `vth data sample`, two backtests, one
@@ -865,6 +866,9 @@ has `"fp"`. Text: a `render.record` block `Server` (`running` or `not running`),
 
 ### 5.7 The pairing link `vtpair://`
 
+> Planned change: section 12.3 drops the code from this link and adds a short `http` link
+> ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+
 ```abnf
 link        = "vtpair://" host ":" port "?" query        ; scheme matched without case
 host        = IPv4address / "[" IPv6address "]" / reg-name   ; RFC 3986 section 3.2.2
@@ -890,6 +894,8 @@ The server builds the link with `urllib.parse.quote(name, safe="")` and writes t
 dash: `vtpair://100.101.102.103:8765?code=ABCDEFGH&name=workstation`.
 
 ### 5.8 QR block
+
+> Planned change: section 12 removes the QR block ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 `qr.render(link)` encodes the link with error correction level M in the smallest QR version (byte
 mode) using the pure-Python `segno` package (a new dependency of the wheel; no compiled parts, no
@@ -1293,6 +1299,9 @@ Each screen lists the argv it sends (built by `argv.ts`), the real data it consu
 empty text and acceptance criteria. "Real output" examples come from `main` as said at the top.
 
 #### 6.10.1 Pair (`/pair`, issues #49 and #51)
+
+> Planned change: section 12.8 replaces this screen: the address and a typed code, no camera
+> ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 Paths in: manual form (#49); QR scan (#51); a `vtpair://` link opened from outside, cold or warm
 (#51, via `+native-intent.tsx` rewriting to `/pair?link=<encodeURIComponent(url)>`).
@@ -2213,3 +2222,391 @@ of #153). Each is medium.
 | WP2 server routes | 11.2, 11.5, 11.7 to 11.10 in `cli.py` and `remote.py`, API tests |
 | WP3 app | 11.11 app rows, jest tests |
 | WP4 end to end | 11.12 last row |
+
+---
+
+## 12. Pairing by link and typed code (planned, issue #583)
+
+> Planned ([D-109](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. Until the build card lands,
+> sections 3 to 7 describe the pairing that runs. The card replaces the sections listed in 12.11 in
+> the same pull request.
+
+### 12.1 Goal
+
+Pairing works like signing in a command-line tool on another device: **the PC shows a short link
+and a short code; the phone opens the link and the person types the code.** No camera and no QR code.
+The code stays the one secret: it is never in a link, it works once, and it lives at most 15 minutes.
+The device token, the scope, the rate limits and revocation stay as sections 3 and 4 define them.
+
+### 12.2 The flow
+
+```
+PC (vth remote pair, or Devices in the workspace)       Phone
+------------------------------------------------         -----------------------------------------------
+1. creates a code; ends every earlier unused code
+2. shows:  Link  http://100.101.102.103:8765/pair
+           Code  ABCD-EFGH   (expires in 5:00)
+                                                          3. opens the link in the browser (typed, or
+                                                             tapped in a message), or types the link in
+                                                             the app's Pair screen
+4. GET /pair answers a page with no secret:  ---------->  5. "Open the app" opens
+   the address and an "Open the app" button                  vtpair://100.101.102.103:8765?name=workstation
+                                                          6. the app shows the address, its badge (6.7) and
+                                                             asks for the code; the person types ABCD-EFGH
+7. POST /api/v1/remote/pair checks the code  <----------     and the device name, then confirms
+   (3.4, unchanged), answers the device token  ---------> 8. the app stores the token (6.5), calls `me`,
+9. Devices shows "Paired: Alex's phone from                  opens Home
+   100.101.102.104" with Revoke
+```
+
+The phone may also skip steps 3 to 5: in the app, Pair with a PC, type the address shown on the PC
+(`100.101.102.103:8765` is enough), then the code.
+
+### 12.3 The link, the app link and the code
+
+**The link** the PC shows is `<scheme>://<host>:<port>/pair`, built from the advertised address
+(5.2, 5.5): `http://100.101.102.103:8765/pair`, `http://[fd7a:115c:a1e0::1]:8765/pair`, or
+`https://...` for a TLS server (5.9). It carries no code and no token, so it may be read aloud, sent in
+a message or kept in a browser history.
+
+**The app link** is the link of 5.7 without the code: `vtpair://<host>:<port>?name=<name>[&fp=<fp>]`.
+The `/pair` page puts it behind its button, and a client may offer it to copy. A `code` key in an app
+link (an older PC writes one) is ignored: the person always types the code. Every other rule of 5.7
+stays (scheme, host, port, `name`, `fp`, length, invalid links).
+
+**What the Pair screen accepts as the address**, after trimming spaces:
+
+| Typed | Means |
+|---|---|
+| `http://H:P/pair`, `http://H:P/pair/`, `http://H:P`, `http://H:P/` | HTTP target H:P |
+| `https://H:P/pair` and the same variants | HTTPS target H:P; needs a fingerprint (below) |
+| `H:P` | HTTP target H:P |
+| `vtpair://H:P?...` | as 5.7, the code ignored |
+| anything else | "This is not the address shown on your PC" |
+
+H is an IPv4 address, an IPv6 address in brackets or a host name (at most 253 characters); P is 1 to
+65535. A typed HTTPS target has no fingerprint, so the app refuses it with "Open the link from the
+PC's pair page so the app gets the certificate fingerprint" (the HTTPS rule of 5.9.2 is unchanged).
+
+**The code** is unchanged (3.7): 8 characters of the Crockford alphabet
+`0123456789ABCDEFGHJKMNPQRSTVWXYZ`, 40 bits, shown `ABCD-EFGH`. The app accepts lower case, spaces and
+dashes, maps `I` and `L` to `1` and `O` to `0`, and sends the 8 characters upper case without the dash.
+The field shows the dash itself after the fourth character and enables Pair at the eighth.
+
+### 12.4 The life of a code
+
+| Rule | Value | Change from today |
+|---|---|---|
+| Single use | redeemed in one transaction (3.8) | none |
+| Life | `--ttl` default 300 s, range 60 to 900 s | the maximum drops from 3600 s |
+| One live code per home | creating a code ends every earlier unused code of the home (sets its `expires` to now in the same transaction) | new |
+| Wrong, used and expired | one answer, 401 `PAIR_CODE_INVALID` | none |
+| Rate limit | 5 failures per address per 60 s, then a 60 s lock; 30 per server per 60 s, then a 60 s lock (3.5) | none |
+| Storage | the hash only (3.7) | none |
+
+### 12.5 PC side: `vth remote pair` and the gateway
+
+`vth remote pair [--ttl SECONDS] [--label TEXT] [--host ADDR] [--port N]` keeps its options (with the
+new `--ttl` range) and writes `vt.remote.pair.v2` (a CCR on 5.6, carried by the build card):
+
+```json
+{"ok": true, "schema": "vt.remote.pair.v2", "data": {
+  "code": "ABCD-EFGH",
+  "link": "http://100.101.102.103:8765/pair",
+  "app_link": "vtpair://100.101.102.103:8765?name=workstation",
+  "host": "100.101.102.103", "port": 8765, "scheme": "http", "fp": null,
+  "name": "workstation", "network": "vpn",
+  "created": "2026-12-06T10:00:00Z", "expires": "2026-12-06T10:05:00Z", "ttl_seconds": 300,
+  "label": null, "server_running": true, "replaced": 1}}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `code` | string | the code, shown `ABCD-EFGH`; in this answer only, never stored in clear |
+| `link` | string | the short link of 12.3 |
+| `app_link` | string | the app link of 12.3, without the code |
+| `host`, `port`, `scheme` | string, int, `"http"` or `"https"` | the advertised address |
+| `fp` | string or null | the certificate fingerprint of a TLS server, else null |
+| `name` | string | the server name |
+| `network` | string | the address class of 5.2 |
+| `created`, `expires` | string | UTC `YYYY-MM-DDTHH:MM:SSZ` |
+| `ttl_seconds` | int | 60 to 900 |
+| `label` | string or null | `--label` |
+| `server_running` | bool | a live `server.json` was found (5.6) |
+| `replaced` | int | earlier unused codes this call ended |
+
+Text output: a `render.record` block with `Link`, `Code`, `Expires` (with the minutes left) and
+`Server`; a blank line; then `On the phone: open the link, or open the app and tap "Pair with a PC".
+Then type the code.` No QR block.
+
+**The remote commands join the gateway in local mode.** `remote pair`, `remote devices`, `remote
+revoke` and `remote status` are registered with `gateway=True`, so the web and desktop Devices screen
+(12.7) can run them. They stay in `REFUSED` for the `mobile` scope (4.2) and are refused for every bot
+scope, so a phone or a bot never makes a code or revokes a device. The desktop allow-list file gains
+the four commands (`scripts/export_cli_commands.py`). In remote mode the gateway refuses them like
+every command outside the allow-list.
+
+### 12.6 Server side
+
+**Routes in remote mode** (3.2): one new public row.
+
+| Method | Path | Auth | Handler |
+|---|---|---|---|
+| `GET` | `/pair` | none | the pair page (below) |
+| `POST` | `/api/v1/remote/pair` | none, rate limited (3.5) | 3.4, unchanged |
+
+**The pair page** is one static HTML document:
+
+- Title "Pair a phone with `<name>`"; the text "Open the app on this phone. You will type the code
+  shown on the PC."; a button "Open the app" whose target is the app link of 12.3; the line "Or, in
+  the app, tap Pair with a PC and type: `100.101.102.103:8765`"; and "No app yet? Install the Vector
+  Trading Harness app, then open this page again."
+- The address, name and fingerprint come from the server's own advertised address and
+  configuration, never from the request's `Host` header or query.
+- No script, no form, no external resource, no code. Headers: `Content-Type: text/html;
+  charset=utf-8`, `Cache-Control: no-store`, `Content-Security-Policy: default-src 'none';
+  style-src 'unsafe-inline'; frame-ancestors 'none'`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`.
+- It writes one audit line (3.10) with `route` `pair_page`, `device_id` null.
+- In normal mode the web UI maps `/pair` to `/devices`.
+
+**`POST /api/v1/remote/pair`** keeps the request, the answer and the errors of 3.4 and 3.5:
+
+```json
+{"code": "ABCDEFGH", "device_name": "Alex's phone", "platform": "ios"}
+```
+
+```json
+{"device_id": "d_8f9a2b1c3d", "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "scope": "mobile",
+ "server": {"name": "workstation", "version": "0.3.0", "home_label": "trading"}}
+```
+
+| Status | `kind` | When |
+|---|---|---|
+| 401 | `PAIR_CODE_INVALID` | a wrong, used or expired code (one answer for all three) |
+| 429 | `PAIR_RATE_LIMITED` | the address or the server is locked; `Retry-After` and `details.retry_after` give the seconds |
+| 422 | `ConfigError` | a field breaks the table of 3.4 |
+
+```json
+{"error": {"kind": "PAIR_RATE_LIMITED", "message": "too many wrong pairing codes; try again in 42 s",
+           "details": {"retry_after": "42"}, "problems": [], "request_id": "q_5d1e2f3a4b"}}
+```
+
+**The device token** is unchanged (3.7, 3.9): 43 characters, sent as a bearer header, stored as a
+hash, checked on every request with no cache. One addition: **a device not seen for 90 days is
+revoked** by the next request that presents its token (401 `UNAUTHORIZED`, `revoked_at` now, audit
+`reason` `idle`). `vth remote devices` gains the additive field `idle_expires` (`last_seen` plus 90
+days, or null for a revoked device).
+
+**Revocation** is unchanged: `vth remote revoke ID` or `--all` and the Revoke button of the Devices
+screen act on the next request, running streams of the device stop within 2 s (3.9), and the phone's
+Unpair calls `POST /api/v1/remote/unpair`.
+
+### 12.7 Devices screen (S-29, desktop and web)
+
+Sources: `["remote", "status"]` (`vt.remote.status.v1`), `["remote", "devices"]`
+(`vt.remote.devices.v1` with `idle_expires`), `["remote", "pair", "--ttl", "300"]`
+(`vt.remote.pair.v2`) on "Pair a phone", `["remote", "revoke", ID]` on Revoke. While a code is shown,
+`remote devices` is read every 2 s, so a new device appears at once.
+
+```ts
+interface DevicesView {
+  server: { running: boolean; name: string | null; url: string | null;
+            network: "loopback" | "vpn" | "lan" | "public" | "any" | null; fp: string | null };
+  code: { code: string; link: string; app_link: string; expires: string; seconds_left: number } | null;
+  devices: { id: string; name: string; platform: "ios" | "android"; label: string | null;
+             created: string; last_seen: string; last_ip: string; revoked: boolean;
+             revoked_at: string | null; idle_expires: string | null }[];
+  just_paired: { id: string; name: string; last_ip: string } | null;   // paired while the code was shown
+}
+```
+
+```json
+{"server": {"running": true, "name": "workstation", "url": "http://100.101.102.103:8765", "network": "vpn", "fp": null},
+ "code": {"code": "ABCD-EFGH", "link": "http://100.101.102.103:8765/pair",
+          "app_link": "vtpair://100.101.102.103:8765?name=workstation", "expires": "2026-12-06T10:05:00Z", "seconds_left": 263},
+ "devices": [{"id": "d_8f9a2b1c3d", "name": "Alex's phone", "platform": "ios", "label": null, "created": "2026-11-22T04:30:00Z",
+              "last_seen": "2026-12-06T09:58:10Z", "last_ip": "100.101.102.104", "revoked": false, "revoked_at": null,
+              "idle_expires": "2027-03-06T09:58:10Z"}],
+ "just_paired": null}
+```
+
+| State | Shows |
+|---|---|
+| loading | the skeleton of the server card and the device table |
+| empty: remote mode off | "Remote mode is off. Start it in a terminal: `vth serve --remote --host auto`" and no Pair button |
+| empty: no device | the server card, "No paired devices" and the Pair a phone button |
+| code shown | the link and the code in large type, the countdown, Copy link (never the code), New code |
+| code expired | "This code expired" and New code |
+| just paired | "Paired: `<name>` from `<address>`" with Revoke beside it; the code is gone |
+| error | the CLI message and Retry |
+| full | the server card and the device table with Revoke on each active row |
+
+A public or `any` address shows the red "not encrypted" line of 6.7 under the link.
+
+### 12.8 Pair screen (S-30, tablet and phone)
+
+Paths in: the Pair tab or button (empty form); the app link from the pair page or a message
+(`+native-intent.tsx`, address prefilled, as built); Settings, Pair with another PC (6.10.10).
+
+```ts
+type PairStep = "enter" | "confirm" | "pairing" | "paired" | "error";
+
+interface PairScreenState {
+  step: PairStep;
+  address_text: string;                     // as typed, or the prefilled app link
+  target: { scheme: "http" | "https"; host: string; port: number; name: string | null;
+            fp: string | null; address_class: "loopback" | "vpn" | "lan" | "name" | "public" } | null;
+  code: string;                             // as typed; shown ABCD-EFGH
+  device_name: string;                      // prefilled from the device, 1 to 64 characters
+  replaces: string | null;                  // the server name of the pairing this replaces
+  public_ack: boolean;                      // the "not encrypted" tick of a public address
+  error: { kind: "BAD_ADDRESS" | "HTTPS_NO_FP" | "PAIR_CODE_INVALID" | "PAIR_RATE_LIMITED"
+                 | "NETWORK" | "TIMEOUT" | "VALIDATION";
+           message: string; retry_after: number | null } | null;
+}
+```
+
+```json
+{"step": "confirm", "address_text": "http://100.101.102.103:8765/pair",
+ "target": {"scheme": "http", "host": "100.101.102.103", "port": 8765, "name": null, "fp": null, "address_class": "vpn"},
+ "code": "ABCD-EFGH", "device_name": "Alex's phone", "replaces": null, "public_ack": false, "error": null}
+```
+
+```json
+{"step": "error", "address_text": "100.101.102.103:8765",
+ "target": {"scheme": "http", "host": "100.101.102.103", "port": 8765, "name": null, "fp": null, "address_class": "vpn"},
+ "code": "ABCD-EFGX", "device_name": "Alex's phone", "replaces": null, "public_ack": false,
+ "error": {"kind": "PAIR_CODE_INVALID", "message": "The code is wrong, used or expired. Make a new one on the PC.", "retry_after": null}}
+```
+
+| State | Shows |
+|---|---|
+| empty (`enter`) | two fields, "Address shown on your PC" and "Code", the device name, and Next |
+| `confirm` | the server name (or the host), `host:port`, the badge, "Check that this is the address on your PC", the device name, the replace notice when a pairing exists, and Pair |
+| loading (`pairing`) | Pair shows a spinner; the fields are locked |
+| error | the message of the table below under the field it concerns; the code field is cleared on `PAIR_CODE_INVALID` |
+| full (`paired`) | Home |
+
+| Error | Text |
+|---|---|
+| `BAD_ADDRESS` | "This is not the address shown on your PC" |
+| `HTTPS_NO_FP` | "Open the link from the PC's pair page so the app gets the certificate fingerprint" |
+| `PAIR_CODE_INVALID` | "The code is wrong, used or expired. Make a new one on the PC." |
+| `PAIR_RATE_LIMITED` | "Too many wrong codes. Try again in N s." with a countdown; Pair is disabled until 0 |
+| `NETWORK`, `TIMEOUT` | "Cannot reach HOST:PORT. Is `vth serve --remote` running, and is this phone on the same network or VPN?" |
+| `VALIDATION` | the server's message (422) |
+
+Nothing is sent before the person confirms; the code goes only to the confirmed host and port, and
+the app never follows a redirect (as today).
+
+### 12.9 What changes
+
+| Where | Change |
+|---|---|
+| `vector_trading/services/remote/link.py` | build the short link and the app link without the code; the parser ignores `code` |
+| `vector_trading/services/remote/store.py` | `create_code` ends earlier unused codes and returns their count; TTL 60 to 900 s; idle revocation in the token check |
+| `vector_trading/services/remote/qr.py` | deleted, with the `segno` dependency and the QR golden test |
+| `vector_trading/server/remote.py` | the `GET /pair` route and page; the audit route `pair_page`; reason `idle` |
+| `vector_trading/cli/commands/remote.py` | `vt.remote.pair.v2`, the new text, `gateway=True` for the four commands |
+| `vector_trading/services/remote/scopes.py` | unchanged lists; a test proves the four remote commands stay refused for the phone and the bots |
+| `apps/desktop/src-tauri/allowlist.json` | regenerated with the four remote commands |
+| `web/` | the Devices screen (12.7), the System rail entry, `/pair` mapped to `/devices` |
+| `apps/mobile/src/features/pair/` | `PairScreen`, `ManualForm` and `ConfirmPair` take the address and the code of 12.8; `Scanner.tsx` deleted; `link.ts` parses the inputs of 12.3 |
+| `apps/mobile` packages and `app.json` | `expo-camera` and the camera permission text removed; the `vtpair` scheme kept |
+
+### 12.10 Threat model
+
+| Threat | Mitigation |
+|---|---|
+| Someone reads the link (screen, message, history) | It holds no secret: an address and a name |
+| Someone sees the code | It works once, at most 15 minutes, and a new code ends it; the PC shows each new device with its address at once, with Revoke |
+| Guessing the code | 2^40 codes, one live code per home, 5 failures per address and 30 per server per minute, then 60 s locks: at most about 450 guesses in a code's life, a chance near 4 x 10^-10 |
+| A fake page or app link points the phone at another host, which relays the code | The app shows the address and its badge and asks the person to check it before the code is sent; the code works only on the PC that made it and only until it is used or expires; every pairing shows on the PC and in the audit log with its address, and revoke is immediate |
+| A forged `Host` header puts another address on the page | The page uses only the server's advertised address |
+| The page framed or scripted by another site | No script, no form, `frame-ancestors 'none'`, `X-Frame-Options: DENY` |
+| A lost or stolen phone | Revoke on the PC; the token is in the secure store of this device only (6.5); a device unused for 90 days is revoked |
+| Sniffing on a plain LAN | Unchanged: the VPN address is the supported path, the badges and TLS mode of 5.9 |
+
+### 12.11 Sections this replaces when built
+
+| Section | Becomes |
+|---|---|
+| 1.1, 1.3 | pairing "with a short link and a typed code"; the code valid 60 to 900 s |
+| 3.2 | the route table gains `GET /pair` |
+| 3.9, 3.10 | idle revocation; the audit route `pair_page` and reason `idle` |
+| 5.6 | `vth remote pair` writes `vt.remote.pair.v2` and the new text; the four commands are gateway commands in local mode |
+| 5.7 | the app link without the code, plus the short link |
+| 5.8 | deleted (no QR) |
+| 6.1 | the QR scanning row deleted |
+| 6.10.1 | section 12.8 |
+| 7 | the pairing rows of 12.10 |
+| 8.1, 8.4 | the #51 row tests the address parser and the app link; camera scanning is no longer a gap |
+
+### 12.12 Tests
+
+- `tests/python/test_remote_link.py`: the short link and the app link for IPv4, IPv6, a host name and
+  TLS; an app link with `code` parses and drops it.
+- `tests/python/test_remote_store.py`: a new code ends the earlier unused codes (`replaced`), TTL 900 s
+  accepted and 901 s refused, a device idle for 90 days is revoked on its next request.
+- `tests/api/test_remote_pair.py`: `GET /pair` without a token answers the page with the headers of
+  12.6, contains no code, ignores the `Host` header, and writes one audit line.
+- `tests/cli/test_remote_cmd.py`: `vt.remote.pair.v2` fields and text, no QR block; the four commands
+  run through the gateway in local mode and are refused in remote mode.
+- `tests/python/test_remote_scopes.py`: the four commands stay in `REFUSED` and are refused for each
+  bot scope.
+- `apps/mobile`: jest for the address table of 12.3, the code field, each state and error of 12.8, and
+  that nothing is sent before Pair.
+- End to end (8.3): step 4 reads `code` and `link` from `vt.remote.pair.v2`, and the runner pairs with
+  the address from `link` and the typed code.
+
+## 13. The tablet and the phone in the workspace plan (planned, issue #583)
+
+> Planned ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-107](24_DECISIONS_AND_OPEN_QUESTIONS.md),
+> [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. [Spec 16](16_WEB_UI.md) sections 11 to 20
+> hold the plan for every platform; this section lists what it changes in the app and its contract.
+
+### 13.1 Layout
+
+The app keeps its routes and screens. The width decides the layout ([Spec 16](16_WEB_UI.md) section
+15): below 700 points the tab bar of today; from 700 points a side rail with the same destinations and
+list and detail side by side; from 1 100 points the chat side panel of [Spec 39](39_BOT_DOCK.md)
+section 9.3 on the right. This replaces the two-column rule of 6.12 for lists that have a detail.
+The colours follow the shared tokens of [Spec 16](16_WEB_UI.md) section 16.
+
+### 13.2 The live halt from the phone (a CCR on 4.1 and 4.2)
+
+One new row in the allow-list of 4.1, added with the code by the card that builds it:
+
+| Command path | Positionals | Allowed options | Schema |
+|---|---|---|---|
+| `connectors halt` | 1 (`<connector>:<account>`) | `--reason str` | `vt.connectors.change.v1` |
+
+- `connectors halt` leaves `REFUSED` (4.2); `connectors resume`, `enable`, `disable`, `add`, `auth`,
+  `remove`, `submit` and `cancel` stay in it: the phone can stop an account and never start one.
+- The halt writes the account's halt file through `ConnectorService` (Spec 33 D8), so every submit
+  of that account is refused until a person resumes it at the PC. A person's `connectors cancel` at
+  the PC still works while halted; an execution run stops at the halt and lists its resting orders
+  without cancelling them ([Spec 35](35_EXECUTION_MODEL.md)).
+- The app asks first ("Halt `binance:main`? New orders stop until someone resumes it on the PC.")
+  and sends `--reason "halted from <device name>"`.
+- Threat: a stolen token can halt trading but not trade, move money or resume; revoke the device and
+  resume at the PC. One audit line per call (3.10).
+- Tests: `tests/python/test_remote_scopes.py` (the row, and resume still refused) and jest for the
+  confirmation sheet.
+
+### 13.3 Screens and their data
+
+| Screen ([Spec 16](16_WEB_UI.md) section 13.3) | App route | Data |
+|---|---|---|
+| S-02 App shell | `/(tabs)` | Spec 16 section 18.2; 6.6 and 6.7 here |
+| S-03 Home | `/(tabs)/index` | 6.10.2, plus the live card of Spec 16 section 18.3 |
+| S-04, S-05 Alphas | `/alphas`, `/alphas/[name]` | 6.10.6 |
+| S-08, S-09, S-10 Runs | `/(tabs)/runs`, `/(tabs)/runs/[id]`, `/(tabs)/runs/compare` | 6.10.3 to 6.10.5 |
+| S-12, S-13 Datasets | `/datasets`, `/datasets/[id]` | 6.10.7 |
+| S-17 Paper | `/(tabs)/paper` | 6.10.8 |
+| S-18, S-19 Connectors and account | `/(tabs)/connectors` | Spec 16 sections 18.18 and 18.19, with the halt of 13.2 |
+| S-21 to S-23 Bots and schedules | `/(tabs)/bots`, `/(tabs)/bots/[id]`, `/(tabs)/bots/[id]/schedules` | Spec 16 sections 18.21 to 18.23 |
+| S-24 Chat | `/(tabs)/chat`, `/(tabs)/chat/[session]` | 6.10.9 and 6.11 |
+| S-30 Pair | `/pair` | 12.8 |
+| S-31 Settings | `/(tabs)/settings` | 6.10.10 and Spec 16 section 18.28 |

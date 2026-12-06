@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Sections 1 to 4 are the contract of the profile folder (layout 2) and of the automatic migration; sections 5 to 7 are the commands, templates and shared skills; section 8 is the settings popup and new bot from a template. |
+| **Status** | Ready. Sections 1 to 4 are the contract of the profile folder (layout 2) and of the automatic migration; sections 5 to 7 are the commands, templates and shared skills; section 8 is the settings popup and new bot from a template. Section 9 is planned, not built: the dock as the base of the workspace on every device ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | **Milestone** | M4 |
 | **Code** | `vector_trading/services/bots/` (`paths.py`, `layout.py` new, `instructions.py`, `content.py`, `store.py`, `defaults.py`, `builtin.py`) |
 | **Amends** | [Spec 31](31_BOT_MODE.md) sections 2.1, 2.5, 2.7, 2.8, 3.2, 4.4 and 6.2 (each marked "amended by Spec 39" there) and [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 6.3 (the platform texts of section 2.4 here replace the texts and the layout of the generated file) |
@@ -721,3 +721,117 @@ without `source` means `own`).
 
 None. The popup and the dialog call only the commands above on the local gateway or the desktop spawn. They send
 no text to a harness and no telemetry.
+
+## 9. The dock in the workspace (planned, issue #583)
+
+> Planned ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. The dock as built stays as
+> [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2 describes it until the build card lands.
+> The workspace around it is [Spec 16](16_WEB_UI.md) sections 11 to 20.
+
+### 9.1 The base that stays
+
+The Bot Dock layout is the base of the workspace on every device. What the workspace keeps exactly:
+
+- The dock is the right-hand panel of every page except `/setup`: the rail on the left, the main area,
+  the dock on the right. Nothing in the workspace moves it, docks it elsewhere or floats it.
+- One bot at a time. The header holds the bot, the session picker (Home first, the other sessions
+  newest first, then History), the settings gear (section 8.1) and Close.
+- The toolbar holds the harness, model and reasoning pills, New session and Renew Home.
+- The transcript shows a context card on each user message sent with page context; the composer shows
+  the context line and the Send page context switch, on by default.
+- The width is dragged at the left edge, from 320 to 640 px, 380 by default. Below 900 px the dock is
+  a full-width sheet.
+- `localStorage` `vt-dock` holds `{open, width, bot, sessionByBot, sendContext}`.
+- The Bots section of the rail lists the bots and opens the dock on one; a dot marks the bot whose
+  turn runs.
+
+### 9.2 What the workspace adds on desktop and web
+
+1. **Page context follows focus.** With two panes, the page context is the address of the focused
+   pane's active tab ([Spec 16](16_WEB_UI.md) section 14.4); the context line names it. A turn that
+   is running keeps the context it was sent with.
+2. **Show and hide.** Ctrl+Shift+D (Cmd on macOS) and the Close button hide the dock; the status bar
+   shows a dot while a turn runs in a hidden dock.
+3. **Open the session in a tab.** A button in the header opens the current session in the Chat screen
+   (S-24) as a tab, for a long conversation.
+4. **Never opens itself.** The dock opens only on a click (a rail bot row, the "Open Bot Dock"
+   button, the shortcut) or as `vt-dock` restores it.
+
+### 9.3 The dock on the tablet: the chat side panel
+
+On a tablet 1 100 points wide or more ([Spec 16](16_WEB_UI.md) section 15), the app shows the bot chat
+as a side panel on the right, beside the list and detail:
+
+- It holds the bot, the session picker and the transcript and composer of the app's bot chat screen
+  (`/(tabs)/bots/[id]/chat`), and sends the same argv as that screen. It adds no command.
+- It has no page context and no Send page context switch: the phone's `chat send` takes no
+  `--context-url` ([Spec 30](30_MOBILE_REMOTE.md) section 4.1).
+- Its width is fixed at 380 points; a button closes it, and the Chat destination of the rail opens it.
+- Below 1 100 points, and on the phone, there is no panel: chat is the Chat tab and the bot's chat
+  screen, as built.
+
+### 9.4 Data
+
+Sources, as built: `bots list`, `chat sessions home --bot`, `chat sessions list`, `chat sessions show`,
+`chat harnesses list` and the streamed `chat send [--context-url <path?query>] -- <session> <text>`
+(`web/src/api/dock.ts`, types in `web/src/api/dock-types.ts`).
+
+```ts
+interface DockState {              // localStorage "vt-dock", as built
+  open: boolean; width: number; bot: string;
+  sessionByBot: Record<string, string>; sendContext: boolean;
+}
+
+interface DockView {
+  bot: { id: string; name: string; enabled: boolean; harness: string | null };
+  sessions: { id: string; title: string; home: boolean; home_until: string | null;
+              updated_at: string; message_count: number }[];
+  active_session: string | null;
+  messages: { id: string; role: "user" | "assistant"; content: string; created_at: string;
+              harness: string | null;
+              context: { url: string; kind: string; summary: string[]; bytes: number;
+                         truncated: boolean; redacted: number; sent_to: string | null } | null }[];
+  turn: { state: "streaming" | "done" | "failed" | "cancelled"; text: string; error: string | null } | null;
+  context_line: { on: boolean; url: string | null; sent_to: string | null };
+  harness_ready: boolean;
+}
+```
+
+```json
+{"bot": {"id": "father", "name": "Chief of staff", "enabled": true, "harness": "claude"},
+ "sessions": [{"id": "s_9a8b7c6d", "title": "Home", "home": true, "home_until": null, "updated_at": "2026-12-06T08:00:00Z", "message_count": 12},
+              {"id": "s_1f2e3d4c", "title": "Morning check", "home": false, "home_until": null, "updated_at": "2026-12-06T07:30:00Z", "message_count": 6}],
+ "active_session": "s_9a8b7c6d",
+ "messages": [{"id": "m_31", "role": "user", "content": "Why did this run lose money in February?", "created_at": "2026-12-06T08:00:00Z",
+               "harness": "claude",
+               "context": {"url": "/runs/r_67341871", "kind": "run", "summary": ["run r_67341871: mom_demo on sample_panel", "total_return -31.7 %"],
+                           "bytes": 2140, "truncated": false, "redacted": 0, "sent_to": "claude"}},
+              {"id": "m_32", "role": "assistant", "content": "Most of the loss came from two weeks of high turnover...", "created_at": "2026-12-06T08:00:20Z",
+               "harness": "claude", "context": null}],
+ "turn": null,
+ "context_line": {"on": true, "url": "/runs/r_67341871", "sent_to": "claude"},
+ "harness_ready": true}
+```
+
+| State | When | Shows |
+|---|---|---|
+| closed | `open` is false | the "Open Bot Dock" button at the bottom right |
+| loading | the Home or the session loads | "Loading messages..." in the transcript |
+| empty | the session has no message | "Ready to chat with `<bot>`" |
+| disabled | the bot is disabled | "This bot is disabled on the PC."; the composer is off |
+| harness not ready | the session's harness is not ready | "The harness `<name>` is not ready. Pick another one above."; Send is off |
+| error | a command failed | the notice line (`role="alert"`) with the CLI message; the transcript stays |
+| busy | a turn streams | the streaming text; the other bot rows, the session picker, New session and Renew Home are disabled |
+| full | messages to show | the transcript with its context cards |
+
+### 9.5 Tests
+
+- Playwright (`make web-e2e`): with two panes, the context line names the focused tab and a turn sends
+  that address; Ctrl+Shift+D hides and shows the dock; below 900 px the dock is a sheet.
+- jest (`apps/mobile`): the side panel appears at 1 100 points, not below, and sends the argv of the
+  bot chat screen.
+
+### 9.6 Outbound data
+
+None new. The dock sends what section 9.2.2 of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) lists, and the
+tablet panel sends the argv the app's bot chat screen already sends.
