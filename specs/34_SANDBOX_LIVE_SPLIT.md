@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Replaces D3 of [Spec 33](33_LIVE_CONNECTORS.md) and amends its sections 1, 6, 7, 9, 10 and 13. A change needs a CCR (section 11). |
+| **Status** | Ready. Replaces D3 of [Spec 33](33_LIVE_CONNECTORS.md) and amends its sections 1, 6, 7, 9, 10 and 13. A change needs a CCR (section 11). Section 12 is planned, not built: sandbox connectors become their own connectors ([D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/connectors/venues/` (`__init__.py`, `<venue>/{wire,base,sandbox,testing}.py`, `<venue>/fixtures/`), `docs/venue-template/`, `scripts/render_venue_template.py` |
 | **Amends** | [Spec 33](33_LIVE_CONNECTORS.md) D3 (replaced by D13), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (the carve-out widens to sandbox halves) |
@@ -359,3 +359,116 @@ Checklist:
 - [ ] The external package declares `contract_revision = 2`; core accepts it, and a class above
   `CONTRACT_REVISION` is `CONNECTOR_CONFIG` naming the package.
 - [ ] `make check` stays network-free.
+
+## 12. Sandbox connectors are their own connectors (planned, issue #583)
+
+> Planned ([D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. It replaces the "same id" rule of
+> D13 (section 2.1) and, for venue connectors, D6 of [Spec 33](33_LIVE_CONNECTORS.md) (the environment
+> becomes a property of the connector, not a choice of the account). Sections 1 to 11 describe what
+> runs until the build card lands; that card updates sections 2, 4, 5 and 9 and Spec 33 sections 1, 6
+> and 13 in the same pull request, with the CCR of section 11.
+
+### 12.1 The split
+
+| | Sandbox connector | Live connector |
+|---|---|---|
+| What it reaches | the venue's test environment, test money only | the venue's real environment, real money |
+| Id | `<venue>-sandbox`: `binance-sandbox`, `okx-sandbox`, `bybit-sandbox`, `dnse-sandbox` | `<venue>`: `binance`, `okx`, `bybit`, `dnse`, `ssi` |
+| Environment | `SANDBOX` only | `LIVE` only |
+| Where the code lives | in vth, under `vector_trading/connectors/venues/<venue>/` | in the connector package (`vector-trading-connectors`), installed at the PC's terminal ([Spec 37](37_PLUGIN_PACKAGES.md)) |
+| Found and added from | `vth connectors list` and the app's Add account, always present | the same list once the package is installed; before that, listed as not installed with the install step |
+| The live guard of Spec 33 D8 | a `max_order_value` cap to send, as today for `SANDBOX` | `live_enabled`, the caps, `caps_currency`, the halt file, the audit, as today for `LIVE` |
+
+A venue is still written once (D13's intent): one core `<V>Base` with its `wire.py` (signing, parsing,
+status mapping, errors, the fills cursor). The sandbox connector is the core class over it; the live
+connector in the package subclasses the same base. A venue with no test environment (`ssi`) has only a
+live connector.
+
+The fakes (`fake`, `fake-otp`, `fake-shared`, `fake-no-echo`) stay test connectors that serve both
+environments and reach no network; they are listed with `kind: "test"`.
+
+### 12.2 Selection rule
+
+- **One venue connector, one environment.** A venue connector class declares exactly one environment
+  in `capabilities.environments`. The registry key stays `(id, environment)`: `binance-sandbox`
+  registers `(binance-sandbox, SANDBOX)` and the live package registers `(binance, LIVE)`.
+- **The name says it.** An id ends with `-sandbox` exactly when its class serves `SANDBOX` only;
+  registration refuses any other combination with `CONNECTOR_CONFIG` naming the module (the fakes are
+  exempt, `kind: "test"`).
+- **The account takes the connector's environment.** `vth connectors add <id> --account <name>`
+  stores the connector's environment in the account document. `--env` stays accepted for scripts and
+  must equal it; anything else is `CONNECTOR_ENVIRONMENT_UNAVAILABLE` with the connector to use
+  ("binance serves LIVE; for a test account use binance-sandbox").
+- **No promotion.** An account never changes environment or connector. Going live is adding a new
+  account on the live connector, with live keys: its own `<connector>:<account>` key, credential file,
+  halt file, audit rows and order id prefix (D9). Nothing of the sandbox account carries over, so
+  nothing can be repeated or orphaned.
+
+### 12.3 What the lists and the app show
+
+`describe_all()` and `vt.connectors.list.v1` gain three additive fields per row (`halves` stays, with
+one entry):
+
+| Field | Type | Meaning |
+|---|---|---|
+| `kind` | `"sandbox"`, `"live"` or `"test"` | from the id rule of 12.2 |
+| `venue` | string | the venue the connector belongs to: `binance` for both `binance` and `binance-sandbox` |
+| `installed` | bool | false for a live connector named in `KNOWN_LIVE` (below) whose package is not installed |
+
+```json
+{"connectors": [
+  {"id": "binance", "kind": "live", "venue": "binance", "installed": false, "name": "Binance Spot",
+   "install": "vector-trading-connectors", "capabilities": {"environments": ["LIVE"]}, "halves": []},
+  {"id": "binance-sandbox", "kind": "sandbox", "venue": "binance", "installed": true, "name": "Binance Spot (sandbox)",
+   "install": null, "capabilities": {"environments": ["SANDBOX"], "order_types": ["MARKET", "LIMIT"]},
+   "halves": [{"environment": "SANDBOX", "side": "core",
+               "module": "vector_trading.connectors.venues.binance.sandbox", "version": "1.0.0"}]}]}
+```
+
+`venues.KNOWN_HALVES` becomes `venues.KNOWN_LIVE`, a data table from each live id to the distribution
+that ships it, so a live connector that is not installed is still listed with its install step. The
+app's Add account dialog shows two groups: **Sandbox (test money)**, every sandbox connector, and
+**Live (real money)**, every live connector, the uninstalled ones disabled with "Install the
+connector package at the PC's terminal" ([Spec 16](16_WEB_UI.md) section 18.18). The phone only
+reads: each account shows a Sandbox or Live badge.
+
+### 12.4 Accounts made before the split
+
+An account document written before the split keeps its key, files and history. When its connector id
+is a venue (`binance`) and its environment is `SANDBOX`, the registry resolves it to that venue's
+sandbox connector through a fixed alias table (`LEGACY_SANDBOX = {"binance": "binance-sandbox", ...}`),
+used only for such documents. Nothing is renamed: the credential file, the halt file, the audit and
+the order id prefix stay as they are, so no order can be sent twice. `vth connectors doctor` shows a
+`legacy` check ("made before the sandbox connectors; add a new account on binance-sandbox when
+convenient"). A new account cannot use the alias: `vth connectors add binance --env sandbox` is refused
+with the id to use. Rejected: renaming old accounts (it orphans the credential file, the halt file and
+the audit and changes the order id prefix, the reasons section 2.1 gave against distinct ids).
+
+### 12.5 Safety: a sandbox connector never reaches a real account
+
+1. **Environment fence.** A sandbox connector class serves `SANDBOX` only; the registry, `add_account`
+   and the constructor refuse it any `LIVE` configuration (sections 2.1 and 4, unchanged).
+2. **Hosts.** Every request of a sandbox connector goes to the venue's sandbox host, or to a host the
+   venue shares between environments with the sandbox marker on that request (C13). Before sending,
+   the base refuses a request of a sandbox connector to any other host with `CONNECTOR_CONFIG`; no
+   socket is opened.
+3. **Keys stay with their connector.** A credential is stored under its account and connector only.
+   There is no command or screen that copies keys between accounts or turns a sandbox account into a
+   live one (12.2).
+4. **No live code in vth.** vth ships no class that serves `LIVE` for a real venue. The contract
+   suite asserts that every core venue connector serves `SANDBOX` only and that its id ends with
+   `-sandbox`.
+5. **The live guard is unchanged.** Every `LIVE` account goes through the guard of Spec 33 D8;
+   nothing about a sandbox connector weakens it.
+6. **Tests stay offline.** As today: every automated test replays fixtures through a mock transport;
+   a sandbox `network` test runs only by hand with sandbox keys ([Spec 33](33_LIVE_CONNECTORS.md)
+   section 14.4, rule 1).
+
+### 12.6 Tests
+
+- `tests/python/test_venue_halves.py`: the id rule of 12.2 for every registered class; a sandbox
+  connector refused for `LIVE` at `add`, `get` and the constructor; a request to a non-sandbox host
+  refused with no socket; `KNOWN_LIVE` lists the live ids.
+- `tests/python/test_connector_service.py`: `add --env` that disagrees with the connector; the legacy
+  alias resolves an old `SANDBOX` document and refuses a new one.
+- `tests/cli/test_connectors.py`: `kind`, `venue`, `installed` in `list` and `show`; `tests/python/test_connector_registry.py`: the id rule at registration.

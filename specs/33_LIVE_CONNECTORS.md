@@ -736,6 +736,12 @@ Sources: `KNOWN_HALVES` in `vector_trading/connectors/venues/__init__.py`, the c
 no venue has run against a real account and that its suites replay recorded responses through a mock
 transport with no network test.
 
+When [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md) is built ([Spec 34](34_SANDBOX_LIVE_SPLIT.md)
+section 12), each sandbox half becomes its own connector, `<venue>-sandbox` (`binance-sandbox`,
+`okx-sandbox`, `bybit-sandbox`, `dnse-sandbox`), and the venue id names the live connector only.
+Step 1 of 14.3 then runs on the sandbox connectors, and step 2 adds new accounts on the live
+connectors: no sandbox account is ever turned into a live one.
+
 ### 14.2 What is missing
 
 | Gap | Why it matters |

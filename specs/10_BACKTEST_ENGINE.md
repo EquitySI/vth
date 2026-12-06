@@ -281,3 +281,232 @@ and `tests/python/test_backtest_api.py`.
 ## 12. Tasks
 
 `ENG-01` to `ENG-15` on the [task board](23_TASK_BOARD.md).
+
+## 13. Books: several profiles in one backtest (planned, issue #583)
+
+> Planned ([D-112](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-113](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
+> not built. Sections 1 to 12 stay true for a run with one profile. The profile rules are
+> [Spec 07](07_MARKET_PROFILES.md) section 10; the risk rules [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md)
+> section 12. The new contracts (`BookConfig`, the book result and the `contract` column of 13.4) are
+> a CCR on [Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) carried by the build card.
+
+### 13.1 What a book is, and version 1
+
+A book is one backtest with one base currency and up to two **legs**. Each leg has its own profile,
+dataset, account (cash, positions, P&L, leverage, in its own currency) and either an alpha or a hedge
+rule. The book only adds the legs up: book equity is the sum of the legs' equity.
+
+Version 1, the smallest honest book:
+
+| Rule | Version 1 |
+|---|---|
+| Legs | one or two |
+| Currency | every leg's profile currency equals the book currency; nothing is converted ([Q-19](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
+| Cash between legs | none: each leg keeps the cash it started with and what it earns ([Q-20](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
+| Leg weights | fixed: `weight` is the leg's share of `initial_cash`; the weights add up to 1.0 |
+| Bars | daily (`1d`) only |
+| Decisions | once a day, only on the common open days of every leg |
+| Profiles | one per leg for the whole run; `at_expiry` decides a futures roll (Spec 07 section 10.2) |
+| Results | per leg and for the book, side by side |
+| Anything incomplete | refused before any computation, every problem listed (13.7); never guessed |
+
+**A run with one profile is a book with one `spot` leg.** It writes the same files, byte for byte, as
+the run of sections 1 to 12; the golden test of section 9 proves it.
+
+### 13.2 The book file and `BookConfig`
+
+`vth backtest --book <file>` reads a YAML file; `--book-json <json>` takes the same mapping inline,
+which is what the UI's form sends ([Spec 16](16_WEB_UI.md) section 18.33); the Python entry point
+takes it too (`backtest_book(config)`). With `--validate` the command checks the book (13.7) and
+computes nothing: `vt.backtest.book_check.v1`, `{"ok": bool, "problems": [{"field", "message"}]}`.
+
+```yaml
+book:
+  name: vn_hedged
+  currency: VND
+  initial_cash: 1000000000
+  interval: 1d
+  start: 2024-01-02
+  end: 2025-12-31
+  fill_at: NEXT_OPEN
+  slippage_bps: 5
+  legs:
+    - id: stocks
+      profile: vn_stock_example
+      dataset: vn30_members_1d
+      alpha: vn_momentum
+      params: {lookback: 20}
+      weight: 0.8
+      risk: {max_gross_leverage: 1.0, max_asset_weight: 0.1}
+    - id: hedge
+      profile: vn30_future_roll_example
+      dataset: vn30f_front_1d
+      hedge: {leg: stocks, ratio: 1.0, symbol: VN30F1M}
+      weight: 0.2
+      risk: {max_portfolio_dd_pct: 0.3}
+  risk:
+    max_net_exposure: 0.3
+    max_gross_leverage: 2.0
+    max_drawdown_pct: 0.25
+```
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `name` | str | no | `^[a-z0-9_]{1,64}$`; a label in listings |
+| `currency` | str | yes | equals every leg's profile `currency` |
+| `initial_cash` | float | yes | `> 0`, in `currency` |
+| `interval` | str | yes | `1d` |
+| `start`, `end` | date | yes | `start < end`; every leg's dataset covers both (13.5, trap k) |
+| `fill_at`, `slippage_bps`, `max_volume_pct`, `rebalance_tolerance_pct`, `cash_buffer_pct`, `risk_free_rate`, `check`, `check_samples` | as section 3 | no | as section 3, for every leg |
+| `legs` | list | yes | one or two; ids unique, `^[a-z0-9_]{1,32}$` |
+| `legs[].profile` | str | yes | a profile id (Spec 07 section 10.1, rules 3 and 4) |
+| `legs[].dataset` | str | yes | a dataset id whose symbols this leg trades |
+| `legs[].alpha`, `legs[].params` | str, map | one of `alpha` and `hedge` | the leg's alpha, evaluated on the leg's dataset only |
+| `legs[].hedge` | map | one of `alpha` and `hedge` | `{leg, ratio, symbol}`: hedges the alpha leg `leg` with `ratio > 0` on the one `symbol` of this leg's dataset |
+| `legs[].weight` | float | yes | `> 0`; all weights add up to 1.0 (within `1e-9`) |
+| `legs[].risk` | map | no | a `RiskConfig` for the leg ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 2) |
+| `risk` | map | no | a `BookRisk` ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12.2) |
+
+### 13.3 The loop
+
+1. **Calendars.** Each leg's days are its dataset's bars on its profile's calendar. The **common open
+   days** are the trading dates on which every leg has a bar. The book decides and writes a book row
+   only on common open days.
+2. **Decision time.** On a common open day `D`, the decision time `T` is the latest bar end (UTC) among
+   the legs' bars of `D`. Every input of the decision (each leg's alpha panel, closes, positions,
+   equity) is at or before `T`.
+3. **Decide.** Each alpha leg evaluates its alpha on its own panel up to its bar of `D` and runs its
+   pipeline; each hedge leg sizes its target; the book check of Spec 09 section 12.3 runs.
+4. **Hedge sizing.** With `E` the signed exposure (in currency) of the hedged leg's targets,
+   `price` this leg's close of `D` and `m` the contract multiplier (1 for `spot` and `stock`), the
+   target is `round(-ratio * E / (price * m))` lots, half away from zero. The realized ratio
+   `-qty * price * m / E` is recorded for each decision.
+5. **Fill.** Each leg fills at its own first session after `T` ([Spec 07](07_MARKET_PROFILES.md)
+   section 10.1, rule 8): `NEXT_OPEN` at that session's open, `NEXT_CLOSE` at its close, at the leg's
+   own price, with the fill checks of section 4.3 and the kind's checks of 13.4.
+6. **Mark.** Each leg marks to market at each of its own closes, on all of its days, and runs its own
+   breakers. Futures settle daily (13.4).
+7. **Book row.** On each common open day the book row is the sum of the legs' equity at their marks of
+   that day; the book breaker of Spec 09 section 12.4 runs on it.
+
+### 13.4 Accounting by kind
+
+| Kind | Cash on a fill | Equity | Extra rule | Reject code |
+|---|---|---|---|---|
+| `spot` | as section 4 and [Spec 08](08_SIMULATED_ACCOUNT_AND_RECONCILER.md) | cash + positions value | none | as today |
+| `stock` | a buy pays from settled cash; a sell's proceeds, after fee and `sell_tax_bps`, are pending for `settlement_days` | settled cash + pending cash + positions value | bought shares can be sold only after `settlement_days`; a sell is reduced to the settled quantity | `UNSETTLED` |
+| `future` | only fees move cash | cash (the daily settlement has already put every gain and loss into it) | at each mark, cash moves by `qty * (close - previous mark) * m`; an opening order needs `initial_margin_pct` of its value free in cash; after a mark, equity below `maintenance_margin_pct` of the position value is a **shortfall**: the leg opens nothing until it is cured, and the event is recorded | `NO_MARGIN` |
+
+**Rolls.** A `future` leg's dataset carries a `contract` column (the contract each bar belongs to).
+On the first bar of a new contract, a position held from the old contract is closed at the old
+contract's last mark and, when `at_expiry` is `roll`, opened again on the new contract at this bar's
+fill price, with fees and slippage on both trades (event `ROLL`). When `at_expiry` is `close`, the
+position is closed on the old contract's last bar (event `EXPIRY_CLOSE`). The price jump between two
+contracts is never booked as a gain or a loss.
+
+Forced liquidation after a shortfall is not modelled in version 1
+([Q-21](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the summary says so.
+
+### 13.5 The traps and the rule that stops each
+
+| Trap | Rule |
+|---|---|
+| a. A mixed calendar fills a closed market forward and invents returns | No forward fill; a leg runs only on its own days; the book writes rows only on common open days (13.3) |
+| b. Look-ahead from aligning time stamps across time zones and sessions | Every input of a decision is at or before `T`; every fill is after `T` (13.3) |
+| c. One fill price for both legs although their sessions differ | Each leg fills in its own session at its own price (13.3, step 5) |
+| d. Settlement ignored | `stock` T+n for cash and shares (13.4) |
+| e. Short stock without borrow or its fee | Refused in version 1 (Spec 07 section 10.2) |
+| f. Futures P&L booked into cash and counted again in equity | A `future` leg's equity is its cash; its position adds no value (13.4) |
+| g. Currency conversion at the wrong date | One currency in version 1 (13.1) |
+| h. Fees added up in different currencies | Fees and taxes are paid in the leg's currency; the book adds legs of one currency (13.1) |
+| i. Rolls and expiry ignored | The `contract` column and `at_expiry` (13.4) |
+| j. A benchmark from one profile only | A book shows no benchmark in version 1 ([Q-25](24_DECISIONS_AND_OPEN_QUESTIONS.md)); each leg's raw and risk-managed comparison stays inside its own profile |
+| k. One leg's data starts later and the book shrinks silently | Refused: every leg's dataset must cover `start` to `end` (13.7) |
+| l. Adjusted stock prices against unadjusted futures prices | Raw prices only, as D-33: `adj_factor` must be 1.0 in every leg |
+
+### 13.6 The result
+
+A book run is stored like any run (`kind: "backtest"`), with `book` set. `vth runs show <id>` returns
+it; `vth runs series <id> --what equity` gives the book's rows and `--leg <leg id>` a leg's rows.
+
+```ts
+interface BookResult {
+  currency: string; common_days: number; days_per_year: number;   // measured common open days per year
+  metrics: Record<string, number | null>;                         // section 5, on the book rows
+  events: { t: string; kind: string; detail: Record<string, unknown> }[];
+  legs: {
+    id: string; profile: string; profile_hash: string; kind: "spot" | "stock" | "future";
+    currency: string; dataset: string; dataset_fingerprint: string;
+    alpha: string | null; params: Record<string, unknown> | null;
+    hedge: { leg: string; ratio: number; symbol: string } | null;
+    weight: number; days: number; fills: number;
+    metrics: Record<string, number | null>;                       // section 5, on the leg's own rows
+    rejections: Record<string, number>;                           // UNSETTLED, NO_MARGIN, ...
+    events: { t: string; kind: string; detail: Record<string, unknown> }[];  // ROLL, SHORTFALL, ...
+    hedge_ratio: { target: number; mean: number; min: number; max: number } | null;
+  }[];
+  assumptions: string[];
+}
+```
+
+```json
+{"currency": "VND", "common_days": 488, "days_per_year": 244,
+ "metrics": {"total_return": 0.084, "cagr": 0.041, "sharpe_ratio": 0.92, "max_drawdown": -0.071},
+ "events": [],
+ "legs": [
+  {"id": "stocks", "profile": "vn_stock_example", "profile_hash": "3f9a1c0d2b7e4a51", "kind": "stock",
+   "currency": "VND", "dataset": "vn30_members_1d", "dataset_fingerprint": "7d1e0c9a55b2f310",
+   "alpha": "vn_momentum", "params": {"lookback": 20}, "hedge": null, "weight": 0.8, "days": 488, "fills": 1520,
+   "metrics": {"total_return": 0.162, "sharpe_ratio": 0.71, "max_drawdown": -0.214},
+   "rejections": {"UNSETTLED": 12}, "events": [], "hedge_ratio": null},
+  {"id": "hedge", "profile": "vn30_future_roll_example", "profile_hash": "b20e94d1c7a6f083", "kind": "future",
+   "currency": "VND", "dataset": "vn30f_front_1d", "dataset_fingerprint": "e4c2a1907f3d5b68",
+   "alpha": null, "params": null, "hedge": {"leg": "stocks", "ratio": 1.0, "symbol": "VN30F1M"}, "weight": 0.2,
+   "days": 490, "fills": 72,
+   "metrics": {"total_return": -0.231, "sharpe_ratio": -0.48, "max_drawdown": -0.302},
+   "rejections": {}, "events": [{"t": "2024-01-19T07:45:00Z", "kind": "ROLL", "detail": {"from": "VN30F2401", "to": "VN30F2402", "qty": -6}}],
+   "hedge_ratio": {"target": 1.0, "mean": 0.97, "min": 0.88, "max": 1.06}}],
+ "assumptions": ["book of 2 legs in VND; decisions on 488 common open days; fills at each leg's next open",
+                 "stocks: settlement T+2, sell tax 10.0 bps, long only, raw prices",
+                 "hedge: daily settlement, margin 17.0 % to open and 13.6 % to keep, rolled at expiry; no forced liquidation",
+                 "no currency conversion, no cash between legs, no benchmark, no funding or financing"]}
+```
+
+The text summary prints the book line, then one line per leg, then the assumptions.
+
+### 13.7 Refusals
+
+Every refusal is a `ConfigError` raised before any computation, with every problem in `problems`
+(`field` names the book file path):
+
+| `field` | Message |
+|---|---|
+| `legs` | "A book has one or two legs in this version." |
+| `legs[1].profile` | "Unknown profile 'vn30f'." or the profile's own problems (Spec 07 section 10.4) |
+| `legs[1].currency` | "Leg 'hedge' trades in USD; this book is in VND. Every leg uses the book currency in this version." |
+| `legs` | "Leg weights add up to 0.9; they must add up to 1.0." |
+| `legs[1].hedge.leg` | "Leg 'hedge' hedges 'stock', which is not an alpha leg of this book." |
+| `legs[1].hedge.symbol` | "Symbol 'VN30F1M' is not in dataset 'vn30f_front_1d'." |
+| `interval` | "Books take daily bars (1d) in this version." |
+| `legs[0].dataset` | "Dataset 'vn30_members_1d' starts on 2024-03-01, after the book's start 2024-01-02." |
+| `legs[1].dataset` | "Dataset 'vn30f_front_1d' has no contract column; a futures leg needs one." |
+| `legs[0].dataset` | "Dataset 'vn30_members_1d' has adj_factor values other than 1.0; books use raw prices." |
+
+### 13.8 Tests
+
+- Golden: a one-leg `spot` book equals the run of section 9, file hash for file hash.
+- Unit (`crates/vt-core`): settlement locks (`UNSETTLED`), sell tax, daily futures settlement with
+  equity equal to cash, initial margin (`NO_MARGIN`), shortfall, roll and expiry close with no P&L from
+  the contract jump, hedge sizing and its realized ratio, the decision time across two time zones (no
+  input after `T`, no fill before it), common open days with a holiday on one leg.
+- Integration: each refusal of 13.7; the result of 13.6 from two small example datasets
+  ([Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8.2).
+- Determinism (section 8): a book run twice gives identical files.
+
+### 13.9 Still open
+
+Version 1 leaves these to a later decision, each with a recommendation in
+[Spec 24](24_DECISIONS_AND_OPEN_QUESTIONS.md) part 2: dated currency conversion (Q-19); cash between
+legs, more than two legs and changing leg weights (Q-20); margin calls and forced liquidation (Q-21);
+short stock with borrow (Q-22); intraday books and auction windows (Q-23); corporate actions on stock
+legs (Q-24); a book benchmark, perpetual funding and attribution beyond per-leg results (Q-25).

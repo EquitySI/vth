@@ -266,3 +266,136 @@ vth profiles calendar binance_spot --from 2026-01-01 --to 2026-01-31   # list tr
 ## 9. Tasks
 
 `PRF-01` to `PRF-08` on the [task board](23_TASK_BOARD.md).
+
+## 10. Several profiles in one book (planned, issue #583)
+
+> Planned ([D-112](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-113](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
+> not built. Sections 1 to 9 stay true until the build card lands; that card updates sections 1, 2
+> and 2.5 in the same pull request. The engine side is [Spec 10](10_BACKTEST_ENGINE.md) section 13
+> and the risk side [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12.
+
+A **book** is one backtest whose capital is split into **legs**, each leg trading on its own
+profile: for example long stocks on a stock profile and short index futures on a futures profile.
+
+### 10.1 Rules
+
+1. **A profile is one self-contained market.** It holds every rule of its market: currency,
+   calendar and sessions, lot and tick, fees and taxes, and, by kind, settlement, margin, the contract
+   multiplier and what happens at expiry. A book only adds its legs up. No leg reads another leg's
+   profile, and no book setting changes a profile rule.
+2. **An instrument is `(profile, symbol)`.** The same ticker on two profiles is two instruments
+   with two positions.
+3. **Profiles live in one place.** The engine loads and validates them (sections 2 to 6). A client
+   (the UI, a bot, a script) picks a profile by id; it never defines or edits one inside a run.
+4. **Each leg names its profile.** A book has no default profile and no alias; an unknown id is an
+   error.
+5. **Incomplete means refused.** A leg whose profile lacks a field its kind needs, or uses a kind or
+   a value that books cannot model yet, is refused before any computation, with every problem listed.
+   The engine never fills a gap with a guess.
+6. **Versioned with the result.** A run stores each leg's merged profile and its `profile_hash`: the
+   first 16 hex characters of the SHA-256 of the profile's canonical JSON (sorted keys, no spaces).
+   A result can be reproduced after the profile file changed.
+7. **No holiday patching.** A day without a bar for a leg is a day that leg does not run. Nothing is
+   filled forward into a leg's prices or returns.
+8. **Session edges belong to the profile.** An order decided before a session opens fills at that
+   session's open; one decided in the closing window fills at the close. Being flat at each close, or
+   holding through a contract roll, is a property of a profile, never of a book: two behaviours are two
+   profiles.
+9. **Every kind is proven.** A new kind or field ships with a small example alpha and book that
+   exercise it ([Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8.2).
+
+### 10.2 `kind` and the fields each kind needs
+
+A profile gains the field `kind`. Every other field of section 2 keeps its meaning for every kind.
+
+| Field | Kind | Type | Required | Rule | Meaning |
+|---|---|---|---|---|---|
+| `kind` | all | str | no, default `spot` | `spot`, `stock` or `future` | What is traded. `spot` is today's profile, unchanged: instant settlement, no margin, no multiplier |
+| `settlement_days` | `stock` | int | yes | 0 to 5 | T+n: sold cash becomes usable, and bought shares become sellable, `n` trading days of the profile's calendar after the fill |
+| `sell_tax_bps` | `stock` | float | yes | `>= 0`; write `0` when there is none | Tax on the value of every sell, in basis points, paid in the profile currency |
+| `allow_short` | `stock` | bool | yes | must be `false` (version 1 of books) | Short stock needs borrow, which has no data yet ([Q-22](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
+| `contract_multiplier` | `future` | float | yes | `> 0` | Currency per 1.0 of price per contract |
+| `initial_margin_pct` | `future` | float | yes | `> 0` and `<= 1` | Margin needed to open, as a fraction of `abs(qty) * price * contract_multiplier` |
+| `maintenance_margin_pct` | `future` | float | yes | `> 0` and `<= initial_margin_pct` | Below it the leg is in shortfall ([Spec 10](10_BACKTEST_ENGINE.md) section 13.4) |
+| `fee_per_contract` | `future` | float | no, default `0` | `>= 0` | Fee per contract traded, in the profile currency, added to the `taker_fee_bps` fee |
+| `at_expiry` | `future` | str | yes | `roll` or `close` | `roll`: a position held into a new contract is closed on the old contract and opened on the new one; `close`: the position is closed on the last bar of its contract |
+| `lot_size` | `future` | float | yes | a whole number `>= 1` | Contracts trade in whole lots |
+
+`allow_short`, `max_leverage` and the size fields of section 2.3 apply to every kind. A `future`
+profile ignores `max_leverage`: its margin limits it.
+
+The keys of section 2.5 that are refused today come back only under their kind: on a `spot` profile,
+`contract_multiplier` fails with "Field 'contract_multiplier' needs kind: future." Taxes other than
+`sell_tax_bps`, financing and funding stay out ([Q-25](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and
+corporate actions stay out (D-33): every leg trades on raw prices, and the summary says so.
+
+### 10.3 Two examples
+
+Illustrative custom profiles for the book of [Spec 10](10_BACKTEST_ENGINE.md) section 13.2. They are
+not built-ins; their market facts are examples and must be checked like section 5.3 before use.
+
+```yaml
+market_id: vn_stock_example
+description: Vietnam stocks, long only (example values)
+kind: stock
+currency: VND
+timezone: Asia/Ho_Chi_Minh
+trading_sessions: ["09:00-11:30", "13:00-14:45"]
+weekmask: "1111100"
+holidays: []
+trading_days_per_year: 250
+allow_short: false
+lot_size: 100
+min_notional: 0
+taker_fee_bps: 15
+settlement_days: 2
+sell_tax_bps: 10
+```
+
+```yaml
+market_id: vn30_future_roll_example
+description: VN30 index futures, front month, rolled at expiry (example values)
+kind: future
+currency: VND
+timezone: Asia/Ho_Chi_Minh
+trading_sessions: ["08:45-11:30", "13:00-14:45"]
+weekmask: "1111100"
+holidays: []
+trading_days_per_year: 250
+allow_short: true
+lot_size: 1
+taker_fee_bps: 0
+fee_per_contract: 20000
+contract_multiplier: 100000
+initial_margin_pct: 0.17
+maintenance_margin_pct: 0.136
+at_expiry: roll
+```
+
+### 10.4 Validation
+
+Section 3 collects every problem before it raises, as today. New messages:
+
+| Rule | Message |
+|---|---|
+| A field of another kind | "Field 'settlement_days' needs kind: stock." |
+| A field the kind requires is missing | "settlement_days: required for kind stock." |
+| `allow_short: true` on a `stock` profile | "allow_short: kind stock must be false in this version (short stock needs borrow data)." |
+| `maintenance_margin_pct > initial_margin_pct` | "maintenance_margin_pct must not exceed initial_margin_pct." |
+| `lot_size` of a `future` not a whole number | "lot_size: kind future trades whole contracts." |
+
+`vth profiles show` and `vth profiles list` gain `kind` and `profile_hash` (additive fields of
+`vt.profiles.show.v1` and `vt.profiles.list.v1`).
+
+### 10.5 What the build changes here
+
+| Section | Becomes |
+|---|---|
+| 1 | The scope line: settlement, margin and contract multipliers are modelled for the `stock` and `future` kinds in backtests (D-113); the table of section 1 keeps the rest |
+| 2 | Section 2.6, the kinds of 10.2 |
+| 2.5 | The removed keys of 10.2 move to their kind |
+| 7 | `profiles show` and `list` print `kind` and `profile_hash` |
+
+Paper trading and live accounts keep `spot` profiles: `vth paper start` refuses a `stock` or
+`future` profile with "paper trading takes kind spot profiles in this version" until a later card
+plans it.

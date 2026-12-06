@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | Sections 1 to 10: **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. Sections 11 to 20: **Ready, planned and not built** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one workspace UI for desktop, web, tablet and phone, with the data of every screen. |
+| **Status** | Sections 1 to 10: **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. Sections 11 to 20: **Ready, planned and not built** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one workspace UI for desktop, web, tablet and phone, with the data of every screen, including the book, example and connector screens. |
 | **Milestone** | M4 (sections 1 to 10); sections 11 to 20 are not on a milestone yet |
 | **Owner lane** | WEB (PC), MOB (tablet and phone) |
 | **Code** | `web/`, `apps/desktop/`, `apps/mobile/` |
-| **Depends on** | [13 CLI](13_CLI.md) (JSON schemas, NDJSON events); for sections 11 to 20 also [26](26_PYTHON_API_AND_VITE_UI.md) section 9, [28](28_CLI_CORE_AND_CLIENTS.md) section 5, [30](30_MOBILE_REMOTE.md), [33](33_LIVE_CONNECTORS.md) and [39](39_BOT_DOCK.md) |
+| **Depends on** | [13 CLI](13_CLI.md) (JSON schemas, NDJSON events); for sections 11 to 20 also [26](26_PYTHON_API_AND_VITE_UI.md) section 9, [28](28_CLI_CORE_AND_CLIENTS.md) section 5, [30](30_MOBILE_REMOTE.md), [33](33_LIVE_CONNECTORS.md), [34](34_SANDBOX_LIVE_SPLIT.md), [39](39_BOT_DOCK.md), and for the book and example screens [07](07_MARKET_PROFILES.md), [10](10_BACKTEST_ENGINE.md) and [18](18_AGENT_SKILL_AND_SETUP.md) |
 
 ---
 
@@ -239,7 +239,7 @@ to fix what is missing.
 ## 11. What is missing, and what to build
 
 > Sections 11 to 20 are a plan ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to
-> [D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Nothing in them is built yet. Where they
+> [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Nothing in them is built yet. Where they
 > change something that is built, the built behaviour stays as [Spec 26](26_PYTHON_API_AND_VITE_UI.md)
 > section 9, [Spec 30](30_MOBILE_REMOTE.md) and [Spec 39](39_BOT_DOCK.md) describe it until the build
 > card that changes it lands, and that card updates those sections in the same pull request.
@@ -248,12 +248,17 @@ vth is a harness for quantitative research: alphas in Python, a Rust core that r
 backtests and optimizations, paper trading, bots that work through agent CLIs, and one command line,
 `vth`, that every client calls. Two things are missing for a person who wants to go from a backtest
 to a live account without living in a terminal: live trading that has been proven, and an easy UI.
+The table also names the smaller gaps this plan closes: pairing, books on several profiles, examples
+from the UI and sandbox connectors that stand alone.
 
 | Missing | Today | What to build | Spec |
 |---|---|---|---|
 | Proven live trading | Core ships the `Connector` contract, the live guard and the sandbox half of four venues; the connector package ships the live half of five venues; no venue has run against a real account, and every venue test replays recorded responses | Prove each venue in its sandbox, then on a real account with small caps, one venue at a time and paper first; then the screens that show live trading and stop it | [Spec 33](33_LIVE_CONNECTORS.md) section 14 |
 | An easy UI | Fourteen pages in one flat list in the rail (`web/src/components/Layout.tsx`, `NAV`); one page at a time; running jobs listed in the rail; the tablet shows the phone layout with wider lists | One workspace around the Bot Dock: a grouped rail, tabs, two panes, a bottom panel and a status bar; one feature table for the four platforms; light and dark from one set of tokens; the data of every screen written down | Sections 12 to 20, [Spec 39](39_BOT_DOCK.md) section 9 |
 | Simple pairing | The phone scans a QR code, or the person types an address, a port and a code | The PC shows a short link and a code; the phone opens the link and types the code | [Spec 30](30_MOBILE_REMOTE.md) section 12 |
+| Several profiles in one backtest | A run has one profile; futures, margin and settlement are not modelled (D-31) | A book of one or two legs, each on its own profile, with profile kinds `stock` and `future`, and per-leg and book results | [Spec 07](07_MARKET_PROFILES.md) section 10, [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12, [Spec 10](10_BACKTEST_ENGINE.md) section 13 |
+| Examples from the UI | Only the container's first start makes examples (`docker/seed_examples.py`) | `vth examples generate` and a Generate examples action in the PC's empty state | [Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8, section 18.32 |
+| Sandbox connectors that stand alone | A venue id has a sandbox half and a live half; the account picks the environment | `<venue>-sandbox` connectors in vth, live connectors in the connector package, a Sandbox or Live badge on every account | [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12 |
 
 What does not change: the CLI is the one interface ([D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md));
 every screen is a view over `vth` commands through the gateway or the desktop spawn and holds no
@@ -302,8 +307,8 @@ section 11.1); the one new phone command is the live halt of row 16 ([D-111](24_
 | 14 | Paper: pause, resume, stop, stop and flatten | Yes | Yes | Yes | Yes | Control from anywhere, each behind a confirmation |
 | 15 | Paper: start | Yes | Yes | No | No | Starting needs the alpha, data and profile on the PC |
 | 16 | Live: halt one account (emergency stop) | Yes | Yes | Yes | Yes | Stopping only lowers risk, and the person who must stop is often away from the PC; resume stays at the PC |
-| 17 | Connectors: venues, accounts, balances, orders, fills, doctor, drift report | Yes | Yes | View | View | A person away from the PC sees what a live account holds and did (the eight reads of CCR PHN-01) |
-| 18 | Connector add, auth, enable, caps, resume, remove | Yes | Yes | No | No | Secrets and money limits are entered only at the PC |
+| 17 | Connectors: sandbox and live connectors, accounts with their Sandbox or Live badge, balances, orders, fills, doctor, drift report | Yes | Yes | View | View | A person away from the PC sees what a live account holds and did (the eight reads of CCR PHN-01), and whether an account is test money or real money |
+| 18 | Connector add (a sandbox or a live connector, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12), auth, enable, caps, resume, remove | Yes | Yes | No | No | Secrets and money limits are entered only at the PC |
 | 19 | Order ticket (submit, cancel), live run, executions | Yes | Yes | No | No | No order entry on a phone ([Spec 33](33_LIVE_CONNECTORS.md) section 1) |
 | 20 | Bots: list, departments, profile | Yes | Yes | View | View | Reads that explain who answers in chat |
 | 21 | Bot files, memory editing, skills, settings popup, templates | Yes | Yes | No | No | Profile files are edited in the editor of [Spec 39](39_BOT_DOCK.md) section 8 |
@@ -323,6 +328,9 @@ section 11.1); the one new phone command is the live halt of row 16 ([D-111](24_
 | 35 | Setup: choose the `vth` program and the home | Yes | No | No | No | Only the desktop app starts `vth` itself; the web is served by a running `vth` |
 | 36 | Tabs, two panes, bottom panel, command palette, shortcuts | Yes | Yes | No | No | They need a pointer, a keyboard and width; the app uses list and detail instead (section 15) |
 | 37 | Tutorial | Yes | Yes | No | No | It teaches the PC workflow |
+| 38 | Generate examples: alphas, data, runs, an optimization and bots ([Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8) | Yes | Yes | No | No | It runs backtests and optimizations and creates bots on the PC, which is heavy work that starts at the PC; the app's empty Home says where to do it |
+| 39 | Book backtest: set up legs on several profiles and start it ([Spec 10](10_BACKTEST_ENGINE.md) section 13) | Yes | Yes | No | No | Choosing profiles, datasets, alphas and limits is authoring; the form picks profiles and never defines one |
+| 40 | Book results: the book and each leg side by side, rolls and margin events, the realized hedge ratio | Yes | Yes | Yes | Yes | They are part of the run detail, which every platform reads |
 
 ### 12.3 PC only
 
@@ -330,8 +338,8 @@ Everything the table marks No for the tablet and the phone stays on the PC: writ
 heavy work, changing data, the OHLCV store, profiles, starting paper trading, connector
 setup, credentials and caps, resuming a halted account, order entry and live runs, editing bots and
 schedules, page context, harness configuration, the jobs panel, plugins, export keys and acting,
-pairing codes and device revocation, the tutorial, and the workspace tools of section 14. Setup is
-in the desktop app only (12.4).
+pairing codes and device revocation, the tutorial, generating examples, setting up a book, and the
+workspace tools of section 14. Setup is in the desktop app only (12.4).
 
 ### 12.4 Desktop app only
 
@@ -367,7 +375,8 @@ The jobs list leaves the rail for the bottom panel (section 14.5). `/setup` has 
 Every tab is one address, path and query, as [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2
 defines them. A list screen (Runs, Datasets, Paper) has one tab; an object (a run, an alpha, a
 dataset, an optimization, a bot, an account) opens one tab per object. New addresses: `/devices`,
-`/settings`, and `/connectors?account=<connector>:<account>` for one account. The dock sends only the
+`/settings`, `/runs/book` (the book form, opened from Runs with "New book backtest"), and
+`/connectors?account=<connector>:<account>` for one account. The dock sends only the
 keys `run` and `session` of a query, so the account key is never sent as context.
 
 ### 13.3 Screen list
@@ -410,6 +419,8 @@ D desktop, W web, T tablet, P phone. The data column names the section that hold
 | S-32 | Setup | `/setup` | - | D | 18.29 |
 | S-33 | Tutorial | `/tutorial` | - | D W | 18.30 |
 | S-34 | Command palette | an overlay over every tab | - | D W | 18.31 |
+| S-35 | Generate examples: the action, its confirmation and its progress | the Overview empty state and the palette | - (the app's Home says "On the PC") | D W | 18.32 |
+| S-36 | Book backtest form | `/runs/book` | - | D W | 18.33 |
 
 ## 14. Layout rules (PC)
 
@@ -523,7 +534,9 @@ layout; the feature set is the same on both (12.1).
 | Tablet | 700 to 1 099 pt | a side rail with the same destinations replaces the tab bar | list and detail side by side (list 40 %); a list without detail shows two columns, as built |
 | Tablet, wide | 1 100 pt and up | the side rail | list, detail, and the chat side panel on the right when it is open (Spec 39 section 9.3) |
 
-- Rotating keeps the selected item and the scroll position.
+- The current width decides, not the device: a phone turned to landscape 700 points wide or more
+  gets the side rail and list and detail, with the same features. Rotating keeps the selected item
+  and the scroll position.
 - Touch targets are at least 44 by 44 points; no action needs hover; pull to refresh on every list.
 - Paper stop, stop and flatten, and live halt ask for confirmation in a sheet that names the session or
   the account.
@@ -726,8 +739,11 @@ interface OverviewView {
  "markets": [{"market": "crypto", "series": 12}]}
 ```
 
-Empty: "Nothing here yet. Run `vth data sample`, then a backtest from Alpha Studio." Each card has its
-own state; one failed card never empties the others.
+Empty: on the PC, "Nothing here yet." with the primary action **Generate examples** (S-35, section
+18.32) and the line "or run `vth data sample`, then a backtest from Alpha Studio"; on the app,
+"Nothing here yet. On the PC, choose Generate examples." Each card has its own state; one failed card
+never empties the others. The empty state is shown when `counts.alphas`, `counts.runs` and
+`counts.datasets` are all 0 and `vth examples status` answers `generated: false`.
 
 ### 18.4 Alpha library (S-04)
 
@@ -917,6 +933,22 @@ interface RunDetailView {
 
 States: `running` shows the progress and refreshes; `failed` shows `error` in place of the metrics and
 keeps the request; an optimization with the split off shows "in-sample only" (section 9 rule).
+
+**A book run** (planned, [Spec 10](10_BACKTEST_ENGINE.md) section 13) adds `book` to the view: the
+`BookResult` of Spec 10 section 13.6 as `runs show` returns it, and the series of each leg from
+`["runs", "series", ID, "--what", "equity", "--leg", LEG, "--max-points", "600"]`.
+
+```ts
+interface BookRunView {
+  book: BookResult;                                              // Spec 10 section 13.6
+  leg_equity: Record<string, { t: string; v: number }[]>;      // by leg id
+}
+```
+
+The detail shows the book's metrics and curve first, then one column per leg (PC) or one card per
+leg (app) with its profile, kind, metrics, rejections and events; a hedge leg adds its realized hedge
+ratio (target, mean, min, max). The assumptions are listed under the metrics. States: a leg whose
+series fails shows its error in its own card; the book stays.
 
 ### 18.10 Compare runs (S-10)
 
@@ -1176,6 +1208,15 @@ interface ConnectorsView {
 Empty: "No connector accounts. Add one on the PC: Connectors, Add account." (the app hides the tab
 when there is none, as built). Money values are strings (D5 of Spec 33) and are shown as given,
 never re-rounded.
+
+**Sandbox and live connectors** (planned, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12): each
+connector row gains `kind: "sandbox" | "live" | "test"`, `venue: string`, `installed: boolean` and
+`install: string | null`. The Add account dialog (PC) has two groups, **Sandbox (test money)** and
+**Live (real money)**; a live connector that is not installed is shown disabled with "Install the
+connector package at the PC's terminal". Every account row and the account detail carry a **Sandbox**
+or **Live** badge, in words, never by colour alone. The add form has no environment choice: the
+connector decides it. States: the dialog's list loads with the connectors; a failed `connectors add`
+shows its `problems` under the fields.
 
 ### 18.19 Account detail with halt (S-19)
 
@@ -1515,6 +1556,102 @@ interface PaletteItem {
 
 Empty: "Nothing matches `<query>`." A list that is not cached yet is left out, not loaded.
 
+### 18.32 Generate examples (S-35, PC)
+
+Planned with [Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8. Source: `["examples", "status"]`
+(`vt.examples.status.v1`); `["examples", "generate"]` streamed through `/api/v1/cli/stream`
+(`vt.examples.step.v1` lines, then `vt.examples.generate.v1`); `["examples", "generate", "--force"]`
+for "Run the failed steps again".
+
+```ts
+interface ExamplesView {
+  phase: "offer" | "confirm" | "running" | "done" | "partial" | "error";
+  status: { generated: boolean; at: string | null; done: number; failed: number; running: boolean } | null;
+  steps: { index: number; total: number; label: string; state: "running" | "ok" | "failed" | "skipped";
+           error: { code: string; message: string } | null }[];
+  created: { alphas: string[]; datasets: string[]; runs: string[]; optimizations: string[];
+             departments: string[]; bots: string[] } | null;
+  error: ErrorView | null;          // the command could not start
+}
+```
+
+```json
+{"phase": "running",
+ "status": {"generated": false, "at": null, "done": 0, "failed": 0, "running": true},
+ "steps": [{"index": 1, "total": 14, "label": "copy the demo alphas", "state": "ok", "error": null},
+           {"index": 2, "total": 14, "label": "download the simulated dataset example_sim", "state": "ok", "error": null},
+           {"index": 3, "total": 14, "label": "backtest demo_momentum", "state": "running", "error": null}],
+ "created": null, "error": null}
+```
+
+| Phase | Shows |
+|---|---|
+| loading | the Overview skeleton while `examples status` answers |
+| `offer` (empty) | the Overview empty state with Generate examples (18.3) |
+| `confirm` | a dialog that lists what it creates (Spec 18 section 8.2) and "Nothing leaves this PC; it takes a few minutes", with Generate and Cancel |
+| `running` | a progress card on Overview, "Step 3 of 14: backtest demo_momentum", and the job in the bottom panel; Generate is disabled |
+| `done` (full) | Overview with its cards filled, and a notice "Examples ready" with Open the guide (`EXAMPLES.md`) and links to the runs and the bots |
+| `partial` | "13 of 14 steps done", each failed step with its error, and Run the failed steps again |
+| `error` | the command's message and Retry; `EXAMPLES_BUSY` reads "Examples are being generated already" |
+
+### 18.33 Book backtest form (S-36, PC)
+
+Planned with [Spec 10](10_BACKTEST_ENGINE.md) section 13. Sources: `["profiles", "list"]` (with
+`kind`, [Spec 07](07_MARKET_PROFILES.md) section 10.4), `["data", "list"]` and `["alphas", "library"]`
+fill the pickers. Check runs `["backtest", "--book-json", JSON, "--validate"]`, which answers
+`vt.backtest.book_check.v1` (`{ok, problems}`) and computes nothing. Start runs
+`["backtest", "--book-json", JSON]` as a job and opens the new run's tab (S-09). `--book-json` takes
+the mapping of Spec 10 section 13.2; the terminal's `--book <file>` reads the same mapping from a file.
+
+```ts
+interface BookFormView {
+  choices: {
+    profiles: { id: string; kind: "spot" | "stock" | "future"; currency: string; valid: boolean }[];
+    datasets: { id: string; symbols: number; interval: string; start: string; end: string }[];
+    alphas: { name: string }[];
+  };
+  book: {
+    name: string; currency: string; initial_cash: number; start: string; end: string;
+    fill_at: "NEXT_OPEN" | "NEXT_CLOSE";
+    legs: { id: string; profile: string; dataset: string; alpha: string | null;
+            params: Record<string, unknown>; hedge: { leg: string; ratio: number; symbol: string } | null;
+            weight: number; risk: Record<string, unknown> }[];
+    risk: { max_net_exposure: number | null; max_gross_leverage: number | null;
+            max_drawdown_pct: number | null };
+  };
+  check: { ok: boolean; problems: { field: string; message: string }[] } | null;
+}
+```
+
+```json
+{"choices": {"profiles": [{"id": "vn_stock_example", "kind": "stock", "currency": "VND", "valid": true},
+                          {"id": "vn30_future_roll_example", "kind": "future", "currency": "VND", "valid": true},
+                          {"id": "binance_spot", "kind": "spot", "currency": "USDT", "valid": true}],
+             "datasets": [{"id": "vn30_members_1d", "symbols": 30, "interval": "1d", "start": "2023-01-03", "end": "2025-12-31"}],
+             "alphas": [{"name": "vn_momentum"}]},
+ "book": {"name": "vn_hedged", "currency": "VND", "initial_cash": 1000000000, "start": "2024-01-02", "end": "2025-12-31",
+          "fill_at": "NEXT_OPEN",
+          "legs": [{"id": "stocks", "profile": "vn_stock_example", "dataset": "vn30_members_1d", "alpha": "vn_momentum",
+                    "params": {"lookback": 20}, "hedge": null, "weight": 0.8, "risk": {"max_gross_leverage": 1.0}},
+                   {"id": "hedge", "profile": "binance_spot", "dataset": "vn30_members_1d", "alpha": null, "params": {},
+                    "hedge": {"leg": "stocks", "ratio": 1.0, "symbol": "VN30F1M"}, "weight": 0.2, "risk": {}}],
+          "risk": {"max_net_exposure": 0.3, "max_gross_leverage": 2.0, "max_drawdown_pct": 0.25}},
+ "check": {"ok": false, "problems": [
+   {"field": "legs[1].currency", "message": "Leg 'hedge' trades in USDT; this book is in VND. Every leg uses the book currency in this version."},
+   {"field": "legs[1].hedge.symbol", "message": "Symbol 'VN30F1M' is not in dataset 'vn30_members_1d'."}]}}
+```
+
+| State | Shows |
+|---|---|
+| loading | the form frame while the pickers load |
+| empty | no dataset: "Download data first" with a link to Download (S-14); one leg is the minimum, a second is added with Add leg |
+| checking | Check shows a spinner; the form stays editable |
+| error | each problem under its field (by `field`), and a summary line at the top; Start stays disabled until Check passes for these values |
+| full | the filled form with Check passed and Start enabled |
+
+The profile picker shows each profile's kind and currency and never edits a profile. A second leg
+offers Alpha or Hedge; Hedge picks the alpha leg, the ratio and one symbol of the leg's dataset.
+
 ## 19. Code that changes
 
 | Part | Files | Spec section |
@@ -1544,3 +1681,10 @@ Empty: "Nothing matches `<query>`." A list that is not cached yet is left out, n
 - [ ] The live halt asks for confirmation on every platform, and no tablet or phone screen offers
   resume, enable or caps.
 - [ ] No component holds a colour literal or a formula for a metric, a fee or a quantity (section 9).
+- [ ] Generate examples is offered only by the PC's empty Overview; the app's Home says to use the PC;
+  a partial result lists each failed step with its error (section 18.32).
+- [ ] The book form only picks profiles and never edits one; Start stays disabled until Check passes
+  for the current values; a book run shows the book and each leg side by side on every platform
+  (sections 18.9 and 18.33).
+- [ ] Every account shows a Sandbox or Live badge in words; Add account groups the sandbox and the
+  live connectors and disables a live connector that is not installed (section 18.18).
