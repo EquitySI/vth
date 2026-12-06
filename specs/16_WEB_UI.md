@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Sections 1 to 10: **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. Sections 11 to 20: **Ready, planned and not built** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one workspace UI for desktop, web, tablet and phone, with the data of every screen, including the book, example and connector screens. |
+| **Status** | Sections 1 to 10: **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. Sections 11 to 20: **Ready, planned and not built** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one workspace UI for desktop, web, tablet and phone, with the data of every screen, including the book, example, account center and dataset screens. |
 | **Milestone** | M4 (sections 1 to 10); sections 11 to 20 are not on a milestone yet |
 | **Owner lane** | WEB (PC), MOB (tablet and phone) |
 | **Code** | `web/`, `apps/desktop/`, `apps/mobile/` |
@@ -239,7 +239,7 @@ to fix what is missing.
 ## 11. What is missing, and what to build
 
 > Sections 11 to 20 are a plan ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to
-> [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Nothing in them is built yet. Where they
+> [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Nothing in them is built yet. Where they
 > change something that is built, the built behaviour stays as [Spec 26](26_PYTHON_API_AND_VITE_UI.md)
 > section 9, [Spec 30](30_MOBILE_REMOTE.md) and [Spec 39](39_BOT_DOCK.md) describe it until the build
 > card that changes it lands, and that card updates those sections in the same pull request.
@@ -249,7 +249,7 @@ backtests and optimizations, paper trading, bots that work through agent CLIs, a
 `vth`, that every client calls. Two things are missing for a person who wants to go from a backtest
 to a live account without living in a terminal: live trading that has been proven, and an easy UI.
 The table also names the smaller gaps this plan closes: pairing, books on several profiles, examples
-from the UI and sandbox connectors that stand alone.
+from the UI, sandbox connectors that stand alone, more brokers and exchanges, and one dataset format.
 
 | Missing | Today | What to build | Spec |
 |---|---|---|---|
@@ -259,6 +259,8 @@ from the UI and sandbox connectors that stand alone.
 | Several profiles in one backtest | A run has one profile; futures, margin and settlement are not modelled (D-31) | A book of one or two legs, each on its own profile, with profile kinds `stock` and `future`, and per-leg and book results | [Spec 07](07_MARKET_PROFILES.md) section 10, [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12, [Spec 10](10_BACKTEST_ENGINE.md) section 13 |
 | Examples from the UI | Only the container's first start makes examples (`docker/seed_examples.py`) | `vth examples generate` and a Generate examples action in the PC's empty state | [Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8, section 18.32 |
 | Sandbox connectors that stand alone | A venue id has a sandbox half and a live half; the account picks the environment | `<venue>-sandbox` connectors in vth, live connectors in the connector package, a Sandbox or Live badge on every account | [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12 |
+| More brokers and exchanges | Binance, OKX, Bybit (spot), DNSE and SSI; the connectors screen lists connectors, not venues | Alpaca Markets and Interactive Brokers (stock brokers), Bitget, Gate.io and HTX (crypto exchanges) on the same split; an account center that shows every venue as a stock broker or a crypto exchange, Connected or Not connected | [Spec 33](33_LIVE_CONNECTORS.md) section 15, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12.7, section 18.18 |
+| One dataset format | Four sidecar shapes, two daily times for Vietnamese bars, microsecond time in downloads, and a union merge that can join two venues into one series | One format and one sidecar (`vt.dataset.v2`) for every source and market, with the venue in every dataset's identity | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10, sections 18.12 and 18.13 |
 
 What does not change: the CLI is the one interface ([D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md));
 every screen is a view over `vth` commands through the gateway or the desktop spawn and holds no
@@ -298,7 +300,7 @@ section 11.1); the one new phone command is the live halt of row 16 ([D-111](24_
 | 5 | Start a backtest, compare, check or optimization | Yes | Yes | No | No | Heavy work starts where its cost is seen, at the PC |
 | 6 | Runs list, run detail, equity and drawdown, optimization steps | Yes | Yes | Yes | Yes | The most-read result; the payloads are small (`runs series --max-points`) |
 | 7 | Compare runs on one chart | Yes, up to 6 | Yes, up to 6 | Yes, up to 6 | Yes, up to 3 | Three lines are the most a phone chart shows readably |
-| 8 | Datasets: list, detail, preview, stats | Yes | Yes | View | View | Reads are small and explain a run |
+| 8 | Datasets: list, detail, preview, stats, each with its venue and bar size | Yes | Yes | View | View | Reads are small and explain a run; the venue says whose prices a run used |
 | 9 | Dataset download, refresh, import, merge, delete | Yes | Yes | No | No | They call vendors or change data at the PC |
 | 10 | OHLCV store | Yes | Yes | No | No | Store tools; `ohlcv delete`, `sync` and `panel --save-as` write |
 | 11 | Profiles: list and rules in plain words | Yes | Yes | No | No | A profile matters when a run is set up, which is PC work; the run detail already names its profile, and the phone's two profile reads stay unused, as today ([Spec 30](30_MOBILE_REMOTE.md) section 4.3) |
@@ -331,6 +333,7 @@ section 11.1); the one new phone command is the live halt of row 16 ([D-111](24_
 | 38 | Generate examples: alphas, data, runs, an optimization and bots ([Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8) | Yes | Yes | No | No | It runs backtests and optimizations and creates bots on the PC, which is heavy work that starts at the PC; the app's empty Home says where to do it |
 | 39 | Book backtest: set up legs on several profiles and start it ([Spec 10](10_BACKTEST_ENGINE.md) section 13) | Yes | Yes | No | No | Choosing profiles, datasets, alphas and limits is authoring; the form picks profiles and never defines one |
 | 40 | Book results: the book and each leg side by side, rolls and margin events, the realized hedge ratio | Yes | Yes | Yes | Yes | They are part of the run detail, which every platform reads |
+| 41 | Account center: every venue in two groups (stock brokers, crypto exchanges), each Connected or Not connected, with its sandbox and live connectors, its accounts, its capabilities and its market data | Yes | Yes | View | View | It reads the two connector lists the phone may already call; adding an account stays at the PC (row 18) |
 
 ### 12.3 PC only
 
@@ -364,7 +367,7 @@ A group is a heading in the wide rail and a divider in the slim rail.
 | Home | Overview (`/`) |
 | Research | Alphas (`/alphas`), Runs (`/runs`), Optimize (`/optimize`) |
 | Data | Datasets (`/datasets`), OHLCV (`/ohlcv`), Profiles (`/profiles`) |
-| Trading | Paper (`/paper`), Connectors (`/connectors`) |
+| Trading | Paper (`/paper`), Accounts (`/connectors`, the account center) |
 | Bots | Bots (`/bots`), Schedules (`/bots/schedules`), Chat (`/chat`), then the bot rows of the dock ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2) |
 | System | Plugins (`/plugins`), Connections (`/connections`), Devices (`/devices`, new), Settings (`/settings`, new), Tutorial (`/tutorial`) |
 
@@ -402,7 +405,7 @@ D desktop, W web, T tablet, P phone. The data column names the section that hold
 | S-15 | OHLCV store | `/ohlcv` | - | D W | 18.15 |
 | S-16 | Profiles | `/profiles` | - | D W | 18.16 |
 | S-17 | Paper | `/paper` | `/(tabs)/paper` | D W T P | 18.17 |
-| S-18 | Connectors and accounts | `/connectors` | `/(tabs)/connectors` | D W T P | 18.18 |
+| S-18 | Account center: venues in two groups, Connected or Not connected, their connectors and accounts | `/connectors` | `/(tabs)/connectors` | D W T P | 18.18 |
 | S-19 | Account detail with halt | `/connectors?account=<key>` | the account pane of `/(tabs)/connectors` | D W T P | 18.19 |
 | S-20 | Order ticket | a pane of `/connectors?account=<key>` | - | D W | 18.20 |
 | S-21 | Bots | `/bots` | `/(tabs)/bots` | D W T P | 18.21 |
@@ -724,19 +727,19 @@ interface OverviewView {
            equity: number | null; drawdown: number | null; last_bar: string | null };
   live: { key: string; environment: "SANDBOX" | "LIVE";
           status: "needs_auth" | "ready" | "halted" | "live" }[];
-  markets: { market: string; series: number }[];      // PC only
+  venues: { source: string; market: string; series: number }[];   // PC only: the store's series per venue
 }
 ```
 
 ```json
-{"counts": {"alphas": 7, "alphas_with_runs": 5, "runs": 42, "datasets": 3, "bars": 1250000},
+{"counts": {"alphas": 7, "alphas_with_runs": 5, "runs": 42, "datasets": 3, "bars": 1003516},
  "best": [{"name": "mom_demo", "sharpe_ratio": 1.42, "total_return": 0.1834, "run_id": "r_67341871"}],
  "recent_runs": [{"id": "r_67341871", "kind": "backtest", "alpha": "mom_demo", "state": "succeeded",
                   "created": "2026-11-22T04:59:14Z", "total_return": 0.1834, "sharpe_ratio": 1.42}],
  "paper": {"state": "running", "session_id": "p_406287ca", "equity": 8578.57, "drawdown": -0.1709,
            "last_bar": "2024-03-03T12:00:00Z"},
  "live": [{"key": "binance:main", "environment": "SANDBOX", "status": "ready"}],
- "markets": [{"market": "crypto", "series": 12}]}
+ "venues": [{"source": "binance", "market": "spot-usdt", "series": 4}, {"source": "dnse", "market": "hose", "series": 30}]}
 ```
 
 Empty: on the PC, "Nothing here yet." with the primary action **Generate examples** (S-35, section
@@ -1004,23 +1007,42 @@ and then "in-sample only" is visible (section 9).
 Source: `["data", "list"]` (`vt.data.list.v1`); the app: [Spec 30](30_MOBILE_REMOTE.md) section
 6.10.7. The PC adds Refresh (when `refreshable`) and "Download new data".
 
+Every row shows its venue and its bar size, because a dataset is one venue at one bar size, or a
+panel that names its venues ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10.4, planned). The same
+symbols from two venues are two rows, never one. The PC list filters by venue and by bar size.
+
 ```ts
 interface DatasetRow extends Dataset {                              // Dataset: Spec 30 section 6.10.7
+  kind: "venue" | "panel" | "import" | "sample";                  // planned: Spec 27 section 10.6
+  venues: { source: string; market: string }[];                   // [] for a sample or an unknown venue
   job: { id: string; percent: number; label: string } | null;     // PC: a running data job of this id
 }
 ```
 
+The venue label of a row: a `venue` row shows "binance spot-usdt"; a `panel` row shows "Panel:" and
+its venues ("Panel: dnse index, dnse futures"), or "Panel: 3 venues" when there are more than two; a
+`sample` row shows "Generated sample"; a row with no venue shows "Unknown venue".
+
 ```json
 {"items": [{"id": "sample_panel", "file": "sample_panel.parquet", "size_bytes": 293390, "modified": "2026-11-22T04:59:09Z",
-            "fingerprint": "0c632e6881ecf70c", "rows": 7500, "valid": true, "problems": [],
+            "fingerprint": "vt1:5d2f1c0b9a8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a392817065f4e",
+            "rows": 7500, "valid": true, "problems": [],
             "symbols": ["BNBUSDT", "BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"], "interval": "60m",
             "start": "2024-01-01T01:00:00Z", "end": "2024-03-03T12:00:00Z", "source": null, "market": null,
-            "refreshable": false, "live": false, "job": null},
-           {"id": "majors_1h", "file": "majors_1h.parquet", "size_bytes": 1840221, "modified": "2026-12-06T09:00:00Z",
-            "fingerprint": "a1b2c3d4e5f60718", "rows": 8736, "valid": true, "problems": [], "symbols": ["BTCUSDT", "ETHUSDT"],
-            "interval": "1h", "start": "2024-01-01T01:00:00Z", "end": "2024-06-30T00:00:00Z", "source": "binance",
-            "market": "crypto", "refreshable": true, "live": false,
-            "job": {"id": "j_4c2d", "percent": 37, "label": "ETHUSDT"}}]}
+            "refreshable": false, "live": false, "kind": "sample", "venues": [], "job": null},
+           {"id": "majors_60m", "file": "majors_60m.parquet", "size_bytes": 1840221, "modified": "2026-12-06T09:00:00Z",
+            "fingerprint": "vt1:0c632e6881ecf70c5d1e0b7a4f3c2b19e8d7c6b5a4938271605f4e3d2c1b0a99",
+            "rows": 8736, "valid": true, "problems": [], "symbols": ["BTCUSDT", "ETHUSDT"],
+            "interval": "60m", "start": "2024-01-01T01:00:00Z", "end": "2024-06-30T00:00:00Z", "source": "binance",
+            "market": "spot-usdt", "refreshable": true, "live": false, "kind": "venue",
+            "venues": [{"source": "binance", "market": "spot-usdt"}],
+            "job": {"id": "j_4c2d", "percent": 37, "label": "ETHUSDT"}},
+           {"id": "bybit_60m", "file": "bybit_60m.parquet", "size_bytes": 1838904, "modified": "2026-12-06T09:02:00Z",
+            "fingerprint": "vt1:7e1d2c3b4a5968778695a4b3c2d1e0f9e8d7c6b5a49382716f5e4d3c2b1a0f9e",
+            "rows": 8736, "valid": true, "problems": [], "symbols": ["BTCUSDT", "ETHUSDT"],
+            "interval": "60m", "start": "2024-01-01T01:00:00Z", "end": "2024-06-30T00:00:00Z", "source": "bybit",
+            "market": "spot-usdt", "refreshable": true, "live": false, "kind": "venue",
+            "venues": [{"source": "bybit", "market": "spot-usdt"}], "job": null}]}
 ```
 
 Empty: "No datasets. Download data or run `vth data sample`." (app: "No datasets on the PC.").
@@ -1031,33 +1053,77 @@ Source: `["data", "show", ID]` (`vt.data.show.v1`), `["data", "preview", ID, "--
 (`vt.data.preview.v1`), `["data", "stats", ID]` (`vt.data.stats.v1`); the app: [Spec 30](30_MOBILE_REMOTE.md)
 section 6.10.7.
 
+The header names the venue and the bar size ("binance spot-usdt, 60m"), as the list does (18.12). A
+**Venue** block lists the instruments: name, venue, vendor symbol, unit and scale. A panel lists
+every venue it holds, and its header says "Panel" ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md)
+section 10.4, planned). "How it was made" shows `recipe.origin`.
+
 ```ts
 interface DatasetDetailView {
-  dataset: DatasetShow;                              // Spec 30 section 6.10.7
+  dataset: DatasetShow & {                           // DatasetShow: Spec 30 section 6.10.7
+    kind: "venue" | "panel" | "import" | "sample";   // planned: Spec 27 section 10.6
+    venues: { source: string; market: string }[];
+    instruments: { name: string; source: string | null; market: string | null;
+                   vendor_symbol: string | null; unit: string | null; scale: number }[];
+    recipe: DatasetMeta | null;                      // the vt.dataset.v2 sidecar: Spec 27 section 10.5
+  };
   preview: Preview & { symbol: string | null; page: number };
   stats: DataStats | null;                           // null until loaded; it can take 30 s
 }
 ```
 
 ```json
-{"dataset": {"id": "sample_panel", "file": "sample_panel.parquet", "size_bytes": 293390, "modified": "2026-11-22T04:59:09Z",
-             "fingerprint": "0c632e6881ecf70c", "rows": 7500, "valid": true, "problems": [],
-             "symbols": ["BNBUSDT", "BTCUSDT"], "interval": "60m", "start": "2024-01-01T01:00:00Z", "end": "2024-03-03T12:00:00Z",
-             "source": null, "market": null, "refreshable": false, "live": false,
-             "columns": [{"name": "datetime", "dtype": "Datetime(time_unit='us', time_zone='UTC')"}, {"name": "close", "dtype": "Float64"}],
-             "recipe": null},
- "preview": {"columns": ["datetime", "symbol", "close"], "rows": [["2024-01-01T01:00:00Z", "BTCUSDT", 144.02]],
-             "total": 7500, "symbol": null, "page": 1},
- "stats": {"dataset": "sample_panel", "rows": 7500,
-           "columns": [{"name": "close", "dtype": "Float64", "nulls": 0, "mean": 272.2, "std": 93.4, "min": 113.21, "max": 462.95}],
-           "per_symbol": [{"symbol": "BNBUSDT", "rows": 1500, "start": "2024-01-01T01:00:00Z", "end": "2024-03-03T12:00:00Z",
-                           "first_close": 290.8, "last_close": 397.79, "min_close": 274.43, "max_close": 462.95, "mean_volume": 2903.9,
-                           "avg_value_traded": 1040159.5, "zero_volume_bars": 0, "volatility_per_bar": 0.0087,
-                           "max_drawdown": -0.2286, "gaps": 0, "largest_gap_seconds": 3600, "total_return": 0.3679}]}}
+{"dataset": {"id": "majors_60m", "file": "majors_60m.parquet", "size_bytes": 1840221, "modified": "2026-12-06T09:00:00Z",
+             "fingerprint": "vt1:0c632e6881ecf70c5d1e0b7a4f3c2b19e8d7c6b5a4938271605f4e3d2c1b0a99",
+             "rows": 8736, "valid": true, "problems": [], "symbols": ["BTCUSDT", "ETHUSDT"], "interval": "60m",
+             "start": "2024-01-01T01:00:00Z", "end": "2024-06-30T00:00:00Z", "source": "binance", "market": "spot-usdt",
+             "refreshable": true, "live": false, "kind": "venue", "venues": [{"source": "binance", "market": "spot-usdt"}],
+             "instruments": [{"name": "BTCUSDT", "source": "binance", "market": "spot-usdt", "vendor_symbol": "BTCUSDT",
+                              "unit": "USDT", "scale": 1},
+                             {"name": "ETHUSDT", "source": "binance", "market": "spot-usdt", "vendor_symbol": "ETHUSDT",
+                              "unit": "USDT", "scale": 1}],
+             "columns": [{"name": "datetime", "dtype": "Datetime(time_unit='ns', time_zone='UTC')"},
+                         {"name": "close", "dtype": "Float64"}],
+             "recipe": {"schema": "vt.dataset.v2", "id": "majors_60m", "kind": "venue", "source": "binance",
+                        "market": "spot-usdt", "interval": "60m", "timezone": "UTC", "unit": "USDT",
+                        "instruments": [{"name": "BTCUSDT", "source": "binance", "market": "spot-usdt",
+                                         "vendor_symbol": "BTCUSDT", "unit": "USDT", "scale": 1},
+                                        {"name": "ETHUSDT", "source": "binance", "market": "spot-usdt",
+                                         "vendor_symbol": "ETHUSDT", "unit": "USDT", "scale": 1}],
+                        "columns": [{"name": "datetime", "type": "Datetime(time_unit='ns', time_zone='UTC')", "from": null},
+                                    {"name": "close", "type": "Float64", "from": null}],
+                        "rows": 8736, "first": "2024-01-01T01:00:00Z", "last": "2024-06-30T00:00:00Z",
+                        "fingerprint": "vt1:0c632e6881ecf70c5d1e0b7a4f3c2b19e8d7c6b5a4938271605f4e3d2c1b0a99",
+                        "origin": {"type": "download",
+                                   "request": {"start": "2024-01-01T00:00:00Z", "end": "2024-06-30T00:00:00Z",
+                                               "symbols": ["BTCUSDT", "ETHUSDT"]},
+                                   "legs": [{"source": "binance", "market": "spot-usdt", "symbols": ["BTCUSDT", "ETHUSDT"],
+                                             "symbol_map": {}, "scale": null, "start": null}],
+                                   "skipped": [], "live": false},
+                        "created": "2026-12-06T08:40:00Z", "updated": "2026-12-06T09:00:00Z", "engine": "0.9.0"}},
+ "preview": {"columns": ["datetime", "symbol", "close"], "rows": [["2024-01-01T01:00:00Z", "BTCUSDT", 42283.58]],
+             "total": 8736, "symbol": null, "page": 1},
+ "stats": {"dataset": "majors_60m", "rows": 8736,
+           "columns": [{"name": "close", "dtype": "Float64", "nulls": 0, "mean": 29561.2, "std": 26681.9, "min": 2196.4,
+                        "max": 73577.4}],
+           "per_symbol": [{"symbol": "BTCUSDT", "rows": 4368, "start": "2024-01-01T01:00:00Z", "end": "2024-06-30T00:00:00Z",
+                           "first_close": 42283.58, "last_close": 62678.0, "min_close": 38706.3, "max_close": 73577.4,
+                           "mean_volume": 1530.2, "avg_value_traded": 85680000.0, "zero_volume_bars": 0,
+                           "volatility_per_bar": 0.0062, "max_drawdown": -0.2165, "gaps": 0, "largest_gap_seconds": 3600,
+                           "total_return": 0.4823}]}}
 ```
 
-States: an invalid dataset shows its `problems` above the preview; a symbol filter with no rows shows
-"No rows for `<symbol>`".
+The `columns` of the example are cut to two; a dataset has the seven of Spec 27 section 10.2.
+
+States:
+- An invalid dataset shows its `problems` above the preview.
+- A symbol filter with no rows shows "No rows for `<symbol>`".
+- A dataset with no venue shows "Unknown venue" in the header: an import made without a source and a
+  market, or a file copied into the data folder by hand.
+- The PC's Merge tab refuses, at the preview and before anything is written, a union that would join two
+  venues into one series. It shows the refusal verbatim under its inputs ("BTCUSDT is in binance
+  spot-usdt (majors_60m) and in bybit spot-usdt (bybit_60m). Give each a name with rename_map.") and opens
+  one prefix field per dataset, filled with the venue (`BINANCE_`, `BYBIT_`), sent as `rename_map`.
 
 ### 18.14 Download data (S-14, PC)
 
@@ -1074,13 +1140,17 @@ interface DownloadView {
 ```
 
 ```json
-{"source": "binance", "market": "crypto", "symbols": ["BTCUSDT", "ETHUSDT"], "interval": "1h",
- "from": "2024-01-01", "to": "2024-06-30", "name": "majors_1h",
+{"source": "binance", "market": "spot-usdt", "symbols": ["BTCUSDT", "ETHUSDT"], "interval": "60m",
+ "from": "2024-01-01", "to": "2024-06-30", "name": "majors_60m",
  "job": {"id": "j_4c2d", "state": "running", "percent": 37, "symbol": "ETHUSDT", "message": null}}
 ```
 
 States: the form validates with the rules of section 5.1 before it sends; a cancelled download leaves
 the dataset as it was and says so.
+
+The import form of the Datasets page (planned, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section
+10.4) gains two optional fields, **Source** and **Market**, sent as `--source` and `--market`; left
+empty, the dataset is listed with "Unknown venue".
 
 ### 18.15 OHLCV store (S-15, PC)
 
@@ -1089,16 +1159,23 @@ instrument dialog.
 
 ```ts
 interface OhlcvView {                                // the OhlcvCatalog of web/openapi.json
-  rows: number; markets: string[]; sources: string[]; intervals: string[];
+  rows: number;
+  markets: OhlcvCount[]; sources: OhlcvCount[]; intervals: OhlcvCount[];   // the filter pickers
   series: { market: string; source: string; symbol: string; instrument: string; interval: string;
             first: string; last: string; last_close: number | null; rows: number; scale: number | null }[];
 }
+
+interface OhlcvCount { value: string; rows: number; instruments: number }
 ```
 
 ```json
-{"rows": 1250000, "markets": ["crypto", "vn"], "sources": ["binance", "dnse"], "intervals": ["1h", "1d"],
- "series": [{"market": "crypto", "source": "binance", "symbol": "BTCUSDT", "instrument": "spot", "interval": "1h",
-             "first": "2023-01-01T01:00:00Z", "last": "2026-12-05T23:00:00Z", "last_close": 97350.1, "rows": 34000, "scale": null}]}
+{"rows": 1003516,
+ "markets": [{"value": "hose", "rows": 29400, "instruments": 30}, {"value": "spot-usdt", "rows": 974116, "instruments": 2}],
+ "sources": [{"value": "binance", "rows": 974116, "instruments": 2}, {"value": "dnse", "rows": 29400, "instruments": 30}],
+ "intervals": [{"value": "1d", "rows": 30076, "instruments": 32}, {"value": "1m", "rows": 973440, "instruments": 2}],
+ "series": [{"market": "spot-usdt", "source": "binance", "symbol": "BTCUSDT", "instrument": "BTCUSDT", "interval": "1m",
+             "first": "2026-01-01T00:01:00Z", "last": "2026-12-05T00:00:00Z", "last_close": 97350.1, "rows": 486720,
+             "scale": null}]}
 ```
 
 Empty: "The OHLCV store is empty. Sync a market from Datasets."
@@ -1166,7 +1243,7 @@ interface PaperView {
 Empty: "No paper session. Start one from Alpha Studio or with `vth paper start`." (app: "No paper
 session on the PC."). `pending_control` shows "Stopping..." until `control_state` changes.
 
-### 18.18 Connectors and accounts (S-18)
+### 18.18 Account center: connectors and accounts (S-18)
 
 Source: `["connectors", "list"]` (`vt.connectors.list.v1`) and `["connectors", "accounts"]`
 (`vt.connectors.accounts.v1`, `{"accounts": AccountView[]}`). The status badge is the one rule of
@@ -1205,8 +1282,8 @@ interface ConnectorsView {
                "authenticated_at": "2026-12-05T09:12:00Z", "updated_at": "2026-12-05T09:12:00Z"}]}
 ```
 
-Empty: "No connector accounts. Add one on the PC: Connectors, Add account." (the app hides the tab
-when there is none, as built). Money values are strings (D5 of Spec 33) and are shown as given,
+Empty: "No accounts yet. Add one on the PC: Accounts, Add account." (the app hides the tab when
+there is none, as built; on the PC the account center below still lists every venue). Money values are strings (D5 of Spec 33) and are shown as given,
 never re-rounded.
 
 **Sandbox and live connectors** (planned, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12): each
@@ -1217,6 +1294,137 @@ connector package at the PC's terminal". Every account row and the account detai
 or **Live** badge, in words, never by colour alone. The add form has no environment choice: the
 connector decides it. States: the dialog's list loads with the connectors; a failed `connectors add`
 shows its `problems` under the fields.
+
+**Account center** (planned, [D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 33](33_LIVE_CONNECTORS.md)
+section 15). The screen lists every venue in two groups, **Stock brokers** and then **Crypto
+exchanges**, each venue as a card marked **Connected** or **Not connected**. It is built from the same
+two commands:
+- `connectors list`, with its additive `venues` array (Spec 33 section 15.5) and the connector fields
+  `kind`, `venue`, `installed` and `install` ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12.3);
+- `connectors accounts`, joined to a venue through its connector's `venue`.
+
+No new command is sent, so the tablet and the phone read the account center too
+([Spec 30](30_MOBILE_REMOTE.md) section 4.1).
+
+```ts
+type VenueGroup = "stock_brokers" | "crypto_exchanges";
+type Capability = "yes" | "later" | "no";
+
+interface AccountCenterView {
+  groups: VenueGroupView[];          // always both groups, stock brokers first
+  accounts: number;                  // accounts of every venue; 0 is the empty state
+}
+
+interface VenueGroupView {
+  group: VenueGroup;
+  label: string;                     // "Stock brokers", "Crypto exchanges"
+  connected: number;                 // the group header shows "1 of 4 connected"
+  venues: VenueCard[];               // connected first, then built, then planned; by name within each
+}
+
+interface VenueCard {
+  venue: string;                     // "alpaca"
+  name: string;                      // "Alpaca Markets"
+  region: string;
+  state: "connected" | "not_connected";
+  reason: "planned" | "needs_auth" | "not_installed" | "no_account" | null;   // null when connected
+  connected_env: ("SANDBOX" | "LIVE")[];   // the environments of its connected accounts
+  sandbox: ConnectorSlot | null;     // null: the venue has no test environment
+  live: ConnectorSlot;
+  capabilities: { spot: Capability; perpetual: Capability; margin: Capability; short: Capability };
+  market_data: { source: string | null; public: boolean };
+  accounts: { key: string; account: string; environment: "SANDBOX" | "LIVE";
+              status: "needs_auth" | "ready" | "halted" | "live" }[];   // the full rows: ConnectorsView
+}
+
+interface ConnectorSlot {
+  id: string;                        // "alpaca-sandbox", "alpaca"
+  environment: "SANDBOX" | "LIVE";
+  built: boolean;                    // false while the venue is planned
+  installed: boolean;                // false for a live connector whose package is missing
+  install: string | null;            // what to install at the PC's terminal, when not installed
+}
+```
+
+The state of a card:
+- **Connected:** at least one account of the venue is `ready`, `live` or `halted`. A halted account
+  keeps its venue connected and shows **Halted** on its row.
+- **Not connected**, with the first reason that applies:
+  - `planned`: the venue's connectors are not built. The card shows "Planned" and no add action.
+  - `needs_auth`: the venue has accounts and every one needs a sign-in. The card shows "Sign in again",
+    which opens the account on the PC.
+  - `not_installed`: no account, no sandbox connector, and the live connector is not installed. The card
+    shows "Install the connector package at the PC's terminal".
+  - `no_account`: no account yet. The PC shows **Add account**, which opens the Add account dialog with
+    this venue chosen; the tablet and the phone show "Add it on the PC".
+
+A card shows its connected environments as **Sandbox** and **Live** badges and its capabilities as
+words ("Spot", "Perpetuals later"; a `no` is left out), never by colour alone. Its market data line
+names the vth source ("Market data: bitget") or says "No public market data in vth". A card with no
+sandbox says "No test environment: live only". Opening a card lists its accounts; opening an account
+opens S-19.
+
+A full example (one card per reason; the screen lists all ten venues of Spec 33 section 15.1):
+
+```json
+{"accounts": 4,
+ "groups": [
+  {"group": "stock_brokers", "label": "Stock brokers", "connected": 1, "venues": [
+    {"venue": "dnse", "name": "DNSE", "region": "Vietnam", "state": "connected", "reason": null, "connected_env": ["SANDBOX"],
+     "sandbox": {"id": "dnse-sandbox", "environment": "SANDBOX", "built": true, "installed": true, "install": null},
+     "live": {"id": "dnse", "environment": "LIVE", "built": true, "installed": false, "install": "vector-trading-connectors"},
+     "capabilities": {"spot": "yes", "perpetual": "no", "margin": "later", "short": "later"},
+     "market_data": {"source": "dnse", "public": true},
+     "accounts": [{"key": "dnse-sandbox:main", "account": "main", "environment": "SANDBOX", "status": "ready"}]},
+    {"venue": "ssi", "name": "SSI", "region": "Vietnam", "state": "not_connected", "reason": "not_installed", "connected_env": [],
+     "sandbox": null,
+     "live": {"id": "ssi", "environment": "LIVE", "built": true, "installed": false, "install": "vector-trading-connectors"},
+     "capabilities": {"spot": "yes", "perpetual": "no", "margin": "later", "short": "later"},
+     "market_data": {"source": "vietnam", "public": true}, "accounts": []},
+    {"venue": "alpaca", "name": "Alpaca Markets", "region": "United States", "state": "not_connected", "reason": "planned",
+     "connected_env": [],
+     "sandbox": {"id": "alpaca-sandbox", "environment": "SANDBOX", "built": false, "installed": false, "install": null},
+     "live": {"id": "alpaca", "environment": "LIVE", "built": false, "installed": false, "install": null},
+     "capabilities": {"spot": "yes", "perpetual": "no", "margin": "later", "short": "later"},
+     "market_data": {"source": null, "public": false}, "accounts": []}]},
+  {"group": "crypto_exchanges", "label": "Crypto exchanges", "connected": 1, "venues": [
+    {"venue": "binance", "name": "Binance", "region": "global", "state": "connected", "reason": null,
+     "connected_env": ["SANDBOX", "LIVE"],
+     "sandbox": {"id": "binance-sandbox", "environment": "SANDBOX", "built": true, "installed": true, "install": null},
+     "live": {"id": "binance", "environment": "LIVE", "built": true, "installed": true, "install": null},
+     "capabilities": {"spot": "yes", "perpetual": "later", "margin": "later", "short": "later"},
+     "market_data": {"source": "binance", "public": true},
+     "accounts": [{"key": "binance-sandbox:main", "account": "main", "environment": "SANDBOX", "status": "ready"},
+                  {"key": "binance:main", "account": "main", "environment": "LIVE", "status": "halted"}]},
+    {"venue": "bybit", "name": "Bybit", "region": "global", "state": "not_connected", "reason": "no_account", "connected_env": [],
+     "sandbox": {"id": "bybit-sandbox", "environment": "SANDBOX", "built": true, "installed": true, "install": null},
+     "live": {"id": "bybit", "environment": "LIVE", "built": true, "installed": true, "install": null},
+     "capabilities": {"spot": "yes", "perpetual": "later", "margin": "later", "short": "later"},
+     "market_data": {"source": "bybit", "public": true}, "accounts": []},
+    {"venue": "okx", "name": "OKX", "region": "global", "state": "not_connected", "reason": "needs_auth", "connected_env": [],
+     "sandbox": {"id": "okx-sandbox", "environment": "SANDBOX", "built": true, "installed": true, "install": null},
+     "live": {"id": "okx", "environment": "LIVE", "built": true, "installed": true, "install": null},
+     "capabilities": {"spot": "yes", "perpetual": "later", "margin": "later", "short": "later"},
+     "market_data": {"source": "okx", "public": true},
+     "accounts": [{"key": "okx-sandbox:demo", "account": "demo", "environment": "SANDBOX", "status": "needs_auth"}]},
+    {"venue": "htx", "name": "HTX", "region": "global", "state": "not_connected", "reason": "planned", "connected_env": [],
+     "sandbox": null,
+     "live": {"id": "htx", "environment": "LIVE", "built": false, "installed": false, "install": null},
+     "capabilities": {"spot": "yes", "perpetual": "later", "margin": "later", "short": "later"},
+     "market_data": {"source": "htx", "public": true}, "accounts": []}]}]}
+```
+
+States of the account center:
+
+| State | When | Shows |
+|---|---|---|
+| `loading` | the two commands run and nothing is cached | the two group headers and a skeleton card per venue of the last answer (ten the first time) |
+| `empty` | both commands succeeded and `accounts` is 0 | every venue card, all Not connected, under the text "No accounts yet. Add one on the PC: Accounts, Add account." The PC's one primary action is **Add account**. The app keeps hiding the tab when there is no account (as built), so it never shows this state |
+| `error` | either command failed | the `ErrorView` of section 17.2; when only `connectors accounts` failed, the cards stay with no state and the error sits above them |
+| `full` | at least one account | the example above |
+
+The Connected and Not connected words come from the two answers on every refresh. A venue that was
+connected and is now `needs_auth` changes its words with no alert.
 
 ### 18.19 Account detail with halt (S-19)
 
@@ -1426,7 +1634,7 @@ interface JobRow {
 ```
 
 ```json
-{"items": [{"id": "j_4c2d", "kind": "data_fetch", "label": "majors_1h: ETHUSDT", "state": "running", "progress": 37,
+{"items": [{"id": "j_4c2d", "kind": "data_fetch", "label": "majors_60m: ETHUSDT", "state": "running", "progress": 37,
             "started": "2026-12-06T09:00:00Z", "finished": null, "error": null, "link": null},
            {"id": "j_3b1a", "kind": "backtest", "label": "mom_demo on sample_panel", "state": "succeeded", "progress": 100,
             "started": "2026-12-06T08:58:00Z", "finished": "2026-12-06T08:58:01Z", "error": null, "link": "/runs/r_67341871"}]}
@@ -1659,6 +1867,8 @@ offers Alpha or Hedge; Hedge picks the alpha leg, the ratio and one symbol of th
 | Shell | `web/src/components/Layout.tsx` (rail groups, tab strip, status bar), new `web/src/components/workspace/` (tabs, panes, panel, palette, `useWorkspace`) | 13, 14, 18.1, 18.31 |
 | New PC screens | `web/src/pages/Devices.tsx`, `web/src/pages/Settings.tsx`, routes in `web/src/main.tsx` | 13.3, 18.28, Spec 30 section 12.7 |
 | Account halt | `web/src/pages/Connectors.tsx` and its components; `apps/mobile/src/features/connectors/AccountDetail.tsx` | 18.19 |
+| Account center | `web/src/pages/Connectors.tsx` (the two venue groups, the cards, Add account with a venue chosen); `apps/mobile/app/(tabs)/connectors.tsx` and `apps/mobile/src/features/connectors/` (the same groups, read only) | 18.18 |
+| Datasets by venue | `web/src/pages/Datasets.tsx` (venue label, filters, import fields), `web/src/pages/DatasetView.tsx` (venue block, merge refusal and prefixes); `apps/mobile/src/features/data/` (venue label) | 18.12, 18.13 |
 | Tokens | `web/src/styles.css` (unchanged values), `apps/mobile/src/theme/tokens.ts` (mapped to the same values) | 16 |
 | App layout | `apps/mobile/app/(tabs)/_layout.tsx` (rail at 700 pt), list and detail screens, the chat side panel | 15 |
 | Pairing | Spec 30 section 12.9 | - |
@@ -1688,3 +1898,9 @@ offers Alpha or Hedge; Hedge picks the alpha leg, the ratio and one symbol of th
   (sections 18.9 and 18.33).
 - [ ] Every account shows a Sandbox or Live badge in words; Add account groups the sandbox and the
   live connectors and disables a live connector that is not installed (section 18.18).
+- [ ] The account center lists every venue of Spec 33 section 15.1 in two groups, stock brokers and
+  crypto exchanges, each card Connected or Not connected with its reason in words; the tablet and
+  the phone show it without an add action (section 18.18).
+- [ ] Every dataset row and detail names its venue and bar size; two venues are never shown as one
+  series, and the Merge tab shows the refusal of a union across venues with its prefix fields
+  (sections 18.12 and 18.13).

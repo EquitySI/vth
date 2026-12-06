@@ -314,7 +314,7 @@ A profile gains the field `kind`. Every other field of section 2 keeps its meani
 | `settlement_days` | `stock` | int | yes | 0 to 5 | T+n: sold cash becomes usable, and bought shares become sellable, `n` trading days of the profile's calendar after the fill |
 | `sell_tax_bps` | `stock` | float | yes | `>= 0`; write `0` when there is none | Tax on the value of every sell, in basis points, paid in the profile currency |
 | `allow_short` | `stock` | bool | yes | must be `false` (version 1 of books) | Short stock needs borrow, which has no data yet ([Q-22](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
-| `contract_multiplier` | `future` | float | yes | `> 0` | Currency per 1.0 of price per contract |
+| `contract_multiplier` | `future` | float | yes | `> 0` | Currency per 1.0 of price per contract. The leg's dataset stores prices unscaled (`scale` 1, in points for VN30 futures; [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10.3), so the multiplier counts once |
 | `initial_margin_pct` | `future` | float | yes | `> 0` and `<= 1` | Margin needed to open, as a fraction of `abs(qty) * price * contract_multiplier` |
 | `maintenance_margin_pct` | `future` | float | yes | `> 0` and `<= initial_margin_pct` | Below it the leg is in shortfall ([Spec 10](10_BACKTEST_ENGINE.md) section 13.4) |
 | `fee_per_contract` | `future` | float | no, default `0` | `>= 0` | Fee per contract traded, in the profile currency, added to the `taker_fee_bps` fee |

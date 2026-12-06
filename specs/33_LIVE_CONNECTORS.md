@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. |
+| **Status** | Ready. Authoritative contract for the `Connector` protocol. A change needs a CCR (section 12). Section 14 is planned, not built: what is missing for live trading and the order of work ([D-110](24_DECISIONS_AND_OPEN_QUESTIONS.md)); it changes no contract. Section 15 is planned, not built: Alpaca Markets, Interactive Brokers, Bitget, Gate.io and HTX, Bybit's derivatives, and the venue table of the account center ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/connectors/` (`models.py`, `errors.py`, `base.py`, `registry.py`, `fake.py`, `contract.py`), `vector_trading/connectors/venues/**` (the core sandbox halves), `tests/python/test_connector_contract.py`, `tests/python/test_venue_halves.py` |
 | **Amends** | [Spec 15](15_PAPER_TRADING.md) section 10 (the "custom broker" is this `Connector`), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (one Python carve-out) |
@@ -819,3 +819,191 @@ Run by a person, at the PC, during the venue's trading hours, one venue at a tim
 
 The person records the date, the venue, the caps and each step's outcome, with no key, account number
 or order id of the venue, in the venue notes of the connector package.
+
+## 15. More brokers and exchanges (planned, issue #583)
+
+> Planned ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. Every venue here follows the split of
+> [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12: a sandbox connector in vth when the venue has a test
+> environment, and the live connector in the connector package. The venue facts below come from each venue's
+> public documentation, read on 2026-12-06. Each venue's sandbox proof (step 1 of 14.3) checks them
+> again before any code depends on them.
+
+### 15.1 The venues and their groups
+
+The account center ([Spec 16](16_WEB_UI.md) section 18.18) shows every venue in one of two groups.
+
+| Group | Venue | Live connector | Sandbox connector | Region | State on 2026-12-06 |
+|---|---|---|---|---|---|
+| Stock brokers | DNSE | `dnse` | `dnse-sandbox` | Vietnam | built (14.1) |
+| Stock brokers | SSI | `ssi` | none: no test host | Vietnam | built, live only |
+| Stock brokers | Alpaca Markets | `alpaca` | `alpaca-sandbox` | United States | planned |
+| Stock brokers | Interactive Brokers | `ibkr` | `ibkr-sandbox` | many markets | planned |
+| Crypto exchanges | Binance | `binance` | `binance-sandbox` | global | built |
+| Crypto exchanges | OKX | `okx` | `okx-sandbox` | global | built |
+| Crypto exchanges | Bybit | `bybit` | `bybit-sandbox` | global | built, spot |
+| Crypto exchanges | Bitget | `bitget` | `bitget-sandbox` | global | planned |
+| Crypto exchanges | Gate.io | `gate` | `gate-sandbox` | global | planned |
+| Crypto exchanges | HTX | `htx` | none: no test environment | global | planned |
+
+Bybit spot is already built (14.1). What this section adds for Bybit is its perpetuals and margin, after the derivatives CCR (15.3).
+
+### 15.2 Each venue
+
+**Test environment.** The sandbox connector reaches only the hosts in the last column ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12.5, rule 2).
+
+| Venue | Test environment | How vth reaches it | Sandbox connector's only hosts |
+|---|---|---|---|
+| `alpaca` | Paper trading: simulated fills with virtual money, its own host and its own paper keys | REST; live is `api.alpaca.markets` | `paper-api.alpaca.markets` |
+| `ibkr` | The paper account, with its own login, opened in IB Gateway or Trader Workstation on the PC | The TWS API socket on loopback: IB Gateway port 4002 or Workstation port 7497 for paper (live: 4001 and 7496) | loopback (`127.0.0.1`, `::1`), and the paper account check of 15.4 |
+| `bybit` | Demo trading: virtual funds on the production system, with keys made in demo mode on the main site (built, 14.1). Bybit's separate testnet is not used | REST | `api-demo.bybit.com` |
+| `bitget` | Demo trading: a demo API key, with the header `paptrading: 1` on every request | REST on the production host, a host shared by both environments, like OKX | `api.bitget.com`, only with the marker |
+| `gate` | The testnet of API v4, with keys issued for the testnet | REST; live is `api.gateio.ws` | `api-testnet.gateapi.io` |
+| `htx` | none published | - | no sandbox connector, like `ssi` |
+
+**Account and credential fields.** These are the `FieldSpec` rows that `vth connectors add` asks for (section 3).
+Secrets are stored encrypted (D7) and never shown again.
+
+| Venue | Fields (`name`: `kind`) | Notes |
+|---|---|---|
+| `alpaca` | `api_key`: text, label "API key ID"; `api_secret`: secret | Paper keys and live keys differ, and each works only on its own host |
+| `ibkr` | `host`: text, loopback only; `port`: text, digits; `client_id`: text, digits; `account_id`: text | No secret. vth never sees the IBKR user name, password or second factor: the person logs in to the gateway, which stays on the PC |
+| `bybit` | `api_key`: text; `api_secret`: secret | Built (14.1) |
+| `bitget` | `api_key`: text; `api_secret`: secret; `passphrase`: secret | A demo key works only with the demo marker |
+| `gate` | `api_key`: text; `api_secret`: secret | Requests are signed with HMAC-SHA512 |
+| `htx` | `api_key`: text, label "Access key"; `api_secret`: secret, label "Secret key" | Requests are signed with HMAC-SHA256 |
+
+The fields of `ibkr-sandbox`, as `vth connectors show ibkr-sandbox` returns them:
+
+```json
+{"fields": [
+  {"name": "host", "label": "Gateway host", "kind": "text", "required": true, "secret": false,
+   "pattern": "^(127\\.0\\.0\\.1|::1)$", "help": "This PC, where IB Gateway or Trader Workstation runs.", "placeholder": "127.0.0.1"},
+  {"name": "port", "label": "Gateway port", "kind": "text", "required": true, "secret": false,
+   "pattern": "^[0-9]{2,5}$", "help": "4002 for IB Gateway or 7497 for Trader Workstation, logged in to the paper account.", "placeholder": "4002"},
+  {"name": "client_id", "label": "Client id", "kind": "text", "required": true, "secret": false,
+   "pattern": "^[0-9]{1,9}$", "help": "A number no other program uses on this gateway.", "placeholder": "17"},
+  {"name": "account_id", "label": "Paper account id", "kind": "text", "required": true, "secret": false,
+   "pattern": "^[A-Z0-9]{4,16}$", "help": "The paper account the gateway is logged in to.", "placeholder": ""}]}
+```
+
+**Capabilities.** Each cell is one of four values:
+- **Built:** a built connector supports it today (14.1).
+- **v1:** the first connector supports it, with MARKET and LIMIT orders (section 3).
+- **Later:** the venue offers it; vth adds it only after the derivatives CCR (step 5 of 14.3).
+- **No:** the venue does not offer it.
+
+The four built venues are listed too, because the account center shows every venue.
+
+| Venue | Spot or cash stocks | Perpetuals | Margin | Short |
+|---|---|---|---|---|
+| `dnse` | Built: Vietnamese stocks | No (VN30 futures are dated: later) | Later | Later (by selling VN30 futures) |
+| `ssi` | Built: Vietnamese stocks | No (VN30 futures are dated: later) | Later | Later (by selling VN30 futures) |
+| `alpaca` | v1: US stocks and ETFs | No | Later (a margin account) | Later (a margin account, easy-to-borrow stocks) |
+| `ibkr` | v1: stocks and ETFs of the markets the account may trade | No (dated futures and options: later) | Later | Later |
+| `binance` | Built | Later (USDT-margined) | Later | Later |
+| `okx` | Built | Later (USDT-margined swaps) | Later | Later |
+| `bybit` | Built | Later (USDT linear) | Later | Later |
+| `bitget` | v1 | Later (USDT-margined) | Later | Later |
+| `gate` | v1 | Later (USDT-settled) | Later | Later |
+| `htx` | v1 | Later (USDT-margined) | Later | Later |
+
+**Public market data.** A source follows Spec 27 sections 3 and 6c and the one format of its section 10.
+
+| Venue | Public bars | Source in vth |
+|---|---|---|
+| `dnse` | Public charts, no key | Built: `dnse` (section 6b of Spec 27) |
+| `ssi` | Public charts of its price board, no key | Built: `vietnam` |
+| `alpaca` | Historical crypto bars without a key; stock bars need the account's keys (the free plan serves the IEX feed) | None. vth's sources send no key ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 6c); stock data is [Q-28](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
+| `ibkr` | None: data comes only through a logged-in gateway with market data subscriptions | None |
+| `binance` | Public klines, no key | Built: `binance` |
+| `okx` | Public candles, no key | Built: `okx` |
+| `bybit` | Public klines, no key | Built: `bybit` (`spot-usdt`, `perp-usdt`) |
+| `bitget` | Public candles, no key (`/api/v2/spot/market/candles`, `/api/v2/mix/market/candles`) | Planned: `bitget` |
+| `gate` | The public candlesticks of API v4, no key | Planned: `gate` |
+| `htx` | Public klines, no key (`/market/history/kline` on `api.huobi.pro`) | Planned: `htx` |
+
+Each new source has the markets `spot-usdt` and `perp-usdt`, serves `1m` and `1d`, and adds `.PERP` where the venue's ids do not
+mark a perpetual. Its card writes its hosts, requests and what it sends into Spec 27 section 6c, with
+recorded fixtures.
+
+### 15.3 Order of work
+
+This starts after step 2 of 14.3 has passed for the five built venues (the rule at the end of 14.3).
+Every step of 14.3 applies to each new venue in turn: sandbox proof, supervised first live order, live
+session, screens.
+
+| Order | Venue | Why here |
+|---|---|---|
+| A | `bitget`, then `gate` (spot) | The same shape as the built crypto venues: signed REST, a sandbox the connector reaches alone, and public data, so research, paper and live trading use the venue's own prices ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
+| B | `alpaca` (stocks) | The cleanest sandbox: its own host and its own keys. It adds US sessions and a US stock profile |
+| C | `ibkr` (stocks) | The broadest venue but the hardest to run: a gateway the person keeps logged in on the PC, a socket protocol, a client library ([Q-27](24_DECISIONS_AND_OPEN_QUESTIONS.md)) and no public data |
+| D | `htx` (spot) | No sandbox: like `ssi`, it is proven last, with reads before orders (15.4) |
+| E | Perpetuals and margin: `bybit` first, then the venues already proven | Only after the derivatives CCR (step 5 of 14.3) |
+
+### 15.4 Safety for these venues
+
+Rules 1 to 8 of 14.4 apply to every venue. In addition:
+
+1. **Hosts by connector.** Each sandbox connector reaches only the hosts of 15.2. `bitget-sandbox` sends
+   `paptrading: 1` on every request, and its base refuses a request without it. A live connector never
+   sends a sandbox marker (C13).
+2. **The IBKR paper account.** `ibkr-sandbox` connects only to loopback. It sends nothing unless the
+   gateway's list of managed accounts is exactly the `account_id` the person entered, and that id has the
+   form of a paper account. In practice IBKR paper ids start with `DU`; the sandbox proof confirms this
+   before code depends on it. Otherwise the connector refuses with `CONNECTOR_CONFIG` before any order,
+   and `ibkr` (live) refuses an id of the paper form.
+3. **No sandbox: reads first.** `htx`, like `ssi`, is first run with live keys whose trading permission is
+   off: account, instruments, quotes, open orders and fills. Only then does the runbook of 14.5 run, with
+   the caps of rule 5 of 14.4.
+4. **Keys per environment.** Alpaca, Bybit, Bitget and Gate issue separate keys for their test
+   environment. A connector stores only its own environment's keys. When a venue rejects a key, `vth
+   connectors doctor` reports it for that connector; the key is never tried on another host.
+5. **No IBKR password in vth.** vth stores no IBKR user name, password or second factor.
+6. **Derivatives wait for their CCR.** Until the CCR of step 5 of 14.3 is accepted, a connector lists spot
+   or cash instruments only, and no perpetual, margin or short order is built.
+
+### 15.5 The venue table
+
+`venues.VENUES` (new, data in vth) has one row per venue, with these fields:
+- `venue`, `name`, `group` (`stock_brokers` or `crypto_exchanges`) and `region`;
+- `sandbox`: the sandbox connector id, or `null`;
+- `live`: the live connector id;
+- `state`: `built` or `planned`;
+- `capabilities`: `spot`, `perpetual`, `margin` and `short`, each `yes` (Built or v1 in 15.2), `later` or `no`;
+- `market_data`: the vth source id or `null`, and `public`.
+
+The card that builds the account center adds all ten rows, the planned venues with `state: planned`, and
+each venue's card sets its own row to `built`. `vth connectors list` returns the table as an additive
+`venues` array of `vt.connectors.list.v1`. The account center and the phone read it with commands they
+may already call ([Spec 30](30_MOBILE_REMOTE.md) section 4.1), so no new command reaches the phone.
+
+```json
+{"venues": [
+  {"venue": "alpaca", "name": "Alpaca Markets", "group": "stock_brokers", "region": "United States",
+   "sandbox": "alpaca-sandbox", "live": "alpaca", "state": "planned",
+   "capabilities": {"spot": "yes", "perpetual": "no", "margin": "later", "short": "later"},
+   "market_data": {"source": null, "public": false}},
+  {"venue": "htx", "name": "HTX", "group": "crypto_exchanges", "region": "global",
+   "sandbox": null, "live": "htx", "state": "planned",
+   "capabilities": {"spot": "yes", "perpetual": "later", "margin": "later", "short": "later"},
+   "market_data": {"source": "htx", "public": true}}]}
+```
+
+### 15.6 What each venue's card builds
+
+- **In vth:**
+  - `vector_trading/connectors/venues/<venue>/` (`wire.py`, the base class, `sandbox.py`) and recorded fixtures;
+  - its row of `venues.VENUES` set to `built`, and its live id in `KNOWN_LIVE` once the live connector ships;
+  - a source in `vector_trading/services/sources/<venue>.py` when the venue has public data;
+  - a profile when no built profile fits (a US stock profile for `alpaca` and `ibkr`).
+- **In the connector package:** the live connector, which subclasses the same base, its fixtures and its venue notes.
+
+### 15.7 Tests
+
+- `tests/python/test_venue_halves.py`: every row of `venues.VENUES` has a group; its sandbox id ends with
+  `-sandbox` or is `null`; its live id is in `KNOWN_LIVE`.
+- `tests/cli/test_connectors.py`: the `venues` array of `connectors list`.
+- Per venue:
+  - the contract suite (section 9) on recorded fixtures;
+  - a request aimed at the live host is refused with no socket;
+  - for `ibkr-sandbox`, a fake gateway that reports another account, or two accounts, gets no order.

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Sections 1 to 4 are the contract of the profile folder (layout 2) and of the automatic migration; sections 5 to 7 are the commands, templates and shared skills; section 8 is the settings popup and new bot from a template. Section 9 is planned, not built: the dock as the base of the workspace on every device ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| **Status** | Ready. Sections 1 to 4 are the contract of the profile folder (layout 2) and of the automatic migration; sections 5 to 7 are the commands, templates and shared skills; section 8 is the settings popup and new bot from a template. Section 9 is planned, not built: the dock as the base of the workspace on every device ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and in section 9.7 the page context of the account center and of datasets by venue ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | **Milestone** | M4 |
 | **Code** | `vector_trading/services/bots/` (`paths.py`, `layout.py` new, `instructions.py`, `content.py`, `store.py`, `defaults.py`, `builtin.py`) |
 | **Amends** | [Spec 31](31_BOT_MODE.md) sections 2.1, 2.5, 2.7, 2.8, 3.2, 4.4 and 6.2 (each marked "amended by Spec 39" there) and [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 6.3 (the platform texts of section 2.4 here replace the texts and the layout of the generated file) |
@@ -835,3 +835,32 @@ interface DockView {
 
 None new. The dock sends what section 9.2.2 of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) lists, and the
 tablet panel sends the argv the app's bot chat screen already sends.
+
+### 9.7 Page context of the account center and of datasets (planned, issue #583)
+
+The page context is what `chat send --context-url` reads for the address of the focused tab
+(`vector_trading/services/chat/page_context.py`). Two screens change with
+[D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md) and [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md):
+
+- **Account center** (`/connectors`, [Spec 16](16_WEB_UI.md) section 18.18). It gets no reader. Its
+  context stays `kind: "page"` with the address only, and the `account` query key is not kept, so a
+  turn sent from it carries no account key, balance, venue state or credential. The context card shows
+  the address only.
+- **Datasets** (`/datasets/<id>`, Spec 16 section 18.13). The dataset reader keeps its lines and adds
+  `kind`, `market` and the dataset's venues (`venues: binance spot-usdt`), so a bot knows whose prices it
+  is asked about. These are names the list already shows; no price, row or file path is added.
+
+No `connectors` command is added to the bot, head or Father scopes ([Spec 31](31_BOT_MODE.md) section 5):
+a bot reads the account center only as the address of the page.
+
+| Page | Kind | Lines sent | Query keys kept |
+|---|---|---|---|
+| `/connectors`, `/connectors?account=<key>` | `page` | `url: /connectors`, `kind: page` | none |
+| `/datasets/majors_60m` | `dataset` | as today, plus `kind: venue`, `market: spot-usdt`, `venues: binance spot-usdt` | none |
+
+Tests (`tests/python/test_page_context.py`): `/connectors?account=binance:main` resolves to
+`url: /connectors` with no account line; a dataset's context names its venues, and a panel's names each
+venue.
+
+Outbound data: the three lines the dataset reader adds are the only new data a turn can carry. They go
+where the dataset's lines go today, to the harness of the session (section 9.6).

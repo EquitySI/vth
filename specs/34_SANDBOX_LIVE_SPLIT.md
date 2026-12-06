@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Replaces D3 of [Spec 33](33_LIVE_CONNECTORS.md) and amends its sections 1, 6, 7, 9, 10 and 13. A change needs a CCR (section 11). Section 12 is planned, not built: sandbox connectors become their own connectors ([D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| **Status** | Ready. Replaces D3 of [Spec 33](33_LIVE_CONNECTORS.md) and amends its sections 1, 6, 7, 9, 10 and 13. A change needs a CCR (section 11). Section 12 is planned, not built: sandbox connectors become their own connectors ([D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and section 12.7 adds the sandbox connectors of the new venues ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | **Milestone** | M6 |
 | **Code** | `vector_trading/connectors/venues/` (`__init__.py`, `<venue>/{wire,base,sandbox,testing}.py`, `<venue>/fixtures/`), `docs/venue-template/`, `scripts/render_venue_template.py` |
 | **Amends** | [Spec 33](33_LIVE_CONNECTORS.md) D3 (replaced by D13), [Spec 19](19_CODING_RULES.md) section 3 and [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 (the carve-out widens to sandbox halves) |
@@ -472,3 +472,24 @@ the audit and changes the order id prefix, the reasons section 2.1 gave against 
 - `tests/python/test_connector_service.py`: `add --env` that disagrees with the connector; the legacy
   alias resolves an old `SANDBOX` document and refuses a new one.
 - `tests/cli/test_connectors.py`: `kind`, `venue`, `installed` in `list` and `show`; `tests/python/test_connector_registry.py`: the id rule at registration.
+
+### 12.7 The venues of D-116
+
+[D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md) adds venues on the same split ([Spec 33](33_LIVE_CONNECTORS.md)
+section 15):
+
+| Venue | Sandbox connector (vth) | Its only hosts | Live connector (package) |
+|---|---|---|---|
+| Alpaca Markets | `alpaca-sandbox` | `paper-api.alpaca.markets` | `alpaca` |
+| Interactive Brokers | `ibkr-sandbox` | loopback (`127.0.0.1`, `::1`), with the paper account check of Spec 33 section 15.4 | `ibkr` |
+| Bitget | `bitget-sandbox` | `api.bitget.com` with `paptrading: 1` on every request | `bitget` |
+| Gate.io | `gate-sandbox` | `api-testnet.gateapi.io` | `gate` |
+| HTX | none: no test environment | - | `htx` |
+
+`KNOWN_LIVE` gains `alpaca`, `ibkr`, `bitget`, `gate` and `htx`, each when its venue's live connector ships,
+so a planned venue is never listed as a connector to install. `LEGACY_SANDBOX` gains nothing, because
+these venues have no account made before the split. A sandbox connector's hosts are data in its
+class, checked by the base before any socket opens (12.5, rule 2). The contract suite also sends a request
+aimed at the venue's live host and expects `CONNECTOR_CONFIG` with no socket. The Add account dialog lists
+the new sandbox connectors under **Sandbox (test money)** and their live connectors under **Live (real
+money)**, as in 12.3.

@@ -1567,6 +1567,11 @@ Real output (`vt.data.list.v1` item; `vt.data.show.v1` adds `columns` and `recip
  "recipe":null}
 ```
 
+This sample came from an older build. The code now prints `fingerprint` as `vt1:` plus 64 hex digits
+and `modified` in UTC with `Z`, to the second. The planned dataset format adds `kind` and `venues` to
+each item, stores `datetime` in nanoseconds and makes `recipe` the `vt.dataset.v2` sidecar
+([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10).
+
 Real output (`vt.data.preview.v1`, `--limit 2`):
 
 ```json
