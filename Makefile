@@ -1,4 +1,4 @@
-.PHONY: install format lint types test check check-stubs coverage-rust check-rust check-web check-apps check-all mobile-e2e web-e2e docker-up docker-down perf clean lock
+.PHONY: install format lint types test check verify check-stubs coverage-rust check-rust check-web check-apps check-all mobile-e2e web-e2e docker-up docker-down perf clean lock
 
 VENV_DIR ?= .venv
 VENV_BIN := $(if $(wildcard $(VENV_DIR)/bin),$(VENV_DIR)/bin/,)
@@ -96,6 +96,18 @@ check:
 	$(if $(PYTEST_SERIAL),echo 'Running: $(PYTEST) $(PYTEST_SERIAL)'; $(PYTEST) $(PYTEST_SERIAL) || status=1;) \
 	echo "Running: $(PYTHON) scripts/check_names.py"; \
 	$(PYTHON) scripts/check_names.py || status=1; \
+	exit $$status
+
+# The quick Rust gate: format, type check and clippy of the workspace, without tests or Python.
+# The cargo steps take the build slot like `make check`. Every step runs and any failure fails the target.
+verify:
+	@status=0; \
+	echo "Running: $(CARGO) fmt --all --check"; \
+	$(CARGO) fmt --all --check || status=1; \
+	echo "Running: $(CARGO) check --workspace --all-targets"; \
+	$(BUILD_SLOT) $(CARGO) check --workspace --all-targets || status=1; \
+	echo "Running: $(CARGO) clippy --workspace --all-targets -- -D warnings"; \
+	$(BUILD_SLOT) $(CARGO) clippy --workspace --all-targets -- -D warnings || status=1; \
 	exit $$status
 
 # The stubs (vector_trading/_core.pyi) against the built extension (Spec 25 section 6): build it
