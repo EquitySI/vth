@@ -6,7 +6,7 @@
 | **Milestone** | M0 (workspace, binding, spike, error mapping), then each lane delivers its Rust modules in its own milestone |
 | **Owner lane** | RS (new), with FND |
 | **Code** | `Cargo.toml`, `crates/`, `vector_trading/` (the Python package: alpha host, services, CLI, server), `rust-toolchain.toml` |
-| **Decisions** | [D-46 to D-51](24_DECISIONS_AND_OPEN_QUESTIONS.md) (they replace D-39 to D-41), amended by [D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the application layer stays Python for now), [D-94](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the wheel's Python runtime dependencies) and [D-97](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the Python application layer and the four crates) |
+| **Decisions** | [D-46 to D-51](24_DECISIONS_AND_OPEN_QUESTIONS.md) (they replace D-39 to D-41), amended by [D-57](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the application layer stays Python for now), [D-94](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the wheel's Python runtime dependencies) and [D-97](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the Python application layer and the four crates); planned: [D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md) and [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md) (section 5.3) |
 | **Depends on** | [03 Contracts](03_DATA_MODEL_AND_CONTRACTS.md), [02 Architecture](02_ARCHITECTURE.md) |
 
 ---
@@ -177,6 +177,23 @@ free of `vt-io` and `vt-py`. No `cargo deny` check exists yet: the repository ha
 | The Rust crates never print (`print_stdout` and `print_stderr` are denied). In Python the CLI runner prints a command's result; [Spec 13](13_CLI.md) section 7 names the other writers of stdout. **[CI]** | stdout belongs to the result |
 | No crate of the workspace depends on a network crate directly (Polars brings `reqwest` into the build): downloads ([D-58](24_DECISIONS_AND_OPEN_QUESTIONS.md)) and venue connections ([Spec 34](34_SANDBOX_LIVE_SPLIT.md)) are Python. No Rust crate holds an order or account endpoint path; no test checks that today. | [D-34](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-26](24_DECISIONS_AND_OPEN_QUESTIONS.md) |
 | `cargo fmt`; every module starts with `//!`; public items have doc comments with units. **[CI]** | |
+
+### 5.3 Planned: dataset reads, the data cache and write locks (issue #583)
+
+> Planned ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
+> not built. The behaviour is [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 11 and 12.
+
+| Crate | Adds |
+|---|---|
+| `vt-frame` | `DataFrame::estimated_bytes()`, the panel's size in memory with a shared buffer counted once, and `DataFrame::restrict_symbols()`; pure, as 5.1 asks |
+| `vt-io` | the dataset reader: a Parquet or CSV dataset file into a panel, with the symbol and time filters pushed into the scan; the data cache, one per process, holding panels up to a budget, least recently used first by a counter (no clock), one load per key; `FileLock` over `std::fs::File::lock` for the writers of the store and of datasets |
+| `vt-py` | `_core.load_dataset(...)`, the cache's status, budget, clear and forget calls, and `_core.FileLock`; each releases the GIL while it reads or waits |
+| Python | `services/data.py` calls them instead of reading the file, `to_panel` and `_PANELS`; it reads the settings (`data/settings.json`, the environment) and passes them as arguments, since the crates read no environment (5.2) |
+
+DuckDB, the engine of the SQL box (Spec 27 section 13), is a Python package of the application layer,
+listed in `pyproject.toml` like the others of [D-94](24_DECISIONS_AND_OPEN_QUESTIONS.md). No crate of
+the workspace depends on it: it would add a C++ build to the workspace
+([R-13](24_DECISIONS_AND_OPEN_QUESTIONS.md)) and a second engine beside Polars.
 
 ## 6. The Python-visible API (`vector_trading._core`)
 

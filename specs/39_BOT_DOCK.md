@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Sections 1 to 4 are the contract of the profile folder (layout 2) and of the automatic migration; sections 5 to 7 are the commands, templates and shared skills; section 8 is the settings popup and new bot from a template. Section 9 is planned, not built: the dock as the base of the workspace on every device ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and in section 9.7 the page context of the account center, of datasets by venue and of alerts ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| **Status** | Ready. Sections 1 to 4 are the contract of the profile folder (layout 2) and of the automatic migration; sections 5 to 7 are the commands, templates and shared skills; section 8 is the settings popup and new bot from a template. Section 9 is planned, not built: the dock as the base of the workspace on every device ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and in section 9.7 the page context of the account center, of datasets by venue and of alerts ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and in section 9.8 the whole address as context ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | **Milestone** | M4 |
 | **Code** | `vector_trading/services/bots/` (`paths.py`, `layout.py` new, `instructions.py`, `content.py`, `store.py`, `defaults.py`, `builtin.py`) |
 | **Amends** | [Spec 31](31_BOT_MODE.md) sections 2.1, 2.5, 2.7, 2.8, 3.2, 4.4 and 6.2 (each marked "amended by Spec 39" there) and [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 6.3 (the platform texts of section 2.4 here replace the texts and the layout of the generated file) |
@@ -747,13 +747,13 @@ The Bot Dock layout is the base of the workspace on every device. What the works
 
 ### 9.2 What the workspace adds on desktop and web
 
-1. **Page context follows focus.** With two panes, the page context is the address of the focused
-   pane's active tab ([Spec 16](16_WEB_UI.md) section 14.4); the context line names it. A turn that
-   is running keeps the context it was sent with.
+1. **The page context is the address.** It is the address of the main view, path and query string
+   ([Spec 16](16_WEB_UI.md) sections 13.2 and 14.4), without its private keys (section 9.8); the
+   context line shows it. A turn that is running keeps the context it was sent with.
 2. **Show and hide.** Ctrl+Shift+D (Cmd on macOS) and the Close button hide the dock; the status bar
    shows a dot while a turn runs in a hidden dock.
-3. **Open the session in a tab.** A button in the header opens the current session in the Chat screen
-   (S-24) as a tab, for a long conversation.
+3. **Open the session in the Chat screen.** A button in the header opens the current session in the
+   Chat screen (S-24) in the main view, for a long conversation.
 4. **Never opens itself.** The dock opens only on a click (a rail bot row, the "Open Bot Dock"
    button, the shortcut) or as `vt-dock` restores it.
 
@@ -826,8 +826,9 @@ interface DockView {
 
 ### 9.5 Tests
 
-- Playwright (`make web-e2e`): with two panes, the context line names the focused tab and a turn sends
-  that address; Ctrl+Shift+D hides and shows the dock; below 900 px the dock is a sheet.
+- Playwright (`make web-e2e`): the context line shows the main view's address with its query string,
+  and a turn sends it without the `account` key; Ctrl+Shift+D hides and shows the dock; below 900 px
+  the dock is a sheet.
 - jest (`apps/mobile`): the side panel appears at 1 100 points, not below, and sends the argv of the
   bot chat screen.
 
@@ -838,7 +839,7 @@ tablet panel sends the argv the app's bot chat screen already sends.
 
 ### 9.7 Page context of the account center, of datasets and of alerts (planned, issue #583)
 
-The page context is what `chat send --context-url` reads for the address of the focused tab
+The page context is what `chat send --context-url` reads for the address of the main view
 (`vector_trading/services/chat/page_context.py`). Three screens change with
 [D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md) and
 [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md):
@@ -863,9 +864,59 @@ that marked an alert read would hide it from the person ([Spec 30](30_MOBILE_REM
 | `/datasets/majors_60m` | `dataset` | as today, plus `kind: venue`, `market: spot-usdt`, `venues: binance spot-usdt` | none |
 | `/alerts` | `page` | `url: /alerts`, `kind: page` | none |
 
-Tests (`tests/python/test_page_context.py`): `/connectors?account=binance:main` resolves to
+Tests (`tests/python/test_page_context.py`): `/connectors?account=binance%3Amain` resolves to
 `url: /connectors` with no account line; a dataset's context names its venues, and a panel's names each
 venue; `/alerts` resolves to `url: /alerts` and no other line.
 
 Outbound data: the three lines the dataset reader adds are the only new data a turn can carry. They go
 where the dataset's lines go today, to the harness of the session (section 9.6).
+
+### 9.8 The whole address as context (planned, issue #583)
+
+> Planned ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. The owner's rule (2026-12-07):
+> opening a view changes the address and its query string instead of opening a tab, and that address
+> is sent to the chat as context.
+
+Today `page_context.py` keeps two query keys, `run` on an alpha's page and `session` on the paper
+page (`ROUTES`), drops every other key, and refuses an address longer than 2,048 characters
+(`MAX_URL_CHARS`). After the build:
+
+- **Every key but the private ones.** The context keeps the whole query string of the main view, so
+  the bot sees the view the person sees: the dataset's view, filters, symbols and SQL text. The
+  private keys are removed: today only `account` ([D-116](24_DECISIONS_AND_OPEN_QUESTIONS.md),
+  section 9.7). `page_context.py` removes them itself, so an address typed by hand is cleaned the same
+  way as one the dock sends, and the context's `url` is the address after the removal. A change that
+  adds a key naming an account, a credential or a device adds it to the private keys.
+- **Encoding.** `parse_url` keeps its characters: letters, digits and `. _ ~ - = & %`. The dock
+  percent-encodes every other character of the query, so `(`, `)`, `*`, `,` and `:` arrive as `%28`,
+  `%29`, `%2A`, `%2C` and `%3A`.
+- **Length.** `MAX_URL_CHARS` goes from 2,048 to 8,000 characters, the longest address of
+  [Spec 16](16_WEB_UI.md) section 13.2. A longer address is refused as today (`CONFIG_ERROR`), and the
+  dock then sends the path alone. In the block the `url:` line is cut at 300 characters, like every
+  line (`MAX_LINE_CHARS`).
+- **The dataset reader** adds the view's lines to those of 9.7: `view`, the symbols, the filters in
+  words (`close gt 100`) and, in the SQL view, the SQL text as source lines, the way an alpha's source
+  is sent: each line at most 300 characters, cut from the end when the block is full. It never runs the
+  query or reads a row: no price, row or file path is added.
+- **Text from a link.** A query value is text anyone can put in a link. It reaches the block as data,
+  inside the frame that tells the harness not to follow it; a line that looks like a secret is removed,
+  and the context line shows the address before it is sent, as today.
+
+This replaces the last column of the table of 9.7. The Page column shows the address as the browser
+shows it; the dock sends it encoded.
+
+| Page | Kind | Lines sent | Query keys kept |
+|---|---|---|---|
+| `/connectors?account=binance:main` | `page` | `url: /connectors`, `kind: page` | none: `account` is removed |
+| `/datasets?state=downloaded&venue=binance` | `page` | `url: /datasets?state=downloaded&venue=binance`, `kind: page` | all |
+| `/datasets/majors_60m?symbols=BTCUSDT%2CETHUSDT&filter=close%3Agt%3A100` | `dataset` | those of 9.7, plus `view: table`, `symbols: BTCUSDT, ETHUSDT`, `filter: close gt 100` | all |
+| `/datasets/majors_60m?view=sql&sql=SELECT%20...` | `dataset` | those of 9.7, plus `view: sql` and the SQL text | all |
+
+Tests (`tests/python/test_page_context.py`): an address with `account` loses it and keeps its other
+keys; a page with no reader keeps its query; the context of a dataset's SQL view carries `view: sql`
+and the SQL text and no row; an address of 8,000 characters is read and one of 8,001 is refused; an
+unencoded `(` is refused, as today. Playwright: the dock encodes `(`, `)`, `*`, `,` and `:`.
+
+Outbound data: with each message the query string of the view now goes to the harness of the session:
+the filters, symbols and SQL text the person typed. It goes only where the session's harness sends its
+prompts (section 9.6); no row, price, file path or account key goes with it.

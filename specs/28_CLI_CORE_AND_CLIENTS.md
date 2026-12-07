@@ -121,6 +121,10 @@ exists, has its text and JSON form and a test.
 | datasets | `data list`, `show`, `preview`, `query`, `stats`, `anomalies`, `values`, `bars`, `merge`, `delete`, `sample`, `import` (path or base64 on stdin), `inspect`, `validate` (the last two read any path, so they are CLI only) | G | | [x] |
 | datasets | `data download`, `data refresh` | G | S | [x] |
 | datasets | `data live` (feed in the foreground), `data quotes` | G | S | [x] |
+| datasets | `data list --all` (`vt.data.list.v1`, additive fields): the datasets not downloaded too, one row per market and stored bar size of `sources list` (planned, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 14) | G | | [ ] |
+| datasets | `data sql` (`vt.data.sql.v1`): one read-only SELECT over one dataset, with a time and a memory limit (planned, Spec 27 section 13; not in the `mobile` scope or a bot's) | G | | [ ] |
+| datasets | `data export` (`vt.data.export.v1`): `--to <folder>` writes any path, so only in a terminal; `--stdout --base64` through the gateway (planned, Spec 27 section 11.7) | G | | [ ] |
+| datasets | `data cache status` (`vt.data.cache.status.v1`), `set` (`vt.data.settings.v1`), `clear` (planned, Spec 27 section 12.7; not in the `mobile` scope or a bot's) | G | | [ ] |
 | store | `ohlcv catalog`, `query`, `bars`, `panel`, `delete`, `sync` | G | | [x] |
 | paper | `signal` (with `--holdings`) | G | | [x] |
 | paper | `paper start` | G | S | [x] |
@@ -145,6 +149,7 @@ exists, has its text and JSON form and a test.
 | plugins | `plugins list` (`vt.plugins.list.v1`, [Spec 37](37_PLUGIN_PACKAGES.md)) | G | | [ ] |
 | plugins | `plugins install`, `plugins update`, `plugins remove` (`vt.plugins.change.v1`): not through the gateway; they run only on a person's own terminal ([Spec 37](37_PLUGIN_PACKAGES.md) section 5) | | S | [ ] |
 | clients | `serve`, `ui` (serve and open the browser), `tui` (start the terminal UI) | | | [x] |
+| clients | `worker --stdio`: the desktop app's long-lived worker (planned, APP-08; not a gateway command) | | S | [ ] |
 
 ### 4.3 Engine features the commands expose
 
@@ -195,6 +200,7 @@ loop and a draw function per widget is the idiomatic way to write a Rust TUI.
 - [x] APP-05 Capabilities file grants only what is used (shell scoped to `vth`, dialog for the data directory); CSP set
 - [x] APP-06 `tauri build` produces a deb on Linux (built here: 7 MiB; the window was run headless under Xvfb); `.github/workflows/release.yml` builds the bundles on Linux, macOS and Windows, and `.github/workflows/apps-desktop.yml` checks the Rust code on Linux. No release has been built yet; AppImage, dmg and msi are untested
 - [x] APP-07 Docs: build prerequisites per OS (`apps/desktop/README.md`) and `apps/desktop/scripts/build_sidecar.py` (PyInstaller, merged with `tauri.sidecar.conf.json`); the app finds a sidecar next to its executable
+- [ ] APP-08 One long-lived worker (planned, [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). The app starts one `vth worker --stdio` and sends it every allow-listed command instead of spawning one `vth` per command, so the worker's data cache ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 12) serves every backtest while the app is open. A request is one NDJSON line on stdin, `{"id": "c_17", "argv": ["backtest", "--alpha", "mom_demo"], "stdin": null, "stream": false}`; the worker answers with the command's envelope, or its events when `stream` is true, one line each, each carrying the `id`; `{"cancel": "c_17"}` cancels. Commands run in threads, at most `max_jobs` at once, sharing one `runner.Shared` as the gateway does. It opens no port: only the app's pipes reach it. The argv is still checked against the allow-list in the app (APP-02). When the worker exits, the calls in flight end with an `INTERNAL` envelope ("the vth worker stopped") and the next call starts a new worker; when a worker cannot start, the app spawns one `vth` per command, as today. Tests: `tests/cli/test_worker.py` runs two commands over stdio, cancels one, and finds the second backtest of a dataset served by the cache; the app's Rust tests drive a fake worker through an exit and a restart
 
 ## 6. Order of work
 
