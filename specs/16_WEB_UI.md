@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | Sections 1 to 10: **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. Sections 11 to 20: **Ready, planned and not built** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-123](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one workspace UI for desktop, web, tablet and phone, with the data of every screen, including the book, example, account center, dataset and alerts screens. From 2026-12-07 ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-123](24_DECISIONS_AND_OPEN_QUESTIONS.md)): three top-level items and a system menu, an address instead of a tab for every view, one list of datasets with Table, Chart and SQL views, the data cache, one metrics line, and the value under the pointer on every chart. **Where each screen sits under the three items is pending the design round** ([Q-30](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
+| **Status** | Sections 1 to 10: **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. Sections 11 to 20: **Ready, planned and not built** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one workspace UI for desktop, web, tablet and phone, with the data of every screen, including the book, example, account center, dataset and alerts screens. From 2026-12-07 ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-123](24_DECISIONS_AND_OPEN_QUESTIONS.md)): three top-level items and a system menu, an address instead of a tab for every view, one list of datasets with Table, Chart and SQL views, the data cache, one metrics line, and the value under the pointer on every chart. Also from 2026-12-07 ([D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the strategy screens (S-39 to S-42) and the version an account or a paper session runs. **Where each screen sits under the three items is pending the design round** ([Q-30](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | **Milestone** | M4 (sections 1 to 10); sections 11 to 20 are not on a milestone yet |
 | **Owner lane** | WEB (PC), MOB (tablet and phone) |
 | **Code** | `web/`, `apps/desktop/`, `apps/mobile/` |
-| **Depends on** | [13 CLI](13_CLI.md) (JSON schemas, NDJSON events); for sections 11 to 20 also [26](26_PYTHON_API_AND_VITE_UI.md) section 9, [28](28_CLI_CORE_AND_CLIENTS.md) section 5, [30](30_MOBILE_REMOTE.md), [33](33_LIVE_CONNECTORS.md), [34](34_SANDBOX_LIVE_SPLIT.md), [39](39_BOT_DOCK.md), and for the book and example screens [07](07_MARKET_PROFILES.md), [10](10_BACKTEST_ENGINE.md) and [18](18_AGENT_SKILL_AND_SETUP.md) |
+| **Depends on** | [13 CLI](13_CLI.md) (JSON schemas, NDJSON events); for sections 11 to 20 also [26](26_PYTHON_API_AND_VITE_UI.md) section 9, [28](28_CLI_CORE_AND_CLIENTS.md) section 5, [30](30_MOBILE_REMOTE.md), [33](33_LIVE_CONNECTORS.md), [34](34_SANDBOX_LIVE_SPLIT.md), [39](39_BOT_DOCK.md), for the book and example screens [07](07_MARKET_PROFILES.md), [10](10_BACKTEST_ENGINE.md) and [18](18_AGENT_SKILL_AND_SETUP.md), and for the strategy screens [40](40_STRATEGIES.md) |
 
 ---
 
@@ -239,7 +239,7 @@ to fix what is missing.
 ## 11. What is missing, and what to build
 
 > Sections 11 to 20 are a plan ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to
-> [D-123](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Nothing in them is built yet. Where they
+> [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Nothing in them is built yet. Where they
 > change something that is built, the built behaviour stays as [Spec 26](26_PYTHON_API_AND_VITE_UI.md)
 > section 9, [Spec 30](30_MOBILE_REMOTE.md) and [Spec 39](39_BOT_DOCK.md) describe it until the build
 > card that changes it lands, and that card updates those sections in the same pull request.
@@ -267,6 +267,7 @@ alerts.
 | Data in one place | A dataset list, a separate OHLCV store screen and a download page; no way to ask the data a question | One list of datasets, downloaded or not, each with a Download action; a dataset opens in Table (column filters), Chart or SQL, where the SQL box is read-only and reaches nothing but that dataset | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 13 and 14, sections 18.12 and 18.13 |
 | Data loaded once | Every backtest reads, hashes and converts its dataset again, in every process | A data cache with a memory budget (500 MB by default) that the person sets, each entry's size and the total shown | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 12, section 18.35 |
 | One way to read a result | Each screen picks its own metrics; few charts show their values | Return, Sharpe, MDD, fee rate and turnover, and win rate on one line, with one definition each; the value under the pointer on every chart | sections 17.4 and 17.5 |
+| Strategies of several alphas, with versions | The pool compares stored runs in sample and can weight their curves; `backtest --combine` blends alphas with weights given by hand; nothing saves a blend, and an account runs one alpha | A builder from the library to a saved strategy: a correlation filter, weights fitted by a walk-forward and judged out of sample, results per member, versions that never change, and accounts that run one version, with paper and sandbox before live | [Spec 40](40_STRATEGIES.md), sections 18.36 to 18.39 |
 
 What does not change: the CLI is the one interface ([D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md));
 every screen is a view over `vth` commands through the gateway or the desktop spawn and holds no
@@ -349,6 +350,10 @@ section 11.1); the new phone commands are the live halt of row 16
 | 46 | One metrics line: return, Sharpe, MDD, fee rate and turnover, win rate (section 17.5) | Yes | Yes | Yes | Yes | Every result reads the same way on every device |
 | 47 | The value under the pointer on every chart (section 17.4) | Yes | Yes | Yes, press and hold | Yes, press and hold | A chart that hides its values cannot be checked |
 | 48 | Three top-level items and the system menu; an address for every view (sections 13.1 and 13.2) | Yes | Yes | Yes, three items | Yes, three items | One way to find things on every device; where each screen sits is pending the design round ([Q-30](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and the app sends no page context (row 25) |
+| 49 | Strategies: the list, a version's results, members and versions, where each version runs, compare two versions ([Spec 40](40_STRATEGIES.md)) | Yes | Yes | No | No | A strategy is read where it is built and assigned; the account and paper rows already tell a person away from the PC which version runs (row 52) |
+| 50 | Strategy builder: candidates, correlation, combine, results, the look at the holdout, save; reproduce and refit | Yes | Yes | No | No | It runs a backtest per candidate and a walk-forward: heavy work that starts at the PC (row 5) |
+| 51 | Switch an account's version, roll back, unassign, each with its gates | Yes | Yes | No | No | It changes what an account trades, and the phone only halts ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)); `strategies assign` is not in the `mobile` scope |
+| 52 | The version an account or a paper session runs, on their rows | Yes | Yes | Yes | Yes | It comes inside `connectors accounts` and `paper status`, which the phone already reads: no new phone command |
 
 ### 12.3 PC only
 
@@ -356,8 +361,9 @@ Everything the table marks No for the tablet and the phone stays on the PC: writ
 heavy work, changing data, the OHLCV store, profiles, starting paper trading, connector
 setup, credentials and caps, resuming a halted account, order entry and live runs, editing bots and
 schedules, page context, harness configuration, the jobs panel, plugins, export keys and acting,
-pairing codes and device revocation, the tutorial, generating examples, setting up a book, and the
-workspace tools of section 14. Setup is in the desktop app only (12.4).
+pairing codes and device revocation, the tutorial, generating examples, setting up a book, building,
+saving and assigning strategies, and the workspace tools of section 14. Setup is in the desktop app
+only (12.4).
 
 ### 12.4 Desktop app only
 
@@ -390,8 +396,10 @@ inside an item and their icons are the design round's too.
 | System menu | Plugins (S-27), Connections (S-28), Devices (S-29), Settings with its data section (S-31, S-38), Tutorial (S-33): the earlier System group | "system items sit in a menu at the bottom left" |
 
 **Not placed yet**, for the design round: Alerts (S-37), Paper (S-17), the account center (S-18 to
-S-20), Profiles (S-16), Schedules (S-23), Generate examples (S-35) and the profile screen of Q-30. The
-command palette (S-34) reaches every screen whatever its place.
+S-20), Profiles (S-16), Schedules (S-23), Generate examples (S-35) and Strategies (S-39 to S-42). The
+command palette (S-34) reaches every screen whatever its place. Profiles (S-16) is the profile screen
+the owner meant: the market profiles, "for backtesting" ([Q-30](24_DECISIONS_AND_OPEN_QUESTIONS.md),
+answered on 2026-12-07).
 
 The jobs list leaves the rail for the bottom panel (section 14.5). `/setup` has no navigation.
 
@@ -437,6 +445,19 @@ The dataset addresses (Research, S-12 to S-14):
 For example, `/datasets/majors_60m?view=sql&sql=SELECT%20symbol%2C%20count(*)%20FROM%20data%20GROUP%20BY%20symbol`.
 `/ohlcv` redirects to `/datasets?state=downloaded` ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
+The strategy addresses (planned, [Spec 40](40_STRATEGIES.md), S-39 to S-42):
+
+| Address | View |
+|---|---|
+| `/strategies` | the list (18.36); query: `q`, `sort` |
+| `/strategies/new` | the builder (18.37); query: `step` (`candidates`, `correlation`, `combine`, `results`), `dataset`, `profile`, `candidates`, `fit` (the fit run of the results step) |
+| `/strategies/<name>` | the detail (18.38); query: `version` (the newest when absent), `view` (`results`, `members`, `versions`, `runs`), `compare` (the other version of Compare) |
+| `assign` on an account detail or on a strategy's `runs` view | the switch dialog (18.39) over that view: `assign=crypto_core%403`, `assign=rollback` or `assign=none` (unassign) |
+
+The builder's settings stay in the page: the address keeps the step, the dataset, the profile, the
+candidates and the fit run, and the fit run holds the rest. A switch dialog over a strategy names its
+account with the `account` key, which stays private as above.
+
 ### 13.3 Screen list
 
 D desktop, W web, T tablet, P phone. The data column names the section that holds the screen's data.
@@ -481,6 +502,10 @@ D desktop, W web, T tablet, P phone. The data column names the section that hold
 | S-36 | Book backtest form | `/runs/book` | - | D W | 18.33 |
 | S-37 | Alerts: the list, the status bar item and the Overview card | `/alerts` | `/alerts`, from the bell on Home (phone) or at the top of the rail (tablet) | D W T P | 18.34 |
 | S-38 | Data settings and cache: memory used, the budget, the entries, the SQL limits | `/settings?section=data` | - | D W | 18.35 |
+| S-39 | Strategies: every strategy, its newest version and where its versions run | `/strategies` | - | D W | 18.36 |
+| S-40 | Strategy builder: candidates, correlation, combine, results, save | `/strategies/new` | - | D W | 18.37 |
+| S-41 | Strategy detail and versions | `/strategies/:name` | - | D W | 18.38 |
+| S-42 | Switch an account's version | a dialog over S-19 or S-41 (`assign` in the query) | - | D W | 18.39 |
 
 ## 14. Layout rules (PC)
 
@@ -1555,6 +1580,14 @@ interface PaperView {
 Empty: "No paper session. Start one from Alpha Studio or with `vth paper start`." (app: "No paper
 session on the PC."). `pending_control` shows "Stopping..." until `control_state` changes.
 
+**Strategy versions** (planned, [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md)): `status.session` gains
+`strategy: { name: string; version: number } | null`, and `status` gains `members: { alpha: string;
+weight: number; contribution: number | null }[]` and `residual: number | null`, from `paper status`
+([Spec 40](40_STRATEGIES.md) sections 6 and 9.2); an alpha's session has `strategy` null and no
+members. Every platform shows the version line ("crypto_core@3"); the PC also shows the members
+with their weights and contributions and the line "Netting, costs and limits". A session of a version
+starts with `paper start --strategy NAME@V`, at the PC (row 15).
+
 ### 18.18 Account center: connectors and accounts (S-18)
 
 Source: `["connectors", "list"]` (`vt.connectors.list.v1`) and `["connectors", "accounts"]`
@@ -1739,6 +1772,24 @@ The Connected and Not connected words come from the two answers on every refresh
 connected and is now `needs_auth` changes its words; the screen adds no notice of its own, and the PC
 records a `needs_sign_in` alert for the account (section 18.34).
 
+**The version an account runs** (planned, [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md),
+[Spec 40](40_STRATEGIES.md) section 10): each row of `connectors accounts` gains
+
+```ts
+strategy: {
+  active: { name: string; version: number; since: string; due: boolean } | null;
+  pending: { name: string | null; version: number | null; effective_from: string } | null;   // null name: unassign
+} | null;                            // null: the account never ran a version
+```
+
+```json
+{"active": {"name": "crypto_core", "version": 2, "since": "2026-10-04T00:00:00Z", "due": true}, "pending": null}
+```
+
+An account row and its venue card show the version line ("crypto_core@2", "Refit due" when `due`,
+and "@3 from 8 Dec 07:00" while a change is pending). The tablet and the phone show the same line,
+because they already read `connectors accounts`.
+
 ### 18.19 Account detail with halt (S-19)
 
 Source: `["connectors", "account", KEY]` (`vt.connectors.account.v1`: balances and positions),
@@ -1785,6 +1836,13 @@ calls the venue or a journal separately. `needs_auth` shows "Sign in on the PC" 
 blocks. Halt: a confirmation sheet "Halt `binance:main`? New orders stop until someone resumes it on
 the PC."; while sent, the button shows "Halting..."; after it, the status badge is `halted`. A drift
 `null` value is shown as `-` with its reason, never as 0 (Spec 33 section 10.2).
+
+**The version it runs** (planned, [D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md)): `AccountDetailView`
+gains the `strategy` of 18.18 and `history: AssignmentRow[]`, the account's last 10 changes from
+`["strategies", "history", KEY, "--limit", "10"]` ([Spec 40](40_STRATEGIES.md) section 11.4). The PC
+shows the version line, the history, and Switch version, Roll back and Unassign, each opening 18.39;
+the tablet and the phone show the version line only. The history loads and fails on its own, like the
+other blocks.
 
 ### 18.20 Order ticket (S-20, PC)
 
@@ -2294,6 +2352,318 @@ reads it."; an error shows the message and Retry; a budget out of range is refus
 Spec 27 section 12.7 under the field. A run whose dataset was larger than the budget raised a notice in
 its job (section 14.5) with a link here.
 
+### 18.36 Strategies (S-39, PC)
+
+Planned with [Spec 40](40_STRATEGIES.md) ([D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md) to
+[D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Source: `["strategies", "list"]`
+(`vt.strategies.list.v1`, rows of `StrategyRow`, Spec 40 section 11.4), every 30 s while it is open.
+The page filters and sorts the rows (`q` and `sort` in the address).
+
+```ts
+interface StrategiesView {
+  items: StrategyRow[];              // Spec 40 section 11.4
+}
+```
+
+```json
+{"items": [
+ {"name": "crypto_core", "created": "2026-06-02T09:14:05Z", "versions": 3,
+  "newest": {"version": 3, "created": "2026-12-01T08:02:11Z", "dataset": "majors_1d", "interval": "1d",
+             "profile": "binance_spot", "members": 5, "method": "risk_parity",
+             "metrics": {"total_return": 1.002, "sharpe_ratio": 1.12, "annual_volatility": 0.142, "max_drawdown": -0.163,
+                         "fee_rate": 0.031, "turnover": 9.8, "cost_drag": 0.012, "win_rate": 0.53, "round_trips": 1214},
+             "warnings": 1, "due": false},
+  "accounts": [{"account": "binance:main", "environment": "LIVE", "version": 2, "since": "2026-10-04T00:00:00Z"},
+               {"account": "binance-sandbox:main", "environment": "SANDBOX", "version": 1, "since": "2026-09-11T00:00:00Z"}],
+  "paper": [{"session": "p_7c3e91d2", "version": 3, "since": "2026-12-01T08:30:12Z"}]},
+ {"name": "trend_only", "created": "2026-11-12T15:40:27Z", "versions": 1,
+  "newest": {"version": 1, "created": "2026-11-12T15:40:27Z", "dataset": "majors_1d", "interval": "1d",
+             "profile": "binance_spot", "members": 1, "method": "equal",
+             "metrics": {"total_return": 1.488, "sharpe_ratio": 0.89, "annual_volatility": 0.26, "max_drawdown": -0.33,
+                         "fee_rate": 0.051, "turnover": 14.0, "cost_drag": 0.021, "win_rate": 0.47, "round_trips": 598},
+             "warnings": 1, "due": false},
+  "accounts": [], "paper": []}]}
+```
+
+A row shows the name; the newest version with its members, method, dataset, bar size and profile
+("@3: 5 members, risk parity, majors_1d 1d, binance_spot"); its out-of-sample metrics line under the
+words "Out of sample" (section 17.5); its warnings in words ("1 warning"); "Refit due" when `due`; and
+where its versions run: each account with its Sandbox or Live badge and version ("binance:main, Live,
+@2") and each paper session with its version. A strategy of one alpha reads "1 member". **New
+strategy** opens S-40.
+
+Empty: "No strategies yet. Combine alphas into one with New strategy." Error: the `ErrorView` of
+section 17.2.
+
+### 18.37 Strategy builder (S-40, PC)
+
+Planned with [Spec 40](40_STRATEGIES.md) section 2. One view in four steps, each in the address
+(13.2): Candidates, Correlation, Combine and Results; Save ends it. Sources:
+
+- Candidates: `["alphas", "library"]` (18.4), `["data", "list"]` and `["profiles", "list"]`.
+- Correlation: `["strategies", "fit", "--request-json", JSON, "--until", "correlation"]`, a job
+  (`vt.strategies.fit.v1` with `until` set).
+- Combine: `["strategies", "fit", "--request-json", JSON]`, a job in the jobs panel; when it ends, the
+  view moves to `/strategies/new?step=results&fit=<run>`.
+- Results: `["runs", "show", RUN]` (the fit is the run's `metrics`) and `["runs", "series", RUN,
+  "--what", W, "--max-points", N]`, with `W` one of `equity`, `equal_weight`, `weights` and
+  `contributions` (Spec 40 section 9.1).
+- Look at the holdout: `["strategies", "holdout", RUN]`, a job, after a confirmation.
+- Save: `["strategies", "save", RUN, "--name", NAME, "--note", TEXT]`, which opens the version (S-41).
+
+```ts
+interface BuilderView {
+  step: "candidates" | "correlation" | "combine" | "results";
+  choices: {
+    datasets: { id: string; interval: string; start: string; end: string;
+                venue: { source: string; market: string } | null }[];
+    profiles: { id: string; currency: string }[];
+    library: LibraryRow[];                       // 18.4
+  };
+  request: StrategyFitRequest;                   // Spec 40 section 11.2: the form
+  correlation: StrategyFit | null;               // the answer of --until correlation
+  fit: StrategyFit | null;                       // Spec 40 section 11.3, at the results step
+  holdout: StrategyHoldout | null;               // after a look (Spec 40 section 11.4)
+  job: { id: string; label: string; percent: number | null } | null;   // a fit or a look running
+  names: string[];                               // the strategies that exist, for Save
+  problems: { field: string; message: string }[];   // of the last refused fit or save
+}
+```
+
+The results step, cut: the library to one row, and the fit to the fields the step reads, with one
+member and without the detail of its first warning (Spec 40 section 11.3 has the whole fit):
+
+```json
+{"step": "results",
+ "choices": {"datasets": [{"id": "majors_1d", "interval": "1d", "start": "2021-01-01", "end": "2026-11-30",
+                           "venue": {"source": "binance", "market": "spot-usdt"}}],
+             "profiles": [{"id": "binance_spot", "currency": "USDT"}],
+             "library": [{"name": "mom_demo", "description": "Cross-sectional momentum, 24-bar lookback", "file": "alphas/mom_demo.py",
+                          "error": null, "runs": 6, "succeeded": 6, "best_sharpe": 1.42,
+                          "metrics": {"sharpe_ratio": 1.42, "total_return": 0.1834, "cagr": 0.21, "max_drawdown": -0.0912, "turnover": 0.38, "trades": 214},
+                          "metrics_run": "r_67341871", "datasets": ["sample_panel"], "profiles": ["binance_spot"],
+                          "params": [{"name": "lookback", "type": "int", "default": 24}], "data": null}]},
+ "request": {"dataset": "majors_1d", "profile": "binance_spot", "start": "2021-01-01", "end": "2026-11-30",
+             "candidates": [{"alpha": "mom_demo", "params": {}}, {"alpha": "rev_demo", "params": {}},
+                            {"alpha": "carry_demo", "params": {}}, {"alpha": "trend_atr", "params": {"atr_window": 14}},
+                            {"alpha": "breakout_20", "params": {}}, {"alpha": "vol_target", "params": {}}],
+             "correlation": {"threshold": 0.7, "window_days": 252, "min_days": 120, "unstable_gap": 0.2},
+             "weights": {"method": "risk_parity", "cap": 0.35, "floor": 0.01, "max_change": 0.1},
+             "walk_forward": {"mode": "rolling", "window_days": 252, "step_days": 63, "embargo_days": 0},
+             "holdout_months": 6, "warn": {"oos_ratio": 0.5, "min_years": 2.0, "unstable_share": 0.5, "risk_share": 0.5},
+             "backtest": {"initial_cash": 10000.0, "fill_at": "NEXT_OPEN", "slippage_bps": 5.0},
+             "risk": {"max_gross_leverage": 1.0}},
+ "correlation": null,
+ "fit": {"run": "r_9c1e4a7b",
+         "periods": {"unused": {"start": "2021-01-01", "end": "2021-01-24", "days": 24},
+                     "oos": {"start": "2021-10-04", "end": "2026-05-31", "days": 1701},
+                     "holdout": {"start": "2026-06-01", "end": "2026-11-30", "days": 183},
+                     "next": {"start": "2026-03-24", "end": "2026-11-30", "days": 252}, "refit_due": "2027-02-01"},
+         "metrics": {
+          "out_of_sample": {"total_return": 1.002, "sharpe_ratio": 1.12, "annual_volatility": 0.142, "max_drawdown": -0.163,
+                            "fee_rate": 0.031, "turnover": 9.8, "cost_drag": 0.012, "win_rate": 0.53, "round_trips": 1214},
+          "in_sample": {"total_return": null, "sharpe_ratio": 1.71, "annual_volatility": 0.131, "max_drawdown": -0.084,
+                        "fee_rate": null, "turnover": null, "cost_drag": null, "win_rate": null, "round_trips": null},
+          "equal_weight": {"total_return": 0.93, "sharpe_ratio": 1.01, "annual_volatility": 0.151, "max_drawdown": -0.188,
+                           "fee_rate": 0.034, "turnover": 10.6, "cost_drag": 0.013, "win_rate": 0.52, "round_trips": 1260}},
+         "next": {"method_used": "risk_parity", "step": 1.0,
+                  "members": [{"alpha": "carry_demo", "weight": 0.24, "risk_share": 0.2}, {"alpha": "mom_demo", "weight": 0.17, "risk_share": 0.2},
+                              {"alpha": "rev_demo", "weight": 0.26, "risk_share": 0.2}, {"alpha": "trend_atr", "weight": 0.14, "risk_share": 0.2},
+                              {"alpha": "vol_target", "weight": 0.19, "risk_share": 0.2}]},
+         "members": [{"alpha": "carry_demo", "contribution": 0.228, "standalone_from": "2021-10-04",
+                      "standalone": {"total_return": 0.843, "sharpe_ratio": 0.95, "annual_volatility": 0.15, "max_drawdown": -0.19,
+                                     "fee_rate": 0.018, "turnover": 5.1, "cost_drag": 0.007, "win_rate": 0.56, "round_trips": 233}}],
+         "residual": -0.065,
+         "warnings": [{"code": "oos_before_design", "severity": "warning",
+                       "message": "Every member was first saved after the out-of-sample period began, so its author could see those days: they test the selection and the weights, not the members. vol_target was also saved 105 days into the holdout.",
+                       "detail": {}},
+                      {"code": "unstable_correlation", "severity": "info",
+                       "message": "trend_atr and vol_target: 0.57 over the last 252 days, 0.33 over the full history.",
+                       "detail": {"unstable": [["trend_atr", "vol_target"]], "rank_gap": []}},
+                      {"code": "variants", "severity": "info",
+                       "message": "7 fits on majors_1d with a candidate in common, this one included. The best of several tries looks better than it is.",
+                       "detail": {"variants": 7}}],
+         "variants": 7, "holdout_looks": 0},
+ "holdout": null, "job": null, "names": ["crypto_core", "trend_only"], "problems": []}
+```
+
+What each step shows:
+- **Candidates**: the dataset and the profile first, then the library, filtered in the page, with a tick
+  per alpha (1 to 40). A row shows the alpha's newest metrics line and the datasets it has run on ("on
+  sample_panel"), because the fit runs every candidate again on the chosen dataset.
+- **Correlation**: the heat map of `recent`, with a switch to `full`, in the order of `alphas`. An
+  unknown cell says "unknown" and an unstable pair is marked, with both values, in words as well as
+  colour. Beside it, each candidate's outcome: "Member", "Duplicate of trend_atr (0.81)", "Unknown: 100
+  of 120 days", "No movement". The person unticks or adds candidates and runs the step again.
+- **Combine**: the method, cap, floor, change cap, walk-forward, holdout, backtest settings and risk,
+  each with its default and the words "default, not validated" (Spec 40 section 12). Under the cap, the
+  members the correlation step kept and the smallest cap they allow ("5 members: a cap of 0.20 or
+  more"); the fit checks every fold. **Fit** starts the job.
+- **Results**: the warnings first, each with its severity in words; then three metric blocks side by
+  side, **Out of sample** first and marked as the result, then **In sample** and **Equal weight**; the
+  holdout as "Not looked at" with **Look at the holdout**, whose confirmation says "You can look once.
+  The look is recorded, and a later fit whose holdout overlaps these days will say it was seen." The
+  charts: out-of-sample equity with the equal-weight line and the fold starts marked; drawdown; each
+  member's weight over time; each member's cumulative contribution and the line "Netting, costs and
+  limits"; every chart with the value under the pointer (17.4). Then the members: weight, risk share,
+  contribution and the standalone metrics line. **Save** asks for a name, new or one of `names`, and
+  a note.
+
+| State | Shows |
+|---|---|
+| loading | the frame while the library, the datasets and the profiles load |
+| empty | no alpha: "No alphas yet. Create one with New alpha."; no dataset: "Download data first", with a link to Download (S-14) |
+| running | a fit or a look in progress: the step with the job's percent and Cancel; the form is read-only |
+| error | a refused fit or save: each problem under its field and a summary at the top; a failed job: its message and Retry |
+| full | the step with its data |
+
+### 18.38 Strategy detail and versions (S-41, PC)
+
+Planned with [Spec 40](40_STRATEGIES.md) sections 8 and 10. Sources: `["strategies", "show", NAME,
+"--version", V]` (`vt.strategies.show.v1`); `["runs", "show", RUN]` for the version's fit run and its
+newest look; `["runs", "series", ...]` for the charts, as in 18.37; `["strategies", "diff", "NAME@A",
+"NAME@B"]` (`vt.strategies.diff.v1`) for Compare. Actions: **Reproduce** (`["strategies", "reproduce",
+"NAME@V"]`, a job), **Refit** (`["strategies", "fit", "--from-version", "NAME@V", "--end", DATE]`, a job
+that opens the builder's results step), **Start paper** (the paper start form with the version
+chosen) and **Switch an account** (18.39).
+
+Four views, named by `view`: `results` (the default: the three blocks, the holdout, the warnings and
+the charts of 18.37), `members` (the members and every candidate with its outcome and source hash),
+`versions` (every version, newest first, and Compare) and `runs` (the accounts and paper sessions on
+any version, and the stages of this one with what each still lacks).
+
+```ts
+interface StrategyDetailView {
+  show: StrategyShow;                  // Spec 40 section 11.4
+  fit: StrategyFit;                    // the version's fit run
+  holdout: StrategyHoldout | null;     // its newest look
+  diff: StrategyDiff | null;           // Compare
+  job: { id: string; label: string; percent: number | null } | null;   // a reproduce or a refit
+}
+```
+
+The example leaves out `fit` and `holdout` (18.37 and Spec 40 section 11.4) and cuts `version` to its
+header (Spec 40 section 11.4 has it whole):
+
+```json
+{"show": {
+  "version": {"strategy": "crypto_core", "version": 3, "created": "2026-12-01T08:02:11Z", "created_by": "web:trader",
+              "note": "risk parity, vol_target added", "fit_run": "r_9c1e4a7b", "refit_of": null, "variants": 7,
+              "looks": [{"run": "r_2f7d0c13", "by": "web:trader", "at": "2026-12-01T08:00:40Z"}]},
+  "versions": [{"version": 3, "created": "2026-12-01T08:02:11Z", "refit_of": null, "members": 5, "method": "risk_parity",
+                "sharpe_ratio": 1.12, "refit_due": "2027-02-01"},
+               {"version": 2, "created": "2026-09-28T07:15:40Z", "refit_of": 1, "members": 4, "method": "inverse_vol",
+                "sharpe_ratio": 0.98, "refit_due": "2026-11-29"},
+               {"version": 1, "created": "2026-06-02T09:14:05Z", "refit_of": null, "members": 4, "method": "inverse_vol",
+                "sharpe_ratio": 0.94, "refit_due": "2026-08-02"}],
+  "stages": [{"kind": "paper", "ref": "p_7c3e91d2", "first": "2026-12-01T08:30:12Z", "last": null, "days": 6,
+              "decisions": 6, "checked": 6, "matched": 6, "fills": 31, "errors": null, "meets": [],
+              "missing": ["8 more days of paper (6 of 14)", "94 more decided bars for a live account (6 of 100)"]}],
+  "accounts": [{"account": "binance:main", "environment": "LIVE", "version": 2, "state": "active", "since": "2026-10-04T00:00:00Z"},
+               {"account": "binance-sandbox:main", "environment": "SANDBOX", "version": 1, "state": "active", "since": "2026-09-11T00:00:00Z"}],
+  "paper": [{"session": "p_7c3e91d2", "version": 3, "since": "2026-12-01T08:30:12Z", "state": "running"}],
+  "reproduced": {"run": "r_5b0e8d64", "at": "2026-12-01T08:41:55Z", "engine_version": "0.3.1", "ok": true},
+  "due": false},
+ "diff": {"a": "crypto_core@2", "b": "crypto_core@3",
+          "members": [{"alpha": "carry_demo", "a": {"source_hash": "67be89ff90514f65", "weight": 0.29}, "b": {"source_hash": "67be89ff90514f65", "weight": 0.24}},
+                      {"alpha": "mom_demo", "a": {"source_hash": "7171b01f192b2190", "weight": 0.21}, "b": {"source_hash": "7171b01f192b2190", "weight": 0.17}},
+                      {"alpha": "rev_demo", "a": {"source_hash": "c3869a0bb759d702", "weight": 0.31}, "b": {"source_hash": "c3869a0bb759d702", "weight": 0.26}},
+                      {"alpha": "trend_atr", "a": {"source_hash": "4deee1457f2d9077", "weight": 0.19}, "b": {"source_hash": "4deee1457f2d9077", "weight": 0.14}},
+                      {"alpha": "vol_target", "a": null, "b": {"source_hash": "9bb60185a3a3b491", "weight": 0.19}}],
+          "changes": [{"key": "settings.weights.method", "a": "inverse_vol", "b": "risk_parity"},
+                      {"key": "data.as_of", "a": "2026-09-27", "b": "2026-11-30"},
+                      {"key": "metrics.out_of_sample.sharpe_ratio", "a": 0.98, "b": 1.12}]},
+ "job": null}
+```
+
+The header line reads "crypto_core@3: 5 members, risk parity, majors_1d (binance spot-usdt, 1d),
+fitted to 30 Nov 2026, refit due 1 Feb 2027", with "Refit due" when `due`. A failed reproduce lists
+its differences and offers **Refit on this engine**. A stage shows "running" until it ends, and what
+it still lacks in words. Every account carries its Sandbox or Live badge in words.
+
+States: loading shows the skeleton of the results view; an error shows its `ErrorView`, and
+`STRATEGY_NOT_FOUND` adds a link to the list (S-39); it is never empty, since a strategy has at least
+one version.
+
+### 18.39 Switch an account's version (S-42, PC)
+
+Planned with [Spec 40](40_STRATEGIES.md) section 10. A dialog over the account detail (S-19) or a
+strategy's `runs` view (S-41), with `assign` in the address (13.2). Sources: the preview
+`["strategies", "assign", KEY, "NAME@V"]` (or `"--rollback"` in place of the version, or
+`["strategies", "unassign", KEY]`), answering `vt.strategies.assign.v1`; the confirm sends the same
+argv with `"--confirm", PREVIEW_ID`.
+
+```ts
+interface SwitchView {
+  preview: AssignPreview;              // Spec 40 section 11.5
+  typed: string;                       // what the person typed: a live account is typed in full
+  confirming: boolean;
+}
+```
+
+Both examples leave out `results`: the target version's three metric blocks and its warnings, as in
+its `StrategyVersion` (Spec 40 section 11.4). A switch that its gates stop:
+
+```json
+{"preview": {"preview_id": "ap_41cf831d3aab6cf0", "account": "binance:main", "environment": "LIVE", "action": "assign",
+             "from": {"strategy": "crypto_core", "version": 2}, "to": {"strategy": "crypto_core", "version": 3},
+             "effective_from": "2026-12-08T00:00:00Z",
+             "gates": [{"gate": "reproducible", "ok": true, "detail": "r_5b0e8d64 on 0.3.1, 2026-12-01"},
+                       {"gate": "results_shown", "ok": true, "detail": "1 warning, 2 notes"},
+                       {"gate": "paper_stage", "ok": false, "detail": "6 of 14 days and 6 of 100 decided bars (session p_7c3e91d2)"},
+                       {"gate": "sandbox_stage", "ok": false, "detail": "crypto_core@3 has not run on a sandbox account of binance"},
+                       {"gate": "holdout_looked_at", "ok": true, "detail": "1 look, 2026-12-01, web:trader"},
+                       {"gate": "trade_diff", "ok": true, "detail": "4 orders, about 0.18 USDT"},
+                       {"gate": "limits", "ok": true, "detail": "largest order 41.80 USDT, under max_order_value 50"},
+                       {"gate": "no_open_orders", "ok": true, "detail": "no open order"}],
+             "trades": [{"symbol": "BTCUSDT", "side": "SELL", "qty": "0.00031", "value": "30.18", "est_cost": "0.0453"},
+                        {"symbol": "ETHUSDT", "side": "BUY", "qty": "0.0112", "value": "41.80", "est_cost": "0.0627"},
+                        {"symbol": "SOLUSDT", "side": "BUY", "qty": "0.137", "value": "31.72", "est_cost": "0.0476"},
+                        {"symbol": "XRPUSDT", "side": "SELL", "qty": "7.2", "value": "17.35", "est_cost": "0.0260"}],
+             "est_cost": "0.1816", "currency": "USDT", "confirmed": null, "ok": false},
+ "typed": "", "confirming": false}
+```
+
+A roll back that passed and was confirmed:
+
+```json
+{"preview": {"preview_id": "ap_9a3c27e1b04d6f58", "account": "binance:main", "environment": "LIVE", "action": "rollback",
+             "from": {"strategy": "crypto_core", "version": 2}, "to": {"strategy": "crypto_core", "version": 1},
+             "effective_from": "2026-12-08T00:00:00Z",
+             "gates": [{"gate": "reproducible", "ok": true, "detail": "r_0d4f6a92 on 0.3.1, 2026-11-20"},
+                       {"gate": "results_shown", "ok": true, "detail": "2 warnings"},
+                       {"gate": "trade_diff", "ok": true, "detail": "3 orders, about 0.11 USDT"},
+                       {"gate": "limits", "ok": true, "detail": "largest order 28.36 USDT, under max_order_value 50"},
+                       {"gate": "no_open_orders", "ok": true, "detail": "no open order"}],
+             "trades": [{"symbol": "ETHUSDT", "side": "SELL", "qty": "0.0076", "value": "28.36", "est_cost": "0.0425"},
+                        {"symbol": "SOLUSDT", "side": "SELL", "qty": "0.081", "value": "18.75", "est_cost": "0.0281"},
+                        {"symbol": "BTCUSDT", "side": "BUY", "qty": "0.00027", "value": "26.28", "est_cost": "0.0394"}],
+             "est_cost": "0.1100", "currency": "USDT",
+             "confirmed": {"by": "web:trader", "at": "2026-12-07T15:12:09Z"}, "ok": true},
+ "typed": "binance:main", "confirming": false}
+```
+
+The dialog shows, from top to bottom:
+- From and to ("crypto_core@2 to crypto_core@3"), the account with its Sandbox or Live badge, and when
+  the change takes effect, in local time and UTC ("the bar that closes at 08 Dec 2026 07:00 ICT /
+  00:00 UTC").
+- The gates of [Spec 40](40_STRATEGIES.md) section 10.3 for this account, each passed or not in words
+  with its detail; a failed gate says what is missing.
+- The orders of the switch: symbol, side, quantity, value and estimated cost, with the total; "No
+  orders" when the targets already match. An unassign says that the positions stay as they are.
+- The target version's results (`results`): the out-of-sample, in-sample and equal-weight blocks and
+  every warning in words, which the gate `results_shown` requires.
+- **Confirm**, enabled only when `ok` is true and, for a live account, once the account key is typed in
+  full. While it runs: "Switching..."; after it: "binance:main runs crypto_core@1 from the bar that
+  closes at 08 Dec 2026 07:00 ICT / 00:00 UTC."
+
+| State | Shows |
+|---|---|
+| loading | "Checking the gates..." while the preview runs |
+| blocked | `ok` is false: the gates, the orders and Confirm disabled, as the first example |
+| error | the `ErrorView`; a `STRATEGY_GATE` on the confirm (the account changed since the preview) offers Preview again |
+| full | `ok` is true: Confirm enabled under the rule above |
+
 ## 19. Code that changes
 
 | Part | Files | Spec section |
@@ -2309,6 +2679,7 @@ its job (section 14.5) with a link here.
 | Pairing | Spec 30 section 12.9 | - |
 | Datasets in one list, SQL, cache | `web/src/pages/Datasets.tsx` (the `--all` list, state, memory, Download), `web/src/pages/DatasetView.tsx` (Table, Chart and SQL views, their address), `web/src/pages/Settings.tsx` (the Data section); the OHLCV page and its route removed | 18.12 to 18.15, 18.35 |
 | Metrics line, pointer values | one `MetricsLine` component used by every result screen; one pointer layer used by every chart (`web/src/components/charts/`, `apps/mobile/src/components/charts/`) | 17.4, 17.5 |
+| Strategies | `web/src/pages/Strategies.tsx`, `web/src/pages/StrategyBuilder.tsx` and `web/src/pages/StrategyDetail.tsx` (new), the switch dialog in `web/src/components/strategies/` (new), the version line in `web/src/pages/Connectors.tsx` and `web/src/pages/Paper.tsx`; the version line in `apps/mobile/src/features/connectors/` and `apps/mobile/src/features/paper/` | 18.36 to 18.39, 18.17 to 18.19 |
 | Tests | Vitest for the workspace state, the address of each view and the palette; Playwright for navigation by address (reload, back, forward), restore from `vt-workspace` version 1 and 2, the SQL view's refusal message, the pointer label and both themes; jest for the width classes, the halt sheet and the press-and-hold label | 20 |
 
 ## 20. Checklist
@@ -2354,3 +2725,8 @@ its job (section 14.5) with a link here.
   severity in words; opening one marks it read; Mark all read marks only up to the newest alert
   shown; only `warning` and `critical` alerts notify on the desktop or toast on the web; no platform
   offers push (section 18.34, [Spec 30](30_MOBILE_REMOTE.md) section 14).
+- [ ] The strategy screens put the out-of-sample block first and every warning in words; the
+  builder's step and fit run are in the address; the switch dialog lists every gate with what is
+  missing, and enables Confirm only when all pass and, for a live account, once the account is typed;
+  the tablet and the phone show only the version line of an account or a paper session (sections
+  18.36 to 18.39).

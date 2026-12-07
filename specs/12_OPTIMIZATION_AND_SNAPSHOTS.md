@@ -198,6 +198,13 @@ Decisions taken here, the safest where the issue left a choice:
 - Folds without a choice hold no position rather than borrowing the best ineligible step.
 - `step_bars` and `window_bars` have the same 10-bar floor as each side of a split.
 
+**A strategy's fit** (planned, [Spec 40](40_STRATEGIES.md) section 5.1,
+[D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md)) takes these options in days and departs from them in
+three points: its folds end where its holdout starts; one ledger crosses the folds, so positions
+carry from one fold to the next and the trades between two folds' weights pay fees; and each member
+is computed once over the whole period, because every member passes the prefix check
+([Spec 06](06_CAUSALITY_AND_PARITY.md)). An optimization keeps the rules above.
+
 ## 4. Runner (`optimize/runner.py`)
 
 ```python
@@ -269,6 +276,9 @@ does and what later work builds.
 | `config_hash` | sha256 of the canonical JSON of: alpha name, alpha source sha, parameters or grid, constraint, profile dict, `BacktestConfig`, `RiskConfig`, split settings, data fingerprint, engine version. Stored with that JSON as `config_json`. | Not stored. |
 | `data_fingerprint` | `"vt1:" + sha256(...)` of the file content (files up to 256 MB) or of size plus first and last 64 MB (larger files), stored in the column `dataset_fingerprint`. Values stored before this is built keep their form. | The first 16 hex characters of the sha256 of the file, without `vt1:`. |
 | `engine_version` | `vector_trading.__version__` | Not stored. |
+
+Planned kinds: `strategy_fit` and `strategy_holdout` ([Spec 40](40_STRATEGIES.md) section 9.1), with
+`alpha` `NULL` and `dataset`, `dataset_fingerprint` and `profile` set.
 
 Reuse: before running, `vth backtest` and `vth optimize` look up `config_hash`. If a run with the
 same hash exists, the stored result is printed with a notice (`reused run 3fa2...`) and nothing is
@@ -459,6 +469,12 @@ rows apply):
 `kind` has no `CHECK` constraint: SQLite cannot add one to an existing table without copying every
 row into a new table. From version 2 the store checks the value it writes instead; today it writes
 the kind its caller passes.
+
+**Version 5, planned** ([Spec 40](40_STRATEGIES.md) section 9.2): the strategy tables
+(`alpha_sources`, `strategies`, `strategy_versions`, `strategy_looks`, `account_assignments` and
+`strategy_decisions`) in `0005_strategies.sql`, after the alerts table of version 4
+([Spec 30](30_MOBILE_REMOTE.md) section 14.6); whichever card is built first takes the lower number.
+It only adds tables. `runs delete` refuses a run that a saved strategy version names.
 
 ### 5.4 Python API
 

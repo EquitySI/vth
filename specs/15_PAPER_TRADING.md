@@ -249,6 +249,13 @@ vth paper start --alpha trend_atr --profile binance_spot --feed binance:BTCUSDT,
 - a lookback is known (measured or declared) and the feed can supply that much history,
 - `--max-order-value` is given.
 
+**A strategy version** (planned, [Spec 40](40_STRATEGIES.md) section 10.1): `vth paper start
+--strategy NAME@V`, in place of `--alpha`, runs a saved version for the whole session under the
+version's profile and bar size; the refusals above apply to every member. The `sessions` table gains
+`strategy` and `version`, a `member_targets` table keeps each member's weighted target (Spec 40
+section 9.2), and `paper status` shows the version, the members and the residual. Another version is
+a new session (`--new-session`).
+
 ## 10. Custom feeds and brokers
 
 > Changed by CCR-33-1 ([Spec 33](33_LIVE_CONNECTORS.md) section 12).
@@ -277,6 +284,7 @@ Paper results are only worth trusting if the following are true.
 - [ ] `--max-order-value` and a drawdown breaker are set.
 - [ ] Stop drill done: `vth paper stop --flatten` closes all positions in the simulator.
 - [ ] Restart drill done: stop the process during a session and start it again; no duplicate orders and the same account.
+- [ ] For a strategy version (planned): the gates of [Spec 40](40_STRATEGIES.md) section 10.3, which require these 14 days for a sandbox or a live account, and 100 decided bars for a live one.
 
 ## 12. Acceptance checklist (M5)
 

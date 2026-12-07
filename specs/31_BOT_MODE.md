@@ -561,6 +561,12 @@ Platform rules, only when the caller's `bot.json` has `platform_access: "read"`:
 reference from `MOBILE`), plus `ta list` (0 positionals, `--query str`), `series-api` (0, none),
 `metrics list` (0, none). With `platform_access: "none"` these are refused with reason `access`.
 
+Planned with [Spec 40](40_STRATEGIES.md) section 10.4, under the same `platform_access: "read"`:
+`strategies diff` (2 positionals, none) and `alphas versions` (1, none), rules of their own since
+neither is in the `mobile` scope; a bot reads a fit or a look with `runs show` and `runs series`,
+which are above. `strategies list`, `show` and `history` stay refused: they name accounts, which no
+bot reads ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) keeps `account` out of the chat too).
+
 Everything else is refused: other bots, `bots list`, `departments ...`, `bots create/edit/...`,
 `bots agent set/reset`, `chat send`, `chat search`, writes to the platform.
 
