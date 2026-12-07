@@ -209,6 +209,11 @@ is accepted.
 - Components must be valid on the same panel. Blending alphas built for different markets is not
   supported in version 1.
 
+**Saved blends** (planned, [Spec 40](40_STRATEGIES.md), [D-124](24_DECISIONS_AND_OPEN_QUESTIONS.md)):
+a strategy version is this blend with `normalize=True`, its members loaded from their pinned
+sources and its weights fitted by a walk-forward; `backtest --strategy NAME@V` runs it.
+`combine_alphas` and `--combine` do not change, and weights given by hand stay a research tool.
+
 ## 8. Determinism and reproducibility
 
 - Same data, alpha source, parameters, profile, config and risk give byte-identical `equity.parquet`
@@ -366,6 +371,11 @@ book:
 | `legs[].weight` | float | yes | `> 0`; all weights add up to 1.0 (within `1e-9`) |
 | `legs[].risk` | map | no | a `RiskConfig` for the leg ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 2) |
 | `risk` | map | no | a `BookRisk` ([Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12.2) |
+
+**A strategy as a leg** (planned, [Spec 40](40_STRATEGIES.md) section 7): `legs[].strategy: NAME@V`
+in place of `alpha` and `params` runs a saved strategy version on the leg, so a leg has one of
+`alpha`, `strategy` and `hedge`. The leg's `profile` and `dataset` must be the version's, and the
+limits of version 1 hold: one or two legs, daily bars, one currency and fixed leg weights.
 
 ### 13.3 The loop
 

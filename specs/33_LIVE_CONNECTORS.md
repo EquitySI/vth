@@ -621,6 +621,13 @@ on the gateway).
 
 `vth live run --connector <id>:<account> --alpha NAME --dataset ID --max-order-value N [--max-orders-per-bar N] [--bar ISO8601] [--profile ID] [--dry-run|--live]` decides exactly one closed bar through the same `signal_bar` path as `vth signal`, seeds `_core.Simulator` with the connector's `account()` cash and positions, lets that simulator apply `max_order_value`/`max_orders_per_bar` (section 7 of [Spec 15](15_PAPER_TRADING.md)), re-checks every `pending()` intent against the connector's normalized instrument constraints (D10) and submits it through `ConnectorService.submit` with `dry_run` unless `--live` is given. The decision bar, including the default newest one, must be within `2 x interval` of `clock()`; the run's own sizing and local notional checks use that bar's close as the reference price, which the report records on every intent and order. The close reaches `ConnectorService.submit` as `reference_price`, a floor only: the service values each MARKET order at the venue touch (D8), `orders[].order_value` is that value, an order without a usable touch is refused and stops a real run, and a venue fill may differ from either. There is no loop and no scheduler; `client_order_id` is `<connector>-<account>-<bar_epoch>-<symbol>-<n>`, so a repeat on the same bar returns `duplicate: true` (D9). It refuses a missing account, an unauthenticated session, a missing or non-finite/not-positive `--max-order-value`, and a decision bar older than `2 x interval`; the connector service remains the only live guard (D8, C7), so a refused halt, `live_enabled` or account cap is reported in `errors` at submit, never by a second command check. It writes `vt.live.run.v1` with `{bar, alpha, account, dry_run, limits, intents, accepted, rejected, orders, errors, at}`.
 
+**Strategy versions** (planned, [Spec 40](40_STRATEGIES.md) section 10): `--strategy NAME@V`, in
+place of `--alpha`, decides with a saved version. On an account with an assigned version, `live run`
+decides with that version and refuses `--alpha`, and with `--live` it refuses a `--strategy` that is
+not the active one. `vt.live.run.v1` gains `strategy` and `members` (each member's weighted targets),
+and each decision is a row of `strategy_decisions`. The guard stays in `ConnectorService` (14.4, rule
+3).
+
 ### 10.2 `vth live drift` (read only)
 
 `vth live drift <connector>:<account> [--threshold-bps N] [--since ISO8601] [--limit N] [--db PATH]`
@@ -784,7 +791,11 @@ the live half in the package).
 4. **Paper first.** An alpha goes live only with the parameters and profile it ran with in paper
    trading, after at least 100 decided bars there, and after a person read its paper report; a venue
    goes live only after its sandbox proof (step 1). The live session of step 3 checks the paper
-   evidence itself and refuses to start without it.
+   evidence itself and refuses to start without it. For a strategy version (planned,
+   [Spec 40](40_STRATEGIES.md) section 10.3) the gates of the assignment apply this rule, with one
+   departure: a refit of a version that passed it needs a shadow stage of 5 matching dry-run decisions
+   instead of a new paper stage, because 100 daily bars would keep an account on weights older than
+   the next refit is due ([D-126](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 5. **Small first.** During a venue's first live week, `max_order_value` is at most twice the venue's
    smallest valid order (crypto spot: its `min_notional`; Vietnam equities: one lot), with
    `max_orders_per_day` at most 5.

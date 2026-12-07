@@ -148,6 +148,10 @@ exists, has its text and JSON form and a test.
 | export | `export act grant` (`vt.export.act.grant.v1`) and `export actions confirm` (`vt.export.action.v1`): not through the gateway; they run only in a terminal ([Spec 38](38_LIVE_EXPORT.md) sections 7.4.1 and 7.4.3) | | | [ ] |
 | plugins | `plugins list` (`vt.plugins.list.v1`, [Spec 37](37_PLUGIN_PACKAGES.md)) | G | | [ ] |
 | plugins | `plugins install`, `plugins update`, `plugins remove` (`vt.plugins.change.v1`): not through the gateway; they run only on a person's own terminal ([Spec 37](37_PLUGIN_PACKAGES.md) section 5) | | S | [ ] |
+| strategies | `strategies fit` (`--until correlation`, `--from-version`), `holdout` and `reproduce` (jobs), `save`, `list`, `show`, `diff`, `history` (planned, [Spec 40](40_STRATEGIES.md) section 11; not in the `mobile` scope; a bot reads only `diff`) | G | S | [ ] |
+| strategies | `strategies assign`, `unassign` (`vt.strategies.assign.v1`: a preview, then `--confirm`; through the gateway in local mode only; not in the `mobile` scope or a bot's; Spec 40 section 10.2) | G | | [ ] |
+| alphas | `alphas versions` (`vt.alphas.versions.v1`) and `alphas source --hash` (planned, Spec 40 section 8.2) | G | | [ ] |
+| backtest, paper | `backtest --strategy`, `paper start --strategy` (planned, Spec 40 sections 10.1 and 11.1; `live run --strategy` in [Spec 33](33_LIVE_CONNECTORS.md) section 10.1) | G | S | [ ] |
 | clients | `serve`, `ui` (serve and open the browser), `tui` (start the terminal UI) | | | [x] |
 | clients | `worker --stdio`: the desktop app's long-lived worker (planned, APP-08; not a gateway command) | | S | [ ] |
 

@@ -536,6 +536,10 @@ each UTC day. It returns:
 A pool has at most 40 alphas; an alpha without a successful backtest is listed in `missing`.
 Pool figures describe the in-sample runs they are built from: they do not predict anything.
 
+The library is the first step of a strategy's builder, and the pool stays a quick in-sample look
+(planned, [Spec 40](40_STRATEGIES.md) section 1): a strategy's figures come from its own fit, judged
+out of sample, never from the pool, and only a saved strategy version is traded.
+
 ## 6. Progress and streaming
 
 `GET /jobs/{id}/events` is `text/event-stream`. Each event has a name and a JSON body:
