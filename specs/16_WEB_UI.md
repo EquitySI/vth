@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Sections 1 to 10: **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. Sections 11 to 20: **Ready, planned and not built** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one workspace UI for desktop, web, tablet and phone, with the data of every screen, including the book, example, account center, dataset and alerts screens. |
+| **Status** | Sections 1 to 10: **Superseded by [Spec 26](26_PYTHON_API_AND_VITE_UI.md)** (decisions D-52 and D-53; status meanings in [Spec 00](00_INDEX.md) section 3): the UI is a Vite + React app served by the Python FastAPI server, which reaches the core through the gateway ([D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md), [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.2), not a Next.js app. Kept for the page and input rules, which still apply. Sections 11 to 20: **Ready, planned and not built** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-123](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one workspace UI for desktop, web, tablet and phone, with the data of every screen, including the book, example, account center, dataset and alerts screens. From 2026-12-07 ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) to [D-123](24_DECISIONS_AND_OPEN_QUESTIONS.md)): three top-level items and a system menu, an address instead of a tab for every view, one list of datasets with Table, Chart and SQL views, the data cache, one metrics line, and the value under the pointer on every chart. **Where each screen sits under the three items is pending the design round** ([Q-30](24_DECISIONS_AND_OPEN_QUESTIONS.md)). |
 | **Milestone** | M4 (sections 1 to 10); sections 11 to 20 are not on a milestone yet |
 | **Owner lane** | WEB (PC), MOB (tablet and phone) |
 | **Code** | `web/`, `apps/desktop/`, `apps/mobile/` |
@@ -239,7 +239,7 @@ to fix what is missing.
 ## 11. What is missing, and what to build
 
 > Sections 11 to 20 are a plan ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md) to
-> [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Nothing in them is built yet. Where they
+> [D-123](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583). Nothing in them is built yet. Where they
 > change something that is built, the built behaviour stays as [Spec 26](26_PYTHON_API_AND_VITE_UI.md)
 > section 9, [Spec 30](30_MOBILE_REMOTE.md) and [Spec 39](39_BOT_DOCK.md) describe it until the build
 > card that changes it lands, and that card updates those sections in the same pull request.
@@ -255,7 +255,7 @@ alerts.
 | Missing | Today | What to build | Spec |
 |---|---|---|---|
 | Proven live trading | Core ships the `Connector` contract, the live guard and the sandbox half of four venues; the connector package ships the live half of five venues; no venue has run against a real account, and every venue test replays recorded responses | Prove each venue in its sandbox, then on a real account with small caps, one venue at a time and paper first; then the screens that show live trading and stop it | [Spec 33](33_LIVE_CONNECTORS.md) section 14 |
-| An easy UI | Fourteen pages in one flat list in the rail (`web/src/components/Layout.tsx`, `NAV`); one page at a time; running jobs listed in the rail; the tablet shows the phone layout with wider lists | One workspace around the Bot Dock: a grouped rail, tabs, two panes, a bottom panel and a status bar; one feature table for the four platforms; light and dark from one set of tokens; the data of every screen written down | Sections 12 to 20, [Spec 39](39_BOT_DOCK.md) section 9 |
+| An easy UI | Fourteen pages in one flat list in the rail (`web/src/components/Layout.tsx`, `NAV`); one page at a time; running jobs listed in the rail; the tablet shows the phone layout with wider lists | One workspace around the Bot Dock: three top-level items and a system menu, an address for every view, a bottom panel and a status bar; one feature table for the four platforms; light and dark from one set of tokens; the data of every screen written down | Sections 12 to 20, [Spec 39](39_BOT_DOCK.md) section 9 |
 | Simple pairing | The phone scans a QR code, or the person types an address, a port and a code | The PC shows a short link and a code; the phone opens the link and types the code | [Spec 30](30_MOBILE_REMOTE.md) section 12 |
 | Several profiles in one backtest | A run has one profile; futures, margin and settlement are not modelled (D-31) | A book of one or two legs, each on its own profile, with profile kinds `stock` and `future`, and per-leg and book results | [Spec 07](07_MARKET_PROFILES.md) section 10, [Spec 09](09_RISK_AND_WEIGHT_PIPELINE.md) section 12, [Spec 10](10_BACKTEST_ENGINE.md) section 13 |
 | Examples from the UI | Only the container's first start makes examples (`docker/seed_examples.py`) | `vth examples generate` and a Generate examples action in the PC's empty state | [Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8, section 18.32 |
@@ -263,6 +263,10 @@ alerts.
 | More brokers and exchanges | Binance, OKX, Bybit (spot), DNSE and SSI; the connectors screen lists connectors, not venues | Alpaca Markets and Interactive Brokers (stock brokers), Bitget, Gate.io and HTX (crypto exchanges) on the same split; an account center that shows every venue as a stock broker or a crypto exchange, Connected or Not connected | [Spec 33](33_LIVE_CONNECTORS.md) section 15, [Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12.7, section 18.18 |
 | One dataset format | Four sidecar shapes, two daily times for Vietnamese bars, microsecond time in downloads, and a union merge that can join two venues into one series | One format and one sidecar (`vt.dataset.v2`) for every source and market, with the venue in every dataset's identity | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10, sections 18.12 and 18.13 |
 | Alerts | The app refreshes only what it shows while it is open, so a person learns of a halt, a stopped session or a finished run only by looking for it; the PC shows a job's end only in its jobs panel | An alerts list that the PC records and every client reads: a badge on the phone's Home and an Alerts screen; the status bar, an Overview card and an Alerts page on the PC; push later | [Spec 30](30_MOBILE_REMOTE.md) section 14, section 18.34 |
+| Simpler navigation | Six groups in the rail, a tab per object, two panes | Three top-level items, Home, Research (research and data) and Bots, with system items in a menu at the bottom left; opening a view changes the address and its query string, and that address goes to the chat as context | sections 13 and 14, [Spec 39](39_BOT_DOCK.md) section 9.8 |
+| Data in one place | A dataset list, a separate OHLCV store screen and a download page; no way to ask the data a question | One list of datasets, downloaded or not, each with a Download action; a dataset opens in Table (column filters), Chart or SQL, where the SQL box is read-only and reaches nothing but that dataset | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) sections 13 and 14, sections 18.12 and 18.13 |
+| Data loaded once | Every backtest reads, hashes and converts its dataset again, in every process | A data cache with a memory budget (500 MB by default) that the person sets, each entry's size and the total shown | [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 12, section 18.35 |
+| One way to read a result | Each screen picks its own metrics; few charts show their values | Return, Sharpe, MDD, fee rate and turnover, and win rate on one line, with one definition each; the value under the pointer on every chart | sections 17.4 and 17.5 |
 
 What does not change: the CLI is the one interface ([D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md));
 every screen is a view over `vth` commands through the gateway or the desktop spawn and holds no
@@ -304,9 +308,9 @@ section 11.1); the new phone commands are the live halt of row 16
 | 5 | Start a backtest, compare, check or optimization | Yes | Yes | No | No | Heavy work starts where its cost is seen, at the PC |
 | 6 | Runs list, run detail, equity and drawdown, optimization steps | Yes | Yes | Yes | Yes | The most-read result; the payloads are small (`runs series --max-points`) |
 | 7 | Compare runs on one chart | Yes, up to 6 | Yes, up to 6 | Yes, up to 6 | Yes, up to 3 | Three lines are the most a phone chart shows readably |
-| 8 | Datasets: list, detail, preview, stats, each with its venue and bar size | Yes | Yes | View | View | Reads are small and explain a run; the venue says whose prices a run used |
-| 9 | Dataset download, refresh, import, merge, delete | Yes | Yes | No | No | They call vendors or change data at the PC |
-| 10 | OHLCV store | Yes | Yes | No | No | Store tools; `ohlcv delete`, `sync` and `panel --save-as` write |
+| 8 | Datasets: one list, downloaded or not, and the detail with its Table and Chart views (SQL is row 44), each with its venue and bar size | Yes | Yes | View | View | Reads are small and explain a run; the venue says whose prices a run used; the app keeps its list and detail ([Spec 30](30_MOBILE_REMOTE.md) section 6.10.7) and shows no row that is not downloaded |
+| 9 | Dataset download, refresh, import, export, merge, delete | Yes | Yes | No | No | They call vendors or change data at the PC |
+| 10 | OHLCV store screen: removed ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | No | No | No | No | Data has one concept, the dataset ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 14.3); the `ohlcv` commands stay for panels, the alpha's data step and the bots |
 | 11 | Profiles: list and rules in plain words | Yes | Yes | No | No | A profile matters when a run is set up, which is PC work; the run detail already names its profile, and the phone's two profile reads stay unused, as today ([Spec 30](30_MOBILE_REMOTE.md) section 4.3) |
 | 12 | Profile editor and validator | Yes | Yes | No | No | `profiles validate` reads a path; editing needs the PC |
 | 13 | Paper: status, equity, positions, fills, decisions, events | Yes | Yes | Yes | Yes | Watching paper trading is the phone's main job |
@@ -332,7 +336,7 @@ section 11.1); the new phone commands are the live halt of row 16
 | 33 | Update the PC: check and install | Yes | Yes | Yes | Yes | The newest published release only (CCR PHN-01) |
 | 34 | Settings: theme and language | Yes | Yes | Yes | Yes | Display choices belong to each device |
 | 35 | Setup: choose the `vth` program and the home | Yes | No | No | No | Only the desktop app starts `vth` itself; the web is served by a running `vth` |
-| 36 | Tabs, two panes, bottom panel, command palette, shortcuts | Yes | Yes | No | No | They need a pointer, a keyboard and width; the app uses list and detail instead (section 15) |
+| 36 | Bottom panel, command palette, shortcuts (the tabs and panes were removed by [D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | Yes | Yes | No | No | They need a pointer, a keyboard and width; the app uses list and detail instead (section 15) |
 | 37 | Tutorial | Yes | Yes | No | No | It teaches the PC workflow |
 | 38 | Generate examples: alphas, data, runs, an optimization and bots ([Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8) | Yes | Yes | No | No | It runs backtests and optimizations and creates bots on the PC, which is heavy work that starts at the PC; the app's empty Home says where to do it |
 | 39 | Book backtest: set up legs on several profiles and start it ([Spec 10](10_BACKTEST_ENGINE.md) section 13) | Yes | Yes | No | No | Choosing profiles, datasets, alphas and limits is authoring; the form picks profiles and never defines one |
@@ -340,6 +344,11 @@ section 11.1); the new phone commands are the live halt of row 16
 | 41 | Account center: every venue in two groups (stock brokers, crypto exchanges), each Connected or Not connected, with its sandbox and live connectors, its accounts, its capabilities and its market data | Yes | Yes | View | View | It reads the two connector lists the phone may already call; adding an account stays at the PC (row 18) |
 | 42 | Alerts: the list, the unread badge, open and mark read | Yes | Yes | Yes | Yes | The PC records what happened; a person away from it learns it the next time they open the app, and marking read changes nothing else ([Spec 30](30_MOBILE_REMOTE.md) section 14) |
 | 43 | Push notifications of alerts to a closed app | No | No | No | No | Later ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)): a push needs a relay outside the PC. The desktop's system notification (12.4) is local and needs the app running |
+| 44 | SQL over one dataset: the read-only box ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 13) | Yes | Yes | No | No | Writing SQL needs a keyboard; `data sql` is not in the `mobile` allow-list, and a query costs the PC's CPU and memory |
+| 45 | Data cache: memory used, the budget, the entries; set the budget and the SQL limits; clear | Yes | Yes | No | No | It is the PC's memory, and a setting of the PC |
+| 46 | One metrics line: return, Sharpe, MDD, fee rate and turnover, win rate (section 17.5) | Yes | Yes | Yes | Yes | Every result reads the same way on every device |
+| 47 | The value under the pointer on every chart (section 17.4) | Yes | Yes | Yes, press and hold | Yes, press and hold | A chart that hides its values cannot be checked |
+| 48 | Three top-level items and the system menu; an address for every view (sections 13.1 and 13.2) | Yes | Yes | Yes, three items | Yes, three items | One way to find things on every device; where each screen sits is pending the design round ([Q-30](24_DECISIONS_AND_OPEN_QUESTIONS.md)), and the app sends no page context (row 25) |
 
 ### 12.3 PC only
 
@@ -363,30 +372,70 @@ Desktop and web are the same UI. The desktop app adds only what a browser cannot
 
 ## 13. Information architecture
 
-### 13.1 The rail (PC)
+### 13.1 Top-level navigation
 
-The rail keeps its two widths (`vt-rail`: wide with labels, slim with icons) and groups its entries.
-A group is a heading in the wide rail and a divider in the slim rail.
+Top-level navigation has three items on every platform: **Home**, **Research** (research and data
+together) and **Bots** ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)). System items sit in one menu at
+the bottom left of the PC window. Every screen of 13.3 sits under exactly one of the three items or in
+the system menu. Some places are given by the owner's words; the others are decided by the design
+round and written here after it ([Q-30](24_DECISIONS_AND_OPEN_QUESTIONS.md)); the design round confirms
+the given places too. How the items and the menu are drawn (a rail, a top bar, a tab bar), their order
+inside an item and their icons are the design round's too.
 
-| Group | Entries (route) |
+| Item | Given | Source |
+|---|---|---|
+| Home | Overview and Home (S-03) | the item's name |
+| Research | Alphas (S-04 to S-07), Runs (S-08 to S-10), Optimize (S-11), the book form (S-36), Datasets (S-12 to S-14) | "research and data merged" |
+| Bots | Bots (S-21, S-22), Chat (S-24) | the item's name |
+| System menu | Plugins (S-27), Connections (S-28), Devices (S-29), Settings with its data section (S-31, S-38), Tutorial (S-33): the earlier System group | "system items sit in a menu at the bottom left" |
+
+**Not placed yet**, for the design round: Alerts (S-37), Paper (S-17), the account center (S-18 to
+S-20), Profiles (S-16), Schedules (S-23), Generate examples (S-35) and the profile screen of Q-30. The
+command palette (S-34) reaches every screen whatever its place.
+
+The jobs list leaves the rail for the bottom panel (section 14.5). `/setup` has no navigation.
+
+> The six groups of the earlier plan (Home, Research, Data, Trading, Bots, System; D-106) are replaced
+> by these three items and the menu.
+
+### 13.2 Addresses
+
+Opening a view changes the address, its path and its query string; it never opens a tab
+([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The address is the whole state of the view: reloading
+it, opening it in another window or coming back to it shows the same view. Back and forward move
+through the addresses visited: the browser's history, and the same history in the desktop app.
+
+- **Path**: the screen and the object, as in 13.3, such as `/datasets/majors_60m` and
+  `/runs/r_67341871`. A path does not name its top-level item: the item comes from the table of 13.1,
+  so a screen keeps its address wherever the design round places it, and no link, bookmark or
+  page-context route changes with the placement. Every address of today stays or redirects (below).
+- **Query string**: the state of the view: its view key, filters, sort, page, period, symbol and SQL
+  text. A screen with several views names the one shown with `view` (`/alphas?view=pool`,
+  `/datasets/<id>?view=sql`). Keys are lowercase; a list is comma-separated; a filter is
+  `filter=<column>:<op>:<value>`, one key per filter, with the operators of
+  [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 5.
+- **Nothing secret in an address.** The one private key today is `account`
+  (`/connectors?account=<connector>:<account>`, S-19): it stays in the address and is removed before the
+  address goes to the chat.
+- **Length**: at most 8,000 characters. A view whose state would be longer keeps the rest in the page
+  and leaves it out of the address. The SQL box's 2,000 characters fit.
+- **To the chat**: the address goes with a message as its page context
+  ([Spec 39](39_BOT_DOCK.md) section 9.8).
+- New addresses of the earlier plan stay: `/alerts`, `/devices`, `/settings`, `/runs/book` and
+  `/connectors?account=<connector>:<account>`.
+
+The dataset addresses (Research, S-12 to S-14):
+
+| Address | View |
 |---|---|
-| Home | Overview (`/`), Alerts (`/alerts`, new) |
-| Research | Alphas (`/alphas`), Runs (`/runs`), Optimize (`/optimize`) |
-| Data | Datasets (`/datasets`), OHLCV (`/ohlcv`), Profiles (`/profiles`) |
-| Trading | Paper (`/paper`), Accounts (`/connectors`, the account center) |
-| Bots | Bots (`/bots`), Schedules (`/bots/schedules`), Chat (`/chat`), then the bot rows of the dock ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2) |
-| System | Plugins (`/plugins`), Connections (`/connections`), Devices (`/devices`, new), Settings (`/settings`, new), Tutorial (`/tutorial`) |
+| `/datasets` | the list (18.12); query: `state`, `venue`, `interval`, `kind`, `q` (search), `sort` |
+| `/datasets/<id>` | the Table view (18.13); query: `symbols`, `from`, `to`, `columns`, `filter`, `sort`, `page` |
+| `/datasets/<id>?view=chart` | the Chart view; query: `symbol`, `from`, `to` |
+| `/datasets/<id>?view=sql` | the SQL view; query: `sql`, `page` |
+| `/datasets/download` | the download form (S-14); query: `source`, `market`, `interval` from a row not downloaded |
 
-The jobs list leaves the rail for the bottom panel (section 14.5). `/setup` has no rail.
-
-### 13.2 Tabs and addresses
-
-Every tab is one address, path and query, as [Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2
-defines them. A list screen (Runs, Datasets, Paper) has one tab; an object (a run, an alpha, a
-dataset, an optimization, a bot, an account) opens one tab per object. New addresses: `/alerts`,
-`/devices`, `/settings`, `/runs/book` (the book form, opened from Runs with "New book backtest"),
-and `/connectors?account=<connector>:<account>` for one account. The dock sends only the
-keys `run` and `session` of a query, so the account key is never sent as context.
+For example, `/datasets/majors_60m?view=sql&sql=SELECT%20symbol%2C%20count(*)%20FROM%20data%20GROUP%20BY%20symbol`.
+`/ohlcv` redirects to `/datasets?state=downloaded` ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
 
 ### 13.3 Screen list
 
@@ -394,21 +443,21 @@ D desktop, W web, T tablet, P phone. The data column names the section that hold
 
 | Id | Screen | PC address | App route (tablet, phone) | Platforms | Data |
 |---|---|---|---|---|---|
-| S-01 | Workspace shell: rail, tabs, panes, bottom panel, status bar | every address except `/setup` | - | D W | 18.1 |
-| S-02 | App shell: tab bar or rail, connection banner | - | `/(tabs)` | T P | 18.2 |
+| S-01 | Workspace shell: the three items, the system menu, the main view, the bottom panel, the status bar | every address except `/setup` | - | D W | 18.1 |
+| S-02 | App shell: the three items and the system entry (tab bar or rail), connection banner | - | `/(tabs)` | T P | 18.2 |
 | S-03 | Overview (PC) and Home (app) | `/` | `/(tabs)/index` | D W T P | 18.3 |
 | S-04 | Alpha library | `/alphas` | `/alphas` | D W T P | 18.4 |
 | S-05 | Alpha detail | the dialog of `/alphas` | `/alphas/[name]` | D W T P | 18.5 |
-| S-06 | Alpha pool | `/alphas` (Pool tab) | - | D W | 18.6 |
+| S-06 | Alpha pool | `/alphas?view=pool` | - | D W | 18.6 |
 | S-07 | Alpha Studio and New alpha | `/alphas/:name`, `/alphas/new` | - | D W | 18.7 |
 | S-08 | Runs | `/runs` | `/(tabs)/runs` | D W T P | 18.8 |
 | S-09 | Run detail | `/runs/:id` | `/(tabs)/runs/[id]` | D W T P | 18.9 |
 | S-10 | Compare runs | the Compare dialog of `/runs` | `/(tabs)/runs/compare` | D W T P | 18.10 |
 | S-11 | Optimize | `/optimize`, `/optimize/:id` | - | D W | 18.11 |
-| S-12 | Datasets | `/datasets` | `/datasets` | D W T P | 18.12 |
-| S-13 | Dataset detail | `/datasets/:id` | `/datasets/[id]` | D W T P | 18.13 |
+| S-12 | Datasets: one list, downloaded or not | `/datasets` | `/datasets` | D W T P | 18.12 |
+| S-13 | Dataset detail: Table, Chart and SQL views (SQL on the PC only) | `/datasets/:id` | `/datasets/[id]` | D W T P | 18.13 |
 | S-14 | Download data | `/datasets/download` | - | D W | 18.14 |
-| S-15 | OHLCV store | `/ohlcv` | - | D W | 18.15 |
+| S-15 | OHLCV store: removed ([D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its venues are rows of S-12 | - | - | - | 18.15 |
 | S-16 | Profiles | `/profiles` | - | D W | 18.16 |
 | S-17 | Paper | `/paper` | `/(tabs)/paper` | D W T P | 18.17 |
 | S-18 | Account center: venues in two groups, Connected or Not connected, their connectors and accounts | `/connectors` | `/(tabs)/connectors` | D W T P | 18.18 |
@@ -427,61 +476,65 @@ D desktop, W web, T tablet, P phone. The data column names the section that hold
 | S-31 | Settings and update | `/settings` | `/(tabs)/settings` | D W T P | 18.28 |
 | S-32 | Setup | `/setup` | - | D | 18.29 |
 | S-33 | Tutorial | `/tutorial` | - | D W | 18.30 |
-| S-34 | Command palette | an overlay over every tab | - | D W | 18.31 |
+| S-34 | Command palette | an overlay over every view | - | D W | 18.31 |
 | S-35 | Generate examples: the action, its confirmation and its progress | the Overview empty state and the palette | - (the app's Home says "On the PC") | D W | 18.32 |
 | S-36 | Book backtest form | `/runs/book` | - | D W | 18.33 |
 | S-37 | Alerts: the list, the status bar item and the Overview card | `/alerts` | `/alerts`, from the bell on Home (phone) or at the top of the rail (tablet) | D W T P | 18.34 |
+| S-38 | Data settings and cache: memory used, the budget, the entries, the SQL limits | `/settings?section=data` | - | D W | 18.35 |
 
 ## 14. Layout rules (PC)
 
 ### 14.1 Regions
 
 ```
-+------+------------------------------------------------+-------------+
-| rail | tab strip: [Overview] [r_67341871 x] [mom x]   | Bot Dock    |
-|      |                         page address pill (copy)| (Spec 39    |
-|      +------------------------+-----------------------+  section 9) |
-|      | pane 1                 | pane 2 (optional)     |             |
-|      |                        |                       |             |
-|      +------------------------+-----------------------+             |
-|      | bottom panel: Jobs | Output                     |             |
-+------+------------------------------------------------+-------------+
-| status bar: server . jobs . paper . live . devices . update . EN . theme |
-+-------------------------------------------------------------------------+
++-------+-----------------------------------------------+-------------+
+| Home  | view title                 address (copy)     | Bot Dock    |
+| Rsrch +-----------------------------------------------+ (Spec 39    |
+| Bots  | the main view: one address                    |  section 9) |
+|       |                                               |             |
+|       +-----------------------------------------------+             |
+| menu  | bottom panel: Jobs | Output                   |             |
++-------+-----------------------------------------------+-------------+
+| status bar: server . jobs . paper . live . alerts . data . devices . update . EN . theme |
++------------------------------------------------------------------------------------------+
 ```
 
-1. **The base is the Bot Dock layout** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the rail on the
-   left, the main area, the dock on the right ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2,
-   [Spec 39](39_BOT_DOCK.md) section 9). Tabs, panes and the bottom panel live inside the main
-   area; nothing moves the dock or the rail.
-2. The top bar becomes the tab strip: tabs on the left, the page address pill of the focused tab on
-   the right. The chips and switches of today's top bar move to the status bar.
+The drawing shows the regions only: how the three items and the menu are drawn is the design round's
+(13.1).
 
-### 14.2 Rail
+1. **The base is the Bot Dock layout** ([D-106](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the navigation on
+   the left, the main area, the dock on the right ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2,
+   [Spec 39](39_BOT_DOCK.md) section 9). The main view and the bottom panel live inside the main area;
+   nothing moves the dock or the navigation.
+2. The top bar shows the view's title and its address with a copy button. The chips and switches of
+   today's top bar move to the status bar.
 
-- Groups as in section 13.1; the wide rail is 208 px, the slim rail 58 px, as built.
-- A click opens the entry's tab, or focuses it when it is open.
-- The Bots group ends with the dock's bot rows and "+ New bot from template" ([Spec 39](39_BOT_DOCK.md) section 8.2).
+### 14.2 Navigation
 
-### 14.3 Tabs
+- The three items and the system menu of section 13.1; the wide rail is 208 px and the slim rail 58 px
+  today, as built, until the design round draws the items.
+- A click on an item opens the last address visited under it (`vt-workspace`, section 18.1), or its
+  first screen.
+- Under Bots: the dock's bot rows and "+ New bot from template" ([Spec 39](39_BOT_DOCK.md) section 8.2).
 
-- A tab shows an icon, a title (the object's name or id) and a close button. Alpha Studio with
-  unsaved code shows a dot; closing it asks "Discard changes to `<alpha>`?".
-- A rail click or a link opens in the focused pane; Ctrl-click or a middle click opens in the other
-  pane, creating it when the width allows (14.4).
-- At most 12 tabs per pane; opening a thirteenth closes the least recently used tab that has no
-  unsaved change. A pinned tab never closes by itself.
-- Drag a tab to reorder it or to move it to the other pane.
-- A tab whose object no longer exists (a deleted run) shows the empty state of its screen with
+### 14.3 Views, not tabs
+
+> [D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) replaces the tabs of the earlier plan: a link or an item
+> changes the address of the main view (13.2).
+
+- A link opens in the main view. Ctrl-click or a middle click opens the address in a new browser
+  window (web) or does nothing more than a click (desktop).
+- Leaving Alpha Studio with unsaved code asks "Discard changes to `<alpha>`?".
+- A view whose object no longer exists (a deleted run) shows the empty state of its screen with
   "This `<kind>` no longer exists", never an error page.
 
-### 14.4 Panes
+### 14.4 One main view
 
-- One pane, or two side by side when the main area is at least 1 280 px wide. Each pane is at least
-  480 px; the divider drags.
-- "Split right" moves the focused tab to the second pane; closing the last tab of a pane removes it.
-- The focused pane has an accent line on its tab strip. **The dock's page context is the address of
-  the focused pane's active tab.**
+> [D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) replaces the two panes of the earlier plan.
+
+- The main area shows one view. A screen with two parts lays them out inside its view (a list and its
+  detail, a table and its chart, the SQL box and its result) and keeps their state in the query string.
+- **The dock's page context is the address of the main view.**
 
 ### 14.5 Bottom panel and status bar
 
@@ -491,16 +544,16 @@ D desktop, W web, T tablet, P phone. The data column names the section that hold
   inside its tab, as built ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.3).
 - The status bar is one line at the bottom of the window. Items, left to right: server state, running
   jobs, paper state, live accounts (live and halted counts), alerts (the unread count, in the colour
-  of the worst unread severity), paired devices, update, language, theme, clock. Each item opens its
-  screen; data in section 18.1.
+  of the worst unread severity), data in memory ("Data 389 / 500 MB": every live process's cache and the
+  budget, section 18.35), paired devices, update, language, theme, clock. Each item opens its screen;
+  data in section 18.1.
 
 ### 14.6 Narrow windows
 
 | Main area width | Layout |
 |---|---|
-| 1 280 px and up | two panes allowed |
-| 900 to 1 279 px | one pane; a tab opened "in the other pane" replaces the active tab |
-| below 900 px | one pane; the rail is slim; the dock is a full-width sheet (as built); the bottom panel is a sheet |
+| 900 px and up | the main view, with the dock beside it |
+| below 900 px | the navigation is slim; the dock is a full-width sheet (as built); the bottom panel is a sheet; a view with two parts shows one above the other |
 
 The feature set never changes with the width (12.1).
 
@@ -508,9 +561,9 @@ The feature set never changes with the width (12.1).
 
 Two things are called sessions, and they are kept apart:
 
-- **The workspace session**: the open tabs, the split, the panel and the sizes. Stored in
-  `localStorage` key `vt-workspace` (section 18.1), read and written in try/catch like `vt-rail` and
-  `vt-dock`, restored on load. It holds addresses only, never data.
+- **The workspace session**: the last address under each of the three items, the panel and its
+  height. Stored in `localStorage` key `vt-workspace` (section 18.1), read and written in try/catch like
+  `vt-rail` and `vt-dock`, restored on load. It holds addresses only, never data.
 - **Bot sessions**: the chat sessions of a bot in the dock (Home first), as built
   ([Spec 26](26_PYTHON_API_AND_VITE_UI.md) section 9.2.2, [Spec 39](39_BOT_DOCK.md) section 9).
 
@@ -520,15 +573,15 @@ Two things are called sessions, and they are kept apart:
 |---|---|
 | Ctrl+K | Command palette (section 18.31) |
 | Ctrl+J | Show or hide the bottom panel |
-| Ctrl+\ | Split right |
-| Alt+W (Option+W on macOS) | Close the active tab |
-| Ctrl+1 to Ctrl+9 | Go to tab 1 to 9 of the focused pane |
+| Alt+Left, Alt+Right (Cmd+[ and Cmd+] on macOS) | Back and forward: the browser's own keys, added to the desktop app |
+| Ctrl+Enter | Run the query in the SQL view (18.13) |
 | Ctrl+Shift+D | Show or hide the dock |
 
 The keys are the same in the desktop app and the browser. None is a key the browser keeps for itself
-(Ctrl+N, Ctrl+T, Ctrl+W, Ctrl+Tab and their Shift forms): a page cannot take those, so closing a tab
-is Alt+W. A shortcut is matched on the physical key (`KeyboardEvent.code`), so the macOS Option keys
-work although they type a character.
+(Ctrl+N, Ctrl+T, Ctrl+W, Ctrl+Tab and their Shift forms): a page cannot take those. The keys of the
+earlier plan for tabs and panes (`Ctrl+\`, `Alt+W`, `Ctrl+1` to `Ctrl+9`) went with them
+([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A shortcut is matched on the physical key
+(`KeyboardEvent.code`), so the macOS Option keys work although they type a character.
 
 Every action also has a visible control; no feature is reachable by keys only. A workspace shortcut
 never fires while the focus is in the code editor (its own keys of [Spec 26](26_PYTHON_API_AND_VITE_UI.md)
@@ -556,6 +609,11 @@ layout; the feature set is the same on both (12.1).
   14.9).
 - A screen the phone may not open (a PC-only feature) is not shown; a link to one shows "Open this on
   the PC".
+- **Three items** ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the tab bar and the side rail become
+  Home, Research and Bots, with a system entry. Runs sits under Research, Chat under Bots and Settings
+  in the system entry, as section 13.1 gives them; where Paper and the account center sit is decided by
+  the design round ([Q-30](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Until then the destinations of the
+  table above stay.
 
 ## 16. Light and dark
 
@@ -569,7 +627,7 @@ layout; the feature set is the same on both (12.1).
 |---|---|---|---|
 | `bg` | window background | `#0b0e13` | `#f4f6fa` |
 | `panel` | rail, dock, cards | `#11151c` | `#ffffff` |
-| `panel-2` | nested surfaces, tab strip | `#171c26` | `#f0f3f8` |
+| `panel-2` | nested surfaces, view header | `#171c26` | `#f0f3f8` |
 | `hover` | hover and pressed rows | `#1b2230` | `#eaeff7` |
 | `border` | lines | `#222a38` | `#dde3ee` |
 | `text` | main text | `#e7eaf0` | `#151a24` |
@@ -646,6 +704,94 @@ special about its states. The empty example of a screen is its full example with
 its error example is an `ErrorView`. Where [Spec 30](30_MOBILE_REMOTE.md) section 6.10 already gives
 the real output and type of a phone screen, the section points to it instead of copying it.
 
+### 17.4 The value under the pointer
+
+Every chart shows the values at the pointer ([D-123](24_DECISIONS_AND_OPEN_QUESTIONS.md)): equity and
+drawdown, compared runs, price bars and volume, optimization steps, the statistics charts of a
+dataset, a book's legs and paper equity, on every platform.
+
+- **What shows**: a vertical line at the nearest point and a label with the point's time and, for
+  every series drawn at that time, its name, its value and its unit, in the format of its axis and of
+  17.5. A price bar shows open, high, low, close and volume.
+- **Time**: the viewer's local time with its zone, and the UTC time on a second line ("10 Dec 2026
+  15:00 ICT / 08:00 UTC"); the data is UTC ([Spec 03](03_DATA_MODEL_AND_CONTRACTS.md) section 1.3).
+- **A thinned series** (`runs series --max-points`, `data bars`): one point stands for a bucket of bars.
+  The label shows the bucket's first and last time and "N bars", and for price bars the bucket's
+  first open, highest high, lowest low, last close and summed volume, as `data bars` builds them.
+- **A missing value** shows "-", with the reason when it is known ("no bar").
+- **Pointer**: hover on the PC. Touch: press and hold; the label follows the finger and stays 2 s
+  after it lifts. Keyboard: with the chart focused, Left and Right move one point, Home and End go to
+  the ends, Escape hides the label. The label is also an `aria-live="polite"` text.
+- **States**: a chart that is loading, empty or in error shows no pointer.
+
+```ts
+interface PointerValue {             // built by the client from the series it drew
+  t: string;                         // the point's time, UTC: YYYY-MM-DDTHH:MM:SSZ
+  t_last: string | null;             // the last time of a thinned bucket, else null
+  bars: number | null;               // how many bars the bucket holds, else null
+  values: { series: string; label: string; value: number | null;
+            unit: "fraction" | "price" | "quantity" | "currency" | "ratio" | "count";
+            currency: string | null }[];
+}
+```
+
+```json
+{"t": "2024-02-12T08:00:00Z", "t_last": "2024-02-12T15:00:00Z", "bars": 8,
+ "values": [{"series": "r_67341871", "label": "mom_demo, lookback 24", "value": 11210.4, "unit": "currency", "currency": "USDT"},
+            {"series": "r_5d1c2b3a", "label": "mom_demo, lookback 48", "value": 10874.9, "unit": "currency", "currency": "USDT"}]}
+```
+
+### 17.5 The metrics line
+
+A result shows five items on one line, in this order, with one definition each
+([D-123](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The definitions are those of
+[Spec 10](10_BACKTEST_ENGINE.md) section 5, and nowhere else; the tooltip of each item says it in
+these words.
+
+| Item | Keys of `metrics` | Definition | Shown as |
+|---|---|---|---|
+| Return | `total_return` | equity at the end over the starting cash, minus 1 | `+18.3 %` |
+| Sharpe | `sharpe_ratio` | the mean daily return above the risk-free rate, over its standard deviation, times the square root of the profile's trading days per year | `1.42` |
+| MDD | `max_drawdown` | the largest fall of equity from its running peak, as a negative fraction | `-9.1 %` |
+| Fee rate / Turnover | `fee_rate`, `turnover` | fees paid over the starting cash; traded value per year over twice the mean equity | `0.42 % / 12.3x` |
+| Win rate | `win_rate`, `round_trips` | the share of round trips whose realized PnL after fees is above zero | `54 % of 132` |
+
+- **Where**: a row of Runs (S-08), the header of a run (S-09), each run of Compare (S-10), each step of
+  Optimize (S-11; a train line and a test line), the newest run of an alpha (S-04, S-05), Overview's
+  recent runs (S-03), and a book and each of its legs (S-09). The same keys on every platform.
+- **On a narrow phone** the line scrolls sideways; it never drops, shortens or renames an item.
+- **A value that is `null`** shows "-", and the tooltip gives the reason: "Too short: fewer than 20
+  daily returns" (Spec 10 section 5), "No trades", or "No round trips".
+- **A pool is not a run.** The pool (S-06) computes its Sharpe on a 252-day year (Spec 10 section 5);
+  it shows "Pool Sharpe (252-day year)" in its own block, never on this line.
+- `runs list` and `runs show` carry the seven keys in every row's `metrics`; the build adds any that a
+  row lacks today.
+
+```ts
+interface MetricsLine {              // read from run.metrics
+  total_return: number | null;
+  sharpe_ratio: number | null;
+  max_drawdown: number | null;
+  fee_rate: number | null;
+  turnover: number | null;
+  win_rate: number | null;
+  round_trips: number | null;
+}
+```
+
+```json
+{"total_return": 0.1834, "sharpe_ratio": 1.42, "max_drawdown": -0.0912, "fee_rate": 0.0042,
+ "turnover": 12.3, "win_rate": 0.54, "round_trips": 132}
+```
+
+```json
+{"total_return": 0.0, "sharpe_ratio": null, "max_drawdown": 0.0, "fee_rate": 0.0,
+ "turnover": 0.0, "win_rate": null, "round_trips": 0}
+```
+
+The second example is a run of 12 days with no trade: Sharpe shows "-" (too short), and the win rate
+shows "-" (no round trips).
+
 ## 18. Screen data
 
 ### 18.1 Workspace shell (S-01)
@@ -654,7 +800,8 @@ Sources: `["version"]` (`vt.version.v1`, every 15 s, as built), the jobs list (s
 `["paper", "status"]` (every 15 s), `["connectors", "accounts"]` (every 30 s),
 `["alerts", "list", "--limit", "0"]` (every 15 s; section 18.34), `["remote", "status"]` (every
 30 s; a gateway command after [Spec 30](30_MOBILE_REMOTE.md) section 12.5), `["update", "check"]`
-(as built), and `localStorage` `vt-workspace`, `vt-rail`, `vt-dock`.
+(as built), `["data", "cache", "status"]` (every 30 s; section 18.35), and `localStorage`
+`vt-workspace`, `vt-rail`, `vt-dock`.
 
 ```ts
 interface ShellView {
@@ -667,13 +814,16 @@ interface ShellView {
   update: { current: string; latest: string | null; available: boolean } | null;
   locale: "en" | "vi";
   theme: "auto" | "light" | "dark";
+  // D-121: the three items and the system menu. The screens under each are pending the design round (13.1)
+  nav: { item: "home" | "research" | "bots"; label: string; address: string }[];   // address: what a click opens
+  system_menu: { id: string; label: string; address: string; badge: number | null }[];
+  address: string;                    // the main view's address, path and query (13.2)
+  data_cache: { used_bytes: number; budget_bytes: number; processes: number } | null;   // null until it answers
 }
 
-interface WorkspaceSession {          // localStorage "vt-workspace", version 1
-  version: 1;
-  panes: { tabs: { address: string; pinned: boolean }[]; active: number }[];   // 1 or 2 panes
-  focused: 0 | 1;
-  split: number;                      // width share of pane 1, 0.3 to 0.7
+interface WorkspaceSession {          // localStorage "vt-workspace", version 2 (D-121)
+  version: 2;
+  last: { home: string; research: string; bots: string };   // the last address under each item
   panel: { open: boolean; tab: "jobs" | "output"; height: number };
 }
 ```
@@ -686,21 +836,35 @@ interface WorkspaceSession {          // localStorage "vt-workspace", version 1
  "alerts": {"unread": 5, "worst": "critical", "newest": "al_1047"},
  "remote": {"running": true, "devices_active": 1, "pending_codes": 0},
  "update": {"current": "0.3.0", "latest": "0.3.1", "available": true},
- "locale": "en", "theme": "auto"}
+ "locale": "en", "theme": "auto",
+ "nav": [{"item": "home", "label": "Home", "address": "/"},
+         {"item": "research", "label": "Research", "address": "/datasets/majors_60m?view=sql"},
+         {"item": "bots", "label": "Bots", "address": "/bots"}],
+ "system_menu": [{"id": "settings", "label": "Settings", "address": "/settings", "badge": 1},
+                 {"id": "devices", "label": "Devices", "address": "/devices", "badge": null},
+                 {"id": "plugins", "label": "Plugins", "address": "/plugins", "badge": null},
+                 {"id": "connections", "label": "Connections", "address": "/connections", "badge": null},
+                 {"id": "tutorial", "label": "Tutorial", "address": "/tutorial", "badge": null}],
+ "address": "/datasets/majors_60m?view=sql",
+ "data_cache": {"used_bytes": 388718400, "budget_bytes": 500000000, "processes": 2}}
 ```
 
+The `badge` of Settings counts an update that is available. The screens listed under each item are
+the design round's; this example only shows the shape.
+
 ```json
-{"version": 1, "focused": 0, "split": 0.55,
- "panes": [{"tabs": [{"address": "/", "pinned": true}, {"address": "/runs/r_67341871", "pinned": false}], "active": 1},
-           {"tabs": [{"address": "/alphas/mom_demo?run=r_67341871", "pinned": false}], "active": 0}],
+{"version": 2,
+ "last": {"home": "/", "research": "/datasets/majors_60m?view=sql", "bots": "/bots/father"},
  "panel": {"open": true, "tab": "jobs", "height": 220}}
 ```
 
 States: each status item has its own state; an item whose source fails shows `-` with the error as
 its tooltip, and the shell never blocks on it. `paper.state` is `none` when `paper status` answers
 that there is no session. The alerts item shows the bell with no count until its first answer, and
-feeds the notifications of section 18.34. A missing or unreadable `vt-workspace` opens one pane
-with Overview.
+feeds the notifications of section 18.34. A missing or unreadable `vt-workspace` opens Overview. A
+`vt-workspace` of version 1 (tabs and panes) is read once: the active tab of its focused pane becomes
+the starting address, and it is written back as version 2. `data_cache` shows `-` until
+`data cache status` answers, and the status bar item hides while the budget is 0.
 
 ### 18.2 App shell (S-02)
 
@@ -730,6 +894,10 @@ interface AppShellView {
 States: `unpaired` shows the Pair screen (S-30) instead of the shell; the banners are those of Spec 30
 section 6.6. `alerts` is null, and the bell hidden, while the PC answers `FORBIDDEN_COMMAND` for
 `alerts list` (a PC without alerts).
+
+With [D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md) the destinations become `home`, `research` and
+`bots`, plus a system entry, after the design round places the others (section 15); `destinations`
+keeps its values until then.
 
 ### 18.3 Overview and Home (S-03)
 
@@ -1041,6 +1209,11 @@ and then "in-sample only" is visible (section 9).
 Source: `["data", "list"]` (`vt.data.list.v1`); the app: [Spec 30](30_MOBILE_REMOTE.md) section
 6.10.7. The PC adds Refresh (when `refreshable`) and "Download new data".
 
+**One list, downloaded or not** (planned, [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the PC sends
+`["data", "list", "--all"]` and shows every dataset file and every venue that has no dataset yet, in
+one list ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 14.1). The app keeps `data list`
+without `--all`. The list's filters and sort are in the address (13.2).
+
 Every row shows its venue and its bar size, because a dataset is one venue at one bar size, or a
 panel that names its venues ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 10.4, planned). The same
 symbols from two venues are two rows, never one. The PC list filters by venue and by bar size.
@@ -1050,8 +1223,20 @@ interface DatasetRow extends Dataset {                              // Dataset: 
   kind: "venue" | "panel" | "import" | "sample";                  // planned: Spec 27 section 10.6
   venues: { source: string; market: string }[];                   // [] for a sample or an unknown venue
   job: { id: string; percent: number; label: string } | null;     // PC: a running data job of this id
+  // planned, D-122 and D-120 (Spec 27 sections 14.1 and 12.4); the app ignores them
+  state: "downloaded" | "not_downloaded" | "downloading" | "failed";
+  memory_bytes: number | null;        // the memory estimate of the whole dataset; null when not downloaded
+  cached: boolean;                    // held by the data cache of the process that answered
+  download: { source: string; market: string; interval: string } | null;   // a row not downloaded
+  error: string | null;               // the message of a failed download
 }
 ```
+
+A row not downloaded has `file`, `size_bytes`, `modified`, `fingerprint`, `rows`, `start` and `end`
+null, `symbols` empty and `valid` true. Its actions: **Download**, which opens S-14 with `download`
+filled. A `downloaded` row: Open, Refresh (when `refreshable`), Export and Delete. A `downloading` row:
+its progress and Cancel. A `failed` row: the error and Download again. The **Memory** column shows
+`memory_bytes` in MB, with a dot when `cached`.
 
 The venue label of a row: a `venue` row shows "binance spot-usdt"; a `panel` row shows "Panel:" and
 its venues ("Panel: dnse index, dnse futures"), or "Panel: 3 venues" when there are more than two; a
@@ -1079,7 +1264,35 @@ its venues ("Panel: dnse index, dnse futures"), or "Panel: 3 venues" when there 
             "venues": [{"source": "bybit", "market": "spot-usdt"}], "job": null}]}
 ```
 
-Empty: "No datasets. Download data or run `vth data sample`." (app: "No datasets on the PC.").
+The PC's list with `--all` (planned):
+
+```json
+{"items": [{"id": "majors_60m", "file": "majors_60m.parquet", "size_bytes": 1840221, "modified": "2026-12-06T09:00:00Z",
+            "fingerprint": "vt1:0c632e6881ecf70c5d1e0b7a4f3c2b19e8d7c6b5a4938271605f4e3d2c1b0a99",
+            "rows": 8736, "valid": true, "problems": [], "symbols": ["BTCUSDT", "ETHUSDT"],
+            "interval": "60m", "start": "2024-01-01T01:00:00Z", "end": "2024-06-30T00:00:00Z", "source": "binance",
+            "market": "spot-usdt", "refreshable": true, "live": false, "kind": "venue",
+            "venues": [{"source": "binance", "market": "spot-usdt"}], "job": null,
+            "state": "downloaded", "memory_bytes": 978432, "cached": true, "download": null, "error": null},
+           {"id": "okx:spot-usdt:1m", "file": null, "size_bytes": null, "modified": null, "fingerprint": null,
+            "rows": null, "valid": true, "problems": [], "symbols": [], "interval": "1m", "start": null, "end": null,
+            "source": "okx", "market": "spot-usdt", "refreshable": false, "live": false, "kind": "venue",
+            "venues": [{"source": "okx", "market": "spot-usdt"}], "job": null,
+            "state": "not_downloaded", "memory_bytes": null, "cached": false,
+            "download": {"source": "okx", "market": "spot-usdt", "interval": "1m"}, "error": null},
+           {"id": "dnse:hose:1d", "file": null, "size_bytes": null, "modified": null, "fingerprint": null,
+            "rows": null, "valid": true, "problems": [], "symbols": [], "interval": "1d", "start": null, "end": null,
+            "source": "dnse", "market": "hose", "refreshable": false, "live": false, "kind": "venue",
+            "venues": [{"source": "dnse", "market": "hose"}], "job": null,
+            "state": "failed", "memory_bytes": null, "cached": false,
+            "download": {"source": "dnse", "market": "hose", "interval": "1d"},
+            "error": "cannot reach api.dnse.com.vn: timed out. Check the network and retry."}]}
+```
+
+Empty: "No datasets. Download data or run `vth data sample`." (app: "No datasets on the PC."). With
+`--all` the list is empty only when no source is installed; with the filter "Downloaded": "No dataset
+is downloaded yet. Pick one below and Download it." Loading: skeleton rows. Error: the message and
+Retry; the rows shown before stay, marked stale (17.1).
 
 ### 18.13 Dataset detail (S-13)
 
@@ -1159,6 +1372,64 @@ States:
   spot-usdt (majors_60m) and in bybit spot-usdt (bybit_60m). Give each a name with rename_map.") and opens
   one prefix field per dataset, filled with the venue (`BINANCE_`, `BYBIT_`), sent as `rename_map`.
 
+**Explore: Table, Chart and SQL** (planned, [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md)). A dataset is
+explored in three views of the same rows; the view and its inputs are in the address (13.2), so a
+reload, a link or the chat sees the same view.
+
+| View | Source | What the person does |
+|---|---|---|
+| Table (default) | `["data", "query", ID, "--symbols", S, "--from", F, "--to", T, "--filters", JSON, "--sort", C, "--offset", O, "--limit", "50"]` (`vt.data.query.v1`, as built) | picks columns and symbols, sets a period, adds a filter per column with the operators of [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 5, sorts by a header, pages |
+| Chart | `["data", "bars", ID, SYMBOL, "--from", F, "--to", T]` (`vt.data.bars.v1`, as built) | one symbol's bars and volume, with the value under the pointer (17.4) |
+| SQL (PC only) | `["data", "sql", ID, TEXT, "--offset", O, "--limit", "100"]` (`vt.data.sql.v1`, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 13.4) | writes one SELECT over the table `data` and runs it with Run or Ctrl+Enter |
+
+The SQL box says what it is above the text: "Read-only. One SELECT over the table data, this dataset
+only. Up to 10 s and 256 MB." (the limits as the settings give them). The text enters the address when
+it runs, not at each key. Its result is a table paged by 100 rows. A running query shows Cancel, which
+cancels the call.
+
+```ts
+interface DatasetExploreView {
+  view: "table" | "chart" | "sql";
+  address: string;                   // the address that holds this state
+  table: { columns: string[]; symbols: string[]; from: string | null; to: string | null;
+           filters: { column: string; op: string; value: unknown }[];
+           sort: { column: string; desc: boolean } | null; page: number;
+           result: DataQuery | null } | null;                        // vt.data.query.v1, as built
+  chart: { symbol: string; from: string | null; to: string | null; result: DataBars | null } | null;   // vt.data.bars.v1
+  sql: { text: string; page: number; running: boolean;
+         result: DataSql | null;                                     // vt.data.sql.v1
+         error: { reason: string; message: string } | null } | null;
+}
+```
+
+```json
+{"view": "sql",
+ "address": "/datasets/majors_60m?view=sql&sql=SELECT%20symbol%2C%20count(*)%20AS%20bars%2C%20avg(close)%20AS%20mean_close%20FROM%20data%20GROUP%20BY%20symbol%20ORDER%20BY%20symbol",
+ "table": null, "chart": null,
+ "sql": {"text": "SELECT symbol, count(*) AS bars, avg(close) AS mean_close FROM data GROUP BY symbol ORDER BY symbol",
+         "page": 1, "running": false,
+         "result": {"dataset": "majors_60m",
+                    "sql": "SELECT symbol, count(*) AS bars, avg(close) AS mean_close FROM data GROUP BY symbol ORDER BY symbol",
+                    "columns": [{"name": "symbol", "type": "VARCHAR"}, {"name": "bars", "type": "BIGINT"},
+                                {"name": "mean_close", "type": "DOUBLE"}],
+                    "rows": [["BTCUSDT", 4368, 56321.4], ["ETHUSDT", 4368, 3012.7]],
+                    "offset": 0, "limit": 100, "more": false, "elapsed_ms": 18, "truncated_cells": 0,
+                    "limits": {"timeout_s": 10, "memory_mb": 256, "max_rows": 1000}},
+         "error": null}}
+```
+
+```json
+{"view": "sql", "address": "/datasets/majors_60m?view=sql&sql=DELETE%20FROM%20data",
+ "table": null, "chart": null,
+ "sql": {"text": "DELETE FROM data", "page": 1, "running": false, "result": null,
+         "error": {"reason": "not_select", "message": "Only one SELECT statement can run here."}}}
+```
+
+States of the views: loading shows a skeleton table or chart, and "Running..." with Cancel in SQL;
+empty shows "No rows match these filters." (Table) or "No rows" with the columns (SQL); an error shows
+its message under the filters or the box, which keep what the person wrote; a dataset not downloaded
+opens on "Not downloaded yet" with Download and no views.
+
 ### 18.14 Download data (S-14, PC)
 
 As built (section 7.5 here, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md)). Sources:
@@ -1182,11 +1453,18 @@ interface DownloadView {
 States: the form validates with the rules of section 5.1 before it sends; a cancelled download leaves
 the dataset as it was and says so.
 
+Opened from a row not downloaded (planned, 18.12), the form starts from its `download` and names the
+dataset `<source>_<market>_<bar size>` (`okx_spot-usdt_1m`), which the person may change; its address is
+`/datasets/download?source=okx&market=spot-usdt&interval=1m`.
+
 The import form of the Datasets page (planned, [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section
 10.4) gains two optional fields, **Source** and **Market**, sent as `--source` and `--market`; left
 empty, the dataset is listed with "Unknown venue".
 
 ### 18.15 OHLCV store (S-15, PC)
+
+> Removed by [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md) when the list of 18.12 lands: data has one
+> concept, the dataset ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 14.3). Until then:
 
 As built. Source: `["ohlcv", "catalog"]` (`vt.ohlcv.catalog.v1`), `["ohlcv", "bars", ...]` for the
 instrument dialog.
@@ -1771,7 +2049,7 @@ interface SetupView {
 ```
 
 States: `cli` null is the empty state ("Choose the vth program"); a `version` of null with a `cli` is
-the error state ("This program did not answer"); Setup has no rail, tabs, panel or dock.
+the error state ("This program did not answer"); Setup has no navigation, panel or dock.
 
 ### 18.30 Tutorial (S-33, PC)
 
@@ -1787,7 +2065,7 @@ command of its own while typing.
 interface PaletteItem {
   kind: "screen" | "alpha" | "run" | "dataset" | "bot" | "action";
   label: string; detail: string | null;
-  address: string | null;         // opens this address in a tab
+  address: string | null;         // opens this address in the main view
   action: "new_alpha" | "pair_phone" | "toggle_theme" | "toggle_panel" | "toggle_dock" | null;
 }
 ```
@@ -1843,7 +2121,7 @@ Planned with [Spec 10](10_BACKTEST_ENGINE.md) section 13. Sources: `["profiles",
 `kind`, [Spec 07](07_MARKET_PROFILES.md) section 10.4), `["data", "list"]` and `["alphas", "library"]`
 fill the pickers. Check runs `["backtest", "--book-json", JSON, "--validate"]`, which answers
 `vt.backtest.book_check.v1` (`{ok, problems}`) and computes nothing. Start runs
-`["backtest", "--book-json", JSON]` as a job and opens the new run's tab (S-09). `--book-json` takes
+`["backtest", "--book-json", JSON]` as a job and opens the new run's address (S-09). `--book-json` takes
 the mapping of Spec 10 section 13.2; the terminal's `--book <file>` reads the same mapping from a file.
 
 ```ts
@@ -1914,7 +2192,7 @@ interface AlertsView {
   newest: string | null;
   items: Alert[];                  // newest first (Spec 30 section 14.6)
   next: string | null;             // the --before value of the next page
-  selected: string | null;         // the alert in the detail: the other pane (PC) or the detail (tablet)
+  selected: string | null;         // the alert in the detail: beside the list (PC) or the detail (tablet)
   notified: string | null;         // PC: the newest id this window has notified
 }
 ```
@@ -1939,12 +2217,12 @@ interface AlertsView {
 
 | Platform | Where | What it shows |
 |---|---|---|
-| Desktop, web | the status bar item (a bell, the unread count, the colour of `worst`), the Overview card (the five newest unread, 18.3), and `/alerts` as a tab | a table of severity (icon and word), time, subject and message, with unread rows in bold and Open on each row; All and Unread; Mark all read; with two panes, the selected alert's detail in the other pane |
+| Desktop, web | the status bar item (a bell, the unread count, the colour of `worst`), the Overview card (the five newest unread, 18.3), and `/alerts` | a table of severity (icon and word), time, subject and message, with unread rows in bold and Open on each row; All and Unread; Mark all read; the selected alert's detail beside the list when the view is wide enough (14.4) |
 | Tablet | the bell at the top of the side rail; `/alerts` | a list and a detail ([Spec 30](30_MOBILE_REMOTE.md) section 14.9) |
 | Phone | the bell in the Home header and the badge on the Home tab; `/alerts` | one list; a tap marks the alert read and opens its link (Spec 30 section 14.9) |
 
 - Opening an alert, from its row, its Open or its notification, marks it read and opens its `link`
-  as a tab.
+  in the main view.
 - **Notifications.** The status bar reads the counts every 15 s (18.1). When `newest` is a later id
   than the last one this window notified (the numbers after `al_` compare), the shell reads
   `["alerts", "list", "--unread", "--limit", "20"]` and notifies each new alert of severity
@@ -1961,11 +2239,66 @@ interface AlertsView {
 | `error` | the `ErrorView` of 17.2 and Retry; the status bar item shows `-` with the error as its tooltip | Spec 30 section 14.10; a PC without alerts hides the bell |
 | `full` | the example above | the same alerts, newest first |
 
+### 18.35 Data settings and cache (S-38, PC)
+
+The Data section of Settings (planned, [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Source:
+`["data", "cache", "status"]` (`vt.data.cache.status.v1`, every 10 s while it is open),
+`["config", "show"]` for where each value comes from, `["data", "cache", "set", ...]` on Save and
+`["data", "cache", "clear"]` ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 12.7).
+
+It shows, from top to bottom:
+- **Memory**: "Data in memory: 389 MB of 500 MB per process", a bar per process ("Server 243 MB",
+  "Terminal, pid 43170: 146 MB"), and the counters of the answering process: hits, misses,
+  evictions, too large.
+- **Entries** of each process, most recently used first: dataset, symbols, rows, period, size, hits,
+  last used (local time). A dataset opens from its row.
+- **Budget**: a number field in MB (0 turns the cache off) and Save; "Clear" empties the answering
+  process's cache after a confirmation.
+- **SQL box**: the time limit (s) and the memory limit (MB) of [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md)
+  section 13.3.
+
+A value set by the environment is read-only here, with "Set by `VT_DATA_CACHE_MB`" (or the variable that
+set it).
+
+```ts
+interface DataSettingsView {
+  status: DataCacheStatus;           // Spec 27 section 12.7
+  settings: { cache_budget_mb: number; sql_memory_mb: number; sql_timeout_s: number };
+  from: { cache_budget_mb: "env" | "file" | "default"; sql_memory_mb: "env" | "file" | "default";
+          sql_timeout_s: "env" | "file" | "default" };
+  saving: boolean;
+}
+```
+
+```json
+{"status": {"budget_bytes": 500000000, "budget_from": "default", "total_bytes": 388718400,
+            "processes": [{"pid": 41822, "kind": "server", "answering": true, "started": "2026-12-07T07:58:02Z",
+                           "updated": "2026-12-07T09:41:10Z", "budget_bytes": 500000000, "used_bytes": 242760000,
+                           "hits": 37, "misses": 3, "evictions": 1, "too_large": 0, "load_ms": 910,
+                           "entries": [{"dataset": "majors_1m", "fingerprint": "vt1:4f0e2d1c3b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+                                        "symbols": 50, "rows": 2160000, "bytes": 241920000, "first": "2026-01-01T00:01:00Z",
+                                        "last": "2026-01-31T00:00:00Z", "hits": 31, "last_used": "2026-12-07T09:41:09Z"}]},
+                          {"pid": 43170, "kind": "cli", "answering": false, "started": "2026-12-07T09:40:51Z",
+                           "updated": "2026-12-07T09:41:02Z", "budget_bytes": 500000000, "used_bytes": 145958400,
+                           "hits": 19, "misses": 1, "evictions": 0, "too_large": 0, "load_ms": 420, "entries": []}]},
+ "settings": {"cache_budget_mb": 500, "sql_memory_mb": 256, "sql_timeout_s": 10},
+ "from": {"cache_budget_mb": "default", "sql_memory_mb": "default", "sql_timeout_s": "default"},
+ "saving": false}
+```
+
+The example cuts each process to one entry or none; [Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md)
+section 12.7 has the full status.
+
+States: loading shows the skeleton; empty: "Nothing in memory. A dataset is kept here after a backtest
+reads it."; an error shows the message and Retry; a budget out of range is refused with the message of
+Spec 27 section 12.7 under the field. A run whose dataset was larger than the budget raised a notice in
+its job (section 14.5) with a link here.
+
 ## 19. Code that changes
 
 | Part | Files | Spec section |
 |---|---|---|
-| Shell | `web/src/components/Layout.tsx` (rail groups, tab strip, status bar), new `web/src/components/workspace/` (tabs, panes, panel, palette, `useWorkspace`) | 13, 14, 18.1, 18.31 |
+| Shell | `web/src/components/Layout.tsx` (the three items, the system menu, the view header, the status bar), new `web/src/components/workspace/` (panel, palette, `useWorkspace` with version 2, the address state of each view) | 13, 14, 18.1, 18.31 |
 | New PC screens | `web/src/pages/Devices.tsx`, `web/src/pages/Settings.tsx`, routes in `web/src/main.tsx` | 13.3, 18.28, Spec 30 section 12.7 |
 | Account halt | `web/src/pages/Connectors.tsx` and its components; `apps/mobile/src/features/connectors/AccountDetail.tsx` | 18.19 |
 | Account center | `web/src/pages/Connectors.tsx` (the two venue groups, the cards, Add account with a venue chosen); `apps/mobile/app/(tabs)/connectors.tsx` and `apps/mobile/src/features/connectors/` (the same groups, read only) | 18.18 |
@@ -1974,7 +2307,9 @@ interface AlertsView {
 | Tokens | `web/src/styles.css` (unchanged values), `apps/mobile/src/theme/tokens.ts` (mapped to the same values) | 16 |
 | App layout | `apps/mobile/app/(tabs)/_layout.tsx` (rail at 700 pt), list and detail screens, the chat side panel | 15 |
 | Pairing | Spec 30 section 12.9 | - |
-| Tests | Vitest for the workspace state and the palette; Playwright for tabs, split, restore and both themes; jest for the width classes and the halt sheet | 20 |
+| Datasets in one list, SQL, cache | `web/src/pages/Datasets.tsx` (the `--all` list, state, memory, Download), `web/src/pages/DatasetView.tsx` (Table, Chart and SQL views, their address), `web/src/pages/Settings.tsx` (the Data section); the OHLCV page and its route removed | 18.12 to 18.15, 18.35 |
+| Metrics line, pointer values | one `MetricsLine` component used by every result screen; one pointer layer used by every chart (`web/src/components/charts/`, `apps/mobile/src/components/charts/`) | 17.4, 17.5 |
+| Tests | Vitest for the workspace state, the address of each view and the palette; Playwright for navigation by address (reload, back, forward), restore from `vt-workspace` version 1 and 2, the SQL view's refusal message, the pointer label and both themes; jest for the width classes, the halt sheet and the press-and-hold label | 20 |
 
 ## 20. Checklist
 
@@ -1984,9 +2319,18 @@ interface AlertsView {
   routes against the table.
 - [ ] Desktop and web render the same build; the desktop-only items of section 12.4 are the only
   differences.
-- [ ] Tabs, the split and the panel come back after a reload from `vt-workspace`; a broken value
-  opens Overview without an error.
-- [ ] The dock's page context is the focused pane's active tab (Playwright with two panes).
+- [ ] Every view is one address: a reload, back and forward show the same view, and the panel and the
+  last address of each item come back from `vt-workspace`; a broken value opens Overview without an
+  error ([D-121](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+- [ ] The dock's page context is the address of the main view, with the `account` key removed
+  ([Spec 39](39_BOT_DOCK.md) section 9.8).
+- [ ] The three items and the system menu hold every screen of 13.3, placed as the design round
+  recorded in 13.1 ([Q-30](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+- [ ] The dataset list shows every dataset, downloaded or not, with its state, memory estimate and
+  action; Table, Chart and SQL are in the address; the SQL view shows the box's limits and its
+  refusals verbatim (sections 18.12, 18.13).
+- [ ] The metrics line shows the five items in the same order and words on every result screen of
+  section 17.5, and every chart shows the value under the pointer (section 17.4).
 - [ ] Below 900 px the dock is a sheet and the PC feature set is unchanged.
 - [ ] Every screen passes WCAG 2.1 AA contrast in both themes; the Playwright screenshots run once per
   theme.

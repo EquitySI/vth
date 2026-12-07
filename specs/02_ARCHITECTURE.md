@@ -230,6 +230,9 @@ own `package.json` under `web/`.
 - `pandas` and `numpy` are not dependencies, and the Python package imports neither.
 - Network crates only in `vt-io`'s Binance modules; no order or account endpoint anywhere.
 - Adding a runtime dependency, Rust or Python, needs a decision record in [Spec 24](24_DECISIONS_AND_OPEN_QUESTIONS.md).
+- DuckDB (planned, a Python package; [D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md)) runs only the SQL box
+  over one dataset ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 13), in memory. No crate
+  depends on it, and no store is a DuckDB file.
 
 ## 6. Configuration and file locations
 
@@ -241,6 +244,9 @@ own `package.json` under `web/`.
 | User profiles directory | `<VT_HOME>/profiles` | env `VT_PROFILES_DIR` |
 | Default data panel | `./data/sample_crypto_panel.parquet` | `--data PATH` |
 | Paper trading state database (M5) | `./paper.sqlite3` | `--state PATH` |
+| Data settings (planned, [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `<VT_HOME>/data/settings.json` | env `VT_DATA_CACHE_MB`, `VT_SQL_MEMORY_MB`, `VT_SQL_TIMEOUT_S` ([Spec 27](27_DATA_SOURCES_AND_DATASET_TOOLS.md) section 12.7) |
+| Data cache status, one file per live process (planned) | `<VT_HOME>/data/.cache/<pid>.json` | - |
+| Write locks (planned, [D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md)) | `<VT_HOME>/data/.lock/<id>.lock`, `<VT_HOME>/data/store/.lock/<bar size>-<period>.lock` | - |
 
 There is exactly one snapshot database location per invocation. Nothing is written to the home
 directory by the core package.
