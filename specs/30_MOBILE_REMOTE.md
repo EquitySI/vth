@@ -2635,7 +2635,7 @@ A person away from the PC learns, the next time they open the app, what happened
 them: a live account was halted, a paper session stopped or paused itself, an account needs a
 sign-in, a run finished or failed, or the examples are ready. The PC records each event once, as an
 alert, where the event happens. Every client reads the same list: the phone and the tablet through
-the gateway with their device token, the PC in its status bar, on Overview and on its Alerts page.
+the gateway with their device token, the PC in its top bar, on Overview and on its Alerts page.
 The PC sends nothing on its own; a client asks.
 
 ### 14.2 Kinds
@@ -2963,7 +2963,7 @@ outside the list the 403 `FORBIDDEN_COMMAND` of 4.4, as for every other command.
 - Threat: a stolen token can read the alerts (account keys, session and run ids, run results, halt
   reasons; never a credential) and mark them read, which hides them from every badge. They stay in
   the list as read for 30 days, the audit log names the device, and a halt still shows in the
-  status bar's halted count and in the account center. Revoke the device.
+  top bar and in the account center. Revoke the device.
 
 ### 14.9 The app: the badge, the Alerts screen and the tablet
 

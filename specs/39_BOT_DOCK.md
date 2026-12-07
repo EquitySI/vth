@@ -750,8 +750,9 @@ The Bot Dock layout is the base of the workspace on every device. What the works
 1. **The page context is the address.** It is the address of the main view, path and query string
    ([Spec 16](16_WEB_UI.md) sections 13.2 and 14.4), without its private keys (section 9.8); the
    context line shows it. A turn that is running keeps the context it was sent with.
-2. **Show and hide.** Ctrl+Shift+D (Cmd on macOS) and the Close button hide the dock; the status bar
-   shows a dot while a turn runs in a hidden dock.
+2. **Show and hide.** Ctrl+Shift+D (Cmd on macOS) and the Close button hide the dock; the Bot Dock
+   button of the top bar shows a dot while a turn runs in a hidden dock ([Spec 16](16_WEB_UI.md)
+   section 14.1).
 3. **Open the session in the Chat screen.** A button in the header opens the current session in the
    Chat screen (S-24) in the main view, for a long conversation.
 4. **Never opens itself.** The dock opens only on a click (a rail bot row, the "Open Bot Dock"

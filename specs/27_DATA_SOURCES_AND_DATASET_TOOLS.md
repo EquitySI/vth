@@ -1071,6 +1071,7 @@ its modification time changed. `vth config show` gains the three values and wher
 interface DataCacheStatus {          // vt.data.cache.status.v1
   budget_bytes: number;
   budget_from: "env" | "file" | "default";
+  machine_bytes: number | null;      // the machine's memory as the operating system reports it (12.5), else null
   total_bytes: number;               // the sum over the processes
   processes: CacheProcess[];         // the answering process first, then the others by pid
 }
@@ -1103,7 +1104,7 @@ interface CacheEntry {
 Full: the server answers through the gateway and a terminal optimization is running.
 
 ```json
-{"budget_bytes": 500000000, "budget_from": "default", "total_bytes": 388718400,
+{"budget_bytes": 500000000, "budget_from": "default", "machine_bytes": 17179869184, "total_bytes": 388718400,
  "processes": [
    {"pid": 41822, "kind": "server", "answering": true, "started": "2026-12-07T07:58:02Z", "updated": "2026-12-07T09:41:10Z",
     "budget_bytes": 500000000, "used_bytes": 242760000, "hits": 37, "misses": 3, "evictions": 1, "too_large": 0, "load_ms": 910,
@@ -1123,7 +1124,7 @@ Full: the server answers through the gateway and a terminal optimization is runn
 Empty: the answering process holds nothing and no other process has a status file.
 
 ```json
-{"budget_bytes": 500000000, "budget_from": "default", "total_bytes": 0,
+{"budget_bytes": 500000000, "budget_from": "default", "machine_bytes": 17179869184, "total_bytes": 0,
  "processes": [{"pid": 41822, "kind": "server", "answering": true, "started": "2026-12-07T07:58:02Z",
                 "updated": "2026-12-07T07:58:02Z", "budget_bytes": 500000000, "used_bytes": 0, "hits": 0, "misses": 0,
                 "evictions": 0, "too_large": 0, "load_ms": 0, "entries": []}]}
@@ -1312,6 +1313,9 @@ New fields of a row:
 The download writes a dataset file and the store, as today (section 4); its name defaults to
 `<source>_<market>_<bar size>` (`binance_spot-usdt_1m`), and the person may change it.
 
+`data show` gains `memory_bytes` and `cached` too, for the dataset's page
+([Spec 16](16_WEB_UI.md) section 18.13, [D-127](24_DECISIONS_AND_OPEN_QUESTIONS.md)).
+
 ### 14.2 Explore
 
 A dataset opens with three views over the same rows: **Table** (columns, symbols, period, the column
@@ -1322,7 +1326,9 @@ filters of section 5 and sort, through `data query`, as built), **Chart** (one s
 ### 14.3 The store's screen goes
 
 The OHLCV store screen ([Spec 16](16_WEB_UI.md) S-15) is removed. The `ohlcv` commands stay for panels,
-the alpha's data step ([D-65](24_DECISIONS_AND_OPEN_QUESTIONS.md)) and the bots. Deleting a dataset
+the alpha's data step ([D-65](24_DECISIONS_AND_OPEN_QUESTIONS.md)) and the bots; the dataset list's
+Combine builds its panel on one clock with `ohlcv panel` from the picked venue datasets, and its
+other parts go where [Spec 16](16_WEB_UI.md) section 13.4 says. Deleting a dataset
 offers "Also remove its bars from the store", off by default, which runs `ohlcv delete` for its source,
 market and symbols; other datasets of the same venue keep their files.
 
