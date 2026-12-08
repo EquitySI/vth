@@ -7,21 +7,25 @@
 //! * **Resampled** (stored finer than the panel): a bar's period is `[end - size, end)`; the bucket
 //!   is the UTC period of the panel's size that holds its start; the new bar has the first open,
 //!   highest high, lowest low, last close and summed volume and **ends where its last bar ended**.
-//!   A symbol's newest bucket is kept only once its period is over (a bar still forming is not
-//!   data).
+//!   A daily bar of a market with a known close ends at that close instead, or where its last bar
+//!   ended when that is later. A symbol's newest bucket is kept only once its period is over (a
+//!   bar still forming is not data).
 //! * **Stamped** (stored coarser, needs a clock): the clock's bars carry the instrument's latest bar
 //!   that had already closed (backward as-of, never a later one), with `age_s` the age.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use chrono::{DateTime, TimeDelta};
 use polars::prelude::*;
 use vt_core::error::{VtError, VtResult};
 use vt_core::panel::datetime_series;
+use vt_core::schedule::{local_to_utc, parse_timezone};
 
 use crate::select::Selection;
 use crate::store::{stored, Store, BARS};
 
 const NS: i64 = 1_000_000_000;
+const DAY_SECONDS: i64 = 86_400;
 
 /// The seconds in a bar size.
 pub fn interval_seconds(name: &str) -> VtResult<i64> {
@@ -61,6 +65,8 @@ pub struct PanelSelection {
     pub align_to: Option<String>,
     /// How old a stamped bar may be, in hours.
     pub tolerance_hours: Option<f64>,
+    /// `(source, market)` to the `(time zone, "HH:MM")` at which its trading day closes.
+    pub closes: BTreeMap<(String, String), (String, String)>,
 }
 
 /// One instrument of a panel.
@@ -209,8 +215,31 @@ fn read_sizes(
     Ok((chosen, stamped))
 }
 
-/// Finer bars as bars of the coarser `dst` size (see the module docs).
-fn resample(bars: &[Bar], src: i64, dst: i64) -> Vec<Bar> {
+/// For a market that closes at `close` (`HH:MM` in `zone`; `24:00` ends the day): the end of the
+/// daily bar of the day that starts at the given UTC nanoseconds.
+fn daily_end(zone: &str, close: &str) -> VtResult<impl Fn(i64) -> i64> {
+    let zone = parse_timezone(zone)?;
+    let minutes = close
+        .split_once(':')
+        .and_then(|(h, m)| Some((h.parse::<u32>().ok()?, m.parse::<u32>().ok()?)))
+        .filter(|(h, m)| *m < 60 && h * 60 + m <= 24 * 60)
+        .map(|(h, m)| i64::from(h * 60 + m))
+        .ok_or_else(|| {
+            VtError::config(format!(
+                "'{close}' is not a market close. Write HH:MM, up to 24:00."
+            ))
+        })?;
+    Ok(move |day: i64| {
+        let local = DateTime::from_timestamp_nanos(day).naive_utc() + TimeDelta::minutes(minutes);
+        local_to_utc(local, zone)
+            .timestamp_nanos_opt()
+            .unwrap_or(day)
+    })
+}
+
+/// Finer bars as bars of the coarser `dst` size (see the module docs). With `end_of`, a bar ends
+/// at `end_of(its bucket)` unless its last bar ended later.
+fn resample(bars: &[Bar], src: i64, dst: i64, end_of: Option<impl Fn(i64) -> i64>) -> Vec<Bar> {
     let (src_ns, dst_ns) = (src * NS, dst * NS);
     let mut out: Vec<(i64, Bar)> = Vec::new();
     for bar in bars {
@@ -232,7 +261,14 @@ fn resample(bars: &[Bar], src: i64, dst: i64) -> Vec<Bar> {
             out.pop(); // the period is not over: the bar is still forming
         }
     }
-    out.into_iter().map(|(_, b)| b).collect()
+    out.into_iter()
+        .map(|(bucket, mut bar)| {
+            if let Some(end_of) = &end_of {
+                bar.end = bar.end.max(end_of(bucket));
+            }
+            bar
+        })
+        .collect()
 }
 
 fn bars_by_symbol(frame: &DataFrame, key: &str) -> VtResult<BTreeMap<String, Vec<Bar>>> {
@@ -432,7 +468,14 @@ impl Store {
             let secs = interval_seconds(size)?;
             for (name, bars) in bars_by_symbol(&part, "instrument")? {
                 let bars = if secs < want {
-                    resample(&bars, secs, want)
+                    // one name has one owner (checked above)
+                    let close = owners
+                        .get(&name)
+                        .and_then(|set| set.first())
+                        .filter(|_| want == DAY_SECONDS)
+                        .and_then(|owner| request.closes.get(owner));
+                    let end_of = close.map(|(zone, at)| daily_end(zone, at)).transpose()?;
+                    resample(&bars, secs, want, end_of)
                 } else {
                     bars
                 };
@@ -1044,5 +1087,59 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("B is not in the store"), "{err}");
+    }
+
+    /// The ends, in minutes after `T0`, of the daily panel of one `hose` stock.
+    fn daily_ends(minutes: &[i64], close: Option<(&str, &str)>) -> VtResult<Vec<i64>> {
+        let dir = TempDir::new().unwrap();
+        let store = Store::open(dir.path());
+        let ends: Vec<i64> = minutes.iter().map(|m| T0 + m * MIN).collect();
+        put(&store, "FPT", "hose", "1m", &ends, 100.0);
+        let closes = close
+            .map(|(zone, at)| {
+                let owner = ("dnse".to_owned(), "hose".to_owned());
+                BTreeMap::from([(owner, (zone.to_owned(), at.to_owned()))])
+            })
+            .unwrap_or_default();
+        let panel = store.panel(&PanelSelection {
+            select: select(&["FPT"]),
+            interval: Some("1d".into()),
+            closes,
+            ..PanelSelection::default()
+        })?;
+        Ok(crate::store::datetimes(&panel.frame)?
+            .iter()
+            .map(|t| (t - T0) / MIN)
+            .collect())
+    }
+
+    #[test]
+    fn a_resampled_daily_bar_ends_at_the_close_and_never_before_its_last_minute() {
+        const VN: Option<(&str, &str)> = Some(("Asia/Ho_Chi_Minh", "14:45"));
+        const CLOSE: i64 = 7 * 60 + 45; // 14:45 +07:00 as minutes of the UTC day
+        let next = 24 * 60 + 136; // a later day, so the first one is over
+                                  // the last trade at 10:12 local time (03:13 UTC as a bar end)
+        let early = [136, 193, next, 2 * 24 * 60];
+        assert_eq!(daily_ends(&early, VN).unwrap()[0], CLOSE);
+        // the closing auction's minute ends after 14:45
+        let late = [136, CLOSE + 1, next, 2 * 24 * 60];
+        assert_eq!(daily_ends(&late, VN).unwrap()[0], CLOSE + 1);
+        // without a known close the bar ends where its last bar ended
+        assert_eq!(daily_ends(&early, None).unwrap()[0], 193);
+        // 24:00 is the midnight that ends the day
+        let all_day = daily_ends(&early, Some(("UTC", "24:00"))).unwrap();
+        assert_eq!(all_day[0], 24 * 60);
+    }
+
+    #[test]
+    fn a_close_that_cannot_be_read_is_refused() {
+        for bad in [
+            ("Asia/Ho_Chi_Minh", "25:00"),
+            ("Asia/Ho_Chi_Minh", "1445"),
+            ("Mars/Olympus", "14:45"),
+        ] {
+            let bars = [136, 24 * 60 + 136];
+            assert!(daily_ends(&bars, Some(bad)).is_err(), "{bad:?}");
+        }
     }
 }
