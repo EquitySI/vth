@@ -17,6 +17,12 @@ from pathlib import Path
 from vector_trading.errors import ConfigError
 from vector_trading.services.remote import pairing
 
+#: The life of a pairing code in seconds (Spec 30 section 5.6).
+MIN_CODE_TTL = 60
+MAX_CODE_TTL = 900
+#: A device not seen for this long is revoked by the next request with its token (section 3.9).
+IDLE_LIMIT = timedelta(days=90)
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS pair_codes (
     id         TEXT PRIMARY KEY,
@@ -54,6 +60,7 @@ class PairCode:
     created: str
     expires: str
     label: str | None
+    replaced: int = 0  # the earlier unused codes that creating this one ended
 
 
 @dataclass(frozen=True)
@@ -80,6 +87,19 @@ def _format_utc(dt: datetime) -> str:
 def _parse_utc(ts: str) -> datetime:
     """Parse UTC string formatted as YYYY-MM-DDTHH:MM:SSZ."""
     return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+
+
+def check_code_ttl(ttl_seconds: int) -> None:
+    """Raise ConfigError for a code life outside 60 to 900 s."""
+    if not MIN_CODE_TTL <= ttl_seconds <= MAX_CODE_TTL:
+        raise ConfigError(f"--ttl must be between {MIN_CODE_TTL} and {MAX_CODE_TTL} seconds")
+
+
+def idle_expires(device: Device) -> str | None:
+    """When an unused device is revoked: ``last_seen`` plus 90 days; None once revoked."""
+    if device.revoked:
+        return None
+    return _format_utc(_parse_utc(device.last_seen) + IDLE_LIMIT)
 
 
 class RemoteStore:
@@ -126,41 +146,57 @@ class RemoteStore:
         label: str | None = None,
         new_code: Callable[[], str] = pairing.new_code,
     ) -> PairCode:
-        """Create a new one-time pairing code. Clean old expired codes."""
+        """Create a one-time pairing code and end every earlier unused one (section 3.8)."""
+        check_code_ttl(ttl_seconds)
         now = self._clock()
         created = _format_utc(now)
         expires = _format_utc(now + timedelta(seconds=ttl_seconds))
         purge_before = _format_utc(now - timedelta(seconds=86400))
 
         with self._lock, self._connect() as conn:
-            # Delete codes expired older than 24h
-            conn.execute("DELETE FROM pair_codes WHERE expires < ?", (purge_before,))
+            conn.isolation_level = None  # manage transactions manually
+            # IMMEDIATE: two processes cannot both leave a live code behind.
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                # Delete codes expired older than 24h
+                conn.execute("DELETE FROM pair_codes WHERE expires < ?", (purge_before,))
+                replaced = conn.execute(
+                    "UPDATE pair_codes SET expires = ? WHERE used = 0 AND expires > ?",
+                    (created, created),
+                ).rowcount
 
-            # Insert code with collision retry (at most 3 attempts)
-            for attempt in range(3):
-                code = new_code()
-                norm = pairing.normalize_code(code)
-                if norm is None:
-                    continue
-                code_id = "pc_" + secrets.token_hex(5)
-                code_hash = hashlib.sha256(norm.encode("ascii")).hexdigest()
-                try:
-                    conn.execute(
-                        "INSERT INTO pair_codes (id, code_hash, label, created, expires, used) "
-                        "VALUES (?, ?, ?, ?, ?, 0)",
-                        (code_id, code_hash, label, created, expires),
-                    )
+                # Insert code with collision retry (at most 3 attempts)
+                for attempt in range(3):
+                    code = new_code()
+                    norm = pairing.normalize_code(code)
+                    if norm is None:
+                        continue
+                    code_id = "pc_" + secrets.token_hex(5)
+                    code_hash = hashlib.sha256(norm.encode("ascii")).hexdigest()
+                    try:
+                        conn.execute(
+                            "INSERT INTO pair_codes "
+                            "(id, code_hash, label, created, expires, used) "
+                            "VALUES (?, ?, ?, ?, ?, 0)",
+                            (code_id, code_hash, label, created, expires),
+                        )
+                    except sqlite3.IntegrityError:
+                        if attempt == 2:
+                            raise
+                        continue
+                    conn.execute("COMMIT;")
                     return PairCode(
                         id=code_id,
                         code=code,
                         created=created,
                         expires=expires,
                         label=label,
+                        replaced=replaced,
                     )
-                except sqlite3.IntegrityError:
-                    if attempt == 2:
-                        raise
-        raise RuntimeError("failed to generate unique pairing code")
+                raise RuntimeError("failed to generate unique pairing code")
+            except Exception:
+                conn.execute("ROLLBACK;")
+                raise
 
     def redeem(
         self,
@@ -268,6 +304,21 @@ class RemoteStore:
                 revoked=int(row["revoked"]),
                 revoked_at=row["revoked_at"],
             )
+
+    def revoke_idle(self, device: Device) -> bool:
+        """Revoke ``device`` when it was not seen for 90 days; True when it is then revoked."""
+        now = self._clock()
+        if now - _parse_utc(device.last_seen) < IDLE_LIMIT:
+            return False
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "UPDATE devices SET revoked = 1, revoked_at = ? "
+                "WHERE id = ? AND revoked = 0 AND last_seen = ?",
+                (_format_utc(now), device.id, device.last_seen),
+            )
+            # Two requests may race: the one that did not write must refuse the token too.
+            row = conn.execute("SELECT revoked FROM devices WHERE id = ?", (device.id,)).fetchone()
+            return row is not None and int(row["revoked"]) == 1
 
     def touch(self, device_id: str, client: str) -> None:
         """Apply the 60 s or IP change touch rule (Spec 30 §3.9)."""
@@ -397,4 +448,13 @@ class RemoteStore:
             return int(row[0]) if row else 0
 
 
-__all__ = ["Device", "PairCode", "RemoteStore"]
+__all__ = [
+    "IDLE_LIMIT",
+    "MAX_CODE_TTL",
+    "MIN_CODE_TTL",
+    "Device",
+    "PairCode",
+    "RemoteStore",
+    "check_code_ttl",
+    "idle_expires",
+]

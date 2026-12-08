@@ -19,10 +19,10 @@ def add(app: typer.Typer) -> None:
 
     # -- pair -------------------------------------------------------------------------------------
 
-    @cmd(remote_app, "pair", "vt.remote.pair.v1", group="remote", gateway=False)
+    @cmd(remote_app, "pair", "vt.remote.pair.v2", group="remote", gateway=True)
     def pair_cmd(
         env: Env,
-        ttl: Annotated[int, typer.Option(help="TTL in seconds (60..3600).")] = 300,
+        ttl: Annotated[int, typer.Option(help="TTL in seconds (60..900).")] = 300,
         label: Annotated[str | None, typer.Option(help="Label for device (max 64 chars).")] = None,
         host: Annotated[
             str | None, typer.Option(help="Advertised host if server not running.")
@@ -31,15 +31,14 @@ def add(app: typer.Typer) -> None:
             int | None, typer.Option(help="Advertised port if server not running.")
         ] = None,
     ) -> Result:
-        """Create a pairing code and link for a phone."""
+        """Create a pairing code and show the link a phone opens."""
         from vector_trading.services.remote import pairing, remote_dir
         from vector_trading.services.remote.address import classify
-        from vector_trading.services.remote.link import build_link
+        from vector_trading.services.remote.link import build_link, build_short_link
         from vector_trading.services.remote.server_json import is_server_live, read_server_json
-        from vector_trading.services.remote.store import RemoteStore
+        from vector_trading.services.remote.store import RemoteStore, check_code_ttl
 
-        if ttl < 60 or ttl > 3600:
-            raise ConfigError("--ttl must be between 60 and 3600 seconds")
+        check_code_ttl(ttl)
         if label is not None and len(label) > 64:
             raise ConfigError("--label must be at most 64 characters")
 
@@ -81,59 +80,62 @@ def add(app: typer.Typer) -> None:
                     "vth serve --remote (or pass --host and --port)"
                 )
 
+        # Build both links first: a bad address must not end the code on show.
+        try:
+            link = build_short_link(scheme, adv_host, adv_port)
+            app_link = build_link(adv_host, adv_port, name, fp=fp)
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from None
+
         r_dir = remote_dir(env.settings.home)
         store = RemoteStore(r_dir / "remote.sqlite3")
         code_rec = store.create_code(ttl_seconds=ttl, label=label)
         code_display = pairing.format_code(code_rec.code)
-        link = build_link(adv_host, adv_port, code_rec.code, name, fp=fp)
-        network = classify(adv_host)
-        from vector_trading.services.remote import qr
-
-        qr_text = qr.render(link)
 
         data = {
             "code": code_display,
             "link": link,
+            "app_link": app_link,
             "host": adv_host,
             "port": adv_port,
+            "scheme": scheme,
+            "fp": fp,
             "name": name,
-            "network": network,
+            "network": classify(adv_host),
             "created": code_rec.created,
             "expires": code_rec.expires,
             "ttl_seconds": ttl,
             "label": label,
             "server_running": server_running,
+            "replaced": code_rec.replaced,
         }
 
-        host_disp = f"[{adv_host}]" if ":" in adv_host else adv_host
-        server_desc = f"{name} ({scheme}://{host_disp}:{adv_port})"
         rec_text = render.record(
             [
-                ("Code", code_display),
-                ("Expires", code_rec.expires),
-                ("Server", server_desc),
                 ("Link", link),
+                ("Code", code_display),
+                ("Expires", f"{code_rec.expires} (in {ttl // 60} min)"),
+                ("Server", f"{name} ({link.removesuffix('/pair')})"),
             ]
         )
         body_parts = [
             rec_text,
-            qr_text,
-            "On the phone: open VectorTrading,"  # kept name (Spec 36)
-            ' tap "Pair with a PC" and scan this code.',
+            'On the phone: open the link, or open the app and tap "Pair with a PC".'
+            " Then type the code.",
         ]
         if not server_running:
             body_parts.insert(0, render.warning("no remote server is running for this home yet"))
         text_out = "\n\n".join(body_parts)
 
-        return Result("vt.remote.pair.v1", data, text_out)
+        return Result("vt.remote.pair.v2", data, text_out)
 
     # -- devices ----------------------------------------------------------------------------------
 
-    @cmd(remote_app, "devices", "vt.remote.devices.v1", group="remote", gateway=False)
+    @cmd(remote_app, "devices", "vt.remote.devices.v1", group="remote", gateway=True)
     def devices_cmd(env: Env) -> Result:
         """List all paired devices, newest first."""
         from vector_trading.services.remote import remote_dir
-        from vector_trading.services.remote.store import RemoteStore
+        from vector_trading.services.remote.store import RemoteStore, idle_expires
 
         r_dir = remote_dir(env.settings.home)
         store = RemoteStore(r_dir / "remote.sqlite3")
@@ -151,6 +153,7 @@ def add(app: typer.Typer) -> None:
                 "last_ip": d.last_ip,
                 "revoked": bool(d.revoked == 1),
                 "revoked_at": d.revoked_at,
+                "idle_expires": idle_expires(d),
             }
             for d in dev_list
         ]
@@ -189,7 +192,7 @@ def add(app: typer.Typer) -> None:
 
     # -- revoke -----------------------------------------------------------------------------------
 
-    @cmd(remote_app, "revoke", "vt.remote.revoke.v1", group="remote", gateway=False)
+    @cmd(remote_app, "revoke", "vt.remote.revoke.v1", group="remote", gateway=True)
     def revoke_cmd(
         env: Env,
         device_id: Annotated[str | None, typer.Argument(help="Device ID to revoke.")] = None,
@@ -241,7 +244,7 @@ def add(app: typer.Typer) -> None:
 
     # -- status -----------------------------------------------------------------------------------
 
-    @cmd(remote_app, "status", "vt.remote.status.v1", group="remote", gateway=False)
+    @cmd(remote_app, "status", "vt.remote.status.v1", group="remote", gateway=True)
     def status_cmd(env: Env) -> Result:
         """Show status of the remote server and paired devices."""
         from vector_trading.services.remote import remote_dir

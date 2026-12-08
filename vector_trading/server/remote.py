@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import threading
 import time
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -20,6 +21,7 @@ from starlette._utils import get_route_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from vector_trading.cli.runner import dumps
+from vector_trading.server.pair_page import PAIR_PAGE_HEADERS, render_pair_page
 from vector_trading.services.origins import OAUTH_DISCOVERY_PREFIXES, is_export_path
 from vector_trading.services.remote import audit, pairing, store
 from vector_trading.services.remote.calls import DetachedCalls
@@ -33,6 +35,11 @@ PAIR_INVALID_MSG = (
 )
 
 
+def _env_fingerprint() -> str | None:
+    """``VT_REMOTE_FP``: the certificate fingerprint ``vth serve --remote --tls`` sets."""
+    return os.environ.get("VT_REMOTE_FP") or None
+
+
 @dataclass(frozen=True)
 class RemoteConfig:
     """Configuration for remote companion mode (Spec 30 §3.1)."""
@@ -40,6 +47,7 @@ class RemoteConfig:
     name: str  # server name shown on the phone
     host: str  # advertised address
     port: int  # advertised port
+    fp: str | None = field(default_factory=_env_fingerprint)  # None without TLS
 
 
 class RemoteState:
@@ -169,6 +177,11 @@ class RemoteAuthMiddleware:
         client_ip = client_tuple[0] if client_tuple else "127.0.0.1"
         t0 = time.monotonic()
 
+        # The pair page takes no token and reads nothing from the request (Spec 30 §12.6).
+        if method == "GET" and get_route_path(scope) == "/pair":
+            await self._pair_page(send, client_ip, t0)
+            return
+
         # 1. Public route check
         if _is_public_route(method, path):
             await self.app(scope, receive, send)
@@ -214,6 +227,11 @@ class RemoteAuthMiddleware:
 
         # Lookup device in store
         device = self.state.store.device_for_token(token)
+        reason: str | None = None
+        if device is not None and self.state.store.revoke_idle(device):
+            # Not seen for 90 days: this request revokes it (Spec 30 §3.9).
+            self.state.cancel_device_calls(device.id)
+            device, reason = None, "idle"
         if device is None or device.revoked:
             await self._reject(
                 send,
@@ -230,7 +248,7 @@ class RemoteAuthMiddleware:
                 status=401,
                 ok=False,
                 code="UNAUTHORIZED",
-                reason=None,
+                reason=reason,
                 duration_ms=dur,
                 client=client_ip,
             )
@@ -263,6 +281,25 @@ class RemoteAuthMiddleware:
         scope.setdefault("state", {})["device"] = device
 
         await self.app(scope, receive, send)
+
+    async def _pair_page(self, send: Send, client_ip: str, t0: float) -> None:
+        cfg = self.state.config
+        payload = render_pair_page(cfg.name, cfg.host, cfg.port, cfg.fp)
+        headers = [(key.encode("ascii"), value.encode("ascii")) for key, value in PAIR_PAGE_HEADERS]
+        headers.append((b"content-length", str(len(payload)).encode("ascii")))
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
+        await send({"type": "http.response.body", "body": payload})
+        self.state.audit_log.write(
+            device_id=None,
+            route="pair_page",
+            command=None,
+            status=200,
+            ok=True,
+            code=None,
+            reason=None,
+            duration_ms=int((time.monotonic() - t0) * 1000),
+            client=client_ip,
+        )
 
     async def _reject(
         self,

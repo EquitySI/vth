@@ -693,7 +693,7 @@ In the terminal a refusal is the command's error, with exit code 5 (2 for `ACT_N
   browser trusts the certificate file `<home>/remote/tls/cert.pem`, for example with
   `curl --cacert`.
 * **The pairing code is not for export.** Remote mode is also the phone companion server. With no
-  paired phone, its start-up output prints a pairing code, a link and a QR code, valid for 5
+  paired phone, its start-up output prints a pairing code and a link, and the code is valid for 5
   minutes. A phone paired with that code can watch runs, datasets, paper trading and connectors,
   control paper trading, chat and update the PC. An export client does not need the code. Do not
   share or log the start-up output where others can read it while the code is valid.

@@ -417,3 +417,36 @@ def test_father_from_a_phone_may_check_but_never_installs_a_prerelease() -> None
         assert exc.value.details == {"command": "update install", "reason": "confirm"}
     with pytest.raises(CommandForbidden):
         check(["update", "install", "--prerelease"])
+
+
+_REMOTE_COMMANDS = (
+    ["remote", "pair"],
+    ["remote", "devices"],
+    ["remote", "revoke", "d_8f9a2b1c3d"],
+    ["remote", "status"],
+)
+
+
+@pytest.mark.parametrize("argv", _REMOTE_COMMANDS, ids=lambda argv: argv[1])
+def test_remote_commands_stay_refused_for_the_phone_and_the_bots(argv: list[str]) -> None:
+    """The four commands are gateway commands, yet no phone or bot runs them (Spec 30 §5.6)."""
+    from vector_trading.services.bots.errors import BotForbidden
+    from vector_trading.services.bots.scopes import check_bot, check_father, check_head
+
+    root_command()
+    path = " ".join(argv[:2])
+    assert runner.REGISTRY[path].gateway is True
+    assert path in REFUSED
+    assert path not in MOBILE
+    with pytest.raises(CommandForbidden) as phone:
+        check(argv)
+    assert phone.value.reason == "command"
+
+    for origin in ("local", "remote", "schedule"):
+        with pytest.raises(BotForbidden):
+            check_father(argv, origin)
+        with pytest.raises(BotForbidden):
+            check_head(argv, "lead", "research", ["analyst"], origin)
+        for access in ("none", "read"):
+            with pytest.raises(BotForbidden):
+                check_bot(argv, "analyst", platform_access=access, origin=origin)
