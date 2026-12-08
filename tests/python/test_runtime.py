@@ -96,15 +96,15 @@ def test_methods_release_the_gil_so_python_threads_make_progress() -> None:
 @pytest.mark.serial
 @pytest.mark.skipif(
     (os.cpu_count() or 1) < 4,
-    reason="one Polars call fills a small thread pool, so a second thread's call would queue behind it",
+    reason="one Polars call fills a small thread pool, so a second call would queue behind it",
 )
 def test_two_threads_run_rust_work_concurrently() -> None:
     """A second thread's Rust calls finish while the first thread is still inside one.
 
-    No duration is compared with another, so a busy machine only slows both threads down. The forced
-    GIL hand-over is switched off, so the second thread runs only when the long call gives the lock up
-    by itself. With the lock held, or with Rust calls serialized behind another lock, fewer than the
-    five short calls finish first.
+    No duration is compared with another, so a busy machine only slows both threads down. The
+    forced GIL hand-over is switched off, so the second thread runs only when the long call gives
+    the lock up by itself. With the lock held, or with Rust calls serialized behind another lock,
+    fewer than the five short calls finish first.
     """
     long_series = _large_series(symbols=60, bars=12000)
     short_series = _large_series(symbols=2, bars=200)

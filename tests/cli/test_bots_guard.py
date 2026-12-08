@@ -326,9 +326,10 @@ def test_guard_father_scope_confirm_deny_remote_and_allowed(tmp_path: Path) -> N
 
 
 # The calibration is a start-up of the same kind as the measured one: a new interpreter that imports
-# standard library modules, whose cost our code cannot change. Each ``pbt --help`` run is divided by
-# the calibration run just before it, so both see the same load, and the median ratio is judged. That
-# median is about 1.2 to 1.6 on a quiet or a busy host; 2.0 catches a start-up about half as slow again.
+# standard library modules, whose cost our code cannot change. Each ``pbt --help`` run is divided
+# by the calibration run just before it, so both see the same load, and the median ratio is judged.
+# That median is about 1.2 to 1.6 on a quiet or a busy host; 2.0 catches a start-up that is about
+# half as slow again.
 _CALIBRATION = (
     "import argparse, asyncio, csv, dataclasses, decimal, email.message, http.client, json, "
     "logging.handlers, sqlite3, tarfile, tomllib, urllib.request, xml.etree.ElementTree, zipfile"
@@ -396,9 +397,9 @@ def test_pbt_help_with_vt_bot_id_starts_under_budget(tmp_path: Path) -> None:
     """pbt --help with VT_BOT_ID set stays within the start-up CPU budget (median of paired runs).
 
     Wall-clock time and absolute CPU time both swell when other workers compile on the same host
-    (shared cores, caches and clocks), so only the child's CPU time against the calibration run beside
-    it counts. The import test above is the deterministic guard; this one catches expensive set-up
-    work.
+    (shared cores, caches and clocks), so only the child's CPU time against the calibration run
+    beside it counts. The import test above is the deterministic guard; this one catches expensive
+    set-up work.
     """
     home, _ = _setup_home(tmp_path)
     env = dict(os.environ)
