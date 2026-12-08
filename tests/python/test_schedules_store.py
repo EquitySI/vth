@@ -133,7 +133,8 @@ def test_add_writes_the_closed_schedule_and_an_audit_line(home: Path) -> None:
     assert detail["next_runs"][0] == MONDAY
     assert len(detail["next_runs"]) == 5
     assert detail["last_run"] is None
-    assert detail["session_id"] is None
+    assert "session" not in detail
+    assert "session_id" not in detail
     assert detail["created_at"] == "2026-11-22T05:00:00Z"
     assert detail["updated_at"] == "2026-11-22T05:00:00Z"
     assert detail["created_by"] == "user"
@@ -229,6 +230,59 @@ def test_unknown_schedule_key_is_refused(home: Path, monkeypatch: pytest.MonkeyP
         store.get("analyst", "daily")
     assert caught.value.reason == "file"
     assert caught.value.details["field"] == "extra"
+
+
+def _as_stored_before_d129(
+    path: Path, payload: dict[str, Any], *, session: Any, session_id: Any
+) -> None:
+    """Rewrite the seeded file with ``session`` and ``state.session_id`` in their old places."""
+    schedule = payload["schedules"][0]
+    old: dict[str, Any] = {}
+    for key, value in schedule.items():
+        old[key] = value
+        if key == "enabled":
+            old["session"] = session
+    state: dict[str, Any] = {}
+    for key, value in old["state"].items():
+        state[key] = value
+        if key == "done":
+            state["session_id"] = session_id
+    old["state"] = state
+    payload["schedules"][0] = old
+    _write(path, payload)
+
+
+@pytest.mark.parametrize(
+    ("session", "session_id"),
+    [("new", None), ("reuse", "s_8f2a1c3d"), ("reuse", None), ("gone", 7)],
+)
+def test_session_keys_of_an_old_file_are_dropped_on_read_and_write(
+    home: Path, monkeypatch: pytest.MonkeyPatch, session: Any, session_id: Any
+) -> None:
+    store, path, payload = _seeded(home, monkeypatch)
+    _as_stored_before_d129(path, payload, session=session, session_id=session_id)
+    before = path.read_bytes()
+
+    schedule = store.get("analyst", "daily")
+    assert "session" not in schedule
+    assert "session_id" not in schedule["state"]
+    detail = store.detail("analyst", "daily")
+    assert "session" not in detail and "session_id" not in detail
+    assert path.read_bytes() == before, "reading must not rewrite the file"
+
+    store.pause("analyst", "daily")
+
+    written = json.loads(path.read_text(encoding="utf-8"))["schedules"][0]
+    assert list(written) == list(SCHEDULE_FIELDS)
+    assert list(written["state"]) == list(STATE_FIELDS)
+    assert "session" not in written
+    assert "session_id" not in written["state"]
+
+
+def test_the_schema_has_no_session_fields() -> None:
+    assert "session" not in SCHEDULE_FIELDS
+    assert "session_id" not in STATE_FIELDS
+    assert "session_id" in RUN_FIELDS
 
 
 def test_file_bot_id_must_match_the_name(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -377,24 +431,23 @@ def test_prompt_file_size_encoding_and_missing(home: Path) -> None:
 # -- edit --------------------------------------------------------------------------------------
 
 
-def test_edit_changes_fields_and_clears_the_session(home: Path) -> None:
+def test_edit_changes_fields_and_keeps_the_last_run(home: Path) -> None:
     store = new_store(home)
-    add(store, name="Daily", harness="claude", model="sonnet", reasoning="high", session="reuse")
+    add(store, name="Daily", harness="claude", model="sonnet", reasoning="high")
     store.set_state(
         "analyst",
         "daily",
-        session_id="s_1",
         last_run_id="daily.20261122T050001Z",
         last_status="ok",
         last_started_at="2026-11-22T05:00:01Z",
         last_finished_at="2026-11-22T05:02:01Z",
     )
-    detail = store.edit("analyst", "daily", name="Morning", prompt="New prompt.", session="new")
+    detail = store.edit("analyst", "daily", name="Morning", prompt="New prompt.")
     assert detail["saved"] is True
     assert detail["name"] == "Morning"
     assert detail["prompt"] == "New prompt."
-    assert detail["session"] == "new"
-    assert detail["session_id"] is None
+    assert "session" not in detail
+    assert "session_id" not in detail
     assert detail["last_run"]["run_id"] == "daily.20261122T050001Z"
     assert detail["harness"] == "claude"
     entries = store.audit.read()
@@ -419,15 +472,14 @@ def test_edit_trigger_recomputes_next_run_and_resets_done(home: Path) -> None:
 
 def test_edit_clears_harness_model_and_reasoning(home: Path) -> None:
     store = new_store(home)
-    add(store, harness="claude", model="sonnet", reasoning="high", session="reuse")
-    store.set_state("analyst", "daily", session_id="s_9")
+    add(store, harness="claude", model="sonnet", reasoning="high")
     detail = store.edit(
         "analyst", "daily", clear_harness=True, clear_model=True, clear_reasoning=True
     )
     assert detail["harness"] is None
     assert detail["model"] is None
     assert detail["reasoning"] is None
-    assert detail["session_id"] is None
+    assert "session_id" not in detail
 
 
 @pytest.mark.parametrize(
@@ -903,7 +955,6 @@ def test_set_state_updates_and_reports_missing(home: Path) -> None:
         "daily",
         next_run_at=MONDAY,
         done=True,
-        session_id="s_1",
         last_run_id="daily.20261122T050001Z",
         last_status="ok",
         last_started_at="2026-11-22T05:00:01Z",
@@ -912,7 +963,10 @@ def test_set_state_updates_and_reports_missing(home: Path) -> None:
     assert updated is not None
     state = store.get("analyst", "daily")["state"]
     assert state["done"] is True
-    assert state["session_id"] == "s_1"
+    assert "session_id" not in state
+    with pytest.raises(ScheduleInvalid) as caught:
+        store.set_state("analyst", "daily", session_id="s_1")
+    assert caught.value.reason == "file"
     detail = store.detail("analyst", "daily")
     assert detail["last_run"] == {
         "run_id": "daily.20261122T050001Z",

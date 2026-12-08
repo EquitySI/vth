@@ -46,8 +46,6 @@ from vector_trading.services.bots.schedule_model import (
     run_info,
 )
 from vector_trading.services.bots.schedule_store import ScheduleStore
-from vector_trading.services.chat.harnesses import get_db_path
-from vector_trading.services.chat.store import ChatStore
 
 __all__ = ["Child", "Runner", "Spawn", "spawn_pbt"]
 
@@ -285,7 +283,7 @@ class Runner:
         }
         skipped = self.store.append_run(record)
         info = run_info(skipped)
-        self._update_state(request, info, now, session_id=None)
+        self._update_state(request, info, now)
         self._write_audit(request, info, "SCHEDULE_SKIPPED")
         if self.on_event is not None:
             self.on_event({"event": "run", "run": info})
@@ -388,16 +386,15 @@ class Runner:
         session_id: str | None = None
         message_id: str | None = None
         if schedule is not None and bot is not None and error is None:
-            session_id = self._reuse_session(request, schedule)
             prompt = str(schedule["prompt"])
-            argv = self._argv(request, schedule, session_id)
+            argv = self._argv(request, schedule)
             child_env = self._environment()
             try:
                 child = self._spawn(argv, child_env, prompt.encode("utf-8"))
             except Exception as exc:
                 error = {"code": "SCHEDULE_FAILED", "message": str(exc)}
             else:
-                status, error, session_id, message_id = self._run_child(child, schedule, session_id)
+                status, error, session_id, message_id = self._run_child(child, schedule)
 
         finished_at = _timestamp(self._clock)
         final_record: dict[str, Any] = {key: started.get(key) for key in RUN_FIELDS}
@@ -410,7 +407,7 @@ class Runner:
         final = run_info(self.store.append_run(final_record))
 
         if schedule is not None:
-            self._update_state(request, final, finished_at, session_id=session_id)
+            self._update_state(request, final, finished_at)
         self._write_audit(request, final, error["code"] if error is not None else None)
         if status == "ok":
             _LOG.info("run finished: %s %s ok", request.bot_id, request.schedule_id)
@@ -424,22 +421,8 @@ class Runner:
             )
         return final
 
-    def _reuse_session(self, request: RunRequest, schedule: dict[str, Any]) -> str | None:
-        """Return the session to continue, or ``None`` for a new session (section 8.7)."""
-        if schedule["session"] != "reuse":
-            return None
-        stored = schedule["state"]["session_id"]
-        if stored is None:
-            return None
-        session = ChatStore(get_db_path(self.home)).get_session(str(stored))
-        if session is not None:
-            return str(stored)
-        self.store.set_state(request.bot_id, request.schedule_id, session_id=None)
-        return None
-
-    def _argv(
-        self, request: RunRequest, schedule: dict[str, Any], session_id: str | None
-    ) -> list[str]:
+    def _argv(self, request: RunRequest, schedule: dict[str, Any]) -> list[str]:
+        """The ``chat send`` argv; every run opens a new chat session (section 8.7, D-129)."""
         argv = [
             *_base_argv(),
             "chat",
@@ -447,19 +430,18 @@ class Runner:
             "--ndjson",
             "--schedule",
             request.schedule_id,
+            "--new",
+            "--bot",
+            request.bot_id,
         ]
-        if session_id is None:
-            argv += ["--new", "--bot", request.bot_id]
-            for flag, value in (
-                ("--harness", schedule["harness"]),
-                ("--model", schedule["model"]),
-                ("--reasoning", schedule["reasoning"]),
-            ):
-                if value is not None:
-                    argv += [flag, str(value)]
-            argv += ["--", "new", "-"]
-        else:
-            argv += ["--", session_id, "-"]
+        for flag, value in (
+            ("--harness", schedule["harness"]),
+            ("--model", schedule["model"]),
+            ("--reasoning", schedule["reasoning"]),
+        ):
+            if value is not None:
+                argv += [flag, str(value)]
+        argv += ["--", "new", "-"]
         return argv
 
     def _environment(self) -> dict[str, str]:
@@ -473,7 +455,6 @@ class Runner:
         self,
         child: Child,
         schedule: dict[str, Any],
-        session_id: str | None,
     ) -> tuple[str, dict[str, str] | None, str | None, str | None]:
         events: queue.Queue[dict[str, Any] | None] = queue.Queue()
 
@@ -513,6 +494,7 @@ class Runner:
                 break
         reader.join(timeout=_READER_GRACE_SECONDS)
 
+        session_id: str | None = None
         message_id: str | None = None
         error: dict[str, str] | None = None
         result_seen = False
@@ -579,28 +561,15 @@ class Runner:
 
     # -- final state and audit -----------------------------------------------------------------
 
-    def _update_state(
-        self,
-        request: RunRequest,
-        info: dict[str, Any],
-        finished_at: str,
-        *,
-        session_id: str | None,
-    ) -> None:
-        fields: dict[str, Any] = {
-            "last_run_id": info["run_id"],
-            "last_status": info["status"],
-            "last_started_at": info["started_at"],
-            "last_finished_at": finished_at,
-        }
-        if info["status"] == "ok" and session_id is not None:
-            try:
-                schedule = self.store.get(request.bot_id, request.schedule_id)
-            except (BotNotFound, ScheduleNotFound):
-                return
-            if schedule["session"] == "reuse":
-                fields["session_id"] = session_id
-        self.store.set_state(request.bot_id, request.schedule_id, **fields)
+    def _update_state(self, request: RunRequest, info: dict[str, Any], finished_at: str) -> None:
+        self.store.set_state(
+            request.bot_id,
+            request.schedule_id,
+            last_run_id=info["run_id"],
+            last_status=info["status"],
+            last_started_at=info["started_at"],
+            last_finished_at=finished_at,
+        )
 
     def _write_audit(self, request: RunRequest, info: dict[str, Any], code: str | None) -> None:
         origin = "schedule" if request.trigger == "schedule" else origin_of(os.environ)

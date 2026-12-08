@@ -1,8 +1,8 @@
 """``chat send --schedule`` and the session ``schedule_id`` column (Spec 32 sections 9.1 to 9.3).
 
 A fake ``claude`` harness records ``VT_BOT_ORIGIN``, the prompt and its argv. The tests cover a new
-and an existing scheduled session, the generated title in the trigger's time zone, the option and
-session refusals, the origin of a gateway call and of an inherited environment, and the migration of
+scheduled session, the refusal of an existing one, the generated title in the trigger's time zone,
+the option refusals, the origin of a gateway call and of an inherited environment, and the migration of
 an old database.
 """
 
@@ -225,7 +225,65 @@ def test_interval_title_uses_the_default_timezone(
     assert title in _title("Other report")
 
 
-def test_existing_scheduled_session_and_the_session_rule(
+@pytest.mark.parametrize(
+    ("schedule_id", "options"),
+    [
+        ("daily", []),
+        ("daily", ["--bot", "analyst"]),
+        ("other", []),
+    ],
+)
+def test_an_existing_session_is_refused(
+    setup: tuple[Path, Path],
+    pbt: Callable[..., Out],
+    home: Path,
+    schedule_id: str,
+    options: list[str],
+) -> None:
+    record_file, _home = setup
+    first = pbt(
+        "chat",
+        "send",
+        "--ndjson",
+        "--schedule",
+        "daily",
+        "--new",
+        "--bot",
+        "analyst",
+        "--",
+        "new",
+        "-",
+        input="Write the report.",
+    )
+    assert first.code == 0, first.stderr
+    session_id = _start_session(first.lines())["session"]["id"]
+    record_file.unlink()
+    chat = ChatStore(home / "chat" / "chat.sqlite3")
+    before = len(chat.get_messages(session_id))
+
+    again = pbt(
+        "chat",
+        "send",
+        "--json",
+        "--schedule",
+        schedule_id,
+        *options,
+        "--",
+        session_id,
+        "-",
+        input="Write the report again.",
+    )
+
+    assert again.code == 1
+    error = again.json()["error"]
+    assert error["code"] == "SCHEDULE_INVALID"
+    assert error["details"]["reason"] == "options"
+    assert error["message"] == "--schedule needs --new and --bot"
+    assert len(chat.get_messages(session_id)) == before
+    assert not record_file.exists(), "no harness turn may start"
+
+
+def test_a_continued_scheduled_session_takes_a_plain_send(
     setup: tuple[Path, Path], pbt: Callable[..., Out]
 ) -> None:
     _record_file, _home = setup
@@ -246,38 +304,12 @@ def test_existing_scheduled_session_and_the_session_rule(
     assert first.code == 0, first.stderr
     session_id = _start_session(first.lines())["session"]["id"]
 
-    second = pbt(
-        "chat",
-        "send",
-        "--ndjson",
-        "--schedule",
-        "daily",
-        "--",
-        session_id,
-        "-",
-        input="Write the report again.",
-    )
-    assert second.code == 0, second.stderr
-    result = next(event for event in second.lines() if event.get("event") == "result")
-    assert result["data"]["session"]["id"] == session_id
-    assert result["data"]["session"]["schedule_id"] == "daily"
+    reply = pbt("chat", "send", "--json", "--", session_id, "-", input="Thank you.")
 
-    wrong = pbt(
-        "chat",
-        "send",
-        "--json",
-        "--schedule",
-        "other",
-        "--",
-        session_id,
-        "-",
-        input="Not this schedule.",
-    )
-    assert wrong.code == 1
-    error = wrong.json()["error"]
-    assert error["code"] == "BOT_FORBIDDEN"
-    assert error["details"]["reason"] == "session"
-    assert error["message"] == f"session '{session_id}' belongs to another schedule"
+    assert reply.code == 0, reply.stderr
+    session = reply.json()["data"]["session"]
+    assert session["id"] == session_id
+    assert session["schedule_id"] == "daily"
 
 
 def test_schedule_option_refusals(
@@ -300,6 +332,7 @@ def test_schedule_option_refusals(
     assert no_bot.code == 1
     assert no_bot.json()["error"]["code"] == "SCHEDULE_INVALID"
     assert no_bot.json()["error"]["details"]["reason"] == "options"
+    assert no_bot.json()["error"]["message"] == "--schedule needs --new and --bot"
 
     missing = pbt(
         "chat",
