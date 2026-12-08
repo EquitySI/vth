@@ -8,7 +8,7 @@ import json
 import secrets
 import sqlite3
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,8 +33,11 @@ MIN_PREFIX = 4
 SORTABLE = {"created", "alpha", "duration_ms", "dataset", "profile"}
 
 #: The kinds the store writes (Spec 12 section 5.2). ``optimization`` is what optimizations
-#: still write; ``optimize`` is its alias.
-KINDS = frozenset({"backtest", "optimization", "optimize", "compare"})
+#: still write; ``optimize`` is its alias. A strategy fit and a look at its holdout are the
+#: kinds of Spec 40 section 9.1.
+KINDS = frozenset(
+    {"backtest", "optimization", "optimize", "compare", "strategy_fit", "strategy_holdout"}
+)
 
 #: One stored artifact: ``(params_hash, variant, artifact_type, format, blob)``.
 Artifact = tuple[str, str, str, str, bytes]
@@ -293,11 +296,12 @@ class Store:
         page: int = 1,
         page_size: int = 20,
         since: str | None = None,
+        exclude: Sequence[str] = (),
     ) -> tuple[int, list[dict[str, Any]]]:
         """One page of runs and the count of all that match.
 
         ``since`` is a ``created`` value (``YYYY-MM-DDTHH:MM:SSZ``): only runs created at or
-        after it match.
+        after it match. Runs of a kind in ``exclude`` are in neither the page nor the count.
         """
         _check_page(page, page_size)
         where, args = [], []
@@ -314,6 +318,9 @@ class Store:
         if since is not None:
             where.append("created>=?")
             args.append(since)
+        if exclude:
+            where.append(f"kind NOT IN ({','.join('?' * len(exclude))})")
+            args.extend(exclude)
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         order = sort if sort in SORTABLE else "created"
         direction = "DESC" if descending else "ASC"
@@ -448,6 +455,19 @@ class Store:
         return bytes(row[0])
 
     def delete_run(self, run_id: str) -> bool:
+        """Delete a run. A run a saved strategy version names, its fit or a look at that fit's
+        holdout, is refused (Spec 40 section 9.1)."""
         with self._tx() as c:
             found = self._resolve(c, run_id)
+            pinned = c.execute(
+                "SELECT strategy, version FROM strategy_versions WHERE fit_run = ? "
+                "OR fit_run IN (SELECT fit_run FROM strategy_looks WHERE look_run = ?) "
+                "ORDER BY strategy, version LIMIT 1",
+                (found, found),
+            ).fetchone()
+            if pinned is not None:
+                raise StoreError(
+                    f"run '{found}' belongs to the strategy version {pinned[0]}@{pinned[1]}, "
+                    "which never changes: it cannot be deleted."
+                )
             return c.execute("DELETE FROM runs WHERE id=?", (found,)).rowcount > 0

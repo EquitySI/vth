@@ -1532,3 +1532,46 @@ def test_no_scope_table_of_a_bot_or_a_head_holds_an_examples_command() -> None:
     reader = bot_rules(_make_bot("analyst", platform_access="read"))
     for table in (PLATFORM_READ, BOT_SELF, reader, head_rules()):
         assert not [path for path in table if path.startswith("examples")]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["strategies", "diff", "core@1", "core@2"], ["alphas", "versions", "mom"]],
+)
+def test_a_bot_with_platform_read_reads_a_diff_and_the_versions_of_an_alpha(
+    argv: list[str],
+) -> None:
+    path = " ".join(argv[:2])
+    assert check_bot(argv, _make_bot("analyst", platform_access="read")) == path
+    with pytest.raises(BotForbidden):
+        check_bot(argv, _make_bot("analyst", platform_access="none"))
+    root_command()
+    assert path in FATHER_ALLOWED
+    check_father(argv, "local")
+    with pytest.raises(BotConfirmRequired):
+        check_father(argv, "remote")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["strategies", "fit", "--request-json", "{}"],
+        ["strategies", "holdout", "0123456789abcdef"],
+        ["strategies", "save", "0123456789abcdef", "--name", "core"],
+        ["strategies", "list"],
+        ["strategies", "show", "core"],
+        ["strategies", "reproduce", "core@1"],
+        ["strategies", "history", "binance:main"],
+    ],
+)
+def test_no_bot_head_or_father_runs_the_other_strategy_commands(argv: list[str]) -> None:
+    root_command()
+    assert " ".join(argv[:2]) in FATHER_DENY
+    for origin in ("local", "remote", "schedule"):
+        with pytest.raises(BotForbidden):
+            check_father(argv, origin)
+        with pytest.raises(BotForbidden):
+            check_head(argv, "lead", "research", ["analyst"], origin)
+        for access in ("none", "read"):
+            with pytest.raises(BotForbidden):
+                check_bot(argv, "analyst", platform_access=access, origin=origin)

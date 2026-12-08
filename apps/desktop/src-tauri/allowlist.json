@@ -60,6 +60,10 @@
     "stream": false
   },
   {
+    "name": "alphas versions",
+    "stream": false
+  },
+  {
     "name": "backtest",
     "stream": true
   },
@@ -689,6 +693,38 @@
   },
   {
     "name": "sources symbols",
+    "stream": false
+  },
+  {
+    "name": "strategies diff",
+    "stream": false
+  },
+  {
+    "name": "strategies fit",
+    "stream": true
+  },
+  {
+    "name": "strategies history",
+    "stream": false
+  },
+  {
+    "name": "strategies holdout",
+    "stream": true
+  },
+  {
+    "name": "strategies list",
+    "stream": false
+  },
+  {
+    "name": "strategies reproduce",
+    "stream": true
+  },
+  {
+    "name": "strategies save",
+    "stream": false
+  },
+  {
+    "name": "strategies show",
     "stream": false
   },
   {

@@ -1,0 +1,374 @@
+"""``strategies``: several alphas traded as one, with numbered versions (Spec 40 section 11)."""
+
+import getpass
+from collections.abc import Mapping
+from typing import Annotated, Any
+
+import typer
+
+from vector_trading.cli import metrics_line, render
+from vector_trading.cli.commands import common as c
+from vector_trading.cli.runner import Env, Result, cmd
+
+strategies_app = typer.Typer(
+    help="Strategies: fit several alphas, save versions, compare them.", no_args_is_help=True
+)
+
+#: The key of a ``--file`` request (Spec 40 section 11.2).
+FILE_KEY = "strategy_fit"
+
+_RUN = Annotated[str, typer.Argument(help="A fit run id.")]
+
+
+def actor(env: Env) -> str:
+    """Who did it: the client and the operating-system user, such as ``web:trader``."""
+    try:
+        user = getpass.getuser()
+    except (KeyError, OSError):
+        user = "unknown"
+    return f"{'web' if env.call.capture else 'terminal'}:{user}"
+
+
+def _progress(env: Env) -> Any:
+    def report(stage: str, percent: float, label: str) -> None:
+        env.progress(stage, percent, label or stage)
+
+    return report
+
+
+def _request(env: Env, file: str | None, request_json: str | None) -> dict[str, Any]:
+    """The fit request of ``--file`` (YAML under ``strategy_fit``) or ``--request-json``."""
+    from vector_trading.services.strategies.errors import invalid
+
+    if (file is None) == (request_json is None):
+        raise invalid([("request", "give one of --file or --request-json.")])
+    if request_json is not None:
+        loaded = c.json_arg(env, request_json, "--request-json")
+    else:
+        import yaml
+
+        try:
+            document = yaml.safe_load(c.local_file_text(env, str(file), "--file"))
+        except yaml.YAMLError as exc:
+            raise invalid([("--file", f"is not YAML: {exc}")]) from exc
+        if not isinstance(document, Mapping) or FILE_KEY not in document:
+            raise invalid([("--file", f"has no '{FILE_KEY}' key.")])
+        loaded = document[FILE_KEY]
+    if not isinstance(loaded, Mapping):
+        raise invalid([("request", "must be a mapping of the fit's settings.")])
+    return dict(loaded)
+
+
+def _percent(value: Any) -> str:
+    return render.pct(value, signed=False) if isinstance(value, int | float) else "-"
+
+
+def _blocks_text(metrics: Mapping[str, Mapping[str, Any]]) -> str:
+    """The metric blocks on aligned lines."""
+    return render.table(
+        [
+            {"block": name.replace("_", " "), "line": metrics_line.text(block)}
+            for name, block in metrics.items()
+        ],
+        [("block", "Block", "l"), ("line", "Metrics", "l")],
+    )
+
+
+def _warnings_text(warnings: list[Mapping[str, Any]]) -> str:
+    if not warnings:
+        return ""
+    return "Warnings\n" + "\n".join(
+        f"  {w['severity']:<7}  {w['code']}: {w['message']}" for w in warnings
+    )
+
+
+def _periods_text(periods: Mapping[str, Any]) -> str:
+    pairs = []
+    for name in ("unused", "oos", "holdout", "next"):
+        found = periods.get(name)
+        if found:
+            pairs.append((name, f"{found['start']} to {found['end']} ({found['days']} days)"))
+    pairs.append(("refit_due", periods["refit_due"]))
+    return render.record(pairs)
+
+
+def fit_text(document: Mapping[str, Any]) -> str:
+    """A fit as text: its periods, the three blocks, the members and the warnings."""
+    head = render.record([("run", document["run"]), ("dataset", document["data"]["dataset"])])
+    blocks = [head, _periods_text(document["periods"])]
+    if document["next"] is None:
+        blocks.append(
+            render.table(
+                document["candidates"],
+                [
+                    ("alpha", "Alpha", "l"),
+                    ("next", "Outcome", "l"),
+                    ("duplicate_of", "Duplicate of", "l"),
+                    ("train_sharpe", "Sharpe", "r"),
+                    ("days", "Days", "r"),
+                ],
+            )
+        )
+    else:
+        blocks.append(_blocks_text(document["metrics"]))
+        contributions = {m["alpha"]: m["contribution"] for m in document["members"]}
+        rows = [
+            {
+                "alpha": m["alpha"],
+                "weight": _percent(m["weight"]),
+                "risk_share": _percent(m["risk_share"]),
+                "contribution": _percent(contributions.get(m["alpha"])),
+            }
+            for m in document["next"]["members"]
+        ]
+        blocks.append(
+            render.table(
+                rows,
+                [
+                    ("alpha", "Member", "l"),
+                    ("weight", "Weight", "r"),
+                    ("risk_share", "Risk share", "r"),
+                    ("contribution", "Contribution", "r"),
+                ],
+            )
+        )
+        blocks.append(render.record([("residual", _percent(document["residual"]))]))
+    reproduced = document["reproduced"]
+    if reproduced is not None:
+        lines = ["reproduced" if reproduced["ok"] else "not reproduced"]
+        lines += [f"  {line}" for line in reproduced["differences"]]
+        blocks.append("\n".join(lines))
+    blocks.append(_warnings_text(document["warnings"]))
+    return render.join(*blocks)
+
+
+def _holdout_text(document: Mapping[str, Any]) -> str:
+    return render.join(
+        render.record(
+            [
+                ("run", document["run"]),
+                ("fit_run", document["fit_run"]),
+                ("look", document["look"]["number"]),
+                ("period", f"{document['period']['start']} to {document['period']['end']}"),
+            ]
+        ),
+        _blocks_text(document["metrics"]),
+        _warnings_text(document["warnings"]),
+    )
+
+
+def _version_text(document: Mapping[str, Any]) -> str:
+    rows = [{**m, "weight": _percent(m["weight"])} for m in document["members"]]
+    return render.join(
+        render.record(
+            [
+                ("version", f"{document['strategy']}@{document['version']}"),
+                ("created", document["created"]),
+                ("created_by", document["created_by"]),
+                ("note", document["note"]),
+                ("fit_run", document["fit_run"]),
+                ("refit_of", document["refit_of"]),
+                ("refit_due", document["windows"]["refit_due"]),
+            ]
+        ),
+        render.table(
+            rows,
+            [("alpha", "Member", "l"), ("weight", "Weight", "r"), ("source_hash", "Source", "l")],
+        ),
+        _blocks_text(document["metrics"]),
+        _warnings_text(document["warnings"]),
+    )
+
+
+def add(app: typer.Typer) -> None:
+    @cmd(strategies_app, "fit", "vt.strategies.fit.v1", group="strategies", stream=True)
+    def strategies_fit(
+        env: Env,
+        file: Annotated[
+            str | None, typer.Option("--file", help="YAML with the key strategy_fit.")
+        ] = None,
+        request_json: Annotated[
+            str | None, typer.Option("--request-json", help="The request as JSON, @file or -.")
+        ] = None,
+        until: Annotated[
+            str | None, typer.Option("--until", help="Stop after: correlation.")
+        ] = None,
+        from_version: Annotated[
+            str | None, typer.Option("--from-version", help="Refit this NAME@V.")
+        ] = None,
+        end: Annotated[
+            str | None, typer.Option("--end", help="The refit's last day, YYYY-MM-DD.")
+        ] = None,
+    ) -> Result:
+        """Fit a strategy on past data and judge it on later data, or refit a version."""
+        from vector_trading.services.strategies import fit, reproduce
+        from vector_trading.services.strategies.errors import invalid
+        from vector_trading.services.strategies.request import normalise
+
+        if until not in (None, "correlation"):
+            raise invalid([("--until", "takes 'correlation' only.")])
+        if from_version is not None:
+            if file is not None or request_json is not None or until is not None:
+                raise invalid([("--from-version", "takes only --end.")])
+            if end is None:
+                raise invalid([("--end", "a refit needs its last day.")])
+            document = reproduce.refit(
+                env.settings, env.store, from_version, end, env.cancel, _progress(env)
+            )
+        else:
+            if end is not None:
+                raise invalid([("--end", "goes with --from-version.")])
+            request = normalise(_request(env, file, request_json))
+            document = fit.run_fit(
+                env.settings,
+                env.store,
+                fit.Job(request, until=until),
+                env.cancel,
+                _progress(env),
+            )
+        return Result("vt.strategies.fit.v1", document, fit_text(document))
+
+    @cmd(strategies_app, "holdout", "vt.strategies.holdout.v1", group="strategies", stream=True)
+    def strategies_holdout(env: Env, run_id: _RUN) -> Result:
+        """Look at the holdout of a fit. The look is recorded."""
+        from vector_trading.services.strategies.holdout import run_holdout
+
+        document = run_holdout(
+            env.settings, env.store, run_id, actor(env), env.cancel, _progress(env)
+        )
+        return Result("vt.strategies.holdout.v1", document, _holdout_text(document))
+
+    @cmd(strategies_app, "save", "vt.strategies.version.v1", group="strategies")
+    def strategies_save(
+        env: Env,
+        run_id: _RUN,
+        name: Annotated[str, typer.Option("--name", help="The strategy's name.")],
+        note: Annotated[str, typer.Option("--note", help="What changed.")] = "",
+    ) -> Result:
+        """Save a fit as the next version of a strategy."""
+        from vector_trading.services.strategies import versions
+
+        document = versions.save(env.settings, env.store, run_id, name, note, actor(env))
+        return Result("vt.strategies.version.v1", document, _version_text(document))
+
+    @cmd(strategies_app, "list", "vt.strategies.list.v1", group="strategies")
+    def strategies_list(env: Env) -> Result:
+        """Every strategy with its newest version."""
+        from vector_trading.services.strategies import versions
+
+        document = versions.listing(env.settings, [])
+        rows = [
+            {
+                "name": item["name"],
+                "versions": item["versions"],
+                "newest": item["newest"]["version"],
+                "dataset": item["newest"]["dataset"],
+                "members": item["newest"]["members"],
+                "method": item["newest"]["method"],
+                "line": metrics_line.text(item["newest"]["metrics"]),
+            }
+            for item in document["items"]
+        ]
+        text = render.table(
+            rows,
+            [
+                ("name", "Strategy", "l"),
+                ("versions", "Versions", "r"),
+                ("newest", "Newest", "r"),
+                ("dataset", "Dataset", "l"),
+                ("members", "Members", "r"),
+                ("method", "Method", "l"),
+                ("line", "Out of sample", "l"),
+            ],
+        )
+        return Result("vt.strategies.list.v1", document, text)
+
+    @cmd(strategies_app, "show", "vt.strategies.show.v1", group="strategies")
+    def strategies_show(
+        env: Env,
+        name: str,
+        version: Annotated[
+            int | None, typer.Option("--version", min=1, help="Default: the newest.")
+        ] = None,
+    ) -> Result:
+        """One version of a strategy, where it runs and the list of its versions."""
+        from vector_trading.services.strategies import versions
+
+        document = versions.show(env.settings, name, version, [])
+        text = render.join(
+            _version_text(document["version"]),
+            "Versions\n"
+            + render.table(
+                document["versions"],
+                [
+                    ("version", "Version", "r"),
+                    ("created", "Created", "l"),
+                    ("members", "Members", "r"),
+                    ("method", "Method", "l"),
+                    ("sharpe_ratio", "Sharpe", "r"),
+                    ("refit_of", "Refit of", "r"),
+                ],
+            ),
+        )
+        return Result("vt.strategies.show.v1", document, text)
+
+    @cmd(strategies_app, "diff", "vt.strategies.diff.v1", group="strategies")
+    def strategies_diff(
+        env: Env,
+        a: Annotated[str, typer.Argument(help="NAME@V.")],
+        b: Annotated[str, typer.Argument(help="NAME@V.")],
+    ) -> Result:
+        """What differs between two versions."""
+        from vector_trading.services.strategies import versions
+
+        document = versions.diff(env.settings, a, b)
+        members = [
+            {
+                "alpha": m["alpha"],
+                "a": _percent(m["a"]["weight"]) if m["a"] else "-",
+                "b": _percent(m["b"]["weight"]) if m["b"] else "-",
+            }
+            for m in document["members"]
+        ]
+        text = render.join(
+            render.table(members, [("alpha", "Member", "l"), ("a", a, "r"), ("b", b, "r")]),
+            render.table(
+                document["changes"], [("key", "Changed", "l"), ("a", a, "l"), ("b", b, "l")]
+            ),
+        )
+        return Result("vt.strategies.diff.v1", document, text)
+
+    @cmd(strategies_app, "reproduce", "vt.strategies.fit.v1", group="strategies", stream=True)
+    def strategies_reproduce(
+        env: Env, ref: Annotated[str, typer.Argument(help="NAME@V.")]
+    ) -> Result:
+        """Run a version's fit again from what it pinned and compare."""
+        from vector_trading.services.strategies.reproduce import reproduce
+
+        document = reproduce(env.settings, env.store, ref, env.cancel, _progress(env))
+        return Result("vt.strategies.fit.v1", document, fit_text(document))
+
+    @cmd(strategies_app, "history", "vt.strategies.history.v1", group="strategies")
+    def strategies_history(
+        env: Env,
+        account: Annotated[str, typer.Argument(help="CONNECTOR:ACCOUNT.")],
+        limit: Annotated[int, typer.Option("--limit", min=1, help="Newest changes.")] = 50,
+    ) -> Result:
+        """The strategy changes of an account, newest first."""
+        from vector_trading.services.strategies import versions
+
+        document = versions.history(env.settings, account, limit)
+        text = render.table(
+            document["items"],
+            [
+                ("at", "At", "l"),
+                ("action", "Action", "l"),
+                ("strategy", "Strategy", "l"),
+                ("version", "Version", "r"),
+                ("effective_from", "From", "l"),
+                ("by", "By", "l"),
+            ],
+        )
+        return Result("vt.strategies.history.v1", document, text)
+
+    app.add_typer(strategies_app, name="strategies")

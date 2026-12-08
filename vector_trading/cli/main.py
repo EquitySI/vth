@@ -37,6 +37,7 @@ from vector_trading.cli.commands import (
     schedule_runs,
     schedules,
     serve,
+    strategies,
 )
 from vector_trading.cli.commands import exec as exec_
 from vector_trading.product import ALIAS_UNTIL, LEGACY_PROG, PRODUCT, PROG
@@ -189,6 +190,7 @@ alerts.add(app)
 alphas.add(app)
 profiles.add(app)
 runs.add(app)
+strategies.add(app)
 data.add(app)
 serve.add(app)
 paper.add(app)

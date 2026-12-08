@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+import os
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -27,8 +28,24 @@ _PAGE = Annotated[int, typer.Option(min=1, help="Page number, from 1.")]
 _PAGE_SIZE = Annotated[int, typer.Option(min=1, max=MAX_PAGE_SIZE, help="Rows per page.")]
 
 
+#: The kinds of Spec 40, which a paired device is never shown (section 10.4).
+STRATEGY_KINDS = ("strategy_fit", "strategy_holdout")
+STRATEGY_TABLES = ("equal_weight", "weights", "contributions", "members")
+
+
+def _remote(env: Env) -> bool:
+    """Whether a paired device made the call: through the gateway in remote mode, or as a
+    ``vth`` process of a chat turn the device started."""
+    from vector_trading.services.bots.authority import origin_of
+
+    gateway = env.shared.extra.get("origin") if env.shared is not None else None
+    return gateway == "remote" or origin_of(os.environ) == "remote"
+
+
 def _run(env: Env, run_id: str) -> dict[str, Any]:
     found: dict[str, Any] = env.store.get_run(run_id)
+    if found["kind"] in STRATEGY_KINDS and _remote(env):
+        raise StoreError(f"run '{run_id}' was not found. List them with: vth runs list.")
     return found
 
 
@@ -245,6 +262,7 @@ def add(app: typer.Typer) -> None:
             page,
             page_size,
             since=_since(since) if since is not None else None,
+            exclude=STRATEGY_KINDS if _remote(env) else (),
         )
         shown = [
             {
@@ -481,7 +499,9 @@ def add(app: typer.Typer) -> None:
     def runs_series(
         env: Env,
         run_id: str,
-        what: Annotated[str, typer.Option(help="equity, trades or positions.")] = "equity",
+        what: Annotated[str, typer.Option(help="equity, trades, positions; of a fit more.")] = (
+            "equity"
+        ),
         max_points: Annotated[int, typer.Option(help="Thin curves to this many points.")] = 2000,
         symbol: Annotated[str | None, typer.Option(help="Only this symbol.")] = None,
         page: int = 1,
@@ -490,10 +510,11 @@ def add(app: typer.Typer) -> None:
         """A table of a run for charts and grids: equity (thinned), trades (paged), positions."""
         from vector_trading.services.series import downsample
 
-        _run(env, run_id)
+        run = _run(env, run_id)
         table = env.store.get_series(run_id, what)
-        if what not in ("equity", "trades", "positions"):
-            raise ConfigError("'what' must be equity, trades or positions.")
+        extra = STRATEGY_TABLES if run["kind"] in STRATEGY_KINDS else ()
+        if what not in (*TABLES, *extra):
+            raise ConfigError(f"'what' must be {', '.join((*TABLES, *extra))}.")
         if table is None:
             raise AlphaNotFoundError(f"run '{run_id}' has no '{what}' table.")
         if what == "trades":
@@ -515,12 +536,10 @@ def add(app: typer.Typer) -> None:
         if what == "positions" and symbol is not None:
             keep = [i for i, s in enumerate(table["symbol"]) if s == symbol]
             table = {k: [v[i] for i in keep] for k, v in table.items()}
-        key = (
-            "equity"
-            if what == "equity"
-            else ("target_weight" if "target_weight" in table else next(iter(table)))
-        )
-        thinned = downsample(table, key, max_points)
+        keys = [k for k in ("equity", "target_weight", "residual") if k in table]
+        key = (keys or list(table)[1:] or list(table))[0]
+        # The weights of a fit are one row per fold and member: there is nothing to thin.
+        thinned = table if what == "weights" else downsample(table, key, max_points)
         n = len(next(iter(thinned.values()), []))
         return Result("vt.runs.series.v1", thinned, f"{n} points of {what}")
 
