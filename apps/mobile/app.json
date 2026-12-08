@@ -11,7 +11,6 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.vectortrading.remote",
       "infoPlist": {
-        "NSCameraUsageDescription": "Scan the pairing code shown by vth on your PC.",
         "NSLocalNetworkUsageDescription": "Connect to the Vector Trading Harness server on your PC.",
         "CFBundleURLTypes": [
           {
@@ -28,7 +27,6 @@
         "backgroundColor": "#1e293b"
       },
       "permissions": [
-        "CAMERA",
         "REQUEST_INSTALL_PACKAGES"
       ],
       "intentFilters": [
@@ -49,7 +47,6 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      "expo-camera",
       [
         "expo-build-properties",
         {

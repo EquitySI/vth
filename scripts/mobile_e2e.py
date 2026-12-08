@@ -3,13 +3,14 @@
 
 Starts a real `vth serve --remote` on loopback with a temporary home and a fake `claude` chat
 harness, creates a pairing code with `vth remote pair --json`, then runs the app's own API client
-under Node against it: pair, `me`, `runs list`, a streamed and a cancelled `chat send`, a detached
+under Node against it: pair with the address from the `link` of the answer and the typed code, `me`, `runs list`, a streamed and a cancelled `chat send`, a detached
 `chat send` whose connection drops and that a re-attach finishes (section 11), a forbidden command,
 revoke (which also stops a detached call nobody is attached to) and 401. Finally it stops the server, checks that `server.json` is gone and that the
 audit log holds neither the token nor the chat text.
 
-It also parses the pairing link with the app's own parser, starts a second remote server with
-`--tls`, and checks the served certificate fingerprint from the pairing link in the Node runner.
+It also reads the pair page and parses its app link with the app's own parser, starts a second
+remote server with `--tls`, and checks the served certificate fingerprint from the app link in the
+Node runner.
 That TLS check is the Node runner pinning the peer certificate; it is not a phone check.
 
 It prepares the bots of the home for the bot steps of the Node runner: the department `research`
@@ -329,14 +330,14 @@ def _revoke(home: Path, device_id: str) -> None:
 
 
 def _node_env(
-    code: str, link: str, chat_text: str, slow_text: str, server_name: str, code_2: str
+    code: str, link: str, app_link: str, chat_text: str, slow_text: str, server_name: str
 ) -> dict[str, str]:
     env = os.environ.copy()
     env.update(
         {
             "VT_E2E_PAIR_CODE": code,
-            "VT_E2E_PAIR_CODE_2": code_2,
             "VT_E2E_PAIR_LINK": link,
+            "VT_E2E_APP_LINK": app_link,
             "VT_E2E_CHAT_TEXT": chat_text,
             "VT_E2E_SLOW_TEXT": slow_text,
             "VT_E2E_DEVICE_NAME": "Mobile E2E phone",
@@ -349,12 +350,13 @@ def _node_env(
 
 
 def _tls_node_env(
-    link: str, code: str, cert_path: Path, fingerprint: str, server_name: str
+    link: str, app_link: str, code: str, cert_path: Path, fingerprint: str, server_name: str
 ) -> dict[str, str]:
     env = os.environ.copy()
     env.update(
         {
             "VT_E2E_TLS_LINK": link,
+            "VT_E2E_TLS_APP_LINK": app_link,
             "VT_E2E_TLS_CODE": code,
             "VT_E2E_TLS_CERT": str(cert_path),
             "VT_E2E_TLS_FP": fingerprint,
@@ -435,6 +437,10 @@ def _run_node_runner(
                 name = str(event.get("event", ""))
                 print(f"  {label} {json.dumps(event, sort_keys=True)}")
                 milestones[name] = event
+                if name == "need_code":
+                    # A new code ends the unused ones, so the second one is made only now.
+                    stdin.write(f"{_cli(home, 'remote', 'pair')['data']['code']}\n")
+                    stdin.flush()
                 if name == "ready":
                     device_id = str(event.get("device_id", ""))
                     if not DEVICE_RE.match(device_id):
@@ -468,14 +474,14 @@ def _run_node(
     port: int,
     code: str,
     link: str,
+    app_link: str,
     chat_text: str,
     slow_text: str,
     server_name: str,
     err_path: Path,
     with_link_check: bool,
-    code_2: str,
 ) -> dict[str, Any]:
-    env = _node_env(code, link, chat_text, slow_text, server_name, code_2)
+    env = _node_env(code, link, app_link, chat_text, slow_text, server_name)
     if with_link_check:
         env["VT_E2E_WITH_LINK"] = "1"
     runner = ROOT / "apps" / "mobile" / "e2e" / "runner.ts"
@@ -486,6 +492,7 @@ def _run_tls_node(
     home: Path,
     port: int,
     link: str,
+    app_link: str,
     code: str,
     cert_path: Path,
     fingerprint: str,
@@ -493,7 +500,7 @@ def _run_tls_node(
     err_path: Path,
     with_link_check: bool,
 ) -> dict[str, Any]:
-    env = _tls_node_env(link, code, cert_path, fingerprint, server_name)
+    env = _tls_node_env(link, app_link, code, cert_path, fingerprint, server_name)
     if with_link_check:
         env["VT_E2E_WITH_LINK"] = "1"
     runner = ROOT / "apps" / "mobile" / "e2e" / "tls.ts"
@@ -641,9 +648,10 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
             raise E2EFailure(f"vth remote pair returned a bad code: {code}")
         if pair.get("server_running") is not True or int(pair.get("port", 0)) != port:
             raise E2EFailure("vth remote pair did not read the live server.json")
-        print(f"  pairing code {code} (valid {pair['ttl_seconds']} s)")
+        if link != f"http://127.0.0.1:{port}/pair":
+            raise E2EFailure(f"vth remote pair returned another link: {link}")
+        print(f"  pairing code {code} (valid {pair['ttl_seconds']} s) at {link}")
 
-        code_2 = str(_cli(home, "remote", "pair")["data"]["code"])
         suffix = uuid.uuid4().hex[:12]
         chat_text = f"mobile e2e hello {suffix}"
         slow_text = f"mobile e2e slow {suffix}"
@@ -652,12 +660,12 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
             port,
             code,
             link,
+            str(pair["app_link"]),
             chat_text,
             slow_text,
             str(pair.get("name", "")),
             node_err,
             with_link_check,
-            code_2,
         )
         _check_detached(home, milestones)
 
@@ -713,14 +721,18 @@ def run(*, keep: bool, with_link_check: bool, with_tls_check: bool) -> int:
                 or int(tls_pair.get("port", 0)) != tls_port
             ):
                 raise E2EFailure("vth remote pair did not read the live TLS server.json")
-            if not tls_link.endswith(f"&fp={fingerprint}"):
-                raise E2EFailure("the TLS pairing link does not carry the fingerprint")
-            print(f"  TLS pairing code {tls_code} (link carries fp)")
+            tls_app_link = str(tls_pair["app_link"])
+            if tls_link != f"https://127.0.0.1:{tls_port}/pair":
+                raise E2EFailure(f"vth remote pair returned another TLS link: {tls_link}")
+            if not tls_app_link.endswith(f"&fp={fingerprint}"):
+                raise E2EFailure("the TLS app link does not carry the fingerprint")
+            print(f"  TLS pairing code {tls_code} (app link carries fp)")
 
             tls_milestones = _run_tls_node(
                 home,
                 tls_port,
                 tls_link,
+                tls_app_link,
                 tls_code,
                 cert_path,
                 fingerprint,

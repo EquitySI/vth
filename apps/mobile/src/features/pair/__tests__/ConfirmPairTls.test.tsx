@@ -19,6 +19,9 @@ async function renderConfirm(target: {
         target={target}
         code="ABCD-EFGH"
         deviceName="Test Phone"
+        onDeviceNameChange={jest.fn()}
+        publicAck={false}
+        onPublicAck={jest.fn()}
         onConfirm={onConfirm}
         onBack={onBack}
         isLoading={false}
@@ -29,7 +32,7 @@ async function renderConfirm(target: {
   return { ...view, onConfirm, onBack };
 }
 
-describe("ConfirmPair TLS fingerprint (Spec 30 Section 6.7/6.10.1)", () => {
+describe("ConfirmPair TLS fingerprint (Spec 30 Sections 6.7 and 12.8)", () => {
   afterEach(() => {
     cleanup();
   });

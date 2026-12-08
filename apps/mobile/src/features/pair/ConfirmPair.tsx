@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+import { View, Text, TextInput, StyleSheet, TouchableOpacity } from "react-native";
 import { useTheme } from "../../theme/ThemeProvider";
 import { useI18n } from "../../i18n";
 import { Button } from "../../components/Button";
@@ -9,231 +9,228 @@ import { MonoText } from "../../components/MonoText";
 import { getEncryptionBadge } from "../../connection/address";
 import { formatFingerprint, normalizeFingerprint } from "../../api/tls";
 import type { Target } from "../../api/pairing";
+import { formatHostPort } from "./link";
+import { validDeviceName } from "./state";
+import { usePairStrings } from "./strings";
 
 export interface ConfirmPairProps {
   target: Target;
   code: string;
   deviceName: string;
+  onDeviceNameChange: (text: string) => void;
   serverName?: string | null;
   existingServerName?: string | null;
+  publicAck: boolean;
+  onPublicAck: (checked: boolean) => void;
   onConfirm: () => void;
   onBack: () => void;
   isLoading: boolean;
   error: string | null;
+  /** Seconds left of the PC's pairing lock; Pair waits for 0. */
+  lockSeconds?: number;
 }
 
+interface CheckboxProps {
+  checked: boolean;
+  disabled?: boolean;
+  label: string;
+  color: string;
+  onPress: () => void;
+  testID: string;
+}
+
+function Checkbox({ checked, disabled = false, label, color, onPress, testID }: CheckboxProps) {
+  const { colors, typography, spacing, minTouchTarget } = useTheme();
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      disabled={disabled}
+      style={[styles.checkboxRow, { marginTop: spacing.sm, minHeight: minTouchTarget }]}
+      activeOpacity={0.7}
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked, disabled }}
+      accessibilityLabel={label}
+      testID={testID}
+    >
+      <View
+        style={[
+          styles.checkboxBox,
+          { borderColor: color, backgroundColor: checked ? color : "transparent" },
+        ]}
+      >
+        {checked ? (
+          <Text style={{ color: colors.primaryText, fontSize: 12, fontWeight: "bold" }}>✓</Text>
+        ) : null}
+      </View>
+      <Text style={[typography.caption, { color: colors.text, flex: 1 }]}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+/** The second step: check the address before anything is sent. */
 export function ConfirmPair({
   target,
-  code: _code,
+  code,
   deviceName,
+  onDeviceNameChange,
   serverName,
   existingServerName,
+  publicAck,
+  onPublicAck,
   onConfirm,
   onBack,
   isLoading,
   error,
+  lockSeconds = 0,
 }: ConfirmPairProps) {
-  const { colors, typography, spacing } = useTheme();
+  const { colors, typography, spacing, minTouchTarget } = useTheme();
   const { t } = useI18n();
+  const s = usePairStrings();
   const badgeInfo = getEncryptionBadge(target.host, target.scheme, target.fp);
   const fingerprint =
-    target.scheme === "https" && target.fp
-      ? normalizeFingerprint(target.fp)
-      : null;
+    target.scheme === "https" && target.fp ? normalizeFingerprint(target.fp) : null;
   const [fingerprintConfirmed, setFingerprintConfirmed] = useState(false);
   const needsFingerprintConfirmation = target.scheme === "https";
+  const nameOk = validDeviceName(deviceName);
   const canConfirm =
-    !needsFingerprintConfirmation || (fingerprint !== null && fingerprintConfirmed);
+    nameOk &&
+    lockSeconds === 0 &&
+    (!needsFingerprintConfirmation || (fingerprint !== null && fingerprintConfirmed)) &&
+    (!badgeInfo.requiresConfirm || publicAck);
+
+  const caption = [typography.caption, { color: colors.textSecondary }];
+  const value = [typography.body, styles.value, { color: colors.text }];
 
   return (
     <Card style={styles.card}>
-      <Text
-        style={[
-          styles.title,
-          typography.heading,
-          { color: colors.text, marginBottom: spacing.md },
-        ]}
-      >
-        {t.pair.confirmPairing}
+      <Text style={[typography.heading, { color: colors.text, marginBottom: spacing.md }]}>
+        {s.checkTitle}
       </Text>
 
       {existingServerName ? (
         <View
-          style={[
-            styles.warningBox,
-            { backgroundColor: colors.warningBg, marginBottom: spacing.md },
-          ]}
+          style={[styles.box, { backgroundColor: colors.warningBg, marginBottom: spacing.md }]}
         >
-          <Text
-            style={[
-              typography.body,
-              { color: colors.warning, fontWeight: "600" },
-            ]}
-          >
+          <Text style={[typography.body, { color: colors.warning, fontWeight: "600" }]}>
             {t.pair.replacesPairingWith(existingServerName)}
           </Text>
         </View>
       ) : null}
 
       <View style={styles.row}>
-        <Text style={[typography.caption, { color: colors.textSecondary }]}>
-          {t.pair.serverName}
-        </Text>
-        <Text
-          style={[
-            typography.body,
-            { color: colors.text, fontWeight: "600", marginTop: 2 },
-          ]}
-          testID="confirm-server-name"
-        >
+        <Text style={caption}>{s.server}</Text>
+        <Text style={value} testID="confirm-server-name">
           {serverName || target.host}
         </Text>
       </View>
-
-      <View style={[styles.row, { marginTop: spacing.sm }]}>
-        <Text style={[typography.caption, { color: colors.textSecondary }]}>
-          {t.pair.serverAddress}
-        </Text>
-        <Text
-          style={[
-            typography.body,
-            { color: colors.text, fontWeight: "600", marginTop: 2 },
-          ]}
-          testID="confirm-address"
-        >
-          {`${target.host}:${target.port}`}
+      <View style={styles.row}>
+        <Text style={caption}>{s.address}</Text>
+        <Text style={value} testID="confirm-address">
+          {formatHostPort(target.host, target.port)}
         </Text>
       </View>
-
-      <View style={[styles.row, { marginTop: spacing.sm }]}>
-        <Text style={[typography.caption, { color: colors.textSecondary }]}>
-          {t.pair.deviceName}
-        </Text>
-        <Text
-          style={[
-            typography.body,
-            { color: colors.text, fontWeight: "600", marginTop: 2 },
-          ]}
-          testID="confirm-device-name"
-        >
-          {deviceName}
-        </Text>
+      <View style={styles.row}>
+        <Text style={[...caption, { marginBottom: 4 }]}>{s.network}</Text>
+        <Badge label={badgeInfo.badge} subtitle={badgeInfo.subtitle} color={badgeInfo.color} />
+      </View>
+      <View style={styles.row}>
+        <Text style={caption}>{s.codeLabel}</Text>
+        <MonoText testID="confirm-code">{code}</MonoText>
       </View>
 
-      <View style={[styles.row, { marginTop: spacing.sm }]}>
-        <Text
-          style={[
-            typography.caption,
-            { color: colors.textSecondary, marginBottom: 4 },
-          ]}
-        >
-          {t.pair.networkSecurity}
-        </Text>
-        <Badge
-          label={badgeInfo.badge}
-          subtitle={badgeInfo.subtitle}
-          color={badgeInfo.color}
+      {badgeInfo.requiresConfirm ? (
+        <Checkbox
+          checked={publicAck}
+          disabled={isLoading}
+          label={t.pair.understandUnencrypted}
+          color={colors.danger}
+          onPress={() => onPublicAck(!publicAck)}
+          testID="public-ack"
         />
-      </View>
+      ) : null}
 
       {needsFingerprintConfirmation ? (
         <View
-          style={[
-            styles.fingerprintBox,
-            { backgroundColor: colors.surfaceSubtle, marginTop: spacing.md },
-          ]}
+          style={[styles.box, { backgroundColor: colors.surfaceSubtle, marginTop: spacing.md }]}
         >
-          <Text style={[typography.caption, { color: colors.textSecondary }]}>
-            {t.pair.certFingerprint}
-          </Text>
+          <Text style={caption}>{t.pair.certFingerprint}</Text>
           {fingerprint ? (
-            <MonoText testID="tls-fingerprint">
-              {formatFingerprint(fingerprint)}
-            </MonoText>
+            <MonoText testID="tls-fingerprint">{formatFingerprint(fingerprint)}</MonoText>
           ) : (
             <Text style={[typography.caption, { color: colors.danger }]}>
               {t.pair.invalidFingerprint}
             </Text>
           )}
-          <TouchableOpacity
-            onPress={() => setFingerprintConfirmed((value) => !value)}
-            disabled={fingerprint === null}
-            style={[
-              styles.checkboxRow,
-              { marginTop: spacing.sm, minHeight: 44 },
-            ]}
-            activeOpacity={0.7}
-            accessibilityRole="checkbox"
-            accessibilityState={{
-              checked: fingerprintConfirmed,
-              disabled: fingerprint === null,
-            }}
-            accessibilityLabel={t.pair.compareFingerprint}
+          <Checkbox
+            checked={fingerprintConfirmed}
+            disabled={fingerprint === null || isLoading}
+            label={t.pair.compareFingerprint}
+            color={colors.primary}
+            onPress={() => setFingerprintConfirmed((previous) => !previous)}
             testID="tls-fingerprint-confirm"
-          >
-            <View
-              style={[
-                styles.checkboxBox,
-                {
-                  borderColor: colors.primary,
-                  backgroundColor: fingerprintConfirmed
-                    ? colors.primary
-                    : "transparent",
-                },
-              ]}
-            >
-              {fingerprintConfirmed ? (
-                <Text
-                  style={{ color: colors.primaryText, fontSize: 12, fontWeight: "bold" }}
-                >
-                  ✓
-                </Text>
-              ) : null}
-            </View>
-            <Text
-              style={[
-                typography.caption,
-                { color: colors.text, flex: 1 },
-              ]}
-            >
-              {t.pair.compareFingerprint}
-            </Text>
-          </TouchableOpacity>
+          />
         </View>
       ) : null}
 
+      <View style={{ marginTop: spacing.md }}>
+        <Text style={[...caption, { marginBottom: 4 }]}>{s.nameLabel}</Text>
+        <TextInput
+          style={[
+            styles.input,
+            typography.body,
+            {
+              backgroundColor: colors.surfaceSubtle,
+              color: colors.text,
+              borderColor: nameOk ? colors.border : colors.danger,
+              minHeight: minTouchTarget,
+            },
+          ]}
+          value={deviceName}
+          onChangeText={onDeviceNameChange}
+          editable={!isLoading}
+          accessibilityLabel={s.nameLabel}
+          testID="confirm-device-name"
+        />
+        {nameOk ? null : (
+          <Text style={[typography.caption, { color: colors.danger }]}>{s.nameProblem}</Text>
+        )}
+      </View>
+
       {error ? (
         <Text
-          style={[
-            styles.errorText,
-            typography.caption,
-            { color: colors.danger, marginTop: spacing.md },
-          ]}
+          style={[styles.message, typography.caption, { color: colors.danger }]}
+          accessibilityRole="alert"
           testID="confirm-error"
         >
           {error}
         </Text>
       ) : null}
+      {lockSeconds > 0 ? (
+        <Text
+          style={[styles.message, typography.caption, { color: colors.warning }]}
+          testID="confirm-locked"
+        >
+          {t.pair.tooManyWrongCodes(lockSeconds)}
+        </Text>
+      ) : null}
 
-      <View style={[styles.actions, { marginTop: spacing.lg }]}>
-        <Button
-          title={t.common.back}
-          onPress={onBack}
-          variant="secondary"
-          disabled={isLoading}
-          style={{ flex: 1, marginRight: spacing.sm }}
-          testID="btn-confirm-back"
-        />
-        <Button
-          title={t.pair.confirmAndPair}
-          onPress={onConfirm}
-          variant="primary"
-          loading={isLoading}
-          disabled={!canConfirm}
-          testID="btn-confirm-pair"
-          style={{ flex: 1, marginLeft: spacing.sm }}
-        />
-      </View>
+      <Button
+        title={s.pair}
+        onPress={onConfirm}
+        loading={isLoading}
+        disabled={!canConfirm}
+        testID="btn-confirm-pair"
+        style={{ marginTop: spacing.lg }}
+      />
+      <Text style={[...caption, styles.message]}>{s.notSent}</Text>
+      <Button
+        title={s.change}
+        onPress={onBack}
+        variant="secondary"
+        disabled={isLoading}
+        testID="btn-confirm-back"
+        style={{ marginTop: spacing.sm }}
+      />
     </Card>
   );
 }
@@ -243,19 +240,22 @@ const styles = StyleSheet.create({
     padding: 20,
     width: "100%",
   },
-  title: {
-    textAlign: "left",
-  },
-  warningBox: {
+  box: {
     padding: 12,
     borderRadius: 8,
   },
   row: {
-    marginBottom: 8,
+    marginBottom: 12,
   },
-  fingerprintBox: {
-    padding: 12,
+  value: {
+    fontWeight: "600",
+    marginTop: 2,
+  },
+  input: {
+    borderWidth: 1,
     borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
   checkboxRow: {
     flexDirection: "row",
@@ -270,11 +270,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  errorText: {
+  message: {
     textAlign: "center",
-  },
-  actions: {
-    flexDirection: "row",
-    justifyContent: "space-between",
+    marginTop: 8,
   },
 });

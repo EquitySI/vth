@@ -1,327 +1,128 @@
-import React, { useState, useEffect } from "react";
-import {
-  View,
-  Text,
-  TextInput,
-  StyleSheet,
-  TouchableOpacity,
-} from "react-native";
-import * as Device from "expo-device";
+import React from "react";
+import { View, Text, TextInput, StyleSheet, type TextInputProps } from "react-native";
 import { useTheme } from "../../theme/ThemeProvider";
-import { useI18n } from "../../i18n";
 import { Button } from "../../components/Button";
 import { Card } from "../../components/Card";
-import { Badge } from "../../components/Badge";
-import { getEncryptionBadge } from "../../connection/address";
-import type { Target } from "../../api/pairing";
+import { usePairStrings } from "./strings";
 
 export interface ManualFormProps {
-  onProceed: (target: Target, code: string, deviceName: string) => void;
-  isLoading: boolean;
-  error: string | null;
-  rateLimitRetryAfterS?: number;
-  onScanPress?: () => void;
+  address: string;
+  code: string;
+  deviceName: string;
+  onAddressChange: (text: string) => void;
+  onCodeChange: (text: string) => void;
+  onDeviceNameChange: (text: string) => void;
+  onNext: () => void;
+  canNext: boolean;
+  addressError: string | null;
+  codeError: string | null;
 }
 
-export function ManualForm({
-  onProceed,
-  isLoading,
-  error,
-  rateLimitRetryAfterS = 0,
-  onScanPress,
-}: ManualFormProps) {
-  const { colors, typography, spacing, minTouchTarget } = useTheme();
-  const { t } = useI18n();
+interface FieldProps extends TextInputProps {
+  label: string;
+  hint?: string;
+  error?: string | null;
+  testID: string;
+}
 
-  const [host, setHost] = useState("");
-  const [port, setPort] = useState("8765");
-  const [code, setCode] = useState("");
-  const [deviceName, setDeviceName] = useState(
-    Device.deviceName || Device.modelName || "Mobile Remote"
-  );
-  const [acknowledgedUnencrypted, setAcknowledgedUnencrypted] = useState(false);
-  const [countdown, setCountdown] = useState(rateLimitRetryAfterS);
-  const [prevRetryAfterS, setPrevRetryAfterS] = useState(rateLimitRetryAfterS);
-
-  if (rateLimitRetryAfterS !== prevRetryAfterS) {
-    setPrevRetryAfterS(rateLimitRetryAfterS);
-    setCountdown(rateLimitRetryAfterS);
-  }
-
-  useEffect(() => {
-    if (countdown <= 0) return;
-    const timer = setInterval(() => {
-      setCountdown((prev) => (prev > 1 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [countdown]);
-
-  const badgeInfo = host.trim()
-    ? getEncryptionBadge(host.trim(), "http")
-    : null;
-
-  const isPublicAndUnacknowledged =
-    badgeInfo?.requiresConfirm && !acknowledgedUnencrypted;
-
-  const isFormValid =
-    host.trim().length > 0 &&
-    port.trim().length > 0 &&
-    !isNaN(Number(port)) &&
-    Number(port) >= 1 &&
-    Number(port) <= 65535 &&
-    code.trim().length > 0 &&
-    deviceName.trim().length > 0 &&
-    !isPublicAndUnacknowledged &&
-    countdown === 0;
-
-  const handleSubmit = () => {
-    if (!isFormValid) return;
-    const target: Target = {
-      scheme: "http",
-      host: host.trim(),
-      port: Number(port.trim()),
-    };
-    onProceed(target, code.trim(), deviceName.trim());
-  };
-
+function Field({ label, hint, error, testID, ...input }: FieldProps) {
+  const { colors, typography, minTouchTarget } = useTheme();
   return (
-    <Card style={styles.card}>
-      <Text
-        style={[
-          styles.title,
-          typography.heading,
-          { color: colors.text, marginBottom: spacing.md },
-        ]}
-      >
-        {t.pair.manualPairing}
+    <View style={styles.inputGroup}>
+      <Text style={[styles.label, typography.caption, { color: colors.textSecondary }]}>
+        {label}
       </Text>
-
-      {onScanPress ? (
-        <View style={{ marginBottom: spacing.md }}>
-          <Button
-            title={t.pair.scanQrCode}
-            onPress={onScanPress}
-            variant="secondary"
-            testID="btn-switch-scan"
-          />
-        </View>
-      ) : null}
-
-      {/* Host */}
-      <View style={styles.inputGroup}>
-        <Text
-          style={[
-            styles.label,
-            typography.caption,
-            { color: colors.textSecondary },
-          ]}
-        >
-          {t.pair.hostLabel}
-        </Text>
-        <TextInput
-          style={[
-            styles.input,
-            typography.body,
-            {
-              backgroundColor: colors.surfaceSubtle,
-              color: colors.text,
-              borderColor: colors.border,
-            },
-          ]}
-          placeholder={t.pair.hostPlaceholder}
-          placeholderTextColor={colors.textSecondary}
-          value={host}
-          onChangeText={setHost}
-          autoCapitalize="none"
-          autoCorrect={false}
-          accessibilityLabel="Host"
-          testID="input-host"
-        />
-      </View>
-
-      {/* Live Badge */}
-      {badgeInfo ? (
-        <View style={{ marginBottom: spacing.md }}>
-          <Badge
-            label={badgeInfo.badge}
-            subtitle={badgeInfo.subtitle}
-            color={badgeInfo.color}
-          />
-        </View>
-      ) : null}
-
-      {/* Public IP Acknowledgment Checkbox */}
-      {badgeInfo?.requiresConfirm ? (
-        <TouchableOpacity
-          onPress={() => setAcknowledgedUnencrypted(!acknowledgedUnencrypted)}
-          style={[
-            styles.checkboxRow,
-            {
-              backgroundColor: colors.dangerBg,
-              padding: spacing.sm,
-              borderRadius: 8,
-              marginBottom: spacing.md,
-              minHeight: minTouchTarget,
-            },
-          ]}
-          activeOpacity={0.7}
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: acknowledgedUnencrypted }}
-          accessibilityLabel={t.pair.understandUnencrypted}
-        >
-          <View
-            style={[
-              styles.checkboxBox,
-              {
-                borderColor: colors.danger,
-                backgroundColor: acknowledgedUnencrypted
-                  ? colors.danger
-                  : "transparent",
-              },
-            ]}
-          >
-            {acknowledgedUnencrypted ? (
-              <Text style={{ color: "#ffffff", fontSize: 12, fontWeight: "bold" }}>
-                ✓
-              </Text>
-            ) : null}
-          </View>
-          <Text
-            style={[
-              styles.checkboxText,
-              typography.caption,
-              { color: colors.danger, fontWeight: "600", flex: 1 },
-            ]}
-          >
-            {t.pair.understandUnencrypted}
-          </Text>
-        </TouchableOpacity>
-      ) : null}
-
-      {/* Port */}
-      <View style={styles.inputGroup}>
-        <Text
-          style={[
-            styles.label,
-            typography.caption,
-            { color: colors.textSecondary },
-          ]}
-        >
-          {t.pair.portLabel}
-        </Text>
-        <TextInput
-          style={[
-            styles.input,
-            typography.body,
-            {
-              backgroundColor: colors.surfaceSubtle,
-              color: colors.text,
-              borderColor: colors.border,
-            },
-          ]}
-          placeholder="8765"
-          placeholderTextColor={colors.textSecondary}
-          value={port}
-          onChangeText={setPort}
-          keyboardType="numeric"
-          accessibilityLabel={t.pair.portLabel}
-          testID="input-port"
-        />
-      </View>
-
-      {/* Code */}
-      <View style={styles.inputGroup}>
-        <Text
-          style={[
-            styles.label,
-            typography.caption,
-            { color: colors.textSecondary },
-          ]}
-        >
-          {t.pair.pairingCodeLabel}
-        </Text>
-        <TextInput
-          style={[
-            styles.input,
-            typography.body,
-            {
-              backgroundColor: colors.surfaceSubtle,
-              color: colors.text,
-              borderColor: colors.border,
-            },
-          ]}
-          placeholder="ABCD-EFGH"
-          placeholderTextColor={colors.textSecondary}
-          value={code}
-          onChangeText={setCode}
-          autoCapitalize="characters"
-          autoCorrect={false}
-          accessibilityLabel="Pairing Code"
-          testID="input-code"
-        />
-      </View>
-
-      {/* Device Name */}
-      <View style={styles.inputGroup}>
-        <Text
-          style={[
-            styles.label,
-            typography.caption,
-            { color: colors.textSecondary },
-          ]}
-        >
-          {t.pair.deviceNameInputLabel}
-        </Text>
-        <TextInput
-          style={[
-            styles.input,
-            typography.body,
-            {
-              backgroundColor: colors.surfaceSubtle,
-              color: colors.text,
-              borderColor: colors.border,
-            },
-          ]}
-          placeholder="My phone"
-          placeholderTextColor={colors.textSecondary}
-          value={deviceName}
-          onChangeText={setDeviceName}
-          accessibilityLabel={t.pair.deviceNameInputLabel}
-          testID="input-device-name"
-        />
-      </View>
-
+      <TextInput
+        {...input}
+        style={[
+          styles.input,
+          typography.body,
+          {
+            backgroundColor: colors.surfaceSubtle,
+            color: colors.text,
+            borderColor: error ? colors.danger : colors.border,
+            minHeight: minTouchTarget,
+          },
+        ]}
+        placeholderTextColor={colors.textSecondary}
+        accessibilityLabel={label}
+        testID={testID}
+      />
       {error ? (
         <Text
-          style={[
-            styles.errorText,
-            typography.caption,
-            { color: colors.danger, marginVertical: spacing.sm },
-          ]}
+          style={[typography.caption, styles.label, { color: colors.danger }]}
+          accessibilityRole="alert"
+          testID={`${testID}-error`}
         >
           {error}
         </Text>
-      ) : null}
-
-      {countdown > 0 ? (
-        <Text
-          style={[
-            styles.countdownText,
-            typography.caption,
-            { color: colors.warning, marginBottom: spacing.sm },
-          ]}
-        >
-          {t.pair.tooManyWrongCodes(countdown)}
+      ) : hint ? (
+        <Text style={[typography.caption, styles.label, { color: colors.textSecondary }]}>
+          {hint}
         </Text>
       ) : null}
+    </View>
+  );
+}
 
-      <Button
-        title={countdown > 0 ? t.pair.waitSeconds(countdown) : t.pair.pairDevice}
-        onPress={handleSubmit}
-        disabled={!isFormValid || countdown > 0}
-        loading={isLoading}
-        testID="btn-pair"
+/** The first step: the address the PC shows and the code typed on this phone. */
+export function ManualForm({
+  address,
+  code,
+  deviceName,
+  onAddressChange,
+  onCodeChange,
+  onDeviceNameChange,
+  onNext,
+  canNext,
+  addressError,
+  codeError,
+}: ManualFormProps) {
+  const { colors, typography, spacing } = useTheme();
+  const s = usePairStrings();
+
+  return (
+    <Card style={styles.card}>
+      <Text style={[typography.heading, { color: colors.text, marginBottom: spacing.sm }]}>
+        {s.title}
+      </Text>
+      <Text
+        style={[typography.caption, { color: colors.textSecondary, marginBottom: spacing.md }]}
+      >
+        {s.intro}
+      </Text>
+
+      <Field
+        label={s.addressLabel}
+        hint={s.addressHint}
+        error={addressError}
+        value={address}
+        onChangeText={onAddressChange}
+        placeholder="100.101.102.103:8765"
+        autoCapitalize="none"
+        autoCorrect={false}
+        keyboardType="url"
+        testID="input-address"
       />
+      <Field
+        label={s.codeLabel}
+        hint={s.codeHint}
+        error={codeError}
+        value={code}
+        onChangeText={onCodeChange}
+        placeholder="ABCD-EFGH"
+        autoCapitalize="characters"
+        autoCorrect={false}
+        testID="input-code"
+      />
+      <Field
+        label={s.nameLabel}
+        value={deviceName}
+        onChangeText={onDeviceNameChange}
+        testID="input-device-name"
+      />
+
+      <Button title={s.next} onPress={onNext} disabled={!canNext} testID="btn-next" />
     </Card>
   );
 }
@@ -330,9 +131,6 @@ const styles = StyleSheet.create({
   card: {
     padding: 20,
     width: "100%",
-  },
-  title: {
-    textAlign: "left",
   },
   inputGroup: {
     marginBottom: 14,
@@ -345,28 +143,5 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
-  },
-  checkboxRow: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  checkboxBox: {
-    width: 20,
-    height: 20,
-    borderRadius: 4,
-    borderWidth: 2,
-    marginRight: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  checkboxText: {
-    fontSize: 13,
-  },
-  errorText: {
-    textAlign: "left",
-  },
-  countdownText: {
-    textAlign: "center",
-    fontWeight: "600",
   },
 });
