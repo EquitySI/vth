@@ -139,10 +139,12 @@ at the shifted time; an ambiguous time in a fall-back gap fires once, at the ear
 
 ### Run behavior
 
-- A run is one `chat send` turn with `VT_BOT_ORIGIN=schedule`. Its reply is stored in a chat session
-  with `schedule_id`, and the run record carries that session id.
-- A new chat session per run is the default (`--session new`); `--session reuse` continues one
-  rolling session.
+- A run is one `chat send` turn with `VT_BOT_ORIGIN=schedule`. Every run, run now included, opens a
+  new chat session. The session carries the `schedule_id`, and the run record carries the session id,
+  so a run links to its own chat.
+- A schedule file written by an earlier version may still hold a session setting and a stored session
+  id. Both are ignored when the file is read and left out at the next write; the old chat session
+  stays in the history.
 - One run per bot at a time. A second fire while the bot is running is recorded as `skipped`
   reason `overlap`. The home runs at most `max_concurrent_runs` turns at once (1 to 4, default 2);
   a fire with no free slot waits for the next pass.
@@ -212,31 +214,21 @@ hosts are available:
 | Host | Command | Use |
 |---|---|---|
 | The web server | `vth serve` (default) | The usual choice. It also serves the API and web UI. `--no-scheduler` disables the loop. |
-| A foreground loop | `vth bots schedules daemon` | A terminal or a service manager runs it until Ctrl-C or SIGTERM. |
-| One pass | `vth bots schedules run-due` | The operating system's scheduler calls it, for example every minute. |
+| A foreground loop | `vth bots schedules daemon` | A terminal runs it until Ctrl-C or SIGTERM. |
+| One pass | `vth bots schedules run-due` | Tests and drills only. |
 
 The loop ticks every 30 seconds. A second scheduler for the same home reports
 `SCHEDULE_BUSY` reason `scheduler` and does not start. The desktop app never starts a scheduler by
-itself: a desktop-only user needs one of the hosts above.
+itself: a desktop-only user needs `vth serve` or the daemon. The operating system's job tables play no
+part: schedules fire only while one of those two processes runs.
 
-### Example: the operating system's scheduler calls one pass every minute
+### One pass, for tests and drills
 
-POSIX entry (one line; replace both paths):
-
-```cron
-* * * * * cd /home/user/vth && /home/user/vth/.venv/bin/vth bots schedules run-due --home /home/user/.vector-trading --quiet
-```
-
-On Windows, a scheduled task that runs every minute executes:
-
-```bat
-C:\vth\.venv\Scripts\vth.exe bots schedules run-due --home C:\Users\user\.vector-trading --quiet
-```
-
-`run-due` exits 0 for `done`, `busy`, `paused` and `idle`; it prints what it started and skipped.
-If `vth serve` or the daemon already holds the lock, the pass reports `busy` and changes nothing.
-A pass takes the current time; `--now "2026-11-23T02:00:10Z"` evaluates as if that instant were now
-(drills and tests).
+`vth bots schedules run-due` makes one pass and returns. It exits 0 for `done`, `busy`, `paused` and
+`idle` and prints what it started and skipped. If `vth serve` or the daemon already holds the lock,
+the pass reports `busy` and changes nothing. A pass takes the current time;
+`--now "2026-11-23T02:00:10Z"` evaluates as if that instant were now, and the schedules' state moves
+as if that time had come.
 
 ---
 
@@ -337,7 +329,7 @@ vth bots audit [--limit 50] [--actor <actor>] [--target <id>] [--json]
 | `BOT_CONFIRM_REQUIRED` | The user must run the command (`confirm`, `remote`, `schedule`, `frequency`). |
 | `SCHEDULE_NOT_FOUND` | No such schedule for that bot. |
 | `SCHEDULE_EXISTS` | The schedule id is already used by that bot. |
-| `SCHEDULE_INVALID` | An invalid id, prompt, trigger, time zone, cron expression, time, session mode, option set, file or schema version. |
+| `SCHEDULE_INVALID` | An invalid id, prompt, trigger, time zone, cron expression, time, option set, file or schema version. |
 | `SCHEDULE_LIMIT` | 20 schedules per bot or 200 per home. |
 | `SCHEDULE_BUSY` | Another run holds the bot (`overlap`), every concurrency slot is taken (`capacity`), or another scheduler runs for the home (`scheduler`). |
 | `BOT_INVALID` | Invalid configuration or a built-in skill name that has no user skill. |

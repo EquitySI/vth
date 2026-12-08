@@ -2512,7 +2512,7 @@ regenerate the allow-list, and keep `tests/python/test_bots_scopes.py` and
   tests/cli/test_chat_schedule.py tests/cli/test_schedules_cmd.py tests/cli/test_org_e2e.py` and the
   whole suite pass; `grep -n -i -E 'crontab|systemd|launchd|task scheduler' docs/bots.md` prints
   nothing; lint and types clean.
-- [ ] ORG-16
+- [x] ORG-16
 
 ### ORG-17 Repeat trigger, trigger words, recent runs, ids from names, runs board (backend, medium)
 
