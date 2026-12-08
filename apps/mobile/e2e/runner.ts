@@ -1,15 +1,21 @@
 // Mobile E2E runner (Spec 30 section 8.3).
 //
 // Started by `scripts/mobile_e2e.py` with `node --import ./e2e/register.mjs ./e2e/runner.ts`.
-// It talks to a real remote server through the app's own API modules, prints one JSON milestone
-// per step on stdout, and waits on stdin for the orchestrator to revoke the device. The token and
-// the pairing code never appear in a milestone or in the runner's stderr.
+// It talks to a real remote server through the app's own API modules: it pairs with the address
+// from the PC's link and the typed code, as the Pair screen does. It prints one JSON milestone per
+// step on stdout, and waits on stdin for a second code and for the orchestrator to revoke the
+// device. The token and the pairing code never appear in a milestone or in the runner's stderr.
 import { argv } from "../src/api/argv";
 import { createHttpTransport } from "../src/api/http";
 import { RemoteError, unwrap } from "../src/api/errors";
 import type { CliEvent, Envelope, Transport } from "../src/api/transport";
 import type { BotsList, ChatSession, SchedulesList, SendResult } from "../src/api/types";
-import { normalizeCrockfordCode, parsePairLink } from "../src/features/pair/link";
+import {
+  formatCodeInput,
+  normalizeCrockfordCode,
+  parseAddress,
+  parsePairLink,
+} from "../src/features/pair/link";
 import { harnessItems, isReady, pickHarness } from "../src/features/chat/harness";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,10 +30,10 @@ import {
   requiredEnv,
   sendChat,
   startDetachedChat,
+  readSignal,
   startSlowChat,
   targetFromArgs,
   waitForEvent,
-  waitForRevokeSignal,
   whoAmI,
 } from "./client";
 
@@ -35,6 +41,13 @@ function check(condition: unknown, message: string): asserts condition {
   if (!condition) {
     throw new Error(message);
   }
+}
+
+/** The code as the person types it and as the Pair screen then sends it. */
+function typedCode(code: string): string {
+  const sent = normalizeCrockfordCode(formatCodeInput(code.toLowerCase().replace("-", "")));
+  check(sent !== null, "the pairing code does not normalize");
+  return sent;
 }
 
 function argValue(name: string): string {
@@ -47,14 +60,20 @@ function argValue(name: string): string {
 
 async function main(): Promise<void> {
   const home = argValue("--home");
-  const target = targetFromArgs(argValue("--host"), argValue("--port"));
+  const server = targetFromArgs(argValue("--host"), argValue("--port"));
+  const address = parseAddress(requiredEnv("VT_E2E_PAIR_LINK"));
+  check(address.ok, "the app refused the link the PC shows");
+  const { scheme, host, port } = address.target;
+  check(scheme === "http", "the link of a plain server is not HTTP");
+  check(host === server.host && port === server.port, "the link has another address");
+  const target = { scheme, host, port };
   const code = requiredEnv("VT_E2E_PAIR_CODE");
   const chatText = requiredEnv("VT_E2E_CHAT_TEXT");
   const slowText = requiredEnv("VT_E2E_SLOW_TEXT");
   const deviceName = requiredEnv("VT_E2E_DEVICE_NAME");
   const platform = requiredEnv("VT_E2E_PLATFORM") === "ios" ? "ios" : "android";
 
-  const { pairing, response } = await pairDevice(target, code, deviceName, platform);
+  const { pairing, response } = await pairDevice(target, typedCode(code), deviceName, platform);
   milestone("paired", {
     device_id: response.device_id,
     server: response.server.name,
@@ -69,17 +88,19 @@ async function main(): Promise<void> {
   milestone("me", { device_id: me.device_id, platform: me.platform, scope: me.scope });
 
   if (process.env.VT_E2E_WITH_LINK === "1") {
-    const link = requiredEnv("VT_E2E_PAIR_LINK");
+    const appLink = requiredEnv("VT_E2E_APP_LINK");
     const serverName = requiredEnv("VT_E2E_SERVER_NAME");
-    const normalizedCode = normalizeCrockfordCode(code);
-    check(normalizedCode !== null, "the pairing code does not normalize");
-    const parsed = parsePairLink(link);
-    check(parsed !== null, "the app link parser refused the pairing link");
-    check(parsed.host === target.host, "the pairing link has another host");
-    check(parsed.port === target.port, "the pairing link has another port");
-    check(parsed.code === normalizedCode, "the pairing link has another code");
-    check(parsed.name === serverName, "the pairing link has another server name");
-    check(parsed.fp === undefined, "a plain HTTP pairing link must not carry a fingerprint");
+    const parsed = parsePairLink(appLink);
+    check(parsed !== null, "the app link parser refused the app link");
+    check(parsed.host === target.host, "the app link has another host");
+    check(parsed.port === target.port, "the app link has another port");
+    check(parsed.name === serverName, "the app link has another server name");
+    check(parsed.fp === undefined, "a plain HTTP app link must not carry a fingerprint");
+    const page = await fetch(requiredEnv("VT_E2E_PAIR_LINK"), { redirect: "error" });
+    check(page.status === 200, `the pair page answered ${page.status}`);
+    const html = await page.text();
+    check(html.includes(`href="${appLink}"`), "the pair page does not open the app link");
+    check(!html.includes(code) && !html.includes(typedCode(code)), "the pair page holds the code");
     milestone("pair_link", { host: parsed.host, port: parsed.port, name: parsed.name });
   }
 
@@ -206,7 +227,9 @@ async function main(): Promise<void> {
   check(dropOutcome === "ABORTED", `dropping the connection ended with ${dropOutcome}`);
   await delay(500);
 
-  const second = await pairDevice(target, requiredEnv("VT_E2E_PAIR_CODE_2"), `${deviceName} 2`, platform);
+  milestone("need_code");
+  const secondCode = typedCode(await readSignal());
+  const second = await pairDevice(target, secondCode, `${deviceName} 2`, platform);
   const secondTransport = createHttpTransport({
     baseUrl: `${target.scheme}://${target.host}:${target.port}`,
     getToken: () => second.pairing.token,
@@ -403,7 +426,7 @@ async function main(): Promise<void> {
   milestone("chat_held", { call_id: heldId });
 
   milestone("ready", { device_id: pairing.deviceId });
-  const signal = await waitForRevokeSignal();
+  const signal = await readSignal();
   check(signal === "revoked", `unexpected revoke signal: ${signal}`);
 
   let unauthorized: RemoteError | null = null;

@@ -3,9 +3,9 @@ import { render, fireEvent, waitFor, act, cleanup } from "@testing-library/react
 import { PairScreen } from "../PairScreen";
 import { ThemeProvider } from "../../../theme/ThemeProvider";
 import { useConnection } from "../../../connection/provider";
+import { RemoteError } from "../../../api/errors";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import * as Linking from "expo-linking";
-import { useCameraPermissions } from "expo-camera";
 
 jest.mock("expo-router", () => ({
   useRouter: jest.fn(),
@@ -15,25 +15,6 @@ jest.mock("expo-router", () => ({
 jest.mock("../../../connection/provider", () => ({
   useConnection: jest.fn(),
 }));
-
-jest.mock("expo-camera", () => {
-  const ReactActual = jest.requireActual("react");
-  const { View: ViewActual } = jest.requireActual("react-native");
-  function MockCamera({ testID, onBarcodeScanned, ...props }: any) {
-    return ReactActual.createElement(ViewActual, {
-      testID: testID || "camera-view",
-      accessibilityLabel: "CameraView",
-      ...props,
-      onResponderRelease: () => onBarcodeScanned?.({ data: "mock-url" }),
-    });
-  }
-  return {
-    __esModule: true,
-    default: { CameraView: MockCamera },
-    CameraView: MockCamera,
-    useCameraPermissions: jest.fn(),
-  };
-});
 
 jest.mock("expo-linking", () => {
   let listeners: ((event: { url: string }) => void)[] = [];
@@ -47,7 +28,6 @@ jest.mock("expo-linking", () => {
         },
       };
     }),
-    openSettings: jest.fn().mockResolvedValue(undefined),
     __triggerUrl: (url: string) => {
       for (const listener of listeners) {
         listener({ url });
@@ -59,22 +39,23 @@ jest.mock("expo-linking", () => {
   };
 });
 
-describe("PairScreen QR Scanning and Deep Link Flow (Issue #51)", () => {
+const FP = "0123456789abcdef".repeat(4);
+
+describe("Pair screen: address and typed code (Spec 30 section 12.8)", () => {
   jest.setTimeout(15000);
 
-  const mockRouter = {
-    replace: jest.fn(),
-    push: jest.fn(),
-  };
-
-  const mockPair = jest.fn().mockResolvedValue(undefined);
+  const mockRouter = { replace: jest.fn(), push: jest.fn() };
+  const mockPair = jest.fn();
+  let screen: Awaited<ReturnType<typeof render>>;
 
   afterEach(async () => {
+    jest.useRealTimers();
     await cleanup();
   });
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockPair.mockReset().mockResolvedValue(undefined);
     (useRouter as jest.Mock).mockReturnValue(mockRouter);
     (useLocalSearchParams as jest.Mock).mockReturnValue({});
     (useConnection as jest.Mock).mockReturnValue({
@@ -82,240 +63,296 @@ describe("PairScreen QR Scanning and Deep Link Flow (Issue #51)", () => {
       pairing: null,
       state: "unpaired",
     });
-    (useCameraPermissions as jest.Mock).mockReturnValue([
-      { granted: true, canAskAgain: true, status: "granted" },
-      jest.fn(),
-    ]);
     (Linking.getInitialURL as jest.Mock).mockResolvedValue(null);
     (Linking as any).__clearListeners();
   });
 
-  const renderScreen = async () => {
-    return await render(
+  const open = async () => {
+    screen = await render(
       <ThemeProvider>
         <PairScreen />
       </ThemeProvider>
     );
+    return screen;
   };
 
-  it("lands on confirm step when QR code is scanned; nothing sent before confirm", async () => {
-    const { getByTestId, getByText } = await renderScreen();
-
-    // Verify initially in scanner mode
-    const cameraView = getByTestId("camera-view");
-    expect(cameraView).toBeTruthy();
-
-    // Simulate scanning a valid QR code
-    const validUrl =
-      "vtpair://192.168.1.50:8765?code=ABCD-EFGH&name=Office%20PC";
-
-    // Trigger URL via Linking/Scan
+  const type = async (testID: string, text: string) => {
     await act(async () => {
-      (Linking as any).__triggerUrl(validUrl);
+      fireEvent.changeText(screen.getByTestId(testID), text);
     });
+  };
 
-    await waitFor(() => {
-      // Should now be on Confirm Pairing step
-      expect(getByText("Confirm Pairing")).toBeTruthy();
+  const press = async (testID: string) => {
+    await act(async () => {
+      fireEvent.press(screen.getByTestId(testID));
     });
+  };
 
-    // Server Name from link
-    expect(getByTestId("confirm-server-name").props.children).toBe("Office PC");
-    // Server Address
-    expect(getByTestId("confirm-address").props.children).toBe(
-      "192.168.1.50:8765"
+  const value = (testID: string) => screen.getByTestId(testID).props.value;
+
+  const enter = async (address: string, code: string) => {
+    await type("input-address", address);
+    await type("input-code", code);
+    await press("btn-next");
+  };
+
+  it("opens with the two fields, the device name and Next, and no camera", async () => {
+    await open();
+
+    expect(screen.getByText("Pair with a PC")).toBeTruthy();
+    expect(screen.getByText("Address shown on your PC")).toBeTruthy();
+    expect(screen.getByText("Code")).toBeTruthy();
+    expect(value("input-device-name")).toBeTruthy();
+    expect(screen.queryByText(/QR|camera/i)).toBeNull();
+  });
+
+  it("puts the dash in the code and goes on at the eighth character", async () => {
+    await open();
+    await type("input-address", "100.101.102.103:8765");
+    await type("input-code", "abcd-efg");
+
+    expect(value("input-code")).toBe("ABCD-EFG");
+    await press("btn-next");
+    expect(screen.queryByTestId("btn-confirm-pair")).toBeNull();
+
+    await type("input-code", "abcdefgh");
+    expect(value("input-code")).toBe("ABCD-EFGH");
+    await press("btn-next");
+    expect(screen.getByTestId("btn-confirm-pair")).toBeTruthy();
+  });
+
+  it("sends nothing before Pair, then sends the 8 characters to the confirmed address", async () => {
+    await open();
+    await type("input-device-name", "  Alex's phone ");
+    await enter("http://100.101.102.103:8765/pair", "abcd-efgh");
+
+    expect(screen.getByText("Check that this is the address on your PC")).toBeTruthy();
+    expect(screen.getByTestId("confirm-server-name").props.children).toBe("100.101.102.103");
+    expect(screen.getByTestId("confirm-address").props.children).toBe("100.101.102.103:8765");
+    expect(screen.getByText("VPN")).toBeTruthy();
+    expect(mockPair).not.toHaveBeenCalled();
+
+    await press("btn-confirm-pair");
+
+    expect(mockPair).toHaveBeenCalledTimes(1);
+    expect(mockPair).toHaveBeenCalledWith(
+      { scheme: "http", host: "100.101.102.103", port: 8765, fp: undefined },
+      "ABCDEFGH",
+      "Alex's phone",
+      expect.any(String)
     );
-    // Encryption badge is shown
-    expect(getByText("LAN, not encrypted")).toBeTruthy();
+    expect(mockRouter.replace).toHaveBeenCalledWith("/(tabs)");
+  });
 
-    // Crucial check: nothing sent before user confirms!
+  it("locks the confirm step while the request is on its way", async () => {
+    let answer: () => void = () => {};
+    mockPair.mockReturnValue(new Promise<void>((resolve) => (answer = resolve)));
+    await open();
+    await enter("10.0.0.5:8765", "ABCDEFGH");
+    await press("btn-confirm-pair");
+    await press("btn-confirm-pair");
+    await press("btn-confirm-back");
+
+    expect(mockPair).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("confirm-device-name").props.editable).toBe(false);
+    await act(async () => answer());
+  });
+
+  it("goes back to the form with what was typed", async () => {
+    await open();
+    await enter("10.0.0.5:8765", "ABCDEFGH");
+    await press("btn-confirm-back");
+
+    expect(value("input-address")).toBe("10.0.0.5:8765");
+    expect(value("input-code")).toBe("ABCD-EFGH");
+  });
+
+  it.each([
+    ["the pc", "This is not the address shown on your PC"],
+    [
+      "https://10.0.0.5:8765/pair",
+      "Open the link from the PC's pair page so the app gets the certificate fingerprint",
+    ],
+  ])("refuses %j under the address field and sends nothing", async (address, message) => {
+    await open();
+    await enter(address, "ABCDEFGH");
+
+    expect(screen.getByTestId("input-address-error").props.children).toBe(message);
+    expect(screen.queryByTestId("btn-confirm-pair")).toBeNull();
     expect(mockPair).not.toHaveBeenCalled();
+  });
 
-    // User confirms
-    const confirmBtn = getByTestId("btn-confirm-pair");
+  it("clears a wrong, used or expired code and says so under it", async () => {
+    mockPair.mockRejectedValue(new RemoteError("PAIR_CODE_INVALID", "invalid pairing code"));
+    await open();
+    await enter("10.0.0.5:8765", "ABCDEFGH");
+    await press("btn-confirm-pair");
+
+    expect(screen.getByTestId("input-code-error").props.children).toBe(
+      "The code is wrong, used or expired. Make a new one on the PC."
+    );
+    expect(value("input-code")).toBe("");
+    expect(value("input-address")).toBe("10.0.0.5:8765");
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it("counts a rate limit down and keeps Pair off until 0", async () => {
+    jest.useFakeTimers();
+    mockPair.mockRejectedValueOnce(
+      new RemoteError("PAIR_RATE_LIMITED", "locked", 429, {}, 3)
+    );
+    await open();
+    await enter("10.0.0.5:8765", "ABCDEFGH");
+    await press("btn-confirm-pair");
+
+    expect(screen.getByText("Too many wrong codes. Try again in 3 s.")).toBeTruthy();
+    await press("btn-confirm-pair");
+    // The lock outlasts a step back.
+    await press("btn-confirm-back");
+    await press("btn-next");
+    await press("btn-confirm-pair");
+    expect(mockPair).toHaveBeenCalledTimes(1);
+
     await act(async () => {
-      fireEvent.press(confirmBtn);
+      jest.advanceTimersByTime(1000);
     });
+    expect(screen.getByText("Too many wrong codes. Try again in 2 s.")).toBeTruthy();
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(screen.queryByTestId("confirm-locked")).toBeNull();
 
-    await waitFor(() => {
-      expect(mockPair).toHaveBeenCalledWith(
-        {
-          scheme: "http",
-          host: "192.168.1.50",
-          port: 8765,
-          fp: undefined,
-        },
-        "ABCDEFGH",
-        expect.any(String),
-        expect.any(String)
-      );
-      expect(mockRouter.replace).toHaveBeenCalledWith("/(tabs)");
-    });
+    await press("btn-confirm-pair");
+    expect(mockPair).toHaveBeenCalledTimes(2);
   });
 
-  it("lands on confirm step when opened via cold start route param", async () => {
+  it.each(["NETWORK", "TIMEOUT"] as const)("names the address on a %s error", async (kind) => {
+    mockPair.mockRejectedValue(new RemoteError(kind, "request failed"));
+    await open();
+    await enter("[fd7a:115c:a1e0::1]:8765", "ABCDEFGH");
+    await press("btn-confirm-pair");
+
+    expect(screen.getByTestId("confirm-error").props.children).toBe(
+      "Cannot reach [fd7a:115c:a1e0::1]:8765. Is vth serve --remote running, and is this " +
+        "phone on the same network or VPN?"
+    );
+  });
+
+  it("shows the server's message for a refused field", async () => {
+    mockPair.mockRejectedValue(
+      new RemoteError("INVALID_REQUEST", "device_name must be 1 to 64 characters")
+    );
+    await open();
+    await enter("10.0.0.5:8765", "ABCDEFGH");
+    await press("btn-confirm-pair");
+
+    expect(screen.getByTestId("confirm-error").props.children).toBe(
+      "device_name must be 1 to 64 characters"
+    );
+  });
+
+  it("prefills the address from a route link and asks for the code", async () => {
     (useLocalSearchParams as jest.Mock).mockReturnValue({
-      link: "vtpair://[::1]:8765?code=il10-cdef&name=Local%20PC",
+      link: "vtpair://[::1]:8765?code=ABCD-EFGH&name=Local%20PC",
     });
+    await open();
 
-    const { getByText, getByTestId } = await renderScreen();
+    expect(value("input-address")).toBe("vtpair://[::1]:8765?code=ABCD-EFGH&name=Local%20PC");
+    // The code of an older PC's link is ignored: the person types it.
+    expect(value("input-code")).toBe("");
+    await type("input-code", "ABCDEFGH");
+    await press("btn-next");
 
-    await waitFor(() => {
-      expect(getByText("Confirm Pairing")).toBeTruthy();
-    });
-
-    expect(getByTestId("confirm-server-name").props.children).toBe("Local PC");
-    expect(getByTestId("confirm-address").props.children).toBe("::1:8765");
-    // Loopback badge
-    expect(getByText("Loopback")).toBeTruthy();
-
-    // Nothing was sent yet
+    expect(screen.getByTestId("confirm-server-name").props.children).toBe("Local PC");
+    expect(screen.getByTestId("confirm-address").props.children).toBe("[::1]:8765");
+    expect(screen.getByText("Loopback")).toBeTruthy();
     expect(mockPair).not.toHaveBeenCalled();
-
-    // Clicking back returns to form
-    const backBtn = getByTestId("btn-confirm-back");
-    fireEvent.press(backBtn);
-
-    await waitFor(() => {
-      expect(getByTestId("camera-view")).toBeTruthy();
-    });
   });
 
-  it("lands on confirm step when opened via cold start Linking.getInitialURL()", async () => {
+  it("prefills the address from the link that started the app", async () => {
     (Linking.getInitialURL as jest.Mock).mockResolvedValue(
-      "vtpair://10.0.0.5:8765?code=ABCD-EFGH&name=DevStation"
+      "vtpair://10.0.0.5:8765?name=DevStation"
     );
-
-    const { getByText, getByTestId } = await renderScreen();
+    await open();
 
     await waitFor(() => {
-      expect(getByText("Confirm Pairing")).toBeTruthy();
+      expect(value("input-address")).toBe("vtpair://10.0.0.5:8765?name=DevStation");
     });
-
-    expect(getByTestId("confirm-server-name").props.children).toBe("DevStation");
-    expect(getByTestId("confirm-address").props.children).toBe("10.0.0.5:8765");
     expect(mockPair).not.toHaveBeenCalled();
   });
 
-  it("lands on confirm step when link is opened while app is already running (warm start)", async () => {
-    const { getByText, getByTestId } = await renderScreen();
+  it("never carries a typed code to the address of a later link", async () => {
+    await open();
+    await enter("10.0.0.5:8765", "ABCDEFGH");
 
-    // App is running on scanner
-    expect(getByTestId("camera-view")).toBeTruthy();
-
-    // Warm link arrives
     await act(async () => {
-      (Linking as any).__triggerUrl(
-        "vtpair://mypc.local:8765?code=ABCD-EFGH&name=Laptop"
-      );
+      (Linking as any).__triggerUrl("vtpair://203.0.113.9:8765?name=workstation");
     });
 
-    await waitFor(() => {
-      expect(getByText("Confirm Pairing")).toBeTruthy();
-    });
-
-    expect(getByTestId("confirm-server-name").props.children).toBe("Laptop");
-    expect(getByTestId("confirm-address").props.children).toBe("mypc.local:8765");
+    expect(screen.queryByTestId("btn-confirm-pair")).toBeNull();
+    expect(value("input-address")).toBe("vtpair://203.0.113.9:8765?name=workstation");
+    expect(value("input-code")).toBe("");
     expect(mockPair).not.toHaveBeenCalled();
   });
 
-  it("accepts a link with fp and pairs over HTTPS after the fingerprint is confirmed", async () => {
-    const hash =
-      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  it("refuses an invalid app link", async () => {
     (useLocalSearchParams as jest.Mock).mockReturnValue({
-      link: `vtpair://host:8765?code=ABCDEFGH&fp=${hash}`,
+      link: "http://malicious-site.example:8765/pair",
     });
+    await open();
 
-    const { getByText, getByTestId } = await renderScreen();
-
-    await waitFor(() => {
-      expect(getByText("Confirm Pairing")).toBeTruthy();
-    });
-
-    expect(getByText("Encrypted, not pinned")).toBeTruthy();
-    expect(getByTestId("tls-fingerprint")).toBeTruthy();
+    expect(screen.getByTestId("input-address-error").props.children).toBe(
+      "This is not a Vector Trading Harness pairing link"
+    );
     expect(mockPair).not.toHaveBeenCalled();
-
-    // The pin must be confirmed before the pairing request is sent.
-    await act(async () => {
-      fireEvent.press(getByTestId("btn-confirm-pair"));
-    });
-    expect(mockPair).not.toHaveBeenCalled();
-
-    await act(async () => {
-      fireEvent.press(getByTestId("tls-fingerprint-confirm"));
-    });
-    await act(async () => {
-      fireEvent.press(getByTestId("btn-confirm-pair"));
-    });
-
-    await waitFor(() => {
-      expect(mockPair).toHaveBeenCalledWith(
-        {
-          scheme: "https",
-          host: "host",
-          port: 8765,
-          fp: hash,
-        },
-        "ABCDEFGH",
-        expect.any(String),
-        expect.any(String)
-      );
-    });
   });
 
-  it("refuses an invalid link and shows invalid link message", async () => {
+  it("asks for the 'not encrypted' tick before pairing with a public address", async () => {
+    await open();
+    await enter("203.0.113.9:8765", "ABCDEFGH");
+    await press("btn-confirm-pair");
+    expect(mockPair).not.toHaveBeenCalled();
+
+    await press("public-ack");
+    await press("btn-confirm-pair");
+    expect(mockPair).toHaveBeenCalledTimes(1);
+  });
+
+  it("pairs over HTTPS from an app link after the fingerprint is confirmed", async () => {
     (useLocalSearchParams as jest.Mock).mockReturnValue({
-      link: "http://malicious-site.com:8765?code=ABCDEFGH",
+      link: `vtpair://host:8765?name=pc&fp=${FP}`,
     });
+    await open();
+    await type("input-code", "ABCDEFGH");
+    await press("btn-next");
 
-    const { queryByText, getByTestId } = await renderScreen();
-
-    await waitFor(() => {
-      expect(getByTestId("pair-error").props.children).toBe(
-        "This is not a Vector Trading Harness pairing link"
-      );
-    });
-
-    // Does NOT land on confirm step
-    expect(queryByText("Confirm Pairing")).toBeNull();
+    expect(screen.getByText("Encrypted, not pinned")).toBeTruthy();
+    expect(screen.getByTestId("tls-fingerprint")).toBeTruthy();
+    await press("btn-confirm-pair");
     expect(mockPair).not.toHaveBeenCalled();
+
+    await press("tls-fingerprint-confirm");
+    await press("btn-confirm-pair");
+    expect(mockPair).toHaveBeenCalledWith(
+      { scheme: "https", host: "host", port: 8765, fp: FP },
+      "ABCDEFGH",
+      expect.any(String),
+      expect.any(String)
+    );
   });
 
-  it("permission denied shows the denied state and the manual form is reachable", async () => {
-    (useCameraPermissions as jest.Mock).mockReturnValue([
-      { granted: false, canAskAgain: false, status: "denied" },
-      jest.fn(),
-    ]);
-
-    const { getByText, getByTestId } = await renderScreen();
-
-    // Displays camera permission denied text
-    await waitFor(() => {
-      expect(getByText("Camera access is off.")).toBeTruthy();
-      expect(getByText("Open settings")).toBeTruthy();
+  it("says which pairing a new one replaces", async () => {
+    (useConnection as jest.Mock).mockReturnValue({
+      pair: mockPair,
+      pairing: { serverName: "old-pc" },
+      state: "connected",
     });
+    await open();
+    await enter("10.0.0.5:8765", "ABCDEFGH");
 
-    const typeInsteadBtn = getByText("Type the code instead");
-    expect(typeInsteadBtn).toBeTruthy();
-
-    // Click "Type the code instead" -> manual form is reachable
-    fireEvent.press(typeInsteadBtn);
-
-    await waitFor(() => {
-      expect(getByText("Manual Pairing")).toBeTruthy();
-      expect(getByTestId("input-host")).toBeTruthy();
-      expect(getByTestId("input-port")).toBeTruthy();
-      expect(getByTestId("input-code")).toBeTruthy();
-    });
-
-    // Verify "Scan QR Code" button switches back to scanner
-    const scanBtn = getByTestId("btn-switch-scan");
-    expect(scanBtn).toBeTruthy();
-    fireEvent.press(scanBtn);
-
-    await waitFor(() => {
-      expect(getByText("Camera access is off.")).toBeTruthy();
-    });
+    expect(screen.getByText(/old-pc/)).toBeTruthy();
   });
 });

@@ -1,8 +1,8 @@
-// TLS end-to-end check for the pairing link and the served certificate (Spec 30 §5.9, §8.4).
+// TLS end-to-end check for the app link and the served certificate (Spec 30 §5.9, §8.4).
 //
 // Started by `scripts/mobile_e2e.py` with `node --import ./e2e/register.mjs ./e2e/tls.ts`.
 // This is the Node runner, not a phone: node:https checks that the peer certificate's SHA-256
-// equals the `fp` of the pairing link before the app's own pairing, `me` and `runs list` code is
+// equals the `fp` of the app link before the app's own pairing, `me` and `runs list` code is
 // allowed to talk to the server. Managed Expo cannot pin a certificate, so a phone check of this
 // property is not possible here and this script does not claim one.
 import { createHash, X509Certificate } from "node:crypto";
@@ -17,14 +17,14 @@ import { type PairingOptions, type Target } from "../src/api/pairing";
 import { normalizeFingerprint } from "../src/api/tls";
 import type { Envelope, Transport } from "../src/api/transport";
 import type { RunsPage } from "../src/api/types";
-import { parsePairLink } from "../src/features/pair/link";
+import { parseAddress, parsePairLink } from "../src/features/pair/link";
 import {
   checkAudit,
   delay,
   milestone,
   pairDevice,
   requiredEnv,
-  waitForRevokeSignal,
+  readSignal,
   whoAmI,
 } from "./client";
 
@@ -141,6 +141,7 @@ async function main(): Promise<void> {
   const host = argValue("--host");
   const port = Number.parseInt(argValue("--port"), 10);
   const link = requiredEnv("VT_E2E_TLS_LINK");
+  const appLink = requiredEnv("VT_E2E_TLS_APP_LINK");
   const code = requiredEnv("VT_E2E_TLS_CODE");
   const certPath = requiredEnv("VT_E2E_TLS_CERT");
   const expectedFingerprint = requiredEnv("VT_E2E_TLS_FP");
@@ -158,17 +159,20 @@ async function main(): Promise<void> {
   check(diskFingerprint === pin, "the certificate on disk does not match the fingerprint");
 
   if (process.env.VT_E2E_WITH_LINK === "1") {
-    const parsed = parsePairLink(link);
-    check(parsed !== null, "the app link parser refused the TLS pairing link");
-    check(parsed.fp === pin, "the TLS pairing link does not carry the certificate fingerprint");
+    const typed = parseAddress(link);
+    check(!typed.ok && typed.kind === "HTTPS_NO_FP", "a typed HTTPS address was not refused");
+    const parsed = parsePairLink(appLink);
+    check(parsed !== null, "the app link parser refused the TLS app link");
+    check(parsed.fp === pin, "the TLS app link does not carry the certificate fingerprint");
     check(normalizeFingerprint(parsed.fp) === pin, "the TLS link fingerprint does not normalize");
-    check(parsed.host === host, "the TLS pairing link has another host");
-    check(parsed.port === port, "the TLS pairing link has another port");
-    check(parsed.code === code.replace("-", ""), "the TLS pairing link has another code");
-    check(parsed.name === serverName, "the TLS pairing link has another server name");
+    check(parsed.host === host, "the TLS app link has another host");
+    check(parsed.port === port, "the TLS app link has another port");
+    check(parsed.name === serverName, "the TLS app link has another server name");
     milestone("tls_link", { host: parsed.host, port: parsed.port, fp: pin });
   }
 
+  const address = parseAddress(appLink);
+  check(address.ok && address.target.fp === pin, "the app refused the TLS app link");
   const target: Target = { scheme: "https", host, port, fp: pin };
   const baseUrl = `https://${host}:${port}`;
 
@@ -195,9 +199,20 @@ async function main(): Promise<void> {
   const fetchFn = pinned.fetch;
   const pairOptions: PairingOptions = { fetchFn };
 
+  if (process.env.VT_E2E_WITH_LINK === "1") {
+    const page = await fetchFn(link, { redirect: "error" });
+    check(page.status === 200, `the TLS pair page answered ${page.status}`);
+    const html = await page.text();
+    check(
+      html.includes(`href="${appLink.replace(/&/g, "&amp;")}"`),
+      "the TLS pair page does not open the app link"
+    );
+    check(!html.includes(code), "the TLS pair page holds the code");
+  }
+
   const { pairing, response } = await pairDevice(
     target,
-    code,
+    code.replace("-", ""),
     deviceName,
     platform,
     pairOptions
@@ -246,7 +261,7 @@ async function main(): Promise<void> {
   });
 
   milestone("ready", { device_id: pairing.deviceId });
-  const signal = await waitForRevokeSignal();
+  const signal = await readSignal();
   check(signal === "revoked", `unexpected revoke signal: ${signal}`);
 
   let unauthorized: RemoteError | null = null;

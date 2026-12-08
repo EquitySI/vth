@@ -1,23 +1,42 @@
-// Vector Trading Harness Mobile: vtpair:// link parser (Spec 30 Section 5.7 & Issue #51)
+// Vector Trading Harness Mobile: the address and the code of the Pair screen
+// (Spec 30 sections 5.7 and 12.3). A link never gives the code: the person types it.
 
 export interface ParsedPairLink {
   host: string;
   port: number;
-  code: string;
   name: string;
   fp?: string;
 }
 
-export const INVALID_LINK_MESSAGE = "This is not a Vector Trading Harness pairing link";
-export const UNSUPPORTED_TLS_MESSAGE =
-  "This PC uses an encrypted connection this app version does not support; update the app.";
+/** The PC the address means. `host` is an IPv6 address without its brackets. */
+export interface PairAddress {
+  scheme: "http" | "https";
+  host: string;
+  port: number;
+  /** The server name from an app link; null when the address was typed. */
+  name: string | null;
+  fp: string | null;
+}
 
+export type AddressErrorKind = "BAD_ADDRESS" | "HTTPS_NO_FP";
+
+export type ParsedAddress =
+  | { ok: true; target: PairAddress }
+  | { ok: false; kind: AddressErrorKind };
+
+const CODE_LENGTH = 8;
 const CROCKFORD_ALPHABET = /^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{8}$/;
 const CONTROL_CHARS_REGEX = /[\u0000-\u001F\u007F-\u009F]/;
 const HEX_64_REGEX = /^[0-9a-f]{64}$/;
 const KEY_REGEX = /^[a-zA-Z0-9_]+$/;
 const IPV4_REGEX = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
-const REG_NAME_REGEX = /^[a-zA-Z0-9.-]+$/;
+const REG_NAME_REGEX = /^[a-zA-Z0-9.-]{1,253}$/;
+const HTTP_LINK_REGEX = /^([Hh][Tt][Tt][Pp][Ss]?):\/\/([^/?#]+)(?:\/|\/pair\/?)?$/;
+
+/** Upper case, and I and L read as 1 and O as 0 (Crockford decoding). */
+function crockford(text: string): string {
+  return text.toUpperCase().replace(/[IL]/g, "1").replace(/O/g, "0");
+}
 
 /**
  * Normalizes a pairing code according to Crockford Base32 rules (Spec 30 Section 3.4 step 2).
@@ -27,208 +46,144 @@ const REG_NAME_REGEX = /^[a-zA-Z0-9.-]+$/;
  * - Result must be exactly 8 characters of 0123456789ABCDEFGHJKMNPQRSTVWXYZ
  */
 export function normalizeCrockfordCode(code: string): string | null {
-  const upper = code.toUpperCase().replace(/[-\s]/g, "");
-  let mapped = "";
-  for (let i = 0; i < upper.length; i++) {
-    const ch = upper[i];
-    if (ch === "I" || ch === "L") {
-      mapped += "1";
-    } else if (ch === "O") {
-      mapped += "0";
-    } else {
-      mapped += ch;
-    }
-  }
-  if (mapped.length !== 8) {
-    return null;
-  }
-  if (!CROCKFORD_ALPHABET.test(mapped)) {
-    return null;
-  }
-  return mapped;
+  const mapped = crockford(code.replace(/[-\s]/g, ""));
+  return CROCKFORD_ALPHABET.test(mapped) ? mapped : null;
 }
 
-/**
- * Validates whether an IPv4 string has valid octets (0-255).
- */
+/** What the code field shows while typing: `ABCD-EFGH`, the dash after the fourth character. */
+export function formatCodeInput(text: string): string {
+  const characters = crockford(text.replace(/[^0-9a-zA-Z]/g, "")).slice(0, CODE_LENGTH);
+  return characters.length > 4
+    ? `${characters.slice(0, 4)}-${characters.slice(4)}`
+    : characters;
+}
+
+/** `host:port` as it is shown: an IPv6 address is in brackets. */
+export function formatHostPort(host: string, port: number): string {
+  return `${host.includes(":") ? `[${host}]` : host}:${port}`;
+}
+
 function isValidIPv4(host: string): boolean {
   const match = host.match(IPV4_REGEX);
-  if (!match) return false;
-  for (let i = 1; i <= 4; i++) {
-    const octet = Number(match[i]);
-    if (octet < 0 || octet > 255) return false;
-  }
-  return true;
+  return match !== null && match.slice(1).every((octet) => Number(octet) <= 255);
 }
 
-/**
- * Validates whether an unbracketed IPv6 string is syntactically valid.
- */
+/** Whether an unbracketed string is an IPv6 address: eight groups, `::` standing for zeros. */
 function isValidIPv6(host: string): boolean {
-  // Basic IPv6 check: only hex digits and colons, at least two colons
-  if (!/^[0-9a-fA-F:]+$/.test(host)) return false;
-  if (!host.includes(":")) return false;
-  // Cannot have triple colons
-  if (host.includes(":::")) return false;
-  const parts = host.split("::");
-  if (parts.length > 2) return false; // At most one '::' compression
-  return true;
+  if (!/^[0-9a-fA-F:]+$/.test(host) || host.includes(":::")) return false;
+  const halves = host.split("::");
+  if (halves.length > 2) return false;
+  const groups = halves.flatMap((half) => (half === "" ? [] : half.split(":")));
+  if (!groups.every((group) => /^[0-9a-fA-F]{1,4}$/.test(group))) return false;
+  return halves.length === 2 ? groups.length <= 7 : groups.length === 8;
 }
 
-/**
- * Parses and validates a vtpair:// pairing link according to Spec 30 Section 5.7.
- * Returns ParsedPairLink on success or null if invalid.
- */
-export function parsePairLink(url: string): ParsedPairLink | null {
-  if (typeof url !== "string") return null;
+/** `[IPv6]:port`, `IPv4:port` or `name:port`; null for anything else. */
+function parseHostPort(authority: string): { host: string; port: number } | null {
+  const bracketed = authority.match(/^\[([^\]]*)\]:(\d{1,5})$/);
+  const plain = authority.match(/^([^:[\]]+):(\d{1,5})$/);
+  const found = bracketed ?? plain;
+  if (!found) return null;
 
-  // Rule: link longer than 512 characters is invalid
-  if (url.length > 512) return null;
-
-  // Rule: fragment (#) is invalid
-  if (url.includes("#")) return null;
-
-  // Rule: scheme must match "vtpair://" without case
-  if (!/^vtpair:\/\//i.test(url)) return null;
-
-  const afterScheme = url.slice("vtpair://".length);
-
-  // Rule: userinfo (@) is invalid
-  if (afterScheme.includes("@")) return null;
-
-  // Rule: query is required
-  const queryIndex = afterScheme.indexOf("?");
-  if (queryIndex === -1) return null;
-
-  const authorityAndPath = afterScheme.slice(0, queryIndex);
-  const queryString = afterScheme.slice(queryIndex + 1);
-
-  if (!authorityAndPath || !queryString) return null;
-
-  let authority: string;
-  // Rule: path other than empty or "/" is invalid
-  if (authorityAndPath.includes("/")) {
-    const slashIndex = authorityAndPath.indexOf("/");
-    const path = authorityAndPath.slice(slashIndex);
-    if (path !== "/") return null;
-    authority = authorityAndPath.slice(0, slashIndex);
-  } else {
-    authority = authorityAndPath;
-  }
-
-  if (!authority) return null;
-
-  let host: string;
-  let cleanHost: string;
-  let portStr: string;
-
-  // Parse authority into host and port
-  if (authority.startsWith("[")) {
-    // IPv6 in brackets
-    const closingBracket = authority.indexOf("]");
-    if (closingBracket === -1) return null;
-    host = authority.slice(0, closingBracket + 1);
-    cleanHost = authority.slice(1, closingBracket);
-    if (!isValidIPv6(cleanHost)) return null;
-
-    if (authority[closingBracket + 1] !== ":") return null;
-    portStr = authority.slice(closingBracket + 2);
-  } else {
-    // IPv4 or reg-name (no brackets)
-    const colonIndex = authority.lastIndexOf(":");
-    if (colonIndex === -1) return null; // Port is required
-    // If there's another colon, it's an unbracketed IPv6 address which is invalid
-    if (authority.indexOf(":") !== colonIndex) return null;
-
-    host = authority.slice(0, colonIndex);
-    cleanHost = host;
-    portStr = authority.slice(colonIndex + 1);
-
-    if (!host) return null;
-    if (!isValidIPv4(host) && !REG_NAME_REGEX.test(host)) {
-      return null;
-    }
-  }
-
-  // Validate port: 1*5DIGIT, value 1..65535
-  if (!/^\d{1,5}$/.test(portStr)) return null;
-  const port = parseInt(portStr, 10);
+  const host = found[1];
+  const port = Number(found[2]);
   if (port < 1 || port > 65535) return null;
 
-  // Parse query parameters
-  const params = queryString.split("&");
-  const seenKeys = new Set<string>();
-  let rawCode: string | null = null;
-  let rawName: string | null = null;
-  let rawFp: string | null = null;
-
-  for (const param of params) {
-    if (!param) return null; // Trailing/consecutive & is invalid
-    const eqIndex = param.indexOf("=");
-    if (eqIndex === -1) return null; // Param must have =
-
-    const key = param.slice(0, eqIndex);
-    const value = param.slice(eqIndex + 1);
-
-    // Rule: key = 1*( ALPHA / DIGIT / "_" )
-    if (!KEY_REGEX.test(key)) return null;
-
-    // Rule: a key given twice is invalid
-    if (seenKeys.has(key)) return null;
-    seenKeys.add(key);
-
-    if (key === "code") {
-      rawCode = value;
-    } else if (key === "name") {
-      rawName = value;
-    } else if (key === "fp") {
-      rawFp = value;
-    }
+  if (bracketed) {
+    return isValidIPv6(host) ? { host, port } : null;
   }
+  // Digits and dots that are not an IPv4 address are not a host name either.
+  if (/^[\d.]+$/.test(host)) {
+    return isValidIPv4(host) ? { host, port } : null;
+  }
+  return REG_NAME_REGEX.test(host) ? { host, port } : null;
+}
 
-  // Rule: code is required
-  if (!rawCode) return null;
-
-  let decodedCode: string;
+function decode(value: string): string | null {
   try {
-    decodedCode = decodeURIComponent(rawCode);
+    return decodeURIComponent(value);
   } catch {
     return null;
   }
+}
 
-  const normalizedCode = normalizeCrockfordCode(decodedCode);
-  if (!normalizedCode) return null;
+/**
+ * Parses and validates a vtpair:// app link (Spec 30 Section 5.7).
+ * A `code` key (an older PC writes one) is ignored.
+ * Returns ParsedPairLink on success or null if invalid.
+ */
+export function parsePairLink(url: string): ParsedPairLink | null {
+  if (typeof url !== "string" || url.length > 512) return null;
+  if (url.includes("#") || !/^vtpair:\/\//i.test(url)) return null;
 
-  // Handle name (optional, defaults to host)
-  let name = cleanHost;
-  if (rawName !== null) {
-    try {
-      name = decodeURIComponent(rawName);
-    } catch {
-      return null;
-    }
-    // Rule: at most 64 characters after decoding
-    if (name.length > 64) return null;
-    // Rule: a decoded name with control characters is invalid
-    if (CONTROL_CHARS_REGEX.test(name)) return null;
+  const afterScheme = url.slice("vtpair://".length);
+  const queryIndex = afterScheme.indexOf("?");
+  const authorityAndPath = queryIndex === -1 ? afterScheme : afterScheme.slice(0, queryIndex);
+  const query = queryIndex === -1 ? null : afterScheme.slice(queryIndex + 1);
+  if (query === "") return null;
+
+  // Userinfo and a path other than empty or "/" are refused by the host rules.
+  const authority = authorityAndPath.endsWith("/")
+    ? authorityAndPath.slice(0, -1)
+    : authorityAndPath;
+  const where = parseHostPort(authority);
+  if (!where) return null;
+
+  const params = new Map<string, string>();
+  for (const param of query === null ? [] : query.split("&")) {
+    const eqIndex = param.indexOf("=");
+    // An empty param (`&&`) or one without "=" is invalid.
+    if (eqIndex === -1) return null;
+    const key = param.slice(0, eqIndex);
+    if (!KEY_REGEX.test(key) || params.has(key)) return null;
+    params.set(key, param.slice(eqIndex + 1));
   }
 
-  // Handle fp (optional, reserved: 64 lowercase hex characters)
-  let fp: string | undefined;
-  if (rawFp !== null) {
-    try {
-      fp = decodeURIComponent(rawFp);
-    } catch {
+  let name = where.host;
+  const rawName = params.get("name");
+  if (rawName !== undefined) {
+    const decoded = decode(rawName);
+    if (decoded === null || decoded.length > 64 || CONTROL_CHARS_REGEX.test(decoded)) {
       return null;
     }
-    if (!HEX_64_REGEX.test(fp)) return null;
+    name = decoded;
   }
 
-  return {
-    host: cleanHost,
-    port,
-    code: normalizedCode,
-    name,
-    ...(fp ? { fp } : {}),
-  };
+  const rawFp = params.get("fp");
+  if (rawFp === undefined) {
+    return { host: where.host, port: where.port, name };
+  }
+  const fp = decode(rawFp);
+  if (fp === null || !HEX_64_REGEX.test(fp)) return null;
+  return { host: where.host, port: where.port, name, fp };
+}
+
+/** The address table of Spec 30 section 12.3: what the Pair screen accepts, typed or prefilled. */
+export function parseAddress(typed: string): ParsedAddress {
+  const text = typed.trim();
+  const bad: ParsedAddress = { ok: false, kind: "BAD_ADDRESS" };
+
+  if (/^vtpair:\/\//i.test(text)) {
+    const link = parsePairLink(text);
+    if (!link) return bad;
+    return {
+      ok: true,
+      target: {
+        scheme: link.fp ? "https" : "http",
+        host: link.host,
+        port: link.port,
+        name: link.name,
+        fp: link.fp ?? null,
+      },
+    };
+  }
+
+  const web = text.match(HTTP_LINK_REGEX);
+  const where = parseHostPort(web ? web[2] : text);
+  if (!where) return bad;
+  // A typed HTTPS address has no fingerprint, so nothing is sent to it (Spec 30 section 5.9.2).
+  if (web && web[1].toLowerCase() === "https") {
+    return { ok: false, kind: "HTTPS_NO_FP" };
+  }
+  return { ok: true, target: { scheme: "http", ...where, name: null, fp: null } };
 }

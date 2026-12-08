@@ -1,9 +1,12 @@
 import {
-  parsePairLink,
+  formatCodeInput,
+  formatHostPort,
   normalizeCrockfordCode,
-  INVALID_LINK_MESSAGE,
-  UNSUPPORTED_TLS_MESSAGE,
+  parseAddress,
+  parsePairLink,
 } from "../link";
+
+const FP = "0123456789abcdef".repeat(4);
 
 describe("normalizeCrockfordCode", () => {
   it("normalizes Crockford codes correctly", () => {
@@ -16,355 +19,159 @@ describe("normalizeCrockfordCode", () => {
   });
 
   it("rejects codes that do not produce 8 valid Crockford characters", () => {
-    // Too short
     expect(normalizeCrockfordCode("ABC")).toBeNull();
-    // Too long
     expect(normalizeCrockfordCode("ABCDEFGHI")).toBeNull();
     // 'U' is excluded from Crockford Base32
     expect(normalizeCrockfordCode("ABCDEFGU")).toBeNull();
-    // Special symbols
     expect(normalizeCrockfordCode("ABCDEFG@")).toBeNull();
     expect(normalizeCrockfordCode("ABCDEFG!")).toBeNull();
   });
 });
 
-describe("parsePairLink table test (Spec 30 Section 5.7 & 6.10.1)", () => {
-  interface TestCase {
-    name: string;
-    input: string;
-    expected: {
-      host: string;
-      port: number;
-      code: string;
-      name: string;
-      fp?: string;
-    } | null;
-  }
+describe("the code field (Spec 30 section 12.3)", () => {
+  it.each([
+    ["", ""],
+    ["abc", "ABC"],
+    ["abcd", "ABCD"],
+    ["abcde", "ABCD-E"],
+    ["ABCD-", "ABCD"],
+    ["abcd efgh", "ABCD-EFGH"],
+    ["il0o-cdef", "1100-CDEF"],
+    ["ABCD-EFGHJK", "ABCD-EFGH"],
+  ])("shows %j as %j", (typed, shown) => {
+    expect(formatCodeInput(typed)).toBe(shown);
+  });
+});
 
-  const validHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+describe("parsePairLink (Spec 30 sections 5.7 and 12.3)", () => {
+  const long = "vtpair://127.0.0.1:8765?name=workstation&extra=";
+  const exact512 = long + "a".repeat(512 - long.length);
 
-  // Build a 512-char valid link and a 513-char invalid link
-  // Note: decoded name must be <= 64 chars
-  const exact512Link =
-    "vtpair://127.0.0.1:8765?code=ABCDEFGH&name=workstation&extra=" +
-    "a".repeat(512 - "vtpair://127.0.0.1:8765?code=ABCDEFGH&name=workstation&extra=".length);
-  const exact513Link = exact512Link + "x";
-
-  const cases: TestCase[] = [
-    // 1. Standard IPv4
-    {
-      name: "valid IPv4 standard",
-      input: "vtpair://192.168.1.100:8765?code=ABCDEFGH&name=workstation",
-      expected: {
-        host: "192.168.1.100",
-        port: 8765,
-        code: "ABCDEFGH",
-        name: "workstation",
-      },
-    },
-    // 2. Trailing slash on path
-    {
-      name: "valid with trailing slash path",
-      input: "vtpair://192.168.1.100:8765/?code=ABCDEFGH",
-      expected: {
-        host: "192.168.1.100",
-        port: 8765,
-        code: "ABCDEFGH",
-        name: "192.168.1.100", // default to host
-      },
-    },
-    // 3. IPv6 loopback in brackets
-    {
-      name: "valid IPv6 in brackets",
-      input: "vtpair://[::1]:8765?code=ABCDEFGH",
-      expected: {
-        host: "::1",
-        port: 8765,
-        code: "ABCDEFGH",
-        name: "::1",
-      },
-    },
-    // 4. IPv6 link-local in brackets with name
-    {
-      name: "valid IPv6 link-local in brackets",
-      input: "vtpair://[fe80::1]:8765?code=ABCDEFGH&name=laptop",
-      expected: {
-        host: "fe80::1",
-        port: 8765,
-        code: "ABCDEFGH",
-        name: "laptop",
-      },
-    },
-    // 5. Hostname / reg-name
-    {
-      name: "valid reg-name",
-      input: "vtpair://mypc.local:8765?code=ABCDEFGH",
-      expected: {
-        host: "mypc.local",
-        port: 8765,
-        code: "ABCDEFGH",
-        name: "mypc.local",
-      },
-    },
-    // 6. Scheme case-insensitivity: uppercase
-    {
-      name: "valid scheme uppercase",
-      input: "VTPAIR://10.0.0.1:8765?code=ABCDEFGH",
-      expected: {
-        host: "10.0.0.1",
-        port: 8765,
-        code: "ABCDEFGH",
-        name: "10.0.0.1",
-      },
-    },
-    // 7. Scheme case-insensitivity: mixed case
-    {
-      name: "valid scheme mixed case",
-      input: "VtPair://10.0.0.1:8765?code=ABCDEFGH",
-      expected: {
-        host: "10.0.0.1",
-        port: 8765,
-        code: "ABCDEFGH",
-        name: "10.0.0.1",
-      },
-    },
-    // 8. Crockford normalization: lower case with dash
-    {
-      name: "valid Crockford normalization with dash and lower case",
-      input: "vtpair://host:8765?code=abcd-efgh",
-      expected: {
-        host: "host",
-        port: 8765,
-        code: "ABCDEFGH",
-        name: "host",
-      },
-    },
-    // 9. Crockford normalization: I, L -> 1 and O -> 0
-    {
-      name: "valid Crockford character mappings I, L, O",
-      input: "vtpair://host:8765?code=il10cdef",
-      expected: {
-        host: "host",
-        port: 8765,
-        code: "1110CDEF",
-        name: "host",
-      },
-    },
-    // 10. Percent-encoded UTF-8 name
-    {
-      name: "valid percent-encoded UTF-8 name",
-      input: "vtpair://host:8765?code=ABCDEFGH&name=My%20PC%20%E2%9C%A8",
-      expected: {
-        host: "host",
-        port: 8765,
-        code: "ABCDEFGH",
-        name: "My PC ✨",
-      },
-    },
-    // 11. fp kept (64 lowercase hex characters)
-    {
-      name: "valid fp kept",
-      input: `vtpair://host:8765?code=ABCDEFGH&fp=${validHash}`,
-      expected: {
-        host: "host",
-        port: 8765,
-        code: "ABCDEFGH",
-        name: "host",
-        fp: validHash,
-      },
-    },
-    // 12. Extra query parameters ignored
-    {
-      name: "valid extra query parameters ignored",
-      input: "vtpair://host:8765?code=ABCDEFGH&extra=123&foo=bar",
-      expected: {
-        host: "host",
-        port: 8765,
-        code: "ABCDEFGH",
-        name: "host",
-      },
-    },
-    // 13. Exactly 512 characters link accepted
-    {
-      name: "valid boundary 512-character link accepted",
-      input: exact512Link,
-      expected: {
-        host: "127.0.0.1",
-        port: 8765,
-        code: "ABCDEFGH",
-        name: "workstation",
-      },
-    },
-    // 14. 513-character link rejected
-    {
-      name: "invalid 513-character link rejected",
-      input: exact513Link,
-      expected: null,
-    },
-    // 15. Port 0 rejected
-    {
-      name: "invalid port 0 rejected",
-      input: "vtpair://h:0?code=ABCDEFGH",
-      expected: null,
-    },
-    // 16. Port 65536 rejected
-    {
-      name: "invalid port 65536 rejected",
-      input: "vtpair://h:65536?code=ABCDEFGH",
-      expected: null,
-    },
-    // 17. Missing port rejected
-    {
-      name: "invalid missing port rejected",
-      input: "vtpair://h?code=ABCDEFGH",
-      expected: null,
-    },
-    // 18. Non-numeric port rejected
-    {
-      name: "invalid non-numeric port rejected",
-      input: "vtpair://h:abc?code=ABCDEFGH",
-      expected: null,
-    },
-    // 19. Duplicate code key rejected
-    {
-      name: "invalid duplicate code key rejected",
-      input: "vtpair://host:8765?code=ABCDEFGH&code=ABCDEFGH",
-      expected: null,
-    },
-    // 20. Duplicate other key rejected
-    {
-      name: "invalid duplicate name key rejected",
-      input: "vtpair://host:8765?code=ABCDEFGH&name=pc1&name=pc2",
-      expected: null,
-    },
-    // 21. Fragment (#) rejected
-    {
-      name: "invalid fragment rejected",
-      input: "vtpair://host:8765?code=ABCDEFGH#section",
-      expected: null,
-    },
-    // 22. Scheme http:// rejected
-    {
-      name: "invalid scheme http rejected",
-      input: "http://host:8765?code=ABCDEFGH",
-      expected: null,
-    },
-    // 23. Scheme https:// rejected
-    {
-      name: "invalid scheme https rejected",
-      input: "https://host:8765?code=ABCDEFGH",
-      expected: null,
-    },
-    // 24. Userinfo (@) rejected
-    {
-      name: "invalid userinfo rejected",
-      input: "vtpair://user:pass@host:8765?code=ABCDEFGH",
-      expected: null,
-    },
-    // 25. Path other than empty or / rejected
-    {
-      name: "invalid path rejected",
-      input: "vtpair://host:8765/api?code=ABCDEFGH",
-      expected: null,
-    },
-    // 26. Missing code parameter rejected
-    {
-      name: "invalid missing code rejected",
-      input: "vtpair://host:8765?name=test",
-      expected: null,
-    },
-    // 27. Code too short rejected
-    {
-      name: "invalid code too short rejected",
-      input: "vtpair://host:8765?code=SHORT",
-      expected: null,
-    },
-    // 28. Code too long rejected
-    {
-      name: "invalid code too long rejected",
-      input: "vtpair://host:8765?code=ABCDEFGHIJ",
-      expected: null,
-    },
-    // 29. Code with non-Crockford character U rejected
-    {
-      name: "invalid code with character U rejected",
-      input: "vtpair://host:8765?code=ABCDEFGU",
-      expected: null,
-    },
-    // 30. Decoded name with control character rejected
-    {
-      name: "invalid decoded name with control char newline rejected",
-      input: "vtpair://host:8765?code=ABCDEFGH&name=bad%0Aname",
-      expected: null,
-    },
-    // 31. Decoded name longer than 64 characters rejected
-    {
-      name: "invalid name longer than 64 characters rejected",
-      input: "vtpair://host:8765?code=ABCDEFGH&name=" + "a".repeat(65),
-      expected: null,
-    },
-    // 32. Unbracketed IPv6 rejected
-    {
-      name: "invalid unbracketed IPv6 rejected",
-      input: "vtpair://::1:8765?code=ABCDEFGH",
-      expected: null,
-    },
-    // 33. Empty host rejected
-    {
-      name: "invalid empty host rejected",
-      input: "vtpair://:8765?code=ABCDEFGH",
-      expected: null,
-    },
-    // 34. Empty string rejected
-    {
-      name: "invalid empty string rejected",
-      input: "",
-      expected: null,
-    },
-    // 35. Consecutive ampersands rejected
-    {
-      name: "invalid consecutive ampersands rejected",
-      input: "vtpair://host:8765?code=ABCDEFGH&&name=test",
-      expected: null,
-    },
-    // 36. Query param missing value rejected
-    {
-      name: "invalid query param without equals rejected",
-      input: "vtpair://host:8765?code",
-      expected: null,
-    },
-    // 37. Invalid fp (not 64 lowercase hex) rejected
-    {
-      name: "invalid fp length rejected",
-      input: "vtpair://host:8765?code=ABCDEFGH&fp=1234",
-      expected: null,
-    },
-    {
-      name: "invalid fp uppercase hex rejected",
-      input: `vtpair://host:8765?code=ABCDEFGH&fp=${validHash.toUpperCase()}`,
-      expected: null,
-    },
-  ];
-
-  it(`runs table test with ${cases.length} cases (must be >= 20)`, () => {
-    expect(cases.length).toBeGreaterThanOrEqual(20);
-
-    for (const c of cases) {
-      const actual = parsePairLink(c.input);
-      if (c.expected === null) {
-        expect(actual).toBeNull();
-      } else {
-        expect(actual).toEqual(c.expected);
-      }
-    }
+  it.each([
+    [
+      "vtpair://192.168.1.100:8765?name=workstation",
+      { host: "192.168.1.100", port: 8765, name: "workstation" },
+    ],
+    ["vtpair://192.168.1.100:8765", { host: "192.168.1.100", port: 8765, name: "192.168.1.100" }],
+    ["vtpair://192.168.1.100:8765/", { host: "192.168.1.100", port: 8765, name: "192.168.1.100" }],
+    ["vtpair://[::1]:8765?name=pc", { host: "::1", port: 8765, name: "pc" }],
+    ["vtpair://[fd7a:115c:a1e0::1]:8765", { host: "fd7a:115c:a1e0::1", port: 8765, name: "fd7a:115c:a1e0::1" }],
+    ["vtpair://mypc.local:8765", { host: "mypc.local", port: 8765, name: "mypc.local" }],
+    ["VtPair://10.0.0.1:8765", { host: "10.0.0.1", port: 8765, name: "10.0.0.1" }],
+    ["vtpair://h:8765?name=My%20PC%20%E2%9C%A8", { host: "h", port: 8765, name: "My PC ✨" }],
+    [`vtpair://h:8765?fp=${FP}`, { host: "h", port: 8765, name: "h", fp: FP }],
+    ["vtpair://h:8765?extra=1&foo=bar", { host: "h", port: 8765, name: "h" }],
+    [exact512, { host: "127.0.0.1", port: 8765, name: "workstation" }],
+  ])("reads %s", (input, expected) => {
+    expect(parsePairLink(input)).toEqual(expected);
   });
 
-  it("exports expected user-facing error messages", () => {
-    expect(INVALID_LINK_MESSAGE).toBe(
-      "This is not a Vector Trading Harness pairing link"
+  it.each(["ABCD-EFGH", "SHORT", "", "!!"])("ignores a code of %j", (code) => {
+    expect(parsePairLink(`vtpair://h:8765?code=${code}&name=pc`)).toEqual({
+      host: "h",
+      port: 8765,
+      name: "pc",
+    });
+  });
+
+  it.each([
+    exact512 + "x",
+    "",
+    "vtpair://h:0",
+    "vtpair://h:65536",
+    "vtpair://h",
+    "vtpair://h:abc",
+    "vtpair://:8765",
+    "vtpair://::1:8765",
+    "vtpair://[not-ipv6]:8765",
+    "vtpair://user:pass@h:8765",
+    "vtpair://h:8765/api",
+    "vtpair://h:8765#section",
+    "vtpair://h:8765?",
+    "vtpair://h:8765?name=a&name=b",
+    "vtpair://h:8765?code=A&code=A",
+    "vtpair://h:8765?name=a&&x=1",
+    "vtpair://h:8765?name",
+    "vtpair://h:8765?name=bad%0Aname",
+    "vtpair://h:8765?name=%E0%A4%A",
+    "vtpair://h:8765?name=" + "a".repeat(65),
+    "vtpair://h:8765?fp=1234",
+    `vtpair://h:8765?fp=${FP.toUpperCase()}`,
+    "http://h:8765",
+    "https://h:8765",
+  ])("refuses %j", (input) => {
+    expect(parsePairLink(input)).toBeNull();
+  });
+});
+
+describe("parseAddress: what the Pair screen accepts (Spec 30 section 12.3)", () => {
+  const http = (host: string, port = 8765) => ({
+    ok: true,
+    target: { scheme: "http", host, port, name: null, fp: null },
+  });
+
+  it.each([
+    "http://100.101.102.103:8765/pair",
+    "http://100.101.102.103:8765/pair/",
+    "http://100.101.102.103:8765",
+    "http://100.101.102.103:8765/",
+    "HTTP://100.101.102.103:8765/pair",
+    "100.101.102.103:8765",
+    "  100.101.102.103:8765  ",
+  ])("reads %j as the HTTP target", (typed) => {
+    expect(parseAddress(typed)).toEqual(http("100.101.102.103"));
+  });
+
+  it("reads an IPv6 address in brackets and a host name", () => {
+    expect(parseAddress("http://[fd7a:115c:a1e0::1]:8765/pair")).toEqual(
+      http("fd7a:115c:a1e0::1")
     );
-    expect(UNSUPPORTED_TLS_MESSAGE).toBe(
-      "This PC uses an encrypted connection this app version does not support; update the app."
-    );
+    expect(parseAddress("workstation.local:9000")).toEqual(http("workstation.local", 9000));
+  });
+
+  it.each([
+    "https://100.101.102.103:8765/pair",
+    "https://100.101.102.103:8765/pair/",
+    "https://100.101.102.103:8765",
+    "https://100.101.102.103:8765/",
+  ])("asks for the fingerprint of %j", (typed) => {
+    expect(parseAddress(typed)).toEqual({ ok: false, kind: "HTTPS_NO_FP" });
+  });
+
+  it("reads an app link, with its name and fingerprint and without its code", () => {
+    expect(parseAddress("vtpair://10.0.0.5:8765?code=ABCD-EFGH&name=pc")).toEqual({
+      ok: true,
+      target: { scheme: "http", host: "10.0.0.5", port: 8765, name: "pc", fp: null },
+    });
+    expect(parseAddress(`vtpair://10.0.0.5:8765?name=pc&fp=${FP}`)).toEqual({
+      ok: true,
+      target: { scheme: "https", host: "10.0.0.5", port: 8765, name: "pc", fp: FP },
+    });
+  });
+
+  it.each([
+    "",
+    "pc",
+    "100.101.102.103",
+    "100.101.102.103:0",
+    "100.101.102.103:65536",
+    "300.1.1.1:8765",
+    "fd7a::1:8765",
+    "[zz::1]:8765",
+    "h".repeat(254) + ":8765",
+    "http://h:8765/pair?code=ABCD-EFGH",
+    "http://h:8765/api",
+    "http://user@h:8765",
+    "http://h/pair",
+    "ftp://h:8765",
+    "https://h/pair",
+    "vtpair://h",
+  ])("answers BAD_ADDRESS for %j", (typed) => {
+    expect(parseAddress(typed)).toEqual({ ok: false, kind: "BAD_ADDRESS" });
+  });
+
+  it("shows an IPv6 address in brackets", () => {
+    expect(formatHostPort("::1", 8765)).toBe("[::1]:8765");
+    expect(formatHostPort("h", 8765)).toBe("h:8765");
   });
 });

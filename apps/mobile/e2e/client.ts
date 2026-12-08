@@ -33,14 +33,15 @@ export function milestone(event: string, fields: Record<string, unknown> = {}): 
 
 export type RequiredEnvName =
   | "VT_E2E_PAIR_CODE"
-  | "VT_E2E_PAIR_CODE_2"
   | "VT_E2E_PAIR_LINK"
+  | "VT_E2E_APP_LINK"
   | "VT_E2E_CHAT_TEXT"
   | "VT_E2E_SLOW_TEXT"
   | "VT_E2E_DEVICE_NAME"
   | "VT_E2E_PLATFORM"
   | "VT_E2E_SERVER_NAME"
   | "VT_E2E_TLS_LINK"
+  | "VT_E2E_TLS_APP_LINK"
   | "VT_E2E_TLS_CODE"
   | "VT_E2E_TLS_CERT"
   | "VT_E2E_TLS_FP";
@@ -48,14 +49,15 @@ export type RequiredEnvName =
 // Static reads keep the Expo env-var lint rule satisfied; the values are test-only settings.
 const E2E_ENV: Record<RequiredEnvName, string | undefined> = {
   VT_E2E_PAIR_CODE: process.env.VT_E2E_PAIR_CODE,
-  VT_E2E_PAIR_CODE_2: process.env.VT_E2E_PAIR_CODE_2,
   VT_E2E_PAIR_LINK: process.env.VT_E2E_PAIR_LINK,
+  VT_E2E_APP_LINK: process.env.VT_E2E_APP_LINK,
   VT_E2E_CHAT_TEXT: process.env.VT_E2E_CHAT_TEXT,
   VT_E2E_SLOW_TEXT: process.env.VT_E2E_SLOW_TEXT,
   VT_E2E_DEVICE_NAME: process.env.VT_E2E_DEVICE_NAME,
   VT_E2E_PLATFORM: process.env.VT_E2E_PLATFORM,
   VT_E2E_SERVER_NAME: process.env.VT_E2E_SERVER_NAME,
   VT_E2E_TLS_LINK: process.env.VT_E2E_TLS_LINK,
+  VT_E2E_TLS_APP_LINK: process.env.VT_E2E_TLS_APP_LINK,
   VT_E2E_TLS_CODE: process.env.VT_E2E_TLS_CODE,
   VT_E2E_TLS_CERT: process.env.VT_E2E_TLS_CERT,
   VT_E2E_TLS_FP: process.env.VT_E2E_TLS_FP,
@@ -73,17 +75,16 @@ export function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Waits on stdin for the orchestrator's revoke signal, then closes the reader. */
-export function waitForRevokeSignal(): Promise<string> {
-  const reader = createInterface({ input: process.stdin });
-  return new Promise((resolve, reject) => {
-    reader.once("line", (line) => {
-      reader.removeAllListeners("close");
-      reader.close();
-      resolve(line.trim());
-    });
-    reader.once("close", () => reject(new Error("stdin closed before the revoke signal")));
-  });
+let stdinLines: AsyncIterator<string> | null = null;
+
+/** The next line the orchestrator writes on stdin: a new pairing code, or `revoked`. */
+export async function readSignal(): Promise<string> {
+  stdinLines ??= createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+  const next = await stdinLines.next();
+  if (next.done) {
+    throw new Error("stdin closed before the orchestrator's signal");
+  }
+  return next.value.trim();
 }
 
 export function targetFromArgs(host: string, port: string): Target {

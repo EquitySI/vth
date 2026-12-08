@@ -13,7 +13,7 @@ owner confirms them.
 | Area | State |
 |---|---|
 | Pair by typing host, port and code; confirm step with encryption badge | available |
-| QR scan and `vtpair://` links | available; a link with `fp=` uses HTTPS |
+| Pairing by link and typed code, `vtpair://` links | available; a link with `fp=` uses HTTPS |
 | Home: connection card, server info, library links | available |
 | Runs list/detail/compare, alphas, datasets | in progress (screens are placeholders) |
 | Paper trading: live status, positions, tables, pause/resume/stop with confirm | available |
@@ -69,18 +69,22 @@ npm run export:ios
    is paired yet):
 
    ```bash
-   vth remote pair                 # text and QR code
+   vth remote pair                 # a short link and a code
    vth remote pair --json          # envelope for scripts
-   vth remote pair --ttl 120       # 60 to 3600 seconds
+   vth remote pair --ttl 120       # 60 to 900 seconds
    ```
 
-3. In the app, open **Pair**, scan the QR code (when the QR screen lands) or type the host, port
-   (default `8765`) and the code. Check the server name and the encryption badge, then confirm.
+   The output shows a link such as `http://100.64.0.10:8765/pair` and a code such as `ABCD-EFGH`.
+   A new code ends the one before.
+
+3. On the phone, open the link and tap **Open the app**, or open the app and type the address
+   (`100.64.0.10:8765` is enough). Then type the code, check the address and the encryption badge,
+   and tap **Pair**. Nothing is sent before that. A link never carries the code.
    The app stores `{host, port, token, device id, server name}` in `expo-secure-store`; the token
    is never written to AsyncStorage and never logged.
 
 The pairing endpoint accepts each code once and answers one error for a wrong, used or expired
-code. Five failures per client address in a minute, or thirty server-wide, lock pairing for a
+code. A phone that is not used for 90 days is revoked. Five failures per client address in a minute, or thirty server-wide, lock pairing for a
 minute; the app shows the countdown.
 
 ## Network and encryption
@@ -109,11 +113,14 @@ vth remote pair
 
 The server creates a self-signed ECDSA P-256 certificate under `<home>/remote/tls/` (the private
 key is mode `0600`), serves HTTPS and puts the SHA-256 fingerprint of the DER certificate in the
-pairing link (`fp=`), in `server.json` and in `vth remote status`. The pairing link looks like:
+app link (`fp=`), in `server.json` and in `vth remote status`. The app link, behind **Open the app**
+on the pair page, looks like:
 
 ```text
-vtpair://192.168.1.20:8765?code=ABCDEFGH&name=workstation&fp=<64 lower-case hex characters>
+vtpair://192.168.1.20:8765?name=workstation&fp=<64 lower-case hex characters>
 ```
+
+A typed `https://` address is refused, because only the app link carries the fingerprint.
 
 The app keeps the fingerprint from the link in the secure pairing store and shows it on the
 confirm step; the user compares it with the value printed by the PC before pairing. A link with
@@ -199,14 +206,15 @@ make mobile-e2e
 
 The script starts a real `vth serve --remote` on loopback with a temporary home, writes a fake
 `claude` harness (stream-json, with a slow mode), creates a code with `vth remote pair --json`, and
-runs `apps/mobile/e2e/runner.ts` under Node with the app's own `src/api` modules. The runner pairs,
-calls `me`, parses the pairing link, lists runs, streams a chat reply, cancels a slow reply, checks
+runs `apps/mobile/e2e/runner.ts` under Node with the app's own `src/api` modules. The runner pairs
+with the address from the link and the typed code, calls `me`, reads the pair page and parses its app
+link, lists runs, streams a chat reply, cancels a slow reply, checks
 the 403 for `backtest`, then waits while the script revokes the device and checks the 401. Finally
 the script stops the server, checks `server.json` is gone and checks the audit log holds neither the
 token nor the chat text.
 
 The script then starts a second server with `--tls`. `apps/mobile/e2e/tls.ts` reads the fingerprint
-from the pairing link, verifies that the served certificate has that SHA-256, refuses a wrong pin
+from the app link, verifies that the served certificate has that SHA-256, refuses a wrong pin
 and drives the app's pairing, `me` and `runs list` code over HTTPS. This is the Node runner pinning
 the peer certificate, not a phone check: managed Expo cannot pin a certificate, as the TLS section
 above says.
@@ -241,8 +249,7 @@ checked as YAML.
 ## What cannot be checked without a device
 
 - Native builds (APK, AAB, IPA) and the EAS release workflow.
-- Camera QR scanning, the operating system opening a `vtpair://` link, and the secure store on real
-  hardware.
+- The operating system opening a `vtpair://` link, and the secure store on real hardware.
 - iOS local-network permission and App Transport Security with `NSAllowsLocalNetworking`,
   especially for CGNAT addresses and host names.
 - Android cleartext HTTP traffic and real VPN behaviour.
