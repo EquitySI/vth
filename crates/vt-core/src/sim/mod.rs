@@ -6,6 +6,7 @@
 
 pub mod config;
 pub mod fills;
+mod history;
 pub mod ledger;
 pub mod result;
 pub mod step;

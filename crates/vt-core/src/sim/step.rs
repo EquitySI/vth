@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::account::{Account, Prices};
 use crate::error::VtResult;
+use crate::metrics::Metrics;
 use crate::profile::MarketProfile;
 use crate::reconciler::{reconcile_with, round_toward_zero, Cursor, ReconcileConfig};
 use crate::risk::engine::RiskEngine;
@@ -20,6 +21,7 @@ use crate::risk::weights::Allowed;
 use crate::rules::SymbolRules;
 use crate::sim::config::BacktestConfig;
 use crate::sim::fills::{plan_fill, slipped_price, Bar, FillEnv, PendingOrder};
+use crate::sim::history::History;
 use crate::sim::result::{EquityRow, PositionRow, TradeRow};
 use crate::sim_account::SimAccount;
 use crate::types::{DateTimeNs, Fill, FillAt, OrderIntent, OrderSide, Rejection, RuleCode};
@@ -122,6 +124,8 @@ pub struct Simulator {
     peak_equity: f64,
     order_seq: u64,
     fill_seq: u64,
+    /// The bars and fills of the [`Simulator::step`] calls, for [`Simulator::metrics`].
+    history: History,
     /// Per-bar buffers, refilled by every step (see [`refill`]) so that their keys are not
     /// allocated again on each bar. They carry nothing from one step to the next.
     closes: Prices,
@@ -270,6 +274,7 @@ impl Simulator {
         rules: SymbolRules,
         pipeline: Box<dyn WeightPipeline>,
     ) -> VtResult<Simulator> {
+        let history = History::new(&profile);
         let account = SimAccount::new(
             profile,
             config.initial_cash,
@@ -290,6 +295,7 @@ impl Simulator {
             last_close_time: BTreeMap::new(),
             order_seq: 0,
             fill_seq: 0,
+            history,
             closes: Prices::new(),
             risk_bars: BTreeMap::new(),
             targets: BTreeMap::new(),
@@ -399,6 +405,17 @@ impl Simulator {
         &self.pending
     }
 
+    /// The metrics of the bars stepped so far (Spec 10, section 5): what a backtest of the same
+    /// bars gives. Only [`Simulator::step`] records them; the backtest loop keeps its own rows.
+    pub fn metrics(&self) -> Metrics {
+        let input = self.history.input(
+            &self.config,
+            self.account.profile(),
+            self.account.fees_paid(),
+        );
+        Metrics::compute(&input)
+    }
+
     /// Runs steps 1 to 6 for one bar time.
     pub fn step(&mut self, input: &StepInput<'_>) -> StepOutput {
         let mut trades = Vec::new();
@@ -412,6 +429,7 @@ impl Simulator {
                 positions: &mut positions,
             },
         );
+        self.history.record(&equity, &trades);
         StepOutput {
             equity,
             trades,
@@ -740,6 +758,7 @@ impl Simulator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::metrics::{BarStat, MetricsInput, TradeStat};
     use serde_json::json;
 
     fn profile() -> Arc<MarketProfile> {
@@ -1152,6 +1171,70 @@ mod tests {
         }
         assert!(!trades.is_empty());
         assert_eq!((trades, rejections, positions), want);
+    }
+
+    /// `Metrics::compute` of every equity row and fill that `step` returned.
+    fn metrics_of(sim: &Simulator, rows: &[EquityRow], trades: &[TradeRow]) -> Metrics {
+        let bars: Vec<BarStat> = rows.iter().map(BarStat::from).collect();
+        let fills: Vec<TradeStat> = trades.iter().map(TradeStat::from).collect();
+        let profile = sim.account().profile();
+        Metrics::compute(&MetricsInput::new(
+            sim.config.initial_cash,
+            sim.config.risk_free_rate,
+            profile.trading_days_per_year,
+            &profile.timezone,
+            &bars,
+            &fills,
+            sim.account().fees_paid(),
+        ))
+    }
+
+    /// Steps `count` bars six hours apart, buying and selling in turn, and returns what `step`
+    /// returned.
+    fn trade(sim: &mut Simulator, count: i64) -> (Vec<EquityRow>, Vec<TradeRow>) {
+        const SIX_HOURS: i64 = 6 * 3_600_000_000_000;
+        let mut rows = Vec::new();
+        let mut trades = Vec::new();
+        for n in 1..=count {
+            let price = 100.0 + f64::from(u8::try_from(n % 7).unwrap()) * 1.3;
+            let out = sim.step(&StepInput {
+                time: n * SIX_HOURS,
+                bars: &bars(&[("A", bar(price, price + 0.7))]),
+                raw_weights: &weights(&[("A", if n % 5 < 3 { 0.9 } else { 0.0 })]),
+                last: false,
+            });
+            rows.push(out.equity);
+            trades.extend(out.trades);
+        }
+        (rows, trades)
+    }
+
+    #[test]
+    fn the_metrics_after_n_steps_are_those_of_the_same_ledger() {
+        // 1, 5 and 120 bars: part of a day, two days, and more than the 20 daily returns of the
+        // ratios.
+        for count in [1, 5, 120] {
+            let mut sim = simulator(&BacktestConfig::default());
+            let (rows, trades) = trade(&mut sim, count);
+            let metrics = sim.metrics();
+            assert_eq!(metrics, metrics_of(&sim, &rows, &trades), "{count} bars");
+            if count == 120 {
+                assert!(metrics.get("sharpe_ratio").is_some());
+                assert!(metrics.get("turnover").unwrap() > 0.0);
+                assert!(metrics.get("round_trips").unwrap() > 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn fewer_than_20_daily_returns_give_no_sharpe() {
+        let mut sim = simulator(&BacktestConfig::default());
+        // 19 days of four bars.
+        trade(&mut sim, 76);
+        let metrics = sim.metrics();
+        assert_eq!(metrics.get("sharpe_ratio"), None);
+        assert!(metrics.get("total_return").is_some());
+        assert!(metrics.get("max_drawdown").is_some());
     }
 
     #[test]

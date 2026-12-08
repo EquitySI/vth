@@ -6,7 +6,7 @@ from typing import Annotated, Any
 
 import typer
 
-from vector_trading.cli import render
+from vector_trading.cli import metrics_line, render
 from vector_trading.cli.commands import common as c
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
@@ -46,6 +46,7 @@ def _day(text: str | None) -> datetime | None:
 
 def _status_text(data: dict[str, Any]) -> str:
     session = data.get("session") or {}
+    metrics = data["metrics"]
     head = render.record(
         [
             ("session", session.get("id")),
@@ -57,6 +58,7 @@ def _status_text(data: dict[str, Any]) -> str:
             ("equity", render.money(data["equity"])),
             ("cash", render.money(data["cash"])),
             ("drawdown", render.pct(data["drawdown"], signed=False)),
+            ("metrics", metrics_line.text(metrics) if metrics else None),
             ("bars/fills", f"{data['counts']['bars']} / {data['counts']['fills']}"),
         ]
     )

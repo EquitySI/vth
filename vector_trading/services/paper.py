@@ -30,6 +30,7 @@ from typing import Any
 import polars as pl
 
 from vector_trading import _core
+from vector_trading.cli import metrics_line
 from vector_trading.errors import CancelledError, ConfigError, PaperError
 from vector_trading.host import evaluate
 from vector_trading.services import alerts as alerts_service
@@ -673,7 +674,7 @@ def _run_session(
             processed.add(stamp)
             bars_done += 1
             account = sim.account()
-            conn.execute("INSERT OR REPLACE INTO account VALUES (1, ?)", (json.dumps(account),))
+            _save_account(conn, sim, account)
             conn.commit()
             say(
                 "bar",
@@ -701,6 +702,16 @@ def _run_session(
             "cash": final["cash"],
             "positions": final["positions"],
         }
+
+
+def _save_account(conn: sqlite3.Connection, sim: Any, account: dict[str, Any]) -> None:
+    """The snapshot ``status`` reads: the account and the metrics line of the session so far."""
+    computed = sim.metrics()
+    line = {key: computed[key] for key in metrics_line.KEYS}
+    conn.execute(
+        "INSERT OR REPLACE INTO account VALUES (1, ?)",
+        (json.dumps({**account, "metrics": line}),),
+    )
 
 
 def _remember(
@@ -840,11 +851,16 @@ def set_control(
         stop_file.write_text("stop\n")
     elif stop_file.exists():
         stop_file.unlink()
-    return status(db)
+    answer = status(db)
+    del answer["metrics"]  # ``paper status`` shows the line; a control answer does not
+    return answer
 
 
 def status(db: Path) -> dict[str, Any]:
-    """The session, its control state, equity, positions and the latest events."""
+    """The session, its control state, equity, metrics line, positions and latest events.
+
+    ``metrics`` is None until the session has traded its first bar.
+    """
     if not db.exists():
         raise PaperError(f"there is no paper state at {db}. Start a session first.")
     with connect(db) as conn:
@@ -881,6 +897,7 @@ def status(db: Path) -> dict[str, Any]:
             "equity": last["equity"] if last else None,
             "cash": last["cash"] if last else None,
             "drawdown": last["drawdown"] if last else None,
+            "metrics": snapshot.get("metrics"),
             "positions": positions,
             "counts": counts,
             "events": [

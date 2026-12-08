@@ -305,22 +305,8 @@ pub fn run_backtest(
         events.extend(simulator.take_risk_events());
     }
 
-    let bar_stats: Vec<BarStat> = equity
-        .iter()
-        .map(|r| BarStat {
-            datetime: r.datetime,
-            equity: r.equity,
-            gross_exposure: r.gross_exposure,
-            net_exposure: r.net_exposure,
-        })
-        .collect();
-    let trade_stats: Vec<TradeStat> = trades
-        .iter()
-        .map(|t| TradeStat {
-            value: t.fill.value(),
-            pnl: t.pnl,
-        })
-        .collect();
+    let bar_stats: Vec<BarStat> = equity.iter().map(BarStat::from).collect();
+    let trade_stats: Vec<TradeStat> = trades.iter().map(TradeStat::from).collect();
     let metrics_input = MetricsInput::new(
         input.config.initial_cash,
         input.config.risk_free_rate,

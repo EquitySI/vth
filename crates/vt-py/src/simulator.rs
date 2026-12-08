@@ -226,6 +226,12 @@ impl PySimulator {
         json_to_py(py, &value)
     }
 
+    /// The metrics of the bars stepped so far (Spec 10 section 5), by the keys of a backtest's
+    /// `metrics`; `None` where one cannot be computed.
+    fn metrics<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        json_to_py(py, &self.inner.metrics().to_dict())
+    }
+
     /// Orders decided on the previous bar and not filled yet.
     fn pending<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let rows: Vec<Value> = self
