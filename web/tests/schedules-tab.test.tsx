@@ -514,8 +514,6 @@ describe("Schedules tab (ORG-12)", () => {
         "Evening review",
         "--every",
         "30m",
-        "--session",
-        "new",
         "--misfire",
         "run-once",
         "--catchup",
