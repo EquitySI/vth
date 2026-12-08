@@ -222,7 +222,8 @@ fn daily_end(zone: &str, close: &str) -> VtResult<impl Fn(i64) -> i64> {
     let minutes = close
         .split_once(':')
         .and_then(|(h, m)| Some((h.parse::<u32>().ok()?, m.parse::<u32>().ok()?)))
-        .filter(|(h, m)| *m < 60 && h * 60 + m <= 24 * 60)
+        // the hour is bounded first: a huge one would overflow the sum
+        .filter(|(h, m)| *h <= 24 && *m < 60 && h * 60 + m <= 24 * 60)
         .map(|(h, m)| i64::from(h * 60 + m))
         .ok_or_else(|| {
             VtError::config(format!(
@@ -1136,6 +1137,7 @@ mod tests {
         for bad in [
             ("Asia/Ho_Chi_Minh", "25:00"),
             ("Asia/Ho_Chi_Minh", "1445"),
+            ("Asia/Ho_Chi_Minh", "4294967295:00"),
             ("Mars/Olympus", "14:45"),
         ] {
             let bars = [136, 24 * 60 + 136];
