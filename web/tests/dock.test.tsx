@@ -332,8 +332,8 @@ describe("dock state", () => {
 describe("page context URL", () => {
   it("keeps the path and the run or session key, encoded to what --context-url accepts", () => {
     expect(contextUrlOf("/alphas/x", "?run=r")).toBe("/alphas/x?run=r");
-    expect(contextUrlOf("/paper", "?session=s1&tab=a")).toBe("/paper?session=s1");
-    expect(contextUrlOf("/alphas/x", "?pool=a,b&sort=sharpe")).toBe("/alphas/x");
+    expect(contextUrlOf("/paper", "?session=s1&tab=a")).toBe("/paper?session=s1&tab=a");
+    expect(contextUrlOf("/alphas/x", "?pool=a,b&sort=sharpe")).toBe("/alphas/x?pool=a%2Cb&sort=sharpe");
     expect(contextUrlOf("/alphas/a b", "")).toBe("/alphas/a%20b");
     expect(contextUrlOf("/alphas/x", "?run=a%2Bb!")).toBe("/alphas/x?run=a%2Bb%21");
   });
@@ -341,6 +341,6 @@ describe("page context URL", () => {
   it("sends nothing for a page it cannot name", () => {
     expect(contextUrlOf("/alphas/%2e%2e/x", "")).toBeNull();
     expect(contextUrlOf("/a//b", "")).toBeNull();
-    expect(contextUrlOf(`/${"a".repeat(2100)}`, "")).toBeNull();
+    expect(contextUrlOf(`/${"a".repeat(8100)}`, "")).toBeNull();
   });
 });

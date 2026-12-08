@@ -196,7 +196,7 @@ def test_ndjson_start_event_carries_the_context(pbt: Callable[..., Out], home: P
 
 def test_a_bad_url_stores_and_sends_nothing(pbt: Callable[..., Out], home: Path) -> None:
     _bot_store, record_file, _read = _setup_bot_env(pbt, home)
-    for url in ("http://x/alphas/a", "/a/../b", "/" + "a" * 2049, "/a\x00b", "alphas"):
+    for url in ("http://x/alphas/a", "/a/../b", "/" + "a" * 8000, "/a\x00b", "alphas"):
         res = pbt(
             "chat",
             "send",
@@ -217,6 +217,64 @@ def test_a_bad_url_stores_and_sends_nothing(pbt: Callable[..., Out], home: Path)
         _db_rows(home, "SELECT count(*) FROM sessions") == [(0,)]
         and _db_rows(home, "SELECT count(*) FROM messages") == [(0,)]
     )
+
+
+def test_a_dataset_address_with_a_view_and_a_filter_reaches_the_harness(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    _bot_store, _record_file, read_record = _setup_bot_env(pbt, home)
+    bars = (
+        "datetime,symbol,open,high,low,close,volume\n"
+        "2026-01-01T00:00:00Z,BTCUSDT,71234.5,71999.5,70001.5,71555.5,4242.5\n"
+        "2026-01-02T00:00:00Z,BTCUSDT,71234.5,71999.5,70001.5,71555.5,4242.5\n"
+    )
+    imported = pbt(
+        "data", "import", "-", "--filename", "bars.csv", "--id", "majors",
+        "--source", "binance", "--market", "spot-usdt", input=bars,
+    )  # fmt: skip
+    assert imported.code == 0, imported.stderr
+    url = "/datasets/majors?view=table&symbols=BTCUSDT&filter=close%3Agt%3A100"
+
+    res = pbt(
+        "chat", "send", "--json", "--new", "--bot", "analyst",
+        "--context-url", url, "--", "new", "what is this?",
+    )  # fmt: skip
+    assert res.code == 0, res.stderr
+    prompt = read_record()["prompt"]
+    lines = prompt.splitlines()
+    assert f"url: {url}" in lines
+    assert "kind: dataset" in lines
+    assert "id: majors" in lines
+    assert "market: spot-usdt" in lines
+    assert "venues: binance spot-usdt" in lines
+    assert "view: table" in lines
+    assert "symbols: BTCUSDT" in lines
+    assert "filter: close gt 100" in lines
+    assert "71555.5" not in prompt
+    assert "4242.5" not in prompt
+    assert str(home) not in prompt
+    assert res.json()["data"]["context"]["url"] == url
+
+
+def test_the_account_of_the_account_center_never_reaches_the_harness(
+    pbt: Callable[..., Out], home: Path
+) -> None:
+    _bot_store, _record_file, read_record = _setup_bot_env(pbt, home)
+    res = pbt(
+        "chat", "send", "--json", "--new", "--bot", "analyst", "--context-url",
+        "/connectors?account=binance%3Amain&%61ccount=okx%3Asub", "--", "new", "hi",
+    )  # fmt: skip
+    assert res.code == 0, res.stderr
+    rec = read_record()
+    block = rec["prompt"].removesuffix("\n\nhi")
+    assert block.splitlines()[2:-1] == ["url: /connectors", "kind: page"]
+    sent = json.dumps(rec["argv"])
+    assert "binance" not in sent
+    assert "okx" not in sent
+    assert "account" not in block
+    assert res.json()["data"]["context"]["url"] == "/connectors"
+    stored = " ".join(str(r) for r in _db_rows(home, "SELECT context_json FROM messages"))
+    assert "binance" not in stored
 
 
 def test_the_block_fits_the_claude_argv_for_a_huge_source(
