@@ -113,7 +113,7 @@ window read only days up to its end: no later day reaches the filter.
 | `inverse_vol` | `1 / s_i`, scaled to sum to 1, with `s_i` the standard deviation of the member's daily returns in the training window | Ignores correlation: two members that move together are weighted as if they were independent |
 | `risk_parity` | the weights at which every member adds the same share of the blend's variance (`w_i * (C w)_i` equal for every `i`), with `C` the sample covariance of the members' daily returns on the days of the training window that all of them have | Needs at least `min_days` such days and a positive definite `C`; a covariance of 252 days is noisy when there are many members. When it cannot be computed or does not converge (500 iterations, a tolerance of `1e-8` on the shares), the window falls back to `inverse_vol` and the fit warns `fallback` |
 
-`risk_parity` starts from the `inverse_vol` weights and runs the same steps in member order on every
+`risk_parity` starts from equal weights and runs the same steps in member order on every
 machine, with no random start. The methods, the limits of 4.2 and the risk shares of section 6 are
 pure functions in `crates/vt-core/src/blend.rs`, bound in `vt-py` and tested in Rust on fixed inputs.
 
