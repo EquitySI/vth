@@ -317,8 +317,8 @@ def _foreign_records(key: str) -> ConnectorConfigError:
     """The refusal of a LIVE account over records that are not a live account's own."""
     return ConnectorConfigError(
         f"account '{key}' cannot be added as LIVE: this home already holds send journal or "
-        "audit records under that name from a sandbox account, or records whose environment "
-        "cannot be told. Pick another account name. No file was changed.",
+        "audit records or a fill journal under that name from a sandbox account, or records "
+        "whose environment cannot be told. Pick another account name. No file was changed.",
         field="account",
     )
 
@@ -742,10 +742,10 @@ class ConnectorService:
 
         The account takes its connector's environment (Spec 34, section 12.2); a given
         ``environment`` must equal it. An account never uses the alias of the accounts made
-        before the sandbox connectors, and a ``LIVE`` account is refused over records another
-        environment left under its name. Fields may be left out and entered at the credentials
-        step instead. ``caps_currency`` names the currency of the caps; no real order is sent
-        until it is set.
+        before the sandbox connectors, and a ``LIVE`` account is refused over a send journal,
+        audit or fill journal another environment left under its name. Fields may be left out and
+        entered at the credentials step instead. ``caps_currency`` names the currency of the caps;
+        no real order is sent until it is set.
         """
         ref = AccountRef.parse(target)
         available = self._source()
@@ -795,17 +795,22 @@ class ConnectorService:
     def _refuse_foreign_records(self, ref: AccountRef) -> None:
         """Refuse a ``LIVE`` account whose name holds records that are not a live account's.
 
-        ``remove_account`` keeps the send journal and the audit, so a live account under the
-        name of a sandbox one would answer a repeated id with the sandbox acknowledgement and
-        send nothing. Every audit row must say ``LIVE``, and every journal id (whose line names
-        no environment) must have a real ``LIVE`` send in the audit. A file that cannot be read
-        or a damaged line cannot be told and refuses too. Nothing is moved or deleted.
+        ``remove_account`` keeps the send journal, the audit and the fill journal, so a live
+        account under the name of a sandbox one would answer a repeated id with the sandbox
+        acknowledgement and send nothing, and would report the sandbox's fills as its own. Every
+        audit row must say ``LIVE``; every send journal id and every fill's ``client_order_id``
+        (their lines name no environment) must have a real ``LIVE`` send in the audit. A file
+        that cannot be read, a damaged line or a fill state with no fill cannot be told and
+        refuses too. Nothing is moved or deleted.
         """
+        fill_journal = self.fill_journal(ref.key)
         try:
             journal = self.send_journal(ref.key).read()
             scan = read_audit(self.audit(ref.key).path)
-        except ConnectorConfigError:
+            fills, unreadable_fills = fill_journal.read()
+        except (ConnectorConfigError, OSError):
             raise _foreign_records(ref.key) from None
+        claim_alone = not fills and os.path.lexists(fill_journal.state_path)
         live = Environment.LIVE.value
         sent_live = {
             row.get("client_order_id")
@@ -816,6 +821,9 @@ class ConnectorService:
             scan.damaged
             or any(row.get("environment") != live for row in scan.rows)
             or not set(journal) <= sent_live
+            or unreadable_fills
+            or any(fill["client_order_id"] not in sent_live for fill in fills)
+            or claim_alone
         ):
             raise _foreign_records(ref.key)
 
