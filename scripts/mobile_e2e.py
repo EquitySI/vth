@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from vector_trading.services.bots.instructions import MARKER
+from vector_trading.services.chat import get_config_path, update_harness_config
 from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
 
 __all__ = ["main"]
@@ -184,8 +185,10 @@ def _prepare_home(home: Path) -> None:
         if name != "claude":
             _cli(home, "chat", "harnesses", "set", name, "--disable")
     fake = _write_fake_harness(home)
-    harness = _cli(home, "chat", "harnesses", "set", "claude", "--path", str(fake))["data"]
-    if harness.get("status") != "ready":
+    # Choosing a harness program works only on a person's own terminal (Spec 29), so the script
+    # writes the setting through the service, as the tests do.
+    info = update_harness_config(get_config_path(home), "claude", path=str(fake), enabled=True)
+    if info.status != "ready":
         raise E2EFailure("the fake claude harness is not ready")
     print("  fake claude harness configured")
 
