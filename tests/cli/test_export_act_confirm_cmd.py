@@ -56,6 +56,8 @@ LAUNCHER = (
 )
 #: The fake venue in the child, as EVT14_PLAN says: "slow" waits in flight before its book
 #: holds the order, "slow-booked" after; "hostile" fails the dry run with terminal controls.
+#: A "-held" suffix keeps the cancel poll from firing, so the work still runs after the first
+#: interrupt; ``interrupted`` says the child has handled it.
 #: Every request that reaches it is a line of ``venue.log``; ``in-flight`` marks the wait.
 VENUE_PLAN = (
     "import asyncio, pathlib\n"
@@ -63,13 +65,19 @@ VENUE_PLAN = (
     "from vector_trading.connectors.fake import FakeConnector\n"
     "PLAN = os.environ['EVT14_PLAN']\n"
     "ROOT = pathlib.Path(os.environ['VT_HOME']) / 'connectors'\n"
+    "HELD = PLAN.endswith('-held')\n"
+    "interrupts = []\n"
     "real = FakeConnector.submit\n"
     "async def submit(self, order):\n"
     "    if PLAN.startswith('slow'):\n"
     "        with (ROOT / 'venue.log').open('a') as log:\n"
     "            log.write(f'submit {order.client_order_id}\\n')\n"
-    "        ack = await real(self, order) if PLAN == 'slow-booked' else None\n"
+    "        ack = await real(self, order) if 'booked' in PLAN else None\n"
     "        (ROOT / 'in-flight').write_text('1')\n"
+    "        if HELD:\n"
+    "            while not interrupts:\n"
+    "                await asyncio.sleep(0.01)\n"
+    "            (ROOT / 'interrupted').write_text('1')\n"
     "        await asyncio.sleep(TIMEOUT)\n"
     "        return ack or await real(self, order)\n"
     "    return await real(self, order)\n"
@@ -78,6 +86,12 @@ VENUE_PLAN = (
     "FakeConnector.submit = submit\n"
     "if PLAN == 'hostile':\n"
     "    FakeConnector.constraints = constraints\n"
+    "if HELD:\n"
+    "    from vector_trading.cli import runner\n"
+    "    from vector_trading.cli.commands import connectors\n"
+    "    connectors._CANCEL_POLL = TIMEOUT\n"
+    "    cancel = runner.cancel_current\n"
+    "    runner.cancel_current = lambda: (cancel(), interrupts.append(1))\n"
 )
 HOSTILE = "evil\x1b[2J\x1b[HCode  AAAA-BBBB\rspoof"
 TIMEOUT = 60.0
@@ -402,11 +416,16 @@ def test_an_interrupt_during_the_send_shows_unknown_and_the_reconcile_commands(
             proc.send_signal(signal.SIGTERM)
             return
         os.write(master, b"\x03")
-        if how == "ctrl-c-twice":  # inside the 0.05 s cancel poll, so the work is still running
-            time.sleep(0.01)
+        if how == "ctrl-c-twice":  # once the first is handled; the work is still running
+            handled = home / "connectors" / "interrupted"
+            while not handled.exists():
+                assert time.monotonic() < deadline and proc.poll() is None, "no first Ctrl-C"
+                time.sleep(0.01)
             os.write(master, b"\x03")
 
     plan = "slow-booked" if booked else "slow"
+    if how == "ctrl-c-twice":
+        plan += "-held"
     run = run_in_pty(home, *PATH.split(), pid, answer=type_code, then_tty=interrupt, plan=plan)
     assert run.code == 4, run
     assert UNKNOWN_ON_TTY in run.screen, run.screen
