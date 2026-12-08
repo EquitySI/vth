@@ -771,9 +771,13 @@ as a side panel on the right, beside the list and detail:
   (`/(tabs)/bots/[id]/chat`), and sends the same argv as that screen. It adds no command.
 - It has no page context and no Send page context switch: the phone's `chat send` takes no
   `--context-url` ([Spec 30](30_MOBILE_REMOTE.md) section 4.1).
-- Its width is fixed at 380 points; a button closes it, and the Chat destination of the rail opens it.
-- Below 1 100 points, and on the phone, there is no panel: chat is the Chat tab and the bot's chat
-  screen, as built.
+- Its width is fixed at 380 points. It shows on every view but Chat (`/chat`), which has the list of
+  chats beside the open chat ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its close button hides it
+  until another view opens. The rail has no Chat destination since
+  [D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md): Chat is a view of Bots.
+- Below 1 100 points, and on the phone, there is no panel: chat is the Chat view of Bots, the list of
+  chats grouped by bot and the open chat ([Spec 16](16_WEB_UI.md) section 18.24), and the bot's chat
+  screen.
 
 ### 9.4 Data
 

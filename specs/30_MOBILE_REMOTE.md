@@ -1293,15 +1293,17 @@ The same badge is shown on the confirm step, on the Home connection card and in 
 
 | State | When | Shows |
 |---|---|---|
-| loading | first fetch running, nothing cached in memory | spinner with the screen title |
+| loading | first fetch running, nothing cached in memory | as built, a spinner with the screen title; a screen ported to the design ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)) shows the loading parts of [Spec 16](16_WEB_UI.md) section 17.6 in the shape of its content instead ([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)) |
 | empty | the command succeeded with zero items | the screen's empty text (below) |
 | error | `CommandError` | the CLI's `message` and `problems` verbatim, and Retry |
 | forbidden | `RemoteError` `FORBIDDEN_COMMAND` | "Not available from the phone" and the command path from `details.command` |
 | offline / unreachable | connection state is not `connected` | the last data, dimmed, under the global banner; or the error state when there is no data |
 
-Refreshing never blanks data already shown: the old data stays until the new arrives. Polling uses
-a `setTimeout` chain (the next request is scheduled after the previous finished), runs only while
-the screen is focused and the app is `active`, and stops on blur and in the background.
+Refreshing never blanks data already shown: the old data stays until the new arrives; on a ported
+screen a refresh the person asked for also shows "Updating" after 250 ms, and a poll shows nothing
+([Spec 16](16_WEB_UI.md) section 17.6). Polling uses a `setTimeout` chain (the next request is
+scheduled after the previous finished), runs only while the screen is focused and the app is `active`,
+and stops on blur and in the background.
 
 ### 6.9 Formatting (`src/features/runs/format.ts`, used by every screen)
 
@@ -1319,6 +1321,15 @@ the screen is focused and the app is `active`, and stops on blur and in the back
 > Planned change ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the tablet and the phone take the design's
 > app shell and narrow screens ([Spec 16](16_WEB_UI.md) section 15). The screens below are those as
 > built; their argv, data and refresh rules stay, under the new destinations.
+>
+> In the look of [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md) two things change: Chat lists the sessions
+> grouped by bot and starts a new one from a sheet with `chat sessions new`, with no harness, model or
+> reasoning picker (6.10.9, [Spec 16](16_WEB_UI.md) section 18.24), and Home shows three figures, not
+> the four of D-134 (Spec 16 section 18.3). Every argv stays within 4.1. The design draws four things
+> the phone has no command for, so the app leaves them out: Home's Jobs running figure (no jobs
+> command), the runs board of Schedules (`bots schedules board` is refused, Spec 32 section 11.1), a
+> market's symbol list (`data markets` is not in the scope) and a search of runs by id (`runs list` has
+> no option for it).
 
 Each screen lists the argv it sends (built by `argv.ts`), the real data it consumes, refresh rules,
 empty text and acceptance criteria. "Real output" examples come from `main` as said at the top.
@@ -1693,6 +1704,7 @@ Acceptance:
 | models | `["chat", "models", "--", h]`; refresh `["chat", "models", "--refresh", "--", h]` |
 | reasoning | `["chat", "reasoning", ("--model", m)?, "--", h]` |
 | sessions | `["chat", "sessions", "list", "--limit", "100"]` |
+| new session from the sheet (planned, D-135) | `["chat", "sessions", "new", "--bot", b]`, or `["chat", "sessions", "new", "--harness", h]` with the first ready harness |
 | search | `["chat", "search", "--limit", "50", "--", q]` when `q.trim().length >= 2`, 300 ms debounce |
 | open | `["chat", "sessions", "show", "--", id]` |
 | rename | `["chat", "sessions", "rename", "--", id, title]` |
@@ -1714,7 +1726,11 @@ not ready is disabled with its reason, "Set up on your PC" and its `login_hint` 
 phone runs nothing and edits nothing (M-9). The last used harness and model are kept in AsyncStorage (`vt.chat.harness`,
 `vt.chat.model.<harness>`). Model picker: `items` with the `source` badge ("live" or "static") and
 `note` under it; a "Custom model id" field (1 to 200 characters, must not start with `-`). Reasoning
-picker: hidden when `items` is empty; default "not set" (no `--reasoning`). Text input: multiline,
+picker: hidden when `items` is empty; default "not set" (no `--reasoning`). Planned
+([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the ported Chat has none of these pickers; a session
+starts from the New chat sheet (the row above), a bot answers with its own harness and model, and
+the send forms keep `--harness`, `--model` and `--reasoning` optional and the ported screen sends
+none of them. Text input: multiline,
 sent exactly as typed (no trim, no template); Send is disabled when the text is empty or only
 whitespace or longer than 65 536 characters (a counter shows the length past 60 000).
 
@@ -1863,7 +1879,10 @@ session reloads.
 
 Light and dark themes from `src/theme/tokens.ts`; touch targets at least 44 x 44 points; every
 button, badge and chart has an `accessibilityLabel`; text scales with the system font size; layouts
-work from 320-point-wide phones to tablets (lists become two columns at 700 points and wider).
+work from 320-point-wide phones to tablets (lists become two columns at 700 points and wider). The
+ported screens take the look of [Spec 16](16_WEB_UI.md) section 15
+([D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md)): large titles, grouped lists, a status as a dot with a
+word, and bottom sheets for the menu, the pickers and the confirmations.
 
 ---
 
@@ -2569,14 +2588,16 @@ the app never follows a redirect (as today).
 
 ### 13.1 Layout
 
-The app takes the design's app shell and narrow screens
-([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)) and keeps every route of today, so the links of 14.9
-and of pairing still open. The width decides the layout ([Spec 16](16_WEB_UI.md) section 15): below
-700 points a tab bar with Menu, Home, Research, Live and Bots; from 700 points a side rail with Home,
-Research, Live and Bots at its top and the bell and the system menu at its bottom, and list and detail
-side by side; from 1 100 points the chat side panel of [Spec 39](39_BOT_DOCK.md) section 9.3 on the
-right. This replaces the two-column rule of 6.12 for lists that have a detail.
-The colours follow the shared tokens of [Spec 16](16_WEB_UI.md) section 16.
+The app takes the design's app shell and narrow screens ([D-134](24_DECISIONS_AND_OPEN_QUESTIONS.md)),
+in the look of [D-135](24_DECISIONS_AND_OPEN_QUESTIONS.md), and keeps every route of today, so the
+links of 14.9 and of pairing still open. The width decides the layout ([Spec 16](16_WEB_UI.md) section
+15): below 700 points a tab bar with Menu, Home, Research, Live and Bots; from 700 points a side rail
+with Home, Research, Live and Bots at its top and the bell and the system menu at its bottom, and list
+and detail side by side; from 1 100 points the chat side panel of [Spec 39](39_BOT_DOCK.md) section 9.3
+on the right, on every view but Chat. Before the first screen, the launch screen and the shell's shape
+show while the connection is checked ([Spec 16](16_WEB_UI.md) section 17.6). This replaces the
+two-column rule of 6.12 for lists that have a detail. The colours follow the shared tokens of
+[Spec 16](16_WEB_UI.md) section 16.
 
 ### 13.2 The live halt from the phone (a CCR on 4.1 and 4.2)
 
@@ -2604,14 +2625,14 @@ One new row in the allow-list of 4.1, added with the code by the card that build
 | Screen ([Spec 16](16_WEB_UI.md) section 13.3) | App route | Data |
 |---|---|---|
 | S-02 App shell | `/(tabs)` | Spec 16 section 18.2; 6.6 and 6.7 here |
-| S-03 Home | `/(tabs)/index` | 6.10.2, plus the live card of Spec 16 section 18.3 and the alerts bell of 14.9 |
+| S-03 Home | `/(tabs)/index` | Spec 16 section 18.3 (the app's Home: three figures, the live accounts, the latest runs, Go to) and the alerts bell of 14.9 |
 | S-04, S-05 Alphas | `/alphas`, `/alphas/[name]` | 6.10.6 |
 | S-08, S-09, S-10 Runs | `/(tabs)/runs`, `/(tabs)/runs/[id]`, `/(tabs)/runs/compare` | 6.10.3 to 6.10.5 |
 | S-12, S-13 Datasets | `/datasets`, `/datasets/[id]` | 6.10.7 |
 | S-17 Paper | `/(tabs)/paper` | 6.10.8 |
 | S-18, S-19 Connectors and account | `/(tabs)/connectors` | Spec 16 sections 18.18 and 18.19, with the halt of 13.2 |
 | S-21 to S-23 Bots and schedules | `/(tabs)/bots`, `/(tabs)/bots/[id]`, `/(tabs)/bots/[id]/schedules` | Spec 16 sections 18.21 to 18.23 |
-| S-24 Chat | `/(tabs)/chat`, `/(tabs)/chat/[session]` | 6.10.9 and 6.11 |
+| S-24 Chat | `/(tabs)/chat`, `/(tabs)/chat/[session]` | 6.10.9 and 6.11, with the chat list and New chat of Spec 16 section 18.24 |
 | S-30 Pair | `/pair` | 12.8 |
 | S-31 Settings | `/(tabs)/settings` | 6.10.10 and Spec 16 section 18.28 |
 | S-37 Alerts | `/alerts` | 14.9 and 14.10, and Spec 16 section 18.34 |
@@ -3001,7 +3022,7 @@ outside the list the 403 `FORBIDDEN_COMMAND` of 4.4, as for every other command.
 
 | State | When | Alerts screen | Badge |
 |---|---|---|---|
-| loading | the first answer has not come | a spinner with the title (6.8) | none yet |
+| loading | the first answer has not come | the loading state of 6.8 | none yet |
 | empty | `total` is 0 | "No alerts. The PC lists here when a live account halts, paper trading stops or pauses, an account needs a sign-in, a run ends, or the examples are ready." With Unread: "No unread alerts." | hidden |
 | error | `CommandError` | the message and `problems` verbatim, and Retry; `ALERT_NOT_FOUND` after a tap still opens the link and reloads the list | the last count, dimmed |
 | forbidden | `FORBIDDEN_COMMAND` for `alerts list`: the PC runs a vth without alerts | "Update the PC to see alerts here." | no bell |
