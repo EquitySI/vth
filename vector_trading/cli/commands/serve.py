@@ -367,11 +367,6 @@ def add(app: typer.Typer) -> None:
         os.environ["VT_REMOTE_NAME"] = server_name
         os.environ["VT_REMOTE_HOST"] = advertised_host
         os.environ["VT_REMOTE_PORT"] = str(final_port)
-        # The pair page puts it in the app link; an inherited value must not survive.
-        if tls_cert is not None:
-            os.environ["VT_REMOTE_FP"] = tls_cert.fingerprint
-        else:
-            os.environ.pop("VT_REMOTE_FP", None)
         if env.settings.home:
             os.environ["VT_HOME"] = str(env.settings.home)
 

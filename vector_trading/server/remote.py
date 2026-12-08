@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import secrets
 import threading
 import time
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -23,7 +23,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from vector_trading.cli.runner import dumps
 from vector_trading.server.pair_page import PAIR_PAGE_HEADERS, render_pair_page
 from vector_trading.services.origins import OAUTH_DISCOVERY_PREFIXES, is_export_path
-from vector_trading.services.remote import audit, pairing, store
+from vector_trading.services.remote import audit, pairing, server_json, store
 from vector_trading.services.remote.calls import DetachedCalls
 from vector_trading.version import __version__
 
@@ -35,11 +35,6 @@ PAIR_INVALID_MSG = (
 )
 
 
-def _env_fingerprint() -> str | None:
-    """``VT_REMOTE_FP``: the certificate fingerprint ``vth serve --remote --tls`` sets."""
-    return os.environ.get("VT_REMOTE_FP") or None
-
-
 @dataclass(frozen=True)
 class RemoteConfig:
     """Configuration for remote companion mode (Spec 30 §3.1)."""
@@ -47,7 +42,15 @@ class RemoteConfig:
     name: str  # server name shown on the phone
     host: str  # advertised address
     port: int  # advertised port
-    fp: str | None = field(default_factory=_env_fingerprint)  # None without TLS
+
+
+def _served_fingerprint(config: RemoteConfig, home: Path) -> str | None:
+    """The certificate fingerprint of a TLS server, from the ``server.json`` written before it."""
+    info = server_json.read_server_json(home) or {}
+    served = (info.get("scheme"), info.get("host"), info.get("port"))
+    if served != ("https", config.host, config.port):
+        return None
+    return str(info.get("fp") or "") or None
 
 
 class RemoteState:
@@ -66,6 +69,8 @@ class RemoteState:
     ) -> None:
         self.config = config
         self.store = store_instance
+        # The store is <home>/remote/remote.sqlite3.
+        self.fingerprint = _served_fingerprint(config, store_instance.path.parent.parent)
         self.rate_limiter = rate_limiter
         self.audit_log = audit_log
         self.home_label = home_label
@@ -284,7 +289,7 @@ class RemoteAuthMiddleware:
 
     async def _pair_page(self, send: Send, client_ip: str, t0: float) -> None:
         cfg = self.state.config
-        payload = render_pair_page(cfg.name, cfg.host, cfg.port, cfg.fp)
+        payload = render_pair_page(cfg.name, cfg.host, cfg.port, self.state.fingerprint)
         headers = [(key.encode("ascii"), value.encode("ascii")) for key, value in PAIR_PAGE_HEADERS]
         headers.append((b"content-length", str(len(payload)).encode("ascii")))
         await send({"type": "http.response.start", "status": 200, "headers": headers})
