@@ -152,7 +152,7 @@ def test_the_same_input_gives_the_same_bits_twice_and_in_other_processes() -> No
         "                  for k in ('weights', 'risk_shares')}))\n"
     )
     for _ in range(2):
-        done = subprocess.run(  # noqa: S603 (this interpreter, a script of this test)
+        done = subprocess.run(
             [sys.executable, "-c", script],
             input=json.dumps([backwards, PREVIOUS]),
             capture_output=True,
