@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from test_strategies_cmd import REQUEST, ok, prepare
 
+from vector_trading import ta
 from vector_trading.cli import runner
 from vector_trading.cli.main import root_command
 from vector_trading.host import registry
@@ -23,6 +24,7 @@ from vector_trading.services.store import Store
 
 @pytest.fixture(autouse=True)
 def clean_registry() -> Iterator[None]:
+    ta.clear_custom()  # a fit pins every custom operator of the process
     registry.clear()
     yield
     registry.clear()
