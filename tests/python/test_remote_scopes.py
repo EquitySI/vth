@@ -509,3 +509,25 @@ def test_the_phone_is_refused_the_runs_board() -> None:
         check(["bots", "schedules", "board"])
     with pytest.raises(CommandForbidden):
         check(["bots", "schedules", "board", "--range", "7d"])
+
+
+# -- generate examples (Spec 18 section 8.3) ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["examples", "generate"],
+        ["examples", "generate", "--force"],
+        ["examples", "generate", "--ndjson"],
+        ["examples", "status"],
+    ],
+)
+def test_the_phone_is_refused_both_examples_commands(argv: list[str]) -> None:
+    root_command()
+    path = " ".join(argv[:2])
+    assert runner.REGISTRY[path].gateway is True
+    assert path in REFUSED
+    assert path not in MOBILE
+    with pytest.raises(CommandForbidden):
+        check(argv)

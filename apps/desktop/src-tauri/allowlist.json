@@ -496,6 +496,14 @@
     "stream": false
   },
   {
+    "name": "examples generate",
+    "stream": true
+  },
+  {
+    "name": "examples status",
+    "stream": false
+  },
+  {
     "name": "exec run",
     "stream": false
   },

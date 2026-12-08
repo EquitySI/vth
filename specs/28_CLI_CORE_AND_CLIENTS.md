@@ -162,6 +162,8 @@ exists, has its text and JSON form and a test.
 | strategies | `strategies assign`, `unassign` (`vt.strategies.assign.v1`: a preview, then `--confirm`; through the gateway in local mode only; not in the `mobile` scope or a bot's; Spec 40 section 10.2) | G | | [ ] |
 | alphas | `alphas versions` (`vt.alphas.versions.v1`) and `alphas source --hash` (planned, Spec 40 section 8.2) | G | | [ ] |
 | backtest, paper | `backtest --strategy`, `paper start --strategy` (planned, Spec 40 sections 10.1 and 11.1; `live run --strategy` in [Spec 33](33_LIVE_CONNECTORS.md) section 10.1) | G | S | [ ] |
+| examples | `examples generate [--force]` (`vt.examples.generate.v1`, one `vt.examples.step.v1` line per step with `--ndjson`; [Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8; not in the `mobile` scope or a bot's) | G | S | [x] |
+| examples | `examples status` (`vt.examples.status.v1`; [Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8.3; not in the `mobile` scope or a bot's) | G | | [x] |
 | clients | `serve`, `ui` (serve and open the browser), `tui` (start the terminal UI) | | | [x] |
 | clients | `worker --stdio`: the desktop app's long-lived worker (planned, APP-08; not a gateway command) | | S | [ ] |
 

@@ -57,11 +57,14 @@ optimization and bots. It is simulated and generated offline: it is **not market
 - the department `research` with the bots `demo-researcher`, `demo-backtester` and `demo-risk`, made from the shipped templates;
 - `EXAMPLES.md` in the home: what was created and the commands to read it.
 
-It takes about half a minute and runs once (the marker `~/.vth/.examples-seeded`); it never overwrites a file of
-the home, and a failed step is written to `~/.vth/examples.log` and does not stop the server.
+The first start runs `vth examples generate`, the command the site and the desktop app run too. It takes about
+half a minute and runs once (the marker `~/.vth/.examples-seeded`); an alpha file you already have stays as it
+is, and a failed step is written to `~/.vth/examples.log` and does not stop the server. It starts no bot and
+uses no network. When it ends it records one alert, which a paired phone can read.
 
 ```bash
-docker exec vth vth-seed-examples --force     # run it again (the same inputs reuse the stored runs)
+docker exec vth vth examples status           # was it made, and how many steps failed
+docker exec vth vth examples generate --force # run it again (the same inputs reuse the stored runs)
 VT_EXAMPLES=0 docker compose up -d            # no example at all (add it to compose.override.yaml to keep it off)
 ```
 
