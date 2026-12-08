@@ -27,6 +27,7 @@ from vector_trading.product import PROG
 
 if TYPE_CHECKING:
     from vector_trading.services.bots.schedule_store import ScheduleStore
+    from vector_trading.services.bots.triggers import TriggerInput
 
 schedules_app = typer.Typer(
     help="Schedules: prompts that run as chat turns of a bot at set times.", no_args_is_help=True
@@ -41,6 +42,18 @@ _NO_SCHEDULER = (
 )
 
 _LIMIT_RE = re.compile(r"\A[0-9]+\Z", re.ASCII)
+
+
+_Repeat = Annotated[
+    str | None, typer.Option("--repeat", help="daily, weekdays, weekly or monthly.")
+]
+_Time = Annotated[str | None, typer.Option("--time", help="Time of day of --repeat, HH:MM.")]
+_Days = Annotated[
+    str | None, typer.Option("--days", help="Days of --repeat weekly, such as mon,wed.")
+]
+_MonthDay = Annotated[
+    int | None, typer.Option("--month-day", help="Day of --repeat monthly, 1 to 31.")
+]
 
 
 def _clock() -> datetime:
@@ -238,25 +251,26 @@ def _gate(
     )
 
 
-def _trigger_option(at: str | None, every: str | None, cron: str | None) -> list[str]:
-    """The trigger option of an argv, as the user typed it."""
-    if at is not None:
-        return ["--at", at]
-    if every is not None:
-        return ["--every", every]
-    if cron is not None:
-        return ["--cron", cron]
-    return []
+def _trigger_options(spec: "TriggerInput") -> list[str]:
+    """The trigger options of an argv, as the user typed them."""
+    typed = (
+        ("--at", spec.at),
+        ("--every", spec.every),
+        ("--repeat", spec.repeat),
+        ("--time", spec.time),
+        ("--days", spec.days),
+        ("--month-day", None if spec.month_day is None else str(spec.month_day)),
+        ("--cron", spec.cron),
+        ("--tz", spec.tz),
+    )
+    return [part for option, value in typed if value is not None for part in (option, value)]
 
 
 def _add_argv(
     bot_id: str,
-    schedule_id: str,
+    schedule_id: str | None,
     *,
-    at: str | None,
-    every: str | None,
-    cron: str | None,
-    tz: str | None,
+    trigger: "TriggerInput",
     prompt_file: str | None,
     on_stdin: bool,
     name: str | None,
@@ -269,9 +283,8 @@ def _add_argv(
     paused: bool,
 ) -> list[str]:
     """The argv to suggest to the user for a schedule that needs confirmation."""
-    argv = ["bots", "schedules", "add", bot_id, schedule_id, *_trigger_option(at, every, cron)]
-    if tz is not None:
-        argv.extend(["--tz", tz])
+    ids = [bot_id] if schedule_id is None else [bot_id, schedule_id]
+    argv = ["bots", "schedules", "add", *ids, *_trigger_options(trigger)]
     if prompt_file is not None:
         argv.extend(["--prompt-file", prompt_file])
     elif on_stdin:
@@ -299,10 +312,7 @@ def _edit_argv(
     bot_id: str,
     schedule_id: str,
     *,
-    at: str | None,
-    every: str | None,
-    cron: str | None,
-    tz: str | None,
+    trigger: "TriggerInput",
     prompt_file: str | None,
     on_stdin: bool,
     name: str | None,
@@ -314,9 +324,7 @@ def _edit_argv(
     timeout: str | None,
 ) -> list[str]:
     """The argv to suggest to the user for an edit that needs confirmation."""
-    argv = ["bots", "schedules", "edit", bot_id, schedule_id, *_trigger_option(at, every, cron)]
-    if tz is not None:
-        argv.extend(["--tz", tz])
+    argv = ["bots", "schedules", "edit", bot_id, schedule_id, *_trigger_options(trigger)]
     if prompt_file is not None:
         argv.extend(["--prompt-file", prompt_file])
     elif on_stdin:
@@ -487,7 +495,10 @@ def add(app: typer.Typer) -> None:
     def schedules_add(
         env: Env,
         bot_id: Annotated[str, typer.Argument(help="Bot id.")],
-        schedule_id: Annotated[str, typer.Argument(help="Schedule id.")],
+        schedule_id: Annotated[
+            str | None,
+            typer.Argument(help="Schedule id; made from --name when left out."),
+        ] = None,
         marker: Annotated[
             str | None,
             typer.Argument(help="'-' reads the prompt from standard input."),
@@ -505,11 +516,15 @@ def add(app: typer.Typer) -> None:
         every: Annotated[
             str | None, typer.Option("--every", help="Interval such as 30m, 2h or 1d.")
         ] = None,
+        repeat: _Repeat = None,
+        time: _Time = None,
+        days: _Days = None,
+        month_day: _MonthDay = None,
         cron: Annotated[
             str | None, typer.Option("--cron", help="Five-field cron expression.")
         ] = None,
         tz: Annotated[
-            str | None, typer.Option("--tz", help="IANA time zone of --at or --cron.")
+            str | None, typer.Option("--tz", help="IANA time zone of --at, --repeat or --cron.")
         ] = None,
         harness: Annotated[
             str | None, typer.Option("--harness", help="Harness of the runs.")
@@ -536,6 +551,7 @@ def add(app: typer.Typer) -> None:
     ) -> Result:
         """Create a schedule of one bot."""
         from vector_trading.services.bots.authority import authorized
+        from vector_trading.services.bots.errors import ScheduleInvalid
         from vector_trading.services.bots.ids import check_schedule_id
         from vector_trading.services.bots.schedule_model import (
             DEFAULT_CATCHUP_MINUTES,
@@ -552,10 +568,16 @@ def add(app: typer.Typer) -> None:
             parse_minutes,
         )
 
+        # With the id left out, the second positional is the standard-input marker.
+        if schedule_id == "-" and marker is None:
+            schedule_id, marker = None, "-"
         store = _ensure_home(env)
         root = store.root
         _require_bot(root, bot_id)
-        check_schedule_id(schedule_id)
+        if schedule_id is not None:
+            check_schedule_id(schedule_id)
+        elif name is None:
+            raise ScheduleInvalid("give the schedule a name or an id", reason="name")
         prompt = cast(str, _prompt(env, root, bot_id, marker, prompt_file, required=True))
         harness_value = check_harness(harness)
         model_value = check_model(model)
@@ -571,7 +593,16 @@ def add(app: typer.Typer) -> None:
             if timeout is None
             else parse_minutes(timeout, minimum=1, maximum=240, reason="duration")
         )
-        trigger = TriggerInput(at=at, every=every, cron=cron, tz=tz)
+        trigger = TriggerInput(
+            at=at,
+            every=every,
+            cron=cron,
+            tz=tz,
+            repeat=repeat,
+            time=time,
+            days=days,
+            month_day=month_day,
+        )
         settings = store.settings()
         trigger_object = build_trigger(
             trigger, now=_clock(), default_timezone=str(settings["default_timezone"])
@@ -582,10 +613,7 @@ def add(app: typer.Typer) -> None:
             _add_argv(
                 bot_id,
                 schedule_id,
-                at=at,
-                every=every,
-                cron=cron,
-                tz=tz,
+                trigger=trigger,
                 prompt_file=prompt_file,
                 on_stdin=marker == "-",
                 name=name,
@@ -622,6 +650,7 @@ def add(app: typer.Typer) -> None:
                 dry_run=dry_run,
             )
         zone = _zone_of(trigger_object, str(settings["default_timezone"]))
+        schedule_id = detail["id"]
         if dry_run:
             lines = _next_lines(detail, zone)
             text = f"Dry run: schedule {schedule_id} of {bot_id} would run at:\n" + (
@@ -657,9 +686,13 @@ def add(app: typer.Typer) -> None:
         every: Annotated[
             str | None, typer.Option("--every", help="A new interval trigger.")
         ] = None,
+        repeat: _Repeat = None,
+        time: _Time = None,
+        days: _Days = None,
+        month_day: _MonthDay = None,
         cron: Annotated[str | None, typer.Option("--cron", help="A new cron trigger.")] = None,
         tz: Annotated[
-            str | None, typer.Option("--tz", help="IANA time zone of --at or --cron.")
+            str | None, typer.Option("--tz", help="IANA time zone of --at, --repeat or --cron.")
         ] = None,
         harness: Annotated[str | None, typer.Option("--harness", help="New harness.")] = None,
         clear_harness: Annotated[
@@ -727,8 +760,17 @@ def add(app: typer.Typer) -> None:
             if timeout is not None
             else None
         )
-        trigger_given = at is not None or every is not None or cron is not None or tz is not None
-        trigger = TriggerInput(at=at, every=every, cron=cron, tz=tz)
+        trigger = TriggerInput(
+            at=at,
+            every=every,
+            cron=cron,
+            tz=tz,
+            repeat=repeat,
+            time=time,
+            days=days,
+            month_day=month_day,
+        )
+        trigger_given = trigger != TriggerInput()
         settings = store.settings()
         trigger_object = (
             build_trigger(trigger, now=_clock(), default_timezone=str(settings["default_timezone"]))
@@ -742,10 +784,7 @@ def add(app: typer.Typer) -> None:
                 _edit_argv(
                     bot_id,
                     schedule_id,
-                    at=at,
-                    every=every,
-                    cron=cron,
-                    tz=tz,
+                    trigger=trigger,
                     prompt_file=prompt_file,
                     on_stdin=marker == "-",
                     name=name,
@@ -911,11 +950,15 @@ def add(app: typer.Typer) -> None:
         every: Annotated[
             str | None, typer.Option("--every", help="Interval such as 30m, 2h or 1d.")
         ] = None,
+        repeat: _Repeat = None,
+        time: _Time = None,
+        days: _Days = None,
+        month_day: _MonthDay = None,
         cron: Annotated[
             str | None, typer.Option("--cron", help="Five-field cron expression.")
         ] = None,
         tz: Annotated[
-            str | None, typer.Option("--tz", help="IANA time zone of --at or --cron.")
+            str | None, typer.Option("--tz", help="IANA time zone of --at, --repeat or --cron.")
         ] = None,
         count: Annotated[
             str | None, typer.Option("--count", help="Number of fire times, default 5.")
@@ -935,7 +978,16 @@ def add(app: typer.Typer) -> None:
         store = _store(env)
         settings = store.settings()
         chosen = 5 if count is None else parse_count(count)
-        trigger = TriggerInput(at=at, every=every, cron=cron, tz=tz)
+        trigger = TriggerInput(
+            at=at,
+            every=every,
+            cron=cron,
+            tz=tz,
+            repeat=repeat,
+            time=time,
+            days=days,
+            month_day=month_day,
+        )
         now = _clock()
         trigger_object = build_trigger(
             trigger, now=now, default_timezone=str(settings["default_timezone"])

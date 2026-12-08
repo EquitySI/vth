@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +25,13 @@ from vector_trading.services.bots.errors import ScheduleInvalid
 from vector_trading.services.bots.ids import check_schedule_id, default_name
 from vector_trading.services.bots.model import _looks_like_secret
 from vector_trading.services.bots.paths import Area, confine
-from vector_trading.services.bots.triggers import fires_per_day, next_runs, trigger_text
+from vector_trading.services.bots.triggers import (
+    TriggerInput,
+    build_trigger,
+    fires_per_day,
+    next_runs,
+    trigger_text,
+)
 from vector_trading.services.chat.harnesses import KNOWN_DRIVERS
 
 #: The schema of ``bots/<bot_id>.json`` (Spec 32 section 7.2).
@@ -331,6 +337,42 @@ def check_timezone(value: Any, *, reason: str = "timezone") -> str:
     return value
 
 
+#: The fields of a ``repeat`` trigger in their order (Spec 32 section 7.3).
+_REPEAT_FIELDS: Final = ("kind", "repeat", "time", "days", "month_day", "timezone")
+
+
+def _check_repeat_file(value: dict[str, Any]) -> dict[str, Any]:
+    """Validate a stored ``repeat`` trigger: what the options build, and nothing else."""
+    _check_keys(value, _REPEAT_FIELDS, "trigger")
+    days = value["days"]
+    month_day = value["month_day"]
+    texts = (value["repeat"], value["time"], value["timezone"])
+    if not (
+        all(isinstance(text, str) and text for text in texts)
+        and isinstance(days, list)
+        and all(type(day) is int for day in days)
+        and (month_day is None or type(month_day) is int)
+    ):
+        raise _file_field_error("trigger", "the fields of a repeat have the wrong types")
+    spec = TriggerInput(
+        repeat=value["repeat"],
+        time=value["time"],
+        days=",".join(str(day) for day in days) or None,
+        month_day=month_day,
+        tz=value["timezone"],
+    )
+    try:
+        built = build_trigger(
+            spec, now=datetime(2000, 1, 1, tzinfo=UTC), default_timezone=value["timezone"]
+        )
+    except ScheduleInvalid as exc:
+        raise _file_field_error("trigger", str(exc)) from None
+    # The days are stored in ascending order and the time as HH:MM.
+    if built != value:
+        raise _file_field_error("trigger", "the repeat is not written as it is stored")
+    return built
+
+
 def check_trigger_file(value: Any) -> dict[str, Any]:
     """Validate one trigger object of a schedule file, returning it in canonical order."""
     if not isinstance(value, dict):
@@ -358,6 +400,8 @@ def check_trigger_file(value: Any) -> dict[str, Any]:
         )
         anchor = _check_timestamp(value["anchor"], "trigger.anchor")
         return {"kind": "interval", "minutes": minutes, "anchor": anchor}
+    if kind == "repeat":
+        return _check_repeat_file(value)
     if kind == "cron":
         _check_keys(value, ("kind", "cron", "timezone"), "trigger")
         expression = value["cron"]
@@ -501,6 +545,8 @@ def _canonical_trigger(value: Mapping[str, Any]) -> dict[str, Any]:
         return {"kind": "once", "at": value["at"], "timezone": value["timezone"]}
     if kind == "interval":
         return {"kind": "interval", "minutes": value["minutes"], "anchor": value["anchor"]}
+    if kind == "repeat":
+        return {key: value[key] for key in _REPEAT_FIELDS}
     return {"kind": "cron", "cron": value["cron"], "timezone": value["timezone"]}
 
 
@@ -640,7 +686,13 @@ def last_run_of(schedule: Mapping[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def schedule_info(bot_id: str, schedule: Mapping[str, Any], *, status: str) -> dict[str, Any]:
+def schedule_info(
+    bot_id: str,
+    schedule: Mapping[str, Any],
+    *,
+    status: str,
+    recent_runs: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
     """Build the ScheduleInfo object of Spec 32 section 10.3."""
     state = schedule["state"]
     trigger = schedule["trigger"]
@@ -662,6 +714,7 @@ def schedule_info(bot_id: str, schedule: Mapping[str, Any], *, status: str) -> d
         "fires_per_day": fires_per_day(trigger),
         "next_run_at": state["next_run_at"],
         "last_run": last_run_of(schedule),
+        "recent_runs": [dict(run) for run in recent_runs],
         "created_at": schedule["created_at"],
         "updated_at": schedule["updated_at"],
         "created_by": schedule["created_by"],
@@ -674,9 +727,10 @@ def schedule_detail(
     *,
     status: str,
     now: datetime,
+    recent_runs: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """ScheduleDetail: ScheduleInfo plus the next five fire times (section 10.3)."""
-    detail = schedule_info(bot_id, schedule, status=status)
+    detail = schedule_info(bot_id, schedule, status=status, recent_runs=recent_runs)
     if schedule["state"]["done"] and schedule["trigger"]["kind"] == "once":
         detail["next_runs"] = []
     else:

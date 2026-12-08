@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -723,5 +725,78 @@ def test_the_new_commands_are_classified_for_the_gateway() -> None:
     assert runner.REGISTRY["bots schedules run"].gateway is True
     assert runner.REGISTRY["bots schedules runs"].stream is False
     assert runner.REGISTRY["bots schedules runs"].gateway is True
+    assert runner.REGISTRY["bots schedules board"].stream is False
+    assert runner.REGISTRY["bots schedules board"].gateway is True
     assert runner.REGISTRY["bots schedules run-due"].gateway is False
     assert runner.REGISTRY["bots schedules daemon"].gateway is False
+
+
+# -- board ----------------------------------------------------------------------------------------
+
+
+def _stamp(delta: timedelta) -> str:
+    return (datetime.now(UTC) + delta).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _board_runs(home: Path, pbt: Callable[..., Out], tmp_path: Path) -> list[str]:
+    """One bot with a schedule, and a run of it, of a deleted schedule and an old one."""
+    _setup(pbt, tmp_path)
+    _add(pbt, "daily", "--every", "2h", "--name", "Daily report")
+    stamps = [_stamp(-timedelta(hours=1)), _stamp(-timedelta(hours=2)), _stamp(-timedelta(days=2))]
+    records = [
+        _fake_run("daily.20261122T010000Z", "daily", stamps[0], "ok", session_id="s_1"),
+        _fake_run("gone.20261122T020000Z", "gone", stamps[1], "failed"),
+        _fake_run("daily.20261120T010000Z", "daily", stamps[2], "ok"),
+    ]
+    path = runs_file(bots_root(home), "analyst")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    return stamps
+
+
+def test_board_json(pbt: Callable[..., Out], home: Path, tmp_path: Path) -> None:
+    _board_runs(home, pbt, tmp_path)
+
+    out = pbt("bots", "schedules", "board", "--json")
+
+    data = ok(out)
+    assert out.json()["schema"] == "vt.bots.schedules.board.v1"
+    assert data["range"] == "24h" and data["more"] is False
+    assert data["from"] < data["now"] < data["to"]
+    assert [item["id"] for item in data["schedules"]] == ["daily"]
+    assert [(run["schedule_id"], run["schedule_name"]) for run in data["runs"]] == [
+        ("daily", "Daily report"),
+        ("gone", "gone"),
+    ]
+    assert {run["bot_name"] for run in data["runs"]} == {"Analyst"}
+    assert {item["schedule_id"] for item in data["upcoming"]} == {"daily"}
+
+    week = ok(pbt("bots", "schedules", "board", "--range", "7d", "--status", "ok", "--json"))
+    assert [run["status"] for run in week["runs"]] == ["ok", "ok"]
+    assert ok(pbt("bots", "schedules", "board", "--bot", "father", "--json"))["schedules"] == []
+
+
+def test_board_text(pbt: Callable[..., Out], home: Path, tmp_path: Path) -> None:
+    _board_runs(home, pbt, tmp_path)
+
+    out = pbt("bots", "schedules", "board")
+
+    assert out.code == 0, out.stderr
+    lines = out.stdout.splitlines()
+    for header in ("Started (UTC)", "Bot", "Schedule", "Status", "Duration", "Session"):
+        assert header in lines[0]
+    assert "analyst  daily" in lines[1] and "s_1" in lines[1]
+    after = lines[lines.index("Next:") + 1]
+    assert re.match(r"\A\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC  analyst  daily\Z", after)
+
+
+def test_board_errors(pbt: Callable[..., Out]) -> None:
+    assert error(pbt("bots", "schedules", "board", "--range", "1y", "--json"))["details"] == {
+        "reason": "range"
+    }
+    assert error(pbt("bots", "schedules", "board", "--status", "x", "--json"))["details"] == {
+        "reason": "status"
+    }
+    assert error(pbt("bots", "schedules", "board", "--bot", "ghost", "--json"))["code"] == (
+        "BOT_NOT_FOUND"
+    )

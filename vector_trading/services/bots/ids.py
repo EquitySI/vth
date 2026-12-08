@@ -4,6 +4,8 @@ Spec 32 section 5.9)."""
 from __future__ import annotations
 
 import re
+import unicodedata
+from collections.abc import Container
 
 from vector_trading.services.bots.errors import BotInvalid, ScheduleInvalid
 
@@ -43,6 +45,13 @@ RESERVED: frozenset[str] = frozenset(
 #: Ids reserved for prefixes of the platform, refused only when creating a bot or department
 #: (Spec 32 section 5.9); an existing bot or department keeps working with one of these ids.
 RESERVED_NEW: frozenset[str] = frozenset({"chief", "head", "schedules", "scheduler"})
+
+
+#: A run of characters a made id writes as one hyphen.
+_NOT_ID_RE: re.Pattern[str] = re.compile(r"[^a-z0-9]+", re.ASCII)
+
+#: The length a made id is cut to, leaving room for the number that tells two apart.
+_MADE_ID_LENGTH = 28
 
 
 def check_bot_id(value: str, *, creating: bool = False) -> str:
@@ -108,6 +117,25 @@ def check_skill_name(value: str) -> str:
     return value
 
 
+def id_from_name(name: str, taken: Container[str]) -> str:
+    """The id made from a display name, free of ``taken`` (Spec 31 section 2.2, D-130)."""
+    decomposed = unicodedata.normalize("NFKD", name.strip())
+    plain = "".join(char for char in decomposed if unicodedata.category(char) != "Mn")
+    plain = plain.replace("\u0111", "d").replace("\u0110", "d")
+    slug = _NOT_ID_RE.sub("-", plain.lower()).strip("-")
+    if slug[:1].isdigit():
+        slug = f"bot-{slug}"
+    base = slug[:_MADE_ID_LENGTH].rstrip("-")
+    if len(base) < 2:
+        base = "bot"
+    made = base
+    number = 2
+    while made in taken:
+        made = f"{base}-{number}"
+        number += 1
+    return made
+
+
 def default_name(bot_id: str) -> str:
     """Convert an id like ``'risk-desk'`` into its default display name ``'Risk desk'``."""
     return bot_id.replace("-", " ").capitalize()
@@ -123,4 +151,5 @@ __all__ = [
     "check_schedule_id",
     "check_skill_name",
     "default_name",
+    "id_from_name",
 ]

@@ -14,6 +14,7 @@ import os
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
@@ -66,6 +67,20 @@ def _origin(env: Env) -> str:
         if origin:
             return str(origin)
     return "local"
+
+
+class _TakenBotIds:
+    """The ids a made bot id may not be: the reserved ones and every name in the bots folder."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+
+    def __contains__(self, bot_id: object) -> bool:
+        from vector_trading.services.bots.ids import RESERVED, RESERVED_NEW
+
+        if bot_id in RESERVED or bot_id in RESERVED_NEW:
+            return True
+        return os.path.lexists(self._root / str(bot_id))
 
 
 @dataclass
@@ -320,7 +335,10 @@ def add(app: typer.Typer) -> None:
     @cmd(bots_app, "create", "vt.bots.create.v1", group="bots")
     def bots_create(
         env: Env,
-        bot_id: Annotated[str, typer.Argument(help="Id of the new bot.")],
+        bot_id: Annotated[
+            str | None,
+            typer.Argument(help="Id of the new bot; made from its name when left out."),
+        ] = None,
         name: Annotated[
             str | None, typer.Option("--name", help="Display name (default: from the id).")
         ] = None,
@@ -351,14 +369,17 @@ def add(app: typer.Typer) -> None:
     ) -> Result:
         """Create a bot with its directory, its instructions and its memory index."""
         from vector_trading.cli.commands.common import local_program_setting
+        from vector_trading.services.bots._lock import bots_lock
         from vector_trading.services.bots.authority import authorized
+        from vector_trading.services.bots.errors import BotInvalid
+        from vector_trading.services.bots.ids import id_from_name
         from vector_trading.services.bots.template_store import load_template
 
         if extra_args is not None:
             local_program_setting(
                 "bots create", "--arg", None, extra_args,
                 f"Create the bot without --arg, then run on your terminal: "
-                f"vth bots edit {bot_id} --arg FLAG",
+                f"vth bots edit {bot_id or '<bot_id>'} --arg FLAG",
             )  # fmt: skip
 
         started_from = None if template is None else load_template(template)
@@ -368,7 +389,16 @@ def add(app: typer.Typer) -> None:
             if department is not None
             else nullcontext()
         )
-        with guard:
+        # The id is chosen under the lock that the create then holds, so two creates never
+        # take one id (Spec 31 section 2.2).
+        with bots_lock(services.store.root), guard:
+            if bot_id is None:
+                made_from = name
+                if made_from is None and started_from is not None:
+                    made_from = started_from.name
+                if made_from is None:
+                    raise BotInvalid("give the bot a name or an id", reason="name")
+                bot_id = id_from_name(made_from, _TakenBotIds(services.store.root))
             info = services.store.create(
                 bot_id,
                 name=name,

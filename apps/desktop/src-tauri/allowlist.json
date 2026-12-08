@@ -152,6 +152,10 @@
     "stream": false
   },
   {
+    "name": "bots schedules board",
+    "stream": false
+  },
+  {
     "name": "bots schedules config",
     "stream": false
   },

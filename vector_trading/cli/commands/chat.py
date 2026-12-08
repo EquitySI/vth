@@ -796,7 +796,7 @@ def add(app: typer.Typer) -> None:
             trigger = schedule_obj["trigger"]
             schedule_zone = (
                 str(trigger["timezone"])
-                if trigger["kind"] in ("once", "cron")
+                if trigger["kind"] in ("once", "repeat", "cron")
                 else str(schedule_store.settings()["default_timezone"])
             )
 

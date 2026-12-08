@@ -25,6 +25,10 @@ _SCHEDULE_ADD_OPTIONS: Mapping[str, OptionKind] = {
     "--name": "str",
     "--at": "str",
     "--every": "str",
+    "--repeat": "str",
+    "--time": "str",
+    "--days": "str",
+    "--month-day": "int",
     "--cron": "str",
     "--tz": "str",
     "--harness": "str",
@@ -43,6 +47,19 @@ _SCHEDULE_EDIT_OPTIONS: Mapping[str, OptionKind] = {
     "--clear-harness": "flag",
     "--clear-model": "flag",
     "--clear-reasoning": "flag",
+}
+
+#: Options of ``bots schedules preview`` (Spec 32 section 5.3).
+_SCHEDULE_PREVIEW_OPTIONS: Mapping[str, OptionKind] = {
+    "--at": "str",
+    "--every": "str",
+    "--repeat": "str",
+    "--time": "str",
+    "--days": "str",
+    "--month-day": "int",
+    "--cron": "str",
+    "--tz": "str",
+    "--count": "int",
 }
 
 #: Commands that a scheduled run may not create, change or resume without the user.
@@ -140,7 +157,7 @@ BOT_SELF: Mapping[str, Rule] = {
     "bots schedules show": Rule("bots schedules show", 2, 2, {}, bound_positional=0),
     "bots schedules add": Rule(
         "bots schedules add",
-        2,
+        1,
         3,
         _SCHEDULE_ADD_OPTIONS,
         bound_positional=0,
@@ -169,12 +186,7 @@ BOT_SELF: Mapping[str, Rule] = {
         {"--limit": "int", "--status": "str"},
         bound_positional=0,
     ),
-    "bots schedules preview": Rule(
-        "bots schedules preview",
-        0,
-        0,
-        {"--at": "str", "--every": "str", "--cron": "str", "--tz": "str", "--count": "int"},
-    ),
+    "bots schedules preview": Rule("bots schedules preview", 0, 0, _SCHEDULE_PREVIEW_OPTIONS),
     "bots schedules status": Rule("bots schedules status", 0, 0, {}),
     "bots schedules config": Rule("bots schedules config", 0, 0, {}),
 }
@@ -326,7 +338,7 @@ HEAD: Mapping[str, HeadRule] = {
     "bots create": HeadRule(
         Rule(
             "bots create",
-            1,
+            0,
             1,
             {
                 "--department": "str",
@@ -411,7 +423,7 @@ HEAD: Mapping[str, HeadRule] = {
         positional=BIND_SELF_OR_MEMBER,
     ),
     "bots schedules add": HeadRule(
-        Rule("bots schedules add", 2, 3, _SCHEDULE_ADD_OPTIONS),
+        Rule("bots schedules add", 1, 3, _SCHEDULE_ADD_OPTIONS),
         positional=BIND_SELF_OR_MEMBER,
     ),
     "bots schedules edit": HeadRule(
@@ -444,12 +456,7 @@ HEAD: Mapping[str, HeadRule] = {
         positional=BIND_SELF_OR_MEMBER,
     ),
     "bots schedules preview": HeadRule(
-        Rule(
-            "bots schedules preview",
-            0,
-            0,
-            {"--at": "str", "--every": "str", "--cron": "str", "--tz": "str", "--count": "int"},
-        )
+        Rule("bots schedules preview", 0, 0, _SCHEDULE_PREVIEW_OPTIONS)
     ),
     "bots schedules status": HeadRule(Rule("bots schedules status", 0, 0, {})),
     "bots schedules config": HeadRule(Rule("bots schedules config", 0, 0, {})),
@@ -610,6 +617,7 @@ FATHER_ALLOWED: frozenset[str] = frozenset(
         "bots move",
         "bots profile show",
         "bots schedules add",
+        "bots schedules board",
         "bots schedules config",
         "bots schedules delete",
         "bots schedules edit",
@@ -709,6 +717,7 @@ REMOTE_ALLOWED: frozenset[str] = frozenset(
         "bots files read",
         "departments show",
         "bots audit",
+        "bots schedules board",
         "bots schedules list",
         "bots schedules pause",
         "bots schedules preview",

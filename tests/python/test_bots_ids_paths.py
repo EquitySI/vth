@@ -43,6 +43,7 @@ from vector_trading.services.bots import (
 )
 from vector_trading.services.bots.audit import AUDIT_KINDS, BotAudit
 from vector_trading.services.bots.content import BotContent
+from vector_trading.services.bots.ids import id_from_name
 from vector_trading.services.bots.layout import TAIL_MARKER
 from vector_trading.services.bots.paths import (
     SKILLS_PARTS,
@@ -632,3 +633,42 @@ def test_bots_lock_times_out_with_bot_busy_across_processes(tmp_path: Path) -> N
     # Once released by the child process, the lock can be acquired normally.
     with bots_lock(root, timeout=1.0):
         assert (root / ".lock").is_file()
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Analyst", "analyst"),
+        ("  Risk desk  ", "risk-desk"),
+        ("Báo cáo sáng", "bao-cao-sang"),
+        ("Đầu tư", "dau-tu"),
+        ("2026 plan", "bot-2026-plan"),
+        ("!!", "bot"),
+        ("", "bot"),
+        ("a", "bot"),
+        ("7", "bot-7"),
+        ("A -- B__c", "a-b-c"),
+        ("x" * 40, "x" * 28),
+        ("x" * 27 + " y", "x" * 27),
+    ],
+)
+def test_id_from_name(name: str, expected: str) -> None:
+    made = id_from_name(name, set())
+    assert made == expected
+    assert ID_RE.match(made)
+
+
+@pytest.mark.parametrize(
+    ("name", "taken", "expected"),
+    [
+        ("Analyst", {"analyst"}, "analyst-2"),
+        ("Analyst", {"analyst", "analyst-2", "analyst-3"}, "analyst-4"),
+        ("Father", RESERVED, "father-2"),
+        ("!!", {"bot"}, "bot-2"),
+        ("x" * 40, {"x" * 28}, "x" * 28 + "-2"),
+    ],
+)
+def test_id_from_name_skips_a_taken_id(name: str, taken: set[str], expected: str) -> None:
+    made = id_from_name(name, taken)
+    assert made == expected
+    assert ID_RE.match(made)
