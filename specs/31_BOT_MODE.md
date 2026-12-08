@@ -7,7 +7,7 @@
 | **Decisions** | D-76 to D-81 in [Spec 24](24_DECISIONS_AND_OPEN_QUESTIONS.md); builds on D-69 (the CLI is the one interface), D-74 (chat harnesses), D-75 (mobile remote), D-57 (orchestration in Python) |
 | **Code** | `vector_trading/services/bots/`, `vector_trading/cli/commands/bots.py`, `vector_trading/cli/commands/departments.py`, `vector_trading/services/chat/` (small changes), `vector_trading/services/remote/scopes.py` (rules), `vector_trading/cli/main.py` (guard hook), `web/src/pages/Bots.tsx`, `web/src/pages/BotWorkspace.tsx`, `web/src/components/bots/`, `apps/mobile/src/features/bots/`, `scripts/mobile_e2e.py` |
 | **Amends** | [Spec 29](29_CHAT_HARNESSES.md) sections 5 and 7 (a `bot_id` per session, `--bot` options, a working directory and environment per send); [Spec 30](30_MOBILE_REMOTE.md) sections 4.1 and 4.2 (new allowed and refused commands); [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 4.2 (two command groups) |
-| **Amended by** | [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md): chief of staff naming, department heads with authority, schedules (the places marked "amended by Spec 32") |
+| **Amended by** | [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md): chief of staff naming, department heads with authority, schedules (the places marked "amended by Spec 32"); D-130 of [Spec 24](24_DECISIONS_AND_OPEN_QUESTIONS.md) (2026-12-08, planned in Spec 32 ORG-17): `bots create` without an id makes it from the name (sections 2.2 and 7.3) |
 | **Related** | [13 CLI](13_CLI.md) section 3, [19 Coding rules](19_CODING_RULES.md), [20 Testing](20_TESTING_AND_QUALITY.md), [21 Team workflow](21_TEAM_WORKFLOW.md) |
 
 ---
@@ -101,6 +101,8 @@ on Windows the mode is not set), like `<home>/remote` in Spec 30 section 3.8.
 
 > Amended by Spec 32: `chief`, `head`, `schedules` and `scheduler` are refused for new bots and departments only ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5.9).
 
+> Amended by D-130 (2026-12-08, planned in [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) ORG-17): an id left out of `bots create` or `bots schedules add` is made from the name by `id_from_name` (below).
+
 Bot ids, department ids and skill names share one rule:
 
 ```
@@ -125,10 +127,31 @@ def check_bot_id(value: str, *, creating: bool) -> str      # returns value; rai
 def check_department_id(value: str, *, creating: bool) -> str
 def check_skill_name(value: str) -> str
 def default_name(bot_id: str) -> str   # "risk-desk" -> "Risk desk"
+def id_from_name(name: str, taken: Container[str]) -> str   # D-130, the rule below
 ```
 
 `creating=False` accepts `father` for bots (it exists); `creating=True` refuses every reserved id.
 An id is never normalized (no lower-casing, no trimming): `"Analyst"` is refused, not changed.
+
+**An id made from a name** (D-130, planned). `bots create` without an id (7.3) and `bots schedules
+add` without a schedule id ([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5.9) call
+`id_from_name(name, taken)`. For a bot, `taken` holds the ids of the bots that exist and every
+reserved id (this section and Spec 32 section 5.9); for a schedule, the ids of the bot's schedules.
+
+1. Unicode NFKD of the trimmed name; characters of category `Mn` (combining marks) are dropped, and
+   `đ` and `Đ` become `d`.
+2. Lower case; every run of characters other than `a` to `z` and `0` to `9` becomes one `-`, and
+   `-` is trimmed at both ends.
+3. A first character that is a digit gets `bot-` in front.
+4. Cut to 28 characters, and a trailing `-` trimmed.
+5. Shorter than 2 characters: `bot`.
+6. While the result is in `taken`, `-2`, `-3` and so on are added to the result of step 5 (the first
+   free number).
+
+The result always matches `ID_RE`. Examples: `Báo cáo sáng` -> `bao-cao-sang`; `Đầu tư` ->
+`dau-tu`; `2026 plan` -> `bot-2026-plan`; `!!` -> `bot`; `Father` -> `father-2` (`father` is
+reserved). Names may repeat: two bots named `Analyst` get `analyst` and `analyst-2`. The id is chosen
+under the bots lock, so two creates at once never get the same id.
 
 Display names (`name`): 1 to 64 characters after trimming, no character of Unicode category `Cc`.
 Descriptions: 0 to 500 characters, no `Cc` character except `\n`.
@@ -859,7 +882,7 @@ hash or `""`). Writes read the content from standard input (`-` positional), up 
 |---|---|---|---|
 | `bots list [--department D \| --unassigned]` | `vt.bots.list.v1` | `{"items": [BotInfo], "total": n}`; order: Father, then departments in order with members in order, then unassigned by id; `--department` keeps that department's members; `--unassigned` keeps bots in no department (the Father is never in a filtered list) | table `ID`, `Name`, `Department`, `Harness`, `Model`, `Enabled` |
 | `bots show <bot_id>` | `vt.bots.show.v1` | `BotInfo` | record |
-| `bots create <bot_id> [--name S] [--description S] [--department D] [--harness H] [--model M] [--reasoning R] [--platform-access read\|none] [--arg A]...` | `vt.bots.create.v1` | `BotInfo` | record |
+| `bots create [<bot_id>] [--name S] [--description S] [--department D] [--harness H] [--model M] [--reasoning R] [--platform-access read\|none] [--arg A]...` | `vt.bots.create.v1` | `BotInfo` | record |
 | `bots edit <bot_id> [--name S] [--description S] [--harness H] [--model M \| --clear-model] [--reasoning R \| --clear-reasoning] [--platform-access read\|none] [--arg A]... [--clear-args]` | `vt.bots.edit.v1` | `BotInfo` | record |
 | `bots enable <bot_id>`, `bots disable <bot_id>` | `vt.bots.state.v1` | `BotInfo` | `Bot analyst is enabled` / `disabled` |
 | `bots delete <bot_id> [--purge]` | `vt.bots.delete.v1` | `{"id", "deleted": true, "purged": bool, "trash": "bots/.trash/analyst.20261122T050000Z" \| null}` | `Deleted bot analyst (kept in bots/.trash/...)` |
@@ -884,6 +907,10 @@ hash or `""`). Writes read the content from standard input (`-` positional), up 
 
 Command rules:
 
+- `create` without `<bot_id>` (D-130, planned): the id is made by `id_from_name` (2.2) from `--name`,
+  or from the template's name with `--template` ([Spec 39](39_BOT_DOCK.md) section 6.4), under the
+  bots lock; with neither, `BOT_INVALID` reason `name` (message `give the bot a name or an id`). The
+  made id then follows the rules below.
 - `create`: id rule with `creating=True`; an existing bot directory: `BOT_EXISTS` (a copy in `.trash` does not count); more than 100 bots besides the Father: `BOT_LIMIT`; `--department` must exist
   (`DEPARTMENT_NOT_FOUND`) and the bot is appended to its members; `--harness` must be a known
   driver (`BOT_INVALID` reason `harness`). Creation is all or nothing: the directory is built as

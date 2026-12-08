@@ -757,6 +757,7 @@ connectors: no sandbox account is ever turned into a live one.
 | No supervised first live order | Nobody has watched an order go from the guard to a venue fill and back through `fills_since` |
 | No continuous live session | `vth live run` decides one bar; running every bar needs a person or an outside scheduler (D12) |
 | No live state on the screens | The workspace and the phone show accounts but not a running live session; the phone cannot stop an account |
+| No trail of account events | The order audit records each order sent, dry-run, refused or cancelled, but nothing records who halted, resumed, enabled or disabled an account, or when it signed in, so the Logs view of [Spec 16](16_WEB_UI.md) section 18.43 cannot show them (14.6) |
 | No derivatives | Vietnam futures and crypto perpetuals need margin, leverage and funding in the contract |
 
 ### 14.3 Order of work
@@ -768,7 +769,7 @@ Each step starts only when the step before it passed its gate.
 | 1. Sandbox proof | For `binance`, `okx`, `bybit` and `dnse`: an opt-in test module marked `network` runs authentication, account, instruments, quote, one LIMIT order priced where it cannot fill, its cancel, open orders and `fills_since` against the venue's sandbox, with sandbox keys from the environment; it is skipped without them and never runs in CI. Differences from the recorded fixtures become new sanitized fixtures and fixes in the sandbox half or `wire.py` | this repository | each of the four venues passes the module by hand, and the contract suite passes on the new fixtures |
 | 2. Supervised live proof, one venue at a time | A person at the terminal follows the first-live-order runbook (14.5) on a real account with the smallest caps: `binance`, then `okx`, `bybit`, `dnse`, and `ssi` last because it has no sandbox | the connector package for a live-half fix; this repository for the service, `wire.py` and the runbook | the runbook passes for the venue, and the person records the sanitized result in the venue notes |
 | 3. Live session | `vth live start`, `status` and `stop`: the one-shot run of section 10.1 called each bar by one runner per account, with the same guard, journal and halt file; it stops on the first error it cannot classify; it refuses to start without the paper evidence of rule 4 (14.4). This is the later card of D12; its status schema is part of its CCR | this repository | a fake-connector session runs, halts and resumes in tests; a sandbox session runs one day by hand |
-| 4. Live on the screens | The live state in the top bar and on Overview, the account detail with halt on every platform (the phone's halt is [Spec 30](30_MOBILE_REMOTE.md) section 13.2), the drift alert, and the desktop notification ([Spec 16](16_WEB_UI.md) sections 12.4 and 18.18 to 18.20) | this repository | the screens' checklist of [Spec 16](16_WEB_UI.md) section 20 for these screens |
+| 4. Live on the screens | The live state in the top bar and on Home; the Live trading section of [D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md) with its PC views Live, Orders, Positions and Logs, each account read on its own, and the account trail of 14.6 for Logs; the account detail with halt on every platform (the phone's halt is [Spec 30](30_MOBILE_REMOTE.md) section 13.2), the drift alert, and the desktop notification ([Spec 16](16_WEB_UI.md) sections 12.4, 18.18 to 18.20 and 18.40 to 18.43) | this repository | the screens' checklist of [Spec 16](16_WEB_UI.md) section 20 for these screens; CCR-33-7 (14.6) accepted before the trail is built |
 | 5. Derivatives | Vietnam index futures, then crypto perpetuals, on venues already proven | both | a CCR on models and the guard (margin, leverage, funding) accepted before any code |
 
 No new spot venue is added before step 2 has passed for the five venues; a new venue then follows
@@ -830,6 +831,37 @@ Run by a person, at the PC, during the venue's trading hours, one venue at a tim
 
 The person records the date, the venue, the caps and each step's outcome, with no key, account number
 or order id of the venue, in the venue notes of the connector package.
+
+### 14.6 The account trail (planned, CCR-33-7)
+
+> Planned ([D-128](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. It adds a file and a command and
+> a field to the audit row of sections 1 to 13, so its card carries CCR-33-7 (section 12) before any
+> code.
+
+The Logs view ([Spec 16](16_WEB_UI.md) section 18.43) shows what happened to an account and who did
+it. The order audit already holds the orders; the account events have no record today
+(`ConnectorService.halt`, `resume`, `enable_live` and `disable` only log).
+
+- **Events file.** `<home>/connectors/<connector>-<account>.events.jsonl`, `0600`, one JSON object a
+  line, appended by `ConnectorService` under the account's file lock: `{"v": 1, "at": "<UTC>",
+  "kind": "halt" | "resume" | "enable" | "disable" | "sign_in", "actor": "<actor>", "reason": "<text>"
+  | null}`. `halt` carries its reason; `enable` adds `"caps": {"max_order_value", "max_orders_per_day",
+  "max_notional_per_day", "caps_currency"}`; `sign_in` is a successful `vth connectors auth`. No
+  secret, token, venue account number or venue message is written (D7).
+- **Actor.** `user` (the person at the PC or a terminal), `bot:<id>` (`VT_BOT_ID` is set),
+  `device:<device id>` (the remote gateway, [Spec 30](30_MOBILE_REMOTE.md)), `live` (a live session of
+  step 3) or `export` (`vth export actions confirm`). Audit rows gain the same `actor` key; a row
+  written before CCR-33-7 reads as `actor: null`.
+- **Command.** `vth connectors log <key> [--limit N]` (`vt.connectors.log.v1`, gateway yes, phone
+  no): `{"key", "items": [...], "total"}`, newest first, `--limit` 1 to 500 (default 100). An item is
+  `{"at", "kind", "actor", "client_order_id", "symbol", "side", "order_value", "currency",
+  "price_source", "error", "reason"}`, where the audit gives `kind` `sent` (a `submit` row with
+  `dry_run` false and `sent` true), `dry_run`, `refused` (an `error` and nothing sent) or `cancel`, and
+  the events file gives the five event kinds; fields an item lacks are null. It reads the two files
+  and changes nothing.
+- **Not in the trail.** A strategy switch is read from `strategies history <key>`, whose items carry
+  `by` and `at` ([Spec 40](40_STRATEGIES.md) section 11); the view merges them. A raw file or line number is never
+  shown.
 
 ## 15. More brokers and exchanges (planned, issue #583)
 
