@@ -45,6 +45,54 @@
             "null"
           ]
         },
+        "strategy": {
+          "type": "object",
+          "required": [
+            "name",
+            "version"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "alpha",
+              "weight",
+              "contribution"
+            ],
+            "properties": {
+              "alpha": {
+                "type": "string"
+              },
+              "weight": {
+                "type": "number"
+              },
+              "contribution": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "residual": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "reused": {
           "type": "boolean"
         },

@@ -30,7 +30,9 @@
         "metrics",
         "positions",
         "counts",
-        "events"
+        "events",
+        "members",
+        "residual"
       ],
       "properties": {
         "session": {
@@ -46,7 +48,8 @@
             "config",
             "risk",
             "max_order_value",
-            "max_orders_per_bar"
+            "max_orders_per_bar",
+            "strategy"
           ],
           "properties": {
             "id": {
@@ -88,6 +91,25 @@
                 "integer",
                 "null"
               ]
+            },
+            "strategy": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "name",
+                "version"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": true
@@ -245,6 +267,38 @@
           "items": {
             "type": "object"
           }
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "alpha",
+              "weight",
+              "contribution"
+            ],
+            "properties": {
+              "alpha": {
+                "type": "string"
+              },
+              "weight": {
+                "type": "number"
+              },
+              "contribution": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "residual": {
+          "type": [
+            "number",
+            "null"
+          ]
         }
       },
       "additionalProperties": true

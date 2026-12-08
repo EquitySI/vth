@@ -640,7 +640,9 @@ def _paper_rows(db: Path, start: int, count: int, session: bool = True) -> None:
     with paper.connect(db) as conn:
         if session:
             conn.execute(
-                "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO sessions (id, started_at, alpha, params, profile, feed, interval,"
+                " config, risk, max_order_value, max_orders_per_bar)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     f"s-{start}",
                     "2026-11-27T09:00:00Z",

@@ -144,6 +144,30 @@ def _combine_weights(
     return blend.parse_combine(combine)
 
 
+def refuse_with_strategy(given: dict[str, Any]) -> None:
+    """A version pins its alphas, data, profile and settings: no option may change them."""
+    named = [flag for flag, value in given.items() if value is not None and value != []]
+    if named:
+        raise ConfigError(f"--strategy cannot be used with {', '.join(named)}.")
+
+
+def members_text(result: dict[str, Any]) -> str:
+    """The members of a version's run, with what netting, costs and limits left."""
+    table = render.table(
+        [
+            {
+                "alpha": m["alpha"],
+                "weight": render.pct(m["weight"], signed=False),
+                "contribution": render.pct(m["contribution"]),
+            }
+            for m in result["members"]
+        ],
+        [("alpha", "Alpha", "l"), ("weight", "Weight", "r"), ("contribution", "Contribution", "r")],
+    )
+    rest = render.record([("netting, costs and limits", render.pct(result["residual"]))])
+    return "Members\n" + table + "\n" + rest
+
+
 def add(app: typer.Typer) -> None:
     @cmd(app, "backtest", "vt.backtest.v1", stream=True)
     def backtest(
@@ -151,7 +175,10 @@ def add(app: typer.Typer) -> None:
         alpha: c.Alpha = None,
         source: c.Source = None,
         dataset: c.Dataset = None,
-        profile: c.Profile = "binance_spot",
+        profile: Annotated[
+            str | None,
+            typer.Option("--profile", "-p", help="Market profile id (default: binance_spot)."),
+        ] = None,
         param: c.Param = None,
         start: c.From = None,
         end: c.To = None,
@@ -190,6 +217,14 @@ def add(app: typer.Typer) -> None:
                 "(for example a=0.4,b=0.6).",
             ),
         ] = None,
+        strategy: Annotated[
+            str | None,
+            typer.Option(
+                "--strategy",
+                help="A saved strategy version, NAME@V, on its own data and settings; "
+                "takes --from, --to, --initial-cash.",
+            ),
+        ] = None,
     ) -> Result:
         """Run one backtest and store it."""
         from vector_trading.services import backtest as backtest_service
@@ -200,12 +235,35 @@ def add(app: typer.Typer) -> None:
             from vector_trading.host.combine import label
 
             alpha = label(weights)
+        if strategy is None:
+            profile = profile or "binance_spot"
+        else:
+            refuse_with_strategy(
+                {
+                    "--alpha": alpha if weights is None else None,
+                    "--source": source,
+                    "--combine": combine,
+                    "--dataset": dataset,
+                    "--profile": profile,
+                    "--param": param,
+                    "--symbols": symbols,
+                    "--config": config,
+                    "--risk": risk,
+                    "--sectors": sectors,
+                    "--instruments": instruments,
+                    "--fill-at": fill_at,
+                    "--slippage-bps": slippage_bps,
+                    **{f"--{k.replace('_', '-')}": v for k, v in flags.items()},
+                    "--unsafe-imports": unsafe_imports or None,
+                }
+            )
+            alpha = strategy
         request = c.run_request(
             env,
             alpha=alpha,
             source=source,
             dataset=dataset,
-            profile=profile,
+            profile=profile or "",
             param=param,
             start=start,
             end=end,
@@ -222,10 +280,12 @@ def add(app: typer.Typer) -> None:
         )
         if weights is not None:
             request["combine"] = weights
+        if strategy is not None:
+            request["strategy"] = strategy  # the service fills in what the version pins
         if no_check:
             request["config"]["check"] = False
         request["save"] = not no_save
-        if not request.get("dataset"):
+        if strategy is None and not request.get("dataset"):
             spec = backtest_service.resolve_alpha(env.settings, request)
             backtest_service.require_data(spec, request)
         result = backtest_service.run_backtest(
@@ -258,6 +318,7 @@ def add(app: typer.Typer) -> None:
                 "Metrics\n" + metrics_table(result["metrics"]),
                 ("Rule counts\n" + rules) if rules else "",
                 _events_line(events),
+                members_text(result) if "members" in result else "",
                 "\n".join(["Assumptions", *result["assumptions"]]),
                 f"run {result['run_id'] if result['saved'] else '(not saved)'}",
             )

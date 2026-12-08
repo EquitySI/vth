@@ -180,6 +180,13 @@ def _version_text(document: Mapping[str, Any]) -> str:
     )
 
 
+def _paper_sessions(env: Env) -> list[dict[str, Any]]:
+    """The session of the home's paper state, when it runs a version."""
+    from vector_trading.services import paper
+
+    return paper.version_sessions(paper.default_db(env.settings))
+
+
 def add(app: typer.Typer) -> None:
     @cmd(strategies_app, "fit", "vt.strategies.fit.v1", group="strategies", stream=True)
     def strategies_fit(
@@ -256,7 +263,7 @@ def add(app: typer.Typer) -> None:
         """Every strategy with its newest version."""
         from vector_trading.services.strategies import versions
 
-        document = versions.listing(env.settings, [])
+        document = versions.listing(env.settings, _paper_sessions(env))
         rows = [
             {
                 "name": item["name"],
@@ -294,7 +301,7 @@ def add(app: typer.Typer) -> None:
         """One version of a strategy, where it runs and the list of its versions."""
         from vector_trading.services.strategies import versions
 
-        document = versions.show(env.settings, name, version, [])
+        document = versions.show(env.settings, name, version, _paper_sessions(env))
         text = render.join(
             _version_text(document["version"]),
             "Versions\n"

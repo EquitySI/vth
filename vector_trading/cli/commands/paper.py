@@ -8,6 +8,7 @@ import typer
 
 from vector_trading.cli import metrics_line, render
 from vector_trading.cli.commands import common as c
+from vector_trading.cli.commands.backtests import members_text, refuse_with_strategy
 from vector_trading.cli.runner import Env, Result, cmd
 from vector_trading.errors import ConfigError
 
@@ -50,7 +51,7 @@ def _status_text(data: dict[str, Any]) -> str:
     head = render.record(
         [
             ("session", session.get("id")),
-            ("alpha", session.get("alpha")),
+            ("strategy" if session.get("strategy") else "alpha", session.get("alpha")),
             ("profile", session.get("profile")),
             ("feed", session.get("feed")),
             ("state", data["control_state"] + (" (STOP file)" if data["stop_file"] else "")),
@@ -75,7 +76,8 @@ def _status_text(data: dict[str, Any]) -> str:
         [{"at": e["at"], "code": e["code"]} for e in data["events"]],
         [("at", "At", "l"), ("code", "Event", "l")],
     )
-    return render.join(head, "Positions\n" + positions, "Recent events\n" + events)
+    members = members_text(data) if data["members"] else ""
+    return render.join(head, members, "Positions\n" + positions, "Recent events\n" + events)
 
 
 def add(app: typer.Typer) -> None:
@@ -91,7 +93,10 @@ def add(app: typer.Typer) -> None:
                 help="dataset:ID (replay) or dataset:ID:follow (kept current by data live)."
             ),
         ] = "",
-        profile: c.Profile = "binance_spot",
+        profile: Annotated[
+            str | None,
+            typer.Option("--profile", "-p", help="Market profile id (default: binance_spot)."),
+        ] = None,
         param: c.Param = None,
         start: Annotated[str | None, typer.Option("--from", help="Trade from this bar on.")] = None,
         symbols: c.Symbols = None,
@@ -118,13 +123,38 @@ def add(app: typer.Typer) -> None:
         stop_execution: c.StopExec = None,
         max_drawdown: c.MaxDd = None,
         daily_loss: c.DailyLoss = None,
+        strategy: Annotated[
+            str | None,
+            typer.Option(
+                "--strategy",
+                help="A saved strategy version, NAME@V, in place of --alpha, under its own "
+                "profile and settings.",
+            ),
+        ] = None,
     ) -> Result:
         """Run the alpha on closed bars against the simulated account until stopped."""
         from vector_trading.services import paper, profiles
 
+        flags = {k: v for k, v in locals().items() if k in c._RISK_FLAGS}
         # The profile first, as the run resolves it before it opens the state file; then the
         # caller check of --db, before any feed starts.
-        profiles.get_profile(env.settings, profile, use="paper trading")
+        if strategy is None:
+            profile = profile or "binance_spot"
+            profiles.get_profile(env.settings, profile, use="paper trading")
+        else:
+            refuse_with_strategy(
+                {
+                    "--alpha": alpha,
+                    "--profile": profile,
+                    "--param": param,
+                    "--symbols": symbols,
+                    "--config": config,
+                    "--risk": risk,
+                    "--sectors": sectors,
+                    **{f"--{k.replace('_', '-')}": v for k, v in flags.items()},
+                }
+            )
+            alpha = strategy
         state_db = _named_db(db)
         kind, _, rest = feed.partition(":")
         live_spec = None
@@ -139,13 +169,12 @@ def add(app: typer.Typer) -> None:
                 "current by `vth data live ID`) or live:SOURCE:MARKET:SYMBOLS[:INTERVAL] "
                 "(downloads the recent history and follows the source)."
             )
-        flags = {k: v for k, v in locals().items() if k in c._RISK_FLAGS}
         request = c.run_request(
             env,
             alpha=alpha,
             source=None,
             dataset=dataset,
-            profile=profile,
+            profile=profile or "",
             param=param,
             start=None,
             end=None,
@@ -174,6 +203,7 @@ def add(app: typer.Typer) -> None:
             new_session=new_session,
             db=state_db,
             realtime=mode == "follow",
+            strategy=strategy,
         )
         source = paper.DatasetFeed(
             env.settings, dataset, opts.symbols, opts.start, opts.follow, poll
