@@ -1498,3 +1498,37 @@ def test_a_head_creates_a_bot_without_an_id_only_in_its_department() -> None:
         check_bot(argv, _make_bot())
     with pytest.raises(BotConfirmRequired):
         check_head(argv, head, "research", ["lead"], "remote")
+
+
+# -- generate examples (Spec 18 section 8.3) ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["examples", "generate"],
+        ["examples", "generate", "--force"],
+        ["examples", "status"],
+    ],
+)
+def test_no_bot_head_or_father_runs_an_examples_command(argv: list[str]) -> None:
+    """It creates bots and runs heavy work, which start at the PC."""
+    path = " ".join(argv[:2])
+    root_command()
+    assert path in runner.REGISTRY
+    assert path in FATHER_DENY
+    assert path not in FATHER_ALLOWED | FATHER_CONFIRM | REMOTE_ALLOWED
+    for origin in ("local", "remote", "schedule"):
+        with pytest.raises(BotForbidden):
+            check_father(argv, origin)
+        with pytest.raises(BotForbidden):
+            check_head(argv, _make_bot("lead"), "research", ["analyst"], origin)
+        for access in ("none", "read"):
+            with pytest.raises(BotForbidden):
+                check_bot(argv, _make_bot(platform_access=access), origin=origin)
+
+
+def test_no_scope_table_of_a_bot_or_a_head_holds_an_examples_command() -> None:
+    reader = bot_rules(_make_bot("analyst", platform_access="read"))
+    for table in (PLATFORM_READ, BOT_SELF, reader, head_rules()):
+        assert not [path for path in table if path.startswith("examples")]

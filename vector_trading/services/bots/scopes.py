@@ -501,6 +501,8 @@ FATHER_DENY: frozenset[str] = frozenset(
     {
         "alerts list",
         "alerts read",
+        "examples generate",
+        "examples status",
         "connectors add",
         "connectors auth",
         "connectors enable",

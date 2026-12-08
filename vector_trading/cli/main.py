@@ -26,6 +26,7 @@ from vector_trading.cli.commands import (
     core,
     data,
     departments,
+    examples,
     export,
     live,
     paper,
@@ -201,6 +202,7 @@ connectors.add(app)
 live.add(app)
 exec_.add(app)
 export.add(app)
+examples.add(app)
 plugins.add(app)
 
 

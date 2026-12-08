@@ -609,6 +609,8 @@ COMMANDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "plugins install": (("vector-trading-exec", "--path", "nope"), None),
     "plugins update": (("vector-trading-exec",), None),
     "plugins remove": (("vector-trading-exec",), None),
+    "examples generate": ((), None),
+    "examples status": ((), None),
 }  # fmt: skip
 
 

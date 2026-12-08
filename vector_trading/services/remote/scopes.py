@@ -257,6 +257,8 @@ MOBILE: Mapping[str, Rule] = {
 # Exactly the refused command paths from Spec 30 section 4.2
 REFUSED: frozenset[str] = frozenset(
     [
+        "examples generate",
+        "examples status",
         "connectors add",
         "connectors auth",
         "connectors enable",
