@@ -544,6 +544,11 @@ only where listed.
 > Amended by [Spec 31](31_BOT_MODE.md) section 9.1 (bots and departments rows) and by [Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 11.1 (`bots schedules list`, `show`, `runs`, `pause`, `resume`, `run`, `status`).
 >
 > Amended by CCR PHN-01 (issue #385, owner decision 2026-11-27): the `update check` and `update install` rows (the app's Settings "Update PC" control, which sends `update check --force` and `update install --force --ndjson`) and the eight `connectors` read rows (the Connectors tab, [Spec 33](33_LIVE_CONNECTORS.md) D11). Every other `connectors` command stays in 4.2. What these rows send off the PC is in section 7.
+>
+> Amended by [Spec 40](40_STRATEGIES.md) section 10.4 (planned, issue #583): the five `runs` rows keep
+> a strategy fit and a holdout look off the phone. `runs list` leaves out the run kinds
+> `strategy_fit` and `strategy_holdout`, and `runs show`, `series`, `steps` and `compare` answer
+> such a run as an unknown id.
 
 ### 4.2 Refused commands
 
@@ -2634,7 +2639,9 @@ The PC sends nothing on its own; a client asks.
 | `examples_done` | `vth examples generate` ends after running its steps ([Spec 18](18_AGENT_SKILL_AND_SETUP.md) section 8) | `info`, or `warning` when a step failed | `examples` | `/` |
 
 A run that ends `cancelled` raises nothing: a person cancelled it. The runs that `vth examples
-generate` makes raise no run alert; its one `examples_done` alert stands for them.
+generate` makes raise no run alert; its one `examples_done` alert stands for them. A strategy fit
+and a holdout look (run kinds `strategy_fit` and `strategy_holdout`) raise no run alert either: the
+phone reads no fit ([Spec 40](40_STRATEGIES.md) section 10.4).
 
 The three severities: `info` is for the record, `warning` asks a person to look when they can, and
 `critical` means that trading stopped or a session died and a person must act. Every client shows

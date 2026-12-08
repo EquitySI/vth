@@ -513,6 +513,21 @@ defaults (section 12).
 None of these commands joins the `mobile` scope, and none can be acted on over the live export
 ([Spec 38](38_LIVE_EXPORT.md)).
 
+A fit and a look are runs (9.1), and the `runs` commands of the `mobile` scope keep them off the
+tablet and the phone (owner, 2026-12-08). When a call's origin is `remote`, a paired device's call
+through the gateway in remote mode or a `vth` call of a chat turn that a paired device started
+(`VT_BOT_ORIGIN`, [Spec 31](31_BOT_MODE.md) section 5.3):
+
+- `runs list` leaves out the kinds `strategy_fit` and `strategy_holdout`, also when `--kind` names
+  one, and its `total` and pages count without them;
+- `runs show`, `runs series`, `runs steps` and `runs compare` answer a run of either kind as they
+  answer an unknown id (`STORE_ERROR`, "run '<id>' was not found").
+
+Neither kind raises a run alert ([Spec 30](30_MOBILE_REMOTE.md) section 14.2). On any other origin a
+bot reads them as the table says, and the live export, which is not the phone, lists them in its
+`runs` topic ([Spec 38](38_LIVE_EXPORT.md) section 3.1). What a harness runs outside these commands
+is not filtered ([Spec 31](31_BOT_MODE.md) section 4.2).
+
 ## 11. Commands and schemas
 
 ### 11.1 Commands
@@ -976,6 +991,11 @@ home's settings, and the build's tests check the rules, not that these values ar
   switch takes effect at the next decision bar and is deferred by an open order; roll back; `--alpha`
   refused on an assigned account; a refit's shadow stage; the history is only inserted; a bot and the
   `mobile` scope are refused `strategies assign`, and a bot `strategies list`, `show` and `history`.
+- **Python** (`tests/cli/test_runs_phone.py`): with a backtest, a fit and a look stored, under the
+  `remote` origin (the gateway in remote mode, and a `vth` process with `VT_BOT_ORIGIN=remote`)
+  `runs list` shows and counts only the backtest, and nothing with `--kind strategy_fit`;
+  `runs show`, `series`, `steps` and `compare` answer the fit and the look as unknown ids; the local
+  origin lists and shows all three; a fit and a look that end raise no run alert (10.4).
 - **Determinism**: a fit run twice gives identical documents and series.
 - **Screens**: [Spec 16](16_WEB_UI.md) section 20 for S-39 to S-42, with the examples of sections 18.36
   to 18.39 as mock data.
@@ -1004,6 +1024,7 @@ home's settings, and the build's tests check the rules, not that these values ar
   the next decision bar without open orders, and can be rolled back.
 - [ ] One set of orders per bar for a version; per-member contributions and the residual add up to
   the total return.
+- [ ] No fit or look reaches the tablet or the phone through `runs` or an alert (10.4).
 
 ## 17. Tasks
 
