@@ -5,7 +5,8 @@ Makes a temporary home, seeds it (the sample dataset, one backtest of ``sample_m
 bot ``analyst-e2e``), and turns every chat harness off except a fake ``claude`` that answers with
 the prompt word it received. It builds the UI, starts ``vth serve`` on a free loopback port and
 runs the given Playwright specs with ``VT_E2E_URL``. The server and the home are removed at the
-end, so no state of this computer is read or changed.
+end, so no state of this computer is read or changed. The server's web requests go to a closed
+loopback port, so a run sends nothing from it to the internet.
 
 Run from the repository root with the project venv: ``make web-e2e`` runs every spec of
 ``web/e2e``. Pass spec files to run only those: ``make web-e2e SPECS="e2e/dock.spec.ts"``.
@@ -37,6 +38,8 @@ WEB = ROOT / "web"
 
 #: The bot the dock specs talk to; it uses the fake ``claude`` harness.
 E2E_BOT_ID = "analyst-e2e"
+#: A closed loopback port, the proxy of the server under test.
+NO_NETWORK = "http://127.0.0.1:9"
 
 FAKE_HARNESS = '''#!@PYTHON@
 """Fake claude CLI for the web E2E check: stream-json that echoes the prompt word."""
@@ -81,6 +84,15 @@ def _env() -> dict[str, str]:
     return env
 
 
+def _server_env() -> dict[str, str]:
+    """``_env`` with every web request that leaves this computer refused."""
+    env = _env()
+    for name in ("http_proxy", "https_proxy", "all_proxy"):
+        env[name] = env[name.upper()] = NO_NETWORK
+    env["no_proxy"] = env["NO_PROXY"] = "127.0.0.1,localhost"
+    return env
+
+
 def _cli(home: Path, *args: str, timeout: float = 180.0) -> dict[str, Any]:
     argv = [sys.executable, "-m", "vector_trading.cli.main", *args, "--home", str(home), "--json"]
     result = subprocess.run(  # noqa: S603 - argv is built here, not user input
@@ -115,15 +127,16 @@ def _prepare_home(home: Path) -> None:
     print("  backtest sample_momentum")
     _cli(home, "backtest", "--alpha", "sample_momentum", "--dataset", "sample_panel")
 
-    # Only the fake harness may run: every real chat CLI on this computer is turned off.
-    for name in sorted(KNOWN_DRIVERS):
-        if name != "claude":
-            _cli(home, "chat", "harnesses", "set", name, "--disable")
     fake = home / "fake_claude.py"
     fake.write_text(FAKE_HARNESS.replace("@PYTHON@", sys.executable), encoding="utf-8")
     fake.chmod(0o755)
+    # Only the fake may run. A harness that is only turned off keeps its real program, which the
+    # server still starts to list its models, so every other harness gets the fake and is turned off.
     # Choosing a harness program works only on a person's own terminal (Spec 29), so the script
-    # writes the setting through the service, as the tests do.
+    # writes the settings through the service, as the tests do.
+    for name in sorted(KNOWN_DRIVERS):
+        if name != "claude":
+            update_harness_config(get_config_path(home), name, path=str(fake), enabled=False)
     info = update_harness_config(get_config_path(home), "claude", path=str(fake), enabled=True)
     if info.status != "ready":
         raise E2EFailure("the fake claude harness is not ready")
@@ -195,7 +208,7 @@ def run(specs: list[str], *, keep: bool) -> int:
                     str(home),
                 ],
                 cwd=ROOT,
-                env=_env(),
+                env=_server_env(),
                 stdout=out,
                 stderr=out,
                 start_new_session=True,
