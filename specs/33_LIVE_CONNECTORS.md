@@ -15,11 +15,12 @@
 Paper trading ([Spec 15](15_PAPER_TRADING.md)) never sends an order anywhere. This spec adds **live and
 sandbox execution** through one normalized adapter, the `Connector`, so that the paper engine, the
 one-shot live run and the CLI share one contract and one test suite. Core ships the contract, the
-registry, four fake connectors (three registered) and the sandbox half of every venue that has a
-sandbox ([Spec 34](34_SANDBOX_LIVE_SPLIT.md)); the live half of a venue is a separate package discovered
-through an entry point.
+registry, four fake connectors (three registered) and the sandbox connector, `<venue>-sandbox`, of
+every venue that has a sandbox ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 12); the live connector of a
+venue, `<venue>`, ships in a separate package discovered through an entry point. A venue connector
+serves one environment: an account takes it and is never promoted.
 
-Non-goals: no live half in core; no autonomous in-engine trading loop (a later card, D12); no order type
+Non-goals: no live connector in core; no autonomous in-engine trading loop (a later card, D12); no order type
 beyond `MARKET` and `LIMIT`; no venue streams or webhooks (polling with `fills_since` reconciles); no
 order routing across venues; no order entry or credential entry on mobile.
 
@@ -482,6 +483,12 @@ Exit code 5 means "retryable": exit 3 keeps meaning "a check failed" and 4 "canc
 ([docs/cli/01_conventions.md](../docs/cli/01_conventions.md) section 5). A message says what is wrong and
 what to do, and never contains a credential value.
 
+For a venue's own ids the message of `CONNECTOR_ENVIRONMENT_UNAVAILABLE` names the connector to use or
+the distribution to install ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 5). A `LIVE` account added over
+a name that holds a sandbox's records is `CONNECTOR_CONFIG` with `details.field = "account"` (Spec 34
+section 12). A sandbox connector's request to any other host is `CONNECTOR_CONFIG` with
+`details.field = "base_url"`, before a socket opens (Spec 34 section 12.5).
+
 ## 7. Registry (`registry.py`)
 
 | Function | Rule |
@@ -695,13 +702,18 @@ output.
 - [ ] `pytest tests/python/test_connector_contract.py -q` passes for `fake`, `fake-otp`,
   `fake-shared` and `fake-no-echo`, and `pytest tests/python/test_venue_halves.py -q` passes each
   core sandbox half.
-- [ ] With the core halves, `describe_all()` ids are exactly `binance`, `bybit`, `dnse`, `fake`,
-  `fake-otp`, `fake-shared` and `okx`: the three fakes serve both environments (`side: "core"` for
-  each half); `binance`, `okx`, `dnse` and `bybit` are SANDBOX-only until their LIVE half is
-  installed from the external package ([Spec 34](34_SANDBOX_LIVE_SPLIT.md) section 9;
-  `tests/python/test_venue_halves.py::test_describe_all_lists_the_three_fakes_and_three_core_halves`).
-  With no venue installed the ids are exactly `fake`, `fake-otp` and `fake-shared`, each with two
-  `halves` entries.
+- [ ] With only core installed, `describe_all()` ids are exactly `binance`, `binance-sandbox`,
+  `bybit`, `bybit-sandbox`, `dnse`, `dnse-sandbox`, `fake`, `fake-otp`, `fake-shared`, `okx`,
+  `okx-sandbox` and `ssi`: the three fakes are `kind: "test"` and serve both environments
+  (`side: "core"` for each half), each `<venue>-sandbox` is `SANDBOX` only, and each `<venue>` is
+  `installed: false` with its `install` until the package is installed
+  (`tests/python/test_venue_halves.py::test_describe_all_lists_the_fakes_the_sandbox_halves_and_the_live_ids`
+  and `::test_every_core_venue_connector_serves_sandbox_only_and_says_so`).
+- [ ] An account made before the sandbox connectors keeps its files, and a repeated
+  `client_order_id` answers `duplicate: true` with no order request
+  (`tests/python/test_connector_service.py::test_an_account_made_before_the_split_never_sends_an_id_twice`);
+  a sandbox connector's request to any other host is refused before a socket opens
+  (`tests/python/test_venue_halves.py::test_a_request_to_any_other_host_is_refused_before_a_socket_opens`).
 - [ ] `resolve(id, env)` never returns a class that does not serve `env`; two classes on one
   `(id, env)` key fail `discover()` naming both modules (C15).
 - [ ] Behaviour 27: a half that redefines `sign` fails, and a half that overrides `submit` passes all

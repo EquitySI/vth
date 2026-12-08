@@ -39,54 +39,55 @@ behaviours 27 and 28.
 
 | ID | Decision |
 |---|---|
-| D13 | **Core ships the sandbox half of every venue that has one; an external package ships the live half; each venue is written once.** A venue is one core `<V>Base` whose `wire.py` owns signing, parsing, status mapping, the error table and the fills cursor. A half declares only what differs by environment. The mapping is written once in core; the half is written once per environment and owns any behaviour that differs (section 6). The registry keys a class by `(id, Environment)` (C15). |
+| D13 | **Core ships the sandbox half of every venue that has one; an external package ships the live half; each venue is written once.** A venue is one core `<V>Base` whose `wire.py` owns signing, parsing, status mapping, the error table and the fills cursor. A half declares only what differs by environment. The mapping is written once in core; the half is written once per environment and owns any behaviour that differs (section 6). The registry keys a class by `(id, Environment)` (C15). Each half is a connector of its own: `<venue>-sandbox` in core, `<venue>` in the package ([D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 12). |
 
 D13 replaces D3 of Spec 33. D3's "no venue in core" is false from CNX-02b onward; its intent — one
 implementation per venue and a network-free `make check` — survives in the half rule. **C13 stays**:
 host tables and sandbox markers are unchanged.
 
-### 2.1 Two implementations, one id
+### 2.1 Two implementations, two ids (D-115)
 
-- **Same id.** The registry maps `(id, Environment) -> class` (C15). `register(cls)` writes one key per
-  entry of `cls.capabilities.environments`; registering the same class again is a no-op.
+- **One environment each.** The registry maps `(id, Environment) -> class` (C15). `binance-sandbox`
+  registers `(binance-sandbox, SANDBOX)` and the package registers `(binance, LIVE)`. Registration
+  refuses a venue class that declares two environments, or whose id does not end with `-sandbox`
+  exactly when it serves `SANDBOX` (section 12.2). `register(cls)` writes one key per entry of
+  `cls.capabilities.environments`, which only a test connector (`fake`, `fake-*` on the fakes' base)
+  has two of; registering the same class again is a no-op.
 - **Order.** Built-ins, then entry points of group `vector_trading.connectors` sorted by name, then
   `VT_CONNECTORS`. Order never picks a winner between classes; it only fixes which module an error names
   first.
-- **Both installed, disjoint environments.** `resolve("binance", SANDBOX)` is the core half;
-  `resolve("binance", LIVE)` is the external half. Each class serves only its own environment.
-- **Overlap** (an external package that still declares both environments next to the core half):
-  `discover()` raises `CONNECTOR_CONFIG` naming both modules, the key and the fix ("upgrade the
-  package"). Silence would leave a dead copy inside one process, so the failure is loud on purpose.
+- **Overlap** (two classes on one key): `discover()` raises `CONNECTOR_CONFIG` naming both modules,
+  the key and the fix ("upgrade the package"). Silence would leave a dead copy inside one process, so
+  the failure is loud on purpose. An older package that registers a venue id for `SANDBOX` is refused
+  by the id rule with the same fix.
 - **Only one installed.** The missing environment raises `ConnectorEnvironmentUnavailable`, code
   `CONNECTOR_ENVIRONMENT_UNAVAILABLE` (C16), with `details: {connector_id, environment, served,
   install}`. `served` is the sorted list of environments the id does serve; `install` is the
-  distribution that ships the half, taken from the data table `venues.KNOWN_HALVES`, or `null`.
+  distribution that ships the live connector, taken from the data table `venues.KNOWN_LIVE`, or `null`.
 - **A LIVE account never gets a sandbox class.** `ConnectorService.add_account`,
   `ConnectorService._connector` and `registry.get` resolve `(id, document.environment)`; the
   `Connector` constructor keeps its fence: a `config.environment` outside
   `capabilities.environments` raises `CONNECTOR_ENVIRONMENT_UNAVAILABLE` with `served` naming the
   class's own environments. Refusing at `add` is zero network. Three checks serve one rule because the
   class chosen at `add`, at `get` and at construction must agree.
-- **Rejected: distinct ids (`binance-sandbox`).** Cost: promoting an account to live renames
-  `<connector>:<account>`, which orphans the credential file, the halt file and the order audit, and
-  changes the D9 id prefix `<connector>-<account>-...`, so a rerun after promotion repeats nothing and
-  double-sends. It also needs a second guard for "LIVE account pointed at the sandbox id", and it
-  contradicts D6 (environment is an account attribute) and the epic's done-line. Same id wins.
+- **Replaced: one id with two halves.** Its reason against distinct ids was that promoting an account
+  renames `<connector>:<account>` and orphans the credential file, the halt file and the audit. No
+  account is promoted now (section 12.2), and an account made before the split keeps its name through
+  a fixed alias (section 12.4), so nothing is renamed.
 
 ### 2.2 Surfaces (C17)
 
-`describe_all()` returns one row per id. The row's descriptor fields come from the core half when the
-id has one, else from the external half; `capabilities.environments` is the union of the halves. Halves
-of one id must agree on `name`, `description`, `fields`, `auth_steps` and every capability except
+`describe_all()` returns one row per id, and one for each live connector of `venues.KNOWN_LIVE` that
+is not installed. A venue row has one half; only the fakes have two. The row's descriptor fields come
+from the core half when the id has one, else from the external half; `capabilities.environments` is
+the union of the halves. Halves of one id must agree on `name`, `description`, `fields`, `auth_steps` and every capability except
 `environments`; a disagreement is `CONNECTOR_CONFIG` naming both modules and the attribute. Each row
 gains:
 
 ```json
 "halves": [
   {"environment": "SANDBOX", "side": "core",
-   "module": "vector_trading.connectors.venues.okx.sandbox", "version": "1.0.0"},
-  {"environment": "LIVE", "side": "external",
-   "module": "the_installed_package.okx.live", "version": "1.4.0"}
+   "module": "vector_trading.connectors.venues.okx.sandbox", "version": "1.0.0"}
 ]
 ```
 
@@ -98,6 +99,12 @@ decides, not how the class was loaded, so a test half loaded through `VT_CONNECT
 `vth connectors doctor` gains a `half` check: which module answered for the account's environment, and
 whether it is the class `describe_all()` reports for that key. The additive field changes
 `vt.connectors.list.v1`, `.show.v1` and `.doctor.v1` (C17); no existing key changes.
+
+Each row also gains `kind`, `venue`, `installed` and `install` (section 12.3). A row of a connector
+that is not installed carries every key, empty where only the package could say (`version`, `fields`,
+`auth_steps`, `halves`). `vth connectors list` shows kind, venue and installed, and `show` also what to
+install. For an account made before the split, `vth connectors doctor` adds the `legacy` check
+(section 12.4).
 
 ## 3. Half declaration (C14)
 
@@ -124,19 +131,24 @@ checklist asks for the venue's host table to be quoted from its documentation.
 
 | Function | Rule |
 |---|---|
-| `register(cls)` | Validates the class as today, then writes one key `(cls.id, env)` per entry of `cls.capabilities.environments`. The same class on a key it already owns is a no-op. A different class on any of those keys is `CONNECTOR_CONFIG` naming both modules, the key and the fix. |
+| `register(cls)` | Validates the class, the id rule of section 12.2 included, then writes one key `(cls.id, env)` per entry of `cls.capabilities.environments`. The same class on a key it already owns is a no-op. A different class on any of those keys is `CONNECTOR_CONFIG` naming both modules, the key and the fix. |
 | `discover()` | Built-ins, then entry points of group `vector_trading.connectors` sorted by name, then `VT_CONNECTORS`; returns `dict[tuple[str, Environment], type[Connector]]`. Idempotent. A broken entry point names its package, never `ImportError`. |
-| `resolve(id, environment)` | The class on that key; a missing key raises `ConnectorEnvironmentUnavailable` (C16) when the id is known in another environment, and `ConnectorNotFound` listing the known ids when it is known nowhere. The returned class is guaranteed to advertise `environment` in `capabilities.environments`. |
-| `get(id, config)` | `resolve(config.connector_id, config.environment)`, then build the instance. The no-config form is introspection only: it resolves `(id, SANDBOX)` when that key exists, else the id's only environment. |
-| `describe_all()` | One row per id, sorted, with `halves` (section 2.2). |
+| `resolve(id, environment)` | The class on that key; a missing key raises `ConnectorEnvironmentUnavailable` (C16) when the id is a venue's (`KNOWN_LIVE`) or is known in another environment, and `ConnectorNotFound` listing the known ids otherwise. The returned class is guaranteed to advertise `environment` in `capabilities.environments`. It never follows the alias. `resolve_in` is the same over a given class map. |
+| `resolve_account(id, environment)` | The class of a **stored account document**, and the only place the alias of section 12.4 applies: a venue id with `SANDBOX` gets the venue's core sandbox class under its old id. Anything else resolves as `resolve` does. |
+| `default_environment(id)` | The environment a connector gives a new account: the one it serves (`SANDBOX` for a fake), `LIVE` for a venue id that is not installed, else `ConnectorNotFound`. |
+| `get(id, config)` | `resolve(config.connector_id, config.environment)`, then build the instance. The no-config form is introspection only and uses `default_environment`. |
+| `describe_all()` | One row per id, sorted, with `halves` and the fields of section 12.3. |
+| `fill_venue(id)` | The venue whose fill-claim rules an account follows (Spec 33 section 5.7): a core sandbox connector's venue, read from `LEGACY_SANDBOX` and never cut from the id; any other id unchanged. |
 
 Callers that change with the key:
 
 | Caller | Change |
 |---|---|
-| `ConnectorService._connector_class` | Takes `(connector_id, environment)`; `_document`, `_view`, `_connector`, `_authenticated` and `add_account` pass `document.environment`. |
+| `ConnectorService._connector_class` | `resolve_account(connector_id, environment)`; `_document`, `_view`, `_connector` and `_authenticated` pass `document.environment`. |
+| `ConnectorService.add_account` | `resolve_in`, never the alias; with no environment given it takes `default_environment`. |
 | `ConnectorService._connector` | Resolves with the document's environment, so a cached connector from the other environment is dropped first (as today) and cannot answer. |
-| `vector_trading/cli/commands/connectors.py` | `_classes()` groups by id for `list`/`show`; an account command resolves `(id, document.environment)`. |
+| `vector_trading/cli/commands/connectors.py` | `_classes()` groups by id for `list`/`show`; `add` resolves strictly; an account command uses `resolve_account(id, document.environment)`. |
+| `vector_trading/cli/commands/export_act.py` | A grant reads the account's `tifs` through `resolve_account`. |
 | `vector_trading/server/routes/connectors.py` | The same resolution for every account route; a route that builds a class from an id alone is removed. |
 
 `get_account`, `accounts` and every read path keep working when only one half is installed: they use
@@ -149,17 +161,21 @@ the document's environment, so the error, when it comes, names the missing half 
 | `ConnectorEnvironmentUnavailable` | `CONNECTOR_ENVIRONMENT_UNAVAILABLE` | 1 | 422 | `connector_id`, `environment`, `served` (sorted `list[str]`), `install` (distribution name or `null`) |
 
 - The message says which half is missing, which environments the id serves and what to install when
-  `install` is non-null: "connector 'binance' has no LIVE half; it serves SANDBOX. Install
-  `<distribution>` for LIVE or add a SANDBOX account."
+  `install` is non-null. For a venue's own ids it names the connector to use: "connector 'binance'
+  serves LIVE, not SANDBOX; for a test account use 'binance-sandbox'.", "connector 'binance-sandbox'
+  serves SANDBOX, not LIVE; for a live account use 'binance'." or "connector 'binance' is not
+  installed. Install 'vector-trading-connectors' at the PC's terminal for LIVE, or use
+  'binance-sandbox' for a test account."
 - The error is raised by `resolve`, by `get`, by `add_account` and by the `Connector` constructor. All
   four carry the same `details`; only the message's first clause differs ("no LIVE half" versus
-  "class ... serves SANDBOX only"). An id with no half at all is `CONNECTOR_NOT_FOUND`, not this error.
+  "class ... serves SANDBOX only"). An unknown id is `CONNECTOR_NOT_FOUND`, not this error; a venue
+  id of `KNOWN_LIVE` is known even when its package is not installed.
 - `served` is computed from the registry, except at the constructor fence, where it is the class's own
-  `capabilities.environments`.
-- `install` is a **data** lookup: `venues.KNOWN_HALVES[id][environment]`. The module that holds the
-  table imports nothing from the distribution; with nothing installed, the hint still names it
-  (section 11). The table's values are fixed in code, not in this spec, so this spec names no external
-  package.
+  `capabilities.environments`. For a live connector that is not installed it is empty when `LIVE` was
+  asked for and `["LIVE"]` when `SANDBOX` was.
+- `install` is a **data** lookup: `venues.KNOWN_LIVE[id]` for `LIVE`, else `null`. The module that
+  holds the table imports nothing from the distribution; with nothing installed, the hint still names
+  it (section 11).
 - The CLI and API report `error.code`, not the class name (Spec 33 section 6). `vth connectors list`,
   `show` and `doctor` name the half that answered; a missing half is never rendered as an empty row.
 
@@ -273,8 +289,8 @@ tracker). No invented sub-cards:
    the contract suite is green for the fakes; `describe_all()` still lists exactly `fake`, `fake-otp`
    and `fake-shared`; two classes on one key fails loudly.
 3. **CNX-02b** — core: the three sandbox halves and their `wire.py` / `base.py` / fixtures. Proof: each
-   sandbox half passes `ConnectorContract`; `vth connectors add binance:a --env live` raises the named
-   error with zero network.
+   sandbox half passes `ConnectorContract`; `vth connectors add binance --account a --env live` raises
+   the named error with zero network.
 4. **CNX-03** — core: the template, renderer and mutation test. It lands **after CNX-02a and before
    CNX-04**, so the external PR renders from the final template. Proof: section 7's mutation test.
 5. **CNX-04** (card 20 in the external package's tracker) — **one** PR merged right after CNX-02b:
@@ -293,8 +309,15 @@ grep -rn --exclude='test_*.py' "testnet\|openapi-uat\|x-simulated-trading\|hmac"
 ```
 
 is empty. The grep leaves out test modules: their independent HMAC vectors check core's signing and
-stay. A second reviewer check: `vth connectors show binance` prints a core SANDBOX line and an
-external LIVE line from the installed packages, at one `CONTRACT_REVISION`.
+stay. A second reviewer check: `vth connectors show binance-sandbox` prints a core SANDBOX line and
+`show binance` an external LIVE line from the installed packages, at one `CONTRACT_REVISION`.
+
+**The move to two ids (D-115).** Core renames its sandbox connectors to `<venue>-sandbox`; their class
+names and module paths stay, so a package still imports its base and wire. The package's live classes
+keep the venue id and declare `LIVE` only. No account is migrated: an account document written before
+the move (a venue id with `SANDBOX`) is served through `LEGACY_SANDBOX` (section 12.4) and keeps its
+credential file, send journal, audit, halt file, fill journal and order id prefix. A script that ran
+`vth connectors add binance --env sandbox` now adds `binance-sandbox`.
 
 CNX-02a/02b and CNX-03 own disjoint files: CNX-02a/02b own `venues/**`, `registry.py` and
 `contract.py`; CNX-03 owns `docs/venue-template/**`, `scripts/render_venue_template.py`,
@@ -341,6 +364,7 @@ and that `quote()` returns `None`; the runtime's `EXEC_NO_QUOTE` is the refusal 
 | CCR-34-1 | The Python carve-out widens from the connector contract to `vector_trading/connectors/venues/`: wire mapping only, no risk, accounting or market rule. | [Spec 19](19_CODING_RULES.md) section 3 |
 | CCR-34-2 | Sandbox halves are Python in core under `connectors/venues/`; the live half is an external package; the alpha-host seam keeps the same boundaries. | [Spec 25](25_RUST_CORE_AND_PYTHON_BINDING.md) section 7 |
 | D3 replaced | Spec 33's "no venue in core" becomes D13; section 1, the error table, the registry, the suite count and the checklist follow. | [Spec 33](33_LIVE_CONNECTORS.md) sections 1, 2, 6, 7, 9, 10, 13 |
+| CCR-34-3 | [D-115](24_DECISIONS_AND_OPEN_QUESTIONS.md), section 12: a venue's sandbox connector is `<venue>-sandbox` and serves `SANDBOX` only; the venue id is the live connector. Registration enforces the id rule; `KNOWN_HALVES` becomes `KNOWN_LIVE`; connector rows gain `kind`, `venue`, `installed` and `install`; old accounts resolve through `LEGACY_SANDBOX`; a sandbox base refuses any other host before a socket opens; a `LIVE` account is refused over a sandbox's records. | Sections 2, 4, 5, 9 and 12; [Spec 33](33_LIVE_CONNECTORS.md) sections 1, 6, 13 |
 
 Checklist:
 
@@ -443,6 +467,12 @@ the order id prefix stay as they are, so no order can be sent twice. `vth connec
 convenient"). A new account cannot use the alias: `vth connectors add binance --env sandbox` is refused
 with the id to use. Rejected: renaming old accounts (it orphans the credential file, the halt file and
 the audit and changes the order id prefix, the reasons section 2.1 gave against distinct ids).
+
+Removing an account keeps its send journal and audit, so `add_account` refuses a `LIVE` account whose
+name already holds a sandbox's records, or records whose environment cannot be told (an unreadable or
+damaged file, an audit row that does not say `LIVE`, a journal id with no `LIVE` send in the audit),
+with `CONNECTOR_CONFIG` on field `account`: pick another account name. A live account's own records do
+not refuse it, and no file is moved or deleted.
 
 ### 12.5 Safety: a sandbox connector never reaches a real account
 
