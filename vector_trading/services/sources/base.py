@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import INTERVAL_SECONDS as INTERVAL_SECONDS  # re-exported
 from vector_trading.intervals import STORED as STORED  # re-exported
@@ -17,6 +18,11 @@ from vector_trading.product import PUBLIC_REPOSITORY
 from vector_trading.version import __version__
 
 USER_AGENT = f"vth/{__version__} (research; +https://github.com/{PUBLIC_REPOSITORY})"
+
+#: The Vietnamese markets: their time zone and the end of the last session of their profiles.
+#: UPCOM trades until 15:00, the other markets until 14:45.
+VN_TIMEZONE = "Asia/Ho_Chi_Minh"
+VN_CLOSE, VN_UPCOM_CLOSE = "14:45", "15:00"
 
 
 @dataclass(frozen=True)
@@ -35,6 +41,7 @@ class Market:
     description: str = ""
     profile: str | None = None  # the built-in profile that fits this market
     suffix: str = ""  # added to a symbol to name its instrument when markets share symbols
+    close: str = "24:00"  # when its trading day ends: ``HH:MM`` in ``timezone``
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -51,6 +58,15 @@ class Market:
             "profile": self.profile,
             "suffix": self.suffix,
         }
+
+
+def daily_end(day: date, timezone: str, close: str) -> datetime:
+    """The end in UTC of the daily bar of ``day``: the close of that day, ``HH:MM`` in
+    ``timezone`` (``24:00`` is the midnight that ends the day)."""
+    if close == "24:00":
+        day, close = day + timedelta(days=1), "00:00"
+    utc = _core.schedule_local_to_utc(f"{day.isoformat()}T{close}:00", timezone)
+    return datetime.fromisoformat(utc.replace("Z", "+00:00"))
 
 
 @dataclass(frozen=True)

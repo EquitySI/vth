@@ -1,5 +1,6 @@
 """``sources``, ``data`` (datasets), ``ohlcv`` (the bar store): Spec 28 section 4.2."""
 
+import contextlib
 import json
 from pathlib import Path
 from typing import Annotated, Any
@@ -9,7 +10,7 @@ import typer
 from vector_trading.cli import render
 from vector_trading.cli.commands import common as c
 from vector_trading.cli.runner import Env, Result, cmd
-from vector_trading.errors import ConfigError
+from vector_trading.errors import ConfigError, DataError
 
 sources_app = typer.Typer(help="Data sources: markets, groups and symbols.", no_args_is_help=True)
 data_app = typer.Typer(help="Datasets: download, list, query, merge.", no_args_is_help=True)
@@ -74,6 +75,14 @@ def parse_renames(items: list[str] | None) -> dict[str, str | dict[str, str]] | 
             f"--rename gives {', '.join(both)} a prefix and a symbol map. Use one of them."
         )
     return {**prefixes, **maps} or None
+
+
+def _venues_text(info: dict[str, Any]) -> str:
+    """The venues of a dataset in words, as the list shows them."""
+    if info.get("kind") == "sample":
+        return "Generated sample"
+    venues = info.get("venues") or []
+    return ", ".join(f"{v['source']} {v['market']}" for v in venues) or "Unknown venue"
 
 
 def add(app: typer.Typer) -> None:
@@ -173,6 +182,8 @@ def add(app: typer.Typer) -> None:
                 "start": (r.get("start") or "")[:10],
                 "end": (r.get("end") or "")[:10],
                 "source": r.get("source"),
+                "kind": r.get("kind"),
+                "venues": _venues_text(r),
                 "valid": r.get("valid"),
             }
             for r in rows
@@ -187,6 +198,8 @@ def add(app: typer.Typer) -> None:
                 ("start", "Start", "l"),
                 ("end", "End", "l"),
                 ("source", "Source", "l"),
+                ("kind", "Kind", "l"),
+                ("venues", "Venues", "l"),
                 ("valid", "Valid", "l"),
             ],
         )
@@ -194,13 +207,19 @@ def add(app: typer.Typer) -> None:
 
     @cmd(data_app, "show", "vt.data.show.v1", group="data")
     def data_show(env: Env, dataset_id: str) -> Result:
-        """Show one dataset: facts, columns and how it was downloaded."""
-        from vector_trading.services import catalog, data, downloads
+        """Show one dataset: facts, venues, columns and how it was made."""
+        from vector_trading.services import catalog, data, dataset_meta
 
         info = data.dataset_info(env.settings, dataset_id)
         columns = catalog.columns(env.settings, dataset_id)
-        meta = downloads.read_meta(env.settings, dataset_id)
-        out = {**info, "columns": columns, "recipe": meta}
+        path = data._path(env.settings, dataset_id)
+        meta = None  # a file without a sidecar has no recorded recipe
+        if dataset_meta.sidecar_path(path).is_file():
+            with contextlib.suppress(DataError):  # ``problems`` of ``info`` says why
+                meta = dataset_meta.load(path)
+        instruments = meta["instruments"] if meta else []
+        out = {**info, "columns": columns, "instruments": instruments, "recipe": meta}
+        request = ((meta or {}).get("origin") or {}).get("request")
         head = render.record(
             [
                 (k, info.get(k))
@@ -214,16 +233,16 @@ def add(app: typer.Typer) -> None:
                     "fingerprint",
                     "source",
                     "market",
+                    "kind",
                 )
             ]
+            + [("venues", _venues_text(info))]
         )
         text = render.join(
             head,
             "Symbols\n  " + ", ".join(info.get("symbols") or [])[:300],
             "Columns\n" + render.table(columns, [("name", "Name", "l"), ("dtype", "Type", "l")]),
-            ("Download request\n" + render.record(list((meta.get("request") or {}).items()), 2))
-            if meta
-            else "",
+            ("Download request\n" + render.record(list(request.items()), 2)) if request else "",
         )
         return Result("vt.data.show.v1", out, text)
 
@@ -429,6 +448,14 @@ def add(app: typer.Typer) -> None:
         base64_input: Annotated[
             bool, typer.Option("--base64", help="Standard input is base64 text (browsers).")
         ] = False,
+        venue_source: Annotated[
+            str | None,
+            typer.Option("--source", help="Source id of the bars, such as 'binance'."),
+        ] = None,
+        venue_market: Annotated[
+            str | None,
+            typer.Option("--market", help="Market id of the bars, such as 'spot-usdt'."),
+        ] = None,
     ) -> Result:
         """Add a Parquet or CSV panel file to the datasets after validating it."""
         import base64
@@ -452,7 +479,7 @@ def add(app: typer.Typer) -> None:
             if not path.is_file():
                 raise ConfigError(f"file '{path}' does not exist.")
             content, name = path.read_bytes(), filename or path.name
-        info = data.save_upload(env.settings, dataset_id, name, content)
+        info = data.save_upload(env.settings, dataset_id, name, content, venue_source, venue_market)
         problems = data.panel_problems(data.read_frame(env.settings, info["id"]))
         for line in data.warning_lines(problems):
             env.notice(line)

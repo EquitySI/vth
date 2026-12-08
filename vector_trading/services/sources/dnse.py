@@ -5,9 +5,9 @@ Public market data of the DNSE web price board, no login:
 * **History**: ``GET chart-api/v2/ohlcs/{stock|derivative|index}`` with ``symbol``,
   ``resolution`` (``1`` minute, ``1D`` day) and ``from``/``to`` in Unix seconds. One call returns the
   whole range as parallel arrays ``t o h l c v``. ``t`` is the bar **start**; a daily bar is dated
-  at the trading day and ends at the 15:00 Asia/Ho_Chi_Minh close (08:00 UTC). Stock prices are in
-  thousand VND (multiplied by 1,000 here); indices and futures are points (a futures contract is
-  worth points x 100,000 VND).
+  at the trading day and ends at its market's close in Asia/Ho_Chi_Minh (14:45, UPCOM 15:00).
+  Stock prices are in thousand VND (multiplied by 1,000 here); indices and futures are points (a
+  futures contract is worth points x 100,000 VND).
 * **Depth**: 1-minute stock bars go back about three months, 1-minute futures to 2019 and indices
   to 2020, daily bars to 2010-2014. Minutes without a trade have no bar.
 * **Catalog**: ``chart-api/symbols?type=HOSE|HNX|UPCOM|VN30|VN100|HNX30|index``.
@@ -27,6 +27,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from vector_trading.services.sources.base import (
+    VN_CLOSE,
+    VN_TIMEZONE,
+    VN_UPCOM_CLOSE,
     Bar,
     Chunk,
     DownloadRequest,
@@ -36,6 +39,7 @@ from vector_trading.services.sources.base import (
     Source,
     StreamBar,
     SymbolInfo,
+    daily_end,
     windows,
 )
 from vector_trading.services.sources.mqtt import MqttClient
@@ -44,7 +48,6 @@ CHART = "https://api.dnse.com.vn/chart-api"
 FEED = "wss://datafeed-krx.dnse.com.vn/wss"
 ORIGIN = "https://banggia.dnse.com.vn"
 STOCK_MINUTE_DEPTH_DAYS = 95
-DAILY_CLOSE = timedelta(hours=8)  # 15:00 Asia/Ho_Chi_Minh is 08:00 UTC
 LOCAL = timedelta(hours=7)  # Asia/Ho_Chi_Minh
 _RESOLUTION = {"1m": "1", "1d": "1D"}
 _TYPE = {
@@ -72,13 +75,13 @@ def _factor(market: Market) -> float:
     return 1000.0 if market.kind in ("stock", "etf") else 1.0
 
 
-def bar_end(interval: str, start: datetime) -> datetime:
-    """The end of the bar that starts at ``start``: a minute later, or the 15:00 close of the
-    trading day (the Vietnamese calendar date of ``start``) for a daily bar."""
+def bar_end(interval: str, start: datetime, close: str = VN_CLOSE) -> datetime:
+    """The end of the bar that starts at ``start``: a minute later, or the market's ``close`` on
+    the trading day (the Vietnamese calendar date of ``start``) for a daily bar."""
     if interval == "1m":
         return start + timedelta(minutes=1)
     day = (start + LOCAL).date()
-    return datetime(day.year, day.month, day.day, tzinfo=UTC) + DAILY_CLOSE
+    return daily_end(day, VN_TIMEZONE, close)
 
 
 # ---- protobuf --------------------------------------------------------------------------------
@@ -120,7 +123,9 @@ def fields(buf: bytes) -> dict[int, Any]:
     return out
 
 
-def decode_ohlc(payload: bytes, interval: str, factor: float = 1.0) -> StreamBar | None:
+def decode_ohlc(
+    payload: bytes, interval: str, factor: float = 1.0, close: str = VN_CLOSE
+) -> StreamBar | None:
     """One OHLC update of the feed: field 1 is the bar start (Unix seconds), 2 to 5 the open,
     high, low and close as 32-bit floats, 6 the volume, 7 the symbol. ``None`` for a message that
     is not a bar."""
@@ -135,7 +140,7 @@ def decode_ohlc(payload: bytes, interval: str, factor: float = 1.0) -> StreamBar
         return StreamBar(
             symbol,
             interval,
-            Bar(bar_end(interval, start), o, h, low, c, float(f.get(6, 0))),
+            Bar(bar_end(interval, start, close), o, h, low, c, float(f.get(6, 0))),
         )
     except (KeyError, ValueError, struct.error, IndexError, UnicodeDecodeError):
         return None
@@ -171,6 +176,7 @@ class DnseSource(Source):
             None,
             "Ho Chi Minh Stock Exchange, including ETFs and covered warrants.",
             "vn_stock_hose",
+            close=VN_CLOSE,
         ),
         Market(
             "hnx",
@@ -184,6 +190,7 @@ class DnseSource(Source):
             None,
             "Hanoi Stock Exchange.",
             "vn_stock_hnx",
+            close=VN_CLOSE,
         ),
         Market(
             "upcom",
@@ -197,6 +204,7 @@ class DnseSource(Source):
             None,
             "Unlisted Public Company Market.",
             "vn_stock_upcom",
+            close=VN_UPCOM_CLOSE,
         ),
         Market(
             "futures",
@@ -210,6 +218,7 @@ class DnseSource(Source):
             100_000.0,
             "Index futures on the VN30, continuous contracts (shorting is possible).",
             "vn_futures_vn30",
+            close=VN_CLOSE,
         ),
         Market(
             "index",
@@ -223,6 +232,7 @@ class DnseSource(Source):
             None,
             "Market indices. They cannot be traded; use them as a benchmark or a signal.",
             None,
+            close=VN_CLOSE,
         ),
     )
     _cache: dict[str, tuple[float, list[str]]] = {}
@@ -298,7 +308,7 @@ class DnseSource(Source):
         factor = _factor(market)
         out: list[Bar] = []
         for i, ts in enumerate(stamps):
-            end = bar_end(request.interval, datetime.fromtimestamp(ts, UTC))
+            end = bar_end(request.interval, datetime.fromtimestamp(ts, UTC), market.close)
             out.append(
                 Bar(
                     end,
@@ -335,7 +345,7 @@ class DnseSource(Source):
                 if cancel is not None:
                     cancel.check()
                 if message is not None:
-                    update = decode_ohlc(message[1], interval, factor)
+                    update = decode_ohlc(message[1], interval, factor, market.close)
                     if update is not None and (not every or update.symbol in wanted):
                         batch.append(update)
                 if batch and (message is None or time.monotonic() - last >= 0.5):

@@ -35,6 +35,9 @@
         "market",
         "refreshable",
         "live",
+        "kind",
+        "venues",
+        "instruments",
         "columns",
         "recipe"
       ],
@@ -113,6 +116,85 @@
         },
         "live": {
           "type": "boolean"
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "venue",
+            "panel",
+            "import",
+            "sample",
+            null
+          ]
+        },
+        "venues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "source",
+              "market"
+            ],
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "market": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "instruments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "source",
+              "market",
+              "vendor_symbol",
+              "unit",
+              "scale"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "source": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "market": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "vendor_symbol": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "unit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "scale": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": true
+          }
         },
         "columns": {
           "type": "array",

@@ -3,7 +3,6 @@ loops over rows."""
 
 from __future__ import annotations
 
-import json
 import math
 from datetime import UTC, datetime
 from typing import Any
@@ -13,7 +12,7 @@ import polars as pl
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import label as interval_label
 from vector_trading.services import data as data_service
-from vector_trading.services import downloads
+from vector_trading.services import dataset_meta, downloads
 from vector_trading.services.settings import Settings
 
 OPS = (
@@ -21,7 +20,7 @@ OPS = (
     "contains", "starts_with", "is_null", "not_null",
 )  # fmt: skip
 MAX_LIMIT = 5000
-_TIME = pl.Datetime("us", "UTC")
+_TIME = pl.Datetime("ns", "UTC")
 
 
 # ---- loading ---------------------------------------------------------------------------------
@@ -435,6 +434,66 @@ def _check_names(
             )
 
 
+def _instruments(
+    settings: Settings, dataset_id: str, frame: pl.DataFrame, mapping: dict[str, str]
+) -> tuple[str, dict[str, list[dict[str, Any]]]]:
+    """The kind of an input and, per name its rows have in the merge, its instrument records.
+    ``frame`` holds the input's selected rows, before renaming."""
+    found = dataset_meta.identity(data_service._path(settings, dataset_id))
+    records: dict[str, list[dict[str, Any]]] = {}
+    for record in found["instruments"]:
+        records.setdefault(record["name"], []).append(record)
+    out: dict[str, list[dict[str, Any]]] = {}
+    for symbol in dataset_meta.symbols_of(frame):
+        name = mapping.get(symbol, symbol)
+        known = records.get(symbol) or [dataset_meta.instrument(symbol)]
+        out.setdefault(name, []).extend({**record, "name": name} for record in known)
+    return found["kind"], out
+
+
+def _venue(kind: str, record: dict[str, Any]) -> tuple[str, str]:
+    """The venue of an instrument. A generated sample and an unknown venue are venues too."""
+    if record.get("source"):
+        return record["source"], record.get("market") or ""
+    return "", "sample" if kind == "sample" else "unknown"
+
+
+def _venue_text(venues: set[tuple[str, str]]) -> str:
+    words = {("", "sample"): "a generated sample", ("", "unknown"): "an unknown venue"}
+    return " and ".join(words.get(v, " ".join(v).strip()) for v in sorted(venues))
+
+
+def _check_venues(
+    ids: list[str], inputs: list[tuple[str, dict[str, list[dict[str, Any]]]]]
+) -> None:
+    """A union must never make one series out of two venues (Spec 27 section 10.4)."""
+    held: dict[str, tuple[set[tuple[str, str]], str]] = {}
+    for dataset_id, (kind, names) in zip(ids, inputs, strict=True):
+        for name, records in sorted(names.items()):
+            venues = {_venue(kind, record) for record in records}
+            first, owner = held.setdefault(name, (venues, dataset_id))
+            if venues != first:
+                raise ConfigError(
+                    f"{name} is in {_venue_text(first)} ({owner}) and in "
+                    f"{_venue_text(venues)} ({dataset_id}). Give each a name with rename_map."
+                )
+
+
+def _merged_instruments(
+    inputs: list[tuple[str, dict[str, list[dict[str, Any]]]]],
+    names: list[str],
+    prefer: str,
+) -> list[dict[str, Any]]:
+    """One record per name and venue of the result; of two records of one venue, the one of
+    the preferred input."""
+    chosen: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for kind, records in inputs if prefer == "last" else inputs[::-1]:
+        for name in names:
+            for record in records.get(name, []):
+                chosen[name, *_venue(kind, record)] = record
+    return list(chosen.values())
+
+
 def merge(settings: Settings, body: dict[str, Any]) -> dict[str, Any]:
     """Merge datasets into one result: preview, summary and (with ``save_as``) a new dataset.
     ``rename_map`` renames symbols per dataset before the merge; ``symbols`` selects by the
@@ -463,6 +522,10 @@ def merge(settings: Settings, body: dict[str, Any]) -> dict[str, Any]:
         for k in keys:
             _check_column(lazy.collect_schema(), k)
         frames.append(lazy.collect())
+    inputs = [
+        _instruments(settings, dataset_id, frame, mappings.get(dataset_id, {}))
+        for dataset_id, frame in zip(ids, frames, strict=True)
+    ]
     if mappings:
         _check_names(ids, frames, mappings)
         frames = [
@@ -472,12 +535,15 @@ def merge(settings: Settings, body: dict[str, Any]) -> dict[str, Any]:
             for dataset_id, frame in zip(ids, frames, strict=True)
         ]
     conflicts = 0
+    column_from: dict[str, str] = {}
     if mode == "union":
+        _check_venues(ids, inputs)
         stacked = pl.concat(frames, how="diagonal_relaxed")
         merged = stacked.unique(subset=keys, keep=prefer, maintain_order=True)
         conflicts = stacked.height - merged.height
     else:
         merged = frames[0]
+        column_from = {c: ids[0] for c in merged.columns if c not in keys}
         for dataset_id, other in zip(ids[1:], frames[1:], strict=True):
             clash = {
                 c: f"{c}_{dataset_id}"
@@ -485,6 +551,7 @@ def merge(settings: Settings, body: dict[str, Any]) -> dict[str, Any]:
                 if c not in keys and c in merged.columns
             }
             other = other.rename(clash)
+            column_from.update({c: dataset_id for c in other.columns if c not in keys})
             merged = merged.join(
                 other, on=keys, how="full" if how == "outer" else how, coalesce=True
             )
@@ -512,18 +579,19 @@ def merge(settings: Settings, body: dict[str, Any]) -> dict[str, Any]:
         if set(downloads._SCHEMA) <= set(merged.columns):
             data_service.to_panel(merged)  # refuse to save a panel the engine would reject
         settings.data_dir.mkdir(parents=True, exist_ok=True)
-        data_service.write_parquet_atomic(merged, settings.data_dir / f"{target}.parquet")
-        downloads.meta_path(settings, target).write_text(
-            json.dumps(
-                {
-                    "id": target,
-                    "merged_from": ids,
-                    "mode": mode,
-                    **({"rename_map": mappings} if mappings else {}),
-                    "updated": datetime.now(UTC).isoformat(),
-                },
-                indent=2,
-            )
+        described = dataset_meta.merge(
+            ids,
+            mode=mode,
+            prefer=prefer,
+            rename_map=mappings,
+            instruments=_merged_instruments(inputs, dataset_meta.symbols_of(merged), prefer),
+            interval=data_service.interval_of(merged),
+        )
+        dataset_meta.save(
+            settings.data_dir / f"{target}.parquet",
+            merged,
+            described,
+            column_from=column_from,
         )
         data_service._PANELS.clear()
         result["saved"] = data_service.dataset_info(settings, target)
