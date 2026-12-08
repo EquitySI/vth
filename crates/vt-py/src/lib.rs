@@ -13,6 +13,7 @@ mod calendar;
 mod config;
 mod convert;
 mod dataframe;
+mod dataset;
 mod errors;
 mod panel_bytes;
 mod rolling;
@@ -60,6 +61,8 @@ fn _core(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<rolling::PyEwm>()?;
     m.add_class::<dataframe::PyDataFrame>()?;
     m.add_class::<store::PyStore>()?;
+    m.add_class::<dataset::PyFileLock>()?;
+    m.add_function(wrap_pyfunction!(dataset::load_dataset, m)?)?;
     m.add_class::<simulator::PySimulator>()?;
     m.add_class::<config::PyMarketProfile>()?;
     m.add_class::<calendar::PyTradingCalendar>()?;

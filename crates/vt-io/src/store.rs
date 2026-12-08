@@ -13,6 +13,11 @@
 //! themselves, a binary search finds where they start in the file, and only the slice from there
 //! is compared. The head is reused as it is, and the newest partitions stay in memory, so an
 //! append costs about the size of the batch plus one file write, whatever the history.
+//!
+//! One writer at a time per partition file, across processes (Spec 27, section 11.5): a writer holds
+//! `<root>/.lock/<bar size>-<period>.lock` around the read, the merge and the rename. The lock file
+//! counts the writes made under it, so a writer never merges into a frame another process has since
+//! replaced. Readers take no lock: a file is replaced by a rename, never changed in place.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::{self, File};
@@ -24,6 +29,7 @@ use polars::prelude::*;
 use vt_core::error::{VtError, VtResult};
 use vt_core::panel::{datetime_series, panel_datetime_dtype};
 
+use crate::lock::{FileLock, LOCK_WAIT};
 use crate::select::Selection;
 
 /// The two bar sizes the store keeps.
@@ -81,14 +87,23 @@ pub struct BarMeta {
 
 type Stamp = (u128, u64);
 
+/// A partition in memory.
+struct Cached {
+    stamp: Stamp,
+    /// The write count of the partition's lock when a writer read or wrote the frame. A reader
+    /// holds no lock, so its entry has none and the next writer reads the file again.
+    writes: Option<u64>,
+    frame: DataFrame,
+}
+
 #[derive(Default)]
 struct Cache {
-    frames: HashMap<PathBuf, (Stamp, DataFrame)>,
+    frames: HashMap<PathBuf, Cached>,
     order: VecDeque<PathBuf>,
 }
 
 /// The store on disk. Cheap to share: reads take a brief lock on the in-memory cache only, one
-/// writer at a time.
+/// writer at a time in this process and one per partition across processes.
 pub struct Store {
     root: PathBuf,
     write: Mutex<()>,
@@ -305,13 +320,21 @@ impl Store {
         self.root.join(interval)
     }
 
-    fn remember(&self, path: &Path, stamp: Stamp, frame: &DataFrame) -> VtResult<()> {
+    fn lock_path(&self, name: &str) -> PathBuf {
+        self.root.join(".lock").join(format!("{name}.lock"))
+    }
+
+    /// The cross-process write lock of the partition `period` of one bar size.
+    fn period_lock(&self, interval: &str, period: &str) -> VtResult<FileLock> {
+        let path = self.lock_path(&format!("{interval}-{period}"));
+        FileLock::acquire(path, LOCK_WAIT)
+    }
+
+    fn remember(&self, path: &Path, entry: Cached) -> VtResult<()> {
         let mut cache = lock(&self.cache)?;
         cache.order.retain(|p| p != path);
         cache.order.push_back(path.to_path_buf());
-        cache
-            .frames
-            .insert(path.to_path_buf(), (stamp, frame.clone()));
+        cache.frames.insert(path.to_path_buf(), entry);
         while cache.order.len() > CACHE_MAX {
             if let Some(oldest) = cache.order.pop_front() {
                 cache.frames.remove(&oldest);
@@ -320,16 +343,18 @@ impl Store {
         Ok(())
     }
 
-    /// A partition, from memory when the file has not changed since it was cached.
-    fn read_part(&self, path: &Path) -> VtResult<Option<DataFrame>> {
+    /// A partition, from memory when the file has not changed since it was cached. A writer passes
+    /// the write count of the lock it holds, and takes a cached frame only if it has that count.
+    fn read_part(&self, path: &Path, writes: Option<u64>) -> VtResult<Option<DataFrame>> {
         let Ok(meta) = fs::metadata(path) else {
             lock(&self.cache)?.frames.remove(path);
             return Ok(None);
         };
         let stamp = stamp_of(&meta);
-        if let Some((s, frame)) = lock(&self.cache)?.frames.get(path) {
-            if *s == stamp {
-                return Ok(Some(frame.clone()));
+        if let Some(cached) = lock(&self.cache)?.frames.get(path) {
+            let current = writes.is_none() || cached.writes == writes;
+            if cached.stamp == stamp && current {
+                return Ok(Some(cached.frame.clone()));
             }
         }
         let file = File::open(path).map_err(|e| io_err(path, "open", e))?;
@@ -337,11 +362,16 @@ impl Store {
             .finish()
             .map_err(|e| io_err(path, "read", e))?;
         let frame = normalize(&raw)?;
-        self.remember(path, stamp, &frame)?;
+        let entry = Cached {
+            stamp,
+            writes,
+            frame: frame.clone(),
+        };
+        self.remember(path, entry)?;
         Ok(Some(frame))
     }
 
-    fn write_part(&self, path: &Path, frame: &DataFrame) -> VtResult<()> {
+    fn write_part(&self, path: &Path, frame: &DataFrame, held: &mut FileLock) -> VtResult<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| io_err(parent, "create", e))?;
         }
@@ -355,10 +385,17 @@ impl Store {
             .finish(&mut flat)
             .map_err(|e| io_err(&tmp, "write", e))?;
         drop(file);
+        // counted before the rename: a writer that dies in between only costs the others a re-read
+        let writes = held.count_write()?;
         // a reader sees the old file or the new one, never half of one
         fs::rename(&tmp, path).map_err(|e| io_err(path, "replace", e))?;
         let meta = fs::metadata(path).map_err(|e| io_err(path, "stat", e))?;
-        self.remember(path, stamp_of(&meta), frame)
+        let entry = Cached {
+            stamp: stamp_of(&meta),
+            writes: Some(writes),
+            frame: frame.clone(),
+        };
+        self.remember(path, entry)
     }
 
     /// The files of one bar size that can hold bars in `[start, end]`, oldest first. Names say
@@ -432,10 +469,11 @@ impl Store {
         let mut total = 0usize;
         for (name, part) in split_periods(&new, &meta.interval)? {
             let path = folder.join(format!("{name}.parquet"));
-            let old = self.read_part(&path)?;
+            let mut held = self.period_lock(&meta.interval, &name)?;
+            let old = self.read_part(&path, Some(held.writes()?))?;
             let (merged, changed) = merge_tail(old.as_ref(), &part)?;
             if changed > 0 {
-                self.write_part(&path, &merged)?;
+                self.write_part(&path, &merged, &mut held)?;
                 total += changed;
             }
         }
@@ -500,7 +538,11 @@ impl Store {
         let mut removed = 0usize;
         for interval in sizes {
             for path in self.part_files(&interval, selection.start, selection.end)? {
-                let Some(frame) = self.read_part(&path)? else {
+                let Some(period) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                let mut held = self.period_lock(&interval, period)?;
+                let Some(frame) = self.read_part(&path, Some(held.writes()?))? else {
                     continue;
                 };
                 let tagged = tag(&frame, &interval)?;
@@ -525,8 +567,9 @@ impl Store {
                     .collect()
                     .map_err(|e| pl_err("keep the other bars", e))?;
                 if keep.height() > 0 {
-                    self.write_part(&path, &keep)?;
+                    self.write_part(&path, &keep, &mut held)?;
                 } else {
+                    held.count_write()?;
                     fs::remove_file(&path).map_err(|e| io_err(&path, "delete", e))?;
                     lock(&self.cache)?.frames.remove(&path);
                 }
@@ -552,7 +595,7 @@ impl Store {
         let mut parts: Vec<DataFrame> = Vec::new();
         for interval in self.sizes(selection)? {
             for path in self.part_files(&interval, selection.start, selection.end)? {
-                let Some(frame) = self.read_part(&path)? else {
+                let Some(frame) = self.read_part(&path, None)? else {
                     continue;
                 };
                 let tagged = tag(&frame, &interval)?;
@@ -589,7 +632,7 @@ impl Store {
         let mut partials: Vec<DataFrame> = Vec::new();
         for interval in STORED {
             for path in self.part_files(interval, None, None)? {
-                let Some(frame) = self.read_part(&path)? else {
+                let Some(frame) = self.read_part(&path, None)? else {
                     continue;
                 };
                 let part = tag(&frame, interval)?
@@ -659,6 +702,10 @@ impl Store {
         if !old.is_file() {
             return Ok(());
         }
+        let _legacy = FileLock::acquire(self.lock_path("ohlcv"), LOCK_WAIT)?;
+        if !old.is_file() {
+            return Ok(()); // another process moved it while this one waited
+        }
         let file = File::open(&old).map_err(|e| io_err(&old, "open", e))?;
         let frame = ParquetReader::new(file)
             .finish()
@@ -699,9 +746,10 @@ impl Store {
             let folder = self.folder(&interval);
             for (name, chunk) in split_periods(&part, &interval)? {
                 let path = folder.join(format!("{name}.parquet"));
-                let existing = self.read_part(&path)?;
+                let mut held = self.period_lock(&interval, &name)?;
+                let existing = self.read_part(&path, Some(held.writes()?))?;
                 let (merged, _) = merge_tail(existing.as_ref(), &chunk)?;
-                self.write_part(&path, &merged)?;
+                self.write_part(&path, &merged, &mut held)?;
             }
         }
         let target = aside.join("ohlcv_single_file.parquet");
@@ -1022,6 +1070,74 @@ mod tests {
             .unwrap();
         assert_eq!(files.len(), 1);
         assert!(files.first().unwrap().ends_with("2026-11-17.parquet"));
+    }
+
+    #[test]
+    fn two_stores_on_one_folder_keep_the_bars_of_both() {
+        let dir = TempDir::new().unwrap();
+        // two stores share nothing in memory, as two processes do
+        std::thread::scope(|scope| {
+            for symbol in ["AAA", "BBB", "CCC", "DDD"] {
+                let root = dir.path();
+                scope.spawn(move || {
+                    let store = Store::open(root);
+                    for i in 0..12 {
+                        let batch = bars(symbol, T0 + i * MIN, 1, 1.0, MIN);
+                        store.ingest(&batch, &meta("1m")).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(all(&Store::open(dir.path())).height(), 4 * 12);
+    }
+
+    #[test]
+    fn a_writer_re_reads_a_partition_another_writer_replaced() {
+        let dir = TempDir::new().unwrap();
+        let first = Store::open(dir.path());
+        let second = Store::open(dir.path());
+        let part = dir.path().join("1m").join("2026-11-16.parquet");
+        first
+            .ingest(&bars("AAA", T0, 3, 1.0, MIN), &meta("1m"))
+            .unwrap();
+        let seen = fs::metadata(&part).unwrap().modified().unwrap();
+        second
+            .ingest(&bars("AAA", T0, 3, 2.0, MIN), &meta("1m"))
+            .unwrap();
+        // the same size and the same modification time as the file the first store cached
+        File::options()
+            .write(true)
+            .open(&part)
+            .unwrap()
+            .set_modified(seen)
+            .unwrap();
+        first
+            .ingest(&bars("BBB", T0, 1, 5.0, MIN), &meta("1m"))
+            .unwrap();
+        let kept = Store::open(dir.path())
+            .select(&Selection {
+                instruments: vec!["AAA".into()],
+                ..Selection::default()
+            })
+            .unwrap();
+        let opens = kept.column("open").unwrap().f64().unwrap();
+        assert!(opens.iter().all(|v| v == Some(2.0)), "{opens:?}");
+    }
+
+    #[test]
+    fn every_written_file_has_its_lock_and_the_locks_are_not_bars() {
+        let dir = TempDir::new().unwrap();
+        let store = Store::open(dir.path());
+        store
+            .ingest(&bars("AAA", T0, 3, 1.0, MIN), &meta("1m"))
+            .unwrap();
+        assert!(dir
+            .path()
+            .join(".lock")
+            .join("1m-2026-11-16.lock")
+            .is_file());
+        assert_eq!(files(&store, "1m"), ["2026-11-16.parquet"]);
+        assert_eq!(all(&store).height(), 3);
     }
 
     #[test]

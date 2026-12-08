@@ -28,6 +28,7 @@ __all__ = [
     "DataFrame",
     "DuplicateAlphaError",
     "Ewm",
+    "FileLock",
     "Fill",
     "FillAt",
     "InternalError",
@@ -65,6 +66,7 @@ __all__ = [
     "_panel_to_bytes",
     "blend_weights",
     "errors",
+    "load_dataset",
     "metrics_catalog",
     "panel_problems",
     "panel_seconds",
@@ -827,6 +829,27 @@ def panel_problems(
     ``{rule, severity, symbol, datetime, message}``."""
 
 def panel_seconds(interval: str) -> int: ...
+
+# ---------------------------------------------------------------- datasets (Spec 27, section 11)
+def load_dataset(
+    path: str,
+    symbols: Sequence[str] | None,
+    start: datetime | None,
+    end: datetime | None,
+    interval: str | None,
+    cache: object | None = None,
+) -> DataFrame:
+    """A dataset file (``.parquet`` or ``.csv``) as a panel, with the symbols and the period cut
+    while it is read. ``cache`` is reserved and must be None."""
+
+@final
+class FileLock:
+    """The write lock of one file across processes, held inside a ``with`` block. A wait over
+    ``timeout_s`` raises ``DataError``; a process that dies frees the lock."""
+
+    def __new__(cls, path: str, timeout_s: float = 30.0) -> Self: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(self, *_exc: object) -> None: ...
 
 class _Ta:
     """The operator module: list kernels and the table-driven ``call``."""

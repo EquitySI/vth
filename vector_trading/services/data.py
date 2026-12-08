@@ -1,9 +1,7 @@
 """Datasets: Parquet and CSV panels in the data directory (Spec 14, simplified).
 
-A dataset is a file ``{id}.parquet`` or ``{id}.csv`` with the columns ``datetime``, ``symbol``,
-``open``, ``high``, ``low``, ``close``, ``volume`` (bar end in UTC). Loading converts it to the
-Rust ``DataFrame``, which validates and sorts it; the Python polars package is used only to read
-and write files.
+A dataset is ``{id}.parquet`` or ``{id}.csv`` with ``datetime``, ``symbol``, ``open``, ``high``,
+``low``, ``close`` and ``volume`` (bar end in UTC). Rust reads it; writers take :func:`locked`.
 """
 
 from __future__ import annotations
@@ -17,6 +15,8 @@ import random
 import re
 import stat
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -80,6 +80,26 @@ def write_text_atomic(path: Path, text: str) -> None:
         temp.unlink(missing_ok=True)
 
 
+LOCK_WAIT_S = 30.0
+_HELD = threading.local()
+
+
+@contextmanager
+def locked(target: Path) -> Iterator[None]:
+    """The dataset's writer lock across processes, ``.lock/<id>.lock``; reentrant per thread."""
+    path = target.parent / ".lock" / f"{target.stem}.lock"
+    held: set[Path] = _HELD.__dict__.setdefault("paths", set())
+    if path in held:
+        yield
+        return
+    with _core.FileLock(str(path), LOCK_WAIT_S):
+        held.add(path)
+        try:
+            yield
+        finally:
+            held.discard(path)
+
+
 def _read(path: Path, shown: Path | None = None) -> pl.DataFrame:
     """Read ``path`` as the dataset file ``shown`` (its type and the name in errors)."""
     shown = shown or path
@@ -117,23 +137,7 @@ def fingerprint_file(path: Path) -> str:
 
 
 def _utc_ns(column: pl.Series) -> list[int]:
-    if column.dtype == pl.String:
-        column = column.str.to_datetime(time_zone="UTC")
-    if isinstance(column.dtype, pl.Datetime):
-        if column.dtype.time_zone is None:
-            column = column.dt.replace_time_zone("UTC")
-        column = column.dt.epoch("ns")
-    if column.dtype.is_integer():
-        if column.null_count():
-            raise DataError(
-                "column 'datetime' has missing values. Drop or fix those rows; every bar needs "
-                "a time."
-            )
-        return [int(v) for v in column.to_list()]
-    raise DataError(
-        f"column 'datetime' has type {column.dtype}. Use a UTC datetime, an ISO string or UTC "
-        "nanoseconds."
-    )
+    return [int(v) for v in _utc_ns_column(column).to_list()]
 
 
 def to_panel(frame: pl.DataFrame, interval: str | None = None) -> Any:
@@ -197,33 +201,53 @@ def dataset_info(settings: Settings, dataset_id: str) -> dict[str, Any]:
     return _facts(dataset_id, path, path)
 
 
+def _footer_agrees(path: Path, meta: dict[str, Any]) -> bool:
+    """Whether the footer of a Parquet file has the rows and columns its sidecar records."""
+    try:
+        scan = pl.scan_parquet(path, glob=False, hive_partitioning=False)
+        names = scan.collect_schema().names()
+        rows = scan.select(pl.len()).collect().item()
+    except Exception:
+        return False  # the full read says what is wrong with the file
+    recorded = [c["name"] for c in meta["columns"]]
+    return rows == meta["rows"] and names == recorded and set(REQUIRED) <= set(names)
+
+
 def _facts(
     dataset_id: str, path: Path, shown: Path, described: dict[str, Any] | None = None
 ) -> dict[str, Any]:
-    """``dataset_info`` of the file ``path`` as the dataset file ``shown``; ``described`` is
-    its sidecar when that is not written yet."""
+    """``dataset_info`` of ``path`` as the dataset file ``shown``; ``described`` is a sidecar not
+    yet written. A Parquet file with a current sidecar has no row read (Spec 27 section 11.6)."""
     from vector_trading.services import dataset_meta
 
-    frame = _read(path, shown)
-    missing = [c for c in REQUIRED if c not in frame.columns]
+    status = path.stat()
+    recorded = dataset_meta.current(path, status) if path == shown else None
+    quick = recorded if path.suffix == ".parquet" else None
+    if quick and not _footer_agrees(path, quick):
+        recorded = quick = None
+    frame = None if quick else _read(path, shown)
+    missing = [c for c in REQUIRED if frame is not None and c not in frame.columns]
     info: dict[str, Any] = {
         "id": dataset_id,
         "file": shown.name,
-        "size_bytes": path.stat().st_size,
-        "modified": _iso(path.stat().st_mtime_ns),
-        "fingerprint": fingerprint_file(path),
-        "rows": frame.height,
+        "size_bytes": status.st_size,
+        "modified": _iso(status.st_mtime_ns),
+        "fingerprint": recorded["fingerprint"] if recorded else fingerprint_file(path),
+        "rows": quick["rows"] if quick else cast(pl.DataFrame, frame).height,
         "valid": not missing,
         "problems": [f"missing column '{c}'" for c in missing],
         "symbols": [],
         "interval": None,
         "start": None,
         "end": None,
-        **dataset_meta.provenance(shown, frame, described),
+        **dataset_meta.provenance(shown, frame, quick or described),
     }
     if "problem" in info:
         info["problems"].append(info.pop("problem"))
-    if missing:
+    if quick:
+        info["symbols"] = sorted({i["name"] for i in quick["instruments"]})
+        info.update(interval=quick["interval"], start=quick["first"], end=quick["last"])
+    if frame is None or missing:
         return info
     ns = _utc_ns(frame["datetime"])
     info["symbols"] = sorted(frame["symbol"].cast(pl.String).unique().to_list())
@@ -255,10 +279,8 @@ def _iso(ns: int) -> str:
 
 
 def iso_range(column: pl.Series) -> tuple[str | None, str | None]:
-    """First and last time of a ``datetime`` column as ISO 8601 with ``Z``; nulls are skipped.
-
-    A column that holds no times, or times that cannot be read as UTC, gives ``(None, None)``.
-    """
+    """First and last time of a ``datetime`` column as ISO 8601 with ``Z``, nulls skipped; a
+    column without times that read as UTC gives ``(None, None)``."""
     try:
         ns = _utc_ns_column(column.drop_nulls())
     except (DataError, pl.exceptions.PolarsError):
@@ -269,19 +291,23 @@ def iso_range(column: pl.Series) -> tuple[str | None, str | None]:
 
 
 def _utc_ns_column(column: pl.Series) -> pl.Series:
-    """:func:`_utc_ns` kept as a Polars integer column, for :func:`iso_range` only: the same
-    conversions and refusals, without building a Python list of every time."""
+    """A ``datetime`` column as UTC nanoseconds (a time without a zone is UTC)."""
     if column.dtype == pl.String:
         column = column.str.to_datetime(time_zone="UTC")
     if isinstance(column.dtype, pl.Datetime):
         if column.dtype.time_zone is None:
             column = column.dt.replace_time_zone("UTC")
         column = column.dt.epoch("ns")
-    if column.dtype.is_integer():
-        if column.null_count():
-            raise DataError("column 'datetime' has missing values.")
-        return column
-    raise DataError(f"column 'datetime' has type {column.dtype}.")
+    if not column.dtype.is_integer():
+        raise DataError(
+            f"column 'datetime' has type {column.dtype}. Use a UTC datetime, an ISO string or "
+            "UTC nanoseconds."
+        )
+    if column.null_count():
+        raise DataError(
+            "column 'datetime' has missing values. Drop or fix those rows; every bar needs a time."
+        )
+    return column
 
 
 def list_datasets(settings: Settings) -> list[dict[str, Any]]:
@@ -319,14 +345,12 @@ def read_frame(
     if symbols:
         frame = frame.filter(pl.col("symbol").is_in(symbols))
     if start or end:
-        key = pl.Series(_utc_ns(frame["datetime"]))
-        mask = pl.Series([True] * frame.height)
+        key = _utc_ns_column(frame["datetime"])
+        mask = pl.Series([True] * frame.height, dtype=pl.Boolean)  # Boolean with no rows too
         if start:
-            mask &= key >= int(
-                datetime.fromisoformat(start.replace("Z", "+00:00")).timestamp() * 1e9
-            )
+            mask &= key >= int(_at(start).timestamp() * 1e9)
         if end:
-            mask &= key <= int(datetime.fromisoformat(end.replace("Z", "+00:00")).timestamp() * 1e9)
+            mask &= key <= int(_at(end).timestamp() * 1e9)
         frame = frame.filter(mask)
     if frame.height == 0:
         raise DataError(
@@ -346,17 +370,26 @@ def load_panel(
     start: str | None = None,
     end: str | None = None,
 ) -> Any:
-    """The dataset as a Rust ``DataFrame`` (cached by file, modified time and range).
-
-    Every call returns its own copy of the cached panel (the columns are shared, not copied),
-    so a column an alpha writes or replaces never reaches a later caller."""
+    """The dataset as a Rust ``DataFrame``, cached by file, modified time and range. Each call
+    gets its own copy (columns shared), so what an alpha writes never reaches a later caller."""
     path = _path(settings, dataset_id)
     key = (str(path), path.stat().st_mtime_ns, tuple(symbols or ()), start, end)
     if key not in _PANELS:
         if len(_PANELS) >= 4:
             _PANELS.pop(next(iter(_PANELS)))
-        _PANELS[key] = to_panel(read_frame(settings, dataset_id, symbols, start, end))
+        first, last = (_at(text) if text else None for text in (start, end))
+        try:
+            _PANELS[key] = _core.load_dataset(str(path), symbols or None, first, last, None)
+        except DataError as exc:
+            if "python_only" not in exc.details:  # else a type only Python's Polars holds
+                raise
+            _PANELS[key] = to_panel(read_frame(settings, dataset_id, symbols, start, end))
     return _PANELS[key].slice_time()
+
+
+def _at(text: str) -> datetime:
+    """A ``start`` or ``end`` as written; without an offset it is local time."""
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(UTC)
 
 
 def preview(settings: Settings, dataset_id: str, symbol: str | None, limit: int) -> dict[str, Any]:
@@ -507,9 +540,10 @@ def save_upload(
             meta = dataset_meta.build(dataset_id, temp, frame, described)
             meta_temp.write_text(dataset_meta.encode(meta), encoding="utf-8")
             info = _facts(dataset_id, temp, target, described)
-        os.replace(temp, final)
-        if not shadowed:
-            os.replace(meta_temp, sidecar)
+        with locked(target):  # the file and its sidecar change together, one writer at a time
+            os.replace(temp, final)
+            if not shadowed:
+                os.replace(meta_temp, sidecar)
     except OSError as exc:
         if exc.filename != str(temp):
             raise
@@ -557,9 +591,10 @@ def delete_dataset(settings: Settings, dataset_id: str) -> None:
     """Remove a dataset file and its sidecar."""
     from vector_trading.services import dataset_meta
 
-    path = _path(settings, dataset_id)
-    path.unlink()
-    sidecar = dataset_meta.sidecar_path(path)
-    if sidecar.is_file():
-        sidecar.unlink()
+    with locked(_path(settings, dataset_id)):
+        path = _path(settings, dataset_id)  # as it is now that no writer is at it
+        path.unlink()
+        sidecar = dataset_meta.sidecar_path(path)
+        if sidecar.is_file():
+            sidecar.unlink()
     _PANELS.clear()

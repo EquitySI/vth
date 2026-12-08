@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Extends [Spec 14](14_DATA_LOADING_AND_INGESTION.md) (which describes a Rust fetcher for Binance) with a **Python** download layer for several markets, and adds dataset query, statistics and merge. See [D-58 to D-61](24_DECISIONS_AND_OPEN_QUESTIONS.md). Section 10: **built** ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #597): one dataset format for every source and market, with the venue in every dataset's identity. Sections 11 to 14: **planned, not built** ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): bars stay in Parquet and the app's state in SQLite, with the measurements behind that; a memory budget for loaded data; a read-only SQL box over one dataset; one list of datasets, downloaded or not. Section 15: **planned, not built** ([D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one dataset per broker market and bar size, holding the symbols of the market's list, and an alpha that picks its symbols by filtering over several markets. |
+| **Status** | Ready. Extends [Spec 14](14_DATA_LOADING_AND_INGESTION.md) (which describes a Rust fetcher for Binance) with a **Python** download layer for several markets, and adds dataset query, statistics and merge. See [D-58 to D-61](24_DECISIONS_AND_OPEN_QUESTIONS.md). Section 10: **built** ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #597): one dataset format for every source and market, with the venue in every dataset's identity. Sections 11.5, 11.6 and 11.8: **built** (issue #602): one writer at a time across processes, and the Rust core reads the dataset files. The rest of sections 11 to 14: **planned, not built** ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): bars stay in Parquet and the app's state in SQLite, with the measurements behind that; a memory budget for loaded data; a read-only SQL box over one dataset; one list of datasets, downloaded or not. Section 15: **planned, not built** ([D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one dataset per broker market and bar size, holding the symbols of the market's list, and an alpha that picks its symbols by filtering over several markets. |
 | **Milestone** | M3 |
 | **Code** | `vector_trading/services/sources/`, `services/downloads.py`, `services/dataset_query.py`, `server/routes/sources.py`, `web/src/pages/` |
 | **Depends on** | [26 Python API server and UI](26_PYTHON_API_AND_VITE_UI.md), [14 Data loading](14_DATA_LOADING_AND_INGESTION.md), [07 Market profiles](07_MARKET_PROFILES.md) |
@@ -716,7 +716,10 @@ read) is the `vt.dataset.v2` object. The screens are [Spec 16](16_WEB_UI.md) sec
 
 ## 11. Storage: Parquet, SQLite and DuckDB (planned, issue #583)
 
-> Planned ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. The owner asked on 2026-12-07
+> Decided ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md)). **Built** (issue #602): the write lock
+> (11.5), the Rust core's reading of dataset files and the recorded fingerprint (11.6), and what a
+> home gains with them (11.8, the lock files and the two sidecar fields). Export and import (11.7)
+> and the data cache (section 12) are planned, not built. The owner asked on 2026-12-07
 > whether one DuckDB database could replace the Parquet files and the SQLite files of the app. This
 > section holds the analysis, the measurements and the decision. In short: **one DuckDB file for the
 > whole app does not hold**, because a DuckDB file belongs to one process at a time and vth runs many
@@ -843,19 +846,20 @@ MIT licence, and adds a native module of 66 MB.
 - **A Parquet file is replaced, never changed in place**: a writer writes a temporary file in the same
   folder, then renames it over the old one. A reader that opened the old file keeps reading it; the next
   open reads the new one. Every process may read at any time.
-- **One writer at a time per dataset and per store file, across processes.** Today `vt-io`'s `Store`
-  holds its write lock inside one process only (`write: Mutex<()>` in `crates/vt-io/src/store.rs`).
-  When the server's live feed and a terminal `data download` append to the same day file, both read
-  it, both merge, and the second rename drops the bars of the first. The build adds `FileLock` to
-  `vt-io` (`std::fs::File::lock`, in the standard library since Rust 1.89; the toolchain is 1.98.1)
-  and exposes it as `_core.FileLock(path)`:
+- **One writer at a time per dataset and per store file, across processes.** Without it, a live feed
+  and a terminal `data download` that append to the same day file both read it, both merge, and the
+  second rename drops the bars of the first. `vt-io` has `FileLock` (`std::fs::File::try_lock`, in the
+  standard library since Rust 1.89; the toolchain is 1.98.1), exposed as `_core.FileLock(path)`. A
+  process that dies frees its lock; lock files are never deleted.
   - the store takes `data/store/.lock/<bar size>-<period>.lock` around the read, the merge and the
     rename of that file;
   - every dataset writer of section 10.5 takes `data/.lock/<id>.lock` around writing the Parquet file
     and its sidecar.
 
   A writer waits up to 30 s, then fails with `DATA_ERROR`: "`<id>` is being written by another vth
-  process. Try again when it ends." Readers take no lock.
+  process. Try again when it ends." Readers take no lock. A download fetches without the lock, then
+  reads the file again, merges and writes under it. An upload checks its file without the lock and
+  takes it to put the file and the sidecar in place.
 - **SQLite files**: WAL, a busy timeout of at least 5 s (the stores already set 5 to 60 s), and one short
   transaction per write. Unchanged.
 - **Only `vth` writes the home.** The UI, the apps and the bots run commands
@@ -864,18 +868,20 @@ MIT licence, and adds a native module of 66 MB.
 ### 11.6 How the Rust core reads the data
 
 - **The store**: `vt-io` reads its Parquet files with the Polars crate, as built (section 6a).
-- **A dataset file**: today Python reads it, turns every column into a Python list and hands the
-  lists to `_core._panel_from_columns`, which parses them back (`data.load_panel`, `data.to_panel`).
-  After the build `vt-io` reads it: `_core.load_dataset(path, symbols, start, end, interval, cache)`
+- **A dataset file**: `vt-io` reads it: `_core.load_dataset(path, symbols, start, end, interval, cache)`
   scans the Parquet file with the symbol and time filters pushed into the scan, builds the panel and
   returns the Rust `DataFrame`. A dataset is sorted by `(symbol, datetime)`, so the row groups of other
   symbols are skipped. A CSV dataset is read whole by the same function. No column passes through
-  Python, and `_panel_from_columns` stays for tests and for the paper loop's small window.
+  Python, and `_panel_from_columns` stays for tests and for the paper loop's small window. One
+  exception: the Rust build of Polars does not hold u8, u16, 128-bit, half-float, decimal and
+  fixed-size array columns (nor a CSV integer past 64 bits), so `data.load_panel` reads such a file
+  the earlier way, through Python.
 - **The fingerprint** is taken from the sidecar when the file's size and modification time equal
   those the sidecar recorded: `vt.dataset.v2` (10.5) gains `file_size` and `file_mtime_ns`, written
-  with it. Otherwise it is computed as today ([Spec 14](14_DATA_LOADING_AND_INGESTION.md) section 5),
-  and a reader never rewrites the sidecar. `dataset_info` then reads the sidecar and the Parquet
-  footer, not the rows.
+  with it. Otherwise it is computed ([Spec 14](14_DATA_LOADING_AND_INGESTION.md) section 5), and a
+  reader never rewrites the sidecar. `dataset_info` then reads the sidecar and the Parquet footer,
+  not the rows, after checking that the footer's rows and columns are the sidecar's. A sidecar whose
+  instruments are not exactly the file's symbols records neither field.
 - **DuckDB never enters the Rust workspace.**
 
 ### 11.7 Export and import of a dataset
