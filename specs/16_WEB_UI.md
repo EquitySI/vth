@@ -1025,7 +1025,9 @@ Sources: `["version"]` (`vt.version.v1`, every 15 s, as built), the jobs list (s
 `["paper", "status"]` (every 15 s), `["connectors", "accounts"]` (every 30 s),
 `["alerts", "list", "--limit", "0"]` (every 15 s; section 18.34), `["remote", "status"]` (every
 30 s; a gateway command after [Spec 30](30_MOBILE_REMOTE.md) section 12.5), `["update", "check"]`
-(as built); for the sidebar's bots `["bots", "list"]`, `["chat", "sessions", "list", "--limit", "100"]`
+(as built: once per page load, without `--force`, through `useUpdateCheck`; on desktop the app's own
+check, `appCheckUpdate`); for the sidebar's bots `["bots", "list"]`,
+`["chat", "sessions", "list", "--limit", "100"]`
 and `["bots", "schedules", "list"]` (every 30 s while the sidebar shows, and after a change made from
 this window); and `localStorage` `vt-workspace`, `vt-sidebar`, `vt-dock`.
 
@@ -2477,6 +2479,10 @@ Empty: "No export keys." The secret of a new key is shown once, in its own dialo
 PC source: `useThemePref`, the locale, `["version"]`, `["update", "check"]`, the streamed `update
 install`; on desktop also the app's own update status (`web/src/api/desktop.ts`). App source:
 [Spec 30](30_MOBILE_REMOTE.md) section 6.10.10, plus the device's pairing data.
+
+On the PC, Settings sends no check of its own when it opens: it shows the answer of the shell's one
+check per page load (section 18.1, `useUpdateCheck`, without `--force`). Check for updates sends
+`["update", "check", "--force"]`; on desktop both are the app's own check (`appCheckUpdate`).
 
 ```ts
 interface SettingsView {

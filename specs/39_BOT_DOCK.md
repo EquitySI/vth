@@ -842,6 +842,15 @@ interface DockView {
 None new. The dock sends what section 9.2.2 of [Spec 26](26_PYTHON_API_AND_VITE_UI.md) lists, and the
 tablet panel sends the argv the app's bot chat screen already sends.
 
+Where a turn goes, for sections 9.7 and 9.8: `chat send` joins the page context block to the typed
+text, and the session's harness, a CLI on the PC, receives both and sends them to its model provider
+([Spec 29](29_CHAT_HARNESSES.md) section 6.3); vth makes no other network call for a turn. The block
+is stored with the message (`messages.context_json`) and comes back with `chat sessions show` to
+whoever may read the session: a paired phone ([Spec 30](30_MOBILE_REMOTE.md) section 4.1), the chief
+([Spec 31](31_BOT_MODE.md) section 6.5) and a head for its members' sessions
+([Spec 32](32_BOT_ORGANIZATION_AND_SCHEDULES.md) section 5.7), whose harnesses send what they read to
+their providers.
+
 ### 9.7 Page context of the account center, of datasets and of alerts (planned, issue #583)
 
 The page context is what `chat send --context-url` reads for the address of the main view
@@ -874,7 +883,8 @@ Tests (`tests/python/test_page_context.py`): `/connectors?account=binance%3Amain
 venue; `/alerts` resolves to `url: /alerts` and no other line.
 
 Outbound data: the three lines the dataset reader adds are the only new data a turn can carry. They go
-where the dataset's lines go today, to the harness of the session (section 9.6).
+where the dataset's lines go today: to the harness of the session and its model provider, and with
+the stored message to the readers of the session (section 9.6).
 
 ### 9.8 The whole address as context (planned, issue #583)
 
@@ -923,5 +933,6 @@ and the SQL text and no row; an address of 8,000 characters is read and one of 8
 unencoded `(` is refused, as today. Playwright: the dock encodes `(`, `)`, `*`, `,` and `:`.
 
 Outbound data: with each message the query string of the view now goes to the harness of the session:
-the filters, symbols and SQL text the person typed. It goes only where the session's harness sends its
-prompts (section 9.6); no row, price, file path or account key goes with it.
+the filters, symbols and SQL text the person typed. It goes where the session's harness sends its
+prompts, to its model provider, and with the stored message to the readers of the session
+(section 9.6); no row, price, file path or account key goes with it.

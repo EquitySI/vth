@@ -144,9 +144,11 @@ login (`vector_trading/services/sources/vietnam.py`):
 | `iboard-query.ssi.com.vn` | Symbol lists: `GET /stock/exchange/{hose\|hnx\|upcom}` and `GET /stock/group/{group}` (kept for 30 minutes). Quotes: `GET /stock/{symbol}` for a stock or ETF, `GET /exchange-index/{symbol}` for an index. |
 
 The source sends the symbol, the interval, the date range and the exchange or group name, and sets
-the headers `User-Agent: vector-trading/0.1 (research; +<project repository URL>)` (`USER_AGENT` in
-`vector_trading/services/sources/base.py`) and `Accept: application/json`. No key, login or account
-data is sent. The HTTP library also sends `Host`, `Accept-Encoding` and `Connection`, sends back a
+the headers `User-Agent: vth/<version> (research; +<public repository URL>)` (`USER_AGENT` in
+`vector_trading/services/sources/base.py`: the version of `vector_trading.version` and
+`PUBLIC_REPOSITORY` of `vector_trading/product.py`, [Spec 36](36_PRODUCT_NAMES.md) section 3.2) and
+`Accept: application/json`. No key, login or account data is sent. The HTTP library also sends
+`Host`, `Accept-Encoding` and `Connection`, sends back a
 cookie that a host set on the same client, and follows a redirect to the address it names. These
 endpoints are **unofficial** and may change or stop answering without notice. Check SSI's terms of
 use before relying on them.
@@ -359,11 +361,10 @@ not `.` or `..`.
 (instrument id, coin or pool address), the interval, the time range of a chunk, the page size and
 cursor, the market's category or instrument type, the network and the search text. They set the
 headers `Accept: application/json` and
-`User-Agent: vector-trading/0.1 (research; +<project repository URL>)` (`USER_AGENT` in
-`vector_trading/services/sources/base.py`); a Hyperliquid request adds
-`Content-Type: application/json` and `Content-Length` for its JSON body. No key, login, account or
-wallet data is sent. Spec 36 section 3.2 (D-93) gives a published build the user agent
-`vth/<version> (research; +<public repository URL>)`; the code does not send it yet. As for the
+`User-Agent: vth/<version> (research; +<public repository URL>)` (`USER_AGENT` in
+`vector_trading/services/sources/base.py`, the user agent of Spec 36 section 3.2 (D-93), which
+every build sends); a Hyperliquid request adds `Content-Type: application/json` and
+`Content-Length` for its JSON body. No key, login, account or wallet data is sent. As for the
 `vietnam` source (section 6), the HTTP library also sends `Host`, `Accept-Encoding` and
 `Connection`, sends back a cookie that a host set on the same client, and follows a redirect to the
 address it names.
@@ -1433,12 +1434,16 @@ Each broker market has one symbol list, shared by its two bar sizes: what a down
 fetches.
 
 - **The default** is the first 100 symbols by traded value, or all of a market that has fewer
-  (`default_count`), ranked once from the source's public market data. The crypto markets read the
-  source's 24-hour ticker of the market, the one public call `symbols()` makes today, and rank the
-  symbols the source lists as tradable by their traded value in the quote currency (an OKX swap: its
-  base volume times its last price). `dnse_stock` takes the VN100 basket as DNSE lists it (the source's
-  group `VN100`, in its order), so its default holds HOSE stocks only; `dnse_futures` takes every
-  contract the source lists. A symbol of the default has its `rank`, 1 to `default_count`.
+  (`default_count`), ranked once from the source's public market data. The crypto markets read two
+  public calls of the source: the instrument list that `symbols()` reads today (Binance
+  `exchangeInfo`, Bybit `v5/market/instruments-info`, OKX `api/v5/public/instruments`) and the
+  market's 24-hour tickers that `quotes()` reads (Binance `ticker/24hr`, Bybit `v5/market/tickers`,
+  OKX `api/v5/market/tickers`). They rank the symbols the instrument list marks tradable by their
+  traded value in the quote currency (an OKX swap: its base volume times its last price).
+  `dnse_stock` takes the VN100 basket as DNSE lists it (the source's group `VN100`, one request to
+  its symbol list, in its order), so its default holds HOSE stocks only; `dnse_futures` takes every
+  contract the source lists (a table in the source, no request). A symbol of the default has its
+  `rank`, 1 to `default_count`.
 - **The file**: `<home>/data/markets/<market>.json`, written atomically:
 
   ```json
@@ -1469,10 +1474,10 @@ fetches.
 - **When it changes**: only by `data markets set` and `reset` (15.6). A download and a refresh never rank
   again, so a dataset's symbols change only when the person changes the list.
 - **When it is made**: the first command that needs the list and may reach the network ranks the market
-  and saves the file: `data download --id`, `data refresh`, `data markets list`, `reset` and `find`. A
-  command that reads no network (`data list`, `data show`, a backtest) reads the file only; a market
-  without a file has an empty list (`symbols` `[]`, `default_count` 0), and `symbol_lists.get` without
-  `http` gives it so.
+  and saves the file: `data download --id`, `data refresh`, `data markets list`, `set`, `reset` and
+  `find`. A command that reads no network (`data list`, `data show`, a backtest) reads the file only;
+  a market without a file has an empty list (`symbols` `[]`, `default_count` 0), and
+  `symbol_lists.get` without `http` gives it so.
 
 ### 15.4 The download by list
 
@@ -1524,6 +1529,11 @@ not downloaded is downloaded by its id (15.4). `data list` and `data show` still
 
 - `set` takes comma-separated symbols, at most 500 (the cap of a download, 6d), each one the broker
   lists; an unknown symbol or market is a `ConfigError` naming it, and a symbol given twice is kept once.
+  A symbol that the list's `symbols` holds keeps its entry without a new read. Any other, an added
+  symbol or a default symbol removed before, is looked up in the source's public market data that
+  `set` reads then, as `find` reads it (the instrument list and the 24-hour tickers, or DNSE's symbol
+  list), which gives its `name`, `value_per_day` and `source_market`. So a `set` that only keeps and
+  removes symbols reads no network, and a market with no list yet is ranked first (15.3).
   The default's symbols kept stay by rank and the added ones follow in the order given; `changed` is now.
 - `reset` ranks the market again and makes the list the new default; `changed` becomes `null`.
 - Neither deletes bars: a market dataset keeps a removed symbol's bars until the person deletes it.
@@ -1531,8 +1541,10 @@ not downloaded is downloaded by its id (15.4). `data list` and `data show` still
   the PC's lists, `list` and `find` may reach the network from the PC, and the screens that use them are
   PC only. A bot reads `list` and `find` with platform access `read`; `set` and `reset` need the user's
   confirmation, as `data download` does ([Spec 31](31_BOT_MODE.md) section 5).
-- Outbound data: `list` (for a market with no list yet), `reset` and `find` read the source's public
-  market data (its symbols and 24-hour tickers; no key, no account) from the hosts it uses today.
+- Outbound data: `list` (for a market with no list yet), `set` (for a market with no list yet, or a
+  symbol its list does not hold), `reset` and `find` read the source's public market data (its
+  instrument list and 24-hour tickers, or DNSE's symbol list; no key, no account) from the hosts it
+  uses today.
 
 ### 15.7 An alpha's universe
 
@@ -1577,15 +1589,17 @@ An alpha's data recipe (the `data=` of `@register_alpha`, [D-65](24_DECISIONS_AN
 ### 15.8 Tests
 
 - `tests/python/test_markets.py` (new): the eight markets and their source markets; `<market>_<bar>`
-  made and read back, a colon and an unknown market refused; the default from recorded tickers is the
-  top 100 by traded value, `dnse_stock`'s is the VN100 group and `dnse_futures`'s every contract;
-  `added`, `removed` and `missing`.
+  made and read back, a colon and an unknown market refused; the default from a recorded instrument
+  list and recorded tickers is the top 100 tradable symbols by traded value, `dnse_stock`'s is the
+  VN100 group and `dnse_futures`'s every contract; `added`, `removed` and `missing`.
 - `tests/python/test_data_list.py` (14.4): `data download --id binance_spot_1d` fetches exactly the list
   and writes kind `market`; `dnse_stock_1d` writes one leg per exchange; a refresh fetches a newly listed
   symbol over the whole period and keeps a removed one's bars; `data list` opens no socket.
 - `tests/python/test_symbol_lists.py` (new): `set`, `reset` and `find` on recorded answers; 501 symbols,
-  an unknown symbol and an unknown market refused; `set` then a download fetches the new list; the phone
-  is refused all four, and a bot reads `list` and may not run `set`.
+  an unknown symbol and an unknown market refused; a `set` that only keeps and removes symbols sends no
+  request, and one that adds a symbol reads the recorded instrument list and tickers; `set` on a
+  market with no list ranks it first; `set` then a download fetches the new list; the phone is refused
+  all four, and a bot reads `list` and may not run `set`.
 - `tests/python/test_alpha_universe.py` (new): the resolve cases (search, categories, `top` after the
   other filters, `min_value`, `include`, `exclude`, a `null` value); the fit rule; a recipe with both
   `instruments` and `universe` refused; a run over two market datasets of one currency builds one panel
