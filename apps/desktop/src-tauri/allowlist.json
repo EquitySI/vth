@@ -1,5 +1,13 @@
 [
   {
+    "name": "alerts list",
+    "stream": false
+  },
+  {
+    "name": "alerts read",
+    "stream": false
+  },
+  {
     "name": "alphas auto-eval",
     "stream": false
   },

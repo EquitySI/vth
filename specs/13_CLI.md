@@ -321,6 +321,8 @@ and `runs series`, have no file yet.
 | `vt.ta.list.v1` | `ta list` | `items [{name, kind, memory, tier, outputs, forward, inputs, summary, doc, params [{name, type, required, default}]}]` |
 | `vt.metrics.list.v1` | `metrics list` | `items [{key, description}]` |
 | `vt.version.v1` | `version` | `version`, `engine`, `python` |
+| `vt.alerts.list.v1` | `alerts list` | `unread`, `total`, `worst`, `newest`, `next`, `items [{id, kind, severity, subject, message, time, read, read_at, count, ref, link, details {}}]` ([Spec 30](30_MOBILE_REMOTE.md) section 14.7) |
+| `vt.alerts.read.v1` | `alerts read` | `marked`, `unread`, `worst`, `newest` ([Spec 30](30_MOBILE_REMOTE.md) section 14.7) |
 
 `vt.error.v1` is `{"ok": false, "schema": "vt.error.v1", "error": {code, message, details}}`
 (section 3.3).

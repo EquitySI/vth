@@ -17,6 +17,7 @@ from typer.core import TyperGroup
 
 from vector_trading.cli import runner
 from vector_trading.cli.commands import (
+    alerts,
     alphas,
     backtests,
     bots,
@@ -183,6 +184,7 @@ app = typer.Typer(
 
 core.add(app)
 backtests.add(app)
+alerts.add(app)
 alphas.add(app)
 profiles.add(app)
 runs.add(app)

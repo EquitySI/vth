@@ -7,7 +7,7 @@
 | **Decisions** | [D-75](24_DECISIONS_AND_OPEN_QUESTIONS.md) (mobile app as a remote), M-1 to M-9 below, [D-69](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the CLI is the one interface), [D-71](24_DECISIONS_AND_OPEN_QUESTIONS.md) (the gateway) |
 | **Code** | `vector_trading/services/remote/`, `vector_trading/server/remote.py`, `vector_trading/server/` (small hooks), `vector_trading/cli/commands/remote.py`, `vector_trading/cli/commands/serve.py`, `apps/mobile/`, `scripts/mobile_e2e.py` |
 | **Related** | [28 CLI and clients](28_CLI_CORE_AND_CLIENTS.md), [29 Chat harnesses](29_CHAT_HARNESSES.md), [13 CLI](13_CLI.md) section 3, [26 Server](26_PYTHON_API_AND_VITE_UI.md) section 7, [15 Paper trading](15_PAPER_TRADING.md), [19 Coding rules](19_CODING_RULES.md), [20 Testing](20_TESTING_AND_QUALITY.md) |
-| **Planned** | Section 13: the tablet and phone in the workspace plan of [Spec 16](16_WEB_UI.md) sections 11 to 20, and the live halt from the phone ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Section 14: an in-app alerts list, which amends M-8 for the list only; push notifications and a cloud relay stay out ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Not built; the sections they replace stay true until a build card lands them. |
+| **Planned** | Section 13: the tablet and phone in the workspace plan of [Spec 16](16_WEB_UI.md) sections 11 to 20, and the live halt from the phone ([D-111](24_DECISIONS_AND_OPEN_QUESTIONS.md)). Section 14 is built on the PC for the alerts store, its two commands and the run and paper alerts ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)); its live, sign-in and examples alerts and the app's screens are still planned. The rest of this row is not built; the sections they replace stay true until a build card lands them. |
 
 Every shape marked "real output" in this spec was produced by running the command on the code of
 `main` (version 0.1.0) against a throwaway home with `vth data sample`, two backtests, one
@@ -29,7 +29,8 @@ A phone app (iOS and Android) that **watches** and **asks**; the PC does all the
 - Through the existing gateway (Spec 28 section 3) the phone runs a fixed set of `vth` commands: it
   watches runs, alphas, datasets, paper trading and the connector accounts (reads only), pauses,
   resumes or stops paper trading, chats with the agent CLIs installed on the PC (Spec 29), and
-  starts the PC update (`update check`, `update install`: the newest published release, 4.1).
+  starts the PC update (`update check`, `update install`: the newest published release, 4.1). It
+  also reads the alerts the PC recorded and marks them read (section 14).
 
 ### 1.2 Non-goals (v1)
 
@@ -38,7 +39,8 @@ A phone app (iOS and Android) that **watches** and **asks**; the PC does all the
   auth, live-guard or order command (4.2). The one download the phone may start is the PC update:
   `update install` installs the newest published release on the PC. The phone's commands cannot
   ask for a pre-release (4.3); a pre-release is chosen at the PC.
-- No push notifications, no cloud relay, no access from the public internet by default.
+- No push notifications, no cloud relay and no background fetch; the app reads the alerts while it
+  is open (section 14). No access from the public internet by default.
 - No offline cache of server data on the phone (a screen shows what it fetched while open).
 - No multi-server switching: one paired PC at a time.
 - No biometric lock of the app.
@@ -81,10 +83,9 @@ These are the decisions M-1 to M-9 of the epic (issue #46), with the corrections
 | M-8 | No push notifications and no cloud relay in v1. The app refreshes while open. |
 | M-9 | Mobile never changes harness configuration (`extra_args` run code on the PC): `chat harnesses set` is refused by the scope. |
 
-> **M-8, amended (planned):** [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md) amends M-8 for an in-app
-> alerts list only: the PC records alerts, and the app reads them while it is open (section 14).
-> Push notifications, a cloud relay and background fetch stay out. The row keeps the epic's text
-> until the build card lands.
+> **M-8, amended:** [D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md) amends M-8 for an in-app alerts
+> list only: the PC records alerts, and the app reads them while it is open (section 14). Push
+> notifications, a cloud relay and background fetch stay out. The row keeps the epic's text.
 
 ---
 
@@ -499,6 +500,8 @@ only where listed.
 | Command path | Positionals | Allowed options | Schema |
 |---|---|---|---|
 | `version` | 0 | none | `vt.version.v1` |
+| `alerts list` | 0 | `--unread flag`, `--limit int`, `--before str` | `vt.alerts.list.v1` |
+| `alerts read` | 1 (`alert_id`) | `--through flag` | `vt.alerts.read.v1` |
 | `update check` | 0 | `--force flag` | `vt.update.check.v1` |
 | `update install` | 0 | `--force flag`, `--ndjson flag` | `vt.update.install.v1` (streamed) |
 | `connectors list` | 0 | none | `vt.connectors.list.v1` |
@@ -780,7 +783,7 @@ The banner lists every candidate with its class and marks the chosen one.
 Vector Trading Harness remote server "workstation" on http://100.101.102.103:8765
   network    VPN address: traffic is encrypted by the VPN
   devices    1 paired (list them with: vth remote devices)
-  phone      watch runs, datasets, paper trading and connectors, control paper trading, chat, update the PC; nothing else
+  phone      watch runs, datasets, paper trading, connectors and alerts, mark alerts read, control paper trading, chat, update the PC; nothing else
   addresses  100.101.102.103 vpn (chosen), 192.168.1.20 lan, 127.0.0.1 loopback
 ```
 
@@ -1337,6 +1340,9 @@ Connection card: server name, `host:port`, badge, state, server version. Paper s
 `control_state`, equity, drawdown, last bar, the stale badge (6.10.7); on `PAPER_ERROR` "No paper
 session on the PC". Latest runs: id, alpha, kind, state, total return, Sharpe; tap opens Run detail;
 empty "No runs yet. Run a backtest on the PC."
+
+The Home header has the alerts bell of 14.9, which opens `/alerts` (planned for the app; the PC
+already answers its two commands).
 
 Acceptance:
 - [ ] Each card renders its loading, data, empty and error states with a mocked transport.
@@ -2610,12 +2616,15 @@ One new row in the allow-list of 4.1, added with the code by the card that build
 | S-31 Settings | `/(tabs)/settings` | 6.10.10 and Spec 16 section 18.28 |
 | S-37 Alerts | `/alerts` | 14.9 and 14.10, and Spec 16 section 18.34 |
 
-## 14. Alerts (planned, issue #583)
+## 14. Alerts
 
-> Planned ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. It amends M-8 (section 2) for one
-> thing only: the PC records alerts, and the app reads them while it is open. Push notifications, a
-> cloud relay and background fetch stay out (14.13). Until the build card lands, M-8 and the non-goal
-> of 1.2 stay as written. [Spec 16](16_WEB_UI.md) section 18.34 holds the screens of every platform.
+> Built on the PC ([D-118](24_DECISIONS_AND_OPEN_QUESTIONS.md)): the table (14.6), `AlertStore`, the
+> commands (14.7), the phone's two rows (14.8) and the producers of `run_finished`, `run_failed`,
+> `paper_stopped` and `paper_paused`. Planned: the producers of `live_halted`, `needs_sign_in` and
+> `examples_done`, and the screens (14.9, 14.10). It amends M-8 (section 2) for one thing only: the
+> PC records alerts, and the app reads them while it is open. Push notifications, a cloud relay and
+> background fetch stay out (14.13). [Spec 16](16_WEB_UI.md) section 18.34 holds the screens of every
+> platform.
 
 ### 14.1 Goal
 
@@ -2666,7 +2675,9 @@ the word with its icon, never a colour alone.
 
 `subject` and `message` are English and written by the PC, like every message of the CLI; a client
 that shows another language builds its words from `kind`, `count` and `details`. A text longer than
-its limit is cut and ends with `...`. No field ever holds a credential, a token or a file path.
+its limit is cut and ends with `...`. No field ever holds a credential, a token or a file path:
+`AlertStore` puts every text of an alert on one line and replaces a URL with `[url]`, a file path
+with `[path]` and a secret-shaped value with `[redacted]` before it stores it.
 
 | Kind | `details` |
 |---|---|
@@ -2787,7 +2798,10 @@ The gaps in the ids are alerts that were replaced (14.5).
 ### 14.5 How the PC records alerts
 
 One module, `vector_trading/services/alerts.py`, owns the table and its rules: `AlertStore(path,
-clock)` with `record`, `list` and `mark_read`. A producer hands it an event (kind, severity, object,
+clock)` with `record`, `list` and `mark_read`. `record(kind, severity, object, ref, link, subject,
+message, details)` returns the new id, or `None`; a `subject` or `message` given as a function
+receives the alert's `count`, and `signed_in_at` (the account's `authenticated_at`) is read by the
+sign-in rule below. A producer hands it an event (kind, severity, object,
 `ref`, `link`, texts and `details`) after its own change is stored. An alert that cannot be written
 is logged (`logger.warning`) and never fails its producer: a halt, a stop or a run end happens even
 when its alert does not.

@@ -492,6 +492,8 @@ _HEAD_DELEGATE_MESSAGE = (
 #: Commands the Father is never allowed to run (Spec 31 section 5.3).
 FATHER_DENY: frozenset[str] = frozenset(
     {
+        "alerts list",
+        "alerts read",
         "connectors add",
         "connectors auth",
         "connectors enable",

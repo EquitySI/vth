@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vt.alerts.read.v1.json",
+  "title": "vt.alerts.read.v1",
+  "description": "The alerts marked read and the counts left: `vth alerts read <id> --json`.",
+  "type": "object",
+  "required": [
+    "ok",
+    "schema",
+    "data"
+  ],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "schema": {
+      "const": "vt.alerts.read.v1"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "marked",
+        "unread",
+        "worst",
+        "newest"
+      ],
+      "properties": {
+        "marked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unread": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "worst": {
+          "enum": [
+            "info",
+            "warning",
+            "critical",
+            null
+          ]
+        },
+        "newest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^al_[0-9]+$"
+        }
+      },
+      "additionalProperties": true
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true
+}

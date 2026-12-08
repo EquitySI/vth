@@ -24,6 +24,7 @@ from vector_trading.services.bots.scopes import (
     check_father,
     check_head,
     confirm_message,
+    head_rules,
     parse_bot,
 )
 from vector_trading.services.remote.scopes import GLOBAL_FLAGS, MOBILE, REFUSED
@@ -1393,3 +1394,37 @@ def test_the_chief_is_sent_to_the_pc_when_the_user_is_on_a_phone(argv: list[str]
     with pytest.raises(BotConfirmRequired) as exc:
         check_father(argv, "remote")
     assert exc.value.details["reason"] == "remote"
+
+
+# -- alerts (Spec 30 section 14.8) ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["alerts", "list"],
+        ["alerts", "list", "--limit", "0"],
+        ["alerts", "read", "al_1"],
+        ["alerts", "read", "--through", "--", "al_1"],
+    ],
+)
+def test_no_bot_head_or_father_runs_an_alerts_command(argv: list[str]) -> None:
+    """A bot that marked an alert read would hide it from the person."""
+    path = " ".join(argv[:2])
+    root_command()
+    assert path in FATHER_DENY
+    assert path not in FATHER_ALLOWED | FATHER_CONFIRM
+    for origin in ("local", "remote", "schedule"):
+        with pytest.raises(BotForbidden):
+            check_father(argv, origin)
+        with pytest.raises(BotForbidden):
+            check_head(argv, "lead", "research", ["analyst"], origin)
+        for access in ("none", "read"):
+            with pytest.raises(BotForbidden):
+                check_bot(argv, "analyst", platform_access=access, origin=origin)
+
+
+def test_no_scope_table_of_a_bot_or_a_head_holds_an_alerts_command() -> None:
+    tables = (PLATFORM_READ, BOT_SELF, bot_rules(_make_bot("analyst", platform_access="read")))
+    for table in (*tables, head_rules()):
+        assert not [path for path in table if path.startswith("alerts")]

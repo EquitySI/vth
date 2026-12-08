@@ -30,8 +30,9 @@ from typing import Any
 import polars as pl
 
 from vector_trading import _core
-from vector_trading.errors import ConfigError, PaperError
+from vector_trading.errors import CancelledError, ConfigError, PaperError
 from vector_trading.host import evaluate
+from vector_trading.services import alerts as alerts_service
 from vector_trading.services import backtest as backtest_service
 from vector_trading.services import data as data_service
 from vector_trading.services import profiles as profile_service
@@ -454,6 +455,16 @@ def _buffer_frame(
     return frame.sort(["symbol", "datetime"])
 
 
+@dataclass
+class _Session:
+    """What the end of a paper session reports; ``id`` is set once the session exists."""
+
+    id: str = ""
+    sim: Any = None
+    processed: set[str] = field(default_factory=set)
+    stopped_by: str = ""
+
+
 def run_paper(
     settings: Settings,
     opts: PaperOptions,
@@ -462,7 +473,60 @@ def run_paper(
     emit: Emit | None = None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> dict[str, Any]:
-    """Run a paper session until the feed ends, the session is stopped or ``cancel`` fires."""
+    """Run a paper session until the feed ends, the session is stopped or ``cancel`` fires.
+
+    However a session ends, it raises one ``paper_stopped`` alert (Spec 30 section 14.5); a
+    call that fails before there is a session raises none.
+    """
+    session = _Session()
+    alerts = alerts_service.AlertStore(settings.db_path, clock)
+    try:
+        result = _run_session(settings, opts, feed, cancel, emit, clock, session, alerts)
+    except BaseException as exc:
+        if session.id:
+            if isinstance(exc, CancelledError | KeyboardInterrupt | SystemExit):
+                _alert_stopped(alerts, opts.alpha, session, "cancelled")
+            else:
+                error = str(exc) or type(exc).__name__
+                _alert_stopped(alerts, opts.alpha, session, "error", error)
+        raise
+    _alert_stopped(alerts, opts.alpha, session, "stopped" if result["stopped"] else "data_end")
+    return result
+
+
+def _alert_stopped(
+    alerts: alerts_service.AlertStore,
+    alpha: str,
+    session: _Session,
+    reason: str,
+    error: str | None = None,
+) -> None:
+    try:
+        equity = session.sim.account()["equity"]
+    except Exception:  # the alert is worth more than its equity
+        equity = None
+    alerts_service.paper_stopped(
+        alerts,
+        session=session.id,
+        alpha=alpha,
+        reason=reason,
+        by=session.stopped_by if reason == "stopped" else None,
+        error=error,
+        equity=equity,
+        bars=len(session.processed),
+    )
+
+
+def _run_session(
+    settings: Settings,
+    opts: PaperOptions,
+    feed: DatasetFeed,
+    cancel: Any,
+    emit: Emit | None,
+    clock: Callable[[], datetime],
+    session: _Session,
+    alerts: alerts_service.AlertStore,
+) -> dict[str, Any]:
     say: Emit = emit or (lambda kind, payload: None)
     if opts.max_order_value is None:
         raise ConfigError(
@@ -527,6 +591,7 @@ def run_paper(
         buffer: dict[datetime, list[tuple[str, float, float, float, float, float]]] = {}
         processed: set[str] = set()
         last_seen = ""
+        session.id, session.sim, session.processed = session_id, sim, processed
         if restarted:
             last_seen = _replay(conn, sim, buffer, processed)
             _log_event(conn, "RESTART", {"session": session_id, "bars": len(processed)})
@@ -593,6 +658,14 @@ def run_paper(
                             conn, "PAUSED", {"reason": f"{MAX_ALPHA_ERRORS} alpha errors in a row"}
                         )
                     conn.commit()
+                    if errors_in_row >= MAX_ALPHA_ERRORS:
+                        alerts_service.paper_paused(
+                            alerts,
+                            session=session_id,
+                            alpha=opts.alpha,
+                            errors=MAX_ALPHA_ERRORS,
+                            last_error=str(exc),
+                        )
                     continue
             # A stale bar is filled and marked but decides nothing (`last=True`).
             out = sim.step(batch.time, _bar_map(batch.rows), weights, last=stale)
@@ -616,7 +689,8 @@ def run_paper(
                 stopping = True
                 break
         final = sim.account()
-        state = conn.execute("SELECT state FROM control WHERE id = 1").fetchone()["state"]
+        control = conn.execute("SELECT state, updated_by FROM control WHERE id = 1").fetchone()
+        state, session.stopped_by = control["state"], control["updated_by"]
         return {
             "session": session_id,
             "db": str(db_path),

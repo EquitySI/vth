@@ -470,6 +470,12 @@ rows apply):
 row into a new table. From version 2 the store checks the value it writes instead; today it writes
 the kind its caller passes.
 
+**Version 4, built** ([Spec 30](30_MOBILE_REMOTE.md) section 14.6, D-118): the `alerts` table and its
+two indexes, in `0004_alerts.sql`. It only adds a table; the upgrade first copies the file to
+`<file>.v3.bak` like every upgrade. `services/alerts.py` owns the table and opens the file through
+`services/store_migrate.py`, which holds the migration steps of section 5.5; it never runs the run
+store's step that marks `running` runs interrupted.
+
 **Version 5, planned** ([Spec 40](40_STRATEGIES.md) section 9.2): the strategy tables
 (`alpha_sources`, `strategies`, `strategy_versions`, `strategy_looks`, `account_assignments` and
 `strategy_decisions`) in `0005_strategies.sql`, after the alerts table of version 4

@@ -302,7 +302,7 @@ def test_a_version_2_file_upgrades_keeps_its_copy_and_reads_as_before(home: Path
     with sqlite3.connect(copy) as db:
         assert db.execute("SELECT run_id, name, payload FROM run_series").fetchall() == rows_before
     with sqlite3.connect(settings.db_path) as db:
-        assert [r[0] for r in db.execute("SELECT version FROM schema_migrations")] == [1, 2, 3]
+        assert [r[0] for r in db.execute("SELECT version FROM schema_migrations")] == [1, 2, 3, 4]
         after = db.execute("SELECT run_id, name, payload, format, chart FROM run_series")
         assert after.fetchall() == [(*rows_before[0], None, None)]
     assert exact(store.get_series("r_old00001", "equity")) == exact(table)
