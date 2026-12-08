@@ -24,6 +24,8 @@ test("flow 2: autocomplete offers ts_ema and an unknown operator is flagged", as
   await page.goto("/alphas/sample_momentum");
   const editor = page.locator(".monaco-editor").first();
   await expect(editor).toBeVisible();
+  // the file arrives after the editor; text typed before it would be replaced
+  await expect(editor.getByText("long_condition").first()).toBeVisible();
   await editor.click();
   await page.keyboard.press("Control+End");
   await page.keyboard.type("\n    probe = ta.ts_e");
