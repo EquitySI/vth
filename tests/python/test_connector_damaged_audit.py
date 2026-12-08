@@ -43,7 +43,7 @@ from vector_trading.connectors.venues.dnse.wire import SANDBOX_HOST
 from vector_trading.services.bots._lock import FileLock
 
 T0 = MockClock()()
-TARGET = "dnse:main"
+TARGET = "dnse-sandbox:main"
 ORDER = {
     "client_order_id": "c1",
     "symbol": "ACB",
@@ -93,7 +93,9 @@ class LoggedDnse(DnseSandbox):
 def service(home: Path, book: Path) -> ConnectorService:
     book.mkdir(parents=True, exist_ok=True)
     venue = type("BookedDnse", (LoggedDnse,), {"book": book})
-    return ConnectorService(home, clock=lambda: T0, connectors={"dnse": venue}, lock_wait=20.0)
+    return ConnectorService(
+        home, clock=lambda: T0, connectors={"dnse-sandbox": venue}, lock_wait=20.0
+    )
 
 
 def received(book: Path) -> list[dict[str, Any]]:

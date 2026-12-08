@@ -268,7 +268,7 @@ def test_the_single_source_probe_fails_for_a_half_that_redefines_sign(
     probe = type(
         "HalfProbe",
         (FakeConnector,),
-        {"id": "half-probe", "__module__": "halves_fixture.half"},
+        {"id": "fake-half-probe", "__module__": "halves_fixture.half"},
     )
     with pytest.raises(AssertionError, match="sign"):
         assert_single_source(probe)
@@ -312,16 +312,21 @@ class TestRegistry:
         documents = registry.describe_all()
         assert [item["id"] for item in documents] == [
             "binance",
+            "binance-sandbox",
             "bybit",
+            "bybit-sandbox",
             "dnse",
+            "dnse-sandbox",
             "fake",
             "fake-otp",
             "fake-shared",
             "okx",
+            "okx-sandbox",
+            "ssi",
         ]
         for document in documents:
-            assert document["fields"]
-            assert document["auth_steps"]
+            assert bool(document["fields"]) is document["installed"]
+            assert bool(document["auth_steps"]) is document["installed"]
             json.dumps(document, allow_nan=False)
 
     def test_discover_is_idempotent(self) -> None:
@@ -339,20 +344,20 @@ class TestRegistry:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         class One(FakeConnector):
-            id = "one"
+            id = "fake-one"
 
         class Two(FakeConnector):
-            id = "two"
+            id = "fake-two"
 
         class Three(FakeConnector):
-            id = "three"
+            id = "fake-three"
 
         entries = [
             _Entry("a", loaded=One),
             _Entry("b", loaded=lambda: [Two, Three]),
         ]
         monkeypatch.setattr(registry, "_entry_points", lambda: entries)
-        assert {"one", "two", "three"} <= {key[0] for key in registry.discover()}
+        assert {"fake-one", "fake-two", "fake-three"} <= {key[0] for key in registry.discover()}
         assert registry.register_all(lambda: Two) == [Two]
 
     def test_entry_point_returning_junk_is_a_config_error(
@@ -373,13 +378,13 @@ class TestRegistry:
         with pytest.raises(ConnectorNotFound) as caught:
             registry.get("nope")
         assert caught.value.details["known"] == [
-            "binance",
-            "bybit",
-            "dnse",
+            "binance-sandbox",
+            "bybit-sandbox",
+            "dnse-sandbox",
             "fake",
             "fake-otp",
             "fake-shared",
-            "okx",
+            "okx-sandbox",
         ]
         assert registry.get("fake", _config()).id == "fake"
 
@@ -411,7 +416,7 @@ class TestBase:
 
     def test_sandbox_default_url_cannot_be_a_production_host(self) -> None:
         class Sloppy(FakeConnector):
-            id = "sloppy"
+            id = "fake-sloppy"
             base_urls: ClassVar[Mapping[Environment, str]] = {
                 Environment.SANDBOX: "https://production.fake.invalid"
             }
@@ -420,7 +425,7 @@ class TestBase:
                 return self.base_urls[environment]
 
         with pytest.raises(ConnectorConfigError) as caught:
-            Sloppy(_config("sloppy"))
+            Sloppy(_config("fake-sloppy"))
         assert caught.value.details["field"] == "base_url"
 
     def test_live_account_may_use_the_production_host(self) -> None:
@@ -561,7 +566,7 @@ def _binance_venue() -> _Venue:
     mock = BinanceMock()
     http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
     config = ConnectorConfig(
-        connector_id="binance",
+        connector_id="binance-sandbox",
         account="main",
         environment=Environment.SANDBOX,
         fields=case.credentials(),
@@ -576,7 +581,7 @@ def _okx_venue() -> _Venue:
     mock = OkxMock()
     http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
     config = ConnectorConfig(
-        connector_id="okx",
+        connector_id="okx-sandbox",
         account="main",
         environment=Environment.SANDBOX,
         fields=case.credentials(),
@@ -594,7 +599,7 @@ def _dnse_venue() -> _Venue:
         base_url=f"https://{DNSE_SANDBOX_HOST}", transport=httpx.MockTransport(mock.handler)
     )
     config = ConnectorConfig(
-        connector_id="dnse",
+        connector_id="dnse-sandbox",
         account="main",
         environment=Environment.SANDBOX,
         fields=case.credentials(),
@@ -609,7 +614,7 @@ def _bybit_venue() -> _Venue:
     mock = BybitMock()
     http = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
     config = ConnectorConfig(
-        connector_id="bybit",
+        connector_id="bybit-sandbox",
         account="main",
         environment=Environment.SANDBOX,
         fields=case.credentials(),

@@ -326,7 +326,7 @@ HMAC signature, the timestamp window, the lot/tick filters and the duplicate-id 
 ```bash
 make check                                       # network-free, including this venue's contract case
 pytest -q tests/python/test_venue_halves.py -k binance
-vth connectors show binance --json | jq -e '.data.fields'
+vth connectors show binance-sandbox --json | jq -e '.data.fields'
 ```
 
 `VT_TEST_NETWORK=1 pytest -m network -q tests/python/test_venue_halves.py -k binance` is opt-in

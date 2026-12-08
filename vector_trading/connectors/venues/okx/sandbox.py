@@ -1,6 +1,6 @@
 """The OKX v5 spot SANDBOX half: demo trading on the shared REST host.
 
-The half serves exactly ``(SANDBOX,)`` (C15); a ``LIVE`` account never resolves to it. Both
+The connector ``okx-sandbox`` serves exactly ``(SANDBOX,)`` (Spec 34, section 12). Both
 environments use ``openapi.okx.com``, so the base carries the shared host and the
 ``x-simulated-trading: 1`` marker (C13/C14); dropping either is the documented failure this
 split must prevent.
@@ -54,10 +54,10 @@ _CREDENTIAL_FIELDS = (
 
 
 class OkxSandbox(OkxBase):
-    """OKX v5 spot in demo trading; the core half of the ``okx`` id."""
+    """OKX v5 spot in demo trading: test money only."""
 
-    id: ClassVar[str] = "okx"
-    name: ClassVar[str] = "OKX Spot"
+    id: ClassVar[str] = "okx-sandbox"
+    name: ClassVar[str] = "OKX Spot (sandbox)"
     version: ClassVar[str] = "0.1.0"
     description: ClassVar[str] = (
         "OKX v5 spot trading over REST with an HMAC-SHA256 key and passphrase: market and limit "

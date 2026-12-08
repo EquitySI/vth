@@ -15,9 +15,16 @@ import pytest
 
 from vector_trading.cli import runner
 from vector_trading.cli.commands import connectors as cli
+from vector_trading.connectors.credentials import AccountDocument, FileStore
 from vector_trading.connectors.errors import ConstraintViolation, RateLimited
 from vector_trading.connectors.fake import FakeConnector
-from vector_trading.connectors.models import AuthKind, AuthStep, FieldKind, FieldSpec
+from vector_trading.connectors.models import (
+    AuthKind,
+    AuthStep,
+    Environment,
+    FieldKind,
+    FieldSpec,
+)
 from vector_trading.connectors.service import ConnectorService
 from vector_trading.errors import ConfigError
 
@@ -142,15 +149,30 @@ def test_list_needs_no_connector_directory_and_creates_nothing(pbt: Pbt, home: P
     out = pbt("connectors", "list", "--json")
     data = ok(out)
     assert one_document(out)["schema"] == "vt.connectors.list.v1"
-    assert [item["id"] for item in data["connectors"]] == [
+    rows = {item["id"]: item for item in data["connectors"]}
+    assert list(rows) == [
         "binance",
+        "binance-sandbox",
         "bybit",
+        "bybit-sandbox",
         "dnse",
+        "dnse-sandbox",
         "fake",
         "fake-otp",
         "fake-shared",
         "okx",
+        "okx-sandbox",
+        "ssi",
     ]
+    assert {
+        name: (row["kind"], row["venue"], row["installed"], row["install"])
+        for name, row in rows.items()
+        if name in ("binance", "binance-sandbox", "fake")
+    } == {
+        "binance": ("live", "binance", False, "vector-trading-connectors"),
+        "binance-sandbox": ("sandbox", "binance", True, None),
+        "fake": ("test", "fake", True, None),
+    }
     assert not (home / "connectors").exists()
     assert sorted(home.rglob("*")) == before
 
@@ -170,13 +192,98 @@ def test_show_renders_every_descriptor_and_refuses_an_unknown_id(pbt: Pbt) -> No
     error = failed(pbt("connectors", "show", "nope", "--json"), "CONNECTOR_NOT_FOUND", 1)
     assert error["details"]["known"] == [
         "binance",
+        "binance-sandbox",
         "bybit",
+        "bybit-sandbox",
         "dnse",
+        "dnse-sandbox",
         "fake",
         "fake-otp",
         "fake-shared",
         "okx",
+        "okx-sandbox",
+        "ssi",
     ]
+
+
+def test_show_says_kind_venue_and_what_to_install(pbt: Pbt) -> None:
+    for connector_id, expected in (
+        ("binance-sandbox", ("sandbox", "binance", True, None)),
+        ("binance", ("live", "binance", False, "vector-trading-connectors")),
+        ("fake", ("test", "fake", True, None)),
+    ):
+        data = ok(pbt("connectors", "show", connector_id, "--json"))
+        assert (data["kind"], data["venue"], data["installed"], data["install"]) == expected
+    text = pbt("connectors", "show", "binance").stdout
+    assert "vector-trading-connectors" in text and "live" in text
+    header = pbt("connectors", "list").stdout.splitlines()[0].split()
+    assert {"Kind", "Venue", "Installed"} <= set(header)
+
+
+# -- one id, one environment ----------------------------------------------------------------------
+
+
+def test_add_takes_the_connectors_environment_without_env(pbt: Pbt) -> None:
+    for connector_id in ("binance-sandbox", "fake"):
+        out = pbt(
+            "connectors", "add", connector_id, "--account", "main",
+            "--fields-file", "-", "--json", input=CREDENTIALS,
+        )  # fmt: skip
+        assert ok(out)["account"]["environment"] == "SANDBOX"
+
+
+@pytest.mark.parametrize(
+    ("connector_id", "env", "use"),
+    [
+        ("binance-sandbox", "live", "for a live account use 'binance'"),
+        ("binance", "sandbox", "for a test account use 'binance-sandbox'"),
+        ("binance", "live", "vector-trading-connectors"),
+    ],
+)
+def test_add_refuses_an_env_that_disagrees(
+    pbt: Pbt, home: Path, connector_id: str, env: str, use: str
+) -> None:
+    out = pbt(
+        "connectors", "add", connector_id, "--account", "main", "--env", env,
+        "--fields-file", "-", "--json", input=CREDENTIALS,
+    )  # fmt: skip
+    error = failed(out, "CONNECTOR_ENVIRONMENT_UNAVAILABLE", 1)
+    assert use in error["message"], error
+    assert ok(pbt("connectors", "accounts", "--json"))["accounts"] == []
+
+
+def _old_binance_account(home: Path) -> None:
+    """An account document as the release before the split wrote it: the venue id, SANDBOX."""
+    FileStore(home / "connectors").save(
+        AccountDocument(
+            connector="binance",
+            account="main",
+            environment=Environment.SANDBOX,
+            created_at=datetime(2026, 11, 1, tzinfo=UTC),
+            updated_at=datetime(2026, 11, 1, tzinfo=UTC),
+            fields={"api_key": "key-0123456789", "api_secret": MARKER},
+        )
+    )
+
+
+def test_an_old_account_keeps_working_and_doctor_calls_it_legacy(pbt: Pbt, home: Path) -> None:
+    _old_binance_account(home)
+    accounts = ok(pbt("connectors", "accounts", "--json"))["accounts"]
+    assert [item["key"] for item in accounts] == ["binance:main"]
+    checks = one_document(pbt("connectors", "doctor", "binance:main", "--json"))["data"]["checks"]
+    legacy = {item["name"]: item for item in checks}["legacy"]
+    assert legacy["ok"] is True
+    assert legacy["detail"] == (
+        "made before the sandbox connectors; add a new account on binance-sandbox when convenient"
+    )
+    out = pbt("connectors", "add", "binance", "--account", "second", "--env", "sandbox", "--json")
+    failed(out, "CONNECTOR_ENVIRONMENT_UNAVAILABLE", 1)
+
+
+def test_a_new_account_has_no_legacy_check(pbt: Pbt) -> None:
+    add_account(pbt)
+    checks = one_document(pbt("connectors", "doctor", "fake:main", "--json"))["data"]["checks"]
+    assert "legacy" not in [item["name"] for item in checks]
 
 
 def test_instruments_of_a_static_source_need_no_account(pbt: Pbt, home: Path) -> None:

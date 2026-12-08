@@ -1,7 +1,7 @@
 # bybit notes
 
-Bybit v5 **spot** on **demo trading** only (the core `SANDBOX` half). The `LIVE` half is an
-external package (`KNOWN_HALVES`). No key, secret, signature or account number appears below;
+Bybit v5 **spot** on **demo trading** only (the core connector `bybit-sandbox`). The `LIVE`
+connector, `bybit`, is an external package (`KNOWN_LIVE`). No key, secret, signature or account number appears below;
 fixtures use placeholders. Nothing here was tried against a Bybit host: every statement rests on
 the pages listed under *Pinned source* and on the fixtures adapted from them.
 

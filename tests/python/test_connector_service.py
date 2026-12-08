@@ -16,15 +16,22 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, ClassVar
 
+import httpx
 import pytest
 
 from vector_trading.connectors import service as service_module
 from vector_trading.connectors.base import Connector
-from vector_trading.connectors.credentials import KEY_ENV, FileStore, MemoryStore
+from vector_trading.connectors.credentials import (
+    KEY_ENV,
+    AccountDocument,
+    FileStore,
+    MemoryStore,
+)
 from vector_trading.connectors.errors import (
     AccountHalted,
     AuthRequired,
     ConnectorConfigError,
+    ConnectorEnvironmentUnavailable,
     ConnectorNotFound,
     ConstraintViolation,
     RateLimited,
@@ -44,6 +51,11 @@ from vector_trading.connectors.models import (
     Quote,
 )
 from vector_trading.connectors.service import ConnectorService
+from vector_trading.connectors.venues.binance.sandbox import BinanceSandbox
+from vector_trading.connectors.venues.binance.testing import BinanceMock
+from vector_trading.connectors.venues.binance.testing import (
+    ContractCase as BinanceContractCase,
+)
 
 MARKER = "S3CR3T-MARKER-c0de"
 T0 = datetime(2026, 11, 24, 9, 0, tzinfo=UTC)
@@ -1462,3 +1474,254 @@ async def test_a_cancel_needs_no_caps_currency(svc: ConnectorService, store: Mem
     assert document is not None
     store.save(replace(document, caps_currency=None))
     assert (await svc.cancel("fake:main", "c1"))["canceled"] is True
+
+
+# ---------------------------------------------------------------------- one id, one environment
+
+
+def test_add_takes_the_connectors_environment_and_env_must_equal_it(tmp_path: Path) -> None:
+    service = ConnectorService(tmp_path, store=MemoryStore())
+    assert service.add_account("binance-sandbox:main")["environment"] == "SANDBOX"
+    assert service.add_account("fake:main")["environment"] == "SANDBOX"
+    for target, environment, use in (
+        ("binance-sandbox:other", "live", "'binance'"),
+        ("binance:other", "sandbox", "'binance-sandbox'"),
+        ("binance:other", "live", "vector-trading-connectors"),
+        ("binance:other", None, "vector-trading-connectors"),
+    ):
+        with pytest.raises(ConnectorEnvironmentUnavailable) as caught:
+            service.add_account(target, environment=environment, fields=CREDS)
+        assert use in str(caught.value), (target, environment)
+    assert [item["key"] for item in service.accounts()] == ["binance-sandbox:main", "fake:main"]
+
+
+# ---------------------------------------------------------------------- accounts before the split
+
+SPLIT_ORDER = {
+    "client_order_id": "before-the-split-1",
+    "symbol": "BTCUSDT",
+    "side": "BUY",
+    "type": "LIMIT",
+    "qty": "0.001",
+    "limit_price": "20000",
+    "tif": "GTC",
+}
+
+
+def _files(root: Path) -> dict[str, bytes]:
+    return {path.name: path.read_bytes() for path in sorted(root.iterdir()) if path.is_file()}
+
+
+def _old_binance_account(home: Path, store: MemoryStore | FileStore, at: datetime) -> None:
+    """What the release before the split left: the document, the journal line, the audit row."""
+    store.save(
+        AccountDocument(
+            connector="binance",
+            account="main",
+            environment=Environment.SANDBOX,
+            created_at=at,
+            updated_at=at,
+            authenticated_at=at,
+            fields=BinanceContractCase().credentials(),
+            max_order_value=Decimal("1000"),
+            caps_currency="USDT",
+        )
+    )
+    root = home / "connectors"
+    root.mkdir(mode=0o700, exist_ok=True)
+    stamp = at.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    request = {**SPLIT_ORDER, "reduce_only": False, "note": ""}
+    line = {
+        "v": 1,
+        "client_order_id": SPLIT_ORDER["client_order_id"],
+        "at": stamp,
+        "order_value": "20.000",
+        "request": request,
+    }
+    (root / "binance-main.sends.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
+    row = {
+        "at": stamp,
+        "action": "submit",
+        "account": "binance:main",
+        "environment": "SANDBOX",
+        "dry_run": False,
+        "client_order_id": SPLIT_ORDER["client_order_id"],
+        "request": request,
+        "risk": {"ok": True, "order_value": "20.000", "checks": []},
+        "sent": True,
+        "latency_ms": 1,
+        "result": {
+            "client_order_id": SPLIT_ORDER["client_order_id"],
+            "venue_order_id": "9001",
+            "status": "NEW",
+            "submitted_at": stamp,
+            "duplicate": False,
+        },
+    }
+    (root / "binance-main.orders.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+
+def _mocked_binance(mock: BinanceMock, submitted: list[str]) -> type[Connector]:
+    """The core sandbox class over the recorded venue; ``submitted`` gets every venue send."""
+
+    class Mocked(BinanceSandbox):
+        def __init__(self, config: ConnectorConfig, **kwargs: Any) -> None:
+            kwargs["http"] = httpx.AsyncClient(transport=httpx.MockTransport(mock.handler))
+            super().__init__(config, **kwargs)
+
+        async def submit(self, order: OrderRequest) -> OrderAck:
+            submitted.append(order.client_order_id)
+            return await super().submit(order)
+
+    return Mocked
+
+
+@sync
+async def test_an_account_made_before_the_split_never_sends_an_id_twice(tmp_path: Path) -> None:
+    """The replay across the split: the same files, ``duplicate: true`` and no order call."""
+    mock = BinanceMock()
+    submitted: list[str] = []
+    _old_binance_account(tmp_path, FileStore(tmp_path / "connectors"), mock.client_clock())
+    before = _files(tmp_path / "connectors")
+    service = ConnectorService(
+        tmp_path,
+        clock=mock.client_clock,
+        connectors={"binance-sandbox": _mocked_binance(mock, submitted)},
+    )
+    try:
+        result = await service.submit("binance:main", SPLIT_ORDER, dry_run=False)
+    finally:
+        await service.aclose()
+
+    assert result["ack"]["duplicate"] is True
+    assert result["ack"]["venue_order_id"] == "9001"
+    assert submitted == []
+    assert [item for item in mock.requests if item.method != "GET"] == []
+    assert set(mock.hosts) == {"testnet.binance.vision"}
+    after = _files(tmp_path / "connectors")
+    assert after["binance-main.sends.jsonl"] == before["binance-main.sends.jsonl"]
+    assert after["binance-main.orders.jsonl"].startswith(before["binance-main.orders.jsonl"])
+    assert not [name for name in after if name.startswith("binance-sandbox")]
+    assert {name for name in after if not name.endswith(".lock")} >= set(before)
+
+
+@sync
+async def test_the_halt_file_of_an_old_account_still_halts_it(tmp_path: Path) -> None:
+    mock = BinanceMock()
+    submitted: list[str] = []
+    store = MemoryStore()
+    _old_binance_account(tmp_path, store, mock.client_clock())
+    service = ConnectorService(
+        tmp_path,
+        store=store,
+        clock=mock.client_clock,
+        connectors={"binance-sandbox": _mocked_binance(mock, submitted)},
+    )
+    (tmp_path / "connectors" / "binance-main.halt").touch()
+    with pytest.raises(AccountHalted):
+        await service.submit("binance:main", SPLIT_ORDER, dry_run=False)
+    assert submitted == [] and mock.requests == []
+
+
+def test_the_alias_serves_the_old_document_and_no_new_one(tmp_path: Path) -> None:
+    store = MemoryStore()
+    _old_binance_account(tmp_path, store, T0)
+    service = ConnectorService(tmp_path, store=store)
+    assert service.get_account("binance:main")["environment"] == "SANDBOX"
+    assert [item["key"] for item in service.accounts()] == ["binance:main"]
+    for environment in ("sandbox", None):
+        with pytest.raises(ConnectorEnvironmentUnavailable):
+            service.add_account("binance:second", environment=environment)
+    assert store.load("binance", "second") is None
+
+
+# ---------------------------------------------------------------------- a live name's records
+
+
+class BinanceLiveFake(FakeConnector):
+    """A stand-in for the package's live class: in memory, ``LIVE`` only, under the venue id."""
+
+    id = "binance"
+    capabilities: ClassVar[Capabilities] = replace(
+        FakeConnector.capabilities, environments=(Environment.LIVE,)
+    )
+
+
+def _refused_live(service: ConnectorService, target: str, root: Path) -> None:
+    before = _files(root)
+    with pytest.raises(ConnectorConfigError) as caught:
+        service.add_account(target, environment="live")
+    assert caught.value.details["field"] == "account"
+    assert "Pick another account name" in str(caught.value)
+    assert _files(root) == before
+    assert target not in [item["key"] for item in service.accounts()]
+
+
+@sync
+async def test_live_is_refused_over_an_old_sandbox_accounts_records(
+    tmp_path: Path, store: MemoryStore, clock: Clock
+) -> None:
+    _old_binance_account(tmp_path, store, T0)
+    service = make(
+        tmp_path,
+        store,
+        clock,
+        classes={"binance-sandbox": BinanceSandbox, "binance": BinanceLiveFake},
+    )
+    await service.remove_account("binance:main")
+    _refused_live(service, "binance:main", tmp_path / "connectors")
+    assert service.add_account("binance:fresh", environment="live")["environment"] == "LIVE"
+
+
+@sync
+async def test_live_is_refused_over_a_removed_sandbox_accounts_send(
+    svc: ConnectorService,
+) -> None:
+    await ready(svc, max_order_value="1000")
+    await svc.submit("fake:main", BUY, dry_run=False)
+    await svc.remove_account("fake:main")
+    _refused_live(svc, "fake:main", svc.root)
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        (
+            "fake-main.sends.jsonl",
+            '{"v":1,"client_order_id":"c1","at":"2026-11-24T09:00:00.000Z",'
+            '"order_value":null,"request":null}\n',
+        ),
+        ("fake-main.sends.jsonl", "not a line\n"),
+        ("fake-main.orders.jsonl", "not a line\n"),
+        (
+            "fake-main.orders.jsonl",
+            '{"at":"2026-11-24T09:00:00.000Z","action":"submit","client_order_id":"c1",'
+            '"sent":false,"dry_run":true}\n',
+        ),
+    ],
+)
+def test_live_is_refused_over_records_whose_environment_cannot_be_told(
+    svc: ConnectorService, name: str, content: str
+) -> None:
+    svc.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (svc.root / name).write_text(content, encoding="utf-8")
+    _refused_live(svc, "fake:main", svc.root)
+
+
+@sync
+async def test_a_live_account_is_added_again_over_its_own_records(
+    svc: ConnectorService,
+) -> None:
+    async def live() -> None:
+        svc.add_account("fake:main", environment="live", fields=CREDS)
+        svc.enable_live("fake:main", max_order_value="1000", caps_currency="USDT")
+        await svc.auth("fake:main")
+
+    await live()
+    await svc.submit("fake:main", BUY)
+    first = await svc.submit("fake:main", BUY, dry_run=False)
+    await svc.remove_account("fake:main")
+    await live()
+    again = await svc.submit("fake:main", BUY, dry_run=False)
+    assert again["ack"] == {**first["ack"], "duplicate": True}
+    assert await writes(svc) == 0

@@ -10,6 +10,7 @@ red **on the behaviour that names the requirement**. A tag whose deletion stays 
 | `REQ:hosts-live` | `wire.py.tmpl` | C14: the host table names every host the venue has, keyed by environment, even when a half serves one environment. | behaviour 22 (`assert cls.hosts.get(Environment.LIVE)`) |
 | `REQ:markers` | `wire.py.tmpl` | C13: a sandbox on a shared host declares the exact marker headers; an empty dict is legal only for a distinct sandbox host. | behaviour 22b (the constructor refuses a shared host with no marker) |
 | `REQ:request-headers` | `base.py.tmpl` | Every request is built through `request_headers()`, so no endpoint can forget the sandbox markers. | behaviour 22b (a request without the declared marker) |
+| `REQ:host-fence` | `base.py.tmpl` | Spec 34 12.5 rule 2: a sandbox connector refuses a request to any host that is not its sandbox host, before a socket opens. | the generated `test_a_request_outside_the_sandbox_hosts_is_never_sent` |
 | `REQ:environment` | `half.py.tmpl` | A half declares exactly one environment; the registry keys it by `(id, environment)`. | behaviour 28 (the environment fence) |
 | `REQ:contract-revision` | `half.py.tmpl` | The half declares the contract revision it was written against; the registry refuses an old or newer package by that integer. | the generated registry-gate case (`test_registry_gate_contract_revision`) |
 | `REQ:sealed-sign` | `wire.py.tmpl` | `sign` is defined once, in `wire.py`; neither a half nor a sibling module redefines it. | behaviour 27 (the mapping is defined once) |

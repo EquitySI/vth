@@ -46,7 +46,11 @@ override, section 7 for the modes, section 3 for the host and marker rules.
 ## What this mode declares
 
 # IF:core
-- `environments=(SANDBOX,)`: this class serves exactly the sandbox environment.
+- `environments=(SANDBOX,)`: this class serves exactly the sandbox environment, and its id is
+  `<venue>-sandbox` (Spec 34, section 12.2). The live connector is `<venue>`.
+- Every request passes `require_sandbox_host` right before it is sent: only `hosts.SANDBOX` over
+  `https`, with the marker on a shared host (section 12.5, rule 2). Keep that line in `base.py`
+  for every path that sends, and send without following redirects.
 - `hosts` and `sandbox_headers` are inherited from `{{flow_class}}` (C14); a half that narrows
   either is a `CONNECTOR_CONFIG` failure at registration.
 - Both host tables are declared even though this half serves one environment: the marker rule

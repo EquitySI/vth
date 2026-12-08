@@ -92,7 +92,6 @@ from vector_trading.connectors.errors import (
     AccountHalted,
     AuthRequired,
     ConnectorConfigError,
-    ConnectorEnvironmentUnavailable,
     ConnectorError,
     ConnectorNotFound,
     ConstraintViolation,
@@ -120,6 +119,7 @@ from vector_trading.connectors.send_journal import (
     same_order,
     stored_ack,
 )
+from vector_trading.connectors.venues import KNOWN_LIVE
 from vector_trading.services.bots._lock import FileLock
 from vector_trading.services.bots.atomic import atomic_write
 from vector_trading.services.bots.audit import format_audit_timestamp
@@ -311,6 +311,16 @@ class _GuardFailed(Exception):
     def __init__(self, error: ConnectorError) -> None:
         super().__init__(error.code)
         self.error = error
+
+
+def _foreign_records(key: str) -> ConnectorConfigError:
+    """The refusal of a LIVE account over records that are not a live account's own."""
+    return ConnectorConfigError(
+        f"account '{key}' cannot be added as LIVE: this home already holds send journal or "
+        "audit records under that name from a sandbox account, or records whose environment "
+        "cannot be told. Pick another account name. No file was changed.",
+        field="account",
+    )
 
 
 def _interrupted(action: str, client_order_id: str) -> UnknownOrderState:
@@ -505,23 +515,13 @@ class ConnectorService:
         }
 
     def _connector_class(self, connector_id: str, environment: Environment) -> type[Connector]:
-        """The class serving ``(connector_id, environment)``; never the other half (C15)."""
-        available = self._source()
-        cls = available.get((connector_id, environment))
-        if cls is not None:
-            return cls
-        served = sorted(item.value for (known, item) in available if known == connector_id)
-        if served:
-            raise ConnectorEnvironmentUnavailable(connector_id, environment.value, served=served)
-        raise ConnectorNotFound(connector_id, sorted({known for known, _ in available}))
+        """The class of a stored account: never the other environment's (C15).
 
-    def _environments(self, connector_id: str) -> list[Environment]:
-        """The environments ``connector_id`` serves; ``ConnectorNotFound`` when it serves none."""
-        available = self._source()
-        served = [environment for (known, environment) in available if known == connector_id]
-        if not served:
-            raise ConnectorNotFound(connector_id, sorted({known for known, _ in available}))
-        return served
+        An account made before the sandbox connectors resolves to its venue's sandbox
+        connector under its old id (``registry.resolve_account``). ``add_account`` and a call by
+        connector id never come here.
+        """
+        return registry.resolve_account(connector_id, environment, self._source())
 
     def _env_fields(self, cls: type[Connector]) -> dict[str, str]:
         declared = {spec.name for spec in cls.fields}
@@ -532,10 +532,16 @@ class ConnectorService:
         document = self.store.load(ref.connector, ref.account)
         if document is None:
             # An unknown connector id is CONNECTOR_NOT_FOUND, ahead of "account does not exist".
-            self._environments(ref.connector)
+            available = self._source()
+            installed = bool(registry.served_by(ref.connector, available))
+            if not installed and ref.connector not in KNOWN_LIVE:
+                raise ConnectorNotFound(ref.connector, sorted({known for known, _ in available}))
+            use = ref.connector
+            if not installed:
+                use = registry.LEGACY_SANDBOX.get(ref.connector, ref.connector)
             raise ConnectorConfigError(
                 f"account '{ref.key}' does not exist. Add it with "
-                f"'vth connectors add {ref.connector} --account {ref.account}'.",
+                f"'vth connectors add {use} --account {ref.account}'.",
                 field="account",
             )
         # The class chosen here is the one the whole read path must use.
@@ -725,7 +731,7 @@ class ConnectorService:
         self,
         target: str,
         *,
-        environment: Environment | str,
+        environment: Environment | str | None = None,
         fields: Mapping[str, str] | None = None,
         max_order_value: Decimal | str | None = None,
         max_orders_per_day: int | None = None,
@@ -734,19 +740,27 @@ class ConnectorService:
     ) -> dict[str, Any]:
         """Create an account; every given field and limit validates before anything is written.
 
-        Fields may be left out and entered at the credentials step instead. ``caps_currency``
-        names the currency of the caps; no real order is sent until it is set.
+        The account takes its connector's environment (Spec 34, section 12.2); a given
+        ``environment`` must equal it. An account never uses the alias of the accounts made
+        before the sandbox connectors, and a ``LIVE`` account is refused over records another
+        environment left under its name. Fields may be left out and entered at the credentials
+        step instead. ``caps_currency`` names the currency of the caps; no real order is sent
+        until it is set.
         """
         ref = AccountRef.parse(target)
-        try:
-            env = Environment(str(environment).upper())
-        except ValueError:
-            raise ConnectorConfigError(
-                f"environment '{environment}' must be SANDBOX or LIVE.", field="environment"
-            ) from None
-        # The half is chosen before any field is validated and before anything is written, so a
-        # missing half is refused with zero network (Spec 34, section 2.1).
-        cls = self._connector_class(ref.connector, env)
+        available = self._source()
+        if environment is None:
+            env = registry.default_environment(ref.connector, available)
+        else:
+            try:
+                env = Environment(str(environment).upper())
+            except ValueError:
+                raise ConnectorConfigError(
+                    f"environment '{environment}' must be SANDBOX or LIVE.", field="environment"
+                ) from None
+        # The class is chosen before any field is validated and before anything is written, so a
+        # wrong environment is refused with zero network (Spec 34, section 12.2).
+        cls = registry.resolve_in(available, ref.connector, env)
         values = self._validate_fields(cls, dict(fields or {}))
         cap = _decimal_arg("max_order_value", max_order_value)
         per_day = _count_arg("max_orders_per_day", max_orders_per_day)
@@ -757,6 +771,8 @@ class ConnectorService:
                 f"account '{ref.key}' already exists. Remove it first or pick another name.",
                 field="account",
             )
+        if env is Environment.LIVE:
+            self._refuse_foreign_records(ref)
         now = self._clock()
         document = AccountDocument(
             connector=ref.connector,
@@ -775,6 +791,33 @@ class ConnectorService:
         self.store.save(document)
         logger.info("added connector account %s (%s)", ref.key, env.value)
         return self._view(document)
+
+    def _refuse_foreign_records(self, ref: AccountRef) -> None:
+        """Refuse a ``LIVE`` account whose name holds records that are not a live account's.
+
+        ``remove_account`` keeps the send journal and the audit, so a live account under the
+        name of a sandbox one would answer a repeated id with the sandbox acknowledgement and
+        send nothing. Every audit row must say ``LIVE``, and every journal id (whose line names
+        no environment) must have a real ``LIVE`` send in the audit. A file that cannot be read
+        or a damaged line cannot be told and refuses too. Nothing is moved or deleted.
+        """
+        try:
+            journal = self.send_journal(ref.key).read()
+            scan = read_audit(self.audit(ref.key).path)
+        except ConnectorConfigError:
+            raise _foreign_records(ref.key) from None
+        live = Environment.LIVE.value
+        sent_live = {
+            row.get("client_order_id")
+            for row in scan.rows
+            if row.get("action") == "submit" and row.get("sent") and not row.get("dry_run")
+        }
+        if (
+            scan.damaged
+            or any(row.get("environment") != live for row in scan.rows)
+            or not set(journal) <= sent_live
+        ):
+            raise _foreign_records(ref.key)
 
     @staticmethod
     def _validate_fields(cls: type[Connector], fields: dict[str, str]) -> dict[str, str]:
@@ -917,9 +960,9 @@ class ConnectorService:
         """Instruments of ``<connector>:<account>``, or of ``<connector>`` when the source is
         static (no account needed)."""
         if ":" not in target:
-            served = self._environments(target)
-            environment = Environment.SANDBOX if Environment.SANDBOX in served else served[0]
-            cls = self._connector_class(target, environment)
+            available = self._source()
+            environment = registry.default_environment(target, available)
+            cls = registry.resolve_in(available, target, environment)
             if cls.capabilities.instrument_source != "static":
                 raise ConnectorConfigError(
                     f"connector '{target}' lists instruments per account. Pass "
@@ -1131,7 +1174,10 @@ class ConnectorService:
                 rows = registry.describe_all()
             except ConnectorError as error:
                 return ("half", False, detail, f"Fix the connector package: {error.code}.")
-            row = next((item for item in rows if item["id"] == document.connector), None)
+            listed = document.connector
+            if registry.is_legacy_account(listed, environment):
+                listed = registry.LEGACY_SANDBOX[listed]
+            row = next((item for item in rows if item["id"] == listed), None)
             if row is not None:
                 reported = next(
                     (

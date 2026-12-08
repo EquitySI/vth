@@ -1,4 +1,4 @@
-"""The {{name}} {{environment}} half: the class the registry keys as ``({{id}}, {{environment}})``.
+"""The {{name}} {{environment}} connector of the venue ``{{id}}``.
 
 Spec 34, sections 3 and 7: a half declares **only** what differs by environment — ``id``,
 ``version``, ``capabilities`` (with its one environment) and ``base_urls`` for that environment.
@@ -49,7 +49,10 @@ _CREDENTIAL_FIELDS = (
 class {{half_class}}({{flow_class}}):
     """The {{name}} {{environment}} half; see ``NOTES.md`` for what to fill."""
 
-    id: ClassVar[str] = "{{id}}"
+    #: A sandbox connector is ``<venue>-sandbox``; a live one is the venue id (Spec 34, 12.2).
+    id: ClassVar[str] = (
+        "{{id}}-sandbox" if Environment.{{environment}} is Environment.SANDBOX else "{{id}}"
+    )
     name: ClassVar[str] = "{{name}}"
     description: ClassVar[str] = {{description}}
     version: ClassVar[str] = "{{version}}"

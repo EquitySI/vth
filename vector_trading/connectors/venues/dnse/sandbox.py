@@ -1,8 +1,8 @@
 """The DNSE OpenAPI SANDBOX half: the UAT host, and nothing else.
 
-The half serves exactly ``(SANDBOX,)`` (C15); a ``LIVE`` account never resolves to it. UAT and
+The connector ``dnse-sandbox`` serves exactly ``(SANDBOX,)`` (Spec 34, section 12). UAT and
 production are distinct hosts, so the base carries both and ``sandbox_headers`` is empty (C13).
-The auth plan (credentials, OTP, complete) is the same flow in both halves.
+The auth plan (credentials, OTP, complete) is the same flow as the live connector's.
 """
 
 from __future__ import annotations
@@ -25,10 +25,10 @@ __all__ = ["DnseSandbox"]
 
 
 class DnseSandbox(DnseBase):
-    """DNSE OpenAPI cash equities on the UAT host; the core half of the ``dnse`` id."""
+    """DNSE OpenAPI cash equities on the UAT host: test money only."""
 
-    id: ClassVar[str] = "dnse"
-    name: ClassVar[str] = "DNSE OpenAPI"
+    id: ClassVar[str] = "dnse-sandbox"
+    name: ClassVar[str] = "DNSE OpenAPI (sandbox)"
     version: ClassVar[str] = "0.1.0"
     description: ClassVar[str] = (
         "DNSE OpenAPI cash equities (HOSE, HNX, UPCoM): HMAC-signed requests, then an email or "

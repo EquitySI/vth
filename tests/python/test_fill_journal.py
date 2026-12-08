@@ -826,7 +826,7 @@ def _venue(name: str) -> tuple[Any, Any, Any, Any]:
             base_url=f"https://{dnse.SANDBOX_HOST}", transport=httpx.MockTransport(mock.handler)
         )
     config = ConnectorConfig(
-        connector_id=name,
+        connector_id=f"{name}-sandbox",
         account="main",
         environment=Environment.SANDBOX,
         fields=case.credentials(),
@@ -1268,3 +1268,34 @@ def test_a_deleted_journal_starts_over_from_none(journal: FillJournal) -> None:
     record(journal, None, page(1, 2, cursor="2"))
     empty_at(journal, T0 + timedelta(minutes=2), "2")
     assert journal.state() == FillState("2", T0 + timedelta(minutes=2), None, "f2")
+
+
+# ------------------------------------------------------------------ the core sandbox connectors
+
+
+def claim_of(root: Path, connector: str) -> FillJournal:
+    """One account's journal after a page of one fill and the empty page at its cursor."""
+    j = FillJournal.for_account(root, connector, "main")
+    record(j, None, page(1, cursor="p1"), T0)
+    record(j, "p1", page(cursor="p1"), T0 + timedelta(seconds=1))
+    return j
+
+
+@pytest.mark.parametrize("venue", ["okx", "bybit", "dnse"])
+def test_an_old_and_a_new_sandbox_account_follow_the_venues_claim(
+    tmp_path: Path, venue: str
+) -> None:
+    old = claim_of(tmp_path / "old", venue).state()
+    new = claim_of(tmp_path / "new", f"{venue}-sandbox").state()
+    assert old.read_through == T0 + timedelta(seconds=1)
+    assert old.since is not None
+    assert new == old
+
+
+@pytest.mark.parametrize(
+    "connector",
+    ["binance", "binance-sandbox", "ssi", "zzz-sandbox", "okx-sandbox-sandbox"],
+)
+def test_no_other_connector_claims(tmp_path: Path, connector: str) -> None:
+    state = claim_of(tmp_path, connector).state()
+    assert (state.read_through, state.since) == (None, None)

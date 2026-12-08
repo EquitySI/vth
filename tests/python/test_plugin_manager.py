@@ -1648,7 +1648,7 @@ def test_child_connectors_contract_revision(tmp_path: Path) -> None:
 def test_child_connectors_colliding_half(tmp_path: Path) -> None:
     module = CONNECTOR.format(extra="") + (
         "\n\nclass SecondBinance(FakeConnector):\n"
-        '    id = "binance"\n'
+        '    id = "binance-sandbox"\n'
         "    capabilities = replace(FakeConnector.capabilities, environments=(Environment.SANDBOX,))\n"
         "\n\ndef both():\n    return [PkgFixtureLive, SecondBinance]\n"
     )

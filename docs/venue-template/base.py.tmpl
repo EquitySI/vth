@@ -179,13 +179,17 @@ class {{flow_class}}({{base_parent}}):
                 field="base_url",
             )
         try:
-            response = await self._http.request(
+            request = self._http.build_request(
                 method,
                 f"{base}{path}",
                 params=dict(query or {}),
                 content=text or None,
                 headers=headers,
             )
+# IF:core
+            self.require_sandbox_host(request)  # REQ:host-fence
+# ENDIF
+            response = await self._http.send(request, follow_redirects=False)
         except httpx.HTTPError:
             raise VenueUnavailable(
                 f"the venue request failed before a response ('{{id}}' {method.upper()} {path}). "

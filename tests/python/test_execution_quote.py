@@ -208,6 +208,7 @@ async def test_a_live_shaped_core_half_without_the_flag_is_never_asked(tmp_path:
     """
 
     class BinanceLiveShape(BinanceSandbox):
+        id = "binance"
         capabilities = replace(
             BinanceSandbox.capabilities,
             environments=(Environment.LIVE,),
