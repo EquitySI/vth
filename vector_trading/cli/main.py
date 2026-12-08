@@ -25,6 +25,7 @@ from vector_trading.cli.commands import (
     connectors,
     core,
     data,
+    data_cache,  # noqa: F401  (adds "data cache" to the data group on import)
     departments,
     examples,
     export,

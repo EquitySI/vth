@@ -24,6 +24,7 @@ __all__ = [
     "CancelToken",
     "CancelledError",
     "ConfigError",
+    "DataCache",
     "DataError",
     "DataFrame",
     "DuplicateAlphaError",
@@ -853,7 +854,28 @@ def load_dataset(
     cache: object | None = None,
 ) -> DataFrame:
     """A dataset file (``.parquet`` or ``.csv``) as a panel, with the symbols and the period cut
-    while it is read. ``cache`` is reserved and must be None."""
+    while it is read. With a ``cache`` (a ``DataCache``) it comes from there when it holds it."""
+
+@final
+class DataCache:
+    """The data cache of a process (Spec 27, section 12): up to ``budget_bytes`` of panels, least
+    recently used first. ``fingerprint(path, trust_sidecar)`` gives a file's fingerprint,
+    ``clock()`` the time in UTC nanoseconds, and ``too_large(path, bytes, budget_bytes)`` is told
+    of a panel that is not kept."""
+
+    def __new__(
+        cls,
+        budget_bytes: int,
+        fingerprint: Callable[[os.PathLike[str], bool], str],
+        clock: Callable[[], int],
+        too_large: Callable[[os.PathLike[str], int, int], None],
+    ) -> Self: ...
+    def set_budget(self, budget_bytes: int) -> None: ...
+    def forget(self, path: str) -> None: ...
+    def clear(self) -> None: ...
+    def status(self) -> dict[str, Any]:
+        """``budget_bytes``, ``used_bytes``, ``hits``, ``misses``, ``evictions``, ``too_large``,
+        ``load_ms`` and ``entries`` (the most recently used first; times in UTC nanoseconds)."""
 
 @final
 class FileLock:

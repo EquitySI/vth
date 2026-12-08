@@ -6,9 +6,11 @@
 //! [`DataFrame::shallow_copy`], so `df['x'] = series` never leaks between runs; every copy has a
 //! unique identity and Series of two copies cannot be combined.
 
+use std::collections::BTreeSet;
+use std::mem::{size_of, size_of_val};
 use std::sync::Arc;
 
-use polars::prelude::{BooleanChunked, Column, DataFrame as PlFrame, NewChunkedArray};
+use polars::prelude::{BooleanChunked, Column, DataFrame as PlFrame, DataType, NewChunkedArray};
 use vt_core::error::{VtError, VtResult};
 use vt_core::panel::{
     canonical_interval, coerce_and_sort, datetime_values, infer_interval, interval_to_ns,
@@ -236,6 +238,76 @@ impl DataFrame {
         self.restrict_time(times.get(first).copied(), None)
     }
 
+    /// A new `DataFrame` with only the rows of `symbols`, for the data layer: the same frame as
+    /// building the panel from those symbols' rows, with this frame's bar size. A symbol the
+    /// panel does not hold is passed over; none of them is a `DataError`.
+    pub fn restrict_symbols(&self, symbols: &[String]) -> VtResult<DataFrame> {
+        let wanted: BTreeSet<&str> = symbols.iter().map(String::as_str).collect();
+        let index = &self.parent.index;
+        let mut keep = vec![false; index.n_rows()];
+        for (name, rows) in index.symbols.iter().zip(index.segments()) {
+            if !wanted.contains(name.as_str()) {
+                continue;
+            }
+            if let Some(segment) = keep.get_mut(rows) {
+                segment.fill(true);
+            }
+        }
+        self.filtered(
+            &keep,
+            "the panel holds none of those symbols. Pick other symbols.",
+        )
+    }
+
+    /// The same panel with the bar size its own rows show, as [`DataFrame::new`] infers it
+    /// without a given one. For a panel that was cut from a larger one.
+    pub fn with_inferred_interval(mut self) -> DataFrame {
+        self.interval = infer_interval(&self.parent.index.times, &self.row_symbols);
+        self
+    }
+
+    /// The memory the panel holds, in bytes: the column buffers (a buffer that two columns share
+    /// is counted once), the per-row symbol names, the [`PanelIndex`] and the instruments table.
+    /// The allocator's own overhead is not in it.
+    pub fn estimated_bytes(&self) -> usize {
+        let mut seen = BTreeSet::new();
+        let table = self.instruments.iter().flat_map(|t| t.columns());
+        let buffers: usize = self
+            .frame
+            .columns()
+            .iter()
+            .chain(table)
+            .map(|column| column_bytes(column, &mut seen))
+            .sum();
+        let index = &self.parent.index;
+        let rows = [&index.seg_starts, &index.dt_offsets, &index.dt_rows];
+        let positions: usize = rows.iter().map(|v| v.capacity() * size_of::<usize>()).sum();
+        let times = index.times.capacity() + index.dt_values.capacity();
+        buffers
+            + positions
+            + times * size_of::<DateTimeNs>()
+            + name_bytes(&index.symbols)
+            + name_bytes(&self.row_symbols)
+    }
+
+    /// The rows `keep` marks; a shallow copy when that is every row.
+    fn filtered(&self, keep: &[bool], none: &str) -> VtResult<DataFrame> {
+        if keep.iter().all(|k| *k) {
+            return Ok(self.shallow_copy());
+        }
+        if !keep.iter().any(|k| *k) {
+            return Err(VtError::data(none));
+        }
+        let mask = BooleanChunked::from_slice("keep".into(), keep);
+        let filtered = self
+            .frame
+            .filter(&mask)
+            .map_err(|e| VtError::internal(format!("cannot filter the panel: {e}")))?;
+        let mut out = DataFrame::new(filtered, Some(&self.interval))?;
+        out.instruments = self.instruments.clone();
+        Ok(out)
+    }
+
     /// Time restriction without the guard check, for the engine (which removes data after `end`
     /// before the alpha is evaluated).
     pub fn restrict_time(
@@ -250,23 +322,70 @@ impl DataFrame {
             .iter()
             .map(|t| start.is_none_or(|s| *t >= s) && end.is_none_or(|e| *t <= e))
             .collect();
-        if keep.iter().all(|k| *k) {
-            return Ok(self.shallow_copy());
-        }
-        if !keep.iter().any(|k| *k) {
-            return Err(VtError::data(
-                "the time range contains no bars. Widen start/end or check the data range.",
-            ));
-        }
-        let mask = BooleanChunked::from_slice("keep".into(), &keep);
-        let filtered = self
-            .frame
-            .filter(&mask)
-            .map_err(|e| VtError::internal(format!("cannot filter the panel by time: {e}")))?;
-        let mut out = DataFrame::new(filtered, Some(&self.interval))?;
-        out.instruments = self.instruments.clone();
-        Ok(out)
+        self.filtered(
+            &keep,
+            "the time range contains no bars. Widen start/end or check the data range.",
+        )
     }
+}
+
+/// A vector of names: the strings themselves and their text.
+fn name_bytes(names: &Vec<String>) -> usize {
+    let text: usize = names.iter().map(String::capacity).sum();
+    names.capacity() * size_of::<String>() + text
+}
+
+/// The bytes of one buffer, unless `seen` holds its address already.
+fn once<T>(seen: &mut BTreeSet<usize>, buffer: &[T]) -> usize {
+    let new = !buffer.is_empty() && seen.insert(buffer.as_ptr() as usize);
+    if new {
+        size_of_val(buffer)
+    } else {
+        0
+    }
+}
+
+/// The bytes of a column's buffers that no earlier column of `seen` holds. The panel's types are
+/// counted buffer by buffer; any other type is Polars' own estimate.
+fn column_bytes(column: &Column, seen: &mut BTreeSet<usize>) -> usize {
+    let series = column.as_materialized_series();
+    let physical = series.to_physical_repr();
+    // the null bitmap of each chunk, if it has one
+    let mut total = 0;
+    for array in physical.chunks() {
+        if let Some(validity) = array.validity() {
+            total += once(seen, validity.as_slice().0);
+        }
+    }
+    macro_rules! chunks {
+        ($chunked:expr, $chunk:ident, $values:expr) => {
+            match $chunked {
+                Ok(chunked) => chunked.downcast_iter().map(|$chunk| $values).sum(),
+                Err(_) => series.estimated_size(),
+            }
+        };
+    }
+    let values: usize = match physical.dtype() {
+        DataType::Float64 => chunks!(physical.f64(), chunk, once(seen, chunk.values().as_slice())),
+        DataType::Int64 => chunks!(physical.i64(), chunk, once(seen, chunk.values().as_slice())),
+        DataType::Boolean => {
+            chunks!(
+                physical.bool(),
+                chunk,
+                once(seen, chunk.values().as_slice().0)
+            )
+        }
+        DataType::String => chunks!(physical.str(), chunk, {
+            let long: usize = chunk
+                .data_buffers()
+                .iter()
+                .map(|b| once(seen, b.as_slice()))
+                .sum();
+            long + once(seen, chunk.views().as_slice())
+        }),
+        _ => series.estimated_size(),
+    };
+    total + values
 }
 
 #[cfg(test)]
@@ -418,6 +537,106 @@ mod tests {
         }
         assert!(df.last_n_bars(2).is_ok());
         assert_eq!(df.shape(), (6, 7));
+    }
+
+    /// `symbols` of `bars` one-minute bars with the five price and volume columns.
+    fn minutes(symbols: &[&str], bars: i64) -> DataFrame {
+        let minute = 60 * 1_000_000_000;
+        let mut times = Vec::new();
+        let mut names: Vec<&str> = Vec::new();
+        for symbol in symbols {
+            for bar in 1..=bars {
+                times.push(bar * minute);
+                names.push(symbol);
+            }
+        }
+        let rows = times.len();
+        let price: Vec<f64> = (0..rows).map(|i| 10.0 + i as f64).collect();
+        let mut columns: Vec<Column> = vec![
+            vt_core::panel::datetime_series("datetime", times)
+                .unwrap()
+                .into(),
+            PlSeries::new("symbol".into(), names).into(),
+        ];
+        for name in ["open", "high", "low", "close", "volume"] {
+            columns.push(PlSeries::new(name.into(), price.clone()).into());
+        }
+        DataFrame::new(PlFrame::new(rows, columns).unwrap(), None).unwrap()
+    }
+
+    /// The estimate of Spec 27 section 12.4 for `rows` of five numeric columns.
+    fn before_the_load(rows: usize) -> f64 {
+        (rows * (8 * (1 + 5) + 64)) as f64
+    }
+
+    #[test]
+    fn estimated_bytes_counts_a_shared_column_once() {
+        let mut df = minutes(&["AAA", "BBB"], 500);
+        let plain = df.estimated_bytes();
+        let close = df.column("close").unwrap();
+        df.set_column("again", &close).unwrap();
+        assert_eq!(df.estimated_bytes(), plain, "the same buffer as close");
+        let doubled = close.mul(2.0).unwrap();
+        df.set_column("twice", &doubled).unwrap();
+        assert!(df.estimated_bytes() >= plain + 1_000 * 8, "a new buffer");
+        let copy = df.shallow_copy();
+        assert_eq!(copy.estimated_bytes(), df.estimated_bytes());
+    }
+
+    #[test]
+    fn the_estimate_before_the_load_is_within_15_percent() {
+        // the shape of the sample (5 symbols of 1500 bars) and 50 symbols of one-minute bars
+        let sample = ["BNBUSDT", "BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"];
+        let fifty: Vec<String> = (0..50).map(|i| format!("S{i:02}USDT")).collect();
+        let fifty: Vec<&str> = fifty.iter().map(String::as_str).collect();
+        for panel in [minutes(&sample, 1_500), minutes(&fifty, 1_440)] {
+            let real = panel.estimated_bytes() as f64;
+            let before = before_the_load(panel.n_rows());
+            let off = (before - real).abs() / real;
+            assert!(off <= 0.15, "estimated {before}, real {real}");
+        }
+    }
+
+    #[test]
+    fn estimated_bytes_counts_the_instruments_table_and_long_names() {
+        let short = minutes(&["AAA"], 100);
+        let long = minutes(&["AAA-USDT-SWAP-LONG-NAME"], 100);
+        assert!(long.estimated_bytes() > short.estimated_bytes());
+        let table = PlFrame::new(1, vec![PlSeries::new("symbol".into(), ["AAA"]).into()]).unwrap();
+        let with = short.clone().with_instruments(table).unwrap();
+        assert!(with.estimated_bytes() > short.estimated_bytes());
+    }
+
+    #[test]
+    fn restrict_symbols_gives_the_panel_of_those_symbols() {
+        let df = minutes(&["AAA", "BBB", "CCC"], 20);
+        let some = df
+            .restrict_symbols(&["CCC".to_owned(), "AAA".to_owned(), "ZZZ".to_owned()])
+            .unwrap();
+        assert_eq!(some.symbols(), ["AAA", "CCC"]);
+        assert_eq!(some.interval(), df.interval());
+        let mask: Vec<bool> = df.symbol_column().iter().map(|s| s != "BBB").collect();
+        let mask = BooleanChunked::from_slice("keep".into(), &mask);
+        let built = DataFrame::new(df.polars().filter(&mask).unwrap(), None).unwrap();
+        assert!(some.polars().equals(built.polars()));
+        assert_eq!(some.parent().index, built.parent().index);
+        let all = df
+            .restrict_symbols(&["AAA".into(), "BBB".into(), "CCC".into()])
+            .unwrap();
+        assert!(!all.parent().same_as(df.parent()), "its own copy");
+        assert_eq!(
+            df.restrict_symbols(&["ZZZ".to_owned()]).unwrap_err().kind,
+            ErrorKind::Data
+        );
+    }
+
+    #[test]
+    fn a_cut_panel_can_take_the_bar_size_of_its_own_rows() {
+        let hourly = two_symbol_panel();
+        assert_eq!(hourly.interval(), "60m");
+        let one = hourly.restrict_time(Some(H), Some(H)).unwrap();
+        assert_eq!(one.interval(), "60m", "a cut keeps the bar size");
+        assert_eq!(one.with_inferred_interval().interval(), "1d");
     }
 
     #[test]

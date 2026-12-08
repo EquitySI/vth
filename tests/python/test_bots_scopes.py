@@ -1575,3 +1575,30 @@ def test_no_bot_head_or_father_runs_the_other_strategy_commands(argv: list[str])
         for access in ("none", "read"):
             with pytest.raises(BotForbidden):
                 check_bot(argv, "analyst", platform_access=access, origin=origin)
+
+
+# -- the data cache (Spec 27 section 12.7) ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["data", "cache", "status"],
+        ["data", "cache", "set", "--budget-mb", "0"],
+        ["data", "cache", "clear"],
+    ],
+    ids=lambda argv: argv[2],
+)
+def test_no_bot_head_or_father_runs_a_data_cache_command(argv: list[str]) -> None:
+    path = " ".join(argv[:3])
+    root_command()
+    assert path in FATHER_DENY
+    assert path not in FATHER_ALLOWED | FATHER_CONFIRM
+    for origin in ("local", "remote", "schedule"):
+        with pytest.raises(BotForbidden):
+            check_father(argv, origin)
+        with pytest.raises(BotForbidden):
+            check_head(argv, "lead", "research", ["analyst"], origin)
+        for access in ("none", "read"):
+            with pytest.raises(BotForbidden):
+                check_bot(argv, "analyst", platform_access=access, origin=origin)

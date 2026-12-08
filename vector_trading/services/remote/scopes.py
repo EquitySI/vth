@@ -304,6 +304,9 @@ REFUSED: frozenset[str] = frozenset(
         "data anomalies",
         "data values",
         "data bars",
+        "data cache status",
+        "data cache set",
+        "data cache clear",
         "runs delete",
         "runs export",
         # Spec 40 section 10.4: no strategy command joins the mobile scope.

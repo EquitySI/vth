@@ -27,6 +27,7 @@ from vector_trading import _core
 from vector_trading.errors import ConfigError, DataError
 from vector_trading.intervals import INTERVAL_SECONDS
 from vector_trading.intervals import label as interval_label
+from vector_trading.services import data_cache
 from vector_trading.services.settings import Settings
 
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -98,6 +99,7 @@ def locked(target: Path) -> Iterator[None]:
             yield
         finally:
             held.discard(path)
+            data_cache.forget(target)  # what this writer wrote is read again
 
 
 def _read(path: Path, shown: Path | None = None) -> pl.DataFrame:
@@ -360,7 +362,8 @@ def read_frame(
     return frame
 
 
-_PANELS: dict[tuple[Any, ...], Any] = {}
+#: The data cache (Spec 27 section 12), by the name callers empty it with: ``_PANELS.clear()``.
+_PANELS = data_cache
 
 
 def load_panel(
@@ -370,21 +373,17 @@ def load_panel(
     start: str | None = None,
     end: str | None = None,
 ) -> Any:
-    """The dataset as a Rust ``DataFrame``, cached by file, modified time and range. Each call
-    gets its own copy (columns shared), so what an alpha writes never reaches a later caller."""
+    """The dataset as a Rust ``DataFrame``, read through the data cache. Each call gets its own
+    copy (columns shared), so what an alpha writes never reaches a later caller."""
     path = _path(settings, dataset_id)
-    key = (str(path), path.stat().st_mtime_ns, tuple(symbols or ()), start, end)
-    if key not in _PANELS:
-        if len(_PANELS) >= 4:
-            _PANELS.pop(next(iter(_PANELS)))
-        first, last = (_at(text) if text else None for text in (start, end))
-        try:
-            _PANELS[key] = _core.load_dataset(str(path), symbols or None, first, last, None)
-        except DataError as exc:
-            if "python_only" not in exc.details:  # else a type only Python's Polars holds
-                raise
-            _PANELS[key] = to_panel(read_frame(settings, dataset_id, symbols, start, end))
-    return _PANELS[key].slice_time()
+    first, last = (_at(text) if text else None for text in (start, end))
+    try:
+        panel = data_cache.load(path, symbols or None, first, last)
+    except DataError as exc:
+        if "python_only" not in exc.details:  # else a type only Python's Polars holds
+            raise
+        panel = to_panel(read_frame(settings, dataset_id, symbols, start, end))
+    return panel.slice_time()
 
 
 def _at(text: str) -> datetime:
@@ -552,7 +551,6 @@ def save_upload(
     finally:
         temp.unlink(missing_ok=True)
         meta_temp.unlink(missing_ok=True)
-    _PANELS.clear()
     return info
 
 
@@ -597,4 +595,3 @@ def delete_dataset(settings: Settings, dataset_id: str) -> None:
         sidecar = dataset_meta.sidecar_path(path)
         if sidecar.is_file():
             sidecar.unlink()
-    _PANELS.clear()

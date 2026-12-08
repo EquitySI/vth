@@ -32,7 +32,7 @@ pytest.importorskip(
 )
 
 from vector_trading.errors import ConfigError, DataError
-from vector_trading.services import data
+from vector_trading.services import data, data_cache
 from vector_trading.services.settings import Settings
 
 pytestmark = pytest.mark.integration
@@ -412,7 +412,7 @@ def test_the_temporary_is_never_listed_read_or_cached(
         seen.append([d["id"] for d in data.list_datasets(settings)])
         seen.append(data.dataset_info(settings, "keep")["fingerprint"])
         data.load_panel(settings, "keep")
-        seen.append(sorted({key[0] for key in data._PANELS}))
+        seen.append([str(p) for p in data_cache.files() if p.parent == settings.data_dir])
         return check(frame, *args, **kwargs)
 
     monkeypatch.setattr(data, "to_panel", watch)

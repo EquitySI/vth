@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Ready. Extends [Spec 14](14_DATA_LOADING_AND_INGESTION.md) (which describes a Rust fetcher for Binance) with a **Python** download layer for several markets, and adds dataset query, statistics and merge. See [D-58 to D-61](24_DECISIONS_AND_OPEN_QUESTIONS.md). Section 10: **built** ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #597): one dataset format for every source and market, with the venue in every dataset's identity. Sections 11.5, 11.6 and 11.8: **built** (issue #602): one writer at a time across processes, and the Rust core reads the dataset files. The rest of sections 11 to 14: **planned, not built** ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): bars stay in Parquet and the app's state in SQLite, with the measurements behind that; a memory budget for loaded data; a read-only SQL box over one dataset; one list of datasets, downloaded or not. Section 15: **planned, not built** ([D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one dataset per broker market and bar size, holding the symbols of the market's list, and an alpha that picks its symbols by filtering over several markets. |
+| **Status** | Ready. Extends [Spec 14](14_DATA_LOADING_AND_INGESTION.md) (which describes a Rust fetcher for Binance) with a **Python** download layer for several markets, and adds dataset query, statistics and merge. See [D-58 to D-61](24_DECISIONS_AND_OPEN_QUESTIONS.md). Section 10: **built** ([D-117](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #597): one dataset format for every source and market, with the venue in every dataset's identity. Sections 11.5, 11.6 and 11.8: **built** (issue #602): one writer at a time across processes, and the Rust core reads the dataset files. Section 12: **built** (issue #610): a memory budget for loaded data. The rest of sections 11, 13 and 14: **planned, not built** ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-122](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): bars stay in Parquet and the app's state in SQLite, with the measurements behind that; a read-only SQL box over one dataset; one list of datasets, downloaded or not. Section 15: **planned, not built** ([D-131](24_DECISIONS_AND_OPEN_QUESTIONS.md), [D-132](24_DECISIONS_AND_OPEN_QUESTIONS.md), issue #583): one dataset per broker market and bar size, holding the symbols of the market's list, and an alpha that picks its symbols by filtering over several markets. |
 | **Milestone** | M3 |
 | **Code** | `vector_trading/services/sources/`, `services/downloads.py`, `services/dataset_query.py`, `server/routes/sources.py`, `web/src/pages/` |
 | **Depends on** | [26 Python API server and UI](26_PYTHON_API_AND_VITE_UI.md), [14 Data loading](14_DATA_LOADING_AND_INGESTION.md), [07 Market profiles](07_MARKET_PROFILES.md) |
@@ -718,8 +718,8 @@ read) is the `vt.dataset.v2` object. The screens are [Spec 16](16_WEB_UI.md) sec
 
 > Decided ([D-119](24_DECISIONS_AND_OPEN_QUESTIONS.md)). **Built** (issue #602): the write lock
 > (11.5), the Rust core's reading of dataset files and the recorded fingerprint (11.6), and what a
-> home gains with them (11.8, the lock files and the two sidecar fields). Export and import (11.7)
-> and the data cache (section 12) are planned, not built. The owner asked on 2026-12-07
+> home gains with them (11.8, the lock files and the two sidecar fields); also built, the data cache
+> (section 12, issue #610). Export and import (11.7) are planned, not built. The owner asked on 2026-12-07
 > whether one DuckDB database could replace the Parquet files and the SQLite files of the app. This
 > section holds the analysis, the measurements and the decision. In short: **one DuckDB file for the
 > whole app does not hold**, because a DuckDB file belongs to one process at a time and vth runs many
@@ -939,9 +939,10 @@ It is not planned.
   fingerprint, the venue and the rows; `--to` refuses an existing file without `--force`; the gateway
   refuses `--to` and accepts `--stdout --base64`.
 
-## 12. The data cache (planned, issue #583)
+## 12. The data cache (issue #610)
 
-> Planned ([D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md)), not built. The owner's words: each backtest
+> Built ([D-120](24_DECISIONS_AND_OPEN_QUESTIONS.md)). The desktop app's worker of 12.6 is not built
+> (APP-08, [Spec 28](28_CLI_CORE_AND_CLIENTS.md) section 5.3). The owner's words: each backtest
 > loads and filters the data again, which costs CPU; add a memory budget, 500 MB by default, with the
 > memory estimated.
 
@@ -952,19 +953,19 @@ and hands every later run a copy that shares their columns. The trials of an opt
 a walk-forward, the legs of a book, the runs of a compare and the next backtest in the same process load
 a dataset once, not once per run.
 
-### 12.2 The load path after the build
+### 12.2 The load path
 
 1. The runner resolves the dataset file (`<id>.parquet` or `.csv`) and reads its size and modification
    time.
-2. It looks up the key (12.3). A hit returns a shallow copy cut to the run's period and symbols, as
-   `data.load_panel` returns `slice_time()` of its entry today.
+2. It looks up the key (12.3). A hit returns the caller's own copy, cut to the run's period and
+   symbols; `data.load_panel` hands out `slice_time()` of it.
 3. A miss reads the file through `_core.load_dataset` (11.6), keeps the panel when it fits (12.5), and
    returns a copy.
 4. The run records the dataset's fingerprint as today ([Spec 14](14_DATA_LOADING_AND_INGESTION.md)
    section 5). A run's record never depends on the cache.
 
-The cache replaces `data._PANELS` (four entries, first in first out, keyed by the file's modification
-time, the symbols and the period).
+The cache is `vt-io`'s `DataCache`, one per process (`services/data_cache.py`). A file whose columns
+only Python's Polars holds is read by the fallback of 11.6 and is not kept.
 
 ### 12.3 Key and staleness
 
@@ -978,16 +979,21 @@ The key is `(file, fingerprint, symbols, interval)`:
 | `interval` | the panel's bar size |
 
 The period is not part of the key. An entry holds the whole period of its symbols, and each run gets
-a slice without a copy, so walk-forward folds with different ends share one entry. A run that asks for
+its own cut of it (no rows are copied when it asks for all of them), so walk-forward folds with
+different ends share one entry. A file with a bad row outside the period a run asks for cannot be held
+whole; that run reads its period directly, as without a cache. A run that asks for
 symbols that an entry of the same file and version holds is served from that entry by a symbol filter
 (`DataFrame::restrict_symbols`, new in `vt-frame`), and that result is not kept as an entry of its own.
 
-**Staleness.** Every lookup reads the file's size and modification time:
+**Staleness.** Every lookup reads the file's size and modification time, and, so that a file rewritten
+in place with both restored is still noticed, its change time and identity:
 
-- the same as the entry recorded: a hit, with no hashing;
-- different: the fingerprint is read again (11.6). A different fingerprint drops the entries of that
+- all as the entry recorded: a hit, with no hashing;
+- any different: the fingerprint is read again (11.6; the sidecar's fingerprint only when the size or
+  the modification time changed, else the bytes). A different fingerprint drops the entries of that
   file and loads again; the same fingerprint (the same bytes written again) keeps the entry and records
-  the new size and time.
+  the new values. A file over 256 MiB is loaded again after any change, since its fingerprint covers
+  only its size and its ends ([Spec 14](14_DATA_LOADING_AND_INGESTION.md) section 5).
 
 A file that no longer exists drops its entries, and the run fails as it does today. A writer in the same
 process (download, refresh, live feed, merge, import, delete, sample) drops the entries of the dataset it
