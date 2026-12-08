@@ -12,7 +12,7 @@ from typing import Any
 
 import polars as pl
 import pytest
-from test_strategy_fit import ALPHAS, make_home, small_request, write_alpha
+from test_strategy_fit import ALPHAS, alone, make_home, small_request, write_alpha
 
 from vector_trading.errors import StoreError
 from vector_trading.host import registry
@@ -25,6 +25,11 @@ from vector_trading.services.strategies.errors import StrategyInvalid, StrategyN
 from vector_trading.services.strategies.fit import Job, run_fit
 from vector_trading.services.strategies.holdout import run_holdout
 from vector_trading.services.strategies.reproduce import refit, reproduce
+
+
+@pytest.fixture(autouse=True)
+def no_operators_of_other_tests() -> None:
+    alone()
 
 
 @pytest.fixture(scope="module")

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from vector_trading import ta
 from vector_trading.host import registry
 from vector_trading.services import data as data_service
 from vector_trading.services.settings import Settings, load_settings
@@ -313,12 +314,25 @@ def small_request(**changes: Any) -> dict[str, Any]:
     )
 
 
+def alone() -> None:
+    """Forget what other tests left registered: a fit pins every custom operator of the
+    process."""
+    ta.clear_custom()
+    registry.clear()
+
+
 def make_home(root: Path) -> tuple[Settings, Store]:
+    alone()
     settings = load_settings({"VT_HOME": str(root)}).ensure()
     for name, expression in ALPHAS.items():
         write_alpha(settings, name, expression)
     data_service.generate_sample(settings, "daily", 4, 260, "1d", 11)
     return settings, Store(settings.db_path)
+
+
+@pytest.fixture(autouse=True)
+def no_operators_of_other_tests() -> None:
+    alone()
 
 
 @pytest.fixture(scope="module")

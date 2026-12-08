@@ -222,6 +222,12 @@ READS = [
          lambda w: ["data", "validate", w], secret=_panel_csv(MARKER)),
     Read("data-inspect", "data inspect", "path", "panel.csv",
          lambda w: ["data", "inspect", w], secret=_panel_csv(MARKER)),
+    Read("strategies-fit-file", "strategies fit", "file", "fit.yaml",
+         lambda w: ["strategies", "fit", "--file", w], secret=YAML_SECRET,
+         joined=lambda w: ["strategies", "fit", f"--file={w}"]),
+    Read("strategies-fit-request", "strategies fit", "request_json", "fit.json",
+         lambda w: ["strategies", "fit", "--request-json", w], secret=JSON_SECRET, word=_at,
+         joined=lambda w: ["strategies", "fit", f"--request-json={w}"]),
     _paper_db("table", "paper", "table", "events"),
     _paper_db("status", "paper", "status"),
     _paper_db("pause", "paper", "pause"),
@@ -778,6 +784,10 @@ COVERED_ELSEWHERE: dict[tuple[str, str], str] = {
     ("bots audit", "target"): "a bot or department id",
     ("connectors halt", "reason"): "text",
     ("exec run", "fallback"): "an algorithm name",
+    **{(c, p): "a strategy version reference, NAME@V"
+       for c, p in (("backtest", "strategy"), ("paper start", "strategy"),
+                    ("strategies diff", "a"), ("strategies diff", "b"),
+                    ("strategies fit", "from_version"), ("strategies reproduce", "ref"))},
 }  # fmt: skip
 
 #: A parameter whose name or help says it may name a file.
