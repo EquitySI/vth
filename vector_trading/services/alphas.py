@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import json
+import logging
 import random
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from vector_trading.errors import AlphaNotFoundError, ConfigError
 from vector_trading.host import listing, registry
 from vector_trading.host import recipe as recipe_mod
+from vector_trading.services import alpha_sources
 from vector_trading.services import lint as lint_service
 from vector_trading.services.names import readable_name
 from vector_trading.services.settings import Settings
+
+log = logging.getLogger("vector_trading.alphas")
 
 TEMPLATES: dict[str, str] = {
     "blank": '''"""{name}: describe the idea in one line."""
@@ -83,6 +88,39 @@ def _path_of(settings: Settings, name: str) -> Path:
     if path.is_file():
         return path
     raise AlphaNotFoundError(f"alpha '{name}' was not found. Create it first.")
+
+
+def _keep_file(settings: Settings, path: Path, source: str) -> None:
+    """Keep the source of a file read for the first time (Spec 40 section 8.2). A source that
+    does not import is not a version, so it is not kept."""
+    digest = registry.source_hash(source)
+    names = alpha_sources.registered(digest)
+    if not names:
+        with alpha_sources.connect(settings.db_path) as conn:
+            if alpha_sources.holds(conn, source):
+                return
+        listing.rediscover(settings.alphas_dir)  # the file may have changed since its load
+        names = alpha_sources.registered(digest)
+    if names:
+        with alpha_sources.connect(settings.db_path) as conn:
+            alpha_sources.record_file(conn, source, names[0], path, datetime.now(UTC))
+
+
+def _keep_before_change(settings: Settings, path: Path) -> None:
+    """Keep a file's source before it is overwritten or removed; failing leaves the file."""
+    try:
+        source = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:  # not Python source: nothing that could import
+        return
+    _keep_file(settings, path, source)
+
+
+def _keep_loaded(settings: Settings, specs: list[registry.AlphaSpec], origin: str) -> None:
+    """Keep the source that was just saved and imported, under its first alpha."""
+    if not specs or specs[0]._source is None:
+        return
+    with alpha_sources.connect(settings.db_path) as conn:
+        alpha_sources.record(conn, specs[0]._source, specs[0].name, origin, datetime.now(UTC))
 
 
 def list_all(settings: Settings) -> list[dict[str, Any]]:
@@ -278,7 +316,7 @@ def create(
         raise ConfigError(f"alpha file {path.name} already exists. Pick another name.")
     settings.alphas_dir.mkdir(parents=True, exist_ok=True)
     path.write_text(made["source"], encoding="utf-8")
-    registry.load_file(path)
+    _keep_loaded(settings, registry.load_file(path), "new")
     return read_source(settings, name)
 
 
@@ -286,6 +324,10 @@ def read_source(settings: Settings, name: str) -> dict[str, Any]:
     """``{source, path, etag}`` of an alpha."""
     path = _path_of(settings, name)
     source = path.read_text(encoding="utf-8")
+    try:
+        _keep_file(settings, path, source)
+    except Exception as exc:  # reading a file never depends on keeping its history
+        log.warning("the source of alpha %s was not kept: %s", name, exc)
     return {"name": name, "source": source, "path": str(path), "etag": registry.source_hash(source)}
 
 
@@ -302,13 +344,17 @@ def save_source(settings: Settings, name: str, source: str, if_match: str | None
             raise ConfigError(
                 f"{path.name} changed on disk since you opened it. Reload it before saving."
             )
+    if path.is_file():
+        _keep_before_change(settings, path)
     path.write_text(source, encoding="utf-8")
     diagnostics = lint_service.lint(source)
     error: str | None = None
+    found: list[registry.AlphaSpec] = []
     try:
-        registry.load_file(path)
+        found = registry.load_file(path)
     except Exception as exc:
         error = str(exc)
+    _keep_loaded(settings, found, "save")
     return {
         "name": name,
         "etag": registry.source_hash(source),
@@ -318,8 +364,9 @@ def save_source(settings: Settings, name: str, source: str, if_match: str | None
 
 
 def delete(settings: Settings, name: str) -> None:
-    """Delete the alpha's file and forget its registration."""
+    """Delete the alpha's file and forget its registration; its kept sources stay."""
     path = _path_of(settings, name)
+    _keep_before_change(settings, path)
     path.unlink()
     for stale in [n for n, s in registry.ALPHAS.items() if s.file == str(path)]:
         registry.ALPHAS.pop(stale)
