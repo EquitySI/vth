@@ -5,6 +5,9 @@ positions with the same ``Simulator::step`` that the backtest repeats (D-42), an
 everything in one SQLite file. The file is also the control channel: ``pause``, ``resume`` and
 ``stop`` write a row that the loop reads (no network port, D-17).
 
+A session of a saved strategy version (Spec 40 section 10.1) is the same loop with the members'
+netted target in place of the alpha's weights; it also keeps each member's weighted target.
+
 Restart works by replay: the file keeps every processed bar and every decision, so a new
 process steps a fresh simulator through them (no alpha calls) and arrives at the same account,
 risk state and order ids. A bar that was already processed is never decided twice.
@@ -43,6 +46,9 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY, started_at TEXT, alpha TEXT, params TEXT, profile TEXT, feed TEXT,
     interval TEXT, config TEXT, risk TEXT, max_order_value REAL, max_orders_per_bar INTEGER);
+CREATE TABLE IF NOT EXISTS member_targets (
+    datetime TEXT, member TEXT, symbol TEXT, target REAL,
+    PRIMARY KEY (datetime, member, symbol));
 CREATE TABLE IF NOT EXISTS bars (
     datetime TEXT, symbol TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL,
     PRIMARY KEY (datetime, symbol));
@@ -62,6 +68,10 @@ CREATE TABLE IF NOT EXISTS control (
     clear_breaker INTEGER, updated_at TEXT, updated_by TEXT);
 CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT);
 """
+
+#: The columns of ``sessions`` for a strategy version, added to a new state file and to one made
+#: before versions: its name, its number and its members' weights as JSON.
+ADDED_COLUMNS = (("strategy", "TEXT"), ("version", "INTEGER"), ("members", "TEXT"))
 
 #: Alpha errors in a row that pause the session (Spec 15 section 6).
 MAX_ALPHA_ERRORS = 3
@@ -88,6 +98,10 @@ def connect(path: Path) -> Iterator[sqlite3.Connection]:
     with closing(sqlite3.connect(path, timeout=30)) as conn:
         conn.row_factory = sqlite3.Row
         conn.executescript(SCHEMA)
+        have = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+        for name, kind in ADDED_COLUMNS:
+            if name not in have:
+                conn.execute(f"ALTER TABLE sessions ADD COLUMN {name} {kind}")
         conn.execute(
             "INSERT OR IGNORE INTO control (id, state, flatten_on_stop, clear_breaker, updated_at,"
             " updated_by) VALUES (1, 'running', 0, 0, ?, 'init')",
@@ -271,7 +285,8 @@ def start_live_feed(
 class PaperOptions:
     alpha: str
     dataset: str
-    profile: str = "binance_spot"
+    #: ``None`` is ``binance_spot``, or the profile a strategy version pins.
+    profile: str | None = None
     params: dict[str, Any] = field(default_factory=dict)
     config: dict[str, Any] = field(default_factory=dict)
     risk: dict[str, Any] = field(default_factory=dict)
@@ -287,6 +302,8 @@ class PaperOptions:
     new_session: bool = False
     db: Path | None = None
     realtime: bool = False
+    #: A saved strategy version, ``NAME@V``, in place of an alpha; ``alpha`` then names it too.
+    strategy: str | None = None
 
 
 @dataclass(frozen=True)
@@ -534,9 +551,17 @@ def _run_session(
             "paper trading needs --max-order-value: the largest value of one order. "
             "Example: --max-order-value 2000."
         )
-    spec = backtest_service.resolve_alpha(settings, {"alpha": opts.alpha})
+    version_run: Any = None
+    if opts.strategy:
+        from vector_trading.services import strategy_run
+
+        version_run = strategy_run.start_paper(settings, opts, cancel)
+    spec = version_run or backtest_service.resolve_alpha(settings, {"alpha": opts.alpha})
     db_path = opts.db or default_db(settings)
-    profile = profile_service.get_profile(settings, opts.profile)
+    opts.profile = opts.profile or "binance_spot"
+    profile = (
+        version_run.profile if version_run else profile_service.get_profile(settings, opts.profile)
+    )
     config = _core.BacktestConfig.from_dict(opts.config or {})
     risk = _core.RiskConfig.from_dict(opts.risk or {})
     info = data_service.dataset_info(settings, opts.dataset)
@@ -573,7 +598,9 @@ def _run_session(
             restarted = True
         else:
             conn.execute(
-                "INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO sessions (id, started_at, alpha, params, profile, feed, interval,"
+                " config, risk, max_order_value, max_orders_per_bar, strategy, version, members)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     session_id,
                     _iso(clock()),
@@ -586,15 +613,21 @@ def _run_session(
                     json.dumps(opts.risk),
                     opts.max_order_value,
                     opts.max_orders_per_bar,
+                    version_run.strategy if version_run else None,
+                    version_run.version if version_run else None,
+                    json.dumps(version_run.weights) if version_run else None,
                 ),
             )
 
+        tally = version_run.tally(config.initial_cash) if version_run else None
         buffer: dict[datetime, list[tuple[str, float, float, float, float, float]]] = {}
         processed: set[str] = set()
         last_seen = ""
         session.id, session.sim, session.processed = session_id, sim, processed
         if restarted:
             last_seen = _replay(conn, sim, buffer, processed)
+            if tally is not None:
+                _replay_tally(conn, tally)
             _log_event(conn, "RESTART", {"session": session_id, "bars": len(processed)})
             say("notice", {"message": f"restarted session {session_id} from {len(processed)} bars"})
         conn.commit()
@@ -614,6 +647,9 @@ def _run_session(
                 continue  # already traded, or not newer than a bar already taken
             last_seen = stamp
             _remember(conn, buffer, batch, opts.buffer_bars)
+            closes = {row[0]: row[4] for row in batch.rows}
+            if tally is not None:
+                tally.settle(closes)
             if check_stop_file(db_path):
                 conn.execute(
                     "UPDATE control SET state='stopped', updated_by='STOP file', updated_at=? "
@@ -637,13 +673,19 @@ def _run_session(
             flatten = control["state"] == "stopped" and bool(control["flatten_on_stop"])
             stale = opts.realtime and clock() - batch.time > timedelta(seconds=2 * interval_s)
             weights: dict[str, float] = {}
+            targets: dict[str, dict[str, float]] = {}
             if flatten or stale:
                 if stale:
                     _log_event(conn, "STALE_BAR", {"datetime": stamp}, stamp)
                     say("notice", {"message": f"stale bar {stamp}: no orders"})
             else:
                 try:
-                    weights = _alpha_weights(spec, buffer, batch.time, opts.params, interval)
+                    if version_run:
+                        panel = data_service.to_panel(_buffer_frame(buffer), interval)
+                        targets = version_run.targets(panel, batch.time)
+                        weights = version_run.net(targets)
+                    else:
+                        weights = _alpha_weights(spec, buffer, batch.time, opts.params, interval)
                     errors_in_row = 0
                 except Exception as exc:
                     errors_in_row += 1
@@ -673,8 +715,11 @@ def _run_session(
             _persist(conn, stamp, out, weights, decided=not stale)
             processed.add(stamp)
             bars_done += 1
+            if tally is not None and targets:
+                tally.decide(closes, out["equity"]["equity"], targets)
+                _persist_targets(conn, stamp, targets)
             account = sim.account()
-            _save_account(conn, sim, account)
+            _save_account(conn, sim, account, tally)
             conn.commit()
             say(
                 "bar",
@@ -704,14 +749,45 @@ def _run_session(
         }
 
 
-def _save_account(conn: sqlite3.Connection, sim: Any, account: dict[str, Any]) -> None:
-    """The snapshot ``status`` reads: the account and the metrics line of the session so far."""
+def _save_account(
+    conn: sqlite3.Connection, sim: Any, account: dict[str, Any], tally: Any = None
+) -> None:
+    """The snapshot ``status`` reads: the account, the metrics line of the session so far and,
+    for a strategy version, each member's contribution."""
     computed = sim.metrics()
     line = {key: computed[key] for key in metrics_line.KEYS}
-    conn.execute(
-        "INSERT OR REPLACE INTO account VALUES (1, ?)",
-        (json.dumps({**account, "metrics": line}),),
+    snapshot = {**account, "metrics": line}
+    if tally is not None:
+        snapshot["contributions"] = tally.total
+    conn.execute("INSERT OR REPLACE INTO account VALUES (1, ?)", (json.dumps(snapshot),))
+
+
+def _persist_targets(
+    conn: sqlite3.Connection, stamp: str, targets: dict[str, dict[str, float]]
+) -> None:
+    conn.executemany(
+        "INSERT OR REPLACE INTO member_targets VALUES (?,?,?,?)",
+        [
+            (stamp, member, symbol, value)
+            for member, of in targets.items()
+            for symbol, value in of.items()
+        ],
     )
+
+
+def _replay_tally(conn: sqlite3.Connection, tally: Any) -> None:
+    """Count the contributions of the stored bars again (no alpha calls)."""
+    closes: dict[str, dict[str, float]] = defaultdict(dict)
+    for r in conn.execute("SELECT datetime, symbol, close FROM bars"):
+        closes[r["datetime"]][r["symbol"]] = r["close"]
+    equity = dict(conn.execute("SELECT datetime, equity FROM equity").fetchall())
+    targets: dict[str, dict[str, dict[str, float]]] = defaultdict(lambda: defaultdict(dict))
+    for r in conn.execute("SELECT datetime, member, symbol, target FROM member_targets"):
+        targets[r["datetime"]][r["member"]][r["symbol"]] = r["target"]
+    for stamp in sorted(closes):
+        tally.settle(closes[stamp])
+        if stamp in targets:
+            tally.decide(closes[stamp], equity[stamp], targets[stamp])
 
 
 def _remember(
@@ -852,14 +928,17 @@ def set_control(
     elif stop_file.exists():
         stop_file.unlink()
     answer = status(db)
-    del answer["metrics"]  # ``paper status`` shows the line; a control answer does not
+    for shown_by_status_only in ("metrics", "members", "residual"):
+        del answer[shown_by_status_only]
     return answer
 
 
 def status(db: Path) -> dict[str, Any]:
     """The session, its control state, equity, metrics line, positions and latest events.
 
-    ``metrics`` is None until the session has traded its first bar.
+    ``metrics`` is None until the session has traded its first bar. A session of a strategy
+    version names it in ``session.strategy`` and has its ``members`` and ``residual``; a session
+    of an alpha has ``None``, ``[]`` and ``None``.
     """
     if not db.exists():
         raise PaperError(f"there is no paper state at {db}. Start a session first.")
@@ -888,8 +967,10 @@ def status(db: Path) -> dict[str, Any]:
             }
             for s, p in (snapshot.get("positions") or {}).items()
         ]
+        shown = dict(session) if session else None
+        members, residual = _version_figures(shown, snapshot)
         return {
-            "session": dict(session) if session else None,
+            "session": shown,
             "control_state": control["state"],
             "flatten_on_stop": bool(control["flatten_on_stop"]),
             "stop_file": db.with_name("STOP").exists(),
@@ -898,6 +979,8 @@ def status(db: Path) -> dict[str, Any]:
             "cash": last["cash"] if last else None,
             "drawdown": last["drawdown"] if last else None,
             "metrics": snapshot.get("metrics"),
+            "members": members,
+            "residual": residual,
             "positions": positions,
             "counts": counts,
             "events": [
@@ -905,6 +988,45 @@ def status(db: Path) -> dict[str, Any]:
                 for e in events
             ],
         }
+
+
+def _version_figures(
+    session: dict[str, Any] | None, snapshot: dict[str, Any]
+) -> tuple[list[dict[str, Any]], float | None]:
+    """The ``members`` and ``residual`` of a session; its stored version columns become
+    ``session.strategy``."""
+    if session is None:
+        return [], None
+    name, number = session.pop("strategy"), session.pop("version")
+    weights = session.pop("members")
+    session["strategy"] = None if name is None else {"name": name, "version": number}
+    if name is None:
+        return [], None
+    from vector_trading.services import strategy_run
+
+    total_return = (snapshot.get("metrics") or {}).get("total_return")
+    return strategy_run.rows(json.loads(weights), snapshot.get("contributions"), total_return)
+
+
+def version_sessions(db: Path) -> list[dict[str, Any]]:
+    """The session of ``db`` when it runs a strategy version, as ``strategies list`` and
+    ``show`` name it."""
+    if not db.exists():
+        return []
+    with connect(db) as conn:
+        session = conn.execute("SELECT * FROM sessions ORDER BY started_at DESC LIMIT 1").fetchone()
+        control = conn.execute("SELECT state FROM control WHERE id = 1").fetchone()
+    if session is None or session["strategy"] is None:
+        return []
+    return [
+        {
+            "strategy": session["strategy"],
+            "version": session["version"],
+            "session": session["id"],
+            "since": session["started_at"],
+            "state": control["state"],
+        }
+    ]
 
 
 def read_table(db: Path, name: str, limit: int = 200) -> dict[str, list[Any]]:

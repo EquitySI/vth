@@ -200,3 +200,15 @@ def test_the_live_feed_downloads_history_and_stops(home: Path) -> None:
         stop()
     with pytest.raises(Exception, match="live:SOURCE:MARKET"):
         paper.parse_live_feed("synthetic")
+
+
+def test_an_alpha_session_names_no_strategy(ready: Callable[..., Any]) -> None:
+    assert ready(*START, *LIMIT).code == 0
+    status = ready("paper", "status", "--json").json()["data"]
+
+    assert status["session"]["strategy"] is None
+    assert status["members"] == [] and status["residual"] is None
+    text = ready("paper", "status").stdout
+    assert "sample_momentum" in text and "netting" not in text
+    both = ready(*START, *LIMIT, "--strategy", "blend@1", "--new-session", "--json")
+    assert both.code == 1 and "--strategy cannot be used with --alpha" in both.stdout

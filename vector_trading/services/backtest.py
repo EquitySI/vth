@@ -427,8 +427,13 @@ def run_backtest(
     token = cancel or _core.CancelToken()
     run_id = run_id or new_run_id()
     began = time.monotonic()
+    version_run: Any = None
+    if request.get("strategy"):
+        from vector_trading.services import strategy_run  # it imports this module
+
+        version_run, request = strategy_run.resolve(settings, request)
     instruments_service.require_columns(request)
-    spec = resolve_alpha(settings, request)
+    spec = version_run or resolve_alpha(settings, request)
     dataset_id = dataset_for(settings, spec, request)
     profile_id = request.get("profile") or "binance_spot"
     info = data_service.dataset_info(settings, dataset_id)
@@ -440,10 +445,14 @@ def run_backtest(
     inputs: dict[str, Any] | None = None
     try:
         df, trading = window_service.load_window(settings, dataset_id, request)
-        profile = profile_service.get_profile(settings, profile_id)
+        profile = (
+            version_run.profile
+            if version_run
+            else profile_service.get_profile(settings, profile_id)
+        )
         config = _core.BacktestConfig.from_dict(trading)
         risk = _core.RiskConfig.from_dict(request.get("risk") or {})
-        params = resolve_params(spec, request.get("params"))
+        params = {} if version_run else resolve_params(spec, request.get("params"))
         inputs = run_inputs(
             "backtest", spec, request, dataset_id, info["fingerprint"], profile_id, profile,
             config, risk, run_id,
@@ -476,16 +485,21 @@ def run_backtest(
         token.check()
         report("check", 15.0, "look-ahead pre-check")
         token.check()
-        fresh: dict[str, Any] = {}  # the weights of the check's fresh full run
-        check_bars = check_service.precheck(
-            settings, request, config, df, info["fingerprint"], token, fresh
-        )
-        report("alpha", 25.0, spec.name)
-        token.check()
-        started = time.monotonic()
-        weights = evaluate(spec, df, params)
-        alpha_ms = int((time.monotonic() - started) * 1000)
-        parity.verify_run(df, weights, fresh)  # the weights the check vouched for, or it fails
+        if version_run:  # every member is checked and evaluated, then netted
+            check_bars, weights, alpha_ms, parts = version_run.weigh(
+                settings, request, config, df, info["fingerprint"], token
+            )
+        else:
+            fresh: dict[str, Any] = {}  # the weights of the check's fresh full run
+            check_bars = check_service.precheck(
+                settings, request, config, df, info["fingerprint"], token, fresh
+            )
+            report("alpha", 25.0, spec.name)
+            token.check()
+            started = time.monotonic()
+            weights = evaluate(spec, df, params)
+            alpha_ms = int((time.monotonic() - started) * 1000)
+            parity.verify_run(df, weights, fresh)  # the checked weights, or it fails
         report("simulate", 55.0, f"alpha evaluated in {alpha_ms} ms")
         token.check()
         result = _core.simulate(
@@ -538,6 +552,8 @@ def run_backtest(
             "saved": bool(save),
             "equity": series["equity"] if not save else None,
         }
+        if version_run:
+            out.update(version_run.results(df, parts, result, float(config.initial_cash)))
         if warnings:
             out["warnings"] = warnings
         if changed or operators_problem(inputs):
