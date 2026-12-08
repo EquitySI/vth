@@ -7,6 +7,7 @@
 //! account, reconciler, weight pipeline, simulator and metrics next to these modules.
 
 pub mod account;
+pub mod blend;
 pub mod calendar;
 pub mod dict;
 pub mod error;

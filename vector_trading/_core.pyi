@@ -6,7 +6,7 @@ checked against the compiled module with ``mypy.stubtest`` so they cannot drift.
 
 import enum
 import os
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from types import ModuleType
 from typing import Any, Final, Literal, NoReturn, Self, TypeAlias, final, overload
@@ -63,6 +63,7 @@ __all__ = [
     "_panel_from_bytes",
     "_panel_from_columns",
     "_panel_to_bytes",
+    "blend_weights",
     "errors",
     "metrics_catalog",
     "panel_problems",
@@ -841,6 +842,28 @@ class _Ta:
     def __getattr__(self, name: str) -> Callable[..., Any]: ...
 
 ta: _Ta
+
+# ---------------------------------------------------------------- strategies (Spec 40, section 4)
+
+def blend_weights(
+    returns: Mapping[str, Sequence[float]],
+    method: str,
+    cap: float,
+    floor: float,
+    max_change: float,
+    previous: Mapping[str, float] | None,
+) -> dict[str, Any]:
+    """The weights of a strategy's members after the cap, the floor and the change cap.
+
+    ``returns`` holds the daily returns of one training window, the same days for every member;
+    ``method`` is ``equal``, ``inverse_vol`` or ``risk_parity``; ``previous`` the traded weights
+    of the window before. Returns ``{"weights": {member: w}, "risk_shares": {member: s},
+    "fallback": str | None, "problems": [str]}``. A window that cannot be weighted as asked is
+    described in ``problems`` and has no weights. A one-member strategy has no cap: pass 1.
+    ``risk_shares`` is empty when a traded member has no returns here or the blend does not move.
+    Raises ``ConfigError`` for an unknown method or a limit out of range.
+    """
+    ...
 
 # ---------------------------------------------------------------- schedules (Spec 32, section 8.1)
 
