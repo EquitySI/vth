@@ -165,11 +165,15 @@ check-web:
 	cd web && npm run check
 
 # The clients of the CLI: the terminal UI, and the desktop app (needs the Tauri system libraries).
+# The desktop app needs the folder web/dist, which `check-web` builds. The cargo builds take the
+# build slot like `make check`.
 check-apps:
-	cd apps/tui && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-	cd apps/desktop/src-tauri && cargo test --lib
+	cd apps/tui && $(CARGO) fmt --check && $(BUILD_SLOT) $(CARGO) clippy --all-targets -- -D warnings && $(BUILD_SLOT) $(CARGO) test
+	cd apps/desktop/src-tauri && $(BUILD_SLOT) $(CARGO) test --lib
 
-check-all: check check-rust check-web check-apps
+# The gate before any push (AGENTS.md): each step once. `check` holds the steps of `check-rust`.
+# The order matters: `check-web` runs before `check-apps`.
+check-all: check check-web check-apps
 
 # The mobile remote end-to-end scenario (Spec 30 section 8.3). Needs Node.js 22+; no phone,
 # Android SDK or Xcode. It starts and stops its own server on loopback with a temporary home.
