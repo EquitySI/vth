@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from vector_trading.host import registry
 from vector_trading.server.app import create_app
 from vector_trading.server.remote import RemoteConfig, RemoteState
+from vector_trading.services import data_migrate
 from vector_trading.services.settings import load_settings
 
 T0 = datetime(2024, 1, 1, tzinfo=UTC)
@@ -108,6 +109,8 @@ def test_an_unknown_dataset_is_an_error(api: TestClient) -> None:
 
 def test_the_route_leaves_the_dataset_byte_identical(api: TestClient, home: pathlib.Path) -> None:
     path = home / "data" / "venues.parquet"
+    # the first use of a home writes its sidecars; the route itself must write nothing
+    data_migrate.ensure(load_settings({"VT_HOME": str(home)}))
     before = hashlib.sha256(path.read_bytes()).hexdigest()
     names = sorted(p.name for p in path.parent.iterdir())
     assert api.get(URL, params={"a": "BTC_BINANCE", "b": "BTC_HL"}).status_code == 200
